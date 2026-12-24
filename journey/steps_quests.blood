@@ -171,7 +171,7 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     if b.read("String(document.querySelectorAll('.quest-card').length)")? != "0" { fail Fault.Wrong("A greeting or question became work") }
     b.proves("noe.quest.questions")
     b.step("Independent wishes become separate cards, one needs the owner's go")?
-    let words = "First, create buoy.txt containing only BLUE in a scratch folder and check it with cat. Separately, prepare a large and ambiguous migration of our entire harbor fleet to a new database. Wait for my go before the migration. Use only disposable scratch folders."
+    let words = "First, create ./buoy.txt containing only BLUE in the assigned scratch worktree and check it with cat. Separately, prepare a large and ambiguous migration of our entire harbor fleet to a new database. Wait for my go before the migration. Use only the assigned disposable scratch worktrees."
     b.fill("composer.text",words)?
     b.press("Enter")?
     b.wait_for("two cards, one waiting, the other running", "document.querySelectorAll('.quest-card').length===2 && [...document.querySelectorAll('.quest-card')].some(e=>e.innerText.includes('Waiting for go') && e.innerText.includes('1. ')) && [...document.querySelectorAll('.quest-card')].some(e=>e.innerText.includes('buoy.txt') && e.innerText.includes('of') && e.querySelector('.quest-agents'))")?

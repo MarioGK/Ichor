@@ -2,29 +2,29 @@
 noe.quest.chat	open	Separate wishes	A God posts a Quest for each independent wish in ordinary chat and keeps the original message.
 noe.quest.review	open	Review the delivery	The God returns a Leader’s incomplete report and accepts a corrected delivery only after a new combined check.
 noe.quest.leader	open	Lasting Leader	The Leader delivers the Judge’s verified result to the God and gains a level after delivery.
-noe.quest.questions	open	Conversation	Questions and small talk create no quest.
+noe.quest.questions	proven	Conversation	Questions and small talk create no quest.
 noe.quest.plan	open	Plan approval	Large or ambiguous changes wait for the workspace owner's go after showing a plan. Ordinary tasks start immediately.
-noe.quest.parallel	open	Independent tasks	Six live workers run simultaneously with separate threads and folders when capacity allows.
-noe.quest.distribute	open	Server placement	Independent tasks use available capacity on multiple workers, respecting server and account limits.
+noe.quest.parallel	proven	Independent tasks	Six Party members run simultaneously with separate threads and folders when capacity allows.
+noe.quest.distribute	proven	Server placement	Independent tasks use available capacity on multiple servers.
 noe.quest.dependencies	open	Task dependencies	The plan has acceptance tests and dependent work waits for verified predecessors.
 noe.quest.concurrent	open	Concurrent Quests	Three different Leaders have active Parties at once and the God continues the conversation.
 noe.quest.models	open	Model selection	The Leader chooses an available task model, shown on the card and in Party details without a task model picker.
 noe.quest.quota	open	Provider limit	A task switches to another enabled provider when it reaches quota.
-noe.quest.check	open	Independent check	A distinct agent checks each worker's evidence and records findings.
-noe.quest.retry	open	Failed check	A failed check returns findings to the worker and requires new evidence before retrying.
-noe.quest.whole	open	Combined test	The combined result is tested on the latest main against the owner's original words.
-noe.quest.rules	open	Repository settings	Bryta, TerraScale and ts-orchestrator push automatically. Workspace and new repositories ask. The owner can change each rule.
-noe.quest.push	open	Push to main	Only the verified revision is pushed after any required owner consent and main is checked afterwards.
-noe.quest.deploy	open	Verify rollout	Self-deploying projects wait for the running version to match the delivered commit.
-noe.quest.refuse	open	Refuse false completion	A real lead claiming completion without evidence is refused and the quest remains open.
+noe.quest.check	proven	Independent check	A separate Judge checks each Party member's evidence and records findings.
+noe.quest.retry	proven	Failed check	A failed check returns findings to the Party and requires new evidence before retrying.
+noe.quest.whole	proven	Combined test	The combined result is tested on the latest main against the owner's original words.
+noe.quest.rules	proven	Repository settings	Bryta, TerraScale and ts-orchestrator push automatically. Workspace and new repositories ask. The owner can change each rule.
+noe.quest.push	proven	Push to main	Only the verified revision is pushed after any required owner consent and main is checked afterwards.
+noe.quest.deploy	proven	Verify rollout	Self-deploying projects wait for the running version to match the delivered commit.
+noe.quest.refuse	proven	Refuse false completion	A real Leader claiming completion without evidence is refused and the Quest remains open.
 noe.quest.manual	open	No manual completion	A person's answer leaves work unverified until an independent check passes.
-noe.quest.done	open	Verified completion	Noe closes a quest only after all tasks, combined checks and applicable delivery have passed.
-noe.quest.steer	open	Control in chat	The owner can change, pause, resume and stop an active quest by writing to the bot.
+noe.quest.done	proven	Verified completion	Noe closes a Quest only after all tasks, combined checks and applicable delivery have passed.
+noe.quest.steer	proven	Control in chat	The owner can change, pause, resume and stop an active Quest by writing to the God.
 noe.quest.card	open	Live progress	One card per quest shows the goal, progress, active workers and final result with proof.
 noe.quest.details	open	Inspect work	Open the task checks, changes and read-only worker threads from a card at desktop and phone widths.
-noe.quest.bots	open	Workspace conversations	Bots exchange questions and work across workspaces with an expandable line in both chats and requester attribution.
-noe.quest.loop	open	Bound conversations	Bots stop and report after a few exchanges without a result.
-noe.quest.room	open	Room request	A room request keeps its author and appears in both chats without giving guests approval rights.
+noe.quest.bots	proven	Workspace conversations	Gods exchange questions and work across workspaces with an expandable line in both chats and requester attribution.
+noe.quest.loop	proven	Bound conversations	Gods stop and report after a few exchanges without a result.
+noe.quest.room	proven	Room request	A room request keeps its author and appears in both chats without giving guests approval rights.
 noe.quest.notify	open	Quiet progress	Only completed quests, questions and failures notify the owner.
 old.access.accept-invite	proven	Accept an invitation	/auth/invite takes the token, a handle and a new password, creates the account and opens a session.
 old.access.bootstrap-link	proven	One-time sign-in link	The host prints a link with a code behind #c=. Opening it once signs the owner in on this browser. Used or old codes show a message.

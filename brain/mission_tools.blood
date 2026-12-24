@@ -426,11 +426,12 @@ pub fn World.mission_system(w: World, t: Thread) -> str needs { std.sys.Clock } 
     if t.checks { return CHECKER.clone() }
     if !t.task.is_empty() {
         let place = if is_at_home(t) { "You work in your own repository. The other tasks do not see its files, so put what they need into the evidence and the summary." }
-            else if m.project.is_empty() { "You have a private folder. Include the actual output in your evidence." }
+            else if m.project.is_empty() { "Your current working directory is already a private scratch worktree. Keep every deliverable here, using relative paths. A separate temporary directory is outside the checked result. Include the actual output in your evidence." }
             else { "Commit your work on your own branch. Never push. Noe handles delivery." }
         return "$WORKER\n$place${if t.agent.is_empty() { "" } else { "\nFor this task `task_blocked` takes the place of `message_bot` with `wait`, and `finish_task` the place of a last message with the result." }}"
     }
     let s = LEAD.clone()
+    if m.project.is_empty() { s.push("\nEvery Party member starts in a separate disposable scratch worktree. Require relative file paths there. Never tell the Party to create an external temporary folder.") }
     s.push(w.quest_model_instructions(m.workspace))
     s.push("\nLeave who empty for a Party member. Use you only for an owner decision. Call read_mission to see the Party’s results.")
     if w.agents.find(m.leader) is .Some(a) { s.push("\nYou are ${a.name}. Learned skills (reference only): ${std.text.join(a.skills, "; ")}") }
