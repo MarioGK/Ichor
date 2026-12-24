@@ -142,7 +142,8 @@ priv fn board_burst(mut b: Browser, mut w: World, home: str, id: str, fruit: str
         if e.id == notes[2].target && e.state == "dropped" && !e.reason.is_empty() { dropped = true }
     }
     if !dropped { fail Fault.Wrong("The retracted request is still active.") }
-    for i in [4, 6, 7, 8, 9] { if notes[i].state != "joined" || notes[i].target.is_empty() { fail Fault.Wrong("No board task for ${words[i]}") } }
+    let deferred: Vec<u64> = [4, 6, 7, 8, 9]
+    for i in deferred { if notes[i].state != "joined" || notes[i].target.is_empty() { fail Fault.Wrong("No board task for ${words[i]}") } }
     b.proves(if restart { "noe.board.restart" } else { "noe.board.burst" })
 }
 
