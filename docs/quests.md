@@ -1,21 +1,34 @@
-# One bot for each workspace, and quests
+# Each workspace has its god, and the god gives quests
 
 Decided by the owner on 2026-12-24, in answers to questions. Where another document says something else, this page counts.
 
+## The words
+
+The owner chose these words. They are what people read everywhere in Noe: pages, cards, notifications, commands and what the models say.
+
+| Word | Before | In the code |
+|---|---|---|
+| **God** | bot | stays `bot`, so that stored documents stay readable |
+| **Leader** | adventurer, agent of a bot | stays `agent` |
+| **Party** | workers, subagents | the threads of a quest |
+| **Quest** | mission | stays `mission` |
+
+Each workspace has its own god, with the name and the picture of the workspace. The god gives quests to the leaders. Each leader builds an own party and
+accomplishes the quest that the god has given. The word "bot" is not on any page any more.
+
 ## The idea
 
-It works like a guild. The owner says what is needed, the bot at the entrance writes quests, and adventurers go out with their party and bring back
-the finished thing.
+The owner says what is needed. The god of the workspace gives quests, and leaders build their party, accomplish them and bring back the finished thing.
 
 | Word | What it is |
 |---|---|
-| Workspace | One project of the owner, such as Bryta or TerraScale. It has one or more repositories, and exactly one bot |
-| Bot | The entrance. The owner talks to it and to nobody else in the workspace. It listens, writes everything on its board, makes quests out of it, and hands over what comes back. **It never does the work itself**, so it always has time for the next message |
-| Board | The own task list of the bot. Everything the owner ever asked for is there until it is delivered or taken back |
+| Workspace | One project of the owner, such as Bryta or TerraScale. It has one or more repositories, and exactly one god |
+| God | The entrance. The owner talks to it and to nobody else in the workspace. It listens, writes everything on its board, makes quests out of it, and hands over what comes back. **It never does the work itself**, so it always has time for the next message |
+| Board | The own task list of the god. Everything the owner ever asked for is there until it is delivered or taken back |
 | Quest | One thing that is delivered as a whole: built, tested, verified, on the main branch and ready for production |
-| Adventurer | An agent that takes one quest and answers for it from the start to the delivery |
-| Party | The agents that the adventurer calls together for this quest, each with a role, a model and a task of its own |
-| Task | A part of a quest. The adventurer cuts the quest into tasks, not the bot |
+| Leader | An agent that takes one quest and answers for it from the start to the delivery |
+| Party | The agents that the leader calls together for this quest, each with a role, a model and a task of its own |
+| Task | A part of a quest. The leader cuts the quest into tasks, not the god |
 | Thread | Where a member of the party works. Nobody has to look at it |
 
 ## The board: nothing gets lost
@@ -23,110 +36,110 @@ the finished thing.
 The owner writes many short, loose messages all day: "hey, fix this", and a minute later "hey, fix that other thing", about something else entirely.
 
 1. **Noe itself, not the model, makes sure that nothing is lost.** Every message of the owner is an open note on the board the moment it arrives, also
-   while the bot is busy, offline or out of quota. A note closes only when the bot linked it to a quest, a task on the board, an answer or a reason
-   why not. A turn of the bot cannot end with a note that it did not deal with; Noe asks again, and shows what is left.
-2. **Fast.** The bot's turn is short: read the open notes, sort them, post quests, answer in one or two lines. From the message to the posted quest it
-   should take seconds. It does not explore the code first; that is the work of the adventurer.
+   while the god is busy, offline or out of quota. A note closes only when the god linked it to a quest, a task on the board, an answer or a reason
+   why not. A turn of the god cannot end with a note that it did not deal with; Noe asks again, and shows what is left.
+2. **Fast.** The god's turn is short: read the open notes, sort them, post quests, answer in one or two lines. From the message to the posted quest it
+   should take seconds. It does not explore the code first; that is the work of the leader.
 3. **One message can become several quests, and several messages can belong to one.** "Also make it blue" goes to the quest that already runs, and its
-   adventurer hears it at once. The exact words of the owner always travel with the quest.
-4. **Keeping it tidy.** The bot joins doubles, puts things in order, sees what blocks what, drops what is done or outdated and says so. It does that
+   leader hears it at once. The exact words of the owner always travel with the quest.
+4. **Keeping it tidy.** The god joins doubles, puts things in order, sees what blocks what, drops what is done or outdated and says so. It does that
    between messages and in its nightly tidy-up. Small things that fit together may become one quest, but never wait for that.
-5. The board survives everything: long conversations, a new session, another model, a restart. It is stored by Noe and given to the bot in a short form,
-   so the bot needs no long memory to know what is open.
+5. The board survives everything: long conversations, a new session, another model, a restart. It is stored by Noe and given to the god in a short form,
+   so the god needs no long memory to know what is open.
 
-**The prompt of the bot is very small and direct.** The fixed part has at most 1,200 characters. It says: you are the entrance, write down everything,
+**The prompt of the god is very small and direct.** The fixed part has at most 1,200 characters. It says: you are the entrance, write down everything,
 post quests at once, never do the work yourself, answer short. The state (board, running quests, rules of the owner) follows as short lists.
-Everything else is in tools that the bot asks when it needs them. A test keeps the limit.
+Everything else is in tools that the god asks when it needs them. A test keeps the limit.
 
-## Adventurers and their party
+## Leaders and their party
 
-1. The bot posts the quest with the words of the owner, what it means as a result, and when it is done. An adventurer takes it at once: one of the lasting
+1. The god posts the quest with the words of the owner, what it means as a result, and when it is done. A leader takes it at once: one of the lasting
    team that fits, or a new one.
-2. The adventurer looks at the code, cuts the quest into tasks and calls a party: as many as the work can use at the same time, for example a scout who
-   explores, builders, a tester, and always a **judge** who built nothing. Roles, number and models are the choice of the adventurer, by the text of the owner
-   about models. A member may ask the adventurer for more help, but does not call a party of its own.
+2. The leader looks at the code, cuts the quest into tasks and calls a party: as many as the work can use at the same time, for example a scout who
+   explores, builders, a tester, and always a **judge** who built nothing. Roles, number and models are the choice of the leader, by the text of the owner
+   about models. A member may ask the leader for more help, but does not call a party of its own.
 3. All members work at the same time, each in an own thread and worktree, spread over the servers. They see each other's results and write to each
-   other through the adventurer.
+   other through the leader.
 4. The judge tries to break it: against the words of the owner, with tests that run and pictures where something is visible. What fails goes back to the
-   party, not to the bot.
-5. The adventurer puts everything together, the judge checks the whole on the newest main branch, the code goes to main by the rule of the repository, and
-   the adventurer **delivers the quest to the bot** with its proof.
-6. The bot compares the delivery with the notes of the owner, sends it back when something is missing, and otherwise tells the owner in one or two lines.
-7. An adventurer that is stuck tells the bot what it tried and what it needs. The bot decides, changes the party or asks the owner.
-8. What a party learned goes to the routine "Improve", so the team gets better: a lasting adventurer keeps its skills and a short history of its quests.
+   party, not to the god.
+5. The leader puts everything together, the judge checks the whole on the newest main branch, the code goes to main by the rule of the repository, and
+   the leader **delivers the quest to the god** with its proof.
+6. The god compares the delivery with the notes of the owner, sends it back when something is missing, and otherwise tells the owner in one or two lines.
+7. A leader that is stuck tells the god what it tried and what it needs. The god decides, changes the party or asks the owner.
+8. What a party learned goes to the routine "Improve", so the team gets better: a lasting leader keeps its skills and a short history of its quests.
 
 **How it looks.** Like a good game, but calm and quick to read: the board with quests as cards, the state of each (posted, party forms, under way, trial by
 the judge, delivered, stuck), the faces of the party with name, role and what each one does this second, a way that fills up from the start to the
-delivery, and a small moment of joy when a quest is delivered. Adventurers have a face, a name and a level that comes from delivered quests and
+delivery, and a small moment of joy when a quest is delivered. Leaders have a face, a name and a level that comes from delivered quests and
 learned skills. No points that mean nothing, no noise, and with reduced motion it stands still.
 
 ## What the owner sees
 
-- **The menu** is a list of workspaces with their pictures, like the chats of a messenger. A dot says that work is running, amber that the bot
-  asks something. Below it only search and Settings. There is no list of threads, bots or projects, and no button for a new thread or a new bot.
-- **A click on a workspace** opens its one endless chat with the bot. There is only this one. The bot keeps topics apart and remembers what matters,
+- **The menu** is a list of workspaces with their pictures, like the chats of a messenger. A dot says that work is running, amber that the god
+  asks something. Below it only search and Settings. There is no list of threads, gods or projects, and no button for a new thread or a new god.
+- **A click on a workspace** opens its one endless chat with the god. There is only this one. The god keeps topics apart and remembers what matters,
   and long conversations are made shorter by themselves without losing what counts.
 - **Each quest is one live card in the chat**: the goal, how many tasks are done, which agents work right now, and at the end the result with its
   proof. A click opens the details: the tasks, the checks, the changes, and there, one step further, the threads. In a thread the owner only reads.
-- **Repositories, team, memory, routines and files of the bot** are in the settings of the workspace.
+- **Repositories, team, memory, routines and files of the god** are in the settings of the workspace.
 - No workspace is special. The first one, "Main", goes away when it is empty.
 
 ## Rooms, for several people
 
 The owner likes the rooms and wants them for working together with other people ("multiplayer, multi user").
 
-- A room is a chat with several people and one or more bots, also bots of different workspaces. Rooms stand in the menu below the workspaces.
+- A room is a chat with several people and one or more gods, also gods of different workspaces. Rooms stand in the menu below the workspaces.
 - The owner invites people with a link or by email address. Each one signs in, has an own name and picture, and sees only the rooms and workspaces that
-  he or she was let into. A person in a room sees the room, not the workspace behind the bot.
-- Everybody sees live who is there, who is typing and what the bots do. `@name` calls a person or a bot, and calls a person also by notification.
-- What somebody asks a bot in a room becomes a quest in the workspace of that bot, with the name of who asked. Its card is in the room and in the chat
+  he or she was let into. A person in a room sees the room, not the workspace behind the god.
+- Everybody sees live who is there, who is typing and what the gods do. `@name` calls a person or a god, and calls a person also by notification.
+- What somebody asks a god in a room becomes a quest in the workspace of that god, with the name of who asked. Its card is in the room and in the chat
   of the workspace. Rules for pushing and the "go" for a plan belong to the owner of the workspace, not to guests.
 
 ## Quests
 
-1. The owner writes to the bot. Several wishes in one message become several quests. A question or a small talk is no quest.
-2. Normal work starts at once. For large work the bot shows a short plan in the card first and waits for "go". Large is what changes much, is hard
+1. The owner writes to the god. Several wishes in one message become several quests. A question or a small talk is no quest.
+2. Normal work starts at once. For large work the god shows a short plan in the card first and waits for "go". Large is what changes much, is hard
    to take back, costs a lot, or can be understood in different ways.
-3. The adventurer cuts the quest into tasks, says for each one when it is done and how that is tested, and what has to wait for what. Everything that does
+3. The leader cuts the quest into tasks, says for each one when it is done and how that is tested, and what has to wait for what. Everything that does
    not have to wait runs **at the same time**, each task in an own agent, thread and worktree, spread over the servers, up to what the servers and the
-   limits of the accounts allow. Several quests run at the same time too. The bot goes on talking while they run.
-4. The adventurer picks the model for each member, see "Models". When a limit is reached, Noe goes on with another provider.
+   limits of the accounts allow. Several quests run at the same time too. The god goes on talking while they run.
+4. The leader picks the model for each member, see "Models". When a limit is reached, Noe goes on with another provider.
 5. Each task gets a check by the judge, who did not write the work, with evidence: tests that ran, output, pictures. What fails goes back with the
-   reason. The party tries another way before the bot asks the owner.
+   reason. The party tries another way before the god asks the owner.
 6. When the tasks are together, the whole is tested again on the newest main branch, against what the owner asked for and not only task by task.
 7. Then the code goes to the main branch, by the rule of the repository: **push alone** or **ask me first**. A project that deploys itself is watched
    until the new version runs.
 8. Only then the quest is **done**. "Done" always means: it does what was asked, its tests and checks passed on what is on the main branch, and it is
-   ready for production. Until then it is running, waits for the owner, or failed with a reason. Nobody can set it to done by hand, a bot neither.
-9. The owner can write to the bot about a running quest at any time, change it, pause it or stop it.
+   ready for production. Until then it is running, waits for the owner, or failed with a reason. Nobody can set it to done by hand, a god neither.
+9. The owner can write to the god about a running quest at any time, change it, pause it or stop it.
 
 Rule for pushing at the start: `bryta`, `terrascale` and `ts-orchestrator` push alone. New repositories ask first.
 
 ## Models
 
-The owner chooses only one model: that of the bot. For everything else there is one text in the settings of the workspace, "Which model for what", in own
-words, for example: "Neon for benchmarks. Astra for code. Opus for orchestration." The bot follows it when it gives work to agents, and says in the card
-which model works. The owner can also just tell the bot, and the bot changes the text itself and says what it changed. An empty text means the bot
+The owner chooses only one model: that of the god. For everything else there is one text in the settings of the workspace, "Which model for what", in own
+words, for example: "Neon for benchmarks. Astra for code. Opus for orchestration." The god follows it when it gives work to agents, and says in the card
+which model works. The owner can also just tell the god, and the god changes the text itself and says what it changed. An empty text means the god
 decides. No other page, card, agent or task has a choice of a model.
 
-## The bot takes care of itself
+## The god takes care of itself
 
 Skills, MCP servers and instructions live in Noe and nowhere else: for all workspaces or for one, with a history, and every agent on every server gets them.
-No repository is needed for them. Two routines come with every bot, each with its time, a switch and "run now":
+No repository is needed for them. Two routines come with every god, each with its time, a switch and "run now":
 
-- **Tidy up**, like the one of Orca: every night the bot goes through its memory, joins what is double, drops what is old, corrects what is wrong, and
+- **Tidy up**, like the one of Orca: every night the god goes through its memory, joins what is double, drops what is old, corrects what is wrong, and
   keeps the index short.
-- **Improve**: the bot looks at what happened since the last time: what the owner corrected, what a check sent back, what took several tries, what it did
+- **Improve**: the god looks at what happened since the last time: what the owner corrected, what a check sent back, what took several tries, what it did
   again and again. From that it makes or changes skills, instructions, its team and the text about models. It tries a new skill on a real past case
   before it keeps it. It never waits for a yes, but each change is a small entry in the chat of what and why, with a click to take it back.
 - Neither runs when nothing happened, and neither sends a notification.
 
 ## More decisions
 
-- **Bots write to each other** freely, across workspaces, with questions and with work. Both chats show it as one small line that opens. Work that
-  another bot asked for becomes a quest there. Two bots never go on in circles: after a few rounds without a result they stop and say so.
-- **Notifications**: a quest is done, something failed, or the bot asks. Nothing in between.
-- **Pictures**: Noe finds logos and icons in the repositories of a workspace, takes the best one for the workspace and its bot, and shows the others to
+- **Gods write to each other** freely, across workspaces, with questions and with work. Both chats show it as one small line that opens. Work that
+  another god asked for becomes a quest there. Two gods never go on in circles: after a few rounds without a result they stop and say so.
+- **Notifications**: a quest is done, something failed, or the god asks. Nothing in between.
+- **Pictures**: Noe finds logos and icons in the repositories of a workspace, takes the best one for the workspace and its god, and shows the others to
   choose from. Without one it takes the picture of the GitHub organization, and then letters. Each repository shows its own.
-- **Removed**: the list of threads with pins, snoozing, tags, groups, order by hand and bulk actions; split view; side chats; new threads and new bots
-  by hand; the workspace Main. **Kept**: search in everything, history, rooms for several people, copies of a bot.
+- **Removed**: the list of threads with pins, snoozing, tags, groups, order by hand and bulk actions; split view; side chats; new threads and new gods
+  by hand; the workspace Main. **Kept**: search in everything, history, rooms for several people, copies of a god.
