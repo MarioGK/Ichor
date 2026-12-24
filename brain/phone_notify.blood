@@ -3,6 +3,7 @@ namespace brain
 
 @derive(std.Json)
 priv struct NoticeItem {
+    icon: str = "",
     id: str = "",
     kind: str = "",
     thread: str = "",
@@ -95,6 +96,7 @@ pub fn World.draw_notice_state(w: World, user: str) -> http.SafeHtml needs { std
     for a in recent {
         items.push(NoticeItem {
             id: a.id.clone(), kind: a.kind.word(), thread: a.thread.clone(), title: w.activity_line(a),
+            icon: w.picture_url(a.workspace),
             text: a.text.clone(), url: a.url.clone(), tag: notice_tag(a), needs: notice_needs(a.kind), at: a.at,
         })
     }

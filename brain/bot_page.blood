@@ -142,7 +142,7 @@ pub fn World.draw_bots(w: World, workspace: str) -> http.SafeHtml needs { std.sy
             kit.card(mut h, "", "")
             kit.div(mut h, "line")
             kit.dot(mut h, if away || b.paused { .Idle } else { w.bot_tone(b.id) }, if away { "Archived" } else if b.paused { "Paused" } else { "In use" })
-            draw_picture(mut h, b)
+            w.picture(mut h, .Bot(b.id.clone()), "bot-picture")
             kit.open(mut h, "a", [("class", "grow bot-name"), ("href", "/b/${b.id}"), ("data-c", "bots.open")])
             h.text(b.name)
             kit.close(mut h, "a")
@@ -367,7 +367,7 @@ pub fn World.side_bots(w: World, mut h: http.HtmlBuf, workspace: str, v: SideVie
     for b in w.bots.rows.values() {
         if b.archived || b.workspace != workspace { continue }
         kit.open(mut h, "a", [("class", if b.paused { "row resting" } else { "row" }), ("href", "/b/${b.id}"), ("data-c", "side.bot"), ("title", if b.paused { "Paused" } else { "" })])
-        draw_picture(mut h, b)
+        w.picture(mut h, .Bot(b.id.clone()), "bot-picture")
         kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], b.name)
         let tone = if b.paused { kit.Tone.Idle } else { w.bot_tone(b.id) }
         if tone != .Idle { kit.dot(mut h, tone, if tone == .Ask { "Needs you" } else { "Working" }) }

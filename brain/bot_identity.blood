@@ -136,7 +136,7 @@ pub fn World.create_suggested(mut w: World, move a: Ask) -> Reply needs { Change
 pub fn World.draw_face(w: World, b: Bot) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "span", [("id", "bot-face"), ("class", "face")])
-    draw_picture(mut h, b)
+    w.picture(mut h, .Bot(b.id.clone()), "bot-picture large")
     kit.close(mut h, "span")
     h.finish()
 }

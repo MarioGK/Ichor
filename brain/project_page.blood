@@ -97,7 +97,7 @@ priv fn World.project_cards(w: World, mut h: http.HtmlBuf, p: Project) needs { s
     for i in 0..f.repos.len() {
         let r = f.repos[i].clone()
         kit.open(mut h, "div", [("class", "line repo-row"), ("data-state", r.state.clone())])
-        kit.icon(mut h, match r.state { "git" => "fork/teal", "plain" => "folder/slate", _ => "x/pink" })
+        if r.state == "missing" { kit.icon(mut h, "x/pink") } else { w.repo_picture(mut h, p, r, f.pictures) }
         kit.div(mut h, "grow")
         kit.elem(mut h, "b", [], if r.path.is_empty() { p.name } else { r.path })
         let words = match r.state { "plain" => "Not a repository", "missing" => "Missing", _ => if r.empty { "No commits yet" } else { "${if r.branch.is_empty() { "No branch" } else { r.branch.clone() }}${if r.remote.is_empty() { "" } else { " · ${r.remote}" }}" } }

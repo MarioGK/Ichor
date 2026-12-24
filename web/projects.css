@@ -7,7 +7,11 @@
 .picon.large svg { width: 22px; height: 22px; }
 .picon.large.letters { font-size: 13px; }
 .picon.large.emoji { font-size: 22px; }
-img.workspace-picture { background: #f5f6f8; box-shadow: inset 0 0 0 1px #80808024; box-sizing: border-box; padding: 2px; }
+img.picon { outline: 1px solid #80808030; outline-offset: -1px; }
+.picture-picker summary { cursor: pointer; padding: 6px 0; }
+.picture-picker .picture-choice { justify-content: flex-start; white-space: normal; text-align: left; height: auto; overflow-wrap: anywhere; }
+.picture-picker .picture-choice[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--teal); }
+.picture-picker .line { flex-wrap: wrap; }
 .folder-fold .picon { grid-area: 1 / 1; }
 @media (hover: hover) { .side-place:hover .folder-fold .picon { opacity: 0; } }
 .folder-fold:focus-visible .picon { opacity: 0; }

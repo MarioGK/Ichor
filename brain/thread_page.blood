@@ -259,7 +259,14 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         ("data-model", if w.selected_profile(t) is .Some(a) { "${t.provider.name()}@${a.id}/${t.model}" } else { model_key(t.provider, t.model) }),
     ])
     w.draw_thread_state(mut h, t)
-    bar(mut h, t.title, if w.is_room(t.id) { "Rooms" } else { "Threads" })
+    if !t.bot.is_empty() && !w.is_room(t.id) {
+        kit.div(mut h, "bar")
+        h.raw("<span class=\"open-side\">")
+        kit.button(mut h, "side.open", "Show the list", "menu", .Icon, .Here("$$side = true; evt.stopPropagation()"))
+        h.raw("</span>")
+        w.picture(mut h, .Bot(t.bot.clone()), "large")
+        kit.elem(mut h, "h1", [("class", "title"), ("translate", "no")], t.title)
+    } else { bar(mut h, t.title, if w.is_room(t.id) { "Rooms" } else { "Threads" }) }
     w.title_said(mut h, t.id)
     w.draw_mission_link(mut h, t)
     if t.state != .Idle { kit.badge(mut h, tone_of(t), word_of(t)) }

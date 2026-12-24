@@ -73,7 +73,7 @@ pub fn suite_folder(setup: Setup, place: wire.Place) -> Folder needs { std.sys.P
     f
 }
 
-priv fn suite_path(a: str, b: str) -> str { if b.is_empty() { a.clone() } else { "$a/$b" } }
+priv fn suite_path(a: str, b: str) -> str { if a.is_empty() { b.clone() } else if b.is_empty() { a.clone() } else { "$a/$b" } }
 
 priv fn suite_target(trees: Vec<SuiteTree>, path: str) -> str needs { std.sys.Fs } fails { Refused } {
     for t in trees {

@@ -141,6 +141,7 @@ pub fn World.tell_people(mut w: World, a: Activity) needs { Change } {
 /// What the service worker shows. The same tag replaces the notification before, one per thread.
 @derive(std.Json)
 priv struct PushNotice {
+    icon: str = "",
     title: str,
     body: str,
     url: str,
@@ -178,7 +179,7 @@ priv fn World.take_notice(mut w: World, d: PushDevice) -> PushNotice needs { Cha
     if found.len() == 1 {
         let one = found[0].clone()
         return PushNotice {
-            title: w.activity_line(one), body: one.text.clone(), url: one.url.clone(),
+            title: w.activity_line(one), body: one.text.clone(), url: one.url.clone(), icon: w.picture_url(one.workspace),
             tag: notice_tag(one), thread: one.thread.clone(), kind: one.kind.word(), badge, actions: notice_actions(one),
         }
     }
@@ -194,6 +195,7 @@ priv fn World.take_notice(mut w: World, d: PushDevice) -> PushNotice needs { Cha
     if found.len() > 4 { lines.push("and ${found.len() - 4} more") }
     PushNotice {
         title: "${found.len()} things in Noe", body: std.text.join(lines, "\n"), url: url.clone(), tag,
+        icon: if found.all({ a => a.workspace == found[0].workspace }) { w.picture_url(found[0].workspace) } else { "" },
         thread: if same_thread { found[0].thread.clone() } else { "" }, badge,
         actions: [PushAction { action: "open", title: "Open" }, PushAction { action: "seen", title: "Mark seen" }],
     }
@@ -482,4 +484,4 @@ priv fn install_card(mut h: http.HtmlBuf) {
 }
 
 /// What the head of every page needs for the app and its notifications.
-pub const NOTIFY_HEAD: str = "<link rel=\"manifest\" href=\"/web/app.webmanifest\"><link rel=\"apple-touch-icon\" href=\"/web/app-192.png\">"
+pub const NOTIFY_HEAD: str = "<link rel=\"manifest\" crossorigin=\"use-credentials\" href=\"/web/app.webmanifest\"><link rel=\"apple-touch-icon\" href=\"/web/app-192.png\">"

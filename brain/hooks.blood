@@ -87,6 +87,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.tick_forges()
     w.tick_guides()
     w.tick_fetches()
+    w.tick_pictures()
     w.tick_clones()
     w.tick_actions()
     w.tick_pull_watches()

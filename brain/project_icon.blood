@@ -84,8 +84,8 @@ pub fn World.icon_image(w: World, id: str) -> Option<wire.ProjectIcon> {
 /// `/icon/<project>/<hash>`. The picture comes from a repository, so it may do nothing.
 pub fn icon_response(i: Option<wire.ProjectIcon>) -> http.Response {
     let .Some(icon) = i else { return http.Response.status(404) }
-    let bytes = std.enc.base64_decode_vec(icon.data, .Standard) catch { _ => return http.Response.status(404) }
-    http.Response.bytes(200, move bytes).with_content_type(icon.mime).with_header("Content-Security-Policy", QUIET_RULES).with_header("Cache-Control", "private, max-age=604800")
+    let .Some(frame) = wire.picture_frame(icon) else { return http.Response.status(404) }
+    http.Response.text(200, frame).with_content_type("image/svg+xml").with_header("Content-Security-Policy", "sandbox; default-src 'none'; img-src data:; frame-ancestors 'none'; base-uri 'none'").with_header("X-Content-Type-Options", "nosniff").with_header("Cache-Control", "private, max-age=604800")
 }
 
 /// The row at the top of a page of a project. Close it with `kit.end`.
@@ -163,8 +163,10 @@ pub fn World.icon_words(w: World, p: Project) -> str {
     let c = w.pref(.Project(p.id.clone()), "icon")
     if c == "own" { return "An image that you uploaded" }
     if c.starts_with("lucide:") || c.starts_with("emoji:") || c.starts_with("letters:") { return "Your choice, on every server" }
-    let i = w.facts_of(p.id).icon
+    let .Some(s) = w.project_facts.find(p.id) else { return "Letters of the name" }
+    let i = s.facts.icon.clone()
     if i.data.is_empty() { return "Letters of the name" }
+    if i.score == 1 { return i.path.clone() }
     if c.starts_with("file:") { i.path.clone() } else { "Found in the repository: ${i.path}" }
 }
 
@@ -249,14 +251,9 @@ pub fn World.icon_act(mut w: World, q: Req, p: Project) -> Reply needs { Change 
             w.ask_facts(p)
         }
         "upload" => {
-            let data = q.field("picture")
-            let kind = std.text.lower(q.field("name"))
-            let mime = ""
-            for e in [(".svg", "image/svg+xml"), (".png", "image/png"), (".ico", "image/x-icon"), (".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".gif", "image/gif"), (".webp", "image/webp"), (".avif", "image/avif")] { if kind.ends_with(e.0) { mime = e.1.clone() } }
-            let bytes = std.enc.base64_decode_vec(data, .Standard) ?? []
-            if mime.is_empty() || bytes.is_empty() || bytes.len() > wire.ICON_BYTES { return .Say("Choose an image of up to 256 kB.") }
+            let .Some(icon) = uploaded_icon(q) else { return .Say("Choose an image of up to 256 kB.") }
             let s = w.project_facts.rows.get_cloned(p.id) ?? ProjectSeen { id: p.id.clone() }
-            s.own = wire.ProjectIcon { path: short(q.field("name"), 200), mime, hash: sha256(data)[0..16].clone(), data }
+            s.own = icon.clone()
             w.project_facts.put(move s)
             w.set_pref(of, "icon", "own")
         }

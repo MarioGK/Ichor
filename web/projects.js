@@ -16,8 +16,8 @@
     form.elements.path.value = path
     form.requestSubmit()
   }
-  noe.pickIcon = () => {
-    const file = document.getElementById('icon-file'), form = document.getElementById('icon-form')
+  noe.pickIcon = (form = document.getElementById('icon-form')) => {
+    const file = form.querySelector('input[type=file]')
     file.onchange = async () => {
       const f = file.files[0]
       file.value = ''

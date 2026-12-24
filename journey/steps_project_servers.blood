@@ -96,6 +96,10 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     open_work(mut b)?
     b.wait_for("both checkouts in the bot's tool result", both)?
     b.proves("old.projects.multi-repo")
+    b.step("Match the bot card to the workspace picture")?
+    b.open("${w.origin}/b")?
+    b.wait_for("Dockmaster uses the workspace image", "[...document.querySelectorAll('#bots .bot-name')].some(e=>e.textContent==='Dockmaster' && e.parentElement.querySelector('img.bot-picture')?.naturalWidth===192 && e.parentElement.querySelector('img.bot-picture').src===document.querySelector('#side img.workspace-picture')?.src)")?
+    b.proves("noe.picture.bot")
 }
 
 priv fn px_command(w: World, args: Vec<str>) -> str needs { Drive } fails { Fault } {

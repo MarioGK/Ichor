@@ -40,7 +40,7 @@ pub fn World.side_rooms(w: World, mut h: http.HtmlBuf, workspace: str, v: SideVi
 /// Who wrote a message: a bot with its picture, or a person.
 pub fn World.draw_from(w: World, mut h: http.HtmlBuf, from: str) {
     kit.div(mut h, "from")
-    if w.bots.find(from) is .Some(b) { draw_picture(mut h, b) }
+    if w.bots.has(from) { w.picture(mut h, .Bot(from.clone()), "bot-picture room-picture") }
     // A message of another thread says which one, and leads there.
     if w.threads.has(from) {
         kit.icon(mut h, "chat/blue")

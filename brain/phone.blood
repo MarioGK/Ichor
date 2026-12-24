@@ -43,6 +43,7 @@ pub fn phone_manifest(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
         ManifestShortcut { name: "Models", short_name: "Models", url: "/settings/models", description: "Choose available models" },
         ManifestShortcut { name: "Servers", short_name: "Fleet", url: "/settings/servers", description: "Manage connected servers" },
     ]
+    let picture = ""
     let cookie = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_session")) ?? ""
     if !cookie.is_empty() {
         world.with_mutex { mut w =>
@@ -50,6 +51,7 @@ pub fn phone_manifest(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
                 if w.person_of(sid) is .Some(user) {
                     let ws = match w.sessions.find(sid) { .Some(s) => s.workspace.clone(), .None => "" }
                     if w.session_enters(sid, user, ws) {
+                        picture = w.picture_url(ws)
                         let recent: Vec<Thread> = []
                         w.threads.rows.for_each({ _, t =>
                             if t.workspace == ws && w.is_listed(t) && !t.settled && !t.title.is_empty() { recent.push(t.clone()) }
@@ -86,7 +88,8 @@ pub fn phone_manifest(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
             ManifestIcon { src: "/web/app-512.png", sizes: "512x512", r#type: "image/png", purpose: "maskable" },
         ],
     }
-    http.Response.text(200, std.json.encode(m)).with_content_type("application/manifest+json").with_header("Cache-Control", "no-cache")
+    if !picture.is_empty() { m.icons = [ManifestIcon { src: picture, sizes: "any", r#type: "image/svg+xml", purpose: "any" }] }
+    http.Response.text(200, std.json.encode(m)).with_content_type("application/manifest+json").with_header("Cache-Control", "private, no-cache")
 }
 
 /// Resolves a deep link (`web+noe://...`, `t3code://...`, or same-origin `https://...`) to a safe internal Noe path.

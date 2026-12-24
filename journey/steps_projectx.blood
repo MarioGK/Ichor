@@ -15,12 +15,17 @@ pub fn projectx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.proves("t3.projects.empty-state")
     b.open("${w.origin}/fleet")?
     b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.wait_for("colored workspace initials without a repository", "document.querySelector('#side .workspace-picture.letters[class*=pc-]')?.textContent === 'MA'")?
+    b.proves("noe.picture.letters")
     px_folder(mut b, w)?
 }
 
 /// What follows needs only the projects of the first feature, so each one runs also when another failed.
 pub fn projectx_more(mut b: Browser, mut w: World, name: str) needs { Drive } fails { Fault } {
     match name {
+        "Workspace pictures" => px_pictures(mut b, w)?
+        "Organization picture" => px_org_picture(mut b, w)?
+        "Local brand pictures" => px_brands(mut b, w)?
         "Icons of projects" => px_icons(mut b, w)?
         "Settings of projects" => px_layers(mut b, w)?
         "The file in the repository" => px_file(mut b, w)?
@@ -29,7 +34,7 @@ pub fn projectx_more(mut b: Browser, mut w: World, name: str) needs { Drive } fa
         "The work in a project" => px_work(mut b, w)?
         "Cloning projects" => px_clones(mut b, w)?
         "Git addresses" => px_addresses(mut b, w)?
-        "Clone protocols" => px_protocol(mut b, w)?
+        "Clone protocols" => px_protocol(mut b, mut w)?
         "Project lookup" => px_lookup(mut b, w)?
         "Project forge" => px_forge(mut b, w)?
         "Project tools" => px_model_tools(mut b, w)?
@@ -48,7 +53,7 @@ pub fn projectx_more(mut b: Browser, mut w: World, name: str) needs { Drive } fa
     }
 }
 pub fn projectx_features() -> Vec<str> {
-    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Project submodules", "Project layout commands", "Cloning projects", "Project lookup", "Clone protocols", "Scratch projects", "Project tools", "Named repositories", "Git addresses", "Recover a project", "Agent access in projects", "Project checks", "Publish completed turns", "Project forge", "Project commands", "Imported projects", "Projects on two servers"]
+    ["Workspace pictures", "Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Project submodules", "Project layout commands", "Cloning projects", "Project lookup", "Clone protocols", "Scratch projects", "Project tools", "Named repositories", "Git addresses", "Recover a project", "Agent access in projects", "Project checks", "Publish completed turns", "Project forge", "Project commands", "Imported projects", "Projects on two servers", "Organization picture", "Local brand pictures"]
 }
 
 pub fn px_sh(w: World, script: str) -> str needs { Drive } fails { Fault } {
@@ -398,26 +403,18 @@ priv fn px_file(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv fn px_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let order = "[...document.querySelectorAll('#side [data-c=\"side.project\"] .name')].map(e => e.textContent.trim()).join(' ')"
     let list = "[...document.querySelectorAll('[data-c=\"project.open\"] b')].map(e => e.textContent.trim()).join(' ')"
-    b.step("Pin a project")?
-    b.open("${w.origin}/settings/projects")?
-    b.pick("projects.pin", "Shop", .Any)?
-    b.wait_for("the pinned one on top", "$order.split(' ')[0] === 'Shop'")?
-    b.pick("projects.pin", "Shop", .Any)?
-    b.pick("projects.pin", "Boat", .Any)?
-    b.wait_for("the other one on top", "$order.split(' ')[0] === 'Boat'")?
+    b.step("Search for a project by name and by path")?
     b.open("${w.origin}/p")?
     b.wait_for("the list in the same order", "$list === $order")?
     b.look("project-list")?
     b.press("Control+k")?
     b.fill("palette.search", "@")?
-    b.wait_for("the pinned one first in the palette", "document.querySelector('#matches [data-c=\"palette.project\"] .name')?.textContent === 'Boat'")?
+    b.wait_for("the project in the palette", "[...document.querySelectorAll('#matches [data-c=\"palette.project\"] .name')].some(e=>e.textContent === 'Boat')")?
     b.fill("palette.search", "code/shop")?
     b.wait_for("a project by its path", "document.querySelector('#matches [data-c=\"palette.project\"] .name')?.textContent === 'Shop'")?
     b.fill("palette.search", "new thread in shop")?
     b.pick("palette.new-in", "New thread in Shop", .Page("/p/pr_"))?
     b.see("Shop", ".bar")?
-    b.wait_for("the pinned project is also first in the picker", "document.querySelector('[data-c=\"new.project-switch\"] option:nth-child(2)')?.textContent === 'Boat'")?
-    b.proves("t3.projects.pin")
     b.proves("t3.projects.search-palette")
     b.proves("t3.projects.list")
 

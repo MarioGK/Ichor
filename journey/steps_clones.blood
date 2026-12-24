@@ -114,9 +114,27 @@ pub fn px_lookup(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.projects.clone-from-forge")
 }
 
-pub fn px_protocol(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+pub fn px_protocol(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    // OpenSSH looks up the OS account directory even with a temporary HOME. Give the
+    // real client an empty configuration and no keys for this sign-in rejection.
+    w.stop_workers()?
+    let kept = w.worker_env.clone()
+    w.worker_env.push("GIT_SSH_COMMAND=ssh -F /dev/null -o IdentityAgent=none -o IdentityFile=none -o BatchMode=yes -o UserKnownHostsFile=${w.folder}/workers/known_hosts -o StrictHostKeyChecking=accept-new")
+    w.start_workers()?
+    let result = try px_protocol_isolated(mut b, w)
+    w.stop_workers()?
+    w.worker_env = kept
+    w.start_workers()?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("the worker to reconnect", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    result?
+}
+
+priv fn px_protocol_isolated(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let code = "${w.folder}/code"
     b.step("Choose the connection of a clone")?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("the worker using its isolated SSH configuration", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.open("${w.origin}/p?add=clone")?
     b.fill("clone.address", "https://github.com/octocat/Hello-World.git")?
     b.choose("clone.way", "SSH")?
@@ -124,11 +142,26 @@ pub fn px_protocol(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("clone.save", .Page("/p/pr_"))?
     // The home of this server has no key for GitHub, and an explicit choice never tries the other way.
     b.see("The clone did not work", ".clone-card")?
+    b.see("Permission denied", ".clone-card")?
     let _ = px_sh(w, "test ! -e code/by-ssh")?
     b.click_for("clone.remove", .Page("/p"))?
     px_clone(mut b, w, "git@github.com:octocat/Hello-World.git", "$code/by-itself")?
     b.see("Cloned into", ".clone-done")?
     let _ = px_sh(w, "test \"$$(git -C code/by-itself remote get-url origin)\" = https://github.com/octocat/Hello-World.git")?
+    // GitHub asks for a login for an unknown repository. With no sign-in the
+    // automatic retry reaches the real SSH server, which refuses the empty key list.
+    let absent = "https://github.com/octocat/noe-journey-${brain.random_hex(12)}.git"
+    b.open("${w.origin}/p?add=clone")?
+    b.fill("clone.address", absent)?
+    b.choose("clone.way", "HTTPS")?
+    b.fill("clone.to", "$code/https-only")?
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    b.see("terminal prompts disabled", ".clone-card")?
+    b.click_for("clone.remove", .Page("/p"))?
+    px_clone(mut b, w, absent, "$code/https-first")?
+    b.see("Permission denied", ".clone-card")?
+    b.click_for("clone.remove", .Page("/p"))?
+    let _ = px_sh(w, "test ! -e code/https-only; test ! -e code/https-first")?
     b.proves("t3.projects.clone-protocol")
 }
 

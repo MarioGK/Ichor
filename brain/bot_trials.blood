@@ -70,7 +70,7 @@ priv fn World.trial_side(w: World, mut h: http.HtmlBuf, t: Thread) {
     let c = w.trial_cost(t.id)
     kit.card(mut h, "", "")
     kit.div(mut h, "line")
-    if w.bots.find(t.bot) is .Some(b) { draw_picture(mut h, b) }
+    w.picture(mut h, .Bot(t.bot.clone()), "bot-picture")
     kit.elem(mut h, "b", [("class", "grow"), ("translate", "no")], w.name_from(t.bot))
     // A person reads the results here, so a new answer is no news.
     let over = t.state == .Idle

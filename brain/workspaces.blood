@@ -116,6 +116,7 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
         "menu" | "card" => match id { "t" | "msg" | "file" | "filelink" | "link" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "p" => w.workspace_of_project(next), "g" => w.workspace_of_group(next), _ => .None }
         "b" => w.workspace_of_bot(id)
         "p" | "icon" | "git-base" => w.workspace_of_project(id)
+        "picture" => .Some(workspace_id(id))
         "agents" => if id.is_empty() { .None } else { w.workspace_of_thread(id) }
         "m" => if id == "playbooks" { match w.playbooks.find(next) { .Some(p) => .Some(p.workspace.clone()), .None => .None } } else { w.workspace_of_mission(id) }
         "routines" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
@@ -202,7 +203,7 @@ pub fn World.settle_workspace(mut w: World, mut q: Req, shown: str, page: bool, 
         }
     }
     let first = q.at(0)
-    if page && !early && first != "image" && first != "icon" && first != "page" && first != "raw" && first != "export" && q.workspace != kept {
+    if page && !early && first != "image" && first != "icon" && first != "picture" && first != "page" && first != "raw" && first != "export" && q.workspace != kept {
         let to = q.workspace.clone()
         let _ = w.sessions.edit(q.session, { mut s => s.workspace = to.clone() })
     }
@@ -295,7 +296,7 @@ pub fn World.side_workspace(w: World, mut h: http.HtmlBuf, workspace: str) {
         ("type", "button"), ("class", "item workspace-switch"), ("data-c", "side.workspace"), ("popovertarget", "workspace-menu"),
         ("title", "Switch workspace"),
     ])
-    kit.elem(mut h, "span", [("class", "workspace-mark"), ("aria-hidden", "true")], workspace_letter(w.workspace_name(workspace)))
+    w.picture(mut h, .Workspace(workspace.clone()), "workspace-mark")
     kit.elem(mut h, "span", [("class", "name grow"), ("translate", "no")], w.workspace_name(workspace))
     kit.icon(mut h, "down")
     kit.close(mut h, "button")
@@ -304,19 +305,17 @@ pub fn World.side_workspace(w: World, mut h: http.HtmlBuf, workspace: str) {
     kit.end(mut h)
 }
 
-priv fn workspace_letter(name: str) -> str {
-    let end: u64 = 1
-    while end < name.len() && !name.is_char_boundary(end) { end += 1 }
-    name[0..std.num.min(end, name.len())].clone()
-}
-
 priv fn World.workspace_list(w: World, q: Req) -> str {
     let h = http.HtmlBuf.new()
     // The menu can be drawn again while this is open.
     kit.open(mut h, "div", [("id", "workspace-list"), ("data-ignore-morph", "")])
     for id in w.workspace_ids() {
         if !w.may_enter(q.user, id) { continue }
-        kit.button(mut h, "workspace.open", w.workspace_name(id), if id == q.workspace { "check" } else { "" }, .Item, .Post("/settings/workspaces/${workspace_key(id)}/open"))
+        kit.open(mut h, "button", [("type", "button"), ("class", "item"), ("data-c", "workspace.open"), ("data-on:click", "@post('/settings/workspaces/${workspace_key(id)}/open')")])
+        w.picture(mut h, .Workspace(id.clone()))
+        kit.elem(mut h, "span", [("class", "grow"), ("translate", "no")], w.workspace_name(id))
+        if id == q.workspace { kit.icon(mut h, "check") }
+        kit.close(mut h, "button")
     }
     kit.button(mut h, "workspace.manage", "Manage workspaces", "gear", .Item, .Go("/settings/workspaces"))
     kit.end(mut h)
@@ -343,10 +342,12 @@ pub fn World.workspaces_page(w: World, q: Req) -> Page {
         kit.card(mut h, "", "")
         post_form(mut h, "/settings/workspaces/$key/rename")
         kit.div(mut h, "line")
+        w.picture(mut h, .Workspace(id.clone()), "large workspace-preview")
         kit.open(mut h, "input", [("name", "name"), ("required", ""), ("maxlength", "60"), ("data-c", "workspaces.name"), ("aria-label", "Name"), ("value", w.workspace_name(id)), ("class", "grow")])
         if all { kit.button(mut h, "workspaces.rename", "Rename", "", .Plain, .Submit) }
         kit.end(mut h)
         h.raw("</form>")
+        if all { w.picture_settings(mut h, id) }
         kit.div(mut h, "line")
         let (bots, projects): (u64, u64) = (0, 0)
         w.bots.rows.for_each({ _, b => if b.workspace == id && !b.archived { bots += 1 } })
@@ -406,6 +407,7 @@ pub fn World.workspaces_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     if key != FIRST && !w.workspaces.has(id) { return .Missing }
     match q.at(3) {
+        "picture" => return w.save_picture(q, id)
         "rename" => {
             let name = short(q.field("name").trim(), 60)
             if name.is_empty() { return .Say("A workspace needs a name.") }

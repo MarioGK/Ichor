@@ -93,7 +93,7 @@ pub enum ProjectWork {
     /// The folders in a folder of the server. `~` is the home of its user, and empty begins there. The answer is `Browsed`.
     Browse { path: str = "", create: bool = false },
     /// The answer is `ProjectFacts`. `icon` is the file that a person chose, and `have` the hash of the icon that is known.
-    Facts { at: ProjectAt, icon: str = "", have: str = "" },
+    Facts { at: ProjectAt, icon: str = "", have: str = "", known: Vec<str> = [], org: str = "" },
     /// Files that can be an icon and have `search` in their path. The answer is `Vec<str>`.
     Images { at: ProjectAt, search: str = "" },
     /// The answer is `SuiteState`. The place says which folder.
@@ -205,6 +205,9 @@ pub struct ProjectRepo {
 
 @derive(std.Json, std.Eq)
 pub struct ProjectIcon {
+    pub repo: str = "",
+    pub score: u64 = 0,
+    pub on_dark: bool = false,
     /// The file in the project. Empty when there is none.
     pub path: str = "",
     pub mime: str = "",
@@ -225,6 +228,8 @@ pub struct ProjectFacts {
     pub text: str = "",
     pub wrong: str = "",
     pub icon: ProjectIcon = ProjectIcon {},
+    pub pictures: Vec<ProjectIcon> = [],
+    pub org: str = "",
     pub repos: Vec<ProjectRepo> = [],
 }
 

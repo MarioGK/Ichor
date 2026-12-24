@@ -275,12 +275,12 @@ old.projects.create	proven	Create a project	Name, short name for the address, on
 old.projects.icon	proven	Icon of a project	Takes the icon of the web page from the repository, else the first letters in a color.
 old.projects.late-message	proven	A message during publishing is not lost	It starts the next turn, also after a crash.
 old.projects.local-folder	proven	Project from a folder on the server	A folder of the host is copied once, with files that are not committed.
-old.projects.multi-repo	open	Several repositories in one project	Each with a short name, address and branch; one is the main one. Bots and workers see all.
+old.projects.multi-repo	proven	Several repositories in one project	Each with a short name, address and branch; one is the main one. Bots and workers see all.
 old.projects.publish	proven	A project that publishes itself	An owner's turn commits all edits on top of the newest main and pushes. Conflicts come back as marks to solve. Never a forced push; tries again when main moved.
 old.projects.publish-secrets	proven	Refuse to publish keys	Edits that contain a secret of the workspace are refused.
 old.projects.publish-setting	proven	Allow publishing per project and server	Both the coordinator and the server must name the project.
 old.projects.reuse-repo	proven	Take repositories from another project	The form offers the repositories of a chosen project.
-old.projects.state	open	State of a project in the menu	Working, waiting or failed, and how many requests are open.
+old.projects.state	proven	State of a project in the menu	Working, waiting or failed, and how many requests are open.
 old.providers.antigravity	open	Sign in to Antigravity	Google sign-in with code or address.
 old.providers.api-keys	open	API keys of five model services	Key with link to where it is made; the check lists the models without a model call.
 old.providers.balance	open	Choose how accounts share the work	By quota, in turn, or fill the first; with priority and weight 1 to 100 for each account.
@@ -1272,7 +1272,7 @@ t3.previews.rtf	proven	Rich text documents	RTF as text, up to 500 pages.
 t3.previews.sqlite	proven	SQLite databases	Tables with pages of rows, 50 columns, 100 tables, read only.
 t3.previews.svg	proven	SVG as a picture	Shown as an image without running scripts, source on a button.
 t3.previews.table	proven	CSV and TSV as table	Fast table with all rows, source on a button.
-t3.project-settings.agent-access	open	Browser and device access per project	Agents may use the browser or devices: default for all and override for each project; counts from the next session.
+t3.project-settings.agent-access	proven	Browser and device access per project	Agents may use the browser or devices: default for all and override for each project; counts from the next session.
 t3.project-settings.auto-pull	proven	Keep default branch current	'Automatically pull' fast-forwards clean checkouts of the default branch from their upstream; skipped with local changes, untracked files, local commits, another branch or no upstream.
 t3.project-settings.default-model	open	Default model for each project	New threads of a project start with its own model and effort; a fallback model is used when the provider has no quota left.
 t3.project-settings.default-permissions	proven	Default permission mode for each project	New threads start with the permission mode of the project.
@@ -1285,7 +1285,7 @@ t3.project-settings.icon-monogram	proven	Generated letters as icon	Without an ic
 t3.project-settings.inheritance-view	proven	See where a setting comes from	A layers icon beside a setting shows its chain and the projects that override it, jumps to them, and 'Reset all' removes the overrides. 'Mixed' shows where machines differ.
 t3.project-settings.override-scope	proven	Project overrides for settings	A selector chooses all machines, one machine or one project. A project can override a setting without changing the default. Order: project, environment, t3.json, built in. 'Inherit' goes back.
 t3.project-settings.per-project-mcp-skills	proven	MCP servers and skills for each project	A project can add, replace or switch off MCP servers and hide skills.
-t3.project-settings.providers	open	Switch providers for one project	A provider can be on or off for one project; running turns finish and no new ones start.
+t3.project-settings.providers	proven	Switch providers for one project	A provider can be on or off for one project; running turns finish and no new ones start.
 t3.project-settings.repositories-page	proven	Repositories of a project	Settings show every repository and folder of the project with state git, plain or missing, and add or remove folders.
 t3.project-settings.source-control-account	proven	Account of the forge for each project	A project can choose which signed-in GitHub login is used for its repository; it wins over owner, host and active login.
 t3.projects.add-local-folder	proven	Add an existing folder as project	Browse the folders of a machine (or type a path such as ~/projects/app) and register one as project. A folder that is registered already is refused, an archived one is brought back. A folder that is no Git repository is allowed. Relative paths need an active project.
@@ -1301,10 +1301,10 @@ t3.projects.clone-from-url	proven	Add a project by Git address	Paste a clone add
 t3.projects.clone-protocol	open	Clone over SSH or HTTPS	Protocol auto, ssh or https. With auto, a rejected SSH sign-in falls back to HTTPS and a failed GitHub HTTPS sign-in to SSH; an explicit choice or an address with a sign-in never falls back.
 t3.projects.clone-subfolder	proven	Open a subfolder of a clone	A clone can name a folder below the root of the repository, which becomes the project folder.
 t3.projects.copy-ignored-files	proven	Copy ignored files to a machine	When a project is added to another machine, files that Git ignores, such as .env, can be chosen (search, all, none; up to 200 are offered, folders ignored as a whole are left out) and are copied after the clone.
-t3.projects.delete	open	Delete a project	Removes the project from the app; the folder on disk stays. With threads it asks and says how many; it is refused when a thread was added or changed after the question.
+t3.projects.delete	proven	Delete a project	Removes the project from the app; the folder on disk stays. With threads it asks and says how many; it is refused when a thread was added or changed after the question.
 t3.projects.edit-basics	proven	Change name of a project	The name can be changed at any time and changes everywhere at once.
 t3.projects.empty-state	proven	First screen without projects	Without projects the app shows 'What should we work on?' with Add project and Start without a project.
-t3.projects.folder-missing	open	Recover when the project folder is gone	When a turn fails because its folder is missing, sending pauses and the thread offers: Check again, Change project folder, Choose folder (for this thread) or Continue without project.
+t3.projects.folder-missing	proven	Recover when the project folder is gone	When a turn fails because its folder is missing, sending pauses and the thread offers: Check again, Change project folder, Choose folder (for this thread) or Continue without project.
 t3.projects.from-thread	proven	Turn a scratch folder into a project	'Turn into project' in the menu of a thread without project makes its folder a project in place.
 t3.projects.git-init	proven	Initialize Git in a folder	A project or scratch folder without a repository offers 'Initialize Git'.
 t3.projects.grouping	proven	Group checkouts of one repository	Checkouts of the same repository on several machines appear as one project; mode repository, repository path or separate, with an override for each checkout.
@@ -1989,3 +1989,11 @@ t3.worktrees.start-from-origin	open	Start from the newest remote state	Fetches a
 t3.worktrees.status-tool	open	Agent asks about its worktree	t3_worktree_status gives path, branch and project root; t3_worktree_list lists branches with their folders.
 t3.worktrees.subfolder-project	open	Projects inside another repository	A folder inside a repository that is not committed to it cannot start a worktree; the message names the root of that repository.
 t3.worktrees.submodules	open	Submodules in new worktrees	Recursive by default, top level only, or skip; by environment, project or t3.json.
+noe.picture.letters	open	Initials without a picture	A workspace without a picture or an organization avatar uses colored letters from its name.
+noe.picture.discovery	open	Find repository pictures	The worker finds logos, favicons, app icons and local images named in README, package metadata, web manifests and t3.json. Badges, screenshots, dependencies and unsafe files stay out.
+noe.picture.ranking	open	Compare pictures across repositories	Each repository keeps its own picture. A square project-named vector logo beats wide logos and favicons across the workspace.
+noe.picture.choose	open	Choose a workspace picture	The workspace settings offer other repository images, upload and automatic selection. A selection survives a reload and leaves the repository pictures alone.
+noe.picture.refresh	open	Follow edits to picture files	A worker picks up a changed image without another commit or an explicit refresh and the menu gets the new version.
+noe.picture.app	open	Use the picture for the installed app	The authenticated web manifest names the current workspace picture and the browser loads a fixed 192 pixel square image.
+noe.picture.bot	open	Shared workspace and bot picture	The bot card and the workspace use the same picture.
+noe.picture.organization	open	Use the GitHub organization picture	A repository with no logo or icon uses its GitHub organization avatar when available.

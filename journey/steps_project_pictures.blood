@@ -1,0 +1,99 @@
+/// Exercise the worker, the stored candidates and the browser, including an uncommitted edit.
+namespace journey
+
+priv fn picture_fixture(w: World, name: str, color: str, width: u64 = 96) needs { Drive } fails { Fault } {
+    w.write("code/fleet/$name.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $width 96\"><rect width=\"$width\" height=\"96\" fill=\"$color\"/></svg>")?
+}
+
+priv fn picture_picker(mut b: Browser) needs { Drive } fails { Fault } {
+    if b.words_of("String(document.querySelector('.picture-picker')?.open)")? != "true" { b.click("picture.open")? }
+    b.wait_for("picture choices", "document.querySelector('.picture-picker[open] .picture-choice')")?
+}
+
+pub fn px_pictures(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Rank the pictures in two repositories and ignore badges, screenshots and unsafe files")?
+    let _ = px_sh(w, "mkdir -p code/fleet/marine/vendor code/fleet/radio; for r in marine radio; do git init -q -b main code/fleet/$$r; done")?
+    for (path, color) in [("marine/marine-logo", "navy"), ("marine/favicon", "orange"), ("marine/app-icon", "red"), ("marine/flag", "teal"), ("marine/whale", "purple"), ("marine/buoy", "green"), ("radio/antenna", "cyan"), ("marine/vendor/logo", "white"), ("marine/screenshot-logo", "pink"), ("marine/logo-badge", "brown")] { picture_fixture(w, path, color)? }
+    picture_fixture(w, "marine/marine-logo-wide", "gold", 384)?
+    w.write("code/fleet/marine/logo-broken.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>throw Error('unsafe')</script></svg>")?
+    w.write("code/fleet/marine/README.md", "![Logo](flag.svg)\n")?
+    w.write("code/fleet/marine/site.webmanifest", "{\"icons\":[{\"src\":\"whale.svg\"}]}")?
+    w.write("code/fleet/marine/package.json", "{\"icon\":\"buoy.svg\"}")?
+    w.write("code/fleet/radio/t3.json", "{\"iconPath\":\"antenna.svg\"}")?
+    let _ = px_sh(w, "for r in marine radio; do git -C code/fleet/$$r add -A; git -C code/fleet/$$r commit -qm Pictures; done")?
+    px_browse(mut b, w, "${w.folder}/code/fleet")?
+    b.click_for("folder.save", .Page("/p/pr_"))?
+    b.click_for("project.settings", .Page("/settings"))?
+    let project = b.where()?
+    let own = "[...document.querySelectorAll('.repo-row img')].map(e => e.dataset.file)"
+    b.wait_for("each checkout has its own icon", "${own}.includes('marine-logo.svg') && ${own}.includes('antenna.svg')")?
+    b.open("${w.origin}/settings/workspaces")?
+    picture_picker(mut b)?
+    for path in ["marine-logo.svg", "marine-logo-wide.svg", "app-icon.svg", "favicon.svg", "whale.svg", "buoy.svg", "flag.svg", "antenna.svg"] { b.see(path, ".picture-picker")? }
+    for path in ["vendor/", "badge", "screenshot", "broken"] { b.gone(path, ".picture-picker")? }
+    b.proves("noe.picture.discovery")
+    let active = "document.querySelector('.picture-choice[aria-pressed=true]')"
+    let preview = "document.querySelector('.workspace-preview')"
+    let menu = "document.querySelector('#side img.workspace-picture')"
+    b.wait_for("the project file wins over automatic logos", "$active?.textContent.includes('antenna.svg') && $menu?.src === $preview.src")?
+    b.look("workspace-pictures")?
+    let auto = b.words_of("$preview.src")?
+    b.step("Choose another candidate, upload an image and return to automatic")?
+    b.pick("picture.use", "whale.svg", .Sends("/picture/"))?
+    b.wait_for("the manifest image in the menu", "$menu?.src !== ${quoted(auto)} && $menu?.src === $preview?.src")?
+    b.open("${w.origin}/settings/workspaces")?
+    picture_picker(mut b)?
+    b.wait_for("the saved selection", "$active?.textContent.includes('whale.svg')")?
+    w.write("own-workspace.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\"><circle cx=\"24\" cy=\"24\" r=\"23\" fill=\"blue\"/></svg>")?
+    b.attach("picture.upload", ["${w.folder}/own-workspace.svg"])?
+    b.wait_for("the uploaded picture", "document.querySelector('.picture-picker')?.textContent.includes('Using your upload') && $preview?.complete && $preview.naturalWidth === 192 && $preview.naturalHeight === 192 && $menu?.src === $preview.src")?
+    b.open(project)?
+    b.wait_for("the repository pictures stayed independent", "${own}.includes('marine-logo.svg') && ${own}.includes('antenna.svg')")?
+    b.open("${w.origin}/settings/workspaces")?
+    picture_picker(mut b)?
+    b.click_for("picture.auto", .Sends("/picture/auto"))?
+    b.wait_for("automatic selection restored", "$preview?.src === ${quoted(auto)} && $menu?.src === $preview.src")?
+    b.proves("noe.picture.choose")
+    b.step("Install with the selected picture")?
+    b.wait_for("a 192 pixel app icon matching the current picture", "fetch('/web/app.webmanifest').then(r=>r.json()).then(m=>m.icons.some(i=>i.src===$preview.getAttribute('src') && i.type==='image/svg+xml') && $preview.naturalWidth===192 && $preview.naturalHeight===192)")?
+    b.proves("noe.picture.app")
+    b.step("Rediscover changed files while the page stays open")?
+    let usual = b.patience_ms
+    b.patience_ms = 75_000
+    defer { b.patience_ms = usual }
+    let _ = px_sh(w, "rm code/fleet/radio/t3.json")?
+    b.wait_for("a new automatic winner", "$menu?.complete && $menu.src !== ${quoted(auto)}")?
+    b.open("${w.origin}/settings/workspaces")?
+    picture_picker(mut b)?
+    b.wait_for("the square named logo beats the wide logo and the favicon", "$active?.textContent.includes('marine-logo.svg') && $menu.src === $preview.src")?
+    b.proves("noe.picture.ranking")
+    let before = b.words_of("$menu.src")?
+    picture_fixture(w, "marine/marine-logo", "coral")?
+    b.wait_for("the changed logo without a page reload", "$menu?.src !== ${quoted(before)} && $menu?.naturalWidth === 192")?
+    b.proves("noe.picture.refresh")
+}
+
+pub fn px_org_picture(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Use a public GitHub organization avatar when its checkout has no icon")?
+    let _ = px_sh(w, "git init -q -b main code/empty-brand; git -C code/empty-brand remote add origin https://github.com/github/gitignore.git")?
+    px_browse(mut b, w, "${w.folder}/code/empty-brand")?
+    b.click_for("folder.save", .Page("/p/pr_"))?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.wait_for("worker facts", "document.querySelector('#project-facts .repo-row')")?
+    if b.words_of("document.querySelector('.repo-row img')?.dataset.file ?? ''")? != "GitHub · github" { fail Fault.Missing("The worker did not obtain a GitHub organization picture.") }
+    b.wait_for("the organization avatar", "document.querySelector('.repo-row img')?.naturalWidth === 192")?
+    b.proves("noe.picture.organization")
+}
+
+/// Optional read-only copies of real brand assets supplied for a local run.
+pub fn px_brands(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let .Some(root) = std.sys.Env.var_non_empty("NOE_TEST_PROJECT_PICTURES") else { return }
+    for (name, image) in [("bryta", "docs/brand/logo_B_amarelo.svg"), ("TerraScale", "logo-icon-blue.svg")] {
+        b.step("Find $image in $name")?
+        px_browse(mut b, w, "$root/$name")?
+        b.click_for("folder.save", .Page("/p/pr_"))?
+        b.click_for("project.settings", .Page("/settings"))?
+        b.wait_for("the selected $name image", "document.querySelector('.repo-row img[data-file=\"$image\"]')?.naturalWidth === 192")?
+        b.look("project-brand-$name")?
+    }
+}

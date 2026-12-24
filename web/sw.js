@@ -97,7 +97,7 @@ addEventListener('push', event => event.waitUntil((async () => {
     body: notice.body,
     tag,
     renotify: true,
-    icon: '/web/app-192.png',
+    icon: notice.icon || '/web/app-192.png',
     badge: '/web/badge-96.png',
     data: { url: notice.url, thread: notice.thread || '', tag },
   }

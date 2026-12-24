@@ -131,6 +131,13 @@
     close.setAttribute('aria-label', 'Dismiss')
     close.textContent = '×'
     close.onclick = () => note.remove()
+    if (ev.icon) {
+      const icon = new Image()
+      icon.alt = ''
+      icon.className = 'picon large'
+      icon.src = ev.icon
+      note.append(icon)
+    }
     note.append(body, open, close)
     box.append(note)
   }
@@ -142,7 +149,7 @@
       body: ev.text || '',
       tag,
       renotify: true,
-      icon: '/web/app-192.png',
+      icon: ev.icon || '/web/app-192.png',
       badge: '/web/badge-96.png',
       data: { url: ev.url || '/activity', thread: ev.thread || '', tag },
     }
@@ -312,7 +319,7 @@
 
   // --- The tab and app badge ---
 
-  let icon, shown = '', badged = -1
+  let shown = '', badged = -1
   function count() {
     const mark = document.getElementById('activity-mark')
     const state = document.getElementById('notify-state')
@@ -329,17 +336,24 @@
       else navigator.clearAppBadge?.().catch(() => {})
     }
     const color = failed ? '#f7655f' : all ? '#3ecf8e' : ''
-    if (color === shown) return
-    shown = color
-    draw(color)
+    const key = document.body?.dataset.workspace
+    const picture = key && document.querySelector(`#side img[data-picture="${CSS.escape(key)}"]`)?.getAttribute('src')
+    const version = `${picture || ''}:${color}`
+    if (version === shown) return
+    shown = version
+    draw(color, picture, version)
   }
-  async function draw(color) {
+  async function draw(color, picture, version) {
     const link = document.querySelector('link[rel="icon"]')
     if (!link) return
-    if (!color) { link.href = '/web/icon.svg'; return }
-    icon ??= await fetch('/web/icon.svg').then(r => r.text()).catch(() => undefined)
-    if (!icon || color !== shown) return
-    const dot = `<circle cx="396" cy="116" r="104" fill="${color}" stroke="#000" stroke-width="32"/></svg>`
+    const touch = document.querySelector('link[rel="apple-touch-icon"]')
+    if (touch) touch.href = picture || '/web/app-192.png'
+    const src = picture || '/web/icon.svg'
+    if (!color) { link.href = src; return }
+    const icon = await fetch(src).then(r => r.ok && r.text()).catch(() => undefined)
+    if (!icon || version !== shown) return
+    const size = picture ? 'cx="148" cy="44" r="39"' : 'cx="396" cy="116" r="104"'
+    const dot = `<circle ${size} fill="${color}" stroke="#000" stroke-width="${picture ? 12 : 32}"/></svg>`
     link.href = 'data:image/svg+xml,' + encodeURIComponent(icon.replace('</svg>', dot))
   }
   // A tab in the background has slow clocks, so changes are not left to them.

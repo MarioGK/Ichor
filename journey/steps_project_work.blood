@@ -143,6 +143,7 @@ pub fn px_publish(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     if tree.is_empty() { fail Fault.Wrong("The worker did not write the first file") }
     let _ = px_sh(w, "! git -C code/publish.git cat-file -e main:unpublished.txt 2>/dev/null")?
     px_say(mut b, model, "Call Noe's repo_status tool with wait false. Do not run Git yourself. Reply only STATUSDONE.", "STATUSDONE")?
+    if b.controls()?.contains("thread.end") { b.click("thread.end")?; b.wait_for("the scroll button to leave the tool group", "document.querySelector('#to-end').hidden")? }
     open_work(mut b)?
     b.wait_for("unpublished edits and no public checks for this local repository", "[...document.querySelectorAll('#turns details')].some(e => e.textContent.includes('Local edits:') && e.textContent.includes('unpublished.txt') && e.textContent.includes('CI and deployment unavailable'))")?
     b.open("$project/settings")?

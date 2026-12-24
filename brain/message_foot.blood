@@ -22,7 +22,8 @@ pub fn World.draw_sender(w: World, mut h: http.HtmlBuf, i: Item) -> bool {
     let place = if w.bots.has(i.from) { "/b/${i.from}" } else { first_place(i.text) }
     kit.open(mut h, "details", [("class", "sender"), ("data-preserve-attr", "open")])
     kit.open(mut h, "summary", [("data-c", "message.sender")])
-    kit.icon(mut h, if i.author == .Bot { "bot/violet" } else if place.starts_with("/m/") { "flag/orange" } else if i.text.starts_with("The routine") { "clock/teal" } else { "bolt/slate" })
+    if i.author == .Bot && w.bots.has(i.from) { w.picture(mut h, .Bot(i.from.clone())) }
+    else { kit.icon(mut h, if place.starts_with("/m/") { "flag/orange" } else if i.text.starts_with("The routine") { "clock/teal" } else { "bolt/slate" }) }
     let name = if i.author == .Noe && i.from.is_empty() { if place.starts_with("/m/") { "Mission" } else if i.text.starts_with("The routine") { "Routine" } else { "Noe" } } else { w.name_from(i.from) }
     kit.elem(mut h, "b", [], name)
     kit.elem(mut h, "span", [("class", "grow")], short(one_line(reading_words(i.text.trim().clone())), 160))

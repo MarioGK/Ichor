@@ -484,9 +484,9 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             let own = http.Response.bytes(200, f.bytes.clone()).with_content_type(f.mime)
             return .Reply(if f.framed { own.with_header("Content-Security-Policy", kit.frame_csp()) } else { own })
         }
-        if first == "icon" {
+        if first == "icon" || first == "picture" {
             let icon: Option<wire.ProjectIcon> = .None
-            world.with_mutex { mut w => icon = w.icon_image(second) }
+            world.with_mutex { mut w => icon = if first == "icon" { w.icon_image(second) } else { w.picture_image(q.workspace, q.at(2)) } }
             return .Reply(icon_response(icon))
         }
         if first == "page" {

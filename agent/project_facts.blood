@@ -92,16 +92,6 @@ priv fn walk_files(root: str, folder: str, deep: u64, mut out: Vec<str>) needs {
 
 // --- Icon ---
 
-/// Where projects have their icon, the best places first.
-priv const ICON_PLACES: [str; 26] = [
-    "favicon.svg", "favicon.ico", "favicon.png", "public/favicon.svg", "public/favicon.ico", "public/favicon.png", "web/public/favicon.svg", "web/public/favicon.ico",
-    "web/public/favicon.png", "app/favicon.ico", "app/favicon.png", "app/icon.svg", "app/icon.png", "app/icon.ico", "src/favicon.ico", "src/favicon.svg", "src/app/favicon.ico",
-    "src/app/icon.svg", "src/app/icon.png", "assets/icon.svg", "assets/icon.png", "assets/logo.svg", "assets/logo.png", ".idea/icon.svg", "Resources/AppIcon.icns", "AppIcon.icns",
-]
-/// Templates put these there, so what a page of the project names goes before them.
-priv const ICON_LAST: [str; 5] = ["web/favicon.png", "static/favicon.svg", "static/favicon.ico", "static/favicon.png", "src/lib/assets/favicon.svg"]
-priv const ICON_PAGES: [str; 8] = ["index.html", "public/index.html", "app/routes/__root.tsx", "src/routes/__root.tsx", "app/root.tsx", "src/root.tsx", "src/index.html", "web/index.html"]
-
 /// The kind of a picture by the end of its name. Empty for everything else.
 pub fn icon_mime(path: str) -> str {
     let low = std.text.lower(path)
@@ -121,7 +111,7 @@ priv fn icon_at(setup: Setup, t: ProjectTree, path: str) -> Option<wire.ProjectI
         bytes = png_of_icns(bytes)?
         mime = "image/png"
     }
-    if bytes.is_empty() { return .None }
+    if wire.picture_size(mime, bytes).is_none() { return .None }
     let data = std.enc.base64_str(bytes, .Standard)
     .Some(wire.ProjectIcon { path: path.clone(), mime, hash: digest(data)[0..16].clone(), data })
 }
@@ -137,30 +127,6 @@ priv fn png_of_icns(b: Vec<u8>) -> Option<Vec<u8>> {
         at += size
     }
     if best.is_empty() { .None } else { .Some(best) }
-}
-
-/// The icon of a project: the one that a person chose, the one that its file names, the usual places, and what its pages
-/// link to.
-priv fn find_icon(setup: Setup, t: ProjectTree, chosen: str, named: str) -> wire.ProjectIcon needs { std.sys.Process, std.sys.Fs } {
-    for path in [chosen.clone(), named.clone()] {
-        if path.is_empty() { continue }
-        let clean = if path.starts_with("./") { path[2..path.len()].clone() } else { path.clone() }
-        if icon_at(setup, t, clean) is .Some(i) { return i }
-    }
-    // One question to Git, and not one for each place.
-    let there: Set<str> = Set.new()
-    if !t.repo.is_empty() { for p in tree_paths(setup, t) { let _ = there.insert(p.clone()) } }
-    for path in ICON_PLACES { if t.repo.is_empty() || there.contains(path) { if icon_at(setup, t, path) is .Some(i) { return i } } }
-    for page in ICON_PAGES {
-        if !t.repo.is_empty() && !there.contains(page) { continue }
-        for link in icon_links(tree_text(setup, t, page, PROJECT_SOURCE_BYTES)) {
-            let folder = std.path.parent(page) ?? ""
-            let near = if folder.is_empty() || folder == "." { link.clone() } else { std.path.normalize("$folder/$link") }
-            for path in ["public/$link", link.clone(), near] { if icon_at(setup, t, path) is .Some(i) { return i } }
-        }
-    }
-    for path in ICON_LAST { if t.repo.is_empty() || there.contains(path) { if icon_at(setup, t, path) is .Some(i) { return i } } }
-    wire.ProjectIcon {}
 }
 
 /// The addresses in `<link rel="icon" href="...">` of a page, and in `{ rel: "icon", href: "..." }` of a script. Only
@@ -281,7 +247,7 @@ pub fn project_work(setup: Setup, place: wire.Place, work: wire.ProjectWork) -> 
         .PublishNow { thread, token, target, protected } => publish_now(setup, place, thread, token, target, protected)?
         .Repositories(plan) => prepare_repositories(setup, plan)?
         .Browse { path, create } => std.json.encode(browse(setup, path, create)?)
-        .Facts { at, icon, have } => std.json.encode(project_facts(setup, at, icon, have))
+        .Facts { at, icon, have, known, org } => std.json.encode(project_facts(setup, at, icon, have, known, org))
         .Images { at, search } => {
             let t = project_tree(setup, at) ?? fail Refused { text: "The project is not on this server yet." }
             let out: Vec<str> = []
@@ -325,7 +291,7 @@ pub fn project_work(setup: Setup, place: wire.Place, work: wire.ProjectWork) -> 
     }
 }
 
-priv fn project_facts(setup: Setup, at: wire.ProjectAt, chosen: str, have: str) -> wire.ProjectFacts needs { std.sys.Process, std.sys.Fs } {
+priv fn project_facts(setup: Setup, at: wire.ProjectAt, chosen: str, have: str, known: Vec<str>, org: str) -> wire.ProjectFacts needs { std.sys.Process, std.sys.Fs, http.Client } {
     let .Some(t) = project_tree(setup, at) else { return wire.ProjectFacts {} }
     let f = wire.ProjectFacts { there: true, repo: !t.repo.is_empty() || has("${t.folder}/.git"), branch: at.base.clone(), remote: without_login(at.url) }
     if !t.folder.is_empty() && f.repo {
@@ -344,9 +310,25 @@ priv fn project_facts(setup: Setup, at: wire.ProjectAt, chosen: str, have: str) 
     }
     let file = wire.read_project_file(f.file, f.text)
     let ignore = file.ignore.map { path => ignored_path(path) }
-    f.icon = find_icon(setup, t, chosen, file.icon)
-    if f.icon.hash == have { f.icon.data = "" }
     f.repos = if t.folder.is_empty() { [wire.ProjectRepo { branch: at.base.clone(), remote: f.remote.clone() }] } else { project_repos(setup, t.folder, at.more, ignore) }
+    let parts = (if t.folder.is_empty() { at.url } else { t.folder }).split("/")
+    f.pictures = scan_pictures(setup, t, parts[parts.len()-1].replace(".git", ""), file.icon, f.repos)
+    if f.pictures.is_empty() {
+        for r in f.repos {
+            f.org = picture_org(r.remote)
+            if !f.org.is_empty() { break }
+        }
+        if !f.org.is_empty() && f.org != org {
+            let avatar = organization_picture(f.org)
+            if !avatar.data.is_empty() { f.pictures.push(avatar) }
+        }
+    }
+    if !chosen.is_empty() { f.icon = icon_at(setup, t, chosen) ?? wire.ProjectIcon {} }
+    if f.icon.data.is_empty() { f.icon = f.pictures.get_cloned(0) ?? wire.ProjectIcon {} }
+    if f.icon.hash == have { f.icon.data = "" }
+    for i in 0..f.pictures.len() {
+        if known.contains(f.pictures[i].hash) || f.pictures[i].hash == f.icon.hash { f.pictures[i].data = "" }
+    }
     f
 }
 
