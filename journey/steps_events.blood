@@ -456,9 +456,7 @@ priv fn event_bot_steps(mut b: Browser, w: World, github: Sender) needs { Drive 
     b.open(w.origin)?
     release_servers(mut b)?
     let model = flow_model(mut b,w,true)?
-    workspace_model(mut b,w,model)?
-    let _ = b.call_god(w, "Pilot", "Watch the harbor for a test.")?
-    wait_long(mut b, "the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    quest_home(mut b,w,"Pilot","Watch the harbor for a test.",model)?
     b.open(w.god_page("Pilot")?)?
     b.choose("bot.where", "new")?
     b.fill("bot.text", EVENT_ORDERS)?
@@ -495,7 +493,7 @@ priv fn event_bot_steps(mut b: Browser, w: World, github: Sender) needs { Drive 
     b.click_for("rule.save", .Text("The owner and members can start it."))?
     expect_status(github.send("issues", "d-10", issue_body(10, "Loose plank", "mara", "MEMBER"))?, 202, "an issue for the bot")?
     b.see("New issue: Wrote to Pilot", "#eventlog")?
-    b.click_for("events.started", .Page("/t/th_"))?
+    b.pick("events.started", "New issue: Wrote to Pilot", .Page("/t/th_"))?
     b.see("Loose plank", "#turns")?
     wait_long(mut b, "the answer of the bot", "document.querySelector('#turns .dot.good, #turns .md')")?
 
@@ -557,7 +555,7 @@ priv fn event_bot_triggers(mut b: Browser,w: World) needs { Drive } fails { Faul
     for trigger in ["reply","worker","idle"] {
         b.open("${w.origin}/routines/new")?
         b.fill("routines.name", "Inspect $trigger")?
-        b.choose("routines.where","Bot: Pilot")?
+        b.choose("routines.where","God: Pilot")?
         b.fill("routines.instructions","Use no tools, reply only with CHECKED.")?
         b.choose("routines.repeat","never")?
         b.choose("routines.trigger",trigger)?
