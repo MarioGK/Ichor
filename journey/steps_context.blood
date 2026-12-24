@@ -161,7 +161,8 @@ priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.wait_for("back to the thread", "(history.back(), history.back(), true)")?
     b.wait_for("both say that they are gone", "[...document.querySelectorAll('noe-editor .chp.gone')].filter(c => c.title === 'This context is no longer available').length === 2")?
     b.press("Enter")?
-    b.see("Old shell", "#queue .queued:not(.sending-now)")?
+    b.see("See Old shell and A thing now", "#queue .queued:not(.sending-now)")?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
     b.click_for("queue.start", .Any)?
     b.wait_for("the sent message shows it too", "document.querySelectorAll('#turns .mine .chp.gone').length === 2 && [...document.querySelectorAll('#turns .mine')].some(m => m.innerText.includes('See') && m.innerText.includes('now'))")?
     b.pick("message.chip", "A thing", .Text("This context is no longer available."))?
@@ -221,7 +222,7 @@ priv fn context_new(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.step("Each paragraph takes its direction from its own words")?
     b.fill("composer.text", "سلام دنیا\n\nHello there\n\n```\ncode\n```")?
     b.wait_for("the lines of the field have their directions", "(l => getComputedStyle(l[0]).direction === 'rtl' && getComputedStyle(l[2]).direction === 'ltr')([...document.querySelectorAll('noe-editor .ln')])")?
-    b.press("Control+Enter")?
+    b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("so has the message", """
         (p => {
           if (p.length < 2) return false

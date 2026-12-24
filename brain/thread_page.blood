@@ -599,6 +599,16 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             if !later {
                 let problem = w.choose_model(t, choice, q.field("effort"), account)
                 if !problem.is_empty() { return .Say(problem) }
+                // Without a default of the workspace the program chooses, so the thread keeps no name of a model.
+                if wanted is .Some(m) {
+                    if m.1.is_empty() && !t.model.is_empty() {
+                        if m.0 == t.provider || w.last_n(id) == 0 { let _ = w.threads.edit(id, { mut x => { x.provider = m.0.clone(); x.model = "" } }) }
+                        else {
+                            let other = w.change_provider(t, m.0, "", account)
+                            if !other.is_empty() { return .Say(other) }
+                        }
+                    }
+                }
                 if w.threads.rows.get_cloned(id) is .Some(x) {
                     let why = w.message_blocker(x, text)
                     if !why.is_empty() { return .Say(why) }

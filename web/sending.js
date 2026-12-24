@@ -100,7 +100,8 @@
       form.classList.add('resting')
     }
     box.addEventListener('scroll', look, { passive: true })
-    form.addEventListener('focusin', wake)
+    // The line gets the focus before its click. Opening right then would take it away from under the finger.
+    form.addEventListener('focusin', e => { if (e.target !== line) wake() })
     small.addEventListener('change', wake)
     later.push(() => small.removeEventListener('change', wake))
   }
@@ -179,11 +180,14 @@
       area.toggleAttribute('data-next', !!fits)
       return fits ? mark : null
     }
-    let wanted = ''
+    let wanted = '', again = 0
     const want = () => {
       hint()
       const mark = byId('next-prompt'), turn = mark?.dataset.turn
-      if (!turn || mark.dataset.words || wanted === turn || area.value || document.hidden || running()) return
+      clearTimeout(again)
+      if (!turn || mark.dataset.words || wanted === turn || area.value || document.hidden) return
+      // The end of a turn arrives in pieces, and the button to stop can still be there.
+      if (running()) { again = setTimeout(want, 700); return }
       wanted = turn
       post('/composer/next', { thread: form.dataset.thread }).then(async a => { await a.text(); if (!a.ok) wanted = '' }).catch(() => { wanted = '' })
     }
@@ -209,7 +213,7 @@
     const head = byId('head')
     if (head) watch.observe(head, { childList: true, subtree: true })
     document.addEventListener('visibilitychange', want)
-    later.push(() => { watch.disconnect(); document.removeEventListener('visibilitychange', want) })
+    later.push(() => { watch.disconnect(); clearTimeout(again); document.removeEventListener('visibilitychange', want) })
     want()
   }
 

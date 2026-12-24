@@ -304,7 +304,7 @@ pub fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
             kit.close(mut h, "button")
         }
         if q.author != .Person { kit.elem(mut h, "span", [("class", "small")], w.waiting_from(q)) }
-        kit.elem(mut h, "span", [("class", "grow")], q.text)
+        kit.elem(mut h, "span", [("class", "grow")], chips_as_words(q.text))
         if split_model(q.model) is .Some(m) { kit.elem(mut h, "span", [("class", "muted small queued-model")], w.model_words(t.workspace, m.0, m.1, w.fit_effort(t.workspace, q.model, q.effort))) }
         if q.held > now() { kit.elem(mut h, "span", [("class", "small held")], "Being changed") }
         w.waiting_files(mut h, q.files)
