@@ -6,7 +6,7 @@ pub struct FlowOptions {
     pub brief: str = "", pub model: str = "", pub project: str = "", pub base: str = "", pub mode: str = "", pub plan: bool = false,
     pub title: str = "", pub choices: Vec<str> = [], pub reason: bool = false, pub kind: str = "", pub links: Vec<str> = [],
     pub timeout: u64 = 0, pub quiet: u64 = 0, pub channel: str = "", pub ms: u64 = 0,
-    pub flow: str = "", pub run: str = "",
+    pub flow: str = "", pub run: str = "", pub why: str = "",
 }
 
 priv fn flow_json(raw: str, name: str) -> str { std.json.Value.encode(jpart(std.json.Value.parse(raw) ?? .Null, name)) }
@@ -104,8 +104,8 @@ pub fn World.flow_apply(mut w: World, mut r: FlowRun, call: FlowStep, revision: 
             } else { s.error = "Unknown workflow: ${o.flow}" }
         }
         "cancel" => {
-            if w.flow_runs.rows.get_cloned(o.run) is .Some(child) && child.workspace == r.workspace && child.id != r.id && child.ended == 0 {
-                w.flow_finish(mut child, "cancelled", "Stopped by ${r.title}")
+            if w.flow_runs.rows.get_cloned(o.run) is .Some(child) && child.workspace == r.workspace && child.id != r.id && child.ended == 0 && child.ending.is_empty() {
+                w.flow_finish(mut child, "cancelled", if o.why.is_empty() { "Stopped by ${r.title}" } else { o.why.clone() })
                 w.save_flow_run(child.clone())
                 flow_step_done(mut s, "true")
             } else { s.error = "Unknown or ended run." }
@@ -133,6 +133,7 @@ pub fn World.flow_signal(mut w: World, workspace: str, run: str, channel: str, v
 
 pub fn World.flow_watch(mut w: World, mut r: FlowRun, at: u64) needs { Change } {
     let ready = true
+    let advanced = false
     for s in mut r.steps {
         if s.state == "done" || s.state == "cancelled" { continue }
         if s.state == "backoff" && s.due <= at { s.state = "retry" }
@@ -141,7 +142,7 @@ pub fn World.flow_watch(mut w: World, mut r: FlowRun, at: u64) needs { Change } 
         let o = std.json.decode<FlowOptions>(s.options) ?? FlowOptions {}
         if s.due > 0 && s.due <= at {
             if !s.ask.is_empty() { w.asks.drop(s.ask); w.touch_asks("") }
-            if s.kind == "agent" { w.stop(s.thread); s.error = "Agent timed out." } else { flow_step_done(mut s, "null"); continue }
+            if s.kind == "agent" { w.stop(s.thread); s.error = "Agent timed out." } else { flow_step_done(mut s, "null"); advanced = true; continue }
         } else { match s.kind {
             "issue" | "pull" => if s.ended <= at { w.flow_forge(r.workspace, r.id, mut s) }
             "wait" => {
@@ -173,7 +174,7 @@ pub fn World.flow_watch(mut w: World, mut r: FlowRun, at: u64) needs { Change } 
             _ => ()
         } }
         if !s.error.is_empty() { s.state = "failed"; r.state = "paused"; r.problem = s.error.clone(); return }
-        if s.state != "done" { ready = false }
+        if s.state != "done" { ready = false } else { advanced = true }
     }
-    if ready { r.state = if r.ending.is_empty() { "running" } else { "cleanup" } }
+    if ready || advanced { r.state = if r.ending.is_empty() { "running" } else { "cleanup" } }
 }

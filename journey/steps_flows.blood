@@ -11,6 +11,12 @@ pub fn flows_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Scripted work")
     let flows = try workflow_steps(mut b, mut w)
     b.end_feature(move flows)
+    b.feature("Workflow coordination")
+    let coordination = try workflow_family(mut b, w)
+    b.end_feature(move coordination)
+    b.feature("One-time schedule")
+    let once = try schedule_once(mut b, w)
+    b.end_feature(move once)
     b.feature("Scheduled messages")
     let messages = try schedule_messages(mut b, w)
     b.end_feature(move messages)
@@ -42,10 +48,22 @@ priv fn schedule_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.proves("old.routines.instructions")
 
     b.step("Choose a monthly time, then several weekdays and an interval")?
+    b.wait_for("the browser zone is selected", "document.querySelector('[name=zone]').value===Intl.DateTimeFormat().resolvedOptions().timeZone")?
+    b.choose("routines.repeat", "hourly")?
+    has_value(mut b, "routines.schedule", "0 * * * *")?
+    b.choose("routines.repeat", "daily")?
+    has_value(mut b, "routines.schedule", "0 9 * * *")?
+    b.choose("routines.repeat", "weekly")?
+    has_value(mut b, "routines.schedule", "0 9 * * 1")?
+    b.choose("routines.repeat", "weekdays")?
+    has_value(mut b, "routines.schedule", "0 9 * * 1-5")?
+    b.fill("routines.schedule", "5 8 17 * *")?
+    has_value(mut b, "routines.repeat", "custom")?
     b.choose("routines.repeat", "monthly")?
     b.fill("routines.monthday", "17")?
     b.set_time("routines.time", "15:41")?
     has_value(mut b, "routines.schedule", "41 15 17 * *")?
+    b.proves("old.routines.schedule")
     b.choose("routines.repeat", "days")?
     b.mouse_at("document.querySelector('[name=day3]')")?
     b.click("routines.weekday")?
@@ -108,6 +126,40 @@ priv fn schedule_messages(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.click_for("routines.run", .Text("Reply only with blue"))?
     wait_long(mut b, "blue in the same thread", "document.querySelectorAll('#turns .it .md').length >= 2 && document.querySelector('#turns').innerText.includes('blue')")?
     b.proves("t3.schedules.thread-panel")
+    b.step("Deleting the bound conversation removes its task but leaves independent routines")?
+    b.right_click("side.thread", "Amber watch")?
+    b.click_for("thread.delete", .Text("permanently clears conversation history"))?
+    b.click_for("delete.save", .Sends("/threads/forget"))?
+    b.open("${w.origin}/routines")?
+    b.gone("Indigo watch", "#routinelist")?
+    b.pick("routines.open", "Amber watch", .Text("Past runs"))?
+    b.click_and_answer("routines.delete", false, .Any)?
+    b.see("Amber watch", "#routine")?
+    b.click_and_answer("routines.delete", true, .Page("/routines"))?
+    b.gone("Amber watch", "#routinelist")?
+    b.proves("t3.schedules.pause-edit-delete")
+}
+
+priv fn schedule_once(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("One scheduled check runs once and has no future time")?
+    b.open("${w.origin}/routines/new")?
+    b.fill("routines.name", "Check the moorings")?
+    b.fill("routines.instructions", "Read the harbor board.")?
+    b.fill("routines.check", "exit 9")?
+    b.click("routines.gate")?
+    b.fill("routines.zone", "UTC")?
+    let due = b.read("new Date(Date.now()+75000).toISOString().slice(0,16).replace('T',' ')")?
+    b.fill("routines.schedule", "once $due")?
+    b.click_for("routines.save", .Text("Once $due"))?
+    b.click_for("routines.all", .Text("Check the moorings"))?
+    b.see("Once $due (UTC) · Next", "#routinelist")?
+    b.pick("routines.open", "Check the moorings", .Text("Past runs"))?
+    wait_long(mut b, "one gate, then no next run", "document.querySelector('#routine').innerText.includes('Gate exited with 9') && document.querySelector('#routine').innerText.includes('Schedule complete')")?
+    b.see("1 run ·", "#routine")?
+    b.proves("t3.schedules.once")
+    b.click_for("routines.all", .Text("Gate exited with 9"))?
+    b.see("Schedule complete", "#routinelist")?
+    b.proves("old.routines.list")
 }
 
 priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -123,6 +175,12 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.fill("flows.keep", "1")?
     b.click_for("flows.retention", .Text("Keeping 1 skipped runs per workflow."))?
     b.click_for("flows.skill", .Text("Installed noe-workflows."))?
+    b.open("${w.origin}/settings/skills")?
+    b.pick("skills.open", "noe-workflows", .Page("/settings/skills/sk_"))?
+    let guide = b.value("skill.text")?
+    for part in ["workflow(name", "unique key", "Test with", "After errors", "Promise.all", "transaction("] { if !guide.contains(part) { fail Fault.Wrong("The workflow skill lacks $part") } }
+    b.proves("t3.workflows.author-skill")
+    b.open(list)?
     b.click_for("flows.new", .Page("/settings/flows/edit/new"))?
     b.fill("flows.file", "harbor.ts")?
     let code = """
@@ -225,4 +283,71 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("only the last skipped run was kept", "document.querySelectorAll('[data-skipped]').length===1 && !document.querySelector('#flows').textContent.includes('Low water')")?
     b.click_for("flows.open", .Text("No storm"))?
     b.proves("t3.workflows.keep-skipped")
+    b.click_for("flows.back", .Text("Active: tides v1"))?
+    b.click_and_answer("flows.delete", true, .Gone("Active: tides v1"))?
+}
+
+priv fn workflow_family(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Invoke a child for a result, then start and stop a sleeping child")?
+    let list = "${w.origin}/settings/flows"
+    b.open(list)?
+    b.click_for("flows.new", .Page("/settings/flows/edit/new"))?
+    b.fill("flows.file", "fleet.ts")?
+    b.fill("flows.source", """
+        workflow('fleet',{version:1},async (action:string)=>{
+          progress(action,['crew'],'boats')
+          if(action==='Survey') { await sleep('timer',1200);return 42 }
+          if(action==='Stay') return await wait('anchor','pier',86400000)
+          if(action==='Wait for crew') return await invoke('crew','fleet','Stay')
+          if(action==='Gather') {
+            const ids=await Promise.all([start('one','fleet','Stay'),start('two','fleet','Stay')])
+            await sleep('all aboard',4500)
+            await signalAll('ring','pier','Welcome')
+            return ids
+          }
+          const n=await invoke('survey','fleet','Survey')
+          const id=await start('lookout','fleet','Stay')
+          await cancel('stand down',id,'Safe to leave')
+          return n+1
+        })
+        """)?
+    b.click_for("flows.save", .Text("Active: fleet v1"))?
+    b.fill("flows.payload", "\"Launch\"")?
+    b.click_for("flows.start", .Page("/settings/flows/run/fr_"))?
+    wait_long(mut b, "a child result used by its parent", "document.querySelector('#flow-run').innerText.includes('Result: 43')")?
+    b.see("stand down · done", "#flow-run")?
+    b.click_for("flows.child", .Text("Survey v1 · done"))?
+    b.see("timer · done", "#flow-run")?
+    b.see("Result: 42", "#flow-run")?
+    b.open(list)?
+    b.pick("flows.open", "cancelled · 0/", .Text("Safe to leave"))?
+
+    b.step("Cancel a waiting parent and its child")?
+    b.open(list)?
+    b.fill("flows.payload", "\"Wait for crew\"")?
+    b.click_for("flows.start", .Page("/settings/flows/run/fr_"))?
+    let parent = b.where()?
+    b.click_for("flows.child", .Text("anchor · waiting"))?
+    let child = b.where()?
+    b.open(parent)?
+    b.fill("flows.reason", "Storm warning")?
+    b.click_for("flows.cancel", .Text("Wait for crew v1 · cancelled"))?
+    b.open(child)?
+    b.see("Stay v1 · cancelled", "#flow-run")?
+    b.see("Storm warning", "#flow-run")?
+    b.see("anchor · cancelled", "#flow-run")?
+    b.proves("t3.workflows.invoke")
+
+    b.step("A broadcast wakes both day-long waits")?
+    b.open(list)?
+    b.fill("flows.payload", "\"Gather\"")?
+    b.click_for("flows.start", .Page("/settings/flows/run/fr_"))?
+    b.click_for("flows.back", .Text("Active: fleet v1"))?
+    b.fill("flows.filter", "Stay v1 · waiting")?
+    b.wait_for("both children are waiting", "document.querySelectorAll('.flow-row:not([hidden])').length===2")?
+    b.fill("flows.filter", "Stay v1 · done")?
+    wait_long(mut b, "both waiting runs finish live", "document.querySelectorAll('.flow-row:not([hidden])').length===2")?
+    b.click_for("flows.open", .Text("Result: \"Welcome\""))?
+    b.see("anchor · done", "#flow-run")?
+    b.proves("t3.workflows.wait-signal")
 }

@@ -431,8 +431,12 @@ priv fn event_quiet_steps(mut b: Browser, w: World, github: Sender) needs { Driv
     b.wait_for("a run with a conversation", "document.querySelector('[data-c=\"routines.thread\"]')")?
     wait_long(mut b, "a quiet end", "document.querySelector('#routine').innerText.includes('Nothing new, so nobody got a message')")?
     b.click_for("routines.thread", .Page("/t/th_"))?
-    b.see("the tide is the same", "#turns")?
+    b.click_for("routine-line.text", .Text("the tide is the same"))?
+    b.see("NOTHING NEW", "#turns .md")?
+    b.see("Settled", "#main")?
+    let quiet = b.where()?
     b.open("${w.origin}/activity")?
+    b.wait_for("no activity links to the quiet thread", "!document.querySelector('#activity a[href=\"${quiet.replace(w.origin, "")}\"]')")?
     b.gone("NOTHING NEW", "#activity")?
     b.gone("Quiet look", "#activity")?
     b.open("$routine/edit")?

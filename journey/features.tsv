@@ -206,7 +206,7 @@ old.mcp.registry	open	MCP servers in Settings	List of servers with transport and
 old.mcp.search-tool	open	Find tools instead of listing all	search_tool, explain_tool and execute_tool keep the list short: up to 15 results per page, with schema on request.
 old.mission.approve	open	Approve a waiting step	Approve in the list starts it.
 old.mission.ask-plan	open	Ask the bot for a plan	Button in an empty checklist sends that request.
-old.mission.checklist	open	Mission with steps and progress	Numbered steps with state, live line of the worker with time, evidence and what a step waits for; a ring and a bar show progress.
+old.mission.checklist	proven	Mission with steps and progress	Numbered steps with state, live line of the worker with time, evidence and what a step waits for; a ring and a bar show progress.
 old.mission.external-heartbeat	proven	A program outside reports progress	POST /api/work-items/{id}/heartbeat sets the live line of a step.
 old.mission.loose-items	proven	Single to-dos without a mission	Up next lists tasks that belong to no mission; Working now lists loose work.
 old.mission.open-worker	proven	Go to the thread of a step	Link from the step to the conversation of its worker.
@@ -316,9 +316,9 @@ old.routines.after-worker	open	Run when a worker finished	Trigger on the end of 
 old.routines.examples	proven	Routines from examples	Morning summary, dependency check, review of finished work.
 old.routines.idle	open	Run after a quiet time	Trigger after 1 to 10,080 minutes without activity, once for each quiet time.
 old.routines.instructions	proven	Long instructions in an editor	Full-height Markdown editor that keeps unsaved text.
-old.routines.list	open	Routines with next run in words	Name, schedule in words, next run, last result, switch.
+old.routines.list	proven	Routines with next run in words	Name, schedule in words, next run, last result, switch.
 old.routines.run-now	open	Run a routine now	Button, also as a tool for the bot.
-old.routines.schedule	open	Schedule with simple choices	Every hour, day, work days, week, month or five cron fields, in the time zone of the browser.
+old.routines.schedule	proven	Schedule with simple choices	Every hour, day, work days, week, month or five cron fields, in the time zone of the browser.
 old.sandbox.auto	open	Machines at Agent 37 when work waits	After 15 seconds of waiting Noe starts machines with 4 cores and 16 GB; they sleep after 10 minutes and go after 24 hours.
 old.sandbox.budget	open	Limit for a month	New machines stop at the limit; warning at 80 percent.
 old.sandbox.export	open	Download the list of machines	CSV.
@@ -1413,16 +1413,16 @@ t3.review-comments.range	proven	Comment on several lines	Drag over lines; the co
 t3.schedules.create	open	Scheduled task with prompt and model	Settings, Scheduled tasks or the panel of a thread: title, prompt, project, model with options, permission mode, plan or normal, on or off, workspace: project checkout, new worktree from a base branch, or a given checkout.
 t3.schedules.examples	proven	Start from an example	The empty page offers ready tasks and explains how a run works.
 t3.schedules.fixed-time	proven	At a time on chosen weekdays	A time and any set of weekdays in the time zone of the server, with buttons for each day.
-t3.schedules.gate	open	A command decides whether it runs	Gate script before each scheduled run; the agent starts only when it exits with 0.
+t3.schedules.gate	proven	A command decides whether it runs	Gate script before each scheduled run; the agent starts only when it exits with 0.
 t3.schedules.interval	open	Repeat every so many minutes	Every interval from 1 minute; a run is left out while the last one still works.
 t3.schedules.no-bot-agents	open	Agents of plain threads schedule work	Every agent can create, change, run and delete tasks for its project.
-t3.schedules.once	open	Run once at a date and time	A date and time in the future; afterwards the task is done.
-t3.schedules.pause-edit-delete	open	Pause, edit and delete a task	A switch per task, an editor, delete after a question. Deleting the bound thread deletes the task.
-t3.schedules.run-now	open	Run a task now	Starts it at once, also when paused; the schedule stays.
+t3.schedules.once	proven	Run once at a date and time	A date and time in the future; afterwards the task is done.
+t3.schedules.pause-edit-delete	proven	Pause, edit and delete a task	A switch per task, an editor, delete after a question. Deleting the bound thread deletes the task.
+t3.schedules.run-now	proven	Run a task now	Starts it at once, also when paused; the schedule stays.
 t3.schedules.send-mode	open	Queue or steer a scheduled message	A run waits for the end of the turn (queue) or goes into it (auto).
 t3.schedules.status	open	State, next run and errors	Next run as a relative time, last result (queued, running, succeeded, failed with the error), link to the thread, number of runs.
 t3.schedules.thread-modes	open	Where runs go	A new thread each run, one thread that goes on, or one thread with a fresh session each run. An existing thread can be chosen with a search.
-t3.schedules.thread-panel	open	Tasks of a thread beside it	The details of a thread list its tasks with run, pause and edit.
+t3.schedules.thread-panel	proven	Tasks of a thread beside it	The details of a thread list its tasks with run, pause and edit.
 t3.schedules.webhook	open	Start a task by webhook	Each request to a secret address runs the prompt, up to 60 a minute. The address can be copied and rotated.
 t3.schedules.webhook-age	proven	Skip old requests	Requests held longer than 1 to 1440 minutes while the machine was off are skipped.
 t3.schedules.webhook-dedupe	open	Run once for repeated requests	A key template finds repeats for 7 days; a coalesce key puts requests within 10 to 3600 seconds (default 120) into one run.
@@ -1941,22 +1941,22 @@ t3.widgets.interactive	open	Buttons, checklists and counters	Tick off and count 
 t3.widgets.schedule	open	Widget updated on a schedule	An agent sets up a scheduled task that writes the widget again, for example every morning at 8.
 t3.workflows.agent-step	open	Agent step with a typed result	agent() runs a thread with brief, project, model, workspace, mode, time limit and a schema for its result; wrong data is sent back twice; a dead turn is tried once more; quiet waits for work over several turns.
 t3.workflows.ask-step	open	Ask a person inside a workflow	ask() with title, choices, a reason that can be required, data, links, kind and time limit; the answer keeps who and when.
-t3.workflows.author-skill	open	Skill that writes workflows	A ready skill teaches an agent to write, test and debug workflow files.
+t3.workflows.author-skill	proven	Skill that writes workflows	A ready skill teaches an agent to write, test and debug workflow files.
 t3.workflows.cleanup	open	Clean up when a run ends	onEnd runs once after the end, stop or cancel, with several tries.
 t3.workflows.editor	proven	Edit workflow files in the page	Files with their workflows and problems by line; create, save, delete. A broken file does not replace the last good one, and the page says what runs.
 t3.workflows.engine	open	Durable scripts with many steps	TypeScript files in a folder define workflows. Each step is stored, so a restart goes on where it was; failed code steps try again after 5, 20 and 80 minutes, failed agents wait for a person. Off by default (Labs).
 t3.workflows.forge-steps	open	Issues and pull requests in steps	List, read, comment, create and change issues, and read, comment, merge, close or wait for pull requests from code steps.
 t3.workflows.inbox	open	Questions one after the other	Needs you shows open questions with their run; answer by number and Enter, reason, J and K move, L opens the linked item, then the next one. Filter by kind, workflow, oldest first.
-t3.workflows.invoke	open	Workflows start other workflows	invoke waits for a child run and gets its result, start does not wait, cancel stops another run; cancelling the parent cancels the child.
-t3.workflows.keep-skipped	open	How many skipped runs are kept	Up to 500 for each workflow, changeable.
+t3.workflows.invoke	proven	Workflows start other workflows	invoke waits for a child run and gets its result, start does not wait, cancel stops another run; cancelling the parent cancels the child.
+t3.workflows.keep-skipped	proven	How many skipped runs are kept	Up to 500 for each workflow, changeable.
 t3.workflows.parallel-limits	open	Limits for things at the same time	concurrency for a workflow and named pools with a number of places shared by all runs; waiting runs show their place in the line.
 t3.workflows.run-page	open	One run with its steps	Steps in order with time, tries, result and errors, parallel ones side by side, child runs, threads to watch live, items it touched; Resume and Cancel with a reason.
 t3.workflows.runs-list	open	List of runs	All runs with state, title, step now, progress, tags and linked item; filters, skipped ones hidden, live updates.
-t3.workflows.store	open	Values kept between runs	A store with keys, atomic changes and transactions, also readable and writable by command.
+t3.workflows.store	proven	Values kept between runs	A store with keys, atomic changes and transactions, also readable and writable by command.
 t3.workflows.subject	open	Runs beside their issue or pull request	A run names what it is about; the view of that item lists its runs.
 t3.workflows.triggers	open	Start by time, webhook, issue, pull request	every, daily, webhook, issues.opened and pullRequests.opened with labels and words; a repeated delivery starts one run.
 t3.workflows.versions	open	Old runs keep their version	Versions of a workflow stay beside each other until their runs end; a run whose version is gone is marked and waits.
-t3.workflows.wait-signal	open	Wait for a signal or time	wait() and sleep() for days, woken by a signal to a run or a channel; signals that come early are kept 7 days; signalAll wakes all.
+t3.workflows.wait-signal	proven	Wait for a signal or time	wait() and sleep() for days, woken by a signal to a run or a channel; signals that come early are kept 7 days; signalAll wakes all.
 t3.worktree-cleanup.artifacts-logs	open	Remove old captures and logs	Browser captures and rotated logs have their own number of days.
 t3.worktree-cleanup.inactive	open	Remove worktrees after days without activity	Worktrees go when their threads were inactive for N days. Off by default; runs at start, on change and hourly. Branch and history stay.
 t3.worktree-cleanup.keep-rule	open	What counts as work to keep	Keep worktrees with uncommitted changes (default: tracked edits and untracked files), any local files (also ignored ones except node_modules) or only edited tracked files. Active and shared ones are never removed.

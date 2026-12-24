@@ -101,10 +101,10 @@ pub fn World.save_flow_run(mut w: World, move r: FlowRun) needs { store.Db } {
 
 pub fn World.trim_skipped(mut w: World, workspace: str, flow: str) needs { store.Db } {
     let keep = std.num.parse_u64(w.pref(.Workspace(workspace.clone()), "flows.skipped")) ?? 500
-    let ids: Vec<str> = []
-    w.flow_runs.rows.for_each({ id, r => if r.workspace == workspace && r.flow == flow && r.state == "skipped" && r.parent.is_empty() { ids.push(id.clone()) } })
-    ids.sort()
-    if ids.len() > keep { for i in 0..ids.len() - keep { w.flow_runs.drop(ids[i]) } }
+    let ids: Vec<(u64, str)> = []
+    w.flow_runs.rows.for_each({ id, r => if r.workspace == workspace && r.flow == flow && r.state == "skipped" && r.parent.is_empty() { ids.push((r.started, id.clone())) } })
+    ids.sort_by({ a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } })
+    if ids.len() > keep { for i in 0..ids.len() - keep { w.flow_runs.drop(ids[i].1) } }
 }
 
 pub fn World.flow_finish(mut w: World, mut r: FlowRun, state: str, why: str) needs { Change } {

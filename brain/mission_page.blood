@@ -170,6 +170,10 @@ priv fn World.ask_line(w: World, t: Task) -> str {
 
 /// One small bar for each task.
 priv fn draw_steps(mut h: http.HtmlBuf, tasks: Vec<Task>) {
+    let c = tally(tasks)
+    if c.all > 0 {
+        kit.elem(mut h, "span", [("class", "work-ring"), ("role", "progressbar"), ("aria-label", "Completed tasks"), ("aria-valuenow", "${c.done}"), ("aria-valuemax", "${c.all}"), ("style", "--progress:${c.done * 100 / c.all}%")], "")
+    }
     h.raw("<span class=\"steps\" aria-hidden=\"true\">")
     for t in tasks { if t.state != .Dropped { h.raw("<i class=\"${state_class(t)}\"></i>") } }
     h.raw("</span>")

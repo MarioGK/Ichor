@@ -173,6 +173,7 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click_for("donetask.save", .Gone(DONE_TASK.clone()))?
     b.see("Both sides are blue.", "#task-panel .evidence")?
     b.see("1 of 4 done", "#mission-head")?
+    b.wait_for("one of four completed in both displays", "document.querySelector('#mission-head [role=progressbar][aria-valuenow=\"1\"][aria-valuemax=\"4\"]') && document.querySelectorAll('#mission-head .steps i').length===4 && document.querySelectorAll('#mission-head .steps i.done').length===1")?
 
     b.step("Change a task and give it to a worker")?
     b.pick("mission.node", "Sweep the pier", .Text("Task 1 ·"))?
@@ -196,6 +197,8 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     let accepted = b.read("fetch('/api/work-items/'+location.pathname.split('/').pop()+'/heartbeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({statusLine:'Polishing the pier'})}).then(r=>r.json()).then(r=>String(r.ok))")?
     if accepted != "true" { fail Fault.Wrong("Noe did not accept the external progress update") }
     b.see("Polishing the pier", "#task-panel")?
+    b.see("Polishing the pier · just now", "#task-panel")?
+    b.proves("old.mission.checklist")
     b.proves("old.mission.external-heartbeat")
     b.pick("task.thread", "Work", .Page("/t/th_"))?
     b.see("Done when: No leaf is left", "#turns")?

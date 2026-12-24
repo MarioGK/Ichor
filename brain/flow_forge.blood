@@ -54,7 +54,7 @@ pub fn flow_forge_call(p: ForgePlace, job: FlowForge) -> Result<str, ForgeFault>
 
 pub fn World.flow_forge_heard(mut w: World, job: FlowForge, value: str, error: str) needs { Change } {
     let .Some(r) = w.flow_runs.rows.get_cloned(job.run) else { return }
-    if r.ended > 0 || !r.ending.is_empty() { return }
+    if r.ended > 0 { return }
     for s in mut r.steps {
         if s.name != job.step || s.state != "waiting" { continue }
         if !error.is_empty() || value.len() > 120_000 {
@@ -66,6 +66,7 @@ pub fn World.flow_forge_heard(mut w: World, job: FlowForge, value: str, error: s
         else {
             s.value = value.clone()
             s.state = "done"
+            if r.state == "waiting" { r.state = if r.ending.is_empty() { "running" } else { "cleanup" } }
             s.ended = now()
             let n = jnumber(std.json.Value.parse(job.options) ?? .Null, "number")
             if n > 0 && r.subject.is_empty() { r.subject = "${job.repo}#$n" }

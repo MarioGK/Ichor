@@ -64,7 +64,7 @@ priv const FLOW_DRIVER: str = """
         const step=(key,fn,options)=>call('code',key,options,fn), agent=(key,o)=>call('agent',key,o), ask=(key,o)=>call('ask',key,o);
         const sleep=(key,ms)=>call('sleep',key,{ms}), wait=(key,channel,ms=0)=>call('wait',key,{channel,ms});
         const signal=(key,channel,value,run='')=>call('signal',key,{channel,value,run}), signalAll=(key,channel,value)=>call('signalAll',key,{channel,value});
-        const invoke=(key,flow,payload)=>call('invoke',key,{flow,payload}), start=(key,flow,payload)=>call('start',key,{flow,payload}), cancel=(key,run,reason)=>call('cancel',key,{run,reason});
+        const invoke=(key,flow,payload)=>call('invoke',key,{flow,payload}), start=(key,flow,payload)=>call('start',key,{flow,payload}), cancel=(key,run,why)=>call('cancel',key,{run,why});
         const transaction=(key,fn)=>call('store',key,{},fn);
         const issue=(key,action,options)=>call('issue',key,{...options,action}), pull=(key,action,options)=>call('pull',key,{...options,action});
         const store={transaction,get:(key,k)=>transaction(key,db=>db[k]),set:(key,k,v)=>transaction(key,db=>db[k]=v),update:(key,k,fn)=>transaction(key,db=>db[k]=fn(db[k]))};
