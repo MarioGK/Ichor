@@ -270,15 +270,16 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     w.side_bots(mut h, workspace, v)
     h.raw("</div><div data-entry=\"rooms\">")
     w.side_rooms(mut h, workspace, v)
-    w.side_part(mut h, v, "working", "Working", "pulse/blue", l.working, 0)
     h.raw("</div>")
     if v.by_project {
+        w.side_part(mut h, v, "working", "Working", "pulse/blue", l.working, 0)
         let grouped = l.active.filter { x => match w.threads.find(x.0) { .Some(t) => !t.stand.group.is_empty(), .None => false } }
         w.side_groups(mut h, v, "active", grouped)
         w.side_projects(mut h, v, l)
     } else {
         side_title(mut h, "project.list", "/p", "Projects")
         w.side_part(mut h, v, "active", "Active", "chat/blue", l.active, 0)
+        w.side_part(mut h, v, "working", "Working", "pulse/blue", l.working, 0)
     }
     w.side_part(mut h, v, "snoozed", "Snoozed", "moon/violet", l.snoozed, 0)
     w.side_part(mut h, v, "settled", "Settled", "check/green", l.settled, SIDE_SETTLED)

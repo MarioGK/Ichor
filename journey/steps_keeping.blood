@@ -18,7 +18,15 @@ pub fn keeping_archive(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     let of: Vec<brain.Prefs> = [brain.Prefs { id: "thread-th_orchard_side", values: [wire.Pair { name: "side.of", value: "th_orchard_3" }] }]
     w.write_rows(of)?
     w.write_people([], [("guest-side-journey", brain.Session { id: "", user: PERSON, kind: "guest", label: "Gus", limited: true, rights: ["threads.read"], within: [brain.workspace_key("first")], only: "th_orchard_3", ends: at + 3_600_000, until: at + 3_600_000 })], [])?
+    // The brain reads all of it once, at its start.
+    let end = ticks() + 15_000
+    while !w.documents("prefs")?.any({ d => d.contains("thread-th_orchard_side") }) {
+        if ticks() > end { fail Fault.Wrong("The database does not have the mark of the side chat") }
+        nap(300)
+    }
     w.start_brain()?
+    b.open("${w.origin}/t/th_orchard_3")?
+    b.gone("Beside the orchard", "side.thread")?
     b.open("${w.origin}/settings/shares")?
     b.click_for("shares.guest-toggle", .Text("Enabled"))?
     b.open("${w.origin}/t")?
@@ -293,7 +301,7 @@ pub fn keeping_rows(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     w.start_brain()?
     b.open("${w.origin}/settings/list")?
     let _ = said_to(mut b, "/settings/list/row", "{row: 'projectIcon,projectName|title,spacer,time|environment,branch,agents,pullRequest,issues,tags'}")?
-    b.wait_for("three lines with all of it", "(e => e && e.querySelector('.row-top svg') && e.querySelector('.row-top').innerText.includes('Harbor') && ['Work server', 'noe/rich', 'haiku', '#12', 'ENG-42', 'slow'].every(x => e.querySelector('.row-bottom').innerText.includes(x)) && e.querySelector('.row-time'))(document.querySelector('#side-th_rich'))")?
+    b.wait_for("three lines with all of it", "(e => e && e.querySelector('.row-top').children.length === 2 && e.querySelector('.row-top').innerText.includes('Harbor') && ['Work server', 'noe/rich', 'haiku', '#12', 'ENG-42', 'slow'].every(x => e.querySelector('.row-bottom').innerText.includes(x)) && e.querySelector('.row-time'))(document.querySelector('#side-th_rich'))")?
     b.look("sidebar-rich-rows")?
     b.open("${w.origin}/settings/list")?
     b.click_for("row.reset", .Gone("Back to the usual row"))?
