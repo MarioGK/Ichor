@@ -62,6 +62,74 @@ pub fn flows_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Overlapping schedules")
     let overlap = try schedule_overlap(mut b,w)
     b.end_feature(move overlap)
+    b.feature("A webhook queued during a worker outage")
+    let held = try schedule_webhook_outage(mut b, mut w)
+    b.end_feature(move held)
+}
+
+priv fn schedule_webhook_outage(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Keep deliveries for one minute while the worker is offline")?
+    let model = flow_model(mut b, w)?
+    workspace_model(mut b, w, model)?
+    b.open("${w.origin}/routines/new")?
+    b.fill("routines.name", "Ferry arrival")?
+    b.fill("routines.instructions", "Reply only with the ship name in the delivery. Do not use tools.")?
+    b.choose("routines.repeat", "never")?
+    b.click_for("routines.save", .Text("Past runs"))?
+    let routine = b.where()?
+    let events = "${w.origin}/settings/events"
+    b.open(events)?
+    b.click_for("events.add-hook", .Text("Where it comes from"))?
+    b.fill("hook.name", "Ferry")?
+    b.choose("hook.kind", "token")?
+    b.fill("hook.value", HOOK_TOKEN)?
+    b.click_for("hook.save", .Text("Copy both now"))?
+    let url = hook_address(mut b, w)?
+    b.open(routine)?
+    b.click_for("routines.add-rule", .Page("/settings/events/rule/new"))?
+    b.fill("rule.name", "Docking")?
+    b.choose("rule.event", "webhook")?
+    b.choose("rule.hook", "Ferry")?
+    b.choose("rule.hold", "hold")?
+    b.fill("rule.age", "1")?
+    b.fill("rule.instructions", "Ship: {{body.ship}}")?
+    b.click_for("rule.save", .Text("Starts the routine Ferry arrival"))?
+    let usual = b.patience_ms
+    defer { b.patience_ms = usual }
+    b.patience_ms = 90_000
+    w.stop_workers()?
+    let held = try schedule_hold_deliveries(mut b, w, url, routine)
+    w.start_workers()?
+    held?
+    b.step("Only the younger delivery runs after recovery")?
+    b.open(events)?
+    b.see("Docking: Too old", "#eventlog")?
+    b.see("Started Ferry arrival", "#eventlog")?
+    b.open(routine)?
+    b.see("1 run ·", "#routine")?
+    b.click_for("routines.thread", .Page("/t/th_"))?
+    b.click_for("routine-line.text", .Text("Ship: PELICAN"))?
+    b.gone("HERON", "#turns")?
+    b.see("PELICAN", "#turns .it .md")?
+    render_wait_end(mut b)?
+    b.open(routine)?
+    b.see("1 run ·", "#routine")?
+    b.proves("t3.schedules.webhook-age")
+}
+
+priv fn schedule_hold_deliveries(mut b: Browser, w: World, url: str, routine: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/fleet")?
+    b.wait_for("only the God server is online", "document.querySelectorAll('#fleet [title=Connected]').length === 1")?
+    b.open("${w.origin}/settings/events")?
+    let headers: Vec<(str, str)> = [("Authorization", "Bearer $HOOK_TOKEN")]
+    expect_status(deliver(url, "{\"ship\":\"HERON\"}", headers)?, 202, "first arrival")?
+    let cutoff = brain.now() + 60_000
+    let held = "[...document.querySelectorAll('#eventlog .event')].filter(e => e.innerText.includes('Docking: Held until a server is there'))"
+    b.wait_for("the first delivery is held beyond its deadline", "Date.now() > $cutoff && $held.length === 1")?
+    expect_status(deliver(url, "{\"ship\":\"PELICAN\"}", headers)?, 202, "second arrival")?
+    b.wait_for("both requests are waiting", "$held.length === 2")?
+    b.open(routine)?
+    b.wait_for("neither request started a conversation", "!document.querySelector('[data-c=\"routines.thread\"]')")?
 }
 
 priv fn schedule_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -349,8 +417,8 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 
 priv fn flow_store_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Concurrent updates keep both increments, and a failed transaction changes neither value")?
-    let env = ["XDG_CONFIG_HOME=${w.starter()?}"]
-    let list = ["workflow", "store", "list", "total", "--json"]
+    let env: Vec<str> = ["XDG_CONFIG_HOME=${w.starter()?}"]
+    let list: Vec<str> = ["workflow", "store", "list", "total", "--json"]
     let saved = w.ichor_ends(0, list, "", "", env)?
     if !saved.contains("\"value\":\"21\"") { fail Fault.Wrong("The command did not see the saved total: $saved") }
     let _ = w.ichor_ends(0, ["workflow", "store", "set", "total", "40"], "", "", env)?
@@ -745,7 +813,7 @@ priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault 
     b.click("routines.fresh")?
     b.click_for("routines.save", .Text("Past runs"))?
     let previous = session.clone()
-    for count in [3, 4] {
+    for count in 3..=4 {
         b.open(routine)?
         b.click_for("routines.run", .Page("/t/$checkout"))?
         b.see("This routine starts with empty memory", "#turns")?

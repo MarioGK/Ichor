@@ -68,6 +68,7 @@ pub fn permission_helpers(mut b: Browser, w: World) needs { Drive } fails { Faul
     begin(mut b, w, "Use the Agent tool once, not in the background, with the subagent_type general-purpose and the description Folder maker. Give it exactly this task: run the command mkdir helper_folder with the Bash tool, then reply done. Then reply only with the word finished.")?
     asked_long(mut b, "the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]') && ${model_says("/finished/i")}")?
     b.wait_for("nobody was asked", NOBODY_ASKED)?
+    let parent = b.read("location.pathname")?
     b.pick("about.open", "Folder maker", .Page("/t/th_he"))?
     if b.read("String(!!document.querySelector('[data-c=\"turn.work\"]'))")? != "true" {
         let there = b.read("(r => { r.open('GET', location.pathname, false); r.send(); const page = new DOMParser().parseFromString(r.responseText, 'text/html'); return page.querySelector('#turns').outerHTML.slice(0, 1500) })(new XMLHttpRequest())")?
@@ -76,7 +77,9 @@ pub fn permission_helpers(mut b: Browser, w: World) needs { Drive } fails { Faul
     open_work(mut b)?
     b.see("mkdir helper_folder", "item.command")?
     b.see("takes no messages", "#read-only")?
-    b.click_for("read-only.parent", .Page("/t/th_"))?
+    b.wait_for("the helper has an answer but no composer", "!document.querySelector('#composer') && [...document.querySelectorAll('#turns .it .md')].some(e=>/done/i.test(e.innerText))")?
+    b.click_for("read-only.parent", .Page(parent.clone()))?
+    b.wait_for("writing belongs to the parent", "document.querySelector('#composer [name=text]') && location.pathname === ${quoted(parent)}")?
     b.proves("t3.threads.delegate.native")
 }
 
