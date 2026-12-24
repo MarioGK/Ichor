@@ -810,9 +810,9 @@ t3.forge-azure.sign-in	open	Azure DevOps sign-in	Azure CLI with the azure-devops
 t3.forge-bitbucket.projects	open	Clone from and publish to Bitbucket	workspace/repository, SSH first; publishing needs repository:admin.
 t3.forge-bitbucket.pull-requests	open	Bitbucket pull requests	Merge (3 methods), decline, comments on one line, replies, resolve, verdicts, reviewers with search. No draft switch, reopen, reactions, labels or auto-merge.
 t3.forge-bitbucket.sign-in	open	Bitbucket sign-in	Access token of a repository, project or workspace, or Atlassian email with API token; a link opens Atlassian's page with nine scopes and 30 days chosen. Also by T3CODE_BITBUCKET_* variables.
-t3.forge-forgejo.projects	open	Clone from and publish to Forgejo	owner/repo on the signed-in server, HTTPS first.
+t3.forge-forgejo.projects	proven	Clone from and publish to Forgejo	owner/repo on the signed-in server, HTTPS first.
 t3.forge-forgejo.pull-requests	open	Forgejo and Gitea pull requests	Merge (4 methods), auto-merge, update by merge or rebase, draft, labels, reactions, reviewers, comments on lines, verdicts. No replies, resolve or search.
-t3.forge-forgejo.sign-in	open	Forgejo and Gitea sign-in	fj 0.6 or gt 2.0, fj first; several servers, also below a path; Codeberg is the public one.
+t3.forge-forgejo.sign-in	proven	Forgejo and Gitea sign-in	fj 0.6 or gt 2.0, fj first; several servers, also below a path; Codeberg is the public one.
 t3.forge-gitcafe.projects	open	Clone from and publish to GitCafe	owner/repo on git.cafe, SSH first.
 t3.forge-gitcafe.pull-requests	open	GitCafe pull requests	Merge (3 methods), restack, stacks with their own merge, replies, resolve, verdicts, reactions, labels, search. No comments on lines.
 t3.forge-gitcafe.sign-in	open	GitCafe sign-in	Saved token, CAFE_TOKEN with CAFE_HOST, or cafe auth login.
@@ -831,10 +831,10 @@ t3.forge-origin.sign-in	open	Cursor Origin sign-in	origin auth login, and origin
 t3.forge-tanstack.projects	open	Clone from and publish to TanStack Source	owner/repo over HTTPS at source.tanstack.com.
 t3.forge-tanstack.pull-requests	open	TanStack Source pull requests	Merge or squash (layers below land too), auto-merge, update, revert, range comments, replies, resolve, labels, search, live CI logs, and private pull requests on public repositories.
 t3.forge-tanstack.sign-in	open	TanStack Source sign-in	Saved token, SRC_TOKEN or src auth login --web. Private beta: the host is only offered when its flag is on.
-t3.forges.offer	open	Choose which hosts are offered	A switch for each host when adding or publishing; only GitHub is on at first.
+t3.forges.offer	proven	Choose which hosts are offered	A switch for each host when adding or publishing; only GitHub is on at first.
 t3.forges.rate-limit	open	Wait when a host limits requests	Requests are bundled and cached, and pause until the time the host names; failures wait longer each time up to 15 minutes.
-t3.forges.settings-page	open	Page for source control	Lists Git and every host with version, account, sign-in state and how to install; Rescan looks again.
-t3.forges.tokens	open	Tokens for each host	Tokens for several host names, kept in the secret store or read from a secret provider; never shown again.
+t3.forges.settings-page	proven	Page for source control	Lists Git and every host with version, account, sign-in state and how to install; Rescan looks again.
+t3.forges.tokens	proven	Tokens for each host	Tokens for several host names, kept in the secret store or read from a secret provider; never shown again.
 t3.frontend.custom	proven	Use an own build of the interface	Choose a folder with a build or the address of a development server after a warning; the window loads it with the same connections and sign-in; remembered on this device.
 t3.frontend.live-edits	proven	See an agent's interface changes live	With a Vite server edits appear without reload; a build folder reloads the window; identity of the server is checked by a fingerprint.
 t3.frontend.restore	proven	Return to the bundled interface	Menu, palette, error page and crash page offer Use bundled frontend; also used when the source is gone at start.
