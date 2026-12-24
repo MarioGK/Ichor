@@ -60,7 +60,6 @@ pub fn permission_child_plans(mut b: Browser, w: World) needs { Drive } fails { 
     asked_long(mut b, "its plan", "document.querySelector('.plan-card')")?
     b.wait_for("nobody was asked", NOBODY_ASKED)?
     b.proves("t3.permissions.plan-mode")
-    b.proves("t3.plan.mode")
 }
 
 pub fn permission_helpers(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -127,8 +126,18 @@ pub fn permission_file_limit(mut b: Browser, w: World) needs { Drive } fails { F
     b.wait_for("the second question has none", "!document.querySelector('form.questions .question:not([hidden]) .chip')")?
     b.attach("question.attach", many.slice(98, 100))?
     b.see("Attach up to 100 files to these answers.")?
-    b.attach("question.attach", many.slice(99, 100))?
-    b.wait_for("the last one arrived", "document.querySelectorAll('.question-files .chip input').length === 100")?
+    b.wait_for("a picture is pasted into the answer", """
+        (async () => {
+          const c = document.createElement('canvas'); c.width = c.height = 20; c.getContext('2d').fillRect(0, 0, 20, 20)
+          const blob = await new Promise(done => c.toBlob(done)), data = new DataTransfer()
+          data.items.add(new File([blob], 'key.png', { type: 'image/png' }))
+          const field = document.querySelector('form.questions .question:not([hidden]) textarea')
+          field.focus()
+          field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+          return true
+        })()
+        """)?
+    b.wait_for("it is the last one, and belongs to this question alone", "document.querySelectorAll('.question-files .chip input').length === 100 && (all => all.length === 1 && all[0].innerText.includes('key.png'))([...document.querySelectorAll('form.questions .question:not([hidden]) .chip')]) && !document.querySelector('#images .chip')")?
     b.click_for("question.send", .Sends("/answers"))?
     asked_long(mut b, "the model has all paths", model_says("/\\b100\\b/"))?
     b.proves("t3.question.files")

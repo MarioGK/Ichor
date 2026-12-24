@@ -172,6 +172,7 @@ pub fn media_attach_controls(mut h: http.HtmlBuf) {
     kit.say(mut h, "muted small", "Only the secret name is added to your message. Values stay encrypted in the vault.")
     h.raw("<div id=\"attach-secret-list\" class=\"stack\"></div>")
     kit.div(mut h, "line")
+    kit.button(mut h, "attach.secret-new", "Add a secret", "plus", .Plain, .Here("el.closest('[popover]').hidePopover(); ichor.slash.secret()"))
     kit.button(mut h, "attach.secret-manage", "Manage secrets", "key", .Ghost, .Go("/settings/secrets"))
     kit.end(mut h)
     kit.end(mut h)
@@ -423,7 +424,7 @@ priv fn World.media_secrets_list(w: World, q: Req) -> Reply {
     })
     names.sort()
     if names.is_empty() {
-        kit.say(mut h, "muted", "No secrets in this workspace yet. Add one in Settings, Secrets.")
+        kit.say(mut h, "muted", "No secrets in this workspace yet.")
     } else {
         for name in names {
             kit.button(mut h, "attach.secret-pick", name, "key/green", .Item, .Here("window.ichorMedia?.insertSecret(${kit.js(name)})"))

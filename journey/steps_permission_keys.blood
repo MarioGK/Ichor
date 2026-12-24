@@ -63,6 +63,14 @@ pub fn permission_pasted(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click("add-key.save")?
     b.wait_for("the message has its name", message_has("[MOON_KEY]"))?
     b.proves("t3.secrets.slash-secret")
+    b.fill("composer.text", "Look at ")?
+    b.click_for("composer.attach-menu", .Text("Secret"))?
+    b.click_for("attach.secret", .Text("MOON_KEY"))?
+    b.click_for("attach.secret-new", .Text("The message only has this."))?
+    b.fill("add-key.name", "STAR_KEY")?
+    b.fill("add-key.value", "another-value-10")?
+    b.click("add-key.save")?
+    b.wait_for("the menu puts only the name into the message, too", "${message_has("[STAR_KEY]")} && !document.querySelector('#composer [name=text]').value.includes('another-value')")?
     b.fill("composer.text", "Use the Bash tool to run exactly this command: printenv TIDE_KEY MOON_KEY | wc -c\nThen reply only with the number that it printed. The names [TIDE_KEY] and [MOON_KEY] are environment variables.")?
     b.click_for("composer.send", .Sends("/say"))?
     // 40 and 15 letters, and two ends of lines.

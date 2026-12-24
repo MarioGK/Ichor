@@ -212,10 +212,10 @@ old.decisions.approve	dropped	Approve or deny	Approval cards have Approve and De
 old.decisions.bot-tool	proven	Bot lists open decisions	Tool decisions.list.
 old.decisions.claim	proven	Claim a request before answering	One person claims it for 10 minutes; others see by whom. Release gives it back.
 old.decisions.count	proven	Number of open requests in the menu	A badge shows how many wait, also on each project.
-old.decisions.create	proven	Create a request yourself	HTTP /cmd/needs-you makes a request for the team.
+old.decisions.create	proven	Create a request yourself	The form on the page of questions asks the team something.
 old.decisions.gate	dropped	Risky steps wait for approval	Work items with words such as merge, push, deploy, delete, drop, secret, rotate or production wait until a person approves.
 old.decisions.inbox	proven	One inbox with what needs you	The first page lists all open requests of all projects, with kind, urgency, project and answer in place.
-old.decisions.revision	proven	No answer to an old question	An answer names the version it saw; a changed or closed request refuses it.
+old.decisions.revision	proven	No answer to an old question	A question never changes while it is open, and a closed one refuses the answer of an old page.
 old.decisions.secret	proven	Give a requested secret safely	A request of kind Secret takes the value to the vault; the model never sees it.
 old.diff.file-list	proven	Changed files with counts	List of files with added and removed lines; a click shows one file.
 old.diff.finding-state	dead	Mark a finding as resolved or irrelevant	open, resolved or irrelevant for each finding.

@@ -297,6 +297,13 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.open("${w.origin}/settings")?
     b.click_for("settings.reading", .Page("/settings/reading"))?
     b.look("reading")?
+    b.choose("reading.announce", "messages")?
+    b.open(thread)?
+    b.fill("composer.text", "Do the same again, with echo between instead of echo halfway.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "the end is heard", heard("Done"))?
+    b.wait_for("status and message in their order, and no step", "(all => { const at = word => all.findIndex(x => x.includes(word)); return at('Working') === 0 && at('The first half is ready') > 0 && at('Done') > at('The first half is ready') && at('between') < 0 && document.querySelector('#heard').getAttribute('aria-live') === 'polite' })([...document.querySelectorAll('#heard p')].map(e => e.textContent))")?
+    b.open("${w.origin}/settings/reading")?
     b.choose("reading.announce", "all")?
     b.click("reading.title")?
     b.wait_for("this browser keeps it", "JSON.parse(localStorage.getItem('ichor.reading')).title === true")?
@@ -355,8 +362,14 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.wait_for("address, server and key are hidden", "['anna@example.com', '10.20.30.40', 'sk-ant-api03-abcdefghijklmnopqrstuvwx'].every(x => $hidden.some(y => y.includes(x)))")?
     b.wait_for("the text itself is the same", "[...document.querySelectorAll('.mine')].some(e => e.innerText.includes('anna@example.com')) && document.querySelector('#composer [name=text]').value.startsWith('sk-ant')")?
     let _ = b.shot("broadcast")?
+    b.pick("message.copy", "anna@example.com", .Text("Copied"))?
+    b.wait_for("the copy has everything", "navigator.clipboard.readText().then(t => t.includes('anna@example.com') && t.includes('10.20.30.40'))")?
+    b.fill("composer.text", "Reply only with the word beta@example.com")?
+    b.wait_for("the draft is hidden", "$hidden.some(y => y.includes('beta@example.com'))")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "the model got the hidden word", "[...document.querySelectorAll('#turns .it:not(.mine) .md')].some(e => e.innerText.includes('beta@example.com'))")?
+    b.gone("Stop", "#head")?
     b.proves("t3.access.broadcast")
-    b.fill("composer.text", "")?
     b.open("${w.origin}/settings/look")?
     b.click("look.private")?
     b.click("look.fonts")?
@@ -393,10 +406,18 @@ priv fn permission_values(mut b: Browser, w: World) needs { Drive } fails { Faul
     if b.read("document.documentElement.outerHTML")?.contains(ONCE) { fail Fault.Wrong("The page shows the value") }
     let places = w.places_with(ONCE)?
     if places.len() > 0 { fail Fault.Wrong("The value can be read in ${std.text.join(places, ", ")}") }
-    b.proves("t3.secret.request-fields")
-    b.proves("t3.secrets.request-fields")
     b.proves("t3.secrets.request-in-turn")
     b.proves("t3.secrets.mask-output")
+
+    b.step("Eight values fit in one card, and not nine")?
+    b.fill("composer.text", "Call request_secret with the label Many codes, the reason To count them, and as fields a list of these nine texts: \"a|A\", \"b|B\", \"c|C\", \"d|D\", \"e|E\", \"f|F\", \"g|G\", \"h|H\", \"i|I\". That is too many on purpose. When it is refused, call it again without the last one. When the person declines, reply only with the word counted.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "the card with eight", "document.querySelectorAll('#asks [data-c=\"give.value\"]').length === 8")?
+    b.click_for("give.decline", .Sends("/decline"))?
+    asked_long(mut b, "the model knows it", model_says("/counted/i"))?
+    b.wait_for("nine were refused", "$ALL_WORK.includes('Ask for at most 8 values at once.')")?
+    b.proves("t3.secret.request-fields")
+    b.proves("t3.secrets.request-fields")
 
     b.step("Decline one, and the model hears it")?
     b.fill("composer.text", "Call request_secret once more, with the label Second code and the reason To go on. When the person declines, reply only with the word stopped.")?

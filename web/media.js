@@ -765,6 +765,8 @@
     const dlg = byId('attach-secret-dialog'), list = byId('attach-secret-list')
     if (!dlg || !list) return
     list.textContent = 'Loading…'
+    // A room has no server of its own that could get a new value.
+    dlg.querySelector('[data-c="attach.secret-new"]').hidden = !byId('add-key')
     dlg.showPopover()
     const ans = await fetch('/media/secrets', { method: 'POST' }).catch(() => null)
     if (!ans?.ok) { list.textContent = 'Could not load secrets.'; return }
