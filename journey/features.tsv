@@ -108,7 +108,7 @@ old.composer.attach-contents	open	Attach the contents of a project file	In the @
 old.composer.compact	open	Summarize the memory by hand	Compact makes a summary of the conversation, keeps recent turns and goes on with less.
 old.composer.decision-reply	open	Answer a question in the composer slot	The question takes the place of the composer and the draft stays. Esc cancels.
 old.composer.draft	proven	Draft survives a reload	The text of each conversation is kept in the browser and on the server, without texts that look like secrets.
-old.composer.effort	open	Reasoning effort	Low, medium, high or extra high, stored with the model.
+old.composer.effort	proven	Reasoning effort	Low, medium, high or extra high, stored with the model.
 old.composer.enter	open	What Enter does	Enter sends, or steers while a turn runs. Ctrl or Cmd+Enter queues. Shift+Enter makes a new line.
 old.composer.images	open	Paste, drop and attach images	Up to 8 files; images reach the model as pictures, up to 20 MB, with a preview that can be removed.
 old.composer.mention-file	open	Mention a file with @	@ and part of a name lists up to 12 files of the project and inserts the path. Files that can hold secrets are left out.
@@ -116,16 +116,16 @@ old.composer.mention-repo	open	Mention a repository	@alias names one of the repo
 old.composer.model	open	Choose the model for a conversation	Menu with a column of providers, search, favorites and marks for audio. The choice is stored for the bot.
 old.composer.model-filter	open	Filter models by provider in the menu	A column of provider icons limits the list to one provider or to favorites.
 old.composer.model-gone	open	Say when the saved model is gone	The menu says that the saved model is unavailable and asks for another.
-old.composer.plan-mode	open	Plan or Build	A switch sends the turn in plan mode: the model has no writing tools and only plans.
+old.composer.plan-mode	proven	Plan or Build	A switch sends the turn in plan mode: the model has no writing tools and only plans.
 old.composer.queue	open	Queue for the next message	Drafts wait above the composer with Send now, Edit in composer and Discard (after a question).
-old.composer.quickbar	open	Bar with commands, repositories and skills	A button opens a row of chips to insert, for phones too.
+old.composer.quickbar	proven	Bar with commands, repositories and skills	A button opens a row of chips to insert, for phones too.
 old.composer.refresh-models	open	Refresh the list of models	Button that asks Codex or OpenCode for their models again.
-old.composer.secret-guard	open	Warn before a key is sent	Prompts and drafts that look like a key are not stored.
+old.composer.secret-guard	proven	Warn before a key is sent	Prompts and drafts that look like a key are not stored.
 old.composer.skill-chip	open	Use a skill by name	/name or $name puts a skill into the message so that the model uses it.
-old.composer.slash	open	Commands with /	/compact, /mission, /soul and /fleet, and all skills by name, with search.
+old.composer.slash	proven	Commands with /	/compact, /mission, /soul and /fleet, and all skills by name, with search.
 old.composer.stash	proven	Put a prompt aside	Mod+S puts the text into a list of up to 20 (16,000 characters each) per project; restore, delete. Texts with keys are refused.
 old.composer.stop	proven	Stop from the composer	The send button becomes Stop while the bot works and nothing is written.
-old.composer.workspace-default	open	Go back to the default model	One click lets the bot follow the default of the workspace again.
+old.composer.workspace-default	proven	Go back to the default model	One click lets the bot follow the default of the workspace again.
 old.decisions.approve	proven	Approve or deny	Approval cards have Approve and Deny.
 old.decisions.bot-tool	proven	Bot lists open decisions	Tool decisions.list.
 old.decisions.claim	proven	Claim a request before answering	One person claims it for 10 minutes; others see by whom. Release gives it back.
@@ -620,7 +620,7 @@ t3.composer.draft-kept	proven	Unsent draft survives leaving and reload	Text, chi
 t3.composer.draft-list	proven	New-thread drafts stay as entries	A new thread with unsent content stays in the thread list as a draft until sent or discarded; the discard can be undone.
 t3.composer.expand	proven	Large composer	The composer grows with its text and can be expanded.
 t3.composer.failed-send	open	A failed message is not lost	When sending fails, the text and attachments go back into the composer. If a newer draft is there, a notice offers Copy message and the draft stays.
-t3.composer.focus-on-open	open	Composer is ready when a thread opens	Opening a thread puts the caret into the composer on a computer, not on a phone.
+t3.composer.focus-on-open	proven	Composer is ready when a thread opens	Opening a thread puts the caret into the composer on a computer, not on a phone.
 t3.composer.format-shortcuts	proven	Format the selected text	With text selected, typing a marker or Ctrl/Cmd+B, I and similar wraps it in Markdown marks; the same key takes them away.
 t3.composer.held-send	open	Send as soon as files are ready	Sending while a picture is still prepared or uploading holds the message: 'Sending once image is ready'. It leaves by itself; Edit or Esc cancels.
 t3.composer.hero	open	Start page with the project in its heading	A new thread shows 'What should we build in <project>?' with a project picker with search, Add project and 'start without a project'.
@@ -1507,9 +1507,9 @@ t3.snapshot.capture	native	Capture a window into the draft	A global shortcut tak
 t3.snapshot.details	open	Look into a capture	The preview switches between picture, extracted text and accessibility JSON, and the whole capture can be copied.
 t3.snapshot.feedback	native	Sound, flash and shortcut of a capture	Sound (soft pop or shutter), flash and animation can be switched one by one, and the shortcut can be recorded.
 t3.snapshot.setup	native	Set up capture on each system	Steps for macOS permissions, GNOME extension, KDE helper, Hyprland and Niri config with preview and backup.
-t3.stash.expired	open	Expired files in the stash say so	Files of a stashed prompt expire after 24 hours; the restored draft names them and offers 'Attach again'.
-t3.stash.restore	open	Take a stashed prompt back	Ctrl/Cmd+S in an empty composer restores the only one or opens the list with snippet, time and number of files, where one can be restored or deleted. A badge shows how many wait.
-t3.stash.save	open	Put a draft aside	Ctrl/Cmd+S stashes text, chips and files of the composer and empties it. It waits for uploads and pasted keys. Up to 100 prompts are kept in the browser and never deleted by themselves.
+t3.stash.expired	proven	Expired files in the stash say so	Files of a stashed prompt expire after 24 hours; the restored draft names them and offers 'Attach again'.
+t3.stash.restore	proven	Take a stashed prompt back	Ctrl/Cmd+S in an empty composer restores the only one or opens the list with snippet, time and number of files, where one can be restored or deleted. A badge shows how many wait.
+t3.stash.save	proven	Put a draft aside	Ctrl/Cmd+S stashes text, chips and files of the composer and empties it. It waits for uploads and pasted keys. Up to 100 prompts are kept in the browser and never deleted by themselves.
 t3.storage.cleanup-logs	proven	Delete old logs and captures	Browser captures and rotated logs go after 1 to 3650 days; both off by default.
 t3.storage.cleanup-now	proven	Clean up now and see the result	Delete now runs the rules on the chosen machines and shows a table of removed, kept and failed worktrees, logs and captures with reason, project, thread and size, and what was won.
 t3.storage.database-size	open	Size of the database and space to win	A card names machines with at least 1 GiB to reclaim, minutes it takes, and Restart and reclaim; the last failure is shown.
