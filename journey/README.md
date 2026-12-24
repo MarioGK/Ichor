@@ -45,6 +45,11 @@ The `projectx` check for `repo_status` reads a disposable public `NOE_TEST_GITHU
 `NOE_TEST_GITHUB_FAILED_SHA` names a commit with compiler and failed-test annotations. `NOE_TEST_GITHUB_DEPLOYED_SHA`
 names a different commit with a successful check and `deploy/` status. Use full commit IDs reachable from branches.
 
+The `projectx` publishing steps require a dedicated `NOE_TEST_GITHUB_PUBLISH_USER` that owns the test repository
+and a `NOE_TEST_GITHUB_TOKEN` for that account. These steps create three private repositories with random names
+starting with `noe-journey-` and leave them in the disposable account. The account switch also requires
+`NOE_TEST_GITHUB_SECOND_USER` and `NOE_TEST_GITHUB_SECOND_TOKEN`. Never use a personal account for these steps.
+
 ### Pull requests
 
 `journey/run.sh pulls pullread pullcode pullguide pullhub pullroute` runs the list, conversation, reviews, guides, GitHub and linked Noe

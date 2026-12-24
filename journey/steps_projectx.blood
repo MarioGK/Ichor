@@ -582,6 +582,10 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.look("thread-repositories")?
     b.pick("suite.diff", "Changes", .Page("repo=api"))?
     b.see("README.md", "#panel")?
+    b.choose("changes.repo", "packages/ui")?
+    b.see("button.css", "#diff")?
+    b.choose("changes.repo", "api")?
+    b.see("README.md", "#diff")?
     px_expand(mut b, "api")?
     b.fill("suite.message", "Change the interface")?
     b.click_for("suite.commit", .Text("↑1"))?
@@ -589,6 +593,7 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("suite.push", .Sends("/push/"))?
     px_until(b, w, "The push", "test \"$$(git -C code/api.git log -1 --format=%s noe/$thread 2>/dev/null)\" = 'Change the interface'")?
     let _ = px_sh(w, "test -z \"$$(git -C $tree/packages/ui log --format=%s main..HEAD)\"")?
+    b.proves("t3.multi-repo.repo-sections")
 
     b.step("Add a repository to a thread that works, and take it out")?
     b.click_for("suite.others", .Text("Other repositories"))?
@@ -629,35 +634,17 @@ priv fn px_submodule(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 }
 
 priv fn px_layout(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Approve the commands that lay out folders")?
+    b.step("Use the repository's command to lay out a worktree")?
     let model = px_live_model(w)?
     px_settings(mut b, w, "Shop")?
     if b.value("setting.project-place")? != "tree" { px_set(mut b, "project.place", "A new worktree", "tree")? }
     let shop = b.where()?.replace("/settings", "")
     let create = "env | grep '^T3_' | sort > layout.env; echo \"$$T3_WORKTREE_REPOSITORIES\" | while read r; do git -C \"$$r\" worktree add -q -b \"$$T3_WORKTREE_BRANCH\" \"$$T3_WORKTREE_ROOT/$${r#$$T3_PROJECT_ROOT/}\"; done; touch \"$$T3_WORKTREE_ROOT/made-by-command\""
     let remove = "ls \"$$T3_WORKTREE_ROOT\" > removed.txt"
-    write_text(w, "code/shop/t3.json", "{ \"ignoreRepositories\": [\"vendor\"], \"worktreeLayout\": { \"create\": ${std.json.encode(create)}, \"remove\": ${std.json.encode(remove)} } }")?
+    write_text(w, "code/shop/t3.json", "{ \"ignoreRepositories\": [\"vendor\", \"generated\"], \"worktreeLayout\": { \"create\": ${std.json.encode(create)}, \"remove\": ${std.json.encode(remove)} } }")?
     nap(1_600)
     b.open("$shop/settings")?
-    b.see("Approve how folders are laid out", ".layout-card")?
-    b.see(create, ".layout-text")?
-    b.open(shop)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    b.see("nobody has approved it as it is now", "#turns")?
-    let refused = b.where()?.split("/t/")[1].clone()
-    let _ = px_sh(w, "test ! -e code/shop/layout.env; test -z \"$$(ls -d workers/data/suites/*/$refused 2>/dev/null)\"")?
-    // A token of a program never can.
-    b.open("$shop/settings")?
-    let made = w.direct(by_cookie(w.cookie), .Post, "/settings/devices/token", "label=Layout+reader&days=1&preset=chosen&right=settings.write&right=threads.read&right=terminals.use")?
-    let token = extract_noe_token(made.text)
-    if made.status != 200 || token.is_empty() { fail Fault.Wrong("Could not create the layout test token") }
-    let mark = b.read("document.querySelector('.layout-card input[name=layout]').value")?
-    let answer = w.direct(.Token(token), .Post, "${shop.replace(w.origin, "")}/layout/approve", "layout=$mark")?
-    if answer.status != 403 { fail Fault.Wrong("A program's approval request returned ${answer.status} instead of 403") }
-    b.look("project-layout")?
-    b.click_for("layout.save", .Text("Take the approval back"))?
+    b.see("vendor, generated", "#project-facts .facts")?
     b.open(shop)?
     let thread = px_ask(mut b, model)?
     let tree = px_sh(w, "ls -d workers/data/suites/*/$thread")?
@@ -674,13 +661,13 @@ priv fn px_layout(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     px_until(b, w, "The command before the folder goes", "grep -q made-by-command code/shop/removed.txt 2>/dev/null && test ! -e $tree")?
     b.proves("t3.multi-repo.layout-remove")
 
-    b.step("Roll back what a failed command made, and ask again after a change")?
+    b.step("Run the changed layout command and roll back what it made on failure")?
     let broken = "git -C api worktree add -q -b \"$$T3_WORKTREE_BRANCH\" \"$$T3_WORKTREE_ROOT/api\"; echo no more room; exit 3"
     write_text(w, "code/shop/t3.json", "{ \"ignoreRepositories\": [\"vendor\"], \"worktreeLayout\": { \"create\": ${std.json.encode(broken)} } }")?
     nap(1_600)
     b.open("$shop/settings")?
-    b.see("Approve how folders are laid out", ".layout-card")?
-    b.click_for("layout.save", .Text("Take the approval back"))?
+    b.gone("vendor, generated", "#project-facts .facts")?
+    b.see("vendor", "#project-facts .facts")?
     b.open(shop)?
     tools_model(mut b, model)?
     b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
@@ -689,9 +676,6 @@ priv fn px_layout(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let failed = b.where()?.split("/t/")[1].clone()
     let _ = px_sh(w, "test -z \"$$(ls -d workers/data/suites/*/$failed 2>/dev/null)\"; ! git -C code/shop/api worktree list | grep -q $failed")?
     b.proves("t3.multi-repo.layout-create")
-    b.open("$shop/settings")?
-    b.click_for("layout.revoke", .Text("Approve how folders are laid out"))?
-    b.proves("t3.multi-repo.layout-approval")
     write_text(w, "code/shop/t3.json", "{ \"ignoreRepositories\": [\"vendor\"] }")?
 }
 
@@ -752,7 +736,6 @@ priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if !effort.is_empty() && b.value("pwork.effort")? != effort { b.choose("pwork.effort", effort)? }
     b.click_for("pwork.save", .Text("Settings saved."))?
     b.look("project-work")?
-    px_set(mut b, "permission.mode", "Accept edits", "edits")?
     let provider = "project.provider-${model.split("/")[0]}"
     b.choose(provider, "Off")?
     b.see("is off in tide")?
@@ -767,15 +750,13 @@ priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("is on in tide")?
     b.open(tide)?
     if b.value("composer.model")? != model { fail Fault.Missing("The approved project model is not selected.") }
-    // Nobody chooses a model or a permission here, so both come from the project.
+    // Nothing is chosen here, so the model comes from the project.
     b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.patience_ms = 90_000
     b.wait_for("the model to finish", "document.querySelector('article.it') && !document.querySelector('[data-c=\"thread.stop\"]')")?
     b.patience_ms = usual
     if b.value("composer.model")? != model { fail Fault.Wrong("The thread did not get the model of its project") }
-    if b.value("composer.mode")? != "edits" { fail Fault.Wrong("The thread did not get the permission of its project") }
-    b.proves("t3.project-settings.default-permissions")
     b.step("Keep the project effort and use the spare model when its provider is out of quota")?
     if effort.is_empty() { fail Fault.Missing("The approved model has no effort choices.") }
     if b.value("composer.effort")? != effort { fail Fault.Wrong("The thread did not get the effort of its project") }

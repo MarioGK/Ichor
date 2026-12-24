@@ -1,55 +1,17 @@
-/// Run against the temporary forge of the journey, with a separate Git sign-in in the test worker's home.
+/// Only a dedicated test account may create repositories. The journey never uses the owner's Git sign-in.
 namespace journey
 
 pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Connect the project's own test forge")?
+    b.step("Connect a disposable GitHub publishing account")?
+    let user = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_PUBLISH_USER") ?? fail Fault.Missing("Publishing needs a disposable GitHub test account.")
+    let repo = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_REPO") ?? ""
+    let token = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_TOKEN") ?? fail Fault.Missing("The GitHub publishing test account needs a test token.")
+    if repo.split("/").len() != 2 || !repo.starts_with("$user/") || std.text.lower(user) == "mariogk" || brain.project_repo_name(user) != user { fail Fault.Wrong("Publishing needs a repository belonging to the dedicated test user.") }
     w.vault()?
-    let s = ForgeServer.start(w.folder, "forgejo")?
-    let home = s.folder.clone()
-    let ran = try px_forge_day(mut b, w, s)
-    s.stop()
-    std.sys.Fs.remove_tree(home) catch { e => fail Fault.Wrong("Could not remove the temporary forge: $e") }
-    ran?
-}
-
-priv fn px_forge_day(mut b: Browser, w: World, s: ForgeServer) needs { Drive } fails { Fault } {
-    let why = forge_ready(s.folder, s.port)
-    if !why.is_empty() { fail Fault.Wrong(why) }
-    let host = "127.0.0.1:${s.port}"
     b.open("${w.origin}/settings/source")?
-    for who in ["ann", "cid"] {
-        b.click_for("forges.add", .Text("Sign in to a forge"))?
-        if b.value("forge.kind")? != s.name { b.choose("forge.kind", s.name)? }
-        b.fill("forge.address", s.web)?
-        b.fill("forge.value", s.token(who)?)?
-        b.click_for("forge.save", .Text("Signed in to $host as $who."))?
-        b.see(who, ".forge-login")?
-    }
-    b.open("${w.origin}/p?add=clone")?
-    b.wait_for("a disabled forge to be absent", "![...document.querySelectorAll('[data-c=\"clone.forge\"] option')].some(o => o.value === '$host')")?
-    b.open("${w.origin}/settings/source")?
-    b.pick("forges.offer", "Forgejo", .Sends("/offer/forgejo"))?
-    b.wait_for("the host to be offered", "document.querySelector('[data-kind=forgejo][aria-checked=true]')")?
-    b.step("Clone a repository by name from an enabled host")?
-    b.open("${w.origin}/p?add=clone")?
-    b.choose("clone.forge", host)?
-    b.fill("clone.address", "bob/garden")?
-    b.see("bob/garden", "#found-repos")?
-    b.pick("clone.repository", "${s.web}/bob/garden.git", .Any)?
-    if b.value("clone.address")? != "${s.web}/bob/garden.git" { fail Fault.Wrong("The address was not taken over") }
-    b.fill("clone.to", "${w.folder}/code/garden")?
-    b.click_for("clone.save", .Page("/p/pr_"))?
-    b.see("Cloned into", ".clone-done")?
-    let _ = px_sh(w, "test \"$$(git -C code/garden remote get-url origin)\" = '${s.web}/bob/garden.git' && git -C code/garden rev-parse HEAD")?
-    b.proves("t3.projects.clone-from-forge")
-    b.step("Choose a different forge account for one repository")?
-    b.click_for("project.settings", .Page("/settings"))?
-    b.see("Now: ann")?
-    b.choose("project.account", "cid")?
-    b.see("Now: cid")?
-    b.open(b.where()?)?
-    b.see("Now: cid")?
-    b.proves("t3.project-settings.source-control-account")
+    b.click_for("forges.add", .Text("Sign in to a forge"))?
+    b.fill("forge.value", token)?
+    b.click_for("forge.save", .Text("Signed in to github.com as $user."))?
     b.step("Make a private hosted repository when creating a project")?
     let _ = px_sh(w, "test ! -e workers/.git-credentials; test ! -e workers/.gitconfig")?
     defer {
@@ -57,18 +19,16 @@ priv fn px_forge_day(mut b: Browser, w: World, s: ForgeServer) needs { Drive } f
         let _ = try std.sys.Fs.remove("${w.folder}/workers/.gitconfig")
     }
     w.write("workers/.gitconfig", "[credential]\n\thelper = store\n")?
-    w.write("workers/.git-credentials", "http://ann:${s.token("ann")?}@$host\n")?
+    w.write("workers/.git-credentials", "https://$user:$token@github.com\n")?
+    let name = "noe-journey-${brain.random_hex(8)}"
     b.open("${w.origin}/p?add=new")?
-    b.fill("newproject.name", "Orchard")?
-    b.choose("newproject.forge", host)?
+    b.fill("newproject.name", name)?
+    b.choose("newproject.forge", "github.com")?
     b.click_for("newproject.save", .Page("/p/pr_"))?
     b.click_for("project.settings", .Page("/settings"))?
     b.see("Published. The branch main is pushed.", "#project-facts")?
-    s.wait_for("ann", "/repos/ann/orchard", "\"private\":true")?
     let orchard = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
-    let sha = px_sh(w, "test \"$$(git -C '$orchard' remote get-url origin)\" = '${s.web}/ann/orchard.git'; git -C '$orchard' rev-parse HEAD")?
-    s.wait_for("ann", "/repos/ann/orchard/branches", sha)?
-    s.wait_for("ann", "/repos/ann/orchard/branches/main", sha)?
+    let _ = px_sh(w, "test \"$$(git -C '$orchard' remote get-url origin)\" = 'https://github.com/$user/$name.git'; test \"$$(git -C '$orchard' rev-parse HEAD)\" = \"$$(git -C '$orchard' rev-parse origin/main)\"; curl -qsS -o /dev/null -w '%{http_code}' 'https://api.github.com/repos/$user/$name' | grep -qx 404")?
     b.proves("t3.projects.new-with-remote")
     b.step("Publish an existing repository from the branch the person chose")?
     b.open("${w.origin}/p?add=new")?
@@ -78,13 +38,11 @@ priv fn px_forge_day(mut b: Browser, w: World, s: ForgeServer) needs { Drive } f
     let vine = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
     let tip = px_sh(w, "cd '$vine'; git switch -qc harvest; git commit -q --allow-empty -m Harvest; git rev-parse HEAD")?
     b.click_for("project.publish", .Text("Publish Vineyard"))?
-    b.fill("publish.repo", "vineyard")?
-    b.choose("publish.way", "HTTPS")?
+    b.fill("publish.repo", "$name-vine")?
+    if b.value("publish.way")? != "https" { b.choose("publish.way", "HTTPS")? }
     b.click_for("publish.save", .Sends("/publish"))?
     b.see("Published. The branch harvest is pushed.", "#project-facts")?
-    s.wait_for("ann", "/repos/ann/vineyard/branches", tip)?
-    s.wait_for("ann", "/repos/ann/vineyard/branches/harvest", tip)?
-    let _ = px_sh(w, "test \"$$(git -C '$vine' remote get-url origin)\" = '${s.web}/ann/vineyard.git'; rm workers/.git-credentials")?
+    let _ = px_sh(w, "test \"$$(git -C '$vine' remote get-url origin)\" = 'https://github.com/$user/$name-vine.git'; test \"$$(git -C '$vine' rev-parse origin/harvest)\" = '$tip'; rm workers/.git-credentials")?
     b.step("Publish a local project and keep its remote on a refused push")?
     b.open("${w.origin}/p?add=new")?
     b.fill("newproject.name", "Meadow")?
@@ -93,60 +51,35 @@ priv fn px_forge_day(mut b: Browser, w: World, s: ForgeServer) needs { Drive } f
     b.click_for("project.publish", .Text("Publish Meadow"))?
     b.look("project-publish")?
     if b.value("publish.remote")? != "origin" { fail Fault.Wrong("The default remote is not origin") }
-    b.fill("publish.repo", "meadow")?
+    b.fill("publish.repo", "$name-meadow")?
     b.click("publish.private")?
+    b.wait_for("the public choice", "!document.querySelector('[data-c=\"publish.private\"]').checked")?
+    b.click("publish.private")?
+    b.wait_for("the private choice", "document.querySelector('[data-c=\"publish.private\"]').checked")?
+    b.choose("publish.way", "SSH")?
     b.fill("publish.remote", "upstream")?
     b.click_for("publish.save", .Sends("/publish"))?
     b.see("The repository and remote are ready, but the push failed.", "#project-facts")?
-    s.wait_for("ann", "/repos/ann/meadow", "\"private\":false")?
     let meadow = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
-    let _ = px_sh(w, "test \"$$(git -C '$meadow' remote get-url upstream)\" = '${s.web}/ann/meadow.git'")?
+    let _ = px_sh(w, "test \"$$(git -C '$meadow' remote get-url upstream)\" = 'git@github.com:$user/$name-meadow.git'")?
     b.see("Check the sign-in in Settings, Source control", "#project-facts")?
     b.proves("t3.projects.publish")
-    b.step("Commit, push and open a pull request in one of two repositories")?
-    let model = px_live_model(w)?
-    w.write("workers/.git-credentials", "http://ann:${s.token("ann")?}@$host\n")?
-    b.open("${w.origin}/p?add=repositories")?
-    b.fill("collection.name", "Nursery")?
-    b.fill("collection.slug", "nursery")?
-    b.fill("collection.alias", "fruit")?
-    b.fill("collection.address", "${s.web}/ann/orchard.git")?
-    b.fill("collection.branch", "main")?
-    b.click_for("collection.save", .Page("/p/pr_nursery-"))?
+    b.step("Choose a different GitHub account for one repository")?
+    let second = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_SECOND_TOKEN") ?? fail Fault.Missing("A second GitHub test account is needed for the project account switch.")
+    let other = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_SECOND_USER") ?? fail Fault.Missing("No second GitHub test user.")
+    if other == user || std.text.lower(other) == "mariogk" { fail Fault.Wrong("Choose two dedicated test accounts.") }
+    b.open("${w.origin}/settings/source")?
+    b.click_for("forges.add", .Text("Sign in to a forge"))?
+    b.fill("forge.value", second)?
+    b.click_for("forge.save", .Text("Signed in to github.com as $other."))?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "Vineyard", .Page("/p/pr_"))?
     b.click_for("project.settings", .Page("/settings"))?
-    b.click_for("repository.add", .Text("Git address or folder on this server"))?
-    b.fill("attach.alias", "tools")?
-    b.fill("attach.address", "file://${w.folder}/code/boat")?
-    b.click_for("attach.save", .Text("Repository attached."))?
-    b.wait_for("two repositories", "document.querySelectorAll('#project-facts .repo-row[data-state=git]').length===2")?
-    b.click_for("project.back", .Page("/p/pr_nursery-"))?
-    b.choose("composer.place", "New worktree")?
-    px_say(mut b, model, "Do not use tools. Reply only NURSERYREADY.", "NURSERYREADY")?
-    let id = b.where()?.split("/t/")[1].split("?")[0].clone()
-    let tree = px_sh(w, "ls -d workers/data/suites/*/$id")?
-    let _ = px_sh(w, "echo plums >> $tree/fruit/README.md; echo rake > $tree/tools/rake.txt")?
-    open_panel(mut b, "changes")?
-    b.see("2 repositories changed", "#suite")?
-    px_expand(mut b, "fruit")?
-    b.see("noe/$id", "#suite [data-repo=fruit]")?
-    b.see("1 file +1 −0", "#suite [data-repo=fruit]")?
-    b.click_for("suite.diff", .Page("repo=fruit"))?
-    b.see("plums", "#diff")?
-    b.choose("changes.repo", "tools")?
-    b.see("rake.txt", "#diff")?
-    px_expand(mut b, "fruit")?
-    b.fill("suite.message", "Plant plums")?
-    b.click_for("suite.commit", .Text("↑1"))?
-    px_expand(mut b, "fruit")?
-    let normal = b.patience_ms
-    b.patience_ms = 120_000
-    defer { b.patience_ms = normal }
-    b.click_for("suite.pull", .Sends("/pull/"))?
-    b.see("#1", "#suite [data-repo=fruit]")?
-    b.gone("#1", "#suite [data-repo=tools]")?
-    let published = px_sh(w, "test -f $tree/tools/rake.txt; test -z \"$$(git -C $tree/tools log --oneline origin/main..HEAD)\"; git -C $tree/fruit rev-parse HEAD")?
-    s.wait_for("ann", "/repos/ann/orchard/pulls/1", published)?
-    b.proves("t3.multi-repo.repo-sections")
+    b.choose("project.account", other)?
+    b.see("Now: $other")?
+    b.open(b.where()?)?
+    b.see("Now: $other")?
+    b.proves("t3.project-settings.source-control-account")
 }
 
 pub fn px_live_model(w: World) -> str fails { Fault } {

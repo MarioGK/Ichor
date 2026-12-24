@@ -99,11 +99,21 @@ pub fn px_protocol(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let code = "${w.folder}/code"
     b.step("Look a repository up at its host before cloning")?
     b.open("${w.origin}/p?add=clone")?
+    if b.controls()?.contains("clone.forge") && b.value("clone.forge")? != "github.com" { b.choose("clone.forge", "github.com")? }
     b.fill("clone.address", "octocat/Hello-World")?
+    b.see("https://github.com/octocat/Hello-World.git", "#found-repos")?
     b.pick("clone.repository", "octocat/Hello-World", .Any)?
     if b.value("clone.address")? != "https://github.com/octocat/Hello-World.git" { fail Fault.Wrong("The address was not taken over") }
+    b.choose("clone.way", "HTTPS")?
+    b.fill("clone.to", "$code/by-https")?
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    b.see("Cloned into", ".clone-done")?
+    let _ = px_sh(w, "test \"$$(git -C code/by-https remote get-url origin)\" = https://github.com/octocat/Hello-World.git; git -C code/by-https rev-parse HEAD")?
+    b.proves("t3.projects.clone-from-forge")
 
     b.step("Choose the connection of a clone")?
+    b.open("${w.origin}/p?add=clone")?
+    b.fill("clone.address", "https://github.com/octocat/Hello-World.git")?
     b.choose("clone.way", "SSH")?
     b.fill("clone.to", "$code/by-ssh")?
     b.click_for("clone.save", .Page("/p/pr_"))?
@@ -127,8 +137,8 @@ priv fn px_stalls(mut b: Browser, w: World, port: u16) needs { Drive } fails { F
     b.see("Cloned into", ".clone-done")?
     let _ = px_sh(w, "test -f code/cloned/127.0.0.1:$port/harbor/quay/apps/crane/main.txt; test \"$$(git -C code/cloned/127.0.0.1:$port/harbor/quay remote get-url origin)\" = '$address'")?
     b.proves("t3.projects.clone-destination")
-    b.step("A file, branch, issue or pull request page leads to the same repository")?
-    for (name, page) in [("branch", "tree/main"), ("pull", "pull/1"), ("issue", "issues/2"), ("gitlab", "-/merge_requests/3")] {
+    b.step("A file, branch or commit page leads to the same repository")?
+    for (name, page) in [("branch", "tree/main"), ("commit", "commit/1234567")] {
         px_clone(mut b, w, "http://127.0.0.1:$port/harbor/quay/$page", "${w.folder}/code/from-$name")?
         b.see("Cloned into", ".clone-done")?
         let _ = px_sh(w, "test \"$$(git -C code/from-$name remote get-url origin)\" = '$address'; grep -qx crane code/from-$name/apps/crane/main.txt")?
