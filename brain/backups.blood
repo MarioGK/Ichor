@@ -1,0 +1,318 @@
+/// The saver pauses between transactions. New writes keep going to its journal. The
+/// reader streams pages to age, never a plaintext file. Only a finished manifest
+/// publishes a backup. Restores go to a new, quarantined database without a brain.
+namespace brain
+
+@derive(std.Json)
+pub struct Backup {
+    pub id: str, pub at: u64, pub count: u64 = 0, pub bytes: u64 = 0,
+    pub hashes: Vec<str> = [], pub version: str,
+}
+
+@derive(std.Json)
+priv struct BackupPart { collection: str, rows: Vec<str> }
+
+pub struct Backups {
+    pub copies: Vec<Backup> = [], pub status: str = "", pub job: str = "", pub id: str = "",
+    pub since: u64 = 0, pub ready: bool = false,
+}
+
+pub fn Backups.pause_sender(mut b: Backups) -> bool needs { store.Db } {
+    if b.job != "create" { return false }
+    if !b.ready { b.ready = store.Db.caught_up() }
+    b.ready
+}
+
+priv fn backup_id(id: str) -> bool {
+    if id.len() != 24 { return false }
+    for i in 0..24 { if std.enc.hex_nibble(id.byte(i)).is_none() { return false } }
+    true
+}
+
+pub fn backup_list(config: Config) -> Backups needs { std.sys.Fs } {
+    let b = Backups {}
+    let root = "${config.data}/backups"
+    for entry in std.sys.Fs.list(root) ?? [] {
+        if !backup_id(entry.name) { continue }
+        let raw = std.sys.Fs.read_text("$root/${entry.name}/index.json") ?? ""
+        let copy = std.json.decode<Backup>(raw) catch { _ => { b.status = "A backup has an unreadable index."; continue } }
+        if copy.id == entry.name { b.copies.push(move copy) }
+    }
+    b.copies.sort_by({ a, z => z.at.cmp(a.at) })
+    b
+}
+
+pub fn World.backup_page(w: World) -> Page {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Backups")
+    kit.card(mut h, "Database backups", "Includes all workspaces and their vaults. Keep the age key separately. Repositories and attachments on agents need their own copies.")
+    h.safe(w.draw_backups())
+    h.raw("</div></div></div>")
+    Page { title: "Backups", main: h.finish(), on: ["backups"] }
+}
+
+pub fn World.draw_backups(w: World) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    h.raw("<div id=\"backups\" class=\"ops-list\">")
+    let b = w.backups
+    if !b.status.is_empty() { kit.elem(mut h, "p", [("role", "status")], b.status) }
+    if b.job.is_empty() { kit.button(mut h, "backup.create", "Create backup", "", .Main, .Post("/settings/backups/create")) }
+    if !b.copies.is_empty() { kit.say(mut h, "hint", "Restore keeps a separate database in quarantine. Rehearse deletes it after checking the documents. Neither starts any work.") }
+    for c in b.copies {
+        kit.open(mut h, "article", [("data-backup", c.id.clone())])
+        kit.elem(mut h, "b", [], "${w.stamp("UTC", c.at)} UTC")
+        kit.say(mut h, "hint", "${c.count} documents · ${c.bytes} bytes · ${c.version}")
+        if b.job.is_empty() {
+            kit.div(mut h, "ops-actions")
+            kit.button(mut h, "backup.verify", "Verify", "", .Plain, .Post("/settings/backups/verify/${c.id}"))
+            kit.button(mut h, "backup.drill", "Rehearse", "", .Plain, .Post("/settings/backups/drill/${c.id}"))
+            kit.button(mut h, "backup.restore", "Restore", "", .Plain, .Sure { question: "Create a separate database in quarantine? This keeps the current database unchanged.", url: "/settings/backups/restore/${c.id}" })
+            kit.button(mut h, "backup.download", "Download", "", .Ghost, .Here("noe.backup('${c.id}',${c.hashes.len()})"))
+            kit.end(mut h)
+        }
+        kit.close(mut h, "article")
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+pub fn World.backup_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if !w.backups.job.is_empty() { return .Say("A backup operation is already running.") }
+    let job = q.at(2)
+    let id = if job == "create" { random_hex(12) } else { q.at(3) }
+    if job != "create" && (!w.backups.copies.any({ c => c.id == id }) || (job != "verify" && job != "restore" && job != "drill")) { return .Missing }
+    w.backups.id = id
+    w.backups.job = job.clone()
+    w.backups.since = now()
+    w.backups.status = if job == "create" { "Waiting for the journal to reach TerraScale…" } else { "Checking the backup…" }
+    w.touch("backups")
+    .Done
+}
+
+pub fn backup_export(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, q: Req) -> http.Response needs { std.sys.Fs } {
+    let id = q.at(2)
+    let part = std.num.parse_u64(q.at(3)) ?? std.u64.MAX
+    let allowed = false
+    world.with_mutex { mut w => allowed = w.backups.copies.any({ c => c.id == id && part <= c.hashes.len() }) }
+    if !allowed || !backup_id(id) { return http.Response.status(404) }
+    let text = std.sys.Fs.read_text("${config.data}/backups/$id/$part.age") catch { _ => return http.Response.status(404) }
+    http.Response.text(200, text).with_header("Cache-Control", "no-store")
+}
+
+priv struct BackupFault { why: str }
+priv fn backup_fault(why: str) -> BackupFault { BackupFault { why: why.clone() } }
+
+priv fn backup_write(path: str, key: str, text: str) -> str needs { std.sys.Process, std.sys.Fs } fails { BackupFault } {
+    // Redirect ciphertext straight to the file. Piping large output back would
+    // block on a full pipe while age was still reading stdin.
+    let cmd = std.sys.command("age")
+    cmd.args = ["-e", "-a", "-i", key.clone(), "-o", path.clone()]
+    cmd.timeout_ns = 30_000_000_000
+    let bad = backup_fault("Could not encrypt the backup. Check the vault key and available space.")
+    let child = std.sys.spawn_stdin(cmd) catch { _ => fail bad.clone() }
+    let sent = try child.write_all(std.bytes.of_str(text).view_of())
+    let result = child.close() catch { _ => fail bad.clone() }
+    if sent.is_err() || !(result.status is .Code(0)) { fail bad.clone() }
+    std.sys.Fs.read_text(path) catch { _ => fail bad.clone() }
+}
+
+priv fn backup_read(path: str, key: str, hash: str) -> str needs { std.sys.Process, std.sys.Fs } fails { BackupFault } {
+    let bad = backup_fault("Verification failed. A backup part is missing, damaged or encrypted with another key.")
+    let text = std.sys.Fs.read_text(path) catch { _ => fail bad.clone() }
+    if !hash.is_empty() && sha256(text) != hash { fail bad.clone() }
+    let cmd = std.sys.command("age")
+    cmd.args = ["-d", "-i", key.clone(), path.clone()]
+    cmd.timeout_ns = 30_000_000_000
+    let result = std.sys.run_bytes(cmd, 128 * 1024 * 1024) catch { _ => fail bad.clone() }
+    if !(result.status is .Code(0)) { fail bad.clone() }
+    std.bytes.to_str(result.stdout) catch { _ => fail bad.clone() }
+}
+
+priv fn backup_progress(world: std.sync.Shared<std.sync.Mutex<World>>, status: str) {
+    world.with_mutex { mut w => w.backups.status = status.clone(); w.touch("backups") }
+}
+
+priv fn backup_create(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, id: str, stop: std.sync.Atomic<bool>) -> Backup needs { std.sys.Fs, std.sys.Process, std.sys.Clock, store.Db } fails { BackupFault } {
+    let c = Backup { id: id.clone(), at: now(), version: config.version.clone() }
+    let dir = "${config.data}/backups/.$id"
+    if config.age_key.is_empty() { fail backup_fault("A vault key is required to encrypt backups.") }
+    let disk = backup_fault("Cannot write a backup in the data folder.")
+    std.sys.Fs.make_dir_all(dir) catch { _ => fail disk.clone() }
+    errdefer { let _ = try std.sys.Fs.remove_tree(dir) }
+    for name in collections() {
+        let cursor = ""
+        loop {
+            if stop.load(.Relaxed) { fail backup_fault("Backup interrupted.") }
+            backup_progress(world, "Copying $name · ${c.count} documents")
+            let (rows, next) = store.Db.page(name, cursor) catch { _ => fail backup_fault("Could not read $name from TerraScale.") }
+            if !rows.is_empty() {
+                c.count += rows.len()
+                let raw = std.json.encode(BackupPart { collection: name.clone(), rows })
+                let encrypted = backup_write("$dir/${c.hashes.len() + 1}.age", config.age_key, raw)?
+                c.bytes += encrypted.len()
+                c.hashes.push(sha256(encrypted))
+            }
+            if next.is_empty() { break }
+            cursor = next
+            continue
+        }
+    }
+    let index = std.json.encode(c)
+    let _ = backup_write("$dir/0.age", config.age_key, index)?
+    std.sys.Fs.write_atomic("$dir/index.json", index) catch { _ => fail disk.clone() }
+    std.sys.Fs.rename(dir, "${config.data}/backups/$id") catch { _ => fail disk.clone() }
+    c
+}
+
+priv struct Recovery { target: str, bookmark: str = "" }
+
+priv fn Recovery.call(mut r: Recovery, db: store.Config, method: http.Method, path: str, body: str = "") -> str needs { http.Client } fails { BackupFault } {
+    let base = "${db.url}/databases"
+    let url = if path == "create" { base.clone() } else { "$base/${r.target}$path" }
+    try {
+        let req = http.ClientRequest.new(method, url).with_bearer(db.key)?.with_timeout(http.ClientTimeout { total_ms: 30000 }).with_max_response_bytes(64 * 1024 * 1024)
+        if !body.is_empty() { req = req.with_json_body(body) }
+        if !r.bookmark.is_empty() { req = req.with_header("X-TerraScale-Bookmark", r.bookmark)? }
+        let answer = http.Client.execute(req)?
+        if answer.status < 200 || answer.status >= 300 { fail backup_fault("TerraScale refused $path for ${r.target} (HTTP ${answer.status}).") }
+        if answer.header("x-terrascale-bookmark") is .Some(mark) { r.bookmark = mark.clone() }
+        answer.text()?
+    } catch {
+        BackupFault { why } => fail backup_fault(why)
+        _ => fail backup_fault("TerraScale did not answer for ${r.target}.")
+    }
+}
+
+priv fn Recovery.remove(mut r: Recovery, db: store.Config) -> bool needs { http.Client, std.sys.Clock } {
+    // Only called for a database whose creation succeeded in this operation.
+    if !r.target.starts_with("restore_") || r.target == db.database { return false }
+    for _ in 0..20 {
+        if (try r.call(db, .Delete, "")).is_ok() { return true }
+        std.sys.Clock.sleep(std.time.millis(500))
+    }
+    false
+}
+
+priv fn Recovery.put(mut r: Recovery, db: store.Config, part: BackupPart) needs { http.Client } fails { BackupFault } {
+    let ops: Vec<str> = []
+    let size: u64 = 0
+    for row in part.rows {
+        let id = try { std.json.Cursor.new(row).field("id")?.as_str()? } catch { _ => fail backup_fault("A document has no id.") }
+        // Undo the id prefix added by store.page_rows, retaining the original JSON.
+        let start = "{\"id\":${std.json.encode(id)}"
+        if !row.starts_with(start) { fail backup_fault("A document has an invalid id.") }
+        let data = if row.len() == start.len() + 1 { "{}" } else { "{${row[start.len() + 1..]}" }
+        ops.push("{\"op\":\"Upsert\",\"collection\":\"${part.collection}\",\"id\":${std.json.encode(id)},\"data\":$data}")
+        size += row.len()
+        if size >= 2_000_000 || ops.len() == 200 {
+            let _ = r.call(db, .Post, "/transactions", "{\"operations\":[${std.text.join(ops, ",")}]}")?
+            ops.clear()
+            size = 0
+        }
+    }
+    if !ops.is_empty() { let _ = r.call(db, .Post, "/transactions", "{\"operations\":[${std.text.join(ops, ",")}]}")? }
+}
+
+priv fn Recovery.fill(mut r: Recovery, world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, db: store.Config, c: Backup, stop: std.sync.Atomic<bool>) needs { http.Client, std.sys.Fs, std.sys.Process } fails { BackupFault } {
+    let names = collections()
+    let count: u64 = 0
+    let last = ""
+    let cursor = ""
+    for i in 0..c.hashes.len() {
+        if stop.load(.Relaxed) { fail backup_fault("Restore interrupted.") }
+        let text = backup_read("${config.data}/backups/${c.id}/${i + 1}.age", config.age_key, c.hashes[i])?
+        let part = std.json.decode<BackupPart>(text) catch { _ => fail backup_fault("A backup page cannot be read.") }
+        let name = part.collection
+        if !names.contains(name) { fail backup_fault("This version of Noe cannot restore one of the collections.") }
+        if !r.target.is_empty() {
+            backup_progress(world, "Restoring $name in quarantine · $count documents")
+            if name != last {
+                let _ = r.call(db, .Post, "/collections", "{\"name\":\"$name\"}")?
+                last = name.clone()
+            }
+            r.put(db, part)?
+        }
+        count += part.rows.len()
+    }
+    if count != c.count { fail backup_fault("The document count differs from the manifest.") }
+    if r.target.is_empty() { return }
+    // Query the new database through the ordinary reader. Compare every page,
+    // including id, order and document contents, before announcing success.
+    last = ""
+    for i in 0..c.hashes.len() {
+        let text = backup_read("${config.data}/backups/${c.id}/${i + 1}.age", config.age_key, c.hashes[i])?
+        let part = std.json.decode<BackupPart>(text) catch { _ => fail backup_fault("Unreadable page.") }
+        let name = part.collection
+        backup_progress(world, "Checking restored $name…")
+        if name != last && !cursor.is_empty() { fail backup_fault("Extra restored documents in $last.") }
+        let more = if cursor.is_empty() { "" } else { ",\"cursor\":${std.json.encode(cursor)}" }
+        let page = r.call(db, .Post, "/collections/$name/query", "{\"limit\":500,\"includeTotal\":false$more}")?
+        let rows: Vec<str> = []
+        cursor = store.page_rows(page, mut rows) catch { _ => fail backup_fault("Could not read back $name.") }
+        if rows != part.rows { fail backup_fault("Read-back differs in $name.") }
+        last = name.clone()
+    }
+    if !cursor.is_empty() { fail backup_fault("Extra restored documents in $last.") }
+}
+
+priv fn backup_check(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, db: store.Config, job: str, id: str, stop: std.sync.Atomic<bool>) -> str needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { BackupFault } {
+    let dir = "${config.data}/backups/$id"
+    let index = backup_read("$dir/0.age", config.age_key, "")?
+    let bad = backup_fault("The manifest is damaged.")
+    if index != (std.sys.Fs.read_text("$dir/index.json") ?? "") { fail bad.clone() }
+    let c = std.json.decode<Backup>(index) catch { _ => fail bad.clone() }
+    if c.id != id { fail bad.clone() }
+    let r = Recovery { target: "" }
+    r.fill(world, config, db, c, stop)?
+    if job == "verify" { return "Verified ${c.count} documents and ${c.hashes.len()} SHA-256 hashes." }
+    r.target = "restore_${random_hex(12)}"
+    let _ = r.call(db, .Post, "create", "{\"name\":\"${r.target}\"}")?
+    let done = try r.fill(world, config, db, c, stop)
+    if job == "drill" || done.is_err() {
+        if !r.remove(db) { fail backup_fault("Could not remove the temporary database ${r.target}. It remains in quarantine.") }
+    }
+    if done is .Err(e) { fail backup_fault(e.why) }
+    if job == "drill" { "Rehearsal passed. Restored and checked ${c.count} documents, then removed the temporary database." }
+    else { "Restored and checked ${c.count} documents in quarantine: ${r.target}" }
+}
+
+pub fn backup_stream(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, db: store.Config, stop: std.sync.Atomic<bool>) needs { Change, std.sys.Fs, std.sys.Process, http.Client } {
+    while !stop.load(.Relaxed) {
+        std.sys.Clock.sleep(std.time.millis(150))
+        let job = ""
+        let id = ""
+        world.with_mutex { mut w =>
+            if w.backups.job == "create" && !w.backups.ready {
+                if now() > w.backups.since + 60_000 {
+                    w.backups.job = ""
+                    w.backups.status = "The journal is still waiting for TerraScale. Try again when storage catches up."
+                    w.touch("backups")
+                }
+                return
+            }
+            job = w.backups.job.clone()
+            id = w.backups.id.clone()
+        }
+        if job.is_empty() { continue }
+        let status = ""
+        if job == "create" {
+            match (try backup_create(world, config, id, stop)) {
+                .Ok(c) => {
+                    world.with_mutex { mut w => let _ = try w.backups.copies.insert(0, c.clone()) }
+                    status = "Backup complete."
+                }
+                .Err(e) => status = e.why.clone()
+            }
+        } else { status = backup_check(world, config, db, job, id, stop) catch { e => e.why.clone() } }
+        world.with_mutex { mut w =>
+            w.trace_operation("backup.$job", "", w.backups.since, if status.starts_with("Backup complete") || status.starts_with("Verified ") || status.starts_with("Rehearsal passed") || status.starts_with("Restored and checked") { "" } else { status.clone() })
+            w.backups.status = status.clone()
+            w.backups.ready = false
+            w.backups.job = ""
+            w.touch("backups")
+        }
+    }
+}

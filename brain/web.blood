@@ -198,6 +198,9 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             if first == "settings" || first == "fleet" || first == "p" { cut_off(world, lives) }
             return .Reply(answer(reply))
         }
+        if first == "api" && second == "diagnostics" { return .Reply(ops_api(world, q)) }
+        if first == "api" && second == "releases" { return .Reply(ops_release(config)) }
+        if first == "export" && second == "backup" { return .Reply(backup_export(world, config, q)) }
         if first == "export" && second == "audit" {
             let lines = ""
             world.with_mutex { mut w => lines = w.audit_export(q) }

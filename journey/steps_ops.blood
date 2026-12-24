@@ -3,5 +3,264 @@ namespace journey
 
 pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
+    w.stop_brain()?
+    let at = brain.now()
+    w.write_threads([
+        brain.Thread { id: SHELL_THREAD, title: "Monitor shell", named: true, host: "ho_workers", created: at, updated: at },
+        brain.Thread { id: "th_ops_checks", title: "Notes on the forecast", named: true, host: "ho_workers", created: at, updated: at },
+    ])?
+    w.start_brain()?
     b.enter(w)?
+    let about = try ops_about(mut b, w)
+    b.end_feature(move about)
+    b.feature("Encrypted database backups")
+    let backup = try ops_backups(mut b, w)
+    b.end_feature(move backup)
+    b.feature("Worker diagnostics")
+    let resources = try ops_monitor(mut b, w)
+    b.end_feature(move resources)
+    b.feature("Confirmations")
+    let choices = try ops_confirmations(mut b)
+    b.end_feature(move choices)
+    b.feature("Device settings and updates")
+    b.open(w.origin)?
+    b.step("Change the plan display on this browser and restore its default")?
+    open_settings(mut b, "usage", "/settings/usage")?
+    b.see("What is left of the plans")?
+    b.click_for("usage.direction", .Text("What was used of the plans"))?
+    b.open("${w.origin}/settings/usage")?
+    b.see("Show remaining")?
+    b.click_for("usage.direction", .Text("What is left of the plans"))?
+    ops_reload(mut b, mut w)?
+}
+
+priv fn ops_confirmations(mut b: Browser) needs { Drive } fails { Fault } {
+    b.step("Check the three defaults before changing which actions ask first")?
+    let note = "Notes on the forecast"
+    open_settings(mut b, "side-list", "/settings/list")?
+    b.wait_for("delete asks; archive and unpin do not", "['delete','archive','unpin'].map(k=>document.querySelector('[data-c=\"list-ask.'+k+'\"]')?.checked).join() === 'true,false,false'")?
+    b.right_click("side.thread", note)?
+    b.click_for("thread.delete", .Text("permanently clears conversation history"))?
+    b.click_for("delete.cancel", .Gone("permanently clears conversation history"))?
+    b.see(note, "#side")?
+    b.right_click("side.thread", note)?
+    b.click_for("thread.pin", .Text("Pinned."))?
+    b.right_click("side.thread", note)?
+    b.click_for("thread.unpin", .Text("Unpinned."))?
+    b.right_click("side.thread", note)?
+    b.click_for("thread.archive", .Text("Archived."))?
+    b.gone(note, "#side")?
+    b.click_for("toast.undo", .Text("Undone."))?
+    b.see(note, "#side")?
+    for c in ["delete", "archive", "unpin"] { b.click("list-ask.$c")? }
+    b.click_for("list-ask.save", .Text("Settings saved."))?
+    b.step("Cancel an unpin, confirm it, archive, undo and delete without another prompt")?
+    b.right_click("side.thread", note)?
+    b.click_for("thread.pin", .Text("Pinned."))?
+    b.right_click("side.thread", note)?
+    b.click_and_answer("thread.unpin", false, .Any)?
+    b.see(note, "#side [data-part=pinned]")?
+    b.right_click("side.thread", note)?
+    b.click_and_answer("thread.unpin", true, .Sends("/threads/unpin"))?
+    b.gone(note, "#side [data-part=pinned]")?
+    b.proves("t3.settings.confirm-unpin")
+    b.right_click("side.thread", note)?
+    b.click_and_answer("thread.archive", true, .Sends("/threads/archive"))?
+    b.gone(note, "#side")?
+    b.click_for("toast.undo", .Text("Undone."))?
+    b.see(note, "#side")?
+    b.proves("t3.settings.confirm-archive")
+    b.right_click("side.thread", note)?
+    b.click_for("thread.delete", .Text("Deleted."))?
+    b.gone(note, "#side")?
+    b.proves("t3.settings.confirm-delete")
+}
+
+priv fn ops_monitor(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Observe a real terminal job, its parent, memory and CPU samples on the worker")?
+    b.open(thread_address(w, "terminal"))?
+    open_terminal(mut b)?
+    shell_run(mut b, "sleep 180")?
+    open_settings(mut b, "diagnostics", "/settings/diagnostics")?
+    b.pick("diagnostics.machine", "Work server", .Page("/settings/diagnostics/ho_workers"))?
+    b.see("sleep · PID", "#ops-tree")?
+    b.wait_for("a protected agent, a terminal and the job with its parent", "[...document.querySelectorAll('#ops-tree article')].some(r => r.innerText.includes('Server') && !r.querySelector('button')) && [...document.querySelectorAll('#ops-tree article')].some(r => /sleep · PID [0-9]+ · Terminal[^]*parent [0-9]+[^]*[0-9]+s · [0-9.]+% CPU · [0-9.]+ [KM]iB/.test(r.innerText))")?
+    b.see("Terminal (", "#ops-totals")?
+    b.click_for("diagnostics.refresh", .Sends("/sample"))?
+    b.wait_for("three measurements of CPU, memory and disk", "document.querySelectorAll('.ops-bars i').length >= 9")?
+    b.look("worker-resources")?
+    b.proves("t3.diagnostics.processes")
+    b.choose("diagnostics.period", "300")?
+    let process = b.read("[...document.querySelectorAll('#ops-tree article')].find(r => r.innerText.includes('sleep · PID')).dataset.process")?
+    b.choose("diagnostics.process", process)?
+    b.wait_for("average, peak and CPU time for this process and sample time on bars", "/Average.*Peak.*CPU time.*Peak memory/.test(document.querySelector('#ops-chart').innerText) && document.querySelector('.ops-bars i').title.includes(':')")?
+    b.click_for("diagnostics.export", .Text("samples."))?
+    b.proves("t3.diagnostics.resource-history")
+    b.step("Send SIGINT and SIGKILL to terminal children while keeping the server alive")?
+    b.pick("diagnostics.int", "sleep · PID", .Sends("/signal"))?
+    b.see("Sent SIGINT", "#ops-result")?
+    b.gone("sleep · PID", "#ops-tree")?
+    b.open(thread_address(w, "terminal"))?
+    shell_ready(mut b)?
+    shell_run(mut b, "sleep 181")?
+    b.open("${w.origin}/settings/diagnostics/ho_workers")?
+    b.see("sleep · PID", "#ops-tree")?
+    b.click_and_answer("diagnostics.kill", true, .Sends("/signal"), "sleep · PID")?
+    b.see("Sent SIGKILL", "#ops-result")?
+    b.gone("sleep · PID", "#ops-tree")?
+    let answer = b.read("fetch('/settings/diagnostics/ho_workers/signal',{method:'POST',body:new URLSearchParams({pid:'${process.split(":")[0]}',started:'${process.split(":")[1]}',signal:'INT'})}).then(r=>r.json())")?
+    if !answer.contains("already gone") { fail Fault.Wrong("Accepted a stale identity") }
+    b.see("Server (", "#ops-totals")?
+    b.proves("t3.diagnostics.process-signal")
+    b.step("Read local warnings, open the trace of the damaged backup and inspect the log over HTTP")?
+    b.click_for("diagnostics.logs", .Text("Most common failures"))?
+    b.see("Verification failed.", "#ops-logs")?
+    b.see("backup.create", "#ops-logs")?
+    b.click_for("logs.refresh", .Sends("/api/diagnostics/logs?all=true"))?
+    b.look("operations-log")?
+    b.pick("logs.copy", "Verification failed.", .Text("Trace ID copied."))?
+    let trace = b.read("navigator.clipboard.readText()")?
+    let ok = b.read("fetch('/api/diagnostics/logs?all=true').then(r=>r.json()).then(rows=>String(rows.some(s=>s.trace===${quoted(trace)} && s.level==='error' && s.operation==='backup.verify' && s.at>0 && s.cause.includes('Verification failed')) && rows.some(s=>s.operation==='backup.create' && s.ms>0 && s.level==='info')))")?
+    if ok != "true" || trace.len() != 32 { fail Fault.Wrong("The API did not return the failed verification and its trace") }
+    b.click_for("logs.export", .Text("operations."))?
+    b.proves("old.ops.logs-api")
+    b.step("Summarize real local trace files over the last half hour and limit the number of operations")?
+    let cmd = std.sys.command("out/journey/bin/noe-brain")
+    cmd.env = .Some(["NOE_DATA=${w.folder}/brain/data"])
+    cmd.args = ["trace", "summary", "--since", "30m", "--limit", "2"]
+    let small = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("Cannot read the trace summary") }
+    if !(small.status is .Code(0)) || small.stdout.trim().lines().len() != 3 || !small.stdout.contains("interrupts\tfailures") { fail Fault.Wrong("The summary did not apply its limit") }
+    cmd.args = ["trace", "summary"]
+    let full = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("Cannot read the default summary") }
+    if !full.stdout.contains("\t1\tbackup.verify") || full.stdout.trim().lines().len() > 26 || !full.stdout.contains("per minute\tmean ms\tpeak ms") { fail Fault.Wrong("The summary is missing the failed verification or timings") }
+    b.proves("t3.diagnostics.trace-command")
+}
+
+priv fn ops_about(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Identify this installation, read the privacy notice and terms")?
+    open_settings(mut b, "about", "/settings/about")?
+    b.see("Managed by Journey")?
+    b.see("Version dev")?
+    b.look("about-noe")?
+    b.click_for("about.updates", .Page("/settings/updates"))?
+    b.see("Running dev")?
+    b.see("Work server")?
+    b.see("Bot server")?
+    b.see("Local build · no automatic release")?
+    b.see("install/agent.sh")?
+    b.click_for("updates.check", .Text("No published release is visible to this brain."))?
+    b.click_and_answer("updates.all", true, .Text("No idle agent needs a release update."))?
+    b.click_for("updates.refresh", .Sends("GET /settings/updates"))?
+    b.look("updates")?
+    b.click_for("settings.about", .Text("Open source licenses"))?
+    b.click_for("settings.updates", .Page("/settings/updates"))?
+    b.click_for("settings.about", .Text("Open source licenses"))?
+    b.click_for("about.privacy", .Text("Noe sends no usage reports"))?
+    b.see(w.origin)?
+    b.look("about-privacy")?
+    b.click_for("settings.about", .Text("Open source licenses"))?
+    b.click_for("about.terms", .Text("MIT license, without warranty"))?
+    b.see("Managed by Journey")?
+    b.look("about-terms")?
+    b.proves("t3.licenses.privacy")
+
+    b.step("Find a notice by package, version, license and component, and read its full text")?
+    b.click_for("settings.about", .Text("Open source licenses"))?
+    b.click_for("about.licenses", .Text("Lucide icons"))?
+    b.look("open-source")?
+    for term in ["datastar", "1.0.5", "MIT", "web interface"] {
+        b.fill("licenses.search", term)?
+        b.wait_for("the matching notices", "[...document.querySelectorAll('[data-notice]')].every(r => r.hidden !== r.dataset.notice.toLowerCase().includes(${quoted(term)}.toLowerCase()))")?
+        b.see("Datastar 1.0.5")?
+        b.gone("Lucide icons")?
+    }
+    b.click_for("licenses.open", .Text("Star Federation"))?
+    b.see("OTHER DEALINGS IN THE SOFTWARE")?
+    b.wait_for("link to Datastar", "document.querySelector('details[open] a')?.href === 'https://data-star.dev/'")?
+    b.look("notice")?
+    b.proves("t3.licenses.page")
+
+    b.step("Find the install link on About and Welcome, and see what remains to set up")?
+    b.click_for("settings.about", .Text("Noe on your phone"))?
+    for i in 0..2 {
+        if i == 1 { b.click_for("about.welcome", .Text("Welcome to Noe"))? }
+        b.wait_for("picture links to the installation page", "document.querySelector('[data-qr]')?.dataset.qr === location.origin + '/settings/notifications' && document.querySelector('[data-qr] path')?.getAttribute('d').length > 1000")?
+    }
+    b.look("welcome-to-noe")?
+    b.wait_for("six links and progress for the connected server and database", "document.querySelector('progress[value=\"2\"][max=\"6\"]') && [...document.querySelectorAll('[data-c=\"about.setup\"]')].map(a => a.pathname.split('/').pop()).join() === 'servers,secrets,elastic,accounts,backups,elastic'")?
+    b.pick("about.setup", "Connected server", .Text("Work server"))?
+    b.click_for("settings.about", .Text("Noe on your phone"))?
+    b.click_for("about.servers", .Text("Bot server"))?
+    b.click_for("settings.about", .Text("Noe on your phone"))?
+    b.click_for("about.install", .Page("/settings/notifications"))?
+    b.see("Home Screen")?
+    b.proves("t3.install.mobile-qr")
+    b.proves("t3.settings.about")
+}
+
+priv fn ops_reload(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Setup counts the vault entry after it has been added")?
+    b.click_for("settings.about", .Text("Noe on your phone"))?
+    b.click_for("about.welcome", .Text("3 of 6 ready"))?
+    b.wait_for("vault is ready", "[...document.querySelectorAll('.line')].some(r => r.innerText.includes('Vault entry') && r.innerText.includes('Ready'))")?
+    b.proves("old.ops.onboarding")
+    b.step("An open tab picks up a new brain version within one minute and keeps the draft")?
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.fill("composer.text", "An unfinished message for later")?
+    b.expect_offline(true)
+    w.brain_env = ["NOE_VERSION=journey-restart"]
+    w.restart_brain()?
+    let normal = b.patience_ms
+    b.patience_ms = 60_000
+    defer { b.patience_ms = normal; b.expect_offline(false) }
+    b.wait_for("version changed without navigating", "document.body?.dataset.noeVersion === 'journey-restart'")?
+    b.wait_for("unsent text", "document.querySelector('#composer [name=text]')?.value === 'An unfinished message for later'")?
+    b.expect_offline(false)
+    b.proves("old.ops.auto-refresh")
+    open_settings(mut b, "backups", "/settings/backups")?
+    b.see("documents ·")?
+}
+
+priv fn ops_backups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Save a vault entry, then take an encrypted snapshot of the database")?
+    w.vault()?
+    let marker = "Copy ${brain.random_hex(12)}"
+    let value = brain.random_hex(16)
+    open_settings(mut b, "secrets", "/settings/secrets")?
+    b.click_for("secrets.add", .Text("What it is for"))?
+    b.fill("secrets.name", "COPY_TEST")?
+    b.fill("secrets.value", value)?
+    b.fill("secrets.hint", marker)?
+    b.click_for("secrets.save", .Text(marker.clone()))?
+    b.click_for("settings.backups", .Page("/settings/backups"))?
+    let normal = b.patience_ms
+    b.patience_ms = 120_000
+    defer { b.patience_ms = normal }
+    b.click_for("backup.create", .Text("Backup complete."))?
+    b.look("database-backups")?
+    let id = b.read("document.querySelector('[data-backup]').dataset.backup")?
+    let folder = "${w.folder}/brain/data/backups/$id"
+    let files = std.sys.Fs.list(folder) catch { _ => fail Fault.Wrong("No backup directory") }
+    if files.len() < 4 { fail Fault.Wrong("The manifest or its pages are missing") }
+    for f in files {
+        let text = std.sys.Fs.read_text("$folder/${f.name}") ?? ""
+        if text.contains(value) || text.contains(marker) || (f.name != "index.json" && !text.starts_with("-----BEGIN AGE ENCRYPTED FILE-----")) { fail Fault.Wrong("The backup contains unencrypted data") }
+    }
+    b.click_for("backup.download", .Sends("GET /export/backup/"))?
+    b.see("Encrypted backup downloaded.")?
+    b.step("Detect a changed backup page and verify the intact copy")?
+    let file = "$folder/1.age"
+    let original = std.sys.Fs.read_text(file) catch { _ => fail Fault.Wrong("Missing page") }
+    std.sys.write_text(file, "$original!") catch { _ => fail Fault.Wrong("Cannot change the test copy") }
+    b.click_for("backup.verify", .Text("Verification failed."))?
+    std.sys.write_text(file, original) catch { _ => fail Fault.Wrong("Cannot put the page back") }
+    b.click_for("backup.verify", .Text("SHA-256 hashes."))?
+    b.proves("old.ops.backup")
+    b.step("Rehearse, then restore to a fresh TerraScale database and decrypt its vault entry")?
+    b.click_for("backup.drill", .Text("Rehearsal passed."))?
+    b.click_and_answer("backup.restore", true, .Text("documents in quarantine: restore_"))?
+    let name = b.read("document.querySelector('#backups [role=status]').textContent.split(' ').pop()")?
+    w.check_recovery(name, marker, value)?
+    if !w.documents("secrets")?.any({ row => row.contains(marker) }) { fail Fault.Wrong("The source changed during restore") }
+    b.proves("old.ops.restore")
 }

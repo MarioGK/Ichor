@@ -109,6 +109,9 @@ pub struct World {
     pub heard: Map<str, u64>,
     /// The commit that this brain was built from.
     pub version: str = "",
+    pub backups: Backups = Backups {},
+    pub notices: str = "",
+    pub traces: OpsTraces = OpsTraces {},
     /// The version of the files of the page. See `assets.blood`.
     pub web_files: str = "",
     /// When this brain started, how many parts it has sent to pages, and the number of the last one for each topic.

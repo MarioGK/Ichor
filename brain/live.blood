@@ -40,6 +40,13 @@ pub fn save(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.Atomic
     let wait: i64 = 100
     loop {
         let ending = stop.load(.Relaxed)
+        // Only this task grants the backup reader a stable view. Writes still reach the journal.
+        let paused = false
+        world.with_mutex { mut w => paused = w.backups.pause_sender() }
+        if !ending && paused {
+            std.sys.Clock.sleep(std.time.millis(100))
+            continue
+        }
         let left = store.Db.send() catch {
             store.DbError { status, message } => {
                 std.sys.Stdio.eprintln("TerraScale: $status $message")

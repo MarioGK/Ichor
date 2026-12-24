@@ -32,7 +32,7 @@ priv fn output(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
 }
 
 /// Files in `/proc` say that they are empty, so they are read to the end.
-priv fn read_proc(path: str) -> str needs { std.sys.Fs } {
+pub fn read_proc(path: str) -> str needs { std.sys.Fs } {
     let all = std.bytes.Bytes.new()
     try {
         let fd = std.sys.Fs.open(path, .Read)?

@@ -21,7 +21,8 @@ build() {
     if grep -h 'belongs to workspace' /work/brain.log /work/agent.log; then bad=1; fi
     [ $bad = 0 ] || return 1
     rm -rf -- "$out" "/releases/$commit"
-    mkdir -p "$out" && cp out/noe-brain out/noe-agent "$out/" && cp -R web "$out/web" && mv "$out" "/releases/$commit" || return 1
+    mkdir -p "$out" && git show -s --format='%ct%n%s' "$commit" > "$out/notes" || return 1
+    mkdir -p "$out" && cp out/noe-brain out/noe-agent "$out/" && cp -R web "$out/web" && cp THIRD_PARTY_NOTICES.md "$out/web/" && mv "$out" "/releases/$commit" || return 1
     echo "$commit" >/releases/current.new && mv /releases/current.new /releases/current
     say "built $commit in $((SECONDS - began)) s"
     # The containers copy what they run, so old releases are only for going back.

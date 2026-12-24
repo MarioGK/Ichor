@@ -23,6 +23,9 @@ pub shareable service Db {
     fn drop(collection: str, id: str)
     /// Sends one batch. Returns how many documents still wait.
     fn send() -> u64 fails { DbError }
+    /// Only inspected between sends, while the writer holds its world lock.
+    fn caught_up() -> bool
+    fn page(collection: str, cursor: str) -> (Vec<str>, str) fails { DbError }
     /// Every document of a collection as JSON, oldest id first.
     fn rows(collection: str) -> Vec<str> fails { DbError }
     /// Creates the database and its collections if they are missing, and sends what the last run left behind.
@@ -55,6 +58,12 @@ pub layer TerraScale(config: Config): Db needs { http.Client, std.sys.Fs, std.sy
         keep(queue, config, Change { c: collection.clone(), id: id.clone() })
     }
     fn send() -> u64 fails { DbError } { send_batch(queue, config)? }
+    fn caught_up() -> bool { queue.with { mut s => s.sending == 0 && s.waiting.len() == 0 } }
+    fn page(collection: str, cursor: str) -> (Vec<str>, str) fails { DbError } {
+        let rows: Vec<str> = []
+        let next = read_page(queue, config, collection, cursor, mut rows)?
+        (rows, next)
+    }
     fn rows(collection: str) -> Vec<str> fails { DbError } { read_rows(queue, config, collection)? }
     fn open(collections: Vec<str>) fails { DbError } { open_database(queue, config, collections)? }
 }
@@ -162,21 +171,23 @@ priv fn read_rows(q: std.sync.Mutex<Queue>, config: Config, collection: str) -> 
     let out: Vec<str> = []
     let cursor = ""
     loop {
-        let more = if cursor.is_empty() { "" } else { ",\"cursor\":${std.json.encode(cursor)}" }
-        let bookmark = q.with { mut s => s.bookmark.clone() }
-        let text = ask(q, config, .Post, "/collections/$collection/query", "{\"limit\":500,\"includeTotal\":false$more}", bookmark)?
-        cursor = try { page_rows(text, mut out)? } catch {
-            std.json.Bad { .. } => fail DbError { status: 200, message: "unreadable page of $collection" }
-        }
+        cursor = read_page(q, config, collection, cursor, mut out)?
         if cursor.is_empty() { break }
         continue
     }
     out
 }
 
+priv fn read_page(q: std.sync.Mutex<Queue>, config: Config, collection: str, cursor: str, mut out: Vec<str>) -> str needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
+    let more = if cursor.is_empty() { "" } else { ",\"cursor\":${std.json.encode(cursor)}" }
+    let bookmark = q.with { mut s => s.bookmark.clone() }
+    let text = ask(q, config, .Post, "/collections/$collection/query", "{\"limit\":500,\"includeTotal\":false$more}", bookmark)?
+    page_rows(text, mut out) catch { _ => fail DbError { status: 200, message: "unreadable page of $collection" } }
+}
+
 /// Adds the documents of a page to `out` and returns the next cursor. TerraScale keeps the id beside the data, so it
 /// is put back into the document.
-priv fn page_rows(text: str, mut out: Vec<str>) -> str fails { std.json.Bad } {
+pub fn page_rows(text: str, mut out: Vec<str>) -> str fails { std.json.Bad } {
     let page = std.json.Cursor.new(text)
     let items = page.field("items")?
     while items.next_elem()? is .Some(item) {

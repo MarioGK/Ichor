@@ -108,7 +108,9 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
         return .Refused(why)
     }
     let mark = w.audit_before(q)
+    let began = now()
     let reply = w.do_act(q)
+    w.trace_action(q, began, reply)
     w.audit_after(q, mark, reply)
     reply
 }
@@ -186,6 +188,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "models" => w.draw_models_part(id)
         "texts" => .Some(Drawn { topic: part.clone(), html: w.draw_text_services(id) })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
+        "backups" => .Some(Drawn { topic: "backups", html: w.draw_backups() })
         "archive" => .Some(Drawn { topic: part.clone(), html: w.draw_archive(workspace_id(id), "") })
         "providers" | "providerone" | "registry" | "setup-provider" | "updates" => w.draw_provider_part(kind, id)
         "elastic" => .Some(Drawn { topic: "elastic", html: w.draw_elastic() })
@@ -204,6 +207,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
 
 /// The parts to draw when a page starts to listen to a topic, so that nothing is missed between loading and listening.
 pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
+    if topic == "backups" { return [topic.clone()] }
     if shared_part_of(topic) is .Some(part) { return [part.clone()] }
     if topic.starts_with("events:") { return events_parts(topic) }
     if topic.starts_with("sessions:") { return [topic.clone(), "links:${split_part(topic).1}"] }

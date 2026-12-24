@@ -1,0 +1,54 @@
+namespace brain
+
+pub fn World.diagnostics_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Diagnostics")
+    if q.can(EVERYTHING) { kit.button(mut h, "diagnostics.logs", "Logs and traces", "", .Plain, .Go("/settings/logs")) }
+    kit.card(mut h, "Diagnostics", "Only programs started by this agent are shown. Arguments stay private. History stays in this tab while the page is open.")
+    let host = q.at(2)
+    kit.div(mut h, "ops-actions")
+    for server in w.hosts.rows.values() {
+        if host.is_empty() && w.online(server.id) { host = server.id.clone() }
+        kit.button(mut h, "diagnostics.machine", server.name, "", if host == server.id { .Main } else { .Plain }, .Go("/settings/diagnostics/${server.id}"))
+    }
+    kit.end(mut h)
+    if !w.hosts.has(host) || !w.online(host) {
+        kit.empty(mut h, "No connection", "Choose a connected server or check its status in Servers.")
+    } else {
+        kit.open(mut h, "div", [("id", "ops-monitor"), ("data-host", host.clone()), ("data-manage", if q.can("servers.manage") { "yes" } else { "no" })])
+        h.raw("<p role=\"status\">Reading counters…</p><div class=\"ops-actions\">")
+        kit.button(mut h, "diagnostics.refresh", "Refresh", "", .Plain, .Here("noe.refreshMonitor()"))
+        kit.button(mut h, "diagnostics.export", "Export JSON", "", .Plain, .Here("noe.exportMonitor()"))
+        kit.end(mut h)
+        h.raw("<p id=\"ops-power\"></p><p id=\"ops-result\" role=\"status\"></p><h3>Resource history</h3><div class=\"ops-actions\"><label>Period <select data-c=\"diagnostics.period\"><option value=\"60\">1 minute</option><option value=\"300\">5 minutes</option><option value=\"900\">15 minutes</option></select></label><label>Process <select data-c=\"diagnostics.process\"><option value=\"\">All processes</option></select></label></div><div id=\"ops-chart\"></div><h3>Processes</h3><div id=\"ops-totals\"></div><div id=\"ops-tree\"></div>")
+        kit.end(mut h)
+    }
+    h.raw("</div></div></div>")
+    Page { title: "Diagnostics", main: h.finish() }
+}
+
+pub fn World.diagnostics_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let host = q.at(2)
+    if !w.hosts.has(host) || !w.online(host) { return .Data(std.json.encode(wire.Diagnosis { status: "Disconnected. Check the server and retry." })) }
+    let signal = q.at(3) == "signal"
+    if !signal && q.at(3) != "sample" { return .Missing }
+    let part = "ops:$host"
+    let prior = w.seen.get_cloned(part) ?? Answer {}
+    let sample = std.json.decode<wire.Diagnosis>(prior.text) ?? wire.Diagnosis { status: if prior.error.is_empty() { "Reading counters…" } else { "Collection failed. Retry with Refresh." } }
+    let place = wire.Place.Scratch { thread: "" }
+    if signal {
+        let pid = std.num.parse_u64(q.field("pid")) ?? 0
+        let started = std.num.parse_u64(q.field("started")) ?? 0
+        let action = q.field("signal")
+        if (action != "INT" && action != "KILL") || !sample.processes.any({ p => !p.protected && p.pid == pid && p.started == started }) { return .Data(std.json.encode("This process is already gone or outside this agent.")) }
+        w.look(host, move place, .Diagnostics { pid, started, signal: action.clone() }, part)
+        return .Data(std.json.encode("Sending SIG$action to $pid…"))
+    }
+    let waiting = false
+    w.looks.for_each({ _, look => if look.part == part { waiting = true } })
+    if !waiting && now() >= prior.at + 500 { w.look(host, move place, .Diagnostics {}, part) }
+    .Data(std.json.encode(sample))
+}

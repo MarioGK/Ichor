@@ -408,6 +408,31 @@ pub fn World.documents(w: World, collection: str) -> Vec<str> needs { Drive } fa
     }
 }
 
+/// Only delete a quarantine with the unique marker from this journey's vault.
+pub fn World.check_recovery(w: World, name: str, marker: str, value: str) needs { Drive } fails { Fault } {
+    if !name.starts_with("restore_") || name.len() != 32 || name == w.database { fail Fault.Wrong("Unexpected recovery database name") }
+    for i in 8..32 { if std.enc.hex_nibble(name.byte(i)).is_none() { fail Fault.Wrong("Unexpected recovery database name") } }
+    let key = w.key()?
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        let found = false
+        let matches = false
+        provide { http.ClientFetch(LOCAL) } {
+            provide { store.TerraScale(store.Config { url: w.api.clone(), key: key.clone(), database: name.clone(), folder: w.folder.clone() }) } {
+                let rows = store.Db.rows("secrets") catch { _ => fail Fault.Wrong("Cannot read the restored vault") }
+                for row in rows {
+                    let secret = std.json.decode<brain.Secret>(row) catch { _ => continue }
+                    if secret.hint != marker { continue }
+                    found = true
+                    matches = secret.value.starts_with("-----BEGIN AGE ENCRYPTED FILE-----") && !row.contains(value) && brain.unseal(w.age_key, secret.value) == .Ok(value.clone())
+                }
+            }
+        }
+        if !found { fail Fault.Wrong("The restored database is missing the test entry") }
+        if delete_database(w.api, key, name) is .Some(error) { fail Fault.Wrong(error.clone()) }
+        if !matches { fail Fault.Wrong("The restored vault value did not round-trip") }
+    }
+}
+
 /// Writes threads into the database, for what would take days otherwise. The brain must not run meanwhile.
 pub fn World.write_threads(w: World, threads: Vec<brain.Thread>) needs { Drive } fails { Fault } { w.write_talk(threads, [])? }
 

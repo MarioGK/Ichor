@@ -122,6 +122,8 @@ pub struct Attachment { pub name: str, pub mime: str, pub data: str }
 
 @derive(std.Json)
 pub enum Question {
+    /// Inspect just the agent's own process tree, without opening a workspace.
+    Diagnostics { pid: u64 = 0, started: u64 = 0, signal: str = "" },
     /// Names in a folder. The answer is `Vec<Entry>`.
     List { path: str },
     Read { path: str },

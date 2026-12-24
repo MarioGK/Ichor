@@ -355,6 +355,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     let .Some(turn) = w.turns.rows.get_cloned(id) else { return }
     let at = now()
     let state: TurnState = match end.result { .Finished => .Finished, .Stopped => .Stopped, .Failed => .Failed, .Quota => .Quota }
+    w.trace_operation("turn", turn.host, turn.started, match state { .Stopped => "Interrupted", .Failed => "Provider turn failed", .Quota => "Provider limit reached", _ => "" })
     let _ = w.turns.edit(id, { mut x =>
         x.state = state
         x.ended = at

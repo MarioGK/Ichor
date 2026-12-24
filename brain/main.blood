@@ -3,6 +3,7 @@ namespace brain
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        if (std.os.args().get_cloned(0) ?? "") == "trace" { return ops_summary(setting("NOE_DATA", "data"), std.os.args()) }
         if (std.os.args().get_cloned(0) ?? "") == "link" { return print_start_link(setting("NOE_DATA", "data"), setting("NOE_ORIGIN", "http://127.0.0.1:8081"), setting("NOE_OWNER", "").trim()) }
         try { run()? } catch {
             store.DbError { status, message } => {
@@ -73,6 +74,10 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         url: config.terrascale.clone(), key: secret_file("NOE_TERRASCALE_KEY_FILE"), database: setting("NOE_DATABASE", "main"),
         folder: "${setting("NOE_DATA", "data")}/db",
     }
+    if db.database.starts_with("restore_") {
+        std.sys.Stdio.eprintln("A restored database is quarantined. No server can run against it.")
+        return
+    }
     provide { store.TerraScale(db), http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
         let names: Vec<str> = []
         for c in collections() { names.push(c.clone()) }
@@ -80,6 +85,9 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         let loaded = World.load()?
         loaded.version = config.version.clone()
         loaded.peer_chain = (try std.num.parse_u64(setting("NOE_BOT_MESSAGES", ""))).ok() ?? PEER_CHAIN
+        loaded.backups = backup_list(config)
+        loaded.traces = ops_read_traces(config.data)
+        loaded.notices = std.sys.Fs.read_text("${config.web}/THIRD_PARTY_NOTICES.md") ?? (std.sys.Fs.read_text("${config.web}/../THIRD_PARTY_NOTICES.md") ?? "")
         loaded.least_disk = std.num.min((try std.num.parse_u64(setting("NOE_LEAST_DISK_GB", ""))).ok() ?? 5, 1_000_000_000) * 1_073_741_824
         // The journey cannot wait for a day.
         if (try std.num.parse_u64(setting("NOE_RELEASE_REST_SECONDS", ""))).ok() is .Some(s) { loaded.release_rest = std.num.min(s, 10_000_000) * 1000 }
@@ -115,6 +123,10 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         scope {
             let painter = fork { paint(world, stop) }
             let saver = fork { save(world, stop) }
+            let copies = fork { backup_stream(world, config, db, stop) }
+            defer copies.join_ok()
+            let logging = fork { ops_log_stream(world, config.data, stop) }
+            defer logging.join_ok()
             let clock = fork { watch_clock(world, stop) }
             let tender = fork { tend_accounts(world, config, stop) }
             defer tender.join_ok()

@@ -7,6 +7,7 @@ priv const HITS: u64 = 200
 
 pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, what: wire.Question) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Refused } {
     // These need no folder, or must not make one.
+    if what is .Diagnostics { pid, started, signal } { return std.json.encode(diagnose(setup, pid, started, signal)) }
     if what is .Park { return park(setup, place)? }
     if what is .Leave { what: leaving } { return std.json.encode(leave(setup, place, leaving)?) }
     if what is .Arrive { luggage, safe } { return std.json.encode(arrive(setup, place, luggage, safe)?) }

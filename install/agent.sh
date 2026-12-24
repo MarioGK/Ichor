@@ -164,10 +164,14 @@ activate "$version"
 # Without systemd somebody else runs `service --run`, such as web/worker/boot.sh.
 [[ -d /run/systemd/system ]] || exit 0
 mkdir -p "$HOME/.config/systemd/user"
+mkdir -p "$HOME/.config/noe"
+touch "$HOME/.config/noe/service.env"
+chmod 600 "$HOME/.config/noe/service.env"
 cat > "$HOME/.config/systemd/user/noe-agent.service" <<'UNIT'
 [Unit]
 Description=Noe agent
 [Service]
+EnvironmentFile=-%h/.config/noe/service.env
 ExecStart=%h/.local/share/noe-agent/service --run
 Restart=always
 RestartSec=5

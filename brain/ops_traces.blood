@@ -1,0 +1,179 @@
+/// Only operation names from the access rules and fixed error descriptions go
+/// into this stream. No request paths, forms, model text, addresses or tokens.
+namespace brain
+
+@derive(std.Json)
+pub struct OpsSpan {
+    pub trace: str, pub operation: str, pub host: str, pub at: u64, pub ms: u64,
+    pub level: str, pub cause: str, pub input: u64 = 0, pub output: u64 = 0,
+}
+
+pub struct OpsTraces { pub recent: Vec<OpsSpan> = [], pub pending: Vec<OpsSpan> = [] }
+
+priv const OPS_KEEP: u64 = 14 * 86_400_000
+priv const OPS_BLOCK: u64 = 1_000_000
+
+priv fn OpsTraces.add(mut log: OpsTraces, move span: OpsSpan) {
+    if log.recent.len() >= 2000 { log.recent = log.recent.slice(200, log.recent.len()) }
+    log.recent.push(move span)
+}
+
+pub fn World.trace_operation(mut w: World, name: str, host: str, began: u64, cause: str, input: u64 = 0, output: u64 = 0) needs { std.sys.Clock, std.sys.Random } {
+    let at = now()
+    let span = OpsSpan { trace: random_hex(16), operation: name.clone(), host: host.clone(), at,
+        ms: if began == 0 || began > at { 0 } else { at - began }, input, output,
+        level: if cause.is_empty() { "info" } else if cause == "Interrupted" || cause == "Form rejected" { "warning" } else { "error" }, cause: cause.clone() }
+    if w.traces.pending.len() < 2000 { w.traces.pending.push(span.clone()) }
+    w.traces.add(move span)
+}
+
+pub fn World.trace_action(mut w: World, q: Req, began: u64, reply: Reply) needs { std.sys.Clock, std.sys.Random } {
+    let rule = w.rule_at(true, q.path)
+    if rule.right == EVERYTHING && rule.path == q.path && rule.words.starts_with("Changed ") { return }
+    let input: u64 = 0
+    for field in q.sent { input += field.0.len() + field.1.len() }
+    let output: u64 = match reply { .Data(text) => text.len(), .Draw(text) => text.len(), .Say(text) => text.len(), _ => 0 }
+    let error = match reply { .Wrong { .. } => "Form rejected", .Refused(_) => "Request refused", .Missing => "Missing resource", _ => "" }
+    w.trace_operation("POST /${std.text.join(rule.path, "/")}", "", began, error, input, output)
+}
+
+priv fn ops_segments(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if e.name.ends_with(".jsonl") && (std.num.parse_u64(e.name[0..e.name.len() - 6]) ?? 0) > 0 { files.push(e.name.clone()) }
+    }
+    files.sort()
+    files
+}
+
+pub fn ops_read_traces(folder: str) -> OpsTraces needs { std.sys.Fs, std.sys.Clock } {
+    let log = OpsTraces {}
+    let dir = "$folder/logs"
+    let files = ops_segments(dir)
+    let at = now()
+    for i in 0..files.len() {
+        if i + 20 < files.len() { continue }
+        for line in (std.sys.Fs.read_text("$dir/${files[i]}") ?? "").lines() {
+            let span = std.json.decode<OpsSpan>(line) catch { _ => continue }
+            if span.at <= at && at - span.at < OPS_KEEP { log.add(move span) }
+        }
+    }
+    log
+}
+
+priv fn ops_rotate(dir: str, at: u64) needs { std.sys.Fs } {
+    let files = ops_segments(dir)
+    for i in 0..files.len() {
+        let name = files[i]
+        let stamp = std.num.parse_u64(name[0..name.len() - 6]) ?? at
+        if i + 20 <= files.len() || (stamp < at && at - stamp >= OPS_KEEP) { let _ = try std.sys.Fs.remove("$dir/$name") }
+    }
+}
+
+pub fn ops_log_stream(world: std.sync.Shared<std.sync.Mutex<World>>, folder: str, stop: std.sync.Atomic<bool>) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let dir = "$folder/logs"
+    let began: u64 = 0
+    let size: u64 = 0
+    std.sys.Fs.make_dir_all(dir) catch { _ => { std.sys.Stdio.eprintln("Cannot create the diagnostics folder"); return } }
+    loop {
+        let ending = stop.load(.Relaxed)
+        let pending: Vec<OpsSpan> = []
+        world.with_mutex { mut w => pending = std.mem.replace(mut w.traces.pending, []) }
+        for span in pending {
+            let line = "${std.json.encode(span)}\n"
+            if size + line.len() > OPS_BLOCK || span.at >= began + 86_400_000 {
+                began = std.num.max(span.at, began + 1)
+                size = 0
+                ops_rotate(dir, began)
+            }
+            try {
+                let fd = std.sys.Fs.open("$dir/$began.jsonl", .Append)?
+                defer std.sys.Fs.close_quiet(move fd)
+                std.sys.Fs.write_all(fd, line)?
+                size += line.len()
+            } catch { _ => std.sys.Stdio.eprintln("Could not append a diagnostic entry") }
+        }
+        if ending { break }
+        std.sys.Clock.sleep(std.time.millis(500))
+        continue
+    }
+}
+
+pub fn ops_api(world: std.sync.Shared<std.sync.Mutex<World>>, q: Req) -> http.Response needs { std.sys.Clock } {
+    let rows: Vec<OpsSpan> = []
+    let at = now()
+    let all = q.asked("all") == "true"
+    world.with_mutex { mut w =>
+        for span in w.traces.recent {
+            if span.at > at || at - span.at >= OPS_KEEP { continue }
+            if q.at(2) == "logs" && !all && span.level == "info" { continue }
+            rows.push(span.clone())
+        }
+    }
+    http.Response.text(200, std.json.encode(rows)).with_content_type("application/json").with_header("Cache-Control", "no-store")
+}
+
+pub fn World.ops_logs_page(_w: World) -> Page {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Diagnostics")
+    kit.card(mut h, "Logs and traces", "The latest 2,000 operations on this installation. Files rotate at 1 MB and expire after 14 days or 20 MB. Only the owner can read them.")
+    h.raw("<div id=\"ops-logs\"><div class=\"ops-actions\">")
+    kit.button(mut h, "logs.refresh", "Refresh", "", .Plain, .Here("noe.readLogs()"))
+    kit.button(mut h, "logs.export", "Export logs", "", .Plain, .Here("noe.exportLogs()"))
+    h.raw("</div><p role=\"status\"></p><section></section></div></div></div></div>")
+    Page { title: "Logs and traces", main: h.finish() }
+}
+
+priv struct OpsTotal { name: str, calls: u64 = 0, total: u64 = 0, peak: u64 = 0, failed: u64 = 0, interrupted: u64 = 0 }
+
+/// This command runs independently of the server. Read the local stream without
+/// opening the database, vault, network listeners or any agents.
+pub fn ops_summary(folder: str, args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let help = "Usage: noe-brain trace summary [--since 30m|2h|1d] [--limit 25]"
+    if (args.get_cloned(1) ?? "") != "summary" || args.len() % 2 != 0 { std.sys.Stdio.eprintln(help); return 2 }
+    let since: u64 = OPS_KEEP
+    let limit: u64 = 25
+    let i: u64 = 2
+    while i < args.len() {
+        let word = args[i + 1].clone()
+        if args[i] == "--since" && word.len() >= 2 {
+            let unit: u64 = if word.ends_with("m") { 60_000 } else if word.ends_with("h") { 3_600_000 } else if word.ends_with("d") { 86_400_000 } else { 0 }
+            if unit == 0 { std.sys.Stdio.eprintln(help); return 2 }
+            let n = std.num.parse_u64(word[0..word.len() - 1]) ?? 0
+            since = std.num.min(n, OPS_KEEP / unit) * unit
+        } else if args[i] == "--limit" { limit = std.num.parse_u64(word) ?? 0 }
+        else { std.sys.Stdio.eprintln(help); return 2 }
+        i += 2
+    }
+    if limit == 0 || since == 0 { std.sys.Stdio.eprintln(help); return 2 }
+    let at = now()
+    let first = at
+    let totals: Map<str, OpsTotal> = Map.new()
+    let dir = "$folder/logs"
+    for file in ops_segments(dir) {
+        for line in (std.sys.Fs.read_text("$dir/$file") ?? "").lines() {
+            let s = std.json.decode<OpsSpan>(line) catch { _ => continue }
+            if s.at > at || at - s.at > since { continue }
+            first = std.num.min(first, s.at)
+            let t = totals.remove(s.operation) ?? OpsTotal { name: s.operation.clone() }
+            t.calls += 1
+            t.total += std.num.min(s.ms, OPS_KEEP)
+            t.peak = std.num.max(t.peak, s.ms)
+            if s.cause == "Interrupted" { t.interrupted += 1 } else if !s.cause.is_empty() { t.failed += 1 }
+            totals.insert(s.operation.clone(), move t)
+        }
+    }
+    let rows: Vec<OpsTotal> = []
+    totals.for_each({ _, t => rows.push(t.clone()) })
+    rows.sort_by({ a, b => b.calls.cmp(a.calls) })
+    let out = "calls\tper minute\tmean ms\tpeak ms\tinterrupts\tfailures\toperation\n"
+    for j in 0..std.num.min(limit, rows.len()) {
+        let t = rows[j]
+        out.push("${t.calls}\t${t.calls * 60_000 / std.num.max(at - first, 1000)}\t${t.total / t.calls}\t${t.peak}\t${t.interrupted}\t${t.failed}\t${t.name}\n")
+    }
+    std.sys.Stdio.write_out(out) catch { _ => return 1 }
+    0
+}
