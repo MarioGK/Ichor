@@ -64,12 +64,11 @@ priv fn rooms_bots(mut b: Browser, w: World, model: str) needs { Drive } fails {
     let ready = try b.wait_for("both servers offer Claude", "(cards => cards.length === 2 && cards.every(c => [...c.querySelectorAll('.offer')].some(x => x.innerText.includes('Claude') && x.querySelector('.dot.good'))))([...document.querySelectorAll('#fleet .card')])")
     b.patience_ms = ROOM_PAGE_MS
     ready?
+    workspace_model(mut b, w, "claude/$model")?
     for name in ["Ping", "Pong"] {
         b.open("${w.origin}/b?new=1")?
         b.fill("bot-new.name", name)?
         b.fill("bot-new.purpose", ROOM_PURPOSE)?
-        quest_god_model(mut b, "claude/$model")?
-        b.choose("bot-new.effort", "low")?
         b.click_for("bot-new.save", .Page("/t/th_"))?
     }
 }
