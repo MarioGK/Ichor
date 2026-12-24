@@ -43,6 +43,34 @@ pub fn World.standing_rules(w: World, bot: str) -> str {
     s
 }
 
+/// Bytes of rules that go along with one message.
+priv const RULES_BESIDE: u64 = 4_000
+
+/// The rules once more, right behind the message that a God, a Leader or its party gets. In the instructions alone they are not
+/// enough: after a few answers a model goes on like it answered before, and a rule that came in the middle of a conversation was
+/// followed in none of 13 answers. Behind the message it was followed every time. When there are too many, the pinned and the
+/// newest ones go along, and all of them stay in the instructions.
+pub fn World.rules_beside(w: World, t: Thread, message: str) -> str {
+    if t.bot.is_empty() || is_tidy(t) || message.trim().starts_with("/") { return "" }
+    let list = w.rules_of(t.bot).filter { r => !r.off }
+    if list.is_empty() { return "" }
+    let lines: Vec<str> = []
+    let size: u64 = 0
+    for pinned in [true, false] {
+        let i = list.len()
+        while i > 0 {
+            i -= 1
+            if list[i].pinned != pinned { continue }
+            let line = "- ${if pinned { "(pinned) " } else { "" }}${rule_sentence(list[i])}"
+            if size + line.len() > RULES_BESIDE { break }
+            size += line.len()
+            lines.push(line)
+        }
+    }
+    lines.reverse()
+    "\n\n(Standing rules of the owner, as they are now. Your next answer follows every one of them, however you answered before. They count for what people read, and for an answer that you write into a tool. A pinned one wins, then the one further down.\n${std.text.join(lines, "\n")})"
+}
+
 /// Adds a rule, or finds the one that says the same. Returns its id, and whether it is new.
 pub fn World.add_rule(mut w: World, bot: str, f: FoundRule, origin: str, item: str) -> (str, bool) needs { Change } {
     let old: Option<BotRule> = .None

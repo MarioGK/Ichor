@@ -278,6 +278,7 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
         prompt = "Current workspace instructions: ${std.json.encode(instructions)}\nWhich model for what: ${std.json.encode(w.model_rules(t.workspace))}\n\n$prompt"
     }
     prompt.push(context)
+    if !shared { prompt.push(w.rules_beside(t, message.text)) }
     let _ = w.order(host, .Turn { turn: wire.Turn {
         quest: w.quest_work(t),
         publish_to: if shared { "" } else { w.publish_to(t, turn, host) },

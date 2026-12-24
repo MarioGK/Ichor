@@ -101,7 +101,7 @@ pub fn World.edit_board(mut w: World, by: Caller, a: EditBoard) -> Result<str, s
             e.reason = a.reason.trim()
             w.keep_board(move e)
         }
-        return .Ok("Recorded.")
+        return .Ok(if a.action == "answer" { "Recorded on the board. Nobody has read it yet: write the answer itself to the owner now, without the id of the note." } else { "Recorded." })
     }
     let change = a.action == "change"
     if change && (entries.len() != 1 || entries[0].state == "open") { return .Err("Change one board task.") }

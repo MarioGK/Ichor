@@ -8,8 +8,8 @@ pub fn botwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     w.restart_brain()?
     let model = queue_open(mut b, w)?
     b.step("Two bots")?
-    let gardener = botwork_bot(mut b, w, model, "Gardener", "Answers short questions for a test, in as few words as possible.")?
-    let miller = botwork_bot(mut b, w, model, "Miller", "Knows flour. Answers in as few words as possible.")?
+    let (gardener, chat) = botwork_bot(mut b, w, model, "Gardener", "Answers short questions for a test, in as few words as possible.")?
+    let (miller, _) = botwork_bot(mut b, w, model, "Miller", "Knows flour. Answers in as few words as possible.")?
     for home in [gardener.clone(), miller.clone()] {
         b.open(home)?
         queue_until(mut b, "the first turn is over", "![...document.querySelectorAll('#bot-home [data-c=\"bot.running\"]')].length")?
@@ -19,6 +19,10 @@ pub fn botwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.feature("Standing rules")
     let rules = try botwork_rules(mut b, gardener)
     b.end_feature(move rules)
+
+    b.feature("Rules in a long conversation")
+    let obeys = try botwork_obeys(mut b, gardener, chat)
+    b.end_feature(move obeys)
 
     b.feature("Bots that ask each other")
     let peers = try botwork_peers(mut b, gardener)
@@ -32,10 +36,10 @@ pub fn botwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     botwork_learn(mut b, mut w, miller)?
 }
 
-priv fn botwork_bot(mut b: Browser, w: World, model: str, name: str, purpose: str) -> str needs { Drive } fails { Fault } {
-    let _ = b.call_god(w, name, purpose, model, "low")?
+priv fn botwork_bot(mut b: Browser, w: World, model: str, name: str, purpose: str) -> (str, str) needs { Drive } fails { Fault } {
+    let chat = b.call_god(w, name, purpose, model, "low")?
     b.open(w.god_page(name)?)?
-    b.where()?
+    (b.where()?, chat)
 }
 
 priv fn botwork_long() -> str {
@@ -114,6 +118,50 @@ priv fn botwork_rules(mut b: Browser, home: str) needs { Drive } fails { Fault }
     botwork_say(mut b, home, "PING")?
     queue_later(mut b, "PONG", "#turns .it .md")?
     queue_quiet(mut b)?
+}
+
+/// Ten answers in a row follow the rules, and a rule that comes in the middle of the conversation counts from the next answer on.
+priv fn botwork_obeys(mut b: Browser, home: str, chat: str) needs { Drive } fails { Fault } {
+    b.step("Ten answers in a row follow the standing rules")?
+    b.open("$home/rules")?
+    b.fill("rule.text", "Always end your answer with the word RED.")?
+    b.click_for("rule.save", .Text("word RED"))?
+    b.open(chat)?
+    for q in ["What does a dog say?", "What does a cat drink?", "Which color does the sky have?", "How many legs has a spider?", "What is 3 + 4?", "Which season follows spring?", "What do bees make?", "Is ice cold?", "Which planet do we live on?", "What does a clock show?"] {
+        let said = botwork_answer(mut b, q)?
+        if !said.contains("RED") { fail Fault.Wrong("\"$q\" was answered without the rule: $said") }
+    }
+
+    b.step("A rule that is added in the middle of the conversation counts from the next answer on, and one that is off does not")?
+    b.open("$home/rules")?
+    b.fill("rule.text", "Always begin your answer with the word NOTE.")?
+    b.click_for("rule.save", .Text("word NOTE"))?
+    b.open(chat)?
+    for q in ["What does a cow eat?", "What is 5 + 5?", "Where do fish live?", "What do we use an umbrella for?", "Which month follows May?"] {
+        let said = botwork_answer(mut b, q)?
+        if !said.starts_with("NOTE") || !said.contains("RED") { fail Fault.Wrong("\"$q\" was answered without the new rule: $said") }
+    }
+    b.open("$home/rules")?
+    botwork_row(mut b, "word RED", "rule.on")?
+    b.wait_for("it is off", "![...document.querySelectorAll('#bot-rules .bot-rule')].find(e => e.innerText.includes('word RED')).querySelector('input').checked")?
+    b.open(chat)?
+    let said = botwork_answer(mut b, "What does a hen lay?")?
+    if !said.starts_with("NOTE") || said.contains("RED") { fail Fault.Wrong("The rule that is off still counts, or the other one does not: $said") }
+    b.open("$home/rules")?
+    for rule in ["word NOTE", "word RED"] {
+        b.reply = .Some(true)
+        botwork_row(mut b, rule, "rule.delete")?
+        b.gone(rule, "#bot-rules")?
+    }
+}
+
+/// Asks in the open chat and returns the last thing that the God said in its answer.
+priv fn botwork_answer(mut b: Browser, question: str) -> str needs { Drive } fails { Fault } {
+    let before = b.read("String(document.querySelectorAll('#turns .turn').length)")?
+    b.fill("composer.text", "$question Answer in one short sentence.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    queue_until(mut b, "an answer to \"$question\"", "document.querySelectorAll('#turns .turn').length > $before && document.querySelector('#turns .turn:last-of-type .it .md')?.innerText.trim() && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.read("[...document.querySelectorAll('#turns .turn:last-of-type .it .md')].at(-1).innerText.trim()")?
 }
 
 /// Uses a control in the row of a rule. The words of the rule are not in the control itself.
