@@ -344,6 +344,26 @@ pub fn px_personal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/t/$thread")?
     px_say(mut b, model, "Read shell.txt in the current folder. Reply with its exact content in uppercase.", "PEBBLE")?
     b.proves("t3.projects.change-folder")
+    b.step("Archiving hides the project in pickers and retains its thread, files and settings")?
+    b.pick("side.project", "seashell", .Page("/p/pr_"))?
+    let project = b.where()?
+    b.click_for("project.settings", .Page("/settings"))?
+    px_set(mut b, "project.fetch", "Never", "off")?
+    b.click_and_answer("about.archive", true, .Page("/p"))?
+    b.gone("seashell", "project.open")?
+    b.gone("seashell", "side.project")?
+    for (page, picker) in [("/", "composer.project"), ("/t", "threads.project"), ("/search", "search.project")] {
+        b.open("${w.origin}$page")?
+        b.wait_for("seashell is absent from $picker", "document.querySelector('[data-c=\"$picker\"]') && ![...document.querySelectorAll('[data-c=\"$picker\"] option')].some(o=>o.textContent.includes('seashell'))")?
+    }
+    b.open("$project/settings")?
+    if b.value("setting.project-fetch")? != "off" { fail Fault.Wrong("The archived project lost its fetch setting") }
+    b.click_for("about.unarchive", .Page("/p/pr_"))?
+    b.see("seashell", "side.project")?
+    b.open("${w.origin}/t/$thread")?
+    b.see("PEBBLE", "#turns .it .md")?
+    let _ = px_sh(w, "grep -qx pebble code/new-shell/shell.txt")?
+    b.proves("t3.projects.archive")
 }
 
 pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } {

@@ -548,7 +548,7 @@ pub fn World.search_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let bots: Vec<(str, str)> = [("", "All bots")]
     for b in w.bots.rows.values() { if b.workspace == q.workspace { bots.push((b.id.clone(), b.name.clone())) } }
     let projects: Vec<(str, str)> = [("", "All projects")]
-    for p in w.projects.rows.values() { if p.workspace == q.workspace { projects.push((p.id.clone(), p.name.clone())) } }
+    for p in w.projects.rows.values() { if p.workspace == q.workspace && !p.archived { projects.push((p.id.clone(), p.name.clone())) } }
     select(mut h, "search.bot", "bot", "Bot", bots, s.bot)
     select(mut h, "search.project", "project", "Project", projects, s.project)
     select(mut h, "search.author", "author", "Who wrote it", [("", "Everybody"), ("person", "People"), ("model", "Models"), ("bot", "Bots to agents"), ("noe", "Noe")], s.author)

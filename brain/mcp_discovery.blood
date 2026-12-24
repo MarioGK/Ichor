@@ -89,7 +89,7 @@ pub fn World.mcp_discovery_form(w: World, mut h: http.HtmlBuf, workspace: str) {
     let options: Vec<(str, str)> = [("", "All connected machines")]
     for x in w.threads.rows.values() {
         if x.workspace == workspace && !x.host.is_empty() && !x.project.is_empty() && !x.is_archived() {
-            if w.projects.find(x.project) is .Some(p) { options.push((x.id.clone(), "${p.name} · ${x.title}")) }
+            if w.projects.find(x.project) is .Some(p) && !p.archived { options.push((x.id.clone(), "${p.name} · ${x.title}")) }
         }
     }
     if options.len() > 1 { select(mut h, "mcp.location", "thread", "Look in", options, "") }

@@ -530,16 +530,19 @@ priv fn mcp_project_inventory(mut b: Browser, w: World, base: str, basket: str) 
     for name in ["Sort lemons in this project", "Sort oranges in this project", "Sort peaches in this project", "citrus:zest", "Grate the peel", "Count oranges in a basket"] { b.see(name, "#skilllist")? }
     b.proves("t3.skills.discover")
     b.step("Disable oranges in one project and keep it in another thread")?
-    b.pick("mcp.hide", "Disable oranges", .Text("Enable oranges"))?
-    b.wait_for("project skill is off", "[...document.querySelectorAll('#skilllist .tool-row')].some(r=>r.innerText.includes('oranges') && r.innerText.includes('Enable'))")?
+    b.pick("mcp.hide", "Sort oranges in this project", .Text("Enable oranges"))?
+    b.wait_for("project skill is off", "[...document.querySelectorAll('#skilllist .tool-row')].some(r=>r.innerText.includes('Sort oranges in this project') && r.innerText.includes('Enable oranges'))")?
     b.open("${w.origin}/settings/tools")?
     b.click_for("mcp.discover", .Text("Find in agents"))?
     b.click_for("mcp.scan", .Text("Found in your agents · Work server"))?
+    let claude = "claude/${w.model(.Claude)?}"
     b.open("${w.origin}/t/th_counter")?
+    tools_model(mut b, claude)?
     b.fill("composer.text", "$$orange")?
     b.see("oranges", "#suggest")?
     b.fill("composer.text", "")?
     b.open("${w.origin}/t/$basket")?
+    tools_model(mut b, claude)?
     b.fill("composer.text", "$$")?
     b.see("citrus:zest", "#suggest")?
     b.gone("oranges", "#suggest")?
@@ -862,7 +865,9 @@ priv fn mcp_found(mut b: Browser, w: World, base: str) needs { Drive } fails { F
     b.open("${w.origin}/t/th_counter")?
     b.fill("composer.text", "/")?
     b.see("/model", "#suggest")?
-    for command in ["/secret", "/side", "/btw", "/fork", "/clear", "/compact", "/usage-limits", "/fruit-count"] { b.see(command, "#suggest")? }
+    for command in ["/secret", "/side", "/btw", "/fork", "/clear", "/usage-limits", "/fruit-count"] { b.see(command, "#suggest")? }
+    // Counter has no context to compact yet.
+    b.gone("/compact", "#suggest")?
     b.gone("oranges", "#suggest")?
     b.fill("composer.text", "/fruit-c")?
     b.see("/fruit-count", "#suggest")?

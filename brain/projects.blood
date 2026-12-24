@@ -213,7 +213,7 @@ pub fn World.threads_page(w: World, q: Req) -> Page {
     let bots: Vec<(str, str)> = [("", "All bots")]
     for b in w.bots.rows.values() { if b.workspace == q.workspace { bots.push((b.id.clone(), b.name.clone())) } }
     let projects: Vec<(str, str)> = [("", "All projects")]
-    for p in w.projects.rows.values() { if p.workspace == q.workspace { projects.push((p.id.clone(), p.name.clone())) } }
+    for p in w.projects.rows.values() { if p.workspace == q.workspace && !p.archived { projects.push((p.id.clone(), p.name.clone())) } }
     let settled = q.asked("state") == "settled"
     select(mut h, "threads.state", "state", "State", [("open", "Open"), ("settled", "Settled")], q.asked("state"))
     select(mut h, "threads.bot", "bot", "Bot", bots, q.asked("bot"))

@@ -179,7 +179,6 @@ priv fn px_folder(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.pick("projects.unarchive", "Unarchive", .Page("/p/pr_"))?
     b.see("Boat", "side.project")?
     b.proves("t3.projects.unarchive")
-    b.proves("t3.projects.archive")
     b.proves("t3.projects.add-local-folder")
 }
 
