@@ -33,6 +33,8 @@ pub fn World.triage_page(w: World, q: Req) -> Page {
     kit.card(mut h, "What is wrong with Ichor?", "The model gets a playbook, and a file with the versions, folders and logs of its server. It asks before it repairs or posts anything.")
     post_form(mut h, "/t")
     hidden(mut h, "triage", "1")
+    // The answer comes into this place and opens the new thread.
+    h.raw("<div id=\"sent\"></div>")
     kit.elem(mut h, "textarea", [("name", "text"), ("data-c", "triage.text"), ("rows", "5"), ("required", ""), ("autofocus", ""), ("aria-label", "What is wrong"), ("placeholder", "What did you do, and what happened then?")], "")
     kit.div(mut h, "form-foot")
     kit.button(mut h, "triage.send", "Look into it", "search", .Main, .Submit)

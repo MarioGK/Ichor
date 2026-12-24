@@ -312,23 +312,18 @@ priv fn World.activity_row(w: World, mut h: http.HtmlBuf, a: Activity, fresh: bo
     kit.end(mut h)
 }
 
-/// The small mark beside Questions: a link to the feed with the number of entries that nobody has seen. The list on the
-/// left is drawn once for everybody, so this cannot count for one person. `web/notify.js` reads the two numbers of
-/// finished and failed threads for the title and the icon of the tab.
+/// What the page has to know about other chats, without a sign in the menu: the numbers for the title and the icon of the tab
+/// (`web/notify.js`), and the newest entry, so that a page can say it while somebody looks at something else (`web/side.js`).
 pub fn World.activity_mark(w: World, mut h: http.HtmlBuf, workspace: str) {
-    let news: u64 = 0
     let done: Set<str> = Set.new()
     let failed: Set<str> = Set.new()
     w.activity.rows.for_each({ _, a => if a.workspace == workspace && a.recipient.is_empty() && a.seen.is_empty() {
-        news += 1
         if a.kind == .Answer { let _ = done.insert(a.thread.clone()) }
         if a.kind == .Failure { let _ = failed.insert(a.thread.clone()) }
     } })
     // A thread that failed and then finished counts once.
     let good: u64 = 0
     for t in done.items() { if !failed.contains(t) { good += 1 } }
-    let label = if news == 0 { "Activity" } else { "Activity, $news new" }
-    // The newest entry, so that a page can say it while somebody looks at something else. See `web/side.js`.
     let last: Option<Activity> = .None
     w.activity.rows.for_each({ _, a => if a.workspace == workspace && a.recipient.is_empty() && a.kind != .Answer && a.kind != .Review {
         let newer = match last { .Some(l) => a.at > l.at, .None => true }
@@ -338,14 +333,10 @@ pub fn World.activity_mark(w: World, mut h: http.HtmlBuf, workspace: str) {
         .Some(l) => (l.id.clone(), if l.kind == .Answer { "${l.title} is done" } else { w.activity_line(l) }, l.url.clone())
         .None => ("", "", "")
     }
-    kit.open(mut h, "a", [
-        ("data-last", last_id), ("data-last-text", last_text), ("data-last-url", last_url),
-        ("class", "btn ghost activity-mark"), ("id", "activity-mark"), ("href", "/activity"), ("data-c", "side.activity"), ("data-entry", "activity"), ("title", label.clone()), ("aria-label", label),
+    kit.elem(mut h, "i", [
+        ("hidden", ""), ("id", "activity-mark"), ("data-last", last_id), ("data-last-text", last_text), ("data-last-url", last_url),
         ("data-done", "$good"), ("data-failed", "${failed.len()}"),
-    ])
-    kit.icon(mut h, "pulse")
-    if news > 0 { kit.elem(mut h, "span", [("class", "num")], if news > 99 { "99+" } else { "$news" }) }
-    kit.close(mut h, "a")
+    ], "")
 }
 
 pub fn World.activity_act(mut w: World, q: Req) -> Reply needs { Change } {

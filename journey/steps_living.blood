@@ -94,20 +94,22 @@ pub fn living_news(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.fill("composer.text", "Reply with only the word birch.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("it is open at once", "document.querySelector('#head').dataset.part === 'active'")?
-    // Somebody looks at another thread meanwhile.
+    // Somebody looks at another thread meanwhile. An answer is no news, only a word at its thread.
     b.open("${w.origin}/t/th_card_c")?
     b.patience_ms = 120_000
-    b.wait_for("a note says that the thread is done, also for a screen reader", "[...document.querySelectorAll('#toasts[role=status] .toast')].some(t => t.textContent.includes('is done'))")?
-    thread_word(mut b, maple, "New answer")?
-    b.click_for("toast.open", .Page("/t/$maple"))?
-    b.open("${w.origin}/settings/reading")?
-    b.click("reading.nonotes")?
-    b.open("${w.origin}/t/$maple")?
-    b.fill("composer.text", "Reply with only the word larch.")?
-    b.click_for("composer.send", .Sends("/say"))?
-    b.open("${w.origin}/t/th_card_c")?
     thread_word(mut b, maple, "New answer")?
     b.wait_for("without a note", "!document.querySelector('#toasts .toast')")?
+    let ask = "Find the tools that you do not see with t3_tool_search of the server ichor. Call the tool ask_user of the server ichor once, with the question `Which rope is loose?`. Then end your turn."
+    let asker = live_thread(mut b, w, ask)?
+    b.open("${w.origin}/t/th_card_c")?
+    b.wait_for("a note says that a thread asks, also for a screen reader", "[...document.querySelectorAll('#toasts[role=status] .toast')].some(t => t.textContent.includes('asks'))")?
+    b.click_for("toast.open", .Page("/t/$asker"))?
+    b.open("${w.origin}/settings/reading")?
+    b.click("reading.nonotes")?
+    let quiet = live_thread(mut b, w, ask)?
+    b.open("${w.origin}/t/th_card_c")?
+    thread_word(mut b, quiet, "Needs you")?
+    b.wait_for("nor a note, when somebody wants none", "!document.querySelector('#toasts .toast')")?
     b.open("${w.origin}/settings/reading")?
     b.click("reading.nonotes")?
     b.proves("t3.threads.activity.background-announce")

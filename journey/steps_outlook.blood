@@ -211,6 +211,9 @@ pub fn outlook_rules(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     w.stop_brain()?
     let routines: Vec<brain.Routine> = [brain.Routine { id: "ro_echo", name: "Echo", instructions: "Reply with only the word echo.", model: "claude/$model", created: brain.now() }]
     w.write_rows(routines)?
+    let card = old_thread("card_d", "Card D", "", 60_000)
+    card.model = model
+    w.write_threads([card])?
     w.start_brain()?
     for (name, only) in [("When the card is done", "Card D"), ("When another one is done", "Card A")] {
         b.open("${w.origin}/settings/events/rule/new")?
@@ -226,7 +229,6 @@ pub fn outlook_rules(mut b: Browser, mut w: World) needs { Drive } fails { Fault
         b.see(name)?
     }
     b.open("${w.origin}/t/th_card_d")?
-    if b.value("composer.model")? != "claude/$model" { b.choose("composer.model", "claude/$model")? }
     b.fill("composer.text", "Reply with only the word cedar.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.patience_ms = 120_000

@@ -127,6 +127,7 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     // Only what somebody has to know now stands above the workspaces.
     if !w.stored { kit.say(mut h, "badge ask", "TerraScale does not answer. Changes are kept here.") }
     w.side_strain(mut h, session)
+    w.activity_mark(mut h, workspace)
     w.side_joins(mut h, session)
     let places = w.menu_places(session)
     kit.open(mut h, "div", [("class", "side-places"), ("role", "group"), ("aria-label", "Workspaces")])
