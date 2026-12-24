@@ -727,6 +727,13 @@ priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.proves("t3.appearance.density-touch")
 }
 
+/// Opens the file with the long line in the list of changes.
+priv fn look_change(mut b: Browser) needs { Drive } fails { Fault } {
+    b.see("tides.py", "changes.file")?
+    if b.read("String([...document.querySelectorAll('#panel .dl.add')].some(e => e.textContent.includes('harbour.read_all') && e.checkVisibility()))")? != "true" { b.pick("changes.file", "tides.py", .Any)? }
+    b.see("harbour.read_all", "#panel .dl.add")?
+}
+
 /// The font of code and the wrapping in files and in changes, and formulas in a preview.
 priv fn look_file_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Files and changes follow the font of code and the choice to wrap")?
@@ -752,7 +759,7 @@ priv fn look_file_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.wait_for("a file has the font of code", "$editor.fontSize === '16px' && $editor.fontFamily.includes('DejaVu Sans Mono')")?
     b.wait_for("its long lines wrap", "document.querySelector('.cm-content').classList.contains('cm-lineWrapping')")?
     b.open(changes)?
-    b.see("harbour.read_all", "#panel .dl.add")?
+    look_change(mut b)?
     b.wait_for("changes have it too, and wrap", "$line.fontSize === '16px' && $line.fontFamily.includes('DejaVu Sans Mono') && $line.whiteSpaceCollapse === 'preserve' && $line.textWrapMode === 'wrap'")?
     b.open("${w.origin}/settings/look")?
     b.click("look.wrap")?
@@ -761,7 +768,7 @@ priv fn look_file_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.see("harbour.read_all", ".cm-content")?
     b.wait_for("no file wraps", "!document.querySelector('.cm-content').classList.contains('cm-lineWrapping')")?
     b.open(changes)?
-    b.see("harbour.read_all", "#panel .dl.add")?
+    look_change(mut b)?
     b.wait_for("no change wraps", "$line.textWrapMode === 'nowrap'")?
     b.open("${w.origin}/settings/look")?
     b.click("look.wrap")?
@@ -881,7 +888,7 @@ priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fau
         items.push(brain.Item { id: "${key}b", thread: t.0.clone(), turn: "tu_$key", n: 2, kind: .Thinking, text: "The table of the harbour knows.", at })
         items.push(brain.Item { id: "${key}c", thread: t.0.clone(), turn: "tu_$key", n: 3, kind: .Command, input: "cat tides.txt", output: "secretly four meters", at })
         items.push(brain.Item { id: "${key}d", thread: t.0.clone(), turn: "tu_$key", n: 4, kind: .Command, input: "cat moon.txt", output: "no such file", failed: true, at })
-        items.push(brain.Item { id: "${key}e", thread: t.0.clone(), turn: "tu_$key", n: 5, text: "Four meters.", at })
+        items.push(brain.Item { id: "${key}e", thread: t.0.clone(), turn: "tu_$key", n: 15, text: "Four meters.", at })
     }
     // The quiet one is 20 days old and its memory was shortened: only a long output from before that goes.
     let quiet = "it_0190cccccccc0000000002"
@@ -891,7 +898,7 @@ priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fau
         items.push(brain.Item { id: "$quiet$name", thread: threads[1].0.clone(), turn: "tu_$quiet", n, kind: .Command, input: "cat table.txt", output: output.clone(), at: now - 20 * day })
     }
     items.push(brain.Item { id: "${quiet}g", thread: threads[1].0.clone(), turn: "tu_$quiet", n: 7, author: .Ichor, kind: .Notice, tool: "compact", text: "", at: now - 20 * day })
-    items.push(brain.Item { id: "it_0190cccccccc0000000001p", thread: threads[0].0.clone(), turn: "tu_plan", n: 9, kind: .Plan, text: "Measure the tide every hour.", at: now - 31 * day })
+    items.push(brain.Item { id: "it_0190cccccccc0000000001p", thread: threads[0].0.clone(), turn: "tu_it_0190cccccccc0000000001", n: 9, kind: .Plan, text: "Measure the tide every hour.", at: now - 31 * day })
     w.write_threads(list)?
     w.write_items(items)?
     w.start_brain()?
