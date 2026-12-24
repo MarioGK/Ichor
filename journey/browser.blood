@@ -729,6 +729,23 @@ pub fn Browser.mouse_at(mut b: Browser, element: str, how: str = "click", dx: f6
     b.check()?
 }
 
+/// Drags with the mouse from the middle of what one JavaScript expression finds to the middle of another one. With `native` the
+/// browser itself drags, as for links.
+pub fn Browser.drag_from_to(mut b: Browser, from: str, to: str) needs { Drive } fails { Fault } {
+    let spots: Vec<Vec<f64>> = []
+    for e in [from.clone(), to.clone()] { spots.push(decoded<Vec<f64>>(b.ask("(() => { const r = ($e).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()")?)?) }
+    let (a, z) = (spots[0].clone(), spots[1].clone())
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${a[0]},\"y\":${a[1]}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"clickCount\":1,\"x\":${a[0]},\"y\":${a[1]}}")?
+    for i in 1..=8 {
+        let part = i.to_f64() / 8.0
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":${a[0] + (z[0] - a[0]) * part},\"y\":${a[1] + (z[1] - a[1]) * part}}")?
+    }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"x\":${z[0]},\"y\":${z[1]}}")?
+    b.settle()?
+    b.check()?
+}
+
 /// Turns the wheel over the middle of what a JavaScript expression finds.
 pub fn Browser.wheel_at(mut b: Browser, element: str, dy: i64) needs { Drive } fails { Fault } {
     let at = decoded<Vec<f64>>(b.ask("(() => { const r = ($element).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()")?)?

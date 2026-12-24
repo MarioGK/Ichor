@@ -323,7 +323,7 @@ pub fn World.draw_prompt_link_controls(w: World, mut h: http.HtmlBuf, thread: st
         }
     }
     kit.open(mut h, "span", [("class", "prompt-link-wrap"), ("data-repo", repo), ("data-pr", pr)])
-    kit.button(mut h, "composer.prompt-link", "Copy prompt link", "out", .Icon, .Show("prompt-link-menu"))
+    kit.button(mut h, "composer.prompt-link", "Copy prompt link", "out/blue", .Item, .Show("prompt-link-menu"))
     kit.menu(mut h, "prompt-link-menu")
     kit.button(mut h, "prompt-link.copy", "Copy prompt link", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.copyPromptLink?.('basic')"))
     kit.button(mut h, "prompt-link.copy-full", "Copy with repository and model", "spark", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.copyPromptLink?.('full')"))

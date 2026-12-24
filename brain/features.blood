@@ -107,6 +107,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
         "settings" if q.at(1) == "providers" => w.providers_page(q)
         "settings" if q.at(1) == "threads" => .Some(w.thread_settings(q))
         "settings" if q.at(1) == "shares" => .Some(w.shares_page(q))
+        "settings" if q.at(1) == "composer" => .Some(w.composer_settings(q))
         "settings" => w.settings_page(q)
         "fleet" => if q.at(2) == "login" { w.login_page(q) } else { .Some(w.fleet_page(q)) }
         "b" => w.bot_page(q)
@@ -169,6 +170,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "settings" if q.at(1) == "providers" => w.providers_act(q)
         "settings" if q.at(1) == "threads" => w.thread_settings_act(q)
         "settings" if q.at(1) == "shares" => w.shares_act(q)
+        "settings" if q.at(1) == "composer" => w.composer_settings_act(q)
         "settings" => w.settings_act(q)
         "guest" => w.guest_submit_act(q)
         "changes" => w.changes_act(q)
@@ -219,6 +221,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     match kind {
         "action" => w.draw_action(id)
         "stamp" => w.draw_stamp(id)
+        "next" => .Some(Drawn { topic: "thread:$id", html: w.draw_next(id) })
         "goback" => w.draw_going_back(id)
         "browser" => w.draw_browser(id)
         "ports" => .Some(Drawn { topic: "shell:$id", html: w.draw_ports(id) })
@@ -276,6 +279,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         parts.push("cards:$id")
         parts.push("opening:$id")
         parts.push("moving:$id")
+        parts.push("next:$id")
         parts.push("turns:$id")
         parts.push("guest-requests:$id")
         parts.push("phone-float:$id")

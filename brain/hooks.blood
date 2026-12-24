@@ -114,6 +114,7 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     w.left_answer(part, answer)
     if part.starts_with("pull-push:") || part.starts_with("pull-commit:") || part.starts_with("pull-text:") { w.pull_make_answer(part, answer) }
     if part.starts_with("forge-") { w.forge_answer(part, answer) }
+    w.drafting_answer(part, answer)
     if part.starts_with("connection-tools:") { w.connection_answer(part, answer) }
     if part.starts_with("mcp-app:") { w.mcp_app_answer(part, answer) }
     if part.starts_with("mcp-file:") { w.mcp_file_answer(part, answer) }

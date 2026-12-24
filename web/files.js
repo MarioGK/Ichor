@@ -94,6 +94,7 @@ function noeComposer(composer) {
     describe(chip)
   }
   const attach = files => { for (const file of files) add(file) }
+  composer.attachAgain = add
 
   // The file takes every change at once, so there is nothing to save.
   pastedText.addEventListener('input', () => {
@@ -127,15 +128,7 @@ function noeComposer(composer) {
     for (let n = 2; taken.has(name); n++) name = `pasted-text-${n}.txt`
     add(new File([text], name, {type: 'text/plain'}), text)
   })
-  composer.attach = attach
-  // Text from somewhere else on the page, such as a terminal.
-  composer.attachText = (name, text) => {
-    const taken = new Set([...chips.children].map(c => c.file.name))
-    let free = name + '.txt'
-    for (let n = 2; taken.has(free); n++) free = `${name} (${n}).txt`
-    add(new File([text], free, {type: 'text/plain'}), text)
-  }
-
+  composer.attachFiles = attach
   async function send() {
     const waiting = [...chips.children].filter(c => !c.querySelector('input'))
     const [, thread] = composer.dataset.draft.split(':')
@@ -179,8 +172,22 @@ function noeComposer(composer) {
     if (sending) return
     sending = true
     composer.classList.add('sending')
-    let done = false
-    try { await send(); done = true } catch (problem) { noeToast(noeProblem(problem)) }
+    let done = false, held = true
+    // The message waits for its files. Edit or Escape takes it back, and what has arrived stays.
+    const back = () => {
+      if (!held) return
+      held = false
+      for (const chip of chips.children) chip.stop?.abort()
+      noe.unnote('held')
+    }
+    const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); back() } }
+    addEventListener('keydown', key, true)
+    const n = chips.childElementCount
+    noe.note({ id: 'held', text: n === 1 ? 'Sending once the file is ready' : `Sending once ${n} files are ready`, dismiss: false, actions: [{ control: 'note.edit', text: 'Edit', run: back }] })
+    try { await send(); done = held } catch (problem) { if (held) noeToast(noeProblem(problem)) }
+    removeEventListener('keydown', key, true)
+    noe.unnote('held')
+    held = false
     sending = false
     composer.classList.remove('sending')
     // Removing the last file can leave nothing to send.
@@ -233,7 +240,7 @@ addEventListener('drop', e => {
   e.preventDefault()
   const folder = document.querySelector('#shelf-files'), composer = document.querySelector('#composer')
   if (folder && (!composer || e.target.closest?.('#panel'))) noeUpload(folder, [...e.dataTransfer.files])
-  else composer?.attach([...e.dataTransfer.files])
+  else composer?.attachFiles([...e.dataTransfer.files])
 })
 
 // --- The editor ---

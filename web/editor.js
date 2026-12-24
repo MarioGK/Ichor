@@ -207,6 +207,8 @@
       this.#change(this.#text.slice(0, from) + text + this.#text.slice(to), where === 'select' ? [from, end] : [end, end], 'paste')
     }
     get isWriting() { return this.#writing }
+    // Spoken words. They are one step of undo, apart from what is typed.
+    dictate(text) { const [from, to] = this.selection; this.replace(from, to, text, 'dictate') }
     #valid() {
       const empty = this.#needed && !this.#text.trim()
       this.#own.setValidity(empty ? { valueMissing: true } : {}, empty ? 'Write something first.' : '')
@@ -532,6 +534,8 @@
       this.toggleAttribute('data-empty', !this.#text)
       this.#look()
     }
+    // Draws everything again, for chips that turned out to be gone.
+    repaint() { this.#rows = []; this.replaceChildren(); this.#draw(); if (document.activeElement === this) this.#place() }
     // Shows the marks of what the caret is in. A selection changes nothing, so that the text stands still under the mouse.
     #look() {
       const [a, b] = this.#at, here = document.activeElement === this

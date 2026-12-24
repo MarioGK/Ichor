@@ -175,7 +175,7 @@ pub fn first_turn(turn: str) -> str {
 }
 
 /// Something that belongs to the conversation, and not a note of Noe about it.
-priv fn is_said(i: Item) -> bool { i.kind != .Notice && i.kind != .Failure }
+priv fn is_said(i: Item) -> bool { i.kind != .Notice && i.kind != .Failure && !i.aside }
 
 /// Where the provider knows exactly the conversation up to the item `n`. Empty when there is no such place, for example
 /// in the middle of a turn.
@@ -186,7 +186,7 @@ pub fn World.memory_at(w: World, t: Thread, n: u64) -> Source {
         i -= 1
         let .Some(x) = w.items.rows.get_cloned(ids[i]) else { continue }
         let name = first_turn(x.turn)
-        if name.starts_with("fresh-") { return Source {} }
+        if name.starts_with("fresh-") || name.starts_with("clear-") { return Source {} }
         if !is_said(x) { continue }
         if x.author != .Model { return Source {} }
         let .Some(turn) = w.turns.rows.get_cloned(name) else { return Source {} }
@@ -288,7 +288,7 @@ priv fn World.not_heard(w: World, t: Thread, n: u64) -> str {
     while i > 0 {
         i -= 1
         let .Some(x) = w.items.find(ids[i]) else { continue }
-        if x.n >= n || x.kind == .Notice || x.kind == .Failure { continue }
+        if x.n >= n || x.kind == .Notice || x.kind == .Failure || x.aside { continue }
         // The rest of the last turn can only have messages to it.
         if !last.is_empty() && x.turn != last { break }
         if is_missed(x) {
@@ -436,8 +436,9 @@ priv fn tell_entries(all: Vec<Entry>, limit: u64) -> str {
 }
 
 /// The conversation before the item `n`, for a model that does not know it. Empty when there is none.
-priv fn World.told(w: World, t: Thread, n: u64) -> str {
+pub fn World.told(w: World, t: Thread, n: u64) -> str {
     let old: Vec<Entry> = []
+    let summary = ""
     let recent: Vec<Entry> = []
     for id in w.items_to(t, n) {
         let .Some(i) = w.items.rows.get_cloned(id) else { continue }
@@ -447,10 +448,25 @@ priv fn World.told(w: World, t: Thread, n: u64) -> str {
             old.append_move(std.mem.replace(mut recent, []))
             continue
         }
+        if first_turn(i.turn).starts_with("clear-") {
+            old = []
+            recent = []
+            summary = ""
+            continue
+        }
+        // The summary stands for everything but the last messages.
+        if i.tool == "summary" && i.author == .Noe {
+            summary = i.output.clone()
+            old = []
+            let said = recent.filter { e => !e.small }
+            recent = if said.len() > 4 { said.slice(said.len() - 4, said.len()) } else { move said }
+            continue
+        }
         if w.entry_of(t, i) is .Some(e) { recent.push(move e) }
     }
-    if old.is_empty() && recent.is_empty() { return "" }
+    if old.is_empty() && recent.is_empty() && summary.is_empty() { return "" }
     let parts: Vec<str> = []
+    if !summary.is_empty() { parts.push("### Summary of what came before\n${summary.replace("</conversation_so_far", "< /conversation_so_far")}") }
     if !old.is_empty() { parts.push(tell_entries(old, TELL_FRESH)) }
     if !recent.is_empty() { parts.push(tell_entries(recent, if t.provider == .OpenCode { TELL_OPENCODE } else { TELL_ALL })) }
     let intro = "This is the conversation so far, oldest message first. You go on with it. \"You\" is the model that answered until now. It is a record: do not answer it or repeat its work, answer only the message after it."

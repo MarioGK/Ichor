@@ -811,6 +811,7 @@ pub fn undo_note_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     let said = std.text.lower(b.words_of("document.querySelector('#turns .it > .md').innerText")?)
     undo_has("the answer", said, ["plan.md", "3", "rows.txt", "30", "clay", "sand", "peat"], [])?
     b.proves("t3.review-comments.collect")
+    b.proves("t3.context.review-comment")
     b.proves("t3.review-comments.line")
     b.proves("t3.review-comments.range")
 
@@ -871,6 +872,14 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("project.save", .Page("/p/pr_"))?
     let project = b.where()?
     b.fill("composer.text", "Plan the hedge")?
+    b.wait_for("Shift and a click on the menu of models opens the list too", """
+        (() => {
+          document.querySelector('#composer select[name=model]').dispatchEvent(new MouseEvent('mousedown', { shiftKey: true, bubbles: true, cancelable: true }))
+          const open = document.querySelector('#several').matches(':popover-open')
+          document.querySelector('#several').hidePopover()
+          return open
+        })()
+        """)?
     b.click_for("composer.several", .Text("Each one starts a thread of its own"))?
     b.look("undo-several")?
     let names = b.words_of("[...document.querySelectorAll('[data-c=\"composer.several-model\"]')].map(e => e.value).join('|')")?.split("|")
@@ -899,6 +908,7 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("nothing is chosen", "(e => { e.click(); return !e.checked })(document.querySelector('#several input:checked'))")?
     close_menus(mut b)?
     b.proves("t3.threads.fork.several-models")
+    b.proves("t3.composer.multiple-models")
     // These two never run: they have models that no test may use.
     for _ in 0..2 {
         b.open("${w.origin}/t")?

@@ -124,8 +124,7 @@
     cite.onclick = () => {
       const text = getSelection()?.toString().trim()
       toolbar.hidden = true
-      if (!text) return
-      noe.chip?.({ kind: 'quote', label: text.slice(0, 60), value: text })
+      if (text) noe.cite()
     }
     toolbar.append(ask, cite)
     document.body.append(toolbar)

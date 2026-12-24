@@ -107,7 +107,7 @@ old.composer.aside	open	Write to people without waking the bot	A message marked 
 old.composer.attach-contents	open	Attach the contents of a project file	In the @ menu, Tab or a button adds the text of the file to the message, up to 256 KiB, not when it looks like a secret.
 old.composer.compact	open	Summarize the memory by hand	Compact makes a summary of the conversation, keeps recent turns and goes on with less.
 old.composer.decision-reply	open	Answer a question in the composer slot	The question takes the place of the composer and the draft stays. Esc cancels.
-old.composer.draft	open	Draft survives a reload	The text of each conversation is kept in the browser and on the server, without texts that look like secrets.
+old.composer.draft	proven	Draft survives a reload	The text of each conversation is kept in the browser and on the server, without texts that look like secrets.
 old.composer.effort	open	Reasoning effort	Low, medium, high or extra high, stored with the model.
 old.composer.enter	open	What Enter does	Enter sends, or steers while a turn runs. Ctrl or Cmd+Enter queues. Shift+Enter makes a new line.
 old.composer.images	open	Paste, drop and attach images	Up to 8 files; images reach the model as pictures, up to 20 MB, with a preview that can be removed.
@@ -123,8 +123,8 @@ old.composer.refresh-models	open	Refresh the list of models	Button that asks Cod
 old.composer.secret-guard	open	Warn before a key is sent	Prompts and drafts that look like a key are not stored.
 old.composer.skill-chip	open	Use a skill by name	/name or $name puts a skill into the message so that the model uses it.
 old.composer.slash	open	Commands with /	/compact, /mission, /soul and /fleet, and all skills by name, with search.
-old.composer.stash	open	Put a prompt aside	Mod+S puts the text into a list of up to 20 (16,000 characters each) per project; restore, delete. Texts with keys are refused.
-old.composer.stop	open	Stop from the composer	The send button becomes Stop while the bot works and nothing is written.
+old.composer.stash	proven	Put a prompt aside	Mod+S puts the text into a list of up to 20 (16,000 characters each) per project; restore, delete. Texts with keys are refused.
+old.composer.stop	proven	Stop from the composer	The send button becomes Stop while the bot works and nothing is written.
 old.composer.workspace-default	open	Go back to the default model	One click lets the bot follow the default of the workspace again.
 old.decisions.approve	proven	Approve or deny	Approval cards have Approve and Deny.
 old.decisions.bot-tool	open	Bot lists open decisions	Tool decisions.list.
@@ -608,37 +608,37 @@ t3.command.feedback	open	Send a thread to Codex as feedback	/feedback uploads th
 t3.command.fork	open	/fork	Opens a new thread with the conversation up to the last completed reply.
 t3.command.goal	open	/goal keeps the agent working	/goal <criteria> lets the agent go on across turns until it is met; /goal shows it, clear removes it, pause and resume work on Codex and OpenCode. The goal shows at the end of the thread with Resume and Clear.
 t3.command.menu	open	Slash commands of the provider	/ at the start lists built-in and provider commands of this thread with descriptions, ranked by name first and description second. Within a message only skills, /model and /secret show.
-t3.command.model	open	/model	Opens the model picker from any line.
+t3.command.model	proven	/model	Opens the model picker from any line.
 t3.command.restart-session	open	Restart the agent session	A palette command ends the provider session, so that the next message loads new skills, plugins and MCP servers.
 t3.command.side	open	Side chat with /side or /btw	Opens a side chat in the right panel with the context, folder, model and permissions of the thread, and sends the question there. The main thread goes on. One can be added to the main thread, deleted or opened large.
-t3.composer.banners	open	Notices stacked on the composer	Notices about provider, limits, connection and branch share one stack at the composer, with title, details, actions and Dismiss.
+t3.composer.banners	proven	Notices stacked on the composer	Notices about provider, limits, connection and branch share one stack at the composer, with title, details, actions and Dismiss.
 t3.composer.code-block	open	Code block inside the composer	Three backticks and Enter open a block with syntax colors. Enter keeps the indent, Tab and Shift+Tab indent the selected lines, and closing backticks plus Enter or two blank lines leave it.
 t3.composer.code-language	open	Choose the language of a code block	A picker on the block with search ('Search languages', 'No matching languages.') changes the language of the fence.
 t3.composer.collapse	open	Composer folds while reading	On a small screen or while reading the composer rests as one row with a preview of the draft and its chips. A tap opens it; Stop stays reachable.
-t3.composer.copy-prompt-link	open	Copy a prompt link of the draft	The command palette has 'Copy prompt link' and 'Copy prompt link with repo and model'. The prompt may have up to 8,000 characters.
-t3.composer.draft-kept	open	Unsent draft survives leaving and reload	Text, chips, attachments, model and options of each thread and each new thread are kept on this device and come back.
-t3.composer.draft-list	open	New-thread drafts stay as entries	A new thread with unsent content stays in the thread list as a draft until sent or discarded; the discard can be undone.
-t3.composer.expand	open	Large composer	The composer grows with its text and can be expanded.
+t3.composer.copy-prompt-link	proven	Copy a prompt link of the draft	The command palette has 'Copy prompt link' and 'Copy prompt link with repo and model'. The prompt may have up to 8,000 characters.
+t3.composer.draft-kept	proven	Unsent draft survives leaving and reload	Text, chips, attachments, model and options of each thread and each new thread are kept on this device and come back.
+t3.composer.draft-list	proven	New-thread drafts stay as entries	A new thread with unsent content stays in the thread list as a draft until sent or discarded; the discard can be undone.
+t3.composer.expand	proven	Large composer	The composer grows with its text and can be expanded.
 t3.composer.failed-send	open	A failed message is not lost	When sending fails, the text and attachments go back into the composer. If a newer draft is there, a notice offers Copy message and the draft stays.
 t3.composer.focus-on-open	open	Composer is ready when a thread opens	Opening a thread puts the caret into the composer on a computer, not on a phone.
 t3.composer.format-shortcuts	proven	Format the selected text	With text selected, typing a marker or Ctrl/Cmd+B, I and similar wraps it in Markdown marks; the same key takes them away.
 t3.composer.held-send	open	Send as soon as files are ready	Sending while a picture is still prepared or uploading holds the message: 'Sending once image is ready'. It leaves by itself; Edit or Esc cancels.
 t3.composer.hero	open	Start page with the project in its heading	A new thread shows 'What should we build in <project>?' with a project picker with search, Add project and 'start without a project'.
 t3.composer.host-pick	open	Choose the machine for a new thread	A control (Ctrl/Cmd+Shift+H) shows the machines; load balancing can choose one by free resources and says why none fits.
-t3.composer.length-limit	open	Limit of 120,000 characters	A message holds up to 120,000 characters. Over it, the composer says how many characters are too many and does not send.
+t3.composer.length-limit	proven	Limit of 120,000 characters	A message holds up to 120,000 characters. Over it, the composer says how many characters are too many and does not send.
 t3.composer.lists	proven	Lists and quotes continue themselves	'- ', '1. ', '- [ ] ', '> ' and '# ' start a block. Shift+Enter continues it with the next number or marker and leaves it on an empty line. Tab and Shift+Tab change the level. Following numbers are renumbered.
 t3.composer.multiple-models	open	One prompt to several models	Shift+click selects several models in a new thread of a Git project. Sending starts one thread and one worktree for each, and reports how many started. A failed one can be restored into the composer.
-t3.composer.not-connected	open	Composer says when it is not connected	Send is off with 'Environment disconnected', and a banner shows reconnecting, offline and Retry now.
-t3.composer.open-prompt-link	open	Open a prompt link	/new?prompt=&repo=&provider=&model=&pr= opens a filled draft and never sends. Unknown models fall back with a notice; hidden characters are removed with a warning; an existing draft is only replaced after a question.
+t3.composer.not-connected	proven	Composer says when it is not connected	Send is off with 'Environment disconnected', and a banner shows reconnecting, offline and Retry now.
+t3.composer.open-prompt-link	proven	Open a prompt link	/new?prompt=&repo=&provider=&model=&pr= opens a filled draft and never sends. Unknown models fall back with a notice; hidden characters are removed with a warning; an existing draft is only replaced after a question.
 t3.composer.optimistic	open	Message appears at once	The sent message is in the thread immediately with 'Sending…' and is replaced by the stored one.
 t3.composer.rich-text	open	Live Markdown while typing	Bold, italic, strike, code, links, headings, lists, quotes and rules look formatted as typed; the raw markers show again when the caret enters styled text. The agent gets the exact Markdown source.
-t3.composer.rich-text-off	open	Switch the rich text composer off	Setting Chat, Rich text composer (default on, per device). Off gives plain text without live styling, list continuation and wrapping of selected text.
+t3.composer.rich-text-off	proven	Switch the rich text composer off	Setting Chat, Rich text composer (default on, per device). Off gives plain text without live styling, list continuation and wrapping of selected text.
 t3.composer.right-to-left	open	Right-to-left text	Each line and message takes its direction from its own text, in the composer, in messages, in questions and in option labels.
-t3.composer.send-background	open	Send in the background	In a new thread Ctrl/Cmd+Enter or Ctrl/Cmd+Alt+Enter starts it and opens a fresh draft at once, with the notice 'Started in background'. In a thread Ctrl/Cmd+Alt+Enter sends and opens a new thread.
+t3.composer.send-background	proven	Send in the background	In a new thread Ctrl/Cmd+Enter or Ctrl/Cmd+Alt+Enter starts it and opens a fresh draft at once, with the notice 'Started in background'. In a thread Ctrl/Cmd+Alt+Enter sends and opens a new thread.
 t3.composer.send-next	open	Send and go to the next thread	Ctrl/Cmd+Enter in an idle thread sends and opens the next thread that needs attention. It stays when a turn runs or messages wait.
-t3.composer.send-shortcut	open	Choose what Enter does	Setting Send shortcut: Enter (default); Ctrl/Cmd+Enter for multi-line prompts; Ctrl/Cmd+Enter always. Shift+Enter always adds a line. The Enter of an on-screen keyboard adds a line. A repeated key or an open input method never sends.
+t3.composer.send-shortcut	proven	Choose what Enter does	Setting Send shortcut: Enter (default); Ctrl/Cmd+Enter for multi-line prompts; Ctrl/Cmd+Enter always. Shift+Enter always adds a line. The Enter of an on-screen keyboard adds a line. A repeated key or an open input method never sends.
 t3.composer.task-items	proven	Task items in the draft	'- [ ] ' makes a checkbox that can be ticked with a click in the draft; the source changes to [x].
-t3.composer.typing-focus	open	Typing anywhere goes to the composer	A letter typed or a paste made with nothing focused goes to the composer, unless a dialog, menu, terminal or other field is open.
+t3.composer.typing-focus	proven	Typing anywhere goes to the composer	A letter typed or a paste made with nothing focused goes to the composer, unless a dialog, menu, terminal or other field is open.
 t3.composer.typing-guard	open	Approvals do not steal typing	A request that arrives within 1.5 seconds of typing waits, so that a key meant for the draft does not answer it.
 t3.composer.undo	open	Undo that knows chips and drafts	Undo and redo group typing, pasting and dictation separately, bring removed chips and their context back, and still work after leaving the thread and coming back.
 t3.connection.app-offline-banner	open	Say that the app is offline	When the client itself cannot reach the server, the page says so with Retry now or Reload, and tells whether the device has no network.

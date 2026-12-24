@@ -78,6 +78,16 @@
     text.textContent = label
     if (icon) el.append(icon)
     el.append(text)
+    if (sort === 'cite' && !gone) {
+      const edit = document.createElement('button')
+      edit.type = 'button'
+      edit.className = 'chp-edit'
+      edit.dataset.c = 'composer.cite-edit'
+      edit.tabIndex = -1
+      edit.title = edit.ariaLabel = 'Comment on this quote'
+      edit.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>'
+      el.append(edit)
+    }
     return el
   }
   // A click shows what is behind a chip, in a draft and in a sent message.
@@ -137,11 +147,12 @@
       takeRecords(what.chips)
       if (what.text) area.setRangeText(what.text, area.selectionStart, area.selectionEnd, 'end')
       if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true }))
+      missing(area)
       for (const f of what.files ?? []) {
         const answer = await fetch(`/raw/f/${f.id}?path=`).catch(() => null)
         if (!answer?.ok) { say(`${f.name} could not be fetched again. ${answer?.status === 404 ? 'It is no longer there.' : 'Its server does not answer.'}`, true); continue }
         const bytes = await answer.blob()
-        area.form.attach([new File([bytes], f.name, { type: bytes.type })])
+        area.form.attachFiles([new File([bytes], f.name, { type: bytes.type })])
       }
       return
     }
@@ -183,7 +194,7 @@
       this.area = field(form)
       this.asked = 0
       this.box.addEventListener('mousedown', e => e.preventDefault())
-      this.box.addEventListener('click', e => { const o = e.target.closest('[role=option]'); if (o) this.take(o) })
+      this.box.addEventListener('click', e => { const o = e.target.closest('[role=option]'); if (o) this.take(o, !!e.target.closest('[data-c="composer.contents"]')) })
       this.box.addEventListener('pointermove', e => { const o = e.target.closest('[role=option]'); if (o && o !== this.on) this.mark(o) })
     }
     get open() { return this.box.matches(':popover-open') }
@@ -227,11 +238,10 @@
       const answer = await post('/composer/suggest', {
         model: e.model?.value ?? '',
         sign: want.sign, word: want.word, start: want.start ? '1' : '0', thread: this.form.dataset.thread, project: e.project?.value ?? '', bot: e.bot?.value ?? '',
-      }).catch(() => null)
+      }).catch(() => null), html = await answer?.text().catch(() => '')
       if (mine !== this.asked) return
       if (!answer?.ok) return this.close()
-      this.box.innerHTML = await answer.text()
-      if (mine !== this.asked) return
+      this.box.innerHTML = html
       this.drawn = want
       const again = this.box.querySelector('[data-again]'), options = this.options
       // A word that is no name of anything is just text.
@@ -243,13 +253,24 @@
       this.mark(options[0] ?? null)
       if (again) this.wait = setTimeout(() => this.ask(), 250)
     }
-    async take(option) {
-      const { from, to } = this.want, { kind, value, label, put: text, run } = option.dataset
+    async take(option, contents) {
+      const { from, to } = this.want, { kind, value, label, put: text, does: run } = option.dataset
       this.close()
       this.area.focus()
       if (run) {
         put0(this.area, from, to, '')
-        return noe.slash[run]?.(this.form)
+        const [name, rest] = run.split(':')
+        return noe.slash[name]?.(this.form, rest)
+      }
+      if (option.dataset.expand) {
+        const whole = await noe.skillText(option.dataset.expand)
+        if (whole != null) put0(this.area, from, to, whole)
+        return
+      }
+      if (contents) {
+        const whole = await noe.fileText(value)
+        if (whole != null) put0(this.area, from, to, noe.chipText({ kind: 'contents', label, value: `${value}\n\n${whole}` }) + ' ')
+        return
       }
       put0(this.area, from, to, text ?? noe.chipText({ kind, label, value }) + ' ')
     }
@@ -267,6 +288,7 @@
       if (!list.length) return false
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { this.mark(list[(at + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]); return true }
       if (picks && this.on) { this.take(this.on); return true }
+      if (e.key === 'Enter' && e.shiftKey && this.on?.dataset.kind === 'file' && this.form.dataset.thread) { this.take(this.on, true); return true }
       return false
     }
   }
@@ -281,10 +303,8 @@
       list?.focus()
       try { list?.showPicker() } catch { /* The list has the focus, and the arrow keys work. */ }
     },
-    async fork(form) { apply(await post(`/t/${form.dataset.thread}/fork`, {}).catch(() => null)) },
-    async clear(form) { apply(await post(`/t/${form.dataset.thread}/clear`, {}).catch(() => null)) },
-    async compact(form) { apply(await post(`/t/${form.dataset.thread}/fresh`, {}).catch(() => null)) },
-    'usage-limits'() { location.assign('/settings/usage') },
+    async fork(form) { apply(await post(`/t/${form.dataset.thread}/fork`, { done: '1' }).catch(() => null)) },
+    'usage-limits'() { noe.visit('/settings/usage') },
   }
 
   // --- Notices ---
@@ -342,34 +362,101 @@
   noe.apply = apply
 
   const way = (form, value) => { if (form.elements.way) form.elements.way.value = value }
-  const drafts = form => form.dataset.draft
+  // The page of a new thread can hold several drafts. The address names the ones that wait in the menu.
+  const drafts = form => form.dataset.draft + (form.dataset.thread ? '' : (id => id ? ':' + id : '')(new URLSearchParams(location.search).get('draft')))
+  const isAccepted = html => html.includes('id="sent"')
 
-  async function send(form, button) {
-    const area = field(form), text = area.value
-    if (text.length > MOST) return length(form)
-    form.elements.chips.value = JSON.stringify(recordsOf(text))
-    const body = new URLSearchParams(new FormData(form, button?.form === form ? button : undefined))
-    const thread = form.dataset.thread
-    const answer = await fetch(form.dataset.post, { method: 'POST', body }).catch(() => null)
-    way(form, '')
-    if (!answer) {
-      noe.note({ id: 'failed', tone: 'bad', text: 'This message was not sent, because Noe does not answer. It is still here.' })
-      return
-    }
-    noe.unnote('failed')
-    await apply(answer)
+  // The message as it will look, until the stored one takes its place.
+  function sending(form, text) {
+    const busy = !!document.querySelector('#head [data-c="thread.stop"]') && !form.elements.waiting, box = byId(busy ? 'queue' : 'turns')
+    if (!box) return null
+    const row = document.createElement('div'), words = document.createElement('div'), state = document.createElement('div')
+    row.className = busy ? 'queued line sending-now' : 'sending-now'
+    words.className = busy ? 'grow' : 'plain'
+    words.textContent = plain(text)
+    state.className = 'muted small'
+    state.role = 'status'
+    state.textContent = 'Sending…'
+    row.append(words, state)
+    box.append(row)
+    const scroll = byId('scroll')
+    if (scroll && !busy) scroll.scrollTop = scroll.scrollHeight
+    return row
   }
 
+  // In a thread the message appears at once and the field is free for the next one. A new thread opens when it is there.
+  async function send(form, button) {
+    const area = field(form), text = area.value
+    if (form.busy || length(form)) return
+    if (noe.away) return
+    form.elements.chips.value = JSON.stringify(recordsOf(text))
+    const body = new URLSearchParams(new FormData(form, button?.form === form ? button : undefined))
+    if (form.reply) body.set('text', noe.chipText(form.reply) + '\n\n' + text)
+    const box = form.querySelector('#images'), files = [...box.children]
+    const aside = !!form.elements.aside.value, fresh = !!form.elements.fresh.value
+    const row = form.dataset.thread ? sending(form, text) : null
+    form.busy = true
+    form.classList.toggle('waits', !row)
+    if (row) {
+      area.setRangeText('', 0, area.value.length)
+      if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true }))
+      box.replaceChildren()
+    }
+    const answer = await fetch(form.dataset.post, { method: 'POST', body }).catch(() => null)
+    form.busy = false
+    form.classList.remove('waits')
+    way(form, '')
+    const html = answer?.ok ? await answer.clone().text().catch(() => '') : ''
+    if (isAccepted(html)) {
+      form.taken = !!row
+      noe.unnote('failed')
+      dispatchEvent(new CustomEvent('noe-sent', { detail: { form, aside, fresh, text } }))
+      // The live connection brings the stored message. It takes this one away, or makes the stored one out of it.
+      if (row) setTimeout(() => { if (row.classList.contains('sending-now')) row.remove() }, 4000)
+      await apply(answer)
+      return
+    }
+    row?.remove()
+    if (row) back(form, area, text, files, answer)
+    else if (!answer) noe.note({ id: 'failed', tone: 'bad', text: 'This message was not sent, because Noe does not answer. It is still here.' })
+    if (answer) await apply(answer)
+  }
+  // The message comes back into the field, unless somebody writes the next one already.
+  function back(form, area, text, files, answer) {
+    const free = !area.value && !form.querySelector('#images').childElementCount && form.isConnected
+    if (free) {
+      area.setRangeText(text, 0, 0)
+      if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true }))
+      form.querySelector('#images').append(...files)
+      if (!answer) noe.note({ id: 'failed', tone: 'bad', text: 'This message was not sent, because Noe does not answer. It is in the field again.' })
+      return
+    }
+    noe.note({ id: 'failed', tone: 'bad', text: 'Your last message was not sent. What you write now stays here.', actions: [{ control: 'note.copy', text: 'Copy message', run: async e => {
+      await navigator.clipboard.writeText(text)
+      e.target.textContent = 'Copied'
+    } }] })
+  }
   function length(form) {
     const over = field(form).value.length - MOST
     if (over > 0) noe.note({ id: 'length', tone: 'bad', text: `This message is ${over.toLocaleString('en')} characters too long. It may have 120,000.`, dismiss: false })
     else noe.unnote('length')
-    form.querySelector('[data-c="composer.send"]').disabled = over > 0
+    form.over = over > 0
+    ready(form)
     return over > 0
+  }
+
+  // Whether the button can be used: not without a connection, and not for a message that is too long.
+  function ready(form) {
+    const button = form?.querySelector('[data-c="composer.send"]')
+    if (!button) return
+    button.disabled = form.over || !!noe.away
+    button.title = noe.away ? 'Not connected' : ''
   }
 
   // --- The keys ---
 
+  // Settings, Composer: Enter sends, or only while there is one line, or never.
+  const entersSend = form => document.documentElement.dataset.sendModifier !== 'yes' && form.dataset.enter !== 'mod' && !(form.dataset.enter === 'lines' && field(form).value.includes('\n'))
   const fine = matchMedia('(pointer: fine)')
   // With selected text these keys format it. This is asked before the shortcuts of Noe, which use some of them too.
   addEventListener('keydown', e => {
@@ -399,12 +486,12 @@
     if (e.key !== 'Enter') return
     // A key that is held down sends nothing.
     if (e.repeat) return e.preventDefault()
-    const withModifier = document.documentElement.dataset.sendModifier === 'yes'
-    if (withModifier && !mod) return
     if (e.shiftKey && !mod) return
+    if (!mod && !entersSend(form)) return
     if (!mod && (!fine.matches || (rich && (area.codeAt(area.selectionStart) || /^[ \t]*(`{3,}|~{3,})[^`\n]*$/.test(area.value.slice(area.value.lastIndexOf('\n', area.selectionStart - 1) + 1).split('\n')[0]))))) return
     e.preventDefault()
-    way(form, (withModifier ? e.shiftKey : mod) ? 'other' : '')
+    // Where Ctrl+Enter is the way to send, Shift makes it the other one of waiting and steering.
+    way(form, mod && (entersSend(form) || e.shiftKey) ? 'other' : '')
     form.requestSubmit()
   }
 
@@ -432,7 +519,19 @@
     const more = kept(name + ':more', {})
     takeRecords(more.chips)
     // A link with a text for a new draft goes before what was written here earlier.
-    const text = ['prompt', 'draft'].some(word => new URLSearchParams(location.search).has(word)) ? own : localStorage.getItem(name) || own
+    const words = new URLSearchParams(location.search), linked = words.has('prompt') || (words.has('draft') && !!form.dataset.thread)
+    let text = linked ? own : localStorage.getItem(name) || own
+    // Another device can have a newer draft, or has sent the one that this device still remembers.
+    const other = form.dataset.kept ? JSON.parse(form.dataset.kept) : null
+    if (!linked && other && other.at > (more.at ?? 0) + 2000) {
+      text = other.text
+      try { takeRecords(JSON.parse(other.chips || '[]')) } catch { /* Its chips say that they are gone. */ }
+      localStorage.setItem(name, text)
+      keep(name + ':more', { ...more, at: other.at, copied: true })
+    } else if (!other && more.copied && !own) {
+      text = ''
+      localStorage.removeItem(name)
+    }
     if (area.remember) area.remember(name, text)
     else area.value = text
     const applyFields = obj => {
@@ -459,9 +558,9 @@
         else if (el.type === 'checkbox') fields[key] = el.checked ? 'on' : 'off'
       }
       const chips = recordsOf(area.value)
-      const files = [...form.querySelectorAll('#images .fchip')].map(c => c.file?.name || c.textContent.trim()).filter(Boolean)
-      const hasDraft = !!area.value || files.length > 0 || !form.dataset.thread
-      keep(name + ':more', hasDraft ? { chips, fields, files, updatedAt: Date.now() } : null)
+      const before = kept(name + ':more', {}), files = [...form.querySelectorAll('#images .fchip, #images .chip')].map(c => c.file?.name).filter(Boolean)
+      keep(name + ':more', area.value || files.length || !form.dataset.thread ? { ...before, chips, fields, files, at: Date.now(), updatedAt: Date.now(), copied: false } : null)
+      dispatchEvent(new CustomEvent('noe-draft', { detail: { form, name, text: area.value, chips } }))
     }
     const onStorage = e => {
       if (!form.isConnected) return
@@ -489,6 +588,8 @@
       send(form, e.submitter)
     })
     form.addEventListener('sent', () => {
+      // The field was emptied when the message left, and may have the next one by now.
+      if (form.taken) { form.taken = false; return }
       if (area.remember) area.replace(0, area.value.length, '', 'set')
       else area.value = ''
       localStorage.removeItem(name)
@@ -498,7 +599,18 @@
     })
     later.push(() => { menu.close(); window.removeEventListener('storage', onStorage) })
     length(form)
+    missing(area)
   }
+  // Chips whose long value this browser does not have: the brain knows the ones that were sent, and the others are gone.
+  noe.lost = new Set()
+  async function missing(area) {
+    const ids = [...new Set(everyChip(area.value).map(m => decodeURIComponent(m[3])).filter(id => /^ch_/.test(id) && !records.has(id) && !noe.lost.has(id)))]
+    if (!ids.length) return
+    const gone = await post('/composer/lost', { ids: ids.join(' ') }).then(a => a.json()).catch(() => [])
+    for (const id of gone) noe.lost.add(id)
+    if (gone.length) area.repaint?.()
+  }
+  noe.composer = { form: composer, field, records, recordsOf, takeRecords, say, kept, keep, post, ready, entersSend, put, plain, fine }
   start(byId('main'), [])
   noe.features.main.push(start)
 }

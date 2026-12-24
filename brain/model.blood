@@ -335,6 +335,8 @@ pub struct Item {
     pub about: str = "",
     /// How far a message for a running turn got, see `steering.blood`.
     pub steer: SteerState = SteerState.No,
+    /// Only for people: no model gets it.
+    pub aside: bool = false,
     pub at: u64 = 0,
 }
 

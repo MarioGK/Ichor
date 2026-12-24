@@ -419,7 +419,7 @@
     picked.has(id) ? picked.delete(id) : picked.add(id)
     paint()
     return [...picked]
-  } }
+  }, drafts }
 
   // --- What was typed and not sent ---
 
@@ -438,15 +438,16 @@
       if (!text || key.endsWith(':more') || at[1] === 'link') continue
       let more = {}
       try { more = JSON.parse(localStorage.getItem(key + ':more') || '{}') || {} } catch {}
-      const slot = at[1]
+      // A place can have several drafts, and each further one has an id of its own, see drafts.js.
+      const [slot, id] = at[1].split(':')
       const projectId = slot.startsWith('pr_') ? slot : (more.fields?.project || '')
       const projectName = projectId ? (document.querySelector(`#side .side-folder[data-project="${CSS.escape(projectId)}"] .side-place .name`)?.textContent?.trim() || '') : ''
-      const url = slot.startsWith('gr_') ? '/?group=' + slot : slot ? '/p/' + slot : '/'
+      const url = (slot.startsWith('gr_') ? '/?group=' + slot : slot ? '/p/' + slot : '/') + (id ? (slot.startsWith('gr_') ? '&' : '?') + 'draft=' + id : '')
       list.push({
         key, url, projectId, projectName,
         branch: more.fields?.base_branch || '',
         age: draftAge(more.updatedAt),
-        text: text.split('\n')[0].slice(0, 80),
+        text: (noe.composer?.plain(text) ?? text).split('\n')[0].slice(0, 80),
       })
     }
     list.sort((a, b) => a.key.localeCompare(b.key))
@@ -470,18 +471,7 @@
       meta.textContent = [d.projectName || 'No project', d.age].filter(Boolean).join(' · ')
       lines.append(name, ' ', meta)
       link.append(lines)
-      const discard = () => {
-        const text = localStorage.getItem(d.key), moreRaw = localStorage.getItem(d.key + ':more')
-        const open = $(`#composer[data-draft="${CSS.escape(d.key)}"] [name=text]`)
-        const put = (value, m) => {
-          value ? localStorage.setItem(d.key, value) : localStorage.removeItem(d.key)
-          m ? localStorage.setItem(d.key + ':more', m) : localStorage.removeItem(d.key + ':more')
-          if (open?.isConnected) { if (open.replace) open.replace(0, open.value.length, value || '', 'set'); else open.value = value || '' }
-          drafts()
-        }
-        put('', null)
-        toast('Draft discarded.', 'Undo', () => put(text, moreRaw))
-      }
+      const discard = () => noe.drafts.discard(d).then(bring => { drafts(); toast('Draft discarded.', 'Undo', () => bring().then(drafts)) })
       away.className = 'side-do'
       drop.type = 'button'
       drop.className = 'btn ghost icon'
@@ -690,7 +680,7 @@
     e.stopPropagation()
     const list = [...e.dataTransfer.files]
     if (openThread() !== row.dataset.thread) await noe.visit('/t/' + row.dataset.thread)
-    document.querySelector('#composer')?.attach?.(list)
+    document.querySelector('#composer')?.attachFiles?.(list)
   }, true)
 
   // --- The items of a row, in Settings ---

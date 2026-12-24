@@ -121,6 +121,8 @@ pub fn commands() -> Vec<Command> {
         Command { id: "thread.steerQueuedMessage", group: "Composer", name: "Send the first waiting message now", keys: [("mod+shift+enter", FREE), ("ctrl+enter", "!terminalFocus && (!editableFocus || composerFocus) && (isMac || !composerFocus || composerEmpty)")], act: "click:queue.steer or click:queue.start", words: "steer queue", sign: "send/blue" },
         Command { id: "thread.editQueuedMessage", group: "Composer", name: "Edit the last waiting message", keys: [("alt+arrowup", "composerFocus")], act: "run:editWaiting", words: "queue", sign: "edit/slate" },
         Command { id: "composer.stash", group: "Composer", name: "Put the draft aside", keys: [("mod+s", FREE)], act: "click:composer.stash", words: "stash save", sign: "layers/slate" },
+        Command { id: "composer.promptLink", group: "Composer", name: "Copy prompt link", act: "run:promptLink", words: "share url draft", sign: "out/blue" },
+        Command { id: "composer.promptLinkFull", group: "Composer", name: "Copy prompt link with repo and model", act: "run:promptLink:full", words: "share url draft project", sign: "out/blue" },
         Command { id: "composer.attach", group: "Composer", name: "Attach files", act: "click:composer.attach", words: "upload picture", sign: "file/sky" },
         Command { id: "modelPicker.toggle", group: "Composer", name: "Choose the model", keys: [("mod+shift+m", FREE)], act: "show:composer.model", words: "provider", sign: "spark/violet" },
         Command { id: "composer.effort", group: "Composer", name: "Choose the effort", keys: [("mod+shift+e", FREE)], act: "show:composer.effort", words: "thinking reasoning", sign: "brain/pink" },

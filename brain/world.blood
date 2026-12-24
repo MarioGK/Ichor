@@ -96,6 +96,7 @@ pub struct World {
     pub guest_proposals: store.Table<GuestProposal>,
     pub themes: store.Table<Theme>,
     pub theme_pictures: store.Table<ThemePicture>,
+    pub drafts: store.Table<Draft>,
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -276,6 +277,7 @@ pub fn collections() -> Vec<str> {
         "shares",
         "guest_proposals",
         "themes", "theme_pictures",
+        "drafts",
     ]
 }
 
@@ -313,6 +315,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         shares: store.Table.load()?,
         guest_proposals: store.Table.load()?,
         themes: store.Table.load()?, theme_pictures: store.Table.load()?,
+        drafts: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),

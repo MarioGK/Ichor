@@ -1,0 +1,172 @@
+/// Drafts: kept, listed, put aside, and filled by a link. See `steps_composer.blood`.
+namespace journey
+
+pub fn drafts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let _ = composer_ground(mut b, w)?
+    composer_section(mut b, "Drafts", try composer_drafts(mut b, w))
+    composer_section(mut b, "Drafts put aside", try composer_aside(mut b, w))
+    composer_section(mut b, "Links with a prompt", try composer_links(mut b, w))
+}
+
+priv fn composer_drafts(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A draft with a chip, a file and its choices survives a reload")?
+    b.open(w.origin)?
+    composer_clear(mut b)?
+    b.choose("composer.project", "Harbour")?
+    b.choose("composer.effort", "high")?
+    composer_caret(mut b, 0, 0)?
+    composer_type(mut b, "Look at @light")?
+    b.press("Enter")?
+    b.see("Paint the lighthouse", "composer.chip")?
+    b.wait_for("a long chip", "noe.chip({ kind: 'terminal', label: 'Shell 1-3', value: 'first line\\nsecond line\\nthird line' })")?
+    std.sys.write_text("${w.folder}/list.txt", "ropes\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    b.attach("composer.attach", ["${w.folder}/list.txt"])?
+    b.see("list.txt", "#images")?
+    let text = b.value("composer.text")?
+    b.see("Look at", "side.draft")?
+    b.look("composer-draft")?
+    b.open("${w.origin}/asks")?
+    b.see("Look at", "side.draft")?
+    b.click_for("side.draft", .Text("What should happen?"))?
+    composer_is(mut b, text)?
+    b.see("list.txt", "#images")?
+    b.pick("composer.chip", "Shell 1-3", .Text("second line"))?
+    b.click_for("chip.close", .Gone("second line"))?
+    if b.value("composer.effort")? != "high" { fail Fault.Wrong("The effort of the draft is gone") }
+    b.wait_for("the project is still chosen", "document.querySelector('[data-c=\"composer.project\"]').selectedOptions[0].text === 'Harbour'")?
+    b.proves("t3.composer.draft-kept")
+
+    b.step("Another device finds the draft, but never one with a key in it")?
+    b.wait_for("the copy is kept", "JSON.parse(localStorage.getItem('draft:::more')).copied")?
+    b.wait_for("this browser forgets everything", "(localStorage.clear(), true)")?
+    b.open(w.origin)?
+    composer_is(mut b, text)?
+    b.pick("composer.chip", "Shell 1-3", .Text("second line"))?
+    b.click_for("chip.close", .Gone("second line"))?
+    b.fill("composer.text", "The key is ghp_k3Jq9ZtR7wXb2LmN8vCy5HsD1fGa4PeU6oTi")?
+    b.wait_for("no copy of a draft with a key", "fetch('/composer/draft', { method: 'POST', body: new URLSearchParams({ name: 'draft::', text: document.querySelector('noe-editor').value, chips: '[]' }) }).then(a => a.json()).then(a => a.kept === false)")?
+    if w.places_with("k3Jq9ZtR7wXb2LmN8vCy5HsD1fGa4PeU6oTi")?.len() > 0 { fail Fault.Wrong("A key from a draft was stored") }
+    b.proves("old.composer.draft")
+    b.press("Enter")?
+    b.see("There is a key in your text")?
+    if w.places_with("k3Jq9ZtR7wXb2LmN8vCy5HsD1fGa4PeU6oTi")?.len() > 0 { fail Fault.Wrong("A key from a message was stored") }
+    b.click_for("keys.close", .Gone("There is a key in your text"))?
+    b.proves("old.composer.secret-guard")
+
+    b.step("Several drafts wait in the menu, and one that was discarded comes back")?
+    b.fill("composer.text", "Draft number one")?
+    b.click("side.new")?
+    composer_is(mut b, "")?
+    b.see("Draft number one", "side.draft")?
+    b.fill("composer.text", "Draft number two")?
+    b.see("Draft number two", "side.draft")?
+    b.pick("side.draft", "Draft number one", .Page("?draft="))?
+    composer_is(mut b, "Draft number one")?
+    b.click("side.drop-draft")?
+    b.see("Draft discarded.", "#toasts")?
+    b.wait_for("one draft is left", "document.querySelectorAll('[data-c=\"side.draft\"]').length === 1")?
+    b.click("toast.undo")?
+    b.wait_for("both drafts are back", "document.querySelectorAll('[data-c=\"side.draft\"]').length === 2")?
+    composer_clear(mut b)?
+    b.open(w.origin)?
+    composer_clear(mut b)?
+    b.wait_for("no draft is left", "!document.querySelector('[data-c=\"side.draft\"]')")?
+    b.proves("t3.composer.draft-list")
+}
+
+priv fn composer_aside(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Put drafts aside and take them back")?
+    b.open(w.origin)?
+    b.fill("composer.text", "Sort the ropes")?
+    b.attach("composer.attach", ["${w.folder}/list.txt"])?
+    b.press("Control+s")?
+    composer_is(mut b, "")?
+    b.gone("list.txt", "#images")?
+    b.wait_for("the badge counts one", "document.querySelector('[data-c=\"composer.stashed\"]').innerText.trim() === '1'")?
+    b.press("Control+s")?
+    composer_is(mut b, "Sort the ropes")?
+    b.see("list.txt", "#images")?
+    b.press("Control+s")?
+    composer_is(mut b, "")?
+    b.fill("composer.text", "Count the buoys")?
+    b.click_for("composer.more", .Text("Put the draft aside"))?
+    b.click("composer.stash")?
+    composer_is(mut b, "")?
+    b.open("${w.origin}/asks")?
+    b.open(w.origin)?
+    b.press("Control+s")?
+    b.see("Count the buoys", "#stash")?
+    b.see("1 file", "#stash")?
+    b.look("composer-stash")?
+    b.press("Escape")?
+    b.click_for("composer.stashed", .Text("Sort the ropes"))?
+    b.pick("stash.restore", "Count the buoys", .Gone("Sort the ropes"))?
+    composer_is(mut b, "Count the buoys")?
+    composer_clear(mut b)?
+    b.fill("composer.text", "The key is ghp_k3Jq9ZtR7wXb2LmN8vCy5HsD1fGa4PeU6oTi")?
+    b.press("Control+s")?
+    b.see("There is a key in this draft", "#toasts")?
+    b.proves("t3.stash.save")
+    b.proves("old.composer.stash")
+
+    b.step("Files of an old draft are gone, and it says so")?
+    composer_clear(mut b)?
+    b.wait_for("a day passes", """
+        new Promise(ok => {
+          const ask = indexedDB.open('noe', 1)
+          ask.onsuccess = () => {
+            const store = ask.result.transaction('files', 'readwrite').objectStore('files')
+            store.getAllKeys().onsuccess = e => {
+              for (const key of e.target.result.filter(k => k.startsWith('stash:'))) store.get(key).onsuccess = f => store.put(f.target.result.map(x => ({ ...x, at: x.at - 90000000 })), key)
+            }
+            store.transaction.oncomplete = () => ok(true)
+          }
+        })
+        """)?
+    b.press("Control+s")?
+    composer_is(mut b, "Sort the ropes")?
+    b.see("list.txt was kept for 24 hours and is gone.", "#composer-notes")?
+    b.look("composer-expired")?
+    b.attach("note.attach", ["${w.folder}/list.txt"])?
+    b.see("list.txt", "#images")?
+    b.gone("is gone", "#composer-notes")?
+    b.proves("t3.stash.expired")
+    b.proves("t3.stash.restore")
+
+    b.step("Delete a draft that was put aside")?
+    b.press("Control+s")?
+    composer_is(mut b, "")?
+    b.fill("composer.text", "One more")?
+    b.press("Control+s")?
+    b.click_for("composer.stashed", .Text("One more"))?
+    b.click("stash.delete")?
+    b.gone("One more", "#stash")?
+    b.click("stash.delete")?
+    b.wait_for("nothing is put aside", "!document.querySelector('[data-c=\"composer.stashed\"]').checkVisibility() && !document.querySelector('#stash').matches(':popover-open')")?
+}
+
+priv fn composer_links(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Copy a link with the prompt and open it")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Boats")?
+    b.fill("project.url", "https://github.com/harbour/boats.git")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.open(w.origin)?
+    b.fill("composer.text", "Rate & sort 10% of the boats")?
+    composer_palette(mut b, "Copy prompt link", "Copy prompt link")?
+    b.see("Copied", "#toasts")?
+    let link = b.read("navigator.clipboard.readText()")?
+    b.wait_for("the link has the prompt", "new URL(${std.json.encode(link)}).searchParams.get('prompt') === 'Rate & sort 10% of the boats' && new URL(${std.json.encode(link)}).pathname === '/new'")?
+    b.choose("composer.project", "Boats")?
+    composer_palette(mut b, "repo and model", "Copy prompt link with repo and model")?
+    b.wait_for("the link names the repository", "navigator.clipboard.readText().then(t => decodeURIComponent(t).includes('harbour/boats'))")?
+    b.proves("t3.composer.copy-prompt-link")
+    composer_clear(mut b)?
+}
+
+priv fn composer_palette(mut b: Browser, words: str, name: str) needs { Drive } fails { Fault } {
+    b.press("Escape")?
+    b.click_for("palette.open", .Text("Copy prompt link"))?
+    b.fill("palette.search", words)?
+    b.pick("palette.command", name, .Any)?
+}

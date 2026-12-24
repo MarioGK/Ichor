@@ -475,12 +475,12 @@
       getSelection().selectAllChildren(t.screen)
       return
     } else if (what === 'chat') {
-      const composer = document.querySelector('#main #composer')
-      if (!composer?.attachText) return toast('There is no message to add it to.')
+      if (!document.querySelector('#main #composer [name=text]')) return toast('There is no message to add it to.')
       const w = range && words(t, range)
       if (!w?.text) return toast(`Select something in ${label(t)} first.`)
-      composer.attachText(`${label(t).replace(/[^\w .-]+/g, '-')} ${w.first === w.last ? 'line ' + w.first : `lines ${w.first}-${w.last}`}`, w.text)
-      composer.querySelector('textarea').focus()
+      const lines = w.first === w.last ? 'line ' + w.first : `lines ${w.first}-${w.last}`
+      if (w.text.length > 64000) toast('Only the last 64,000 characters go into the message.')
+      noe.chip({ kind: 'terminal', label: `${label(t)} ${lines}`, value: `${label(t)}, ${lines}\n\n${w.text.slice(-64000)}` })
       return
     } else if (what === 'find') return finder(t)
     else if (what === 'clear') await ask(t.url + '/clear', {}).catch(() => lost(t))

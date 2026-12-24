@@ -59,3 +59,52 @@ noe-editor .lang:hover { background: var(--active); color: var(--text); }
 .cnote.bad { color: var(--bad); } .cnote.ask { color: var(--ask); }
 .cnote .btn { height: 28px; } .cnote .btn.icon { width: 28px; }
 #composer-extra:empty { display: none; }
+
+/* Sending */
+.sending-now { opacity: .72; }
+.sending-now:not(.queued) { justify-self: end; display: grid; gap: 4px; max-width: min(85%, 620px); padding: 9px 14px; border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--bg)); border-radius: 14px 14px 4px 14px; background: color-mix(in srgb, var(--accent) 15%, var(--bg)); overflow-wrap: anywhere; }
+.mine.aside { background: none; border-style: dashed; color: var(--muted); }
+.composer.waits { opacity: .7; }
+.session-line { display: flex; align-items: center; gap: 12px; color: var(--faint); font-size: 12.5px; }
+.session-line::before, .session-line::after { content: ""; flex: 1; border-top: 1px solid var(--line-strong); }
+.fold-text { padding: 4px 14px 12px; border-top: 1px solid var(--line); color: var(--text); }
+.comes-late { display: none !important; }
+[data-c="composer.stashed"] { padding: 0 9px; color: var(--accent); }
+.composer.tall :is(noe-editor, textarea[name="text"]) { min-height: 58dvh; max-height: 68dvh; }
+.composer-rest { display: none; }
+@media (max-width: 860px) {
+  .composer.resting > :not(.composer-rest, .composer-foot) { display: none; }
+  .composer.resting { display: flex; align-items: center; }
+  .composer.resting .composer-foot > :not(.when-running, .when-stopped) { display: none; }
+  .composer.resting .composer-rest { display: block; flex: 1; min-width: 0; min-height: 36px; padding: 0 10px; border: 0; background: none; color: var(--muted); text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+/* Drafts */
+.stash-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.stash-row .btn { width: 28px; height: 28px; }
+.stash-row .item { min-width: 0; } .stash-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list > .stash-row { padding: 2px 8px 2px 4px; }
+
+/* Each paragraph takes its direction from its own words. */
+.md :is(p, li, h1, h2, h3, h4, h5, h6, td, th, blockquote), .plain, noe-editor .ln:not(.code-ln, .fence), .ask-card :is(.md, .btn, p), option { unicode-bidi: plaintext; text-align: start; }
+.md :is(pre, code) { direction: ltr; unicode-bidi: isolate; }
+
+/* Quotes */
+.cite-note { position: fixed; inset: auto 0 min(200px, 24dvh); width: min(480px, calc(100vw - 24px)); margin: 0 auto; padding: 12px; gap: 8px; }
+.cite-note:popover-open { display: grid; }
+.cite-text { max-height: 4.6em; overflow: auto; border-inline-start: 3px solid var(--line-strong); padding-inline-start: 10px; white-space: pre-wrap; }
+.cite-note textarea { max-height: 30dvh; }
+.chp-edit { display: grid; place-items: center; width: 24px; height: 24px; margin: 0 -6px 0 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.chp-edit:hover { color: var(--text); background: var(--active); }
+::highlight(cited) { background: color-mix(in srgb, var(--ask) 45%, transparent); }
+.it[data-cited] { box-shadow: -14px 0 0 -11px var(--ask); }
+.with-text { flex: none; padding: 1px 8px; border-radius: 6px; color: var(--muted); font-size: 12px; line-height: 22px; }
+.with-text:hover, [aria-selected="true"] > .with-text { background: var(--raised); color: var(--text); }
+.languages { width: 230px; } .languages input { margin-bottom: 5px; } .language-list { max-height: 230px; overflow-y: auto; }
+.language-list .item[aria-selected="true"] { background: var(--active); }
+
+/* The start page */
+.greet-where { display: flex; justify-content: center; margin: -6px 0 8px; }
+.project-pick { width: 280px; } .project-pick input { margin-bottom: 5px; } .project-list { max-height: 40dvh; overflow-y: auto; }
+
+.chip-part { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; } .chip-part .chip-text { max-height: 22dvh; }

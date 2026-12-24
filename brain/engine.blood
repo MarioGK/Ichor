@@ -524,7 +524,10 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
     let _ = w.hosts.edit(host, { mut h =>
         h.version = hello.version.clone()
         h.system = hello.system.clone()
+        let before = h.offers.clone()
         h.offers = hello.providers.clone()
+        // A program that was too slow this time still has its commands.
+        for o in mut h.offers { if o.commands.is_empty() { for b in before { if b.provider == o.provider { o.commands = b.commands.clone() } } } }
         h.gate = hello.gate
         h.moves = hello.moves
         h.programs = hello.programs.clone()

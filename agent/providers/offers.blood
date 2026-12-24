@@ -61,6 +61,7 @@ pub fn offers(env: Vec<str>) -> Vec<wire.Offer> needs { std.sys.Process, std.sys
     commands.push(probe_cli(paths[3], ["--standalone", "models"], limits[3]))
     commands.push(probe_cli(paths[3], ["--standalone", "api", "GET", "/api/model"], limits[3]))
     commands.push(claude_probe())
+    commands.push(command_probe())
     let codex_list = codex_kept()
     if codex_list == "" { commands.push(probe_cli(paths[1], ["debug", "models"], limits[1])) }
     let outputs = std.sys.run_batch(commands, commands.len()) ?? []
@@ -77,10 +78,11 @@ pub fn offers(env: Vec<str>) -> Vec<wire.Offer> needs { std.sys.Process, std.sys
                     // A token in the environment, for example for a gateway.
                     offer.by_key = offer.signed_in && word(std.json.Value.parse(status) ?? .Null, "authMethod") == "oauth_token"
                     offer.details = claude_models(outputs[10].stdout)
+                    offer.commands = claude_commands(outputs[11].stdout)
                 }
                 .Codex => {
                     offer.signed_in = outputs[i + 4].status is .Code { code: 0 }
-                    offer.details = codex_models(if codex_list == "" { outputs[11].stdout } else { codex_list })
+                    offer.details = codex_models(if codex_list == "" { outputs[12].stdout } else { codex_list })
                 }
                 .Antigravity => {
                     offer.details = agy_models(status)

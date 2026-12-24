@@ -1,37 +1,62 @@
-/// The composer: live Markdown, chips, the lists after a sign, drafts and everything around sending. The first half needs
-/// no model: the worker is paused, so every message waits.
+/// The composer: live Markdown, chips, the lists after a sign, drafts and everything around sending. Three parts run at the
+/// same time: `composer` writes, `sending` sends and `drafts` keeps. None of them needs a model: the worker is paused, so
+/// every message waits.
 namespace journey
 
 pub fn composer_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
-    composer_writes(mut b)?
-    composer_lists(mut b)?
-    composer_code(mut b)?
-    composer_undo(mut b, w)?
-    composer_thread(mut b, w)?
+    composer_writes(mut b, w)?
+    composer_section(mut b, "Lists", try composer_lists(mut b))
+    composer_section(mut b, "Code", try composer_code(mut b))
+    composer_section(mut b, "Undo", try composer_undo(mut b, w))
+    composer_section(mut b, "Chips", try composer_mentions(mut b, w))
+}
+
+/// Ends a section with what came of it, so that the next one goes on in any case.
+pub fn composer_section(mut b: Browser, next: str, move done: Result<(), Fault>) needs { Drive } {
+    b.end_feature(move done)
+    b.feature("The composer: after $next")
+}
+
+/// Pauses the worker and starts a thread that waits. Returns its address.
+pub fn composer_ground(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
+    b.step("A thread that waits, because its server is paused")?
+    b.enter(w)?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Harbour")?
+    b.fill("project.url", "${w.folder}/harbour")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.open(w.origin)?
+    b.fill("composer.text", "Paint the lighthouse")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("Paint the lighthouse", "#turns .mine")?
+    b.where()?
 }
 
 /// Types keys one by one, as a person does.
-priv fn composer_type(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+pub fn composer_type(mut b: Browser, text: str) needs { Drive } fails { Fault } {
     for c in text.chars() {
         let one = std.text.from_scalar(c)
         if one == "\n" { b.press("Shift+Enter")? } else { b.press(one)? }
     }
 }
 
-priv fn composer_is(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+pub fn composer_is(mut b: Browser, text: str) needs { Drive } fails { Fault } {
     b.wait_for("the composer has ${std.json.encode(text)} and not ${std.json.encode(b.value("composer.text")?)}", "document.querySelector('[data-c=\"composer.text\"]').value === ${std.json.encode(text)}")?
 }
 
-priv fn composer_clear(mut b: Browser) needs { Drive } fails { Fault } { b.fill("composer.text", "")? }
+pub fn composer_clear(mut b: Browser) needs { Drive } fails { Fault } { b.fill("composer.text", "")? }
 
 /// Puts the caret, or a selection, at places of the text.
-priv fn composer_caret(mut b: Browser, from: u64, to: u64) needs { Drive } fails { Fault } {
+pub fn composer_caret(mut b: Browser, from: u64, to: u64) needs { Drive } fails { Fault } {
     b.wait_for("the caret moved", "(e => { e.focus(); e.setSelectionRange($from, $to); return e.selectionStart === $from && e.selectionEnd === $to })(document.querySelector('[data-c=\"composer.text\"]'))")?
 }
 
-priv fn composer_writes(mut b: Browser) needs { Drive } fails { Fault } {
+priv fn composer_writes(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Markdown looks like what it means while it is typed")?
     composer_clear(mut b)?
     let text = "# Plan\nA **bold** and *slanted* word, ~~gone~~ and `code`, see [the page](https://example.com).\n> said\n---\n- one\nlast"
@@ -46,6 +71,15 @@ priv fn composer_writes(mut b: Browser) needs { Drive } fails { Fault } {
         """)?
     composer_is(mut b, text)?
     b.look("composer-rich")?
+    b.press("Control+Enter")?
+    b.see("Started in background", "#composer")?
+    // The database gets the message a moment later, and it has every sign that was typed.
+    let end = ticks() + b.patience_ms
+    while !w.documents("items")?.any({ d => d.contains(std.json.encode(text)) }) {
+        if ticks() > end { fail Fault.Wrong("The message is not the exact Markdown that was typed") }
+        nap(300)
+    }
+    b.proves("t3.composer.rich-text")
 
     b.step("Wrap the selected text in marks and take them away")?
     b.fill("composer.text", "make it strong")?
@@ -121,6 +155,16 @@ priv fn composer_code(mut b: Browser) needs { Drive } fails { Fault } {
     composer_type(mut b, "after")?
     composer_is(mut b, "```js\n  const a = 1\n  b\n```\nafter")?
     b.look("composer-code")?
+    composer_clear(mut b)?
+    composer_type(mut b, "```js")?
+    b.press("Enter")?
+    composer_type(mut b, "one()")?
+    b.press("Enter")?
+    composer_type(mut b, "```")?
+    b.press("Enter")?
+    composer_type(mut b, "out")?
+    composer_is(mut b, "```js\none()\n```\nout")?
+    b.proves("t3.composer.code-block")
 }
 
 priv fn composer_undo(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -142,21 +186,9 @@ priv fn composer_undo(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     composer_clear(mut b)?
 }
 
-/// A thread that waits, because its server is paused.
-priv fn composer_thread(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn composer_mentions(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let first = composer_ground(mut b, w)?
     b.step("Mention another thread, a project and a server with an @ and the keys")?
-    b.open("${w.origin}/fleet")?
-    b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
-    b.pick("fleet.pause", "Work server", .Text("Resume"))?
-    b.open("${w.origin}/p")?
-    b.fill("project.name", "Harbour")?
-    b.fill("project.url", "${w.folder}/harbour")?
-    b.click_for("project.save", .Page("/p/pr_"))?
-    b.open(w.origin)?
-    b.fill("composer.text", "Paint the lighthouse")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    b.see("Paint the lighthouse", "#turns .mine")?
-    let first = b.where()?
     b.open(w.origin)?
     composer_type(mut b, "See @light")?
     b.see("Paint the lighthouse", "#suggest")?
@@ -188,3 +220,11 @@ priv fn composer_thread(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.pick("message.chip", "Paint the lighthouse", .Text("Waiting for a server"))?
     b.click_for("chip.open", .Page(first.split("/t/")[1].clone()))?
 }
+
+
+
+
+
+
+
+

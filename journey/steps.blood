@@ -10,6 +10,10 @@ pub fn all_parts() -> Vec<str> {
         "sidebar",
         "views",
         "composer",
+        "sending",
+        "drafts",
+        "context",
+        "talk",
         "queue",
         "steer",
         "helpers",
@@ -248,6 +252,26 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "composer" => {
             b.feature("The composer")
             let done = try composer_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "sending" => {
+            b.feature("Sending")
+            let done = try sending_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "drafts" => {
+            b.feature("Drafts")
+            let done = try drafts_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "context" => {
+            b.feature("What goes along with a message")
+            let done = try context_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "talk" => {
+            b.feature("What a model gets of a message")
+            let done = try talk_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "queue" => {

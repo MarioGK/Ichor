@@ -270,16 +270,17 @@ priv fn copy_and_find(mut b: Browser) needs { Drive } fails { Fault } {
     b.wait_for("a selection", "getSelection().toString().length > 0")?
     b.read("(() => { const l = [...document.querySelectorAll('.terms .vt-line')], a = l.find(x => x.textContent.trim() === 'wave 198'), z = l.find(x => x.textContent.trim() === 'wave 200'); getSelection().setBaseAndExtent(a, 0, z, z.childNodes.length); return '' })()")?
     shell_menu_do(mut b, "chat", .Text(" lines "))?
-    b.wait_for("a chip with the name and the lines", "/^\\S+ lines \\d+-\\d+\\.txt$$/.test(document.querySelector('#images .chip-name').textContent) && (([, a, z]) => z - a === 2)(document.querySelector('#images .chip-name').textContent.match(/(\\d+)-(\\d+)/))")?
+    b.wait_for("a chip with the name and the lines", "(m => m && m[2] - m[1] === 2)(document.querySelector('#composer .chp[data-kind=terminal]')?.textContent.match(/^\\S.* lines (\\d+)-(\\d+)$$/))")?
     b.look("terminal-chip")?
-    b.click_for("composer.edit", .Any)?
-    if b.value("composer.pasted")?.trim() != "wave 198\nwave 199\nwave 200" { fail Fault.Wrong("The message has other lines: ${b.value("composer.pasted")?}") }
-    b.press("Escape")?
-    b.click_for("composer.remove", .Any)?
+    b.wait_for("the chip has these lines", "noe.composer.recordsOf(document.querySelector('#composer [name=text]').value)[0]?.value.endsWith('\\n\\nwave 198\\nwave 199\\nwave 200')")?
+    b.pick("composer.chip", " lines ", .Text("wave 199"))?
+    b.click_for("chip.close", .Any)?
+    b.fill("composer.text", "")?
     // Without a selection it says which terminal has nothing to give.
     b.read("getSelection().removeAllRanges() ?? ''")?
     shell_menu_do(mut b, "chat", .Text("Select something in "))?
     b.proves("t3.terminal.add-to-chat")
+    b.proves("t3.context.terminal")
 }
 
 priv fn scroll_back(mut b: Browser) needs { Drive } fails { Fault } {

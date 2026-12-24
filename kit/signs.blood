@@ -34,6 +34,7 @@ pub fn sign_of(name: str) -> str {
         "Actions" => "play/green"
         "Ports" | "Forwarded ports" => "out/sky"
         "Browser" => "globe/blue"
+        "Composer" => "edit/blue"
         "Settings" | "General" => "gear/slate"
         "Accounts" => "user/violet"
         "Workspaces" => "layers/teal"

@@ -54,7 +54,7 @@
   noe.copyPromptLink = async mode => {
     const form = byId('composer')
     const area = form?.elements?.text
-    const text = (area?.value || '').trim()
+    const text = (noe.composer?.plain(area?.value || '') ?? '').trim()
     const wrap = form?.querySelector('.prompt-link-wrap')
     const thread = form?.dataset?.thread || ''
     let url = null

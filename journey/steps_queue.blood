@@ -316,6 +316,11 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     b.proves("t3.queue.steer")
     b.proves("old.agents.message")
     b.proves("t3.threads.queue.wait")
+    b.fill("composer.text", "x")?
+    b.press("Shift+Enter")?
+    b.wait_for("Shift and Enter begins a line", "document.querySelector('[data-c=\"composer.text\"]').value === 'x\\n'")?
+    b.fill("composer.text", "")?
+    b.proves("old.composer.enter")
 
     b.step("Escape stops the turn, and says that a message was not read")?
     b.fill("composer.text", "a draft")?

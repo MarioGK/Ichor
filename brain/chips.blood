@@ -47,6 +47,7 @@ pub fn chip_kinds() -> Vec<(str, str, str)> {
         ("element", "code/violet", "Element of a page"),
         ("annotation", "edit/orange", "Notes on a page"),
         ("quote", "chat/slate", "Quote"),
+        ("cite", "chat/violet", "Quote of an answer"),
         ("reply", "undo/blue", "Answer"),
         ("contents", "file/teal", "Contents of a file")
     ]
@@ -144,7 +145,7 @@ priv fn is_chip_id(id: str) -> bool {
 }
 
 /// The value of a chip: from the link, or from the document that the link names. None when that is gone.
-priv fn World.chip_value(w: World, workspace: str, kind: str, value: str) -> Option<str> {
+pub fn World.chip_value(w: World, workspace: str, kind: str, value: str) -> Option<str> {
     if !is_chip_id(value) { return if value.len() > CHIP_SHORT { .None } else { .Some(value.clone()) } }
     let c = w.chips.rows.get_cloned(value)?
     if c.workspace != workspace || c.kind != kind { return .None }
@@ -198,13 +199,84 @@ priv fn World.chip_says(w: World, t: Thread, s: ChipSpot, value: str) -> Option<
             .Some(ChipSays { here: "the server \"${h.name}\"", below: "The server \"${h.name}\" has the id ${h.id} and runs ${h.system}. It is ${if t.host == h.id { "the one you work on" } else { "another one than you work on" }}." })
         }
         "issue" => w.issue_says(t.workspace, value, s.label)
+        "cite" => {
+            let c = std.json.decode<Cited>(value) catch { std.json.Bad { .. } => return .None }
+            let own = if c.comment.is_empty() { "" } else { "\nWhat the person says about it: ${c.comment}" }
+            let from = if c.thread == t.id { match w.items.find(c.item) { .Some(i) => "your message ${i.n}", .None => "an earlier message" } } else { "another thread" }
+            .Some(ChipSays { here: "[quote ${short(s.label, 60)}]", below: "The person quotes $from:\n${fenced_text(c.text)}$own" })
+        }
+        "reply" => {
+            let i = w.items.rows.get_cloned(value)?
+            if i.thread != t.id { return .None }
+            .Some(ChipSays { here: "(In reply to your message ${i.n}, which begins \"${s.label}\")", below: "The person replies to your message ${i.n}. Read all of it with `read_conversation`, `from` ${i.n} and `count` 1, when you do not have it any more." })
+        }
+        "contents" => {
+            let cut = value.find("\n\n") ?? 0
+            .Some(ChipSays { here: "@${value[0..cut]}", below: "The text of ${value[0..cut]} at the moment when the message was written:\n${fenced_text(value[std.num.min(cut + 2, value.len())..value.len()].clone())}" })
+        }
         "skill" => .Some(ChipSays { here: "the skill `$value`", below: "The person wants you to use the skill `$value` for this message. Read its SKILL.md first." })
         // It has the lines in a fence of its own, and the words of the person after them.
         "review" => .Some(ChipSays { here: "my comment on ${s.label}", below: "### Comment on $value" })
         "pull" => w.pull_says(t, value)
+        "element" | "annotation" if value.starts_with("{") => {
+            let lines: Vec<str> = []
+            for p in web_parts(s.kind, value)? { lines.push(if p.1.contains("\n") || p.0 == "HTML" || p.0 == "Styles" { "${p.0}:\n${fenced_text(p.1)}" } else { "${p.0}: ${p.1}" }) }
+            if w.files.find(picture_of(s.kind, value)) is .Some(f) { lines.push("A picture of it is among the files of this message: ${f.name}") }
+            .Some(ChipSays { here: "[${s.label}]", below: "### ${s.label}, ${if s.kind == "element" { "an element that the person picked on a page" } else { "notes of the person on a page" }}\n${std.text.join(lines, "\n")}" })
+        }
         _ => .Some(ChipSays { here: "\"${s.label}\"", below: "### ${s.label}\n${fenced_text(value)}" })
     }
 }
+
+/// A chip of the kind `element` has this as JSON: something that a person picked on a page. A picture is the id of a file.
+@derive(std.Json)
+pub struct PageElement {
+    pub page: str = "", pub title: str = "", pub tag: str = "", pub selector: str = "", pub html: str = "", pub styles: str = "",
+    pub component: str = "", pub source: str = "",
+}
+
+/// A chip of the kind `annotation`: what a person wrote and drew on a page.
+@derive(std.Json)
+pub struct PageNotes {
+    pub page: str = "", pub title: str = "", pub comment: str = "",
+    pub elements: Vec<PageElement> = [],
+    /// Areas and lines that were drawn, in words, such as "Area at 120,80, 300 by 40".
+    pub marks: Vec<str> = [],
+    /// Styles that the person tried, such as "main > button: color from red to blue".
+    pub changes: Vec<str> = [],
+    /// The file with the crop of the page.
+    pub picture: str = "",
+}
+
+/// The parts of an element with their names, the empty ones left out.
+priv fn PageElement.parts(e: PageElement) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = [("Page", e.page.clone()), ("Title", e.title.clone()), ("Element", e.tag.clone()), ("Selector", e.selector.clone()), ("Component", e.component.clone()), ("Source file", e.source.clone()), ("HTML", short(e.html, 8000)), ("Styles", short(e.styles, 8000))]
+    all.retain({ x => !x.1.is_empty() })
+    all
+}
+priv fn PageNotes.parts(n: PageNotes) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = [("Comment", n.comment.clone()), ("Page", n.page.clone()), ("Title", n.title.clone()), ("Marks", std.text.join(n.marks, "\n")), ("Style changes to make", std.text.join(n.changes, "\n"))]
+    all.retain({ x => !x.1.is_empty() })
+    for e in n.elements { all.append_move(e.parts()) }
+    all
+}
+/// What a chip about a page holds. None when the value is not JSON, for example from an older version.
+priv fn web_parts(kind: str, value: str) -> Option<Vec<(str, str)>> {
+    if !value.starts_with("{") { return .None }
+    if kind == "element" {
+        let e = std.json.decode<PageElement>(value) catch { std.json.Bad { .. } => return .None }
+        return .Some(e.parts())
+    }
+    let n = std.json.decode<PageNotes>(value) catch { std.json.Bad { .. } => return .None }
+    .Some(n.parts())
+}
+priv fn picture_of(kind: str, value: str) -> str {
+    if kind != "annotation" || !value.starts_with("{") { return "" }
+    match (try std.json.decode<PageNotes>(value)).ok() { .Some(n) => n.picture.clone(), .None => "" }
+}
+
+@derive(std.Json)
+priv struct Cited { thread: str = "", item: str = "", text: str = "", comment: str = "" }
 
 /// Text in a fence that it cannot end by itself.
 pub fn fenced_text(text: str) -> str {
@@ -359,6 +431,22 @@ priv fn World.chip_card(w: World, mut h: http.HtmlBuf, q: Req, kind: str, value:
         }
         "skill" => return w.skill_card(mut h, q.workspace, value)
         "pull" => return w.pull_chip_card(mut h, q.workspace, value)
+        "element" | "annotation" if value.starts_with("{") => {
+            let .Some(parts) = web_parts(kind, value) else { return false }
+            if w.files.find(picture_of(kind, value)) is .Some(f) { kit.open(mut h, "img", [("class", "attachment"), ("src", Shelf { kind: "f", id: f.id.clone() }.raw("")), ("alt", "What was marked")]) }
+            for p in parts {
+                kit.div(mut h, "chip-part")
+                kit.elem(mut h, "span", [("class", "muted small")], p.0)
+                kit.elem(mut h, if p.0 == "HTML" || p.0 == "Styles" { "pre" } else { "div" }, [("class", if p.0 == "HTML" || p.0 == "Styles" { "chip-text" } else { "" })], p.1)
+                kit.end(mut h)
+            }
+        }
+        "reply" => {
+            let .Some(i) = w.items.rows.get_cloned(value) else { return false }
+            if w.workspace_of_thread(i.thread) != .Some(q.workspace.clone()) { return false }
+            kit.say(mut h, "", short(i.text, 600))
+            kit.button(mut h, "chip.open", "Go to it", "out", .Plain, .Go("/t/${i.thread}?at=$value#i-$value"))
+        }
         _ => {
             kit.open(mut h, "pre", [("class", "chip-text")])
             h.text(short(value, CHIP_BYTES))

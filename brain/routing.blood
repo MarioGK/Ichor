@@ -1,0 +1,47 @@
+/// Why no server takes a message right now, and the project of a new thread.
+namespace brain
+
+/// Why a waiting turn does not start, one sentence for each server.
+pub fn World.why_waiting(w: World, t: Thread) -> str needs { std.sys.Clock } {
+    if t.state != .Queued || t.turn.is_empty() { return "" }
+    if w.pick_host(t) is .Some(id) {
+        if w.hosts.find(id) is .Some(h) { if h.paused { return "${h.name} is paused." } }
+        if w.is_full(id) { return "The disk of its server is almost full." }
+        return ""
+    }
+    let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
+    let lines: Vec<str> = []
+    for h in w.hosts.rows.values() {
+        if h.role != role || (!t.host.is_empty() && h.id != t.host) || !h.machine.is_empty() { continue }
+        let load = w.loads.get_cloned(h.id)
+        let busy = match load { .Some(l) => h.limit > 0 && l.turns >= h.limit, .None => false }
+        lines.push(if !w.online(h.id) { "${h.name} is not connected." } else if h.paused { "${h.name} is paused." } else if !w.offers_provider(h, t.workspace, t.provider) { "${h.name} has no sign-in for ${title_of(t.provider)}." }
+            else if w.is_full(h.id) { "The disk of ${h.name} is almost full." } else if busy { "${h.name} is busy with ${h.limit} turns." } else { "${h.name} gets ready." })
+    }
+    if lines.is_empty() { "There is no server for this yet." } else { std.text.join(lines, " ") }
+}
+
+/// Under the heading of a new thread: which project it is for. `sending.js` keeps it, the heading and the menu of the
+/// composer the same.
+pub fn World.project_picker(w: World, mut h: http.HtmlBuf, workspace: str) {
+    kit.div(mut h, "greet-where")
+    kit.button(mut h, "home.project", "Without a project", "folder/teal", .Ghost, .Show("project-pick"))
+    kit.end(mut h)
+    kit.open(mut h, "div", [("id", "project-pick"), ("class", "menu project-pick"), ("popover", "auto"), ("role", "dialog"), ("aria-label", "Choose a project")])
+    kit.open(mut h, "input", [("type", "search"), ("data-c", "home.search"), ("placeholder", "Search projects"), ("aria-label", "Search projects"), ("autocomplete", "off")])
+    kit.div(mut h, "project-list")
+    for p in w.projects.rows.values() {
+        if p.archived || p.workspace != workspace { continue }
+        kit.open(mut h, "button", [("type", "button"), ("class", "item"), ("data-c", "home.pick"), ("data-project", p.id.clone())])
+        kit.icon(mut h, "folder/teal")
+        kit.elem(mut h, "span", [("class", "name")], p.name)
+        kit.close(mut h, "button")
+    }
+    kit.end(mut h)
+    kit.open(mut h, "button", [("type", "button"), ("class", "item"), ("data-c", "home.no-project"), ("data-project", "")])
+    kit.icon(mut h, "chat/blue")
+    kit.elem(mut h, "span", [], "Start without a project")
+    kit.close(mut h, "button")
+    kit.button(mut h, "home.add-project", "Add a project", "plus/teal", .Item, .Go("/p"))
+    kit.end(mut h)
+}

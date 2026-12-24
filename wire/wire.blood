@@ -384,7 +384,13 @@ pub struct Offer {
     pub ways: Vec<SignInWay> = [],
     /// What else it can do: "sessions", "delete", "load", "resume", "services", "fork" or "logout".
     pub can: Vec<str> = [],
+    /// What it knows after a slash. Empty when it does not say, or not yet.
+    pub commands: Vec<Command> = [],
 }
+
+/// A command of a provider: `/name` with what follows it.
+@derive(std.Json, std.Eq)
+pub struct Command { pub name: str, pub about: str = "", pub hint: str = "" }
 
 @derive(std.Json, std.Eq)
 pub struct Model {

@@ -262,7 +262,8 @@ priv fn side_chats_and_split_steps(mut b: Browser, mut w: World, th1: str, th2: 
         let _ = b.ask("(() => { const el = [...document.querySelectorAll('#main article.it:not(.live)')].pop(); const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new Event('selectionchange')); })()")?
         b.wait_for("selection toolbar shown", "!document.getElementById('sel-toolbar')?.hidden")?
         b.click_for("selection.cite", .Text("MARBLE_TOWER_99"))?
-        b.wait_for("quote chip added", "!!document.querySelector('#composer .chp[data-kind=\"quote\"]')")?
+        b.wait_for("quote chip added", "!!document.querySelector('#composer .chp[data-kind=\"cite\"]')")?
+        b.press("Escape")?
 
         let _ = b.ask("(() => { const el = [...document.querySelectorAll('#main article.it:not(.live)')].pop(); const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new Event('selectionchange')); })()")?
         b.wait_for("selection toolbar shown again", "!document.getElementById('sel-toolbar')?.hidden")?
@@ -589,18 +590,21 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
 
     b.fill("composer.text", "Audit the release checklist")?
     let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click_for("composer.more", .Text("Copy prompt link"))?
     b.click_for("composer.prompt-link", .Text("Copy with repository and model"))?
     b.click_for("prompt-link.copy", .Text("Copied."))?
     let comp_basic = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
     if !comp_basic.contains("/new?prompt=Audit") { fail Fault.Wrong("prompt-link.copy gave '$comp_basic'") }
 
     let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click_for("composer.more", .Text("Copy prompt link"))?
     b.click_for("composer.prompt-link", .Text("Copy with repository and model"))?
     b.click_for("prompt-link.copy-full", .Text("Copied."))?
     let comp_full = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
     if !comp_full.contains("repo=") || !comp_full.contains("pr=") { fail Fault.Wrong("prompt-link.copy-full gave '$comp_full'") }
 
     let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click_for("composer.more", .Text("Copy prompt link"))?
     b.click_for("composer.prompt-link", .Text("Copy link for this thread"))?
     b.click_for("prompt-link.copy-thread", .Text("Copied."))?
     let comp_thread = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
@@ -680,6 +684,7 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
     let rep_val = decoded<str>(b.ask("document.querySelector('#composer [name=text]').value")?)?
     if rep_val != "Replaced draft prompt" { fail Fault.Wrong("Replace draft failed: '$rep_val'") }
     b.proves("t3.threads.prompt-link.thread")
+    b.proves("t3.composer.open-prompt-link")
 }
 
 priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {

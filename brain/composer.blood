@@ -32,6 +32,7 @@ priv fn World.welcome(mut w: World, q: Req) -> Result<Welcome, str> needs { Chan
             wanted.host = b.host.clone()
             if !b.model.is_empty() { wanted.provider = b.provider.clone() }
         }
+        if w.hosts.has(q.field("host")) && wanted.bot.is_empty() { wanted.host = q.field("host") }
         if split_model(q.field("model")) is .Some(m) { wanted.provider = m.0.clone() }
     } else {
         let .Some(t) = w.threads.rows.get_cloned(thread) else { return .Err("This thread is gone.") }
@@ -245,4 +246,23 @@ pub fn accepted(url: str) -> Reply needs { std.sys.Random } {
     if !url.is_empty() { code.push("; ${visit_code(url)}") }
     kit.elem(mut h, "div", [("id", "sent"), ("data-init", "$code /* ${random_hex(5)} */")], "")
     .Draw(h.finish().into_str())
+}
+
+/// What is used rarely: a menu at the composer, which also has the signs for keyboards of phones. `sending.js` and
+/// `drafts.js` do the work.
+pub fn World.composer_more(w: World, mut h: http.HtmlBuf, thread: str, project: str, room: bool) {
+    kit.button(mut h, "composer.stashed", "Drafts that you put aside", "layers", .Ghost, .Show("stash"))
+    kit.button(mut h, "composer.more", "More for this message", "more", .Icon, .Show("composer-menu"))
+    kit.menu(mut h, "composer-menu")
+    for x in [("composer.insert-mention", "Mention a file, thread or project", "chat/blue", "@"), ("composer.insert-command", "Commands", "bolt/orange", "/"), ("composer.insert-skill", "Skills", "book/pink", "$")] {
+        kit.button(mut h, x.0, x.1, x.2, .Item, .Here("noe.insert('${x.3.replace("$", "\\u0024").replace("@", "\\u0040")}')"))
+    }
+    if !thread.is_empty() && !room { kit.button(mut h, "composer.aside", "Write only to people", "users/pink", .Item, .Here("noe.slash.aside()")) }
+    kit.button(mut h, "composer.stash", "Put the draft aside", "layers/slate", .Item, .Here("noe.stash()"))
+    if !room { w.draw_prompt_link_controls(mut h, thread, project) }
+    kit.button(mut h, "composer.expand", "Large composer", "frame/slate", .Item, .Here("noe.expand()"))
+    kit.end(mut h)
+    kit.dialog(mut h, "stash", "Drafts that you put aside")
+    h.raw("<div id=\"stash-list\" class=\"list\"></div>")
+    kit.end(mut h)
 }
