@@ -190,14 +190,14 @@ priv fn World.endpoints_changed(mut w: World, workspace: str) needs { Change } {
     w.dispatch()
 }
 
-// Choices for the programs of one server: whether it stays awake, Claude in Chrome, and an OpenCode server at an address.
+// Choices for the programs of one server: Claude in Chrome, and an OpenCode server at an address.
 
 priv fn opencode_secret(host: str) -> str { "opencode-server:$host" }
 
 pub fn World.program_choices(w: World, host: str) -> Vec<wire.Pair> {
     let of: Whose = .Host(host.clone())
     let out: Vec<wire.Pair> = []
-    for name in ["awake", "chrome", "opencode-url"] {
+    for name in ["chrome", "opencode-url"] {
         let v = w.pref(of, "programs.$name")
         if !v.is_empty() { out.push(wire.Pair { name: name.clone(), value: v }) }
     }
@@ -253,7 +253,6 @@ pub fn World.program_choice_act(mut w: World, q: Req, host: Host, p: wire.Provid
     let of: Whose = .Host(host.id.clone())
     match q.at(4) {
         "chrome" => w.set_pref(of, "programs.chrome", if w.pref(of, "programs.chrome") == "off" { "" } else { "off" })
-        "awake" => w.set_pref(of, "programs.awake", if w.pref(of, "programs.awake") == "off" { "" } else { "off" })
         "restart" => return w.set_up_provider(host, p, "restart")
         "server" => {
             let url = q.field("url").trim()

@@ -60,8 +60,10 @@ pub fn hold_awake(crew: Crew) needs { std.sys.Process, std.sys.Clock, std.sys.Fs
     while !crew.is_stopping() {
         std.sys.Clock.sleep(ms(1000))
         if !wants_awake(crew) || wall_ms() < retry { continue }
-        let cmd = std.sys.command("systemd-inhibit")
-        cmd.args = ["--no-ask-password", "--what=sleep", "--mode=block", "--who=Noe $pid", "--why=Turn or pull request checks in progress", "cat"]
+        // On a Mac `caffeinate` ends with the agent, because the pipe of `cat` closes.
+        let mac = std.os.target() is .MacOs
+        let cmd = std.sys.command(if mac { "caffeinate" } else { "systemd-inhibit" })
+        cmd.args = if mac { ["-i", "cat"] } else { ["--no-ask-password", "--what=sleep", "--mode=block", "--who=Noe $pid", "--why=Turn or pull request checks in progress", "cat"] }
         let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { _ => {
             crew.programs.with { mut p => p.background.sleep = "Unavailable" }
             retry = wall_ms() + 60_000

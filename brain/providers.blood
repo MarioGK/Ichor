@@ -201,13 +201,6 @@ pub fn World.draw_providers(w: World) -> http.SafeHtml needs { std.sys.Clock } {
             kit.end(mut h)
             model_switch(mut h, "providers.auto", "Update programs by itself on ${x.name}", on, "/settings/providers/${x.id}/auto")
             kit.end(mut h)
-            kit.div(mut h, "line")
-            kit.div(mut h, "grow")
-            kit.say(mut h, "", "Stay awake while agents work")
-            kit.say(mut h, "muted small", "The machine does not go to sleep before the last turn has ended. Closing the lid still sends it to sleep.")
-            kit.end(mut h)
-            model_switch(mut h, "providers.awake", "Stay awake while agents work on ${x.name}", w.pref(.Host(x.id.clone()), "programs.awake") != "off", "/settings/providers/${x.id}/awake")
-            kit.end(mut h)
         }
         kit.end(mut h)
     }
@@ -504,7 +497,6 @@ pub fn World.providers_act(mut w: World, q: Req) -> Reply needs { Change } {
     if first == "updates" { return w.updates_act(q) }
     let .Some(host) = w.hosts.rows.get_cloned(first) else { return .Missing }
     if q.at(3) == "check" { return w.check_providers(host) }
-    if q.at(3) == "awake" { return w.program_choice_act(Req { path: ["settings", "providers", host.id.clone(), "claude", "awake"], ..q.clone() }, host, .Claude) }
     if q.at(3) == "auto" {
         if !w.policy.updates { return .Say("Updates disabled by ${w.policy.organization}.") }
         w.set_pref(.Host(host.id.clone()), "providers.auto", if w.updates_itself(host.id) { "" } else { "1" })

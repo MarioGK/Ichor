@@ -1,5 +1,5 @@
 /// What happens in a turn beside the conversation: workflows, commands that make room for a message, files in the form that a
-/// model reads, limits, plain errors, and a machine that stays awake. Real turns with the cheap models.
+/// model reads, limits and plain errors. Real turns with the cheap models.
 namespace journey
 
 pub fn turns_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -7,7 +7,6 @@ pub fn turns_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     turn_makes_room(mut b, w)?
     turn_workflow(mut b, w)?
     turn_documents(mut b, w)?
-    turn_awake(mut b, w)?
     turn_limits(mut b, mut w)?
     turn_errors(mut b, mut w)?
 }
@@ -146,41 +145,6 @@ priv fn turn_documents(mut b: Browser, w: World) needs { Drive } fails { Fault }
     turn_says(mut b, "the number of beeps", "three")?
     b.gone("Stop", "#head")?
     b.proves("t3.providers.attachments")
-}
-
-/// Whether the session manager of this machine says that Noe holds it awake.
-priv fn turn_held() -> bool needs { Drive } {
-    let c = std.sys.command("systemd-inhibit")
-    c.args = ["--list", "--no-pager"]
-    let out = std.sys.run_bytes(c, 1_000_000) catch { _ => return false }
-    (std.bytes.to_str(out.stdout) ?? "").contains("An agent works")
-}
-
-priv fn turn_awake(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("The machine stays awake while a turn runs, and no longer")?
-    let c = std.sys.command("systemd-inhibit")
-    c.args = ["--what=sleep:idle", "--who=Journey", "--why=A look", "true"]
-    let works = try { std.sys.run_bytes(c, 100_000)?.status is .Code(0) } catch { _ => false }
-    if !works { fail Fault.Missing("This machine has no session manager that can keep it awake") }
-    let haiku = "claude/${w.model(.Claude)?}"
-    turn_begin(mut b, w, haiku, "Run the command `sleep 14; echo woke` with the Bash tool in the foreground, then reply only: done.")?
-    let end = ticks() + 40_000
-    while !turn_held() { if ticks() > end { fail Fault.Wrong("Nothing keeps the machine awake while a turn runs") }; nap(300) }
-    b.gone("Stop", "#head")?
-    let after = ticks() + 40_000
-    while turn_held() { if ticks() > after { fail Fault.Wrong("The machine is still kept awake after the last turn") }; nap(300) }
-
-    b.step("With the switch off the machine may sleep during a turn")?
-    b.open("${w.origin}/settings/providers")?
-    // The switch of the worker is the second one, so its page is asked for by the name of the server.
-    let _ = b.read("(document.querySelector('[data-c=\"providers.awake\"][aria-label$=\"Bot server\"]').remove(), 'ok')")?
-    b.click_for("providers.awake", .Sends("/awake"))?
-    b.wait_for("the switch of the worker is off", "document.querySelector('[data-c=\"providers.awake\"][aria-label$=\"Work server\"]')?.getAttribute('aria-checked') === 'false'")?
-    turn_begin(mut b, w, haiku, "Run the command `sleep 12; echo free` with the Bash tool in the foreground, then reply only: done.")?
-    provider_wait(mut b, "the command runs", "document.querySelector('#turns').textContent.includes('sleep 12')", 60)?
-    for _ in 0..20 { if turn_held() { fail Fault.Wrong("The machine is kept awake although the switch is off") }; nap(300) }
-    b.gone("Stop", "#head")?
-    b.proves("t3.providers.keep-awake")
 }
 
 priv fn turn_limits(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {

@@ -53,7 +53,7 @@ pub enum Do {
     /// All programs that somebody added. Only for agents that say `Hello.programs`.
     /// Phones, emulators and simulators on this worker. See `devices.blood`.
     Devices { what: DeviceDo },
-    /// `choices` are those of this server, such as ("awake", "off").
+    /// `choices` are those of this server, such as ("chrome", "off").
     Programs { list: Vec<Program>, mark: str, choices: Vec<Pair> = [] },
 }
 

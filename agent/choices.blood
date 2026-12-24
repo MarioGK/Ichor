@@ -1,31 +1,5 @@
-/// A machine that may fall asleep stays awake while a turn runs. The program that holds it ends with the last turn.
+/// Choices of a person for the programs of this server, and what they are about.
 namespace agent
-
-pub fn keep_awake(crew: Crew) needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
-    let words: Vec<str> = if std.os.target() is .MacOs { ["caffeinate", "-i"] }
-        else { ["systemd-inhibit", "--what=sleep:idle", "--who=Noe", "--why=An agent works", "--mode=block", "sleep", "infinity"] }
-    let there = find_cli(crew.setup.env, words[0]).is_some()
-    let told = false
-    while !crew.is_stopping() {
-        std.sys.Clock.sleep(ms(1000))
-        if !there || crew.turns.names().is_empty() || crew.choice("awake") == "off" { continue }
-        let cmd = std.sys.command(words[0])
-        cmd.args = words.slice(1, words.len())
-        cmd.env = .Some(crew.setup.env.clone())
-        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { _ => continue }
-        child.close_stdin()
-        while !crew.is_stopping() && !crew.turns.names().is_empty() && crew.choice("awake") != "off" {
-            // A machine without a session manager says no at once. Then nothing can keep it awake, and it is a server anyway.
-            if (child.wait_within(1_000_000_000) ?? .None) is .Some(_) {
-                if !told { std.sys.Stdio.eprintln("This machine cannot be kept awake.") }
-                told = true
-                std.sys.Clock.sleep(ms(60_000))
-                break
-            }
-        }
-        child.abort()
-    }
-}
 
 /// What a person chose for this server. The brain sends it with the programs.
 pub fn Crew.choice(c: Crew, name: str) -> str {

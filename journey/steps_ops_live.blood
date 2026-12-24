@@ -63,6 +63,7 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
             if ticks() > stop_by { fail Fault.Wrong("The sleep inhibitor survived the turn") }
             nap(100)
         }
+        b.proves("t3.providers.keep-awake")
     }
 
     b.step("A worker interrupted during a command resumes the same conversation when it returns")?

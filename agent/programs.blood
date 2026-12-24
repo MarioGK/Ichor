@@ -355,7 +355,6 @@ pub fn mind_programs(crew: Crew) needs { http.Client, Report, Outbox, std.sys.Fs
         tasks.push_linear(fork { report_load(crew) })
         tasks.push_linear(fork { hold_awake(crew) })
         tasks.push_linear(fork { tell_programs(crew) })
-        tasks.push_linear(fork { keep_awake(crew) })
         for i in 0..SETUP_WORKERS { tasks.push_linear(fork { work_on(crew, i, crew.setups) }) }
         tend_programs(crew)
         for t in move tasks { std.tasks.Task.join_ok(move t) }

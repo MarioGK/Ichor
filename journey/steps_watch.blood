@@ -54,7 +54,7 @@ priv fn watch_choice(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("host-set.save", .Any)?
     let got = watch_new_thread(mut b, w, "", "Say hello again")?
     if got != "Spare server" { fail Fault.Wrong("$got got the thread although the other one is preferred") }
-    for row in ["t3.environments.load-weights", "t3.environments.load-balance", "old.fleet.placement"] { b.proves(row) }
+    for row in ["t3.environments.load-weights", "t3.environments.load-balance", "old.fleet.placement", "t3.providers.load-balancing"] { b.proves(row) }
     open_server(mut b, w, "Work server")?
     b.choose("host-set.weight", "Normal")?
     b.click_for("host-set.save", .Any)?
