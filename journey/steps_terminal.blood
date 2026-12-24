@@ -327,6 +327,13 @@ priv fn follow_links(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the file at its line", "location.search.includes('path=docs%2Ftides.txt') && location.search.includes('line=12')")?
     b.see("tide 12", "#panel")?
 
+    b.step("Prepare Chromium in the panel, then check the same worker from a script")?
+    b.open(thread_address(w, "browser"))?
+    b.click_for("browser.setup", .Text("The browser is ready."))?
+    let _ = w.noe_ends(0, ["login", w.origin.clone(), "--token"], "${cli_token(w, "Terminal browser", "usual")?}\n")?
+    let ready = w.noe_ends(0, ["browser", "setup", "--thread", SHELL_THREAD, "--json"])?
+    must_be("The worker browser", json_at(ready, "ready")?, "true")?
+
     b.step("An address opens in the browser of the thread, or in a new tab")?
     b.open(thread_address(w, "terminal"))?
     shell_ready(mut b)?
@@ -358,6 +365,10 @@ priv fn follow_links(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the command printed the address", "document.querySelector('.term-now').textContent.includes('$page')")?
     open_panel(mut b, "browser")?
     b.wait_for("the page of the command", "document.querySelector('[data-c=\"browser.url\"]').value === '$page'")?
+    let direct = "http://localhost:$port/tides.txt?from=cli"
+    let _ = w.noe_ends(0, ["browser", "open", direct.clone()], "", "", ["NOE_THREAD=$SHELL_THREAD"])?
+    b.wait_for("the CLI page in the same browser", "document.querySelector('[data-c=\"browser.url\"]').value === '$direct' && document.querySelector('#browser-image')?.naturalWidth > 0")?
+    b.proves("t3.cli.browser")
     // Whoever chose a browser keeps it.
     std.sys.write_text("${w.folder}/workers/.profile", "export BROWSER=lynx-of-my-own\n") catch { e => fail Fault.Wrong("cannot write the profile: $e") }
     b.open(thread_address(w, "terminal"))?

@@ -642,7 +642,7 @@ pub struct Called {
 @derive(std.Json)
 pub enum BrowserHand {
     /// Prepare Chromium on the worker without navigating or taking over a page.
-    Prepare,
+    Prepare { request: str = "" },
     /// Somebody looks. Pictures follow for the next half minute. `all` asks for everything and not only for what changed.
     Look { all: bool = false },
     Open { url: str },
@@ -663,6 +663,8 @@ pub enum BrowserHand {
 @derive(std.Json, std.Eq)
 pub struct BrowserView {
     pub thread: str,
+    pub prepared: str = "",
+    pub setup_error: str = "",
     /// False until somebody opens an address.
     pub on: bool = false,
     /// The page as a JPEG in base64. Empty when there is no new one.

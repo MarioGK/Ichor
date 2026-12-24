@@ -106,6 +106,8 @@ pub struct BrowserPage {
 }
 
 pub struct BrowserWatch {
+    pub prepared: str = "",
+    pub setup_error: str = "",
     pub until: u64 = 0,
     pub next: u64 = 0,
     /// Pictures come faster for a moment after something happened.
@@ -266,8 +268,8 @@ pub fn browser_word(json: str, name: str) -> str fails { Refused } {
 // --- Start and end ---
 
 /// Waits until Chromium runs, and starts it when it does not.
-pub fn Browsers.ready(b: Browsers) needs { std.sys.Clock } fails { Refused } {
-    let end = browser_now() + BROWSER_PATIENCE_MS
+pub fn Browsers.ready(b: Browsers, patience: u64 = BROWSER_PATIENCE_MS) needs { std.sys.Clock } fails { Refused } {
+    let end = browser_now() + patience
     b.state.with { mut s =>
         s.wanted = true
         s.empty_since = browser_now()
@@ -368,7 +370,7 @@ fn try_browser(crew: Crew, home: str, program: str, sandbox: bool) -> str needs 
     if !rules.is_empty() { cmd.args.push("--host-resolver-rules=${std.text.join(rules, ", ")}") }
     cmd.args.push("about:blank")
     cmd.cwd = run.clone()
-    cmd.env = .Some(browser_env(crew.setup, run))
+    cmd.env = .Some(if std.os.target() is .Linux { browser_runtime(crew.setup, run) } else { browser_env(crew.setup, run) })
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .File { path: "$run/log" }
     let child = std.sys.spawn_io(cmd, options) catch { e => fail refused(e) }

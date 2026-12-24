@@ -36,6 +36,10 @@ A new operation is a struct with `@kit.Args`, a function that returns `Told`, a 
 
 With a local installation of the brain and its web files, `noe up --demo` prints a loopback address for the read-only Harbor lights example. It uses no sign-in, database, agents or external services. The same example is available in a signed-in browser at `/p/demo/showcase`.
 
+In an empty browser panel, **Prepare browser** checks Chromium on the worker. `noe browser setup --thread ID` waits for the same check. On Linux the worker can unpack missing fonts and libraries from the Debian package index into its own data directory. It uses the host’s sandbox policy. `noe browser open URL --thread ID` opens the address there. A terminal in the thread sets `BROWSER` unless the user already chose one.
+
+In **Settings → Devices**, the installation owner can sign out everywhere and cancel unused device and app codes. Password changes belong to TerraScale. Make sure you can sign back in before ending all sessions.
+
 The Linux and Apple silicon Mac releases include `noe` and `install/noe.sh`. The client uses `curl` to contact the brain. Scripts can request `--json` on data commands. Exit status 0 means success, 1 means failure and 2 means a person has to act.
 
 ```sh

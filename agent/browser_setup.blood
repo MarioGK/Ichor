@@ -1,0 +1,86 @@
+/// Browser preparation is local to the worker. Never change system packages, grant privileges or turn off the sandbox.
+namespace agent
+
+pub fn prepare_browser(crew: Crew) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused } {
+    if !(std.os.target() is .Linux) { crew.browsers.ready(900_000)?; return }
+    let home = "${crew.setup.data}/browser"
+    private_folder(home)
+    let env = browser_runtime(crew.setup, home)
+    let font = std.sys.command("fc-match")
+    font.args = ["--format=%{file}", "sans-serif"]
+    font.env = .Some(env)
+    font.timeout_ns = 5_000_000_000
+    let available = try { let face = std.sys.Process.run_status(font)?; face.status is .Code(0) && !face.stdout.trim().is_empty() } catch { std.sys.IoError { .. } => false }
+    if !available { browser_packages(crew.setup, home, "fonts")? }
+    // Starting Chromium with its normal sandbox checks the actual loader, the renderer and the DevTools pipe.
+    crew.browsers.ready(900_000) catch {
+        Refused { text } => {
+            if !text.contains("error while loading shared libraries") { fail Refused { text } }
+            browser_packages(crew.setup, home, "libraries")?
+            crew.browsers.ready(900_000)?
+        }
+    }
+}
+
+/// The environment is restricted to Chromium and its own dependencies, never the models or terminals.
+pub fn browser_runtime(setup: Setup, run: str) -> Vec<str> needs { std.sys.Fs } {
+    let env = browser_env(setup, run)
+    // Prefer the distribution's trusted helper when unprivileged namespaces are restricted.
+    for helper in ["/usr/lib/chromium/chrome-sandbox", "/opt/google/chrome/chrome-sandbox"] {
+        if has(helper) { env.push("CHROME_DEVEL_SANDBOX=$helper"); break }
+    }
+    let root = "${setup.data}/browser"
+    let libs = "$root/libraries/usr/lib"
+    if has("$root/fonts/fonts.conf") {
+        env.retain({ x => !x.starts_with("FONTCONFIG_FILE=") })
+        env.push("FONTCONFIG_FILE=$root/fonts/fonts.conf")
+    }
+    if has("$root/libraries/ready") {
+        let path = "$libs/x86_64-linux-gnu:$libs/aarch64-linux-gnu:$libs"
+        for line in env { if line.starts_with("LD_LIBRARY_PATH=") { path.push(":${line[16..]}") } }
+        env.retain({ x => !x.starts_with("LD_LIBRARY_PATH=") })
+        env.push("LD_LIBRARY_PATH=$path")
+    }
+    env
+}
+
+priv fn browser_packages(setup: Setup, home: str, kind: str) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    if has("$home/$kind/ready") { return }
+    let download = std.sys.command("/bin/sh")
+    download.args = ["-c", BROWSER_PACKAGES.clone(), "sh", kind.clone()]
+    download.cwd = home.clone()
+    download.env = .Some(browser_env(setup, home))
+    download.timeout_ns = 180_000_000_000
+    let result = std.sys.Process.run_status(download) catch { e => fail refused(e) }
+    if !(result.status is .Code(0)) { fail Refused { text: "The worker could not prepare Chromium $kind. Choose a worker with Chromium and system fonts, or one with a current Debian package index." } }
+}
+
+// Download authenticated distribution archives into a private staging folder. No package scripts run.
+priv const BROWSER_PACKAGES: str = r#"
+set -eu
+umask 077
+kind=$1
+root=$(pwd -P)
+tmp=$(mktemp -d "$root/packages.XXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+mkdir out
+if [ "$kind" = fonts ]; then
+  set -- fonts-liberation
+else
+  set -- libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libcups2 libdrm2 libdbus-1-3 libexpat1 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libpango-1.0-0 libcairo2 libasound2 libfontconfig1 libfreetype6 libglib2.0-0
+fi
+for name in "$@"; do
+  shift
+  if LC_ALL=C apt-cache policy "${name}t64" | grep -Eq 'Candidate: [0-9]'; then name=${name}t64; fi
+  set -- "$@" "$name"
+done
+apt-get -o APT::Get::AllowUnauthenticated=false download "$@"
+for file in ./*.deb; do dpkg-deb -x "$file" out; done
+if [ "$kind" = fonts ]; then
+  find out/usr/share/fonts -name '*.ttf' | grep -q .
+  echo '<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir prefix="relative">usr/share/fonts</dir><cachedir prefix="xdg">fontconfig</cachedir></fontconfig>' >out/fonts.conf
+fi
+touch out/ready
+mv out "$root/$kind"
+"#

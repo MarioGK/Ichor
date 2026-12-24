@@ -17,12 +17,33 @@ pub fn browser(c: BrowserCommand) -> u8 needs { std.sys.Host } fails { Trouble }
             a.text("url", url)
             (thread.clone(), "open", json)
         }
-        .Setup { thread, json } => (thread.clone(), "setup", json)
+        .Setup { thread, json } => { a.flag("wait", true); (thread.clone(), "setup", json) }
     }
     let id = thread ?? (std.sys.Env.var_non_empty("NOE_THREAD") ?? "")
     if !id.starts_with("th_") || id.contains("/") || id.contains("?") || id.contains("#") || id.contains("%") { fail trouble("Give --thread ID or run in a thread with NOE_THREAD.") }
-    let answer = act(known_login(), "/browser/$id/$action", a)?
+    let login = known_login()
+    let answer = act(login, "/browser/$id/$action", a)?
     let why = text_of(std.json.Value.parse(answer) ?? .Null, "message")
     if !why.is_empty() { fail trouble(why) }
+    if action == "setup" {
+        let request = text_of(std.json.Value.parse(answer) ?? .Null, "data")
+        if request.is_empty() { fail trouble("The worker did not acknowledge browser setup.") }
+        let check = Args {}
+        check.text("request", request)
+        let end = std.sys.Clock.now() + 1_200_000_000_000
+        while std.sys.Clock.now() < end {
+            std.sys.Clock.sleep(std.time.millis(500))
+            let response = std.json.Value.parse(act(login, "/browser/$id/prepared", check)?) ?? .Null
+            let note = text_of(response, "message")
+            if !note.is_empty() { fail trouble(note) }
+            let data = part_of(response, "data")
+            if part_of(data, "finished").as_bool() ?? false {
+                let error = text_of(data, "error")
+                if !error.is_empty() { fail trouble(error) }
+                return say(if json { "{\"ready\":true}" } else { "The browser is ready." })?
+            }
+        }
+        fail trouble("The worker did not finish browser setup in time.")
+    }
     say(if json { answer } else { "Request sent to the browser of $id." })?
 }

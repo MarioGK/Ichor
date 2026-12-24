@@ -17,7 +17,15 @@ pub fn serve_hands(crew: Crew) needs { std.sys.Process, std.sys.Fs, std.sys.Cloc
     loop {
         let next = crew.browsers.hands.recv() catch { _ => break }
         let why = try { use_hand(crew, next)?; "" } catch { Refused { text } => text }
-        crew.browsers.state.with { mut s => s.hand_done(next.thread, next.what is .Look { .. }, why) }
+        crew.browsers.state.with { mut s =>
+            s.hand_done(next.thread, next.what is .Look { .. }, why)
+            if next.what is .Prepare { request } && s.watches.remove(next.thread) is .Some(w) {
+                w.prepared = request.clone()
+                w.setup_error = why.clone()
+                if why.is_empty() { w.note = "The browser is ready." }
+                s.watches.insert(next.thread.clone(), move w)
+            }
+        }
         continue
     }
 }
@@ -37,7 +45,7 @@ fn BrowserState.hand_done(mut s: BrowserState, thread: str, look: bool, why: str
 
 fn use_hand(crew: Crew, o: BrowserOrder) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     match o.what {
-        .Prepare => { crew.browsers.ready()?; return }
+        .Prepare { .. } => { prepare_browser(crew)?; return }
         .Look { all } => {
             if !crew.browsers.state.with({ mut s => s.look(o.thread, all) }) { return }
             // Only the first look asks for the folder, because that can take a moment.
@@ -191,7 +199,7 @@ fn show_browser(crew: Crew, thread: str) needs { Report, std.sys.Process, std.sy
 }
 
 fn BrowserState.view_of(s: BrowserState, thread: str, w: BrowserWatch) -> wire.BrowserView {
-    let v = wire.BrowserView { thread: thread.clone(), apps: w.apps.clone(), note: w.note.clone() }
+    let v = wire.BrowserView { thread: thread.clone(), apps: w.apps.clone(), note: w.note.clone(), prepared: w.prepared.clone(), setup_error: w.setup_error.clone() }
     if v.note.is_empty() && s.phase == .Starting { v.note = s.note.clone() }
     let .Some(i) = s.space_at(thread) else { return v }
     v.held = s.spaces[i].held

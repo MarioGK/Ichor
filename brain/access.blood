@@ -449,6 +449,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         // Threads, bots, missions, rooms and routines.
         rule("POST /files/*", "files.read")
         rule("POST /browser/*/look", "threads.read")
+        rule("POST /browser/*/setup", "servers.manage", "Prepared the worker browser")
+        rule("POST /browser/*/prepared", "servers.manage")
         rule("POST /browser/*/open", "browser.use", "Opened a page in the browser of a thread")
         rule("POST /browser/*/take", "browser.use", "Took over the browser of a thread")
         rule("POST /browser/**", "browser.use")
