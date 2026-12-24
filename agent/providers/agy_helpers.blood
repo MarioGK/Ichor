@@ -8,7 +8,7 @@ namespace agent
 
 /// How far the steps of one subagent were read. `waiting` are its calls without a result, in their order; one that nobody
 /// has to see is empty.
-struct Tale { call: str, size: u64 = 0, lines: u64 = 0, waiting: Vec<str> = [] }
+struct Tale { call: str, size: u64 = 0, lines: u64 = 0, waiting: Vec<str> = [], answer: str = "" }
 
 priv const TALE_NS: u64 = 1_000_000_000
 
@@ -75,18 +75,23 @@ priv fn Live.agy_step(mut l: Live, id: str, v: std.json.Value, mut t: Tale) need
         return
     }
     if word(v, "thinking") != "" { l.text("$step-thought", .Thinking, word(v, "thinking")) }
-    if said != "" { l.text(step, .Text, said) }
+    if said != "" && said != t.answer { l.text(step, .Text, said) }
     let calls = field(v, "tool_calls")
     for i in 0..calls.len() {
         let c = calls.at(i) ?? .Null
         let name = word(c, "name")
-        // Its way to answer. The answer itself comes as text too.
-        if name == "send_message" { t.waiting.push(""); continue }
+        // Its way to answer the thread that it works for.
+        if name == "send_message" {
+            t.answer = word(c, "args.Message")
+            if t.answer != "" { l.text("$step-answer", .Text, t.answer) }
+            t.waiting.push("")
+            continue
+        }
         let call = "$step-$i"
         l.begin(call, name, field(c, "args"), if name == "run_command" { word(c, "args.CommandLine") } else { "" }, false)
         t.waiting.push(call)
     }
-    if calls.len() == 0 && said != "" { l.helper_ends(t.call, .Done, said) }
+    if calls.len() == 0 && said != "" { l.helper_ends(t.call, .Done, if t.answer == "" { said } else { t.answer }) }
 }
 
 /// A result begins with two lines about when it was made.

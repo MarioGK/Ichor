@@ -1338,7 +1338,7 @@ t3.providers.claude	proven	Claude Code	Runs the installed claude with its login,
 t3.providers.claude-chrome	open	Claude in Chrome	When the extension is in a Chromium profile on the machine, Claude sessions start with it and can use the person's own browser; --no-chrome turns it off.
 t3.providers.claude-workflows	open	Show and stop a Claude workflow	Workflows of Claude show as a group with phases and agents; Stop ends only the workflow.
 t3.providers.codex	open	Codex	Runs codex app-server: text, reasoning, plan, commands, file changes, web search, MCP, images, resume, fork, steer.
-t3.providers.force-stop	open	Force stop a hanging turn	When Stop has no effect a Force stop kills the process of the agent.
+t3.providers.force-stop	proven	Force stop a hanging turn	When Stop has no effect a Force stop kills the process of the agent.
 t3.providers.fx	open	fx	Runs fx (0.0.13+) with its backends as headings in the picker, effort, skills, own MCP file, read-only helpers.
 t3.providers.grok-build	open	Grok Build (Cursor)	Runs the bundled Cursor SDK (Node 22.13+) with browser sign-in or CURSOR_API_KEY: streaming, plans, images, steering, rewind, read-only subagents, sandbox in restricted modes.
 t3.providers.health	proven	State of each provider with reasons	Ready, disabled, not installed, not signed in, warning or error with message, version and time of the check.

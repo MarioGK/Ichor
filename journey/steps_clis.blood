@@ -8,7 +8,7 @@ pub fn clis_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
         b.step("Install older official programs in the isolated agent homes without starting a model")?
         cli_ground(mut w)?
         b.open("${w.origin}/settings/providers")?
-        provider_shows(mut b, "Work server", "fx", "Not signed in", 90)?
+        cli_old(mut b)?
         cli_update(mut b, w)?
         cli_alone(mut b, mut w)?
         b.step("Pi and Claude answer after installation")?
@@ -23,10 +23,15 @@ pub fn clis_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.step("Servers start with old programs, or without any")?
     cli_ground(mut w)?
     b.open("${w.origin}/settings/providers")?
-    provider_shows(mut b, "Work server", "fx", "Not signed in", 90)?
+    cli_old(mut b)?
     cli_install(mut b, w)?
     cli_update(mut b, w)?
     cli_alone(mut b, mut w)?
+}
+
+/// The worker shows the old OpenCode that it has.
+priv fn cli_old(mut b: Browser) needs { Drive } fails { Fault } {
+    provider_wait(mut b, "the old OpenCode", "${provider_row("Work server", "OpenCode")}?.querySelector('.provider-version')?.textContent === '2.6.5'", 90)?
 }
 
 /// Runs a shell command for the ground of a step. `env` is for values that nobody may read in the list of processes.
@@ -44,7 +49,7 @@ fn cli_run(command: str, what: str, env: Vec<str> = []) needs { Drive } fails { 
     if !(out.status is .Code(0)) { fail Fault.Wrong("$what: ${std.bytes.to_str(out.stdout) ?? ""}") }
 }
 
-/// Both agents get a PATH without the programs of providers. The worker has an old fx that Noe installed and an old Pi from
+/// Both agents get a PATH without the programs of providers. The worker has an old OpenCode that Noe installed and an old Pi from
 /// npm. The server for bots has a Pi that is too old, in the folder of Bun, which is not there.
 priv fn cli_ground(mut w: World) needs { Drive } fails { Fault } {
     w.stop_agents()?
@@ -60,8 +65,8 @@ priv fn cli_ground(mut w: World) needs { Drive } fails { Fault } {
         done
         """, "the folder of plain programs cannot be made")?
     cli_run("""
-        export PATH='$bin'; t='${w.folder}/workers/data/tools'; mkdir -p "$$t/fx/0.0.19" "$$t/bin"
-        curl -fsSL --retry 3 https://releases.fx.sh/v0.0.19/fx-linux-x86_64.tar.gz | tar xz -C "$$t/fx/0.0.19" fx; ln -s "$$t/fx/0.0.19/fx" "$$t/bin/fx"
+        export PATH='$bin'; t='${w.folder}/workers/data/tools'; mkdir -p "$$t/opencode/2.6.5" "$$t/bin"
+        curl -fsSL --retry 3 https://github.com/anomalyco/opencode/releases/download/v2.6.5/opencode-linux-x64.tar.gz | tar xz -C "$$t/opencode/2.6.5"; ln -s "$$t/opencode/2.6.5/opencode" "$$t/bin/opencode"
         export HOME='${w.folder}/workers'; npm install --silent --no-audit --no-fund --ignore-scripts -g --prefix "$$HOME/npm" @earendil-works/pi-coding-agent@1.10.0 &
         b='${w.folder}/bots/.bun/install/global'; mkdir -p "$$b" '${w.folder}/bots/.bun/bin'
         HOME='${w.folder}/bots' npm install --silent --no-audit --no-fund --ignore-scripts --prefix "$$b" @earendil-works/pi-coding-agent@0.80.9; wait
@@ -129,7 +134,7 @@ priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Turns that run now keep the version that they have.", "#provider")?
     b.step("The notice names the outdated programs and stays dismissed until the versions change")?
     let notice = "document.querySelector('#side [data-c=\"side.updates\"]')"
-    provider_wait(mut b, "the provider names on the notice", "$notice?.title.includes('Pi') && $notice?.title.includes('fx')", 60)?
+    provider_wait(mut b, "the provider names on the notice", "$notice?.title.includes('Pi') && $notice?.title.includes('OpenCode')", 60)?
     b.click_for("side.updates", .Page("/settings/providers/updates"))?
     b.click_for("updates.dismiss", .Sends("/side/dismiss-updates/"))?
     b.wait_for("notice hidden", "!$notice")?
@@ -141,24 +146,24 @@ priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
     b.step("Update everything that is old with one button")?
     b.open(w.origin)?
-    b.wait_for("a changed list brings back the notice", "$notice?.title.includes('fx')")?
+    b.wait_for("a changed list brings back the notice", "$notice?.title.includes('OpenCode')")?
     b.proves("t3.update.provider-checks")
     b.click_for("side.updates", .Page("/settings/providers/updates"))?
-    b.see("0.0.19", "#updates")?
+    b.see("2.6.5", "#updates")?
     b.see("No thread works on these servers, so nothing pauses.", "#updates")?
     b.look("updates")?
     b.click_and_answer("updates.all", false, .Any)?
-    if !b.asked.any({ question => question.contains("Skipped: updater unavailable") && question.contains("fx") && question.contains("nothing pauses") && question.contains("reloads last") }) { fail Fault.Wrong("The update preview did not account for each machine") }
-    b.see("0.0.19", "#updates")?
-    let fx_folder = "${w.folder}/workers/data/tools/fx"
-    cli_run("chmod 500 '$fx_folder'", "the folder of fx cannot be closed")?
+    if !b.asked.any({ question => question.contains("Skipped: updater unavailable") && question.contains("OpenCode") && question.contains("nothing pauses") && question.contains("reloads last") }) { fail Fault.Wrong("The update preview did not account for each machine") }
+    b.see("2.6.5", "#updates")?
+    let old_folder = "${w.folder}/workers/data/tools/opencode"
+    cli_run("chmod 500 '$old_folder'", "the folder of OpenCode cannot be closed")?
     let failed = try cli_failed(mut b)
-    cli_run("chmod 700 '$fx_folder'", "the folder of fx cannot be opened")?
+    cli_run("chmod 700 '$old_folder'", "the folder of OpenCode cannot be opened")?
     failed?
     b.pick("updates.one", "Retry", .Text("At work"))?
-    provider_wait(mut b, "fx to leave the list", "![...document.querySelectorAll('#updates .update-row')].some(r => r.innerText.includes('fx'))", 90)?
-    let fx = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/fx") ?? ""
-    if !fx.starts_with("${w.folder}/workers/data/tools/fx/") || fx.contains("/0.0.19/") { fail Fault.Wrong("The update did not switch the worker's executable") }
+    provider_wait(mut b, "OpenCode to leave the list", "![...document.querySelectorAll('#updates .update-row')].some(r => r.innerText.includes('OpenCode'))", 90)?
+    let real = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/opencode") ?? ""
+    if !real.starts_with("${w.folder}/workers/data/tools/opencode/") || real.contains("/2.6.5/") { fail Fault.Wrong("The update did not switch the worker's executable") }
     b.see("0.80.9", "#updates")?
     b.pick("updates.look", "Look", .Page("/pi"))?
     b.open("${w.origin}/settings/providers/updates")?
@@ -169,7 +174,7 @@ priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 /// The new version has no place, so the update fails, says why and can be tried again.
 priv fn cli_failed(mut b: Browser) needs { Drive } fails { Fault } {
     b.click_and_answer("updates.all", true, .Text("At work"))?
-    provider_wait(mut b, "fx failed with a reason", "(r => r?.querySelector('.wrong')?.innerText.trim() && r.innerText.includes('Retry'))([...document.querySelectorAll('#updates .update-row')].find(r => r.innerText.includes('fx')))", 90)?
+    provider_wait(mut b, "OpenCode failed with a reason", "(r => r?.querySelector('.wrong')?.innerText.trim() && r.innerText.includes('Retry'))([...document.querySelectorAll('#updates .update-row')].find(r => r.innerText.includes('OpenCode')))", 90)?
     b.look("updates-failed")?
 }
 
@@ -177,22 +182,22 @@ priv fn cli_failed(mut b: Browser) needs { Drive } fails { Fault } {
 priv fn cli_alone(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A server updates its programs by itself after the release has rested")?
     w.stop_agents()?
-    // The link leads to the old fx again.
-    cli_run("cd '${w.folder}/workers/data/tools'; ln -sfn \"$$PWD/fx/0.0.19/fx\" bin/fx", "the old fx cannot come back")?
+    // The link leads to the old OpenCode again.
+    cli_run("cd '${w.folder}/workers/data/tools'; ln -sfn \"$$PWD/opencode/2.6.5/opencode\" bin/opencode", "the old OpenCode cannot come back")?
     w.brain_env = ["NOE_RELEASE_REST_SECONDS=5"]
     w.restart_brain()?
     w.start_agents_again()?
     b.open("${w.origin}/settings/providers")?
-    provider_wait(mut b, "the old fx", "${provider_row("Work server", "fx")}?.querySelector('.provider-version')?.textContent === '0.0.19'", 60)?
+    provider_wait(mut b, "the old OpenCode", "${provider_row("Work server", "OpenCode")}?.querySelector('.provider-version')?.textContent === '2.6.5'", 60)?
     let off = b.read("document.querySelector('[data-c=\"providers.auto\"]').getAttribute('aria-checked')")?
     if off != "false" { fail Fault.Wrong("Updates by itself are on without a choice") }
     // The switch of the worker is the second one, so its page is asked for by the name of the server.
     let _ = b.read("(document.querySelector('[data-c=\"providers.auto\"][aria-label$=\"Bot server\"]').remove(), 'ok')")?
     b.click_for("providers.auto", .Sends("/auto"))?
     b.wait_for("the switch of the worker is on", "document.querySelector('[data-c=\"providers.auto\"][aria-label$=\"Work server\"]')?.getAttribute('aria-checked') === 'true'")?
-    provider_wait(mut b, "the new fx without a click", "(v => v && v !== '0.0.19')(${provider_row("Work server", "fx")}?.querySelector('.provider-version')?.textContent)", 150)?
-    let path = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/fx") ?? ""
-    if !path.starts_with("${w.folder}/workers/data/tools/fx/") || path.contains("/0.0.19/") { fail Fault.Wrong("The automatic update did not change the worker's executable") }
+    provider_wait(mut b, "the new OpenCode without a click", "(v => v && v !== '2.6.5')(${provider_row("Work server", "OpenCode")}?.querySelector('.provider-version')?.textContent)", 150)?
+    let path = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/opencode") ?? ""
+    if !path.starts_with("${w.folder}/workers/data/tools/opencode/") || path.contains("/2.6.5/") { fail Fault.Wrong("The automatic update did not change the worker's executable") }
     b.proves("t3.providers.auto-update")
     b.proves("t3.update.provider-auto")
 }

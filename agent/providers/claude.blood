@@ -221,6 +221,9 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
         l.problem("quota")
     }
     if ty == "result" {
+        // A resumed conversation first says that its old background work is gone, and ends that with a result of no turns.
+        // The message of this turn comes after it.
+        if word(v, "origin.kind") == "task-notification" && count(v, "num_turns") == 0 && word(v, "result") == "" { return }
         l.claude_total(v)
         if word(v, "subtype") == "success" && !(field(v, "is_error").as_bool() ?? false) {
             l.claude_answered()

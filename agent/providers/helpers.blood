@@ -76,6 +76,12 @@ fn Live.has_aside(l: Live) -> bool { l.beside.work.any({ w => w.kind == "agent" 
 /// The model says with a tool of Noe what it waits for. This is read here and not in the brain, so that it counts before the
 /// answer ends.
 fn Live.note_wait(mut l: Live, name: str, input: std.json.Value) {
+    // `tool_call` reaches every tool of Noe, so the model can also call this one through it.
+    if name.ends_with("tool_call") && word(input, "name") == "wait_for_background" {
+        let inner = field(input, "arguments")
+        l.note_wait("wait_for_background", if inner.is_object() { inner } else { std.json.Value.parse(rendered(inner)) ?? .Null })
+        return
+    }
     if !name.ends_with("wait_for_background") { return }
     if field(input, "tasks").len() > 20 { return }
     l.beside.person = field(input, "person").as_bool() ?? false

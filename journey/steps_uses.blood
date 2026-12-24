@@ -74,7 +74,7 @@ priv fn use_fallback(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/models")?
     b.click_for("models.fallback", .Sends("/settings/models/fallback"))?
     b.open(w.origin)?
-    b.choose("composer.model", silent)?
+    if b.value("composer.model")? != silent { b.choose("composer.model", silent)? }
     b.fill("composer.text", "Reply with only the word Ochre.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     provider_wait(mut b, "the turn failed", "document.querySelector('.turn-cut')?.innerText.includes('This turn failed.')", 240)?

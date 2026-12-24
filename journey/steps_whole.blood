@@ -80,6 +80,7 @@ priv fn whole_helper(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Done", "#turns .about")?
     b.click_for("about.open", .Page("/t/th_he"))?
     b.see("takes no messages", "#read-only")?
+    whole_open(mut b)?
     provider_wait(mut b, "its steps and its result", "(t => t.includes('inner-5521') && /one two three/i.test(t))(document.querySelector('#turns').textContent)", 30)?
     b.look("whole-helper")?
     b.click_for("read-only.parent", .Page(parent.replace(w.origin, "")))?
