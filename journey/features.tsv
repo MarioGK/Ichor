@@ -55,14 +55,14 @@ old.browser.new-tab	open	Open the preview in a new tab	A button opens the same a
 old.browser.preview-url	open	Open an https page beside the chat	A typed https address opens in a locked frame, only after a click. Addresses of Noe, of this machine and of the local network are refused.
 old.browser.sandbox-previews	dead	List of published previews	Shows previews of the sandbox with state and commit to load.
 old.browser.widths	open	Desktop, tablet and phone width	Three buttons change the width of the preview.
-old.chat.cached	open	Last messages while reconnecting	After a restart the last 60 messages of a conversation show at once with a note until the connection is back.
+old.chat.cached	proven	Last messages while reconnecting	After a restart the last 60 messages of a conversation show at once with a note until the connection is back.
 old.chat.code-to-editor	proven	Open a code block in the editor	A code block of an answer opens as a document in the editor.
 old.chat.continue	proven	Continue unfinished steps	When a turn ends with open steps, the chat says how many and offers Continue.
 old.chat.copy-code	proven	Copy a code block	Each code block has a copy button.
 old.chat.copy-message	proven	Copy a whole message	A button on each message copies its Markdown and shows a check for 1.8 seconds.
 old.chat.earlier	proven	Load earlier messages	A button at the top loads older messages and keeps the place.
-old.chat.failure-cause	open	Say why a turn failed	A failed answer names the cause, such as sign-in, quota, a program that is missing or no server, and what to do.
-old.chat.find	open	Find in the conversation	Ctrl+F opens a bar with the number of matches, next, previous and highlight. Esc closes it.
+old.chat.failure-cause	proven	Say why a turn failed	A failed answer names the cause, such as sign-in, quota, a program that is missing or no server, and what to do.
+old.chat.find	proven	Find in the conversation	Ctrl+F opens a bar with the number of matches, next, previous and highlight. Esc closes it.
 old.chat.latest	proven	Go to the latest message	While somebody reads further up, a button counts new messages and jumps to the end.
 old.chat.markdown	proven	Markdown with code colors	Tables, task lists, links and highlighted code. HTML in answers is not run.
 old.chat.message-link	proven	Copy a link to a message	A button copies an address that opens the conversation at this message.
@@ -70,7 +70,7 @@ old.chat.new-tab	proven	Open the conversation in a new tab	Menu entry that opens
 old.chat.plan-steps-from-text	proven	A list in a message becomes a mission	A message with bullets or several sentences that begin with a task verb (English and Portuguese) becomes a mission with these steps, without a model call.
 old.chat.quote	proven	Quote selected text	Selecting text in the conversation shows Copy and Quote; Quote puts it as a quotation into the composer.
 old.chat.read-aloud	open	Read a message aloud	A button reads the answer with the voice of the browser and stops it again.
-old.chat.retry	open	Send the last message again after a failure	A failed answer has Retry, which sends the message of the person again.
+old.chat.retry	proven	Send the last message again after a failure	A failed answer has Retry, which sends the message of the person again.
 old.chat.stream	proven	Answers appear while they are written	Text arrives in small pieces at most every 80 ms, in all open windows.
 old.chat.suggestions	proven	Suggested first questions	An empty conversation offers four prompts, for example to summarize the latest changes.
 old.chat.thinking	proven	Line that says what happens now	"Thinking" shows while nothing is written yet.
@@ -801,7 +801,7 @@ t3.files.outside	proven	Read files outside the folder	Files elsewhere on the hos
 t3.files.quick-open	proven	Open a file by name	mod+p finds files with loose matching, up to 200 results from an index of 25,000 files.
 t3.files.search-contents	proven	Search in all files	mod+shift+f in the palette with case, whole word and regular expression; up to 500 results with the match marked.
 t3.files.tabs	proven	Several files as tabs	Files stay open as tabs beside browser, terminal and diff; a single click shows a passing tab, 'Keep open' keeps it.
-t3.find.bar	open	Find in the thread	Ctrl/Cmd+F opens a bar that searches all messages and plans, up to 200 characters, also turns that are not loaded. It shows 3/17, Enter and Shift+Enter step, and Escape closes.
+t3.find.bar	proven	Find in the thread	Ctrl/Cmd+F opens a bar that searches all messages and plans, up to 200 characters, also turns that are not loaded. It shows 3/17, Enter and Shift+Enter step, and Escape closes.
 t3.find.reveal	proven	Find opens what is folded	Matches inside folded messages, plans, details and hidden steps are opened and marked.
 t3.find.visuals	proven	Find text inside visuals	Text of a shown page is saved when published and can be found; the frame gets an outline.
 t3.forge-azure.projects	open	Clone from and publish to Azure	project/repository, SSH first; SSH, web and visualstudio.com addresses count as the same repository.
@@ -1784,10 +1784,10 @@ t3.tool.groups	proven	Calls are grouped with a summary	Neighbouring calls form o
 t3.tool.icons	open	Icons for tools and servers	Each kind of tool has an icon; MCP servers show their own logo.
 t3.tool.live-output	proven	Output of a running command	The output streams into the open row and shows the newest part; earlier output says that it is not shown.
 t3.tool.output-tools	proven	Tools for command output	The output can be made higher, copied and its log path copied. Terminal colors show and long output loads on demand.
-t3.tool.retry	open	Retry after an error in the thread	An error row has Retry, and a sign-in problem has its own button. Usage limits show the time of the reset.
+t3.tool.retry	proven	Retry after an error in the thread	An error row has Retry, and a sign-in problem has its own button. Usage limits show the time of the reset.
 t3.tool.rows	proven	Tool calls as rows that open	Each call shows an icon, a plain label and its state; opening shows input and output. Failed ones are marked.
 t3.tool.search-results	proven	Search results by file	Hits of a search are grouped by file with line numbers and open the file there.
-t3.tool.sentences	open	Tools of T3 read as sentences	Own tools show as sentences with links, such as 'Read thread "Title"' or 'Created thread'.
+t3.tool.sentences	proven	Tools of T3 read as sentences	Own tools show as sentences with links, such as 'Read thread "Title"' or 'Created thread'.
 t3.tool.subagents	proven	Subagents in the thread	A subagent shows as a row with its state, model and what it does now; a click opens its whole conversation beside the chat, also for subagents inside of a CLI.
 t3.tool.thinking	proven	Thinking of the model	Thoughts show while they are written and fold to 'Thought' afterwards.
 t3.tool.turn-fold	proven	A finished turn folds to its answer	The work of a completed turn folds to 'Worked for 2m 10s' and the last answer stays. A stopped one says 'You stopped after …', and replaced attempts fold too.
