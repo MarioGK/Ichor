@@ -55,12 +55,14 @@ priv fn mergefork_day(mut b: Browser, w: World, fj: ForgeServer) needs { Drive }
     merge_menu(mut b, "#$n")?
     b.click_and_answer("prs.maintainers", false, .Any)?
     if mergefork_open_to_all(fj, n)? { fail Fault.Wrong("it was allowed although the answer was no") }
+    merge_menu(mut b, "#$n")?
     b.click_and_answer("prs.maintainers", true, .Text("Saved."))?
     if !mergefork_open_to_all(fj, n)? { fail Fault.Wrong("the forge does not allow it") }
     b.click_for("prs.refresh", .Sends("/refresh"))?
     merge_menu(mut b, "#$n")?
     b.wait_for("the menu has a tick", "document.querySelector('[data-c=\"prs.maintainers\"]')?.getAttribute('aria-checked') === 'true'")?
     b.look("prs-maintainers")?
+    merge_menu(mut b, "#$n")?
     b.click_for("prs.maintainers", .Text("Saved."))?
 }
 

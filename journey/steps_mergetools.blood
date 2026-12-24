@@ -21,14 +21,31 @@ priv fn mergetools_day(mut b: Browser, w: World, gt: ForgeServer) needs { Drive 
     done?
 }
 
-/// Asks the model for one thing and waits until it is done with it. `tool` must have been called.
-pub fn mergetools_ask(mut b: Browser, tool: str, text: str) needs { Drive } fails { Fault } {
-    let count = "[...document.querySelectorAll('#turns details, #turns .tool')].filter(e => e.textContent.includes('$tool')).length"
-    let before = b.read("String($count)")?
-    b.fill("composer.text", "Use the Noe tool $tool exactly once and no other tool. $text Then say done.")?
+/// Asks the model for one thing and waits until it is done with it. `tool` must have been called. Returns what it answered.
+pub fn mergetools_ask(mut b: Browser, w: World, g: MergeGround, tool: str, text: str) -> str needs { Drive } fails { Fault } {
+    let had = merge_items(w, g.thread)?.len()
+    b.open("${w.origin}/t/${g.thread}?panel=prs")?
+    b.fill("composer.text", "Use the Noe tool $tool exactly once and no other tool of Noe. $text Then say done.")?
     b.click_for("composer.send", .Sends("/say"))?
-    b.wait_for("the model used $tool", "$count > $before && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    let end = ticks() + 150_000
+    while ticks() < end {
+        nap(1500)
+        let all = merge_items(w, g.thread)?
+        let got = ""
+        let over = false
+        for k in had..all.len() {
+            let i = all[k]
+            if i.author != .Model { continue }
+            // With many tools the model calls them through one that takes the name.
+            if i.done && "${i.tool} ${i.input}".contains(tool) && !i.output.is_empty() && !i.tool.contains("ToolSearch") { got = "$got${i.output}\n" }
+            if i.kind == .Text { over = true }
+        }
+        if !got.is_empty() && over { return got }
+    }
+    fail Fault.Wrong("the model did not use $tool")
 }
+
+pub fn mergetools_has(got: str, text: str) fails { Fault } { if !got.contains(text) { fail Fault.Wrong("the tool did not answer \"$text\", but: ${if got.len() > 900 { got[0..got.floor_char_boundary(900)].clone() } else { got }}") } }
 
 priv fn mergetools_head(s: ForgeServer, n: str) -> str needs { Drive } fails { Fault } {
     let x = std.json.Value.parse(s.says("bob", "/repos/bob/garden/pulls/$n")?) catch { _ => fail Fault.Wrong("the forge sent no pull request") }
@@ -38,10 +55,11 @@ priv fn mergetools_head(s: ForgeServer, n: str) -> str needs { Drive } fails { F
 priv fn mergetools_all(mut b: Browser, w: World, gt: ForgeServer, g: MergeGround) needs { Drive } fails { Fault } {
     let branch = "noe/${g.thread}"
     let path = "/repos/bob/garden/pulls"
+    let got = ""
 
     b.step("A model opens a draft with a label, and it is linked")?
     let _ = undo_shell(w, g.tree, "printf 'fern\\n' > fern.txt && git add -A && git -c user.name=J -c user.email=j@example.com commit -qm 'Plant a fern'")?
-    mergetools_ask(mut b, "pull_request_create", "Title: Plant a fern. Body: One fern. draft: true. labels: flowers.")?
+    got = mergetools_ask(mut b, w, g, "pull_request_create", "Title: Plant a fern. Body: One fern. draft: true. labels: flowers.")?
     let n = merge_number(gt, branch)?
     gt.wait_for("bob", "$path/$n", "\"name\":\"flowers\"")?
     if !gt.says("bob", "$path/$n")?.contains("WIP: Plant a fern") { fail Fault.Wrong("it is no draft") }
@@ -49,7 +67,7 @@ priv fn mergetools_all(mut b: Browser, w: World, gt: ForgeServer, g: MergeGround
     b.see("linked by a model", merge_row(gt, n))?
 
     b.step("It changes title, text, labels, reviewers and state")?
-    mergetools_ask(mut b, "pull_request_update", "number: $n. title: Plant two ferns. body: Two ferns now. add_labels: bug. remove_labels: flowers. request_reviewers: ann. state: ready.")?
+    got = mergetools_ask(mut b, w, g, "pull_request_update", "number: $n. title: Plant two ferns. body: Two ferns now. add_labels: bug. remove_labels: flowers. request_reviewers: ann. state: ready.")?
     gt.wait_for("bob", "$path/$n", "\"title\":\"Plant two ferns\"")?
     let said = gt.says("bob", "$path/$n")?
     for (text, there) in [("Two ferns now", true), ("\"name\":\"bug\"", true), ("\"name\":\"flowers\"", false), ("\"login\":\"ann\"", true)] {
@@ -58,58 +76,58 @@ priv fn mergetools_all(mut b: Browser, w: World, gt: ForgeServer, g: MergeGround
     b.proves("t3.pr-tools.create-update")
 
     b.step("It reads one with everything, and lists them")?
-    mergetools_ask(mut b, "pull_request_read", "number: 1. include: checks, comments, threads, diff.")?
-    for text in ["What a nice garden", "Why five in letters?", "line five of", "build: success", "Open conversations: 1"] { mergetools_output(mut b, text)? }
-    mergetools_ask(mut b, "pull_request_list", "state: all. query: lawn. limit: 5.")?
-    mergetools_output(mut b, "Sow the lawn")?
-    mergetools_ask(mut b, "pull_request_list", "state: closed.")?
-    mergetools_output(mut b, "Dig the shed")?
+    got = mergetools_ask(mut b, w, g, "pull_request_read", "number: 1. include: checks, comments, threads, diff.")?
+    for text in ["What a nice garden", "Why five in letters?", "line five of", "build: success", "Open conversations: 1"] { mergetools_has(got, text)? }
+    got = mergetools_ask(mut b, w, g, "pull_request_list", "state: all. query: lawn. limit: 5.")?
+    mergetools_has(got, "Sow the lawn")?
+    got = mergetools_ask(mut b, w, g, "pull_request_list", "state: closed.")?
+    mergetools_has(got, "Dig the shed")?
 
     b.step("It answers a conversation and resolves it, and writes a comment")?
     let id = mergetools_conversation(gt)?
-    mergetools_ask(mut b, "pull_request_respond", "number: 1. thread: $id. body: Because it reads better. then: resolve.")?
+    got = mergetools_ask(mut b, w, g, "pull_request_respond", "number: 1. thread: $id. body: Because it reads better. then: resolve.")?
     gt.wait_for("bob", "$path/1/reviews", "bob")?
     let talk = mergetools_comments(gt, "1")?
     if !talk.contains("Because it reads better") { fail Fault.Wrong("the answer did not arrive") }
     if !talk.contains("\"resolver\":{") { fail Fault.Wrong("the conversation is not resolved") }
-    mergetools_ask(mut b, "pull_request_respond", "number: 1. body: Thank you all.")?
+    got = mergetools_ask(mut b, w, g, "pull_request_respond", "number: 1. body: Thank you all.")?
     gt.wait_for("bob", "/repos/bob/garden/issues/1/comments", "Thank you all.")?
 
     b.step("It reviews with a comment on a line, and approves only the commit that it read")?
-    mergetools_ask(mut b, "pull_request_review", "number: 2. verdict: approve. body: Fine. Leave out expected_head.")?
-    mergetools_output(mut b, "Name the commit that you read as expected_head to approve.")?
+    got = mergetools_ask(mut b, w, g, "pull_request_review", "number: 2. verdict: approve. body: Fine. Leave out expected_head.")?
+    mergetools_has(got, "Name the commit that you read as expected_head to approve.")?
     let lawn = mergetools_head(gt, "2")?
-    mergetools_ask(mut b, "pull_request_review", "number: 2. verdict: approve. expected_head: $lawn. body: A fine lawn. comments: one with path lawn/blade_1.txt, line 1, body Sharp blade.")?
+    got = mergetools_ask(mut b, w, g, "pull_request_review", "number: 2. verdict: approve. expected_head: $lawn. body: A fine lawn. comments: one with path lawn/blade_1.txt, line 1, body Sharp blade.")?
     gt.wait_for("bob", "$path/2/reviews", "A fine lawn")?
     if !gt.says("bob", "$path/2/reviews")?.contains("APPROVED") { fail Fault.Wrong("the review is no approval") }
     if !mergetools_comments(gt, "2")?.contains("Sharp blade") { fail Fault.Wrong("the comment on the line did not arrive") }
     b.proves("t3.pr-tools.respond-review")
 
     b.step("It links, lists and unlinks by state, and starts and ends a watch")?
-    mergetools_ask(mut b, "link_pull_request", "pulls: 4, 5.")?
+    got = mergetools_ask(mut b, w, g, "link_pull_request", "pulls: 4, 5.")?
     b.see("Dig the shed", "#thread-prs")?
     b.see("Dig the pond", "#thread-prs")?
-    mergetools_ask(mut b, "list_thread_pull_requests", "")?
-    mergetools_output(mut b, "bob/garden#5  merged")?
-    mergetools_ask(mut b, "unlink_pull_request", "states: closed, merged. Leave out pulls.")?
+    got = mergetools_ask(mut b, w, g, "list_thread_pull_requests", "")?
+    mergetools_has(got, "bob/garden#5  merged")?
+    got = mergetools_ask(mut b, w, g, "unlink_pull_request", "states: closed, merged. Leave out pulls.")?
     b.gone("Dig the shed", "#thread-prs")?
     b.gone("Dig the pond", "#thread-prs")?
     b.see("Plant two ferns", "#thread-prs")?
     b.proves("t3.pr-links.tools")
-    mergetools_ask(mut b, "watch_pull_request", "pull: $n. until: merged.")?
+    got = mergetools_ask(mut b, w, g, "watch_pull_request", "pull: $n. until: merged.")?
     b.see("watched", merge_row(gt, n))?
-    mergetools_ask(mut b, "unwatch_pull_request", "pull: $n.")?
+    got = mergetools_ask(mut b, w, g, "unwatch_pull_request", "pull: $n.")?
     b.gone("watched", merge_row(gt, n))?
     b.proves("t3.pr-watch.tools")
 
     b.step("It merges only the commit that it read")?
     let old = mergetools_head(gt, n)?
     let _ = merge_call(gt, "bob", "POST", "/repos/bob/garden/contents/moss.txt", "{\"branch\":\"$branch\",\"message\":\"Add moss\",\"content\":\"bW9zcwo=\"}")?
-    mergetools_ask(mut b, "pull_request_merge", "number: $n. expected_head: $old. method: squash.")?
-    mergetools_output(mut b, "There are new commits.")?
+    got = mergetools_ask(mut b, w, g, "pull_request_merge", "number: $n. expected_head: $old. method: squash.")?
+    mergetools_has(got, "There are new commits.")?
     if gt.says("bob", "$path/$n")?.contains("\"merged\":true") { fail Fault.Wrong("it was merged with an old commit") }
     let head = mergetools_head(gt, n)?
-    mergetools_ask(mut b, "pull_request_merge", "number: $n. expected_head: $head. method: squash.")?
+    got = mergetools_ask(mut b, w, g, "pull_request_merge", "number: $n. expected_head: $head. method: squash.")?
     gt.wait_for("bob", "$path/$n", "\"merged\":true")?
 
     b.step("It lets one merge by itself, and merges a stack")?
@@ -117,21 +135,16 @@ priv fn mergetools_all(mut b: Browser, w: World, gt: ForgeServer, g: MergeGround
     let sha = mergetools_head(gt, kite)?
     let _ = merge_call(gt, "bob", "POST", "/repos/bob/garden/branch_protections", "{\"rule_name\":\"main\",\"enable_push\":true,\"enable_status_check\":true,\"status_check_contexts\":[\"build\"]}")?
     merge_status(gt, sha, "build", "pending", "Waits")?
-    mergetools_ask(mut b, "pull_request_merge", "number: $kite. expected_head: $sha. auto: true.")?
+    got = mergetools_ask(mut b, w, g, "pull_request_merge", "number: $kite. expected_head: $sha. auto: true.")?
     if gt.says("bob", "$path/$kite")?.contains("\"merged\":true") { fail Fault.Wrong("it was merged before its check passed") }
     merge_status(gt, sha, "build", "success", "It flies")?
     gt.wait_for("bob", "$path/$kite", "\"merged\":true")?
     let _ = merge_call(gt, "bob", "PATCH", "/repos/bob/garden/branch_protections/main", "{\"enable_status_check\":false,\"status_check_contexts\":[]}")?
     let low = mergemore_pull(gt, "stone", "main", "")?
     let top = mergemore_pull(gt, "wall", "stone", "")?
-    mergetools_ask(mut b, "pull_request_merge", "number: $top. expected_head: ${mergetools_head(gt, top)?}. stack: true.")?
+    got = mergetools_ask(mut b, w, g, "pull_request_merge", "number: $top. expected_head: ${mergetools_head(gt, top)?}. stack: true.")?
     for one in [low, top] { gt.wait_for("bob", "$path/$one", "\"merged\":true")? }
     b.proves("t3.pr-tools.merge")
-}
-
-/// A tool answered with this text. The answer can be folded.
-pub fn mergetools_output(mut b: Browser, text: str) needs { Drive } fails { Fault } {
-    b.wait_for("a tool answered: $text", "document.querySelector('#turns').textContent.includes(${std.json.encode(text)})")?
 }
 
 /// All comments on lines of a pull request, as the forge has them.

@@ -53,6 +53,7 @@ priv fn mergequiet_day(mut b: Browser, mut w: World, fj: ForgeServer) needs { Dr
     b.click_for("pull-settings.save", .Sends("/settings/threads/pulls"))?
 
     b.step("Four threads that were quiet for ten days")?
+    b.open("about:blank")?
     w.stop_brain()?
     let old = brain.now() - 10 * 86_400_000
     let threads: Vec<brain.Thread> = []

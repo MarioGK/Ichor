@@ -97,6 +97,7 @@ priv fn mergemore_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround)
             let head = mergemore_part(fj, n, "head", "sha")?
             merge_menu(mut b, "#$n")?
             b.click_and_answer("prs.merge-$way", false, .Any)?
+            merge_menu(mut b, "#$n")?
             b.click_and_answer("prs.merge-$way", true, .Text("There are new commits. Load them before you merge."))?
             if fj.says("bob", "$path/$n")?.contains("\"merged\":true") { fail Fault.Wrong("it was merged with a commit that nobody saw") }
             b.click_for("prs.refresh", .Sends("/refresh"))?

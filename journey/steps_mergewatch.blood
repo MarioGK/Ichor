@@ -23,9 +23,18 @@ priv fn mergewatch_day(mut b: Browser, w: World, fj: ForgeServer) needs { Drive 
     done?
 }
 
-/// How many messages of Noe about the watched pull request are in the conversation with this text.
-priv fn mergewatch_told(mut b: Browser, text: str, times: u64) needs { Drive } fails { Fault } {
-    b.wait_for("Noe said $times times: $text", "[...document.querySelectorAll('#turns .note, #queue')].map(e => e.innerText).join('\\n').split(${std.json.encode(text)}).length - 1 === $times")?
+/// Waits until Noe has told the model this so many times. The page cuts long notes, so the stored ones count.
+pub fn mergewatch_told(w: World, g: MergeGround, text: str, times: u64) needs { Drive } fails { Fault } {
+    let end = ticks() + 180_000
+    let n: u64 = 0
+    while ticks() < end {
+        n = 0
+        for i in merge_items(w, g.thread)? { if i.author == .Noe && i.text.contains(text) { n += 1 } }
+        if n == times { return }
+        if n > times { break }
+        nap(1500)
+    }
+    fail Fault.Wrong("Noe said \"$text\" $n times and not $times times")
 }
 
 priv fn mergewatch_comment(s: ForgeServer, n: str, who: str, text: str) -> str needs { Drive } fails { Fault } {
@@ -65,51 +74,51 @@ priv fn mergewatch_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround
     b.click_for("prs.watch", .Text("watched"))?
     b.look("prs-watched")?
     nap(9000)
-    b.gone("News about the pull request", "#turns")?
+    mergewatch_told(w, g, "News about the pull request", 0)?
 
     b.step("The thread counts as working while its checks run")?
     b.wait_for("the row in the list says so", "!!document.querySelector('#side-list [data-thread=\"${g.thread}\"] [title=\"Watching checks\"], #side-list [data-thread=\"${g.thread}\"] [aria-label=\"Watching checks\"]')")?
 
     b.step("A failed check wakes the model once")?
     merge_status(fj, sha, "build", "failure", "The oak does not build")?
-    mergewatch_told(mut b, "Checks failed on ${sha[0..7]}", 1)?
+    mergewatch_told(w, g, "Checks failed on ${sha[0..7]}", 1)?
     nap(9000)
-    mergewatch_told(mut b, "Checks failed on ${sha[0..7]}", 1)?
+    mergewatch_told(w, g, "Checks failed on ${sha[0..7]}", 1)?
 
     b.step("Then all checks pass")?
     merge_status(fj, sha, "build", "success", "It builds")?
-    mergewatch_told(mut b, "The only check passed on ${sha[0..7]}", 1)?
+    mergewatch_told(w, g, "The only check passed on ${sha[0..7]}", 1)?
 
     b.step("A comment of somebody else wakes it, an own one does not")?
     let _ = mergewatch_comment(fj, n, "bob", "My own word")?
     let _ = mergewatch_comment(fj, n, "cid", "Is this oak tall?")?
-    mergewatch_told(mut b, "Is this oak tall?", 1)?
-    b.gone("My own word", "#turns")?
-    b.gone("An old word", "#turns")?
+    mergewatch_told(w, g, "Is this oak tall?", 1)?
+    mergewatch_told(w, g, "My own word", 0)?
+    mergewatch_told(w, g, "An old word", 0)?
 
     b.step("A review bot that writes its failed checks again wakes it only once")?
     let _ = merge_call(fj, "bob", "POST", "/admin/users", "{\"username\":\"coderabbitai\",\"email\":\"rabbit@example.com\",\"password\":\"journey-rabbit-1\",\"must_change_password\":false}")?
     let _ = merge_call(fj, "bob", "PUT", "/repos/bob/garden/collaborators/coderabbitai", "{\"permission\":\"write\"}")?
     let summary = "Walkthrough one.\n\nFailed checks (1 warning): the title is vague\n<!-- pre_merge_checks_walkthrough_end -->\n\nMore."
     let id = mergewatch_comment(fj, n, "coderabbitai", summary)?
-    mergewatch_told(mut b, "coderabbitai:", 1)?
+    mergewatch_told(w, g, "coderabbitai:", 1)?
     let _ = merge_call(fj, "bob", "PATCH", "/repos/bob/garden/issues/comments/$id?sudo=coderabbitai", "{\"body\":${std.json.encode(summary.replace("Walkthrough one", "Walkthrough two"))}}")?
     nap(9000)
-    mergewatch_told(mut b, "coderabbitai:", 1)?
+    mergewatch_told(w, g, "coderabbitai:", 1)?
     let _ = merge_call(fj, "bob", "PATCH", "/repos/bob/garden/issues/comments/$id?sudo=coderabbitai", "{\"body\":${std.json.encode(summary.replace("the title is vague", "the text is empty"))}}")?
-    mergewatch_told(mut b, "coderabbitai:", 2)?
+    mergewatch_told(w, g, "coderabbitai:", 2)?
     b.proves("t3.pr-watch.review-bots")
 
     b.step("A conflict wakes it")?
     let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/contents/oak.txt", "{\"branch\":\"main\",\"message\":\"Another oak\",\"content\":\"b3RoZXIK\"}")?
-    mergewatch_told(mut b, "The branch conflicts with main.", 1)?
+    mergewatch_told(w, g, "The branch conflicts with main.", 1)?
 
     b.step("Ten times nothing but comments ends the watch")?
     for i in 1..=10 {
         let _ = mergewatch_comment(fj, n, "cid", "Word number $i.")?
-        mergewatch_told(mut b, "Word number $i.", 1)?
+        mergewatch_told(w, g, "Word number $i.", 1)?
     }
-    mergewatch_told(mut b, "10 times in a row there was nothing but comments.", 1)?
+    mergewatch_told(w, g, "10 times in a row there was nothing but comments.", 1)?
     b.gone("watched", row)?
 
     b.step("Stop and settling end it too")?
@@ -135,7 +144,7 @@ priv fn mergewatch_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround
     b.fill("pull-link.pull", bare)?
     b.click_for("pull-link.save", .Text("Build the bare"))?
     let _ = b.read("(document.querySelector('${merge_row(fj, bare)} [data-c=\"prs.watch\"]').click(), 'ok')")?
-    mergewatch_told(mut b, "No check has reported on", 1)?
+    mergewatch_told(w, g, "No check has reported on", 1)?
     let _ = b.read("(document.querySelector('${merge_row(fj, bare)} [data-c=\"prs.watch\"]').click(), 'ok')")?
 
     b.step("A merge ends the watch")?
@@ -143,7 +152,7 @@ priv fn mergewatch_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround
     b.click_for("prs.watch", .Text("watched"))?
     nap(6000)
     let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/pulls/$n/merge", "{\"Do\":\"merge\"}")?
-    mergewatch_told(mut b, "It was merged into main by bob.", 1)?
+    mergewatch_told(w, g, "It was merged into main by bob.", 1)?
     b.gone("watched", row)?
 
     b.step("Eight answers that do not come end the watch, and the model hears why")?
@@ -151,7 +160,7 @@ priv fn mergewatch_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround
     b.see("watched", merge_row(fj, bare))?
     let _ = merge_call(fj, "bob", "DELETE", "/repos/bob/garden", "")?
     b.patience_ms = 150_000
-    mergewatch_told(mut b, "it could not be read 8 times in a row", 1)?
+    mergewatch_told(w, g, "it could not be read 8 times in a row", 1)?
     b.gone("watched", merge_row(fj, bare))?
     b.proves("t3.pr-watch.limits")
 }

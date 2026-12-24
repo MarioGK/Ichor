@@ -56,6 +56,7 @@ priv fn mergeci_day(mut b: Browser, w: World, gt: ForgeServer) needs { Drive } f
 
 priv fn mergeci_all(mut b: Browser, w: World, gt: ForgeServer, g: MergeGround) needs { Drive } fails { Fault } {
     let repaired = "${w.folder}/ci/repaired"
+    let got = ""
     let flow = "name: garden\non: [pull_request]\njobs:\n  weeds:\n    runs-on: journey\n    steps:\n      - run: |\n          i=1; while [ $$i -le 300 ]; do echo \"row $$i is clean\"; i=$$((i + 1)); done\n          test -e $repaired || { echo \"a weed in row 301\"; exit 1; }\n  water:\n    runs-on: journey\n    steps:\n      - run: echo \"all is watered\"\n"
     let packed = std.enc.base64_str(flow, .Standard)
 
@@ -72,20 +73,21 @@ priv fn mergeci_all(mut b: Browser, w: World, gt: ForgeServer, g: MergeGround) n
     merge_refresh(mut b, w, g, "Checks: 1 failed, 1 passed")?
 
     b.step("A model reads the last lines of the failed check, and all of one by name")?
-    mergetools_ask(mut b, "ci_logs", "number: $n. lines: 6.")?
-    mergetools_output(mut b, "a weed in row 301")?
-    b.wait_for("only the last lines came, and only of the failed check", "!document.querySelector('#turns').textContent.includes('row 200 is clean') && !document.querySelector('#turns').textContent.includes('all is watered')")?
-    mergetools_ask(mut b, "ci_logs", "number: $n. check: garden / water (pull_request).")?
-    mergetools_output(mut b, "all is watered")?
+    got = mergetools_ask(mut b, w, g, "ci_logs", "number: $n. lines: 6.")?
+    mergetools_has(got, "a weed in row 301")?
+    if got.contains("row 200 is clean") || got.contains("all is watered") { fail Fault.Wrong("more came than the last lines of the failed check: $got") }
+    got = mergetools_ask(mut b, w, g, "ci_logs", "number: $n. check: garden / water (pull_request).")?
+    mergetools_has(got, "all is watered")?
     b.proves("t3.ci.logs")
 
     b.step("A model starts the failed check again, and a person does too")?
-    mergetools_ask(mut b, "ci_rerun", "number: $n.")?
-    mergetools_output(mut b, "garden / weeds (pull_request) runs again.")?
+    got = mergetools_ask(mut b, w, g, "ci_rerun", "number: $n.")?
+    mergetools_has(got, "garden / weeds (pull_request) runs again.")?
     merge_refresh(mut b, w, g, "Checks: 1 failed, 1 passed")?
     std.sys.write_text(repaired, "yes") catch { e => fail Fault.Wrong("cannot write a file: $e") }
     merge_menu(mut b, "#$n")?
     b.look("prs-rerun-menu")?
+    merge_menu(mut b, "#$n")?
     b.click_for("prs.rerun", .Text("garden / weeds (pull_request) runs again."))?
     merge_refresh(mut b, w, g, "Checks: 2 passed")?
     b.proves("t3.ci.rerun")
@@ -108,12 +110,13 @@ priv fn mergeci_all(mut b: Browser, w: World, gt: ForgeServer, g: MergeGround) n
     b.step("The watch tells the model that a maintainer is needed")?
     b.wait_for("the row can be watched", "!!document.querySelector('$row [data-c=\"prs.watch\"]')")?
     let _ = b.read("(document.querySelector('$row [data-c=\"prs.watch\"]').click(), 'ok')")?
-    b.see("Checks wait until a maintainer lets them run", "#turns")?
+    mergewatch_told(w, g, "Checks wait until a maintainer lets them run", 1)?
 
     b.step("The first click only asks, and the second lets it run")?
     merge_menu(mut b, "#$m")?
     b.click_and_answer("prs.approve", false, .Any)?
     if !gt.says("bob", "/repos/bob/garden/actions/runs?status=action_required")?.contains("\"id\"") { fail Fault.Wrong("the workflow ran although the answer was no") }
+    merge_menu(mut b, "#$m")?
     b.click_and_answer("prs.approve", true, .Text("The workflow runs now."))?
     merge_refresh(mut b, w, g, "Checks: 2 passed")?
     b.gone("waits for approval", row)?

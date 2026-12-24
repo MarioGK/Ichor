@@ -89,7 +89,8 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
         links.push(("Beside", href))
         if tab == "thread" { name = "Beside" }
     }
-    if tab == "linked-items" || (a.thread is .Some(t) && (!w.links_of(t.id).is_empty() || !w.issues_of(t.id).is_empty())) {
+    // The tab "Pull requests" lists the same things and more, so this one is only there while somebody has it open.
+    if tab == "linked-items" {
         links.push(("Linked items", "?panel=linked-items"))
         if tab == "linked-items" { name = "Linked items" }
     }
