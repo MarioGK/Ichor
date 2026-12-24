@@ -202,7 +202,7 @@ pub fn World.accept_task(mut w: World, t: Task, by: str, text: str) needs { Chan
 
 /// Goes back to the plan before a change. Work that is done stays done.
 pub fn World.undo_plan(mut w: World, e: TaskEvent, by: str) -> bool needs { Change } {
-    let copy = std.json.decode<PlanCopy>(e.before) catch { _ => return false }
+    let copy = std.json.decode<PlanCopy>(e.before) catch { std.json.Bad { .. } => return false }
     w.revise(e.mission, "", by, "Went back to the plan before revision ${e.revision}.")
     let _ = w.missions.edit(e.mission, { mut m => m.outcome = copy.outcome.clone() })
     for t in w.tasks_of(e.mission) {

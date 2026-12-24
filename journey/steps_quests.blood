@@ -1,7 +1,7 @@
 /// Ask live models to try the completion paths and observe the worker starts recorded by their servers.
 namespace journey
 
-pub fn quests_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn quests_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Open Ichor and select a signed-in journey model")?
     b.enter(w)?
     b.end_feature(.Ok(()))
@@ -51,7 +51,7 @@ priv fn receipt_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     quest_workers(mut b, mut w)?
 }
 
-pub fn quest_model_only(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+priv fn quest_model_only(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     workspace_model(mut b, w, model)?
     b.open("${w.origin}/settings/models")?
     let only = "document.querySelector('#models-${model.split("/")[0]} .line .num')?.innerText.startsWith('1 of ')"
