@@ -111,6 +111,8 @@ pub struct Turn {
     /// Files that are on the server already. See `files.blood`.
     pub files: Vec<Attached> = [],
     /// Message for the commit after a turn in the repository of a bot.
+    /// Exact remote approved by the owner and the worker for this turn.
+    pub publish_to: str = "",
     pub commit: str = "",
     /// Every value of the vault, only for a bot server. The commit replaces them by their names, and the turn never gets
     /// them.

@@ -76,8 +76,8 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
         kit.elem(mut h, "h2", [("class", "greet")], "What should we build in")
         kit.open(mut h, "select", [("class", "quiet draft-hero-select"), ("data-c", "new.project-switch"), ("aria-label", "Switch project"), ("data-on:change", "el.value ? noe.visit('/p/' + el.value) : noe.visit('/')")])
         kit.elem(mut h, "option", [("value", "")], "No project")
-        for other in w.projects.rows.values() {
-            if other.archived || other.workspace != p.workspace { continue }
+        for key in w.project_order(w.side_view(p.workspace, q.session), Map.new()) {
+            let .Some(other) = w.projects.find(key) else { continue }
             let attrs: Vec<(str, str)> = [("value", other.id.clone())]
             if other.id == p.id { attrs.push(("selected", "")) }
             kit.elem(mut h, "option", attrs, other.name)
@@ -147,12 +147,7 @@ pub fn World.project_act(mut w: World, q: Req) -> Reply needs { Change } {
             return .Wrong { form: "project", message: "${w.policy.organization} has disabled automatic worktree commands." }
         }
         // The address is stored as it is and shown to people and models.
-        let words = f.url.split("/")
-        for start in ["https://", "http://"] {
-            if f.url.starts_with(start) && (words.get_cloned(2) ?? "").contains("@") {
-                return .Wrong { form: "project", message: "Leave the name and password out of the address. Sign in to Git on the server instead." }
-            }
-        }
+        if project_has_login(f.url) { return .Wrong { form: "project", message: "Leave the name and password out of the address. Use Settings, Source control to sign in." } }
         let protected = q.field("protected").replace("\r", "").trim().clone()
         let problem = protected_problem(protected)
         if !problem.is_empty() { return .Wrong { form: "project", message: problem } }

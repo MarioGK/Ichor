@@ -16,7 +16,7 @@ pub fn World.projects_home(w: World, host: str) -> str { w.pref_or(.Host(host.cl
 /// The hosts that a repository can be made at: those with a sign-in that are not switched off.
 pub fn World.making_hosts(w: World, workspace: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    for x in w.forge_hosts(workspace) { if !w.forge_off(workspace, x) { if w.forge_place(workspace, x, "") is .Ok(p) { if !p.token.is_empty() { out.push((x.clone(), "${forge_traits(p.kind).name}, $x")) } } } }
+    for (_, x) in w.forge_places_offered(workspace) { if w.forge_place(workspace, x, "") is .Ok(p) { if !p.token.is_empty() { out.push((x.clone(), "${forge_traits(p.kind).name}, $x")) } } }
     out
 }
 
@@ -116,6 +116,7 @@ pub fn project_repo_name(name: str) -> str {
 }
 
 pub fn World.publish_act(mut w: World, q: Req, p: Project) -> Reply needs { Change } {
+    if p.folder.is_empty() || !w.making_hosts(p.workspace).any({ x => x.0 == q.field("host") }) { return .Missing }
     let whole = q.field("repo").trim()
     let cut = whole.rfind("/") ?? 0
     let plan = SendPlan {

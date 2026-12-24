@@ -42,7 +42,41 @@ pub struct ProjectDelete {
     @kit.Args(about: "Also delete its threads") pub force: bool = false,
 }
 
-pub fn project_tools() -> Vec<str> { [ProjectList.entry(), ProjectRead.entry(), ProjectCreate.entry(), ProjectUpdate.entry(), ProjectDelete.entry()] }
+/// Cloning and registering are separate, so that a model can inspect the checkout first.
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "project_clone", about: "Clone a Git address or owner/name into a new or empty folder on this worker. Register it separately with project_create.")
+pub struct ProjectClone {
+    @kit.Args(about: "Address or owner/name", required: true) pub repository: str = "",
+    @kit.Args(about: "A host from Source control for owner/name, for example github.com") pub host: str = "github.com",
+    @kit.Args(about: "New or empty folder on this worker", required: true) pub destination: str = "",
+    @kit.Args(about: "auto, https or ssh") pub protocol: str = "auto",
+}
+
+priv fn World.clone_for_model(mut w: World, by: Caller, a: ProjectClone) -> wire.Called needs { Change } {
+    let workspace = by.thread.workspace.clone()
+    let host = by.thread.host.clone()
+    if !(w.hosts.find(host) is .Some(h) && h.role == .Workers && h.machine.is_empty() && w.reachable(host)) { return wire.Called { text: "Use a connected worker.", failed: true } }
+    let text = a.repository.trim()
+    if text.is_empty() || a.destination.trim().is_empty() || project_has_login(text) { return wire.Called { text: "Give a destination and a repository address without a sign-in.", failed: true } }
+    let address = if text.contains(":") || text.starts_with("/") { text.clone() } else { "https://${a.host}/$text" }
+    let .Some(f) = w.clone_from(workspace, address) else { return wire.Called { text: "This is no repository.", failed: true } }
+    if !f.host.is_empty() && w.forge_off(workspace, f.host) { return wire.Called { text: "This host is disabled.", failed: true } }
+    let (url, other) = clone_order(f, a.protocol, text)
+    let call = w.open_call(by)
+    w.look(host, .Packs, .Projects { work: .ToolClone { id: call.clone(), url, other, to: a.destination.trim() } }, "tool-clone:$call")
+    if w.seen.get_view("tool-clone:$call") is .Some(x) { let why = x.error.clone(); let _ = w.connecting.open.remove(call); return wire.Called { text: why, failed: true } }
+    wire.Called { text: "", wait: call }
+}
+
+pub fn World.tool_cloned(mut w: World, part: str, answer: Answer) needs { Change } {
+    let _ = w.seen.remove(part)
+    let call = split_part(part).1
+    let .Some(turn) = w.connecting.open.get_cloned(call) else { return }
+    if answer.error.is_empty() { w.finish_pull_call(call, turn, true, "Cloned into ${answer.text}.") }
+    else { w.finish_pull_call(call, turn, false, w.mask(answer.error)) }
+}
+
+pub fn project_tools() -> Vec<str> { [ProjectList.entry(), ProjectRead.entry(), ProjectCreate.entry(), ProjectClone.entry(), ProjectUpdate.entry(), ProjectDelete.entry()] }
 
 /// The projects that the caller may see: a bot has a list of its own.
 priv fn World.projects_for(w: World, by: Caller) -> Vec<Project> {
@@ -67,6 +101,7 @@ pub fn World.project_where(w: World, p: Project) -> str { if p.folder.is_empty()
 
 pub fn World.project_call(mut w: World, by: Caller, name: str, args: str) -> Option<wire.Called> needs { Change } {
     let done: Result<str, str> = match name {
+        "project_clone" => match read_args<ProjectClone>(args) { .Ok(a) => return .Some(w.clone_for_model(by, a)), .Err(e) => .Err(e.clone()) }
         "project_list" => match read_args<ProjectList>(args) { .Ok(a) => w.list_for_model(by, a), .Err(e) => .Err(e.clone()) }
         "project_read" => match read_args<ProjectRead>(args) { .Ok(a) => w.read_for_model(by, a), .Err(e) => .Err(e.clone()) }
         "project_update" => match read_args<ProjectUpdate>(args) { .Ok(a) => w.update_for_model(by, a), .Err(e) => .Err(e.clone()) }
@@ -124,7 +159,7 @@ priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate) -> Re
         let all = layered().filter { l => l.name == name }
         if all.is_empty() { return .Err("There is no setting $name. project_read names them.") }
         // A model may not give its own kind more than a person did.
-        if name.starts_with("permission.") || name.starts_with("access.") { return .Err("Only a person can change $name.") }
+        if name.starts_with("permission.") || name.starts_with("access.") || name == "devices.agent" { return .Err("Only a person can change $name.") }
         if !value.is_empty() && !all[0].options.any({ o => o.0 == value }) { return .Err("$name cannot be $value.") }
         chosen.push((name, value))
     }

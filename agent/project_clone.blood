@@ -108,6 +108,26 @@ pub fn stop_clone(setup: Setup, id: str, to: str) needs { std.sys.Process, std.s
     std.sys.Fs.remove_tree(notes) catch { e => fail refused(e) }
 }
 
+/// The agent tool waits for its clone, including the same optional second protocol as the web form.
+pub fn project_tool_clone(setup: Setup, id: str, url: str, other: str, to: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let folder = start_clone(setup, id, url, to)?
+    let until = std.sys.Clock.now() + 600_000_000_000
+    loop {
+        std.sys.Clock.sleep(std.time.millis(200))
+        let c = look_at_clone(setup, id)?
+        if c.over {
+            let _ = try stop_clone(setup, id, if c.wrong.is_empty() { "" } else { folder.clone() })
+            if c.wrong.is_empty() { return folder }
+            if !other.is_empty() && wire.clone_needs_login(c.wrong) { return project_tool_clone(setup, "$id-retry", other, "", to)? }
+            fail Refused { text: c.wrong.clone() }
+        }
+        if std.sys.Clock.now() >= until {
+            let _ = try stop_clone(setup, id, folder)
+            fail Refused { text: "Git took more than ten minutes to clone the repository." }
+        }
+    }
+}
+
 // --- Files that Git ignores ---
 
 /// Such as `.env`. A folder that is ignored as a whole is left out: it is made again by some command.

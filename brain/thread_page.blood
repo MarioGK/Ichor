@@ -83,8 +83,8 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         let opt_none: Vec<(str, str)> = [("value", "")]
         if chosen_project.is_empty() { opt_none.push(("selected", "")) }
         kit.elem(mut h, "option", opt_none, "No project")
-        for p in w.projects.rows.values() {
-            if !p.archived && p.workspace == workspace {
+        for key in w.project_order(w.side_view(workspace, q.session), Map.new()) {
+            if w.projects.find(key) is .Some(p) {
                 let a: Vec<(str, str)> = [("value", p.id.clone()), ("data-repo", p.url.clone())]
                 if p.id == chosen_project { a.push(("selected", "")) }
                 kit.elem(mut h, "option", a, p.name)
@@ -102,7 +102,10 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
             if !proj_model.is_empty() { model = proj_model }
             else { model = w.pref(.Person(q.user.clone()), "composer.last-model") }
         }
-        if thread.is_empty() { effort = w.pref(.Person(q.user.clone()), "composer.last-effort") }
+        if thread.is_empty() {
+            effort = w.pref(.Person(q.user.clone()), "composer.last-effort")
+            if !project.is_empty() && model == w.pref(.Project(project.clone()), "project.model") { effort = w.pref_or(.Project(project.clone()), "project.effort", effort) }
+        }
         if w.threads.find(thread) is .Some(t) {
             model = model_key(t.provider, t.model)
             effort = t.effort.clone()

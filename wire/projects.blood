@@ -2,6 +2,12 @@
 /// thread is needed: the project may be a Git address that the server has cloned, or a folder of the server.
 namespace wire
 
+/// Whether Git was refused for want of a sign-in.
+pub fn clone_needs_login(why: str) -> bool {
+    let low = std.text.lower(why)
+    ["permission denied", "authentication failed", "could not read username", "could not read password", "terminal prompts disabled", "publickey", "access denied", "403", "401"].any({ x => low.contains(x) })
+}
+
 /// Files with settings that a project can have. The first one that is there counts, and both mean the same.
 pub const PROJECT_FILES: [str; 2] = ["noe.json", "t3.json"]
 /// A repository more than this deep is not looked for, and a list never gets longer.
@@ -78,6 +84,8 @@ pub struct ProjectAt {
 
 @derive(std.Json)
 pub enum ProjectWork {
+    Publishing { project: str, target: str },
+    ToolClone { id: str, url: str, other: str, to: str },
     /// The folders in a folder of the server. `~` is the home of its user, and empty begins there. The answer is `Browsed`.
     Browse { path: str = "" },
     /// The answer is `ProjectFacts`. `icon` is the file that a person chose, and `have` the hash of the icon that is known.

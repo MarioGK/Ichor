@@ -66,7 +66,7 @@ if [[ -x $fx/fx ]]; then ln -sfn "$fx/fx" "$tools/fx"; else rm -f "$tools/fx"; f
 forge() {
     local dir="${XDG_CACHE_HOME:-$HOME/.cache}/noe/$1-$2" part
     if [[ -n $parts && $parts != *" pull"* && $parts != *" merge"* && $parts != *" issue"* && $parts != *" forges "* ]]; then
-        [[ $1 == forgejo && ( $parts == *" tools "* || $parts == *" flows "* || $parts == *" noes "* ) ]] || return 0
+        [[ $1 == forgejo && ( $parts == *" tools "* || $parts == *" flows "* || $parts == *" noes "* || $parts == *" projectx "* ) ]] || return 0
     fi
     if [[ ! -x $dir/$1 ]]; then
         mkdir -p "$dir"

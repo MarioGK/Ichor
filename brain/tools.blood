@@ -135,6 +135,7 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     let .Some(turn) = w.turns.rows.get_cloned(by.turn) else { return http.Response.status(401) }
     let rights = w.turn_rights(turn, by.thread)
     if !rights.contains("threads.write") || !rights.contains("threads.read") { return http.Response.status(403) }
+    if what == "publish-check" { return w.check_publication(turn, by.thread, req) }
     if what == "eager" { return w.mcp_startup(by) }
     if what == "mcp-failure" {
         let issue = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }

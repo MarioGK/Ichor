@@ -23,11 +23,15 @@ pub fn projectx_more(mut b: Browser, w: World, name: str) needs { Drive } fails 
         "New projects" => px_new(mut b, w)?
         "The work in a project" => px_work(mut b, w)?
         "Cloning projects" => px_clones(mut b, w)?
+        "Project forge" => px_forge(mut b, w)?
+        "Project tools" => px_model_tools(mut b, w)?
+        "Publish completed turns" => px_publish(mut b, w)?
+        "Scratch projects" => px_personal(mut b, w)?
         _ => px_many(mut b, w)?
     }
 }
 pub fn projectx_features() -> Vec<str> {
-    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Cloning projects"]
+    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns"]
 }
 
 pub fn px_sh(w: World, script: str) -> str needs { Drive } fails { Fault } {
@@ -143,6 +147,8 @@ priv fn px_folder(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Archive a folder, and bring it back by adding it again")?
     b.click_and_answer("about.archive", true, .Page("/p"))?
     b.gone("Boat", "project.open")?
+    b.gone("Boat", "side.project")?
+    b.proves("old.projects.archive")
     px_browse(mut b, w, "$code/boat")?
     b.click_for("folder.save", .Page("/p/pr_"))?
     b.see("Boat", "side.project")?
@@ -348,6 +354,8 @@ priv fn px_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("palette.search", "new thread in shop")?
     b.pick("palette.new-in", "New thread in Shop", .Page("/p/pr_"))?
     b.see("Shop", ".bar")?
+    b.wait_for("the pinned project is also first in the picker", "document.querySelector('[data-c=\"new.project-switch\"] option:nth-child(2)')?.textContent === 'Boat'")?
+    b.proves("t3.projects.pin")
     b.proves("t3.projects.search-palette")
     b.proves("t3.projects.list")
 
@@ -401,7 +409,7 @@ pub fn px_until(b: Browser, w: World, what: str, check: str) needs { Drive } fai
 
 /// Starts a thread in the open project and waits for its answer. Returns the id.
 priv fn px_ask(mut b: Browser, model: str) -> str needs { Drive } fails { Fault } {
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let usual = b.patience_ms
@@ -446,7 +454,7 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("composer.branch", "side")?
 
     b.step("A thread gets a worktree of each repository in the same layout")?
-    let model = "claude/${w.model(.Claude)?}"
+    let model = px_live_model(w)?
     let thread = px_ask(mut b, model)?
     let tree = px_sh(w, "ls -d workers/data/suites/*/$thread")?
     let _ = px_sh(w, """
@@ -524,7 +532,7 @@ priv fn px_layout(mut b: Browser, w: World, model: str, shop: str) needs { Drive
     b.see("Approve how folders are laid out", ".layout-card")?
     b.see(create, ".layout-text")?
     b.open(shop)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("nobody has approved it as it is now", "#turns")?
@@ -558,7 +566,7 @@ priv fn px_layout(mut b: Browser, w: World, model: str, shop: str) needs { Drive
     b.see("Approve how folders are laid out", ".layout-card")?
     b.click_for("layout.save", .Text("Take the approval back"))?
     b.open(shop)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("no more room", "#turns")?

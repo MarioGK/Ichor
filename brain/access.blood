@@ -487,6 +487,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /b/*/undo/**", "files.write", "Undid a commit of a bot")
         rule("POST /b/*/say", "threads.write", "Wrote to a bot")
         rule("POST /b/**", "threads.write", "Changed a bot")
+        rule("POST /p/*/publishing/*", EVERYTHING, "Changed automatic publishing")
         rule("POST /p/*/facts", "threads.read")
         rule("POST /p/*/layout/approve", "terminals.use", "Approved the layout commands of a project")
         rule("POST /p/*/layout/revoke", "terminals.use", "Took back the approval of layout commands")

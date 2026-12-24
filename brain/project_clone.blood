@@ -67,7 +67,7 @@ pub fn World.clone_from(w: World, workspace: str, text: str) -> Option<CloneFrom
 }
 
 /// The order in which the addresses are tried. An explicit choice and an address with a sign-in never try the other one.
-priv fn clone_order(f: CloneFrom, way: str, text: str) -> (str, str) {
+pub fn clone_order(f: CloneFrom, way: str, text: str) -> (str, str) {
     if f.ssh.is_empty() { return (f.https.clone(), "") }
     let ssh_first = text.trim().starts_with("git@") || text.trim().starts_with("ssh://")
     match way {
@@ -78,12 +78,6 @@ priv fn clone_order(f: CloneFrom, way: str, text: str) -> (str, str) {
     }
 }
 
-/// Whether Git was refused for want of a sign-in.
-priv fn wants_sign_in(why: str) -> bool {
-    let low = std.text.lower(why)
-    ["permission denied", "authentication failed", "could not read username", "could not read password", "terminal prompts disabled", "publickey", "access denied", "403", "401"].any({ x => low.contains(x) })
-}
-
 // --- The form ---
 
 pub fn World.clone_form(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
@@ -92,7 +86,7 @@ pub fn World.clone_form(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.C
     // "Add to another machine" comes from a project that is somewhere already.
     let from: Option<Project> = if w.workspace_of_project(q.asked("from")) == .Some(q.workspace.clone()) { w.projects.rows.get_cloned(q.asked("from")) } else { .None }
     let key = browse_key(q.user)
-    let forges = w.forge_hosts(q.workspace).filter { x => !w.forge_off(q.workspace, x) }
+    let forges = w.forge_places_offered(q.workspace).map { x => x.1.clone() }
     kit.form_open(mut h, "clone", "/projects/clone")
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Repository")
@@ -179,7 +173,7 @@ pub fn World.find_repo(mut w: World, q: Req) -> Reply needs { Change } {
     let text = q.field("address").trim()
     let _ = w.seen.remove("repos:$key")
     // An address needs nobody to look for it.
-    if text.len() < 2 || text.contains(":") || text.starts_with("/") || w.forge_off(q.workspace, q.field("forge")) { w.touch("repos:$key"); return .Done }
+    if text.len() < 2 || text.contains(":") || text.starts_with("/") || !w.forge_places_offered(q.workspace).any({ x => x.1 == q.field("forge") }) { w.touch("repos:$key"); return .Done }
     let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), work: .Repos { host: q.field("forge"), term: text, list: key } })
     .Done
 }
@@ -270,7 +264,7 @@ pub fn World.clone_answered(mut w: World, part: str, answer: Answer) needs { Cha
     w.seen.insert("cloning:$id", Answer { text: answer.text.clone(), at: now() })
     if !c.over { w.touch_clone(id); return }
     if !c.wrong.is_empty() {
-        if !s.other.is_empty() && wants_sign_in(c.wrong) {
+        if !s.other.is_empty() && wire.clone_needs_login(c.wrong) {
             // The other protocol has a sign-in of its own.
             w.look(p.host, .Packs, .Projects { work: .CloneStop { id: s.id.clone(), to: s.to.clone() } }, "clone-gone:$id")
             w.begin_clone(id, CloneState { url: s.other.clone(), other: "", ..s.clone() })

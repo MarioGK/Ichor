@@ -273,6 +273,8 @@ pub fn project_work(setup: Setup, place: wire.Place, work: wire.ProjectWork) -> 
             for p in tree_paths(setup, t) { if out.len() < PROJECT_LIST && !icon_mime(p).is_empty() && std.text.lower(p).contains(std.text.lower(search.trim())) { out.push(p.clone()) } }
             std.json.encode(out)
         }
+        .ToolClone { id, url, other, to } => project_tool_clone(setup, id, url, other, to)?
+        .Publishing { project, target } => allow_publishing(setup, project, target)?
         .Suite => std.json.encode(suite_state(setup, place)?)
         .Join { path } => std.json.encode(suite_join(setup, place, path)?)
         .Part { path } => std.json.encode(suite_part(setup, place, path)?)

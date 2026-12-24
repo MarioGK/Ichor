@@ -226,6 +226,7 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let rights = w.turn_rights(turn, t)
     let browser_allowed = !is_tidy(t) && rights.contains("threads.write") && rights.contains("browser.use")
     let _ = w.order(host, .Turn { turn: wire.Turn {
+        publish_to: w.publish_to(t, turn, host),
         id: turn.id.clone(), thread: t.id.clone(), place, provider: t.provider.clone(), model: t.model.clone(), effort: t.effort.clone(),
         account: t.workspace.clone(), gate, sign_in, launch: w.policy.launch(t.provider, w.profile_launch(t)),
         prompt: if is_compact(message.text) { message.text.trim().clone() } else { "${recall.before}${w.mcp_interruption_text(t.id)}${w.mcp_context(t, message.from, turn.tool_session)}${w.spell(t, message.text)}" }, system: w.system_for(t),

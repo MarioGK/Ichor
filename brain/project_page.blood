@@ -104,6 +104,7 @@ priv fn World.project_cards(w: World, mut h: http.HtmlBuf, p: Project) needs { s
     }
     kit.end(mut h)
 
+    w.publishing_card(mut h, p)
     let file = w.project_file(p.id)
     kit.card(mut h, "File in the repository", "")
     if file.name.is_empty() {
@@ -172,6 +173,7 @@ pub fn World.project_more(mut w: World, q: Req) -> Option<Reply> needs { Change 
         "facts" => { w.renew_facts(p, false); .Done }
         "icon" => w.icon_act(q, p)
         "layout" => w.layout_act(q, p)
+        "publishing" => w.publishing_act(p, q)
         "publish" => w.publish_act(q, p)
         "clone" => w.clone_change(q, p)
         "model" | "provider" | "account" => w.project_work_act(q, p)

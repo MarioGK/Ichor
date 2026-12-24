@@ -94,12 +94,7 @@ pub fn World.project_device_agent(w: World, project_id: str) -> str {
 /// Whether a thread's model is allowed to use `device_*` tools (off by default, by machine or project).
 pub fn World.agent_can_use_devices(w: World, t: Thread) -> bool {
     if !w.devices_enabled(t.workspace) { return false }
-    if !t.project.is_empty() {
-        let proj = w.project_device_agent(t.project)
-        if proj == "on" { return true }
-        if proj == "off" { return false }
-    }
-    w.host_device_agent(t.host)
+    w.layer_value(t.project, t.host, t.workspace, "devices.agent", "off").value == "on"
 }
 
 /// Configured remote device sources of a workspace.
