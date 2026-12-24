@@ -63,8 +63,7 @@ priv fn recall_budget(mut b: Browser, mut w: World, model: str) needs { Drive } 
     w.start_brain()?
     b.open("${w.origin}/fleet")?
     b.wait_for("the server is back", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
-    b.open("${w.origin}/t/$id")?
-    move_model(mut b, model)?
+    b.thread_model(w, id, model)?
     // Longer than the budget: the message itself is never shortened.
     let long = ""
     for i in 0..1200 { long.push("rope$i ") }
@@ -109,8 +108,7 @@ priv fn recall_lost(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv fn recall_codex(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Codex gets an old conversation as messages of its own")?
     let model = "codex/${w.model(.Codex)?}"
-    b.open("${w.origin}/t/th_harbor_talk")?
-    move_model(mut b, model)?
+    b.thread_model(w, "th_harbor_talk", model)?
     move_say(mut b, "Which secret animal did I tell you? Answer with that one word.")?
     if !std.text.lower(b.read(MOVE_ANSWER)?).contains("otter") { fail Fault.Wrong("Codex does not know the conversation: ${b.read(MOVE_ANSWER)?}") }
     let own = move_shell(w, "${w.folder}/workers", "cat $$(find .codex/sessions -name '*.jsonl' | xargs ls -t | head -1) | grep -c '\"output_text\"' || true")?

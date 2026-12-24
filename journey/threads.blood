@@ -18,6 +18,13 @@ pub fn World.start_thread(w: World, project: str, message: str, model: str = "",
     w.ichor_ends(0, args, "", "", ["XDG_CONFIG_HOME=${w.starter()?}"])?
 }
 
+/// Gives the open thread another model. The page of the workspace only chooses the one of the god.
+pub fn Browser.thread_model(mut b: Browser, w: World, id: str, model: str) needs { Drive } fails { Fault } {
+    let _ = w.ichor_ends(0, ["thread", "configure", id.clone(), "--model", model.clone()], "", "", ["XDG_CONFIG_HOME=${w.starter()?}"])?
+    b.open("${w.origin}/t/$id")?
+    b.wait_for("the thread has the new model", "document.querySelector('#head')?.dataset.model === ${std.json.encode(model)}")?
+}
+
 /// A sign-in of its own, so that the steps about signing in find a command line that nobody has used.
 fn World.starter(w: World) -> str needs { Drive } fails { Fault } {
     let folder = "${w.folder}/starter"
