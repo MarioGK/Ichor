@@ -105,10 +105,13 @@ priv fn reach_port(mut b: Browser, w: World, own: str) needs { Drive } fails { F
     b.wait_for("the address", "document.querySelector('[data-c=\"port.address\"]')?.target === '_blank'")?
     b.click_for("port.copy", .Text("Copied the address."))?
     if b.read("navigator.clipboard.readText()")? != "$own/" { fail Fault.Wrong("The address is another one") }
-    // Without a new tab, so that this browser can follow.
-    b.read("(document.querySelector('[data-c=\"port.address\"]').target = '_self', '')")?
     b.size(390, 844)?
-    b.click_for("port.address", .Page("$own/"))?
+    // Chrome reports the new tab and the driver closes it. Follow the same link in the observed tab.
+    let link = b.read("document.querySelector('[data-c=\"port.address\"]').href")?
+    b.opened_url = ""
+    b.click("port.address")?
+    if b.opened_url != link { fail Fault.Wrong("Open on this device did not open the port link") }
+    b.open(link)?
     b.see("The dock at /", "h1")?
     b.see("echo hello from the page", "#out")?
     b.see("came in pieces", "#drip")?
@@ -204,8 +207,9 @@ priv fn forward_page(mut b: Browser, w: World, own: str) needs { Drive } fails {
     b.click_for("ports.add", .Text("9-${SHELL_THREAD.replace("th_", "")}."))?
     // Nothing listens there, and the page says so.
     b.allow_status(502)
-    b.read("(document.querySelector('.port-row [data-c=\"port.address\"]').target = '_self', '')")?
-    b.click_for("port.address", .Text("Nothing listens on port 9"))?
+    let link = b.read("document.querySelector('.port-row [data-c=\"port.address\"][href^=\"/port/9-\"]').href")?
+    b.open(link)?
+    b.see("Nothing listens on port 9")?
     b.step("Stop forwarding, for one port and for a server")?
     b.open("${w.origin}/ports")?
     b.pick("ports.stop", "//9-", .Gone("//9-"))?

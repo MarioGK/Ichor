@@ -712,7 +712,12 @@ priv fn model_terminal(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.step("Open the agent's command and read its output while it runs")?
     let release = "${w.folder}/release-tide"
     let model = mcp_live_model(w)?
-    let url = queue_start(mut b, w, model, "Use only the Noe MCP tool run_command via tool_call, exactly once. The command is `echo tide-in; until test -f $release; do sleep 1; done; echo tide-out`. Wait for the result. The test creates that file. Reply only FINISHED.")?
+    b.open(w.origin)?
+    if !b.value("composer.project")?.is_empty() { b.choose("composer.project", "No project")? }
+    tools_model(mut b, model)?
+    b.fill("composer.text", "Use only the Noe MCP tool run_command via tool_call, exactly once. The command is `echo tide-in; until test -f $release; do sleep 1; done; echo tide-out`. Wait for the result. The test creates that file. Reply only FINISHED.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let url = b.where()?
     b.open("${url.split("?")[0]}?panel=terminal")?
     queue_until(mut b, "a terminal for the model's command", action_tab("Model command"))?
     open_terminal(mut b)?

@@ -1168,10 +1168,10 @@ t3.policy.max-mode	proven	Largest permission mode	limits.maxRuntimeMode caps all
 t3.policy.providers	proven	Allowed providers and fixed settings	List of allowed providers; environment variables, program path and arguments fixed for all accounts of a provider.
 t3.policy.remote	proven	Signed policy from a web address	A pointer names an https address and public keys (Ed25519); the policy is loaded at each start, the last good copy is kept, and the start fails without one unless required is false.
 t3.policy.updates	proven	Control updates centrally	Off, own mirror, no nightly.
-t3.ports.configured	open	Addresses of scripts as servers	Preview addresses of actions, with https or a path, are listed when they answer (up to 32).
-t3.ports.discover	open	Find running dev servers	Ports that terminals and agents of a thread opened are found every 3 seconds, checked for a web page, and shown with program and who started them.
+t3.ports.configured	proven	Addresses of scripts as servers	Preview addresses of actions, with https or a path, are listed when they answer (up to 32).
+t3.ports.discover	proven	Find running dev servers	Ports that terminals and agents of a thread opened are found every 3 seconds, checked for a web page, and shown with program and who started them.
 t3.ports.forward	native	Forward a port to this computer	Any port of a host becomes localhost here, from the servers list or 'Forwarded ports' in the palette; open, copy address, stop.
-t3.ports.open	open	Open a dev server with one click	Opens it in the browser tab of the thread.
+t3.ports.open	proven	Open a dev server with one click	Opens it in the browser tab of the thread.
 t3.ports.open-on-device	open	Open a dev server on the phone	'Open on this device' loads a localhost page natively on the phone through the tunnel.
 t3.ports.stop	open	Stop a dev server	'Stop' ends the program (macOS and Linux).
 t3.ports.tunnel	native	Page of a remote server at home speed	A tab opened for a remote machine loads on your computer, while requests to localhost go through a tunnel, so tools work locally. Can be switched off on the host.
@@ -1432,14 +1432,14 @@ t3.schedules.webhook-signature	proven	Check the signature of a webhook	HMAC-SHA2
 t3.schedules.webhook-template	proven	Values of the request in the prompt	{{body.path}}, {{headers.name}}, {{query.name}}, {{body}} and {{request}} are filled in; the log names empty ones.
 t3.scripts.actions	proven	Project actions with run button	A project has named shell commands with an icon (play, test, lint, configure, build, debug). They run in a terminal of the thread's folder from a button with menu in the thread details, the palette or a shortcut. The last used one is on the button.
 t3.scripts.default-actions	proven	Actions for all projects	Default actions of the environment apply to every project; a project can replace them.
-t3.scripts.edit	open	Add, change and delete actions	Dialog with name, icon, command, shortcut, preview address and switches; delete asks first.
-t3.scripts.preview-url	open	Open a page when an action runs	previewUrl opens in the browser tab when the action starts and autoOpenPreview is set; also lists the address among the local servers.
-t3.scripts.prompt-into-terminal	open	Run a code block in the terminal	Commands in an answer have a 'Run in terminal' button.
-t3.scripts.run-on-settle	open	Run an action when settling	An action marked runOnSettle runs in the worktree each time the thread settles, one after the other on a server, not in a main checkout. The terminal closes on success and stays on failure.
-t3.scripts.setup-failure	open	Failed setup is shown	A setup that fails is shown with exit code and last lines; the terminal stays open.
-t3.scripts.setup-on-worktree	open	Setup command for new worktrees	An action marked runOnWorktreeCreate runs in a terminal when a worktree is made. async true (default) lets the agent start at once, false holds it until the command ends.
+t3.scripts.edit	proven	Add, change and delete actions	Dialog with name, icon, command, shortcut, preview address and switches; delete asks first.
+t3.scripts.preview-url	proven	Open a page when an action runs	previewUrl opens in the browser tab when the action starts and autoOpenPreview is set; also lists the address among the local servers.
+t3.scripts.prompt-into-terminal	proven	Run a code block in the terminal	Commands in an answer have a 'Run in terminal' button.
+t3.scripts.run-on-settle	proven	Run an action when settling	An action marked runOnSettle runs in the worktree each time the thread settles, one after the other on a server, not in a main checkout. The terminal closes on success and stays on failure.
+t3.scripts.setup-failure	proven	Failed setup is shown	A setup that fails is shown with exit code and last lines; the terminal stays open.
+t3.scripts.setup-on-worktree	proven	Setup command for new worktrees	An action marked runOnWorktreeCreate runs in a terminal when a worktree is made. async true (default) lets the agent start at once, false holds it until the command ends.
 t3.scripts.shortcut	proven	Own shortcut for an action	Each action can have a key combination, stored as script.<id>.run.
-t3.scripts.stop-on-settle	open	Stop an action when settling	stopOnSettle ends the terminal of the action and all its child processes when the thread settles.
+t3.scripts.stop-on-settle	proven	Stop an action when settling	stopOnSettle ends the terminal of the action and all its child processes when the thread settles.
 t3.scroll.anchor	open	A sent message moves to the top	After sending, the new message goes to the top of the window, so that the answer is read from its start.
 t3.scroll.follow	open	Follow new text	The thread stays at its end while text arrives, and lets go as soon as the person scrolls up.
 t3.scroll.keys	open	Scroll and jump by keyboard	Page keys, Home and End scroll the thread also from the composer. Commands for the previous and next prompt can be bound.
@@ -1526,7 +1526,7 @@ t3.telemetry.locks	proven	Telemetry fixed by environment or policy	DO_NOT_TRACK,
 t3.telemetry.otlp	proven	Export traces, metrics and logs	Addresses for OTLP over HTTP per machine with a Test button; the standard OTEL variables go first.
 t3.telemetry.own-id	proven	Data about an install on request	Random install id in a file; copy or deletion of data by email.
 t3.terminal.add-to-chat	proven	Send output to the chat	'Add to chat' puts the selection as a chip with name of the terminal and lines into the message; expired ones are named.
-t3.terminal.browser-links	open	Commands that open a browser	BROWSER is set to 't3 browser open', so gh auth login --web or vite --open open a tab of the thread. Linux; an own BROWSER is kept.
+t3.terminal.browser-links	proven	Commands that open a browser	BROWSER is set to 't3 browser open', so gh auth login --web or vite --open open a tab of the thread. Linux; an own BROWSER is kept.
 t3.terminal.clear	proven	Clear the terminal	Clears screen and history.
 t3.terminal.clipboard	proven	Copy and paste	Select and copy, select all, paste with a guard for bracketed paste, menu with right click.
 t3.terminal.close-confirm	proven	Question before closing	Asks when a program still runs; can be switched off.
@@ -1534,7 +1534,7 @@ t3.terminal.drawer	proven	Terminal below the chat	mod+j opens a drawer with chan
 t3.terminal.find	proven	Search in the terminal	Field with count and next match.
 t3.terminal.font	proven	Font and size	Own font and size from 8 to 20 for terminals; follows the theme.
 t3.terminal.keys	proven	All key combinations	Function keys, Alt, Shift and Ctrl with arrows and page keys reach the program.
-t3.terminal.links	open	Links in the output	Addresses open the browser tab or your browser, paths with line open the file.
+t3.terminal.links	proven	Links in the output	Addresses open the browser tab or your browser, paths with line open the file.
 t3.terminal.mouse	proven	Click to move, mouse in programs	A click moves the cursor in the command line; programs such as vim and htop get mouse events.
 t3.terminal.open	proven	Terminal in the thread's folder	A login shell on the machine of the thread, in its folder, with full keyboard and colors.
 t3.terminal.persist	proven	Terminal goes on without the page	Shells keep running when the page closes; reconnecting shows the output again, and history survives a restart of the server.
