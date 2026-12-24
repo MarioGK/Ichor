@@ -87,7 +87,7 @@ pub fn compact_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.look("compact-settings")?
     b.click_for("compact.save", .Text("Settings saved."))?
     b.open("${w.origin}/settings/labs")?
-    lab_is(mut b, "labs.compact", true)?
+    lab_is(mut b, "compact.beside", true)?
     let _ = render_ask(mut b, model, "Call the Bash tool once with exactly this command: tr '\\0' ' ' < /proc/$$PPID/cmdline   Then reply with only the word Done.")?
     render_wait_end(mut b)?
     open_work(mut b)?

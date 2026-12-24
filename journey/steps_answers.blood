@@ -228,6 +228,7 @@ priv fn answers_mission(mut b: Browser, model: str) needs { Drive } fails { Faul
     b.press("Escape")?
     b.wait_for("the menu of the message again", "(e => { e.scrollIntoView({ block: 'center' }); return new Promise(r => setTimeout(() => { e.click(); r(true) }, 300)) })(document.querySelector('#turns .mine [data-c=\"message.more\"]'))")?
     b.look("message-mission")?
+    b.wait_for("the menu once more, after the size of the window changed", "(e => { e.scrollIntoView({ block: 'center' }); return new Promise(r => setTimeout(() => { e.click(); r(true) }, 300)) })(document.querySelector('#turns .mine [data-c=\"message.more\"]'))")?
     b.click_for("message.mission", .Page("/m/mi_"))?
     for task in ["Boil the water", "Warm the pot", "Pour the tea"] { b.see(task, "#main")? }
     b.wait_for("no model made this plan", "!document.querySelector('#main').innerText.includes('4 tasks')")?
