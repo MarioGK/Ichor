@@ -24,7 +24,7 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     let model = tools_open(mut b, w)?
     b.patience_ms = 120_000
     b.end_feature(.Ok(()))
-    b.feature("Immediate messages, groups and usage")
+    b.feature("Immediate messages and usage")
     let messages = try tool_messages(mut b, w, model)
     b.end_feature(move messages)
     b.feature("Routine tools")
@@ -51,6 +51,8 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Worker capabilities")
     let worker = try tool_worker_steps(mut b, w, model)
     b.end_feature(move worker)
+    b.feature("Changing a worker's account and model")
+    b.end_feature(try tool_configure(mut b, w, model))
     b.feature("Private requests")
     let secrets = try tool_secret_steps(mut b, w, model)
     b.end_feature(move secrets)
@@ -101,26 +103,12 @@ priv fn tool_appearance_steps(mut b: Browser, w: World, model: str) needs { Driv
     b.proves("t3.tools.theme")
 }
 
-/// Only a specifically designated failed Actions job in a test repository may be restarted.
 priv fn tool_messages(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A draft is visible in full before the agent finishes")?
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Use Ichor tools only. First call send_to_user with the exact Markdown **Elder** and *lime*. Next call group_thread with action group, group Citrus and icon flag/orange. Then call group_thread with action list. End with only ORCHARD.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let id = b.read("location.pathname.split('/').pop()")?
+    let id = b.start_thread(w, "-", "First call the Ichor tool send_to_user with the exact Markdown **Elder** and *lime*. Then run sleep 3 in the shell. End with only ORCHARD.", model)?
     b.wait_for("bold and italic draft while still running", "document.querySelector('[data-c=\"thread.stop\"]') && [...document.querySelectorAll('#turns .it .md')].some(m => m.querySelector('strong')?.textContent === 'Elder' && m.querySelector('em')?.textContent === 'lime')")?
     tool_response(mut b, "ORCHARD")?
     b.proves("t3.tools.send-to-user")
-
-    b.step("Group a thread with a flag and take it out again")?
-    b.wait_for("this thread in Citrus", "[...document.querySelectorAll('#side .side-group')].some(g => g.querySelector('[data-thread=$id]') && g.querySelector('.side-heading').textContent.includes('Citrus'))")?
-    tool_heard(mut b, "Citrus  (flag/orange)")?
-    b.fill("composer.text", "Use Ichor group_thread with action ungroup on this thread, then reply only LIMES.")?
-    b.press("Enter")?
-    tool_response(mut b, "LIMES")?
-    b.wait_for("back outside any group", "document.querySelector('#side [data-thread=$id]') && !document.querySelector('#side .side-group [data-thread=$id]')")?
-    b.proves("t3.tools.thread-group")
 
     b.step("The workspace counts completed and failed tool calls separately")?
     b.fill("composer.text", "Call the Ichor tool send_to_user exactly once with an empty message so Ichor rejects it. Do not retry. Reply only REJECTED.")?
@@ -143,10 +131,7 @@ priv fn tool_messages(mut b: Browser, w: World, model: str) needs { Drive } fail
 
 priv fn tool_schedules(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("An agent starts a scheduled task and receives a link to the actual run")?
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Use Ichor create_routine to make a routine named Lemon tally with schedule 0 9 * * 1, model $model, same_conversation false, instructions 'Reply only YUZU47'. Use run_routine with its id to start it once now. Delete the routine with delete_routine after it starts. Reply only HARVESTED.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Use Ichor create_routine to make a routine named Lemon tally with schedule 0 9 * * 1, model $model, same_conversation false, instructions 'Reply only YUZU47'. Use run_routine with its id to start it once now. Delete the routine with delete_routine after it starts. Reply only HARVESTED.", model)?
     tool_heard(mut b, "Started /t/th_")?
     tool_response(mut b, "HARVESTED")?
     tool_heard(mut b, "Deleted Lemon tally")?
@@ -162,23 +147,50 @@ priv fn tool_schedules(mut b: Browser, w: World, model: str) needs { Drive } fai
     tool_heard(mut b, "Deleted Late fruit.")?
     b.step("An interval brings the agent back to the very same thread")?
     let here = b.where()?
-    b.fill("composer.text", "Use Ichor create_routine named Early fruit with model $model, schedule every 1, same_conversation true, instructions 'Use list_routines to find Early fruit and delete_routine to delete it. Reply only LEMONTIME.' Reply only EXPECTING now and end your turn.")?
+    b.fill("composer.text", "Use Ichor create_routine named Early fruit with model $model, schedule every 1, same_conversation true, instructions 'Use list_routines to find Early fruit and change_routine to pause it with paused yes. Reply only LEMONTIME.' Reply only EXPECTING now and end your turn.")?
     b.press("Enter")?
     tool_response(mut b, "EXPECTING")?
     tool_heard(mut b, "Created routine ro_")?
+    queue_quiet(mut b)?
+    let thread = move_id(mut b)?
+    let first = b.read("[...document.querySelectorAll('#turns .it .md')].find(e=>e.innerText.includes('EXPECTING')).closest('.turn').id.slice(5)")?
+    b.gone("LEMONTIME", "#turns .it .md")?
     tool_response(mut b, "LEMONTIME")?
-    tool_heard(mut b, "Deleted Early fruit.")?
+    queue_quiet(mut b)?
     if b.where()? != here { fail Fault.Wrong("The routine continued in a different conversation.") }
+    let later = b.read("[...document.querySelectorAll('#turns .it .md')].find(e=>e.innerText.includes('LEMONTIME')).closest('.turn').id.slice(5)")?
+    if first == later || first.is_empty() || later.is_empty() { fail Fault.Wrong("The scheduled answer did not start a separate turn.") }
+    let end = ticks() + 15_000
+    loop {
+        let ended: u64 = 0
+        let started: u64 = 0
+        for doc in w.documents("turns")? {
+            let turn = std.json.decode<brain.Turn>(doc) ?? continue
+            if turn.thread != thread || turn.state != .Finished { continue }
+            if turn.id == first { ended = turn.ended }
+            if turn.id == later { started = turn.started }
+        }
+        let clock = false
+        for doc in w.documents("routines")? {
+            let r = std.json.decode<brain.Routine>(doc) ?? continue
+            if r.name != "Early fruit" || r.thread != thread || !r.paused || r.runs.len() != 1 { continue }
+            let run = r.runs[0]
+            clock = run.why == "clock" && run.thread == thread && run.turn == later && ended > 0 && ended < run.at && run.at <= started
+        }
+        if clock { break }
+        if ticks() > end { fail Fault.Wrong("No clock run of Early fruit started the answering turn after the first turn ended.") }
+        nap(200)
+    }
+    queue_send(mut b, "Use delete_routine to delete Early fruit. Reply only DELETED47.")?
+    queue_says(mut b, "DELETED47")?
+    tool_heard(mut b, "Deleted Early fruit.")?
     b.proves("t3.tools.wake-later")
     b.proves("t3.tools.schedule")
 }
 
 priv fn tool_pages(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("An agent checks a local page in a hidden browser before publishing it")?
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Write bench.html here with this exact content: <style>body{height:920px}</style><img src='missing-local.png'><script>console.log('WIDTH='+innerWidth+',DARK='+matchMedia('(prefers-color-scheme: dark)').matches)</script>. Call Ichor html_preview on that file (path bench.html) at width 390 appearance light and again at width 800 appearance dark. Do not use show_page. Then reply only INSPECTED.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Write bench.html here with this exact content: <style>body{height:920px}</style><img src='missing-local.png'><script>console.log('WIDTH='+innerWidth+',DARK='+matchMedia('(prefers-color-scheme: dark)').matches)</script>. Call Ichor html_preview on that file (path bench.html) at width 390 appearance light and again at width 800 appearance dark. Do not use show_page. Then reply only INSPECTED.", model)?
     tool_response(mut b, "INSPECTED")?
     tool_heard(mut b, "WIDTH=390,DARK=false")?
     tool_heard(mut b, "WIDTH=800,DARK=true")?
@@ -198,17 +210,13 @@ priv fn tool_pages(mut b: Browser, w: World, model: str) needs { Drive } fails {
 
 priv fn tool_launches(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Two independent threads share their caller's checkout and a retry returns the same threads")?
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Make a local file fruit.txt with one word MANDARIN. Then call Ichor launch_threads once with request_id pair47, wake false, threads with titles First picker and Second picker, each model $model, shared checkout. The first task is 'Read fruit.txt, reply with its contents followed by FIRST'. The second is 'Read fruit.txt, reply with its contents followed by SECOND'. Repeat the identical launch_threads call with the same request_id. Call wait_for_thread with seconds 45 for each id and read each result. Then reply only PICKED.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let id = b.read("location.pathname.split('/').pop()")?
+    let id = b.start_thread(w, "-", "Make a local file fruit.txt with one word MANDARIN. Then call Ichor launch_threads once with request_id pair47, wake false, threads with titles First picker and Second picker, each model $model, shared checkout. The first task is 'Read fruit.txt, reply with its contents followed by FIRST'. The second is 'Read fruit.txt, reply with its contents followed by SECOND'. Repeat the identical launch_threads call with the same request_id. Call wait_for_thread with seconds 45 for each id and read each result. Then reply only PICKED.", model)?
     tool_response(mut b, "PICKED")?
     b.wait_for("one pair, two calls and both waiting results", "(()=>{const rows=[...document.querySelectorAll('#turns details')].map(e=>e.textContent);return rows.filter(t=>t.includes('started [First picker]')&&t.includes('started [Second picker]')).length===2 && document.querySelectorAll('#turns .about').length===2 && ['FIRST','SECOND'].every(word=>rows.some(t=>t.includes('last answer:')&&t.includes('MANDARIN')&&t.includes(word)))})()")?
     for title in ["First picker", "Second picker"] {
         tools_follow(mut b, title)?
         b.see("MANDARIN", "#turns .it .md")?
-        b.wait_for("the requested model", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(model)}")?
+        b.wait_for("the requested model", "document.querySelector('#head')?.dataset.model === ${std.json.encode(model)}")?
         b.open("${w.origin}/t/$id")?
     }
     b.proves("t3.tools.create-threads")
@@ -245,24 +253,28 @@ priv fn tool_conversations(mut b: Browser, w: World, model: str) needs { Drive }
     b.open(target)?
     b.see("Copper orchard", "#head")?
     b.proves("t3.tools.thread-rename")
-    b.step("Pin, snooze, settle and archive another thread and check the lists after each change")?
+    b.step("Follow the cursor through two matching threads, then settle and archive one")?
+    let second = b.start_thread(w, "-", "Reply only SECOND47.", model, ["--title", "Copper grove"])?
+    queue_says(mut b, "SECOND47")?
     b.open(controller)?
-    b.fill("composer.text", "Use only Ichor tools, sequentially. Call list_threads with limit 1 and follow its next cursor. Use organize_thread on $id to pin, list_threads search Copper, unpin, snooze indefinitely, list_threads state snoozed, wake, settle, list_threads state settled. Reply only SETTLED47.")?
+    b.fill("composer.text", "Use only Ichor tools, sequentially. Call list_threads search Copper state open limit 1 and follow its next cursor with the same search, state and limit. Use organize_thread on $id to settle, then list_threads search Copper state settled. Reply only SETTLED47.")?
     b.press("Enter")?
     tool_response(mut b, "SETTLED47")?
-    tool_heard(mut b, "Next cursor: 1 of")?
-    for state in ["pinned", "snoozed until 0", "settled"] {
-        b.wait_for("the list shows the model, link and $state", "[...document.querySelectorAll('#turns details pre:last-child')].some(e=>e.textContent.split('\\n').some(t=>t.includes('[Copper orchard](/t/$id)') && t.includes('$model') && t.includes(', $state')))")?
-    }
-    b.proves("t3.tools.thread-list")
+    tool_heard(mut b, "Next cursor: 1 of 2.")?
+    b.wait_for("two disjoint pages with the titles, links, model and effort", "(() => {const pages=[...document.querySelectorAll('#turns details .step-body')].map(e=>[e.querySelector('pre')?.textContent,e.querySelector('pre:last-child')?.textContent]).filter(([i,o])=>i?.includes('Copper') && o?.startsWith('- [Copper')); const only=(o,link)=>o?.includes(link) && o.includes('$model, effort ') && o.match(/\\]\\(\\/t\\//g)?.length===1; return only(pages[0]?.[1],'[Copper grove](/t/$second)') && pages[0][1].includes('Next cursor: 1 of 2.') && /cursor[\"']?\\s*[:=]\\s*1/.test(pages[1]?.[0]) && only(pages[1]?.[1],'[Copper orchard](/t/$id)') && !pages[1][1].includes('Next cursor') && only(pages[2]?.[1],'[Copper orchard](/t/$id)') && pages[2][1].includes(', settled')})()")?
     b.fill("composer.text", "Use Ichor organize_thread on $id to reopen, then archive. Use list_threads state archived. Restore $id, mark unread and use list_threads state open search Copper. Finally organize_thread settle your own conversation and reply only FINISHED47.")?
     b.press("Enter")?
     tool_response(mut b, "FINISHED47")?
     for state in ["archived", "unread"] { b.wait_for("the list shows $state", "[...document.querySelectorAll('#turns details pre:last-child')].some(e=>e.textContent.split('\\n').some(t=>t.includes('/t/$id') && t.includes(', $state')))")? }
-    for verb in ["unpin", "wake", "reopen", "restore"] { tool_heard(mut b, ": $verb applied.")? }
+    for verb in ["reopen", "restore"] { tool_heard(mut b, ": $verb applied.")? }
     tool_heard(mut b, "This thread will settle")?
-    b.wait_for("the controller settled and the other thread is open again", "!document.querySelector('[data-c=\"thread.stop\"]') && document.querySelector('#side [data-thread=$id]') && !document.querySelector('#side [data-thread=\"'+location.pathname.split('/').pop()+'\"]')")?
-    b.proves("t3.tools.thread-organize")
+    queue_quiet(mut b)?
+    let own = move_id(mut b)?
+    b.open("${w.origin}/t")?
+    b.wait_for("the other thread is open again", "document.querySelector('[data-c=\"threads.open\"][href=\"/t/$id\"]') && !document.querySelector('[data-c=\"threads.open\"][href=\"/t/$own\"]')")?
+    b.open("${w.origin}/t?state=settled")?
+    b.wait_for("the controller settled", "document.querySelector('[data-c=\"threads.open\"][href=\"/t/$own\"]') && !document.querySelector('[data-c=\"threads.open\"][href=\"/t/$id\"]')")?
+    b.proves("t3.tools.thread-list")
 }
 
 priv fn tool_background_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
@@ -335,14 +347,59 @@ priv fn tool_transfers(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.proves("t3.tools.thread-transfer")
 }
 
+priv fn tool_configure(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("A different account and model answer the very next message")?
+    let codex = "codex/${w.model(.Codex)?}"
+    let target = b.start_thread(w, "-", "Reply only BEFORE47.", codex)?
+    queue_says(mut b, "BEFORE47")?
+    queue_quiet(mut b)?
+    let account = model.replace("/", "@Pears/")
+    let level = if model.starts_with("claude/") { "low" } else { "default" }
+    let option = if level == "low" { "and effort low" } else { "" }
+    let _ = b.start_thread(w, "-", "Use configure_thread on thread $target three times in order: first read, then set model $account $option, then read without changing anything. Reply only CONFIGURED47.", model)?
+    queue_says(mut b, "CONFIGURED47")?
+    tool_heard(mut b, "$codex, effort ")?
+    tool_heard(mut b, "Changed. The next turn uses it.")?
+    tool_heard(mut b, "$model, effort $level, account Pear harvest ($account)")?
+    b.open("${w.origin}/t/$target")?
+    b.wait_for("the selected account", "document.querySelector('#head').dataset.model === '$account'")?
+    move_say(mut b, "Reply only AFTER47.")?
+    b.see("AFTER47", "#turns .it .md")?
+    b.wait_for("the account stayed selected after the turn", "document.querySelector('#head').dataset.model === '$account'")?
+    let end = ticks() + 15_000
+    loop {
+        let before: u64 = 0
+        let after: u64 = 0
+        let count: u64 = 0
+        for doc in w.documents("turns")? {
+            let turn = std.json.decode<brain.Turn>(doc) ?? continue
+            if turn.thread != target { continue }
+            count += 1
+            if turn.state != .Finished { continue }
+            let key = "${turn.provider.name()}/${turn.model}"
+            if key == codex { before = turn.ended }
+            if key == model { after = turn.started }
+        }
+        if count == 2 && before > 0 && after > before { break }
+        if ticks() > end { fail Fault.Wrong("The two completed turns did not change from $codex to $model in order.") }
+        nap(200)
+    }
+    b.proves("t3.tools.thread-configure")
+}
+
 priv fn tool_worker_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Refresh the worker's offers and find a named account, default and favorite")?
     let chosen = model.split("/")[1].clone()
     let driver = if model.starts_with("antigravity/") { "Antigravity" } else { "Claude" }
     let label = if driver == "Claude" { "Latest Haiku" } else { chosen.clone() }
+    workspace_model(mut b, w, model)?
     b.open("${w.origin}/settings/models")?
     b.pick("models.star", label, .Sends("/settings/models/star"))?
-    b.pick("models.default", label, .Sends("/settings/models/default"))?
+    b.pick("models.switch", "Latest Sonnet", .Sends("/settings/models/switch"))?
+    let inventory = b.start_thread(w, "-", "Call list_models once with no arguments. Reply only SHORT47.", model)?
+    queue_says(mut b, "SHORT47")?
+    tool_heard(mut b, "$model")?
+    b.wait_for("the short list leaves out disabled models and the new account", "[...document.querySelectorAll('#turns .step-body pre:last-child')].some(e => e.textContent.includes('$model') && !e.textContent.includes('claude/sonnet') && !e.textContent.includes('@Pears/'))")?
     b.open("${w.origin}/settings/accounts")?
     b.click_for("profile.add", .Text("Choose a program"))?
     b.pick("profile.driver", driver, .Text("Add $driver"))?
@@ -351,14 +408,16 @@ priv fn tool_worker_steps(mut b: Browser, w: World, model: str) needs { Drive } 
     b.choose("profile.method", "server")?
     b.fill("profile.models", chosen)?
     b.click_for("profile.save", .Text("Remove account"))?
-    let _ = queue_start(mut b, w, model, "Use Ichor list_models with refresh true and search $chosen. Then search for Pear harvest using list_models. Answer only READY47.")?
+    b.open("${w.origin}/t/$inventory")?
+    queue_send(mut b, "Use Ichor list_models with refresh true and search $chosen. Then use list_models to search for Pear harvest and again for sonnet. Answer only READY47.")?
     tool_response(mut b, "READY47")?
-    for word in ["$model (favorite) (default)", "@Pears/$chosen (Pear harvest)", "account):", "Refresh requested."] { tool_heard(mut b, word)? }
+    for word in ["@Pears/$chosen (Pear harvest)", "account)", "Refresh requested.", "claude/sonnet (off in Settings, Models)"] { tool_heard(mut b, word)? }
+    b.wait_for("refresh lists the default, favorite, browser and levels of the worker", "[...document.querySelectorAll('#turns .step-body pre:last-child')].some(e=>e.textContent.includes('Refresh requested.') && e.textContent.split('\\n').some(l=>l.startsWith('$driver on Work server (') && l.includes(', browser')) && e.textContent.split('\\n').some(l=>l.startsWith('- $model,') && l.includes('(favorite) (default)') && ('$driver' !== 'Claude' || l.includes('effort: low, medium, high'))))")?
     b.proves("t3.tools.capabilities")
     b.step("Read worker load and change just the worker's restart preference")?
     let source = queue_start(mut b, w, model, "Use list_models for server Work server with refresh true and search $chosen. Then find read_server and manage_server with t3_tool_search and invoke through tool_call. Read this server, use stop_retrying on it, then read again and reply only CHECKED47.")?
     tool_response(mut b, "CHECKED47")?
-    for word in [model.clone(), "Refresh requested.", "account):", "Work server (ho_workers)", "version ", "retry interrupted turns: true", "retry interrupted turns: false", "bytes free", "I/O "] { tool_heard(mut b, word)? }
+    for word in [model.clone(), "Refresh requested.", "account)", "Work server (ho_workers)", "version ", "retry interrupted turns: true", "retry interrupted turns: false", "bytes free", "I/O "] { tool_heard(mut b, word)? }
     b.open("${w.origin}/fleet")?
     b.wait_for("only the worker's setting changed", "[...document.querySelectorAll('[data-c=\"fleet.go-on\"]')].filter(e=>!e.checked).length===1 && [...document.querySelectorAll('#fleet .card')].some(c=>c.innerText.includes('Work server')&&c.querySelector('[data-c=\"fleet.go-on\"]:not(:checked)'))")?
     b.open(source)?
@@ -571,10 +630,7 @@ pub fn preview_tool_steps(mut b: Browser, w: World, model: str, port: u16) needs
       </script>"#
     std.sys.write_text("${w.folder}/pages/bench.html", page) catch { e => fail Fault.Wrong("cannot write the browser tool page: $e") }
     b.patience_ms = 120_000
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Only use Ichor browser tools in this order. browser_open http://127.0.0.1:$port/bench.html then browser_act click Choose with agree true and prompt pear. Click Skip with agree false. Call browser_wait with element the reference of Skip, selector .done, text Pear saved and url #saved all together. Then reply only STORED.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Only use Ichor browser tools in this order. browser_open http://127.0.0.1:$port/bench.html then browser_act click Choose with agree true and prompt pear. Click Skip with agree false. Call browser_wait with element the reference of Skip, selector .done, text Pear saved and url #saved all together. Then reply only STORED.", model)?
     b.see("STORED", "#turns .it .md")?
     tool_heard(mut b, "Chosen pear")?
     tool_heard(mut b, "bench.html#saved")?

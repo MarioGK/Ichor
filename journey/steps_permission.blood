@@ -114,6 +114,7 @@ priv fn begin(mut b: Browser, w: World, text: str) needs { Drive } fails { Fault
 priv fn begin_ready(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
     let _ = b.start_thread(w, project, "Reply only with the word ready. Use no tools.", model)?
     asked_long(mut b, "the thread is ready", "document.querySelector('#turns .it .md') && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.wait_for("the requested model", "document.querySelector('#head')?.dataset.model === ${std.json.encode(model)}")?
 }
 
 /// Such a thread that plans from now on, with its first message.
@@ -121,6 +122,7 @@ priv fn begin_plan(mut b: Browser, w: World, model: str, text: str) needs { Driv
     begin_ready(mut b, w, "-", model)?
     b.wait_for("a thread does not begin with a plan", "!document.querySelector('[name=plan]').checked")?
     b.click_for("composer.plan", .Sends("/mode"))?
+    b.wait_for("the composer is in plan mode", "document.querySelector('[name=plan]').checked")?
     b.fill("composer.text", text)?
     b.click_for("composer.send", .Sends("/say"))?
 }

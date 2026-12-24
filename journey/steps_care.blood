@@ -175,29 +175,25 @@ priv const CARE_INDEX: str = """
 priv fn bot_groundwork(mut b: Browser, w: World, mut bots: Vec<str>) needs { Drive } fails { Fault } {
     b.step("Choose the cheap model before anything runs")?
     let model = flow_model(mut b,w,true)?
+    workspace_model(mut b, w, model)?
     b.open("${w.origin}/settings")?
-    b.choose("settings.model", model)?
     // The nightly catch-up window lasts six hours. Keep it away from the three manual runs below.
     let later = b.read("String((new Date().getUTCHours()+10)%24)")?
     if b.value("settings.zone")? != "UTC" { b.fill("settings.zone","UTC")? }
     if b.value("settings.hour")? != later { b.fill("settings.hour",later)? }
     b.click_for("settings.save", .Text("Settings saved."))?
     b.open("${w.origin}/settings")?
-    has_value(mut b, "settings.model", model)?
+    has_value(mut b, "settings.hour", later)?
 
-    b.step("Make a bot and stop its first turn")?
-    let _ = b.call_god(w, "Cup", "Keep short notes about drinks.", model)?
-    wait_long(mut b, "the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.step("Open the chat of Cup and check the model before sending")?
+    let chat = b.call_god(w, "Cup", "Keep short notes about drinks. Use t3_tool_search and tool_call for tools outside the short list.", model)?
+    has_value(mut b, "workspace-model.model", model)?
 
-    // A new conversation, because the program of a stopped one may not have kept it.
     b.step("Give it tools to use, and write down how it tidies up")?
-    b.open(w.god_page("Cup")?)?
-    let cup = b.where()?
-    b.choose("bot.where", "new")?
-    b.fill("bot.text", ORDERS)?
-    b.click_for("bot.send", .Page("/t/th_"))?
-    has_value(mut b, "composer.model", model)?
-    bots.push(b.where()?)
+    let cup = w.god_page("Cup")?
+    b.fill("composer.text", ORDERS)?
+    b.click_for("composer.send", .Sends("/say"))?
+    bots.push(chat)
     bots.push(cup.clone())
     write_file(mut b, cup, "SOUL.md", CARE_SOUL)?
     write_file(mut b, cup, "memory/INDEX.md", CARE_INDEX)?
@@ -254,16 +250,16 @@ priv fn question_steps(mut b: Browser, w: World, talk: str) needs { Drive } fail
     b.wait_for("three questions are left", cards("#asks", 3))?
 
     b.step("Answer with a suggestion and with words, and dismiss one")?
-    b.go("/asks")?
+    navigation_questions(mut b)?
     b.look("questions")?
     b.pick("asks.option", "Blue", .Sends("/pick/"))?
     b.gone("Which color do you like?", "#asklist")?
     b.fill("asks.text", "The one with feathers")?
     b.click_for("asks.send", .Sends("/answer"))?
     b.wait_for("one question is left", cards("#asklist", 1))?
-    b.see("Questions 1", "side.asks")?
+    b.wait_for("Cup still asks a question", "[...document.querySelectorAll('#side .place')].some(e=>e.innerText.includes('Cup') && e.querySelector('[title=\"Asks you something\"], [aria-label=\"Asks you something\"]'))")?
     b.click_for("asks.thread", .Page("/t/th_"))?
-    b.go("/asks")?
+    navigation_questions(mut b)?
     b.click_for("asks.dismiss", .Text("Nothing needs you"))?
 
     b.step("The bot made itself a routine, and a person moves and deletes it")?

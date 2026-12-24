@@ -4,10 +4,14 @@ namespace journey
 
 pub fn turns_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.enter(w)?
-    turn_makes_room(mut b, w)?
-    turn_workflow(mut b, w)?
-    turn_documents(mut b, w)?
-    turn_limits(mut b, mut w)?
+    b.end_feature(try turn_makes_room(mut b, w))
+    b.feature("Claude workflows")
+    b.end_feature(try turn_workflow(mut b, w))
+    b.feature("Documents and recordings")
+    b.end_feature(try turn_documents(mut b, w))
+    b.feature("Step limits")
+    b.end_feature(try turn_limits(mut b, mut w))
+    b.feature("Provider errors")
     turn_errors(mut b, mut w)?
 }
 
@@ -17,14 +21,14 @@ fn turn_says(mut b: Browser, what: str, text: str, seconds: u64 = 90) needs { Dr
 }
 /// A thread as a member of a party has one, with this model. People start none themselves.
 fn turn_begin(mut b: Browser, w: World, model: str, text: str) needs { Drive } fails { Fault } {
-    let _ = composer_thread(mut b, w, text, "&model=$model")?
+    let _ = b.start_thread(w, "-", text, model)?
 }
 
 priv fn turn_makes_room(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A message to a running turn moves its command to the background")?
     let haiku = "claude/${w.model(.Claude)?}"
     turn_begin(mut b, w, haiku, "Run the command `sleep 151; echo slow` with the Bash tool in the foreground, then reply only: done.")?
-    provider_wait(mut b, "the command runs", "document.querySelector('#turns').textContent.includes('sleep 151')", 60)?
+    provider_wait(mut b, "the command runs", "[...document.querySelectorAll('#turns [data-c=\"item.command\"]')].some(e=>e.textContent.includes('sleep 151'))", 60)?
     // Claude Code can free a command some seconds after it began.
     nap(5000)
     let begun = ticks()
@@ -124,25 +128,25 @@ priv fn turn_documents(mut b: Browser, w: World) needs { Drive } fails { Fault }
         cd x; python3 -I -c "import zipfile,os; z=zipfile.ZipFile('../third.docx','w'); [z.write(os.path.join(d,f),os.path.relpath(os.path.join(d,f),'.')) for d,_,fs in os.walk('.') for f in fs]; z.close()"
         """, "the files cannot be made")?
     turn_pdf("$place/first.pdf", "The first word is marzipan.")?
-    b.open("${w.origin}/?model=$haiku")?
+    begin_ready(mut b, w, "-", haiku)?
     b.attach("composer.attach", ["$place/first.pdf", "$place/second.txt", "$place/third.docx"])?
     b.see("third.docx", "#composer")?
     // Without a tool the model knows only what came with the message.
     b.fill("composer.text", "Use no tools at all. Each of the three files names one word. Reply with only these three words.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     for word in ["marzipan", "walnut", "juniper"] { turn_says(mut b, "the word $word of its file", word)? }
     b.gone("Stop", "#head")?
     if b.read("String(document.querySelectorAll('#turns [data-c=\"item.command\"], #turns [data-c=\"item.tool\"]').length)")? != "0" { fail Fault.Wrong("The model opened the files with a tool, so nothing says that they came with the message") }
 
     b.step("A recording reaches Antigravity as sound")?
     let gemini = "antigravity/${w.model(.Antigravity)?}"
-    b.open("${w.origin}/?model=$gemini")?
+    begin_ready(mut b, w, "-", gemini)?
     for (name, rises, word) in [("first.wav", false, "falling"), ("other.wav", true, "rising")] {
         turn_tone("$place/$name", rises)?
         b.attach("composer.attach", ["$place/$name"])?
         b.see(name, "#composer")?
         b.fill("composer.text", "Use no tools. Listen to the recording $name of one tone. Does its pitch rise, fall or stay the same? Reply with only one word: rising, falling or steady.")?
-        b.click_for("composer.send", if rises { .Sends("/say") } else { .Page("/t/th_") })?
+        b.click_for("composer.send", .Sends("/say"))?
         turn_says(mut b, "how the tone goes", word)?
         b.gone("Stop", "#head")?
     }

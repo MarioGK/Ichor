@@ -370,11 +370,7 @@ priv fn connection_turns(mut b: Browser, w: World, base: str) needs { Drive } fa
     b.open("${w.origin}/settings/servers")?
     b.patience_ms = CONNECTION_MS
     b.wait_for("a work server offers a model", "document.querySelector('#fleet .offer .dot.good')")?
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", TOOLS_ORDER)?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let thread = b.where()?
+    let id = b.start_thread(w, "-", TOOLS_ORDER, model)?
     b.see("The sum is 42.", "#turns")?
     b.see("Lisbon has sun, key of ${WEATHER_KEY.len()}, turn token hidden.", "#turns")?
     b.proves("t3.mcp.add-command")
@@ -385,26 +381,25 @@ priv fn connection_turns(mut b: Browser, w: World, base: str) needs { Drive } fa
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     open_work(mut b)?
     b.wait_for("the picture of one server, and the letter of the one without a picture", "document.querySelector('[data-c=\"item.tool\"] .server-logo')?.naturalWidth > 0 && [...document.querySelectorAll('[data-c=\"item.tool\"] .server-sign')].some(e => e.innerText === 'W')")?
-    b.wait_for("every call has the icon of its kind or its server", "[...document.querySelectorAll('.turn-work-body [data-c=\"item.tool\"], .turn-work-body [data-c=\"item.command\"]')].every(e => e.querySelector('svg, img, .server-sign'))")?
+    b.wait_for("every call has the icon of its kind or its server", "(rows=>rows.length >= 2 && rows.every(e => e.querySelector('svg, img, .server-sign')))([...document.querySelectorAll('.turn-work-body [data-c=\"item.tool\"], .turn-work-body [data-c=\"item.command\"]')])")?
     b.proves("t3.tool.icons")
     b.pick("item.tool", "verything", .Any)?
     b.wait_for("the long result was cut", "document.querySelector('#turns').textContent.includes('Cut here.')")?
 
     b.step("The skill is outside of the folder of the thread, and gone after the turn")?
-    let id = thread.split("/t/")[1].clone()
     if (std.sys.Fs.list("${w.folder}/workers/data/scratch/$id") ?? []).len() > 0 { fail Fault.Wrong("something was left in the folder of the thread") }
     if std.sys.Fs.exists("${w.folder}/workers/data/skills/threads/$id") ?? false { fail Fault.Wrong("the skills of the turn are still there") }
 
-    b.step("A bot proposes a server and one of its own skills")?
-    let bot_model = mcp_bot_model(w)?
-    let _ = b.call_god(w, "Finder", "Finds tools for a test. It does exactly what a message asks, and writes the files that it is told to write.", bot_model)?
-    b.wait_for("the bot finished or reached its limit", "!document.querySelector('[data-c=\"thread.stop\"]') || document.body.innerText.includes('has reached its limit')")?
-    if b.sees("has reached its limit")? { fail Fault.Missing("The bot server's $bot_model account reached its limit.") }
-    b.wait_for("the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.open(w.god_page("Finder")?)?
-    b.choose("bot.where", "new")?
-    b.fill("bot.text", "Do this in order, then end your turn. 1. Write the file skills/greet/SKILL.md with exactly this text:\n---\nname: greet\ndescription: Use this to greet somebody.\n---\n\nSay hello.\n\n2. Call the tool `list_tools_and_skills`. 3. Call `propose_mcp_server` with the name `books`, the why `It finds books`, and the url `https://books.example.com/mcp`. 4. Call `propose_skill` with the folder `skills/greet` and the why `It is friendly`. Answer every later message only with OK, without any tool.")?
-    b.click_for("bot.send", .Page("/t/th_"))?
+    b.step("A God proposes a server and one of its own skills")?
+    // Claude keeps the exact model conversation on the test server, including the tool results.
+    let chat = b.call_god(w, "Finder", "Propose tools and skills on request. Find their schemas with t3_tool_search and use tool_call. Answer each note with edit_board.", "claude/${w.model(.Claude)?}")?
+    let home = w.god_page("Finder")?
+    for name in ["greet", "part"] {
+        write_file(mut b, home, "skills/$name/SKILL.md", "---\nname: $name\ndescription: Use this to $name.\n---\n\nSay $name.\n")?
+    }
+    b.open(chat)?
+    b.fill("composer.text", "This is a request for two proposals, no quest. Call list_tools_and_skills. Call propose_mcp_server with name books, why It finds books, and url https://books.example.com/mcp. Call propose_skill with folder skills/greet and why It is friendly. The files already exist. Answer this note with edit_board.")?
+    b.click_for("composer.send", .Sends("/say"))?
     b.see("May I add the MCP server books at https://books.example.com/mcp", "#asks")?
     b.see("May I add the skill greet", "#asks")?
 
@@ -421,14 +416,14 @@ priv fn connection_turns(mut b: Browser, w: World, base: str) needs { Drive } fa
     b.look("connection-proposed")?
     b.click_for("connection.decline", .Text("MCP servers give the models more tools."))?
     b.gone("books", "#connectionlist")?
-    b.go("/asks")?
+    navigation_questions(mut b)?
     b.see("Nothing needs you")?
 
     b.step("Ask again, take the server and refuse the skill")?
-    b.open(w.god_page("Finder")?)?
-    b.choose("bot.where", "new")?
-    b.fill("bot.text", "Do this in order, then end your turn. 1. Copy the folder skills/greet to skills/part and write `part` as the name in its SKILL.md. 2. Call `propose_mcp_server` with the name `maps`, the why `It finds places`, url `$base/key/mcp` and headers [\"X-Api-Key: $${MAPS_KEY}\"]. 3. Call `propose_skill` with the folder `skills/part` and the why `It says goodbye`. 4. Call ask_secret with name MAPS_KEY and reason 'For maps'. Answer every later message only with OK, without any tool.")?
-    b.click_for("bot.send", .Page("/t/th_"))?
+    b.open(chat)?
+    queue_quiet(mut b)?
+    b.fill("composer.text", "Make two proposals, no quest. Call propose_mcp_server with name maps, why It finds places, url $base/key/mcp and headers [\"X-Api-Key: $${MAPS_KEY}\"]. Call propose_skill with the existing folder skills/part and why It says goodbye. Call ask_secret with name MAPS_KEY and reason For maps. Answer this note with edit_board.")?
+    b.click_for("composer.send", .Sends("/say"))?
     b.see("May I add the MCP server maps", "#asks")?
     b.see("May I add the skill part", "#asks")?
     let talk = b.where()?
@@ -441,7 +436,18 @@ priv fn connection_turns(mut b: Browser, w: World, base: str) needs { Drive } fa
     b.click_for("connection.accept", .Gone("proposes it"))?
     b.see("Adds two whole numbers", "#connection")?
     b.open(talk)?
+    queue_quiet(mut b)?
     b.wait_for("no key in the conversation", "!document.documentElement.outerHTML.includes('$MCP_KEY')")?
+    if !w.places_with(MCP_KEY)?.is_empty() { fail Fault.Wrong("The MCP key reached a stored record or log.") }
+    let seen = move_shell(w, "${w.folder}/bots", """
+        python3 -I - <<'PY'
+        import pathlib
+        sessions = [p.read_bytes() for p in pathlib.Path('.claude/projects').rglob('*.jsonl')]
+        assert any(b'MAPS_KEY is set,' in s and b'propose_mcp_server' in s for s in sessions)
+        print('leaked' if any(b'$MCP_KEY' in s for s in sessions) else 'private')
+        PY
+        """)?
+    if seen != "private" { fail Fault.Wrong("The MCP key reached a provider conversation.") }
     b.proves("t3.mcp.propose")
     b.open("${w.origin}/settings/skills")?
     b.pick("skills.open", "part", .Page("/settings/skills/sk_"))?
