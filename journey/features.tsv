@@ -697,7 +697,7 @@ t3.composer.task-items	proven	Task items in the draft	'- [ ] ' makes a checkbox 
 t3.composer.typing-focus	proven	Typing anywhere goes to the composer	A letter typed or a paste made with nothing focused goes to the composer, unless a dialog, menu, terminal or other field is open.
 t3.composer.typing-guard	proven	Approvals do not steal typing	A request that arrives within 1.5 seconds of typing waits, so that a key meant for the draft does not answer it.
 t3.composer.undo	proven	Undo that knows chips and drafts	Undo and redo group typing, pasting and dictation separately, bring removed chips and their context back, and still work after leaving the thread and coming back.
-t3.connection.app-offline-banner	proven	Say that the app is offline	When the client itself cannot reach the server, the page says so with Retry now or Reload, and tells whether the device has no network.
+t3.connection.app-offline-banner	open	Say that the app is offline	When the client itself cannot reach the server, the page says so with Retry now or Reload, and tells whether the device has no network.
 t3.connection.boot-error	open	Page for a failed start	If the app cannot start it shows what went wrong, offline or not, Reload, Copy error details, a warning that details may have file names, the triage command and a link to report a bug.
 t3.connection.client-cache-clear	dropped	Clear cached data of a device	Client Storage lists the cached size for each environment and clears one or all without touching connections, sign-in or settings.
 t3.connection.crash-page	open	Error page inside the app	A broken view shows Something went wrong with Try again, Reload app and Copy error; an unknown address shows Page not found with Go home.
