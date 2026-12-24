@@ -105,7 +105,10 @@ priv fn look_brand_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.step("Crimson everywhere, on black and on white, and what went wrong has a sign of its own")?
     look_brand_pages(mut b, w)?
     b.open("${w.origin}/settings/look")?
-    b.wait_for("what failed is a triangle in the menu too", "getComputedStyle(document.querySelector('#side .dot.bad')).clipPath.startsWith('polygon')")?
+    b.wait_for("a question is a diamond in the menu", "getComputedStyle(document.querySelector('#side .dot.ask')).rotate === '45deg'")?
+    b.open("${w.origin}/t/$LOOK_THREAD?panel=details")?
+    b.wait_for("what failed is a triangle", "(e => e && getComputedStyle(e).clipPath.startsWith('polygon'))(document.querySelector('#details .dot.bad'))")?
+    b.open("${w.origin}/settings/look")?
     token_is(mut b, "accent", "#ff4d5e")?
     for mode in ["Dark", "Light"] {
         if b.value("look.mode")? != std.text.lower(mode) { b.choose("look.mode", mode)? }
@@ -510,13 +513,14 @@ priv fn look_ground(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.open("about:blank")?
     w.stop_brain()?
     let now = brain.now()
-    // A room that failed has its state in the menu.
+    // One that failed belongs to it, and another one asks something, which the menu shows at its workspace.
     w.write_threads([
         brain.Thread { id: LOOK_THREAD, title: "Settings", named: true, host: "ho_workers", created: now, updated: now }
-        brain.Thread { id: "th_0190eeeeeeee0000000001", title: "Harbour watch", named: true, host: "ho_workers", state: .Failed, unread: true, created: now, updated: now }
+        brain.Thread { id: "th_0190eeeeeeee0000000001", title: "Harbour watch", named: true, host: "ho_workers", parent: LOOK_THREAD, state: .Failed, unread: true, created: now, updated: now }
+        brain.Thread { id: "th_0190eeeeeeee0000000002", title: "Lamp oil", named: true, host: "ho_workers", created: now, updated: now }
     ])?
-    let rooms: Vec<brain.Room> = [brain.Room { id: "th_0190eeeeeeee0000000001", group: true }]
-    w.write_rows(rooms)?
+    let asks: Vec<brain.Ask> = [brain.Ask { id: "as_0190eeeeeeee00000001", thread: "th_0190eeeeeeee0000000002", question: "Which oil?", options: ["Olive", "Rape"], at: now }]
+    w.write_rows(asks)?
     let at = now - 3 * 86_400_000
     w.write_items([
         brain.Item { id: "it_0190bbbbbbbb0000000001", thread: LOOK_THREAD, turn: "tu_look1", n: 1, author: .Person, from: "nobody", text: "Threads", at },
@@ -716,18 +720,10 @@ priv fn look_region_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.proves("t3.language.formats")
 }
 
-/// A thread remembers its model, so it is only chosen when it is another one.
-priv fn take_model(mut b: Browser, model: str) needs { Drive } fails { Fault } {
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-}
-
 priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A model changes the look when a person asks for it")?
     let model = "claude/${w.model(.Claude)?}"
-    b.open("${w.origin}/t/$LOOK_THREAD")?
-    take_model(mut b, model)?
-    b.fill("composer.text", "Give Ichor itself a new look. First call the tool read_look. Then call the tool set_look once with file set to this JSON and mode set to dark: {\"name\":\"Lagoon\",\"dark\":{\"page\":\"#002b36\",\"accent\":\"#2aa198\"}}. Then answer with the word done.")?
-    b.click_for("composer.send", .Sends("/say"))?
+    let _ = b.start_thread(w, "-", "Give Ichor itself a new look. First call the tool read_look. Then call the tool set_look once with file set to this JSON and mode set to dark: {\"name\":\"Lagoon\",\"dark\":{\"page\":\"#002b36\",\"accent\":\"#2aa198\"}}. Then answer with the word done.", model)?
     b.patience_ms = 180_000
     token_is(mut b, "bg", "#002b36")?
     b.patience_ms = 15_000
@@ -737,22 +733,20 @@ priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     token_is(mut b, "bg", "#000000")?
     b.proves("t3.appearance.theme-agent")
 
-    b.step("The effort of the model as bars")?
-    b.open("${w.origin}/t/$LOOK_THREAD")?
-    take_model(mut b, model)?
-    if b.value("composer.effort")? != "high" { b.choose("composer.effort", "High")? }
-    b.wait_for("a word usually", "document.querySelector('[data-c=\"composer.effort\"]').innerText.includes('High')")?
+    b.step("The level of the model as bars")?
+    let chat = b.call_god(w, "Harbour", "Keep the harbour tidy.", model, "high")?
+    b.wait_for("a word usually", "document.querySelector('.picker-model .picker-level').innerText === 'High' && !document.querySelector('.picker-model rect')")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.effort", "As bars")?
     look_kept(mut b)?
-    b.open("${w.origin}/t/$LOOK_THREAD")?
-    take_model(mut b, model)?
-    if b.value("composer.effort")? != "high" { b.choose("composer.effort", "High")? }
-    b.wait_for("as many bars as the effort has steps", "(m => m.querySelectorAll('rect').length === [...document.querySelectorAll('#effort-picker [data-c=\"picker.effort\"]')].filter(b=>!['none','ultra','persistent','max'].includes(b.value)).length && m.querySelector('rect[opacity=\"1\"]') && !m.innerText.includes('High'))(document.querySelector('[data-c=\"composer.effort\"]'))")?
+    b.open(chat)?
+    b.wait_for("as many bars as the model has levels, filled up to the chosen one", "(all => { const m = document.querySelector('.picker-model'), bars = [...m.querySelectorAll('.picker-level rect')]; return all.length > 1 && bars.length === all.length && bars.filter(r => r.classList.contains('on')).length === all.indexOf('high') + 1 && !m.querySelector('.picker-level').innerText.trim() && m.title.includes('High') })(JSON.parse([...document.querySelectorAll('[data-c=\"picker.row\"]')].find(r => r.value === '$model').dataset.efforts))")?
     b.look("look-effort")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.effort", "As a word")?
     look_kept(mut b)?
+    b.open(chat)?
+    b.wait_for("the word again", "document.querySelector('.picker-model .picker-level').innerText === 'High'")?
     b.proves("t3.appearance.effort-display")
 }
 

@@ -34,6 +34,20 @@
 
   const rowOf = key => rows().find(r => r.value === key)
   const chosen = () => rowOf(field('model').value)
+  function bars(at, all) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('viewBox', `0 0 ${all * 5 - 1} 14`)
+    svg.setAttribute('class', 'effort-bars')
+    svg.setAttribute('aria-hidden', 'true')
+    for (let i = 0; i < all; i++) {
+      const bar = document.createElementNS(svg.namespaceURI, 'rect'), high = 4 + 10 * i / Math.max(all - 1, 1)
+      for (const [name, value] of Object.entries({ x: i * 5, y: 14 - high, width: 4, height: high })) bar.setAttribute(name, value)
+      if (i <= at) bar.setAttribute('class', 'on')
+      svg.append(bar)
+    }
+    return svg
+  }
+  addEventListener('ichor-look', () => { if (box()) show() })
   function show() {
     const row = chosen(), button = part('.picker-model')
     if (!row) return
@@ -42,7 +56,10 @@
     if (!offered.includes(effort.value)) effort.value = ''
     button.value = field('model').value
     button.dataset.effort = effort.value
-    button.querySelector('.picker-level').textContent = label(effort.value)
+    const level = button.querySelector('.picker-level'), at = offered.indexOf(effort.value)
+    // As bars when somebody wants that, see `look.effort`. Without a chosen level there is only the word.
+    if (document.documentElement.dataset.effort === 'bars' && at >= 0) level.replaceChildren(bars(at, offered.length))
+    else level.textContent = label(effort.value)
     button.title = `${row.dataset.name} · ${label(effort.value)} (Ctrl+Shift+M)`
     choices.parentElement.hidden = !offered.length
     choices.replaceChildren(...['', ...offered].map(level => {

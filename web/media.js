@@ -1607,14 +1607,14 @@
         '--border': pick('--line'),
         '--input': pick('--line-strong'),
         '--ring': pick('--accent'),
-        '--primary': pick('--accent'),
+        '--primary': pick('--accent-deep'),
         '--primary-foreground': pick('--accent-ink'),
         '--accent': pick('--accent'),
-        '--accent-foreground': pick('--accent-ink'),
+        '--accent-foreground': pick('--bg'),
         '--destructive': pick('--bad'),
         '--warning': pick('--ask'),
         '--success': pick('--good'),
-        '--info': pick('--accent'),
+        '--info': pick('--sky'),
         '--code-background': pick('--code-bg'),
         '--code-foreground': pick('--code-text'),
       },
@@ -1630,6 +1630,10 @@
 
   new MutationObserver(pushThemeToAllFrames).observe(document.documentElement, { attributes: true, attributeFilter: ['data-mode', 'style', 'class'] })
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', pushThemeToAllFrames)
+  addEventListener('ichor-look', pushThemeToAllFrames)
+  // A page that was ready before this script listened hears it now, and every other one when it has loaded.
+  pushThemeToAllFrames()
+  document.addEventListener('load', e => { if (e.target.matches?.('iframe[data-ichor-frame]')) pushThemeToFrame(e.target) }, true)
 
   addEventListener('message', event => {
     if (event.origin !== 'null' || !event.data) return
