@@ -84,14 +84,13 @@ priv fn turn_pdf(path: str, line: str) needs { Drive } fails { Fault } {
     std.sys.write_text(path, out) catch { e => fail Fault.Wrong("cannot write $path: $e") }
 }
 
-/// A recording with three beeps and silence between them, as WAV.
-priv fn turn_beeps(path: str) needs { Drive } fails { Fault } {
+/// A recording of three seconds with one tone that rises from 300 to 1800 Hz, or falls, as WAV.
+priv fn turn_tone(path: str, rises: bool) needs { Drive } fails { Fault } {
     let sound = std.bytes.Bytes.new()
-    for i in 0..4 {
-        for _ in 0..9600 { sound.push_u16_le(0) }
-        if i == 3 { break }
-        // A square wave of about 890 Hz.
-        for n in 0..6400 { sound.push_u16_le(if n / 9 % 2 == 0 { 9000 } else { 56536 }) }
+    let phase: u64 = 0
+    for n in 0..48000 {
+        phase = (phase + (if rises { 300 + n / 32 } else { 1800 - n / 32 })) % 16000
+        sound.push_u16_le(if phase < 8000 { 9000 } else { 56536 })
     }
     let size = sound.len().to_u32()
     let out = std.bytes.Bytes.new()
@@ -136,14 +135,16 @@ priv fn turn_documents(mut b: Browser, w: World) needs { Drive } fails { Fault }
 
     b.step("A recording reaches Antigravity as sound")?
     let gemini = "antigravity/${w.model(.Antigravity)?}"
-    turn_beeps("$place/beeps.wav")?
     b.open("${w.origin}/?model=$gemini")?
-    b.attach("composer.attach", ["$place/beeps.wav"])?
-    b.see("beeps.wav", "#composer")?
-    b.fill("composer.text", "Use no tools. Listen to the attached recording. How many separate beeps are in it? Reply with only the number as a word.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    turn_says(mut b, "the number of beeps", "three")?
-    b.gone("Stop", "#head")?
+    for (name, rises, word) in [("first.wav", false, "falling"), ("other.wav", true, "rising")] {
+        turn_tone("$place/$name", rises)?
+        b.attach("composer.attach", ["$place/$name"])?
+        b.see(name, "#composer")?
+        b.fill("composer.text", "Use no tools. Listen to the recording $name of one tone. Does its pitch rise, fall or stay the same? Reply with only one word: rising, falling or steady.")?
+        b.click_for("composer.send", if rises { .Sends("/say") } else { .Page("/t/th_") })?
+        turn_says(mut b, "how the tone goes", word)?
+        b.gone("Stop", "#head")?
+    }
     b.proves("t3.providers.attachments")
 }
 

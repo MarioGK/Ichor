@@ -19,6 +19,8 @@ pub struct Programs { pub list: Vec<wire.Program> = [], pub mark: str = "none", 
     pub background: Background = Background {},
     /// Whether the first look at the programs is still to come or goes on, and programs of which nothing is known yet.
     pub looks: bool = true, pub unknown: Vec<str> = [],
+    /// The OpenCode server is at another address now, or has another password, so it has to be asked again.
+    pub moved: bool = false,
     /// What a person stopped, and the newest version of each provider with the time when somebody said so.
     pub cancelled: Set<str> = Set.new(), pub newest: Map<str, (str, u64)> = Map.new(),
 }
@@ -344,6 +346,7 @@ pub fn Crew.keep_programs(c: Crew, list: Vec<wire.Program>, mark: str, choices: 
     c.programs.with { mut p =>
         p.list = list.clone()
         p.mark = mark.clone()
+        if opencode_place(p.choices) != opencode_place(choices) { p.moved = true }
         p.choices = choices.clone()
         p.due = true
     }
@@ -374,9 +377,18 @@ pub fn tend_programs(crew: Crew) needs { Outbox, std.sys.Fs, std.sys.Process, st
             continue
         }
         // The newest versions come over the network, so the first greeting does not wait for them.
-        let own = crew.offers.with({ mut o => o.clone() })
+        let moved = crew.programs.with({ mut p => std.mem.replace(mut p.moved, false) })
+        let own = if moved { offers(crew.setup.env, opencode_place(crew.programs.with({ mut p => p.choices.clone() }))) } else { crew.offers.with({ mut o => o.clone() }) }
+        // The answer of a server is news at once, and the versions take longer.
+        if moved {
+            crew.offers.with { mut o => o = own.clone() }
+            crew.programs.with { mut p => p.news = true }
+        }
         for i in 0..own.len() { add_versions(crew, mut own[i]) }
-        crew.offers.with { mut o => o = own.clone() }
+        // Somebody else can have looked again in the meantime, and knows better.
+        crew.offers.with { mut now =>
+            for o in mut now { for x in own { if x.provider == o.provider && x.at == o.at { o = x.clone() } } }
+        }
         look_at_programs(crew)
         last = wall_ms()
         continue

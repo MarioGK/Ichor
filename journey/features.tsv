@@ -286,7 +286,7 @@ old.providers.api-keys	open	API keys of five model services	Key with link to whe
 old.providers.balance	open	Choose how accounts share the work	By quota, in turn, or fill the first; with priority and weight 1 to 100 for each account.
 old.providers.claude	open	Sign in to Claude	Opens the page of Claude; the code goes back into Noe.
 old.providers.codex	open	Sign in to Codex	Device code of OpenAI shown with copy and link; several accounts.
-old.providers.custom-endpoint	open	Own endpoint that speaks like OpenAI	Address, optional key, model names, Responses or Chat Completions.
+old.providers.custom-endpoint	proven	Own endpoint that speaks like OpenAI	Address, optional key, model names, Responses or Chat Completions.
 old.providers.defaults	proven	Default models for three uses	One for bots, one for coding, one for summaries.
 old.providers.edit	open	Rename, pause and delete an account	Display name, on or off, delete after a question.
 old.providers.fallback	open	Go on with another provider	When a provider fails, the default of the workspace takes over.
@@ -1336,7 +1336,7 @@ t3.providers.auto-update	open	Update CLIs by themselves	Setting (off): installs 
 t3.providers.background-work	open	Show and stop background work	Shells, monitors and helpers that go on after a turn are listed with title, time and state, with a Stop; the thread stays Working while the agent waits for them.
 t3.providers.claude	proven	Claude Code	Runs the installed claude with its login, settings, skills and plugins: text, thinking, tools, edits with patches, images, resume, fork, steer, limits, subagents, workflows.
 t3.providers.claude-chrome	open	Claude in Chrome	When the extension is in a Chromium profile on the machine, Claude sessions start with it and can use the person's own browser; --no-chrome turns it off.
-t3.providers.claude-workflows	open	Show and stop a Claude workflow	Workflows of Claude show as a group with phases and agents; Stop ends only the workflow.
+t3.providers.claude-workflows	proven	Show and stop a Claude workflow	Workflows of Claude show as a group with phases and agents; Stop ends only the workflow.
 t3.providers.codex	open	Codex	Runs codex app-server: text, reasoning, plan, commands, file changes, web search, MCP, images, resume, fork, steer.
 t3.providers.force-stop	proven	Force stop a hanging turn	When Stop has no effect a Force stop kills the process of the agent.
 t3.providers.fx	open	fx	Runs fx (0.0.13+) with its backends as headings in the picker, effort, skills, own MCP file, read-only helpers.
@@ -1349,7 +1349,7 @@ t3.providers.kiro	open	Kiro	Runs kiro-cli (V3) with its models, reasoning, custo
 t3.providers.load-balancing	open	Choose the machine for new threads	New threads go to the machine with the most room when balancing is on; each machine is set to Prefer, Normal, Less often or Manual only (weight 0 to 100). Machines that are often offline come last.
 t3.providers.muse	open	Muse Code	Runs muse with its login or META_API_KEY per instance; models from the host, Supervised, Auto and Full access; fork as text, no rewind.
 t3.providers.native-subagents	open	Show the provider's own subagents	Helpers that Claude, Codex, Antigravity, Grok Build, fx or Pi start appear as read-only child threads with name, model, state, time, steps and result, in a tab at the side; the parent can be written to.
-t3.providers.opencode	open	OpenCode	Runs a private OpenCode server per machine (1.14.19+ and 2.0.18+), with models of all its services.
+t3.providers.opencode	proven	OpenCode	Runs a private OpenCode server per machine (1.14.19+ and 2.0.18+), with models of all its services.
 t3.providers.opencode-external	open	OpenCode server at an address	Server URL and password use a running OpenCode server; T3 can update and restart it when it is a local service.
 t3.providers.pi	proven	Pi	Runs pi (0.84.3+) with its models, thinking levels, speed, skills, extensions with their dialogs and status text, and native sessions.
 t3.providers.probe-timeouts	open	Longer time for provider checks	T3CODE_<PROVIDER>_PROBE_TIMEOUT_MS raises the limit of the readiness check for a slow machine.

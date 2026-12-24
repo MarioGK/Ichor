@@ -134,6 +134,7 @@ priv fn acp_services_steps(mut b: Browser, mut w: World) needs { Drive } fails {
     b.see("Kept: x-api-key.", ".acp-service")?
     provider_wait(mut b, "the agent to be ready again", "document.querySelector('#provider .badge').innerText === 'Ready'", 90)?
     // The headers are still there after a restart, and nobody can read them.
+    b.open("about:blank")?
     w.restart_brain()?
     provider_open(mut b, w, "Work server", "Routed agent")?
     if b.read("document.documentElement.outerHTML")?.contains(key) { fail Fault.Wrong("The page shows the header") }
