@@ -22,7 +22,7 @@ pub fn World.task_quota(mut w: World, turn: Turn, until: u64) -> bool needs { Ch
 
 /// Called before picking a host. True when the caller must re-read the thread on the next dispatch.
 pub fn World.route_task(mut w: World, t: Thread, turn: Turn) -> bool needs { Change } {
-    if !w.runs_task(t) { return false }
+    if !w.runs_task(t) || w.pref(.Thread(t.id.clone()), "limits.skip") == turn.id { return false }
     let at = now()
     let host = if t.host.is_empty() { w.mission_host(t) ?? "" } else { t.host.clone() }
     let until = w.task_blocked_until(t, t.provider)
@@ -35,8 +35,8 @@ pub fn World.route_task(mut w: World, t: Thread, turn: Turn) -> bool needs { Cha
     }
     let limited = until > at
     let current = model_key(t.provider, t.model)
-    let choices = w.quest_models_on(t.workspace, host)
     if !limited && !w.pref(.Thread(t.id.clone()), "account.profile").is_empty() { return false }
+    let choices = w.quest_models_on(t.workspace, host)
     if !limited && w.project_refuses(t).is_empty() && choices.any({ m => m.provider == t.provider && (current.is_empty() || current == m.key) }) { return false }
     for m in choices {
         if limited && m.provider == t.provider { continue }
