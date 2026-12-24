@@ -63,12 +63,25 @@ pub fn World.give_portraits(mut w: World) needs { Change } {
     }
 }
 
-/// The portrait of a member for its quest. It is not stored: the same task always gets the same one.
-pub fn World.member_portrait(w: World, role: str, key: str) -> str {
-    let own = w.portraits.any({ p => p.kind.contains("member") })
+/// The portrait of a member for its quest. It is not stored: the place in the list comes from the quest and the number of the
+/// task, and from there it is the next one that fits the role and belongs to no leader. This runs with every drawing, so it
+/// makes one number and not one for each portrait.
+pub fn World.member_portrait(w: World, role: str, quest: str, n: u64) -> str {
+    let all = w.portraits.len()
+    if all == 0 { return "" }
+    let mark = sha256(quest)
+    let start = (mark.byte(0).to_u64() * 65_536 + mark.byte(1).to_u64() * 256 + mark.byte(2).to_u64() + n * 7) % all
     let taken: Set<str> = Set.new()
-    if !own { w.agents.rows.for_each({ _, a => let _ = taken.insert(a.face.clone()) }) }
-    w.portrait_url(w.portrait_for(role, key, { p => if own { p.kind.contains("member") } else { !taken.contains(p.id) } }))
+    w.agents.rows.for_each({ _, a => let _ = taken.insert(a.face.clone()) })
+    let words = std.text.lower(role).split(" ")
+    let other = ""
+    for i in 0..all {
+        let p = w.portraits[(start + i) % all].clone()
+        if taken.contains(p.id) { continue }
+        if words.any({ x => x.len() >= 4 && p.words.contains(x) }) { return w.portrait_url(p.id) }
+        if other.is_empty() { other = p.id.clone() }
+    }
+    w.portrait_url(other)
 }
 
 /// All portraits, to choose another one for a leader.

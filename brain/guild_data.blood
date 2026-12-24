@@ -62,7 +62,6 @@ priv fn quest_look(state: str) -> kit.QuestLook {
 priv fn World.guild_worker(w: World, t: Task, name: str) -> kit.GuildMember {
     let x = kit.GuildMember { name: name.clone(), role: if t.person { "Owner" } else if t.role.is_empty() { "Builder" } else { t.role.clone() }, task: t.title.clone() }
     if w.agents.find(t.agent) is .Some(a) { x.name = a.name.clone(); x.picture = w.portrait_url(a.face) }
-    if x.picture.is_empty() && !t.person { x.picture = w.member_portrait(x.role, t.id) }
     if w.threads.find(t.thread) is .Some(th) {
         x.model = model_key(th.provider, th.model)
         x.why = w.pref(.Thread(th.id.clone()), "quest.model.reason")
@@ -180,7 +179,7 @@ pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -
     }
 
     // The party: one for each task, and one judge for all of them, who built nothing.
-    let judged = kit.GuildMember { name: judge.clone(), role: "Judge", line: "Tries to break what is ready", doing: .Waits, picture: w.member_portrait("judge scales verdict", m.id) }
+    let judged = kit.GuildMember { name: judge.clone(), role: "Judge", line: "Tries to break what is ready", doing: .Waits, picture: if parts > 0 { w.member_portrait("judge arbiter", m.id, 0) } else { "" } }
     let judges = false
     let heard: u64 = 0
     for t in tasks {
@@ -188,6 +187,8 @@ pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -
         let picture = judged.picture.clone()
         if !t.integration {
             let x = w.guild_worker(t, if t.person { "You" } else { name })
+            // A row of the board shows only the leader.
+            if parts > 0 && x.picture.is_empty() && !t.person { x.picture = w.member_portrait(x.role, m.id, t.n) }
             name = x.name.clone()
             picture = x.picture.clone()
             // The news is what somebody wrote or did last.
