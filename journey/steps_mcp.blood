@@ -66,6 +66,9 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     b.feature("Project and machine skills")
     let inventory = try mcp_project_inventory(mut b, w, base)
     b.end_feature(move inventory)
+    b.feature("Interrupted tools")
+    let interrupted = try mcp_crash(mut b, mut w)
+    b.end_feature(move interrupted)
     b.feature("Provider settings in live turns")
     let provider = try mcp_provider_turns(mut b, w)
     b.end_feature(move provider)
@@ -86,9 +89,6 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     let access = try mcp_command_access(mut b, mut w)
     b.end_feature(move access)
     b.cookie(w.origin, "noe_session", w.cookie)?
-    b.feature("Interrupted tools")
-    let interrupted = try mcp_crash(mut b, mut w)
-    b.end_feature(move interrupted)
     b.feature("Bot tools")
     let bot = try mcp_bot_steps(mut b, w)
     b.end_feature(move bot)
@@ -102,7 +102,8 @@ priv fn mcp_bot_say(mut b: Browser, words: str, answer: str) needs { Drive } fai
     b.patience_ms = 120_000
     b.fill("composer.text", "Use only the Noe MCP tools. If a tool isn't listed, use t3_tool_search to find it and tool_call to invoke it. $words Then reply with only $answer.")?
     b.click_for("composer.send", .Sends("/say"))?
-    b.wait_for("the bot finishes", "document.body.innerText.includes('has reached its limit') || ([...document.querySelectorAll('#turns .it .md')].some(el=>el.innerText.trim()==='$answer') && !document.querySelector('[data-c=\"thread.stop\"]'))")?
+    b.wait_for("the bot finishes", "document.body.innerText.includes('has reached its limit') || $MCP_EXPIRED || ([...document.querySelectorAll('#turns .it .md')].some(el=>el.innerText.trim()==='$answer') && !document.querySelector('[data-c=\"thread.stop\"]'))")?
+    mcp_account(mut b)?
     if b.sees("has reached its limit")? { fail Fault.Missing("The approved bot model reached its limit") }
     b.patience_ms = 10_000
 }
@@ -235,8 +236,15 @@ priv fn mcp_long_skill(mut b: Browser, w: World, home: str) needs { Drive } fail
     b.proves("old.tools.skills")
 }
 
+priv const MCP_EXPIRED: str = "(document.querySelector('.sign-in-note')?.innerText.includes('needs a new sign-in') || [...document.querySelectorAll('#turns .it')].at(-1)?.innerText.includes('oauth2: token expired and refresh token is not set'))"
+
+priv fn mcp_account(mut b: Browser) needs { Drive } fails { Fault } {
+    if b.read("$MCP_EXPIRED ? 'expired' : ''")? == "expired" { fail Fault.Missing("The test agent's copied sign-in expired during this turn.") }
+}
+
 priv fn mcp_tool_result(mut b: Browser, word: str) needs { Drive } fails { Fault } {
-    b.wait_for("the tool returned $word", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes(${std.json.encode(word)}))")?
+    b.wait_for("the tool returned $word", "$MCP_EXPIRED || [...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes(${std.json.encode(word)}))")?
+    mcp_account(mut b)?
 }
 
 priv fn mcp_worker_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -368,7 +376,7 @@ priv fn mcp_crash(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.see("The result of these interrupted actions is unknown:", "#turns")?
     b.see("run_command", "#turns .note")?
     b.see("The model goes on where it stopped.")?
-    b.see("UNKNOWN", "#turns .it .md")?
+    tool_response(mut b, "UNKNOWN")?
     b.wait_for("the resumed turn finished", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     if (std.sys.Fs.read_text(file) ?? "").trim() != "lime" { fail Fault.Wrong("The interrupted action ran twice") }
     b.proves("old.tools.repeat-guard")
@@ -597,7 +605,7 @@ priv fn mcp_program_steps(mut b: Browser, mut w: World, model: str, dismissed: b
     tools_model(mut b, model)?
     b.fill("composer.text", "Call t3_tool_search to find the tool for 'Select a basket'. Do not call that tool. Answer only with its name and the name of the required input property in its schema.")?
     b.click_for("composer.send", .Page("/t/th_"))?
-    b.see("orchard__choose", "#turns .it .md")?
+    tool_response(mut b, "orchard__choose")?
     b.see("basket_id", "#turns .it .md")?
     mcp_tool_result(mut b, "basket_id")?
     b.wait_for("the search is finished", "!document.querySelector('[data-c=\"thread.stop\"]')")?
@@ -819,14 +827,17 @@ priv fn mcp_found(mut b: Browser, w: World, base: str) needs { Drive } fails { F
     b.fill("connection-edit.name", "found_renamed")?
     b.click("connection-edit.private_headers")?
     b.click_for("connection-edit.save", .Sends("/save"))?
+    b.wait_for("rename finished", "document.querySelector('[data-c=\"connection.edit\"]')?.closest('details').open === false")?
     b.see("found_renamed", "#connection")?
     b.see("Works", "#connection")?
     b.wait_for("key stays private after rename", "!document.documentElement.outerHTML.includes('$MCP_KEY') && document.querySelector('[data-c=\"connection-edit.headers\"]').value.includes('$${X_API_KEY}')")?
     b.proves("t3.mcp.secrets")
     b.step("Remove the imported server after checking the saved settings")?
-    b.open(b.where()?)?
+    b.click_for("connection.all", .Text("MCP servers give the models more tools."))?
+    b.pick("connections.open", "found_renamed", .Page("/settings/tools/co_"))?
     b.see("found_renamed", "#connection")?
     b.click_and_answer("connection.remove", true, .Text("MCP servers give the models more tools."))?
+    b.gone("found_renamed", "#connectionlist")?
     b.step("Provider skills and rules appear on the Skills page")?
     b.open("${w.origin}/settings/skills")?
     b.see("Count oranges in a basket")?
