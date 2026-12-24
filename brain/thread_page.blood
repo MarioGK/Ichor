@@ -23,8 +23,10 @@ priv fn World.composer(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: 
 }
 
 pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: str, project: str) {
+    let group = if thread.is_empty() && w.workspace_of_group(q.asked("group")) == .Some(q.workspace.clone()) { q.asked("group") } else { "" }
+    let slot = if group.is_empty() { project.clone() } else { group.clone() }
     kit.open(mut h, "form", [
-        ("class", "composer"), ("data-draft", "draft:$thread:$project"), ("id", "composer"), ("data-thread", thread.clone()), ("data-post", url.clone()),
+        ("class", "composer"), ("data-draft", "draft:$thread:$slot"), ("id", "composer"), ("data-thread", thread.clone()), ("data-post", url.clone()),
     ])
     h.raw("<div id=\"composer-notes\"></div>")
     let hint = if thread.is_empty() { "Describe the work, or ask something" } else { "Write a message" }
@@ -35,6 +37,13 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
     chip_signs(mut h)
     hidden(mut h, "way", "")
     hidden(mut h, "chips", "")
+    if w.thread_groups.find(group) is .Some(g) {
+        hidden(mut h, "group", group)
+        kit.div(mut h, "line small muted composer-group")
+        kit.icon(mut h, g.sign)
+        kit.elem(mut h, "span", [], "In the group ${g.name}")
+        kit.end(mut h)
+    }
     // The thread of a room has no folder and no model of its own.
     let room = w.is_room(thread)
     w.draw_draft_files(mut h, thread)
@@ -50,7 +59,7 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
         select(mut h, "composer.bot", "bot", "Bot", who, "")
         let places: Vec<(str, str)> = [("", "No project")]
         for p in w.projects.rows.values() { if !p.archived && p.workspace == workspace { places.push((p.id.clone(), p.name.clone())) } }
-        select(mut h, "composer.project", "project", "Project", places, "")
+        select(mut h, "composer.project", "project", "Project", places, w.project_of_group(group))
     }
     if !room {
         // The palette opens a new thread with a model.
@@ -106,6 +115,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     h.raw("<div id=\"move-box\"></div>")
     h.safe(w.draw_moving(id))
     h.safe(w.draw_queue(t))
+    h.safe(w.draw_stand(t))
     w.composer(mut h, q, id, "/t/$id/say")
     kit.end(mut h)
     w.room_dialog(mut h, id)
@@ -122,6 +132,7 @@ pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> nee
             h.safe(w.draw_head(t))
             // Dispatch marks the head dirty. Messages queued before dispatch can now be steered.
             h.safe(w.draw_queue(t))
+            h.safe(w.draw_stand(t))
             .Some(Drawn { topic: "thread:$id", html: h.finish() })
         }
         "queue" => .Some(Drawn { topic: "thread:$id", html: w.draw_queue(w.threads.rows.get_cloned(id)?) })
@@ -147,7 +158,7 @@ pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> nee
 
 priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
-    kit.open(mut h, "header", [("id", "head")])
+    kit.open(mut h, "header", [("id", "head"), ("data-menu", "/menu/t/${t.id}"), ("data-part", was_part(t))])
     bar(mut h, t.title, if w.is_room(t.id) { "Rooms" } else { "Threads" })
     w.draw_mission_link(mut h, t)
     if t.state != .Idle { kit.badge(mut h, tone_of(t), word_of(t)) }
@@ -168,6 +179,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     }
     if !room { kit.button(mut h, "thread.continue", "Continue on another server…", "server", .Item, .Post("/t/${t.id}/move/open")) }
     kit.button(mut h, "thread.usage", "Usage", "gear", .Item, .Show("thread-usage"))
+    kit.button(mut h, "thread.never", if t.stand.never { "May settle by itself again" } else { "Never settle by itself" }, "clock", .Item, .Post("/t/${t.id}/stand/never"))
     kit.button(mut h, "thread.settle", if t.settled { "Open again" } else { "Settle" }, "check", .Item, .Post("/t/${t.id}/settle"))
     kit.end(mut h)
     kit.dialog(mut h, "rename", "Rename thread")
@@ -296,6 +308,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         let files = match w.take_files(q, "") { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
         if w.thread_for_files(mut n, files) is .Some(problem) { return .Say(problem) }
         let id = w.create_thread(n)
+        if w.workspace_of_group(q.field("group")) == .Some(q.workspace.clone()) { w.set_group(id, q.field("group")) }
         w.speak(id, q.user, text, w.keep_files(files))
         return accepted("/t/$id")
     }
@@ -307,7 +320,9 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         return done
     }
     match q.at(2) {
+        "stand" => return w.stand_act(q, t)
         "say" => {
+            if t.is_archived() { return .Say("This thread is archived and takes no messages. Unarchive it first.") }
             if text.trim().is_empty() && q.field("file").is_empty() { return .Say("Write something first.") }
             let files = match w.take_files(q, id) { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
             if split_model(q.field("model")) is .Some(m) {
@@ -341,7 +356,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         "rename" => {
             let form = try { Rename.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "rename", message } }
             let _ = w.threads.edit(id, { mut x =>
-                x.title = form.title.clone()
+                x.title = short(one_line(form.title.trim()), 512)
                 x.named = true
             })
         }
@@ -350,7 +365,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             return .Say(if problem.is_empty() { "A model looks for a new title." } else { problem })
         }
         "settle" => {
-            let _ = w.threads.edit(id, { mut x => x.settled = !x.settled })
+            let _ = w.take_step(id, if t.settled { .Reopen } else { .Settle })
         }
         "fresh" => {
             w.fresh_memory(id)

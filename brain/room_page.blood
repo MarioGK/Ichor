@@ -23,7 +23,7 @@ priv fn World.rooms_in(w: World, workspace: str, settled: bool) -> Vec<Thread> {
 }
 
 /// The rooms in the side list.
-pub fn World.side_rooms(w: World, mut h: http.HtmlBuf, workspace: str) {
+pub fn World.side_rooms(w: World, mut h: http.HtmlBuf, workspace: str, v: SideView) needs { std.sys.Clock } {
     kit.div(mut h, "side-title")
     side_link(mut h, "side.rooms", "/rooms", "Rooms")
     kit.button(mut h, "side.new-room", "New room", "plus", .Icon, .Go("/rooms?new=1"))
@@ -31,6 +31,7 @@ pub fn World.side_rooms(w: World, mut h: http.HtmlBuf, workspace: str) {
     let left: u64 = 8
     for t in w.rooms_in(workspace, false) {
         if left == 0 { break }
+        if t.is_pinned() || t.is_asleep() || t.is_archived() || v.hides(t) { continue }
         side_place(mut h, "side.room", "/t/${t.id}", t.title, "chat/pink", tone_of(t), word_of(t))
         left -= 1
     }

@@ -1,0 +1,494 @@
+/// The list on the left. Each browser gets its own drawing, because what is folded, how much is shown and how it is sorted is
+/// kept for each browser: the topic is `sidelist:<workspace>:<first letters of the session>`. All of it is found in one walk
+/// over the threads, and only the rows that are shown are drawn, so thousands of threads cost nothing in the page.
+namespace brain
+
+/// Rows of a project and of the threads without one, before "Show more".
+priv const SIDE_FEW: u64 = 6
+priv const SIDE_MORE: u64 = 50
+/// Settled threads: 10 at once, then 25 more each time.
+priv const SIDE_SETTLED: u64 = 10
+priv const SIDE_OLDER: u64 = 25
+/// Work counts as "Working" after this time, so that a short answer does not make rows jump.
+priv const SIDE_GRACE_MS: u64 = 2000
+
+// --- Who sees what ---
+
+pub fn side_topic(workspace: str, session: str) -> str { "sidelist:${workspace_key(workspace)}:${short_key(session)}" }
+
+priv fn short_key(session: str) -> str { if session.len() < 16 { session.clone() } else { session[0..16].clone() } }
+
+/// The session that a topic belongs to, when it is one of this person.
+pub fn World.side_session(w: World, key: str) -> Option<Session> {
+    if key.len() < 16 { return .None }
+    let found: Option<Session> = .None
+    w.sessions.rows.for_each({ id, s => if id.starts_with(key) { found = .Some(s.clone()) } })
+    found
+}
+
+/// Somebody opened or left a page with this list. Only lists that are open are drawn again.
+pub fn World.side_listened(mut w: World, topics: Vec<str>, more: bool) {
+    for t in topics {
+        if !t.starts_with("sidelist:") { continue }
+        let n = w.side_open.get_cloned(t) ?? 0
+        if more { w.side_open.insert(t.clone(), n + 1) } else if n > 1 { w.side_open.insert(t.clone(), n - 1) } else { let _ = w.side_open.remove(t) }
+    }
+}
+
+pub fn World.touch_side(mut w: World) { for t in w.side_open.keys() { let _ = w.dirty.insert(t.clone()) } }
+
+pub fn World.draw_side_topic(w: World, topic: str) -> Option<Drawn> needs { std.sys.Clock } {
+    let p = topic.split(":")
+    let s = w.side_session(p.get_cloned(2) ?? "")?
+    .Some(Drawn { topic: topic.clone(), html: w.draw_side(workspace_id(p.get_cloned(1) ?? ""), s.id) })
+}
+
+// --- How one browser wants it ---
+
+pub struct SideView {
+    pub session: str = "",
+    pub user: str = "",
+    pub workspace: str = "",
+    /// Threads below their projects, or in sections by their state.
+    pub by_project: bool = true,
+    /// Two lines for each row below a project.
+    pub tall: bool = false,
+    pub by_created: bool = false,
+    /// `created`, `activity` or `hand`.
+    pub projects: str = "created",
+    /// Work in a section of its own.
+    pub working: bool = true,
+    pub tint: bool = false,
+    pub hosts: Vec<str> = [],
+    pub row: RowPlan = RowPlan {},
+}
+
+pub fn World.side_view(w: World, workspace: str, session: str) -> SideView {
+    let user = match w.sessions.find(session) { .Some(s) => s.user.clone(), .None => "" }
+    let v = SideView { session: session.clone(), user: user.clone(), workspace: workspace.clone() }
+    v.by_project = w.pref(.Device(session.clone()), "side.mode") != "states"
+    v.tall = w.pref(.Device(session.clone()), "side.lines") == "2"
+    v.by_created = w.pref(.Device(session.clone()), "side.threads") == "created"
+    v.projects = w.pref_or(.Device(session.clone()), "side.projects", "created")
+    v.working = w.pref(.Device(session.clone()), "side.working") != "off"
+    v.tint = w.pref(.Person(user.clone()), "side.tint") == "on"
+    for h in w.pref(.Device(session.clone()), "side.hosts").split(",") { if !h.is_empty() { v.hosts.push(h.clone()) } }
+    v.row = row_plan(w.pref(.Person(user.clone()), "side.row"))
+    v
+}
+
+/// Whether a part of the list is folded. What is put away starts folded.
+pub fn World.is_folded(w: World, v: SideView, key: str) -> bool {
+    let chosen = w.pref(.Device(v.session.clone()), "side.fold.$key")
+    if chosen.is_empty() { key == "snoozed" || key == "settled" || key.starts_with("snoozed-") || key.starts_with("settled-") } else { chosen == "shut" }
+}
+
+/// How many times somebody pressed "Show more" here.
+priv fn World.side_pages(w: World, v: SideView, key: str) -> u64 { std.num.parse_u64(w.pref(.Device(v.session.clone()), "side.more.$key")) ?? 0 }
+
+/// `/side/<verb>/...`: folding, showing more, and how the list is arranged. Only this browser changes.
+pub fn World.side_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let v = w.side_view(q.workspace, q.session)
+    let key = q.at(2)
+    let device: Whose = .Device(q.session.clone())
+    match q.at(1) {
+        "fold" => w.set_pref(device, "side.fold.$key", if w.is_folded(v, key) { "open" } else { "shut" })
+        "more" => w.set_pref(device, "side.more.$key", "${w.side_pages(v, key) + 1}")
+        "less" => w.set_pref(device, "side.more.$key", "")
+        "set" => {
+            let value = q.at(3)
+            let good = match key { "mode" => value == "states" || value == "", "lines" => value == "2" || value == "", "threads" => value == "created" || value == "", "projects" => value == "activity" || value == "hand" || value == "", "working" => value == "off" || value == "", _ => false }
+            if !good { return .Missing }
+            w.set_pref(device, "side.$key", value)
+        }
+        "host" => {
+            if !w.hosts.has(key) { return .Missing }
+            let list = v.hosts.clone()
+            if list.contains(key) { list = list.filter { x => x != key } } else { list.push(key) }
+            w.set_pref(device, "side.hosts", std.text.join(list, ","))
+        }
+        "hosts" => w.set_pref(device, "side.hosts", "")
+        "project" => return w.place_project(q)
+        "group" => return w.place_group(q)
+        _ => return .Missing
+    }
+    let _ = w.dirty.insert(side_topic(q.workspace, q.session))
+    .Done
+}
+
+/// Whether this browser hides the threads of a server.
+pub fn SideView.hides(v: SideView, t: Thread) -> bool { !t.host.is_empty() && v.hosts.contains(t.host) }
+
+// --- States ---
+
+/// The state of a thread in words, and since when. `since` is 0 when a time says nothing.
+pub struct Status { pub tone: kit.Tone, pub word: str, pub since: u64 = 0 }
+
+pub fn World.status_of(w: World, t: Thread) -> Status needs { std.sys.Clock } {
+    let at = now()
+    let since = t.updated
+    let turn = w.turns.rows.get_cloned(t.turn)
+    match t.state {
+        .Asking => {
+            let secret = w.open_asks(t.id).any({ a => !a.secret.is_empty() })
+            return Status { tone: .Ask, word: if secret { "Needs a key" } else { "Needs you" }, since }
+        }
+        .Failed => {
+            // Once somebody has seen it, it is only a word.
+            let last = w.ended_turn(t.id)
+            let limit = match last { .Some(x) => x.state == .Quota, .None => false }
+            return Status { tone: if t.unread { .Bad } else { .Idle }, word: if limit { "Limit reached" } else { "Failed" }, since }
+        }
+        .Queued => {
+            if turn is .Some(x) {
+                if x.not_before > at { return Status { tone: .Wait, word: "Limit reached, goes on ${w.when(w.own_zone(t.workspace), x.not_before, at).replace("Today ", "")}", since: x.queued } }
+                since = x.queued
+            }
+            if w.seen.contains("setup:${t.id}") || w.seen.contains("copy:${t.id}") || !t.copy_from.is_empty() { return Status { tone: .Wait, word: "Preparing", since } }
+            if !t.host.is_empty() && !w.online(t.host) { return Status { tone: .Wait, word: if w.can_wake(t.host) { "Waking up its server" } else { "Server is offline" }, since } }
+            return Status { tone: .Wait, word: "Waiting for a server", since }
+        }
+        .Running => {
+            if turn is .Some(x) { since = if x.started > 0 { x.started } else { x.queued } }
+            if !t.host.is_empty() && !w.online(t.host) { return Status { tone: .Wait, word: "Server is offline", since } }
+            return Status { tone: .Busy, word: "Working", since }
+        }
+        .Idle => ()
+    }
+    if t.stand.fresh { return Status { tone: .Good, word: "Woke from snooze", since: t.stand.woke } }
+    if t.unread { return Status { tone: .Good, word: "New answer", since } }
+    if w.waits_for_event(t.id) { return Status { tone: .Wait, word: "Waiting for an event", since } }
+    if w.has_agents_at_work(t) { return Status { tone: .Wait, word: "Waiting for its agents", since } }
+    Status { tone: .Idle, word: "Idle", since }
+}
+
+/// Whether it asked to hear about checks, a review or a webhook.
+pub fn World.waits_for_event(w: World, thread: str) -> bool {
+    let found = false
+    w.watches.rows.for_each({ _, x => if x.thread == thread { found = true } })
+    found
+}
+
+/// Whether threads that it started still work.
+pub fn World.has_agents_at_work(w: World, t: Thread) -> bool {
+    let found = false
+    w.threads.rows.for_each({ _, x => if x.parent == t.id && !x.turn.is_empty() { found = true } })
+    found
+}
+
+/// The more urgent of two states, for a folded heading.
+priv fn urgency(t: kit.Tone) -> u64 { match t { .Ask => 5, .Bad => 4, .Busy => 3, .Wait => 2, .Good => 1, .Idle => 0 } }
+
+// --- The list ---
+
+/// Ids with the number that sorts them.
+struct SideLists {
+    pinned: Vec<(str, u64)> = [], active: Vec<(str, u64)> = [], working: Vec<(str, u64)> = [], snoozed: Vec<(str, u64)> = [], settled: Vec<(str, u64)> = [],
+}
+
+priv fn World.side_lists(w: World, v: SideView) -> SideLists needs { std.sys.Clock } {
+    let l = SideLists {}
+    let at = now()
+    let tags = w.pref(.Workspace(v.workspace.clone()), "tags.hide") == "on"
+    let groups = w.groups_on(v.workspace)
+    w.threads.rows.for_each({ id, t =>
+        if t.workspace == v.workspace && w.is_listed(t) && !v.hides(t) && !(tags && w.is_tagged_away(t)) && !w.is_side_chat(t) {
+            let place = place_of_thread(t, v.by_created)
+            if t.settled {
+                if t.agent.is_empty() { l.settled.push((id.clone(), std.num.max(t.stand.settled, t.updated))) }
+            } else if t.is_asleep() { l.snoozed.push((id.clone(), if t.stand.until == 0 { std.u64.MAX - t.stand.asleep } else { t.stand.until })) }
+            else if t.is_pinned() { l.pinned.push((id.clone(), place)) }
+            else if groups && w.thread_groups.has(t.stand.group) { l.active.push((id.clone(), place)) }
+            // Bots and rooms have places of their own.
+            else if t.bot.is_empty() && t.agent.is_empty() && !w.is_room(id) {
+                let busy = !v.by_project && v.working && t.state != .Asking && (match w.turns.find(t.turn) { .Some(x) => x.queued + SIDE_GRACE_MS <= at, .None => w.waits_for_event(id) })
+                if busy { l.working.push((id.clone(), place)) } else { l.active.push((id.clone(), place)) }
+            }
+        }
+    })
+    l.pinned.sort_by({ a, b => b.1.cmp(a.1) })
+    l.active.sort_by({ a, b => b.1.cmp(a.1) })
+    l.working.sort_by({ a, b => b.1.cmp(a.1) })
+    l.settled.sort_by({ a, b => b.1.cmp(a.1) })
+    // The one that comes back first is on top.
+    l.snoozed.sort_by({ a, b => a.1.cmp(b.1) })
+    l
+}
+
+/// The menu of a workspace for one browser.
+pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let v = w.side_view(workspace, session)
+    let l = w.side_lists(v)
+    let h = http.HtmlBuf.with_capacity(32_768)
+    kit.open(mut h, "nav", [("class", "side"), ("id", "side"), ("aria-label", "Menu"), ("data-mode", if v.by_project { "projects" } else { "states" }), ("data-ask-unpin", if w.asks_first(v.user, "unpin") { "on" } else { "" }), ("data-ask-archive", if w.asks_first(v.user, "archive") { "on" } else { "" })])
+    kit.div(mut h, "side-head")
+    kit.open(mut h, "img", [("src", file_address("icon.svg", w.web_files)), ("width", "22"), ("height", "22"), ("alt", "")])
+    h.raw("<b>Noe</b>")
+    kit.button(mut h, "palette.open", "Find or open (Ctrl+K)", "search", .Icon, .Show("palette"))
+    kit.button(mut h, "side.new", "New thread", "plus/blue", .Icon, .Go("/"))
+    kit.end(mut h)
+    kit.div(mut h, "side-top")
+    w.side_workspace(mut h, workspace)
+    if !w.stored { kit.say(mut h, "badge ask", "TerraScale does not answer. Changes are kept here.") }
+    kit.div(mut h, "side-pair")
+    kit.open(mut h, "a", [("class", "item"), ("href", "/asks"), ("data-c", "side.asks")])
+    let open = w.asks_in(workspace).len()
+    // Amber only when somebody waits.
+    kit.icon(mut h, if open > 0 { "bell/amber" } else { "bell/slate" })
+    kit.elem(mut h, "span", [("class", "grow")], "Questions")
+    if open > 0 { kit.badge(mut h, .Ask, "$open") }
+    kit.close(mut h, "a")
+    w.activity_mark(mut h, workspace)
+    kit.end(mut h)
+    kit.end(mut h)
+
+    kit.open(mut h, "div", [("class", "side-list"), ("id", "side-list")])
+    // `web/side.js` writes what was typed and not sent, because only this browser knows it.
+    h.raw("<div id=\"side-drafts\" data-ignore-morph></div>")
+    w.side_part(mut h, v, "pinned", "Pinned", "pin/blue", l.pinned, 0)
+    w.side_bots(mut h, workspace, v)
+    w.side_rooms(mut h, workspace, v)
+    if v.by_project {
+        let grouped = l.active.filter { x => match w.threads.find(x.0) { .Some(t) => !t.stand.group.is_empty(), .None => false } }
+        w.side_groups(mut h, v, "active", grouped)
+        w.side_projects(mut h, v, l.active)
+    } else {
+        side_title(mut h, "project.list", "/p", "Projects")
+        w.side_part(mut h, v, "active", "Active", "chat/blue", l.active, 0)
+        w.side_part(mut h, v, "working", "Working", "pulse/blue", l.working, 0)
+    }
+    w.side_part(mut h, v, "snoozed", "Snoozed", "moon/violet", l.snoozed, 0)
+    w.side_part(mut h, v, "settled", "Settled", "check/green", l.settled, SIDE_SETTLED)
+    kit.end(mut h)
+    kit.div(mut h, "side-foot")
+    kit.button(mut h, "side.settings", "Settings", "gear/slate", .Item, .Go("/settings"))
+    kit.button(mut h, "side.view", "Arrange and filter this list", "sliders", .Icon, .Menu("/menu/side"))
+    kit.end(mut h)
+    kit.close(mut h, "nav")
+    h.finish()
+}
+
+/// A section with a heading and its number. `few` is how many rows it shows at first, and 0 is all up to a sensible limit.
+priv fn World.side_part(w: World, mut h: http.HtmlBuf, v: SideView, part: str, label: str, sign: str, list: Vec<(str, u64)>, few: u64) needs { std.sys.Clock } {
+    if list.is_empty() && !(part == "active") { return }
+    let folded = w.is_folded(v, part)
+    kit.open(mut h, "section", [("class", "side-part"), ("data-part", part.clone()), ("aria-label", label.clone())])
+    fold_title(mut h, part, label, sign, list.len(), folded)
+    if part == "active" && list.is_empty() { kit.say(mut h, "side-none", "No open threads") }
+    if !folded {
+        let most: u64 = if few > 0 { few + w.side_pages(v, part) * SIDE_OLDER } else { 100 + w.side_pages(v, part) * 100 }
+        // Groups come first, and then the threads of nobody.
+        let first: Vec<(str, u64)> = []
+        let grouped: Vec<(str, u64)> = []
+        let loose: Vec<(str, u64)> = []
+        for i in 0..std.num.min(most, list.len()) { first.push(list[i].clone()) }
+        for x in first {
+            let own = match w.threads.find(x.0) { .Some(t) => w.thread_groups.has(t.stand.group) && w.groups_on(v.workspace), .None => false }
+            if own { grouped.push(x.clone()) } else { loose.push(x.clone()) }
+        }
+        w.side_groups(mut h, v, part, grouped)
+        for x in loose { if w.threads.rows.get_cloned(x.0) is .Some(t) { w.side_thread(mut h, v, t, part, false, "") } }
+        if list.len() > most { more_row(mut h, part, "Show more", list.len() - most) }
+    }
+    kit.close(mut h, "section")
+}
+
+priv fn fold_title(mut h: http.HtmlBuf, key: str, label: str, sign: str, count: u64, folded: bool) {
+    kit.div(mut h, "side-title")
+    kit.open(mut h, "button", [("type", "button"), ("class", "side-fold"), ("data-c", "side.fold"), ("aria-expanded", if folded { "false" } else { "true" }), ("data-on:click", "@post('/side/fold/$key')")])
+    kit.icon(mut h, sign)
+    kit.elem(mut h, "span", [], label)
+    kit.elem(mut h, "small", [("class", "num")], "$count")
+    kit.icon(mut h, if folded { "right" } else { "down" })
+    kit.close(mut h, "button")
+    kit.end(mut h)
+}
+
+priv fn more_row(mut h: http.HtmlBuf, key: str, label: str, left: u64) {
+    kit.open(mut h, "button", [("type", "button"), ("class", "row side-more"), ("data-c", "side.more"), ("data-on:click", "@post('/side/more/$key')")])
+    kit.elem(mut h, "span", [("class", "name")], "$label ($left)")
+    kit.close(mut h, "button")
+}
+
+/// The groups of a section, each with its heading.
+priv fn World.side_groups(w: World, mut h: http.HtmlBuf, v: SideView, part: str, list: Vec<(str, u64)>) needs { std.sys.Clock } {
+    if list.is_empty() || !w.groups_on(v.workspace) { return }
+    let groups: Vec<(str, u64)> = []
+    for g in w.groups_in(v.workspace) { groups.push((g.id.clone(), if g.place > 0 { g.place } else { g.created })) }
+    groups.sort_by({ a, b => b.1.cmp(a.1) })
+    for o in groups {
+        let .Some(g) = w.thread_groups.rows.get_cloned(o.0) else { continue }
+        let mine: Vec<Thread> = []
+        for x in list { if w.threads.rows.get_cloned(x.0) is .Some(t) { if t.stand.group == g.id { mine.push(move t) } } }
+        if mine.is_empty() { continue }
+        let key = if part == "snoozed" || part == "settled" { "$part-${g.id}" } else { g.id.clone() }
+        let folded = w.is_folded(v, key)
+        let color = g.sign.split("/").get_cloned(1) ?? "slate"
+        kit.open(mut h, "div", [("class", "side-group${if folded { " folded" } else { "" }}${if v.tint { " tinted h-$color" } else { "" }}"), ("data-group", g.id.clone()), ("data-part", part.clone())])
+        kit.open(mut h, "div", [("class", "side-line side-heading"), ("data-menu", "/menu/g/${g.id}?part=$part"), ("data-heading", g.id.clone())])
+        kit.open(mut h, "button", [("type", "button"), ("class", "row"), ("data-c", "side.group"), ("aria-expanded", if folded { "false" } else { "true" }), ("data-on:click", "@post('/side/fold/$key')")])
+        kit.icon(mut h, g.sign)
+        kit.elem(mut h, "b", [("class", "name")], g.name)
+        // Folded, it shows the state that matters most.
+        let worst = Status { tone: .Idle, word: "" }
+        for t in mine {
+            let s = w.status_of(t)
+            if urgency(s.tone) > urgency(worst.tone) { worst = move s }
+        }
+        if folded && worst.tone != .Idle { kit.dot(mut h, worst.tone, worst.word) } else { kit.elem(mut h, "small", [("class", "num")], "${mine.len()}") }
+        kit.close(mut h, "button")
+        kit.button(mut h, "group.menu", "More for this group", "more", .Icon, .Menu("/menu/g/${g.id}?part=$part"))
+        kit.end(mut h)
+        // The rows stay in the page: the open thread is visible in a folded group too, and the style hides the others.
+        for t in mine { w.side_thread(mut h, v, t, part, true, g.id) }
+        kit.end(mut h)
+    }
+}
+
+// --- Projects ---
+
+priv fn World.side_projects(w: World, mut h: http.HtmlBuf, v: SideView, active: Vec<(str, u64)>) needs { std.sys.Clock } {
+    let below: Map<str, Vec<Thread>> = Map.new()
+    for x in active {
+        let .Some(t) = w.threads.rows.get_cloned(x.0) else { continue }
+        if !t.stand.group.is_empty() && w.groups_on(v.workspace) { continue }
+        let key = if w.projects.has(t.project) { t.project.clone() } else { "" }
+        let list = below.remove(key) ?? []
+        list.push(move t)
+        below.insert(key, move list)
+    }
+    side_title(mut h, "project.list", "/p", "Projects")
+    for id in w.project_order(v, below) {
+        let .Some(p) = w.projects.rows.get_cloned(id) else { continue }
+        let mine = below.get_cloned(id) ?? []
+        w.side_folder(mut h, v, p, mine)
+    }
+    side_title(mut h, "threads.list", "/t", "Threads")
+    w.side_some(mut h, v, "loose", below.get_cloned("") ?? [], false, SIDE_FEW + 2)
+}
+
+/// The projects of the list in the order that this browser wants. Pinned ones come first.
+pub fn World.project_order(w: World, v: SideView, below: Map<str, Vec<Thread>>) -> Vec<str> {
+    let list: Vec<(str, u64, u64)> = []
+    let n: u64 = 0
+    for p in w.projects.rows.values() {
+        if p.archived || p.workspace != v.workspace { continue }
+        n += 1
+        let whose: Whose = .Project(p.id.clone())
+        let place = match v.projects {
+            "activity" => {
+                let last = p.created
+                w.threads.rows.for_each({ _, t => if t.project == p.id && t.updated > last { last = t.updated } })
+                last
+            }
+            "hand" => std.num.parse_u64(w.pref(whose, "side.place")) ?? (1_000_000 - n)
+            _ => 1_000_000 - n
+        }
+        list.push((p.id.clone(), if w.pref(whose, "side.pinned") == "on" { 1 } else { 0 }, place))
+    }
+    list.sort_by({ a, b => if a.1 != b.1 { b.1.cmp(a.1) } else { b.2.cmp(a.2) } })
+    list.map { x => x.0.clone() }
+}
+
+priv fn World.side_folder(w: World, mut h: http.HtmlBuf, v: SideView, p: Project, mine: Vec<Thread>) needs { std.sys.Clock } {
+    let folded = w.is_folded(v, p.id)
+    kit.open(mut h, "div", [("class", "side-folder${if folded { " folded" } else { "" }}"), ("data-project", p.id.clone())])
+    kit.open(mut h, "div", [("class", "side-line side-place"), ("data-menu", "/menu/p/${p.id}"), ("data-folder", p.id.clone())])
+    kit.open(mut h, "button", [("type", "button"), ("class", "folder-fold"), ("data-c", "side.folder"), ("aria-expanded", if folded { "false" } else { "true" }), ("aria-label", if folded { "Show the threads of ${p.name}" } else { "Fold ${p.name}" }), ("data-on:click", "@post('/side/fold/${p.id}')")])
+    kit.icon(mut h, kit.sign_of("Projects"))
+    kit.icon(mut h, if folded { "right" } else { "down" })
+    kit.close(mut h, "button")
+    kit.open(mut h, "a", [("class", "row"), ("href", "/p/${p.id}"), ("data-c", "side.project"), ("draggable", "false")])
+    kit.elem(mut h, "span", [("class", "name")], p.name)
+    let worst = Status { tone: .Idle, word: "" }
+    if folded { for t in mine {
+        let s = w.status_of(t)
+        if urgency(s.tone) > urgency(worst.tone) { worst = move s }
+    } }
+    if worst.tone != .Idle { kit.dot(mut h, worst.tone, worst.word) } else if folded && !mine.is_empty() { kit.elem(mut h, "small", [("class", "num")], "${mine.len()}") }
+    kit.close(mut h, "a")
+    kit.div(mut h, "side-do")
+    kit.button(mut h, "side.new-in", "New thread in ${p.name}", "plus", .Icon, .Go("/p/${p.id}"))
+    kit.end(mut h)
+    kit.end(mut h)
+    w.side_some(mut h, v, p.id, mine, true, SIDE_FEW)
+    kit.end(mut h)
+}
+
+/// The first rows of a list, with what was started by one of them below it, and a filter when there are many.
+priv fn World.side_some(w: World, mut h: http.HtmlBuf, v: SideView, key: str, mine: Vec<Thread>, nested: bool, few: u64) needs { std.sys.Clock } {
+    let pages = w.side_pages(v, key)
+    let most = few + pages * SIDE_MORE
+    let ids = mine.map { t => t.id.clone() }
+    let order: Vec<Thread> = []
+    for t in mine {
+        if !t.parent.is_empty() && ids.contains(t.parent) { continue }
+        let id = t.id.clone()
+        order.push(t.clone())
+        for c in mine { if c.parent == id { order.push(c.clone()) } }
+    }
+    if pages > 0 && order.len() > few {
+        kit.open(mut h, "input", [("type", "search"), ("class", "side-find"), ("data-c", "side.find"), ("placeholder", "Filter these ${order.len()}"), ("aria-label", "Filter these threads"), ("autocomplete", "off"), ("data-ignore-morph", "")])
+    }
+    for i in 0..std.num.min(most, order.len()) {
+        let t = order[i].clone()
+        w.side_thread(mut h, v, t, "active", nested, if !t.parent.is_empty() && ids.contains(t.parent) { "child" } else { "" })
+    }
+    if order.len() > most { more_row(mut h, key, "Show more", order.len() - most) }
+    else if pages > 0 && order.len() > few {
+        kit.open(mut h, "button", [("type", "button"), ("class", "row side-more"), ("data-c", "side.less"), ("data-on:click", "@post('/side/less/$key')")])
+        kit.elem(mut h, "span", [("class", "name")], "Show fewer")
+        kit.close(mut h, "button")
+    }
+}
+
+// --- One row ---
+
+/// `in_group` is the group that the row is drawn in, `child` for a thread below the one that started it, or empty.
+pub fn World.side_thread(w: World, mut h: http.HtmlBuf, v: SideView, t: Thread, part: str, nested: bool, in_group: str) needs { std.sys.Clock } {
+    let s = w.status_of(t)
+    let id = t.id.clone()
+    kit.open(mut h, "div", [
+        ("class", "side-line${if nested { " nested" } else { "" }}${if in_group == "child" { " child" } else { "" }}"), ("id", "side-$id"), ("data-thread", id.clone()), ("data-part", part.clone()),
+        ("data-group", if in_group == "child" { "" } else { in_group.clone() }), ("data-project", t.project.clone()), ("data-state", s.tone.word()), ("data-menu", "/menu/t/$id"), ("data-card", "/card/t/$id"),
+    ])
+    let tall = !v.row.top.is_empty() || !v.row.bottom.is_empty() || (v.tall && v.by_project)
+    kit.open(mut h, "a", [("class", "row${if tall { " tall" } else { "" }}"), ("href", "/t/$id"), ("data-c", "side.thread"), ("draggable", "false")])
+    kit.dot(mut h, s.tone, s.word)
+    if tall {
+        kit.open(mut h, "span", [("class", "row-lines")])
+        w.row_line(mut h, v.row.top, t, s, part, "row-top")
+        w.row_line(mut h, v.row.middle, t, s, part, "row-middle")
+        // The second line below a project, when nobody chose what is in it.
+        if v.row.top.is_empty() && v.row.bottom.is_empty() { w.row_line(mut h, ["environment", "spacer", "agents"], t, s, part, "row-bottom") }
+        else { w.row_line(mut h, v.row.bottom, t, s, part, "row-bottom") }
+        kit.close(mut h, "span")
+    } else { for item in v.row.middle { w.row_item(mut h, item, t, s, part) } }
+    kit.close(mut h, "a")
+    kit.div(mut h, "side-do")
+    if part != "snoozed" && part != "settled" {
+        let pinned = part == "pinned"
+        side_button(mut h, "side.pin", if pinned { "unpin" } else { "pin" }, if pinned { "Unpin" } else { "Pin" }, "pin")
+    }
+    match part {
+        "settled" => side_button(mut h, "side.settle", "open", "Open again", "undo")
+        "snoozed" => side_button(mut h, "side.settle", "wake", "Wake", "bell")
+        _ => side_button(mut h, "side.settle", "settle", "Settle", "check")
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+}
+
+/// `web/side.js` does the work: the button can be dragged over several rows.
+priv fn side_button(mut h: http.HtmlBuf, control: str, verb: str, label: str, sign: str) {
+    kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon"), ("data-c", control.clone()), ("data-do", verb.clone()), ("title", label.clone()), ("aria-label", label.clone())])
+    kit.icon(mut h, sign)
+    kit.close(mut h, "button")
+}
+
+/// Whether the search and the palette of this browser show a thread. Without a session, for models, no server is hidden.
+pub fn World.is_findable(w: World, session: str, t: Thread) -> bool {
+    if t.is_archived() || w.is_tagged_away(t) { return false }
+    if session.is_empty() || t.host.is_empty() { return true }
+    !w.pref(.Device(session.clone()), "side.hosts").split(",").contains(t.host)
+}

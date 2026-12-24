@@ -57,6 +57,7 @@ pub struct World {
     pub reranked: Vec<str> = [],
     pub moves: store.Table<Move>,
     pub safe_copies: store.Table<SafeCopy>,
+    pub thread_groups: store.Table<ThreadGroup>,
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -129,6 +130,9 @@ pub struct World {
     /// The servers that were connected at the last look, and when quiet threads were looked for. See `rewind.blood`.
     pub connected: Vec<str> = [],
     pub quiet_at: u64 = 0,
+    /// The last change that a browser made to the lists, and the lists that are open, see `organize.blood` and `side.blood`.
+    pub undone: Map<str, Undone> = Map.new(),
+    pub side_open: Map<str, u64> = Map.new(),
     /// What each thread has used, and the prices of the models. See `costs.blood`.
     pub tallies: Map<str, CostSum> = Map.new(),
     pub rates: Map<str, Rate> = Map.new(),
@@ -169,6 +173,7 @@ pub fn collections() -> Vec<str> {
         "forge_logins", "pull_desks",
         "members", "audit",
         "moves", "safe_copies",
+        "thread_groups",
     ]
 }
 
@@ -190,6 +195,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         forge_logins: store.Table.load()?, pull_desks: store.Table.load()?,
         members: store.Table.load()?, audit: store.Table.load()?,
         moves: store.Table.load()?, safe_copies: store.Table.load()?,
+        thread_groups: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),
@@ -235,6 +241,8 @@ pub fn sha256(text: str) -> str {
 
 /// Marks a part of a page to be drawn again. The names are in `paint.blood`.
 pub fn World.touch(mut w: World, part: str) {
+    // The list on the left is another one for each browser.
+    if part == "side" { return w.touch_side() }
     // A list that every workspace has for itself.
     if w.touch_shared(part) { return }
     let _ = w.dirty.insert(part.clone())
@@ -267,9 +275,13 @@ pub fn World.missed(w: World, topic: str, mark: str) -> bool {
 
 /// Somebody has a thread open, so its answer is no longer new.
 pub fn World.mark_read(mut w: World, id: str) needs { store.Db } {
-    let unread = match w.threads.find(id) { .Some(t) => t.unread, .None => false }
+    let unread = match w.threads.find(id) { .Some(t) => t.unread || t.stand.fresh, .None => false }
     if !unread { return }
-    let _ = w.threads.edit(id, { mut t => t.unread = false })
+    let _ = w.threads.edit(id, { mut t =>
+        t.unread = false
+        t.stand.fresh = false
+        t.stand.held = false
+    })
     w.touch("side")
 }
 

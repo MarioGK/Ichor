@@ -64,8 +64,10 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
 
 /// Says something in a thread. It starts a turn, or waits in the queue while one runs.
 pub fn World.say(mut w: World, thread: str, author: Author, from: str, text: str, files: Vec<str>) needs { Change } {
-    if w.room_say(thread, author, from, text, files) { return }
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    // An archived thread takes no messages, from nobody. Whoever can be told is told before.
+    if t.is_archived() { return }
+    if w.room_say(thread, author, from, text, files) { return }
     if t.turn.is_empty() {
         w.start_turn(thread, author, from, text, files)
         return
@@ -88,7 +90,7 @@ pub fn World.start_turn(mut w: World, thread: str, author: Author, from: str, te
     let _ = w.threads.edit(thread, { mut x =>
         x.turn = turn.clone()
         x.state = .Queued
-        x.settled = false
+        stand_at_work(mut x, author)
         x.updated = at
         if !x.named && x.title == "New thread" { x.title = short_title(text) }
     })

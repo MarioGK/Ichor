@@ -231,6 +231,7 @@ pub fn World.fork_at(mut w: World, t: Thread, n: u64, draft: Option<Item>, same:
     })
     if files && !reachable { w.tell_thread(id, "The files of the old thread could not be taken along, because its server is not connected. This thread starts with a new folder.") }
     if files && reachable { w.fetch_files(id) }
+    w.group_with(t.id, id)
     id
 }
 
@@ -469,19 +470,15 @@ pub fn World.watch_threads(mut w: World) needs { Change } {
     if at < w.quiet_at + 60_000 { return }
     w.quiet_at = at
     let days_in: Map<str, u64> = Map.new()
-    for id in w.workspace_ids() { days_in.insert(id.clone(), std.num.min(w.setting_in(id).quiet_days, 3650)) }
     let quiet: Vec<str> = []
     w.threads.rows.for_each({ id, t =>
-        let days = days_in.lookup(t.workspace) ?? 0
-        // An answer that nobody has read is not quiet.
-        if days > 0 && !t.settled && !t.unread && t.state == .Idle && t.turn.is_empty() && t.queue.is_empty() && t.task.is_empty() && t.updated + days * 86_400_000 < at { quiet.push(id.clone()) }
+        let place = "${t.workspace}/${t.project}"
+        let days = match days_in.lookup(place) { .Some(d) => d, .None => {
+            let d = w.quiet_days_of(t.workspace, t.project)
+            days_in.insert(place, d)
+            d
+        } }
+        if days > 0 && quiet_since(t) + days * 86_400_000 < at && w.may_settle(t) { quiet.push(id.clone()) }
     })
-    for id in quiet {
-        let main = false
-        if w.threads.find(id) is .Some(t) { if w.bots.find(t.bot) is .Some(b) { main = b.main == id } }
-        if main { continue }
-        let _ = w.threads.edit(id, { mut x => x.settled = true })
-        w.touch("head:$id")
-        w.touch("side")
-    }
+    for id in quiet { let _ = w.take_step(id, .Settle) }
 }

@@ -84,7 +84,7 @@ priv fn World.palette_matches(w: World, q: Req) -> http.SafeHtml needs { std.sys
     }
     if q.field("menu").is_empty() && scope.is_empty() {
         w.palette_models(mut h, q.workspace, term)
-        w.palette_hits(mut h, query, q.workspace)
+        w.palette_hits(mut h, query, q.workspace, q.session)
     }
     if scope == "?" { kit.button(mut h, "palette.shortcuts", "Change the shortcuts", "gear/slate", .Item, .Go("/settings/keys")) }
     kit.end(mut h)
@@ -98,7 +98,7 @@ priv fn World.palette_places(w: World, mut found: Vec<PaletteRow>, q: Req, scope
     let all: Vec<PaletteRow> = []
     if scope != "@" {
         let threads: Vec<Thread> = []
-        w.threads.rows.for_each({ _, t => if t.workspace == q.workspace && t.room.is_empty() && "/t/${t.id}" != here { threads.push(t.clone()) } })
+        w.threads.rows.for_each({ _, t => if t.workspace == q.workspace && w.is_findable(q.session, t) && t.room.is_empty() && "/t/${t.id}" != here { threads.push(t.clone()) } })
         threads.sort_by({ a, b => b.updated.cmp(a.updated) })
         for t in threads {
             let room = w.is_room(t.id)

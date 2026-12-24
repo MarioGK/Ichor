@@ -9,7 +9,10 @@ namespace brain
 @store.Doc(name: "prefs")
 pub struct Prefs { pub id: str, pub values: Vec<wire.Pair> = [] }
 
-pub enum Whose { Person(str), Workspace(str), Project(str), Thread(str), Host(str) }
+pub enum Whose { Person(str), Workspace(str), Project(str), Thread(str), Host(str),
+    /// One browser, by the id of its session. For what somebody wants different on the phone and on the desk.
+    Device(str),
+}
 
 /// TerraScale refuses an id with a colon, and then the choice is gone after a restart.
 pub fn Whose.id(o: Whose) -> str {
@@ -19,6 +22,7 @@ pub fn Whose.id(o: Whose) -> str {
         .Project(id) => "project-$id"
         .Thread(id) => "thread-$id"
         .Host(id) => "host-$id"
+        .Device(id) => "device-$id"
     }
 }
 

@@ -1,0 +1,240 @@
+/// When a snoozed thread comes back: the choices of the menu, an own time, and the words for it. A choice is
+/// `after:<minutes>` or `at:<day>:<HH:MM>`, where the day is `today`, `tomorrow` or a weekday.
+namespace brain
+
+pub const SNOOZE_USUAL: str = "after:60,after:180,at:today:18:00,at:tomorrow:09:00,at:monday:09:00"
+priv const SNOOZE_MOST: u64 = 8
+priv const SNOOZE_LONGEST: u64 = 30 * 24 * 60
+priv const SNOOZE_DAYS: [str; 9] = ["today", "tomorrow", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+/// One line of the menu.
+pub struct Nap { pub id: str, pub label: str, pub note: str, pub until: u64 }
+
+pub fn World.snooze_choices(w: World, workspace: str) -> Vec<str> {
+    let text = w.pref_or(.Workspace(workspace.clone()), "threads.snooze", SNOOZE_USUAL)
+    text.split(",").filter { x => !x.is_empty() && x != "none" }
+}
+
+/// The zone of the browser that asks, because "tomorrow at 9" is meant where the person is.
+pub fn World.zone_of(w: World, q: Req) -> str {
+    let named = q.field("zone")
+    if w.zones.contains(named) { named } else { w.own_zone(q.workspace) }
+}
+
+/// Milliseconds for a day (counted from 1970) and a minute of that day on a clock in this zone.
+pub fn World.at_clock(w: World, zone: str, day: i64, minute: u64) -> u64 {
+    let local = day * 86_400 + (minute * 60).to_i64()
+    let offset: i32 = match w.zones.get_view(zone) {
+        .Some(tz) => match tz.resolve_local(local) {
+            .Unique(z) => z.offset_secs
+            .Ambiguous { earlier, .. } => earlier.offset_secs
+            .Gap { before, .. } => before.offset_secs
+        }
+        .None => 0
+    }
+    let at = local - offset.to_i64()
+    if at < 0 { 0 } else { at.to_u64() * 1000 }
+}
+
+/// "18:30" as minutes of the day.
+pub fn clock_minutes(text: str) -> Option<u64> {
+    let parts = text.split(":")
+    if parts.len() < 2 { return .None }
+    let hour = (try std.num.parse_u64(parts[0])).ok()?
+    let minute = (try std.num.parse_u64(parts[1])).ok()?
+    if hour > 23 || minute > 59 { .None } else { .Some(hour * 60 + minute) }
+}
+
+/// "2026-12-23" as days from 1970.
+priv fn day_number(text: str) -> Option<i64> {
+    .Some(std.time.days_from_civil((try std.time.parse_date(text)).ok()?))
+}
+
+/// "in 3 hours": the largest unit that fits evenly.
+priv fn minutes_words(m: u64) -> str {
+    let (n, unit): (u64, str) = if m % 1440 == 0 { (m / 1440, "day") } else if m % 60 == 0 { (m / 60, "hour") } else { (m, "minute") }
+    "In $n $unit${if n == 1 { "" } else { "s" }}"
+}
+
+/// The lines of the menu, the soonest first. A time of today that is over is left out.
+pub fn World.naps(w: World, workspace: str, zone: str, at: u64) -> Vec<Nap> {
+    let out: Vec<Nap> = []
+    let today = std.time.days_from_civil(w.civil(zone, at).date)
+    // 1 January 1970 was a Thursday.
+    let weekday = ((today + 4) % 7).to_u64()
+    for id in w.snooze_choices(workspace) {
+        let p = id.split(":")
+        if p[0] == "after" {
+            let m = std.num.parse_u64(p.get_cloned(1) ?? "") ?? 0
+            if m > 0 { out.push(Nap { id: id.clone(), label: minutes_words(m), note: w.when(zone, at + m * 60_000, at).replace("Today ", ""), until: at + m * 60_000 }) }
+            continue
+        }
+        if p.len() < 4 { continue }
+        let .Some(minute) = clock_minutes("${p[2]}:${p[3]}") else { continue }
+        let ahead: u64 = match p[1] {
+            "today" => 0, "tomorrow" => 1
+            _ => {
+                let n = WEEKDAY_NAMES.find_index({ d => std.text.lower(d) == p[1] }) ?? continue
+                let gap = (n + 7 - weekday) % 7
+                if gap == 0 { 7 } else { gap }
+            }
+        }
+        let until = w.at_clock(zone, today + ahead.to_i64(), minute)
+        if until <= at { continue }
+        let label = if ahead == 0 { if minute < 720 { "This morning" } else if minute < 1020 { "This afternoon" } else { "This evening" } } else if ahead == 1 { "Tomorrow" } else if p[1] == "monday" { "Next week" } else { "${std.text.upper(p[1][0..1])}${p[1][1..p[1].len()]}" }
+        out.push(Nap { id: id.clone(), label, note: if ahead < 2 { "${p[2]}:${p[3]}" } else { w.when(zone, until, at) }, until })
+    }
+    out.sort_by({ a, b => a.until.cmp(b.until) })
+    // Two choices for the same minute are one line.
+    let lines: Vec<Nap> = []
+    for n in out { if !lines.any({ x => x.until / 60_000 == n.until / 60_000 }) { lines.push(n.clone()) } }
+    lines
+}
+
+/// Until when a request wants to snooze: `?minutes=`, `?until=`, or the fields of the own time. Nothing of these is until
+/// somebody wakes it, which is 0.
+pub fn World.snooze_until(w: World, q: Req) -> Result<u64, str> needs { std.sys.Clock } {
+    let at = now()
+    let minutes = std.num.parse_u64(q.asked("minutes")) ?? 0
+    if minutes > 0 { return .Ok(at + std.num.min(minutes, SNOOZE_LONGEST) * 60_000) }
+    let until = std.num.parse_u64(q.asked("until")) ?? 0
+    if until > 0 { return if until > at { .Ok(until) } else { .Err("This time is over.") } }
+    if q.field("own").is_empty() { return .Ok(0) }
+    if q.field("own") == "for" {
+        let n = std.num.parse_u64(q.field("amount").trim()) ?? 0
+        let unit: u64 = match q.field("unit") { "days" => 1440, "hours" => 60, _ => 1 }
+        if n == 0 || n > 3650 || n * unit > SNOOZE_LONGEST * 12 { return .Err("Enter how long, up to a year.") }
+        return .Ok(at + n * unit * 60_000)
+    }
+    let words = q.field("at").split("T")
+    let day = day_number(words.get_cloned(0) ?? "") ?? return .Err("Choose a day and a time.")
+    let minute = clock_minutes(words.get_cloned(1) ?? "") ?? return .Err("Choose a day and a time.")
+    let when = w.at_clock(w.zone_of(q), day, minute)
+    if when <= at { return .Err("This time is over. Choose a later one.") }
+    .Ok(when)
+}
+
+/// "until Tomorrow 09:00", or that only a person ends it.
+pub fn World.sleep_words(w: World, until: u64, zone: str) -> str needs { std.sys.Clock } {
+    if until == 0 { "until you wake it" } else { "until ${w.when(zone, until, now()).replace("Today ", "").replace("Tomorrow", "tomorrow")}" }
+}
+
+/// "2 h 5 min left", for the line in the thread.
+pub fn left_words(until: u64, at: u64) -> str {
+    if until == 0 { return "until you wake it" }
+    let m = if until > at { (until - at + 59_999) / 60_000 } else { 0 }
+    if m >= 2880 { "${m / 1440} days left" } else if m >= 60 { "${m / 60} h ${m % 60} min left" } else { "$m min left" }
+}
+
+/// The dialog for an own time: a day and an hour, or a length.
+pub fn World.snooze_dialog(w: World, q: Req, ids: Vec<str>) -> Reply needs { std.sys.Clock } {
+    let zone = w.zone_of(q)
+    let tomorrow = w.stamp(zone, now() + 86_400_000).split(" ")[0]
+    let h = http.HtmlBuf.new()
+    open_ask(mut h, "snooze-own", if ids.len() == 1 { "Snooze until" } else { "Snooze ${ids.len()} threads until" }, "/threads/snooze", ids, q)
+    hidden(mut h, "zone", zone)
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Snooze")
+    select(mut h, "snooze-own.own", "own", "Snooze", [("at", "Until a day and time"), ("for", "For a while")], "at")
+    kit.close(mut h, "label")
+    kit.open(mut h, "label", [("class", "field snooze-at")])
+    kit.elem(mut h, "span", [("class", "label")], "Day and time")
+    kit.open(mut h, "input", [("type", "datetime-local"), ("name", "at"), ("data-c", "snooze-own.at"), ("value", "${tomorrow}T09:00")])
+    kit.close(mut h, "label")
+    kit.open(mut h, "div", [("class", "field snooze-for")])
+    kit.elem(mut h, "span", [("class", "label")], "How long")
+    kit.div(mut h, "line")
+    kit.open(mut h, "input", [("type", "number"), ("name", "amount"), ("min", "1"), ("value", "2"), ("class", "grow"), ("data-c", "snooze-own.amount"), ("aria-label", "How long")])
+    select(mut h, "snooze-own.unit", "unit", "Unit", [("minutes", "minutes"), ("hours", "hours"), ("days", "days")], "hours")
+    kit.end(mut h)
+    kit.end(mut h)
+    close_ask(mut h, "snooze-own", "Snooze")
+    .Draw(h.finish().into_str())
+}
+
+/// A dialog that a menu opens: a form about the chosen threads. It takes the place of the one before.
+pub fn open_ask(mut h: http.HtmlBuf, control: str, title: str, url: str, ids: Vec<str>, q: Req) {
+    kit.open(mut h, "div", [("id", "ask-dialog"), ("popover", "auto"), ("class", "dialog"), ("role", "dialog"), ("aria-label", title.clone()), ("data-ask", control.clone()), ("data-init", "el.matches(':popover-open') || el.showPopover()")])
+    kit.div(mut h, "dialog-head")
+    kit.elem(mut h, "h2", [], title)
+    kit.button(mut h, "$control.close", "Close", "x", .Icon, .Hide("ask-dialog"))
+    kit.end(mut h)
+    kit.open(mut h, "form", [("class", "form"), ("data-on:submit__prevent", "@post(${std.json.encode(url)}, {contentType: 'form'}); el.closest('[popover]').hidePopover()")])
+    for id in ids { hidden(mut h, "thread", id) }
+    for name in ["here", "next"] { hidden(mut h, name, q.field(name)) }
+}
+pub fn close_ask(mut h: http.HtmlBuf, control: str, save: str) {
+    kit.div(mut h, "form-foot")
+    kit.button(mut h, "$control.save", save, "", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+}
+
+// --- Own choices, in the settings of threads ---
+
+pub fn World.draw_naps(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let list = w.snooze_choices(workspace)
+    kit.open(mut h, "div", [("id", "snooze-choices"), ("class", "stack")])
+    for id in list {
+        let p = id.split(":")
+        kit.div(mut h, "line")
+        kit.icon(mut h, "moon/violet")
+        kit.elem(mut h, "span", [("class", "grow")], if p[0] == "after" { minutes_words(std.num.parse_u64(p.get_cloned(1) ?? "") ?? 0) } else { "${std.text.upper(p[1][0..1])}${p[1][1..p[1].len()]} at ${p[2]}:${p[3]}" })
+        kit.button(mut h, "snooze.drop", "Remove", "x", .Icon, .Post("/settings/snooze/drop/${id.replace(":", "_")}"))
+        kit.end(mut h)
+    }
+    if list.is_empty() { kit.say(mut h, "muted", "Only \"Until you wake it\" and \"Another time\" are in the menu.") }
+    if list.len() < SNOOZE_MOST {
+        kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/settings/snooze/add', {contentType: 'form'})")])
+        let days: Vec<(str, str)> = [("after", "After"), ("today", "Today at"), ("tomorrow", "Tomorrow at")]
+        for d in WEEKDAY_NAMES { days.push((std.text.lower(d), "$d at")) }
+        select(mut h, "snooze.kind", "kind", "When", days, "after")
+        kit.open(mut h, "input", [("name", "value"), ("class", "grow"), ("data-c", "snooze.value"), ("required", ""), ("aria-label", "Minutes, or a time such as 21:00"), ("placeholder", "30, 2h, 3d or 21:00")])
+        kit.button(mut h, "snooze.add", "Add", "plus", .Plain, .Submit)
+        kit.close(mut h, "form")
+    }
+    if w.pref(.Workspace(workspace.clone()), "threads.snooze") != "" { kit.button(mut h, "snooze.usual", "Back to the usual ones", "undo", .Ghost, .Post("/settings/snooze/usual")) }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// "30", "2h" or "3d" as minutes.
+priv fn length_minutes(text: str) -> u64 {
+    let t = std.text.lower(text.trim()).replace(" ", "")
+    let unit: u64 = if t.ends_with("d") { 1440 } else if t.ends_with("h") { 60 } else { 1 }
+    let digits = if unit > 1 || t.ends_with("m") { t[0..t.len() - 1].clone() } else { t }
+    let n = std.num.parse_u64(digits) ?? 0
+    if n > SNOOZE_LONGEST { 0 } else { n * unit }
+}
+
+pub fn World.snooze_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let list = w.snooze_choices(q.workspace)
+    match q.at(2) {
+        "add" => {
+            let kind = q.field("kind")
+            let id = ""
+            if kind == "after" {
+                let m = length_minutes(q.field("value"))
+                if m == 0 || m > SNOOZE_LONGEST { return .Say("Enter a length such as 30, 2h or 3d, up to 30 days.") }
+                id = "after:$m"
+            } else {
+                if !SNOOZE_DAYS.any({ d => d == kind }) { return .Missing }
+                let m = clock_minutes(q.field("value").trim()) ?? return .Say("Enter a time such as 21:00.")
+                id = "at:$kind:${two((m / 60).to_u8())}:${two((m % 60).to_u8())}"
+            }
+            if list.len() >= SNOOZE_MOST { return .Say("There is room for $SNOOZE_MOST.") }
+            if !list.contains(id) { list.push(id) }
+        }
+        "drop" => {
+            let gone = q.at(3).replace("_", ":")
+            list = list.filter { x => x != gone }
+        }
+        "usual" => list = []
+        _ => return .Missing
+    }
+    // "none" says that somebody took all of them out.
+    w.set_pref(.Workspace(q.workspace.clone()), "threads.snooze", if q.at(2) == "usual" { "" } else if list.is_empty() { "none" } else { std.text.join(list, ",") })
+    .Draw(w.draw_naps(q.workspace).into_str())
+}

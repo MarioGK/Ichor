@@ -252,7 +252,7 @@ fn measure_browser(crew: Crew) needs { std.sys.Fs, std.sys.Clock } {
 
 /// Deletes what the browser keeps for a finished thread.
 pub fn forget_browser(crew: Crew, place: wire.Place) needs { std.sys.Fs, std.sys.Clock } {
-    let thread = match place { .Project { thread, .. } => thread.clone(), .Scratch { thread } => thread.clone(), _ => return }
+    let thread = match place { .Project { thread, .. } => thread.clone(), .Scratch { thread } | .Beside { thread } => thread.clone(), _ => return }
     if !(try check_id(thread)).is_ok() { return }
     crew.browsers.close_space(crew.setup, thread)
     let _ = try std.sys.Fs.remove_tree(browser_folder(crew.setup, thread))

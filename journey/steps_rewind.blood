@@ -67,7 +67,7 @@ priv fn rewind_settings(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.open("${w.origin}/settings")?
     b.click_for("settings.threads", .Text("Enter while the model works"))?
     b.look("rewind-settings")?
-    if b.value("thread-settings.days")? != "0" { fail Fault.Wrong("Threads settle by themselves before anybody asked for it") }
+    if b.value("thread-settings.days")? != "7" { fail Fault.Wrong("Threads settle after another time than 7 days") }
     b.choose("thread-settings.enter", "steer")?
     b.fill("thread-settings.days", "30")?
     b.click_for("thread-settings.save", .Text("Settings saved."))?

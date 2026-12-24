@@ -213,6 +213,8 @@ pub struct Search {
     pub text: str = "",
     /// Only this workspace. `.None` is every one.
     pub workspace: Option<str> = Option.None,
+    /// The browser that asks, because it can hide servers.
+    pub session: str = "",
     pub bot: str = "",
     pub project: str = "",
     /// person, model, bot or noe.
@@ -254,7 +256,7 @@ pub fn World.search_for(w: World, s: Search) -> Found {
     let threads: Set<str> = Set.new()
     let hits: Vec<SearchHit> = []
     w.threads.rows.for_each({ id, t =>
-        let here = match s.workspace { .Some(x) => t.workspace == x, .None => true }
+        let here = match s.workspace { .Some(x) => t.workspace == x, .None => true } && w.is_findable(s.session, t)
         if here && (s.bot.is_empty() || t.bot == s.bot) && (s.project.is_empty() || t.project == s.project) && fits_state(t, s.state)
             && (branch.is_empty() || plain_text(t.branch).contains(branch)) {
             let _ = threads.insert(id.clone())
@@ -417,7 +419,7 @@ priv fn search_from(q: Req) -> Search needs { std.sys.Clock } {
     let days = std.num.min(std.num.parse_u64(q.asked("time")) ?? 0, 3650)
     let at = now()
     Search {
-        text: q.asked("q"), workspace: .Some(q.workspace.clone()), bot: q.asked("bot"), project: q.asked("project"), author: q.asked("author"),
+        text: q.asked("q"), session: q.session.clone(), workspace: .Some(q.workspace.clone()), bot: q.asked("bot"), project: q.asked("project"), author: q.asked("author"),
         state: q.asked("state"), since: if days == 0 { 0 } else { at - std.num.min(at, days * 86_400_000) }, branch: q.asked("branch"),
         work: q.asked("work") == "on", best: q.asked("sort") == "best", limit: std.num.clamp(std.num.parse_u64(q.asked("n")) ?? PAGE_HITS, 1, MOST_HITS),
     }
@@ -509,11 +511,11 @@ priv fn World.hit_about(w: World, t: Thread, x: SearchHit) -> str {
 }
 
 /// Messages in the palette, below the titles, and the way to the page.
-pub fn World.palette_hits(w: World, mut h: http.HtmlBuf, query: str, workspace: str) {
+pub fn World.palette_hits(w: World, mut h: http.HtmlBuf, query: str, workspace: str, session: str) {
     if query.trim().len() < 2 { return }
     let terms = words_of(query)
     let shown: u64 = 0
-    for x in w.search_for(Search { text: query.clone(), workspace: .Some(workspace.clone()), limit: 20 }).hits {
+    for x in w.search_for(Search { text: query.clone(), session: session.clone(), workspace: .Some(workspace.clone()), limit: 20 }).hits {
         // Titles are in the palette already.
         if x.item.is_empty() || shown >= 6 { continue }
         let .Some(t) = w.threads.find(x.thread) else { continue }

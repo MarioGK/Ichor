@@ -1,0 +1,47 @@
+/// The line above the composer that says that a thread is put away, and how to bring it back.
+namespace brain
+
+pub fn World.draw_stand(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "stand"), ("class", "stand")])
+    let at = now()
+    if t.is_archived() {
+        stand_row(mut h, "archive/slate", "Archived ${ago(t.stand.archived, at)}. It takes no messages.")
+        kit.button(mut h, "stand.unarchive", "Unarchive", "undo", .Plain, .Post("/t/${t.id}/stand/unarchive"))
+        kit.end(mut h)
+    } else if t.is_asleep() {
+        kit.open(mut h, "div", [("class", "line stand-line"), ("title", w.sleep_words(t.stand.until, w.own_zone(t.workspace)))])
+        kit.icon(mut h, "moon/violet")
+        kit.elem(mut h, "span", [("class", "grow")], if t.stand.until == 0 { "Snoozed until you wake it" } else { "Snoozed, ${left_words(t.stand.until, at)}" })
+        kit.button(mut h, "stand.wake", "Wake now", "bell", .Plain, .Post("/t/${t.id}/stand/wake"))
+        kit.end(mut h)
+    } else if t.settled {
+        stand_row(mut h, "check/green", if t.stand.settled > 0 { "Settled ${ago(t.stand.settled, at)}" } else { "Settled" })
+        kit.button(mut h, "stand.open", "Open again", "undo", .Plain, .Post("/t/${t.id}/stand/open"))
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn stand_row(mut h: http.HtmlBuf, sign: str, text: str) {
+    kit.div(mut h, "line stand-line")
+    kit.icon(mut h, sign)
+    kit.elem(mut h, "span", [("class", "grow")], text)
+}
+
+/// `/t/<thread>/stand/<verb>`: the buttons of this line, and whether the thread may settle by itself.
+pub fn World.stand_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
+    let why = match q.at(3) {
+        "unarchive" => w.take_step(t.id, .Unarchive)
+        "wake" => w.take_step(t.id, .Wake)
+        "open" => w.take_step(t.id, .Reopen)
+        "never" => {
+            let _ = w.threads.edit(t.id, { mut x => x.stand.never = !x.stand.never })
+            w.touch("head:${t.id}")
+            ""
+        }
+        _ => return .Missing
+    }
+    if why.is_empty() { .Done } else { .Say(why) }
+}

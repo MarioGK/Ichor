@@ -22,6 +22,13 @@ document.addEventListener('toggle', async e => {
   if (answer.ok) document.querySelector('#workspace-list').outerHTML = await answer.text()
 }, true)
 
+// The width of the list on the left counts before anything is painted. `side.js` changes it.
+{
+  const kept = JSON.parse(localStorage.getItem('noe-side-width') || 'null')
+  if (kept?.width) document.documentElement.style.setProperty('--side', kept.width + 'px')
+  document.documentElement.toggleAttribute('data-side-hidden', !!kept?.hidden)
+}
+
 const byId = id => document.getElementById(id)
 const PANEL_WORDS = ['panel', 'mode', 'path', 'mission', 'file', 'line']
 const SCROLLERS = ['#main .scroll', '#panel .panel-body']
@@ -157,7 +164,7 @@ function show(doc, url, entry) {
   for (const name of ['wide', 'panel-open', 'can-panel']) app.classList.toggle(name, next.classList.contains(name))
   document.title = doc.title
   if (!onlyPanel) {
-    byId('toasts').replaceChildren()
+    for (const note of [...byId('toasts').children]) if (!note.hasAttribute('data-stay')) note.remove()
     start('main')
   }
   start('panel')
@@ -342,7 +349,6 @@ document.addEventListener('click', e => {
 
 // --- The first page ---
 
-if (localStorage.getItem('noe-side') === 'hidden') document.querySelector('.app')?.classList.add('side-hidden')
 start('main')
 start('panel')
 mark()

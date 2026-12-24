@@ -1,0 +1,212 @@
+/// Settings, Side list: what a row shows, what asks first, tags that hide threads, groups and snooze times. And Settings,
+/// Archive with everything that was put away for good.
+namespace brain
+
+pub fn World.list_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if q.at(0) != "settings" { return .None }
+    match q.at(1) {
+        "list" => .Some(w.side_settings(q))
+        "archive" => .Some(w.archive_page(q))
+        _ => .None
+    }
+}
+
+pub fn World.list_act(mut w: World, q: Req) -> Option<Reply> needs { Change } {
+    if q.at(0) != "settings" { return .None }
+    match q.at(1) {
+        "list" => .Some(w.side_settings_act(q))
+        "snooze" => .Some(w.snooze_settings_act(q))
+        "archive" => .Some(w.archive_act(q))
+        _ => .None
+    }
+}
+
+priv fn World.side_settings(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Side list")
+    kit.card(mut h, "What a row shows", "Drag the items to a line, or into Hidden. The keys work too: arrow keys move an item, and Delete hides it.")
+    h.safe(w.row_editor(q))
+    kit.end(mut h)
+
+    let me: Whose = .Person(q.user.clone())
+    let here: Whose = .Workspace(q.workspace.clone())
+    kit.card(mut h, "Ask first", "")
+    kit.form_open(mut h, "list-ask", "/settings/list/ask")
+    kit.input(mut h, "list-ask", kit.field(w.asks_first(q.user, "delete"), "delete", "Before a thread is deleted", "", "", "", false))
+    kit.input(mut h, "list-ask", kit.field(w.asks_first(q.user, "archive"), "archive", "Before a thread is archived", "", "", "", false))
+    kit.input(mut h, "list-ask", kit.field(w.asks_first(q.user, "unpin"), "unpin", "Before a thread is unpinned", "", "", "", false))
+    kit.form_end(mut h, "list-ask", "Save")
+    kit.end(mut h)
+
+    kit.card(mut h, "Groups", "Keeps threads of one goal together, also of different projects. The switch is for everybody in this workspace, and for its agents.")
+    kit.form_open(mut h, "list-groups", "/settings/list/groups")
+    kit.input(mut h, "list-groups", kit.field(w.groups_on(q.workspace), "groups", "Groups of threads", "While this is off, the threads keep their groups and show without them.", "", "", false))
+    kit.input(mut h, "list-groups", kit.field(w.pref(me, "side.tint") == "on", "tint", "Tint groups in their color", "", "", "", false))
+    kit.form_end(mut h, "list-groups", "Save")
+    kit.end(mut h)
+
+    kit.card(mut h, "Times to snooze", "They are in every menu that snoozes, the soonest first.")
+    h.safe(w.draw_naps(q.workspace))
+    kit.end(mut h)
+
+    kit.card(mut h, "Hide threads by tag", "")
+    kit.form_open(mut h, "list-tags", "/settings/list/tags")
+    kit.input(mut h, "list-tags", kit.field(w.pref(here, "tags.hide") == "on", "on", "Hide threads with these tags", "They leave the lists and the search, together with what they started.", "", "", false))
+    kit.input(mut h, "list-tags", kit.field(w.pref(here, "tags.hidden"), "tags", "Tags", "With commas between them", "text", "", false))
+    kit.form_end(mut h, "list-tags", "Save")
+    kit.end(mut h)
+    h.raw("</div></div>")
+    Page { title: "Side list", main: h.finish() }
+}
+
+/// The lines of a row with their items, and a row as it will look.
+priv fn World.row_editor(w: World, q: Req) -> http.SafeHtml needs { std.sys.Clock } {
+    let v = w.side_view(q.workspace, q.session)
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "row-editor"), ("class", "stack")])
+    let hidden_items: Vec<str> = []
+    for i in ROW_ITEMS { if i.0 != "spacer" && !v.row.top.contains(i.0) && !v.row.middle.contains(i.0) && !v.row.bottom.contains(i.0) { hidden_items.push(i.0.clone()) } }
+    // There is always one more space to take.
+    hidden_items.push("spacer")
+    for (name, label, items) in [("top", "Top line", v.row.top.clone()), ("middle", "Title line", v.row.middle.clone()), ("bottom", "Bottom line", v.row.bottom.clone()), ("hidden", "Hidden", hidden_items)] {
+        kit.open(mut h, "div", [("class", "row-shelf"), ("data-line", name.clone())])
+        kit.elem(mut h, "span", [("class", "label")], label)
+        kit.div(mut h, "row-tokens")
+        for item in items {
+            let title = match ROW_ITEMS.find_index({ x => x.0 == item }) { .Some(i) => ROW_ITEMS[i].1.clone(), .None => item.clone() }
+            kit.elem(mut h, "button", [("type", "button"), ("class", "row-token"), ("data-item", item.clone()), ("data-c", "row.item"), ("aria-label", "$title, in $label")], title)
+        }
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+    kit.elem(mut h, "span", [("class", "label")], "How it looks")
+    kit.div(mut h, "row-sample side")
+    let shown: Option<Thread> = .None
+    w.threads.rows.for_each({ _, t => if t.workspace == q.workspace && w.is_listed(t) && !t.project.is_empty() { shown = .Some(t.clone()) } })
+    let t = shown ?? Thread { id: "sample", title: "A thread of this workspace", updated: now() - 240_000, created: now(), branch: "noe/sample", model: "haiku" }
+    let s = w.status_of(t)
+    kit.open(mut h, "div", [("class", "row tall")])
+    kit.dot(mut h, s.tone, s.word)
+    kit.open(mut h, "span", [("class", "row-lines")])
+    w.row_line(mut h, v.row.top, t, s, "active", "row-top")
+    w.row_line(mut h, v.row.middle, t, s, "active", "row-middle")
+    w.row_line(mut h, v.row.bottom, t, s, "active", "row-bottom")
+    kit.close(mut h, "span")
+    kit.end(mut h)
+    kit.end(mut h)
+    if v.row.text() != ROW_USUAL {
+        kit.div(mut h, "line")
+        kit.button(mut h, "row.reset", "Back to the usual row", "undo", .Ghost, .Post("/settings/list/reset"))
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.side_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let me: Whose = .Person(q.user.clone())
+    let here: Whose = .Workspace(q.workspace.clone())
+    match q.at(2) {
+        "row" => {
+            // The page says "row=top|middle|bottom" with the names of the items.
+            let plan = row_plan(q.field("row"))
+            w.set_pref(me, "side.row", if plan.text() == ROW_USUAL { "" } else { plan.text() })
+            w.touch("side")
+            return .Draw(w.row_editor(q).into_str())
+        }
+        "reset" => {
+            w.set_pref(me, "side.row", "")
+            w.touch("side")
+            return .Draw(w.row_editor(q).into_str())
+        }
+        "ask" => {
+            w.set_pref(me, "threads.ask.delete", if q.field("delete") == "on" { "" } else { "off" })
+            w.set_pref(me, "threads.ask.archive", if q.field("archive") == "on" { "on" } else { "" })
+            w.set_pref(me, "threads.ask.unpin", if q.field("unpin") == "on" { "on" } else { "" })
+        }
+        "groups" => {
+            w.set_pref(here, "threads.groups", if q.field("groups") == "on" { "on" } else { "" })
+            w.set_pref(me, "side.tint", if q.field("tint") == "on" { "on" } else { "" })
+        }
+        "tags" => {
+            w.set_pref(here, "tags.hide", if q.field("on") == "on" { "on" } else { "" })
+            w.set_pref(here, "tags.hidden", std.text.join(clean_tags(q.field("tags")), ", "))
+        }
+        _ => return .Missing
+    }
+    w.touch("side")
+    .Say("Settings saved.")
+}
+
+// --- The archive ---
+
+priv fn World.archive_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Archive")
+    h.raw("<form class=\"line\" action=\"/settings/archive\">")
+    kit.open(mut h, "input", [("name", "q"), ("type", "search"), ("class", "grow"), ("data-c", "archive.search"), ("placeholder", "Title, project or server"), ("aria-label", "Search in the archive"), ("value", q.asked("q"))])
+    kit.button(mut h, "archive.find", "Search", "search", .Plain, .Submit)
+    h.raw("</form>")
+    h.safe(w.draw_archive(q.workspace, q.asked("q")))
+    h.raw("</div></div>")
+    Page { title: "Archive", on: if q.asked("q").is_empty() { ["archive:${workspace_key(q.workspace)}"] } else { [] }, main: h.finish() }
+}
+
+pub fn World.draw_archive(w: World, workspace: str, search: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let term = plain_text(search.trim())
+    let below: Map<str, Vec<Thread>> = Map.new()
+    let count: u64 = 0
+    w.threads.rows.for_each({ _, t =>
+        if t.workspace == workspace && t.is_archived() && t.room.is_empty() && !w.is_side_chat(t) {
+            let project = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" }
+            let host = match w.hosts.find(t.host) { .Some(x) => x.name.clone(), .None => "" }
+            if term.is_empty() || plain_text("${t.title} $project $host").contains(term) {
+                let list = below.remove(project) ?? []
+                list.push(t.clone())
+                below.insert(project, move list)
+                count += 1
+            }
+        }
+    })
+    let names: Vec<str> = below.keys()
+    names.sort()
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "archive"), ("class", "stack")])
+    if count == 0 { kit.empty(mut h, if term.is_empty() { "Nothing is archived" } else { "Nothing found" }, "Threads that you archive leave every list and take no messages. They wait here.") }
+    let at = now()
+    for name in names {
+        kit.elem(mut h, "h3", [], if name.is_empty() { "Without a project" } else { name })
+        kit.div(mut h, "list")
+        let list = below.get_cloned(name) ?? []
+        list.sort_by({ a, b => b.stand.archived.cmp(a.stand.archived) })
+        for t in list {
+            kit.div(mut h, "line archive-row")
+            kit.div(mut h, "grow")
+            kit.elem(mut h, "a", [("class", "link"), ("href", "/t/${t.id}"), ("data-c", "archive.open")], t.title)
+            kit.say(mut h, "muted small", "Archived ${ago(t.stand.archived, at)}${match w.hosts.find(t.host) { .Some(x) => " · ${x.name}", .None => "" }}")
+            kit.end(mut h)
+            kit.button(mut h, "archive.back", "Unarchive", "undo", .Plain, .Post("/settings/archive/${t.id}/back"))
+            kit.button(mut h, "archive.delete", "Delete", "trash", .Icon, .Post("/settings/archive/${t.id}/delete"))
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// `/settings/archive/<thread>/back` or `delete`, the same as in the menu of the thread.
+pub fn World.archive_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = q.at(2)
+    if !w.threads.has(id) { return .Missing }
+    let one = Req { path: ["threads", if q.at(3) == "delete" { "delete" } else { "unarchive" }], sent: [("thread", id)], ..q.clone() }
+    let done = w.threads_more(one)
+    w.touch("archive:${workspace_key(q.workspace)}")
+    done
+}

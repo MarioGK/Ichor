@@ -16,10 +16,3 @@
 .palette-foot button:hover { color: var(--text); }
 kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--raised); color: var(--muted); font: 11.5px/1 var(--sans); white-space: nowrap; }
 #chord { position: fixed; left: 50%; bottom: 24px; translate: -50% 0; z-index: 60; display: flex; align-items: center; gap: 8px; padding: 9px 14px; border: 1px solid var(--line-strong); border-radius: 99px; background: var(--raised); color: var(--muted); font-size: 13px; }
-/* The menu can be out of the way on a wide screen. */
-@media (min-width: 861px) {
-  .app.side-hidden { grid-template-columns: minmax(0, 1fr); }
-  .app.side-hidden.wide { grid-template-columns: minmax(0, 1fr) clamp(320px, 32vw, 440px); }
-  .app.side-hidden .side { display: none; }
-  .app.side-hidden .bar .open-side { display: inline-flex; }
-}

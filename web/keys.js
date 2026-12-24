@@ -284,14 +284,7 @@
     await navigator.clipboard.writeText(location.origin + location.pathname)
     noe.say('Link copied.')
   }
-  functions.sidebar = () => {
-    const app = document.querySelector('.app'), hidden = app.classList.toggle('side-hidden')
-    localStorage.setItem('noe-side', hidden ? 'hidden' : '')
-  }
-  // The button that shows the menu on a phone also brings it back on a wide screen.
-  addEventListener('click', e => {
-    if (e.target.closest?.('[data-c="side.open"]') && document.querySelector('.app.side-hidden')) functions.sidebar()
-  }, true)
+  // `sidebar` is in `side.js`, with the width of the menu.
   noe.say = words => {
     const note = document.createElement('div')
     note.className = 'toast'

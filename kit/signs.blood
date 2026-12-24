@@ -8,6 +8,12 @@ namespace kit
 pub fn sign_of(name: str) -> str {
     match name {
         "New thread" | "Threads" | "Conversations" => "chat/blue"
+        "Side list" | "What a row shows" => "list/blue"
+        "Archive" | "Nothing is archived" => "archive/slate"
+        "Groups" => "layers/teal"
+        "Ask first" => "bell/slate"
+        "Times to snooze" => "moon/violet"
+        "Hide threads by tag" => "tag/slate"
         "Search" => "search/blue"
         "Questions" => "bell/amber"
         "Activity" => "pulse/blue"

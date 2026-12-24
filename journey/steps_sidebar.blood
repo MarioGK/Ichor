@@ -1,7 +1,102 @@
-/// Organizing threads.
+/// Organizing threads: the context menu, pinning, snoozing, settling, groups, dragging, swiping, keys, the archive and what a
+/// row shows. The threads are written into the database, because nobody waits days here. Their servers are paused, so
+/// nothing runs until the steps at the end, which need a model.
 namespace journey
 
 pub fn sidebar_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    sidebar_ground(mut b, mut w)?
+    sidebar_menu(mut b, w)?
+    sidebar_snooze(mut b, mut w)?
+}
+
+priv const SIDE_HOUR: u64 = 3_600_000
+priv const SIDE_DAY: u64 = 86_400_000
+
+/// A thread that nobody has used for `age` milliseconds.
+priv fn old_thread(id: str, title: str, project: str, age: u64) -> brain.Thread needs { std.sys.Clock } {
+    let at = brain.now() - age
+    brain.Thread { id: "th_$id", title: title.clone(), named: true, project: project.clone(), created: at, updated: at }
+}
+
+/// Two projects and their threads.
+priv fn sidebar_ground(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Two projects with many threads")?
     b.enter(w)?
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.wait_for("both servers", "document.querySelectorAll('#fleet .card').length === 2")?
+    b.pick("fleet.pause", "Pause", .Text("Resume"))?
+    b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+    for name in ["Harbor", "Orchard"] {
+        b.click_for("project.list", .Page("/p"))?
+        b.fill("project.name", name)?
+        b.fill("project.url", "${w.folder}/${std.text.lower(name)}")?
+        b.click_for("project.save", .Page("/p/pr_"))?
+    }
+    b.pick("side.project", "Harbor", .Page("/p/pr_"))?
+    let harbor = id_of(mut b)?
+    b.pick("side.project", "Orchard", .Page("/p/pr_"))?
+    let orchard = id_of(mut b)?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let list: Vec<brain.Thread> = []
+    for i in 1..=9 { list.push(old_thread("harbor_$i", "Harbor work $i", harbor, i * SIDE_HOUR)) }
+    for i in 1..=3 { list.push(old_thread("orchard_$i", "Orchard work $i", orchard, i * SIDE_HOUR + 600_000)) }
+    for i in 1..=3 { list.push(old_thread("loose_$i", "Loose talk $i", "", i * SIDE_HOUR + 1_200_000)) }
+    w.write_threads(list)?
+    w.start_brain()?
+    b.open("${w.origin}/t")?
+    b.see("Harbor work 6", "side.thread")?
+}
+
+/// The last word of the address.
+priv fn id_of(mut b: Browser) -> str needs { Drive } fails { Fault } { b.read("location.pathname.split('/').pop()")? }
+
+/// Whether the rows of a section are these, in this order. `within` is a CSS selector.
+priv fn rows_are(mut b: Browser, what: str, within: str, titles: Vec<str>) needs { Drive } fails { Fault } {
+    b.wait_for(what, "[...document.querySelectorAll('$within .side-line[data-thread]')].filter(e => e.getClientRects().length).map(e => e.querySelector('.name').textContent).join('|') === ${std.json.encode(std.text.join(titles, "|"))}")?
+}
+
+priv const PINNED: str = "#side [data-part=pinned]"
+
+priv fn sidebar_menu(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A right click opens the menu of a row, and the keys work in it")?
+    b.right_click("side.thread", "Harbor work 3")?
+    b.see("Harbor work 3", ".context-title")?
+    b.look("sidebar-menu")?
+    b.press("ArrowDown")?
+    b.wait_for("the first line has the focus", "document.activeElement?.dataset.c === 'thread.pin'")?
+    b.press("Escape")?
+    b.wait_for("the menu is closed", "!document.querySelector('#context-menu:popover-open')")?
+    b.right_click("side.project", "Harbor")?
+    b.see("Pin to the top", "#context-menu")?
+    b.look("sidebar-project-menu")?
+    b.press("Escape")?
+    b.pick("side.thread", "Harbor work 3", .Page("/t/th_harbor_3"))?
+    b.wait_for("the title has the same menu", "document.querySelector('#head').dataset.menu === '/menu/t/th_harbor_3'")?
+    b.size(390, 844)?
+    b.click("side.open")?
+    b.wait_for("the list is there", "document.querySelector('#side').getBoundingClientRect().left === 0")?
+    b.long_press("side.thread", "Harbor work 2")?
+    b.see("Harbor work 2", ".context-title")?
+    b.wait_for("the menu is at the bottom of the phone", "Math.abs(innerHeight - document.querySelector('#context-menu').getBoundingClientRect().bottom) < 12")?
+    b.press("Escape")?
+    b.size(1280, 800)?
+
+    b.step("Pin threads, and undo it")?
+    b.right_click("side.thread", "Harbor work 4")?
+    b.click_for("thread.pin", .Text("Pinned."))?
+    rows_are(mut b, "it is in the section on top", PINNED, ["Harbor work 4"])?
+    b.click_for("toast.undo", .Text("Undone."))?
+    b.wait_for("the section is gone", "!document.querySelector('$PINNED')")?
+}
+
+priv fn sidebar_snooze(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Snooze a thread")?
+    b.right_click("side.thread", "Harbor work 5")?
+    b.click_for("thread.snooze", .Text("Until you wake it"))?
+    b.look("sidebar-snooze")?
+    b.click_for("menu.back", .Text("Archive"))?
+    b.click_for("thread.snooze", .Text("Until you wake it"))?
+    b.pick("snooze.at", "In 1 hour", .Text("Snoozed until"))?
+    b.gone("Harbor work 5", "side.thread")?
 }

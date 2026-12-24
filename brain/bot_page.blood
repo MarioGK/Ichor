@@ -357,7 +357,7 @@ priv const SIDE_TALKS: u64 = 3
 priv const SIDE_WORK: u64 = 4
 
 /// The bots in the side list: each with its newest conversations, and its agents that work right now.
-pub fn World.side_bots(w: World, mut h: http.HtmlBuf, workspace: str) {
+pub fn World.side_bots(w: World, mut h: http.HtmlBuf, workspace: str, v: SideView) needs { std.sys.Clock } {
     side_title(mut h, "side.bots", "/b", "Bots")
     for b in w.bots.rows.values() {
         if b.archived || b.workspace != workspace { continue }
@@ -367,7 +367,7 @@ pub fn World.side_bots(w: World, mut h: http.HtmlBuf, workspace: str) {
         let tone = if b.paused { kit.Tone.Idle } else { w.bot_tone(b.id) }
         if tone != .Idle { kit.dot(mut h, tone, if tone == .Ask { "Needs you" } else { "Working" }) }
         kit.close(mut h, "a")
-        for t in w.newest(b.id, "", "*", SIDE_TALKS) { side_row(mut h, "side.thread", "/t/${t.id}", t.title, true, tone_of(t), word_of(t)) }
+        for t in w.newest(b.id, "", "*", SIDE_TALKS) { if !v.hides(t) { w.side_thread(mut h, v, t, "bot", true, "") } }
         let left = SIDE_WORK
         for a in w.agents.rows.values() {
             if a.bot != b.id || left == 0 { continue }

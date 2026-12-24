@@ -79,19 +79,19 @@ pub fn commands() -> Vec<Command> {
         Command { id: "chat.find", group: "Threads", name: "Find in this thread", keys: [("mod+f", "!terminalFocus && !previewFocus")], act: "run:find", words: "search messages", sign: "search/blue" },
         Command { id: "chat.citeSelection", group: "Threads", name: "Cite the marked text", act: "run:cite", words: "quote selection", sign: "chat/slate" },
         Command { id: "thread.stop", group: "Threads", name: "Stop the model", keys: [("escape", "!terminalFocus && !previewFocus && (!editableFocus || (composerFocus && composerEmpty))")], act: "click:thread.stop", words: "interrupt cancel", sign: "stop/slate" },
-        Command { id: "thread.settle", group: "Threads", name: "Settle or open again", keys: [("mod+shift+s", FREE)], act: "click:thread.settle", words: "done finish close", sign: "check/green" },
-        Command { id: "thread.pin", group: "Threads", name: "Pin or unpin", keys: [("mod+shift+p", FREE)], act: "click:thread.pin", sign: "star/blue" },
-        Command { id: "thread.snooze", group: "Threads", name: "Snooze", act: "click:thread.snooze", words: "later remind", sign: "clock/violet" },
-        Command { id: "thread.group", group: "Threads", name: "Put into a group", act: "click:thread.group", words: "folder category", sign: "layers/teal" },
-        Command { id: "thread.toggleRead", group: "Threads", name: "Mark read or unread", act: "click:thread.unread", sign: "eye/slate" },
-        Command { id: "thread.rename", group: "Threads", name: "Rename", act: "click:thread.rename", words: "title", sign: "edit/slate" },
+        Command { id: "thread.settle", group: "Threads", name: "Settle or open again", keys: [("mod+shift+s", FREE)], act: "run:settleThread or click:thread.settle", words: "done finish close", sign: "check/green" },
+        Command { id: "thread.pin", group: "Threads", name: "Pin or unpin", keys: [("mod+shift+p", FREE)], act: "run:pinThread", words: "top favorite", sign: "pin/blue" },
+        Command { id: "thread.snooze", group: "Threads", name: "Snooze", act: "run:threadMenu:snooze", words: "later remind", sign: "moon/violet" },
+        Command { id: "thread.group", group: "Threads", name: "Put into a group", act: "run:threadMenu:group", words: "folder category", sign: "layers/teal" },
+        Command { id: "thread.toggleRead", group: "Threads", name: "Mark read or unread", keys: [("mod+shift+u", FREE)], act: "run:toggleRead", words: "new seen", sign: "mail/slate" },
+        Command { id: "thread.rename", group: "Threads", name: "Rename", act: "run:renameThread or click:thread.rename", words: "title", sign: "edit/slate" },
         Command { id: "thread.regenerateTitle", group: "Threads", name: "Find a new title", act: "click:thread.retitle", words: "rename regenerate", sign: "spark/violet" },
         Command { id: "thread.fork", group: "Threads", name: "Fork from here", act: "click:thread.fork", words: "copy branch", sign: "fork/slate" },
         Command { id: "thread.continue", group: "Threads", name: "Continue on another server", act: "click:thread.continue", words: "move handoff machine", sign: "server/sky" },
         Command { id: "thread.fresh", group: "Threads", name: "Start with a fresh memory", act: "click:thread.fresh", words: "restart session clear context", sign: "undo/slate" },
         Command { id: "thread.move", group: "Threads", name: "Move to another server", act: "click:thread.move", words: "handoff machine", sign: "server/sky" },
-        Command { id: "thread.archive", group: "Threads", name: "Archive", act: "click:thread.archive", sign: "layers/slate" },
-        Command { id: "thread.delete", group: "Threads", name: "Delete", act: "click:thread.delete", words: "remove", sign: "trash/slate" },
+        Command { id: "thread.archive", group: "Threads", name: "Archive", act: "run:archiveThread", sign: "archive/slate" },
+        Command { id: "thread.delete", group: "Threads", name: "Delete", act: "run:deleteThread", words: "remove", sign: "trash/slate" },
         Command { id: "thread.popout", group: "Threads", name: "Open in its own window", act: "click:thread.popout or run:popout", words: "pop out", sign: "out/slate" },
         Command { id: "thread.usage", group: "Threads", name: "Usage of this thread", act: "click:thread.usage", words: "context cost tokens", sign: "chart/green" },
         Command { id: "thread.copyReference", group: "Threads", name: "Copy the link", keys: [("mod+shift+c", FREE)], act: "run:copyLink", words: "url address reference share", sign: "out/slate" },
@@ -199,6 +199,13 @@ pub fn Command.rules(c: Command) -> Vec<KeyRule> {
     let out: Vec<KeyRule> = []
     for k in c.keys { out.push(KeyRule { key: k.0.clone(), command: c.id.clone(), when: k.1.clone() }) }
     out
+}
+
+/// The keys of one command as this person reads them, for a line of a menu.
+pub fn World.key_note(w: World, user: str, id: str) -> str {
+    let found = ""
+    for r in w.key_rules(user, commands()) { if r.command == id && r.when != "false" { found = r.key.clone() } }
+    if found.is_empty() { "" } else { keys_text(found) }
 }
 
 /// All shortcuts of a person. The last one that fits wins. A command that they changed has only their keys, and every

@@ -49,6 +49,8 @@ pub enum Reply {
     Leave(str),
     /// Shows a short message.
     Say(str),
+    /// A short message with one button, such as Undo, that posts to `url`. `go` is a page to open first, or empty.
+    Offer { text: str, control: str, label: str, url: str, go: str },
     /// Replaces the elements with the same ids.
     Draw(str),
     /// JSON for a script.
@@ -69,6 +71,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if q.at(0) == "settings" && q.at(1) == "accounts" { return .Some(w.accounts_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "workspaces" { return .Some(w.workspaces_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "texts" { return .Some(w.texts_page(q)) }
+    if w.list_page(q) is .Some(p) { return .Some(p) }
     if w.notify_page(q) is .Some(p) { return .Some(p) }
     if w.events_page(q) is .Some(p) { return .Some(p) }
     if w.connection_pages(q) is .Some(p) { return .Some(p) }
@@ -107,13 +110,17 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(0) == "settings" && q.at(1) == "accounts" { return w.accounts_act(q) }
     if q.at(0) == "settings" && (q.at(1) == "workspaces" || q.at(1) == "places") { return w.workspaces_act(q) }
     if q.at(0) == "settings" && q.at(1) == "texts" { return w.texts_act(q) }
+    if w.list_act(q) is .Some(r) { return r }
     if w.notify_act(q) is .Some(r) { return r }
     if w.events_act(q) is .Some(r) { return r }
     if w.connection_acts(q) is .Some(r) { return r }
     match q.at(0) {
         "t" => w.thread_act(q)
         "p" => w.project_act(q)
-        "threads" => w.bulk_threads(q)
+        "threads" => w.threads_more(q)
+        "groups" => w.groups_act(q)
+        "side" => w.side_act(q)
+        "card" => w.card_act(q)
         "settings" if q.at(1) == "files" => w.file_settings_act(q)
         "settings" if q.at(1) == "keys" => if q.at(2) == "clash" { .Data(std.json.encode(w.key_clash(q))) } else { w.shortcuts_act(q) }
         "settings" if q.at(1) == "threads" => w.thread_settings_act(q)
@@ -123,6 +130,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "composer" => w.composer_act(q)
         "terminal" => w.terminal_act(q)
         "browser" => w.browser_act(q)
+        "menu" => w.menu_act(q)
         "palette" => w.palette_act(q)
         "m" => w.mission_act(q)
         "fleet" => w.fleet_act(q)
@@ -133,6 +141,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
 }
 
 pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } {
+    if part.starts_with("sidelist:") { return w.draw_side_topic(part) }
     if w.draw_shared(part) is .Some(d) { return .Some(d) }
     let cut = part.find(":") ?? part.len()
     let kind = part[0..cut].clone()
@@ -155,6 +164,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "models" => w.draw_models_part(id)
         "texts" => .Some(Drawn { topic: part.clone(), html: w.draw_text_services(id) })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
+        "archive" => .Some(Drawn { topic: part.clone(), html: w.draw_archive(workspace_id(id), "") })
         "elastic" => .Some(Drawn { topic: "elastic", html: w.draw_elastic() })
         "room" | "roomset" => w.draw_room_part(kind, id)
         "moving" => .Some(Drawn { topic: "thread:$id", html: w.draw_moving(id) })
@@ -168,6 +178,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if shared_part_of(topic) is .Some(part) { return [part.clone()] }
     if topic.starts_with("events:") { return events_parts(topic) }
     if topic.starts_with("mine:") { return ["signin:${split_part(split_part(topic).1).1}"] }
+    if topic.starts_with("sidelist:") || topic.starts_with("archive:") { return [topic.clone()] }
     if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("thread:") {

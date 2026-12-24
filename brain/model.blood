@@ -201,6 +201,8 @@ pub struct Thread {
     pub turn: str = "",
     pub queue: Vec<Waiting> = [],
     pub settled: bool = false,
+    /// Where it stands in the lists: pinned, snoozed, archived, its group and its place. See `organize.blood`.
+    pub stand: Stand = Stand {},
     pub unread: bool = false,
     /// The waiting message that starts as soon as the running turn has stopped.
     pub next: str = "",
@@ -584,7 +586,7 @@ pub struct Settings {
     /// Enter hands a message to the running turn. Otherwise it waits in the queue.
     pub enter_steers: bool = false,
     /// Threads settle by themselves after this many days without news. 0 leaves them open.
-    pub quiet_days: u64 = 0,
+    pub quiet_days: u64 = 7,
     /// Prices of models that a person wrote. They go before the list in `costs.blood`.
     pub prices: Vec<Price> = [],
     /// The files panel saves by itself after a pause.

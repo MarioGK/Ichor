@@ -87,8 +87,9 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             for q in query { if q.0 == "on" { topics.push(q.1.clone()) } }
             world.with_mutex { mut w =>
                 topics = w.heard_by(session, topics)
-                for t in topics { if t.starts_with("thread:") { w.read_by(session, t[7..t.len()].clone()) } }
+                for t in topics { if t.starts_with("thread:") && !w.is_held(t[7..t.len()].clone()) { w.read_by(session, t[7..t.len()].clone()) } }
                 w.line_opened(session)
+                w.side_listened(topics, true)
             }
             cut_off(world, lives)
             let live = Live { conn: meta.conn_id, topics, mark: http.Form.get_cloned(query, "at") ?? "", session: session.clone() }
@@ -212,7 +213,10 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         passage_over(relays, meta.conn_id.raw())
         let was: Option<Live> = .None
         lives.with { mut l => was = l.remove(meta.conn_id.raw()) }
-        if was is .Some(x) { if !x.session.is_empty() { world.with_mutex { mut w => w.line_closed(x.session) } } }
+        if was is .Some(x) { if !x.session.is_empty() { world.with_mutex { mut w =>
+            w.line_closed(x.session)
+            w.side_listened(x.topics, false)
+        } } }
     }
 }
 
@@ -293,6 +297,17 @@ priv fn answer(reply: Reply) -> http.Response {
         .Say(text) => {
             let h = http.HtmlBuf.new()
             kit.elem(mut h, "div", [("class", "toast")], text)
+            http.Response.text(200, h.finish().into_str()).with_content_type("text/html").with_header("datastar-selector", "#toasts").with_header("datastar-mode", "append")
+        }
+        .Offer { text, control, label, url, go } => {
+            let h = http.HtmlBuf.new()
+            let attrs: Vec<(str, str)> = [("class", "toast offer")]
+            // The message stays when the page changes.
+            if !go.is_empty() { attrs.append_move([("data-stay", ""), ("data-init", visit_code(go))]) }
+            kit.open(mut h, "div", attrs)
+            kit.elem(mut h, "span", [("class", "grow")], text)
+            if !label.is_empty() { kit.button(mut h, control, label, "", .Ghost, .Post(url.clone())) }
+            kit.end(mut h)
             http.Response.text(200, h.finish().into_str()).with_content_type("text/html").with_header("datastar-selector", "#toasts").with_header("datastar-mode", "append")
         }
         .Wrong { form, message } => {

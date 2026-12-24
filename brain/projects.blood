@@ -106,6 +106,7 @@ pub fn World.threads_page(w: World, q: Req) -> Page {
     kit.button(mut h, "threads.everywhere", "More filters", "", .Ghost, .Go("/search"))
     h.raw("</form>")
     post_form(mut h, if settled { "/threads/open" } else { "/threads/settle" })
+    hidden(mut h, "page", "1")
     if w.thread_rows(mut h, q.asked("project"), q.asked("bot"), q.asked("q"), settled, true, q.workspace) {
         kit.button(mut h, "threads.apply", if settled { "Open again" } else { "Settle selected" }, "check", .Plain, .Submit)
     }
@@ -121,11 +122,11 @@ priv fn World.thread_rows(w: World, mut h: http.HtmlBuf, project: str, bot: str,
     let rows: Vec<Thread> = []
     let found = w.threads_with(search)
     w.threads.rows.for_each({ _, t =>
-        if t.workspace == workspace && t.settled == settled && t.room.is_empty() && (project.is_empty() || project == t.project) && (bot.is_empty() || bot == t.bot) && (search.trim().is_empty() || found.contains(t.id)) { rows.push(t.clone()) }
+        if t.workspace == workspace && t.settled == settled && !t.is_archived() && t.room.is_empty() && (project.is_empty() || project == t.project) && (bot.is_empty() || bot == t.bot) && (search.trim().is_empty() || found.contains(t.id)) { rows.push(t.clone()) }
     })
     rows.sort_by({ a, b => if a.updated > b.updated { .Less } else if a.updated < b.updated { .Greater } else { .Equal } })
     for t in rows {
-        kit.div(mut h, "line work-row")
+        kit.open(mut h, "div", [("class", "line work-row"), ("data-menu", "/menu/t/${t.id}")])
         if bulk { kit.open(mut h, "input", [("type", "checkbox"), ("name", "thread"), ("value", t.id.clone()), ("aria-label", t.title.clone()), ("data-c", "threads.select")]) }
         kit.dot(mut h, tone_of(t), word_of(t))
         kit.elem(mut h, "a", [("class", "grow"), ("data-c", "threads.open"), ("href", "/t/${t.id}")], t.title)
@@ -133,22 +134,6 @@ priv fn World.thread_rows(w: World, mut h: http.HtmlBuf, project: str, bot: str,
     }
     if rows.is_empty() { kit.say(mut h, "muted", "No threads here.") }
     !rows.is_empty()
-}
-
-pub fn World.bulk_threads(mut w: World, q: Req) -> Reply needs { Change } {
-    let settle = q.at(1) == "settle"
-    if !settle && q.at(1) != "open" { return .Missing }
-    let changed = false
-    for pair in q.sent {
-        let here = match w.threads.find(pair.1) { .Some(t) => t.workspace == q.workspace, .None => false }
-        if pair.0 == "thread" && here && w.threads.edit(pair.1, { mut t => t.settled = settle }) {
-            w.touch("head:${pair.1}")
-            changed = true
-        }
-    }
-    if !changed { return .Say("Select at least one thread.") }
-    w.touch("side")
-    .Go(if settle { "/t" } else { "/t?state=settled" })
 }
 
 /// Hold the first turn until the worker has prepared its worktree. Pin the folder to that worker.

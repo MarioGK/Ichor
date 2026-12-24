@@ -44,7 +44,7 @@ pub struct Browser {
 
     /// The ledger: every control that was visible, with the address where it was first seen.
     priv seen: std.OrderedMap<str, str>,
-    priv used: Set<str>,
+    pub used: Set<str>,
     /// Fields that have a new value which no request has carried yet.
     priv typed: Vec<Typed> = [],
 
@@ -71,9 +71,9 @@ pub enum Effect {
 }
 
 @derive(std.Json)
-priv struct Spot { ok: bool = false, why: str = "", x: f64 = 0.0, y: f64 = 0.0, kind: str = "" }
+pub struct Spot { pub ok: bool = false, pub why: str = "", pub x: f64 = 0.0, pub y: f64 = 0.0, pub kind: str = "" }
 @derive(std.Json)
-priv struct FieldState { sent: str = "", value: str = "" }
+pub struct FieldState { pub sent: str = "", pub value: str = "" }
 
 // --- Start and stop ---
 
@@ -167,7 +167,7 @@ pub fn Browser.stop(move b: Browser) needs { Drive } {
 // --- The protocol ---
 
 /// Calls a method and returns its result as JSON.
-priv fn Browser.call(mut b: Browser, method: str, params: str) -> str needs { Drive } fails { Fault } {
+pub fn Browser.call(mut b: Browser, method: str, params: str) -> str needs { Drive } fails { Fault } {
     let id = b.send(method, params)?
     // A screenshot on an overloaded machine takes seconds.
     let end = ticks() + 60_000
@@ -218,7 +218,7 @@ priv fn Browser.listen(mut b: Browser, ms: u64) -> bool needs { Drive } fails { 
 }
 
 /// Takes everything that has arrived.
-priv fn Browser.drain(mut b: Browser) needs { Drive } fails { Fault } {
+pub fn Browser.drain(mut b: Browser) needs { Drive } fails { Fault } {
     while b.listen(1)? {}
 }
 
@@ -406,10 +406,10 @@ fn Browser.ask(mut b: Browser, code: str) -> str needs { Drive } fails { Fault }
     }
 }
 
-priv fn decoded<T: std.Json>(json: str) -> T fails { Fault } {
+pub fn decoded<T: std.Json>(json: str) -> T fails { Fault } {
     std.json.decode<T>(json) catch { e => fail Fault.Wrong("the page answered $json: $e") }
 }
-priv fn quoted(text: str) -> str { std.json.encode(text) }
+pub fn quoted(text: str) -> str { std.json.encode(text) }
 
 /// Opens an address and waits until the page is there.
 pub fn Browser.open(mut b: Browser, url: str) needs { Drive } fails { Fault } {
@@ -630,7 +630,7 @@ pub fn Browser.press(mut b: Browser, name: str) needs { Drive } fails { Fault } 
 }
 
 /// Waits until a control can be used: visible, enabled, still, inside the window and not covered.
-priv fn Browser.reach(mut b: Browser, control: str, text: str) -> Spot needs { Drive } fails { Fault } {
+pub fn Browser.reach(mut b: Browser, control: str, text: str) -> Spot needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
     loop {
         let spot = decoded<Spot>(b.ask("__journey.aim(${quoted(control)}, ${quoted(text)})")?)?
@@ -645,7 +645,7 @@ priv fn Browser.reach(mut b: Browser, control: str, text: str) -> Spot needs { D
 }
 
 /// Forgets what happened before, so that everything from now on is the effect of this control.
-priv fn Browser.begin(mut b: Browser, control: str, text: str) needs { Drive } fails { Fault } {
+pub fn Browser.begin(mut b: Browser, control: str, text: str) needs { Drive } fails { Fault } {
     b.drain()?
     b.late_effect()?
     let _ = b.ask("__journey.arm(${quoted(control)}, ${quoted(text)})")?
@@ -677,11 +677,11 @@ priv fn Browser.typed_into(mut b: Browser, control: str, name: str) needs { Driv
     else { b.typed.push(Typed { control: control.clone(), name: name.clone() }) }
 }
 
-priv fn Browser.field(mut b: Browser, control: str) -> FieldState needs { Drive } fails { Fault } {
+pub fn Browser.field(mut b: Browser, control: str) -> FieldState needs { Drive } fails { Fault } {
     decoded<Option<FieldState>>(b.ask("__journey.field(${quoted(control)})")?)? ?? FieldState {}
 }
 
-priv fn Browser.wait_effect(mut b: Browser, control: str, effect: Effect) needs { Drive } fails { Fault } {
+pub fn Browser.wait_effect(mut b: Browser, control: str, effect: Effect) needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
     loop {
         b.drain()?
@@ -733,7 +733,7 @@ priv fn modifier_number(name: str) -> u64 { match name { "Shift" => 16, "Control
 priv fn modifier_bit(name: str) -> u64 { match name { "Alt" => 1, "Control" => 2, "Meta" => 4, "Shift" => 8, _ => 0 } }
 
 /// A key such as "Enter", "s", "[" or "Control+Shift+s". "к@KeyR" is a key of another layout: what it writes, and where it is.
-priv fn Browser.key(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+pub fn Browser.key(mut b: Browser, name: str) needs { Drive } fails { Fault } {
     let held = b.held
     let key = name.clone()
     while (try key.find("+")).ok() is .Some(at) {
@@ -777,7 +777,7 @@ priv fn Browser.key(mut b: Browser, name: str) needs { Drive } fails { Fault } {
 }
 
 /// Waits until the page is loaded, no other page is on its way (see `noe.js`), and every request has its answer, so that a mistake belongs to the step that made it.
-priv fn Browser.settle(mut b: Browser) needs { Drive } fails { Fault } {
+pub fn Browser.settle(mut b: Browser) needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
     loop {
         b.drain()?

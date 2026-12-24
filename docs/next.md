@@ -59,4 +59,8 @@ Decided by the owner on 2026-12-23 and built the same day. This page says what e
 - Code: `--code-bg`, `--code-text`, `--code-keyword` and its sisters, and `font: var(--code-size)/1.6 var(--mono)`. Terminals: `--screen-bg`, `--screen-text`, `--a0` to `--a15`.
 - A tint is `color-mix(in srgb, var(--good) 12%, var(--bg))`, see-through it is `color-mix(in srgb, var(--good) 12%, transparent)`. Never mix with `#000`, `black` or `white`, and never write `rgb(...)`, `white` or a hex color. The same holds for colors in `style="..."` and in drawings that Blood writes.
 
+**Context menu.** Rare actions go into the menu that a right click, a long press or the menu key opens, not into more buttons. Give the element `kit.context("/menu/<kind>/<id>")`, add the kind to `World.menu_act` in `brain/menus.blood` and to `World.workspace_at`, and answer with `kit.choices(...)`. A line does its work with the usual `kit.Act`, `.Menu(address)` leads to another menu, and `stay` keeps a menu open for switches. `kit.button(..., .Menu(address))` opens the same menu from a button. An action that can be undone answers with `Reply.Offer`. In the journey: `b.right_click`, `b.long_press`, `b.click_with`, `b.drag_to`, `b.swipe` and `b.rest_on` in `journey/gestures.blood`.
+
+**Threads in lists.** Where a thread stands is in `Thread.stand`, and `World.take_step` changes it. A list leaves out what `World.is_listed` refuses, and a search what `World.is_findable` refuses. The list on the left is another one for each browser: `World.pref(.Device(session), ...)` keeps what one browser wants.
+
 **Speed.** A page answers in under 50 ms on the brain. Nothing slow runs while the world is locked.
