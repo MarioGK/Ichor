@@ -86,19 +86,23 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.models.refresh")
 
     b.step("A model that a server has for the first time is new")?
-    // The server for work starts once without its gateway, so it only knows the models that Claude Code has by itself.
+    // Start the real worker with only the approved model, then let it publish its full catalog again.
     b.open("${w.origin}/settings/servers")?
     b.click_and_answer("fleet.remove", true, .Gone("Bot server"), "Bot server")?
     w.stop_workers()?
-    w.start_plain_workers()?
+    let previous = w.worker_env.clone()
+    w.worker_env.push("ICHOR_ALLOWED_MODELS=claude/${w.model(.Claude)?}")
+    let restricted = try w.start_workers()
+    w.worker_env = previous
+    restricted?
     let rows = "[...document.querySelectorAll('#models-claude .model')]"
-    modelsets_wait(mut b, "${w.origin}/settings/models", "only its own models", "$rows.length > 3 && $rows.length < 15")?
+    modelsets_wait(mut b, "${w.origin}/settings/models", "only the approved model", "$rows.length === 1 && $rows[0].innerText.includes('Latest Haiku')")?
     w.stop_workers()?
     w.start_workers()?
-    modelsets_wait(mut b, "${w.origin}/settings/models", "the models of the gateway", "$rows.length > 20")?
+    modelsets_wait(mut b, "${w.origin}/settings/models", "the restored Claude catalog", "$rows.length > 3")?
     b.open("${w.origin}/settings/workspaces")?
     modelx_ready(mut b, "claude/haiku")?
-    b.wait_for("a mark for what is new, and none for what was there", "((all, is) => all.some(e => is(e) && !/opus-5-6|sonnet-5-6|haiku-5-5|fable-5-2/.test(e.value)) && !is(all.find(e => e.value === 'claude/haiku')))([...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"claude/\"]')].filter(e => e.value), e => !!e.querySelector('.badge')?.textContent.includes('New'))")?
+    b.wait_for("a mark for what is new, and none for what was there", "((all, is) => all.some(e => e.value !== 'claude/haiku' && is(e)) && !is(all.find(e => e.value === 'claude/haiku')))([...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"claude/\"]')].filter(e => e.value), e => !!e.querySelector('.badge')?.textContent.includes('New'))")?
     b.click_for("workspace-model.model", .Text("All models"))?
     b.look("picker-new")?
     b.pick("picker.star", "claude/haiku", .Sends("/settings/models/star"))?
@@ -129,11 +133,12 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("picker.state", .Page("/settings/models"))?
     b.pick("models.provider", "Antigravity", .Sends("/settings/models/provider"))?
     b.open("${w.origin}/settings/workspaces")?
-    let locked = b.read("[...document.querySelectorAll('[data-c=\"picker.side\"]')].find(e => e.title.endsWith(': Not signed in'))?.value ?? ''")?
-    if locked.is_empty() { fail Fault.Missing("Every provider is signed in on this machine, so nothing shows that state") }
+    // A new workspace does not share server accounts. Leave the actual server sign-ins alone.
+    let _ = b.new_workspace(w, "Private catalog")?
+    b.open("${w.origin}/settings/workspaces")?
     b.click_for("workspace-model.model", .Text("All models"))?
-    b.pick("picker.side", locked, .Any)?
-    b.see("Nobody has signed in to", "#model-picker")?
+    b.pick("picker.side", "claude/", .Any)?
+    b.see("Nobody has signed in to Claude in this workspace.", "#model-picker")?
     b.click_for("accounts.go", .Page("/settings/accounts"))?
     // Without a server no program is installed anywhere.
     b.open("${w.origin}/settings/servers")?
