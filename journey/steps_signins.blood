@@ -205,6 +205,19 @@ http://127.0.0.1:PORT {
         b.proves("t3.accounts.config-home")
         b.proves("t3.accounts.launch-args")
         b.proves("t3.accounts.custom-endpoint")
+        b.step("Use the same routed account on the separate bot server")?
+        w.write("bots/Harbour.json", "{}")?
+        w.write("bots/Harbour instructions", "Use the coast word Seashell in your first reply.")?
+        b.open("${w.origin}/b?new=1")?
+        b.fill("bot-new.name", "Lookout")?
+        b.fill("bot-new.purpose", "Keeps short notes on the harbor. Use one sentence.")?
+        b.choose("bot-new.model", "claude@Harbour/$model")?
+        b.click_for("bot-new.save", .Page("/t/th_"))?
+        b.wait_for("the bot answers", "!!document.querySelector('#turns .it .md')")?
+        b.gone("Stop", "#head")?
+        let bot_session = signin_session(w, b.where()?)?
+        for c in bot_session.chars() { if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') && c != '-' { fail Fault.Wrong("Unexpected bot session ID") } }
+        cli_run("cd '${w.folder}/bots'; test -n \"$$(find .claude-Harbour/projects -name '$bot_session.jsonl' -print -quit)\"", "Verify the bot used the selected account folder")?
     }
     Program.stop(move site)
     for id in ["Harbour", "Inlet"] {
@@ -1027,7 +1040,7 @@ priv fn signin_policy(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.allow_status(403)
     let refused = b.read("fetch('/hook/disabled',{method:'POST',body:'{}'}).then(async r=>String(r.status===403 && (await r.text()).includes('disabled webhook tasks')))")?
     if refused != "true" { fail Fault.Wrong("The webhook request did not explain the restriction") }
-    for (path, why) in [("/browser/th_expired/import-cookies", "disabled importing browser cookies"), ("/welcome/pair", "disabled pairing")] {
+    for (path, why) in [("/browser/th_expired/import-cookies", "disabled importing browser cookies"), ("/welcome/pair", "disabled pairing"), ("/settings/devices/link", "disabled pairing")] {
         if b.read("fetch('$path',{method:'POST',body:new URLSearchParams()}).then(r=>r.text()).then(t=>String(t.includes('$why')))")? != "true" { fail Fault.Wrong("No policy refusal at $path") }
     }
     b.proves("t3.policy.feature-limits")

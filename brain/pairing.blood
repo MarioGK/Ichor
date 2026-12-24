@@ -382,6 +382,7 @@ pub fn World.address_act(mut w: World, q: Req) -> Reply needs { Change } {
 
 /// `POST /settings/devices/link`.
 pub fn World.make_link(mut w: World, q: Req) -> Reply needs { Change } {
+    if !w.policy.connect_enabled() { return .Say("${w.policy.organization} has disabled pairing.") }
     let g = match w.grant_from(q) { .Ok(x) => x.clone(), .Err(why) => return .Wrong { form: "link", message: why.clone() } }
     let address = q.field("address")
     if !w.knows_origin(address) { address = w.usual_address() }
@@ -395,6 +396,7 @@ pub fn World.make_link(mut w: World, q: Req) -> Reply needs { Change } {
 
 /// `POST /settings/people/invite`.
 pub fn World.make_invite(mut w: World, q: Req) -> Reply needs { Change } {
+    if !w.policy.connect_enabled() { return .Say("${w.policy.organization} has disabled pairing.") }
     let hours = std.num.parse_u64(q.field("hours")) ?? 0
     if hours < 1 || hours > 72 { return .Wrong { form: "invite", message: "Enter a number of hours from 1 to 72." } }
     let .Some(rank) = rank_named(q.field("role")) else { return .Wrong { form: "invite", message: "Choose a role." } }

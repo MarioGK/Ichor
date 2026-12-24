@@ -97,7 +97,7 @@ pub fn World.suite_base(w: World, t: Thread, p: Project) -> str { w.pref_or(.Thr
 /// The approved text, when the file still has the same one. The approval is kept with the project, and a project like this
 /// is on one server.
 priv fn World.approved_layout(w: World, project: str, kind: str) -> str {
-    if w.policy.denies("layoutCommands") { return "" }
+    if !w.policy.layout_enabled() { return "" }
     let own = Whose.Project(project.clone())
     let f = w.project_file(project)
     if w.pref(own, "layout.create") != f.create || w.pref(own, "layout.remove") != f.remove { return "" }
@@ -113,6 +113,10 @@ pub fn World.layout_waits(w: World, project: str) -> bool {
 pub fn World.layout_card(w: World, mut h: http.HtmlBuf, p: Project, only_asking: bool) {
     let f = w.project_file(p.id)
     if p.folder.is_empty() || f.create.is_empty() { return }
+    if !w.policy.layout_enabled() {
+        kit.say(mut h, "notice", "${w.policy.organization} has disabled automatic worktree commands.")
+        return
+    }
     let waits = w.layout_waits(p.id)
     if only_asking && !waits { return }
     kit.open(mut h, "div", [("class", "card layout-card"), ("data-approved", if waits { "no" } else { "yes" })])
@@ -139,7 +143,7 @@ pub fn World.layout_act(mut w: World, q: Req, p: Project) -> Reply needs { Chang
     if !person { return .Refused("Only a person in a browser can approve commands.") }
     let own: Whose = .Project(p.id.clone())
     if q.at(3) == "approve" {
-        if w.policy.denies("layoutCommands") { return .Refused("Layout commands are disabled by the organization.") }
+        if !w.policy.layout_enabled() { return .Refused("${w.policy.organization} has disabled automatic worktree commands.") }
         let f = w.project_file(p.id)
         if q.field("create") != f.create || q.field("remove") != f.remove { return .Wrong { form: "layout", message: "The file changed meanwhile. Read the new commands first." } }
         w.set_pref(own, "layout.create", f.create)
