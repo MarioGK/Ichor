@@ -458,6 +458,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
             kind: if end.result == .Failed { .Failure } else { .Notice }, text: end.error.clone(), at,
         })
     }
+    if end.cut_off { w.note_ended_work(id) }
     let _ = w.asides.remove(id)
     w.steers_unsure(turn.thread, id)
     w.find_plan(turn)

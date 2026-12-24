@@ -98,6 +98,9 @@ priv fn signin_approval(mut b: Browser, name: str) needs { Drive } fails { Fault
     b.wait_for("ready workspace login on both servers", "[...document.querySelectorAll('[data-c=\"signin.setup\"]')].find(s=>s.textContent.includes('$name'))?.parentElement.textContent.split('Ready · workspace sign-in').length===3")?
     b.proves("t3.accounts.sign-in-browser")
     b.proves("t3.accounts.sign-in-paste-code")
+    if name == "Claude" { b.proves("old.providers.claude") }
+    if name == "Codex" { b.proves("old.providers.codex") }
+    if name == "Antigravity" { b.proves("old.providers.antigravity") }
 }
 
 priv fn signin_chatgpt(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -135,6 +138,7 @@ priv fn signin_rotation(mut b: Browser, w: World) needs { Drive } fails { Fault 
         let match_name = std.json.encode(turn.account)
         b.wait_for("the responding login still has quota", "Array.from($rows??[]).some(e=>e.textContent.includes('Ready') && decodeURIComponent(e.closest('.account').querySelector('[data-c=\"accounts.switch\"]').getAttribute('data-on:click')).includes($match_name))")?
         b.proves("t3.accounts.account-rotation")
+        b.proves("old.providers.pool")
         return
     }
     fail Fault.Wrong("The finished turn did not record a workspace account")
@@ -315,6 +319,7 @@ priv fn signin_install(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("Type this code there.", ".signin")?
     b.wait_for("welcome opens the Codex page", "document.querySelector('[data-c=\"login.open\"]')?.href.startsWith('https://auth.openai.com/')")?
     b.click("login.open")?
+    b.proves("old.providers.install")
     b.end_feature(.Ok(()))
     b.feature("Device approval")
     let device = try signin_device(mut b, w)
@@ -343,6 +348,7 @@ priv fn signin_device(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     if !b.sees("Signed in", ".signin")? { fail Fault.Missing("t3.accounts.sign-in-device-code, t3.accounts.setup-wizard: enter the displayed code at OpenAI and approve access.") }
     b.see("Codex is ready on this server.", ".signin")?
     b.proves("t3.accounts.sign-in-device-code")
+    b.proves("old.providers.codex")
     b.open("${w.origin}/welcome")?
     b.see("Ready", "[data-agent=codex]")?
     b.open(w.origin)?
@@ -930,6 +936,7 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.open(thread)?
     b.see("Walk the harbor path", "#turns")?
     b.proves("t3.accounts.delete-instance")
+    b.proves("old.providers.edit")
     b.open("${w.origin}/settings/accounts?profile=Second_Claude")?
     b.click_and_answer("profile.remove", true, .Text("Account removed."))?
     b.open("${w.origin}/settings/servers")?

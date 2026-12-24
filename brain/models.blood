@@ -416,6 +416,10 @@ priv fn World.draw_models_of(w: World, workspace: str, p: wire.Provider) -> http
     if p == first.0 && first.1.is_empty() { kit.say(mut h, "muted small", "There is no default model yet. New threads start here, with the model that ${title_of(p)} chooses.") }
     if !closed && !rows.is_empty() {
         kit.div(mut h, "model-rows")
+        kit.div(mut h, "line models-bulk")
+        kit.button(mut h, "models.all", "All on", "", .Ghost, .Post(model_url("all", word)))
+        kit.button(mut h, "models.only", if p == first.0 && !first.1.is_empty() { "Only the default" } else { "Only the first" }, "", .Ghost, .Post(model_url("only", word)))
+        kit.end(mut h)
         for m in rows { draw_model(mut h, m, m.provider == first.0 && m.id == first.1) }
         kit.end(mut h)
     }
@@ -477,6 +481,7 @@ pub fn World.models_act(mut w: World, q: Req) -> Reply needs { Change } {
         w.touch_models()
         return .Done
     }
+    if q.at(2) == "all" || q.at(2) == "only" { return w.switch_models(q.workspace, key, q.at(2) == "all") }
     let row: Option<ModelRow> = .None
     for m in w.all_models(q.workspace) { if m.key == key { row = .Some(m.clone()) } }
     let .Some(m) = row else { return .Say("No server offers this model any more.") }
@@ -502,6 +507,26 @@ pub fn World.models_act(mut w: World, q: Req) -> Reply needs { Change } {
             if m.star && m.on && !c.on.contains(key) { c.on.push(key.clone()) }
         }
         _ => return .Missing
+    }
+    w.model_choices.put(move c)
+    w.touch_models()
+    .Done
+}
+
+/// All models of a provider on, or only the default. A provider that has not the default keeps its first one, because one
+/// always stays on.
+priv fn World.switch_models(mut w: World, workspace: str, provider: str, all: bool) -> Reply needs { Change } {
+    let .Some(p) = provider_of(provider) else { return .Missing }
+    let rows = w.all_models(workspace).filter { m => m.provider == p }
+    if rows.is_empty() { return .Say("No server offers a model of ${title_of(p)}.") }
+    let first = w.default_model(workspace)
+    let keep = rows[0].key.clone()
+    for m in rows { if m.provider == first.0 && m.id == first.1 { keep = m.key.clone() } }
+    let c = w.model_choices_of(workspace)
+    for m in rows {
+        c.on = c.on.filter { x => x != m.key }
+        c.off = c.off.filter { x => x != m.key }
+        if all || m.key == keep { c.on.push(m.key.clone()) } else { c.off.push(m.key.clone()) }
     }
     w.model_choices.put(move c)
     w.touch_models()

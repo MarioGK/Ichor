@@ -84,6 +84,14 @@ pub fn World.note_cut(mut w: World, turn: str) needs { Change } {
     w.set_pref(.Thread(t.id.clone()), "go-on.at", "${now() + GO_ON_AFTER} ${t.id} $turn")
 }
 
+/// Commands and subagents in the background that ended together with their server. The model hears which ones.
+pub fn World.note_ended_work(mut w: World, turn: str) needs { store.Db } {
+    let .Some(a) = w.asides.get_cloned(turn) else { return }
+    let names: Vec<str> = []
+    for x in a.work { names.push(short(if x.title.is_empty() { x.kind } else { x.title }, 120)) }
+    if !names.is_empty() { w.set_pref(.Thread(a.thread.clone()), "go-on.work", std.text.join(names, "\n")) }
+}
+
 /// A turn that reached its end begins the count again.
 pub fn World.note_whole(mut w: World, thread: str) needs { store.Db } {
     if !w.pref(.Thread(thread.clone()), "go-on.times").is_empty() { w.set_pref(.Thread(thread.clone()), "go-on.times", "") }
@@ -110,8 +118,18 @@ pub fn World.tick_go_on(mut w: World) needs { Change } {
         // A person was faster.
         let .Some(previous) = w.cut_turn(t) else { continue }
         if (!interrupted.is_empty() && previous.id != interrupted) || !w.can_continue(t, t.host) { continue }
-        w.tell_thread(id, "The server restarted while this ran. The model goes on where it stopped.")
-        w.start_turn(id, .Noe, "", GO_ON, [], .Some(previous.tool_session.clone()))
+        let ended = w.pref(.Thread(id.clone()), "go-on.work")
+        let order = GO_ON.clone()
+        let word = "The server restarted while this ran. The model goes on where it stopped."
+        if !ended.is_empty() {
+            w.set_pref(.Thread(id.clone()), "go-on.work", "")
+            order.push("\nThis ran in the background and ended with the server:")
+            for x in ended.split("\n") { order.push("\n- $x") }
+            order.push("\nStart it again only if you still need it.")
+            word.push(" Ended with it: ${std.text.join(ended.split("\n"), ", ")}.")
+        }
+        w.tell_thread(id, word)
+        w.start_turn(id, .Noe, "", order, [], .Some(previous.tool_session.clone()))
     }
 }
 

@@ -39,6 +39,7 @@ pub fn all_parts() -> Vec<str> {
         "turns",
         "endpoints",
         "uses",
+        "whole",
         "signins",
         "modelx",
         "texts",
@@ -176,6 +177,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "turns" => {
             b.feature("What happens in a turn")
             let done = try turns_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "whole" => {
+            b.feature("Whole conversations")
+            let done = try whole_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "uses" => {

@@ -65,7 +65,7 @@ fn Live.answer(mut l: Live, job: Job, a: Asked, reply: wire.Reply) needs { std.s
         .Codex => l.codex_answer(a, reply),
         .Antigravity => l.agy_answer(a, reply),
         .OpenCode => l.open_answer(job, a, reply),
-        .Other { .. } => l.agy_answer(a, reply)
+        .Other { .. } => if job.turn.provider.name() == "pi" { l.pi_reply(a, reply) } else { l.agy_answer(a, reply) }
     }
 }
 

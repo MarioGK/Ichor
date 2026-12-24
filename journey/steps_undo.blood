@@ -75,6 +75,17 @@ pub fn undo_cut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.see("The model goes on where it stopped.", "#turns")?
     undo_said(mut b, "aspen")?
 
+    b.step("The model and the people hear which work in the background ended with the server")?
+    b.fill("composer.text", "Do exactly this. First use the tool Bash with run_in_background true, the description Lantern watch and the command: sleep 947. Then run the shell command sleep 14 in the foreground. Then reply with the word linden in capital letters only. If you are told that the background command ended, do not start it again.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("sleep 14", "item.command")?
+    b.see("1 command runs in the background", "#queue")?
+    w.stop_workers()?
+    w.start_workers()?
+    b.see("Ended with it:", "#turns")?
+    undo_said(mut b, "linden")?
+    if runs_sleep(947)? { fail Fault.Wrong("The command in the background outlived its server") }
+
     b.step("With the switch off a turn stays where the server left it")?
     let thread = b.where()?
     b.patience_ms = usual
@@ -95,6 +106,7 @@ pub fn undo_cut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     nap(7000)
     b.wait_for("the turn is still cut off", "document.querySelector('.turn-cut') && !document.querySelector('[data-c=\"thread.stop\"]')")?
     b.proves("t3.threads.rewind.continue-after-restart")
+    b.proves("t3.providers.resume-after-restart")
 }
 
 /// Small models do not always keep to capital letters.

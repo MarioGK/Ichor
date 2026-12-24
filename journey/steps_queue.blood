@@ -391,6 +391,7 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
         nap(500)
     }
     b.proves("t3.queue.force-stop")
+    b.proves("t3.providers.force-stop")
     b.proves("t3.threads.queue.stop")
     b.open("${w.origin}/settings/threads")?
     b.choose("thread-settings.enter", "wait")?
@@ -457,6 +458,7 @@ priv fn queue_native(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.proves("t3.threads.delegate.background-work")
     b.proves("t3.tools.background-wait")
     b.proves("t3.tool.background")
+    b.proves("t3.providers.background-work")
     close_panel(mut b)?
 }
 

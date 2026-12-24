@@ -137,7 +137,12 @@ priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_and_answer("updates.all", false, .Any)?
     if !b.asked.any({ question => question.contains("Skipped: updater unavailable") && question.contains("fx") && question.contains("nothing pauses") && question.contains("reloads last") }) { fail Fault.Wrong("The update preview did not account for each machine") }
     b.see("0.0.19", "#updates")?
-    b.click_and_answer("updates.all", true, .Text("At work"))?
+    let fx_folder = "${w.folder}/workers/data/tools/fx"
+    cli_run("chmod 500 '$fx_folder'", "the folder of fx cannot be closed")?
+    let failed = try cli_failed(mut b)
+    cli_run("chmod 700 '$fx_folder'", "the folder of fx cannot be opened")?
+    failed?
+    b.pick("updates.one", "Retry", .Text("At work"))?
     provider_wait(mut b, "fx to leave the list", "![...document.querySelectorAll('#updates .update-row')].some(r => r.innerText.includes('fx'))", 90)?
     let fx = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/fx") ?? ""
     if !fx.starts_with("${w.folder}/workers/data/tools/fx/") || fx.contains("/0.0.19/") { fail Fault.Wrong("The update did not switch the worker's executable") }
@@ -145,6 +150,14 @@ priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.pick("updates.look", "Look", .Page("/pi"))?
     b.open("${w.origin}/settings/providers/updates")?
     b.click_for("updates.back", .Page("/settings/providers"))?
+    b.proves("t3.providers.update-all")
+}
+
+/// The new version has no place, so the update fails, says why and can be tried again.
+priv fn cli_failed(mut b: Browser) needs { Drive } fails { Fault } {
+    b.click_and_answer("updates.all", true, .Text("At work"))?
+    provider_wait(mut b, "fx failed with a reason", "(r => r?.querySelector('.wrong')?.innerText.trim() && r.innerText.includes('Retry'))([...document.querySelectorAll('#updates .update-row')].find(r => r.innerText.includes('fx')))", 90)?
+    b.look("updates-failed")?
 }
 
 /// A release that rested for long enough, while nothing runs.

@@ -1,0 +1,132 @@
+/// Pi asks nobody before it uses a tool. Its extensions can, so Noe brings a small one of its own for turns that have less
+/// than full permission. The dialogs of all other extensions reach the person as questions, and their status text is a line
+/// in the thread.
+namespace agent
+
+/// Title of the question that comes from the extension of Noe.
+priv const PI_ASKS: str = "noe:permission"
+
+/// Reading needs no permission. An edit inside the folder needs none in the mode Edits; links are followed first, so that
+/// one cannot lead outside. Everything else waits for a yes.
+priv const PI_EXTENSION: str = r#"import { realpathSync } from "node:fs";
+import { dirname, resolve, sep } from "node:path";
+
+const real = (path) => {
+  for (let p = path, rest = ""; ; ) {
+    try { return realpathSync(p) + rest; } catch {}
+    const up = dirname(p);
+    if (up === p) return path;
+    rest = p.slice(up.endsWith(sep) ? up.length - 1 : up.length) + rest;
+    p = up;
+  }
+};
+
+export default function (pi) {
+  const mode = process.env.NOE_PI_MODE;
+  pi.on("tool_call", async (event, ctx) => {
+    if (["read", "grep", "find", "ls"].includes(event.toolName)) return;
+    if (event.toolName === "edit" || event.toolName === "write") {
+      if (mode === "plan") return { block: true, reason: "The person wants a plan now and no changes. Describe what you would change." };
+      const root = real(ctx.cwd);
+      const file = typeof event.input?.path === "string" ? real(resolve(ctx.cwd, event.input.path)) : "";
+      if (mode === "edits" && file.startsWith(root + sep) && !file.startsWith(root + sep + ".git" + sep)) return;
+    }
+    const said = await ctx.ui.input("noe:permission", JSON.stringify({ tool: event.toolName, input: event.input }));
+    if (said === "yes") return;
+    return { block: true, reason: said || "The person declined this. Do not try it in another way." };
+  });
+}
+"#
+
+/// The arguments for the extension. Pi does not start when the file is missing, so nothing runs without a question.
+fn pi_permission(job: Job, mut cmd: std.sys.Command, mut env: Vec<str>) needs { std.sys.Fs } {
+    let mode = if job.turn.plan { "plan" } else { match job.turn.mode { .Full => "", .Edits => "edits", _ => "ask" } }
+    if mode == "" { return }
+    let file = "${job.data}/tmp/noe-pi-asks.mjs"
+    if (std.sys.Fs.read_text(file) ?? "") != PI_EXTENSION {
+        // Another turn may read it right now, so it appears in one piece.
+        let fresh = "$file.${job.turn.id}"
+        let _ = try make_folder("${job.data}/tmp")
+        let _ = try std.sys.write_text(fresh, PI_EXTENSION)
+        let _ = try std.sys.Fs.rename(fresh, file)
+    }
+    cmd.args.push("--extension")
+    cmd.args.push(file)
+    env.push("NOE_PI_MODE=$mode")
+}
+
+/// A dialog, a status or a notice of an extension.
+fn Live.pi_dialog(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Process, std.sys.Fs } {
+    let how = word(v, "method")
+    let id = word(v, "id")
+    if how == "notify" { l.pi_line("pi-note-$id", word(v, "message")) }
+    if how == "setStatus" { l.pi_line("pi-status-${l.turn}-${word(v, "statusKey")}", plain(word(v, "statusText"))) }
+    if how == "setWidget" {
+        let lines = field(v, "widgetLines")
+        let text = ""
+        for i in 0..lines.len() { text.push("${(lines.at(i) ?? .Null).as_str() ?? ""}\n") }
+        l.pi_line("pi-widget-${l.turn}-${word(v, "widgetKey")}", plain(text.trim()))
+    }
+    if how != "select" && how != "confirm" && how != "input" && how != "editor" { return }
+    if how == "input" && word(v, "title") == PI_ASKS { l.pi_permits(job, id, v); return }
+    let q = wire.Query { id: "q0", text: word(v, "title") }
+    for more in [word(v, "message"), word(v, "placeholder"), word(v, "prefill")] { if more != "" { q.text.push("\n\n$more") } }
+    if how == "confirm" { q.options = [wire.Choice { label: "Yes" }, wire.Choice { label: "No" }] }
+    if how == "select" {
+        let given = field(v, "options")
+        for i in 0..given.len() { q.options.push(wire.Choice { label: (given.at(i) ?? .Null).as_str() ?? "" }) }
+    }
+    q.own = how == "input" || how == "editor"
+    l.ask(job, wire.Request { id, kind: .Question, questions: [q] }, v)
+}
+
+/// Text without the colors of a terminal.
+priv fn plain(text: str) -> str {
+    let out = ""
+    let parts = text.split("\x1b[")
+    for i in 0..parts.len() {
+        if i == 0 { out.push(parts[0]); continue }
+        let end = parts[i].find("m") ?? continue
+        out.push(parts[i][end + 1..parts[i].len()])
+    }
+    out
+}
+
+/// A status that an extension takes back leaves its last words in the thread.
+priv fn Live.pi_line(mut l: Live, id: str, text: str) needs { Report } {
+    if text != "" { Report.say(.Item { turn: l.turn.clone(), item: wire.Item { id: id.clone(), kind: .Notice, text: text.clone() } }) }
+}
+
+priv fn Live.pi_permits(mut l: Live, job: Job, id: str, v: std.json.Value) needs { Report, std.sys.Process, std.sys.Fs } {
+    let asked = std.json.Value.parse(word(v, "placeholder")) ?? .Null
+    let tool = word(asked, "tool")
+    let input = field(asked, "input")
+    let request = wire.Request { id: id.clone(), kind: .Tool, detail: "$tool ${input.encode()}", rule: "tool:$tool" }
+    if tool == "bash" {
+        request.kind = .Command
+        request.detail = word(input, "command")
+        request.rule = wire.command_rule(request.detail)
+    }
+    if tool == "edit" || tool == "write" {
+        request.kind = .Edit
+        let change = ""
+        let list = field(input, "edits")
+        for i in 0..list.len() {
+            let e = list.at(i) ?? .Null
+            change.push("-${word(e, "oldText").replace("\n", "\n-")}\n+${word(e, "newText").replace("\n", "\n+")}\n")
+        }
+        if change == "" { change = "+${word(input, "content").replace("\n", "\n+")}" }
+        request.detail = "${word(input, "path")}\n\n$change".trim().clone()
+        request.rule = "edit"
+    }
+    l.ask(job, request, v)
+}
+
+fn Live.pi_reply(mut l: Live, a: Asked, reply: wire.Reply) {
+    let said = if a.request.questions.is_empty() { "" } else { std.text.join(said_words(Reply_for(a.request.questions[0], reply)), "\n") }
+    let what = if a.request.kind != .Question { "\"value\":${quoted(if reply.yes { "yes" } else { declined(reply) })}" }
+        else if !reply.yes || said == "" { "\"cancelled\":true" }
+        else if word(a.native, "method") == "confirm" { "\"confirmed\":${said == "Yes"}" }
+        else { "\"value\":${quoted(said)}" }
+    l.send("{\"type\":\"extension_ui_response\",\"id\":${quoted(a.request.id)},$what}")
+}

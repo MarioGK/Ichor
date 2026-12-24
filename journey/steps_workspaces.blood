@@ -104,8 +104,26 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
 priv fn accounts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("The servers' own sign-ins belong to the first workspace")?
     b.see("This workspace uses only the accounts above.")?
+    // Both servers are signed in to Claude, and this workspace sees nothing of it until somebody allows it.
+    let claude = "document.querySelector('[data-c=\"composer.model\"] option[value^=\"claude/\"]')"
+    let signed_in = (try w.model(.Claude)).is_ok()
+    let accounts = b.where()?
+    b.open(w.origin)?
+    b.wait_for("no model of Claude", "document.querySelector('#composer') && !$claude")?
+    b.open(accounts)?
     b.click_for("accounts.own", .Text("Do not use them"))?
+    if signed_in {
+        b.open(w.origin)?
+        b.wait_for("the models of Claude", "!!$claude")?
+        b.open(accounts)?
+    }
     b.click_for("accounts.own", .Text("Allow them here"))?
+    if signed_in {
+        b.open(w.origin)?
+        b.wait_for("no model of Claude again", "document.querySelector('#composer') && !$claude")?
+        b.proves("old.providers.isolation")
+        b.open(accounts)?
+    }
     b.click_for("accounts.servers", .Page("/settings/servers"))?
     b.open("${w.origin}/settings")?
     b.click_for("settings.workspaces", .Page("/settings/workspaces"))?
