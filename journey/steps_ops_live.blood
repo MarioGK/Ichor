@@ -20,11 +20,12 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.wait_for("the worker is gone", "document.querySelectorAll('#fleet [title=Connected]').length === 1")?
     let _ = b.start_thread(w, "-", "Reply with only the word lighthouse.", model)?
     let address = b.where()?
-    b.see("Waiting for a server", "#head")?
+    // For the first 40 seconds Ichor still gives the message to the worker that is gone, and says so.
+    b.wait_for("nobody has answered it", "/Waiting for a server|Working/.test(document.querySelector('#head')?.innerText) && !document.querySelector('#turns .it > .md')")?
     b.open("about:blank")?
     w.restart_brain()?
     b.open(address)?
-    b.see("Waiting for a server", "#head")?
+    b.wait_for("it is still open after the restart", "document.querySelector('#turns .mine') && !document.querySelector('#turns .it > .md')")?
     // Nobody touches anything from here.
     w.start_workers()?
     b.wait_for("queued message answered after restart", "document.querySelector('#turns').innerText.includes('reached its limit') || [...document.querySelectorAll('#turns .it > .md')].some(e=>e.innerText.trim().toLowerCase().replace(/[^a-z]/g,'')==='lighthouse')")?
