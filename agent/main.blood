@@ -74,7 +74,7 @@ pub fn main() -> u8 {
                     let alone = std.sys.Fs.open("${setup.data}/lock", .ReadWriteCreate)?
                     defer std.sys.Fs.close_quiet(move alone)
                     try { std.sys.Fs.lock(alone, .ExclusiveNonBlocking)? } catch {
-                        _ => fail Refused { text: "Another agent already uses ${setup.data}." }
+                        _ => fail Refused { text: "Another agent already uses ${setup.data}. Open Servers in Noe to use it, or choose a separate data folder and token." }
                     }
                     // Before the first task, so that every thread leaves the signals to this watcher.
                     let signals = std.sys.Signals.open([.Term, .Int])?

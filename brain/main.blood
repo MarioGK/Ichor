@@ -70,6 +70,13 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         ports: ports_template(setting("NOE_PORTS", "")), ports_at: (std.num.parse_u64(setting("NOE_PORTS_PORT", "8083")) ?? 8083).to_u16(),
     }
     config.read_files()?
+    // Acquire before opening or replaying any journal, even on another HTTP port.
+    std.sys.Fs.make_dir_all(config.data)?
+    let owner = std.sys.Fs.open("${config.data}/brain.lock", .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move owner)
+    std.sys.Fs.lock(owner, .ExclusiveNonBlocking) catch {
+        _ => fail store.DbError { status: 0, message: "Cannot lock ${config.data}. Another brain may be running. Open the existing installation or use a separate data folder and database." }
+    }
     let db = store.Config {
         url: config.terrascale.clone(), key: secret_file("NOE_TERRASCALE_KEY_FILE"), database: setting("NOE_DATABASE", "main"),
         folder: "${setting("NOE_DATA", "data")}/db",

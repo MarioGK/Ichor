@@ -11,6 +11,21 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     ])?
     w.start_brain()?
     b.enter(w)?
+    b.step("Refuse a second owner of the brain journal and of a worker folder")?
+    let duplicate = std.sys.command("out/journey/bin/noe-brain")
+    duplicate.timeout_ns = 10_000_000_000
+    duplicate.env = .Some(["NOE_DATA=${w.folder}/brain/data", "NOE_TERRASCALE_URL=http://127.0.0.1:1", "NOE_DATABASE=${w.database}"])
+    let second = std.sys.Process.run_status(duplicate) catch { _ => fail Fault.Wrong("Could not check brain ownership") }
+    if !(second.status is .Code(1)) || !second.stderr.contains("separate data folder and database") { fail Fault.Wrong("A second brain did not explain how to connect to the first") }
+    let agent = std.sys.command("out/journey/bin/noe-agent")
+    agent.timeout_ns = 10_000_000_000
+    agent.env = .Some(["HOME=${w.folder}/workers"])
+    agent.args = ["run", "--brain", w.origin.clone(), "--data", "${w.folder}/workers/data", "--token-file", "${w.folder}/workers/token"]
+    let other = std.sys.Process.run_status(agent) catch { _ => fail Fault.Wrong("Could not check worker ownership") }
+    if !(other.status is .Code(1)) || !other.stderr.contains("Open Servers in Noe") { fail Fault.Wrong("A second agent did not refuse this folder") }
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.wait_for("the original agents are still connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.proves("t3.service.single-owner")
     let about = try ops_about(mut b, w)
     b.end_feature(move about)
     b.feature("Encrypted database backups")
