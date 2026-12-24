@@ -127,17 +127,17 @@ priv fn px_forge_day(mut b: Browser, w: World, s: ForgeServer) needs { Drive } f
     let _ = px_sh(w, "echo plums >> $tree/fruit/README.md; echo rake > $tree/tools/rake.txt")?
     open_panel(mut b, "changes")?
     b.see("2 repositories changed", "#suite")?
-    b.pick("suite.open", "fruit", .Any)?
+    px_expand(mut b, "fruit")?
     b.see("noe/$id", "#suite [data-repo=fruit]")?
     b.see("1 file +1 −0", "#suite [data-repo=fruit]")?
     b.click_for("suite.diff", .Page("repo=fruit"))?
     b.see("plums", "#diff")?
     b.choose("changes.repo", "tools")?
     b.see("rake.txt", "#diff")?
-    if !b.sees("Commit", "#suite [data-repo=fruit]")? { b.pick("suite.open", "fruit", .Any)? }
+    px_expand(mut b, "fruit")?
     b.fill("suite.message", "Plant plums")?
     b.click_for("suite.commit", .Text("↑1"))?
-    if !b.sees("Open pull request", "#suite [data-repo=fruit]")? { b.pick("suite.open", "fruit", .Any)? }
+    px_expand(mut b, "fruit")?
     let normal = b.patience_ms
     b.patience_ms = 120_000
     defer { b.patience_ms = normal }

@@ -41,12 +41,13 @@ pub fn projectx_more(mut b: Browser, mut w: World, name: str) needs { Drive } fa
         "Project checks" => px_checks(mut b, w)?
         "Imported projects" => import_project_sessions(mut b, w)?
         "Project layout commands" => px_layout(mut b, w)?
+        "Project submodules" => px_submodule(mut b, w)?
         "Projects on two servers" => px_servers(mut b, mut w)?
         _ => px_many(mut b, w)?
     }
 }
 pub fn projectx_features() -> Vec<str> {
-    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Project layout commands", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns", "Clone protocols", "Project commands", "Named repositories", "Git addresses", "Recover a project", "Agent access in projects", "Project checks", "Imported projects", "Projects on two servers"]
+    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Project submodules", "Project layout commands", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns", "Clone protocols", "Project commands", "Named repositories", "Git addresses", "Recover a project", "Agent access in projects", "Project checks", "Imported projects", "Projects on two servers"]
 }
 
 pub fn px_sh(w: World, script: str) -> str needs { Drive } fails { Fault } {
@@ -497,6 +498,14 @@ priv fn px_ask(mut b: Browser, model: str) -> str needs { Drive } fails { Fault 
     b.where()?.split("/t/")[1].split("?")[0].clone()
 }
 
+/// Opening a diff can keep a repository expanded. A refreshed list may collapse it.
+pub fn px_expand(mut b: Browser, repo: str) needs { Drive } fails { Fault } {
+    let row = "document.querySelector('#suite details[data-repo=\"$repo\"]')"
+    b.wait_for("the changes in $repo", row)?
+    if b.words_of("String(${row}.open)")? != "true" { b.pick("suite.open", repo, .Any)? }
+    b.wait_for("the actions of $repo", "$row?.open")?
+}
+
 priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let code = "${w.folder}/code"
     b.step("Choose the repositories of a new thread")?
@@ -567,15 +576,16 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let _ = px_sh(w, "echo change >> $tree/api/README.md; echo new > $tree/packages/ui/button.css")?
     open_panel(mut b, "changes")?
     b.see("2 repositories changed", "#suite")?
-    b.pick("suite.open", "api", .Text("noe/$thread"))?
+    px_expand(mut b, "api")?
+    b.see("noe/$thread", "#suite [data-repo=api]")?
     b.see("1 file +1 −0", "#suite [data-repo=\"api\"]")?
     b.look("thread-repositories")?
     b.pick("suite.diff", "Changes", .Page("repo=api"))?
     b.see("README.md", "#panel")?
-    b.pick("suite.open", "api", .Any)?
+    px_expand(mut b, "api")?
     b.fill("suite.message", "Change the interface")?
     b.click_for("suite.commit", .Text("↑1"))?
-    b.pick("suite.open", "api", .Any)?
+    px_expand(mut b, "api")?
     b.click_for("suite.push", .Sends("/push/"))?
     px_until(b, w, "The push", "test \"$$(git -C code/api.git log -1 --format=%s noe/$thread 2>/dev/null)\" = 'Change the interface'")?
     let _ = px_sh(w, "test -z \"$$(git -C $tree/packages/ui log --format=%s main..HEAD)\"")?
@@ -590,8 +600,12 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.pick("suite.part", "zoo", .Any)?
     px_until(b, w, "Taking it out", "test ! -e $tree/zoo && test -d code/shop/zoo/.git")?
     b.proves("t3.multi-repo.add-later")
+}
 
+priv fn px_submodule(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Treat a submodule as a repository of its own")?
+    let model = px_live_model(w)?
+    let code = "${w.folder}/code"
     let _ = px_sh(w, """
         git init -q -b main code/mast; echo mast > code/mast/mast.txt; git -C code/mast add -A; git -C code/mast commit -qm Mast
         git init -q -b main code/ship; git -C code/ship -c protocol.file.allow=always submodule --quiet add "$$PWD/code/mast" mast; git -C code/ship commit -qm Ship
@@ -603,10 +617,11 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let deck = px_sh(w, "ls -d workers/data/suites/*/$ship")?
     let _ = px_sh(w, "test -f $deck/mast/mast.txt && git -C $deck/mast checkout -q -b taller && echo taller >> $deck/mast/mast.txt")?
     open_panel(mut b, "changes")?
-    b.pick("suite.open", "mast", .Text("A submodule."))?
+    px_expand(mut b, "mast")?
+    b.see("A submodule.", "#suite [data-repo=mast]")?
     b.pick("suite.diff", "Changes", .Page("repo=mast"))?
     b.see("mast.txt", "#panel")?
-    b.pick("suite.open", "mast", .Any)?
+    px_expand(mut b, "mast")?
     b.fill("suite.message", "A taller mast")?
     b.click_for("suite.commit", .Text("Done."))?
     b.wait_for("the new commit in the submodule, and the new pin in the repository around it", "document.querySelector('#suite [data-repo=mast] summary')?.textContent.includes('↑1') && document.querySelector('#suite [data-repo=\"\"] summary')?.textContent.includes('1 file')")?
@@ -635,7 +650,7 @@ priv fn px_layout(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let _ = px_sh(w, "test ! -e code/shop/layout.env; test -z \"$$(ls -d workers/data/suites/*/$refused 2>/dev/null)\"")?
     // A token of a program never can.
     b.open("$shop/settings")?
-    let made = w.direct(by_cookie(w.cookie), .Post, "/settings/devices/token", "label=Layout+reader&days=1&preset=chosen&right=settings.write&right=threads.read")?
+    let made = w.direct(by_cookie(w.cookie), .Post, "/settings/devices/token", "label=Layout+reader&days=1&preset=chosen&right=settings.write&right=threads.read&right=terminals.use")?
     let token = extract_noe_token(made.text)
     if made.status != 200 || token.is_empty() { fail Fault.Wrong("Could not create the layout test token") }
     let mark = b.read("document.querySelector('.layout-card input[name=layout]').value")?
