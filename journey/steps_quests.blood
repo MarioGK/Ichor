@@ -132,7 +132,7 @@ priv fn quest_workers(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.see("READY", "#task-panel .evidence")?
     b.wait_for("worker and checker are separate", "new Set([...document.querySelectorAll('#task-panel [data-c=\"task.thread\"]')].map(a=>a.href)).size>=2")?
     b.proves("noe.quest.check")
-    b.pick("mission.row", "Test the whole result", .Text("Original request"))?
+    b.pick("mission.row", "Test the whole result", .Text("Test the combined result from scratch"))?
     b.see("Check passed", "#task-panel")?
     b.see("7 of 7 done", "#mission-head")?
     let names = move_shell(w, "${w.folder}/fleet.git", "git ls-tree --name-only main")?
@@ -201,8 +201,11 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.wait_for("one updated card shows the result, proof and completed count", "[...document.querySelectorAll('.quest-card')].filter(e=>e.innerText.includes('buoy.txt') && e.innerText.includes('Quest · Done') && e.querySelector('.quest-proof') && e.innerText.includes('BLUE') && !e.querySelector('.quest-agents')).length===1")?
     b.proves("noe.quest.card")
     b.pick("quest.open", "buoy.txt", .Page("/m/mi_"))?
+    b.click_for("quest.original", .Any)?
+    b.see(words, "#mission-head .quest-request[open] p")?
+    b.click_for("quest.original", .Any)?
     b.click_for("mission.list", .Page("/list"))?
-    b.pick("mission.row", "Test the whole result", .Text("Original request"))?
+    b.pick("mission.row", "Test the whole result", .Text("Test the combined result from scratch"))?
     b.see(words, "#task-panel")?
     b.proves("noe.quest.chat")
     b.look("quest-detail")?
@@ -291,10 +294,12 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.fill("composer.text", "Use ask_bot with kind command to ask Skipper in Shipyard: Create mooring.txt in a scratch folder containing ANCHOR. Do not perform or duplicate the work locally.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("Porter → Skipper", ".bot-line summary")?
-    b.wait_for("open the exchange", "(document.querySelector('.bot-line summary').click(),document.querySelector('.bot-line').open)")?
-    b.see("ANCHOR", ".bot-line p")?
+    b.pick("quest.exchange", "Porter → Skipper", .Any)?
+    b.see("ANCHOR", ".bot-line[open] p")?
     b.open(other)?
     b.see("Porter → Skipper", ".bot-line summary")?
+    b.pick("quest.exchange", "Porter → Skipper", .Any)?
+    b.see("ANCHOR", ".bot-line[open] p")?
     b.see("Asked by Porter", ".quest-card")?
     b.see("mooring.txt", ".quest-card")?
     b.proves("noe.quest.bots")
@@ -347,7 +352,7 @@ priv fn quest_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault }
     let newer = project_git(w, ["rev-parse", "HEAD"])?
     b.see("Push to main", "#mission-head")?
     if newer == base || project_git(w, ["rev-parse", "HEAD"])? != newer { fail Fault.Wrong("The quest pushed before approval") }
-    b.pick("mission.row", "Test the whole result", .Text("Original request"))?
+    b.pick("mission.row", "Test the whole result", .Text("Test the combined result from scratch"))?
     b.see(words, "#task-panel")?
     b.see("Main $newer", "#task-panel .evidence")?
     b.see("grep -Fx BLUE buoy.txt · exit 0", "#task-panel .evidence")?

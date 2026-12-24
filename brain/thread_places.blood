@@ -70,7 +70,7 @@ priv fn World.draw_project_box(w: World, t: Thread) -> http.SafeHtml needs { std
 /// Why a thread keeps its project, or nothing.
 priv fn World.project_blocker(w: World, t: Thread) -> str {
     if w.is_room(t.id) || !t.room.is_empty() { return "A room has no project." }
-    if !t.bot.is_empty() || !t.agent.is_empty() || !t.task.is_empty() || is_tidy(t) { return "A thread of a bot or a mission keeps its project." }
+    if !t.bot.is_empty() || !t.agent.is_empty() || !t.task.is_empty() || is_tidy(t) { return "A God or Quest thread keeps its project." }
     if !t.parent.is_empty() { return "This thread belongs to another one and keeps its project." }
     if w.move_holds(t.id) { return "This thread is moving to another server. Wait until it is there." }
     if !t.turn.is_empty() { return "The model works right now. Stop it, then move the thread." }

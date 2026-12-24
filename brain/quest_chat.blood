@@ -100,7 +100,7 @@ pub fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) {
 
 priv fn draw_bot_line(mut h: http.HtmlBuf, i: Item) {
     kit.open(mut h, "details", [("class", "bot-line"), ("id", "i-${i.id}")])
-    kit.elem(mut h, "summary", [], i.purpose)
+    kit.elem(mut h, "summary", [("data-c", "quest.exchange")], i.purpose)
     kit.elem(mut h, "p", [], i.text)
     kit.close(mut h, "details")
 }

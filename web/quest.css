@@ -12,9 +12,9 @@
 .quest-card .quest-ask { color: var(--ask) }
 .quest-card .quest-proof { color: var(--good); white-space: pre-wrap }
 .bot-line { color: var(--muted); font-size: .92em; overflow-wrap: anywhere; margin: 8px 0 }
-.bot-line summary { cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.bot-line summary { cursor: pointer; min-height: 24px; line-height: 24px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .bot-line p { color: var(--soft); white-space: pre-wrap }
 .quest-request { color: var(--muted); overflow-wrap: anywhere }
-.quest-request summary { cursor: pointer }
+.quest-request summary { cursor: pointer; min-height: 24px; line-height: 24px }
 .quest-request p { max-height: 20vh; overflow: auto; color: var(--soft); white-space: pre-wrap }
 #mission-head .notice .grow { min-width: 0; overflow-wrap: anywhere }

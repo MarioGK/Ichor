@@ -333,7 +333,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     if !m.outcome.is_empty() || m.goal != m.title { kit.elem(mut h, "p", [("class", "outcome")], if m.outcome.is_empty() { m.goal } else { m.outcome }) }
     if !m.original.is_empty() && m.original != m.outcome {
         kit.open(mut h, "details", [("class", "quest-request small")])
-        kit.elem(mut h, "summary", [], "Original request")
+        kit.elem(mut h, "summary", [("data-c", "quest.original")], "Original request")
         kit.elem(mut h, "p", [], m.original)
         kit.close(mut h, "details")
     }
