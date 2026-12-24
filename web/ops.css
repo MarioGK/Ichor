@@ -27,5 +27,3 @@
 .ops-reset { justify-self: start; align-self: start; }
 .ops-reset[hidden] { display: none; }
 [data-c="project.overrides"] { min-height: 32px; padding-block: 5px; cursor: pointer; }
-.side-member { padding-inline-start: 16px; }
-.side-folder.folded > .side-member { display: none; }

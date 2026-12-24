@@ -728,7 +728,7 @@ pub fn flow_backoff(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
             b.open(page)?
             b.see("Retry in 5 minutes", "#flow-run")?
         }
-        while brain.now() + 2_000 < due { nap(std.num.min(10_000, due - brain.now() - 1_000)) }
+        while brain.now() + 2_000 < due { nap(std.num.min(10_000u64, due - brain.now() - 1_000).to_i64()) }
         if retry_deadline(w, page, attempt)? != due { fail Fault.Wrong("The retry deadline changed") }
         attempt += 1
         b.patience_ms = 45_000

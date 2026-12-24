@@ -24,12 +24,8 @@
       const use = document.createElement('button')
       use.className = 'btn plain'
       use.dataset.c = 'legacy.use'
-      use.textContent = 'Use as new draft'
-      use.onclick = () => {
-        if (localStorage.getItem('draft::')?.trim()) return status('Keep or discard the current new thread draft first.')
-        localStorage.setItem('draft::', text)
-        ichor.visit('/')
-      }
+      use.textContent = 'Use in the chat'
+      use.onclick = () => ichor.visit('/?prompt=' + encodeURIComponent(text))
       const remove = document.createElement('button')
       remove.className = 'btn ghost'
       remove.dataset.c = 'legacy.remove'

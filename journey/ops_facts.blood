@@ -23,7 +23,7 @@ priv fn ops_host_state(mut b: Browser) needs { Drive } fails { Fault } {
     let names = ["Power", "Low power", "Idle", "Locked", "Sleep", "CPU limit"]
     let facts = run_here(HOST_FACTS)?.lines()
     if facts.len() != 7 { fail Fault.Wrong("The machine did not answer seven questions: ${std.text.join(facts, " | ")}") }
-    let known = 0
+    let known: u64 = 0
     for i in 0..names.len() {
         let said = ops_said(mut b, names[i])?
         if said != facts[i] { fail Fault.Wrong("${names[i]}: the page says $said and the machine says ${facts[i]}") }
@@ -42,7 +42,7 @@ priv fn ops_host_state(mut b: Browser) needs { Drive } fails { Fault } {
 }
 
 priv fn ops_said(mut b: Browser, name: str) -> str needs { Drive } fails { Fault } {
-    b.read("document.querySelector('#ops-power').innerText.split(' · ').find(s => s.startsWith(${quoted("$name: ")}))?.split(': ')[1].trim() ?? ''")
+    b.read("document.querySelector('#ops-power').innerText.split(' · ').find(s => s.startsWith(${quoted("$name: ")}))?.split(': ')[1].trim() ?? ''")?
 }
 
 /// Works out the line above the chart from the exported samples and compares it with the page, for one process and for all.

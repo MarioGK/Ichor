@@ -119,11 +119,6 @@ pub fn World.ops_preferences(w: World, q: Req) -> Page needs { std.sys.Clock } {
     else { kit.button(mut h, "scope.all", "Reset all overrides", "", .Plain, .Sure { url: "/settings/preferences/reset/all", question: "Use the server setting on all $count projects with overrides?" }) }
     h.raw("</details>")
     kit.end(mut h)
-    kit.card(mut h, "Project grouping", "Matching addresses across machines share a row. Choose clone path to keep separate clones of one repository apart. Change an individual project in Edit project.")
-    kit.form_open(mut h, "grouping", "/settings/preferences/grouping")
-    w.ops_group_field(mut h, .Workspace(q.workspace.clone()), false)
-    kit.form_end(mut h, "grouping", "Save grouping")
-    kit.end(mut h)
     kit.card(mut h, "Workspace settings.json", "Only changed values are written. Removing a key restores its default: timeZone UTC, tidyHour 3, quietDays 7, continueAfterRestart true, autosave and enterSteers false. Unknown keys are kept. Leave secrets out.")
     if q.asked("saved") == "json" { kit.say(mut h, "hint", "Applied settings.json to this workspace.") }
     let text = w.ops_preferences_json(q.workspace)
@@ -143,11 +138,6 @@ pub fn World.ops_preferences_act(mut w: World, q: Req) -> Reply needs { Change }
     let action = q.at(2)
     let host = if action == "show" { q.field("host") } else { q.at(3) }
     if action == "json" { return w.ops_apply_json(q) }
-    if action == "grouping" {
-        w.ops_group_choice(.Workspace(q.workspace.clone()), q)
-        w.touch("side")
-        return .Go("/settings/preferences")
-    }
     if action == "reset" {
         for p in w.projects.rows.values() {
             if !p.archived && p.workspace == q.workspace && (host == "all" || host == p.id) && !w.pref(.Project(p.id.clone()), "go-on").is_empty() { w.set_pref(.Project(p.id.clone()), "go-on", "") }

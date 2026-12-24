@@ -1,6 +1,8 @@
 namespace journey
 
 pub fn ops_device_steps(mut b: Browser, w: World, second: str) needs { Drive, http.HostLookup } fails { Fault } {
+    b.step("The workspace has a chat for drafts")?
+    let _ = b.call_god(w, "Harbor desk", "Keep notes about the harbor.")?
     b.step("Two browsers of the same owner share workspace settings and keep independent device choices")?
     let other = Browser.start("${w.folder}/second-device", "${b.shots}/second-device")?
     defer Browser.stop(move other)
@@ -20,11 +22,11 @@ pub fn ops_device_steps(mut b: Browser, w: World, second: str) needs { Drive, ht
     b.write("Second line")?
     if b.value("composer.text")? != "First line\nSecond line" { fail Fault.Wrong("Plain Enter did not insert a newline") }
     b.fill("composer.text", "")?
-    b.open("${w.origin}/settings/list")?
-    let choices = "['delete','archive','unpin'].map(k=>document.querySelector('[data-c=\"list-ask.'+k+'\"]').checked).join()"
-    b.wait_for("saved confirmations on the original device", "$choices === 'false,true,true'")?
-    other.open("${w.origin}/settings/list")?
-    other.wait_for("another device starts with the defaults", "$choices === 'true,false,false' && !document.documentElement.dataset.width && !document.documentElement.dataset.sendModifier && !document.documentElement.dataset.quietTab")?
+    b.open("${w.origin}/settings/threads")?
+    let choices = "['delete','archive'].map(k=>document.querySelector('[data-c=\"list-ask.'+k+'\"]').checked).join()"
+    b.wait_for("saved confirmations on the original device", "$choices === 'false,true'")?
+    other.open("${w.origin}/settings/threads")?
+    other.wait_for("another device starts with the defaults", "$choices === 'true,false' && !document.documentElement.dataset.width && !document.documentElement.dataset.sendModifier && !document.documentElement.dataset.quietTab")?
     b.open("${w.origin}/settings")?
     b.fill("settings.hour", "10")?
     b.click_for("settings.save", .Text("Settings saved."))?
@@ -47,10 +49,14 @@ pub fn ops_device_steps(mut b: Browser, w: World, second: str) needs { Drive, ht
     other.attach("legacy.device", [file], .Some(true))?
     other.see("2 recovered drafts.")?
     other.wait_for("existing width plus the recovered theme and layout, without the old identity", "document.documentElement.dataset.width==='full' && document.documentElement.dataset.shown==='light' && document.documentElement.style.getPropertyValue('--side')==='319px' && !localStorage.getItem('t3.backgroundActivity.clientId')")?
-    other.pick("legacy.use", "Unsent harbor update", .Text("What should happen?"))?
-    if other.value("composer.text")? != "Unsent harbor update" { fail Fault.Wrong("Recovered draft was changed") }
+    let draft = "document.querySelector('#composer [name=text]')?.value"
+    other.pick("legacy.use", "Unsent harbor update", .Any)?
+    other.wait_for("the recovered draft is in the chat", "$draft === 'Unsent harbor update'")?
     other.open("${w.origin}/settings/reading")?
-    other.pick("legacy.use", "Kept for later", .Text("Keep or discard the current new thread draft first."))?
+    other.pick("legacy.use", "Kept for later", .Text("already have a draft"))?
+    other.click_for("prompt-link.keep", .Gone("already have a draft"))?
+    other.wait_for("the first draft stayed", "$draft === 'Unsent harbor update'")?
+    other.open("${w.origin}/settings/reading")?
     other.click_and_answer("legacy.remove", true, .Text("1 recovered draft."))?
     other.open("${w.origin}/settings/look")?
     other.choose("look.mode", "Dark")?
@@ -58,6 +64,7 @@ pub fn ops_device_steps(mut b: Browser, w: World, second: str) needs { Drive, ht
     other.open("${w.origin}/settings/reading")?
     other.click_for("legacy.device", .Text("Already imported"))?
     other.open(w.origin)?
+    other.wait_for("the draft of the chat", "!!$draft")?
     if other.value("composer.text")? != "Unsent harbor update" { fail Fault.Wrong("A repeated import replaced the current draft") }
     other.wait_for("the user's later appearance choice stayed", "document.documentElement.dataset.shown==='dark'")?
     b.include_device(mut other)?

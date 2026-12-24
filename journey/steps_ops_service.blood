@@ -210,7 +210,6 @@ priv fn ops_service_install(mut b: Browser, mut w: World) needs { Drive } fails 
             if answer.status.to_u64() != 401 { fail Fault.Wrong("The revoked sandbox could still subscribe to orders") }
         }
     }
-    b.proves("old.ops.vpn")
 }
 
 priv fn ops_tracks(mut b: Browser, mut w: World, root: str, nightly: str, stable: str) needs { Drive } fails { Fault } {

@@ -86,7 +86,6 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     for f in ProjectFields.fields(ProjectFields { name: p.name.clone(), url: p.url.clone(), base: p.base.clone(), setup: p.setup.clone() }) {
         if f.name == "base" { w.project_base_field(mut h, p) } else { kit.input(mut h, "project", f) }
     }
-    w.ops_group_field(mut h, .Project(id.clone()), true)
     menu_field(mut h, "Continue interrupted turns after restart")
     select(mut h, "project.resume", "resume", "Continue interrupted turns after restart", [("", "Use the server setting"), ("on", "Always"), ("off", "Never")], w.pref(.Project(id.clone()), "go-on"))
     kit.close(mut h, "label")
@@ -160,9 +159,6 @@ pub fn World.project_act(mut w: World, q: Req, basic: bool = false) -> Reply nee
         p.url = f.url.clone()
         p.base = f.base.clone()
         p.setup = f.setup.clone()
-        if !basic && !id.is_empty() {
-            w.ops_group_choice(.Project(p.id.clone()), q)
-        }
         if !id.is_empty() && q.sent.any({ field => field.0 == "resume" }) {
             let resume = q.field("resume")
             if resume == "" || resume == "on" || resume == "off" { w.set_pref(.Project(id.clone()), "go-on", resume) }

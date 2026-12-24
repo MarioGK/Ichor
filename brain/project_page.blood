@@ -38,11 +38,6 @@ pub fn World.project_settings(w: World, q: Req) -> Option<Page> needs { std.sys.
     w.project_work_card(mut h, p)
     if w.rank_in(q.user, p.workspace) == .Some(Rank.Owner) { w.draw_quest_rules(mut h, p) }
     kit.card(mut h, "In the lists", "")
-    if !p.folder.is_empty() {
-        kit.form_open(mut h, "grouping", "$base/grouping")
-        w.ops_group_field(mut h, .Project(p.id.clone()), true)
-        kit.form_end(mut h, "grouping", "Save grouping")
-    }
     kit.div(mut h, "line")
     if p.archived { kit.button(mut h, "about.unarchive", "Unarchive", "undo", .Plain, .Post("$base/unarchive")) }
     else { kit.button(mut h, "about.archive", "Archive", "archive", .Plain, .Sure { url: "$base/archive", question: "Archive this project? Its threads stay available." }) }
@@ -186,7 +181,6 @@ pub fn World.project_more(mut w: World, q: Req) -> Option<Reply> needs { Change 
     .Some(match q.at(2) {
         "facts" => { w.renew_facts(p, false); .Done }
         "worktrees" => w.save_worktrees(p, q)
-        "grouping" => { w.ops_group_choice(own, q); w.touch("side"); .Go(to) }
         "icon" => w.icon_act(q, p)
         "publishing" => w.publishing_act(p, q)
         "quest" => w.save_quest_rules(p, q)

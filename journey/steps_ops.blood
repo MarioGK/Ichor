@@ -52,7 +52,7 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     let cleanup = try ops_storage_steps(mut b, w)
     b.end_feature(move cleanup)
     b.feature("Installation checks")
-    let checks = try ops_doctor_steps(mut b, w)
+    let checks = try ops_doctor_steps(mut b, mut w)
     b.end_feature(move checks)
     b.feature("Local export destinations")
     let exporting = try ops_otlp_steps(mut b, w)
@@ -61,7 +61,7 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     let collector = try ops_collector(mut b, mut w)
     b.end_feature(move collector)
     b.feature("Local usage")
-    let usage = try ops_usage_steps(mut b, w)
+    let usage = try ops_usage_steps(mut b, mut w)
     b.end_feature(move usage)
     b.feature("Unconfirmed operations")
     let uncertain = try ops_unknown_steps(mut b, mut w)
@@ -78,9 +78,6 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     b.feature("Project preferences")
     let projects = try ops_projects(mut b, w)
     b.end_feature(move projects)
-    b.feature("Project grouping")
-    let groups = try ops_project_groups(mut b, w)
-    b.end_feature(move groups)
     b.feature("Workspace defaults")
     let defaults = try ops_defaults(mut b, w)
     b.end_feature(move defaults)
@@ -294,7 +291,7 @@ priv fn ops_settings_steps(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.proves("t3.settings.reset")
 }
 
-priv fn ops_usage_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn ops_usage_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Raise usage collection only after confirmation, then lower and clear it immediately")?
     b.open("${w.origin}/settings")?
     b.click_for("settings.local-usage", .Text("This browser: minimal"))?
@@ -359,6 +356,17 @@ priv fn ops_usage_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.wait_for("no event collected while off", "document.querySelector('#usage-events').childElementCount === 0")?
     b.click_and_answer("usage.minimal", true, .Text("This browser: minimal"))?
     b.proves("t3.telemetry.level")
+    b.step("An installation without an ID gets another random one")?
+    let place = "${w.folder}/brain/data/installation-id"
+    let own = std.sys.Fs.read_text(place) catch { _ => fail Fault.Wrong("The installation has no ID") }
+    b.open("about:blank")?
+    w.stop_brain()?
+    std.sys.Fs.remove(place) catch { _ => fail Fault.Wrong("The ID cannot be taken away") }
+    w.start_brain()?
+    let fresh = (std.sys.Fs.read_text(place) ?? "").trim()
+    if fresh.len() != 32 || fresh == own.trim() { fail Fault.Wrong("The new ID is '$fresh' after '$own'") }
+    b.open("${w.origin}/settings/telemetry")?
+    b.see(fresh, "#installation")?
     b.proves("t3.telemetry.own-id")
 }
 
@@ -392,7 +400,7 @@ priv fn ops_otlp_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.click_for("otlp.save", .Text("Export off."))?
 }
 
-priv fn ops_doctor_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn ops_doctor_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Find an invalid time zone through the doctor, then repair only that setting")?
     b.open("${w.origin}/settings")?
     b.fill("settings.hour", "11")?
@@ -404,11 +412,22 @@ priv fn ops_doctor_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.look("installation-checks")?
     let strict = b.read("fetch('/api/doctor?strict=true').then(r=>r.json()).then(r=>String(r.strict && !r.ok && r.checks.some(c=>c.name==='Settings' && !c.ready) && r.checks.some(c=>c.name==='Agent 37' && !c.ready && c.optional) && r.checks.filter(c=>!c.ready).every(c=>c.hint && c.link)))")?
     if strict != "true" { fail Fault.Wrong("The strict doctor missed invalid settings or an unavailable service, or gave no remedy") }
+    let said = ops_command(w, ["doctor", "--strict"], 1)?
+    if !said.contains("Choose a recognized time zone") { fail Fault.Wrong("The command does not name the invalid setting: $said") }
     b.click_and_answer("checks.repair", true, .Gone("Repair settings"))?
     b.click_for("checks.refresh", .Sends("/settings/checks"))?
     let report = b.read("fetch('/api/diagnostics/recoverability').then(r=>r.json()).then(r=>String(['Settings','Database','Vault','Worker connection','Bot connection','Unconfirmed turns'].every(name=>r.checks.some(c=>c.name===name && c.ready)) && ['Chat provider','GitHub','Agent 37'].every(name=>r.checks.some(c=>c.name===name))))")?
     if report != "true" { fail Fault.Wrong("Recovery checks did not confirm storage, vault, agents and turns after repair") }
     b.pick("checks.open", "Agent 37", .Page("/settings/elastic"))?
+    b.step("A worker that is gone is a failed check with a remedy, until it is back")?
+    let worker = "fetch('/api/diagnostics/recoverability').then(r=>r.json()).then(r=>String(r.checks.find(c=>c.name==='Worker connection').ready))"
+    w.stop_workers()?
+    b.wait_for("the check fails", "$worker.then(x => x === 'false')")?
+    b.open("${w.origin}/settings/checks")?
+    b.wait_for("every check has its row on the page", "['Settings','Database','Vault','Worker connection','Bot connection','Unconfirmed turns','Chat provider','GitHub','Agent 37'].every(name=>document.querySelector('#main').innerText.includes(name))")?
+    b.look("installation-checks-worker-gone")?
+    w.start_workers()?
+    b.wait_for("the check is good again", "$worker.then(x => x === 'true')")?
     b.open("${w.origin}/settings")?
     if b.value("settings.hour")? != "11" || b.value("settings.zone")? != "UTC" { fail Fault.Wrong("The repair changed the wrong setting") }
     b.proves("old.ops.recoverability")
@@ -435,6 +454,11 @@ priv fn ops_confirmations(mut b: Browser) needs { Drive } fails { Fault } {
     b.click_for("list-ask.save", .Text("Settings saved."))?
     b.step("Archive with a question, undo and delete without another prompt")?
     b.open(page)?
+    b.right_click("thread.menu")?
+    b.click_and_answer("thread.archive", false, .Any)?
+    nap(1000)
+    b.open(page)?
+    b.wait_for("a no leaves the thread open", "document.querySelector('#head').dataset.part === 'active'")?
     b.right_click("thread.menu")?
     b.click_and_answer("thread.archive", true, .Sends("/threads/archive"))?
     b.click_for("toast.undo", .Text("Undone."))?
