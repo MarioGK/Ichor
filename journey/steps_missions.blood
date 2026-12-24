@@ -15,7 +15,7 @@ pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.step("Hold back new work on both servers")?
     b.enter(w)?
     hold_servers(mut b)?
-    mission_by_hand(mut b, w)?
+    mission_by_hand(mut b, mut w)?
 
     b.step("A bot starts a mission and leads it")?
     let claude = w.model(.Claude)?
@@ -66,7 +66,7 @@ priv fn release_servers(mut b: Browser) needs { Drive } fails { Fault } {
     b.pick("fleet.pause", "Resume", .Gone("Resume"))?
 }
 
-priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn mission_by_hand(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Make two projects for the Quest and its tasks")?
     b.click_for("project.list", .Text("Add project"))?
     b.fill("project.name", "Harbor")?
@@ -178,6 +178,17 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.see("0 of 4 done", "#mission-head")?
     b.wait_for("the answer is pending independent verification", "document.querySelector('#mission-head [role=progressbar][aria-valuenow=\"0\"][aria-valuemax=\"4\"]') && document.querySelectorAll('#mission-head .steps i').length===4 && !document.querySelector('#mission-head .steps i.done')")?
     b.proves("noe.quest.manual")
+
+    b.step("A restart keeps the owner's evidence pending and dependent work on hold")?
+    let pending = b.where()?
+    b.open("about:blank")?
+    w.restart_brain()?
+    b.open(pending)?
+    b.see("Both sides are blue.", "#task-panel .evidence")?
+    b.see("0 of 4 done", "#mission-head")?
+    b.click_for("mission.list", .Page("/list"))?
+    b.see("Invite the town", "#mission-list .planned")?
+    b.open(pending)?
 
     b.step("Change a task and give it to a worker")?
     b.pick("mission.node", "Sweep the pier", .Text("Task 1 ·"))?

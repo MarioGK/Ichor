@@ -54,6 +54,10 @@ pub fn World.quest_turn_ended(mut w: World, turn: Turn, end: wire.End) needs { C
     let .Some(thread) = w.threads.rows.get_cloned(turn.thread) else { return }
     if thread.task.is_empty() || thread.turn != turn.id { return }
     let .Some(t) = w.tasks.rows.get_cloned(thread.task) else { return }
+    if end.result == .Quota && (t.thread == thread.id || t.check_thread == thread.id) {
+        let role = if thread.checks { "Judge" } else { "Party member" }
+        w.note(t.mission, t.id, "quota", "noe", "Provider limit reached: $role · ${turn.provider.name()}/${turn.model}.")
+    }
     if t.state != .Checking || (thread.checks && t.check_thread != thread.id) || (!thread.checks && t.thread != thread.id) { return }
     let .Some(m) = w.missions.rows.get_cloned(t.mission) else { return }
     if thread.checks && t.pending_verdict.is_empty() { return }

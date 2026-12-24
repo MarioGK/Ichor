@@ -56,13 +56,15 @@ priv fn quest_choices(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.open("${w.origin}/m")?
     b.fill("missions.goal", "Use plan_mission with one task, title Count, model $model. Check the number of letters in PORT using printf PORT | wc -c. The output must be 4. Include the command and output as evidence.")?
     b.click_for("missions.start", .Page("/m/mi_"))?
-    b.click_for("mission.threads", .Page("/threads"))?
-    b.see("Work ·", "#mission-threads")?
-    b.pick("mission.thread", "Work ·", .Page("/t/th_"))?
-    if !b.sees("Provider limit reached", "#turns")? && !b.sees("is unavailable", "#turns")? { fail Fault.Missing("No live provider reached a limit with another approved provider available.") }
-    b.click_for("thread.mission", .Page("/map/ta_"))?
+    b.click_for("mission.timeline", .Page("/timeline"))?
+    b.wait_for("a real limit or the result of Count", "[...document.querySelectorAll('#mission-time .event')].some(e=>e.querySelector('.of')?.innerText.includes('Count') && (e.classList.contains('quota') || e.innerText.includes('Passed.'))) || !!document.querySelector('#mission-time .event.failure')")?
+    let limited = "[...document.querySelectorAll('#mission-time .event.quota')].some(e=>e.querySelector('.of')?.innerText.includes('Count') && e.innerText.includes('Provider limit reached: Party member · $model.'))"
+    if b.read("String($limited)")? != "true" { fail Fault.Missing("No live worker reached a limit on $model with another approved provider available.") }
+    b.pick("mission.event", "Count", .Page("/timeline/ta_"))?
     b.see("Check passed", "#task-panel")?
-    if b.sees("Work, ${model.replace("/", " ")}", "#task-panel")? { fail Fault.Wrong("The worker never switched away from the limited provider") }
+    let worker = b.read("[...document.querySelectorAll('#task-panel [data-c=\"task.thread\"] .name')].find(e=>e.innerText.startsWith('Work, '))?.innerText || ''")?
+    if worker.is_empty() || worker.starts_with("Work, ${model.split("/")[0]} ") { fail Fault.Wrong("The worker never switched away from the limited provider") }
+    b.say("$model reached quota. $worker passed independent verification.")
     b.proves("noe.quest.quota")
 }
 
