@@ -69,6 +69,10 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     let inventory = try mcp_project_inventory(mut b, w, counter, base, basket)
     if server_proven && inventory.is_ok() { b.proves("t3.project-settings.per-project-mcp-skills") }
     b.end_feature(move inventory)
+    b.feature("Task status and cancellation")
+    b.end_feature(try mcp_task_status(mut b, w))
+    b.feature("Delegation and waiting")
+    b.end_feature(try mcp_delegation(mut b, w))
     b.feature("Interrupted tools")
     let interrupted = try mcp_crash(mut b, mut w)
     b.end_feature(move interrupted)
@@ -92,7 +96,7 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     let access = try mcp_command_access(mut b, mut w)
     b.end_feature(move access)
     b.cookie(w.origin, "ichor_session", w.cookie)?
-    b.feature("Bot tools")
+    b.feature("God tools")
     let bot = try mcp_bot_steps(mut b, w)
     b.end_feature(move bot)
     b.feature("Command servers")
@@ -111,16 +115,75 @@ fn mcp_bot_say(mut b: Browser, words: str, answer: str) needs { Drive } fails { 
     b.patience_ms = 10_000
 }
 
+priv fn mcp_delegation(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Open a worker that can delegate tasks")?
+    let _ = b.start_thread(w, "-", "Reply only READY. No tools.", mcp_live_model(w)?)?
+    px_reply(mut b, "READY")?
+    let home = b.where()?
+    mcp_delegate(mut b, home)?
+}
+
+priv fn mcp_task_status(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Follow one running child by id, cancel it and read its final status")?
+    let model = "claude/${w.model(.Claude)?}"
+    let file = "${w.folder}/pending.pid"
+    let _ = b.start_thread(w, "-", "Call Ichor delegate_task once with title Pending choice and model $model. The task is: Run exactly this command in the foreground with Bash: echo $$$$ > $file; exec sleep 193\nThen reply WAITED. Do not wait for the result. Reply only STARTED.", model)?
+    px_reply(mut b, "STARTED")?
+    let home = b.where()?
+    let child = b.read("[...document.querySelectorAll('#turns .about')].find(e => e.textContent.includes('Pending choice')).querySelector('[data-c=\"about.open\"]').getAttribute('href').split('/').at(-1)")?
+    b.open("${w.origin}/t/$child")?
+    b.wait_for("the child turn is running", "document.querySelector('.turn.runs')")?
+    let deadline = ticks() + 60_000
+    while (std.sys.Fs.read_text(file) ?? "").trim().is_empty() {
+        if ticks() >= deadline { fail Fault.Wrong("The child never started its command") }
+        nap(100)
+    }
+    let pid = std.num.parse_u64(run_here("cat $file")?) ?? fail Fault.Wrong("The child left no process id")
+    let _ = run_here("ps -o args= -p $pid | grep -x 'sleep 193'")?
+    b.open(home)?
+    mcp_bot_say(mut b, "Call task_status for $child, then cancel_task with that exact task id.", "CANCELLED")?
+    queue_step(mut b, "the status named the running child", "e.matches('.step') && e.textContent.includes('$child \"Pending choice\": working.')")?
+    queue_tool(mut b, "cancel task", "It stops now, with everything that it started.")?
+    let ended = w.command(by_cookie(w.cookie), "/api/wait_thread", "{\"thread\":\"$child\",\"seconds\":30}", "")?
+    must_be("the child's final state", json_at(ended.text, "outcome")?, "stopped")?
+    must_be("the stopped child", json_at(ended.text, "thread.id")?, child)?
+    let _ = run_here("! kill -0 $pid 2>/dev/null")?
+    mcp_bot_say(mut b, "Call task_status again with task $child and no other tools.", "FINISHED")?
+    queue_step(mut b, "the last status is the stopped task", "e.matches('.step') && e.closest('.turn')===document.querySelector('#turns > .turn:last-of-type') && e.textContent.includes('$child') && e.textContent.includes('The result is available.') && e.textContent.includes('was stopped')")?
+    b.open("${w.origin}/t/$child")?
+    b.wait_for("no running child turn or command remains", "!document.querySelector('.turn.runs, [data-c=\"thread.stop\"], .step .dot.busy') && document.querySelector('#turns .turn')")?
+    b.proves("old.tools.task-status")
+}
+
 priv fn mcp_bot_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A bot inspects the workspace and reads its model settings")?
     let model = mcp_bot_model(w)?
     workspace_model(mut b, w, model)?
-    let _ = b.call_god(w, "Picker", "Tracks baskets. Follow each message exactly. Use Ichor tools, calling t3_tool_search to find their schemas if necessary.")?
+    let _ = b.call_god(w, "Picker", "Tracks baskets. Follow each message exactly. Use Ichor tools, calling t3_tool_search to find their schemas if necessary.", model)?
     b.wait_for("the new bot is ready", "!document.querySelector('[data-c=\"thread.stop\"]') || document.body.innerText.includes('has reached its limit')")?
     if b.sees("has reached its limit")? { fail Fault.Missing("The approved bot model reached its limit") }
     let home = b.where()?
+    b.go("/settings/events")?
+    b.click_for("events.add-hook", .Text("Where it comes from"))?
+    b.fill("hook.name", "Orchard arrivals")?
+    let token = brain.random_hex(24)
+    b.fill("hook.value", token)?
+    b.click_for("hook.save", .Text("Ichor does not show the secret again."))?
+    let hook = Sender { url: b.read("document.querySelector('#new-hook .address').textContent")?, secret: token }
+    let issue = "{\"action\":\"opened\",\"issue\":{\"number\":8217,\"title\":\"Orchard shipment arrived\",\"user\":{\"login\":\"mara\"},\"author_association\":\"MEMBER\"},\"repository\":{\"full_name\":\"journey/orchard\",\"owner\":{\"login\":\"journey\",\"type\":\"Organization\"}},\"sender\":{\"login\":\"mara\",\"type\":\"User\"}}"
+    if hook.send("issues", "delivery-8217", issue)? != 202 { fail Fault.Wrong("The orchard event was refused") }
+    b.open(home)?
     mcp_bot_say(mut b, "Call workspace_info once for each section: settings, usage, audit, models, model, refresh. Also call read_events.", "CHECKED")?
-    for word in ["Default model:", "Last 30 days:", "Saved model:", "audit", "read_events", model.clone()] { mcp_tool_result(mut b, word)? }
+    for word in ["Default model: $model", "Last 30 days:", "Saved model: $model.", "Changed events", "Orchard shipment arrived", "8217", "$model:"] { mcp_tool_result(mut b, word)? }
+    b.wait_for("the model list and its refresh both return the enabled model", "[...document.querySelectorAll('#turns .step')].filter(e=>e.textContent.includes('$model:')).length >= 2")?
+    b.go("/settings/people")?
+    b.wait_for("Sam is a collaborator", "[...document.querySelectorAll('[data-c=\"people.role\"]')].some(e=>e.getAttribute('aria-label')?.includes('sam@example.com') && e.value==='collaborator')")?
+    b.cookie(w.origin, "ichor_session", mcp_sam(w))?
+    b.open(home)?
+    mcp_bot_say(mut b, "Call workspace_info with section audit once. Do not retry the expected refusal.", "DENIED")?
+    mcp_tool_result(mut b, "Only an owner may request the audit log.")?
+    b.cookie(w.origin, "ichor_session", w.cookie)?
+    b.open(home)?
     b.proves("old.tools.settings")
     b.step("A command from the bot server runs by name on a different worker")?
     mcp_bot_say(mut b, "Use run_command with server 'Work server' and command 'printf citrus > harvest.txt; cat harvest.txt'.", "HARVEST")?
@@ -148,17 +211,10 @@ priv fn mcp_bot_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.see("MANDARIN517", "#turns .it .md")?
     b.proves("old.tools.worker-context")
     b.open(home)?
-    b.step("The bot checks and stops a running worker")?
-    mcp_bot_say(mut b, "Use delegate_task titled 'Pending choice' with task 'Call the Ichor tool ask_user asking which fruit they want, then wait for the answer.' Immediately call task_status on the returned id and then task_cancel with that same id. Do not wait.", "CANCELLED")?
-    mcp_tool_result(mut b, "It stops now, with everything that it started.")?
-    b.proves("old.tools.task-status")
     b.end_feature(.Ok(()))
     b.feature("Bot guidance and projects")
     let guidance = try mcp_guidance(mut b, w, home, thread)
     b.end_feature(move guidance)
-    b.feature("Delegation and waiting")
-    let tasks = try mcp_delegate(mut b, home)
-    b.end_feature(move tasks)
     b.feature("Long skills")
     mcp_long_skill(mut b, w, home)?
 }
@@ -238,7 +294,7 @@ priv fn mcp_account(mut b: Browser) needs { Drive } fails { Fault } {
 }
 
 priv fn mcp_tool_result(mut b: Browser, word: str) needs { Drive } fails { Fault } {
-    b.wait_for("the tool returned $word", "$MCP_EXPIRED || [...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes(${std.json.encode(word)}))")?
+    b.wait_for("the tool returned $word", "(document.querySelectorAll('#turns details:is([data-load], .turn-group, .g-details):not([open])').forEach(e => e.open = true), $MCP_EXPIRED || [...document.querySelectorAll('#turns .step-body')].some(e=>e.textContent.includes(${std.json.encode(word)})))")?
     mcp_account(mut b)?
 }
 
@@ -307,10 +363,12 @@ priv fn mcp_worker_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.proves("old.tools.shell")
 }
 
+priv fn mcp_sam(w: World) -> str { brain.sha256("Sam ${w.cookie}") }
+
 priv fn mcp_command_access(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A collaborator cannot use the model shell, including by name through tool_call")?
     let model = mcp_live_model(w)?
-    let word = brain.random_hex(32)
+    let word = mcp_sam(w)
     let at = brain.now()
     b.open("about:blank")?
     w.stop_brain()?
@@ -459,10 +517,8 @@ priv fn mcp_project(mut b: Browser, w: World, counter: str, base: str, mut baske
     b.click_for("project.save", .Page("/p/pr_"))?
     let project = b.read("location.pathname.split('/')[2]")?
     // Let the worker check out the project before looking for project-local tools and skills.
-    basket = b.start_thread(w, project, "Do not use tools. Reply only BASKETREADY.", "claude/${w.model(.Claude)?}")?
+    basket = b.start_thread(w, project, "Do not use tools. Reply only BASKETREADY.", "claude/${w.model(.Claude)?}", ["--title", "Basket tools"])?
     px_reply(mut b, "BASKETREADY")?
-    let named = w.direct(by_cookie(w.cookie), .Post, "/t/$basket/rename", "title=Basket+tools")?
-    if named.status >= 300 { fail Fault.Wrong("Could not name the Basket thread") }
     b.open("${w.origin}/settings/tools")?
     b.click_for("connections.add", .Text("How it is reached"))?
     b.choose("connection-add.project", project)?
@@ -525,8 +581,29 @@ priv fn mcp_project_inventory(mut b: Browser, w: World, counter: str, base: str,
     b.see("citrus:zest", "#suggest")?
     b.gone("oranges", "#suggest")?
     b.fill("composer.text", "")?
+    mcp_enabled_skills(mut b, w, "Basket", false)?
+    mcp_enabled_skills(mut b, w, "-", true)?
+    b.go("/settings/skills")?
+    b.pick("mcp.hide", "Sort oranges in this project", .Text("Disable oranges"))?
+    mcp_enabled_skills(mut b, w, "Basket", true)?
     b.proves("t3.skills.disable")
+    b.go("/settings/skills")?
+    b.pick("mcp.hide", "Count oranges in a basket", .Text("Disabled on machine"))?
+    mcp_enabled_skills(mut b, w, "-", false)?
+    mcp_enabled_skills(mut b, w, "Basket", false)?
+    b.go("/settings/skills")?
+    b.pick("mcp.hide", "Enable oranges", .Gone("Disabled on machine"))?
+    mcp_enabled_skills(mut b, w, "-", true)?
     b.proves("t3.tools-settings.skills-hidden")
+}
+
+priv fn mcp_enabled_skills(mut b: Browser, w: World, project: str, enabled: bool) needs { Drive } fails { Fault } {
+    let _ = b.start_thread(w, project, "List every skill name in the available skills section of your Claude Code Skill tool or system reminders. No tools, no file access, no descriptions. Write exactly one name per line and finish with a line saying LISTEND.", "claude/${w.model(.Claude)?}")?
+    px_reply(mut b, "LISTEND")?
+    let answer = b.read("[...document.querySelectorAll('#turns .it .md')].at(-1).innerText.toLowerCase().split(/[^a-z0-9_:-]+/).join(' ')")?
+    let names = answer.split(" ")
+    if !names.contains("simplify") && !names.contains("loop") && !names.contains("claude-api") { fail Fault.Wrong("No built-in Claude skills in the list: $answer") }
+    if names.contains("oranges") != enabled { fail Fault.Wrong("Unexpected skills delivered in $project: $answer") }
 }
 
 priv fn mcp_provider_turns(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -550,6 +627,8 @@ priv fn mcp_provider_turns(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.see("aisle_3", "#turns .it .md")?
     open_work(mut b)?
     b.wait_for("an Ichor call too", "document.querySelector('#turns img.mcp-icon')")?
+    if !(std.sys.Fs.read_text("$log.calls") ?? "").contains("aisle_3") { fail Fault.Wrong("The agent did not use its own server in the same turn") }
+    let config = run_here("cat $root/config/mcp_config.json")?
     for hidden in [true, false] {
         b.step(if hidden { "Disable the provider's server for Ichor" } else { "Enable it again without changing the CLI's file" })?
         b.open("${w.origin}/settings/tools")?
@@ -561,6 +640,7 @@ priv fn mcp_provider_turns(mut b: Browser, w: World) needs { Drive } fails { Fau
         b.see(if hidden { "ABSENT" } else { "PRESENT" }, "#turns .it .md")?
         if ((std.sys.Fs.read_text(log) ?? "").len() > before) == hidden { fail Fault.Wrong("Unexpected startup of the provider server") }
         if !hidden && !(std.sys.Fs.read_text("$log.calls") ?? "").contains("aisle_4") { fail Fault.Wrong("The CLI did not reach its own tool") }
+        must_be("the provider's configuration", run_here("cat $root/config/mcp_config.json")?, config)?
     }
     b.proves("t3.mcp.agents-own-servers")
 }
