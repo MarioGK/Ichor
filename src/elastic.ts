@@ -214,7 +214,7 @@ async function wake(s: Machine) {
     await started(id)
     if (!halted) await setup(id)
     if (halted) return
-    change(s.id, { on: true }, { state: "awake" })
+    change(s.id, { on: true }, { state: "awake", why: undefined })
     grown = Date.now()
     problem = undefined
   } catch (e) {
@@ -376,15 +376,17 @@ export async function stopAll() {
   count()
   tell("Everything is stopped until you say go.")
   if (!a37.key()) return
-  // A step that runs sees the switch and ends early.
+  // A step that runs sees the switch and ends early. Then this is the step, so that the loop does not put a
+  // machine to sleep while its turns are still being stopped.
   await Promise.race([busy, Bun.sleep(30_000)])
-  await Promise.all(machines().filter(s => s.rented.state !== "leaving" && s.rented.instance).map(async s => {
+  const sleeping: Promise<void> = Promise.all(machines().filter(s => s.rented.state !== "leaving" && s.rented.instance).map(async s => {
     try {
       if (s.rented.state === "awake") await Promise.race([Promise.all(running(s.id).map(r => stop(r).catch(e => console.error("A run could not be stopped:", why(e))))), Bun.sleep(20_000)])
       if (s.rented.state !== "asleep") await rest(s.id, "force", 30_000)
     } catch (e) { fail(e) }
-  }))
-  looked = 0
+  })).then(() => {}).finally(() => { if (busy === sleeping) busy = undefined; looked = 0 })
+  busy = sleeping
+  await sleeping
 }
 
 export function go() {
