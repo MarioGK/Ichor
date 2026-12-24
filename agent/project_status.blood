@@ -1,0 +1,75 @@
+/// Local changes and the public checks for one commit. The worker sends only the repository name
+/// and an exact commit ID to GitHub. Links and addresses from check output are never followed.
+namespace agent
+
+pub fn repository_status(setup: Setup, f: Folder, revision: str, wait: bool, github: str) -> str needs { http.Client, std.sys.Process, std.sys.Clock, std.sys.Fs } fails { Refused } {
+    if !has("${f.path}/.git") { fail Refused { text: "This project folder is not itself a repository. See the individual repositories in Changes." } }
+    if !revision.is_empty() {
+        if revision.len() < 7 || revision.len() > 64 { fail Refused { text: "Give a commit hash." } }
+        for c in std.text.lower(revision).chars() { if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { fail Refused { text: "Give a commit hash." } } }
+    }
+    let sha = if revision.is_empty() { head(setup, f.path)? } else { git(setup, f.path, ["rev-parse", "--verify", "--end-of-options", "$revision^{commit}"])?.trim() }
+    let files = git(setup, f.path, ["status", "--porcelain"])?.trim()
+    let ahead = (git(setup, f.path, ["rev-list", "--count", "origin/main..HEAD"]) ?? "unknown").trim()
+    let summary = "Commit $sha\nUnpublished commits relative to origin/main: $ahead\nLocal edits: ${if files.is_empty() { "none" } else { clip(files, 4000) }}\n"
+    let parts = github.split("/")
+    if parts.len() != 2 || parts.any({ p => (try check_id(p)).is_err() }) { return "${summary}CI and deployment unavailable: only public GitHub repositories are supported." }
+    let url = remote_of(setup, f.path)
+    let matches = false
+    for prefix in ["https://github.com/", "git@github.com:", "ssh://github.com/", "ssh://git@github.com/"] { if url == "$prefix$github" || url == "$prefix$github.git" { matches = true } }
+    if !matches { return "${summary}CI unavailable: the checkout remote differs from the project." }
+    let until = std.sys.Clock.now() + 480_000_000_000
+    loop {
+        let (text, pending) = project_checks(github, sha) catch { Refused { text } => return "$summary$text" }
+        if !wait || !pending { return "$summary$text" }
+        if std.sys.Clock.now() >= until { return "$summary$text\nStill waiting. Request status again for the latest result." }
+        std.sys.Clock.sleep(std.time.millis(30_000))
+    }
+}
+
+priv fn project_github(repo: str, path: str) -> std.json.Value needs { http.Client } fails { Refused } {
+    let response = try {
+        let request = http.ClientRequest.get("https://api.github.com/repos/$repo/$path").with_header("Accept", "application/vnd.github+json")?.with_header("User-Agent", "Noe")?.with_max_response_bytes(2_000_000).with_timeout(http.ClientTimeout { total_ms: 15_000 })
+        let r = http.Client.execute(request)?
+        (r.status, r.text()?)
+    } catch { _ => fail Refused { text: "CI unavailable: GitHub could not be reached." } }
+    if response.0 == 403 || response.0 == 429 { fail Refused { text: "CI unavailable: GitHub refused or limited public reads." } }
+    if response.0 != 200 { fail Refused { text: "CI unavailable: GitHub returned HTTP ${response.0}." } }
+    std.json.Value.parse(response.1) catch { _ => fail Refused { text: "CI unavailable: GitHub sent unreadable data." } }
+}
+
+priv fn check_text(v: std.json.Value, key: str) -> str { match v.get_view(key) { .Some(x) => x.as_str() ?? "", .None => "" } }
+
+priv fn project_checks(repo: str, sha: str) -> (str, bool) needs { http.Client } fails { Refused } {
+    let v = project_github(repo, "commits/$sha/check-runs?per_page=50")?
+    let .Some(runs) = v.get_view("check_runs") else { return ("No check results.", false) }
+    let report = "Checks:"
+    let pending = runs.len() == 0
+    if pending { report.push(" none reported yet") }
+    let failed = false
+    for i in 0..runs.len() {
+        let .Some(run) = runs.at_view(i) else { continue }
+        let done = check_text(run, "status") == "completed"
+        let result = if done { check_text(run, "conclusion") } else { "running" }
+        report.push("\n${check_text(run, "name")}: $result")
+        if !done { pending = true; continue }
+        if result == "success" || result == "skipped" || result == "neutral" { continue }
+        failed = true
+        let .Some(id) = run.get_view("id") else { continue }
+        let .Some(number) = id.as_u64() else { continue }
+        let notes = project_github(repo, "check-runs/$number/annotations?per_page=50") catch { _ => { report.push("\nAnnotations unavailable."); continue } }
+        for j in 0..notes.len() {
+            let .Some(note) = notes.at_view(j) else { continue }
+            if check_text(note, "annotation_level") != "failure" { continue }
+            let line = match note.get_view("start_line") { .Some(n) => n.as_u64() ?? 0, .None => 0 }
+            report.push("\n${check_text(note, "path")}:$line ${clip(check_text(note, "message"), 1000)}")
+            if report.len() > 16_000 { break }
+        }
+    }
+    let status = project_github(repo, "commits/$sha/status") catch { _ => return ("$report\nDeployment unavailable.", false) }
+    let deployment = "not reported"
+    if status.get_view("statuses") is .Some(all) { for i in 0..all.len() {
+        if all.at_view(i) is .Some(s) && check_text(s, "context").starts_with("deploy/") { deployment = check_text(s, "state"); break }
+    } }
+    ("$report\nDeployment: $deployment", !failed && (pending || deployment == "pending" || deployment == "not reported"))
+}

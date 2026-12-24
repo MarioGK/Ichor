@@ -1,4 +1,4 @@
-/// What a server knows and does about a project beside the folders of its threads. `Question.Projects` carries it, and no
+/// What a server knows and does about a project beside the folders of its threads. `AgentTask.Projects` carries it, and no
 /// thread is needed: the project may be a Git address that the server has cloned, or a folder of the server.
 namespace wire
 
@@ -10,6 +10,7 @@ pub fn clone_needs_login(why: str) -> bool {
 
 /// Files with settings that a project can have. The first one that is there counts, and both mean the same.
 pub const PROJECT_FILES: [str; 2] = ["noe.json", "t3.json"]
+pub const PROJECT_FILE_BYTES: u64 = 262_144
 /// A repository more than this deep is not looked for, and a list never gets longer.
 pub const PROJECT_REPOS_MOST: u64 = 128
 /// An icon is kept in the database, so it has to be small.
@@ -84,6 +85,8 @@ pub struct ProjectAt {
 
 @derive(std.Json)
 pub enum ProjectWork {
+    Status { revision: str, wait: bool, github: str },
+    PublishNow { thread: str, token: str, target: str, protected: Vec<str> },
     Repositories(RepositoryPlan),
     Publishing { project: str, target: str },
     ToolClone { id: str, url: str, other: str, to: str },

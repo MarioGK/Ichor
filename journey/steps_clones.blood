@@ -2,6 +2,26 @@
 /// choice of the connection. It belongs to the part `projectx` and uses its helpers.
 namespace journey
 
+pub fn px_addresses(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Register HTTPS and both SSH address forms without embedded logins")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Harbor")?
+    b.fill("project.url", "https://sailor:password@example.org/ships/harbor.git")?
+    b.allow_status(422)
+    b.click_for("project.save", .Text("Leave the name and password out of the address."))?
+    for (name, url) in [("Harbor", "https://example.org/ships/harbor.git"), ("Marina", "ssh://git@example.org/ships/marina.git"), ("Pier", "git@example.org:ships/pier.git")] {
+        b.open("${w.origin}/p")?
+        b.fill("project.name", name)?
+        b.fill("project.url", url)?
+        b.click_for("project.save", .Page("/p/pr_"))?
+        b.see(name, ".bar")?
+        b.click_for("project.settings", .Page("/settings"))?
+        b.see(url, ".path")?
+        b.gone("sailor:password", "#main")?
+    }
+    b.proves("t3.projects.clone-from-url")
+}
+
 /// Puts an address into the form for a clone and sends it.
 priv fn px_clone(mut b: Browser, w: World, address: str, to: str) needs { Drive } fails { Fault } {
     b.open("${w.origin}/p?add=clone")?
@@ -94,6 +114,13 @@ priv fn px_stalls(mut b: Browser, w: World, port: u16) needs { Drive } fails { F
     b.see("Cloned into", ".clone-done")?
     let _ = px_sh(w, "test -f code/cloned/127.0.0.1:$port/harbor/quay/apps/crane/main.txt; test \"$$(git -C code/cloned/127.0.0.1:$port/harbor/quay remote get-url origin)\" = '$address'")?
     b.proves("t3.projects.clone-destination")
+    b.step("A file, branch, issue or pull request page leads to the same repository")?
+    for (name, page) in [("branch", "tree/main"), ("pull", "pull/1"), ("issue", "issues/2"), ("gitlab", "-/merge_requests/3")] {
+        px_clone(mut b, w, "http://127.0.0.1:$port/harbor/quay/$page", "${w.folder}/code/from-$name")?
+        b.see("Cloned into", ".clone-done")?
+        let _ = px_sh(w, "test \"$$(git -C code/from-$name remote get-url origin)\" = '$address'; grep -qx crane code/from-$name/apps/crane/main.txt")?
+    }
+    b.proves("t3.projects.clone-from-page-url")
     b.step("Cancel a clone that says nothing, and try it again")?
     let _ = px_sh(w, "mkdir -p code/late && echo x > code/late/keep")?
     px_clone(mut b, w, address, "${w.folder}/code/late")?

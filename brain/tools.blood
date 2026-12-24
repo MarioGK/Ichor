@@ -44,6 +44,10 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     list.append_move(w.guide_tools(by))
     list.append_move(w.issue_tools(by))
     list.append_move(project_tools())
+    if !by.thread.project.is_empty() {
+        list.push(RepoStatus.entry())
+        if w.turns.find(by.turn) is .Some(turn) && !w.publish_to(by.thread, turn, turn.host).is_empty() { list.push(RepoPublish.entry()) }
+    }
     list.append_move(w.connection_tools(by))
     if !w.connections_for(by.thread).is_empty() { list.push(McpCatalog.entry()) }
     list.append_move(w.delegate_tools(by))
@@ -201,6 +205,7 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     }
     if w.mcp_repeated(by, call.name) { return http.Response.json(200, wire.Called { text: w.mcp_interruption_text(by.thread.id), failed: true }) }
     if call.name == "mcp_catalog" { return http.Response.json(200, w.mcp_catalog(by, w.mask(call.args))) }
+    if call.name == "repo_status" || call.name == "repo_publish" { return http.Response.json(200, w.repository_call(by, turn, token, call.name, w.mask(call.args))) }
     http.Response.json(200, w.any_tool(by, call.name, call.args, turn.tool_session))
 }
 

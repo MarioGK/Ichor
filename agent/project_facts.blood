@@ -3,7 +3,6 @@
 /// Nothing here runs a program of the project.
 namespace agent
 
-priv const PROJECT_FILE_BYTES: u64 = 262_144
 priv const PROJECT_SOURCE_BYTES: u64 = 131_072
 priv const PROJECT_LIST: u64 = 200
 
@@ -276,8 +275,10 @@ pub fn without_login(url: str) -> str {
 
 // --- Work ---
 
-pub fn project_work(setup: Setup, place: wire.Place, work: wire.ProjectWork) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+pub fn project_work(setup: Setup, place: wire.Place, work: wire.ProjectWork) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     match work {
+        .Status { revision, wait, github } => repository_status(setup, folder_of(setup, place)?, revision, wait, github)?
+        .PublishNow { thread, token, target, protected } => publish_now(setup, place, thread, token, target, protected)?
         .Repositories(plan) => prepare_repositories(setup, plan)?
         .Browse { path } => std.json.encode(browse(setup, path)?)
         .Facts { at, icon, have } => std.json.encode(project_facts(setup, at, icon, have))
@@ -313,10 +314,13 @@ pub fn project_work(setup: Setup, place: wire.Place, work: wire.ProjectWork) -> 
             std.json.encode(b)
         }
         .Init { folder } => {
-            let path = registered_folder(setup, folder)?
+            let path = if place is .Scratch { .. } { folder_of(setup, place)?.path } else { registered_folder(setup, folder)? }
+            let held = hold(setup, "folder-${url_key(path)}")?
+            defer std.sys.Fs.close_quiet(move held)
             if has("$path/.git") { fail Refused { text: "There is a repository already." } }
             let _ = git(setup, path, ["init", "--quiet", "--initial-branch=main"])?
-            ""
+            name_author(setup, path)?
+            "Initialized Git on main."
         }
     }
 }
@@ -332,19 +336,15 @@ priv fn project_facts(setup: Setup, at: wire.ProjectAt, chosen: str, have: str) 
         let there = if t.folder.is_empty() { git_ok(setup, t.repo, ["cat-file", "-e", "${t.at}:$name"]) } else { has("${t.folder}/$name") }
         if !there { continue }
         f.file = name.clone()
-        match tree_file(setup, t, name, PROJECT_FILE_BYTES) {
+        match tree_file(setup, t, name, wire.PROJECT_FILE_BYTES) {
             .Some(b) => match (try std.bytes.to_str(b)) { .Ok(text) => f.text = text.clone(), .Err(_) => f.wrong = "It is not text." }
             .None => f.wrong = "It cannot be read, or it is larger than 256 kB."
         }
         break
     }
-    let named = ""
-    let ignore: Vec<str> = []
-    if (try std.json.Value.parse(wire.plain_json(f.text))) is .Ok(v) {
-        if v.get_view("iconPath") is .Some(x) { named = (x.as_str() ?? "").trim().clone() }
-        if v.get_view("ignoreRepositories") is .Some(list) { for i in 0..list.len() { if list.at_view(i) is .Some(x) { ignore.push(ignored_path(x.as_str() ?? "")) } } }
-    }
-    f.icon = find_icon(setup, t, chosen, named)
+    let file = wire.read_project_file(f.file, f.text)
+    let ignore = file.ignore.map { path => ignored_path(path) }
+    f.icon = find_icon(setup, t, chosen, file.icon)
     if f.icon.hash == have { f.icon.data = "" }
     f.repos = if t.folder.is_empty() { [wire.ProjectRepo { branch: at.base.clone(), remote: f.remote.clone() }] } else { project_repos(setup, t.folder, at.more, ignore) }
     f

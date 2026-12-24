@@ -44,7 +44,15 @@ pub fn World.suite_choices(w: World, id: str) -> Vec<str> {
 // --- Before the first message ---
 
 /// Where a new thread of a folder works, which branch it starts from, and which repositories it gets.
-pub fn World.compose_suite(w: World, mut h: http.HtmlBuf, p: Project) {
+pub fn World.new_suite(w: World, p: Project) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "new-suite"), ("class", "line new-suite")])
+    w.compose_suite(mut h, p)
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn World.compose_suite(w: World, mut h: http.HtmlBuf, p: Project) {
     let usual = w.setting_of(p.id, "project.place")
     let f = w.facts_of(p.id)
     let choices = w.suite_choices(p.id)
@@ -132,8 +140,7 @@ pub fn World.layout_card(w: World, mut h: http.HtmlBuf, p: Project, only_asking:
     if waits {
         kit.form_open(mut h, "layout", "/p/${p.id}/layout/approve")
         // The text that the person sees is the one that is approved, not what the file has by then.
-        hidden(mut h, "create", f.create)
-        hidden(mut h, "remove", f.remove)
+        hidden(mut h, "layout", sha256(std.json.encode([f.create.clone(), f.remove.clone()])))
         kit.form_end(mut h, "layout", "Approve")
     } else { kit.button(mut h, "layout.revoke", "Take the approval back", "x", .Plain, .Post("/p/${p.id}/layout/revoke")) }
     kit.end(mut h)
@@ -147,7 +154,7 @@ pub fn World.layout_act(mut w: World, q: Req, p: Project) -> Reply needs { Chang
     if q.at(3) == "approve" {
         if !w.policy.layout_enabled() { return .Refused("${w.policy.organization} has disabled automatic worktree commands.") }
         let f = w.project_file(p.id)
-        if q.field("create") != f.create || q.field("remove") != f.remove { return .Wrong { form: "layout", message: "The file changed meanwhile. Read the new commands first." } }
+        if f.create.is_empty() || q.field("layout") != sha256(std.json.encode([f.create.clone(), f.remove.clone()])) { return .Wrong { form: "layout", message: "The file changed meanwhile. Read the new commands first." } }
         w.set_pref(own, "layout.create", f.create)
         w.set_pref(own, "layout.remove", f.remove)
     } else {

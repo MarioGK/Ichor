@@ -26,6 +26,7 @@ pub struct DiffAsk {
     pub title: str = "",
     /// Lines can be chosen for a comment.
     pub notes: bool = true,
+    pub scratch: bool = false,
 }
 
 // --- Which two states ---
@@ -105,6 +106,7 @@ pub fn World.diff_change(w: World, q: Req) -> Option<ShelfChange> {
     let url = diff_address(t.id, view, q.asked("repo"), q.asked("base"))
     let look = w.diff_look(q.user)
     let d = DiffAsk {
+        scratch: t.bot.is_empty() && t.project.is_empty() && t.folder.is_empty() && !t.host.is_empty(),
         thread: t.id.clone(), url, view: view.clone(), repo: q.asked("repo"), base: q.asked("base"), step: q.asked("step"), file: q.asked("file"),
         from: std.num.parse_u64(q.asked("from")) ?? 1, to: std.num.parse_u64(q.asked("to")) ?? 0, old: std.num.parse_u64(q.asked("old")) ?? 1,
         show: q.asked("show"), fold: look.fold, plain: q.asked("plain") == "1", notes: !w.is_room(t.id),
@@ -250,8 +252,13 @@ pub fn draw_diff(mut h: http.HtmlBuf, c: ShelfChange, a: Answer) {
         return
     }
     kit.open(mut h, "div", [("id", "diff"), ("class", "stack")])
-    draw_diff_head(mut h, d, r)
-    if error == "This folder is not a repository." { kit.empty(mut h, "No repository", "The folder of this thread has no repository of Git, so there are no changes to show.") }
+    if error != "This folder is not a repository." { draw_diff_head(mut h, d, r) }
+    if error == "This folder is not a repository." {
+        kit.div(mut h, "no-repository")
+        kit.empty(mut h, "No repository", "The folder of this thread has no repository of Git, so there are no changes to show.")
+        if d.scratch { kit.button(mut h, "scratch.init", "Initialize Git", "fork", .Plain, .Post("/changes/${d.thread}/init")) }
+        kit.end(mut h)
+    }
     else if !error.is_empty() { kit.empty(mut h, "This cannot be compared", error) }
     else if d.plain { draw_plain(mut h, r) }
     else { draw_diff_files(mut h, d, r, look) }

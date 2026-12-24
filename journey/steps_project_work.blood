@@ -80,7 +80,7 @@ pub fn px_live_model(w: World) -> str fails { Fault } {
     "claude/${w.model(.Claude)?}"
 }
 
-pub fn px_publish(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+pub fn px_publish(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Publishing requires the project and its worker to agree")?
     let model = px_live_model(w)?
     let _ = px_sh(w, "git clone -q --bare code/boat code/publish.git")?
@@ -97,7 +97,9 @@ pub fn px_publish(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     px_say(mut b, model, "Write a file unpublished.txt containing only the word first. Do not run git. Reply only FIRSTDONE.", "FIRSTDONE")?
     let thread = b.where()?
     let id = thread.split("/t/")[1].split("?")[0].clone()
-    let _ = px_sh(w, "test -n \"$$(find workers -path '*/$id/unpublished.txt')\"; ! git -C code/publish.git cat-file -e main:unpublished.txt 2>/dev/null")?
+    let tree = px_sh(w, "find workers -path '*/$id/unpublished.txt' -printf '%h' | head -1")?
+    if tree.is_empty() { fail Fault.Wrong("The worker did not write the first file") }
+    let _ = px_sh(w, "! git -C code/publish.git cat-file -e main:unpublished.txt 2>/dev/null")?
     b.open("$project/settings")?
     b.click_and_answer("publishing.server", true, .Text("Disable on server"), "")?
     let _ = px_sh(w, "grep -qxF '$remote' workers/data/publish/*.json")?
@@ -106,6 +108,71 @@ pub fn px_publish(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("to main.", "#turns")?
     let _ = px_sh(w, "git -C code/publish.git show main:unpublished.txt | grep -qx first; git -C code/publish.git show main:published.txt | grep -qx second")?
     b.proves("old.projects.publish-setting")
+    b.step("Main advances between the fetch and the first push")?
+    let _ = px_sh(w, """
+        git clone -q code/publish.git code/writer
+        echo other > code/writer/other.txt; git -C code/writer add -A; git -C code/writer commit -qm Parallel
+        git -C code/writer push -q origin HEAD:race
+        hook=$$(git -C $tree rev-parse --path-format=absolute --git-path hooks/pre-push)
+        cat > "$$hook" <<'END'
+        #!/bin/sh
+        set -e
+        rm "$$0"
+        git --git-dir='$remote' update-ref refs/heads/main refs/heads/race
+        END
+        chmod +x "$$hook"
+        """)?
+    px_say(mut b, model, "Write 'ship' to ship.txt. Leave the other files alone. Do not run git. Reply only SHIPDONE.", "SHIPDONE")?
+    let _ = px_sh(w, "git -C code/publish.git merge-base --is-ancestor race main; git -C code/publish.git show main:ship.txt | grep -qx ship; git -C code/publish.git show main:other.txt | grep -qx other")?
+    b.step("A conflict stays in the worktree for the next turn")?
+    let before = px_sh(w, "cd code/writer; git pull -q --ff-only origin main; echo shore > ship.txt; git commit -qam Shore; git push -q origin main; git rev-parse HEAD")?
+    px_say(mut b, model, "Replace ship.txt with the word ocean. Do not run git. Reply only OCEANDONE.", "OCEANDONE")?
+    b.see("Resolve the conflicts in Changes", "#turns")?
+    let _ = px_sh(w, "grep -q '^<<<<<<<' $tree/ship.txt; test $$(git -C code/publish.git rev-parse main) = $before")?
+    px_say(mut b, model, "Resolve the conflict by replacing all of ship.txt with the single word beach and a newline. Do not run git. Reply only BEACHDONE.", "BEACHDONE")?
+    let _ = px_sh(w, "git -C code/publish.git merge-base --is-ancestor $before main; git -C code/publish.git show main:ship.txt | grep -qx beach; test $$(git -C $tree branch --show-current) = noe/$id")?
+    b.proves("old.projects.publish")
+    b.step("A workspace secret in a change prevents the whole push")?
+    w.vault()?
+    let value = brain.random_hex(18)
+    b.open("${w.origin}/settings/secrets")?
+    b.click_for("secrets.add", .Text("What it is for"))?
+    b.fill("secrets.name", "PROJECT_TEST_VALUE")?
+    b.fill("secrets.value", value)?
+    b.fill("secrets.hint", "Private project test value")?
+    b.click_for("secrets.save", .Text("PROJECT_TEST_VALUE"))?
+    w.write("$tree/private.txt", value)?
+    let previous = px_sh(w, "git -C code/publish.git rev-parse main")?
+    b.open(thread)?
+    px_say(mut b, model, "Reply with only the word ANCHOR. Do not use tools.", "ANCHOR")?
+    b.see("Publishing was refused", "#turns")?
+    let _ = px_sh(w, "test $$(git -C code/publish.git rev-parse main) = $previous; test -s $tree/private.txt; rm $tree/private.txt")?
+    b.proves("old.projects.publish-secrets")
+    b.step("A message sent during a push survives a restart and starts the next turn")?
+    let _ = px_sh(w, """
+        cat > code/publish.git/hooks/pre-receive <<'END'
+        #!/bin/sh
+        rm "$$0"; touch pushing
+        for i in $$(seq 1 90); do test -e release && exit 0; sleep 1; done
+        exit 1
+        END
+        chmod +x code/publish.git/hooks/pre-receive
+        """)?
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    defer { b.patience_ms = usual }
+    b.fill("composer.text", "Write 'one' to first.txt. Do not use git. Reply only FIRSTPUSH.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    px_until(b, w, "the push to reach the repository", "test -f code/publish.git/pushing")?
+    b.fill("composer.text", "Write 'two' to next.txt. Do not use git. Reply only NEXTPUSH.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.open("about:blank")?
+    w.restart_brain()?
+    let _ = px_sh(w, "touch code/publish.git/release")?
+    b.open(thread)?
+    px_until(b, w, "both messages to be published", "git -C code/publish.git cat-file -e main:next.txt 2>/dev/null")?
+    let _ = px_sh(w, "git -C code/publish.git show main~1:first.txt | grep -qx one; git -C code/publish.git show main:next.txt | grep -qx two; ! git -C code/publish.git cat-file -e main~1:next.txt 2>/dev/null")?
+    b.proves("old.projects.late-message")
     b.step("Disabling the worker leaves later edits on the worker")?
     b.open("$project/settings")?
     b.click_and_answer("publishing.server", true, .Text("Allow on server"), "")?
@@ -136,6 +203,23 @@ pub fn px_personal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let folder = px_sh(w, "find workers -type f -path '*/$thread/shell.txt' -printf '%h' | head -1")?
     if folder.is_empty() { fail Fault.Wrong("No file was made in the scratch folder") }
     let _ = px_sh(w, "grep -qx seashell $folder/shell.txt; test ! -e $folder/.git")?
+    open_panel(mut b, "changes")?
+    b.see("No repository", "#diff")?
+    b.wait_for("Git actions are hidden", "![...document.querySelectorAll('[data-c=\"changes.commit\"],[data-c=\"changes.push\"]')].some(e=>e.getClientRects().length)")?
+    b.proves("t3.projects.no-project")
+    b.step("Initialize Git without losing the scratch files")?
+    b.click_for("scratch.init", .Text("Initialized Git on main."))?
+    let _ = px_sh(w, "test -d $folder/.git; grep -qx seashell $folder/shell.txt; test $$(git -C $folder branch --show-current) = main")?
+    b.open("${w.origin}/t/$thread?panel=changes")?
+    b.see("shell.txt", "#diff")?
+    b.proves("t3.projects.git-init")
+    b.step("Turn the scratch folder into a project in place")?
+    b.open("${w.origin}/t/$thread")?
+    b.click_for("thread.menu", .Text("Turn into project"))?
+    b.click_for("thread.rename", .Text("Rename thread"))?
+    b.fill("rename.title", "seashell")?
+    b.click_for("rename.save", .Text("seashell"))?
+    b.see("seashell", "#head .title")?
     b.click_for("thread.menu", .Text("Turn into project"))?
     b.click_for("thread.to-project", .Sends("/project"))?
     b.wait_for("the project in the menu", "[...document.querySelectorAll('[data-c=\"side.project\"]')].some(e=>e.textContent.includes('seashell'))")?
@@ -171,6 +255,8 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     for text in ["Canoe", to, "Sail: echo sailing", "project.pull = on", "Pinned: yes"] {
         b.wait_for("the tool answer to include $text", "[...document.querySelectorAll('#turns details pre')].some(e=>e.textContent.includes(${quoted(text)}))")?
     }
+    b.wait_for("both list and read to have been used", "['project_list','project_read'].every(n=>[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes(n)&&e.textContent.includes('Canoe')))")?
+    b.proves("t3.projects.tool-list-read")
     b.step("Remove the model's project and keep its folder")?
     px_say(mut b, model, "$only Call project_delete for Canoe. Reply only REMOVEDCANOE.", "REMOVEDCANOE")?
     b.gone("Canoe", "side.project")?

@@ -71,6 +71,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     h.safe(w.draw_clone(id))
+    if !p.folder.is_empty() && !w.is_cloning(id) { kit.elem(mut h, "i", [("hidden", ""), ("data-init", "@post('/p/$id/facts')")], "") }
     if !p.archived { h.safe(w.draw_strip(id)) }
     if !p.archived {
         kit.div(mut h, "line draft-hero")
@@ -95,7 +96,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
         let _ = w.thread_rows(mut h, id, "", "", settled, false, p.workspace)
     }
     h.raw("</div></div>")
-    if !p.folder.is_empty() { return .Some(Page { title: p.name.clone(), on: ["clone:$id", "strip:$id"], main: h.finish() }) }
+    if !p.folder.is_empty() { return .Some(Page { title: p.name.clone(), on: ["clone:$id", "strip:$id", "new-suite:$id"], main: h.finish() }) }
     kit.dialog(mut h, "project", "Edit project")
     kit.form_open(mut h, "project", "/p/$id")
     for f in ProjectFields.fields(ProjectFields { name: p.name.clone(), url: p.url.clone(), base: p.base.clone(), setup: p.setup.clone() }) { kit.input(mut h, "project", f) }

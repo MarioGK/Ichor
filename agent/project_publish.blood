@@ -2,6 +2,8 @@
 /// bind the same project and exact remote. No vault value is sent to the Git process.
 namespace agent
 
+priv struct Publication { thread: str, place: wire.Place, token: str, publish_to: str, protected: Vec<str> }
+
 priv fn publishing_note(setup: Setup, project: str) -> str fails { Refused } {
     check_id(project)?
     "${setup.data}/publish/$project.json"
@@ -15,7 +17,7 @@ pub fn allow_publishing(setup: Setup, project: str, target: str) -> str needs { 
     target.clone()
 }
 
-priv fn publishing_allowed(setup: Setup, turn: wire.Turn, folder: str, project: str) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+priv fn publishing_allowed(setup: Setup, turn: Publication, folder: str, project: str) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
     let path = publishing_note(setup, project)?
     let permitted = std.sys.Fs.read_text(path) ?? ""
     if permitted.is_empty() || permitted != turn.publish_to { fail Refused { text: "Publishing has not been approved for this project on this server." } }
@@ -30,7 +32,7 @@ priv fn publishing_allowed(setup: Setup, turn: wire.Turn, folder: str, project: 
 }
 
 /// The vault lives on the coordinator. It only checks for secrets and rechecks the owner and permissions.
-priv fn publishing_check(setup: Setup, turn: wire.Turn, text: str) needs { http.Client } fails { Refused } {
+priv fn publishing_check(setup: Setup, turn: Publication, text: str) needs { http.Client } fails { Refused } {
     let bridge = Bridge { brain: setup.brain.clone(), token: turn.token.clone() }
     let check = wire.Call { name: turn.publish_to.clone(), args: text.clone() }
     let answer = ask_brain(bridge, http.ClientRequest.post("${setup.brain}/agent/publish-check").with_json(check))
@@ -38,7 +40,7 @@ priv fn publishing_check(setup: Setup, turn: wire.Turn, text: str) needs { http.
 }
 
 /// Scan every outgoing object, including commits a provider made itself and files later removed.
-priv fn check_outgoing(setup: Setup, turn: wire.Turn, folder: str, range: str) needs { http.Client, std.sys.Process } fails { Refused } {
+priv fn check_outgoing(setup: Setup, turn: Publication, folder: str, range: str) needs { http.Client, std.sys.Process } fails { Refused } {
     let paths = git(setup, folder, ["log", "-m", "--format=", "--name-only", "--no-renames", "-z", range.clone()])?
     for file in zero_list(paths) {
         if turn.protected.any({ pattern => fits_path(pattern, file) }) { fail Refused { text: "The changes include a protected path." } }
@@ -55,7 +57,7 @@ priv fn publishing_rebase(setup: Setup, folder: str) -> str needs { std.sys.Proc
 
 /// Check the staged changes before committing, including files the model already staged.
 /// A refusal leaves the edits in the worktree so the next turn can correct them.
-priv fn publishing_stage(setup: Setup, turn: wire.Turn, folder: str) needs { http.Client, std.sys.Process } fails { Refused } {
+priv fn publishing_stage(setup: Setup, turn: Publication, folder: str) needs { http.Client, std.sys.Process } fails { Refused } {
     let _ = git(setup, folder, ["add", "-A"])?
     if !git_ok(setup, folder, ["diff", "--cached", "--check"]) { fail Refused { text: "Resolve the conflicts and check the changes before publishing." } }
     let files = zero_list(git(setup, folder, ["diff", "--cached", "--no-renames", "--name-only", "-z"])?)
@@ -68,7 +70,7 @@ priv fn publishing_stage(setup: Setup, turn: wire.Turn, folder: str) needs { htt
     }
 }
 
-priv fn check_publish_object(setup: Setup, turn: wire.Turn, folder: str, object: str) needs { http.Client, std.sys.Process } fails { Refused } {
+priv fn check_publish_object(setup: Setup, turn: Publication, folder: str, object: str) needs { http.Client, std.sys.Process } fails { Refused } {
     let size = std.num.parse_u64(git(setup, folder, ["cat-file", "-s", object.clone()])?.trim()) ?? std.u64.MAX
     if size > 1_000_000 { fail Refused { text: "An outgoing Git object is too large to check for secrets." } }
     let content = git(setup, folder, ["cat-file", "-p", object.clone()])?
@@ -76,9 +78,9 @@ priv fn check_publish_object(setup: Setup, turn: wire.Turn, folder: str, object:
     publishing_check(setup, turn, content)?
 }
 
-priv fn publish_edits(setup: Setup, turn: wire.Turn, f: Folder) -> str needs { http.Client, std.sys.Process, std.sys.Fs } fails { Refused } {
+priv fn publish_edits(setup: Setup, turn: Publication, f: Folder) -> str needs { http.Client, std.sys.Process, std.sys.Fs } fails { Refused } {
     let .Project { project, thread, suite, .. } = turn.place else { fail Refused { text: "Only project worktrees can publish." } }
-    if suite.here || thread != turn.thread || turn.plan || turn.mode != .Full { fail Refused { text: "Publishing requires a private worktree with full permission." } }
+    if suite.here || thread != turn.thread || turn.publish_to.is_empty() { fail Refused { text: "Publishing requires an approved private worktree." } }
     let held = hold(setup, f.lock)?
     defer std.sys.Fs.close_quiet(move held)
     let folder = f.path.clone()
@@ -117,9 +119,16 @@ priv fn publish_edits(setup: Setup, turn: wire.Turn, f: Folder) -> str needs { h
     fail Refused { text: "Main moved four times. The commits are here for the next turn." }
 }
 
+pub fn publish_now(setup: Setup, place: wire.Place, id: str, token: str, target: str, protected: Vec<str>) -> str needs { http.Client, std.sys.Process, std.sys.Fs } fails { Refused } {
+    let turn = Publication { thread: id.clone(), place: place.clone(), token: token.clone(), publish_to: target.clone(), protected: protected.clone() }
+    let sha = publish_edits(setup, turn, folder_of(setup, place)?)?
+    if sha.is_empty() { "There are no unpublished changes." } else { "Published $sha to main." }
+}
+
 pub fn publish_finished(setup: Setup, turn: wire.Turn, f: Folder, mut end: wire.End) needs { http.Client, std.sys.Process, std.sys.Fs, Report } {
-    if end.result != .Finished || turn.publish_to.is_empty() { return }
-    let note = match (try publish_edits(setup, turn, f)) {
+    if end.result != .Finished || turn.publish_to.is_empty() || turn.plan || turn.mode != .Full { return }
+    let request = Publication { thread: turn.thread.clone(), place: turn.place.clone(), token: turn.token.clone(), publish_to: turn.publish_to.clone(), protected: turn.protected.clone() }
+    let note = match (try publish_edits(setup, request, f)) {
         .Ok(sha) => { if sha.is_empty() { return }; end.commit = sha.clone(); "Published $sha to main." }
         .Err(e) => "Not published. ${wire.hide_known(e.text, turn.secrets)}"
     }

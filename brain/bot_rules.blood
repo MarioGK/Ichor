@@ -205,6 +205,11 @@ pub const PROJECT_WORDS_MOST: u64 = 20_000
 pub fn World.project_words(w: World, t: Thread) -> str {
     if t.project.is_empty() { return "" }
     let text = w.pref(.Project(t.project.clone()), "instructions")
+    let sources = w.collection_sources(t.project)
+    if !sources.is_empty() {
+        text.push("\nProject repositories (the first is primary):")
+        for source in sources { text.push("\n- ${source.alias} (${source.branch})") }
+    }
     if text.trim().is_empty() { "" } else { "## Instructions of this project\n${text.trim()}" }
 }
 

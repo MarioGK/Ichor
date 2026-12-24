@@ -107,17 +107,18 @@ priv fn suite_sources(setup: Setup, p: SuitePlace) -> Vec<wire.ProjectRepo> need
 priv fn source_path(p: SuitePlace, r: wire.ProjectRepo) -> str { if r.added { r.path.clone() } else { suite_path(p.folder, r.path) } }
 
 /// The file with settings of a folder, as JSON.
-priv fn project_json(folder: str) -> std.json.Value needs { std.sys.Fs } {
+priv fn project_json(folder: str) -> wire.ProjectFile needs { std.sys.Fs } {
     for name in wire.PROJECT_FILES {
         if !has("$folder/$name") { continue }
-        return std.json.Value.parse(wire.plain_json(std.sys.Fs.read_text("$folder/$name") ?? "")) ?? std.json.Value.Null
+        let path = inside(folder, name) catch { _ => return wire.ProjectFile {} }
+        let st = std.sys.Fs.stat(path) catch { _ => return wire.ProjectFile {} }
+        if st.kind != .File || st.len > wire.PROJECT_FILE_BYTES { return wire.ProjectFile {} }
+        return wire.read_project_file(name, std.sys.Fs.read_text(path) ?? "")
     }
-    .Null
+    wire.ProjectFile {}
 }
 pub fn file_ignores(folder: str) -> Vec<str> needs { std.sys.Fs } {
-    let out: Vec<str> = []
-    if project_json(folder).get_view("ignoreRepositories") is .Some(list) { for i in 0..list.len() { if list.at_view(i) is .Some(x) { out.push(ignored_path(x.as_str() ?? "")) } } }
-    out
+    project_json(folder).ignore.map { p => ignored_path(p) }
 }
 
 /// The repositories for a new folder: those that a person chose, or all when they are few. The project itself always comes
@@ -297,12 +298,7 @@ pub const LAYOUT_ASKS: str = "The project lays out its folders with a command of
 
 pub fn layout_of(folder: str) -> (str, str) needs { std.sys.Fs } {
     let v = project_json(folder)
-    let (create, remove) = ("", "")
-    if v.get_view("worktreeLayout") is .Some(l) {
-        if l.get_view("create") is .Some(x) { create = (x.as_str() ?? "").trim().clone() }
-        if l.get_view("remove") is .Some(x) { remove = (x.as_str() ?? "").trim().clone() }
-    }
-    (create, remove)
+    (v.create, v.remove)
 }
 
 priv fn layout_env(setup: Setup, p: SuitePlace, n: SuiteNote) -> Vec<str> {

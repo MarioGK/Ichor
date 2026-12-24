@@ -1,6 +1,71 @@
 /// The same projects through the command client and the browser, then on a second worker.
 namespace journey
 
+pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Give a project a short address, a color and two named checkouts")?
+    let _ = px_sh(w, """
+        git init -q -b main code/engine; cd code/engine
+        echo original > engine.txt; git add -A; git commit -qm Engine
+        git branch stable; git clone -q --bare . ../engine.git
+        echo edited > engine.txt; echo untracked > loose.txt
+        """)?
+    let code = "${w.folder}/code"
+    b.open("${w.origin}/p")?
+    b.click_for("add.several-repositories", .Page("add=repositories"))?
+    b.fill("collection.name", "Dock Yard")?
+    b.fill("collection.slug", "dock-yard")?
+    b.choose("collection.color", "orange")?
+    b.fill("collection.alias", "engine")?
+    b.fill("collection.address", "$code/engine")?
+    b.fill("collection.branch", "main")?
+    b.click_for("collection.more", .Any)?
+    b.wait_for("the new alias to have focus", "document.activeElement === document.querySelectorAll('[data-c=\"collection.alias\"]')[1]")?
+    b.type_text("charts")?
+    b.press("Tab")?
+    b.type_text("file://$code/engine.git")?
+    b.press("Tab")?
+    b.type_text("stable")?
+    b.look("project-collection")?
+    b.click_for("collection.save", .Page("/p/pr_dock-yard-"))?
+    b.see("Dock Yard", ".bar")?
+    b.wait_for("the chosen color and initials", "[...document.querySelectorAll('.picon.pc-orange')].some(e=>e.textContent==='DY')")?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.see("Primary", "#project-facts")?
+    for text in ["engine · main · $code/engine", "charts · stable · file://$code/engine.git"] { b.see(text, "#project-facts")? }
+    let root = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
+    let _ = px_sh(w, "test -f '$root/engine/.git/HEAD'; test -f '$root/charts/.git/HEAD'; test $$(git -C '$root/charts' branch --show-current) = stable")?
+    b.proves("old.projects.create")
+    b.step("A folder copy retains tracked edits and new files independently")?
+    let _ = px_sh(w, "grep -qx edited '$root/engine/engine.txt'; grep -qx untracked '$root/engine/loose.txt'; echo later > code/engine/engine.txt; echo local > '$root/engine/loose.txt'")?
+    b.open(b.where()?)?
+    let _ = px_sh(w, "grep -qx edited '$root/engine/engine.txt'; grep -qx untracked code/engine/loose.txt; grep -qx local '$root/engine/loose.txt'")?
+    b.proves("old.projects.local-folder")
+    b.step("Remove the second checkout and attach a different repository with the server's Git")?
+    b.click_and_answer("repository.detach", true, .Text("Files kept at"))?
+    b.wait_for("the checkout is gone from the project", "![...document.querySelectorAll('#project-facts .repo-row b')].some(e=>e.textContent==='charts')")?
+    let _ = px_sh(w, "test ! -e '$root/charts'; test -f '$root'/.removed-charts-*/engine.txt")?
+    b.click_for("repository.add", .Text("Git address or folder on this server"))?
+    b.fill("attach.alias", "web")?
+    b.fill("attach.address", "file://$code/boat")?
+    b.fill("attach.branch", "main")?
+    b.click_for("attach.save", .Text("Repository attached."))?
+    b.see("web · main · file://$code/boat", "#project-facts")?
+    let _ = px_sh(w, "test -f '$root/web/README.md'; test \"$$(git -C '$root/web' remote get-url origin)\" = 'file://$code/boat'")?
+    b.proves("old.projects.attach-repo")
+    b.step("Reuse an attached repository when creating a project")?
+    b.open("${w.origin}/p?add=repositories")?
+    b.fill("collection.name", "Ferry")?
+    b.fill("collection.slug", "ferry")?
+    b.pick("collection.from", "From Dock Yard", .Text("web · main"))?
+    b.pick("collection.reuse", "web · main", .Any)?
+    b.click_for("collection.save", .Page("/p/pr_ferry-"))?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.see("web · main · file://$code/boat", "#project-facts")?
+    let other = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
+    let _ = px_sh(w, "test -f '$other/web/README.md'; test ! -e '$other/engine'; test '$root' != '$other'")?
+    b.proves("old.projects.reuse-repo")
+}
+
 priv fn px_command(w: World, args: Vec<str>) -> str needs { Drive } fails { Fault } {
     let (code, text, error) = run_noe_cli(w, "${w.folder}/project.token", args)?
     if code != 0 || !text.starts_with("${w.origin}/p/pr_") { fail Fault.Wrong("The project command failed ($code): $error") }

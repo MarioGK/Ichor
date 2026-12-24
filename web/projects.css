@@ -56,6 +56,12 @@ dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; overflow-wrap: any
 .layout-card[data-approved="no"] { border-color: color-mix(in srgb, var(--ask) 45%, var(--line)); }
 .clone-card progress { width: 100%; height: 6px; appearance: none; border: 0; border-radius: 99px; overflow: hidden; background: var(--active); }
 #project-facts [data-c="file.schema"] { display: flex; align-items: center; min-height: 28px; }
+#changes:has(#diff .no-repository) :is(.diffs-bar, #diff-place > form, #log) { display: none; }
+.repository-source { padding-block: 10px; border-top: 1px solid var(--line); }
+.new-suite { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.new-suite:empty { display: none; }
+#form-collection summary, #project-facts details > summary { min-height: 32px; line-height: 32px; cursor: pointer; }
+#form-collection .check span { overflow-wrap: anywhere; }
 .clone-card progress::-webkit-progress-bar { background: var(--active); }
 .clone-card progress::-webkit-progress-value { background: var(--busy); }
 .clone-card progress::-moz-progress-bar { background: var(--busy); }

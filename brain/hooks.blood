@@ -137,6 +137,7 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     if part.starts_with("tool-clone:") { w.tool_cloned(part, answer); return }
     if part.starts_with("publish-allow:") { w.publishing_answer(part, answer); return }
     if part.starts_with("collection:") { w.collection_answer(part, answer); return }
+    if part.starts_with("repository-call:") { w.repository_answer(part, answer); return }
     w.project_answered(part, answer)
     w.suite_answered(part, answer)
     w.start_answered(part, answer)

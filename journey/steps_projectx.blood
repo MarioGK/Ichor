@@ -28,18 +28,20 @@ pub fn projectx_more(mut b: Browser, mut w: World, name: str) needs { Drive } fa
         "New projects" => px_new(mut b, w)?
         "The work in a project" => px_work(mut b, w)?
         "Cloning projects" => px_clones(mut b, w)?
+        "Git addresses" => px_addresses(mut b, w)?
         "Clone protocols" => px_protocol(mut b, w)?
         "Project forge" => px_forge(mut b, w)?
         "Project tools" => px_model_tools(mut b, w)?
-        "Publish completed turns" => px_publish(mut b, w)?
+        "Publish completed turns" => px_publish(mut b, mut w)?
         "Scratch projects" => px_personal(mut b, w)?
         "Project commands" => px_commands(mut b, mut w)?
+        "Named repositories" => px_collection(mut b, w)?
         "Projects on two servers" => px_servers(mut b, mut w)?
         _ => px_many(mut b, w)?
     }
 }
 pub fn projectx_features() -> Vec<str> {
-    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns", "Clone protocols", "Project commands", "Projects on two servers"]
+    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns", "Clone protocols", "Project commands", "Named repositories", "Git addresses", "Projects on two servers"]
 }
 
 pub fn px_sh(w: World, script: str) -> str needs { Drive } fails { Fault } {
@@ -97,6 +99,7 @@ priv fn px_folder(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("folder.name", "Shop")?
     b.click_for("folder.save", .Page("/p/pr_"))?
     b.see("Shop", ".bar")?
+    b.wait_for("the shared project folder by default", "document.querySelector('[data-c=\"composer.place\"]')?.value === 'here'")?
     let shop = b.where()?
     px_browse(mut b, w, "$code/shop")?
     b.allow_status(422)
@@ -321,6 +324,26 @@ priv fn px_file(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.look("project-file-wrong")?
     b.proves("t3.t3json.invalid")
 
+    b.step("Read fifty actions from t3.json and ignore the whole file at fifty-one")?
+    let scripts: Vec<str> = []
+    for i in 1..=50 { scripts.push("{\"name\":\"Sail $i\",\"command\":\"echo $i\"}") }
+    let settings = "\"iconPath\":\"assets/sail.svg\",\"defaultThreadEnvMode\":\"worktree\",\"worktreeSubmodules\":\"none\",\"worktreeSparsePatternsPath\":\"sparse.txt\",\"ignoreRepositories\":[\"gear\"],\"worktreeLayout\":{\"create\":\"echo hello\",\"remove\":\"echo bye\"}"
+    write_text(w, "code/boat/t3.json", "{$settings,\"scripts\":[${std.text.join(scripts, ",")}]}" )?
+    nap(1_600)
+    b.open(boat)?
+    b.wait_for("all fifty actions", "document.querySelectorAll('#project-facts [data-script]').length === 50")?
+    for words in ["assets/sail.svg", "A new worktree", "sparse.txt", "Left out", "gear", "echo hello", "echo bye", "Sail 50"] { b.see(words, "#project-facts")? }
+    b.click_for("project.back", .Page("/p/pr_"))?
+    if b.value("composer.place")? != "tree" { fail Fault.Wrong("The file did not choose a worktree") }
+    scripts.push("{\"name\":\"Extra\",\"command\":\"echo extra\"}")
+    write_text(w, "code/boat/t3.json", "{$settings,\"scripts\":[${std.text.join(scripts, ",")}]}" )?
+    nap(1_600)
+    b.open(boat)?
+    b.see("scripts has to be a list of up to 50", "#project-facts [role=alert]")?
+    b.gone("echo hello", "#project-facts")?
+    b.gone("Sail 50", "#project-facts")?
+    b.proves("t3.t3json.read")
+
     b.step("Take over the scripts of the file, one and then the rest")?
     write_text(w, "code/boat/noe.json", """
         {
@@ -457,6 +480,7 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("No commits yet", "#project-facts")?
     b.click_for("project.back", .Page("/p/pr_"))?
     b.see("No other repository", "composer.repositories")?
+    if b.value("composer.place")? != "here" { fail Fault.Wrong("A project without a choice of its own did not start in the shared folder") }
     px_settings(mut b, w, "Shop")?
     px_set(mut b, "project.place", "A new worktree", "tree")?
     b.click_for("project.back", .Page("/p/pr_"))?
@@ -491,6 +515,7 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         """)?
     b.proves("t3.multi-repo.worktree-folder")
     b.proves("t3.multi-repo.choose-repos")
+    b.proves("t3.project-settings.default-workspace-mode")
 
     b.step("Name one of the repositories in a message")?
     b.fill("composer.text", "Use no tools. Which folder has the repository that I name? Answer only with the path as it was given to you. @ui")?

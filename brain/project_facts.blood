@@ -37,7 +37,11 @@ pub fn World.project_host(w: World, p: Project) -> str needs { std.sys.Clock } {
 
 pub fn World.ask_facts(mut w: World, p: Project) needs { Change } {
     let host = w.project_host(p)
-    if host.is_empty() || w.looks.values().any({ l => l.part.starts_with("facts:${p.id}/") }) { return }
+    if host.is_empty() || w.is_cloning(p.id) { return }
+    if w.looks.values().any({ l => l.part.starts_with("facts:${p.id}/") }) {
+        w.seen.insert("facts-again:${p.id}", Answer { at: now() })
+        return
+    }
     let (chosen, have) = (w.icon_file(p.id), match w.project_facts.find(p.id) { .Some(s) => s.facts.icon.hash.clone(), .None => "" })
     w.look(host, .Packs, .Agent(.Projects(.Facts { at: project_at(p), icon: chosen, have })), "facts:${p.id}/$host")
 }
@@ -47,7 +51,8 @@ pub fn World.facts_answered(mut w: World, part: str, answer: Answer) needs { Cha
     let words: Vec<str> = part.replace("facts:", "").split("/").map { x => x.clone() }
     let (id, host) = (words[0].clone(), words.get_cloned(1) ?? "")
     let _ = w.seen.remove(part)
-    if !w.projects.has(id) { return }
+    let .Some(p) = w.projects.rows.get_cloned(id) else { return }
+    if w.seen.remove("facts-again:$id").is_some() { w.ask_facts(p); return }
     let old = w.project_facts.rows.get_cloned(id) ?? ProjectSeen { id: id.clone() }
     let new = ProjectSeen { id: id.clone(), host, at: now(), error: answer.error.clone(), facts: old.facts.clone(), own: old.own.clone() }
     if answer.error.is_empty() {
@@ -56,7 +61,13 @@ pub fn World.facts_answered(mut w: World, part: str, answer: Answer) needs { Cha
         if facts.icon.data.is_empty() && facts.icon.hash == old.facts.icon.hash { facts.icon.data = old.facts.icon.data.clone() }
         new.facts = facts
     }
-    let looks_new = new.facts.icon.hash != old.facts.icon.hash
+    let looks_new = new.facts.icon.hash != old.facts.icon.hash || old.facts.icon.path != new.facts.icon.path
+    if new.facts.repos != old.facts.repos || new.facts.text != old.facts.text || new.facts.repo != old.facts.repo { w.touch("new-suite:$id") }
+    if !p.folder.is_empty() && new.error.is_empty() && new.facts.there && new.facts.repo && new.facts.remote != p.url {
+        let url = new.facts.remote.clone()
+        let _ = w.projects.edit(id, { mut x => x.url = url.clone() })
+        w.touch("side")
+    }
     if new.facts != old.facts || new.error != old.error || new.host != old.host || old.at == 0 { w.project_facts.put(move new) }
     w.seen.insert("facts-at:$id", Answer { at: now() })
     w.touch("project:$id")
@@ -71,96 +82,9 @@ pub fn World.renew_facts(mut w: World, p: Project, force: bool) needs { Change }
     if force || at + FACTS_MS < now() { w.ask_facts(p) }
 }
 
-// --- The file ---
-
-/// A command of the file with a name. The package of actions can take it over.
-@derive(std.Eq)
-pub struct FileScript {
-    pub name: str = "", pub command: str = "", pub icon: str = "play", pub url: str = "",
-    pub open: bool = false, pub create: bool = false, pub wait: bool = false, pub settle: bool = false, pub stop: bool = false,
-}
-
-/// `noe.json` or `t3.json` in the folder of a project. `wrong` says why nothing in it counts.
-pub struct ProjectFile {
-    pub name: str = "", pub wrong: str = "",
-    pub icon: str = "",
-    /// `tree` for a worktree of its own, `here` for the folder of the project.
-    pub place: str = "",
-    /// As `wire.TreePlan.modules`, or empty when the file says nothing.
-    pub modules: str = "",
-    pub sparse: str = "",
-    pub ignore: Vec<str> = [],
-    /// The commands that lay out and remove the folder of a thread.
-    pub create: str = "", pub remove: str = "",
-    pub scripts: Vec<FileScript> = [],
-}
-
-priv const FILE_PATH: u64 = 512
-priv const FILE_COMMAND: u64 = 4096
-priv const FILE_SCRIPTS: u64 = 50
-
-pub fn World.project_file(w: World, id: str) -> ProjectFile {
+pub fn World.project_file(w: World, id: str) -> wire.ProjectFile {
     let f = w.facts_of(id)
-    if f.file.is_empty() { return ProjectFile {} }
-    if !f.wrong.is_empty() { return ProjectFile { name: f.file.clone(), wrong: f.wrong.clone() } }
-    read_project_file(f.file, f.text)
-}
-
-/// Comments and commas at the end are allowed. A value of the wrong kind makes the whole file wrong, so that nobody has to
-/// guess which half of it counts. Fields that nobody knows are left alone.
-pub fn read_project_file(name: str, text: str) -> ProjectFile {
-    let f = ProjectFile { name: name.clone() }
-    let bad = ProjectFile { name: name.clone() }
-    let v = std.json.Value.parse(wire.plain_json(text)) catch { _ => { bad.wrong = "It is not valid JSON."; return bad } }
-    if !v.is_object() { bad.wrong = "It has to be an object."; return bad }
-    let why = try {
-        f.icon = setting_word(v, "iconPath", FILE_PATH)?
-        f.place = match setting_word(v, "defaultThreadEnvMode", 20)? { "" => "", "worktree" => "tree", "local" => "here", _ => fail kit.Wrong { field: "", message: "defaultThreadEnvMode is \"worktree\" or \"local\"." } }
-        f.modules = match setting_word(v, "worktreeSubmodules", 20)? { "" => "", "recursive" => "all", "top-level" => "top", "none" => "off", _ => fail kit.Wrong { field: "", message: "worktreeSubmodules is \"recursive\", \"top-level\" or \"none\"." } }
-        f.sparse = setting_word(v, "worktreeSparsePatternsPath", FILE_PATH)?
-        if v.get_view("ignoreRepositories") is .Some(list) {
-            if !list.is_array() { fail kit.Wrong { field: "", message: "ignoreRepositories has to be a list." } }
-            for i in 0..list.len() { if list.at_view(i) is .Some(x) { if !x.is_str() { fail kit.Wrong { field: "", message: "ignoreRepositories has to be a list of paths." } }; f.ignore.push(x.as_str() ?? "") } }
-        }
-        if v.get_view("worktreeLayout") is .Some(l) {
-            if !l.is_object() { fail kit.Wrong { field: "", message: "worktreeLayout has to be an object." } }
-            f.create = setting_word(l, "create", FILE_COMMAND)?
-            f.remove = setting_word(l, "remove", FILE_COMMAND)?
-            if f.create.is_empty() { fail kit.Wrong { field: "", message: "worktreeLayout needs the command \"create\"." } }
-        }
-        if v.get_view("scripts") is .Some(list) {
-            if !list.is_array() || list.len() > FILE_SCRIPTS { fail kit.Wrong { field: "", message: "scripts has to be a list of up to $FILE_SCRIPTS." } }
-            for i in 0..list.len() { if list.at_view(i) is .Some(x) { f.scripts.push(file_script(x)?) } }
-        }
-        ""
-    } catch { kit.Wrong { message, .. } => message }
-    if why.is_empty() { return f }
-    bad.wrong = why
-    bad
-}
-
-priv fn file_script(x: std.json.Value) -> FileScript fails { kit.Wrong } {
-    if !x.is_object() { fail kit.Wrong { field: "", message: "Each script has to be an object." } }
-    let s = FileScript { name: setting_word(x, "name", 200)?, command: setting_word(x, "command", FILE_COMMAND)?, url: setting_word(x, "previewUrl", 2000)?, icon: setting_word(x, "icon", 20)? }
-    if s.name.is_empty() || s.command.is_empty() { fail kit.Wrong { field: "", message: "Each script needs a name and a command." } }
-    if s.icon.is_empty() { s.icon = "play" }
-    if !"|play|test|lint|configure|build|debug|".contains("|${s.icon}|") { fail kit.Wrong { field: "", message: "${s.icon} is no icon of a script." } }
-    s.create = setting_flag(x, "runOnWorktreeCreate", false)?
-    s.wait = s.create && !setting_flag(x, "async", true)?
-    s.settle = setting_flag(x, "runOnSettle", false)?
-    s.stop = setting_flag(x, "stopOnSettle", false)?
-    s.open = setting_flag(x, "autoOpenPreview", false)?
-    s
-}
-
-priv fn setting_word(v: std.json.Value, name: str, most: u64) -> str fails { kit.Wrong } {
-    let .Some(x) = v.get_view(name) else { return "" }
-    if !x.is_str() { fail kit.Wrong { field: "", message: "$name has to be a text." } }
-    let text = (x.as_str() ?? "").trim().clone()
-    if text.is_empty() || text.len() > most { fail kit.Wrong { field: "", message: "$name is empty or longer than $most characters." } }
-    text
-}
-priv fn setting_flag(v: std.json.Value, name: str, usual: bool) -> bool fails { kit.Wrong } {
-    let .Some(x) = v.get_view(name) else { return usual }
-    x.as_bool() ?? fail kit.Wrong { field: "", message: "$name is true or false." }
+    if f.file.is_empty() { return wire.ProjectFile {} }
+    if !f.wrong.is_empty() { return wire.ProjectFile { name: f.file.clone(), wrong: f.wrong.clone() } }
+    wire.read_project_file(f.file, f.text)
 }

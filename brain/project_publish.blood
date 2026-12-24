@@ -1,6 +1,45 @@
 /// A project and a worker must both opt in to publishing an owner's completed turns.
 namespace brain
 
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "repo_status", about: "Show local edits and unpublished commits, and public GitHub checks, failed annotations and deployment for a commit in this project.")
+pub struct RepoStatus {
+    @kit.Args(about: "Commit hash; defaults to the current checkout") pub revision: str = "",
+    @kit.Args(about: "Wait up to eight minutes for CI and deployment") pub wait: bool = false,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "repo_publish", about: "Commit the edits of this private worktree, rebase on the latest main and push. Requires owner approval for both project and worker. Never force pushes.")
+pub struct RepoPublish { @kit.Args(about: "Confirm that the changes are ready for main", required: true) pub ready: bool = false }
+
+pub fn World.repository_call(mut w: World, by: Caller, turn: Turn, token: str, name: str, args: str) -> wire.Called needs { Change } {
+    let t = by.thread.clone()
+    let .Some(p) = w.projects.rows.get_cloned(t.project) else { return wire.Called { text: "Choose a project first.", failed: true } }
+    let place = w.place_of(t, t.branch)
+    if !(place is .Project { project, .. } && project == p.id) || t.host != turn.host { return wire.Called { text: "This thread has no project checkout.", failed: true } }
+    let work: wire.ProjectWork = if name == "repo_publish" {
+        let target = w.publish_to(t, turn, turn.host)
+        if target.is_empty() || !(read_args<RepoPublish>(args) is .Ok(a) && a.ready) { return wire.Called { text: "The owner must approve publication for this project and server, and the edits must be ready.", failed: true } }
+        .PublishNow { thread: t.id.clone(), token: token.clone(), target, protected: w.protected_paths(p.id) }
+    } else {
+        let .Ok(a) = read_args<RepoStatus>(args) else { return wire.Called { text: "Expected a revision and a wait flag.", failed: true } }
+        let github = match w.repo_at(p.workspace, p.url) { .Some((host, path)) => if host == "github.com" && !w.forge_off(p.workspace, host) { path.clone() } else { "" }, .None => "" }
+        .Status { revision: a.revision.trim(), wait: a.wait, github }
+    }
+    let call = w.open_call(by)
+    let part = "repository-call:$call"
+    w.look(turn.host, place, .Agent(.Projects(work)), part)
+    if w.seen.get_cloned(part) is .Some(a) { w.repository_answer(part, a) }
+    wire.Called { text: "", wait: call }
+}
+
+pub fn World.repository_answer(mut w: World, part: str, answer: Answer) needs { std.sys.Clock } {
+    let _ = w.seen.remove(part)
+    let call = split_part(part).1
+    let .Some(turn) = w.connecting.open.get_cloned(call) else { return }
+    w.finish_pull_call(call, turn, answer.error.is_empty(), w.without_keys(if answer.error.is_empty() { answer.text } else { answer.error }))
+}
+
 priv fn World.publish_remote(w: World, p: Project) -> str {
     if p.archived || w.is_cloning(p.id) { return "" }
     if p.folder.is_empty() { return p.url.clone() }

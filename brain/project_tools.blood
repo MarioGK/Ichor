@@ -134,6 +134,8 @@ priv fn World.read_for_model(w: World, by: Caller, a: ProjectRead) -> Result<str
     let file = w.project_file(p.id)
     let s = "${p.name} (${p.id})\nPlace: ${w.project_where(p)}\nBase branch: ${if p.base.is_empty() { "none" } else { p.base.clone() }}\nIcon: ${w.icon_words(p)}\nPinned: ${if w.pref(.Project(p.id.clone()), "side.pinned") == "on" { "yes" } else { "no" }}\nArchived: ${if p.archived { "yes" } else { "no" }}"
     s.push("\n\nRepositories:")
+    let named = w.collection_sources(p.id)
+    for i in 0..named.len() { s.push("\n- ${named[i].alias}${if i == 0 { " (primary)" } else { "" }}  ${named[i].branch}  ${named[i].address}") }
     for r in f.repos { s.push("\n- ${if r.path.is_empty() { "." } else { r.path.clone() }}  ${r.state}  ${r.branch}  ${r.remote}") }
     s.push("\n\nFile with settings: ${if file.name.is_empty() { "none" } else if file.wrong.is_empty() { file.name.clone() } else { "${file.name}, ignored: ${file.wrong}" }}")
     s.push("\n\nActions:")
@@ -163,9 +165,9 @@ priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate) -> Re
         if !value.is_empty() && !all[0].options.any({ o => o.0 == value }) { return .Err("$name cannot be $value.") }
         chosen.push((name, value))
     }
-    let scripts: Vec<FileScript> = []
+    let scripts: Vec<wire.FileScript> = []
     if !a.scripts.trim().is_empty() {
-        let f = read_project_file("scripts", "{\"scripts\": ${a.scripts}}")
+        let f = wire.read_project_file("scripts", "{\"scripts\": ${a.scripts}}")
         if !f.wrong.is_empty() { return .Err(f.wrong.clone()) }
         scripts = f.scripts.clone()
     }
@@ -193,7 +195,7 @@ priv fn World.good_icon(w: World, icon: str) -> Option<str> {
 }
 
 /// Adds actions to the own list of a project. One with the same name is replaced.
-pub fn World.put_scripts(mut w: World, p: Project, scripts: Vec<FileScript>) needs { Change } {
+pub fn World.put_scripts(mut w: World, p: Project, scripts: Vec<wire.FileScript>) needs { Change } {
     if !w.has_own_actions(p.id) {
         for a in w.actions_for(p.id) { w.actions.put(Action { id: new_id("ac"), project: p.id.clone(), ..a.clone() }) }
         w.set_pref(.Project(p.id.clone()), "actions.own", "1")

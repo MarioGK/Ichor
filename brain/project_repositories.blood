@@ -6,7 +6,7 @@ priv struct CollectionRequest {
     workspace: str, host: str, name: str, plan: wire.RepositoryPlan, color: str = "", user_key: str = "", project: str = "",
 }
 
-priv fn World.collection_sources(w: World, project: str) -> Vec<wire.RepositorySource> {
+pub fn World.collection_sources(w: World, project: str) -> Vec<wire.RepositorySource> {
     std.json.decode<Vec<wire.RepositorySource>>(w.pref(.Project(project.clone()), "repositories")) ?? []
 }
 
@@ -134,6 +134,7 @@ pub fn World.collection_card(w: World, mut h: http.HtmlBuf, p: Project) {
 pub fn World.collection_act(mut w: World, p: Project, q: Req) -> Reply needs { Change } {
     let all = w.collection_sources(p.id)
     if p.archived || all.is_empty() || p.folder.is_empty() { return .Missing }
+    if w.looks.values().any({ l => l.part == "folder-move:${p.id}" }) { return .Say("Wait for the folder change to finish.") }
     let plan = wire.RepositoryPlan { id: new_id("rp"), root: p.folder.clone() }
     if q.at(2) == "detach" {
         let alias = q.at(3)

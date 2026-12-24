@@ -158,6 +158,10 @@ pub fn World.changes_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
     let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
     let what: wire.Question = match q.at(2) {
+        "init" => {
+            if !t.bot.is_empty() || !t.project.is_empty() || !t.folder.is_empty() || t.host.is_empty() || !t.turn.is_empty() { return .Say("Only an idle thread with its own scratch folder can initialize Git here.") }
+            .Agent(.Projects(.Init { folder: "" }))
+        }
         "commit" => {
             if q.field("message").trim().is_empty() { return .Say("Enter a commit message.") }
             .Commit { message: q.field("message") }

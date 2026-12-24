@@ -142,7 +142,7 @@ priv fn World.project_cards(w: World, mut h: http.HtmlBuf, p: Project) needs { s
 }
 
 /// The scripts of the file that are no action yet.
-priv fn World.file_scripts(w: World, mut h: http.HtmlBuf, p: Project, file: ProjectFile) {
+priv fn World.file_scripts(w: World, mut h: http.HtmlBuf, p: Project, file: wire.ProjectFile) {
     if file.scripts.is_empty() { return }
     let have = w.actions_for(p.id)
     kit.elem(mut h, "h3", [], "From ${file.name}")
@@ -168,7 +168,7 @@ priv fn World.file_scripts(w: World, mut h: http.HtmlBuf, p: Project, file: Proj
 /// Makes scripts of the file actions of the project.
 priv fn World.take_scripts(mut w: World, p: Project, which: str) -> Reply needs { Change } {
     let have = w.actions_for(p.id)
-    let list: Vec<FileScript> = []
+    let list: Vec<wire.FileScript> = []
     let all = w.project_file(p.id).scripts
     for i in 0..all.len() { if (which == "all" || which == "$i") && !have.any({ a => a.name == all[i].name && a.command == all[i].command }) { list.push(all[i].clone()) } }
     w.put_scripts(p, list)
@@ -222,6 +222,7 @@ pub fn World.project_more(mut w: World, q: Req) -> Option<Reply> needs { Change 
         "init" => { w.look(p.host, .Packs, .Agent(.Projects(.Init { folder: p.folder.clone() })), "folder-done:$id"); .Done }
         "folder" => {
             if p.folder.is_empty() { return .Some(.Missing) }
+            if w.looks.values().any({ l => l.part == "collection:$id" }) { return .Some(.Say("Wait for the repository change to finish.")) }
             if q.field("path").trim().is_empty() { return .Some(.Wrong { form: "newplace", message: "Choose a folder." }) }
             w.look(p.host, .Packs, .Agent(.Projects(.Browse { path: q.field("path").trim() })), "folder-move:$id")
             .Go(to)
@@ -288,7 +289,7 @@ pub fn World.project_answered(mut w: World, part: str, answer: Answer) needs { C
                     w.set_pref(.Thread(thread.clone()), "suite.folder", p.folder)
                 }
             }
-            for key in ["layout.create", "layout.remove", "publish.remote", "publish.${p.host}"] { w.set_pref(.Project(id.clone()), key, "") }
+            for key in ["layout.create", "layout.remove", "publish.remote", "publish.${p.host}", "repositories"] { w.set_pref(.Project(id.clone()), key, "") }
             let _ = w.projects.edit(id, { mut x => { x.folder = b.path.clone(); x.url = b.remote.clone(); x.base = if b.repo { b.branch.clone() } else { "" } } })
             w.touch("project-location:$id")
         }

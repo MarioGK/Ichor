@@ -33,19 +33,26 @@ pub fn prepare_repositories(setup: Setup, plan: wire.RepositoryPlan) -> str need
     for source in plan.sources {
         check_id(source.alias)?
         check_branch(source.branch)?
-        check_url(source.address)?
         let to = "$part/${source.alias}"
         if source.address.starts_with("/") {
-            // A local folder includes its index, working changes and untracked files.
+            // Copy the working files, never the original checkout's hooks, sign-ins or worktree pointers.
             let from = project_path(setup, source.address)?
-            if !is_folder("$from/.git") || (try std.sys.Fs.read_link("$from/.git")).is_ok() || root == from || root.starts_with("$from/") { fail Refused { text: "Choose a separate, complete Git checkout to copy." } }
+            let data = std.sys.Fs.resolve(setup.data) ?? setup.data
+            if !is_folder("$from/.git") || (try std.sys.Fs.read_link("$from/.git")).is_ok() || from == "/" || root == from || root.starts_with("$from/") || data.starts_with("$from/") { fail Refused { text: "Choose a separate, complete Git checkout to copy." } }
             if (git(setup, from, ["branch", "--show-current"]) ?? "").trim() != source.branch { fail Refused { text: "The folder is not on ${source.branch}. Choose its current branch to include local edits." } }
-            let cmd = std.sys.command("cp")
-            cmd.args = ["-a", "--", from, to.clone()]
-            cmd.timeout_ns = 600_000_000_000
-            let out = std.sys.Process.run_status(cmd) catch { e => fail refused(e) }
-            if !(out.status is .Code(0)) { fail Refused { text: "Could not copy ${source.alias}. The source is unchanged." } }
+            let _ = git(setup, part, ["clone", "--quiet", "--no-local", "--no-checkout", "--branch", source.branch.clone(), "--", from.clone(), to.clone()])?
+            let _ = git(setup, to, ["remote", "remove", "origin"])?
+            let _ = git(setup, to, ["read-tree", "HEAD"])?
+            for entry in (std.sys.Fs.list(from) catch { e => fail refused(e) }) {
+                if std.text.ascii_lower_str(entry.name) == ".git" { continue }
+                let cmd = std.sys.command("cp")
+                cmd.args = ["-a", "--", "$from/${entry.name}", to.clone()]
+                cmd.timeout_ns = 600_000_000_000
+                let out = std.sys.Process.run_status(cmd) catch { e => fail refused(e) }
+                if !(out.status is .Code(0)) { fail Refused { text: "Could not copy ${source.alias}. The source is unchanged." } }
+            }
         } else {
+            check_url(source.address)?
             let _ = git(setup, part, ["clone", "--quiet", "--branch", source.branch.clone(), "--", source.address.clone(), to.clone()])?
         }
     }
