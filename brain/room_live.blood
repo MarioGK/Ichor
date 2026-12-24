@@ -129,7 +129,7 @@ pub fn World.shared_chat(w: World, t: Thread, q: Req) -> Page {
     kit.open(mut h, "div", [("class", "scroll shared-scroll")])
     h.safe(w.shared_messages(id))
     kit.end(mut h)
-    kit.open(mut h, "form", [("id", "shared-compose"), ("class", "shared-compose")])
+    kit.open(mut h, "form", [("id", "shared-compose"), ("class", "shared-compose"), ("method", "post"), ("action", "/rooms/$id/message")])
     kit.elem(mut h, "div", [("class", "room-picks"), ("aria-label", "Mention someone")], "")
     kit.open(mut h, "textarea", [("name", "text"), ("rows", "2"), ("maxlength", "16000"), ("data-c", "room.text"), ("aria-label", "Message"), ("placeholder", "Message the room or @mention someone")])
     kit.close(mut h, "textarea")

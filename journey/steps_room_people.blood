@@ -62,6 +62,7 @@ pub fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } fa
     b.see("is typing", "#room-here")?
     b.gone("The pier opens", "#turns")?
     guest.click_for("room.send", .Sends("/message"))?
+    if guest.read("location.search")? != "" { fail Fault.Wrong("A message changed the room address") }
     b.see("The pier opens at eight.", "#turns")?
     b.gone("is typing", "#room-here")?
     b.see("Mira mentioned you", ".room-alert")?
@@ -146,7 +147,15 @@ pub fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fail
             b.click_for("workspace-new.save", .Page("/settings/accounts"))?
             b.click_for("accounts.own", .Text("Do not use them"))?
         }
-        quest_model_only(mut b, w, model)?
+        b.open("${w.origin}/settings/models")?
+        if b.value("default.model")? != model {
+            b.choose("default.model", model)?
+            b.click_for("default.save", .Sends("/settings/models/start"))?
+        }
+        let provider = model.split("/")[0].clone()
+        if w.direct(by_cookie(w.cookie), .Post, "/settings/models/only?of=$provider")?.status != 204 { fail Fault.Wrong("Could not restrict the workspace to the approved model") }
+        b.open("${w.origin}/settings/models")?
+        b.wait_for("only the approved model is selected", "document.querySelector('#models-$provider .line .num')?.innerText.startsWith('1 of ') && document.querySelector('[data-c=\"default.model\"]').value==='$model'")?
         b.open("${w.origin}/b?new=1")?
         b.fill("bot-new.name", name)?
         b.fill("bot-new.purpose", "Harbor work. Use $model for the entire Party, in scratch folders only.")?

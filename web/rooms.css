@@ -20,6 +20,8 @@
 .room-person:not(.room-god) .dot { position: absolute; left: 16px; bottom: 0; box-shadow: 0 0 0 2px var(--card); }
 .room-name { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; }
 .room-writing { color: var(--muted); font-style: italic; }
+.room-alert { display: block; flex: none; background: color-mix(in srgb, var(--accent) 12%, var(--card)); color: var(--ink); font-size: 13px; padding: 8px 16px; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+img.room-face { border: 1px solid var(--line); }
 .room-face { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; color: #f8efff; background: #613c77; font-size: 12px; font-weight: 600; border-radius: 50%; object-fit: cover; }
 .room-photo { font-size: 13px; gap: 12px; padding-block: 10px; }
 .room-photo input, .room-invite input, #room-link { min-width: 0; flex: 1; }

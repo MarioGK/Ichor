@@ -90,7 +90,7 @@
     // The turn of a new message is as tall as the window, so its message is at the top when the page is at its end.
     function anchor() {
       state.sent = false
-      box.classList.add('anchored')
+      if (!main.querySelector('#room-here')) box.classList.add('anchored')
       state.stay = true
     }
     const sent = () => { state.sent = true }

@@ -29,14 +29,14 @@ noe.quest.details	proven	Inspect work	Open the task checks, changes and read-onl
 noe.quest.bots	proven	Workspace conversations	Gods exchange questions and work across workspaces with an expandable line in both chats and requester attribution.
 noe.quest.loop	proven	Bound conversations	Gods stop and report after a few exchanges without a result.
 noe.quest.room	proven	Room request	A room request keeps its author and appears in both chats without giving guests approval rights.
-noe.room.link	open	Join by link	A single-use invitation signs a second person into a real room without replacing the owner.
+noe.room.link	proven	Join by link	A single-use invitation signs a second person into a real room without replacing the owner.
 noe.room.email	open	Join by email	An invitation grants access only to the addressed verified account. The recipient can chat without workspace access.
 noe.room.oauth	open	First email sign-in	A new participant signs in through TerraScale with the invited email and joins the room.
-noe.room.identity	open	Room identity	Each participant has a distinct name and can set a picture that appears beside their messages in both browsers.
-noe.room.access	open	Room boundaries	A room invitation grants no access to other conversations, live topics, files, settings or invitation management.
-noe.room.presence	open	Live presence	Both participants see who is present, see typing without draft contents and see it clear after sending.
-noe.room.mentions	open	Mention a person	An @name message reaches the other person with a targeted notification in each direction.
-noe.room.remove	open	Remove a person	Removal cuts off live updates and denies further reading and writing in that room.
+noe.room.identity	proven	Room identity	Each participant has a distinct name and can set a picture that appears beside their messages in both browsers.
+noe.room.access	proven	Room boundaries	A room invitation grants no access to other conversations, live topics, files, settings or invitation management.
+noe.room.presence	proven	Live presence	Both participants see who is present, see typing without draft contents and see it clear after sending.
+noe.room.mentions	proven	Mention a person	An @name message reaches the other person with a targeted notification in each direction.
+noe.room.remove	proven	Remove a person	Removal cuts off live updates and denies further reading and writing in that room.
 noe.room.gods	open	Gods from different workspaces	An owner brings Gods from two workspaces into one room and both people see the addressed God working.
 noe.room.quest	open	A guest requests work	A wish addressed to a God becomes a Quest credited to its author in the room and the correct workspace chat.
 noe.room.owner	open	Owner control	A guest cannot open the workspace behind the God, approve a plan or push. The plan still awaits its owner.

@@ -5,11 +5,14 @@
     method: 'POST', body: new URLSearchParams(fields), keepalive: action === 'pulse'
   })
   function banner(text, url) {
-    const toast = document.createElement(url ? 'a' : 'div')
-    toast.className = 'toast room-alert'
-    if (url) toast.href = url
+    const link = url && url !== location.pathname
+    const toast = document.createElement(link ? 'a' : 'div')
+    toast.className = 'room-alert'
+    toast.setAttribute('role', 'status')
+    if (link) { toast.href = url; toast.dataset.c = 'room.notice' }
     toast.textContent = text
-    document.getElementById('toasts')?.append(toast)
+    document.querySelector('.room-alert')?.remove()
+    document.getElementById('room-here')?.after(toast)
     setTimeout(() => toast.remove(), 8500)
   }
 
