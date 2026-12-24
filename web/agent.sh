@@ -512,7 +512,11 @@ case ${1:-} in
         exit 0 ;;
     --cancel)
         [[ -f $root/join ]] || { echo 'Nothing is asked.'; exit 0; }
-        curl -q -fsS --max-time 30 -X POST "$(head -n 1 "$root/brain")/join/$(cat "$root/join")/cancel" >/dev/null || true
+        # With an empty body curl says its length. Ichor takes no request from a stranger without one.
+        if ! curl -q -fsS --max-time 30 --data '' "$(head -n 1 "$root/brain")/join/$(cat "$root/join")/cancel" >/dev/null; then
+            say 'Ichor did not take the request back. It is still open, so try again.'
+            exit 1
+        fi
         forget_request
         echo 'The request is taken back.'
         exit 0 ;;

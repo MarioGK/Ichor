@@ -86,6 +86,9 @@ priv fn watch_room(mut b: Browser, w: World, model: str) needs { Drive } fails {
     let busy = b.where()?
     b.open("${w.origin}/fleet")?
     b.wait_for("both machines report CPU and memory and only the spare is working", "['Spare server','Work server'].every((name,i)=>{const row=[...document.querySelectorAll('#fleet .card')].find(c=>c.querySelector('h3')?.textContent===name);return row && row.innerText.includes((1-i)+' running') && ['CPU','Memory'].every(s=>row.innerText.includes(s))})")?
+    // Both servers of the test are one machine, and each measures its processors at another moment. The running turn halves
+    // the room of the spare one, so this waits until the two numbers are near each other.
+    b.wait_for("the work server has more room", "(idle => idle('Work server') > .75 * idle('Spare server'))(name => 100 - Math.min(99, +[...document.querySelectorAll('#fleet .card')].find(c => c.querySelector('h3')?.textContent === name).innerText.match(/CPU\\s+(\\d+)%/)[1]))")?
     let _ = b.start_thread(w, "Harbor", "Reply with the word ANCHORAGE only.", model)?
     b.wait_for("the idle worker took the new project thread", "document.querySelector('#thread-machine b')?.textContent === 'Work server'")?
     move_word(mut b, "anchorage")?

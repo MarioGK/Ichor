@@ -194,7 +194,8 @@ priv fn offline_pages(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.look("connection-missing")?
     b.click_for("missing.home", .Page("/"))?
     b.wait_for("a feature with a mistake", "(ichor.features.main.push(function rusty() { if (location.pathname === '/asks') throw Error('the rusty part broke') }), true)")?
-    b.go("/asks")?
+    // Loading the address anew would bring the page without the mistake.
+    b.wait_for("the next page comes without loading everything", "(ichor.visit('/asks'), true)")?
     b.see("Something went wrong")?
     b.see("the rusty part broke", "#broken")?
     b.look("connection-broken")?
