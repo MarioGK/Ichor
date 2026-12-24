@@ -393,7 +393,7 @@ old.sandbox.key	proven	Key for Agent 37 in Settings	Stored in the vault, no rest
 old.sandbox.page	proven	List of machines with state and cost	State, readiness, size, threads and estimated cost of the month, with a bar.
 old.sandbox.pools	open	Kinds of machines	Pools with size, region, disk and who may use them.
 old.sandbox.tool	proven	Bot reads the machines	Tool sandbox.list.
-old.sandbox.wake-sleep	open	Wake, put to sleep and delete	By hand; delete only after the work is safe elsewhere.
+old.sandbox.wake-sleep	proven	Wake, put to sleep and delete	By hand; delete only after the work is safe elsewhere.
 old.share.create	proven	Share a frozen copy of a conversation	A link /s/<token> shows the messages at that moment without a sign-in, without scripts, secrets hidden, with an end (default 14 days). Made by HTTP or CLI.
 old.share.list	proven	List of shared links	Settings shows title, address and whether it is active.
 old.share.revoke	proven	Take a link back	One link, or all by changing the key.
