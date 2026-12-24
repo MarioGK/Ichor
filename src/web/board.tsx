@@ -40,8 +40,8 @@ function Quests({ quests, chosen }: { quests: Quest[]; chosen: string }) {
   const delivered = quests.filter(q => q.state === "delivered").sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))
   const groups: [string, Quest[]][] = [
     ["Needs you", quests.filter(needs).sort(latest)],
-    ["Under way", quests.filter(q => busy(q) || q.state === "paused").sort(latest)],
-    ["Open for all", quests.filter(q => q.state === "posted").sort(latest)],
+    ["Under way", quests.filter(q => !needs(q) && (busy(q) || q.state === "paused")).sort(latest)],
+    ["Open for all", quests.filter(q => !needs(q) && q.state === "posted").sort(latest)],
     ["Delivered", all ? delivered : delivered.slice(0, 4)],
     ["Stopped", quests.filter(q => q.state === "stopped").sort(latest).slice(0, all ? undefined : 2)],
   ]

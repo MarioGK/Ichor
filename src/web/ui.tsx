@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import type { Leader, Quest } from "../types.ts"
 import mark from "./brand/icon.svg"
 import { frames, frameStyle, type FrameKind } from "./frames.ts"
+import { stateExtra } from "./promises.tsx"
 import { sigil, sigils, vacant } from "./sigils.ts"
 
 export { mark }
@@ -21,16 +22,17 @@ export const Icon = ({ name, size = 18 }: { name: keyof typeof paths; size?: num
   <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name]} /></svg>
 
 export const words: Record<Quest["state"], string> = { posted: "Open for all", planning: "Party forms", asking: "Waits for your Go", working: "Under way", judging: "Trial by the Judge", pushing: "Going to main", "push?": "Ready, waits for your push", going: "Going live", delivered: "Delivered", stopped: "Stopped", stuck: "Stuck", paused: "Paused" }
-export const needs = (q: Quest) => q.state === "asking" || q.state === "push?" || q.state === "stuck"
+export const needs = (q: Quest) => q.state === "asking" || q.state === "push?" || q.state === "stuck" || (!!q.wants && q.state !== "delivered" && q.state !== "stopped")
 export const busy = (q: Quest) => q.state === "planning" || q.state === "working" || q.state === "judging" || q.state === "pushing" || q.state === "going"
 export const over = (q: Quest) => q.state === "delivered" || q.state === "stopped"
 
 /** A state has a shape as well as a color. A guest waits for the owner, not for themself. */
 export function State({ q, guest }: { q: Quest; guest?: boolean }) {
-  const word = guest && q.state === "asking" ? "Waits for the owner’s Go" : guest && q.state === "push?" ? "Ready, waits for the owner" : words[q.state]
+  const extra = stateExtra(q, guest)
+  const word = extra.word ?? (guest && q.state === "asking" ? "Waits for the owner’s Go" : guest && q.state === "push?" ? "Ready, waits for the owner" : words[q.state])
   const shape = q.state === "delivered" ? "M2 6.5l3 3 5-6" : q.state === "paused" ? "M3.5 2v8M8.5 2v8" : q.state === "stopped" ? "M2.5 2.5h7v7h-7z"
     : q.state === "stuck" ? "M2.5 2.5l7 7M9.5 2.5l-7 7" : needs(q) ? "M6 1v7M6 9.8v1.4" : "M6 1l5 5-5 5-5-5z"
-  return <span className="state" data-state={q.state}><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d={shape} /></svg>{word}</span>
+  return <span className="state" data-state={q.state} data-look={extra.look}><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d={shape} /></svg>{word}</span>
 }
 
 export const span = (ms: number) => ms < 60e3 ? `${Math.max(0, Math.round(ms / 1e3))} s` : ms < 3600e3 ? `${Math.round(ms / 60e3)} min` : ms < 86400e3 ? `${(ms / 3600e3).toFixed(1)} h` : `${Math.round(ms / 86400e3)} days`
