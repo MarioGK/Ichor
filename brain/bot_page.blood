@@ -83,10 +83,16 @@ pub fn World.bot_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } 
 
 /// The head of all pages of a bot.
 priv fn World.bot_top(w: World, mut h: http.HtmlBuf, b: Bot, tab: str) needs { std.sys.Clock } {
-    // The God of a workspace has its pages among the settings of the workspace, and its face stands there already.
+    // The God of a workspace has its pages among the settings of the workspace, and its face and name stand there already.
     let god = match w.god_of(b.workspace) { .Some(x) => x.id == b.id, .None => false }
-    w.workspace_bar(mut h, b.workspace)
-    if !god { h.safe(w.draw_face(b)) }
+    if god { w.workspace_bar(mut h, b.workspace) } else {
+        kit.div(mut h, "bar")
+        h.raw("<span class=\"open-side\">")
+        kit.button(mut h, "side.open", "Show the menu", "menu", .Icon, .Here("$$side = true; evt.stopPropagation()"))
+        h.raw("</span>")
+        h.safe(w.draw_face(b))
+        kit.elem(mut h, "h1", [("class", "title"), ("translate", "no")], b.name)
+    }
     if b.archived { kit.badge(mut h, .Idle, "Archived") }
     if b.paused { kit.badge(mut h, .Ask, "Paused") }
     if tab == "Agents" { kit.button(mut h, "bot.new-agent", "New Leader", "plus", .Plain, .Show("new-agent")) }
