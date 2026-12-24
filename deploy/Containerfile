@@ -1,0 +1,5 @@
+# The one container of Ichor: Bun, Git and SSH. The code is not in it: deploy/follow.ts gets each commit of main.
+FROM docker.io/oven/bun:1.5.0-debian
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client tini tzdata && rm -rf /var/lib/apt/lists/*
+COPY --chmod=755 follow.ts boot.sh /app/
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/boot.sh"]
