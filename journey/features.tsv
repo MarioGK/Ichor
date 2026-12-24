@@ -2020,14 +2020,14 @@ t3.worktrees.start-from-origin	open	Start from the newest remote state	Fetches a
 t3.worktrees.status-tool	open	Agent asks about its worktree	t3_worktree_status gives path, branch and project root; t3_worktree_list lists branches with their folders.
 t3.worktrees.subfolder-project	open	Projects inside another repository	A folder inside a repository that is not committed to it cannot start a worktree; the message names the root of that repository.
 t3.worktrees.submodules	open	Submodules in new worktrees	Recursive by default, top level only, or skip; by environment, project or t3.json.
-noe.picture.letters	open	Initials without a picture	A workspace without a picture or an organization avatar uses colored letters from its name.
-noe.picture.discovery	open	Find repository pictures	The worker finds logos, favicons, app icons and local images named in README, package metadata, web manifests and t3.json. Badges, screenshots, dependencies and unsafe files stay out.
-noe.picture.ranking	open	Compare pictures across repositories	Each repository keeps its own picture. A square project-named vector logo beats wide logos and favicons across the workspace.
-noe.picture.choose	open	Choose a workspace picture	The workspace settings offer other repository images, upload and automatic selection. A selection survives a reload and leaves the repository pictures alone.
-noe.picture.refresh	open	Follow edits to picture files	A worker picks up a changed image without another commit or an explicit refresh and the menu gets the new version.
-noe.picture.app	open	Use the picture for the installed app	The authenticated web manifest names the current workspace picture and the browser loads a fixed 192 pixel square image.
-noe.picture.bot	open	Shared workspace and bot picture	The bot card and the workspace use the same picture.
-noe.picture.organization	open	Use the GitHub organization picture	A repository with no logo or icon uses its GitHub organization avatar when available.
+noe.picture.letters	proven	Initials without a picture	A workspace without a picture or an organization avatar uses colored letters from its name.
+noe.picture.discovery	proven	Find repository pictures	The worker finds logos, favicons, app icons and local images named in README, package metadata, web manifests and t3.json. Badges, screenshots, dependencies and unsafe files stay out.
+noe.picture.ranking	proven	Compare pictures across repositories	Each repository keeps its own picture. A square project-named vector logo beats wide logos and favicons across the workspace.
+noe.picture.choose	proven	Choose a workspace picture	The workspace settings offer other repository images, upload and automatic selection. A selection survives a reload and leaves the repository pictures alone.
+noe.picture.refresh	proven	Follow edits to picture files	A worker picks up a changed image without another commit or an explicit refresh and the menu gets the new version.
+noe.picture.app	proven	Use the picture for the installed app	The authenticated web manifest names the current workspace picture and the browser loads a fixed 192 pixel square image.
+noe.picture.bot	proven	Shared workspace and bot picture	The bot card and the workspace use the same picture.
+noe.picture.organization	proven	Use the GitHub organization picture	A repository with no logo or icon uses its GitHub organization avatar when available.
 noe.board.prompt	proven	Short God prompt	The fixed prompt fits 1,200 characters and tells the God to give work to Leaders immediately.
 noe.board.fast	proven	Quick Quest	A small fix becomes a Quest in seconds with the owner's exact words and the board link.
 noe.board.burst	proven	Ten requests in a minute	Ten loose messages sent during work each leave exactly one durable note with a disposition. Related wishes reach one Leader, a question gets an answer and a retraction has a reason.
