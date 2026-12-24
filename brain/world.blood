@@ -197,7 +197,7 @@ pub fn collections() -> Vec<str> {
         "moves", "safe_copies",
         "thread_groups",
         "shells", "actions", "port_shares",
-        "members", "audit", "pairings",
+        "pairings",
     ]
 }
 
@@ -222,7 +222,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         moves: store.Table.load()?, safe_copies: store.Table.load()?,
         thread_groups: store.Table.load()?,
         shells: store.Table.load()?, actions: store.Table.load()?, port_shares: store.Table.load()?,
-        members: store.Table.load()?, audit: store.Table.load()?, pairings: store.Table.load()?,
+        pairings: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),
