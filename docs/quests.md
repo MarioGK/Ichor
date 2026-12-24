@@ -84,7 +84,7 @@ kind of like an adventurers' board: the leaders can take the quests, and the god
 
 **How it looks.** Like a good game, but calm and quick to read: the board with quests as cards, the state of each (posted, party forms, under way, trial by
 the judge, delivered, stuck), the faces of the party with name, role and what each one does this second, a way that fills up from the start to the
-delivery, and a small moment of joy when a quest is delivered. Leaders have a portrait, a name and a level that comes from delivered quests and
+delivery, and a small moment of joy when a quest is delivered. Leaders have an avatar, a name and a level that comes from delivered quests and
 learned skills. No points that mean nothing, no noise, and with reduced motion it stands still.
 
 ## What the owner sees
@@ -127,7 +127,12 @@ The owner likes the rooms and wants them for working together with other people 
    ready for production. Until then it is running, waits for the owner, or failed with a reason. Nobody can set it to done by hand, a god neither.
 9. The owner can write to the god about a running quest at any time, change it, pause it or stop it.
 
-Rule for pushing at the start: `bryta`, `terrascale` and `ts-orchestrator` push alone. New repositories ask first.
+Rule for pushing at the start: `bryta`, `terrascale`, `ts-orchestrator` and `Ichor` push alone. New repositories ask first. Ichor builds, tests and deploys
+itself like any other repository, from a workspace of its own: its Leaders go on working through the restart, and a release that does not start goes back to the
+one before by itself.
+
+**Workspaces are closed-off areas.** Each has its own subscriptions (Claude, Codex and the others), secrets, servers or a part of a server of its own, and memory. A new
+workspace starts with none of another one. The owner may share a single account or server with chosen workspaces, and take it back at any time.
 
 ## Leaders grow
 
@@ -180,9 +185,8 @@ Pictures, sound, video and files go into the chat as easily as in a good messeng
   and a shape, never only a color. Delivered is not red, needs you is amber.
 - **One style for all icons**, that of the brand icon (the "winged bloom": blades of forged silver around a crimson bloom, on black): sharp, symmetrical,
   metal and glowing crimson. Small signs of the interface are drawn as clean lines in the same shapes.
-- **Portraits of leaders** are painted like characters of a very good animated film or cartoon: clear lines, big readable shapes, strong expressions, warm and
-  funny, in the colors of the brand. The realistic ones of the first round are only there until then. Hundreds of them, so that no two leaders of an owner look the same. A leader gets one that fits
-  its role when it joins and keeps it; the owner can choose another one.
+- **Avatars of leaders** are abstract, drawn by code, dark and blood-red: tiles, sunrise, orbits and their mixtures (eclipse, shrine, horizon), a ground near black, deep
+  reds, one spark of another color. Never a painted or realistic face. Each leader keeps the same one forever.
 
 ## The god takes care of itself
 
