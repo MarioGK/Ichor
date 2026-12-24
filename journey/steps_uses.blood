@@ -49,7 +49,12 @@ priv fn use_fallback(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click_for("endpoint.save", .Page("/settings/providers/endpoints"))?
     b.open("${w.origin}/settings/workspaces")?
     let row = "[...document.querySelectorAll('[data-c=\"picker.row\"]')].find(o => o.value.endsWith('/silent'))"
-    provider_wait(mut b, "the model of the address in the menu", "!!$row", 60)?
+    let end = ticks() + 90_000
+    while b.read("$row?.value ?? ''")?.is_empty() {
+        if ticks() > end { fail Fault.Wrong("The menu does not have the model of the address") }
+        nap(1500)
+        b.open("${w.origin}/settings/workspaces")?
+    }
     let silent = b.read("$row.value")?
     // While the servers are held back the thread gets that model, and the workspace gets the cheap one back.
     hold_servers(mut b)?
@@ -71,7 +76,6 @@ priv fn use_switch(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let gemini = "antigravity/${w.model(.Antigravity)?}"
     workspace_model(mut b, w, "claude/${w.model(.Claude)?}")?
     let chat = b.call_god(w, "Meadow", "Answer short questions.")?
-    provider_wait(mut b, "the God is ready", "document.querySelector('.turn-cost') && !document.querySelector('[data-c=\"thread.stop\"]')", 120)?
     b.fill("composer.text", "Only for this chat, without a quest: remember the word viridian. Reply only: noted.")?
     b.click_for("composer.send", .Sends("/say"))?
     turn_says(mut b, "the first model has it", "noted", 120)?

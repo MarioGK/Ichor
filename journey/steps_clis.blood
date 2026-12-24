@@ -218,14 +218,15 @@ priv fn cli_first(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     w.start_agents_again()?
     b.open("${w.origin}/welcome")?
     let row = "document.querySelector('[data-agent=antigravity]')"
-    provider_wait(mut b, "servers without Antigravity", "$row?.querySelector('[data-c=\"welcome.setup\"]') && $row.innerText.includes('Not installed')", 60)?
-    b.pick("welcome.setup", "Antigravity", .Sends("/setup/antigravity"))?
-    provider_wait(mut b, "the program is there and wants a sign-in", "$row.innerText.includes('Not signed in') && $row.innerText.includes('Sign in')", 240)?
+    provider_wait(mut b, "servers without Antigravity", "$row?.innerText.includes('Not installed')", 60)?
+    if b.read("String($row.open)")? != "true" { b.pick("welcome.agent-toggle", "Antigravity", .Any)? }
+    b.click_for("welcome.setup", .Sends("/setup/antigravity"))?
+    provider_wait(mut b, "the program is there and wants a sign-in", "$row.innerText.includes('Not signed in')", 240)?
     let real = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/agy") ?? ""
     if !real.starts_with("${w.folder}/workers/data/tools/antigravity/") { fail Fault.Wrong("The program does not come from the installation of Ichor") }
-    b.pick("welcome.setup", "Antigravity", .Page("/login/pty_"))?
-    // The link is real, and nobody uses it.
-    provider_wait(mut b, "the page of Google", "document.querySelector('[data-c=\"login.open\"]')?.href.startsWith('https://accounts.google.com/')", 60)?
-    b.click_for("login.back", .Page("/fleet"))?
+    if b.read("String($row.open)")? != "true" { b.pick("welcome.agent-toggle", "Antigravity", .Any)? }
+    b.click_for("welcome.setup", .Any)?
+    // The link is real, and nobody uses it. It is on the page of the sign-in or right here.
+    provider_wait(mut b, "the page of Google", "[...document.querySelectorAll('[data-c=\"login.open\"], [data-c=\"welcome.signin-link\"]')].some(e => e.href.startsWith('https://accounts.google.com/'))", 60)?
     b.proves("old.providers.install")
 }

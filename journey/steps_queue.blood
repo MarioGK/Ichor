@@ -461,7 +461,7 @@ pub fn runs_sleep(seconds: u64) -> bool needs { Drive } fails { Fault } {
 priv fn queue_native(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A subagent that Claude starts by itself is a thread that people can read")?
     let thread = queue_start(mut b, w, model, "Use the tool Agent once, in the foreground (run_in_background false), with subagent_type general-purpose, the description \"Say three words\" and this prompt: \"Run the shell command: echo inner-7319 && sleep 8. Then reply with exactly: one two three\". When it is done, reply only with the word HARVEST.")?
-    queue_until(mut b, "Claude starts a helper or reports its quota", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Subagent of Claude')) || document.body.innerText.includes('Claude has reached its limit')")?
+    queue_until(mut b, "Claude starts a helper or reports its quota", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Party member of Claude')) || document.body.innerText.includes('Claude has reached its limit')")?
     if b.sees("Claude has reached its limit")? { fail Fault.Missing("Claude Haiku has reached its quota. Native background commands need this provider.") }
     b.see("Say three words", "#turns .about")?
     b.see("1 of the party works", "#queue")?

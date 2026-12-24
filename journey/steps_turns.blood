@@ -44,7 +44,7 @@ priv fn turn_workflow(mut b: Browser, w: World) needs { Drive } fails { Fault } 
         I ask for a workflow explicitly: use the Workflow tool now. Its script has meta with the name "colors", a description and the phases [{title:"Pick"},{title:"Join"}]. In the phase Pick it runs two agents in parallel, both with model "$model": one with the prompt "Answer only: red" and the label "red", one with the prompt "Run the command sleep 173 and then answer only: blue" and the label "blue". In the phase Join it returns both. When the workflow is over or was stopped, reply only: finished.
         """.trim().clone())?
     provider_wait(mut b, "the workflow in the thread", "document.querySelector('#turns').textContent.includes('Workflow colors')", 120)?
-    open_panel(mut b, "subagents")?
+    b.click_for("team.show", .Page("panel=subagents"))?
     provider_wait(mut b, "the phase, the agents and their states", "(t => t.includes('Workflow colors') && t.includes('Pick: red') && t.includes('Pick: blue'))(document.querySelector('#team').textContent)", 60)?
     b.look("workflow")?
     b.see("Stop", "#head")?

@@ -79,7 +79,13 @@ priv fn endpoint_own(mut b: Browser, w: World, url: str, key: str) needs { Drive
 priv fn endpoint_choose(mut b: Browser, w: World, name: str) -> str needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/workspaces")?
     let row = "[...document.querySelectorAll('[data-c=\"picker.row\"]')].find(o => o.value.startsWith('opencode/own-') && o.value.endsWith('/$ENDPOINT_MODEL') && o.dataset.name.includes('$name'))"
-    provider_wait(mut b, "the model in the menu", row, 60)?
+    // This page is drawn once, so it is opened again until a server has looked.
+    let end = ticks() + 90_000
+    while b.read("$row?.value ?? ''")?.is_empty() {
+        if ticks() > end { fail Fault.Wrong("The menu does not have the model of $name") }
+        nap(1500)
+        b.open("${w.origin}/settings/workspaces")?
+    }
     b.read("$row.value")?
 }
 
