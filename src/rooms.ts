@@ -77,7 +77,13 @@ export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
   })) as unknown as { [K in Kind]: Docs[K][] }
 }
 
-export const older = (project: string, before: number) => all("message").filter(m => m.project === project && m.at < before).sort((a, b) => a.at - b.at).slice(-PAGE)
+/** The page before: of a workspace for the owner, of one of their own rooms for a guest, and then only what a guest may see. */
+export function older(me: Me, x: { project?: string; room?: string }, before: number) {
+  const page = (f: (m: Message) => boolean) => all("message").filter(m => m.at < before && f(m)).sort((a, b) => a.at - b.at).slice(-PAGE)
+  if (me.owner) return page(m => m.project === x.project)
+  const room = mine(me, x.room ?? "").id, s = scope(me)
+  return page(m => m.room === room).flatMap(m => (guest(s, "message", m) as Message | undefined) ?? [])
+}
 
 // --- Sockets and presence, in memory only ---
 

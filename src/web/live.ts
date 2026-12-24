@@ -72,7 +72,7 @@ function update() {
 }
 
 let ws: WebSocket | undefined, version = "", tries = 0, again: ReturnType<typeof setTimeout> | undefined
-// Which workspaces were asked for older messages, in the order of the answers.
+// Which workspaces, or rooms of a guest, were asked for older messages, in the order of the answers.
 let asked: string[] = []
 let clear: ReturnType<typeof setTimeout> | undefined
 function wrong(text: string) {
@@ -142,7 +142,7 @@ open()
 export function order(name: string, x: object = {}) {
   if (ws?.readyState !== 1) { wrong("Ichor is not connected right now. Nothing was sent."); return false }
   if (name !== "typing") wrong("")
-  if (name === "older") asked.push((x as { project: string }).project)
+  if (name === "older") asked.push((x as { project?: string }).project ?? (x as { room: string }).room)
   ws.send(JSON.stringify({ order: name, ...x }))
   return true
 }

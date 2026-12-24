@@ -137,7 +137,7 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me) => unknown> = 
     if (media.some(m => !get("media", m))) no("That file is not there.")
     wish(p, { text: words, by: me.id, media: media.length ? media : undefined })
   },
-  older: x => ({ older: rooms.older(workspace(x.project).id, num(x.before, 0, Number.MAX_SAFE_INTEGER)) }),
+  older: (x, me) => ({ older: rooms.older(me, me.owner ? { project: workspace(x.project).id } : { room: id(x.room) }, num(x.before, 0, Number.MAX_SAFE_INTEGER)) }),
   quest(x) { act(quest(x.id), one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "") },
   project: setProject,
   server(x) {
@@ -179,7 +179,7 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me) => unknown> = 
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
 }
-const GUESTS = new Set(["say", "typing", "room.leave"])
+const GUESTS = new Set(["say", "typing", "room.leave", "older"])
 
 // --- The API for agents and the CLI, with the key as bearer ---
 

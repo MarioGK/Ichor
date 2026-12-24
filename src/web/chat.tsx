@@ -20,7 +20,7 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
   const projects = room ? room.gods : [project!.id]
   // Older messages exist when the newest 300 are full.
   // Only the owner can ask for them.
-  const full = guest ? [] : projects.filter(id => !live.first[id] && live.message.filter(m => m.project === id).length >= 300)
+  const full = guest ? (room && !live.first[room.id] && live.message.filter(m => m.room === room.id).length >= 300 ? [room.id] : []) : projects.filter(id => !live.first[id] && live.message.filter(m => m.project === id).length >= 300)
   const since = full.length ? Math.min(...messages.map(m => m.at)) : 0
   const items: Item[] = [
     ...messages.map(m => ({ at: m.at, id: m.id, message: m })),
@@ -57,7 +57,7 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
     </header>
 
     <Scroll key={room?.id ?? project!.id} count={items.length} first={items[0]?.id}
-      older={full.length ? () => { for (const id of full) order("older", { project: id, before: Math.min(...live.message.filter(m => m.project === id).map(m => m.at)) }) } : undefined}>
+      older={full.length ? () => { for (const id of full) order("older", { ...(guest ? { room: id } : { project: id }), before: Math.min(...live.message.filter(m => (guest ? m.room : m.project) === id).map(m => m.at)) }) } : undefined}>
       {!items.length && <div className="hello">
         <img src={mark} alt="" width={88} height={88} />
         <h2>{title}</h2>
