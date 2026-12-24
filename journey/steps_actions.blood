@@ -191,6 +191,22 @@ priv fn pages_of_actions(mut b: Browser, w: World, project: str) needs { Drive }
     b.see("https://localhost:$secure/", "#ports")?
     if b.sees(":$silent", "#ports")? { fail Fault.Wrong("An address that does not answer is in the list") }
     b.look("ports-actions")?
+    b.step("Only the first 32 configured addresses are checked")?
+    // Three addresses above, including the silent one. All thirty more answer on the same real server.
+    let base = "/p/$project/actions"
+    for i in 1..=30 {
+        let saved = w.direct(by_cookie(w.cookie), .Post, "$base/save/", "name=Pier$i&command=true&icon=play&url=http://localhost:$port/extra/$i")?
+        if saved.status != 200 { fail Fault.Wrong("Saving preview $i returned ${saved.status}") }
+    }
+    b.open("${w.origin}$base")?
+    let remove = b.read("[...document.querySelectorAll('.action-row')].filter(r => r.querySelector('b').innerText.startsWith('Pier')).map(r => new URL(r.querySelector('[data-c=\"action.edit\"]').href).searchParams.get('edit')).join(',')")?.split(",")
+    if remove.len() != 30 { fail Fault.Wrong("Expected thirty additional previews") }
+    b.open("${w.origin}/t/$DOCK_ONE?panel=terminal")?
+    b.wait_for("29 more previews, with the last address outside the limit", "[...document.querySelectorAll('#ports .port-name')].filter(x => x.textContent.includes('/extra/')).length === 29")?
+    for id in remove {
+        let deleted = w.direct(by_cookie(w.cookie), .Post, "$base/delete/$id", "")?
+        if deleted.status != 200 { fail Fault.Wrong("Removing an extra preview returned ${deleted.status}") }
+    }
     b.proves("t3.ports.configured")
 }
 

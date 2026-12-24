@@ -1173,7 +1173,7 @@ t3.ports.discover	proven	Find running dev servers	Ports that terminals and agent
 t3.ports.forward	native	Forward a port to this computer	Any port of a host becomes localhost here, from the servers list or 'Forwarded ports' in the palette; open, copy address, stop.
 t3.ports.open	proven	Open a dev server with one click	Opens it in the browser tab of the thread.
 t3.ports.open-on-device	open	Open a dev server on the phone	'Open on this device' loads a localhost page natively on the phone through the tunnel.
-t3.ports.stop	open	Stop a dev server	'Stop' ends the program (macOS and Linux).
+t3.ports.stop	proven	Stop a dev server	'Stop' ends the program (macOS and Linux).
 t3.ports.tunnel	native	Page of a remote server at home speed	A tab opened for a remote machine loads on your computer, while requests to localhost go through a tunnel, so tools work locally. Can be switched off on the host.
 t3.pr-create.create	proven	Open a pull request from a thread	Commits if needed, pushes and opens the pull request against the base branch with generated or typed title and text; when one is open for the branch it is opened instead. Refused with a reason: no branch, detached HEAD, head is base, nothing pushed, unpushed commits, head moved.
 t3.pr-create.draft-private	open	Draft or private pull request	Agents can open it as draft, and as private where the host has that (TanStack Source); labels can be given at once.
@@ -1544,7 +1544,7 @@ t3.terminal.scrollback	proven	Scroll back	5,000 lines and 8 MB on the server; ke
 t3.terminal.several	proven	Several terminals	New, close, next and previous, each with a name of what runs; up to 4 in one group.
 t3.terminal.shell	proven	Choose the shell	T3CODE_TERMINAL_SHELL names another program; fish gets no-query-term.
 t3.terminal.split	proven	Split terminals	Side by side (mod+d) or below each other (mod+shift+d).
-t3.terminal.tool-env	open	Agent output in the same place	Commands of the agent can be opened with their live output.
+t3.terminal.tool-env	proven	Agent output in the same place	Commands of the agent can be opened with their live output.
 t3.textgen.generators	open	Text generators with an own key	OpenAI, Anthropic, OpenRouter (also by sign-in) or any OpenAI-compatible address, with name, key and on/off; fast small texts without a coding agent. Test asks a tiny question, Show models lists and refreshes.
 t3.textgen.model	open	Choose the model for titles and texts	Text generation model with options for titles and small texts; another one for commit messages, pull requests and branch names, and one for cleaning up dictation. Can differ per project.
 t3.textgen.style	open	Own style for generated texts	Style of commits and pull requests: like the repository, a preset or own instructions, templates of the repository, branch names with a prefix or by instructions.

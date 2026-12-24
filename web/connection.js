@@ -380,6 +380,8 @@
   addEventListener('error', fails)
   addEventListener('unhandledrejection', fails)
 
+  // Parts loaded after navigation, such as the terminal drawer, can own a stream too.
+  noe.connection.refresh = look
   addEventListener('noe-page', look)
   look()
 }

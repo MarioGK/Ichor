@@ -765,7 +765,10 @@
     const id = thread(), main = document.querySelector('#main')
     let el = document.getElementById('drawer')
     // The same terminals are never in two places.
-    if (!id || !wanted() || document.querySelector('#panel .terms-box')) return el?.remove()
+    if (!id || !wanted() || document.querySelector('#panel .terms-box')) {
+      if (el) { el.remove(); noe.connection.refresh() }
+      return
+    }
     if (el) return
     el = document.createElement('section')
     el.id = 'drawer'
@@ -781,6 +784,7 @@
     const html = await answer.text()
     if (!focus) el.querySelector('.drawer-body').dataset.quiet = ''
     el.querySelector('.drawer-body').innerHTML = html
+    noe.connection.refresh()
     for (const box of el.querySelectorAll('.terms-box')) { if (!focus) box.dataset.focus = 'off'; mount(box) }
     return el.querySelector('.terms-box')
   }

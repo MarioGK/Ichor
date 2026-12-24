@@ -86,9 +86,18 @@ pub fn port_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
     let name = "$port-${SHELL_THREAD.replace("th_", "")}"
     let own = w.ports.replace("*", name)
-    reach_port(mut b, w, own)?
-    refuse_others(mut b, w, own, name, port.to_u64())?
-    forward_page(mut b, w, own)?
+    b.end_feature(.Ok(()))
+    b.feature("Access to the worker through Caddy")
+    let reached = try reach_port(mut b, w, own)
+    b.end_feature(move reached)
+    b.size(1280, 800)?
+    b.feature("Isolation of a forwarded port")
+    let refused = try refuse_others(mut b, w, own, name, port.to_u64())
+    b.end_feature(move refused)
+    b.feature("Manage forwarded ports")
+    let forwarded = try forward_page(mut b, w, own)
+    b.end_feature(move forwarded)
+    b.feature("Stop a worker program")
     b.step("Stop the program")?
     b.open(thread_address(w, "terminal"))?
     b.see("dock.py :$port", "#ports")?
@@ -112,7 +121,7 @@ priv fn reach_port(mut b: Browser, w: World, own: str) needs { Drive } fails { F
     b.click("port.address")?
     if b.opened_url != link { fail Fault.Wrong("Open on this device did not open the port link") }
     b.open(link)?
-    b.see("The dock at /", "h1")?
+    b.wait_for("the page of the worker", "document.querySelector('h1')?.textContent === 'The dock at /'")?
     b.see("echo hello from the page", "#out")?
     b.see("came in pieces", "#drip")?
     let _ = b.shot("port-on-a-phone")?
