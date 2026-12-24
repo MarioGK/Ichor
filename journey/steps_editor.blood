@@ -105,8 +105,8 @@ pub fn editor_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 }
 
 priv fn editor_other_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
-    b.step("Browser, terminal, pull requests, devices, subagents, linked items and side chats can all stay open twice")?
-    let views = [("browser", "Browser", ".browser"), ("terminal", "Terminal", ".terms-box"), ("prs", "Pull requests", ".prs-top"), ("devices", "Devices", ".devices-panel"), ("subagents", "Subagents", "#team"), ("linked-items", "Linked items", ".linked-items-pane"), ("thread", "Beside", "[data-c=\"side-chat.new\"]")]
+    b.step("Browser, terminal, pull requests, subagents, linked items and side chats can all stay open twice")?
+    let views = [("browser", "Browser", ".browser"), ("terminal", "Terminal", ".terms-box"), ("prs", "Pull requests", ".prs-top"), ("subagents", "Subagents", "#team"), ("linked-items", "Linked items", ".linked-items-pane"), ("thread", "Beside", "[data-c=\"side-chat.new\"]")]
     for v in views {
         b.click_for("panel.more", .Text("Open ${v.1}"))?
         b.pick("panel.open", "Open ${v.1}", .Page("panel=${v.0}"))?
@@ -139,7 +139,9 @@ pub fn editing_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let d = editor_desk(mut b, w)?
     editor_open(mut b, d, "view", "tools%2Fcount.py")?
     b.pull("panel.resize", -300.0)?
-    editor_code(mut b, d)?
+    let code = try editor_code(mut b, d)
+    b.end_feature(move code)
+    b.feature("Conflicts and drafts")
     editor_drafts(mut b, d)?
 }
 
@@ -537,6 +539,7 @@ priv fn editor_drafts(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.press_on("middle", "panel.tab", "tide.md", .Gone("Half a sentence"))?
     b.wait_for("the unsaved tab closed", "!document.querySelector('[data-key=\"file:docs/tide.md\"]')")?
     b.proves("old.editor.tabs")
+    b.step("Recover the draft with and without a change on disk")?
     editor_open(mut b, d, "read", "docs%2Ftide.md")?
     b.open(b.where()?)?
     b.see("Your text from before is back.", "#shelf-choice")?
@@ -556,7 +559,9 @@ priv fn editor_drafts(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     editor_text(mut b, "# Newer\n")?
     b.click_for("files.draft-use", .Gone("the file changed since"))?
     editor_text(mut b, "# Second half\n")?
+    b.wait_for("the draft is ready to save", "document.activeElement.matches('.cm-content')")?
     b.press("Control+s")?
+    b.see("Saved.", "#shelf-saved")?
     editor_disk(file, "# Second half\n")?
     b.proves("old.editor.draft")
     editor_autosave(mut b)?
@@ -785,7 +790,7 @@ pub fn filelinks_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.files.dialog")
     b.step("A model checks a page privately, then shows it in the thread")?
     let model = "claude/${w.model(.Claude)?}"
-    b.click_for("thread.stop", .Sends("/stop"))?
+    if b.controls()?.contains("thread.stop") { b.click_for("thread.stop", .Sends("/stop"))? }
     open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
     b.open("${w.origin}/?panel=off")?

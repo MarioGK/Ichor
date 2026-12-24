@@ -1253,7 +1253,7 @@ t3.pr-watch.tools	open	Agent starts and ends a watch	watch_pull_request (until c
 t3.pr-watch.watch	open	Watch a pull request	A person (eye icon) or agent lets the server look every 2 minutes, and every 30 seconds at running checks where the host has no live updates. It wakes the agent for: failed check, all required checks passed, check waits for approval, comment or review of others, conflict, thrown out of the queue, merged or closed.
 t3.pr-watch.working	proven	Watched threads count as working	The thread stays in 'Working' while checks run and is not settled by itself.
 t3.previews.archive	proven	Look into archives	zip, jar, tar, gz, tgz and dmg (HFS+) as folders; text and images inside open up to 10 MB.
-t3.previews.audio-video	open	Sound and video	Players with position; formats of the browser.
+t3.previews.audio-video	proven	Sound and video	Players with position; formats of the browser.
 t3.previews.code	proven	Code with colors and lines	Syntax colors, line numbers, wrap, for up to 256 MB and 5 million rows; only the visible part is drawn.
 t3.previews.draw-on-image	proven	Draw on an image	Pen, arrow, text, eraser, colors and undo on an attached picture; the drawn copy is attached.
 t3.previews.epub	proven	Books	EPUB with chapters, text size, sound and video; no books with copy protection.

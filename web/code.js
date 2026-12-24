@@ -307,6 +307,16 @@
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
     view.focus()
   }
+
+  // Save belongs to the file while its editor has focus, including immediately after recovering a draft.
+  noe.early.push(e => {
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 's') return false
+    const form = e.target.closest?.('form[data-edit]')
+    if (!form || !setups.has(form)) return false
+    if (!form.stuck && !('fixed' in form.dataset)) form.requestSubmit()
+    return true
+  })
+
   window.noeEdit = async form => {
     if (form.made) return
     form.made = true

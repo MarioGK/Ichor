@@ -141,7 +141,15 @@ pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.Tl
     provide { http.ClientFetch(LOCAL) } {
         delete_old(w.api, key)?
         w.made = true
-        seed(w, key)?
+        // A newly created test database can still be moving to the replica that receives the next request.
+        for attempt in 0..6 {
+            let seeded = try seed(w, key)
+            match seeded {
+                .Ok(_) => { break }
+                .Err(.Wrong(why)) if attempt < 5 && why.contains("replication_catching_up") => nap(500 * (attempt.to_i64() + 1))
+                .Err(f) => fail f.clone()
+            }
+        }
     }
 }
 

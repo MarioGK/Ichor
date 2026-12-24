@@ -352,7 +352,7 @@ priv fn going_panel(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the panel is closed", "!($open)")?
     b.press("Control+Alt+b")?
     b.wait_for("and open", open)?
-    b.press("Control+Shift+b")?
+    b.press("Alt+b")?
     b.wait_for("closed by the other keys", "!($open)")?
     b.press("Control+d")?
     b.wait_for("the changes", panel_tab_is("changes"))?
