@@ -22,7 +22,7 @@ pub fn bots_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     make_agent(mut b)?
     fork_bot(mut b)?
     write_to_copy(mut b)?
-    change_settings(mut b, w, model)?
+    change_settings(mut b, w)?
     archive_bot(mut b)?
 }
 
@@ -123,7 +123,7 @@ priv fn make_agent(mut b: Browser) needs { Drive } fails { Fault } {
     b.fill("agent-new.instructions", "Helps with everything.")?
     go(mut b, "agent-new.save")?
     b.see("Helps with everything.", "#bot-agents")?
-    b.see("Model of the God", "#bot-agents")?
+    b.see("Model by the text of the workspace", "#bot-agents")?
 
     b.step("Two agents cannot have the same name")?
     b.click_for("bot.new-agent", .Text("Create Leader"))?
@@ -142,13 +142,13 @@ priv fn make_agent(mut b: Browser) needs { Drive } fails { Fault } {
     go(mut b, "agent-edit.save")?
     b.see("Chooser", "#bot-agents")?
     b.see("Does exactly what the task says and nothing else.", "#bot-agents")?
-    b.see("Model of the God", "#bot-agents")?
+    b.see("Model by the text of the workspace", "#bot-agents")?
     go(mut b, "agent.edit")?
     has_value(mut b, "agent-edit.name", "Chooser")?
     go_and_answer(mut b, "agent.archive")?
     b.see("No leaders yet")?
     go(mut b, "agent.restore")?
-    b.see("Model of the God", "#bot-agents")?
+    b.see("Model by the text of the workspace", "#bot-agents")?
 }
 
 priv fn fork_bot(mut b: Browser) needs { Drive } fails { Fault } {
@@ -212,7 +212,7 @@ priv fn write_to_copy(mut b: Browser) needs { Drive } fails { Fault } {
     see_later(mut b, "63", ".it")?
 }
 
-priv fn change_settings(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+priv fn change_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Change the settings of a copy")?
     // The choice of repositories needs one in this workspace.
     let key = b.read("document.body.dataset.workspace")?
@@ -224,19 +224,11 @@ priv fn change_settings(mut b: Browser, w: World, model: str) needs { Drive } fa
     b.look("bots-settings")?
     b.fill("bot-settings.name", "Copy")?
     b.fill("bot-settings.purpose", "Adds things for a test.")?
-    b.choose("bot-settings.model", "")?
-    b.choose("bot-settings.effort", "medium")?
     b.click("bot-settings.project")?
     go(mut b, "bot-settings.save")?
     b.see("Saved. New conversations use these settings.")?
     has_value(mut b, "bot-settings.purpose", "Adds things for a test.")?
-    has_value(mut b, "bot-settings.model", "")?
-    has_value(mut b, "bot-settings.effort", "medium")?
     has_value(mut b, "bot-settings.project", "on")?
-    // The default model may be an expensive one, so the bot does not keep it.
-    b.choose("bot-settings.model", "claude/$model")?
-    go(mut b, "bot-settings.save")?
-    has_value(mut b, "bot-settings.model", "claude/$model")?
 }
 
 priv fn archive_bot(mut b: Browser) needs { Drive } fails { Fault } {

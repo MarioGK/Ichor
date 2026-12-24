@@ -3,10 +3,10 @@
 namespace brain
 
 /// Every item: its name in the choice, its words, and whether it shows before anybody chose.
-priv const DETAILS: [(str, str, bool); 14] = [
+priv const DETAILS: [(str, str, bool); 15] = [
     ("environment", "Server", true), ("workspace", "Folder", true), ("openIn", "Open the files", true), ("scripts", "Actions", true), ("branch", "Branch", true),
     ("gitActions", "Git", false), ("repositories", "Repositories", true), ("changes", "Changes", true), ("servers", "Programs with a port", true), ("automations", "Routines", true),
-    ("lineage", "Related threads", true), ("usage", "Limits of the plan", false), ("context", "Memory of the model", false), ("machineLoad", "Load of the server", false),
+    ("lineage", "Related threads", true), ("tasks", "To-do list", false), ("usage", "Limits of the plan", false), ("context", "Memory of the model", false), ("machineLoad", "Load of the server", false),
 ]
 
 /// The items in the order of a person, each with whether it shows. "a,b,-c" says that `c` is hidden. New items keep their

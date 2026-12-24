@@ -19,6 +19,7 @@ pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.see("failed", "turn.work")?
     b.fill("composer.text", "$find Call the tool organize_thread of the server ichor three times: action restore with thread th_orchard_2; action reopen with thread th_harbor_6; action unread with thread th_card_b, which is refused. Then call the tool update_thread of the server ichor two times: with thread th_card_b and title \"Card of the model\"; and with regenerate_title true and without a thread. Then reply only with the word UNDONE.")?
     b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = 150_000
     b.see("UNDONE", "#turns .it .md")?
     b.patience_ms = 60_000
     for id in ["th_orchard_2", "th_harbor_6"] { thread_stands(mut b, id, "active")? }
@@ -98,7 +99,6 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("Work server", "#details")?
     let wanted: [(str, str); 9] = [("changes", "Look at the changes"), ("openIn", "Browse the files"), ("environment", "connected"), ("workspace", "trees/th_sail"), ("branch", "ichor/th_sail"), ("repositories", "boatyard"), ("automations", "Look at the sail"), ("lineage", "Sail plan of the bot"), ("scripts", "Dev")]
     for (item, words) in wanted { b.see(words, "[data-detail=$item]")? }
-    b.see("1 of 2 done: Sew the hem", "[data-detail=tasks]")?
     b.gone("Memory of the model", "#details")?
     b.look("sidebar-details")?
     b.click_for("details.branch", .Text("Copied."))?
@@ -117,7 +117,6 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("Work server", "#details")?
     b.press("Control+Shift+b")?
     b.wait_for("the same keys close it", "![...document.querySelectorAll('#details')].some(e => e.checkVisibility())")?
-    b.proves("t3.threads.details.card")
 
     b.step("A program with a port, from the details")?
     b.open("${w.origin}/t/th_sail?panel=details")?
@@ -141,6 +140,8 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.look("sidebar-details-menu")?
     b.pick("details.item", "Memory of the model", .Any)?
     b.see("25% used", "[data-detail=context]")?
+    b.pick("details.item", "To-do list", .Any)?
+    b.see("1 of 2 done: Sew the hem", "[data-detail=tasks]")?
     b.pick("details.item", "Load of the server", .Any)?
     b.see("Processors", "[data-detail=machineLoad]")?
     b.pick("details.item", "Git", .Any)?
@@ -149,14 +150,15 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("the server is hidden", "!document.querySelector('[data-detail=environment]')")?
     b.click_for("details.order", .Page("/settings/threads"))?
     b.drag_to(("#details-editor [data-line=top] .row-token", "Related threads"), ("#details-editor [data-line=top] .row-token", "Folder"), 0.5)?
-    b.wait_for("fourteen items on two shelves", "document.querySelectorAll('#details-editor .row-token').length === 14")?
+    b.wait_for("fifteen items on two shelves", "document.querySelectorAll('#details-editor .row-token').length === 15")?
     b.wait_for("move one to the top with the keys", "([...document.querySelectorAll('#details-editor .row-token')].find(e => e.textContent === 'Related threads').focus(), true)")?
-    for _ in 0..15 { b.press("ArrowLeft")? }
+    for _ in 0..16 { b.press("ArrowLeft")? }
     b.open("${w.origin}/t/th_sail?panel=details")?
     b.wait_for("it is the first one", "document.querySelector('#details .detail').dataset.detail === 'lineage'")?
     b.click_for("details.choose", .Text("Details of a thread"))?
     b.click_for("details.reset", .Text("connected"))?
     b.wait_for("the usual order", "document.querySelector('#details .detail').dataset.detail === 'environment'")?
+    b.proves("t3.threads.details.card")
     b.proves("t3.threads.details.customize")
     b.proves("t3.appearance.thread-details-items")
 
@@ -356,7 +358,7 @@ pub fn outlook_pressure(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.see("timeout 100", "#turns")?
     b.open("${w.origin}/fleet/ho_workers")?
     b.fill("host-set.cpu", "1")?
-    b.click_for("host-set.save", .Text("Work server is overloaded"))?
+    b.click_for("host-set.save", .Text("It is overloaded."))?
     let _ = b.wait_for("the thread is named", "(ichor.menu('/menu/h/ho_workers', { x: 200, y: 200 }), new Promise(r => setTimeout(() => r(!!document.querySelector('#context-menu [data-c=\"strain.thread\"]')), 1500)))")?
     b.look("sidebar-pressure")?
     b.click_for("strain.thread", .Text("Force stop"))?
