@@ -345,3 +345,21 @@ priv fn noes_over(mut b: Browser, w: World, other: World) needs { Drive } fails 
     b.click_and_answer("links.forget", true, .Text("so end it there too"))?
     b.proves("t3.links.link-forget")
 }
+
+/// The last piece of "Continue on another machine", in the part that moves a thread for real: nothing moves away under a
+/// subagent. What branches that part, large work and folders without a project do is in the parts `refusals` and `moving`.
+pub fn noes_helper_holds(mut b: Browser) needs { Drive } fails { Fault } {
+    b.step("A thread stays while a subagent works for it")?
+    let thread = b.where()?
+    close_menus(mut b)?
+    b.click_for("thread.menu", .Text("New subagent"))?
+    b.click_for("thread.child", .Text("It sees only this text."))?
+    b.fill("child.text", "Run the shell command sleep 60. Then reply only with the word done.")?
+    b.click_for("child.save", .Sends("/child"))?
+    b.open(thread)?
+    b.click_for("thread.menu", .Text("Continue on another server"))?
+    b.click_for("thread.continue", .Text("still works for this thread. Wait until it is done."))?
+    b.wait_for("no server can be chosen", "!document.querySelector('#move-thread [data-c=\"move.save\"]')")?
+    b.click_for("move-thread.close", .Any)?
+    b.proves("t3.links.handoff-machine")
+}

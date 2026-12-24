@@ -10,6 +10,7 @@ pub fn move_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let way = move_healthy(mut b, mut w, project, model)?
     move_back(mut b, w, way)?
     move_reasons(mut b, w, way)?
+    noes_helper_holds(mut b)?
 }
 
 /// Signs in, starts the second server and waits until both can work. Returns the cheap model of Claude.
