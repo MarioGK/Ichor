@@ -312,7 +312,7 @@ old.ops.recoverability	open	Page with recovery checks	Rows for settings, databas
 old.ops.restart-turns	proven	Turns go on after a restart	Running turns continue after a planned or sudden restart of the server, up to 8 crashes; a tool with effects is never repeated.
 old.ops.restart-worker	open	Turns go on when a worker dies	The turn continues on another server or after the worker is back.
 old.ops.restore	proven	Restore and rehearse a restore	ichor restore into an empty folder in quarantine; ichor drill tries it without effects.
-old.ops.stuck-work	open	Lost work starts again by itself	At the start and every 30 seconds Ichor looks for messages whose turn never started and reports nobody read, and starts them.
+old.ops.stuck-work	open	Lost work starts again by itself	A message whose turn never started, because its server or Ichor went away, starts by itself as soon as both are back. The results of workers that nobody read come back in the same way.
 old.ops.two-listeners	proven	Separate door for webhooks	Webhooks and shared pages have their own port, the rest only the private one.
 old.ops.vpn	open	NetBird network for nodes	Lists peers of NetBird and makes keys for sandboxes.
 old.policy.auto-merge	dropped	Merge pull requests with evidence	Checks, QA and review give evidence for one commit; when all pass Ichor merges, one at a time per branch.

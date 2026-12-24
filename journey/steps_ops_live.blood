@@ -10,25 +10,42 @@ pub fn ops_choose_approved(mut b: Browser, control: str, model: str) needs { Dri
 /// Observe the command's actual side effect in the real worker's isolated
 /// scratch directory. The model never receives the test's filesystem path.
 pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Queue a real message while the worker is paused, restart the brain and resume dispatch")?
+    b.step("A message that never started, because its worker and then Ichor went away, starts by itself")?
     let model = if std.sys.Env.var_non_empty("ICHOR_JOURNEY_ONLY_AGY").is_some() { "antigravity/${w.model(.Antigravity)?}" } else { "claude/${w.model(.Claude)?}" }
     let normal = b.patience_ms
     b.patience_ms = 120_000
     defer { b.patience_ms = normal }
     b.open("${w.origin}/settings/servers")?
-    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    w.stop_workers()?
+    b.wait_for("the worker is gone", "document.querySelectorAll('#fleet [title=Connected]').length === 1")?
     let _ = b.start_thread(w, "-", "Reply with only the word lighthouse.", model)?
     let address = b.where()?
     b.see("Waiting for a server", "#head")?
     b.open("about:blank")?
     w.restart_brain()?
-    b.open("${w.origin}/settings/servers")?
-    b.pick("fleet.pause", "Work server", .Gone("Resume"))?
     b.open(address)?
+    b.see("Waiting for a server", "#head")?
+    // Nobody touches anything from here.
+    w.start_workers()?
     b.wait_for("queued message answered after restart", "document.querySelector('#turns').innerText.includes('reached its limit') || [...document.querySelectorAll('#turns .it > .md')].some(e=>e.innerText.trim().toLowerCase().replace(/[^a-z]/g,'')==='lighthouse')")?
     if b.sees("reached its limit", "#turns")? { fail Fault.Missing("The approved $model account is rate limited") }
     b.gone("Stop", "#head")?
+
+    b.step("A worker that ends while Ichor is away still brings its result to the thread that asked")?
+    let _ = b.start_thread(w, "-", "Do exactly this. Call the tool delegate_task once, with together true, the model $model, the title \"Count the lamps\" and the task \"Run the shell command: sleep 25. Then reply only with the word LANTERN.\" When a tool is not listed, find it with t3_tool_search and run it with tool_call. Then reply only with the word STARTED. Later you get its result. Then write one sentence that begins with the word SUMMARY and says the word that the worker answered.", model)?
+    queue_later(mut b, "STARTED", "#turns .it .md")?
+    let asked = b.where()?
+    if b.sees("SUMMARY", "#turns .it .md")? { fail Fault.Wrong("The worker ended before Ichor went away") }
+    b.open("about:blank")?
+    w.stop_brain()?
+    // The worker needs 25 seconds, and nobody listens to it.
+    nap(35_000)
+    w.start_brain()?
+    b.open(asked)?
+    queue_later(mut b, "SUMMARY", "#turns .it .md")?
+    b.wait_for("the summary has the word of the worker", "[...document.querySelectorAll('#turns .it .md')].some(e => /^SUMMARY/i.test(e.innerText) && /lantern/i.test(e.innerText))")?
     b.proves("old.ops.stuck-work")
+    b.open(address)?
 
     b.step("A running command survives repeated brain restarts exactly once")?
     b.fill("composer.text", "Run this exact command once: printf x >> marker.txt && sleep 65. When it finishes, reply only with the word coral.")?
