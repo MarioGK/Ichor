@@ -171,8 +171,8 @@ priv fn World.last_word_of(w: World, thread: str) -> u64 {
 
 /// A pull request can end while its thread still works, so this looks again once in a minute.
 pub fn World.settle_pulls(mut w: World) needs { Change } {
-    let ended: Set<str> = Set.new()
-    w.pull_links.rows.for_each({ _, l => if !l.gone && l.state != .Open { let _ = ended.insert(l.thread.clone()) } })
+    let ended: Vec<str> = []
+    w.pull_links.rows.for_each({ _, l => if !l.gone && l.state != .Open && !ended.contains(l.thread) { ended.push(l.thread.clone()) } })
     for id in ended { w.settle_after_pull(id) }
 }
 
