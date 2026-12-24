@@ -306,6 +306,21 @@
         if (c.right - c.left > 2 && c.bottom - c.top > 2) out.add(`${name(a.el)} and ${name(b.el)} overlap`)
       }
     }
+    // A short message may stand anywhere, but not over something that a person can use.
+    for (const note of document.querySelectorAll('#toasts > *')) {
+      if (!drawn(note)) continue
+      const r = note.getBoundingClientRect()
+      for (const s of spots) {
+        if (note.contains(s.el) || area(s.r) > innerWidth * innerHeight / 5) continue
+        const c = cross(r, s.r)
+        if (c.right - c.left <= 2 || c.bottom - c.top <= 2) continue
+        // What lies below a viewer or a panel cannot be used anyway.
+        const stack = document.elementsFromPoint((c.left + c.right) / 2, (c.top + c.bottom) / 2), box = note.closest('#toasts')
+        if (stack.some(e => box.contains(e)) && !box.contains(stack[0])) continue
+        const under = stack.find(e => !box.contains(e))
+        if (under && s.el.contains(under)) out.add(`the message "${short(note.innerText)}" covers ${name(s.el)}`)
+      }
+    }
     return [...out]
   }
 

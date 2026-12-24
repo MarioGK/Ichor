@@ -57,7 +57,7 @@ priv fn watch_choice(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     for i in 0..2 {
         let got = watch_new_thread(mut b, w, "", "Say hello $i")?
         if got != "Work server" { fail Fault.Wrong("$got got a thread although it is for manual choice only") }
-        if b.controls()?.contains("thread.stop") { b.click_for("thread.stop", .Any)? }
+        if b.at_work()? { b.click_for("thread.stop", .Any)? }
     }
     open_server(mut b, w, "Spare server")?
     b.choose("host-set.weight", "Prefer")?

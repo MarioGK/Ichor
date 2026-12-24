@@ -882,7 +882,7 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     queue_tool(mut b, "stop thread", "It stops now.")?
     queue_tool(mut b, "list threads", "1 messages wait")?
     b.open("${w.origin}/t/$side")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.see("Held for the person 937", "#queue")?
     if runs_sleep(937)? { fail Fault.Wrong("Stop left the foreground command alive.") }
     b.open(reader)?

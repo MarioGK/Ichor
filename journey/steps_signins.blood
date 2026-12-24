@@ -246,7 +246,7 @@ http://127.0.0.1:PORT {
             let _ = b.start_thread(w, "-", "Reply with only the coast word from the appended system instructions and the harbor dock tag from CLAUDE.md, separated by a space. Do not use tools.", "claude@$id/$model")?
             tool_response(mut b, word)?
             tool_response(mut b, tag)?
-            b.gone("Stop", "#head")?
+            b.turn_over()?
             let session = signin_session(w, b.where()?)?
             for c in session.chars() { if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') && c != '-' { fail Fault.Wrong("Unexpected Claude session ID") } }
             cli_run("cd '${w.folder}/workers'; test -n \"$$(find .claude-$id/projects -name '$session.jsonl' -print -quit)\"; test -z \"$$(find . -name '$session.jsonl' ! -path './.claude-$id/*' -print -quit)\"", "Check the provider's own transcript location")?
@@ -399,7 +399,7 @@ priv fn signin_install(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.fill("composer.text", "Reply only with the word Juniper.")?
     b.click_for("composer.send", .Sends("/say"))?
     tool_response(mut b, "Juniper")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     if signin_session(w, page)? != session { fail Fault.Wrong("Codex opened a different conversation in the shadow home") }
     b.proves("t3.accounts.codex-shadow-home")
 }
@@ -676,12 +676,12 @@ priv fn signin_continuation(mut b: Browser, mut w: World, disconnect: bool) need
     if !disconnect {
         b.step("Switching an account off stops its running session, keeps history and hides its models")?
         let running = b.start_thread(w, "-", "Run the shell command sleep 30 once, then reply with Done.", "$driver@north/$model")?
-        b.see("Stop", "#head")?
+        b.wait_for("the model works", "document.querySelector('#head [data-c=\"thread.stop\"]')")?
         b.gone("Waiting for a server", "#head")?
         b.open("${w.origin}/settings/accounts")?
         b.pick("profile.switch", "Voyage north", .Text("Switch on"))?
         b.open("${w.origin}/t/$running")?
-        b.gone("Stop", "#head")?
+        b.turn_over()?
         b.see("sleep 30 once", "#turns")?
         b.open("${w.origin}/settings/workspaces")?
         b.wait_for("disabled account absent from picker while sibling stays", "document.querySelector('.picker-row button[value*=south]') && !document.querySelector('.picker-row button[value*=north]')")?
@@ -736,7 +736,7 @@ priv fn signin_disconnect(mut b: Browser, mut w: World, address: str, model: str
     let threads: Vec<str> = []
     for id in ["north", "south"] {
         let _ = b.start_thread(w, "-", "Run the shell command sleep 60 once, then reply with the word River.", "antigravity@$id/$model")?
-        b.see("Stop", "#head")?
+        b.wait_for("the model works", "document.querySelector('#head [data-c=\"thread.stop\"]')")?
         b.gone("Waiting for a server", "#head")?
         threads.push(b.where()?)
     }
@@ -747,7 +747,7 @@ priv fn signin_disconnect(mut b: Browser, mut w: World, address: str, model: str
     if std.sys.Fs.exists(copied) ?? true { fail Fault.Wrong("The server still has the file after signing out") }
     for page in threads {
         b.open(page)?
-        b.gone("Stop", "#head")?
+        b.turn_over()?
         b.see("is unavailable. Check its sign-in", "#head")?
         b.see("sleep 60 once", "#turns")?
     }

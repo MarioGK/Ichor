@@ -45,8 +45,7 @@
 
 .god-controls { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
 .god-controls .picker-model { max-width: min(260px, 46vw); }
-.god-controls .god-pause { flex: none; }
-.god-pause[aria-pressed=true] { color: var(--accent); background: var(--active); }
+.god-pause:not(.item)[aria-pressed=true] { color: var(--accent); background: var(--active); }
 .god-pause[aria-pressed=true] svg:first-child, .god-pause[aria-pressed=false] svg:last-child { display: none; }
 .effort-bars { width: auto; height: 12px; stroke: none; vertical-align: -1px; } .effort-bars rect { fill: var(--off); } .effort-bars .on { fill: var(--accent); }
 .picker-level { color: var(--muted); border-inline-start: 1px solid var(--line-strong); padding-inline-start: 7px; }
@@ -54,7 +53,7 @@
 .picker[aria-busy] .picker-box { opacity: .7; cursor: progress; }
 @media (max-width: 700px) {
   .god-controls .picker-model { max-width: min(185px, 48vw); }
-  .god-controls .picker-model, .god-controls .god-pause, .picker-box .picker-side, .picker-box .picker-choice, .picker-box .picker-row .item { min-height: 40px; }
+  .god-controls .picker-model, .picker-box .picker-side, .picker-box .picker-choice, .picker-box .picker-row .item { min-height: 40px; }
   .picker-box .picker-body { height: min(390px, 48dvh); }
   .picker-box .picker-find { font-size: 16px; }
   .picker-box { max-height: calc(100dvh - 24px); overflow-y: auto; }

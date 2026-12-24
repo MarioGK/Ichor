@@ -80,9 +80,9 @@ fn voice_dictates(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Speak, type meanwhile, and get the text at the caret")?
     b.open("${w.origin}/t/$VOICE_THREAD")?
     b.wait_for("the button is there", "!!document.querySelector('[data-c=\"composer.dictate\"]')")?
-    b.click_for("composer.dictate", .Text("/ 5:00"))?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
     b.wait_for("the level moves", "+document.querySelector('.voice-meter').getAttribute('aria-valuenow') > 10")?
-    b.see("/ 5:00", ".dictate-bar")?
+    b.see("/ 10:00", ".dictate-bar")?
     b.look("voice-recording")?
     b.fill("composer.text", "Start: end")?
     b.wait_for("the caret is in the middle", "(e => { e.focus(); e.setSelectionRange(6, 6); return e.selectionStart === 6 })(document.querySelector('#composer [name=text]'))")?
@@ -159,10 +159,10 @@ fn voice_streaming(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/t/$VOICE_THREAD")?
     b.wait_for("the button is there", "!!document.querySelector('[data-c=\"composer.dictate\"]')")?
     b.fill("composer.text", "")?
-    b.click_for("composer.dictate", .Text("/ 5:00"))?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
     b.wait_for("words appear during the recording", "ichor.voice.now?.phase === 'recording' && /plan|garden|apple/i.test(document.querySelector('.voice-live')?.innerText ?? '')")?
     b.look("voice-live")?
-    b.click_for("voice.cancel", .Gone("/ 5:00"))?
+    b.click_for("voice.cancel", .Gone("/ 10:00"))?
 
     voice_settings(mut b, w)?
     b.click("voice.more")?
@@ -171,7 +171,7 @@ fn voice_streaming(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/t/$VOICE_THREAD")?
     b.wait_for("the non-live plan is loaded", "ichor.voice?.currentPlan?.live === false && !!document.querySelector('[data-c=\"composer.dictate\"]')")?
     b.fill("composer.text", "")?
-    b.click_for("composer.dictate", .Text("/ 5:00"))?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
     voice_speak(mut b, 5)?
     if !(b.read("document.querySelector('.voice-live')?.innerText ?? ''")?.trim().is_empty()) { fail Fault.Wrong("live text appeared while live streaming was off") }
     b.click("voice.stop")?
@@ -193,17 +193,54 @@ fn voice_sends(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/t/$VOICE_THREAD")?
     b.wait_for("the button is there", "!!document.querySelector('[data-c=\"composer.dictate\"]')")?
     b.fill("composer.text", "Harbour notes.")?
-    b.click_for("composer.dictate", .Text("/ 5:00"))?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
     voice_speak(mut b, 4)?
-    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the cursor is in the text", "(e => { e.focus(); return document.activeElement === e })(document.querySelector('#composer [name=text]'))")?
+    b.press("Enter")?
     b.see("Harbour notes.", "#turns")?
     b.see(VOICE_SAID, "#turns")?
     b.proves("t3.voice.send-while-recording")
 
+    b.step("One tap records, and only then it becomes a voice message, text, or nothing")?
+    // The thread from before waits for its paused server, so a message there would stand in the line.
+    b.open("${w.origin}/new")?
+    b.fill("composer.text", "")?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    voice_speak(mut b, 1)?
+    b.click_for("voice.cancel", .Gone("/ 10:00"))?
+    b.wait_for("thrown away", "!ichor.voice.now && $VOICE_TEXT === '' && document.querySelector('#images').childElementCount === 0")?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    voice_speak(mut b, 4)?
+    b.see("As text", ".dictate-bar")?
+    b.see("Send", ".dictate-bar")?
+    b.look("voice-choice")?
+    b.click_for("voice.hold", .Any)?
+    b.wait_for("the microphone is off and nothing is lost", "ichor.voice.now?.phase === 'held' && !ichor.voice.now.mic && ichor.voice.now.count >= 64000")?
+    b.click_for("voice.play", .Any)?
+    b.wait_for("it plays", "+document.querySelector('[data-c=\"voice.seek\"]').value > 0.5 && document.querySelector('[data-c=\"voice.play\"]').ariaLabel === 'Pause the recording'")?
+    b.look("voice-listen")?
+    b.click_for("voice.play", .Any)?
+    b.click_for("voice.send", .Page("/t/th_"))?
+    b.wait_for("the message has its sound and its words", "(m => m && m.querySelector('.inline-audio audio')?.duration > 3 && m.querySelector('.media-said')?.innerText.toLowerCase().includes('$VOICE_SAID'.toLowerCase()))([...document.querySelectorAll('#turns .mine')].at(-1))")?
+    if b.read(VOICE_TEXT)? != "" { fail Fault.Wrong("The voice message also wrote into the field") }
+    b.wait_for("its title is not a file name, and the wave can be seen", "(p => p.querySelector('.audio-name').innerText === 'Voice message' && /^0:[0-9][0-9]$$/.test(p.querySelector('.audio-time').innerText) && (c => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && d[i] + d[i + 1] + d[i + 2] > 300) return true; return false })(p.querySelector('canvas')) && p.querySelector('.audio-time').getBoundingClientRect().right < p.getBoundingClientRect().right - 8)([...document.querySelectorAll('#turns .inline-audio')].at(-1))")?
+    b.size(390, 844)?
+    b.wait_for("on a phone the player stays in its bubble", "(p => p.getBoundingClientRect().right <= p.closest('.mine').getBoundingClientRect().right - 8 && p.closest('.mine').getBoundingClientRect().right <= 390)([...document.querySelectorAll('#turns .inline-audio')].at(-1))")?
+    b.size(1280, 800)?
+    b.look("voice-message")?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    voice_speak(mut b, 4)?
+    b.click_for("voice.hold", .Any)?
+    b.click("voice.stop")?
+    b.wait_for("also after listening it can become text", "!ichor.voice.now && $VOICE_TEXT.toLowerCase().includes('$VOICE_SAID'.toLowerCase())")?
+    b.fill("composer.text", "")?
+    b.proves("ichor.send.record")
+
     b.step("A recording goes on while another page is open")?
+    b.open("${w.origin}/t/$VOICE_THREAD")?
     let thread = b.where()?
     b.fill("composer.text", "")?
-    b.click_for("composer.dictate", .Text("/ 5:00"))?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
     voice_speak(mut b, 1)?
     b.click_for("side.settings", .Page("/settings"))?
     b.wait_for("the small sign names the thread", "document.querySelector('.dictate-bar.away [data-c=\"voice.where\"]')?.innerText.includes('Voice notes') && document.querySelector('.dictate-bar.away [data-c=\"voice.stop\"]')?.checkVisibility()")?
@@ -214,10 +251,10 @@ fn voice_sends(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open(thread)?
     b.wait_for("the text waits in the draft", "/garden/i.test($VOICE_TEXT)")?
     b.fill("composer.text", "")?
-    b.click_for("composer.dictate", .Text("/ 5:00"))?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
     b.click_for("side.settings", .Page("/settings"))?
     b.click_for("voice.where", .Page(thread.clone()))?
-    b.click_for("voice.cancel", .Gone("/ 5:00"))?
+    b.click_for("voice.cancel", .Gone("/ 10:00"))?
     b.proves("t3.voice.global-indicator")
 
     b.step("Send after speaking")?
@@ -225,7 +262,7 @@ fn voice_sends(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     voice_switch_to(mut b, "voice.send", true)?
     b.open("${w.origin}/new")?
     b.wait_for("the send plan is loaded", "ichor.voice?.currentPlan?.send === true && !!document.querySelector('[data-c=\"composer.dictate\"]')")?
-    b.click_for("composer.dictate", .Text("/ 5:00"))?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
     voice_speak(mut b, 4)?
     b.click_for("voice.stop", .Page("/t/th_"))?
     b.see(VOICE_SAID, "#turns")?

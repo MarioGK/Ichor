@@ -38,7 +38,7 @@ priv fn turn_makes_room(mut b: Browser, w: World) needs { Drive } fails { Fault 
     turn_says(mut b, "the answer while the command still sleeps", "amber", 60)?
     if ticks() - begun > 100_000 { fail Fault.Wrong("The model read the message only after the command") }
     b.proves("t3.providers.steer-background")
-    if b.sees("Stop", "#head")? { b.click_for("thread.stop", .Gone("Stop"))? }
+    if b.at_work()? { b.click_for("thread.stop", .Gone("Stop"))? }
 }
 
 priv fn turn_workflow(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -52,7 +52,7 @@ priv fn turn_workflow(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     provider_wait(mut b, "the phase, the agents and their states", "(t => t.includes('Workflow colors') && t.includes('Pick: red') && t.includes('Pick: blue'))(document.querySelector('#team').textContent)", 60)?
     b.look("workflow")?
     provider_wait(mut b, "the first agent is done while the other one works", "[...document.querySelectorAll('#team .team-row')].some(r => r.innerText.includes('Pick: red') && r.innerText.includes('Done'))", 60)?
-    b.see("Stop", "#head")?
+    b.wait_for("the model works", "document.querySelector('#head [data-c=\"thread.stop\"]')")?
     b.click_for("aside.stop", .Sends("/stop-work/"))?
     b.wait_for("the agent that ran is stopped, and the finished one stays done", "(t => t.includes('Stopped') && t.includes('Done') && !t.includes('Failed'))(document.querySelector('#team').textContent)")?
     // Only the workflow is over. The turn is not cut off, and the conversation goes on.
@@ -136,7 +136,7 @@ priv fn turn_documents(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.fill("composer.text", "Use no tools at all. Each of the three files names one word. Reply with only these three words.")?
     b.click_for("composer.send", .Sends("/say"))?
     for word in ["marzipan", "walnut", "juniper"] { turn_says(mut b, "the word $word of its file", word)? }
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     if b.read("String(document.querySelectorAll('#turns [data-c=\"item.command\"], #turns [data-c=\"item.tool\"]').length)")? != "0" { fail Fault.Wrong("The model opened the files with a tool, so nothing says that they came with the message") }
 
     b.step("A recording reaches Antigravity as sound")?
@@ -149,7 +149,7 @@ priv fn turn_documents(mut b: Browser, w: World) needs { Drive } fails { Fault }
         b.fill("composer.text", "Use no tools. Listen to the recording $name of one tone. Does its pitch rise, fall or stay the same? Reply with only one word: rising, falling or steady.")?
         b.click_for("composer.send", .Sends("/say"))?
         turn_says(mut b, "how the tone goes", word)?
-        b.gone("Stop", "#head")?
+        b.turn_over()?
     }
 
     b.step("A recording that is too large, or that a provider does not take, is a file that the model can open")?
@@ -164,7 +164,7 @@ priv fn turn_documents(mut b: Browser, w: World) needs { Drive } fails { Fault }
         b.fill("composer.text", "How many bytes does the attached file $name have? Find out with the command `stat -c %s` on its path, and reply with only the number.")?
         b.click_for("composer.send", .Sends("/say"))?
         turn_says(mut b, "the size of the file ($why)", size)?
-        b.gone("Stop", "#head")?
+        b.turn_over()?
         whole_open(mut b)?
         b.wait_for("the model used the path of the file", "[...document.querySelectorAll('#turns details')].some(e => /stat -c/.test(e.textContent) && e.textContent.includes('attachments/'))")?
     }
@@ -248,7 +248,7 @@ priv fn turn_errors(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     provider_shows(mut b, "Work server", "Claude", "Ready", 90)?
     turn_begin(mut b, w, haiku, "Remember the word quince. Use no tools and reply with only the word saved.")?
     turn_says(mut b, "the answer", "saved")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     cli_run("n=$$(find '${w.folder}/workers/.claude/projects' -name '*.jsonl' | wc -l); [ $$n -gt 0 ]; mv '${w.folder}/workers/.claude/projects' '${w.folder}/workers/.claude/lost'", "Claude Code has no conversation that could be lost")?
     b.fill("composer.text", "Use no tools. Which word did I ask you to remember? Reply with only that word in capital letters.")?
     b.click_for("composer.send", .Sends("/say"))?

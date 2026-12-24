@@ -7,8 +7,12 @@ pub fn media_chat(mut b: Browser, w: World, fix: str) needs { Drive } fails { Fa
     quest_model_only(mut b, w, model)?
     let _ = b.call_god(w, "Harbour", "Use $model for all Party roles. Answer questions briefly.", model, "low")?
     queue_quiet(mut b)?
-    b.step("One tap for each phone picker; preview a clip before sending")?
+    b.step("One tap on attach opens the picker, and holding it opens the menu with the camera; preview a clip before sending")?
     b.size(390, 844)?
+    b.attach("composer.attach", ["$fix/item-1.txt"])?
+    b.see("item-1.txt", "#images")?
+    b.click_for("composer.remove", .Gone("item-1.txt"))?
+    b.wait_for("the row of a phone: attach, microphone, model, send", "[...document.querySelectorAll('.composer-foot > *, .composer-foot > .god-controls:not(.god-items) > *')].filter(e => e.checkVisibility() && e.matches('button, .picker')).length <= 4 && document.querySelector('.composer-foot').getBoundingClientRect().height < 60")?
     b.attach("composer.camera", ["$fix/dock.png"])?
     b.attach("composer.video", ["$fix/clip.webm"])?
     b.attach("composer.gallery", ["$fix/harbour.png"])?
@@ -83,21 +87,18 @@ priv fn media_spoken(mut b: Browser, w: World, fix: str) needs { Drive } fails {
     b.step("The recording stays playable and the God knows what was said")?
     if b.read("typeof window.ichor?.voice?.sendWav")? != "function" { fail Fault.Missing("The Voice package is not available for transcription yet.") }
     let sound = std.sys.Fs.read("journey/voice.wav") catch { _ => fail Fault.Missing("The Voice journey recording is missing.") }
-    b.size(390, 844)?
-    b.click_for("composer.record", .Text("Recording 0:"))?
-    b.click_for("media.record-discard", .Gone("Recording 0:"))?
-    b.wait_for("discard left the draft empty", "!document.querySelector('#images .chip')")?
-    b.click_for("composer.record", .Text("Recording 0:"))?
-    b.see("Recording 0:06", "#composer-notes")?
-    b.click_for("media.record-stop", .Text("Voice message"))?
-    b.wait_for("recorded file is playable", "document.querySelector('#images audio')?.duration >= 5")?
-    b.click_for("composer.play", .Text("❚❚"))?
-    b.wait_for("play the draft", "document.querySelector('#images audio').currentTime > 0")?
-    b.size(1280, 800)?
-    b.wait_for("recording uploaded and processed", "document.querySelector('#images [name=file]')")?
-    if b.sees("without a transcript", "#composer-notes")? { fail Fault.Missing("Speech server did not transcribe the sample.") }
     b.fill("composer.text", "Question only. Without tools or a Quest, repeat what was said in my attachment. Do not carry out the request.")?
-    b.click_for("composer.send", .Sends("/say"))?
+    b.size(390, 844)?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    b.click_for("voice.cancel", .Gone("/ 10:00"))?
+    b.wait_for("throwing it away left no file", "!document.querySelector('#images .chip') && !ichor.voice.now")?
+    b.click_for("composer.dictate", .Text("/ 10:00"))?
+    b.wait_for("six seconds are recorded", "(ichor.voice.now?.count ?? 0) >= 96000")?
+    b.click_for("voice.hold", .Any)?
+    b.click_for("voice.play", .Any)?
+    b.wait_for("play the recording before it is sent", "+document.querySelector('[data-c=\"voice.seek\"]').value > 0.3")?
+    b.size(1280, 800)?
+    b.click_for("voice.send", .Sends("/say"))?
     b.wait_for("playable original", "document.querySelector('.mine .inline-audio audio')?.duration > 0")?
     queue_quiet(mut b)?
     b.wait_for("God heard the recording", "[...document.querySelectorAll('#turns .it .md')].some(e => /garden/i.test(e.innerText) && /apple trees/i.test(e.innerText))")?

@@ -46,7 +46,7 @@ pub fn lost_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     if way.from == "spare" { w.stop_spare()? } else { w.stop_workers()? }
     b.fill("composer.text", "Which secret color did I tell you? And what is the last line of pier.txt? Run nothing but cat. Answer with these two words.")?
     b.click_for("composer.send", .Sends("/say"))?
-    b.see("is not connected. This thread waits until it is back.", "#queue")?
+    b.see("A message waits here until it is back.", "#server-away")?
     move_open_lost(mut b)?
     move_landed(mut b, 1)?
     if ticks() < lost_at + 120_000 { fail Fault.Wrong("the thread left before its two-minute wait ended") }

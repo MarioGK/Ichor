@@ -172,7 +172,7 @@ priv fn rooms_guest(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.step("A thread of an agent, without a bot")?
     let _ = b.start_thread(w, "-", "The code word is Walnut. Answer with only: noted", "claude/$model", ["--workspace", "Pong"])?
     rooms_later(mut b, "the agent answers", "[...document.querySelectorAll('.turn > .it .md')].some(e => e.innerText.toLowerCase().includes('noted'))")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
 
     b.step("A called bot reads the thread, answers in it, and writes to its agent because the person asks for it")?
     b.fill("composer.text", "@Pong Read this conversation with read_room and find the code word. Then write to the agent with write_to_thread: it should answer with only the code word in capital letters. Then tell me the code word.")?
@@ -183,7 +183,7 @@ priv fn rooms_guest(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.see("Pong", ".mine.bot .from")?
     rooms_later(mut b, "the agent answers the bot", "[...document.querySelectorAll('.turn > .it .md')].some(e => e.innerText.includes('WALNUT'))")?
     rooms_rest(mut b)?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.gone("Pong", "#room")?
     inspect_thought(mut b)?
     b.look("rooms-guest")?

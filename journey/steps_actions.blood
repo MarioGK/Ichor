@@ -284,7 +284,7 @@ priv fn setup_actions(mut b: Browser, w: World, project: str) needs { Drive } fa
     let usual = b.patience_ms
     b.patience_ms = 120_000
     b.see("bench-of-mahogany", "#turns .it .code")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.patience_ms = usual
     b.wait_for("the other action still runs, so nobody waited for it", "${action_tab("Watch")}.querySelector('.dot.busy')")?
     b.proves("t3.scripts.setup-on-worktree")

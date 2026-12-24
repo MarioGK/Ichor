@@ -12,19 +12,35 @@ pub fn World.god_pick(w: World, workspace: str) -> ModelPick {
     ModelPick { key: key.clone(), effort: if level == "auto" { "" } else { w.fit_effort(workspace, key, level) } }
 }
 
+/// The god of this chat, when this person may change it here.
+priv fn World.god_here(w: World, q: Req, thread: str) -> Option<Bot> {
+    if !w.controls_god(q) { return .None }
+    let t = w.threads.find(thread)?
+    if t.workspace != q.workspace || !w.at_board(t) || w.workspace_chat(q.workspace) != .Some(t.id.clone()) { return .None }
+    let b = w.bots.rows.get_cloned(t.bot)?
+    if b.archived || !b.fork_of.is_empty() { .None } else { .Some(b) }
+}
+
 pub fn World.god_controls(w: World, mut h: http.HtmlBuf, q: Req, thread: str) needs { std.sys.Clock } {
-    if !w.controls_god(q) { return }
-    let .Some(t) = w.threads.find(thread) else { return }
-    if t.workspace != q.workspace || !w.at_board(t) || w.workspace_chat(q.workspace) != .Some(t.id.clone()) { return }
-    let .Some(b) = w.bots.find(t.bot) else { return }
-    if b.archived || !b.fork_of.is_empty() { return }
+    if w.god_here(q, thread).is_none() { return }
     kit.open(mut h, "span", [("class", "god-controls"), ("data-workspace", q.workspace.clone()), ("data-thread", thread.clone())])
-    kit.open(mut h, "a", [("class", "btn ghost icon god-settings"), ("data-c", "god.settings"), ("href", "/settings/workspaces/${workspace_key(q.workspace)}"), ("aria-label", "God settings"), ("title", "${w.workspace_name(q.workspace)} · God settings")])
-    w.picture(mut h, .Workspace(q.workspace.clone()))
-    kit.close(mut h, "a")
     w.draw_picker(mut h, q, q.workspace, w.god_pick(q.workspace), thread)
-    god_pause(mut h, b.paused)
     kit.close(mut h, "span")
+}
+
+/// Pause and the settings, in the menu of the writing field.
+pub fn World.god_items(w: World, mut h: http.HtmlBuf, q: Req, thread: str) {
+    let .Some(b) = w.god_here(q, thread) else { return }
+    kit.open(mut h, "div", [("class", "god-controls god-items"), ("data-workspace", q.workspace.clone()), ("data-thread", thread.clone())])
+    kit.open(mut h, "button", [("type", "button"), ("class", "item god-pause"), ("data-c", "god.pause"), ("aria-pressed", if b.paused { "true" } else { "false" })])
+    for sign in ["pause", "play"] { kit.icon(mut h, sign) }
+    kit.elem(mut h, "span", [], if b.paused { "Resume ${b.name}" } else { "Pause after this answer" })
+    kit.close(mut h, "button")
+    kit.open(mut h, "a", [("class", "item god-settings"), ("data-c", "god.settings"), ("href", "/settings/workspaces/${workspace_key(q.workspace)}")])
+    kit.icon(mut h, "gear/slate")
+    kit.elem(mut h, "span", [], "Settings of ${w.workspace_name(q.workspace)}")
+    kit.close(mut h, "a")
+    kit.close(mut h, "div")
 }
 
 fn god_pause(mut h: http.HtmlBuf, paused: bool) {

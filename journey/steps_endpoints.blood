@@ -92,19 +92,19 @@ priv fn endpoint_choose(mut b: Browser, w: World, name: str) -> str needs { Driv
 priv fn endpoint_answer(mut b: Browser, w: World, name: str, word: str) needs { Drive } fails { Fault } {
     turn_begin(mut b, w, endpoint_choose(mut b, w, name)?, "Reply with only the word $word.")?
     turn_says(mut b, "the answer $word", word, 120)?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
 }
 
 /// OpenCode with a command, a new file and its memory.
 priv fn endpoint_turn(mut b: Browser, w: World, name: str, how: str) needs { Drive } fails { Fault } {
     turn_begin(mut b, w, endpoint_choose(mut b, w, name)?, "Run the shell command `echo teal-$$((50+7))`. Then create the file note.txt with the output. At the end reply only with the output of the command.")?
     turn_says(mut b, "the output of the command", "teal-57", 120)?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.wait_for("the command as a step", "document.querySelector('#turns').textContent.includes('echo teal-')")?
     b.fill("composer.text", "Use no tools. Which word was before the dash in that output? Reply with only that word in capital letters.")?
     b.click_for("composer.send", .Sends("/say"))?
     provider_wait(mut b, "the memory of OpenCode", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('TEAL'))", 120)?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.proves("t3.providers.opencode")
 }
 

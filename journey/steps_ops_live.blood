@@ -29,7 +29,7 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     w.start_workers()?
     b.wait_for("queued message answered after restart", "document.querySelector('#turns').innerText.includes('reached its limit') || [...document.querySelectorAll('#turns .it > .md')].some(e=>e.innerText.trim().toLowerCase().replace(/[^a-z]/g,'')==='lighthouse')")?
     if b.sees("reached its limit", "#turns")? { fail Fault.Missing("The approved $model account is rate limited") }
-    b.gone("Stop", "#head")?
+    b.turn_over()?
 
     b.step("A worker that ends while Ichor is away still brings its result to the thread that asked")?
     let _ = b.start_thread(w, "-", "Do exactly this. Call the tool delegate_task once, with together true, the model $model, the title \"Count the lamps\" and the task \"Run the shell command: sleep 25. Then reply only with the word LANTERN.\" When a tool is not listed, find it with t3_tool_search and run it with tool_call. Then reply only with the word STARTED. Later you get its result. Then write one sentence that begins with the word SUMMARY and says the word that the worker answered.", model)?
@@ -65,7 +65,7 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     }
     b.open(address)?
     b.wait_for("answer from the original worker", "[...document.querySelectorAll('#turns .it > .md')].some(e=>e.innerText.trim().toLowerCase().replace(/[^a-z]/g,'')==='coral')")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     if (std.sys.Fs.read_text(marker) ?? "") != "x" { fail Fault.Wrong("The command ran twice") }
     b.proves("old.ops.restart-turns")
     if !sleep_lock.is_empty() {
@@ -130,7 +130,7 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     nap(5500)
     if (std.sys.Fs.read_text(attempts) ?? "") != "xxx" { fail Fault.Wrong("The interrupted command continued past the cutoff") }
     b.see("Go on", "turn.go-on")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
 
     b.step("A thread that waits for a person and one that was settled do not go on by themselves")?
     if !model.starts_with("claude/") { fail Fault.Missing("The question of this step needs Claude") }

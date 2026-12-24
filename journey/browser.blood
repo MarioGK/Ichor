@@ -851,12 +851,40 @@ pub fn Browser.wheel_at(mut b: Browser, element: str, dy: i64) needs { Drive } f
     b.check()?
 }
 
+/// Controls that are in a menu, with the button that opens it. A person opens the menu first, and so does the driver.
+priv const BEHIND: [(str, str); 6] = [
+    ("thread.stop", "thread.menu"), ("composer.gallery", "composer.more"), ("composer.camera", "composer.more"), ("composer.video", "composer.more"), ("god.pause", "composer.more"), ("god.settings", "composer.more"),
+]
+
+/// Where a control is right now, if it can be used. A control counts as still when it is at the same place twice.
+priv fn Browser.stands(mut b: Browser, control: str) -> Spot needs { Drive } fails { Fault } {
+    let ask = "__journey.aim(${quoted(control)}, \"\")"
+    for _ in 0..4 {
+        let spot = decoded<Spot>(b.ask(ask)?)?
+        if spot.ok || spot.why != "it is still moving" { return spot }
+        let _ = b.listen(30)?
+    }
+    decoded<Spot>(b.ask(ask)?)?
+}
+
 /// Waits until a control can be used: visible, enabled, still, inside the window and not covered.
 pub fn Browser.reach(mut b: Browser, control: str, text: str) -> Spot needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
     loop {
         let spot = decoded<Spot>(b.ask("__journey.aim(${quoted(control)}, ${quoted(text)})")?)?
         if spot.ok { return spot }
+        for x in BEHIND {
+            if x.0 != control || decoded<bool>(b.ask("[...document.querySelectorAll('[data-c=\"$control\"]')].some(e => e.checkVisibility()) || !document.querySelector('[data-c=\"$control\"]')")?)? { continue }
+            let open = b.stands(x.1)?
+            if open.ok { b.mouse(open)?; let _ = b.used.insert(x.1.clone()); continue }
+            // A phone has no button for this menu. There somebody holds the one to attach.
+            let hold = b.stands("composer.attach")?
+            if x.1 != "composer.more" || !hold.ok { continue }
+            let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":${hold.x},\"y\":${hold.y}}]}")?
+            nap(600)
+            let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchEnd\",\"touchPoints\":[]}")?
+            nap(100)
+        }
         if ticks() > end {
             let which = if text.is_empty() { control.clone() } else { "$control \"$text\"" }
             fail Fault.Wrong("$which cannot be used: ${spot.why}")
@@ -865,6 +893,10 @@ pub fn Browser.reach(mut b: Browser, control: str, text: str) -> Spot needs { Dr
         continue
     }
 }
+
+/// Whether the model of the open thread still works. The button to stop it is in the page as long.
+pub fn Browser.at_work(mut b: Browser) -> bool needs { Drive } fails { Fault } { decoded<bool>(b.ask("!!document.querySelector('#head [data-c=\"thread.stop\"]')")?)? }
+pub fn Browser.turn_over(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("the turn is over", "!document.querySelector('#head [data-c=\"thread.stop\"]')")? }
 
 /// Forgets what happened before, so that everything from now on is the effect of this control.
 pub fn Browser.begin(mut b: Browser, control: str, text: str) needs { Drive } fails { Fault } {
@@ -1087,6 +1119,8 @@ pub fn Browser.look(mut b: Browser, name: str) needs { Drive } fails { Fault } {
             if ticks() > end { fail Fault.Wrong("$name at $w pixels does not come to rest") }
             let _ = b.listen(30)?
         }
+        // A short message moves away from what opened below it, a few times a second.
+        if decoded<bool>(b.ask("[...document.querySelectorAll('#toasts > *')].some(e => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }))")?)? { nap(300) }
         for line in decoded<Vec<str>>(b.ask("__journey.looks()")?)? { wrong.push("$name at $w pixels: $line") }
         let _ = b.controls()?
         let _ = b.shot("$name-$w")?

@@ -76,7 +76,7 @@ ichor-editor .lang:hover { background: var(--active); color: var(--text); }
 @media (max-width: 860px) {
   .composer.resting > :not(.composer-rest, .composer-foot) { display: none; }
   .composer.resting { display: flex; align-items: center; }
-  .composer.resting .composer-foot > :not(.when-running, .when-stopped, .god-controls) { display: none; }
+  .composer.resting .composer-foot > :not(.when-running, .when-stopped, .god-controls, [data-c="composer.attach"], [data-c="composer.dictate"], :popover-open) { display: none; }
   .composer.resting .god-controls .picker-model { max-width: min(142px, 35vw); }
   .composer.resting .composer-rest { display: block; flex: 1; min-width: 0; min-height: 36px; padding: 0 10px; border: 0; background: none; color: var(--muted); text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }

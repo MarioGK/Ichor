@@ -65,7 +65,7 @@ priv fn use_fallback(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.open(thread)?
     provider_wait(mut b, "who failed and who goes on", "document.querySelector('#turns').innerText.includes('OpenCode failed before it did anything, so Claude goes on with the same message.')", 240)?
     turn_says(mut b, "the answer of the other model", "Umber", 120)?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.wait_for("the open page knows the model that goes on", "document.querySelector('#head').dataset.model === ${std.json.encode(haiku)}")?
     b.proves("old.providers.fallback")
 }
@@ -105,7 +105,7 @@ priv fn use_restart(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("palette.search", "Restart the agent")?
     b.pick("palette.command", "Restart the agent", .Sends("/restart"))?
     provider_wait(mut b, "the same conversation in a new program", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('DAMASK'))", 120)?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.click_for("thread.menu", .Text("Restart the agent"))?
     b.click_for("thread.restart", .Text("The next message starts Claude anew"))?
     b.proves("t3.providers.restart-session")

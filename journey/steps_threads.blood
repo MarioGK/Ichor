@@ -99,7 +99,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let model = "claude/${w.model(.Claude)?}"
     let _ = b.start_thread(w, "Thread book", "Prepare the notebook.", model)?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     attach_pictures(mut b)?
     b.click("composer.remove")?
     b.wait_for("one picture remains", "document.querySelectorAll('#images img').length === 1")?
@@ -125,7 +125,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     queue_message(mut b, "Discard this line")?
     b.click_and_answer("queue.drop", true, .Gone("Discard this line"))?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
 
     b.step("Rename, settle, reopen and fork with the original history")?
     thread_menu(mut b)?
@@ -243,7 +243,7 @@ priv fn attach_pictures(mut b: Browser) needs { Drive } fails { Fault } {
 
 priv fn bot_turn(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     let _ = b.call_god(w, "Page keeper", "Keep notes. Use one sentence.", model)?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     inspect_thought(mut b)?
     b.open(w.god_page("Page keeper")?)?
     let bot = b.where()?
@@ -264,7 +264,7 @@ priv fn bot_turn(mut b: Browser, w: World, model: str) needs { Drive } fails { F
     b.click_for("queue.steer", .Gone("Send now"))?
     b.see("Afterwards say finished.", "#turns .mine")?
     b.click_for("thread.stop", .Sends("/stop"))?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.gone("Working", "#turns")?
     open_panel(mut b, "files")?
     b.see("notebook.md", "files.open")?
@@ -317,7 +317,7 @@ priv fn restart_turn(mut b: Browser, mut w: World, model: str) needs { Drive } f
         })()
         """)?
     b.see("Painted", "#turns .it .md")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.wait_for("text streamed before the final answer, without a reload", "window.streamedReply")?
     if b.sees("Failed", "#head")? { fail Fault.Wrong("The turn failed after restart") }
     open_work(mut b)?
@@ -351,6 +351,6 @@ priv fn inspect_thought(mut b: Browser) needs { Drive } fails { Fault } {
 priv fn short_answer(mut b: Browser, w: World, model: str, answer: str) needs { Drive } fails { Fault } {
     let _ = b.start_thread(w, "-", "Reply with only the word $answer.", model)?
     b.see(answer, "#turns .it .md")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     inspect_thought(mut b)?
 }

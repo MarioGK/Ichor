@@ -183,7 +183,7 @@ priv fn answers_stopped(mut b: Browser, w: World, model: str) needs { Drive } fa
     b.wait_for("text arrives", "document.querySelector('.it.live .md')?.textContent.length > 500")?
     b.patience_ms = usual
     b.click_for("thread.stop", .Sends("/stop"))?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.see("Stopped", "#turns .it .msg-acts .badge")?
     b.look("answer-stopped")?
     b.proves("t3.message.status")
@@ -208,7 +208,7 @@ priv fn answers_stopped_work(mut b: Browser, w: World, model: str) needs { Drive
     b.wait_for("some seconds of work", "/Working for ([3-9]|[1-9][0-9]) s/.test(document.querySelector('.working .clock')?.innerText ?? '')")?
     b.patience_ms = usual
     b.click_for("thread.stop", .Sends("/stop"))?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.wait_for("the line of the fold", "/^You stopped after [0-9]+ s/.test(document.querySelector('[data-c=\"turn.work\"] .what').innerText)")?
     b.proves("t3.tool.turn-fold")
 }

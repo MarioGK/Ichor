@@ -21,9 +21,12 @@
     try {
       const { paused } = await post(button.closest('.god-controls'), { action: 'pause', paused: button.ariaPressed === 'true' ? '0' : '1' })
       button.ariaPressed = String(paused)
-      button.ariaLabel = button.title = paused ? 'Resume God' : 'Pause God after the current answer'
+      const words = button.matches('.item') && button.querySelector('span')
+      if (words) words.textContent = paused ? 'Resume' : 'Pause after this answer'
+      else button.ariaLabel = button.title = paused ? 'Resume God' : 'Pause God after the current answer'
       const state = button.closest('.god-controls').querySelector('.god-state')
       if (state) state.textContent = paused ? 'Paused' : 'Active'
+      button.closest(':popover-open')?.hidePopover()
       ichor.say(paused ? 'Paused. New messages will wait.' : 'Resumed.')
     } catch (error) { ichor.say(error.message) }
     finally { button.disabled = false }

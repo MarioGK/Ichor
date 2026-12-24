@@ -8,11 +8,13 @@
   // Keep every WAV strictly under 768 KiB (786,432 bytes - 44 header = 393,194 samples -> 23 s = 368,000 samples).
   const MAX_CHUNK = 23 * RATE
   const MIN_LIVE_CHUNK = 2 * RATE
+  // A message to somebody may be longer than words for a field. Both go to the speech service in pieces of MAX_CHUNK.
+  const MESSAGE_SECONDS = 600
   const PAUSE_SAMPLES = Math.round(0.45 * RATE)
   const SILENCE_LEVEL = 0.012
   const post = (url, fields) => fetch(url, { method: 'POST', body: new URLSearchParams(fields ?? {}) })
   const icon = d => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`
-  const MIC = 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3', STOP = 'M6 6h12v12H6z', CROSS = 'M18 6 6 18M6 6l12 12'
+  const MIC = 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3', STOP = 'M6 6h12v12H6z', SEND = 'M12 19V5M5 12l7-7 7 7', CROSS = 'M18 6 6 18M6 6l12 12', PLAY = 'M8 5v14l11-7z', PAUSE = 'M9 5v14M15 5v14'
   const script = document.currentScript.src
 
   let plan = null, asking = null, rec = null, starting = null, lastLatencyMs = 0
@@ -200,7 +202,7 @@
   let bar = null
   function draw() {
     const field = rec && fieldOf(rec.target)
-    for (const b of document.querySelectorAll('[data-c="composer.dictate"], [data-c="voice.field"]')) {
+    for (const b of document.querySelectorAll('[data-c="voice.field"]')) {
       const own = rec?.phase === 'recording' && field && (b.field?.() ?? null) === field
       if (b.classList.contains('on') !== own || !b.firstChild) {
         b.classList.toggle('on', own)
@@ -227,7 +229,7 @@
       status.append(Object.assign(document.createElement('b'), { textContent: title }), ' ', words)
       bar.append(status)
       if (way === 'retry') bar.append(button('voice.retry', 'Retry transcription', '', () => { rec.phase = 'writing'; draw(); finish() }, 'Retry transcription'))
-      if (way === 'retry' || way === 'again') bar.append(button('voice.again', 'Record again', '', () => { const t = rec.target; clear(); begin(t) }, 'Record again'))
+      if (way === 'retry' || way === 'again') bar.append(button('voice.again', 'Record again', '', () => { const { target, mute } = rec; clear(); begin(target, mute) }, 'Record again'))
       if (way === 'settings') bar.append(button('voice.settings', 'Settings', '', () => { clear(); ichor.visit('/settings/voice') }, 'Settings'))
       bar.append(button('voice.dismiss', 'Dismiss', CROSS, clear))
       return
@@ -237,8 +239,8 @@
       link.dataset.c = 'voice.where'
       bar.append(link)
     }
-    if (rec.phase === 'recording' || rec.phase === 'starting') {
-      if (!away) bar.append(button('voice.cancel', 'Discard the recording', CROSS, cancel))
+    if (['recording', 'starting', 'held'].includes(rec.phase)) {
+      if (!away) bar.append(button('voice.cancel', 'Throw the recording away', CROSS, cancel))
       const meter = document.createElement('canvas')
       meter.className = 'voice-meter'
       meter.setAttribute('role', 'meter')
@@ -246,7 +248,16 @@
       meter.setAttribute('aria-valuemin', '0')
       meter.setAttribute('aria-valuemax', '100')
       bar.append(meter, Object.assign(document.createElement('span'), { className: 'voice-time num' }))
-      bar.append(button('voice.stop', 'Stop', '', stop, 'Stop'))
+      if (rec.phase === 'held') listen(meter)
+      else if (rec.target.form && !away) bar.append(button('voice.hold', 'Stop and listen', STOP, hold))
+      // At the writing field nobody has to choose before speaking: the same recording becomes a message or text.
+      const chat = rec.target.form && !away
+      if (!chat || !rec.mute) bar.append(button('voice.stop', chat ? (rec.raw ? 'Attach' : 'As text') : 'Stop', '', stop, chat ? (rec.raw ? 'Attach' : 'As text') : 'Stop'))
+      if (chat) {
+        const send = button('voice.send', 'Send', SEND, message, 'Send')
+        send.classList.add('main')
+        bar.append(send)
+      }
       if (!away) bar.append(Object.assign(document.createElement('div'), { className: 'voice-live' }))
       paint()
       return
@@ -256,6 +267,34 @@
     bar.append(status)
     if (rec.phase === 'cleaning') bar.append(button('voice.skip', 'Use the text as it is', '', () => rec.skip?.(), 'Skip'))
     bar.append(button('voice.cancel', 'Discard the recording', CROSS, cancel))
+  }
+  // What was recorded, to be heard before it goes anywhere. The meter becomes the line of how far it has played.
+  function listen(meter) {
+    const mine = rec
+    mine.sound ??= new Audio(URL.createObjectURL(wav(mine.chunks)))
+    const sound = mine.sound, all = mine.count / RATE
+    const line = Object.assign(document.createElement('input'), { type: 'range', min: 0, max: all, step: 0.1, value: sound.currentTime, className: 'voice-seek' })
+    line.dataset.c = 'voice.seek'
+    line.ariaLabel = 'Place in the recording'
+    line.oninput = () => { sound.currentTime = +line.value }
+    meter.replaceWith(line)
+    const play = button('voice.play', 'Play the recording', PLAY, () => sound.paused ? sound.play().catch(() => ichor.say?.('The browser does not play the recording.')) : sound.pause())
+    line.before(play)
+    const time = bar.querySelector('.voice-time')
+    const show = () => {
+      play.innerHTML = icon(sound.paused ? PLAY : PAUSE)
+      play.title = play.ariaLabel = sound.paused ? 'Play the recording' : 'Pause the recording'
+      line.value = sound.currentTime
+      time.textContent = `${clock(sound.currentTime)} / ${clock(all)}`
+    }
+    sound.onplay = sound.onpause = sound.ontimeupdate = sound.onended = show
+    show()
+  }
+  function silence(mine) {
+    if (!mine?.sound) return
+    mine.sound.pause()
+    URL.revokeObjectURL(mine.sound.src)
+    mine.sound = null
   }
   function paint() {
     if (!rec || rec.phase !== 'recording' || !bar?.isConnected) { if (rec?.phase === 'starting') requestAnimationFrame(paint); return }
@@ -272,11 +311,11 @@
         pen.fillRect(wide - (i + 1) * step, (high - tall) / 2, step / 2, tall)
       }
       box.setAttribute('aria-valuenow', `${Math.min(100, Math.round(Math.sqrt(rec.levels.at(-1) ?? 0) * 190))}`)
-      bar.querySelector('.voice-time').textContent = `${clock(rec.count / RATE)} / ${clock(plan.seconds)}`
+      bar.querySelector('.voice-time').textContent = `${clock(rec.count / RATE)} / ${clock(longest(rec.target))}`
       const live = bar.querySelector('.voice-live')
       if (live && live.said !== rec.sure + '|' + rec.maybe) {
         live.said = rec.sure + '|' + rec.maybe
-        live.replaceChildren(rec.sure, rec.sure && rec.maybe ? ' ' : '', Object.assign(document.createElement('i'), { textContent: rec.maybe }))
+        live.replaceChildren(...rec.sure ? [rec.sure, ' '] : [], ...rec.maybe ? [Object.assign(document.createElement('i'), { textContent: rec.maybe })] : [])
       }
     }
     requestAnimationFrame(paint)
@@ -284,7 +323,7 @@
 
   // --- Recording & fast pause-chunked streaming ---
 
-  function clear() { if (starting) { starting.cancelled = true; starting = null } rec?.mic?.end(); rec = null; draw() }
+  function clear() { if (starting) { starting.cancelled = true; starting = null } rec?.mic?.end(); silence(rec); rec = null; draw() }
   function cancel() {
     if (starting) { starting.cancelled = true; starting = null }
     if (!rec) return
@@ -300,6 +339,7 @@
     rec.send = false
     draw()
   }
+  const longest = target => target.form ? Math.max(plan.seconds, MESSAGE_SECONDS) : plan.seconds
   const listens = target => plan.raw && target.form && plan.audio.includes(byId('composer')?.elements.model?.value)
 
   async function start(field) {
@@ -312,16 +352,18 @@
     if (!now) return ichor.say?.('Ichor does not answer. Try again in a moment.')
     const target = targetOf(field)
     clear()
-    if (!listens(target) && !now.ready) {
+    // Without a speech service there is no text, but a voice message is still possible.
+    const mute = !listens(target) && (!now.ready || !now.enabled)
+    if (mute && !target.form) {
       rec = { target, phase: 'error', chunks: [], count: 0, sent: 0, levels: [], sure: '', maybe: '', stopper: new AbortController() }
       return fault('settings', 'No speech service is configured yet. Add its address in Settings, Voice.')
     }
     if (token.stopped) return
-    return begin(target)
+    return begin(target, mute)
   }
-  async function begin(target) {
+  async function begin(target, mute = false) {
     const mine = rec = {
-      target, phase: 'starting', chunks: [], count: 0, sent: 0, committed: 0,
+      target, mute, phase: 'starting', chunks: [], count: 0, sent: 0, committed: 0,
       levels: [], sure: '', maybe: '', speechInChunk: false, quietSamples: 0,
       queue: Promise.resolve(), inFlight: 0, send: false, raw: listens(target),
       stopper: new AbortController(), stopAt: 0,
@@ -336,8 +378,8 @@
         if (mine.levels.length > 600) mine.levels.shift()
         if (level >= SILENCE_LEVEL) { mine.speechInChunk = true; mine.quietSamples = 0 }
         else { mine.quietSamples += samples.length }
-        if (mine.count >= plan.seconds * RATE) return stop()
-        if (!mine.raw && plan.live && mine.inFlight === 0) {
+        if (mine.count >= longest(target) * RATE) return target.form && !plan.send ? hold() : stop()
+        if (!mine.raw && !mine.mute && plan.live && mine.inFlight === 0) {
           const unsent = mine.count - mine.sent
           const atPause = mine.speechInChunk && unsent >= MIN_LIVE_CHUNK && mine.quietSamples >= PAUSE_SAMPLES
           const atLimit = unsent >= MAX_CHUNK
@@ -359,7 +401,8 @@
     }
     mine.phase = 'recording'
     draw()
-    if (mine.over) stop()
+    if (mine.over === 'message') message()
+    else if (mine.over) stop()
   }
 
   // Sends one WAV piece (<= 768 KiB) to /voice/hear.
@@ -402,11 +445,36 @@
     })
   }
 
+  // Somebody wants to listen first, the recording is as long as it may be, or there is no text to make of it. It waits for
+  // the choice.
+  function hold() {
+    if (rec?.phase !== 'recording') return
+    rec.mic?.end()
+    rec.mic = null
+    rec.phase = 'held'
+    draw()
+  }
+  // A voice message: the sound goes out at once, and gets its text while it is on its way, like every other sound.
+  function message() {
+    if (!rec) return
+    if (rec.phase === 'starting') { rec.over = 'message'; return }
+    if (rec.phase !== 'recording' && rec.phase !== 'held') return
+    rec.mic?.end()
+    rec.mic = null
+    if (!rec.count) return fault('silent')
+    silence(rec)
+    rec.stopper.abort()
+    rec.send = true
+    keepSound(rec, 'Voice message')
+  }
+
   function stop() {
     if (starting) { starting.stopped = true; return }
     if (!rec) return
     if (rec.phase === 'starting') { rec.over = true; return }
-    if (rec.phase !== 'recording') return
+    if (rec.phase !== 'recording' && rec.phase !== 'held') return
+    if (rec.mute) return hold()
+    silence(rec)
     rec.stopAt = performance.now()
     rec.mic?.end()
     rec.mic = null
@@ -465,14 +533,15 @@
     return a.error ? text : a.text
   }
 
-  function keepSound(mine) {
+  async function keepSound(mine, kind = 'Recording') {
     const field = fieldOf(mine.target)
     if (!field) return fault('field', 'Open the thread again to keep the recording.')
-    const at = new Date(), name = `recording-${`${at.getHours()}`.padStart(2, '0')}${`${at.getMinutes()}`.padStart(2, '0')}${`${at.getSeconds()}`.padStart(2, '0')}.wav`
-    ;(field.form.attachFiles ?? field.form.attach)([new File([wav(mine.chunks)], name, { type: 'audio/wav' })])
+    const name = `${kind} ${new Date().toTimeString().slice(0, 8).replaceAll(':', '-')}.wav`, form = field.form
+    const file = new File([wav(mine.chunks)], name, { type: 'audio/wav' })
     const { target, send } = mine
     clear()
-    if (send) go(target)
+    const added = await form.attachFiles?.([file])
+    if (send && added?.length) go(target)
   }
   function go(target) { requestAnimationFrame(() => { const form = byId('composer'); if (draftKey(form) === target.key) form.requestSubmit() }) }
 
@@ -480,8 +549,9 @@
     if (!rec || rec.phase === 'error' || !rec.target.form || rec.target.key !== draftKey(form)) return
     e.preventDefault()
     e.stopImmediatePropagation()
+    if (rec.mute) return message()
     rec.send = true
-    if (rec.phase === 'recording') stop()
+    if (rec.phase === 'recording' || rec.phase === 'held') stop()
     else draw()
   }
   document.addEventListener('submit', e => { if (e.target.id === 'composer') sendAfter(e, e.target) }, true)
@@ -521,15 +591,6 @@
 
   const available = () => !plan || plan.enabled || plan.raw
   function buttons() {
-    const form = byId('composer'), place = byId('composer-extra')
-    let b = place?.querySelector('[data-c="composer.dictate"]')
-    if (place && available()) {
-      if (!b) {
-        b = button('composer.dictate', 'Dictate', '', () => press(form.elements.text))
-        b.field = () => form.elements.text
-        place.append(b)
-      }
-    } else b?.remove()
     for (const t of others()) {
       if (!available()) { t.voiceButton?.remove(); t.voiceButton = null; continue }
       if (t.voiceButton?.isConnected && t.nextElementSibling === t.voiceButton) continue
@@ -551,10 +612,12 @@
     readPlan()
     new MutationObserver(list => { if (list.some(m => [...m.addedNodes, ...m.removedNodes].some(n => n.nodeType === 1 && !n.classList?.contains('dictate-bar')))) plansChange() }).observe(document.body, { childList: true, subtree: true })
   })
-  addEventListener('beforeunload', e => { if (rec?.phase === 'recording') e.preventDefault() })
+  addEventListener('beforeunload', e => { if (rec?.phase === 'recording' || rec?.phase === 'held') e.preventDefault() })
 
   ichor.voice = {
-    start, stop, cancel, capture, wav, wavFromPcm, ranked, rank, sendWav,
+    start, stop, cancel, capture, message,
+    speak: () => { const field = composerField(); if (!field) return; field.focus({ preventScroll: true }); press(field) },
+    wav, wavFromPcm, ranked, rank, sendWav,
     plan: readPlan,
     get currentPlan() { return plan },
     get now() { return rec },

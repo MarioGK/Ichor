@@ -41,7 +41,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str, look: LookNow = Lo
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("ops_frontend.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("diagnostics.js", files))], "")
     for name in ["blocks.js", "links.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
-    for name in ["look.js", "look_page.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    for name in ["look.js", "look_page.js", "toasts.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     look_styles(mut h, look)
     h.raw("</head>")
 }
@@ -61,7 +61,7 @@ priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str, room: bool, look
     if room {
         for name in ["editor.js", "composer.js", "keys.js", "phone.js", "sending.js", "panel.js", "mark_picture.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     }
-    for name in ["blocks.js", "files.js", "media_preview.js", "media.js", "guest.js", "room_people.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    for name in ["blocks.js", "files.js", "media_preview.js", "media.js", "guest.js", "room_people.js", "toasts.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     look_styles(mut h, look)
     h.raw("</head>")
 }

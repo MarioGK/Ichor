@@ -72,5 +72,5 @@ fn provider_health(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 fn provider_answer(mut b: Browser, w: World, model: str, answer: str) needs { Drive } fails { Fault } {
     turn_begin(mut b, w, model, "Reply with only the word $answer.")?
     provider_wait(mut b, "the answer $answer", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('$answer'))", 90)?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
 }

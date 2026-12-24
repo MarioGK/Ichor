@@ -2002,7 +2002,7 @@ t3.voice.apple	native	Transcribe with Apple Speech	On macOS 26 the desktop app t
 t3.voice.cleanup	open	Clean up the transcript	Optional: a text model corrects punctuation, numbers and spoken corrections, with own instructions, cue word and model. Skip inserts the raw text.
 t3.voice.cloud	dropped	Transcribe with a cloud service	OpenAI, Grok, OpenRouter (key or sign-in, choice of model) or ElevenLabs with a saved key. Errors name a missing or rejected key and limits.
 t3.voice.consent	dropped	Nobody hears audio without a choice	Away from the own computer nothing is recorded until a destination is chosen, and it never changes by itself.
-t3.voice.dictate	open	Dictate into the composer	The microphone or Ctrl/Cmd+Shift+D records up to 5 minutes, and Stop puts the text at the caret without sending. Escape discards. A line shows the level, and typing goes on meanwhile.
+t3.voice.dictate	open	Dictate into the composer	The microphone or Ctrl/Cmd+Shift+D records up to 10 minutes, and Stop puts the text at the caret without sending. Escape discards. A line shows the level, and typing goes on meanwhile.
 t3.voice.dictionary	open	Dictionary of own words	Up to 100 terms with up to 8 misspellings each, for the person, the project or the installation.
 t3.voice.errors	open	Clear voice errors with a way out	Mic blocked, no mic, no speech, wrong language and lost connection each have a text and Retry transcription, Record again or Settings. The recording is kept for the retry.
 t3.voice.everywhere	open	Dictate in other fields	The same button is in quote comments, comments on diffs and files, pull request comments and page annotations.
@@ -2128,8 +2128,8 @@ ichor.look.quiet	open	Quiet chat with the god	The chat shows the owner's message
 ichor.send.paste	proven	Paste a screenshot	Ctrl+V pastes a real clipboard picture into the current chat with focus outside the text field.
 ichor.send.batch	open	Paste mixed files	One paste adds several files, sound and film with previews and removal before sending.
 ichor.send.pending	open	Send during upload	Send once while files are uploading and the stored message includes all of them exactly once.
-ichor.send.phone	proven	Camera and gallery	The phone composer opens photo, video and gallery pickers with one tap each.
-ichor.send.record	open	Voice message	Start recording with one tap, stop, preview, and send the recording.
+ichor.send.phone	proven	Camera and gallery	One tap on attach opens the picker of the system, which offers the camera on a phone. Holding it opens the menu with photo, video, gallery, folder, secret and capture.
+ichor.send.record	proven	Voice message	One tap records at once, up to 10 minutes. Then Send makes a voice message with its sound and its words, As text writes the words into the field, and a cross throws the recording away. After Stop it can be played before the choice.
 ichor.send.image	open	See the picture	The God identifies the content of a picture without a tool.
 ichor.send.sound	open	Understand a recording	The God knows the spoken words from the speech server and the message keeps the original sound.
 ichor.send.video	open	Understand video	The God describes the change in a video and the words spoken in it.

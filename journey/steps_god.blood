@@ -27,7 +27,7 @@ pub fn god_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let height = b.height
     b.size(640, 760)?
     let visible = "e => { if (!e?.checkVisibility()) return false; const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && r.width > 0 && r.height > 0 }"
-    b.wait_for("the God controls fit beside the message", "['.god-settings', '.picker-name', '.picker-level', '.god-pause'].map(s => document.querySelector('.god-controls ' + s)).every($visible)")?
+    b.wait_for("the God controls fit beside the message", "['.picker-name', '.picker-level', '[data-c=\"composer.attach\"]', '[data-c=\"composer.dictate\"]'].map(s => document.querySelector('.composer-foot ' + s)).every($visible)")?
     let question = "My orchard code is Plum Lantern. What is my code? Reply with only the two words and answer the note."
     b.fill("composer.text", question)?
     b.press("Control+Shift+M")?
@@ -63,7 +63,7 @@ pub fn god_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     if b.value("workspaces.name")? != "West orchard" || b.value("workspace-model.purpose")? != purpose || b.value("workspace-model.instructions")? != instructions { fail Fault.Wrong("The God settings did not persist") }
     b.look("god-workspace")?
     b.open(home)?
-    b.wait_for("the same name and picture in chat", "document.querySelector('.god-settings').title.includes('West orchard') && document.querySelector('.god-settings img')?.src === ${quoted(src)}")?
+    b.wait_for("the same name and picture in chat", "document.querySelector('.god-settings').textContent.includes('West orchard') && document.querySelector('#head .g-god img')?.src === ${quoted(src)}")?
     b.proves("ichor.god.identity")
 
     b.step("Pause at the composer, keep a waiting note and resume from settings")?

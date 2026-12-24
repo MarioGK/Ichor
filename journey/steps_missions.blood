@@ -439,7 +439,7 @@ priv fn work_is_checked(mut b: Browser, judge: str) needs { Drive } fails { Faul
     await_text(mut b, "Check, ${judge.split("/")[0]}", "#task-panel")?
     b.pick("task.thread", "Check", .Page("/t/th_"))?
     // A quick checker can be done before this. Then there is nothing to stop.
-    if b.controls()?.contains("thread.stop") { b.click_for("thread.stop", .Sends("/stop"))? }
+    if b.at_work()? { b.click_for("thread.stop", .Sends("/stop"))? }
     b.click_for("thread.mission", .Page("/map/ta_"))?
     let stopped = "The check ended without a verdict."
     await_model(mut b, "the check to end", "/ended without a verdict|Check passed/.test(__journey.text('#task-panel'))")?

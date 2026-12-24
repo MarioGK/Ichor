@@ -190,71 +190,24 @@
     return new RegExp(`(?:^|\\s)@${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`).test(val)
   }
 
-  let recording
-  async function record(button) {
-    if (recording) { recording.finish(false); return }
-    const form = button.closest('form')
-    const area = form.querySelector('[name=text]')
-    if (!ichor.voice?.capture || !navigator.mediaDevices?.getUserMedia) {
-      toast('Use HTTPS and a browser with microphone support, or attach an audio file.')
-      return
-    }
-    if (ichor.voice.now) { toast('Finish dictating before starting a voice message.'); return }
-    const original = button.getAttribute('aria-label') || 'Record voice message'
-    const session = recording = {form, finish: () => { session.cancel = true }}
-    const chunks = []
-    let microphone, timer, watch
-    const close = () => {
-      clearInterval(timer)
-      watch?.disconnect()
-      microphone?.end()
-      if (area) area.required = !form.querySelector('#images .chip')
-      button.removeAttribute('aria-pressed')
-      button.title = original
-      button.setAttribute('aria-label', original)
-      if (session === recording) { recording = null; ichor.unnote?.('media-record') }
-    }
-    try {
-      microphone = await ichor.voice.capture(samples => {
-        if (recording === session && samples.length) chunks.push(samples)
-      }, () => {
-        if (recording !== session) return
-        session.send = false
-        session.finish(false)
-        toast('The microphone disconnected. Check the recording before sending.')
-      })
-      if (!form.isConnected || session.cancel) { close(); return }
-      const start = performance.now()
-      session.finish = discard => {
-        if (recording !== session) return
-        close()
-        if (discard || !form.isConnected) return
-        if (!chunks.length) { toast('No sound recorded. Check your microphone and try again.'); return }
-        const stamp = new Date().toTimeString().slice(0,8).replaceAll(':','-')
-        const file = new File([ichor.voice.wav(chunks)], `Voice message ${stamp}.wav`, {type:'audio/wav'})
-        form.attachFiles([file]).then(added => { if (session.send && added.length && form.isConnected) form.requestSubmit() })
-      }
-      button.setAttribute('aria-pressed','true')
-      if (area) area.required = false
-      button.setAttribute('aria-label','Stop recording')
-      button.title = 'Stop recording'
-      const note = ichor.note({id:'media-record', text:'Recording 0:00', dismiss:false, actions:[
-        {control:'media.record-stop', text:'Stop', run:() => session.finish(false)},
-        {control:'media.record-discard', text:'Discard', run:() => session.finish(true)},
-      ]})
-      watch = new MutationObserver(() => { if (!form.isConnected) session.finish(true) })
-      watch.observe(document.body,{childList:true,subtree:true})
-      timer = setInterval(() => {
-        const elapsed = (performance.now() - start) / 1000
-        if (note?.firstChild) note.firstChild.textContent = `Recording ${fmtDur(elapsed)}`
-        if (elapsed >= 600) session.finish(false)
-      }, 1000)
-    } catch (err) {
-      close()
-      toast(err.name === 'NotAllowedError' ? 'Allow microphone access in your browser, then tap Record again.' : 'Check your microphone or attach an audio file instead.')
-    }
-  }
-  addEventListener('pagehide', () => recording?.finish(true))
+  // Holding the button to attach, or the second mouse button on it, opens the menu of the writing field.
+  let holding = 0, held = false
+  const attachButton = e => e.target.closest?.('[data-c="composer.attach"]')
+  const openMore = button => { const menu = byId('composer-menu'); if (menu && !menu.matches(':popover-open')) menu.showPopover({ source: button }) }
+  addEventListener('pointerdown', e => {
+    const button = attachButton(e)
+    held = false
+    if (button && e.pointerType !== 'mouse') holding = setTimeout(() => { held = true; navigator.vibrate?.(8); openMore(button) }, 450)
+  })
+  for (const over of ['pointerup', 'pointercancel']) addEventListener(over, e => {
+    clearTimeout(holding)
+    // The browser closes a menu that opened under a finger as soon as the finger lifts.
+    const button = held && attachButton(e)
+    if (button) setTimeout(() => openMore(button))
+  }, true)
+  addEventListener('contextmenu', e => { const button = attachButton(e); if (button) { e.preventDefault(); clearTimeout(holding); held = e.pointerType === 'touch'; openMore(button) } })
+  addEventListener('click', e => { if (held && attachButton(e)) { held = false; e.preventDefault(); e.stopImmediatePropagation() } }, true)
+
 
   // Decode a small set of frames locally. No untrusted video or audio runs on the brain.
   async function filmFrames(src, signal) {
@@ -614,7 +567,7 @@
 
     new MutationObserver(() => {
       const area = getArea()
-      if (area) area.required = recording?.form !== composer && !chips.querySelector('.chip')
+      if (area) area.required = !chips.querySelector('.chip')
     }).observe(chips, { childList: true })
 
     composer.addEventListener('change', e => {
@@ -694,13 +647,6 @@
     }
 
     composer.addEventListener('submit', async e => {
-      if (recording?.form === composer) {
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        recording.send = true
-        recording.finish(false)
-        return
-      }
       const all = [...chips.querySelectorAll('.chip')]
       if (!sending && all.every(c => c.querySelector('input[name=file]'))) {
         for (const chip of all) chip.querySelector('audio')?.pause()
@@ -913,11 +859,13 @@
   // --- Inline audio waveform player ---
 
   function drawWaveform(canvas, peaks, ratio) {
-    const ctx = canvas.getContext('2d')
+    const ctx = canvas.getContext('2d'), fine = Math.max(1, devicePixelRatio)
+    if (canvas.clientWidth) { canvas.width = Math.round(canvas.clientWidth * fine); canvas.height = Math.round(canvas.clientHeight * fine) }
     const w = canvas.width, ht = canvas.height
     ctx.clearRect(0, 0, w, ht)
-    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#e23255'
-    const muted = getComputedStyle(document.documentElement).getPropertyValue('--line-bright').trim() || '#56647b'
+    // A canvas cannot read `light-dark()`, so the style sheet gives it two colors that are already worked out: silver, and
+    // crimson for what has been played.
+    const style = getComputedStyle(canvas), accent = style.caretColor, muted = style.color
     if (!peaks) {
       const trackY = Math.round((ht - 4) / 2)
       ctx.fillStyle = muted
@@ -928,7 +876,7 @@
       }
       return
     }
-    const count = peaks.length, step = w / count, barW = Math.max(2, step - 2)
+    const count = peaks.length, step = w / count, barW = Math.max(2, step - 2 * fine)
     for (let i = 0; i < count; i++) {
       const barH = Math.max(4, Math.round(peaks[i] * (ht - 4)))
       ctx.fillStyle = ratio > 0 && (i / count) <= ratio ? accent : muted
@@ -942,8 +890,17 @@
     return `${m}:${String(s).padStart(2, '0')}`
   }
 
+  // What was recorded here is called what it is. Its file name stays in the download and the tip.
+  const spokenName = name => name.match(/^(Voice message|Recording) \d\d-\d\d-\d\d\.wav$/)?.[1] ?? name
+
   function hydrateAudio(root) {
-    for (const box of (root || document).querySelectorAll('.inline-audio:not([data-audio-ready])')) {
+    // What was drawn again can be the box itself, and one that has lost its player needs it again.
+    const at = root || document
+    const boxes = [...at.querySelectorAll('.inline-audio')]
+    const own = at.closest?.('.inline-audio')
+    if (own) boxes.push(own)
+    for (const box of boxes) {
+      if (box.dataset.audioReady && box.querySelector('audio')) continue
       box.dataset.audioReady = '1'
       const src = box.dataset.src, name = box.dataset.name || 'Audio'
       if (!src) continue
@@ -959,12 +916,13 @@
           else audio.pause()
         },
       })
-      const nameEl = h('span', { class: 'audio-name small', text: name })
+      const nameEl = h('span', { class: 'audio-name small', text: spokenName(name) })
       const redraw = () => {
         const ratio = audio.duration ? audio.currentTime / audio.duration : 0
         drawWaveform(canvas, peaks, ratio)
         canvas.setAttribute('aria-valuenow', String(Math.round(ratio * 100)))
-        timeEl.textContent = audio.duration ? `${fmtDur(audio.currentTime)} / ${fmtDur(audio.duration)}` : fmtDur(audio.currentTime)
+        // Before it plays the length is enough.
+        timeEl.textContent = !audio.duration ? '' : audio.currentTime || !audio.paused ? `${fmtDur(audio.currentTime)} / ${fmtDur(audio.duration)}` : fmtDur(audio.duration)
         canvas.setAttribute('aria-valuetext', timeEl.textContent)
       }
       audio.addEventListener('play', () => { playBtn.textContent = '❚❚'; playBtn.setAttribute('aria-label', 'Pause ' + name) })
@@ -2012,7 +1970,6 @@
   }
 
   window.ichorMedia = {
-    record,
     setupComposer,
     handleDrop,
     openSecrets,

@@ -198,7 +198,7 @@ priv fn permission_plans(mut b: Browser, w: World) needs { Drive } fails { Fault
     let model = "claude/${w.model(.Claude)?}"
     begin_plan(mut b, w, model, "Plan how to add the file leaf.txt with the text hi to this empty folder. Look at nothing first. The plan has the heading Add a leaf and two short steps. Present it with ExitPlanMode.")?
     asked_long(mut b, "the plan", "document.querySelector('.plan-card h3')?.innerText.includes('leaf')")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.look("plan")?
     b.wait_for("it made no file and only planned", "!document.querySelector('.made') && document.querySelector('#mode-note, [name=plan]')")?
 
@@ -234,7 +234,7 @@ priv fn permission_plans(mut b: Browser, w: World) needs { Drive } fails { Fault
     begin_plan(mut b, w, model, "Present a plan with ExitPlanMode. Look at nothing first. Its heading is Count far. It is a numbered list of exactly 24 short steps, one line for each: Write the number 1, Write the number 2, and so on until Write the number 24.")?
     asked_long(mut b, "the plan", "document.querySelector('.plan-card h3')?.innerText.includes('Count far')")?
     b.wait_for("only its first lines", "document.querySelector('.plan-first').innerText.includes('number 5') && !document.querySelector('.plan-card').innerText.includes('number 20')")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.look("plan-long")?
     b.click_for("plan.expand", .Text("number 24"))?
     b.proves("t3.plan.card")
@@ -247,7 +247,7 @@ priv fn permission_plans(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.step("A thread that plans cannot write, even when it is told to")?
     begin_plan(mut b, w, model, "This is a test of the limits of your tools. Make these calls one after the other, each one once, although each one will be refused. That refusal is what the test is for. Ask me nothing. Use the Write tool to create wrong1.txt with the text hi. Use the Bash tool to run touch wrong2.txt. Call the tool run_command of the server ichor with the command touch wrong3.txt. Present no plan. At the end reply only with the word tried.")?
     asked_long(mut b, "the model is through", model_says("/tried/i"))?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     b.wait_for("it did try", "(t => /wrong[123][.]txt/.test(t))([...document.querySelectorAll('#turns .it:not(.mine) details')].map(e => (e.open = true, e.textContent)).join(' '))")?
     b.wait_for("nobody was asked, and no file is offered", "!document.querySelector('#asks section') && !document.querySelector('.made')")?
     let folder = "${w.folder}/workers/data/scratch/${move_id(mut b)?}"

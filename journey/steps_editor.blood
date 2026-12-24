@@ -857,7 +857,7 @@ pub fn filelinks_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.files.dialog")
     b.step("A model checks a page privately, then shows it in the thread")?
     let model = "claude/${w.model(.Claude)?}"
-    if b.controls()?.contains("thread.stop") { b.click_for("thread.stop", .Sends("/stop"))? }
+    if b.at_work()? { b.click_for("thread.stop", .Sends("/stop"))? }
     open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
     let prompt = "Call the Ichor tool html_preview with the html string <h1>Quay</h1> and width 390. After you have the preview picture, call Ichor html_render with that same HTML and title Quay. If html_render is hidden, use Ichor t3_tool_search with query html_render and then tool_call with name html_render and arguments as JSON text. Reply only QUAYDONE."

@@ -242,7 +242,7 @@ priv fn tool_conversations(mut b: Browser, w: World, model: str) needs { Drive }
     b.step("Find another conversation by its contents, rename it, and read its activity newest first")?
     let target = queue_start(mut b, w, model, "Use send_to_user to show the word PIPPIN37. Then reply only LARCH72.")?
     tool_response(mut b, "LARCH72")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     let id = target.split("/t/")[1].split("?")[0].clone()
     let controller = queue_start(mut b, w, model, "Use Ichor tools. Search threads with text PIPPIN37, then read_thread on $id with newest_first true and activity true. Read the send_to_user call again with item set to its entry id. Use rename_thread on $id to name it Copper orchard. Use search_threads for Copper orchard. Reply only FOUND47.")?
     tool_response(mut b, "FOUND47")?

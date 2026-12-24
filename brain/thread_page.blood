@@ -98,8 +98,14 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         w.plan_switch(mut h, thread)
     }
     h.raw("<span id=\"composer-extra\"></span><span class=\"grow\"></span>")
-    if !q.is_guest { w.composer_more(mut h, thread, project, room) }
-    else { kit.button(mut h, "composer.expand", "Large composer", "frame", .Icon, .Here("ichor.expand()")) }
+    if !q.is_guest { w.composer_more(mut h, q, thread, project, room) }
+    else {
+        kit.button(mut h, "composer.expand", "Large composer", "frame", .Icon, .Here("ichor.expand()"))
+        kit.button(mut h, "composer.more", "More for this message", "more", .Icon, .Show("composer-menu"))
+        kit.menu(mut h, "composer-menu")
+        attach_items(mut h)
+        kit.end(mut h)
+    }
     if !thread.is_empty() && !room { stop_buttons(mut h, thread) }
     send_button(mut h)
     kit.end(mut h)
@@ -250,7 +256,8 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     w.title_said(mut h, t.id)
     w.shell_mark(mut h, t.id)
     w.draw_mission_link(mut h, t)
-    if t.state != .Idle { kit.badge(mut h, tone_of(t), word_of(t)) }
+    if t.state != .Idle { kit.badge(mut h, tone_of(t), if w.stopping(t) == .Now { "Stopping" } else { word_of(t) }) }
+    if w.is_god_chat(t.id) { if w.bots.find(t.bot) is .Some(b) { if b.paused { kit.badge(mut h, .Ask, "Paused") } } }
     if w.quest_read_only(t) { kit.end(mut h); kit.close(mut h, "header"); return h.finish() }
     w.head_cost(mut h, t)
     let room = w.is_room(t.id)
@@ -266,7 +273,11 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     }
     let helper = w.is_helper(t.id)
     // Stop also ends what works for this thread while its own turn is over.
-    if !t.turn.is_empty() || (helper && t.state == .Running) || w.busy_children(t.id) > 0 { kit.button(mut h, "thread.stop", if w.stopping(t) == .Now { "Stopping" } else { "Stop" }, "stop", .Plain, .Post("/t/${t.id}/stop")) }
+    // The writing field has the button to stop. Here it is in the menu, for the moment in which text stands in the field. A
+    // room has no such button, so there it stays.
+    let stops = !t.turn.is_empty() || (helper && t.state == .Running) || w.busy_children(t.id) > 0
+    let stop_word = if w.stopping(t) == .Now { "Stopping" } else { "Stop" }
+    if stops && room { kit.button(mut h, "thread.stop", stop_word, "stop", .Plain, .Post("/t/${t.id}/stop")) }
     w.action_buttons(mut h, t)
     if w.at_board(t) { w.board_button(mut h, t.bot) }
     kit.button(mut h, "thread.menu", "More", "more", .Icon, .Show("thread-menu"))
@@ -276,6 +287,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     if !room && !helper { w.mcp_notices(mut h, t) }
     w.parent_line(mut h, t)
     kit.menu(mut h, "thread-menu")
+    if stops && !room { kit.button(mut h, "thread.stop", stop_word, "stop", .Item, .Post("/t/${t.id}/stop")) }
     if !room && !helper { kit.button(mut h, "thread.tools", "Tools and skills", "gear", .Item, .Show("thread-tools")) }
     kit.button(mut h, "thread.rename", "Rename", "edit", .Item, .Show("rename"))
     if !room && !helper { kit.button(mut h, "thread.retitle", "Find a new title", "spark", .Item, .Post("/t/${t.id}/retitle")) }

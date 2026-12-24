@@ -662,7 +662,7 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
     if b.read("String(!!document.querySelector('[data-c=\"composer.dictate\"]'))")? == "true" {
         let _ = std.sys.Fs.copy_file("journey/voice.wav", "${w.folder}/microphone.wav") catch { e => fail Fault.Wrong("cannot copy voice.wav: $e") }
         b.fill("composer.text", "")?
-        b.click_for("composer.dictate", .Text("/ 5:00"))?
+        b.click_for("composer.dictate", .Text("/ 10:00"))?
         b.wait_for("three seconds of speech recorded", "(ichor.voice.now?.count ?? 0) >= 48000")?
         b.click("voice.stop")?
         wait_long(mut b, "dictated words understood into composer", "/apple trees|garden/i.test(document.querySelector('#composer [name=text]').value)")?

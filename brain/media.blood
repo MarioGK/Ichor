@@ -159,20 +159,14 @@ pub fn World.media_settings_act(mut w: World, q: Req) -> Reply needs { Change } 
 
 // --- Composer attach menu and overlays ---
 
-/// Menu beside the attach button: Files, Folder, Secret and Capture window, plus overlays and dialogs.
+/// One tap each: attach opens the picker of the system, which offers the camera on a phone, and the microphone records at
+/// once. What has to be chosen comes after speaking, see `web/voice.js`.
 pub fn media_attach_controls(mut h: http.HtmlBuf) {
     h.raw("<input hidden type=\"file\" id=\"media-video\" accept=\"video/*\" capture=\"environment\"><input hidden type=\"file\" id=\"media-gallery\" accept=\"image/*,video/*\" multiple>")
-    kit.button(mut h, "composer.video", "Take video", "film-camera", .Icon, .Here("document.getElementById('media-video').click()"))
-    kit.button(mut h, "composer.gallery", "Choose photos or videos", "image", .Icon, .Here("document.getElementById('media-gallery').click()"))
-    kit.button(mut h, "composer.record", "Record voice message", "microphone", .Icon, .Here("window.ichorMedia.record(el)"))
     h.raw("<input hidden type=\"file\" id=\"attach-folder\" webkitdirectory multiple>")
-    kit.button(mut h, "composer.attach-menu", "More to attach", "down", .Icon, .Show("attach-menu"))
-    kit.menu(mut h, "attach-menu")
-    kit.button(mut h, "attach.files", "Files", "file/sky", .Item, .Here("el.closest('[popover]')?.hidePopover(); document.getElementById('attach').click()"))
-    kit.button(mut h, "attach.folder", "Folder", "folder/teal", .Item, .Here("el.closest('[popover]')?.hidePopover(); document.getElementById('attach-folder').click()"))
-    kit.button(mut h, "attach.secret", "Secret", "key/green", .Item, .Here("el.closest('[popover]')?.hidePopover(); window.ichorMedia?.openSecrets()"))
-    kit.button(mut h, "attach.capture", "Capture window", "image/pink", .Item, .Here("el.closest('[popover]')?.hidePopover(); window.ichorMedia?.captureWindow()"))
-    kit.end(mut h)
+    // Holding it opens the menu of the writing field, which a phone has nowhere else.
+    kit.button(mut h, "composer.attach", "Attach files", "attach", .Icon, .Here("document.getElementById('attach').click()"))
+    kit.button(mut h, "composer.dictate", "Speak", "microphone", .Icon, .Here("ichor.voice?.speak()"))
     // Dialog for choosing a workspace secret name to reference in the prompt.
     kit.dialog(mut h, "attach-secret-dialog", "Insert secret reference")
     kit.say(mut h, "muted small", "Only the secret name is added to your message. Values stay encrypted in the vault.")
@@ -258,11 +252,14 @@ pub fn World.draw_media_attachments(w: World, mut h: http.HtmlBuf, i: Item) {
             let raw = Shelf { kind: "f", id: f.id.clone() }.raw("")
             let view_url = "/t/${i.thread}?panel=files&file=${f.id}"
             kit.open(mut h, "div", [
-                ("class", "sent-file inline-audio"), ("data-file", f.id.clone()), ("title", f.name.clone()),
+                // `media.js` puts the player here. A message that is drawn again must not take it away.
+                ("class", "sent-file inline-audio"), ("data-ignore-morph", ""), ("data-file", f.id.clone()), ("title", f.name.clone()),
                 ("data-src", "$raw&size=${f.size}"), ("data-name", f.name.clone()), ("data-viewer", view_url),
             ])
-            kit.elem(mut h, "span", [("class", "muted small")], file_name_of(f.name))
+            kit.elem(mut h, "span", [("class", "muted small")], if f.name.starts_with("Voice message ") { "Voice message" } else { file_name_of(f.name) })
             kit.close(mut h, "div")
+            // What was said, as the God gets it.
+            if !f.transcript.trim().is_empty() { kit.elem(mut h, "p", [("class", "media-said")], f.transcript.trim()) }
         }
         kit.end(mut h)
     }
@@ -434,4 +431,14 @@ priv fn World.media_secrets_list(w: World, q: Req) -> Reply {
     }
     kit.end(mut h)
     .Draw(h.finish().into_str())
+}
+
+/// The rarer ways to attach something, in the menu of the writing field.
+pub fn attach_items(mut h: http.HtmlBuf) {
+    let shut = "el.closest('[popover]')?.hidePopover(); "
+    for x in [("composer.camera", "Take photo", "camera/pink", "camera-attach"), ("composer.video", "Take video", "film-camera/pink", "media-video"), ("composer.gallery", "Photos and videos", "image/pink", "media-gallery"), ("attach.folder", "Folder", "folder/teal", "attach-folder")] {
+        kit.button(mut h, x.0, x.1, x.2, .Item, .Here("${shut}document.getElementById('${x.3}').click()"))
+    }
+    kit.button(mut h, "attach.secret", "Secret", "key/green", .Item, .Here("${shut}window.ichorMedia?.openSecrets()"))
+    kit.button(mut h, "attach.capture", "Capture window", "frame/pink", .Item, .Here("${shut}window.ichorMedia?.captureWindow()"))
 }

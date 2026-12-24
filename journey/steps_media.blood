@@ -366,34 +366,32 @@ priv fn make_zipcrypto(files: Vec<(str, Vec<u8>)>, password: str) -> Vec<u8> {
 // --- Step group 1: Attach menu, drop overlay, limits, direct 2 GiB, early upload, picture types, pastes, remove-ask, thumbnails, draft preview, file cards, download ---
 
 priv fn test_attachments_and_limits(mut b: Browser, mut w: World, fix: str) -> str needs { Drive } fails { Fault } {
-    b.step("Attach menu offers Files, Folder, Secret and Capture, and drag-over shows drop overlay")?
+    b.step("The menu offers Folder, Secret and Capture, and drag-over shows drop overlay")?
     let thread = b.start_thread(w, "-", "Media test")?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
-    b.click_for("composer.attach-menu", .Text("Capture window"))?
-    b.see("Files", "#attach-menu")?
-    b.see("Folder", "#attach-menu")?
-    b.see("Secret", "#attach-menu")?
+    b.click_for("composer.more", .Text("Capture window"))?
+    b.see("Folder", "#composer-menu")?
+    b.see("Secret", "#composer-menu")?
     b.look("media-attach-menu")?
     // Secret reference picker inserts only the name, never the value.
     b.click_for("attach.secret", .Text("Insert secret reference"))?
     b.see("HARBOUR_API_KEY", "#attach-secret-list")?
     b.click_for("attach-secret-dialog.close", .Gone("Insert secret reference"))?
-    b.click_for("composer.attach-menu", .Text("Secret"))?
+    b.click_for("composer.more", .Text("Secret"))?
     b.click_for("attach.secret", .Text("Insert secret reference"))?
     b.click_for("attach.secret-pick", .Gone("Insert secret reference"))?
     if !b.value("composer.text")?.contains("$$HARBOUR_API_KEY") { fail Fault.Wrong("Secret name not inserted") }
     if b.value("composer.text")?.contains("secret-val-never-shown") { fail Fault.Wrong("Secret value leaked into composer") }
     // Use attach.secret-manage link and return.
-    b.click_for("composer.attach-menu", .Text("Secret"))?
+    b.click_for("composer.more", .Text("Secret"))?
     b.click_for("attach.secret", .Text("Insert secret reference"))?
     b.click_for("attach.secret-manage", .Page("/settings/secrets"))?
     b.open("${w.origin}/t/$thread")?
-    // Attach Files via menu item.
-    b.click_for("composer.attach-menu", .Text("Files"))?
-    b.attach("attach.files", ["$fix/item-1.txt"])?
+    // One tap on attach opens the picker.
+    b.attach("composer.attach", ["$fix/item-1.txt"])?
     b.see("item-1.txt", "#images")?
     // Attach Folder via menu item (webkitdirectory).
-    b.click_for("composer.attach-menu", .Text("Folder"))?
+    b.click_for("composer.more", .Text("Folder"))?
     b.attach("attach.folder", ["$fix/myfolder"])?
     b.see("a.txt", "#images")?
     // A real Ctrl+V outside the text field pastes the screenshot into this chat.
@@ -647,7 +645,7 @@ priv fn test_video_audio_gallery_and_draw(mut b: Browser, w: World, fix: str, th
     b.wait_for("video thumb and inline audio player rendered", "document.querySelector('.sent-video video') && document.querySelector('.inline-audio canvas.audio-wave')")?
     b.look("media-sent-message")?
     // Audio inline player: verify real waveform decoded, duration shown, and playback starts.
-    b.wait_for("inline audio decoded real waveform and duration", "document.querySelector('.inline-audio canvas.audio-wave')?.dataset.waveform === 'ready' && document.querySelector('.inline-audio .audio-time')?.textContent.includes('/')")?
+    b.wait_for("inline audio decoded real waveform and duration", "document.querySelector('.inline-audio canvas.audio-wave')?.dataset.waveform === 'ready' && document.querySelector('.inline-audio .audio-time')?.textContent.includes(':')")?
     b.click("media.audio-play")?
     b.wait_for("inline audio started playing", "document.querySelector('.inline-audio audio')?.currentTime > 0 || !document.querySelector('.inline-audio audio')?.paused")?
     b.proves("t3.attach.audio")
@@ -1053,7 +1051,7 @@ priv fn test_model_media_and_visuals(mut b: Browser, w: World, fix: str) needs {
     let done = try {
         b.see("Harbour Visual Report", ".frame")?
         b.see("Rendered above.", ".it .md")?
-        b.gone("Stop", "#head")?
+        b.turn_over()?
     }
     b.patience_ms = usual
     done?

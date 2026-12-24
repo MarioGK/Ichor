@@ -136,12 +136,14 @@ pub fn World.draw_away(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clo
             .Reconnecting | .Restarting => "${x.name} is ${std.text.lower(s.word())}. A message waits here until it is back."
             .Offline => "${x.name} is offline. A message waits here until it is back."
             .Old | .Failed => "${x.name}: ${w.state_words(x, s).0}"
-            _ => ""
+            // A server that sleeps is woken for a message.
+            _ => if !t.turn.is_empty() && !w.online(t.host) { "${x.name} is not awake. This goes on as soon as it is." } else { "" }
         }
         if !words.is_empty() {
             kit.open(mut h, "div", [("class", "line away-line"), ("role", "status")])
             kit.dot(mut h, s.tone(), s.word())
             kit.elem(mut h, "span", [("class", "grow")], words)
+            if !t.turn.is_empty() && !w.online(t.host) && w.may_move(t) { kit.button(mut h, "thread.move", "Go on on another server", "server", .Plain, .Post("/t/${t.id}/move")) }
             kit.button(mut h, "thread.away", "Details", "", .Ghost, .Here("ichor.diagnose({host: ${kit.js(x.id)}, thread: ${kit.js(t.id)}})"))
             kit.end(mut h)
         }

@@ -183,8 +183,6 @@ pub fn image_controls(mut h: http.HtmlBuf) {
     kit.div(mut h, "composer-foot")
     h.raw("<input hidden type=\"file\" id=\"attach\" multiple>")
     h.raw("<input hidden type=\"file\" id=\"camera-attach\" accept=\"image/*\" capture=\"environment\">")
-    kit.button(mut h, "composer.attach", "Attach files", "attach", .Icon, .Here("document.getElementById('attach').click()"))
-    kit.button(mut h, "composer.camera", "Take photo", "camera", .Icon, .Here("document.getElementById('camera-attach').click()"))
     media_attach_controls(mut h)
 }
 
@@ -195,7 +193,7 @@ pub fn World.show_images(w: World, mut h: http.HtmlBuf, i: Item) { w.draw_media_
 pub fn World.waiting_files(w: World, mut h: http.HtmlBuf, ids: Vec<str>) {
     if ids.is_empty() { return }
     let names: Vec<str> = []
-    for id in ids { names.push(match w.files.find(id) { .Some(f) => f.name.clone(), .None => "a file" }) }
+    for id in ids { names.push(match w.files.find(id) { .Some(f) => if f.name.starts_with("Voice message ") { "Voice message" } else { f.name.clone() }, .None => "a file" }) }
     kit.open(mut h, "span", [("class", "queued-files small"), ("title", std.text.join(names, ", "))])
     kit.icon(mut h, "file")
     h.text(if names.len() == 1 { names[0].clone() } else { "${names.len()} files" })
@@ -250,10 +248,11 @@ pub fn accepted(url: str) -> Reply needs { std.sys.Random } {
 
 /// What is used rarely: a menu at the composer, which also has the signs for keyboards of phones. `sending.js` and
 /// `drafts.js` do the work.
-pub fn World.composer_more(w: World, mut h: http.HtmlBuf, thread: str, project: str, room: bool) {
+pub fn World.composer_more(w: World, mut h: http.HtmlBuf, q: Req, thread: str, project: str, room: bool) {
     kit.button(mut h, "composer.stashed", "Drafts that you put aside", "layers", .Ghost, .Show("stash"))
     kit.button(mut h, "composer.more", "More for this message", "more", .Icon, .Show("composer-menu"))
     kit.menu(mut h, "composer-menu")
+    attach_items(mut h)
     for x in [("composer.insert-mention", "Mention a file, thread or project", "chat/blue", "@"), ("composer.insert-command", "Commands", "bolt/orange", "/"), ("composer.insert-skill", "Skills", "book/pink", "$")] {
         kit.button(mut h, x.0, x.1, x.2, .Item, .Here("ichor.insert('${x.3.replace("$", "\\u0024").replace("@", "\\u0040")}')"))
     }
@@ -261,6 +260,7 @@ pub fn World.composer_more(w: World, mut h: http.HtmlBuf, thread: str, project: 
     kit.button(mut h, "composer.stash", "Put the draft aside", "layers/slate", .Item, .Here("ichor.stash()"))
     if !room { w.draw_prompt_link_controls(mut h, thread, project) }
     kit.button(mut h, "composer.expand", "Large composer", "frame/slate", .Item, .Here("ichor.expand()"))
+    if !room { w.god_items(mut h, q, thread) }
     kit.end(mut h)
     kit.dialog(mut h, "stash", "Drafts that you put aside")
     h.raw("<div id=\"stash-list\" class=\"list\"></div>")

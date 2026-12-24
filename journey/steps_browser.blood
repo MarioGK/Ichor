@@ -60,7 +60,7 @@ priv fn model_browses(mut b: Browser, w: World, model: str, port: u16) needs { D
     let _ = b.start_thread(w, "-", "Use only the browser tools of ichor. Open http://127.0.0.1:$port/ with browser_open. Type Ada into the field Name, click Greet, then call browser_picture with the title Guest book. Reply only with the secret word that the page shows.", model)?
     b.wait_for("the picture in the thread", "document.querySelector('#turns .it .attachment')?.naturalWidth > 0")?
     b.see("walnut", "#turns .it .md")?
-    b.gone("Stop", "#head")?
+    b.turn_over()?
     if b.sees("Failed", "#head")? { fail Fault.Wrong("The turn with the browser failed") }
     b.look("browser-thread")?
 }
