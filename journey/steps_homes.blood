@@ -196,7 +196,9 @@ priv fn homes_worktree(mut b: Browser, w: World, model: str) needs { Drive } fai
     if own == shared || move_shell(w, own, "git branch --show-current; cat local.txt .env; ls open.txt 2>/dev/null || echo clean")? != "slip-wall\nlocal\nREADY\nclean" { fail Fault.Wrong("the worktree is not a clean one on the new branch with the setup") }
     if move_shell(w, shared, "git branch --show-current; cat open.txt; git status --porcelain")? != "$taken\nopen\n?? open.txt" { fail Fault.Wrong("the shared folder did not stay as it was") }
     move_say(mut b, "Call the tool tool_call of ichor once, with name worktree and arguments {\"action\":\"handoff\",\"branch\":\"slip-roof\"}. Search for mcp__ichor__tool_call first if you do not see it. It refuses, which is expected. Then end your turn with the word done.")?
-    queue_step(mut b, "a thread with a worktree cannot do it again", "e.matches('.step') && e.textContent.includes('Only a top-level thread sharing a project checkout')")?
+    if (try queue_step(mut b, "a thread with a worktree cannot do it again", "e.matches('.step') && e.textContent.includes('Only a top-level thread sharing a project checkout')")) is .Err(_) {
+        fail Fault.Wrong("The model never got the refusal for a thread with a worktree. ${claude_heard(w)}")
+    }
     if move_shell(w, own, "git branch --list slip-roof")? != "" { fail Fault.Wrong("the refused call left a branch") }
     b.proves("t3.threads.workspace.to-worktree")
     b.proves("t3.worktrees.handoff-tool")

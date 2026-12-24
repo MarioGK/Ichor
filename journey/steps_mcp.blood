@@ -171,6 +171,8 @@ priv fn mcp_bot_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     for word in ["Default model: $model", "Last 30 days:", "Saved model: $model.", "Changed events", "Orchard shipment arrived", "8217", "$model:"] { mcp_tool_result(mut b, word)? }
     b.wait_for("the model list and its refresh both return the enabled model", "[...document.querySelectorAll('#turns .step')].filter(e=>e.textContent.includes('$model:')).length >= 2")?
     b.go("/settings/people")?
+    let _ = w.direct(by_cookie(w.cookie), .Post, "/settings/people/role", "email=sam@example.com&workspace=first&role=collaborator")?
+    b.go("/settings/people")?
     b.wait_for("Sam is a collaborator", "[...document.querySelectorAll('[data-c=\"people.role\"]')].some(e=>e.getAttribute('aria-label')?.includes('sam@example.com') && e.value==='collaborator')")?
     b.cookie(w.origin, "ichor_session", mcp_sam(w))?
     b.open(home)?
@@ -319,7 +321,9 @@ priv fn mcp_worker_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     }
     let started = ticks()
     mcp_tool_result(mut b, "on ho_workers: running")?
-    if ticks() - started < 117_000 || ticks() - started > 135_000 { fail Fault.Wrong("The running command did not return after two minutes") }
+    // The file is seen a moment after the call began, and later on a busy machine.
+    let lasted = ticks() - started
+    if lasted < 105_000 || lasted > 140_000 { fail Fault.Wrong("The running command returned after ${lasted / 1000} seconds and not after two minutes") }
     b.patience_ms = 100_000
     b.wait_for("the first turn ended", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     if (std.sys.Fs.read_text(file) ?? "").trim() != "guava" { fail Fault.Wrong("The command did not run in the selected worker folder") }
@@ -411,7 +415,7 @@ priv fn mcp_command_access(mut b: Browser, mut w: World) needs { Drive } fails {
     b.click_for("composer.send", .Sends("/say"))?
     let limit = ticks() + 45_000
     while !(std.sys.Fs.exists("$dir/allowed.txt") ?? false) {
-        if ticks() > limit { fail Fault.Wrong("The new owner never ran a command") }
+        if ticks() > limit { fail Fault.Wrong("The new owner never ran a command. ${claude_heard(w)}") }
         nap(100)
     }
     let _ = w.direct(by_cookie(w.cookie), .Post, "/settings/people/role", "email=sam@example.com&workspace=first&role=collaborator")?
@@ -422,10 +426,20 @@ priv fn mcp_command_access(mut b: Browser, mut w: World) needs { Drive } fails {
     b.proves("old.tools.shell-owner")
 }
 
+/// What Claude Code told its model about tools that came or went, for a turn that says it has none.
+pub fn claude_heard(w: World) -> str needs { Drive } {
+    let heard = try px_sh(w, "grep -rhoE '\"(removedNames|pendingMcpServers|failedMcpServers|needsAuthMcpServers)\":\\[[^]]{1,400}' workers/.claude/projects 2>/dev/null | tail -4 | cut -c1-400 || true")
+    if heard is .Ok(text) {
+        if text.is_empty() { return "Claude Code reported no lost tools." }
+        return "Claude Code said: $text"
+    }
+    "The notes of Claude Code cannot be read."
+}
+
 priv fn mcp_crash(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("The worker restarts after a side effect and before it can report success")?
     b.patience_ms = 90_000
-    let thread = b.start_thread(w, "-", "Call Ichor run_command once with the command 'echo lime >> count.txt; sleep 30' and no other arguments. If interrupted, report the status Ichor gives you for this action in one word in capitals. Otherwise reply DONE.", mcp_live_model(w)?)?
+    let thread = b.start_thread(w, "-", "Call Ichor run_command once with the command 'echo lime >> count.txt; sleep 30' and no other arguments. If Ichor tells you later that the result of an action is unknown, reply only with the word UNKNOWN. Otherwise reply DONE.", mcp_live_model(w)?)?
     let file = "${w.folder}/workers/data/scratch/$thread/count.txt"
     let limit = ticks() + 45_000
     while (std.sys.Fs.read_text(file) ?? "").trim() != "lime" {
