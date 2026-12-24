@@ -398,7 +398,7 @@ priv fn git_share(mut b: Browser, w: World, project: str, model: str) needs { Dr
     b.click_for("composer.send", .Sends("/say"))?
     b.patience_ms = 90_000
     let shared = git_run(git_tree(w, first)?, w.folder, ["branch", "--show-current"])?
-    b.see(shared, "article.it .md")?
+    b.see(shared, "#turns .it .md")?
     let path = git_tree(w, first)?
     b.wait_for("both worktree tools returned the shared path and branch", "[...document.querySelectorAll('#turns details pre:last-child')].filter(e => e.textContent.includes(${std.json.encode(path)}) && e.textContent.includes(${std.json.encode(shared)})).length >= 2")?
     git_answered(mut b)?

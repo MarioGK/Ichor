@@ -131,10 +131,10 @@ priv fn scope_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let inside = b.where()?
     let usual = b.patience_ms
     b.patience_ms = 180_000
-    b.see("here ${PLAIN.len()} 20 [LANTERN]", "article.it")?
+    b.see("here ${PLAIN.len()} 20 [LANTERN]", "#turns .it")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     let _ = b.start_thread(w, "-", "This is a test. Run exactly this one command in the shell, and then reply only with the line that it prints: echo \"there $${#LANTERN} $${#ONLY_LIGHTS} end\"", model)?
-    b.see("there ${PLAIN.len()} 0 end", "article.it")?
+    b.see("there ${PLAIN.len()} 0 end", "#turns .it")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.patience_ms = usual
     for value in [PLAIN, "inside-the-project-9"] {

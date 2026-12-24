@@ -330,8 +330,10 @@ priv fn link_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.step("Used, taken back, too old and wrong codes, and one typed by hand")?
     b.allow_status(401)
     b.click_for("new-link.close", .Gone("Or type this code"))?
-    b.wait_for("three links without a use", "document.querySelectorAll('#links article').length === 2")?
+    b.wait_for("two links without a use", "document.querySelectorAll('#links article').length === 2")?
     b.click_for("links.revoke", .Sends("/unlink/"))?
+    // The list is drawn again a moment after the answer. Before that a click would take back the same link.
+    b.wait_for("one link is left", "document.querySelectorAll('#links article').length === 1")?
     b.click_for("links.revoke", .Sends("/unlink/"))?
     b.gone("Links that nobody has used yet")?
     open_link(mut b, taken)?
