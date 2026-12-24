@@ -314,6 +314,8 @@ priv fn permission_plans(mut b: Browser, w: World) needs { Drive } fails { Fault
     asked_long(mut b, "the plan", "document.querySelector('.plan-card h3')?.innerText.includes('leaf')")?
     b.gone("Stop", "#head")?
     b.look("plan")?
+    b.wait_for("it made no file and only planned", "!document.querySelector('.made') && document.querySelector('#mode-note, [name=plan]')")?
+    b.proves("old.composer.plan-mode")
 
     b.step("Copy, download and save the plan")?
     b.click_for("plan.menu", .Text("Save in the folder"))?

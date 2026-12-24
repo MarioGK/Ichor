@@ -12,7 +12,7 @@ pub fn World.rewind_act(mut w: World, q: Req, t: Thread) -> Option<Reply> needs 
     let id = t.id.clone()
     let what = q.at(2)
     if what == "queue" { return .Some(w.queue_act(q, t)) }
-    if what == "recall" { return .Some(.Draw(w.recall_list(t))) }
+    if what == "recall" { return .Some(.Draw(w.recall_list(t, std.num.parse_u64(q.field("from")) ?? 0))) }
     if what == "move" { return .Some(w.thread_move_act(q, t)) }
     if what == "away" {
         let .Some(a) = w.away_named(t, q.at(3)) else { return .Some(.Missing) }

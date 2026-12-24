@@ -199,7 +199,7 @@ priv fn queue_waiting(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.press("Control+Shift+Enter")?
     b.see("second pear", "#turns .mine")?
     queue_is(mut b, "third fig")?
-    b.click_for("queue.drop", .Sends("/unqueue/"))?
+    b.click_and_answer("queue.drop", true, .Sends("/unqueue/"))?
     queue_is(mut b, "")?
     // Outside of a text the shorter keys do it too.
     queue_wait(mut b, "fourth quince")?
@@ -213,6 +213,7 @@ priv fn queue_waiting(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.click_for("queue.start", .Sends("/interrupt"))?
     b.see("fifth grape", "#turns .mine")?
     b.proves("t3.queue.manage")
+    b.proves("old.composer.queue")
     b.proves("t3.threads.queue.remove")
     b.proves("t3.queue.shortcuts")
     b.click_for("composer.stop", .Gone("Waiting for a server"))?
@@ -312,7 +313,7 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     b.fill("composer.text", "This one waits.")?
     b.wait_for("the button was clicked with Control", "(document.querySelector('[data-c=\"composer.send\"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, detail: 1 })), true)")?
     queue_is(mut b, "This one waits.")?
-    b.click_for("queue.drop", .Sends("/unqueue/"))?
+    b.click_and_answer("queue.drop", true, .Sends("/unqueue/"))?
     b.proves("t3.queue.steer")
     b.proves("old.agents.message")
     b.proves("t3.threads.queue.wait")

@@ -1,16 +1,27 @@
 // The keys of the composer, and dragging in the queue. Everything listens on the document, because these parts are
 // drawn again while the page is open.
 {
-  // Earlier messages for the arrow keys, newest first. `at` is the one that the composer shows.
-  let recalled = null
+  // Earlier messages for the arrow keys, newest first. `at` is the one that the composer shows. Older ones come on the way.
+  let recalled = null, asking = false
+  async function older(list) {
+    const thread = location.pathname.match(/^\/t\/[\w-]+/)?.[0]
+    if (!thread || asking) return null
+    asking = true
+    const answer = await fetch(thread + "/recall", { method: 'POST', body: new URLSearchParams({ from: list.length }) }).catch(() => null)
+    const page = answer?.ok ? new DOMParser().parseFromString(await answer.text(), 'text/html').querySelector('#recall') : null
+    asking = false
+    return page && { list: [...list, ...[...page.children].map(e => e.textContent)], more: page.hasAttribute('data-more') }
+  }
   async function step(area, by) {
     if (!recalled) {
-      const thread = location.pathname.match(/^\/t\/[\w-]+/)?.[0]
-      if (!thread) return
-      const answer = await fetch(thread + "/recall", { method: 'POST', body: new URLSearchParams() }).catch(() => null)
-      if (!answer?.ok || area.value) return
-      const page = new DOMParser().parseFromString(await answer.text(), 'text/html')
-      recalled = { list: [...page.querySelectorAll('#recall li')].map(e => e.textContent), at: -1 }
+      const first = await older([])
+      if (!first || area.value) return
+      recalled = { ...first, at: -1 }
+    }
+    if (by > 0 && recalled.more && recalled.at + 1 >= recalled.list.length) {
+      const mine = recalled, next = await older(mine.list)
+      if (!next || recalled !== mine) return
+      Object.assign(recalled, next)
     }
     const at = Math.min(recalled.at + by, recalled.list.length - 1)
     if (at < -1) return

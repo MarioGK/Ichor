@@ -351,6 +351,34 @@ priv fn noes_over(mut b: Browser, w: World, other: World) needs { Drive } fails 
     b.see("The other side ended this link", "#noes")?
     b.click_and_answer("links.forget", true, .Text("so end it there too"))?
     b.proves("t3.links.link-forget")
+
+    b.step("A thread dragged here from a Noe that is not linked is a file with what was said")?
+    b.cookie(other.origin, "noe_session", other.cookie)?
+    b.open("${other.origin}/t")?
+    // The browser drags between two windows. This is one window, so what the first page gives goes to the second one by hand.
+    b.wait_for("the page takes what is dropped", """
+        (() => {
+          addEventListener('dragover', e => e.preventDefault(), true)
+          addEventListener('drop', e => { e.preventDefault(); window.dropped = e.dataTransfer.getData('application/x-noe-thread') }, true)
+          return true
+        })()
+        """)?
+    let link = "[...document.querySelectorAll('#main a[href^=\"/t/th_\"]')][0]"
+    b.drag_from_to(link, "document.querySelector('#side')", 250)?
+    b.wait_for("what the thread gives along", "JSON.parse(window.dropped || '{}').text?.startsWith('# ')")?
+    let given = b.read("window.dropped")?
+    b.open(w.origin)?
+    b.wait_for("the drop", """
+        (() => {
+          const what = new DataTransfer(), at = document.querySelector('#composer [name=text]')
+          what.setData('application/x-noe-thread', ${std.json.encode(given)})
+          at.dispatchEvent(new DragEvent('drop', { dataTransfer: what, bubbles: true, cancelable: true }))
+          return true
+        })()
+        """)?
+    b.wait_for("a text file in the message, and no chip", "/\\.txt/.test(document.querySelector('#composer')?.innerText) && !document.querySelector('#composer .chp')")?
+    b.look("noes-dragged-thread")?
+    b.proves("t3.mention.drag-threads")
 }
 
 /// The last piece of "Continue on another machine", in the part that moves a thread for real: nothing moves away under a

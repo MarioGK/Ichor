@@ -199,12 +199,22 @@ priv fn mergemore_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround)
     b.wait_for("the open one is on top", "document.querySelector('.prs-row').dataset.pull.endsWith('/$last')")?
 
     b.step("Put a pull request into a message, with # and by dragging")?
+    let offered = "[...document.querySelectorAll('#suggest [data-c=\"composer.pull\"]')].map(e => e.innerText)"
+    b.fill("composer.text", "#")?
+    b.wait_for("at most twelve, and the linked one is the first", "(l => l.length > 0 && l.length <= 12 && l[0].includes('#$last ') && l[0].includes('Linked'))($offered)")?
+    b.fill("composer.text", "#$last")?
+    b.wait_for("a number finds by number", "(l => l.length > 0 && l.every(x => x.startsWith('#$last')))($offered)")?
     b.fill("composer.text", "Do not read or run anything. Which pull request do I mean? Answer with its number only. #pearl")?
     b.click_for("composer.pull", .Any)?
     b.wait_for("a chip is in the message", "document.querySelector('#composer [data-kind=\"pull\"]')?.textContent.includes('#$last')")?
+    b.pick("composer.chip", "#$last", .Text("→ main"))?
+    b.wait_for("its title, state and branches", "(t => /pearl/i.test(t) && t.includes('Open') && t.includes('→ main'))(document.querySelector('#chip-card')?.innerText ?? '')")?
+    b.look("mergemore-chip")?
+    b.press("Escape")?
     b.click_for("composer.send", .Sends("/say"))?
     b.patience_ms = 90_000
     b.wait_for("the model knows which one", "[...document.querySelectorAll('#turns .it > .md')].at(-1)?.innerText.includes('$last')")?
+    b.proves("t3.mention.pull-requests")
 
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     let _ = b.read("""

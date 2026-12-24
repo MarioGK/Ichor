@@ -721,6 +721,28 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
     b.click_for("find.close", .Gone("of 31"))?
     b.proves("t3.threads.search.in-thread")
 
+    b.step("The arrow keys bring back every message of a long thread, and an edited one is a draft")?
+    b.fill("composer.text", "")?
+    b.press("ArrowUp")?
+    composer_is(mut b, "Filler turn number 32 with nebula and lantern far apart")?
+    // Older messages load on the way: the first page ends before the first message.
+    for n in 1..31 {
+        b.press("ArrowUp")?
+        composer_is(mut b, "Filler turn number ${32 - n} with nebula and lantern far apart")?
+    }
+    b.press("ArrowUp")?
+    composer_is(mut b, "ANCIENT_TURN_ONE_MARKER and café nebula lantern exact phrase")?
+    b.press("ArrowDown")?
+    composer_is(mut b, "Filler turn number 2 with nebula and lantern far apart")?
+    b.type_text("!")?
+    composer_is(mut b, "Filler turn number 2 with nebula and lantern far apart!")?
+    b.press("ArrowUp")?
+    composer_is(mut b, "Filler turn number 2 with nebula and lantern far apart!")?
+    b.open("${w.origin}/t/$th_long")?
+    composer_is(mut b, "Filler turn number 2 with nebula and lantern far apart!")?
+    b.fill("composer.text", "")?
+    b.proves("t3.history.recall")
+
     // Search messages on /search: exact phrase in quotes, accent folding, 1-typo tolerance, and opening with find open!
     b.open("${w.origin}/search?q=%22nebula+lantern%22&sort=best")?
     b.see("Nebula Archive Thread")?
@@ -942,9 +964,24 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
         b.fill("composer.text", "/goal ")?
         b.press("Enter")?
         b.wait_for("goal status shown", "document.getElementById('turns').innerText.includes('Current goal')")?
+        // It stays at the end of the thread with its buttons, and the words do the same as the buttons.
+        b.wait_for("the goal is at the end of the thread", "(c => c && c.getBoundingClientRect().top >= [...document.querySelectorAll('#turns .turn')].at(-1).getBoundingClientRect().bottom - 2 && c.innerText.includes('Second interrupting goal'))(document.querySelector('[data-c=\"goal.clear\"]')?.closest('section'))")?
+        b.fill("composer.text", "/goal pause")?
+        b.press("Enter")?
+        b.see("Resume", "goal.resume")?
+        b.fill("composer.text", "/goal resume")?
+        b.press("Enter")?
+        b.wait_for("it runs again", "!!document.querySelector('[data-c=\"goal.pause\"]')")?
         b.click_for("goal.clear", .Text("Goal cleared."))?
+        b.fill("composer.text", "/goal Third goal")?
+        b.press("Enter")?
+        b.wait_for("third goal set", "!!document.querySelector('[data-c=\"goal.clear\"]')")?
+        b.fill("composer.text", "/goal clear")?
+        b.press("Enter")?
+        b.wait_for("the word took it away", "!document.querySelector('[data-c=\"goal.clear\"]')")?
         let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_long/stop", "", 204)?
         b.proves("t3.threads.goal.command")
+        b.proves("t3.command.goal")
 
         // Resume servers for live t3_thread_search agent tool call!
         open_settings(mut b, "servers", "/settings/servers")?

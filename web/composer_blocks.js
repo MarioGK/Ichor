@@ -119,4 +119,44 @@
     } else noe.composer.put(area, to, to, what.text)
     area.focus()
   }, true)
+
+  // --- Dragging links of threads ---
+
+  // The rows of the side list have their own dragging in `side.js`. Every other link of a thread, for example in the list of
+  // all threads, can go to another window. There this Noe makes a chip of it. Another Noe cannot read the thread, so its
+  // text travels along and becomes a file. It must be there when the drag starts, so a press that lasts asks for it.
+  const THREAD = 'application/x-noe-thread'
+  const threadOf = e => e.target.closest?.('a[href*="/t/th_"]')
+  const written = new Map()
+  let press = 0
+  const read = id => { if (!written.has(id)) written.set(id, fetch(`/t/${id}/transcript`).then(async a => { const text = await a.text(); written.set(id, a.ok ? text : '') }).catch(() => written.delete(id))) }
+  const idOf = link => new URL(link.href).pathname.match(/th_[\w-]+/)[0]
+  document.addEventListener('pointerdown', e => {
+    const link = threadOf(e)
+    clearTimeout(press)
+    if (!link || e.pointerType !== 'mouse' || e.button) return
+    written.clear()
+    press = setTimeout(read, 90, idOf(link))
+  })
+  document.addEventListener('pointerup', () => clearTimeout(press))
+  document.addEventListener('dragstart', e => {
+    const link = threadOf(e)
+    if (!link) return
+    const id = idOf(link), text = written.get(id), title = (link.querySelector('.name') ?? link).innerText.trim().split('\n')[0]
+    e.dataTransfer.setData(THREAD, JSON.stringify({ from: location.origin, id, title, text: typeof text === 'string' ? text : '' }))
+  })
+  const thread = e => [...e.dataTransfer?.types ?? []].includes(THREAD)
+  document.addEventListener('dragover', e => { if (thread(e) && e.target.closest?.('#composer')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } }, true)
+  document.addEventListener('drop', e => {
+    const form = thread(e) && e.target.closest?.('#composer')
+    if (!form) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    let what
+    try { what = JSON.parse(e.dataTransfer.getData(THREAD)) } catch { return }
+    if (what.from === location.origin) noe.chip({ kind: 'thread', label: what.title, value: what.id })
+    else if (what.text) form.attachFiles([new File([what.text], `${what.title.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || what.id}.txt`, { type: 'text/plain' })])
+    else say('The text of that thread did not arrive in time. Drag it once more.')
+    field(form).focus()
+  }, true)
 }

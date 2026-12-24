@@ -140,7 +140,7 @@ priv fn attach_files(mut b: Browser, w: World) -> str needs { Drive } fails { Fa
     b.see("And this one", "#queue")?
     b.see("spare.csv", "#queue")?
     b.look("files-queue")?
-    b.click_for("queue.drop", .Gone("And this one"))?
+    b.click_and_answer("queue.drop", true, .Gone("And this one"))?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
     thread
 }

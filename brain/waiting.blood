@@ -273,7 +273,7 @@ pub fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         if t.turn.is_empty() { kit.button(mut h, "queue.start", "Send now", "", .Ghost, .Post("$url/interrupt")) }
         else if running { kit.button(mut h, "queue.steer", "Send now", "", .Ghost, .Post("/t/${t.id}/steer/${q.id}")) }
         kit.button(mut h, "queue.menu", "More for this message", "more", .Icon, .Show("queue-menu-${q.id}"))
-        kit.button(mut h, "queue.drop", "Remove", "x", .Icon, .Post("/t/${t.id}/unqueue/${q.id}"))
+        kit.button(mut h, "queue.drop", "Remove", "x", .Icon, .Sure { url: "/t/${t.id}/unqueue/${q.id}", question: "Remove this message? Its text is gone then." })
         kit.menu(mut h, "queue-menu-${q.id}")
         if q.author == .Person { kit.button(mut h, "queue.edit", "Edit", "edit", .Item, .Here("noe.changeWaiting('$url')")) }
         if i > 0 { kit.button(mut h, "queue.up", "Move up", "", .Item, .Post("$url/up")) }
@@ -295,8 +295,10 @@ pub fn World.steer_if_wanted(mut w: World, thread: str, other: bool) needs { Cha
     if last.author == .Person { w.steer(thread, last.id) }
 }
 
-/// Messages of people in this thread for the arrow key, newest first.
-pub fn World.recall_list(w: World, t: Thread) -> str {
+priv const RECALL_PAGE: u64 = 25
+
+/// Messages of people in this thread for the arrow key, newest first, a page of them after the first `from`.
+pub fn World.recall_list(w: World, t: Thread, from: u64) -> str {
     let all: Vec<str> = []
     for id in w.shown_items(t.id) {
         if w.items.find(id) is .Some(i) { if i.author == .Person && i.kind == .Text { all.push(i.text.clone()) } }
@@ -304,8 +306,11 @@ pub fn World.recall_list(w: World, t: Thread) -> str {
     for q in t.queue { if q.author == .Person { all.push(q.text.clone()) } }
     all.reverse()
     let h = http.HtmlBuf.new()
-    kit.open(mut h, "ul", [("id", "recall"), ("hidden", "")])
-    for i in 0..std.num.min(all.len(), 50) { kit.elem(mut h, "li", [], all[i]) }
+    let end = std.num.min(all.len(), std.num.min(from, all.len()) + RECALL_PAGE)
+    let a: Vec<(str, str)> = [("id", "recall"), ("hidden", "")]
+    if end < all.len() { a.push(("data-more", "")) }
+    kit.open(mut h, "ul", a)
+    for i in std.num.min(from, end)..end { kit.elem(mut h, "li", [], all[i]) }
     kit.close(mut h, "ul")
     h.finish().into_str()
 }

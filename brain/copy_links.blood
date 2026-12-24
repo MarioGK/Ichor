@@ -22,7 +22,8 @@ pub fn World.thread_transcript(w: World, t: Thread) -> str needs { std.sys.Clock
     out.push("\n")
     for id in w.shown_items(t.id) {
         let .Some(i) = w.items.rows.get_cloned(id) else { continue }
-        if i.kind != .Text && i.kind != .Plan && i.kind != .Failure { continue }
+        // What was only for people never reaches a model, and this text can be attached to a message.
+        if i.aside || (i.kind != .Text && i.kind != .Plan && i.kind != .Failure) { continue }
         let who = match i.author {
             .Person | .Bot => w.name_from(i.from)
             .Noe => "Noe"
