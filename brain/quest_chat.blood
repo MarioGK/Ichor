@@ -76,9 +76,16 @@ pub fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) {
     if !m.requester.is_empty() { kit.say(mut h, "muted small", "Asked by ${m.requester}") }
     if c.all > 0 { draw_steps(mut h, tasks) }
     let active: Vec<str> = []
+    let models: Vec<str> = []
     for task in tasks {
         if task.state == .Dropped { continue }
         if waiting { kit.elem(mut h, "span", [], "${task.n}. ${task.title}") }
+        if !room && w.threads.find(task.thread) is .Some(worker) {
+            let key = model_key(worker.provider, worker.model)
+            let reason = w.pref(.Thread(worker.id.clone()), "quest.model.reason")
+            let description = if reason.is_empty() { key.clone() } else { "$key · $reason" }
+            if !key.is_empty() && !models.contains(description) { models.push(description) }
+        }
         if task.state != .Running && task.state != .Checking { continue }
         let checking = task.state == .Checking
         if w.threads.find(if checking { task.check_thread } else { task.thread }) is .Some(th) && w.turns.find(th.turn) is .Some(turn) && turn.state == .Running {
@@ -87,6 +94,7 @@ pub fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) {
     }
     if waiting { kit.say(mut h, "quest-ask", if room { "Waiting for the workspace owner" } else { "Write “go” to approve ${m.title}." }) }
     if !active.is_empty() { kit.say(mut h, "quest-agents muted small", std.text.join(active, " · ")) }
+    if !models.is_empty() { kit.say(mut h, "quest-models muted small", std.text.join(models, " · ")) }
     if !room && m.pushed_at > 0 && m.state == .Running { kit.say(mut h, "muted small", "On main · checking the deployed version") }
     if !room && !m.problem.is_empty() { kit.say(mut h, "quest-ask", m.problem) }
     if m.state == .Done {

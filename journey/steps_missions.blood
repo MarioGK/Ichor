@@ -20,9 +20,11 @@ pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.step("A bot starts a mission and leads it")?
     let claude = w.model(.Claude)?
     let codex = w.model(.Codex)?
+    quest_model_only(mut b, w, "codex/$codex")?
+    quest_model_only(mut b, w, "claude/$claude")?
     release_servers(mut b)?
     let (asked, fruit) = bot_starts_mission(mut b, claude, codex)?
-    let color = person_starts_mission(mut b, w, claude, codex)?
+    let color = person_starts_mission(mut b, w)?
 
     b.step("A person answers the worker of the bot")?
     b.open(fruit)?
@@ -32,7 +34,7 @@ pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.pick("task.option", "plum", .Sends("/answer/"))?
     b.gone("Needs you", "#task-panel")?
 
-    change_while_it_runs(mut b, color, claude, codex)?
+    change_while_it_runs(mut b, color)?
     work_is_checked(mut b, codex)?
     playbook_steps(mut b)?
 
@@ -95,11 +97,6 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.step("Take a project to-do from Up next to Working now without a mission")?
     b.fill("work.title", "Count the lanterns")?
     b.choose("work.project", "Harbor")?
-    for provider in [wire.Provider.Antigravity,wire.Provider.Claude] {
-        let .Ok(model) = try w.model(provider) else { continue }
-        let offered = "${brain.name_of(provider)}/$model"
-        if b.read("String(!!document.querySelector('[data-c=\"work.model\"] option[value=\"$offered\"]'))")? == "true" { b.choose("work.model",offered)?; break }
-    }
     b.click_for("work.add", .Text("Up next"))?
     b.see("Count the lanterns", "#missions")?
     b.click_for("work.start", .Text("Working now"))?
@@ -377,7 +374,7 @@ priv fn bot_starts_mission(mut b: Browser, claude: str, codex: str) -> (str, str
 }
 
 /// Starts a mission whose lead asks something first, and answers it. Returns the address of the mission.
-priv fn person_starts_mission(mut b: Browser, w: World, claude: str, codex: str) -> str needs { Drive } fails { Fault } {
+priv fn person_starts_mission(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
     b.step("A person starts a mission and its lead asks first")?
     open_missions(mut b)?
     b.fill("missions.goal", """
@@ -386,10 +383,8 @@ priv fn person_starts_mission(mut b: Browser, w: World, claude: str, codex: str)
         1. Call ask_user with the question "Which color?" and the options red and blue, and end your turn. I want to answer before you plan.
         2. After my answer call plan_mission with exactly one task for a worker. Its detail is this text, with my color in it: "First call task_blocked with the question 'How big?' and the options small and large, and end your turn. After the answer write one line into the file color.txt: the color, a space and the size. Then call add_evidence twice: once with the kind command and the output of cat color.txt, and once with the kind link, the text Noe and the link ${w.origin}/m. Then call finish_task." It is done when color.txt contains only the color and the size.
         3. In the same turn call wait_for without a task, with 60 minutes and the note "The tea is ready". Then end your turn.
-        4. When Noe says that every task is done or dropped, call finish_mission with a report of one sentence that names the color.
+        4. End your turn after planning. Noe will verify the result.
         """)?
-    b.choose("missions.model", "claude/$claude")?
-    b.choose("missions.checker", "codex/$codex")?
     b.click_for("missions.start", .Page("/m/mi_"))?
     let color = b.where()?
     await_text(mut b, "The lead has a question.", "#mission-head")?
@@ -400,7 +395,7 @@ priv fn person_starts_mission(mut b: Browser, w: World, claude: str, codex: str)
 }
 
 /// What a person can do while the lead and the workers are busy. A pause makes sure that no extra worker starts.
-priv fn change_while_it_runs(mut b: Browser, color: str, claude: str, codex: str) needs { Drive } fails { Fault } {
+priv fn change_while_it_runs(mut b: Browser, color: str) needs { Drive } fails { Fault } {
     b.step("Wake a task that waits and drop it")?
     b.open(color)?
     await_text(mut b, "Waits for a time", "mission.node")?
@@ -411,18 +406,18 @@ priv fn change_while_it_runs(mut b: Browser, color: str, claude: str, codex: str
     b.see("Goes on soon", "#task-panel")?
     drop_open_task(mut b, "The kettle is broken")?
 
-    b.step("Choose the model of a task")?
+    b.step("The bot chooses a task's model. The person can still change the acceptance test.")?
     b.click_for("mission.add", .Text(ADD_TASK.clone()))?
     b.fill("newtask.title", "Count to three")?
     b.fill("newtask.done_when", "Somebody said three")?
-    b.choose("newtask.model", "claude/$claude")?
+    if b.controls()?.contains("newtask.model") { fail Fault.Wrong("New tasks have a model picker") }
     b.click_for("newtask.save", .Gone(ADD_TASK.clone()))?
     b.see("Count to three", "#task-panel h2")?
-    b.see(claude, "#task-panel")?
     b.click_for("task.open-edit", .Text("Edit task"))?
-    b.choose("edittask.model", "codex/$codex")?
+    if b.controls()?.contains("edittask.model") { fail Fault.Wrong("Editing a task shows a model picker") }
+    b.fill("edittask.done_when", "Count aloud to three")?
     b.click_for("edittask.save", .Gone("Edit task"))?
-    b.see(codex, "#task-panel")?
+    b.see("Count aloud to three", "#task-panel")?
     drop_open_task(mut b, "Two is enough")?
     b.click_for("mission.resume", .Gone("Paused"))?
 

@@ -6,7 +6,7 @@ noe.quest.parallel	open	Independent tasks	Six live workers run simultaneously wi
 noe.quest.distribute	open	Server placement	Independent tasks use available capacity on multiple workers, respecting server and account limits.
 noe.quest.dependencies	open	Task dependencies	The plan has acceptance tests and dependent work waits for verified predecessors.
 noe.quest.concurrent	open	Concurrent quests	Several quests run at once and the bot continues the conversation.
-noe.quest.models	open	Model selection	The bot uses Opus by default and chooses enabled task models.
+noe.quest.models	open	Model selection	The bot chooses an available task model, shown on the card and in the worker details without a task model picker.
 noe.quest.quota	open	Provider limit	A task switches to another enabled provider when it reaches quota.
 noe.quest.check	open	Independent check	A distinct agent checks each worker's evidence and records findings.
 noe.quest.retry	open	Failed check	A failed check returns findings to the worker and requires new evidence before retrying.

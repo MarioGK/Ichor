@@ -109,7 +109,6 @@ pub fn World.workboard(w: World, mut h: http.HtmlBuf, workspace: str) needs { st
     let places: Vec<(str,str)> = [("", "No project")]
     w.projects.rows.for_each({ id, p => if p.workspace == workspace && !p.archived { places.push((id.clone(),p.name.clone())) } })
     select(mut h, "work.project", "project", "Project", places, "")
-    w.model_menu(mut h, ModelMenu { control: "work.model", workspace: workspace.clone() })
     kit.button(mut h, "work.add", "Add to-do", "plus", .Plain, .Submit)
     kit.close(mut h, "form")
     for running in [true,false] {
@@ -134,8 +133,7 @@ pub fn World.work_act(mut w: World, q: Req) -> Reply needs { Change } {
         let title = q.field("title").trim()
         let project = q.field("project")
         if title.is_empty() || !w.fits(q, "", project) { return .Missing }
-        if w.model_named(q.workspace, q.field("model")) is .Err(e) { return .Say(e.clone()) }
-        w.tasks.put(Task { id: new_id("ta"), workspace: q.workspace.clone(), title: short(title, 240), repositories: if project.is_empty() { [] } else { [project.clone()] }, model: q.field("model") })
+        w.tasks.put(Task { id: new_id("ta"), workspace: q.workspace.clone(), title: short(title, 240), repositories: if project.is_empty() { [] } else { [project.clone()] } })
     } else {
         let .Some(t) = w.tasks.rows.get_cloned(q.at(3)) else { return .Missing }
         if !t.mission.is_empty() || t.workspace != q.workspace || t.state == .Done { return .Missing }

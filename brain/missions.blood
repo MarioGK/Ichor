@@ -371,12 +371,15 @@ priv fn World.start_task(mut w: World, m: Mission, t: Task) needs { Change } {
                 n.profile = w.inherit_account(lead.id, "")
             }
         }
-        if split_model(t.model) is .Some(x) {
-            n.profile = profile_choice(t.model).0
+        let chosen = w.quest_selection(m.workspace, t.model.trim())
+        if !t.model.is_empty() && chosen.0.is_empty() { return }
+        if split_model(chosen.0) is .Some(x) {
+            n.profile = profile_choice(chosen.0).0
             n.provider = .Some(x.0.clone())
             n.model = x.1.clone()
         }
         thread = w.create_thread(n)
+        if !chosen.1.is_empty() { w.set_pref(.Thread(thread.clone()), "quest.model.reason", chosen.1) }
     }
     let at = now()
     let _ = w.tasks.edit(t.id, { mut x =>

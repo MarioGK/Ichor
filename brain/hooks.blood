@@ -2,7 +2,7 @@
 namespace brain
 
 /// Extra instructions for a turn: who the bot or agent is, what it remembers, and which task it works on.
-pub fn World.system_for(w: World, t: Thread) -> str {
+pub fn World.system_for(w: World, t: Thread) -> str needs { std.sys.Clock } {
     let parts: Vec<str> = []
     for p in [w.bot_system(t), w.mission_system(t), w.room_system(t), w.child_system(t), w.project_words(t), w.triage_system(t), w.goal_system(t)] { if !p.is_empty() { parts.push(p.clone()) } }
     std.text.join(parts, "\n\n")

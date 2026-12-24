@@ -156,7 +156,7 @@ pub fn World.use_mission_tool(mut w: World, by: Caller, name: str, args: str) ->
 priv fn World.row_from(w: World, m: Mission, title: str, detail: str, done_when: str, who: str, model: str) -> Result<PlanRow, str> {
     if title.trim().is_empty() { return .Err("A task has no title.") }
     if done_when.trim().is_empty() { return .Err("The task \"$title\" has no done_when. Say what must be true, so that somebody else can check it.") }
-    if w.model_named(m.workspace, model) is .Err(why) { return .Err("$why Or leave it empty.") }
+    if !profile_choice(model).0.is_empty() { if w.model_named(m.workspace, model, m.project) is .Err(why) { return .Err(why.clone()) } }
     let row = PlanRow { id: "", title: short(title.trim(), 120), detail: detail.trim(), done_when: done_when.trim(), model: model.clone() }
     if w.read_who(m, who, mut row) is .Err(why) { return .Err(why.clone()) }
     .Ok(row)
@@ -231,7 +231,7 @@ priv fn World.tool_change(mut w: World, m: Mission, a: ChangeTask) -> Result<str
     if !a.detail.trim().is_empty() { row.detail = a.detail.trim() }
     if !a.done_when.trim().is_empty() { row.done_when = a.done_when.trim() }
     if !a.model.is_empty() {
-        if a.model != row.model { if w.model_named(m.workspace, a.model) is .Err(why) { return .Err(why.clone()) } }
+        if !profile_choice(a.model).0.is_empty() { if w.model_named(m.workspace, a.model, m.project) is .Err(why) { return .Err(why.clone()) } }
         row.model = a.model.clone()
     }
     if !a.who.trim().is_empty() { if w.read_who(m, a.who, mut row) is .Err(why) { return .Err(why.clone()) } }
@@ -399,7 +399,7 @@ pub fn World.mission_text(w: World, m: Mission) -> str {
 }
 
 /// What a turn is told about its part in a mission. Empty for every other thread.
-pub fn World.mission_system(w: World, t: Thread) -> str {
+pub fn World.mission_system(w: World, t: Thread) -> str needs { std.sys.Clock } {
     let .Some(m) = w.mission_of(t) else { return "" }
     if t.checks { return CHECKER.clone() }
     if !t.task.is_empty() {
@@ -409,9 +409,7 @@ pub fn World.mission_system(w: World, t: Thread) -> str {
         return "$WORKER\n$place${if t.agent.is_empty() { "" } else { "\nFor this task `task_blocked` takes the place of `message_bot` with `wait`, and `finish_task` the place of a last message with the result." }}"
     }
     let s = LEAD.clone()
-    let available: Vec<str> = []
-    for x in w.menu_models(m.workspace) { available.push(x.key.clone()) }
-    if !available.is_empty() { s.push("\nEnabled models: ${std.text.join(available, ", ")}. Prefer your current model unless another is explicitly requested or better suited.") }
+    s.push(w.quest_model_instructions(m.workspace))
     s.push("\n\nWho can do a task:\n- worker: leave `who` empty. ${if m.bot.is_empty() { "It has the same tools and model as you." } else { "It has the same model as you." }}\n- you: the person. Only for what no model can do, such as a decision about money or a password.")
     w.agents.rows.for_each({ _, a => if !a.archived && !m.bot.is_empty() && a.bot == m.bot { s.push("\n- ${a.name}: ${short(a.instructions, 160)}") } })
     if !m.bot.is_empty() {

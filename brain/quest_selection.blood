@@ -1,0 +1,29 @@
+/// Model policy for planning and the initial worker assignment. The engine owns changes during a turn.
+namespace brain
+
+pub fn World.quest_bot_default(w: World, workspace: str) -> str {
+    for m in w.menu_models(workspace) { if m.provider == .Claude && m.id == "opus" { return m.key.clone() } }
+    ""
+}
+
+pub fn World.quest_model_instructions(w: World, workspace: str) -> str needs { std.sys.Clock } {
+    let available: Vec<str> = []
+    for m in w.menu_models(workspace) {
+        if w.all_used_up(workspace, m.provider, m.id).is_none() { available.push(m.key.clone()) }
+    }
+    if available.is_empty() { return "" }
+    "\nChoose a model for each task from: ${std.text.join(available, ", ")}."
+}
+
+/// Resolve a lead's request when work starts, since availability may have changed during approval.
+pub fn World.quest_selection(w: World, workspace: str, requested: str) -> (str, str) needs { std.sys.Clock } {
+    if requested.is_empty() || !profile_choice(requested).0.is_empty() { return (requested.clone(), "") }
+    let first = ""
+    for m in w.menu_models(workspace) {
+        if w.all_used_up(workspace, m.provider, m.id).is_some() { continue }
+        if first.is_empty() { first = m.key.clone() }
+        if m.key == requested || std.text.lower(m.name) == std.text.lower(requested) { return (m.key.clone(), "") }
+    }
+    if first.is_empty() { return ("", "") }
+    (first, "$requested is unavailable.")
+}

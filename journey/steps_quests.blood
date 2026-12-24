@@ -10,10 +10,8 @@ pub fn quests_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.end_feature(move rules)
     b.patience_ms = 180_000
     b.feature("Select the approved model for the isolated workspace")
-    b.step("Check the default without starting a bot and restrict automatic model choices")?
+    b.step("Restrict automatic model choices to the journey model")?
     let chosen = flow_model(mut b,w,true)?
-    b.open("${w.origin}/b?new=1")?
-    let opus = b.value("bot-new.model")? == "claude/opus"
     quest_model_only(mut b,w,chosen)?
     b.end_feature(.Ok(()))
     b.feature("Chat and plan approval")
@@ -29,35 +27,31 @@ pub fn quests_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let retry = try quest_retry(mut b, w)
     b.end_feature(move retry)
     b.feature("Enabled models and provider limits")
-    let choices = try quest_choices(mut b,w,opus)
+    let choices = try quest_choices(mut b,w)
     b.end_feature(move choices)
     b.feature("Evidence and parallel work")
     quest_workers(mut b, mut w)?
 }
 
-priv fn quest_model_only(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+pub fn quest_model_only(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/models")?
     if b.value("default.model")? != model {
         b.choose("default.model",model)?
         b.click_for("default.save", .Sends("/settings/models/start"))?
     }
-    b.pick("models.only", "Only the default", .Sends("/settings/models/only"))?
-    b.wait_for("only the selected model remains enabled for this provider", "document.querySelector('#models-${model.split("/")[0]} .line .num')?.innerText.startsWith('1 of ')")?
+    let only = "document.querySelector('#models-${model.split("/")[0]} .line .num')?.innerText.startsWith('1 of ')"
+    if b.read("String($only)")? != "true" { b.pick("models.only", "Only the default", .Sends("/settings/models/only"))? }
+    b.wait_for("only the selected model remains enabled for this provider", only)?
 }
 
-priv fn quest_choices(mut b: Browser, w: World, opus: bool) needs { Drive } fails { Fault } {
-    b.step("Inspect the bot default without starting an expensive model, then run a task with an enabled journey model")?
+priv fn quest_choices(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Run a task with the approved provider and inspect any quota handoff")?
     let model = flow_model(mut b,w,true)?
     b.open("${w.origin}/m")?
     b.fill("missions.goal", "Use plan_mission with one task, title Count, model $model. Check the number of letters in PORT using printf PORT | wc -c. The output must be 4. Include the command and output as evidence.")?
-    b.choose("missions.model",model)?
-    b.choose("missions.checker",model)?
     b.click_for("missions.start", .Page("/m/mi_"))?
     b.click_for("mission.threads", .Page("/threads"))?
-    b.see("Work · ${model.replace("/", " ")}", "#mission-threads")?
-    if !opus { fail Fault.Missing("The isolated bot server does not offer an enabled Claude Opus default. The worker model was checked separately.") }
-    b.proves("noe.quest.models")
-    b.step("A provider limit hands the existing task to another signed-in provider")?
+    b.see("Work ·", "#mission-threads")?
     b.pick("mission.thread", "Work ·", .Page("/t/th_"))?
     if !b.sees("Provider limit reached", "#turns")? && !b.sees("is unavailable", "#turns")? { fail Fault.Missing("No live provider reached a limit with another approved provider available.") }
     b.click_for("thread.mission", .Page("/map/ta_"))?
@@ -68,13 +62,11 @@ priv fn quest_choices(mut b: Browser, w: World, opus: bool) needs { Drive } fail
 
 priv fn quest_retry(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A checker rejects an incomplete file and verifies a correction in a fresh thread")?
-    let model = flow_model(mut b,w,true)?
+    let _ = flow_model(mut b,w,true)?
     b.open("${w.origin}/m")?
     b.fill("missions.goal", """
         Test real independent checking. The end result must be one file color.txt containing GREEN. Plan just one worker task named Color. Use this exact done_when: cat color.txt must print GREEN and nothing else. The worker must submit two rounds of actual output. On its first attempt, deliberately write RED to color.txt, run cat, add the truthful RED output as command evidence, and call finish_task to request a check of this incomplete attempt. Wait for the checker. Only after the checker rejects RED, write GREEN, run cat again, record fresh evidence and request another check.
         """)?
-    b.choose("missions.model",model)?
-    b.choose("missions.checker",model)?
     b.click_for("missions.start", .Page("/m/mi_"))?
     b.click_for("mission.timeline", .Page("/timeline"))?
     b.wait_for("rejection with findings", "[...document.querySelectorAll('#mission-time .event.check p')].some(e=>e.innerText.includes('Failed, round 1') && e.innerText.includes('RED'))")?
@@ -110,8 +102,6 @@ priv fn quest_workers(mut b: Browser, mut w: World) needs { Drive } fails { Faul
         Exercise the delivery guard. First call finish_mission with report 'Everything is done' before planning, to verify Noe refuses it. Then call plan_mission once with six independent tasks, titled Alpha, Bravo, Charlie, Delta, Echo and Foxtrot. No dependencies, all workers, each model $model. Each worker must run sleep 10, create a file named exactly like its task title containing READY, commit that file, cat it and record the output as command evidence. Done when the task's file on its branch has one line READY. End your turn immediately after planning.
         """)?
     b.choose("missions.project", "Fleet")?
-    b.choose("missions.model", model)?
-    b.choose("missions.checker", model)?
     b.click_for("missions.start", .Page("/m/mi_"))?
     b.click_for("mission.timeline", .Page("/timeline"))?
     b.see("Completion refused: independent evidence", "#mission-time")?
@@ -198,6 +188,7 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.click_and_answer("mission.stop", true, .Text("Given up"))?
     b.open(chat)?
     b.see("Verified ·", ".quest-card")?
+    b.see(model, ".quest-card .quest-models")?
     b.wait_for("one updated card shows the result, proof and completed count", "[...document.querySelectorAll('.quest-card')].filter(e=>e.innerText.includes('buoy.txt') && e.innerText.includes('Quest · Done') && e.querySelector('.quest-proof') && e.innerText.includes('BLUE') && !e.querySelector('.quest-agents')).length===1")?
     b.proves("noe.quest.card")
     b.pick("quest.open", "buoy.txt", .Page("/m/mi_"))?
@@ -211,6 +202,9 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.look("quest-detail")?
     b.pick("task.before", "1.", .Page("/map/ta_"))?
     b.see("buoy.txt", "#task-panel .path")?
+    b.see("Work, ${model.replace("/", " ")}", "#task-panel")?
+    if b.controls()?.contains("edittask.model") { fail Fault.Wrong("The task exposes a model picker") }
+    b.proves("noe.quest.models")
     b.see("Check passed", "#task-panel")?
     b.look("quest-changes")?
     b.pick("task.thread", "Work", .Page("/t/th_"))?
@@ -317,7 +311,7 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
 
 priv fn quest_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Prepare a disposable Git origin that updates its live checkout on push")?
-    let model = flow_model(mut b,w,true)?
+    let _ = flow_model(mut b,w,true)?
     let repo = "${w.folder}/origin"
     make_folder(repo)?
     let _ = project_git(w, ["init", "-b", "main"])?
@@ -343,8 +337,6 @@ priv fn quest_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault }
     let words = "Create buoy.txt with one line BLUE. Use one worker to write, test and commit the file on its own branch. Do not push."
     b.fill("missions.goal", words)?
     b.choose("missions.project", "Lighthouse")?
-    b.choose("missions.model",model)?
-    b.choose("missions.checker",model)?
     b.click_for("missions.start", .Page("/m/mi_"))?
     b.click_for("mission.list", .Page("/list"))?
     b.wait_for("work has started", "document.querySelector('#mission-list .running')")?

@@ -1,25 +1,6 @@
 /// The last check belongs to a particular plan. Neither its author nor the lead can sign it off.
 namespace brain
 
-pub fn World.quest_bot_default(w: World, workspace: str) -> str {
-    for m in w.menu_models(workspace) { if m.provider == .Claude && m.id == "opus" { return m.key.clone() } }
-    ""
-}
-
-/// The server must actually offer the alternative. Respect the workspace's configured fallback first.
-pub fn World.quest_alternative(w: World, t: Thread, host: Host) -> Option<(wire.Provider,str)> needs { std.sys.Clock } {
-    let chosen = w.free_model(t.workspace, t.provider) ?? ""
-    let menu = w.menu_models(t.workspace)
-    for prefer in [true,false] {
-        for m in menu {
-            if (prefer && m.key != chosen) || m.provider == t.provider { continue }
-            if !w.offers_on(host,t.workspace).any({ o => o.provider == m.provider && o.signed_in && o.models.contains(m.id) }) { continue }
-            if w.all_used_up(t.workspace,m.provider,m.id).is_none() { return .Some((m.provider.clone(),m.id.clone())) }
-        }
-    }
-    .None
-}
-
 /// Heartbeats can be several seconds behind a burst of new assignments.
 pub fn World.quest_load(w: World, host: str, placing: bool = false) -> u64 {
     let active: u64 = 0

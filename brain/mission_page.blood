@@ -98,8 +98,6 @@ priv fn World.missions_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let places: Vec<(str, str)> = [("", "No project")]
     w.projects.rows.for_each({ id, p => if !p.archived && p.workspace == q.workspace { places.push((id.clone(), p.name.clone())) } })
     select(mut h, "missions.project", "project", "Project", places, "")
-    w.model_menu(mut h, ModelMenu { control: "missions.model", workspace: q.workspace.clone(), missing: true })
-    w.model_menu(mut h, ModelMenu { control: "missions.checker", name: "checker", label: "Checked by", workspace: q.workspace.clone(), none: "Other model checks" })
     h.raw("<span class=\"grow\"></span>")
     kit.button(mut h, "missions.start", "Start", "send", .Main, .Submit)
     kit.end(mut h)
@@ -278,7 +276,7 @@ priv fn World.one_mission_page(w: World, q: Req) -> Option<Page> needs { std.sys
     kit.end(mut h)
     // Dialogs are outside of the parts that change, so nothing disappears while somebody writes.
     kit.dialog(mut h, "add-task", "Add task")
-    w.task_form(mut h, m, "newtask", "/m/$id/add", EditTask {}, "", "", "Add task")
+    w.task_form(mut h, m, "newtask", "/m/$id/add", EditTask {}, "", "Add task")
     kit.end(mut h)
     kit.dialog(mut h, "edit-mission", "Edit quest")
     kit.form(mut h, "mission.edit", "/m/$id/edit", EditMission { title: m.title.clone(), outcome: if m.outcome.is_empty() { m.goal.clone() } else { m.outcome.clone() } }, "Save")
@@ -644,8 +642,8 @@ priv fn World.draw_need(w: World, mut h: http.HtmlBuf, t: Task, url: str) {
     kit.end(mut h)
 }
 
-/// Owner and model as inputs. The other fields come from the struct.
-priv fn World.task_form(w: World, mut h: http.HtmlBuf, m: Mission, control: str, url: str, value: EditTask, who: str, model: str, submit: str) {
+/// The lead chooses the model. The owner can describe or reassign the work.
+priv fn World.task_form(w: World, mut h: http.HtmlBuf, m: Mission, control: str, url: str, value: EditTask, who: str, submit: str) {
     kit.open(mut h, "form", [("class", "form"), ("id", "form-$control"), ("data-on:submit__prevent", "@post('$url', {contentType: 'form'})")])
     for f in EditTask.fields(value) { kit.input(mut h, control, f) }
     let owners: Vec<(str, str)> = [("", "A worker"), ("you", "You")]
@@ -653,8 +651,6 @@ priv fn World.task_form(w: World, mut h: http.HtmlBuf, m: Mission, control: str,
     w.bots.rows.for_each({ id, b => if !b.archived && b.workspace == m.workspace { owners.push((id.clone(), "${b.name} (bot)")) } })
     h.raw("<label class=\"field\"><span class=\"label\">Who</span>")
     select(mut h, "$control.who", "who", "Who", owners, who)
-    h.raw("</label><label class=\"field\"><span class=\"label\">Model</span>")
-    w.model_menu(mut h, ModelMenu { control: "$control.model", workspace: m.workspace.clone(), chosen: model.clone(), none: "The same as the owner" })
     h.raw("</label>")
     kit.div(mut h, "form-foot")
     kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id(control))], "")
@@ -667,7 +663,7 @@ priv fn World.task_dialogs(w: World, mut h: http.HtmlBuf, m: Mission, t: Task) {
     let url = "/m/${m.id}/task/${t.id}"
     let who = if t.person { "you" } else if !t.agent.is_empty() { t.agent.clone() } else { t.bot.clone() }
     kit.dialog(mut h, "edit-task", "Edit task ${t.n}")
-    w.task_form(mut h, m, "edittask", "$url/edit", EditTask { repositories: w.work_repos(t), title: t.title.clone(), detail: t.detail.clone(), done_when: t.done_when.clone(), after: after_text(t, w.tasks_of(m.id)) }, who, t.model, "Save")
+    w.task_form(mut h, m, "edittask", "$url/edit", EditTask { repositories: w.work_repos(t), title: t.title.clone(), detail: t.detail.clone(), done_when: t.done_when.clone(), after: after_text(t, w.tasks_of(m.id)) }, who, "Save")
     kit.end(mut h)
     kit.dialog(mut h, "drop-task", "Drop task ${t.n}")
     kit.form(mut h, "droptask", "$url/drop", Reason {}, "Drop")
@@ -710,13 +706,10 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
     if id.is_empty() {
         if q.field("goal").trim().is_empty() { return .Say("Write what should happen first.") }
-        let unsigned = unsigned_choice(q.field("model"))
-        if !unsigned.is_empty() { return .Say(unsigned) }
         if !w.fits(q, q.field("bot"), q.field("project"), q.field("playbook")) { return .Missing }
         let made = w.start_mission(q.user, NewMission {
             workspace: q.workspace.clone(),
             goal: q.field("goal").trim(), bot: q.field("bot"), project: q.field("project"), playbook: q.field("playbook"),
-            model: q.field("model"), checker: q.field("checker"),
         })
         // Started in the right panel: the page stays, and the panel shows the new mission.
         let back = q.field("back")
@@ -800,7 +793,6 @@ priv fn World.save_task(mut w: World, m: Mission, old: Option<Task>, q: Req) -> 
     row.repositories = match w.work_projects(m.workspace, form.repositories) { .Ok(ids) => ids.clone(), .Err(e) => return .Wrong { form: name, message: e.clone() } }
     row.detail = form.detail.clone()
     row.done_when = form.done_when.clone()
-    row.model = q.field("model")
     if w.read_who(m, q.field("who"), mut row) is .Err(why) { return .Wrong { form: name, message: why.clone() } }
     row.after = match w.read_after(m.id, form.after.split(",")) { .Ok(l) => l.clone(), .Err(why) => return .Wrong { form: name, message: why.clone() } }
     if old is .Some(t) {
