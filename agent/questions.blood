@@ -33,6 +33,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         }
         .Run { command, seconds } => std.json.encode(run_command(setup, stopping, f.path, command, seconds)?)
         .Search { text } => std.json.encode(search(setup, f, text)?)
+        .Paths => std.json.encode(all_paths(setup, f))
         .Skill { folder, .. } => own_skill(f, folder)?
         .Keep { files, message } => keep_notes(setup, f, files, message)?
         .Files { work } => file_work(setup, place, f.path, work)?
@@ -308,6 +309,21 @@ priv fn search(setup: Setup, f: Folder, text: str) -> Vec<wire.Hit> needs { std.
         let part = line.split("\0")
         if part.len() < 3 { continue }
         out.push(wire.Hit { path: part[0].clone(), line: std.num.parse_u64(part[1]) ?? 0, text: clip(part[2], 300) })
+    }
+    out
+}
+
+priv const PATHS: u64 = 20_000
+
+priv fn all_paths(setup: Setup, f: Folder) -> Vec<str> needs { std.sys.Process, std.sys.Fs } {
+    let out: Vec<str> = []
+    if f.base.is_empty() {
+        walk(f.path, "", mut out)
+        return out
+    }
+    for p in (git(setup, f.path, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]) ?? "").split("\0") {
+        if out.len() >= PATHS { break }
+        if !p.is_empty() { out.push(p.clone()) }
     }
     out
 }

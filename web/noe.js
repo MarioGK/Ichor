@@ -25,7 +25,7 @@ document.addEventListener('toggle', async e => {
 const byId = id => document.getElementById(id)
 const PANEL_WORDS = ['panel', 'mode', 'path', 'mission', 'file', 'line']
 const SCROLLERS = ['#main .scroll', '#panel .panel-body']
-const features = { main: [follow, compose, terminals, settings], panel: [terminals] }
+const features = { main: [follow, terminals, settings], panel: [terminals] }
 const ending = { main: [], panel: [] }
 window.noe = { features, visit: to => { ahead = null; return visit(to) } }
 
@@ -325,45 +325,6 @@ function terminals(root, later) {
   }
 }
 
-// Keep only the text draft on this device. Files are in files.js.
-function compose(root, later) {
-  const composer = root.querySelector('#composer')
-  if (!composer) return
-  const area = composer.querySelector('textarea'), images = composer.querySelector('#images')
-  const key = composer.dataset.draft
-  area.value = localStorage.getItem(key) || area.value
-  let folder
-  const mention = () => area.value.slice(0, area.selectionStart).match(/(?:^|\s)@([^\s]*)$/)?.[1]
-  function filterFiles() {
-    const prefix = mention()
-    for (const b of composer.querySelectorAll('[data-path]')) b.hidden = prefix == null || !b.dataset.path.startsWith(prefix)
-  }
-  area.oninput = () => {
-    localStorage.setItem(key, area.value)
-    const prefix = mention()
-    const path = prefix?.slice(0, prefix.lastIndexOf('/') + 1)
-    if (path != null && folder !== path) composer.querySelector('#mention')?.dispatchEvent(new CustomEvent('mention', {detail:path}))
-    folder = path
-    filterFiles()
-  }
-  const names = new MutationObserver(filterFiles)
-  names.observe(composer.querySelector('#mentions'), {childList:true})
-  later.push(() => names.disconnect())
-  composer.onclick = e => {
-    const path = e.target.closest('[data-path]')?.dataset.path
-    const prefix = mention()
-    if (!path || prefix == null) return
-    area.setRangeText(path + (path.endsWith('/') ? '' : ' '), area.selectionStart - prefix.length, area.selectionStart, 'end')
-    area.focus()
-    area.oninput()
-  }
-  composer.addEventListener('sent', () => {
-    localStorage.removeItem(key)
-    area.value = ''
-    images.replaceChildren()
-    filterFiles()
-  })
-}
 
 // The patch can refresh while review notes are being written.
 document.addEventListener('click', e => {

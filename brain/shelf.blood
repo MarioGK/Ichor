@@ -352,33 +352,6 @@ pub fn World.draw_answer(w: World, mut h: http.HtmlBuf, i: Item) {
     kit.markdown_files(mut h, i.text, if here { kit.FileLinks { page: s.page("view", ""), raw: s.raw("") } } else { kit.FileLinks {} })
 }
 
-/// Names for `@` in the composer. This goes through the page of the thread like every other part of it.
-pub fn World.files_act(mut w: World, q: Req) -> Reply needs { Change } {
-    let id = q.at(1)
-    let path = q.asked("path")
-    let .Some(s) = w.spot_of(Shelf { kind: "t", id: id.clone() }, path) else { return .Missing }
-    if q.asked("mode") != "mention" { return .Missing }
-    w.look(s.host, s.place.clone(), .List { path: path.clone() }, "file:$id:mention:$path")
-    .Done
-}
-
-pub fn World.draw_file(w: World, part: str) -> Option<Drawn> {
-    let a = w.seen.get_view(part)?
-    let id = part.split(":").get_cloned(1)?
-    let start = "file:$id:mention:"
-    if !part.starts_with(start) { return .None }
-    let path = part[start.len()..part.len()].clone()
-    let h = http.HtmlBuf.new()
-    kit.open(mut h, "div", [("id", "mentions"), ("class", "stack")])
-    if !a.error.is_empty() { kit.say(mut h, "wrong", a.error) }
-    for f in std.json.decode<Vec<wire.Entry>>(a.text) ?? [] {
-        let full = joined(path, f.name)
-        kit.elem(mut h, "button", [("type", "button"), ("class", "item"), ("data-c", "composer.file"), ("data-path", if f.folder { "$full/" } else { full.clone() })], f.name)
-    }
-    kit.end(mut h)
-    .Some(Drawn { topic: "thread:$id", html: h.finish() })
-}
-
 // The settings
 
 @derive(kit.Form)

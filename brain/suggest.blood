@@ -1,0 +1,273 @@
+/// What the composer offers after `@`, `/`, `$`, `#` and `:`. The page sends the sign and the word after it, and gets the
+/// whole list as HTML, so everything that is known about names stays here. See `web/composer.js`.
+///
+/// Another package joins with a group of its own in `World.suggestions`.
+namespace brain
+
+/// One line of the list. Exactly one of `chip`, `text` and `run` says what a choice does: it adds a chip, puts text into
+/// the message, or runs a command of the page.
+pub struct Offered {
+    pub control: str = "composer.pick",
+    pub sign: str,
+    pub name: str,
+    pub about: str = "",
+    /// Kind and value of the chip. Its label is the name.
+    pub chip: Option<(str, str)> = Option.None,
+    pub text: str = "",
+    pub run: str = "",
+}
+
+pub struct OfferGroup { pub name: str, pub list: Vec<Offered> = [], pub note: str = "" }
+
+/// Who asks: the composer of a thread, or of a new one with this bot and project.
+pub struct Asking { pub thread: Option<Thread>, pub workspace: str, pub bot: str, pub project: str, pub user: str }
+
+priv const FOUND_EACH: u64 = 12
+priv const PATHS_OLD_MS: u64 = 10_000
+
+/// `POST /composer/<what>`.
+pub fn World.composer_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let who = Asking { thread: w.threads.rows.get_cloned(q.field("thread")), workspace: q.workspace.clone(), bot: q.field("bot"), project: q.field("project"), user: q.user.clone() }
+    if who.thread is .Some(t) { if t.workspace != q.workspace { return .Missing } }
+    match q.at(1) {
+        "suggest" => .Draw(draw_suggestions(w.suggestions(who, q.field("sign"), short(q.field("word"), 200), q.field("start") == "1")).into_str())
+        "chip" => w.chip_act(q)
+        "title" => .Data(std.json.encode(match w.threads.find(q.field("id")) { .Some(t) => if t.workspace == q.workspace { t.title.clone() } else { "" }, .None => "" }))
+        _ => .Missing
+    }
+}
+
+priv fn World.suggestions(mut w: World, who: Asking, sign: str, word: str, start: bool) -> Vec<OfferGroup> needs { Change } {
+    let term = plain_text(word)
+    match sign {
+        "@" => [w.offer_bots(who, term), w.offer_files(who, term), w.offer_threads(who, term), w.offer_projects(who, term), w.offer_models(who, term), w.offer_servers(term)]
+        "$" => [w.offer_skills(who, term, false)]
+        "/" => [w.offer_commands(who, term, start), w.offer_skills(who, term, true)]
+        _ => []
+    }
+}
+
+/// How well a name fits: 0 not at all, and more is better. `term` and `name` are plain text.
+pub fn fits_word(name: str, term: str) -> u64 {
+    if term.is_empty() { return 1 }
+    if name == term { return 9 }
+    if name.starts_with(term) { return 8 }
+    let at = name.find(term) catch { NotFound => {
+        for part in term.split(" ") { if !name.contains(part) { return 0 } }
+        return 2
+    } }
+    let before = name.byte(at - 1)
+    if before == ' ' || before == '-' || before == '_' || before == '/' || before == '.' { 6 } else { 4 }
+}
+
+/// The best ones first, and equal ones in the order in which they came.
+pub fn best_offers(move found: Vec<(u64, Offered)>, most: u64) -> Vec<Offered> {
+    let out: Vec<Offered> = []
+    let score: u64 = 10
+    while score > 0 && out.len() < most {
+        for f in found { if f.0 == score && out.len() < most { out.push(f.1.clone()) } }
+        score -= 1
+    }
+    out
+}
+
+priv fn World.offer_bots(w: World, who: Asking, term: str) -> OfferGroup {
+    let found: Vec<(u64, Offered)> = []
+    let id = ""
+    let own = ""
+    if who.thread is .Some(t) {
+        id = t.id.clone()
+        if t.agent.is_empty() { own = t.bot.clone() }
+    }
+    if w.is_room(id) { if "all".starts_with(term) { found.push((8, Offered { control: "composer.mention", sign: "users/pink", name: "all", about: "Everybody in the room", text: "@all " })) } }
+    for b in w.bots_near(id, who.workspace) {
+        if b == own { continue }
+        let .Some(x) = w.bots.find(b) else { continue }
+        if plain_text(x.name).starts_with(term) { found.push((8, Offered { control: "composer.mention", sign: "bot/violet", name: x.name.clone(), about: short(one_line(x.purpose), 80), text: "@${x.name} " })) }
+    }
+    OfferGroup { name: "Bots", list: best_offers(move found, FOUND_EACH) }
+}
+
+/// Files and folders of the whole workspace of the thread. The server sends all names at once and the search happens here.
+priv fn World.offer_files(mut w: World, who: Asking, term: str) -> OfferGroup needs { Change } {
+    let out = OfferGroup { name: "Files" }
+    let .Some(t) = who.thread else { return out }
+    let .Some(s) = w.spot_of(Shelf { kind: "t", id: t.id.clone() }, "") else { return out }
+    let part = "paths:${t.id}"
+    let known = w.seen.get_cloned(part)
+    let old = match known { .Some(a) => a.at + PATHS_OLD_MS < now(), .None => true }
+    let asked = false
+    w.looks.for_each({ _, l => if l.part == part { asked = true } })
+    if old && !asked { w.look(s.host, s.place.clone(), .Paths, part) }
+    let .Some(a) = known else {
+        out.note = "Loading files…"
+        return out
+    }
+    if !a.error.is_empty() {
+        out.note = a.error.clone()
+        return out
+    }
+    let paths = std.json.decode<Vec<str>>(a.text) ?? []
+    let found: Vec<(u64, Offered)> = []
+    let folders: Set<str> = Set.new()
+    for p in paths {
+        let folder = std.path.parent(p) ?? ""
+        while !folder.is_empty() && !folders.contains(folder) {
+            let _ = folders.insert(folder.clone())
+            folder = std.path.parent(folder) ?? ""
+        }
+    }
+    for p in folders.items_view() {
+        let fit = fits_path(p, term)
+        if fit > 0 { found.push((fit, Offered { control: "composer.file", sign: "folder/teal", name: file_name_of(p), about: p.clone(), chip: .Some(("folder", p.clone())) })) }
+    }
+    for p in paths {
+        let fit = fits_path(p, term)
+        if fit > 0 { found.push((fit, Offered { control: "composer.file", sign: kit.file_sign(p), name: file_name_of(p), about: p.clone(), chip: .Some(("file", p.clone())) })) }
+    }
+    out.list = best_offers(move found, FOUND_EACH)
+    out
+}
+
+/// The name of a file counts more than its folder.
+priv fn fits_path(path: str, term: str) -> u64 {
+    if term.is_empty() { return if path.contains("/") { 0 } else { 1 } }
+    let whole = plain_text(path)
+    let name = fits_word(file_name_of(whole), term)
+    if name > 1 { return name }
+    let at = fits_word(whole, term)
+    if at > 3 { 3 } else { at }
+}
+
+priv fn World.offer_threads(w: World, who: Asking, term: str) -> OfferGroup {
+    let list: Vec<Thread> = []
+    let own = match who.thread { .Some(t) => t.id.clone(), .None => "" }
+    w.threads.rows.for_each({ id, t => if id != own && t.workspace == who.workspace && t.room.is_empty() && t.task.is_empty() && fits_word(plain_text(t.title), term) > 0 { list.push(t.clone()) } })
+    list.sort_by({ a, b => if b.updated > a.updated { .Greater } else if b.updated < a.updated { .Less } else { .Equal } })
+    let out = OfferGroup { name: "Threads" }
+    for t in list {
+        if out.list.len() >= (if term.is_empty() { 5 } else { FOUND_EACH }) { break }
+        let place = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" }
+        out.list.push(Offered { sign: "chat/blue", name: t.title.clone(), about: if t.settled { if place.is_empty() { "Settled" } else { "$place, settled" } } else { place }, chip: .Some(("thread", t.id.clone())) })
+    }
+    out
+}
+
+priv fn World.offer_projects(w: World, who: Asking, term: str) -> OfferGroup {
+    let found: Vec<(u64, Offered)> = []
+    for p in w.projects.rows.values() {
+        if p.archived || p.workspace != who.workspace { continue }
+        let fit = fits_word(plain_text(p.name), term)
+        if fit > 0 { found.push((fit, Offered { sign: "folder/teal", name: p.name.clone(), about: p.url.clone(), chip: .Some(("project", p.id.clone())) })) }
+    }
+    OfferGroup { name: "Projects", list: best_offers(move found, FOUND_EACH) }
+}
+
+/// `opus`, `claude` and `opus:opencode` all find a model. Without a word there are too many to list.
+priv fn World.offer_models(w: World, who: Asking, term: str) -> OfferGroup {
+    let out = OfferGroup { name: "Models" }
+    if term.is_empty() { return out }
+    let cut = term.find(":") ?? term.len()
+    let name = term[0..cut].clone()
+    let from = if cut < term.len() { term[cut + 1..term.len()].clone() } else { "" }
+    let found: Vec<(u64, Offered)> = []
+    for m in w.all_models(who.workspace) {
+        if !m.on || m.servers == 0 { continue }
+        let provider = name_of(m.provider)
+        if !from.is_empty() && !provider.starts_with(from) { continue }
+        let fit = std.num.max(fits_word(plain_text(m.id), name), fits_word(plain_text(m.name), name))
+        if fit == 0 && cut == term.len() { fit = if provider.starts_with(name) { 3 } else { 0 } }
+        if fit > 0 { found.push((fit, Offered { sign: "spark/violet", name: m.name.clone(), about: provider, chip: .Some(("model", m.key.clone())) })) }
+    }
+    out.list = best_offers(move found, 8)
+    out
+}
+
+priv fn World.offer_servers(w: World, term: str) -> OfferGroup needs { std.sys.Clock } {
+    let found: Vec<(u64, Offered)> = []
+    if !term.is_empty() {
+        for h in w.hosts.rows.values() {
+            let fit = fits_word(plain_text(h.name), term)
+            if fit > 0 { found.push((fit, Offered { sign: "server/sky", name: h.name.clone(), about: if w.online(h.id) { "Connected" } else { "Not connected" }, chip: .Some(("server", h.id.clone())) })) }
+        }
+    }
+    OfferGroup { name: "Servers", list: best_offers(move found, FOUND_EACH) }
+}
+
+/// The skills that the thread has. In the `/` menu they are called `skill:name`.
+priv fn World.offer_skills(w: World, who: Asking, term: str, slash: bool) -> OfferGroup {
+    let out = OfferGroup { name: "Skills" }
+    if slash && w.pref(.Person(who.user.clone()), "composer.skills") == "off" { return out }
+    let t = who.thread ?? Thread { id: "", workspace: who.workspace.clone(), bot: who.bot.clone(), project: who.project.clone() }
+    let word = if term.starts_with("skill:") { term[6..term.len()].clone() } else { term.clone() }
+    let found: Vec<(u64, Offered)> = []
+    for r in w.skills_for(t) {
+        let .Some(s) = w.skills.find(r.id) else { continue }
+        let fit = fits_word(plain_text(s.name), word)
+        if fit == 0 && plain_text(s.about).contains(word) { fit = 1 }
+        let scope = if s.wide { "Everywhere" } else { "For some" }
+        if fit > 0 { found.push((fit, Offered { sign: "book/pink", name: s.name.clone(), about: "$scope · ${short(one_line(s.about), 90)}", chip: .Some(("skill", s.name.clone())) })) }
+    }
+    out.list = best_offers(move found, FOUND_EACH)
+    if !slash && out.list.is_empty() { out.note = if term.is_empty() { "This thread has no skills yet. Settings, Skills adds some." } else { "" } }
+    out
+}
+
+/// The commands of Noe: the word, its sign, what it does, whether it works in the middle of a message, and whether it needs
+/// a thread that exists.
+pub fn slash_commands() -> Vec<(str, str, str, bool, bool)> {
+    [
+        ("model", "spark/violet", "Choose the model", true, false),
+        ("fork", "fork/blue", "Go on in a new thread with this conversation", false, true),
+    ]
+}
+
+/// Names count more than descriptions.
+priv fn World.offer_commands(w: World, who: Asking, term: str, start: bool) -> OfferGroup {
+    let found: Vec<(u64, Offered)> = []
+    let room = match who.thread { .Some(t) => w.is_room(t.id), .None => false }
+    for c in slash_commands() {
+        if (!start && !c.3) || (c.4 && who.thread is .None) || room { continue }
+        let fit = fits_word(c.0, term)
+        if fit == 0 && plain_text(c.2).contains(term) { fit = 1 }
+        if fit > 0 { found.push((fit, Offered { control: "composer.command", sign: c.1.clone(), name: "/${c.0}", about: c.2.clone(), run: c.0.clone() })) }
+    }
+    OfferGroup { name: "Commands", list: best_offers(move found, 30) }
+}
+
+priv fn draw_suggestions(groups: Vec<OfferGroup>) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "suggest-list"), ("role", "listbox"), ("aria-label", "Suggestions")])
+    let n: u64 = 0
+    let waits = false
+    for g in groups {
+        if g.list.is_empty() && g.note.is_empty() { continue }
+        kit.open(mut h, "div", [("role", "group"), ("aria-label", g.name.clone())])
+        kit.elem(mut h, "div", [("class", "suggest-title"), ("aria-hidden", "true")], g.name)
+        for o in g.list {
+            let a: Vec<(str, str)> = [("role", "option"), ("id", "suggest-$n"), ("class", "item"), ("aria-selected", "false"), ("data-c", o.control.clone()), ("title", o.about.clone())]
+            if o.chip is .Some(c) {
+                a.push(("data-kind", c.0.clone()))
+                a.push(("data-value", c.1.clone()))
+                a.push(("data-label", o.name.clone()))
+            }
+            if !o.text.is_empty() { a.push(("data-put", o.text.clone())) }
+            if !o.run.is_empty() { a.push(("data-run", o.run.clone())) }
+            kit.open(mut h, "div", a)
+            kit.icon(mut h, o.sign)
+            kit.elem(mut h, "span", [("class", "name")], o.name)
+            kit.elem(mut h, "span", [("class", "about muted small")], o.about)
+            kit.close(mut h, "div")
+            n += 1
+        }
+        if !g.note.is_empty() {
+            if g.note == "Loading files…" { waits = true }
+            kit.say(mut h, "suggest-note muted small", g.note)
+        }
+        kit.end(mut h)
+    }
+    if n == 0 && !waits { kit.say(mut h, "suggest-note muted small", "Nothing fits.") }
+    if waits { h.raw("<i hidden data-again></i>") }
+    kit.end(mut h)
+    h.finish()
+}

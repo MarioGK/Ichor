@@ -100,7 +100,7 @@
       const now = document.activeElement
       if (now && now !== document.body && !box.contains(now) && now !== before) return
       if (document.querySelector(':popover-open')) return
-      const composer = document.querySelector('#main #composer textarea')
+      const composer = document.querySelector('#main #composer [name=text]')
       ;(composer?.checkVisibility() && matchMedia('(pointer: fine)').matches ? composer : before?.isConnected ? before : null)?.focus({ preventScroll: true })
     })
     box.addEventListener('keydown', async e => {

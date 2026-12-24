@@ -759,8 +759,11 @@ priv fn Browser.key(mut b: Browser, name: str) needs { Drive } fails { Fault } {
         _ => {
             if key.len() != 1 && place.is_empty() { fail Fault.Wrong("there is no key $key") }
             let upper = std.text.upper(key)
-            let digit = key.len() == 1 && key.byte(0) >= '0' && key.byte(0) <= '9'
-            (if digit { "Digit$key" } else { "Key$upper" }, if key.len() == 1 { upper.byte(0).to_u64() } else { 0 }, key.clone())
+            let b = upper.byte(0)
+            let digit = key.len() == 1 && b >= '0' && b <= '9'
+            // The numbers of other signs belong to other keys.
+            let letter = key.len() != 1 || (b >= 'A' && b <= 'Z') || b == ' '
+            (if digit { "Digit$key" } else if letter { "Key$upper" } else { "" }, if key.len() == 1 && (digit || letter) { b.to_u64() } else { 0 }, key.clone())
         }
     }
     if !place.is_empty() { code = place.clone() }

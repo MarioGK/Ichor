@@ -218,33 +218,6 @@ priv fn room_form(mut h: http.HtmlBuf, url: str) {
     kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('$url', {contentType: 'form'})")])
 }
 
-/// What the composer offers after an @. `rooms.js` shows those that fit.
-pub fn World.mention_bots(w: World, mut h: http.HtmlBuf, thread: str, project: str, shown: str) {
-    // On Home there is neither a thread nor a project yet.
-    let workspace = shown.clone()
-    if w.projects.find(project) is .Some(p) { workspace = p.workspace.clone() }
-    let own = ""
-    if w.threads.find(thread) is .Some(t) {
-        workspace = t.workspace.clone()
-        if t.agent.is_empty() { own = t.bot.clone() }
-    }
-    kit.open(mut h, "div", [("id", "mention-bots")])
-    if w.is_room(thread) { room_mention(mut h, "all", "Everybody in the room") }
-    for id in w.bots_near(thread, workspace) {
-        if id == own { continue }
-        if w.bots.find(id) is .Some(b) { room_mention(mut h, b.name, short(one_line(b.purpose), 80)) }
-    }
-    kit.end(mut h)
-}
-
-priv fn room_mention(mut h: http.HtmlBuf, name: str, about: str) {
-    kit.open(mut h, "button", [("type", "button"), ("class", "item"), ("data-c", "composer.mention"), ("data-bot", name.clone()), ("hidden", "")])
-    kit.icon(mut h, "bot")
-    kit.elem(mut h, "span", [], name)
-    kit.elem(mut h, "span", [("class", "muted small about")], about)
-    kit.close(mut h, "button")
-}
-
 // The timeline.
 
 /// The answer of a bot: its turn in the hidden conversation, with its name on top.

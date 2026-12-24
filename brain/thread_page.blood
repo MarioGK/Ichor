@@ -24,25 +24,26 @@ priv fn World.composer(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: 
 
 pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: str, project: str) {
     kit.open(mut h, "form", [
-        ("class", "composer"), ("data-draft", "draft:$thread:$project"), ("id", "composer"),
-        ("data-on:submit__prevent", "@post('$url', {contentType: 'form'})"),
+        ("class", "composer"), ("data-draft", "draft:$thread:$project"), ("id", "composer"), ("data-thread", thread.clone()), ("data-post", url.clone()),
     ])
+    h.raw("<div id=\"composer-notes\"></div>")
     let hint = if thread.is_empty() { "Describe the work, or ask something" } else { "Write a message" }
     kit.elem(mut h, "textarea", [
-        ("name", "text"), ("data-c", "composer.text"), ("rows", "2"), ("placeholder", hint.clone()), ("aria-label", hint), ("required", ""), ("autofocus", ""),
-        ("data-on:keydown", "evt.key === 'Enter' && !evt.shiftKey && !evt.isComposing && matchMedia('(pointer: fine)').matches && (evt.preventDefault(), evt.target.form.requestSubmit())"),
+        ("name", "text"), ("data-c", "composer.text"), ("rows", "2"), ("placeholder", hint.clone()), ("aria-label", hint), ("autofocus", ""),
     ], w.draft_of(thread))
+    h.raw("<div id=\"suggest\" class=\"suggest\" popover=\"manual\"></div>")
+    chip_signs(mut h)
     hidden(mut h, "way", "")
+    hidden(mut h, "chips", "")
     // The thread of a room has no folder and no model of its own.
     let room = w.is_room(thread)
-    w.mention_bots(mut h, thread, project, q.workspace)
     w.draw_draft_files(mut h, thread)
     // A project and a thread belong to a workspace, whatever the browser looked at before.
     let workspace = q.workspace.clone()
     if w.projects.find(project) is .Some(p) { workspace = p.workspace.clone() }
     if w.threads.find(thread) is .Some(t) { workspace = t.workspace.clone() }
     if !room { w.sign_in_notes(mut h, workspace) }
-    image_controls(mut h, if room { "" } else { thread })
+    image_controls(mut h)
     if !project.is_empty() { hidden(mut h, "project", project) } else if thread.is_empty() {
         let who: Vec<(str, str)> = [("", "No bot")]
         for b in w.bots.rows.values() { if !b.archived && b.workspace == workspace { who.push((b.id.clone(), b.name.clone())) } }
@@ -62,7 +63,7 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
         w.model_menu(mut h, ModelMenu { control: "composer.model", workspace: workspace.clone(), chosen: model.clone(), missing: true })
         w.effort_menu(mut h, "composer.effort", workspace, model, effort, "Effort")
     }
-    h.raw("<span class=\"grow\"></span>")
+    h.raw("<span id=\"composer-extra\"></span><span class=\"grow\"></span>")
     kit.button(mut h, "composer.send", "Send", "send", .Main, .Submit)
     kit.end(mut h)
     kit.close(mut h, "form")
@@ -244,6 +245,7 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
     w.show_images(mut h, i)
     match i.kind {
         .Text | .Plan if i.author == .Model => w.draw_answer(mut h, i)
+        .Text if i.author == .Person => w.draw_words(mut h, w.workspace_of_thread(i.thread) ?? "", i.text)
         .Text | .Notice | .Failure | .Plan => kit.markdown(mut h, i.text)
         .Thinking => kit.thought(mut h, "item", i.text, true)
         .Command => kit.command(mut h, "item", if i.input.is_empty() { i.tool } else { i.input }, i.output, if !i.done { .None } else if i.failed { .Some(1) } else { .Some(0) })
@@ -270,6 +272,10 @@ pub fn World.name_from(w: World, id: str) -> str {
 
 pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
     let text = q.field("text")
+    if q.at(1).is_empty() || q.at(2) == "say" {
+        let wrong = w.take_chips(q)
+        if !wrong.is_empty() { return .Say(wrong) }
+    }
     let unsigned = unsigned_choice(q.field("model"))
     if !unsigned.is_empty() { return .Say(unsigned) }
     if q.at(1).is_empty() {

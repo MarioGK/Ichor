@@ -43,7 +43,7 @@ function noeProblem(e) {
 // --- Files of a message ---
 
 function noeComposer(composer) {
-  const area = composer.querySelector('textarea[name=text]'), chips = composer.querySelector('#images')
+  const area = composer.querySelector('[name=text]'), chips = composer.querySelector('#images')
   const pasted = composer.querySelector('#pasted'), pastedText = composer.querySelector('#pasted-text')
   let sending = false, open = null
 

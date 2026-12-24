@@ -1,7 +1,190 @@
-/// The composer.
+/// The composer: live Markdown, chips, the lists after a sign, drafts and everything around sending. The first half needs
+/// no model: the worker is paused, so every message waits.
 namespace journey
 
 pub fn composer_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
+    composer_writes(mut b)?
+    composer_lists(mut b)?
+    composer_code(mut b)?
+    composer_undo(mut b, w)?
+    composer_thread(mut b, w)?
+}
+
+/// Types keys one by one, as a person does.
+priv fn composer_type(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    for c in text.chars() {
+        let one = std.text.from_scalar(c)
+        if one == "\n" { b.press("Shift+Enter")? } else { b.press(one)? }
+    }
+}
+
+priv fn composer_is(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    b.wait_for("the composer has ${std.json.encode(text)} and not ${std.json.encode(b.value("composer.text")?)}", "document.querySelector('[data-c=\"composer.text\"]').value === ${std.json.encode(text)}")?
+}
+
+priv fn composer_clear(mut b: Browser) needs { Drive } fails { Fault } { b.fill("composer.text", "")? }
+
+/// Puts the caret, or a selection, at places of the text.
+priv fn composer_caret(mut b: Browser, from: u64, to: u64) needs { Drive } fails { Fault } {
+    b.wait_for("the caret moved", "(e => { e.focus(); e.setSelectionRange($from, $to); return e.selectionStart === $from && e.selectionEnd === $to })(document.querySelector('[data-c=\"composer.text\"]'))")?
+}
+
+priv fn composer_writes(mut b: Browser) needs { Drive } fails { Fault } {
+    b.step("Markdown looks like what it means while it is typed")?
+    composer_clear(mut b)?
+    let text = "# Plan\nA **bold** and *slanted* word, ~~gone~~ and `code`, see [the page](https://example.com).\n> said\n---\n- one\nlast"
+    composer_type(mut b, "# Plan\nA **bold**")?
+    b.wait_for("the marks show while the caret is in the bold word", "document.querySelector('noe-editor .b.on .mk')?.checkVisibility()")?
+    composer_type(mut b, " x")?
+    b.wait_for("the marks are gone outside of it", "!document.querySelector('noe-editor .b .mk').checkVisibility() && getComputedStyle(document.querySelector('noe-editor .b')).fontWeight === '700'")?
+    b.fill("composer.text", text)?
+    b.wait_for("every kind of text has its look", """
+        (q => getComputedStyle(q('.i')).fontStyle === 'italic' && getComputedStyle(q('.s')).textDecorationLine === 'line-through' && getComputedStyle(q('.code-in')).fontFamily.includes('ono')
+          && parseFloat(getComputedStyle(q('.h1')).fontSize) > 17 && q('.link').innerText === 'the page' && q('.quoted') && q('.rule') && !q('.h1 .mk').checkVisibility() && q('.dash'))(s => document.querySelector('noe-editor ' + s))
+        """)?
+    composer_is(mut b, text)?
+    b.look("composer-rich")?
+
+    b.step("Wrap the selected text in marks and take them away")?
+    b.fill("composer.text", "make it strong")?
+    composer_caret(mut b, 8, 14)?
+    b.press("Control+b")?
+    composer_is(mut b, "make it **strong**")?
+    b.press("Control+b")?
+    composer_is(mut b, "make it strong")?
+    b.press("Control+i")?
+    composer_is(mut b, "make it *strong*")?
+    b.press("Control+i")?
+    composer_is(mut b, "make it strong")?
+    b.press("`")?
+    composer_is(mut b, "make it `strong`")?
+    b.press("Control+e")?
+    composer_is(mut b, "make it strong")?
+    b.proves("t3.composer.format-shortcuts")
+}
+
+priv fn composer_lists(mut b: Browser) needs { Drive } fails { Fault } {
+    b.step("Lists and quotes continue themselves")?
+    composer_clear(mut b)?
+    composer_type(mut b, "1. one\ntwo\nthree")?
+    composer_is(mut b, "1. one\n2. two\n3. three")?
+    composer_caret(mut b, 6, 6)?
+    composer_type(mut b, "\nnew")?
+    composer_is(mut b, "1. one\n2. new\n3. two\n4. three")?
+    b.press("Tab")?
+    composer_is(mut b, "1. one\n   1. new\n2. two\n3. three")?
+    b.press("Shift+Tab")?
+    composer_is(mut b, "1. one\n2. new\n3. two\n4. three")?
+    composer_clear(mut b)?
+    composer_type(mut b, "- a\n\nb")?
+    composer_is(mut b, "- a\nb")?
+    composer_clear(mut b)?
+    composer_type(mut b, "> said\nmore\n\nout")?
+    composer_is(mut b, "> said\n> more\nout")?
+    b.proves("t3.composer.lists")
+
+    b.step("Tick a task in the draft")?
+    composer_clear(mut b)?
+    composer_type(mut b, "- [ ] milk\nbread")?
+    composer_is(mut b, "- [ ] milk\n- [ ] bread")?
+    b.click("composer.tick")?
+    composer_is(mut b, "- [x] milk\n- [ ] bread")?
+    b.wait_for("the box is ticked", "document.querySelector('noe-editor .tick').ariaChecked === 'true'")?
+    b.look("composer-tasks")?
+    b.click("composer.tick")?
+    composer_is(mut b, "- [ ] milk\n- [ ] bread")?
+    b.proves("t3.composer.task-items")
+}
+
+priv fn composer_code(mut b: Browser) needs { Drive } fails { Fault } {
+    b.step("Write a code block")?
+    composer_clear(mut b)?
+    composer_type(mut b, "```js")?
+    b.press("Enter")?
+    composer_is(mut b, "```js\n\n```")?
+    composer_type(mut b, "  const a = 1")?
+    b.press("Enter")?
+    composer_type(mut b, "b")?
+    composer_is(mut b, "```js\n  const a = 1\n  b\n```")?
+    b.wait_for("the code has colors", "document.querySelector('noe-editor .t-kw')?.innerText === 'const' && document.querySelector('noe-editor .t-num')?.innerText === '1'")?
+    composer_caret(mut b, 8, 24)?
+    b.press("Tab")?
+    composer_is(mut b, "```js\n    const a = 1\n    b\n```")?
+    b.press("Shift+Tab")?
+    composer_is(mut b, "```js\n  const a = 1\n  b\n```")?
+    composer_caret(mut b, 23, 23)?
+    b.press("Enter")?
+    b.press("Enter")?
+    b.press("Enter")?
+    composer_type(mut b, "after")?
+    composer_is(mut b, "```js\n  const a = 1\n  b\n```\nafter")?
+    b.look("composer-code")?
+}
+
+priv fn composer_undo(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Undo and redo, also after leaving the page")?
+    composer_clear(mut b)?
+    composer_type(mut b, "first")?
+    b.fill("composer.text", "second text")?
+    b.press("Control+z")?
+    composer_is(mut b, "first")?
+    b.press("Control+y")?
+    composer_is(mut b, "second text")?
+    b.click_for("side.asks", .Text("Nothing needs you"))?
+    b.click_for("side.new", .Text("What should happen?"))?
+    composer_is(mut b, "second text")?
+    b.press("Control+z")?
+    composer_is(mut b, "first")?
+    b.press("Control+Shift+z")?
+    composer_is(mut b, "second text")?
+    composer_clear(mut b)?
+}
+
+/// A thread that waits, because its server is paused.
+priv fn composer_thread(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Mention another thread, a project and a server with an @ and the keys")?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Harbour")?
+    b.fill("project.url", "${w.folder}/harbour")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.open(w.origin)?
+    b.fill("composer.text", "Paint the lighthouse")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("Paint the lighthouse", "#turns .mine")?
+    let first = b.where()?
+    b.open(w.origin)?
+    composer_type(mut b, "See @light")?
+    b.see("Paint the lighthouse", "#suggest")?
+    b.see("Threads", "#suggest")?
+    b.look("composer-mention")?
+    b.press("Escape")?
+    b.gone("Paint the lighthouse", "#suggest")?
+    composer_type(mut b, "h")?
+    b.wait_for("the list stays closed until the next sign", "!document.querySelector('#suggest').matches(':popover-open')")?
+    composer_type(mut b, " @har")?
+    // At once, while the list may still belong to a shorter word.
+    b.press("Enter")?
+    b.see("Harbour", "composer.chip")?
+    composer_type(mut b, "and @light")?
+    b.see("Paint the lighthouse", "#suggest")?
+    b.press("Tab")?
+    b.wait_for("two chips", "document.querySelectorAll('noe-editor .chp').length === 2")?
+    composer_type(mut b, "on @Work")?
+    b.see("Work server", "#suggest")?
+    b.press("Enter")?
+    b.proves("t3.mention.menu-keys")
+    b.wait_for("three chips", "document.querySelectorAll('noe-editor .chp').length === 3")?
+    b.look("composer-chips")?
+    b.pick("composer.chip", "Paint the lighthouse", .Text("Waiting for a server"))?
+    b.look("composer-chip-card")?
+    b.click_for("chip.close", .Gone("Waiting for a server"))?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("Harbour", "#turns .mine .chp")?
+    b.pick("message.chip", "Paint the lighthouse", .Text("Waiting for a server"))?
+    b.click_for("chip.open", .Page(first.split("/t/")[1].clone()))?
 }

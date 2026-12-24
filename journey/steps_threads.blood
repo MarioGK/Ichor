@@ -284,8 +284,8 @@ priv fn bot_turn(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.see("BOT.md", "composer.file")?
     b.look("file-mentions")?
     b.pick("composer.file", "BOT.md", .Any)?
-    b.gone("BOT.md", "#mentions")?
-    if b.value("composer.text")? != "Look at @BOT.md " { fail Fault.Wrong("The file was not inserted into the draft") }
+    b.gone("BOT.md", "#suggest")?
+    if b.value("composer.text")? != "Look at [BOT.md](noe:file/BOT.md) " { fail Fault.Wrong("The file was not inserted into the draft") }
     b.fill("composer.text", "")?
     inspect_thought(mut b)?
 }

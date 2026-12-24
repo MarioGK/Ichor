@@ -183,7 +183,7 @@ priv fn is_searchable(i: Item) -> bool { i.kind == .Text || i.kind == .Failure |
 
 /// What a search finds of an item.
 priv fn text_of(i: Item) -> str {
-    if is_searchable(i) || i.kind == .Thinking || i.kind == .Page { return i.text.clone() }
+    if is_searchable(i) || i.kind == .Thinking || i.kind == .Page { return chips_as_words(i.text) }
     let parts: Vec<str> = []
     for p in [i.text.clone(), short(i.input, WORK_BYTES), short(i.output, WORK_BYTES)] { if !p.is_empty() && !parts.contains(p) { parts.push(p.clone()) } }
     std.text.join(parts, "\n")
@@ -193,7 +193,7 @@ priv fn text_of(i: Item) -> str {
 /// the first one still promises.
 pub fn SearchIndex.keep(mut x: SearchIndex, i: Item) {
     if !i.done { return }
-    if is_searchable(i) { x.said.add(i.id, i.text) } else { x.work.add(i.id, text_of(i)) }
+    if is_searchable(i) { x.said.add(i.id, text_of(i)) } else { x.work.add(i.id, text_of(i)) }
 }
 
 /// Reads everything once, at the start.

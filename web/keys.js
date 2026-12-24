@@ -88,7 +88,7 @@
   // --- Conditions ---
 
   const focus = css => !!document.activeElement?.closest(css)
-  const box = () => document.querySelector('#composer textarea')
+  const box = () => document.querySelector('#composer [name=text]')
   const facts = {
     terminalFocus: () => focus('[data-terminal]'),
     terminalOpen: () => seen(document.querySelector('[data-terminal]')),

@@ -154,13 +154,9 @@ pub fn image_response(file: File) -> http.Response {
     http.Response.bytes(200, move bytes).with_content_type(file.mime).with_header("Content-Security-Policy", QUIET_RULES)
 }
 
-/// The part of the composer with files, and the list of names after `@`. `web/files.js` fills it.
-pub fn image_controls(mut h: http.HtmlBuf, thread: str) {
-    h.raw("<div id=\"sent\"></div><div id=\"images\" class=\"line\"></div><div id=\"mentions\"></div>")
-    if !thread.is_empty() {
-        kit.open(mut h, "div", [("data-on:mention", "@post('/files/$thread?mode=mention&path=' + encodeURIComponent(evt.detail))"), ("id", "mention")])
-        kit.end(mut h)
-    }
+/// The part of the composer with files. `web/files.js` fills it.
+pub fn image_controls(mut h: http.HtmlBuf) {
+    h.raw("<div id=\"sent\"></div><div id=\"images\" class=\"line\"></div>")
     kit.dialog(mut h, "pasted", "Pasted text")
     kit.open(mut h, "textarea", [("id", "pasted-text"), ("class", "code"), ("data-c", "composer.pasted"), ("aria-label", "Pasted text"), ("rows", "16"), ("spellcheck", "false")])
     kit.close(mut h, "textarea")
@@ -183,7 +179,10 @@ pub fn World.show_images(w: World, mut h: http.HtmlBuf, i: Item) {
             continue
         }
         let kind = kind_of_file(f.name)
+        // A copy of the message takes its files along by this.
+        kit.open(mut h, "span", [("data-file", id.clone()), ("title", f.name.clone()), ("class", "sent-file")])
         file_chip(mut h, if kind == .Image { "composer.image" } else { "composer.sent" }, "/t/${i.thread}?panel=files&file=$id", Shelf { kind: "f", id: id.clone() }.raw(""), f.name, bytes_text(f.size))
+        kit.close(mut h, "span")
     }
     kit.end(mut h)
 }

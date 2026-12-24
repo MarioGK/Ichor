@@ -13,8 +13,10 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str) {
     kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", files))], "")
     // Nothing is painted before this ran: it puts the draft into its field and a thread at its end.
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("noe.js", files))], "")
+    // The field for messages is made by these, so they come before the first picture too.
+    for name in ["editor.js", "composer.js"] { kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address(name, files))], "") }
     h.raw(NOTIFY_HEAD)
-    for name in ["keys.js", "palette.js", "shortcuts.js", "files.js", "rewind.js", "rooms.js", "notify.js", "browser.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    for name in ["keys.js", "palette.js", "shortcuts.js", "files.js", "rewind.js", "notify.js", "browser.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     h.raw("</head>")
 }
 

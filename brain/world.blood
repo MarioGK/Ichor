@@ -42,6 +42,7 @@ pub struct World {
     pub elastics: store.Table<Elastic>,
     pub prefs: store.Table<Prefs>,
     pub visits: store.Table<Visits>,
+    pub chips: store.Table<Chip>,
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -141,6 +142,7 @@ pub fn collections() -> Vec<str> {
         "push_keys", "push_devices", "hooks", "deliveries", "rules", "watches", "connections", "skills", "skill_files",
         "machine_pools", "machines", "elastic", "prefs",
         "visits",
+        "chips",
     ]
 }
 
@@ -158,6 +160,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         connections: store.Table.load()?, skills: store.Table.load()?, skill_files: store.Table.load()?,
         machine_pools: store.Table.load()?, machines: store.Table.load()?, elastics: store.Table.load()?, prefs: store.Table.load()?,
         visits: store.Table.load()?,
+        chips: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),

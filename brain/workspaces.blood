@@ -85,7 +85,7 @@ priv fn World.place_for(w: World, user: str, wanted: str) -> Option<str> {
 
 // What belongs where.
 
-priv fn World.workspace_of_thread(w: World, id: str) -> Option<str> { match w.threads.find(id) { .Some(t) => .Some(t.workspace.clone()), .None => .None } }
+pub fn World.workspace_of_thread(w: World, id: str) -> Option<str> { match w.threads.find(id) { .Some(t) => .Some(t.workspace.clone()), .None => .None } }
 pub fn World.workspace_of_bot(w: World, id: str) -> Option<str> { match w.bots.find(id) { .Some(b) => .Some(b.workspace.clone()), .None => .None } }
 priv fn World.workspace_of_mission(w: World, id: str) -> Option<str> { match w.missions.find(id) { .Some(m) => .Some(m.workspace.clone()), .None => .None } }
 

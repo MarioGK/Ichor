@@ -99,8 +99,8 @@ pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
         "settings" if q.at(1) == "threads" => w.thread_settings_act(q)
         "settings" => w.settings_act(q)
         "changes" => w.changes_act(q)
-        "files" => w.files_act(q)
         "attach" => w.attach_act(q)
+        "composer" => w.composer_act(q)
         "terminal" => w.terminal_act(q)
         "browser" => w.browser_act(q)
         "palette" => w.palette_act(q)
@@ -128,7 +128,6 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     match kind {
         "diff" | "log" | "action" => w.draw_changes(kind, id)
         "goback" => w.draw_going_back(id)
-        "file" => w.draw_file(part)
         "browser" => w.draw_browser(id)
         "login" => w.draw_login_part(id)
         "signin" => w.draw_sign_in_part(id)

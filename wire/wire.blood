@@ -130,6 +130,8 @@ pub enum Question {
     Branch { name: str },
     /// Runs a command and waits for it. The answer is `Ran`.
     Run { command: str, seconds: u64 = 120 },
+    /// Every file below the folder that Git does not ignore, for the search after an `@`. The answer is `Vec<str>`.
+    Paths,
     /// Files whose text or name contains `text`. The answer is `Vec<Hit>`.
     Search { text: str },
     /// The models of the provider in `Place.Login`, for an account that Noe has: `keys` are the names of the keys that

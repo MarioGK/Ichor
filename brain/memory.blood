@@ -289,14 +289,14 @@ priv fn World.not_heard(w: World, t: Thread, n: u64) -> str {
         // The rest of the last turn can only have messages to it.
         if !last.is_empty() && x.turn != last { break }
         if is_missed(x) {
-            lost.push(x.text.clone())
+            lost.push(if x.author == .Person { w.spell(t, x.text) } else { x.text.clone() })
             continue
         }
         if x.author == .Model { last = x.turn.clone() }
         if !last.is_empty() { continue }
         let started = match w.turns.find(first_turn(x.turn)) { .Some(y) => y.started > 0 || (y.state != .Stopped && y.state != .Failed), .None => true }
         if started { break }
-        lost.push(x.text.clone())
+        lost.push(if x.author == .Person { w.spell(t, x.text) } else { x.text.clone() })
     }
     if lost.is_empty() { return "" }
     lost.reverse()
@@ -363,7 +363,7 @@ priv fn World.entry_of(w: World, t: Thread, i: Item) -> Option<Entry> {
         .Edit => "Changed files with ${short(i.text, 100)}: ${short(i.input, 200)}"
         .Tool => "Used ${short(i.text, 100)}: ${short(i.input, 200)}${if i.failed { ", which failed" } else { "" }}"
         .Page => "Showed the page \"${i.text}\""
-        _ => i.text.clone()
+        _ => if i.author == .Person { w.spell(t, i.text) } else { i.text.clone() }
     }
     if !i.files.is_empty() { text.push("\n[${i.files.len()} attached images are not repeated here]") }
     if text.trim().is_empty() { return .None }

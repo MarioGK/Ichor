@@ -515,7 +515,7 @@ priv fn World.room_line(w: World, i: Item, max: u64) -> str {
     let who = one_line(w.name_from(i.from))
     match i.author {
         .Bot => "### $who (bot)\n${quoted(short(i.text, max))}"
-        .Person => "### $who\n${short(i.text, max)}"
+        .Person => "### $who\n${short(match w.threads.rows.get_cloned(i.thread) { .Some(t) => w.spell(t, i.text), .None => i.text.clone() }, max)}"
         _ => "### Noe\n${short(i.text, max)}"
     }
 }

@@ -4,7 +4,7 @@
 .work-row a:hover { text-decoration: underline; }
 .work .line input:not([type=checkbox]), .panel .line input:not([type=checkbox]) { flex: 1; min-width: 110px; width: auto; }
 .work select.quiet, .composer select.quiet { width: auto; min-width: 0; max-width: 155px; }
-#matches, #mentions { max-height: 46dvh; overflow-y: auto; overflow-wrap: anywhere; }
+#matches { max-height: 46dvh; overflow-y: auto; overflow-wrap: anywhere; }
 #matches { margin-top: 10px; }
 #matches:empty::after { content: "No matches"; color: var(--muted); }
 #matches a:focus { background: var(--raised); }
@@ -28,7 +28,6 @@
   #head .badge, #head .num { display: none; }
   .work .tabs a { padding-inline: 8px; }
 }
-#mentions [hidden] { display: none; }
 .btn.main { flex-direction: row; }
 .screen > div { position: relative; height: auto; }
 .vt-line { height: 18px; }

@@ -621,12 +621,12 @@ t3.composer.draft-list	open	New-thread drafts stay as entries	A new thread with 
 t3.composer.expand	open	Large composer	The composer grows with its text and can be expanded.
 t3.composer.failed-send	open	A failed message is not lost	When sending fails, the text and attachments go back into the composer. If a newer draft is there, a notice offers Copy message and the draft stays.
 t3.composer.focus-on-open	open	Composer is ready when a thread opens	Opening a thread puts the caret into the composer on a computer, not on a phone.
-t3.composer.format-shortcuts	open	Format the selected text	With text selected, typing a marker or Ctrl/Cmd+B, I and similar wraps it in Markdown marks; the same key takes them away.
+t3.composer.format-shortcuts	proven	Format the selected text	With text selected, typing a marker or Ctrl/Cmd+B, I and similar wraps it in Markdown marks; the same key takes them away.
 t3.composer.held-send	open	Send as soon as files are ready	Sending while a picture is still prepared or uploading holds the message: 'Sending once image is ready'. It leaves by itself; Edit or Esc cancels.
 t3.composer.hero	open	Start page with the project in its heading	A new thread shows 'What should we build in <project>?' with a project picker with search, Add project and 'start without a project'.
 t3.composer.host-pick	open	Choose the machine for a new thread	A control (Ctrl/Cmd+Shift+H) shows the machines; load balancing can choose one by free resources and says why none fits.
 t3.composer.length-limit	open	Limit of 120,000 characters	A message holds up to 120,000 characters. Over it, the composer says how many characters are too many and does not send.
-t3.composer.lists	open	Lists and quotes continue themselves	'- ', '1. ', '- [ ] ', '> ' and '# ' start a block. Shift+Enter continues it with the next number or marker and leaves it on an empty line. Tab and Shift+Tab change the level. Following numbers are renumbered.
+t3.composer.lists	proven	Lists and quotes continue themselves	'- ', '1. ', '- [ ] ', '> ' and '# ' start a block. Shift+Enter continues it with the next number or marker and leaves it on an empty line. Tab and Shift+Tab change the level. Following numbers are renumbered.
 t3.composer.multiple-models	open	One prompt to several models	Shift+click selects several models in a new thread of a Git project. Sending starts one thread and one worktree for each, and reports how many started. A failed one can be restored into the composer.
 t3.composer.not-connected	open	Composer says when it is not connected	Send is off with 'Environment disconnected', and a banner shows reconnecting, offline and Retry now.
 t3.composer.open-prompt-link	open	Open a prompt link	/new?prompt=&repo=&provider=&model=&pr= opens a filled draft and never sends. Unknown models fall back with a notice; hidden characters are removed with a warning; an existing draft is only replaced after a question.
@@ -637,7 +637,7 @@ t3.composer.right-to-left	open	Right-to-left text	Each line and message takes it
 t3.composer.send-background	open	Send in the background	In a new thread Ctrl/Cmd+Enter or Ctrl/Cmd+Alt+Enter starts it and opens a fresh draft at once, with the notice 'Started in background'. In a thread Ctrl/Cmd+Alt+Enter sends and opens a new thread.
 t3.composer.send-next	open	Send and go to the next thread	Ctrl/Cmd+Enter in an idle thread sends and opens the next thread that needs attention. It stays when a turn runs or messages wait.
 t3.composer.send-shortcut	open	Choose what Enter does	Setting Send shortcut: Enter (default); Ctrl/Cmd+Enter for multi-line prompts; Ctrl/Cmd+Enter always. Shift+Enter always adds a line. The Enter of an on-screen keyboard adds a line. A repeated key or an open input method never sends.
-t3.composer.task-items	open	Task items in the draft	'- [ ] ' makes a checkbox that can be ticked with a click in the draft; the source changes to [x].
+t3.composer.task-items	proven	Task items in the draft	'- [ ] ' makes a checkbox that can be ticked with a click in the draft; the source changes to [x].
 t3.composer.typing-focus	open	Typing anywhere goes to the composer	A letter typed or a paste made with nothing focused goes to the composer, unless a dialog, menu, terminal or other field is open.
 t3.composer.typing-guard	open	Approvals do not steal typing	A request that arrives within 1.5 seconds of typing waits, so that a key meant for the draft does not answer it.
 t3.composer.undo	open	Undo that knows chips and drafts	Undo and redo group typing, pasting and dictation separately, bring removed chips and their context back, and still work after leaving the thread and coming back.
@@ -1010,7 +1010,7 @@ t3.mention.drag-files	open	Drag a file from the file tree	A file or folder dragg
 t3.mention.drag-threads	open	Drag a thread onto the composer	A thread dragged from the side list becomes a thread chip. A thread of an unlinked installation is attached as a transcript file.
 t3.mention.files	open	Mention files and folders with @	@ and any part of a name searches files and folders of the whole workspace. A pick inserts a chip that shows the file icon and the path on hover.
 t3.mention.machines	open	Mention a machine	@ offers your machines, so that the agent links or uses one.
-t3.mention.menu-keys	open	Work the suggestion list by keyboard	Arrow keys move, Enter or Tab takes one, Escape closes it until the next trigger. Groups have headings; loading and empty lists say so.
+t3.mention.menu-keys	proven	Work the suggestion list by keyboard	Arrow keys move, Enter or Tab takes one, Escape closes it until the next trigger. Groups have headings; loading and empty lists say so.
 t3.mention.models	open	Mention a model	@opus or @opus:opencode offers models that are ready and inserts a chip, for example for delegation. The model of the thread stays.
 t3.mention.paste-thread-link	open	A pasted thread link becomes a chip	A copied thread link pasted into any composer turns into a thread chip.
 t3.mention.projects	open	Mention a project	@ and part of a project name inserts the full path of its folder on the machine of the thread.
