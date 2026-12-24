@@ -404,7 +404,12 @@
       const [from, to] = this.selection, text = this.#text
       if (from !== to) return this.replace(from, to, '\n', 'type')
       const line = this.#line(from), code = this.codeAt(from)
-      if (code?.onLast) return this.replace(from, from, '\n', 'type')
+      if (code?.onLast) {
+        // Whoever closes the block by hand does not need the marks that were put there for it. They would open another one.
+        const next = this.#line(Math.min(line.to + 1, text.length))
+        const spare = from === line.to && next.from > line.to && next.text.trim() === code.mark && !this.codeAt(next.to + 1)?.closed
+        return this.replace(from, spare ? next.to : from, '\n', 'type')
+      }
       if (code) {
         // Closing backticks, or two empty lines, end the block.
         const typed = line.text.match(FENCE)

@@ -136,12 +136,21 @@ pub fn account_models(setup: Setup, provider: wire.Provider, keys: Vec<str>, sig
     out
 }
 
-/// What OpenCode can run in this folder, with what the folder itself says about it.
+/// What OpenCode can run in this folder, with what the folder itself says about it. A model for which the file says that it
+/// takes recordings has the word `audio` behind its name.
 pub fn folder_models(setup: Setup, folder: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     let out: Vec<str> = []
     // Without a file there is nothing of its own, and starting the program for it takes a second.
     if !has("$folder/opencode.json") && !has("$folder/opencode.jsonc") { return out }
-    for line in program_says(["opencode", "--standalone", "models"], setup.env, folder)?.lines() { if line.contains("/") && !line.contains(" ") { out.push(line.trim()) } }
+    let text = std.sys.read_text("$folder/opencode.json") catch { _ => std.sys.read_text("$folder/opencode.jsonc") ?? "" }
+    let makers = (std.json.Value.parse(wire.plain_json(text)) ?? .Null).get("provider") ?? .Null
+    for line in program_says(["opencode", "--standalone", "models"], setup.env, folder)?.lines() {
+        if !line.contains("/") || line.contains(" ") { continue }
+        let id = line.trim()
+        let cut = id.find("/") ?? 0
+        let model = ((makers.get(id[0..cut]) ?? .Null).get("models") ?? .Null).get(id[cut + 1..id.len()]) ?? .Null
+        out.push(if takes_audio((model.get("modalities") ?? .Null).get("input") ?? .Null) { "$id audio" } else { id.clone() })
+    }
     out
 }
 

@@ -121,13 +121,14 @@
     if (e.defaultPrevented || !s.rangeCount || s.isCollapsed) return
     const part = s.getRangeAt(0).cloneContents(), chips = [...part.querySelectorAll('.chp')], files = [...part.querySelectorAll('[data-file]')]
     if (!chips.length && !files.length) return
-    const words = s.toString()
-    for (const c of chips) c.replaceChildren(noe.chipLink(c))
-    for (const f of files) f.remove()
+    // What only a screen reader says, and the buttons, are no part of the words.
+    for (const el of part.querySelectorAll('.only-heard, .msg-acts, [data-file]')) el.remove()
     const lines = document.createElement('div')
     lines.style.cssText = 'position:fixed;left:-9999px;white-space:pre-wrap'
     lines.append(part)
     document.body.append(lines)
+    const words = lines.innerText.trim()
+    for (const c of chips) c.replaceChildren(noe.chipLink(c))
     const text = lines.innerText.trim()
     lines.remove()
     e.preventDefault()
@@ -557,8 +558,15 @@
         if (el.localName === 'select' && [...el.options].some(o => o.value === value)) el.value = value
         else if (el.type === 'checkbox') el.checked = value === 'on'
         else if (el.localName === 'input' && el.type === 'text') el.value = value
+        // The picker of models has hidden fields and hears of a change. A model that is gone stays out.
+        else if (el.type === 'hidden' && PICKED.includes(key) && el.value !== value && (key !== 'model' || [...form.querySelectorAll('[data-c="picker.row"]')].some(r => r.value === value))) {
+          el.value = value
+          el.dispatchEvent(new Event('change', { bubbles: true }))
+        }
       }
     }
+    const PICKED = ['model', 'effort'], picker = form.querySelector('#picker')
+    if (picker && more.options) picker.dataset.options = JSON.stringify(more.options)
     applyFields(more.fields)
     const menu = new Menu(form)
     let typing = false
@@ -570,12 +578,13 @@
       for (const key of FIELD_KEYS) {
         const el = form.elements[key]
         if (!el) continue
-        if (el.localName === 'select' || (el.localName === 'input' && el.type === 'text')) fields[key] = el.value
+        if (el.localName === 'select' || (el.localName === 'input' && el.type === 'text') || (el.type === 'hidden' && PICKED.includes(key))) fields[key] = el.value
         else if (el.type === 'checkbox') fields[key] = el.checked ? 'on' : 'off'
       }
+      const options = [...form.querySelectorAll('.picker-fields input')].map(i => ({ name: i.name.replace('option.', ''), value: i.value }))
       const chips = recordsOf(area.value)
       const before = kept(name + ':more', {}), files = [...form.querySelectorAll('#images .fchip, #images .chip')].map(c => c.file?.name).filter(Boolean)
-      keep(name + ':more', area.value || files.length || !form.dataset.thread ? { ...before, chips, fields, files, at: Date.now(), updatedAt: Date.now(), copied: false } : null)
+      keep(name + ':more', area.value || files.length || !form.dataset.thread ? { ...before, chips, fields, options, files, at: Date.now(), updatedAt: Date.now(), copied: false } : null)
       dispatchEvent(new CustomEvent('noe-draft', { detail: { form, name, text: area.value, chips } }))
     }
     const onStorage = e => {

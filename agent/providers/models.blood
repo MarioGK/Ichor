@@ -185,6 +185,12 @@ fn agy_models(text: str) -> Vec<wire.Model> {
 
 // --- OpenCode ---
 
+/// Whether a list of what a model takes has recordings in it.
+pub fn takes_audio(list: std.json.Value) -> bool {
+    for i in 0..list.len() { if (list.at(i) ?? .Null).as_str() == .Some("audio") { return true } }
+    list.get("audio") is .Some(v) && (v.as_bool() ?? false)
+}
+
 /// `names` has one `provider/model` in each line. `known` is the answer of its server about the same models. The server
 /// can answer before it has loaded everything, so the names decide what there is.
 fn open_models(names: str, known: str) -> Vec<wire.Model> {
@@ -208,7 +214,7 @@ fn open_models(names: str, known: str) -> Vec<wire.Model> {
             ages.push(("$maker/${word(m, "family")}", count(m, "time.released"), found.len()))
         }
         about.insert(id.clone(), found.len())
-        found.push(wire.Model { id, name: word(m, "name"), efforts, context: count(m, "limit.context"), released: count(m, "time.released") })
+        found.push(wire.Model { id, name: word(m, "name"), efforts, context: count(m, "limit.context"), released: count(m, "time.released"), audio: takes_audio(field(m, "capabilities.input")) })
     }
     ages.sort_by({ a, b => b.1.cmp(a.1) })
     let families: Set<str> = Set.new()

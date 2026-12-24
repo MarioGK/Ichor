@@ -446,9 +446,9 @@ pub fn World.touch_machines(mut w: World, host: str) {
     for id in open { if w.threads.find(id) is .Some(t) { if t.host == host { w.touch("machine:$id") } } }
 }
 
-/// The list of servers beside a new thread. With one server there is nothing to choose.
+/// The list of servers beside a new thread.
 pub fn World.host_choice(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
     let list: Vec<(str, str)> = [("", "Any server")]
     for x in w.hosts_in_order() { if x.role == .Workers && x.machine.is_empty() { list.push((x.id.clone(), if w.online(x.id) { x.name.clone() } else { "${x.name} (${std.text.lower(w.host_state(x).word())})" })) } }
-    if list.len() > 2 { select(mut h, "composer.host", "host", "Server", list, "") }
+    if list.len() > 1 { select(mut h, "composer.host", "host", "Server", list, "") }
 }

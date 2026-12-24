@@ -464,6 +464,8 @@ pub struct Model {
     pub knobs: Vec<Knob> = [],
     /// When it came out, in Unix milliseconds. 0 when the program does not say.
     pub released: u64 = 0,
+    /// It takes recordings too.
+    pub audio: bool = false,
 }
 
 @derive(std.Json, std.Eq)

@@ -10,12 +10,16 @@ pub fn World.project_models(w: World, project: str) -> Vec<ModelRow> {
     if project.is_empty() { return out }
     let known: Set<str> = Set.new()
     for h in w.hosts.rows.values() { for o in h.offers { if o.provider == .OpenCode { for m in o.models { let _ = known.insert(m.clone()) } } } }
-    for id in w.pref(.Project(project.clone()), PROJECT_MODELS).split("\n") {
+    for line in w.pref(.Project(project.clone()), PROJECT_MODELS).split("\n") {
+        let audio = line.ends_with(" audio")
+        let id = if audio { line[0..line.len() - 6].clone() } else { line.clone() }
         if id.is_empty() || known.contains(id) || out.len() >= 200 { continue }
-        out.push(ModelRow { key: model_key(.OpenCode, id), provider: .OpenCode, id: id.clone(), name: id.clone(), efforts: ["low", "medium", "high"], servers: 1, on: true })
+        out.push(ModelRow { key: model_key(.OpenCode, id), provider: .OpenCode, id: id.clone(), name: id.clone(), efforts: ["low", "medium", "high"], servers: 1, on: true, audio })
     }
     out
 }
+
+pub fn project_model_facts(m: ModelRow) -> str { "OpenCode · from the opencode.json of this project${if m.audio { " · takes audio" } else { "" }}" }
 
 /// `/p/<project>/models`: the rows, and whether an answer is still on its way. The first request asks the server.
 pub fn World.ask_project_models(mut w: World, q: Req) -> Reply needs { Change } {
@@ -37,7 +41,7 @@ pub fn World.ask_project_models(mut w: World, q: Req) -> Reply needs { Change } 
     let waits = match w.seen.get_view(part) { .Some(a) => a.at == 0, .None => false }
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("data-waits", if waits { "1" } else { "" })])
-    for m in w.project_models(p.id) { picker_row(mut h, m, "OpenCode · from the opencode.json of this project", "", false) }
+    for m in w.project_models(p.id) { picker_row(mut h, m, project_model_facts(m), "", false) }
     kit.end(mut h)
     .Data(h.finish().into_str())
 }

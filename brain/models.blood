@@ -38,6 +38,8 @@ pub struct ModelRow {
     pub effort: str = "",
     pub knobs: Vec<wire.Knob> = [],
     pub released: u64 = 0,
+    /// It takes recordings too.
+    pub audio: bool = false,
     pub pick: bool = false,
     /// Signed-in servers that offer it.
     pub servers: u64 = 0,
@@ -123,6 +125,7 @@ pub fn World.all_models(w: World, workspace: str) -> Vec<ModelRow> {
                     out[place].effort = o.details[i].effort.clone()
                     out[place].knobs = o.details[i].knobs.clone()
                     out[place].released = o.details[i].released
+                    out[place].audio = o.details[i].audio
                     out[place].pick = o.details[i].pick
                 }
             }

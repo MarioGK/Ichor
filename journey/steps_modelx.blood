@@ -66,7 +66,7 @@ priv fn project_models_steps(mut b: Browser, w: World) needs { Drive } fails { F
     b.step("The picker of a project has the models of its opencode.json")?
     let repo = "${w.folder}/lantern"
     make_folder(repo)?
-    let config = "{\"provider\":{\"lantern\":{\"npm\":\"@ai-sdk/openai-compatible\",\"name\":\"Lantern\",\"options\":{\"baseURL\":\"http://127.0.0.1:9/v1\",\"apiKey\":\"none\"},\"models\":{\"wick-1\":{\"name\":\"Wick 1\"}}}}}"
+    let config = "{\"provider\":{\"lantern\":{\"npm\":\"@ai-sdk/openai-compatible\",\"name\":\"Lantern\",\"options\":{\"baseURL\":\"http://127.0.0.1:9/v1\",\"apiKey\":\"none\"},\"models\":{\"wick-1\":{\"name\":\"Wick 1\",\"modalities\":{\"input\":[\"text\",\"audio\"],\"output\":[\"text\"]}}}}}}"
     std.sys.write_text("$repo/opencode.json", config) catch { e => fail Fault.Wrong("cannot write the settings of OpenCode: $e") }
     let commands: Vec<Vec<str>> = [["init", "-q", "-b", "main"], ["add", "opencode.json"], ["commit", "-q", "-m", "Settings"]]
     for args in commands { modelx_git(w, repo, args)? }
@@ -79,6 +79,7 @@ priv fn project_models_steps(mut b: Browser, w: World) needs { Drive } fails { F
     b.fill("composer.text", "Reply only with the word Lantern. Use no tool.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     modelx_over(mut b)?
+    if b.value("composer.model")? != "claude/${w.model(.Claude)?}" { fail Fault.Wrong("The conversation did not keep its model") }
     b.open(project)?
     b.click_for("composer.model", .Text("All models"))?
     let usual = b.patience_ms
@@ -87,6 +88,18 @@ priv fn project_models_steps(mut b: Browser, w: World) needs { Drive } fails { F
     b.patience_ms = usual
     there?
     b.look("project-models")?
+    b.wait_for("it is marked for audio, and the others are not", "(all => all.find(e => e.value === 'opencode/lantern/wick-1').innerText.includes('takes audio') && !all.find(e => e.value.startsWith('claude/')).innerText.includes('takes audio'))([...document.querySelectorAll('[data-c=\"picker.row\"]')])")?
+    let shown = "[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).map(e => e.value)"
+    b.pick("picker.side", "opencode/", .Any)?
+    b.wait_for("the column of providers limits the list", "$shown.includes('opencode/lantern/wick-1') && $shown.every(v => v.startsWith('opencode/'))")?
+    b.pick("picker.side", "claude/", .Any)?
+    b.wait_for("the other provider alone", "$shown.length > 1 && !$shown.some(v => v.startsWith('opencode/'))")?
+    b.pick("picker.side", "All models", .Any)?
+    b.fill("picker.find", "wick")?
+    b.wait_for("the search finds it", "$shown.join() === 'opencode/lantern/wick-1'")?
+    b.press("Escape")?
+    // That a bot keeps the model of its settings is seen by the part `bots`.
+    b.proves("old.composer.model")
     b.open(w.origin)?
     b.wait_for("no other picker has it", "document.querySelector('#model-picker') && !document.querySelector('[data-c=\"picker.row\"][value=\"opencode/lantern/wick-1\"]')")?
     b.proves("t3.models.project-models")

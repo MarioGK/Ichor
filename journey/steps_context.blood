@@ -169,7 +169,7 @@ priv fn context_new(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.press("Control+Shift+h")?
     b.wait_for("the menu of servers has the focus", "document.activeElement?.dataset.c === 'composer.host'")?
     b.press("Escape")?
-    b.choose("composer.host", "Spare server")?
+    b.choose("composer.host", b.read("[...document.querySelector('[data-c=\"composer.host\"]').options].find(o => o.text.startsWith('Spare server')).value")?)?
     b.look("context-host")?
     b.fill("composer.text", "Only there")?
     b.click_for("composer.send", .Page("/t/th_"))?
@@ -356,7 +356,7 @@ priv fn context_folder(mut b: Browser, w: World) -> str needs { Drive } fails { 
 priv fn context_offered(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     let end = ticks() + 60_000
     let page = b.where()?
-    while !decoded<bool>(b.ask("[...document.querySelector('[data-c=\"composer.model\"]').options].some(o => o.value === ${std.json.encode(model)})")?)? && ticks() < end {
+    while !decoded<bool>(b.ask("[...document.querySelectorAll('[data-c=\"picker.row\"]')].some(o => o.value === ${std.json.encode(model)})")?)? && ticks() < end {
         nap(1_000)
         b.open(page)?
     }

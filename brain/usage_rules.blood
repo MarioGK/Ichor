@@ -118,8 +118,9 @@ pub fn World.tick_prices(mut w: World) needs { Change } {
 pub fn World.add_public_facts(w: World, mut out: Vec<ModelRow>) {
     if w.public_models.len() == 0 { return }
     for i in 0..out.len() {
-        if out[i].provider != .Claude && out[i].provider != .Codex { continue }
         let .Some(p) = w.public_models.get_view(price_name(out[i].id)) else { continue }
+        if p.audio { out[i].audio = true }
+        if out[i].provider != .Claude && out[i].provider != .Codex { continue }
         if out[i].context == 0 { out[i].context = p.context }
         if out[i].effort.is_empty() && !p.efforts.is_empty() {
             // Nobody but the list knows the usual level, so what the server says about the others is a guess too.

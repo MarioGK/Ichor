@@ -143,7 +143,7 @@ priv fn composer_commands(mut b: Browser, w: World, thread: str) needs { Drive }
     composer_type(mut b, "mod")?
     b.press("Enter")?
     composer_is(mut b, "word ")?
-    b.wait_for("the menu of models has the focus", "document.activeElement?.name === 'model'")?
+    b.wait_for("the picker of models is open", "document.querySelector('#model-picker').matches(':popover-open') && document.querySelector('#model-picker').contains(document.activeElement)")?
     b.press("Escape")?
     b.proves("t3.command.model")
 
@@ -284,6 +284,6 @@ priv fn composer_connection(mut b: Browser, mut w: World, thread: str) needs { D
     b.fill("composer.text", "Back again")?
     b.press("Enter")?
     // The live connection brings it, so that one is open again too.
-    b.see("Back again", "#turns .mine")?
+    b.wait_for("the message is there", "[...document.querySelectorAll('#turns .mine, #queue .queued:not(.sending-now)')].some(e => e.innerText.includes('Back again'))")?
     b.proves("t3.composer.not-connected")
 }

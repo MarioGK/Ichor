@@ -199,6 +199,8 @@
     // Code is copied as it is.
     if (near.closest('pre, code') || !(near.closest('.md') || near.querySelector?.('.md'))) return
     const part = range.cloneContents()
+    // `composer.js` copies a message with chips and files, so that they go along.
+    if (part.querySelector('.chp, [data-file]')) return
     const text = chat.markdown(part)
     if (!text) return
     // A piece of a list or a table has lost what was around it.

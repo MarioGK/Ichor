@@ -111,7 +111,7 @@ pub fn World.draw_picker(w: World, mut h: http.HtmlBuf, q: Req, workspace: str, 
     }
     for m in w.project_models(project) {
         if m.key == pick.key { there = true }
-        picker_row(mut h, m, "OpenCode · from the opencode.json of this project", "", m.key == pick.key)
+        picker_row(mut h, m, project_model_facts(m), "", m.key == pick.key)
     }
     w.profile_options(mut h, ModelMenu { control: "composer.model", workspace: workspace.clone(), thread: thread.clone(), project: project.clone(), chosen: pick.key.clone() })
     if !there && profile_choice(pick.key).0.is_empty() {
@@ -156,6 +156,7 @@ priv fn model_facts(m: ModelRow) -> str {
     let facts: Vec<str> = [title_of(m.provider)]
     if m.name != m.id { facts.push(m.id.clone()) }
     if m.context > 0 { facts.push("${tokens_word(m.context)} context") }
+    if m.audio { facts.push("takes audio") }
     std.text.join(facts, " · ")
 }
 

@@ -96,13 +96,6 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         w.draw_picker(mut h, q, workspace, pick, thread, match w.threads.find(thread) { .Some(t) => t.project.clone(), .None => project.clone() })
         w.mode_menu(mut h, workspace, project, thread)
     }
-    if thread.is_empty() && !room {
-        let hosts: Vec<(str, str)> = [("", "Auto server")]
-        for host in w.hosts.rows.values() {
-            if host.role == .Workers && !host.paused { hosts.push((host.id.clone(), host.name.clone())) }
-        }
-        if hosts.len() > 1 { select(mut h, "composer.host", "host", "Server", hosts, "") }
-    }
     if thread.is_empty() { w.several_menu(mut h, workspace) }
     h.raw("<span id=\"composer-extra\"></span><span class=\"grow\"></span>")
     w.composer_more(mut h, thread, project, room)

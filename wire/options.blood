@@ -29,7 +29,7 @@ pub fn option_of(options: Vec<Pair>, id: str) -> str {
 /// A price of the public list, in millionths of a dollar for a million tokens. `fast` and `ultrafast` are percent of the
 /// usual price, so 200 costs twice as much. 0 is unknown.
 @derive(std.Json, std.Eq)
-pub struct ListPrice { pub model: str, pub input: u64 = 0, pub cached: u64 = 0, pub written: u64 = 0, pub output: u64 = 0, pub fast: u64 = 0, pub ultrafast: u64 = 0, pub context: u64 = 0, pub efforts: Vec<str> = [], pub effort: str = "" }
+pub struct ListPrice { pub model: str, pub input: u64 = 0, pub cached: u64 = 0, pub written: u64 = 0, pub output: u64 = 0, pub fast: u64 = 0, pub ultrafast: u64 = 0, pub context: u64 = 0, pub efforts: Vec<str> = [], pub effort: str = "", pub audio: bool = false }
 
 /// What a program used on one day of a conversation outside of Noe.
 @derive(std.Json, std.Eq)

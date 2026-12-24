@@ -92,7 +92,7 @@ function noeComposer(composer) {
       chip.append(edit)
     }
     const remove = button('composer.remove', 'Remove ' + file.name, '×')
-    remove.onclick = () => { chip.stop?.abort(); chip.remove() }
+    remove.onclick = () => { chip.stop?.abort(); chip.remove(); if (matchMedia('(pointer: fine)').matches) composer.querySelector('[name=text]').focus({ preventScroll: true }) }
     chip.append(remove)
     chips.append(chip)
     describe(chip)

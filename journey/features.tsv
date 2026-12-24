@@ -623,15 +623,15 @@ t3.composer.failed-send	open	A failed message is not lost	When sending fails, th
 t3.composer.focus-on-open	proven	Composer is ready when a thread opens	Opening a thread puts the caret into the composer on a computer, not on a phone.
 t3.composer.format-shortcuts	proven	Format the selected text	With text selected, typing a marker or Ctrl/Cmd+B, I and similar wraps it in Markdown marks; the same key takes them away.
 t3.composer.held-send	open	Send as soon as files are ready	Sending while a picture is still prepared or uploading holds the message: 'Sending once image is ready'. It leaves by itself; Edit or Esc cancels.
-t3.composer.hero	open	Start page with the project in its heading	A new thread shows 'What should we build in <project>?' with a project picker with search, Add project and 'start without a project'.
+t3.composer.hero	proven	Start page with the project in its heading	A new thread shows 'What should we build in <project>?' with a project picker with search, Add project and 'start without a project'.
 t3.composer.host-pick	open	Choose the machine for a new thread	A control (Ctrl/Cmd+Shift+H) shows the machines; load balancing can choose one by free resources and says why none fits.
 t3.composer.length-limit	proven	Limit of 120,000 characters	A message holds up to 120,000 characters. Over it, the composer says how many characters are too many and does not send.
 t3.composer.lists	proven	Lists and quotes continue themselves	'- ', '1. ', '- [ ] ', '> ' and '# ' start a block. Shift+Enter continues it with the next number or marker and leaves it on an empty line. Tab and Shift+Tab change the level. Following numbers are renumbered.
 t3.composer.multiple-models	open	One prompt to several models	Shift+click selects several models in a new thread of a Git project. Sending starts one thread and one worktree for each, and reports how many started. A failed one can be restored into the composer.
 t3.composer.not-connected	proven	Composer says when it is not connected	Send is off with 'Environment disconnected', and a banner shows reconnecting, offline and Retry now.
 t3.composer.open-prompt-link	proven	Open a prompt link	/new?prompt=&repo=&provider=&model=&pr= opens a filled draft and never sends. Unknown models fall back with a notice; hidden characters are removed with a warning; an existing draft is only replaced after a question.
-t3.composer.optimistic	open	Message appears at once	The sent message is in the thread immediately with 'Sending…' and is replaced by the stored one.
-t3.composer.rich-text	open	Live Markdown while typing	Bold, italic, strike, code, links, headings, lists, quotes and rules look formatted as typed; the raw markers show again when the caret enters styled text. The agent gets the exact Markdown source.
+t3.composer.optimistic	proven	Message appears at once	The sent message is in the thread immediately with 'Sending…' and is replaced by the stored one.
+t3.composer.rich-text	proven	Live Markdown while typing	Bold, italic, strike, code, links, headings, lists, quotes and rules look formatted as typed; the raw markers show again when the caret enters styled text. The agent gets the exact Markdown source.
 t3.composer.rich-text-off	proven	Switch the rich text composer off	Setting Chat, Rich text composer (default on, per device). Off gives plain text without live styling, list continuation and wrapping of selected text.
 t3.composer.right-to-left	open	Right-to-left text	Each line and message takes its direction from its own text, in the composer, in messages, in questions and in option labels.
 t3.composer.send-background	proven	Send in the background	In a new thread Ctrl/Cmd+Enter or Ctrl/Cmd+Alt+Enter starts it and opens a fresh draft at once, with the notice 'Started in background'. In a thread Ctrl/Cmd+Alt+Enter sends and opens a new thread.
@@ -640,7 +640,7 @@ t3.composer.send-shortcut	proven	Choose what Enter does	Setting Send shortcut: E
 t3.composer.task-items	proven	Task items in the draft	'- [ ] ' makes a checkbox that can be ticked with a click in the draft; the source changes to [x].
 t3.composer.typing-focus	proven	Typing anywhere goes to the composer	A letter typed or a paste made with nothing focused goes to the composer, unless a dialog, menu, terminal or other field is open.
 t3.composer.typing-guard	open	Approvals do not steal typing	A request that arrives within 1.5 seconds of typing waits, so that a key meant for the draft does not answer it.
-t3.composer.undo	open	Undo that knows chips and drafts	Undo and redo group typing, pasting and dictation separately, bring removed chips and their context back, and still work after leaving the thread and coming back.
+t3.composer.undo	proven	Undo that knows chips and drafts	Undo and redo group typing, pasting and dictation separately, bring removed chips and their context back, and still work after leaving the thread and coming back.
 t3.connection.app-offline-banner	open	Say that the app is offline	When the client itself cannot reach the server, the page says so with Retry now or Reload, and tells whether the device has no network.
 t3.connection.boot-error	open	Page for a failed start	If the app cannot start it shows what went wrong, offline or not, Reload, Copy error details, a warning that details may have file names, the triage command and a link to report a bug.
 t3.connection.client-cache-clear	open	Clear cached data of a device	Client Storage lists the cached size for each environment and clears one or all without touching connections, sign-in or settings.
@@ -866,7 +866,7 @@ t3.git.progress	open	Progress with output of hooks	Shows branch, commit, push an
 t3.git.pull	proven	Pull the latest changes	'Sync' fast-forwards from upstream; a branch that diverged is refused with a hint.
 t3.git.push	proven	Push the branch	Pushes and sets the upstream; says when nothing is to push, HEAD is detached or the branch is behind.
 t3.git.push-hooks	open	Ask before running push hooks	In restricted modes the push hooks of a repository must be approved as they are; a change asks again, at most 3 times.
-t3.history.recall	open	Recall sent prompts with the arrow keys	ArrowUp in an empty composer shows earlier prompts of the thread, ArrowDown goes forward. Editing one makes it a normal draft. Older ones load on the way.
+t3.history.recall	proven	Recall sent prompts with the arrow keys	ArrowUp in an empty composer shows earlier prompts of the thread, ArrowDown goes forward. Editing one makes it a normal draft. Older ones load on the way.
 t3.history.recall-mentions	open	Recalled prompts keep their mentions	Thread and machine chips come back with the text.
 t3.install.add-to-path	native	Put the command on the path	About, t3 command installs, removes or adds the command to PATH.
 t3.install.mobile-qr	proven	Links to the mobile app	Store links with QR codes on About and on the Welcome page.

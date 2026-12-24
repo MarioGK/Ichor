@@ -151,6 +151,7 @@ priv fn public_prices(url: str) -> Vec<wire.ListPrice> needs { std.sys.Process }
         if times > 1.0 { p.fast = std.f64.round(times * 100.0).to_u64() }
         p.context = count(m, "max_input_tokens")
         p.effort = word(m, "default_reasoning_effort")
+        p.audio = field(m, "supports_audio_input").as_bool() ?? false
         if field(m, "supports_reasoning").as_bool() ?? false {
             if field(m, "supports_minimal_reasoning_effort").as_bool() ?? false { p.efforts.push("minimal") }
             if p.effort != "" || maker == "openai" || (field(m, "supports_max_reasoning_effort").as_bool() ?? false) { p.efforts.append_move(usual_efforts()) }
