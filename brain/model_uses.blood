@@ -70,7 +70,8 @@ priv fn World.did_something(w: World, turn: Turn) -> bool {
 
 /// Who goes on with the message of a turn that failed at once, or nobody.
 pub fn World.falls_to(w: World, turn: Turn, end: wire.End) -> Option<(wire.Provider, str)> {
-    if end.result != .Failed || end.cut_off || w.did_something(turn) { return .None }
+    // Without its folder no provider can work.
+    if end.result != .Failed || end.cut_off || end.missing || w.did_something(turn) { return .None }
     let t = w.threads.rows.get_cloned(turn.thread)?
     if !w.falls_back(t.workspace) || t.provider != turn.provider || t.hush == .Stopped { return .None }
     // Once for a message, so that two providers that fail do not take turns forever.

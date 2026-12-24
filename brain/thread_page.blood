@@ -60,6 +60,9 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     if thread.is_empty() { w.triage_note(mut h, q) }
     // The thread of a room has no folder and no model of its own.
     let room = w.is_room(thread)
+    let shared = if thread.is_empty() { q.asked("folder") } else { "" }
+    let shares = !shared.is_empty() && w.shared_folder(shared, q.workspace).is_some()
+    if shares { w.draw_shared_folder(mut h, shared, q.workspace) }
     w.draw_draft_files(mut h, thread)
     // A project and a thread belong to a workspace, whatever the browser looked at before.
     let workspace = q.workspace.clone()
@@ -69,7 +72,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     if !thread.is_empty() { note_place(mut h) }
     image_controls(mut h)
     if w.projects.rows.get_cloned(project) is .Some(p) { if !p.folder.is_empty() { h.safe(w.new_suite(p)) } }
-    if !project.is_empty() { hidden(mut h, "project", project) } else if thread.is_empty() {
+    if !project.is_empty() { hidden(mut h, "project", project) } else if thread.is_empty() && !shares {
         let who: Vec<(str, str)> = [("", "No bot")]
         for b in w.bots.rows.values() { if !b.archived && b.workspace == workspace { who.push((b.id.clone(), b.name.clone())) } }
         select(mut h, "composer.bot", "bot", "Bot", who, "")
@@ -184,10 +187,10 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     if !t.project.is_empty() && t.turn.is_empty() { kit.elem(mut h, "i", [("hidden", ""), ("data-init", "@post('/t/$id/card/look')")], "") }
     h.safe(w.draw_cards(t))
     h.raw(edit_closed())
-    h.raw("<div id=\"move-box\"></div>")
     // The menu of an overloaded server leads here.
     if q.asked("move") == "1" { kit.elem(mut h, "i", [("hidden", ""), ("data-init", "@post('/t/$id/move/open')")], "") }
     h.safe(w.draw_moving(id))
+    h.safe(w.draw_session_note(id))
     w.stamp_place(mut h, t)
     h.safe(w.draw_guest_requests(id))
     h.safe(w.draw_away(t))
@@ -295,7 +298,11 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         if t.agent.is_empty() && !t.bot.is_empty() && w.busy_team(t.id) > 0 { kit.button(mut h, "thread.stop-all", "Stop with its agents", "stop", .Item, .Post("/t/${t.id}/stop-with-agents")) }
         if w.cannot_compact(t).is_empty() { kit.button(mut h, "thread.compact", "Shorten the memory", "brain", .Item, .Post("/t/${t.id}/compact")) }
     }
-    if !room { kit.button(mut h, "thread.continue", "Continue on another server…", "server", .Item, .Post("/t/${t.id}/move/open")) }
+    if !room {
+        kit.button(mut h, "thread.continue", "Continue on another server…", "server", .Item, .Post("/t/${t.id}/move/open"))
+        kit.button(mut h, "thread.move-project", "Move to project…", "folder", .Item, .Post("/t/${t.id}/place/project"))
+        if w.shared_folder(t.id, t.workspace) is .Some(_) { kit.button(mut h, "thread.same-branch", if t.branch.is_empty() { "New thread in this folder" } else { "New thread on ${short(t.branch, 40)}" }, "plus", .Item, .Go("/?folder=${t.id}")) }
+    }
     kit.button(mut h, "thread.drawer", "Terminal below the chat", "terminal", .Item, .Here("el.closest('[popover]').hidePopover(); noe.drawer()"))
     if !room { kit.button(mut h, "thread.related", "Related threads", "fork", .Item, .Show("lineage")) }
     if !room && !helper {
@@ -420,6 +427,12 @@ pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) n
         kit.close(mut h, "article")
         return
     }
+    if is_context_row(i) {
+        kit.open(mut h, "article", [("class", "note"), ("id", dom_id(i.id))])
+        w.draw_context_row(mut h, i)
+        kit.close(mut h, "article")
+        return
+    }
     if i.kind == .Notice && i.tool == "divider" {
         kit.open(mut h, "article", [("class", "note"), ("id", dom_id(i.id))])
         kit.elem(mut h, "div", [("class", "session-line"), ("role", "separator")], i.text)
@@ -531,6 +544,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             n.model = m.1.clone()
         }
         if q.field("bot").is_empty() { if w.hosts.find(q.field("host")) is .Some(x) { if x.role == .Workers { n.host = x.id.clone() } } }
+        if !q.field("folder").is_empty() { w.share_folder(mut n, q.field("folder")) }
         let files = match w.take_files(q, "") { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
         if w.thread_for_files(mut n, files) is .Some(problem) { return .Say(problem) }
         if !several_of(q).is_empty() && !n.project.is_empty() { return w.start_several(q, n, text, files) }
@@ -561,6 +575,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
     if q.at(2) == "card" { return w.thread_card_act(q, t) }
     if w.team_act(q, t) is .Some(done) { return done }
+    if q.at(2) == "place" { return w.place_act(q, t) }
     if w.rewind_act(q, t) is .Some(done) {
         w.touch("head:$id")
         w.touch("side")
@@ -609,28 +624,25 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
                 if w.bots.find(t.bot) is .Some(b) { if !b.model.is_empty() { first = (b.provider.clone(), b.model.clone()) } }
                 wanted = .Some(first)
             }
-            if wanted is .Some(m) {
-                if m.0 == t.provider || w.last_n(id) == 0 {
-                    let _ = w.threads.edit(id, { mut x =>
-                        x.provider = m.0.clone()
-                        x.model = m.1.clone()
-                    })
-                } else {
-                    let problem = w.change_provider(t, m.0, m.1, profile)
-                    if !problem.is_empty() { return .Say(problem) }
+            // While a turn runs, the choice belongs to this message and not to the turn.
+            let choice = if wanted is .Some(m) { model_key(m.0, m.1) } else { model_key(t.provider, t.model) }
+            let account = if wanted is .Some(_) { profile.clone() } else { w.pref(.Thread(id.clone()), "account.profile") }
+            let later = !t.turn.is_empty() && !w.is_room(id) && w.other_choice(t, choice, q.field("effort"), account)
+            if !later {
+                let problem = w.choose_model(t, choice, q.field("effort"), account)
+                if !problem.is_empty() { return .Say(problem) }
+                if w.threads.rows.get_cloned(id) is .Some(x) {
+                    let why = w.message_blocker(x, text)
+                    if !why.is_empty() { return .Say(why) }
+                    if is_compact(text) {
+                        let no = w.cannot_compact(x)
+                        if !no.is_empty() { return .Say(no) }
+                    }
                 }
-                w.set_pref(.Thread(id.clone()), "account.profile", profile)
             }
-            if is_compact(text) {
-                let why = w.cannot_compact(w.threads.rows.get_cloned(id) ?? t)
-                if !why.is_empty() { return .Say(why) }
-            }
-            let effort = q.field("effort")
-            if w.threads.find(id) is .Some(x) { effort = w.fit_effort(x.workspace, model_key(x.provider, x.model), effort) }
             let all = t.draft_files.clone()
             all.append_move(kept)
             let _ = w.threads.edit(id, { mut x =>
-                x.effort = effort.clone()
                 x.draft = ""
                 x.draft_files = []
             })
@@ -638,7 +650,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.compact_first(t, q.user, q.field("compact"))
             w.take_pick(q, id)
             w.speak(id, q.user, text, all)
-            if !t.turn.is_empty() { w.steer_if_wanted(id, q.field("way") == "other") }
+            if later { w.choose_for_last(id, if q.field("model").is_empty() { choice } else { q.field("model") }, q.field("effort")) } else if !t.turn.is_empty() { w.steer_if_wanted(id, q.field("way") == "other") }
             if !q.asked("in_panel").is_empty() { return .Go("/t/${q.asked("in_panel")}?panel=thread&other=$id") }
             return accepted("")
         }

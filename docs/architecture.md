@@ -75,6 +75,7 @@ Each turn keeps the conversation of the provider in which it ran and its last en
 |---|---|
 | Nothing happened in between | The provider goes on with its conversation |
 | A fork, an edited message or a return, on the same server and with the same provider | The provider copies its conversation up to that turn |
+| A provider that answered here before | It goes on with its own conversation and hears what was said since |
 | Another provider or server, the middle of a turn, or the provider lost the conversation | The message carries the conversation as text |
 
 | Provider | Copy of a conversation |
@@ -84,11 +85,23 @@ Each turn keeps the conversation of the provider in which it ran and its last en
 | Antigravity | `session/fork`, and the `messageId` of an earlier turn |
 | OpenCode | `run --session --fork`, only whole and in the same folder. Otherwise as text |
 
-The text is complete up to 100 kB (40 kB for OpenCode). After that tool calls are left out, then the middle, and a note says which messages are missing. The tool `read_conversation` shows them. A fresh memory gets at most 12 kB.
+The text has a budget, 16,000 tokens at most, which Settings, Threads changes. It gets smaller when the new model has no room for it. `brain/handover.blood` takes whole entries in this order: the last request, the last answer, the first request, the newest command with the end of its output, the newest changed file, then everything that was said from new to old, and then the rest. Thoughts, the input of tools and patches never go along. The text names the numbers of what is left out, and the tool `read_conversation` shows it. Codex takes the entries as messages of its own.
+
+A provider that answered in the thread before goes on with its own conversation and only hears what others said since.
+
+A new session (`/clear`) is a border: nothing before it goes to a model any more, not with a fork and not with another provider. A summary (`/compact`) is made by the provider in its own conversation, see `brain/compact.blood`.
 
 A fork gets a folder of its own on the same server: a new worktree at the same commit, with everything that is not committed, or a copy of the folder without a project. The first turn waits for it. Ignored files are left to the setup command.
 
-A thread leaves its server when the server was removed, or when a person says so while it does not answer.
+## A thread on another server
+
+A person can send a thread to another server at any time, and a model can ask for it. The old server packs the folder (`agent/moves.blood`): a Git bundle with the commits that the server of the project does not have, and two more with what was staged and with everything. The brain hands the pieces over (`brain/ferry.blood`), so nobody needs the right to push and nothing is written to the server of the project. The new server makes the same folder from it. Attached files go the same way.
+
+- Every step is in the document `moves` before it begins, and each can be done twice. The thread belongs to the old server until the new one has everything. Then one change in the brain moves it, so it never lives in two places.
+- Work that would be lost is refused with its path: merge conflicts, submodules that are not pushed, files of Git LFS that nobody has, more than 50 MB.
+- No hook runs. A branch of the same name only moves forward. The old folder stays for two weeks, and a thread that comes back uses it again with the files that Git ignores.
+
+After each turn, and every ten minutes in a long one, the server packs the folder in the same way and another server for work keeps it (`brain/safe_copies.blood`). When a server is lost, a move takes the files from there. That happens by itself after 15 minutes for threads that wait or run. A machine of Agent 37 that is deleted on purpose still parks its work at the server of the project, see `agent/park.blood`.
 
 ## Brain and agent
 

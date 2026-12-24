@@ -5,6 +5,8 @@ namespace brain
 pub struct WorktreeTool {
     @kit.Args(choices: "status|list|handoff") pub action: str = "status",
     pub branch: str = "", pub base: str = "", pub instructions: str = "",
+    @kit.Args(about: "Start from the local branch with its commits that were not pushed, and not from origin") pub local: bool = false,
+    @kit.Args(about: "Do not run the setup command of the project in the new worktree") pub skip_setup: bool = false,
 }
 
 pub fn World.worktree_tool(mut w: World, by: Caller, a: WorktreeTool) -> Result<str, str> needs { Change } {
@@ -28,10 +30,10 @@ pub fn World.worktree_tool(mut w: World, by: Caller, a: WorktreeTool) -> Result<
         if (t.folder.is_empty() && w.pref(of, "start.mode") != "local") || !t.parent.is_empty() || !t.bot.is_empty() { return .Err("Only a top-level thread sharing a project checkout can move to its own worktree.") }
         if !w.pref(of, "worktree.call").is_empty() || w.move_holds(t.id) || w.busy_children(t.id) > 0 { return .Err("Finish the current move or subagents first.") }
         if a.branch.trim().is_empty() || a.instructions.len() > 8000 { return .Err("Name a new branch and give up to 8000 bytes of instructions.") }
-        let from = if a.base.is_empty() { base.clone() } else { a.base.clone() }
-        task = .Worktree { thread: t.id.clone(), branch: a.branch.clone(), base: from.clone() }
+        let from = if a.base.is_empty() && !a.local { base.clone() } else { a.base.clone() }
+        task = .Worktree { thread: t.id.clone(), branch: a.branch.clone(), base: from.clone(), local: a.local }
         w.set_pref(of, "worktree.call", id)
-        w.set_pref(of, "worktree.next", std.json.encode(WorktreeTool { base: from, ..a.clone() }))
+        w.set_pref(of, "worktree.next", std.json.encode(WorktreeTool { base: if a.local { base.clone() } else { from }, ..a.clone() }))
     } else if a.action != "status" { return .Err("Choose status, list or handoff.") }
     w.connecting.open.insert(id.clone(), by.turn.clone())
     w.look(t.host, w.place_of(t, t.branch), .Agent(task), "worktree-tool:$id")
@@ -70,7 +72,7 @@ pub fn World.finish_handoff(mut w: World, turn: Turn, resume: bool) needs { Chan
     if (t.folder.is_empty() && w.pref(of, "start.mode") != "local") || !w.turn_rights(turn, t).contains("git.write") { return }
     w.set_pref(of, "start.mode", "worktree")
     w.set_pref(of, "start.base", a.base)
-    if w.has_setup(t.project) { w.set_pref(of, "move.setup", "1") }
+    if w.has_setup(t.project) && !a.skip_setup { w.set_pref(of, "move.setup", "1") }
     let text = if a.instructions.is_empty() { "Continue the current task in your new worktree on ${a.branch}." } else { a.instructions.clone() }
     let q = Waiting { id: new_id("wa"), author: .Noe, text, tool_session: turn.tool_session.clone(), fresh_memory: true }
     let _ = w.threads.edit(t.id, { mut x =>

@@ -31,16 +31,14 @@ pub fn World.start_waiting(mut w: World, thread: str, q: Waiting) needs { Change
         if w.threads.rows.get_cloned(thread) is .Some(t) {
             let profile = profile_choice(q.model).0
             let problem = w.profile_problem(t.workspace, t.id, t.project, q.model)
-            if problem.is_empty() { problem = w.use_model(t, m.0, m.1, profile) }
+            if problem.is_empty() { problem = w.choose_model(t, model_key(m.0, m.1), q.effort, profile) }
             if !problem.is_empty() {
                 let _ = w.threads.edit(thread, { mut x => x.queue.push(q.clone()) })
                 w.touch("queue:$thread")
                 w.tell_thread(thread, "The chosen model cannot be used. $problem Edit the waiting message to choose another account.")
                 return
             }
-            w.set_pref(.Thread(thread.clone()), "account.profile", profile)
         }
-        let _ = w.threads.edit(thread, { mut x => x.effort = q.effort.clone() })
     }
     if q.fresh_memory { w.fresh_memory(thread, q.from.starts_with("ro_")) }
     w.start_turn(thread, q.author, q.from, q.text, q.files, .Some(q.tool_session.clone()))
@@ -299,9 +297,11 @@ pub fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         }
         if q.author != .Person { kit.elem(mut h, "span", [("class", "small")], w.waiting_from(q)) }
         kit.elem(mut h, "span", [("class", "grow")], q.text)
+        if split_model(q.model) is .Some(m) { kit.elem(mut h, "span", [("class", "muted small queued-model")], w.model_words(t.workspace, m.0, m.1, w.fit_effort(t.workspace, q.model, q.effort))) }
         if q.held > now() { kit.elem(mut h, "span", [("class", "small held")], "Being changed") }
         w.waiting_files(mut h, q.files)
         if t.turn.is_empty() { kit.button(mut h, "queue.start", "Send now", "", .Ghost, .Post("$url/interrupt")) }
+        else if running && w.is_compacting(t) { kit.button(mut h, "queue.skip-compact", "Skip compaction and send this message", "", .Ghost, .Post("$url/interrupt")) }
         else if running { kit.button(mut h, "queue.steer", "Send now", "", .Ghost, .Post("/t/${t.id}/steer/${q.id}")) }
         kit.button(mut h, "queue.menu", "More for this message", "more", .Icon, .Show("queue-menu-${q.id}"))
         kit.button(mut h, "queue.drop", "Remove", "x", .Icon, .Sure { url: "/t/${t.id}/unqueue/${q.id}", question: "Remove this message? Its text is gone then." })
@@ -390,6 +390,7 @@ pub fn World.thread_settings(w: World, q: Req) -> Page {
     kit.end(mut h)
     w.pull_settings(mut h, q.workspace)
     w.quiet_projects(mut h, q)
+    w.context_settings(mut h, q.workspace)
     w.move_settings(mut h, q.workspace)
     w.compact_settings(mut h, q.workspace)
     chat_choices(mut h)
@@ -401,6 +402,7 @@ pub fn World.thread_settings_act(mut w: World, q: Req) -> Reply needs { Change }
     if q.at(2) == "compact" { return w.compact_settings_act(q) }
     if q.at(2) == "project" { return w.save_quiet_project(q) }
     if q.at(2) == "move" { return w.move_settings_act(q) }
+    if q.at(2) == "context" { return w.context_settings_act(q) }
     if q.at(2) == "pulls" { return w.pull_settings_act(q) }
     let days = std.num.parse_u64(q.field("days").trim()) ?? 9999
     if days > 3650 { return .Wrong { form: "thread-settings", message: "Enter a number of days from 0 to 3650." } }

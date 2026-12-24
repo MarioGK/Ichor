@@ -25,6 +25,8 @@ pub struct Folder {
 
 /// The folder of a place. A new worktree starts from the newest state of its base.
 pub fn folder_of(setup: Setup, place: wire.Place) -> Folder needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    // A look at a thread must not hide that its files are lost. Only a turn makes the folder again, when a person said so.
+    if is_gone(setup, place) { fail Refused { text: "The folder of this thread is gone." } }
     match place {
         .Project { suite, .. } if !suite.folder.is_empty() => suite_folder(setup, place)?
         .Project { thread, url, base, branch, local_base, submodules, .. } => project_folder(setup, thread, url, base, branch, local_base, submodules)?
@@ -181,6 +183,7 @@ pub fn forget(setup: Setup, place: wire.Place) needs { std.sys.Process, std.sys.
             check_id(thread)?
             let path = "${setup.data}/scratch/$thread"
             let _ = try std.sys.Fs.remove_tree("${setup.data}/logs/$thread")
+            forget_used(setup, thread)
             if !has(path) { return }
             // `remove` only takes an empty folder.
             std.sys.Fs.remove(path) catch { _ => fail Refused { text: "The folder still has files in it." } }
@@ -208,6 +211,7 @@ pub fn forget(setup: Setup, place: wire.Place) needs { std.sys.Process, std.sys.
 
 /// `kept` names where every commit must be before the worktree may go.
 priv fn remove_tree(setup: Setup, lock: str, repo: str, path: str, branch: str, kept: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    forget_used(setup, std.path.file_name(path) ?? "")
     if !has(path) { return }
     let held = hold(setup, lock)?
     defer std.sys.Fs.close_quiet(move held)

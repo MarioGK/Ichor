@@ -43,6 +43,10 @@ pub fn World.thread_menu(w: World, q: Req) -> Option<http.SafeHtml> needs { std.
         list.push(if t.unread { kit.Choice { control: "thread.read", label: "Mark as read", sign: "mail", act: .Post("/threads/read") } } else { kit.Choice { control: "thread.unread", label: "Mark as new", sign: "mail", act: .Post("/threads/unread"), off: w.no_step(t, .Unread) } })
         if t.stand.fresh { list.push(kit.Choice { control: "thread.fresh-off", label: "Hide \"Woke from snooze\"", sign: "x", act: .Post("/threads/read") }) }
     }
+    if !away {
+        list.push(kit.Choice { control: "thread.continue-here", label: "Continue on another server…", sign: "server", act: .Post("/t/$id/move/open"), apart: true })
+        list.push(kit.Choice { control: "thread.to-project-here", label: "Move to project…", sign: "folder", act: .Post("/t/$id/place/project") })
+    }
     list.push(kit.Choice { control: "thread.rename-here", label: "Rename", sign: "edit", act: .Here("noe.side.rename('$id')"), off: closed.clone(), apart: !away })
     if !away {
         list.push(kit.Choice { control: "thread.retitle-here", label: if w.seen.contains("retitle:$id") { "Looking for a title…" } else { "Find a new title" }, sign: "spark", act: .Post("/t/$id/retitle"), off: if w.seen.contains("retitle:$id") { "A model is already looking for a title." } else { "" } })

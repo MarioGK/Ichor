@@ -137,7 +137,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     if !q.part { w.draw_phone_tabs(mut h, q) }
     kit.end(mut h)
     h.raw("<div id=\"voice-bar\" class=\"voice-bar\" hidden data-ignore-morph></div>")
-    h.raw("<div id=\"ask-dialog\" hidden></div><div id=\"side-card\" class=\"side-card\" popover=\"manual\" data-ignore-morph></div>")
+    h.raw("<div id=\"ask-dialog\" hidden></div><div id=\"move-box\"></div><div id=\"side-card\" class=\"side-card\" popover=\"manual\" data-ignore-morph></div>")
     h.raw("<div id=\"context-menu\" class=\"menu context\" popover=\"manual\" role=\"menu\" tabindex=\"-1\" data-ignore-morph></div>")
     table_menu(mut h)
     h.safe(w.look_mark(person_key(q.user)))

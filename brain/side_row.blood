@@ -56,6 +56,12 @@ pub fn World.row_item(w: World, mut h: http.HtmlBuf, item: str, t: Thread, s: St
                 kit.icon(mut h, "pulse")
                 kit.close(mut h, "span")
             }
+            // Not a choice: a wrong branch is something that a person has to see.
+            if !w.other_branch(t).is_empty() {
+                kit.open(mut h, "small", [("class", "row-branch"), ("title", "You're currently checked out on another branch."), ("aria-label", "You're currently checked out on another branch.")])
+                kit.icon(mut h, "fork/amber")
+                kit.close(mut h, "small")
+            }
         }
         "projectIcon" => if w.projects.rows.get_cloned(t.project) is .Some(p) { w.draw_icon(mut h, p) }
         "projectName" => if w.projects.find(t.project) is .Some(p) { kit.elem(mut h, "small", [("translate", "no")], p.name) }

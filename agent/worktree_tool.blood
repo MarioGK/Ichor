@@ -1,7 +1,7 @@
 namespace agent
 
 /// An empty branch asks for the actual checkout. A handoff always creates a new local branch.
-pub fn tool_worktree(setup: Setup, place: wire.Place, f: Folder, thread: str, branch: str, base: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+pub fn tool_worktree(setup: Setup, place: wire.Place, f: Folder, thread: str, branch: str, base: str, local: bool) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     let .Project { url, thread: owner, .. } = place else { fail Refused { text: "Choose a thread in a project." } }
     check_id(thread)?
     let home = "${setup.data}/${clone_home(setup, url)?}"
@@ -17,8 +17,16 @@ pub fn tool_worktree(setup: Setup, place: wire.Place, f: Folder, thread: str, br
     if owner == thread || has(path) { fail Refused { text: "This thread has its own worktree already." } }
     let repo = "$home/repo.git"
     fetch(setup, repo)?
-    if git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/remotes/origin/$branch"]) { fail Refused { text: "Choose a new branch name." } }
-    let start = if base.is_empty() { f.base.clone() } else { "origin/$base" }
-    let _ = git(setup, repo, ["worktree", "add", "--no-track", "-b", branch.clone(), path.clone(), "refs/remotes/$start"])?
-    "Prepared $path on $branch from $start. End this turn to continue there."
+    if git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/remotes/origin/$branch"]) || git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/heads/$branch"]) { fail Refused { text: "Choose a new branch name." } }
+    // A local branch can have commits that the server of the project does not know.
+    let start = if local { "refs/heads/${if base.is_empty() { branch_now(setup, f.path) } else { base.clone() }}" } else if base.is_empty() { "refs/remotes/${f.base}" } else { "refs/remotes/origin/$base" }
+    try { let _ = git(setup, repo, ["worktree", "add", "--no-track", "-b", branch.clone(), path.clone(), start.clone()])? } catch {
+        Refused { text } => {
+            // Both are new, so nothing of anybody goes with them.
+            let _ = git_ok(setup, repo, ["worktree", "remove", "--force", path.clone()])
+            let _ = git_ok(setup, repo, ["branch", "--delete", "--force", branch.clone()])
+            fail Refused { text }
+        }
+    }
+    "Prepared $path on $branch from ${start.replace("refs/heads/", "").replace("refs/remotes/", "")}. End this turn to continue there."
 }

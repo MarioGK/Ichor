@@ -97,6 +97,8 @@ pub fn commands() -> Vec<Command> {
         Command { id: "thread.rename", group: "Threads", name: "Rename", act: "run:renameThread or click:thread.rename", words: "title", sign: "edit/slate" },
         Command { id: "thread.regenerateTitle", group: "Threads", name: "Find a new title", act: "click:thread.retitle", words: "rename regenerate", sign: "spark/violet" },
         Command { id: "thread.fork", group: "Threads", name: "Fork from here", act: "click:thread.fork", words: "copy branch", sign: "fork/slate" },
+        Command { id: "thread.toProject", group: "Threads", name: "Move to project…", act: "click:thread.move-project", words: "change folder repository", sign: "folder/teal" },
+        Command { id: "thread.sameBranch", group: "Threads", name: "New thread in this folder", act: "click:thread.same-branch", words: "branch worktree share", sign: "plus/blue" },
         Command { id: "thread.continue", group: "Threads", name: "Continue on another server", act: "click:thread.continue", words: "move handoff machine", sign: "server/sky" },
         Command { id: "thread.restart", group: "Threads", name: "Restart the agent", act: "click:thread.restart", words: "session program reload tools login", sign: "reload/slate" },
         Command { id: "thread.fresh", group: "Threads", name: "Start with a fresh memory", act: "click:thread.fresh", words: "restart session clear context", sign: "undo/slate" },

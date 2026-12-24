@@ -37,6 +37,7 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     list.append_move(w.room_tools(by))
     list.append_move(event_tools(by))
     list.append_move(move_tools())
+    if !by.thread.bot.is_empty() && w.may_use_servers(by.thread.workspace) { list.push(ListMachines.entry()) }
     list.append_move(noe_tools())
     list.append_move(host_tools())
     list.append_move(w.organize_tools(by))
@@ -88,6 +89,7 @@ pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<
         "read_mentioned" => match read_args<ReadMentioned>(args) { .Ok(a) => w.read_mentioned(by, a), .Err(e) => .Err(e.clone()) }
         "t3_thread_search" => match read_args<SearchThreadsTool>(args) { .Ok(a) => w.t3_thread_search(by, a), .Err(e) => .Err(e.clone()) }
         "thread_transfer" => match read_args<ThreadTransfer>(args) { .Ok(a) => w.thread_transfer(by, a), .Err(e) => .Err(e.clone()) }
+        "list_machines" if !by.thread.bot.is_empty() && w.may_use_servers(by.thread.workspace) => .Ok(w.list_machines())
         "show_page" | "html_render" => match read_args<ShowPage>(args) { .Ok(a) => w.show_page(by, a), .Err(e) => .Err(e.clone()) }
         _ => {
             if w.use_mission_tool(by, name, args) is .Some(done) { return done }

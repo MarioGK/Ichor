@@ -325,7 +325,8 @@ pub fn World.rewind_answer(mut w: World, part: str, answer: Answer) needs { Chan
 
 // --- Another provider or server ---
 
-/// The conversation goes on with a model of another provider, which reads it as text.
+/// The conversation goes on with a model of another provider. One that answered here before goes on with its own
+/// conversation, and every other one reads what was said, see `World.recall_for`.
 pub fn World.change_provider(mut w: World, t: Thread, provider: wire.Provider, model: str, profile: str = "") -> str needs { Change } {
     if !t.host.is_empty() {
         let here = false
@@ -336,17 +337,19 @@ pub fn World.change_provider(mut w: World, t: Thread, provider: wire.Provider, m
                 w.profile_available(h, Thread { id: t.id.clone(), project: t.project.clone(), workspace: t.workspace.clone(), provider: provider.clone() }, profile)
             }
         }
-        if !here && !name.is_empty() { return "${name_of(provider)} is not signed in on $name, where the files of this thread are." }
+        if !here && !name.is_empty() { return "${provider.title()} is not signed in on $name, where the files of this thread are." }
     }
+    let source = w.earlier_session(t, provider, t.host)
+    let before = w.model_words(t.workspace, t.provider, t.model, "")
     let _ = w.threads.edit(t.id, { mut x =>
         x.provider = provider.clone()
         x.model = model.clone()
         x.session = ""
-        x.source = Source {}
+        x.source = source.clone()
         x.epoch += 1
         x.context = 0
     })
-    if w.last_n(t.id) > 0 { w.tell_thread(t.id, "From here on ${name_of(provider)} answers. It reads the conversation above first.") }
+    if w.last_n(t.id) > 0 { w.mark_switch(t.id, "handover", before, w.model_words(t.workspace, provider, model, "")) }
     ""
 }
 

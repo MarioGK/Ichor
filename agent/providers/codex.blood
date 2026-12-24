@@ -47,6 +47,35 @@ fn Live.codex_open(mut l: Live, job: Job) {
     else { l.rpc(2, "thread/resume", "$args,\"threadId\":${quoted(t.session)}}") }
 }
 
+/// The earlier conversation as messages of its own, so that Codex keeps it like one that it had itself.
+fn codex_history(t: wire.Turn) -> str {
+    let list: Vec<str> = []
+    for h in t.history { list.push("{\"type\":\"message\",\"role\":\"${if h.mine { "assistant" } else { "user" }}\",\"content\":[{\"type\":\"${if h.mine { "output_text" } else { "input_text" }}\",\"text\":${quoted(h.text)}}]}") }
+    "[${std.text.join(list, ",")}]"
+}
+
+/// The same as text, for a Codex that does not know the request.
+fn history_text(t: wire.Turn) -> str {
+    let list: Vec<str> = []
+    for h in t.history { list.push("${if h.mine { "You" } else { "The person" }}:\n${h.text}") }
+    "<conversation_so_far>\n${std.text.join(list, "\n\n")}\n</conversation_so_far>\n\n"
+}
+
+/// Sends the message, or only the request for a summary.
+fn Live.codex_begin(mut l: Live, job: Job) {
+    let t = job.turn
+    if t.prompt.trim() == "/compact" || t.prompt.starts_with("/compact ") {
+        l.rpc(3, "thread/compact/start", "{\"threadId\":${quoted(l.end.session)}}")
+        return
+    }
+    let input = codex_input(if l.plain { "${history_text(t)}${t.prompt}" } else { t.prompt.clone() })
+    for i in 0..job.images.len() { input.push(",{\"type\":\"localImage\",\"path\":${quoted(job.images[i])}}") }
+    let args = "{\"threadId\":${quoted(l.end.session)},\"input\":[$input]"
+    if t.effort != "" { args.push(",\"effort\":${quoted(t.effort)}") }
+    if t.model != "" { args.push(",\"model\":${quoted(t.model)}") }
+    l.rpc(3, "turn/start", "$args${codex_options(t)}${codex_mode(t, l.model)}}")
+}
+
 fn codex_input(s: str) -> str { "{\"type\":\"text\",\"text\":${quoted(s)},\"text_elements\":[]}" }
 
 /// Returns the id of the request. Codex answers it when the message is part of the turn.
@@ -121,6 +150,15 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
             return
         }
         // A Codex that does not know the request for skills still does the work.
+        if !field(v, "error").is_null() && id == 5 && !l.plain {
+            l.plain = true
+            // Only this answer says for sure that nothing was kept. After any other one a new conversation begins.
+            if field(v, "error.code").as_i64() == .Some(-32601) { l.codex_begin(job) } else {
+                l.end.session = ""
+                l.codex_open(job)
+            }
+            return
+        }
         if !field(v, "error").is_null() && id != 4 {
             if id == 2 && (t.session != "" || t.fork != "") { l.forgot() } else { l.problem(v.encode()) }
             return
@@ -135,17 +173,9 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
             2 => {
                 l.started(word(v, "result.thread.id"))
                 if word(v, "result.model") != "" { l.model = word(v, "result.model") }
-                if t.prompt.trim() == "/compact" || t.prompt.starts_with("/compact ") {
-                    l.rpc(3, "thread/compact/start", "{\"threadId\":${quoted(l.end.session)}}")
-                    return
-                }
-                let input = codex_input(t.prompt)
-                for i in 0..job.images.len() { input.push(",{\"type\":\"localImage\",\"path\":${quoted(job.images[i])}}") }
-                let args = "{\"threadId\":${quoted(l.end.session)},\"input\":[$input]"
-                if t.effort != "" { args.push(",\"effort\":${quoted(t.effort)}") }
-                if t.model != "" { args.push(",\"model\":${quoted(t.model)}") }
-                l.rpc(3, "turn/start", "$args${codex_options(t)}${codex_mode(t, l.model)}}")
+                if !t.history.is_empty() && !l.plain && t.session == "" && t.fork == "" { l.rpc(5, "thread/inject_items", "{\"threadId\":${quoted(l.end.session)},\"items\":${codex_history(t)}}") } else { l.codex_begin(job) }
             }
+            5 => l.codex_begin(job),
             3 => {
                 // Shortening the memory has no answer of its own. Its turn is named by `turn/started`.
                 if word(v, "result.turn.id") != "" { l.turn_id = word(v, "result.turn.id"); l.end.mark = l.turn_id.clone() }

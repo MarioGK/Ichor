@@ -388,6 +388,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/backups/**", EVERYTHING, "Managed a database backup")
         rule("GET /export/usage.csv", "diagnostics.read")
         rule("GET /export/usage.jsonl", "diagnostics.read")
+        rule("GET /export/machines", "servers.manage")
+        rule("GET /export/threads", "threads.read")
 
         // Reading.
         rule("GET /", "threads.read")

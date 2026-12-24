@@ -42,6 +42,8 @@ struct Live {
     /// The private server of OpenCode, and the environment for programs that talk to it.
     server: str = "",
     server_env: Vec<str> = [],
+    /// Codex took the earlier conversation as text, because it does not know the request for messages.
+    plain: bool = false,
     /// The conversation to copy, as the program of the provider wants to have it named.
     source: str = "",
     /// The model that answers, as the provider names it.
@@ -123,7 +125,10 @@ fn Live.forgot(mut l: Live) {
 fn Live.problem(mut l: Live, reason: str) needs { std.sys.Clock } {
     let msg = std.text.ascii_lower_str(reason)
     l.done = true
-    if msg.contains("quota") || msg.contains("limitexceeded") || msg.contains("resource exhausted") || msg.contains("usage_limit") || msg.contains("usage limit") || msg.contains("rate_limit") || msg.contains("rate limit") || msg.contains("hit your limit") || msg.contains("resource_exhausted") {
+    if msg.contains("prompt is too long") || msg.contains("contextwindowexceeded") || msg.contains("context_length_exceeded") {
+        l.end.overflow = true
+        l.end.error = "The conversation does not fit into the memory of the model."
+    } else if msg.contains("quota") || msg.contains("limitexceeded") || msg.contains("resource exhausted") || msg.contains("usage_limit") || msg.contains("usage limit") || msg.contains("rate_limit") || msg.contains("rate limit") || msg.contains("hit your limit") || msg.contains("resource_exhausted") {
         l.end.result = .Quota
         l.end.error = "The provider has reached its limit."
         if l.end.retry_at == 0 { l.end.retry_at = (std.sys.Clock.wall().ns / 1000000000).to_u64() + 300 }

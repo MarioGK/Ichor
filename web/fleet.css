@@ -48,4 +48,5 @@
 #ssh-names:empty { display: none; }
 .add-other { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
 .add-other summary, details.card summary { cursor: pointer; color: var(--muted); }
+.add-other summary { padding: 3px 0; }
 details.card[open] summary { margin-bottom: 10px; }

@@ -49,6 +49,7 @@ priv fn sweep_tree(setup: Setup, t: wire.SweepTree, keep: str, dry: bool) -> wir
         let why = if s.kind == "scratch" { sweep_scratch(setup, t.place, dry)?; "" } else { sweep_project(setup, t, keep, dry)? }
         if !why.is_empty() { s.why = why }
         s.outcome = "removed"
+        if !dry { forget_place(setup, t.place) }
     } catch {
         Refused { text } => {
             s.outcome = if text.starts_with("!") { "failed" } else { "kept" }

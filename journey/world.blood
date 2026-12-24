@@ -63,6 +63,8 @@ pub struct World {
     priv files: Option<Program> = Option.None,
     priv line: Option<Program> = Option.None,
     priv far: Option<Program> = Option.None,
+    /// Sign-ins that the second server does not get, by the start of their path.
+    pub spare_lacks: Vec<str> = [],
     priv near: Option<Program> = Option.None,
     /// The secret and the port of the accounts, see `World.start_accounts`.
     priv accounts_key: str,
@@ -688,7 +690,7 @@ pub fn World.direct(w: World, pass: Pass, method: http.Method, path: str, form: 
 /// What a step writes into the database before the brain starts, for a state that takes days or a used-up plan to reach.
 pub struct Seeds {
     pub threads: Vec<brain.Thread> = [], pub turns: Vec<brain.Turn> = [], pub items: Vec<brain.Item> = [], pub prefs: Vec<brain.Prefs> = [],
-    pub missions: Vec<brain.Mission> = [], pub flow_runs: Vec<brain.FlowRun> = [], pub tasks: Vec<brain.Task> = [], pub routines: Vec<brain.Routine> = [],
+    pub missions: Vec<brain.Mission> = [], pub flow_runs: Vec<brain.FlowRun> = [], pub tasks: Vec<brain.Task> = [], pub routines: Vec<brain.Routine> = [], pub pools: Vec<brain.MachinePool> = [],
 }
 pub fn World.seed(w: World, s: Seeds) needs { Drive } fails { Fault } {
     let key = w.key()?
@@ -712,6 +714,8 @@ pub fn World.seed(w: World, s: Seeds) needs { Drive } fails { Fault } {
                     for x in s.flow_runs { runs.put(x.clone()) }
                     let routines: store.Table<brain.Routine> = store.Table.new()
                     for x in s.routines { routines.put(x.clone()) }
+                    let pools: store.Table<brain.MachinePool> = store.Table.new()
+                    for x in s.pools { pools.put(x.clone()) }
                     while store.Db.send()? > 0 {}
                 } catch { store.DbError { status, message } => fail Fault.Wrong("TerraScale answered $status: $message") }
             }
@@ -767,6 +771,7 @@ pub fn World.start_spare(mut w: World, token: str) needs { Drive } fails { Fault
     if !token.is_empty() {
         w.spare_token = token.clone()
         for path in [".claude/.credentials.json", ".codex/auth.json", ".codex/models_cache.json", ".gemini/antigravity-cli/antigravity-oauth-token", ".local/share/opencode/auth.json"] {
+            if w.spare_lacks.any({ x => path.starts_with(x) }) { continue }
             let text = std.sys.Fs.read_text("${w.folder}/workers/$path") catch { _ => continue }
             make_folder(std.path.parent("${w.folder}/spare/$path") ?? w.folder)?
             w.write("spare/$path", text)?

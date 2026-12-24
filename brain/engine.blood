@@ -222,7 +222,8 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let token = random_hex(24)
     let message = w.items.rows.get_cloned(turn.prompt) ?? Item { id: "" }
     let (images, files) = w.files_for(message.files, host)
-    let recall = w.recall_for(t, turn, host, message)
+    let system = w.system_for(t)
+    let recall = w.recall_for(t, turn, host, message, system.len())
     let hide = if place is .Bot { .. } { w.vault_pairs() } else { [] }
     let commit = if place is .Bot { .. } { "${t.title}\n\nThread: ${t.id}\nTurn: ${turn.id}" } else { "" }
     let gate = w.profile_gate(t, host)
@@ -237,7 +238,8 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
         publish_to: w.publish_to(t, turn, host),
         id: turn.id.clone(), thread: t.id.clone(), place, provider: t.provider.clone(), model: t.model.clone(), effort: t.effort.clone(), options: options.clone(),
         account: t.workspace.clone(), gate, sign_in, launch: w.policy.launch(t.provider, w.profile_launch(t)),
-        prompt: if is_compact(message.text) { message.text.trim().clone() } else { "${recall.before}${w.mcp_interruption_text(t.id)}${w.mcp_context(t, message.from, turn.tool_session)}${w.spell(t, message.text)}" }, system: w.system_for(t),
+        prompt: if is_compact(message.text) { message.text.trim().clone() } else { "${recall.before}${w.mcp_interruption_text(t.id)}${w.mcp_context(t, message.from, turn.tool_session)}${w.spell(t, message.text)}" }, system,
+        expects: w.expects_folder(t), history: if is_compact(message.text) { [] } else { recall.history },
         endpoints: w.endpoints_for(t.workspace, t.provider, t.model),
         session: recall.session.clone(), fork: recall.fork.clone(), mark: recall.mark.clone(), token: token.clone(),
         secrets: w.secrets_for(t), images, files, commit, hide, site: w.origin.clone(), skills: w.skills_for(t), triage: w.triage_facts(t),
@@ -386,7 +388,7 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
         }
         .Ended { turn, end } => {
             if w.own_turn(host, turn).is_some() { w.follow_missed(turn, end.result) }
-            if w.own_turn(host, turn).is_some() && !(end.forgot && w.tell_again(turn)) {
+            if w.own_turn(host, turn).is_some() && !(end.forgot && w.tell_again(turn)) && !(end.overflow && w.start_smaller(turn)) {
                 w.keep_session(turn, end.session, end.mark)
                 w.take_end(turn, end)
                 w.end_turn(turn, wire.End {
@@ -473,6 +475,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     let _ = w.asides.remove(id)
     w.steers_unsure(turn.thread, id)
     w.find_plan(turn)
+    if end.missing { w.folder_gone(turn.thread, id) } else if turn.started > 0 { w.note_branch(turn.thread, end.branch) }
     let retry = state == .Quota && end.retry_at > 0
     let hold = w.move_holds(turn.thread)
     let taken = !w.taken_by(turn.thread).is_empty()

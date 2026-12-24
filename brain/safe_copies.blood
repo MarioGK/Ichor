@@ -29,7 +29,8 @@ priv const SAFE_AT_ONCE: u64 = 2
 priv fn World.safe_wanted(w: World, t: Thread) -> bool {
     if t.host.is_empty() || !t.folder.is_empty() || !t.room.is_empty() || w.is_room(t.id) || w.copies_off(t.workspace) { return false }
     let place = w.place_of(t, t.branch)
-    place is .Project { .. } || place is .Scratch { .. }
+    if place is .Project { thread, suite, .. } { return suite.folder.is_empty() && thread == t.id }
+    place is .Scratch { .. }
 }
 
 /// The server that keeps the copy: the same as before when it is there, else the one with the most free disk.
@@ -61,7 +62,7 @@ pub fn World.safe_forget(mut w: World, thread: str) needs { Change } {
     w.safe_after_turn(thread)
 }
 
-priv fn World.drop_pack(mut w: World, c: SafeCopy) needs { Change } {
+pub fn World.drop_pack(mut w: World, c: SafeCopy) needs { Change } {
     if !c.luggage.pack.is_empty() && w.reachable(c.keeper) { w.look(c.keeper, .Safe, .Files { work: .Drop { path: c.luggage.pack.clone() } }, "gone:safe-${c.id}") }
 }
 

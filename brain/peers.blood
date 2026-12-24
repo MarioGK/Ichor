@@ -301,12 +301,7 @@ priv fn World.configure_thread(mut w: World, by: Caller, a: ConfigureThread) -> 
 
 /// Gives a thread another model, and another provider when it has to be. Returns why it cannot be, or nothing.
 pub fn World.use_model(mut w: World, t: Thread, provider: wire.Provider, model: str, profile: str = "") -> str needs { Change } {
-    if provider != t.provider && w.last_n(t.id) > 0 { return w.change_provider(t, provider, model, profile) }
-    let _ = w.threads.edit(t.id, { mut x =>
-        x.provider = provider.clone()
-        x.model = model.clone()
-    })
-    ""
+    w.choose_model(t, model_key(provider, model), t.effort, profile)
 }
 
 // --- Bots that ask each other ---

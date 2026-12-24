@@ -86,6 +86,7 @@ priv fn storage_tree(setup: Setup, base: str, tree: wire.StorageTree, mut row: w
     if !git(setup, path, ["rev-list", "--max-count=1", "HEAD", "--not", "--remotes=origin"])?.is_empty() { row.reason = "Unpushed commits"; return true }
     if wall_ms() >= tree.until { row.reason = "Cleanup request expired"; return true }
     let _ = git(setup, repo, ["worktree", "remove", path.clone()])?
+    forget_used(setup, tree.thread)
     row.outcome = "Removed"
     row.reason = "Inactive worktree, all commits pushed"
     true

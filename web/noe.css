@@ -190,7 +190,7 @@ html[data-visiting] body::before { content: ""; position: fixed; inset: 0 0 auto
 #palette { margin-top: min(calc(12vh / var(--zoom)), 96px); }
 .dialog::backdrop { background: var(--shade); }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-.menu { min-width: 200px; border-radius: 10px; padding: 5px; inset: auto; position-area: block-end span-inline-start; margin: 4px 0; position-try-fallbacks: flip-block, flip-inline; }
+.menu { min-width: 200px; max-height: calc(100dvh - 12px); overflow-y: auto; border-radius: 10px; padding: 5px; inset: auto; position-area: block-end span-inline-start; margin: 4px 0; position-try-fallbacks: flip-block, flip-inline; }
 .badge { display: inline-flex; align-items: center; height: 21px; padding: 0 8px; border-radius: 99px; border: 1px solid var(--line-strong); font-size: 12px; color: var(--muted); white-space: nowrap; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--quiet); flex: none; }
 .dot.busy { background: var(--busy); animation: pulse 1.6s ease-in-out infinite; }

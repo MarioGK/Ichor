@@ -139,9 +139,17 @@ pub struct Turn {
     /// For Claude: tokens after which it shortens its memory by itself, and whether it prepares that beside the turn.
     pub compact_after: u64 = 0,
     pub compact_ahead: bool = false,
+    /// The conversation before this message, for a provider that takes messages as they are. Others get it in `prompt`.
+    pub history: Vec<Told> = [],
+    /// The folder exists already. When it is gone, the turn ends with `End.missing` and makes none.
+    pub expects: bool = false,
     /// Addresses that OpenCode gets for this turn.
     pub endpoints: Vec<Endpoint> = [],
 }
+
+/// One entry of an earlier conversation. `mine` is what the model said.
+@derive(std.Json, std.Eq)
+pub struct Told { pub mine: bool = false, pub text: str = "" }
 
 @derive(std.Json, std.Eq)
 pub struct Pair { pub name: str, pub value: str }
@@ -152,6 +160,8 @@ pub struct Attachment { pub name: str, pub mime: str, pub data: str }
 
 @derive(std.Json)
 pub enum AgentTask {
+    /// Checks out a branch that exists, with the changes that are there. Git refuses when they do not fit.
+    Switch { branch: str },
     /// Folders, repositories and clones on this worker.
     Projects(ProjectWork),
     /// Every file below the folder that Git does not ignore, for the search after an `@`. The answer is `Vec<str>`.
@@ -169,7 +179,7 @@ pub enum AgentTask {
     /// Prepare a local file for a message without sending its bytes through the brain.
     StageAttachment { thread: str, file: str, name: str, path: str },
     NewProject { id: str, title: str, base: str },
-    Worktree { thread: str, branch: str = "", base: str = "" },
+    Worktree { thread: str, branch: str = "", base: str = "", local: bool = false },
     Otlp { signal: str, endpoint: str, probe: bool = false },
     CleanStorage { captures: u64, logs: u64, manual: bool, trees: Vec<StorageTree> = [] },
     ArchiveFiles { id: str, recipient: str },
@@ -601,6 +611,12 @@ pub struct End {
     pub mark: str = "",
     /// The provider does not have the conversation that this turn should go on with. Nothing was done.
     pub forgot: bool = false,
+    /// The conversation and the message do not fit into the memory of the model.
+    pub overflow: bool = false,
+    /// The folder of the thread is gone. Nothing was done.
+    pub missing: bool = false,
+    /// The branch that is checked out in the folder of a project now.
+    pub branch: str = "",
     /// The same tokens by model. Agents from before this field leave it empty.
     pub used: Vec<Used> = [],
     /// Whether the files were kept before and after the turn, and what changed in each repository. See `snapshots.blood`.

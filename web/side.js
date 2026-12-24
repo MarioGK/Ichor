@@ -248,7 +248,7 @@
       return { el: row, how: after ? 'drop-after' : 'drop-before', part, group, before: next?.dataset.thread ?? '' }
     }
     const part = el.closest('.side-part, .drop-zone')
-    if (!part) return row ? null : (el.closest('.side-folder') ? { el: el.closest('.side-folder'), how: 'drop-in', part: 'active', group: '', keep: true } : null)
+    if (!part) return row ? null : (el.closest('.side-folder') ? { el: el.closest('.side-folder'), how: 'drop-in', part: 'active', group: '', keep: true, project: el.closest('.side-folder').dataset.project } : null)
     const first = rows().find(r => r.dataset.part === part.dataset.part && !r.dataset.group)
     return { el: part, how: 'drop-in', part: part.dataset.part, group: '', before: first && !drag.ids.includes(first.dataset.thread) ? first.dataset.thread : '' }
   }
@@ -304,6 +304,8 @@
     if (d.kind === 'project') return void noe.post(`/side/project/${d.id}/move`, { before: to.before })
     if (d.kind === 'group' && to.part === d.part) return void noe.post(`/side/group/${d.id}/move`, { before: to.before ?? '' })
     if (to.composer) return void d.ids.every(id => noe.chip({ kind: 'thread', label: $('.name', rowOf(id))?.textContent ?? 'Thread', value: id }))
+    // On the folder of another project: the thread works there from now on.
+    if (d.kind === 'thread' && to.project && d.ids.length === 1 && d.line.closest('.side-folder')?.dataset.project !== to.project) return void noe.post(`/t/${d.ids[0]}/place/to-project/${to.project}`)
     const fields = new URLSearchParams()
     for (const id of d.ids) fields.append('thread', id)
     fields.set('part', to.part)

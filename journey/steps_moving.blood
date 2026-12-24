@@ -16,7 +16,7 @@ pub fn moving_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 priv fn moving_pending(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
     b.step("A move waits for the running turn, and a message keeps the thread here")?
     b.open(project)?
-    b.choose("composer.model", model)?
+    move_model(mut b, model)?
     b.fill("composer.text", "Run the shell command sleep 25 now, and do nothing else. Then reply with the word maple in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("sleep 25", "item.command")?
@@ -97,7 +97,7 @@ priv fn moving_scratch(mut b: Browser, w: World) needs { Drive } fails { Fault }
 priv fn moving_asked(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
     b.step("A model asks for a move, and a person decides on a card")?
     b.open(project)?
-    b.choose("composer.model", model)?
+    move_model(mut b, model)?
     b.fill("composer.text", "Call the tool list_servers of noe. Then call the tool ask_to_move of noe with this prompt and without a server: Reply with the word walnut in capital letters only. After that, end your turn with the word asked.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("Move this thread to another server?", "#moving .move-card")?

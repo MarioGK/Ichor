@@ -6,9 +6,10 @@ pub fn refusals_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     let _ = move_begin(mut b, mut w)?
     defer move_patience(mut b, usual)
     let project = move_project(mut b, w)?
-    move_threads(mut b, mut w, project, [("th_boats", "Boats", true), ("th_piers", "Piers", true)])?
+    move_threads(mut b, mut w, project, [("th_boats", "Boats", true), ("th_piers", "Piers", true), ("th_lead", "Lead", true)])?
     move_large_files(mut b, w)?
     move_refusals(mut b, w)?
+    move_helpers(mut b, mut w, project)?
 }
 
 /// One reason after the other, each found by "Try again".
@@ -46,6 +47,60 @@ priv fn move_refusals(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 pub fn move_again(mut b: Browser, why: str) needs { Drive } fails { Fault } {
     b.click_for("move.again", .Sends("/move/again"))?
     b.see(why, "#moving")?
+}
+
+/// Threads that worked for another one, a submodule, a hook at the new server and a branch that is open there.
+priv fn move_helpers(mut b: Browser, mut w: World, project: str) needs { Drive } fails { Fault } {
+    b.step("The work of helping threads goes along as branches, and submodules are checked out")?
+    let at = brain.now()
+    let of = project.split("/p/")[1].clone()
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_threads([
+        brain.Thread { id: "th_help_a", title: "Paint the rail", named: true, project: of.clone(), parent: "th_lead", host: "ho_workers", created: at, updated: at },
+        brain.Thread { id: "th_help_b", title: "Count the ropes", named: true, project: of.clone(), parent: "th_lead", host: "ho_workers", created: at, updated: at },
+    ])?
+    w.start_brain()?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("all servers are back", "document.querySelectorAll('#fleet [title=Connected]').length === 3")?
+    for id in ["th_help_a", "th_help_b"] {
+        b.open("${w.origin}/t/$id?panel=files")?
+        let limit = ticks() + 60_000
+        while move_shell(w, "${w.folder}/workers/data", "ls -d projects/*/trees/$id 2>/dev/null || true")?.is_empty() {
+            if ticks() > limit { fail Fault.Wrong("the folder of $id was not made") }
+            nap(200)
+        }
+    }
+    close_panel(mut b)?
+    let way = move_first_way()
+    let lead = move_tree(w, "workers", "th_lead")?
+    let _ = move_shell(w, move_tree(w, "workers", "th_help_a")?, "printf 'rail\\n' > rail.txt; git add -A; git commit -qm Rail; printf 'more\\n' >> rail.txt")?
+    let _ = move_shell(w, move_tree(w, "workers", "th_help_b")?, "head -c 60000000 /dev/urandom > ropes.bin; git add -A; git commit -qm Ropes")?
+    make_folder("${w.folder}/deck")?
+    let _ = move_shell(w, "${w.folder}/deck", "git init -q -b main; printf 'plank\\n' > plank.txt; git add -A; git commit -qm Plank")?
+    let _ = move_shell(w, lead, "git -c protocol.file.allow=always submodule --quiet add ${w.folder}/deck deck; git commit -qm 'A deck'")?
+    // The settings of the new server allow submodules from a folder, and a hook there would leave a trace.
+    let _ = move_shell(w, w.folder, "git config --file spare/.gitconfig protocol.file.allow always")?
+    let repo = move_shell(w, "${w.folder}/spare/data", "ls -d projects/*/repo.git 2>/dev/null || true")?
+    if !repo.is_empty() { let _ = move_shell(w, "${w.folder}/spare/data/$repo", "printf '#!/bin/sh\\ntouch ${w.folder}/hook-ran\\n' > hooks/post-checkout; cp hooks/post-checkout hooks/reference-transaction; chmod +x hooks/post-checkout hooks/reference-transaction; git worktree add -q -b noe/th_lead ${w.folder}/elsewhere refs/remotes/origin/main 2>/dev/null; mv ${w.folder}/hook-ran ${w.folder}/hook-before")? }
+    b.open("${w.origin}/t/th_lead")?
+    move_start(mut b, false)?
+    move_landed(mut b, 1)?
+    let to = move_tree(w, way.to, "th_lead")?
+    if move_shell(w, to, "cat deck/plank.txt")? != "plank" { fail Fault.Wrong("the submodule is not checked out on the new server") }
+    b.see("The work of the threads that helped is here as noe/moved/", "#turns .note")?
+    b.see("it is too large to go along", "#turns .note")?
+    let branch = move_shell(w, to, "git for-each-ref --format='%(refname:short)' refs/heads/noe/moved")?
+    if !branch.ends_with("/1-paint-the-rail") { fail Fault.Wrong("the branch of the helping thread is missing. There is: $branch") }
+    if move_shell(w, to, "git show $branch:rail.txt; git log -1 --format=%s $branch; git log -1 --format=%s $branch~1")? != "rail\nmore\nNoe: what was not committed\nRail" { fail Fault.Wrong("the helping thread's work is not complete") }
+    b.proves("t3.threads.move.subagents")
+    b.proves("t3.threads.move.limits")
+    b.proves("t3.threads.move.refused-git-states")
+    if repo.is_empty() { fail Fault.Wrong("the new server had no clone yet, so the hook and the branch prove nothing") }
+    if std.sys.Fs.exists("${w.folder}/hook-ran") ?? true { fail Fault.Wrong("a hook of the repository ran during the move") }
+    b.see("is open in another folder of this server", "#turns .note")?
+    if move_shell(w, to, "git branch --show-current")? != "" || move_shell(w, "${w.folder}/elsewhere", "git branch --show-current; git status --porcelain")? != "noe/th_lead" { fail Fault.Wrong("the folder that had the branch was touched") }
+    b.proves("t3.threads.move.git-target")
 }
 
 /// Somebody else has a branch with the name of this one on the other server.

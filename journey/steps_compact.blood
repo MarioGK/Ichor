@@ -52,6 +52,8 @@ pub fn compact_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.choose("compact.idle", "never")?
     b.click_for("compact.save", .Text("Settings saved."))?
     b.proves("t3.tokens.compact-idle")
+    b.proves("t3.context.idle-compact-return")
+    b.proves("t3.context.idle-compact-before")
 
     b.step("A person shortens the memory, and the model still knows what matters")?
     let _ = render_ask(mut b, model, "Remember the word Praline. Reply with only the word Noted.")?
@@ -104,6 +106,9 @@ pub fn compact_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.proves("t3.tokens.compact-limit")
     b.proves("t3.labs.background-compaction")
     b.proves("t3.tokens.meter")
+    b.proves("t3.context.auto-compact-limit")
+    b.proves("t3.context.context-meter")
+    b.proves("t3.threads.context.meter")
     b.open(thread)?
 }
 

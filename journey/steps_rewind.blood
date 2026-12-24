@@ -26,7 +26,7 @@ pub fn rewind_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.open(thread)?
     tools_model(mut b, codex)?
     rewind_say(mut b, REWIND_QUESTION)?
-    b.see("From here on codex answers", "#turns")?
+    b.see("Context handoff", "#turns .context-row")?
     rewind_last(mut b, ["teal", "otter"], ["heron"])?
     b.step("Fork a conversation of Codex")?
     rewind_fork(mut b, w, codex)?

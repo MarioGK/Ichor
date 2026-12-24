@@ -87,7 +87,7 @@ priv fn respond(bridge: Bridge, line: str, locals: std.sync.Mutex<Locals>) -> st
         "ping" => result(id, "{}")
         "tools/list" => match ask_brain(bridge, http.ClientRequest.get("${bridge.brain}/agent/tools")) {
             // One answer is one line.
-            .Ok(tools) => result(id, "{\"tools\":${with_browser_tools(bridge, tools).replace("\r", " ").replace("\n", " ")}}")
+            .Ok(tools) => result(id, "{\"tools\":${with_worktree_tools(with_browser_tools(bridge, tools)).replace("\r", " ").replace("\n", " ")}}")
             .Err(why) => failure(id, -32603, why)
         }
         "tools/call" => {
@@ -100,6 +100,7 @@ priv fn respond(bridge: Bridge, line: str, locals: std.sync.Mutex<Locals>) -> st
                 call.args = page.text.clone()
             }
             if browser_tool(bridge, call.name, call.args) is .Some(done) { return result(id, done) }
+            if worktree_tool(call.name, call.args) is .Some(done) { return result(id, done) }
             let said = match ask_brain(bridge, http.ClientRequest.post("${bridge.brain}/agent/tool").with_json(call)) {
                 .Ok(text) => std.json.decode<wire.Called>(text) ?? wire.Called { text: "Noe sent an answer that cannot be read.", failed: true }
                 .Err(why) => wire.Called { text: why, failed: true }

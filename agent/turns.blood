@@ -111,7 +111,10 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     // These become arguments of the provider.
     for word in [turn.model.clone(), turn.effort.clone(), turn.session.clone(), turn.fork.clone(), turn.mark.clone()] { if word.starts_with("-") { fail Refused { text: "$word is not a model, effort or conversation." } } }
     crew.turns.start(turn.id, me)
+    if turn.expects && is_gone(crew.setup, turn.place) { return wire.End { result: .Failed, error: "The folder of this thread is gone.", missing: true } }
+    if !turn.expects { forget_place(crew.setup, turn.place) }
     let folder = folder_of(crew.setup, turn.place)?
+    note_used(crew.setup, turn.place)
     if !(turn.place is .Bot { .. }) { return run_in(crew, me, turn, folder)? }
     // Noe writes its own files only while no turn holds this.
     let working = hold_work(crew.setup, folder)?
@@ -157,6 +160,7 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     if !turn.images.is_empty() { let _ = try std.sys.Fs.remove_tree(pictures) }
     if !turn.commit.is_empty() && !folder.base.is_empty() { commit_turn(crew.setup, folder, turn, mut end) }
     list_files(crew.setup, folder, turn, before, mut end)
+    if turn.place is .Project { .. } { end.branch = branch_now(crew.setup, folder.path) }
     publish_finished(crew.setup, turn, folder, mut end)
     if crew.is_stopping() && end.result == .Stopped && end.error.is_empty() {
         end.error = "The server stopped while this ran. Write a message to continue."

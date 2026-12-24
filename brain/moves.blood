@@ -73,6 +73,8 @@ pub fn World.move_blocker(w: World, t: Thread) -> str needs { std.sys.Clock } {
     if place is .Bot { .. } { return "The files of a bot stay on the server of the bot." }
     if !t.task.is_empty() { return "It works for a mission, and all threads of a mission share one server." }
     if !t.folder.is_empty() { return "It works in the folder of another thread. Move that one." }
+    if place is .Project { suite, .. } { if !suite.folder.is_empty() { return "Its project is a folder on one server, and its files stay there." } }
+    if w.pref(.Thread(t.id.clone()), "start.mode") == "local" { return "It works in the checkout that all threads of the project share. Give it a worktree of its own first." }
     let busy = ""
     w.threads.rows.for_each({ _, x =>
         if x.folder == t.id && !x.turn.is_empty() && x.state != .Queued { busy = "\"${x.title}\" works in the same folder right now. Wait until it is done." }
@@ -429,8 +431,11 @@ priv fn World.arrived(mut w: World, m: Move, a: wire.Arrived) needs { Change } {
     let old = w.server_name(m.from)
     let new = w.server_name(m.to)
     let nothing = m.luggage.kind == .Nothing
+    // The folder was gone and came back from the safe copy, on the same server.
+    let same = m.from == m.to
     w.close_terminals(m.id, m.from)
-    if w.reachable(m.from) && !nothing { w.look(m.from, w.move_place(t), .Left { luggage: m.luggage.clone() }, "moving:${m.id}:${m.key}:left") }
+    // `Left` lets the server delete the folder after two weeks, so never for one that is in use.
+    if w.reachable(m.from) && !nothing && !same { w.look(m.from, w.move_place(t), .Left { luggage: m.luggage.clone() }, "moving:${m.id}:${m.key}:left") }
     let branch = if nothing { "" } else if !a.branch.is_empty() { a.branch.clone() } else { w.own_branch(t) }
     w.change_server(m.id, m.to, branch)
     // The setup command makes what Git ignores, such as installed packages.
@@ -439,12 +444,12 @@ priv fn World.arrived(mut w: World, m: Move, a: wire.Arrived) needs { Change } {
         if w.reachable(m.from) { w.look(m.from, .Beside { thread: m.id.clone() }, .Files { work: .Drop { path: f.clone() } }, "gone:$f") }
         let _ = w.files.edit(f, { mut x => x.host = m.to.clone() })
     }
-    let lines: Vec<str> = ["This thread moved from $old to $new${if m.safe > 0 { ". $old does not answer, so the files are those of the safe copy from ${ago_text(now(), m.safe)}" } else if nothing { "" } else { ", with everything that was not committed or pushed" }}."]
+    let lines: Vec<str> = [if same { "The folder of this thread is back on $new, as in the safe copy from ${ago_text(now(), m.safe)}. What changed after that is lost." } else { "This thread moved from $old to $new${if m.safe > 0 { ". $old does not answer, so the files are those of the safe copy from ${ago_text(now(), m.safe)}" } else if nothing { "" } else { ", with everything that was not committed or pushed" }}." }]
     if !m.luggage.folder.is_empty() && m.safe == 0 { lines.push("The old folder stays at ${m.luggage.folder} on $old for two weeks. Nobody works there any more.") }
     let stays = m.luggage.stays.clone()
     stays.push("terminals, and pages and sign-ins of its browser")
     if m.safe == 0 && !m.files.is_empty() { stays.push("${m.files.len()} attached files that could not be read") }
-    lines.push("These stayed on $old: ${std.text.join(stays, "; ")}.")
+    if !same { lines.push("These stayed on $old: ${std.text.join(stays, "; ")}.") }
     let branches: Vec<str> = []
     for c in m.luggage.helpers {
         if c.left.is_empty() { branches.push("`${c.branch}`") } else { lines.push("The work for the branch `${c.branch}` stayed there, because ${c.left}.") }
@@ -454,7 +459,12 @@ priv fn World.arrived(mut w: World, m: Move, a: wire.Arrived) needs { Change } {
     for n in a.notes { lines.push(n.clone()) }
     w.tell_thread(m.id, std.text.join(lines, "\n\n"))
     let aside = "${std.text.join(lines, " ")} The folder is now ${a.folder}. Where the conversation names the old folder, use the new one."
-    let _ = w.threads.edit(m.id, { mut x => x.aside = aside.clone() })
+    // A thread that comes back to a server finds the conversation of its provider there, and hears what was said since.
+    let source = w.earlier_session(t, t.provider, m.to)
+    let _ = w.threads.edit(m.id, { mut x =>
+        x.aside = aside.clone()
+        x.source = source.clone()
+    })
     w.step_move(m.id, .Done)
     w.safe_forget(m.id)
     w.go_on_after_move(m.id, if m.go_on { if m.prompt.is_empty() { CARRY_ON } else { m.prompt.clone() } } else { "" })

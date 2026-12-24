@@ -72,7 +72,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         .Keep { files, message } => keep_notes(setup, f, files, message)?
         .Files { work } => file_work(setup, place, f.path, f.base, work)?
         .Agent(.StageAttachment { thread, file, name, path }) => stage_attachment(setup, f.path, thread, file, name, path)?
-        .Agent(.Worktree { thread, branch, base }) => tool_worktree(setup, place, f, thread, branch, base)?
+        .Agent(.Worktree { thread, branch, base, local }) => tool_worktree(setup, place, f, thread, branch, base, local)?
         .Snapshots { work } => snapshot_work(setup, place, f, work)?
         .Compare { ask } => std.json.encode(compare(setup, place, f, ask)?)
         _ => {
@@ -141,6 +141,11 @@ priv fn about_git(setup: Setup, f: Folder, what: wire.Question) -> str needs { s
                     fail e
                 }
             }
+            head(setup, f.path)?
+        }
+        .Agent(.Switch { branch }) => {
+            check_branch(branch)?
+            let _ = git(setup, f.path, ["switch", "--quiet", "--no-guess", branch.clone()])?
             head(setup, f.path)?
         }
         .Merge { branch } => {

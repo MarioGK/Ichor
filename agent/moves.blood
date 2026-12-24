@@ -39,6 +39,7 @@ priv struct Home { path: str, thread: str, lock: str = "", repo: str = "", url: 
 
 priv fn home_of(setup: Setup, place: wire.Place, pin: bool = false) -> Home needs { std.sys.Fs } fails { Refused } {
     match place {
+        .Project { suite, .. } if !suite.folder.is_empty() => fail Refused { text: "The folder of this project stays with its server." }
         .Project { project: _, thread, url, base: _, branch } => {
             check_id(thread)?
             check_branch(branch)?
@@ -54,6 +55,30 @@ priv fn home_of(setup: Setup, place: wire.Place, pin: bool = false) -> Home need
         _ => fail Refused { text: "This folder stays with its server." }
     }
 }
+
+/// Whether the folder of a thread is gone, although a turn worked in it and nobody cleaned it up.
+pub fn is_gone(setup: Setup, place: wire.Place) -> bool needs { std.sys.Fs } {
+    let home = home_of(setup, place) catch { Refused { .. } => return false }
+    // Threads that share the checkout of their project have one name in every project.
+    read_note(setup, "used", home.thread).path == home.path && !has(home.path)
+}
+
+/// Remembers that work happened in a folder.
+pub fn note_used(setup: Setup, place: wire.Place) needs { std.sys.Fs, std.sys.Clock } {
+    let home = home_of(setup, place) catch { Refused { .. } => return }
+    if read_note(setup, "used", home.thread).path != home.path { let _ = try write_note(setup, "used", home.thread, MoveNote { at: wall_ms(), path: home.path.clone() }) }
+}
+
+/// The folder went on purpose.
+pub fn forget_used(setup: Setup, thread: str) needs { std.sys.Fs } { drop_note(setup, "used", thread) }
+
+/// A person said that the folder may be made again.
+pub fn forget_place(setup: Setup, place: wire.Place) needs { std.sys.Fs } {
+    let home = home_of(setup, place) catch { Refused { .. } => return }
+    if !has(home.path) { drop_note(setup, "used", home.thread) }
+}
+
+pub fn branch_now(setup: Setup, path: str) -> str needs { std.sys.Process } { (git(setup, path, ["branch", "--show-current"]) ?? "").trim() }
 
 // --- Leaving ---
 
@@ -106,7 +131,7 @@ priv fn leave_git(setup: Setup, home: Home, what: wire.Leaving) -> wire.Luggage 
     check_embedded(setup, path, s.all)?
     // Only what the server of the project has at this moment can be left out.
     let remote = mgit_ok(setup, path, ["remote", "get-url", "origin"])
-    if remote { let _ = git_ok(setup, path, fetch_args(["--prune"])) }
+    if remote { let _ = mgit_ok(setup, path, fetch_args(["--prune"])) }
     out.lfs = check_large(setup, path, s)?
     out.index = commit_of(setup, path, s.staged, s.head, "Noe: what was staged")?
     out.tree = commit_of(setup, path, s.all, s.head, "Noe: everything in the folder")?
@@ -147,9 +172,18 @@ priv fn pack_bundle(setup: Setup, home: Home, what: wire.Leaving, mut out: wire.
     let file = "${setup.data}/packs/${out.pack}"
     let size = write_bundle(setup, home.path, file, all, extra)?
     if size > wire.MOVE_BYTES && all.len() > own.len() {
-        // The thread itself goes first.
-        for c in mut out.helpers { if !c.commit.is_empty() { c.left = "it is too large to go along"; c.commit = "" } }
-        size = write_bundle(setup, home.path, file, own, extra)?
+        // The thread itself goes first, and then each helper that still fits.
+        let kept = own.clone()
+        for i in 0..out.helpers.len() {
+            if out.helpers[i].commit.is_empty() { continue }
+            let more = kept.clone()
+            more.push(move_ref(what.id, "helper-$i"))
+            if write_bundle(setup, home.path, file, more, extra)? <= wire.MOVE_BYTES { kept = more.clone() } else {
+                out.helpers[i].left = "it is too large to go along"
+                out.helpers[i].commit = ""
+            }
+        }
+        size = write_bundle(setup, home.path, file, kept, extra)?
     }
     if size > wire.MOVE_BYTES {
         let _ = try std.sys.Fs.remove(file)
@@ -434,7 +468,7 @@ priv fn arrive_git(setup: Setup, home: Home, l: wire.Luggage, file: str) -> wire
         name_author(setup, home.path)?
     } else {
         let above = std.path.parent(home.repo) ?? ""
-        if has(home.repo) { let _ = try fetch(setup, home.repo) } else { provide { NoSteps } { clone(setup, home.url, above, home.repo)? } }
+        if has(home.repo) { let _ = mgit_ok(setup, home.repo, fetch_args(["--prune"])) } else { provide { NoSteps } { clone(setup, home.url, above, home.repo)? } }
         make_folder("$above/trees")?
     }
     let repo = if own { home.path.clone() } else { home.repo.clone() }
@@ -572,6 +606,7 @@ pub fn left_behind(setup: Setup, place: wire.Place, l: wire.Luggage) -> wire.Lef
     let now = print_now(setup, home) ?? ""
     write_note(setup, "left", home.thread, MoveNote { id: l.id.clone(), print: l.print.clone(), head: l.head.clone(), at: wall_ms(), path: home.path.clone(), repo: home.repo.clone(), branch: l.branch.clone() })?
     drop_note(setup, "arrived", home.thread)
+    drop_note(setup, "used", home.thread)
     wire.LeftBehind { folder: home.path.clone(), changed: now != l.print }
 }
 

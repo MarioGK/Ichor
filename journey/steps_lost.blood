@@ -3,9 +3,11 @@ namespace journey
 
 pub fn lost_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
+    w.spare_lacks = [".gemini"]
     let model = move_begin(mut b, mut w)?
     defer move_patience(mut b, usual)
     let project = move_project(mut b, w)?
+    lost_sign_in(mut b, mut w, model)?
 
     b.step("After a turn another server keeps a safe copy")?
     b.open(project)?
@@ -51,6 +53,49 @@ pub fn lost_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     if !answer.contains("teal") || !answer.contains("five") { fail Fault.Wrong("the model does not go on with the work. It answered $answer") }
     b.proves("old.fleet.move")
     b.proves("old.fleet.project-copy")
+
+    b.step("The dialog says which servers cannot be reached and where Claude is missing")?
+    close_menus(mut b)?
+    b.click_for("thread.menu", .Text("Continue on another server"))?
+    b.click_for("thread.continue", .Text("It is not connected right now."))?
+    b.see(way.from_name, "#move-thread .move-server.off")?
+    b.click_for("move-thread.close", .Any)?
+    b.proves("t3.threads.move.destinations")
+}
+
+/// The second server has no sign-in of Antigravity, so nothing that needs it goes there.
+priv fn lost_sign_in(mut b: Browser, mut w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("A server without the sign-in of a provider takes neither its threads nor a change to it")?
+    let other = "antigravity/${w.model(.Antigravity)?}"
+    b.open("about:blank")?
+    w.stop_brain()?
+    let spare = ""
+    for d in w.documents("hosts")? { if (try std.json.decode<brain.Host>(d)) is .Ok(h) { if h.name == "Spare server" { spare = h.id.clone() } } }
+    let at = brain.now()
+    let name = model.replace("claude/", "")
+    w.write_threads([
+        brain.Thread { id: "th_on_spare", title: "On the spare", named: true, model: name, host: spare, created: at, updated: at },
+        brain.Thread { id: "th_of_google", title: "Of Google", named: true, provider: .Antigravity, model: other.replace("antigravity/", ""), host: "ho_workers", created: at, updated: at },
+    ])?
+    w.seed(Seeds { items: [brain.Item { id: "it_on_spare", thread: "th_on_spare", turn: "tu_on_spare", n: 1, author: .Person, text: "Hello there.", at }] })?
+    w.start_brain()?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("all servers are back", "document.querySelectorAll('#fleet [title=Connected]').length === 3")?
+    b.open("${w.origin}/t/th_on_spare")?
+    move_model(mut b, other)?
+    b.fill("composer.text", "Is anybody there?")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the server says why not", "document.querySelector('#toasts .toast')")?
+    let said = b.read("document.querySelector('#toasts').innerText")?
+    if !said.contains("Antigravity is not signed in on Spare server, where the files of this thread are.") { fail Fault.Wrong("the message was refused with other words: $said") }
+    b.gone("Is anybody there?", "#turns")?
+    // The composer keeps the choice with the draft, so the document says what the thread has.
+    if !w.documents("threads")?.any({ d => d.contains("\"id\":\"th_on_spare\"") && d.contains("\"provider\":\"Claude\"") }) { fail Fault.Wrong("the thread did not stay with its provider") }
+    b.proves("t3.threads.context.refused-switch")
+    b.open("${w.origin}/t/th_of_google")?
+    b.click_for("thread.menu", .Text("Continue on another server"))?
+    b.click_for("thread.continue", .Text("Antigravity is not signed in there."))?
+    b.click_for("move-thread.close", .Any)?
 }
 
 /// The dialog tells what a person gets when the server is gone.

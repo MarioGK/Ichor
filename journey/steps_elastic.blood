@@ -23,7 +23,7 @@ pub fn elastic_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.step("The key of this computer")?
     let key = cloud_key()?
     let patience = b.patience_ms
-    let done = try cloud_day(mut b, w, key)
+    let done = try cloud_day(mut b, mut w, key)
     b.patience_ms = patience
     // Whatever happened, nothing may go on costing money.
     let cleared = try clear_cloud(w, key)
@@ -31,7 +31,7 @@ pub fn elastic_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     cleared?
 }
 
-priv fn cloud_day(mut b: Browser, w: World, key: str) needs { Drive } fails { Fault } {
+priv fn cloud_day(mut b: Browser, mut w: World, key: str) needs { Drive } fails { Fault } {
     // A failure of `fill` tells the text, and this one must not be in a report.
     if (try b.fill("elastic.value", key)).is_err() { fail Fault.Wrong("The key could not be typed") }
     b.click_for("elastic.key-save", .Text("Machines may run"))?
@@ -77,6 +77,31 @@ priv fn cloud_day(mut b: Browser, w: World, key: str) needs { Drive } fails { Fa
     let _ = w.noe_says(["sandbox", "budget"], "Small machines")?
     let machine = json_at(w.noe_ends(0, ["sandbox", "list", "--json"])?, "0.id")?
     if machine.is_empty() { fail Fault.Wrong("The new machine is absent from the command line") }
+    // The page shows each machine with its state, size, threads and cost, and the month as a bar.
+    b.wait_for("the machine has its size, threads and cost", "/2 CPU, 4 GB · 0 threads · \\$$/.test(document.querySelector('#elastic').innerText)")?
+    b.wait_for("the month is a bar", "document.querySelector('#elastic svg.meter[aria-label^=\"This month\"]')")?
+    b.proves("old.sandbox.page")
+    b.proves("old.sandbox.key")
+
+    b.step("Export the list of machines, and let a bot read it")?
+    b.click("elastic.export")?
+    b.wait_for("the file has the machine", "(window.__csv ??= fetch('/export/machines').then(r => r.text()).then(t => { window.__lines = t }), /^machine,state,cpu,memory_gb,disk_gb,threads,cost_dollars,created\\nAgent 37 .+,.+,2,4,4,0,/.test(window.__lines ?? ''))")?
+    b.proves("old.sandbox.export")
+    let here = b.where()?
+    let model = "claude/${w.model(.Claude)?}"
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Harbor master")?
+    b.fill("bot-new.purpose", "Answers short questions. Runs nothing.")?
+    b.choose("bot-new.model", model)?
+    b.click_for("bot-new.save", .Page("/t/"))?
+    b.wait_for("the first turn of the bot is over", "document.querySelector('#turns .it .md') && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    move_say(mut b, "Find the tool list_machines with t3_tool_search of noe and run it once with tool_call. Then answer with the number of machines and the name of the first one.")?
+    if !b.read(MOVE_ANSWER)?.contains("Agent 37") { fail Fault.Wrong("the bot did not read the machines: ${b.read(MOVE_ANSWER)?}") }
+    b.patience_ms = usual
+    b.proves("old.sandbox.tool")
+    b.open(here)?
     open_settings(mut b, "servers", "/settings/servers")?
     b.see("Starting", "#fleet")?
     open_settings(mut b, "agent-37", "/settings/elastic")?
@@ -108,6 +133,26 @@ priv fn cloud_day(mut b: Browser, w: World, key: str) needs { Drive } fails { Fa
     if own_instances(w, key)?.len() != 0 { fail Fault.Wrong("The machine is still at Agent 37") }
     if w.noe_ends(0, ["sandbox", "list", "--json"])?.contains(machine) { fail Fault.Wrong("A deleted machine is still listed") }
     b.proves("old.cli.sandbox")
+    b.proves("old.sandbox.wake-sleep")
+
+    b.step("A warning before the limit, and no machine after it")?
+    let page = b.where()?
+    b.open("about:blank")?
+    w.stop_brain()?
+    cloud_spent(w, 17)?
+    w.start_brain()?
+    b.open(page)?
+    b.see("85% of a limit is used", "#elastic")?
+    b.look("elastic-warning")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    cloud_spent(w, 20)?
+    w.start_brain()?
+    b.open(page)?
+    b.see("Limit reached", "#elastic")?
+    b.click_for("machines.start", .Text("limit"))?
+    if own_instances(w, key)?.len() != 0 { fail Fault.Wrong("A machine started after the limit") }
+    b.proves("old.sandbox.budget")
 
     b.step("Delete the rest")?
     b.click_and_answer("machines.delete", true, .Text("No machines yet"))?
@@ -187,4 +232,15 @@ priv fn clear_cloud(w: World, key: str) needs { Drive } fails { Fault } {
         if status != 200 && status != 404 { left.push(name.clone()) }
     }
     if !left.is_empty() { fail Fault.Wrong("Delete by hand at Agent 37: ${std.text.join(left, ", ")}") }
+}
+
+/// So many cents are spent in this month already, on another day.
+priv fn cloud_spent(w: World, cents: u64) needs { Drive } fails { Fault } {
+    for text in w.documents("machine_pools")? {
+        let p = std.json.decode<brain.MachinePool>(text) catch { _ => fail Fault.Wrong("the machines cannot be read") }
+        let today = brain.audit_time(brain.now())
+        let day = today[8..10].clone()
+        p.spent = [brain.MachineCost { day: "${today[0..8]}${if day == "01" { "02" } else { "01" }}", micros: cents * 10_000 }]
+        w.seed(Seeds { pools: [p] })?
+    }
 }

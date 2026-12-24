@@ -131,6 +131,7 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     w.git_answered(part, answer)
     if part.starts_with("sweep:") { w.sweep_done(part, answer) }
     if part.starts_with("setup:") { w.setup_done(part, answer) }
+    if part.starts_with("home-branch:") { w.home_branch_answer(part, answer) }
     if part.starts_with("moving:") { w.moving_answer(part, answer) }
     if part.starts_with("ferry:") { w.ferry_answer(part, answer) }
     if part.starts_with("safe:") { w.safe_answer(part, answer) }
