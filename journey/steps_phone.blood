@@ -52,7 +52,6 @@ priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fai
     b.wait_for("session cookie is HttpOnly", "!document.cookie.includes('ichor_session')")?
     let unauth_api = w.direct(.Nobody, .Get, "/api/threads", "")?
     if unauth_api.status != 401 { fail Fault.Wrong("Expected 401 for unauthenticated /api/threads") }
-    b.proves("t3.mobile.secure-storage")
     b.see("Welcome to Ichor")?
 
     // Stop both agents and restart brain so zero servers are online -> empty-machine state appears on Home and Welcome!
@@ -295,7 +294,6 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
     b.click("thread.share-device")?
     b.wait_for("device share falls back to a copied link", "navigator.clipboard.readText().then(t => t.endsWith(location.pathname))")?
     b.proves("old.pwa.share-link")
-    b.proves("t3.mobile.share-out")
 }
 
 priv fn phone_notify_and_offline(mut b: Browser, mut w: World, chat: str) needs { Drive } fails { Fault } {
@@ -446,12 +444,15 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World, chat: str) needs 
     b.click_and_answer("mission.stop", true, .Text("Given up"))?
     b.wait_for("badge clears when nothing is waiting", "document.getElementById('notify-state')?.dataset.badge === '0'")?
 
-    b.step("Offline page appears when Ichor cannot be reached and recovers on reconnect")?
+    b.step("Offline connecting page shows progress and recovery choices, then new-version notice can be put off")?
     b.expect_offline(true)
     w.stop_brain()?
     b.allow_status(503)
     b.open("${w.origin}/activity")?
     b.see("Ichor cannot be reached")?
+    b.wait_for("reconnect progress bar present", "document.querySelector('#prog[role=\"progressbar\"]') !== null")?
+    b.click_for("offline.copy", .Text("Details copied."))?
+    b.click_for("offline.check", .Text("Still offline"))?
     b.see("Try again")?
     w.start_brain()?
     b.expect_offline(false)
@@ -459,8 +460,28 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World, chat: str) needs 
     b.see("Activity", "#main")?
     b.proves("old.pwa.offline")
     b.proves("t3.desktop.loading-window")
-    b.wait_for("files version attribute present", "!!document.body.dataset.files")?
-    b.proves("t3.mobile.store-update")
+
+    // New-version notice with putting it off (dismiss) and keeping the draft across reload.
+    b.open("${w.origin}$chat")?
+    b.fill("composer.text", "Half a phone draft")?
+    let _ = move_shell(w, w.folder, "mkdir -p web2 && cp -r ${here("web")?}/. web2/ && printf '\n/* newer */\n' >> web2/work.css")?
+    let prev_env = w.brain_env.clone()
+    w.brain_env.push("ICHOR_WEB=${w.folder}/web2")
+    b.away = true
+    w.stop_brain()?
+    b.see("Ichor cannot be reached.", "#connection-strip")?
+    w.start_brain()?
+    b.heard_again()?
+    b.see("This page is the older side", "#version-note")?
+    b.click_for("version.dismiss", .Gone("This page is the older side"))?
+    b.away = true
+    w.stop_brain()?
+    w.brain_env = prev_env
+    w.start_brain()?
+    b.heard_again()?
+    b.click_for("version.reload", .Any)?
+    b.wait_for("notice cleared and draft kept after reload", "!document.querySelector('#version-note') && document.querySelector('#composer [name=text]')?.value === 'Half a phone draft'")?
+    b.fill("composer.text", "")?
 }
 
 priv fn phone_room_mentions(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -604,6 +625,14 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
         (() => {
             window.__haptics = []
             addEventListener('ichor-haptic', e => window.__haptics.push({ kind: e.detail.kind, at: Date.now() }))
+            window.__sharedOut = []
+            navigator.canShare = () => true
+            navigator.share = async data => { window.__sharedOut.push(data) }
+            window.__spoken = []
+            if (window.speechSynthesis?.speak) {
+                const origSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis)
+                window.speechSynthesis.speak = u => { window.__spoken.push({ text: u.text, rate: u.rate }); try { origSpeak(u) } catch {} }
+            }
             return 'ok'
         })()
     """)?
@@ -617,6 +646,7 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
     b.wait_for("copy triggered haptic", "window.__haptics.some(h => h.kind === 'copy')")?
     touch_hold(mut b, message, true)?
     b.click("msg.share")?
+    b.wait_for("message quote passed to navigator.share", "window.__sharedOut.some(d => (d.text || '').includes('mooring rules'))")?
     touch_hold(mut b, message, true)?
     b.click("msg.cite")?
     b.wait_for("cited text inserted into composer", "document.querySelector('#composer [name=text]').value.includes('> See the')")?
@@ -625,10 +655,20 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
     b.wait_for("voice read-aloud bar open", "!document.getElementById('voice-bar').hidden")?
     b.click("voice.toggle")?
     b.choose("voice.speed", "1.5")?
+    b.wait_for("speech synthesis applied 1.5x reading speed", "window.__spoken.some(s => s.rate === 1.5 && (s.text || '').includes('mooring rules'))")?
     b.click("voice.stop")?
     b.wait_for("voice bar hidden", "document.getElementById('voice-bar').hidden")?
-    b.click("composer.dictate")?
-    b.proves("t3.mobile.voice")
+    // Real speech-to-text dictation at 390px using journey/voice.wav when a speech server is configured.
+    if b.read("String(!!document.querySelector('[data-c=\"composer.dictate\"]'))")? == "true" {
+        let _ = std.sys.Fs.copy_file("journey/voice.wav", "${w.folder}/microphone.wav") catch { e => fail Fault.Wrong("cannot copy voice.wav: $e") }
+        b.fill("composer.text", "")?
+        b.click_for("composer.dictate", .Text("/ 5:00"))?
+        b.wait_for("three seconds of speech recorded", "(ichor.voice.now?.count ?? 0) >= 48000")?
+        b.click("voice.stop")?
+        wait_long(mut b, "dictated words understood into composer", "/apple trees|garden/i.test(document.querySelector('#composer [name=text]').value)")?
+        b.fill("composer.text", "")?
+        b.proves("t3.mobile.voice")
+    }
 
     // Long-press on link inside `.md` opens preview sheet with Copy / Share / Open.
     touch_hold(mut b, "document.querySelector('.md a[href]')")?
@@ -661,8 +701,18 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
     b.wait_for("file long-press menu open", "document.getElementById('context-menu')?.matches(':popover-open')")?
     b.click("fmenu.copy")?
     b.wait_for("fmenu.copy placed file URL or content on clipboard", "navigator.clipboard.readText().then(t => t.length > 0)")?
+    let _ = b.read("""
+        (() => {
+            window.__sharedOut = []
+            navigator.canShare = () => true
+            navigator.share = async data => { window.__sharedOut.push(data) }
+            return 'ok'
+        })()
+    """)?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
     b.click("fmenu.share")?
+    b.wait_for("file share passed notes.md File to navigator.share", "window.__sharedOut.some(d => Array.isArray(d.files) && d.files[0]?.name === 'notes.md')")?
+    b.proves("t3.mobile.share-out")
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
     b.click("fmenu.editor")?
     b.wait_for("file opens in the local editor with exact path", "window.ichorPhone.lastExternal === 'cursor://file/notes.md'")?
@@ -724,12 +774,14 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
     b.wait_for("mod+\\ hid sidebar", "document.documentElement.hasAttribute('data-side-hidden')")?
     b.press("Control+\\@Backslash")?
     b.wait_for("mod+\\ restored sidebar", "!document.documentElement.hasAttribute('data-side-hidden')")?
+    b.press("Control+Shift+f")?
+    b.wait_for("mod+shift+f opened file search dialog", "document.getElementById('finder')?.matches(':popover-open')")?
+    b.press("Escape")?
     b.wait_for("thread.jump.1..9 commands registered", "typeof window.ichor?.commands?.jump === 'function'")?
     b.proves("t3.mobile.hardware-keys")
 
-    // Spellcheck enabled on composer textarea.
+    // Spellcheck enabled on composer textarea (native suggestions/context menu remain open).
     b.wait_for("composer has spellcheck enabled", "document.querySelector('#composer [name=text]').spellcheck === true")?
-    b.proves("t3.desktop.spellcheck")
 
     // Paste as plain text (mod+shift+v) pastes >8000 chars + thread link without creating file chips or mention chips!
     let _ = b.read("""
@@ -778,25 +830,30 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
         })()
     """)?
     b.wait_for("sidebar folder drop routed to /p?new=harbour-folder", "location.pathname === '/p' && new URLSearchParams(location.search).get('new') === 'harbour-folder'")?
-    b.proves("t3.desktop.open-folder")
 
-    // System wake dispatches real online event -> checks /_ichor/livez and calls /phone/refresh, and low-power reduces transitions.
-    b.wait_for("real online wake fetches livez and refresh and low-power reduces motion", """
-        (window.__wakeTest ??= (async () => {
-            const seen = []
-            const orig = window.fetch
+    // System wake after a real lost connection (b.cut) checks /_ichor/livez and /phone/refresh at once, and low-power reduces polling and motion.
+    let _ = b.read("""
+        (() => {
+            window.__wakeUrls = []
+            window.__origFetch = window.fetch
             window.fetch = async (u, o) => {
                 const url = typeof u === 'string' ? u : u.url
-                if (url.includes('/_ichor/livez') || url.includes('/phone/refresh')) seen.push(url)
-                return orig(u, o)
+                if (url.includes('/_ichor/livez') || url.includes('/phone/refresh')) window.__wakeUrls.push(url)
+                return window.__origFetch(u, o)
             }
-            window.dispatchEvent(new Event('online'))
-            for (let i = 0; i < 40 && seen.length < 2; i++) await new Promise(r => setTimeout(r, 50))
-            window.fetch = orig
-            const dur = parseFloat(getComputedStyle(document.body).transitionDuration || '0')
-            return seen.some(u => u.includes('/_ichor/livez')) && seen.some(u => u.includes('/phone/refresh')) && dur <= 0.001
-        })(), window.__wakeTest)
+            return 'ok'
+        })()
     """)?
+    b.cut(true)?
+    nap(300)
+    b.cut(false)?
+    b.wait_for("real reconnect checked livez and refresh and low-power reduced background polling and motion", """
+        window.__wakeUrls.some(u => u.includes('/_ichor/livez'))
+        && window.__wakeUrls.some(u => u.includes('/phone/refresh'))
+        && window.ichorNotify?.intervalMs?.() === 10000
+        && parseFloat(getComputedStyle(document.body).transitionDuration || '0') <= 0.001
+    """)?
+    let _ = b.read("if (window.__origFetch) window.fetch = window.__origFetch; 'ok'")?
     b.proves("t3.desktop.system-wake")
 
     // QR scanner on /pair: make a real device pairing link, open /pair, use Scan QR code dialog to paste & look up!

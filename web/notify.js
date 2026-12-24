@@ -393,9 +393,14 @@
       } catch {}
     }
     processNoticeState()
+    let lowTicks = 0
     const tick = () => { look(); paint(); count(); processNoticeState() }
     tick()
-    setInterval(tick, 1000)
+    setInterval(() => {
+      if (document.body?.dataset.lowPower === 'on' && (++lowTicks % 10 !== 0)) return
+      tick()
+    }, 1000)
   }
+  window.ichorNotify.intervalMs = () => document.body?.dataset.lowPower === 'on' ? 10_000 : 1_000
   start()
 })()

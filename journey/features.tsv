@@ -383,7 +383,7 @@ old.providers.quota-wait	open	Go on when the quota is back	A turn without quota 
 old.providers.renew	open	Sign-ins renew by themselves	The access of a CLI account is renewed on the server before it ends; workers only get short access.
 old.providers.step-limit	open	Stop a turn that goes nowhere	Ends after 200 steps without a change or 2,000 steps, says which limit, and the next message goes on.
 old.providers.switch	proven	Change the provider in a conversation	The conversation goes on with its history after a question.
-old.pwa.install	proven	Install Ichor as an app	Card in Settings installs it, with a hint for iPhones.
+old.pwa.install	open	Install Ichor as an app	Card in Settings installs it, with a hint for iPhones.
 old.pwa.offline	proven	Page without a connection	Says so and tries again.
 old.pwa.share-link	proven	Share a link with the device	Opens the share menu of the device, or copies the link.
 old.pwa.shortcuts	proven	Shortcuts of the app icon	Inbox, Models and Fleet in the menu of the icon.
@@ -760,18 +760,18 @@ t3.desktop.apple-speech	native	Dictation of the operating system	macOS 26 transc
 t3.desktop.arch-warning	native	Warn about the wrong build	Tells when the Intel build runs on Apple Silicon and offers the right one.
 t3.desktop.deep-links	proven	Links that open the app	t3code:// links and https links to threads, prompts and pairing open the app on the right page; Linux registers the handler.
 t3.desktop.default-browser	native	App as default browser	On macOS links from other apps open in the browser panel of the active thread, or in a new thread; pull request links open their view.
-t3.desktop.external-editor	proven	Open files in a local editor	Open in VS Code, Cursor, Zed, JetBrains and others; favorite editor saved in settings.
+t3.desktop.external-editor	open	Open files in a local editor	Open in VS Code, Cursor, Zed, JetBrains and others; favorite editor saved in settings.
 t3.desktop.file-drag	proven	Drag files out and copy files	A file of a thread can be dragged to the desktop or copied as a file.
-t3.desktop.loading-window	proven	Window while the server starts	Offline and reconnecting page with Try again and automatic retry when Ichor cannot be reached.
+t3.desktop.loading-window	open	Window while the server starts	Connecting page with progress, recovery choices when the server cannot be reached.
 t3.desktop.menu	native	Application menu	File, Edit, View, Window, Help with Settings, Check for Updates, Close Window, Paste as Text, Speech, Reload, developer tools, zoom, custom frontend.
-t3.desktop.open-folder	proven	Open a folder from terminal or files	A /p?new=<address> link pre-fills a project, and folders dropped on the sidebar open /p?new=.
+t3.desktop.open-folder	open	Open a folder from terminal or files	t3 app [path] opens a folder as a project in the running app; folders dropped on the sidebar are added too.
 t3.desktop.passkeys	native	Passkeys in the browser tab	Pages in the preview browser can use passkeys of macOS.
 t3.desktop.paste-as-text	proven	Paste as plain text	mod+shift+v and a menu entry paste without turning content into chips or files.
 t3.desktop.permissions	native	Guide to system permissions	Checks and opens the pages for screen recording, accessibility and full disk access.
 t3.desktop.popout	dropped	Thread in its own window	Labs switch: a thread opens in its own window from title, menu or shortcut and returns to the main one; the main window shows a placeholder.
 t3.desktop.quit-guard	native	Protection against quitting by accident	mod+q must be held 1.2 s (default) or pressed twice within 500 ms, or quits directly; an overlay tells which.
-t3.desktop.spellcheck	proven	Spell checking and context menu	Browser spell checking enabled in composer fields.
-t3.desktop.system-wake	proven	React to sleep and wake	After waking, connections are checked at once; low power mode reduces work.
+t3.desktop.spellcheck	open	Spell checking and context menu	Suggestions, copy link, copy image, copy email address, languages of the system.
+t3.desktop.system-wake	open	React to sleep and wake	After waking, connections are checked at once; low power mode reduces work.
 t3.desktop.zoom	proven	Zoom of the window	Zoom in, out and actual size by menu and mod+=, mod+-, mod+0.
 t3.device-settings.agent-access	dropped	Allow agents to drive devices	Agents can use devices, default off, per machine or project.
 t3.device-settings.sources	dropped	Device sources on other machines	Machine over SSH, Expo cloud simulators or a Simlock pool, each with a connection test.
@@ -1120,7 +1120,7 @@ t3.mobile.app	proven	App for iPhone, iPad and Android	Installable web app at pho
 t3.mobile.appearance	proven	Appearance on the phone	Themes, Material You colors and shapes on Android, text size, code and terminal size, word break, math, floating or standard navigation.
 t3.mobile.camera	proven	Take a photo for the message	The camera opens from the composer.
 t3.mobile.haptics	proven	Vibrate while an answer arrives	Streaming haptics, default off: a light tick at most every 320 ms while text arrives; also on copy and actions.
-t3.mobile.hardware-keys	proven	Hardware keyboard on tablets	mod+k palette, mod+\ sidebar, jump commands and Return sends or inserts a new line as chosen.
+t3.mobile.hardware-keys	open	Hardware keyboard on tablets	mod+k palette, mod+\ sidebar, mod+shift+f search, mod+f find, jump commands and Return sends or inserts a new line as chosen.
 t3.mobile.live-activity	native	Live progress on the lock screen	iOS Live Activity and Dynamic Island with state of the running agents, finished ones for up to 15 minutes; switch in Settings.
 t3.mobile.long-press	proven	Menu by long press	A long press on a thread, link, file or message opens its actions with a preview.
 t3.mobile.multi-select	dropped	Choose several threads	Select threads and archive, settle, snooze or delete them together.
@@ -1128,16 +1128,16 @@ t3.mobile.pull-refresh	dropped	Pull to refresh	Pulling a list down asks the mach
 t3.mobile.qr-scan	proven	Scan the pairing code	Camera with scanner, or paste address and code.
 t3.mobile.quick-actions	proven	Quick actions on the app icon	A long press on the icon offers New task and the last three threads.
 t3.mobile.rate	native	Ask for a rating in the store	Rate T3 Code and the system dialog after good use.
-t3.mobile.secure-storage	proven	Sign-in kept in the safe storage	Session kept in an HttpOnly, Secure cookie inaccessible to page scripts; unauthenticated API requests are rejected.
+t3.mobile.secure-storage	open	Sign-in kept in the safe storage	Tokens lie in the keychain of the phone and are bound to a key of the device.
 t3.mobile.share-into	proven	Share from other apps into a draft	Text, one address, up to 8 images, videos or files from the share sheet become a draft; choose machine and project; what is too large or not supported is named; retry and cancel.
-t3.mobile.share-out	proven	Share from the app	Files, images, links and quotes go to the share sheet; images to the photo library.
-t3.mobile.store-update	proven	Update of the app	Installed web app serves the live version of the brain with its asset version marker.
+t3.mobile.share-out	open	Share from the app	Files, images, links and quotes go to the share sheet; images to the photo library.
+t3.mobile.store-update	open	Update of the app	Update available in the thread list half a day after a store release, dismissed per release; small updates arrive over the air and apply when the app is left.
 t3.mobile.swipe-actions	dropped	Swipe actions on threads	Swiping a row shows two buttons, a full swipe runs the first; which ones can be chosen (settle, snooze, pin, archive, copy, unread, delete).
 t3.mobile.tablet	proven	Columns on tablets and foldables	List, thread and inspector side by side on tablets, adapted to the hinge of foldables, columns can be resized.
 t3.mobile.tabs	dropped	Tabs at the bottom	Bottom bar with Threads, Pull requests, Issues, Usage and others, large screens get a side rail; order can be chosen.
 t3.mobile.undo-notice	dropped	Undo after a swipe	Settled, Snoozed or Unpinned thread with Undo for some seconds.
 t3.mobile.usage-widget	native	Widget with subscription limits	iOS and Android widget: what is left of session and week for Codex and Claude, next reset, choice of period, tap opens the app.
-t3.mobile.voice	proven	Dictate and listen on the phone	Speech recognition on the device, bar with play and speed for reading aloud, order of microphones with Bluetooth and CarPlay.
+t3.mobile.voice	open	Dictate and listen on the phone	Speech recognition on the device, bar with play and speed for reading aloud, order of microphones with Bluetooth and CarPlay.
 t3.model.effort	dropped	Reasoning effort	A control sets the effort that the model offers. Ctrl/Cmd+Shift+E opens it, Ctrl+Shift+, and . step it down and up. It can show as word or bars.
 t3.model.favorites	proven	Favorite models	A star keeps a model in a Favorites group at the top.
 t3.model.limits	dropped	Usage limits at the composer	A notice shows used-up limits per account with reset time, offers another model with 'Use <model>' and hides account names until clicked.

@@ -127,8 +127,19 @@ priv fn app_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("one service worker", "(navigator.serviceWorker.getRegistrations().then(l => { window.__workers = l.length }), window.__workers === 1)")?
     b.see("Ichor as an app")?
     b.see("Add to Home Screen")?
-    b.wait_for("install card has install button and standalone manifest", """
-        !!document.querySelector('[data-c="notify.install"]')
+    b.wait_for("install prompt makes Install Ichor button visible and triggers prompt", """
+        (() => {
+            window.__installPrompted = false
+            const ev = new Event('beforeinstallprompt')
+            ev.prompt = () => { window.__installPrompted = true }
+            window.dispatchEvent(ev)
+            return document.documentElement.hasAttribute('data-installable')
+                && !!document.querySelector('[data-c="notify.install"]')
+        })()
+    """)?
+    b.click("notify.install")?
+    b.wait_for("Install Ichor button invoked install prompt and standalone manifest exists", """
+        window.__installPrompted === true
         && fetch('/web/app.webmanifest').then(r => r.json()).then(m => m.display === 'standalone')
     """)?
     b.proves("t3.desktop.app")
