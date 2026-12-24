@@ -110,6 +110,13 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click_for("missions.start", .Page("/m/mi_"))?
     b.see("The lead is making the plan")?
     b.look("mission-planning")?
+    let empty = b.where()?
+    b.click_for("mission.list", .Text("No tasks yet"))?
+    b.click_for("mission.ask-plan", .Text("Asked the lead for a plan."))?
+    b.click_for("mission.lead", .Page("/t/th_"))?
+    b.see("Please make the plan now", "#queue")?
+    b.proves("old.mission.ask-plan")
+    b.open(empty)?
 
     b.step("Rename it, limit its budget and pause it")?
     b.click_for("mission.menu", .Text("Give up"))?
@@ -200,6 +207,20 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.see("Polishing the pier · just now", "#task-panel")?
     b.proves("old.mission.checklist")
     b.proves("old.mission.external-heartbeat")
+    b.step("An inactive worker is marked until the next heartbeat")?
+    let page = b.where()?
+    b.click_for("mission.list", .Page("/list"))?
+    b.gone("Quiet since", "#mission-list")?
+    b.patience_ms = 330_000
+    b.see("Quiet since", "#mission-list")?
+    b.patience_ms = 15_000
+    b.open(page)?
+    b.see("Quiet since", "#task-panel")?
+    let again = b.read("fetch('/api/work-items/'+location.pathname.split('/').pop()+'/heartbeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({statusLine:'Sweeping the steps'})}).then(r=>r.json()).then(r=>String(r.ok))")?
+    if again != "true" { fail Fault.Wrong("Noe did not accept a second heartbeat") }
+    b.see("Sweeping the steps", "#task-panel")?
+    b.gone("Quiet since", "#task-panel")?
+    b.proves("old.mission.quiet-worker")
     b.pick("task.thread", "Work", .Page("/t/th_"))?
     b.see("Done when: No leaf is left", "#turns")?
     b.see("The mission: The harbor is open and clean.", "#turns")?

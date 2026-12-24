@@ -127,7 +127,7 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
             match "$id/$next" {
                 "events/rule" => match w.rules.find(thing) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
                 "events/hook" => w.workspace_of_hook(thing)
-                "flows/subject" | "flows/run" | "flows/resume" | "flows/cancel" => match w.flow_runs.find(thing) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
+                "flows/unpin" | "flows/subject" | "flows/run" | "flows/resume" | "flows/cancel" => match w.flow_runs.find(thing) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
                 "flows/edit" | "flows/save" | "flows/delete" | "flows/start" => match w.flows.find(thing) { .Some(f) => .Some(f.workspace.clone()), .None => .None }
                 "events/wait" => match w.watches.find(thing) { .Some(x) => .Some(x.workspace.clone()), .None => .None }
                 "events/log" => match w.deliveries.find(thing) { .Some(d) => w.workspace_of_hook(d.hook), .None => .None }

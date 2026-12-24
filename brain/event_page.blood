@@ -160,7 +160,8 @@ priv fn World.draw_rules(w: World, workspace: str) -> http.SafeHtml needs { std.
         kit.end(mut h)
         kit.say(mut h, "muted small", w.rule_when(r))
         kit.div(mut h, "line")
-        kit.button(mut h, "events.pause-rule", if r.paused { "Resume" } else { "Pause" }, "", .Plain, .Post("/settings/events/rule/${r.id}/pause"))
+        if r.approval { kit.button(mut h, "events.approve-rule", "Approve", "", .Main, .Sure { url: "/settings/events/rule/${r.id}/approve", question: "Allow anyone, including strangers, to start ${r.name}?" }) }
+        else { kit.button(mut h, "events.pause-rule", if r.paused { "Resume" } else { "Pause" }, "", .Plain, .Post("/settings/events/rule/${r.id}/pause")) }
         kit.button(mut h, "events.delete-rule", "Delete", "trash", .Icon, .Sure { url: "/settings/events/rule/${r.id}/delete", question: "Delete the rule ${r.name}?" })
         kit.end(mut h)
         kit.end(mut h)
@@ -209,6 +210,7 @@ priv fn World.draw_events(w: World, workspace: str) -> http.SafeHtml needs { std
         kit.dot(mut h, if bad { .Bad } else if good { .Good } else { .Idle }, if bad { "Not everything started" } else if good { "Started something" } else { "Started nothing" })
         kit.elem(mut h, "span", [("class", "grow")], "${event_word(e.name)}${if e.title.is_empty() { "" } else { ": ${short(e.title, 100)}" }}")
         kit.elem(mut h, "span", [("class", "muted small num")], "${ago(d.at, at)}${if d.times > 1 { ", ${d.times} times" } else { "" }}")
+        if !d.key.is_empty() && w.hooks.find(d.hook) is .Some(k) { kit.say(mut h, "small muted", if k.kind == .GitHub { "Repeats ignored for 30 days" } else { "Repeats ignored for 7 days" }) }
         kit.button(mut h, "events.again", "Send again", "", .Ghost, .Post("/settings/events/log/${d.id}/again"))
         kit.end(mut h)
         if d.outcomes.is_empty() { kit.say(mut h, "muted small", "No rule takes it.") }
@@ -222,6 +224,7 @@ priv fn World.draw_events(w: World, workspace: str) -> http.SafeHtml needs { std
         kit.open(mut h, "details", [("id", "event-${d.id}"), ("data-preserve-attr", "open")])
         kit.elem(mut h, "summary", [("data-c", "events.details")], "What it said")
         kit.elem(mut h, "code", [("class", "wraps")], d.id)
+        if d.parts > 0 { kit.say(mut h, "small muted", "Stored ${d.bytes} bytes. Showing a preview.") }
         kit.button(mut h, "events.copy", "Copy ID", "", .Ghost, .Here("navigator.clipboard.writeText('${d.id}')"))
         kit.button(mut h, "events.try", "Dry run", "", .Ghost, .Post("/settings/events/log/${d.id}/try"))
         kit.elem(mut h, "pre", [("class", "wraps small")], event_text(e))
@@ -333,6 +336,8 @@ priv fn World.save_rule(mut w: World, q: Req, move r: Rule) -> Reply needs { Cha
     r.label = q.field("label").trim()
     r.text = q.field("text").trim()
     r.result = std.text.lower(q.field("result").trim())
+    if q.field("who") == "anybody" && r.who != "anybody" { r.approval = true; r.paused = true }
+    if q.field("who") != "anybody" { r.approval = false }
     r.who = q.field("who")
     r.names = []
     for n in q.field("names").split(",") { if !n.trim().is_empty() && r.names.len() < 100 { r.names.push(n.trim().replace("@", "")) } }
@@ -438,7 +443,7 @@ priv fn World.hook_act(mut w: World, q: Req) -> Reply needs { Change } {
         "delete" => {
             let gone: Vec<str> = []
             w.deliveries.rows.for_each({ key, d => if d.hook == id { gone.push(key.clone()) } })
-            for key in gone { w.deliveries.drop(key) }
+            for key in gone { w.drop_delivery(key) }
             w.hooks.drop(id)
             let _ = w.values.remove(id)
             let _ = w.hook_loads.remove(id)
@@ -460,7 +465,11 @@ priv fn World.rule_act(mut w: World, q: Req) -> Reply needs { Change } {
     w.touch("events-rules:${r.workspace}")
     match q.at(4) {
         "save" => w.save_rule(q, r)
-        "pause" => {
+        "approve" if r.approval => {
+            let _ = w.rules.edit(id, { mut x => x.approval = false; x.paused = false })
+            .Say("Rule approved and enabled.")
+        }
+        "pause" if !r.approval => {
             let _ = w.rules.edit(id, { mut x => x.paused = !x.paused })
             .Done
         }

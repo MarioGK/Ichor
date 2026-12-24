@@ -76,11 +76,18 @@
     button.textContent = expanded ? 'Done editing' : 'Edit Markdown'
     form.elements.instructions.focus()
   }
+  const threadChoices = new WeakMap()
   noe.schedule = (form, field) => {
     const f = form.elements, name = field.name
     if (name === 'instructions') drafts.set(draftKey(), field.value)
     if (name === 'search') {
-      for (const o of f.thread.options) o.hidden = Boolean(o.value) && !o.text.toLowerCase().includes(field.value.toLowerCase())
+      const menu = f.thread
+      if (!threadChoices.has(menu)) threadChoices.set(menu, [...menu.options])
+      const selected = menu.value
+      const query = field.value.trim().toLowerCase()
+      const choices = threadChoices.get(menu).filter(o => !o.value || o.value === selected || o.text.toLowerCase().includes(query))
+      menu.replaceChildren(...choices)
+      menu.value = selected
     }
     if (!/^(repeat|time|day[0-6]?|date|monthday|minutes|schedule|zone)$/.test(name)) return false
     if (name === 'schedule') f.repeat.value = 'custom'

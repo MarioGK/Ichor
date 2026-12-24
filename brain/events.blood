@@ -81,6 +81,7 @@ pub struct HookOutcome { pub rule: str = "", pub text: str = "", pub link: str =
 @derive(std.Json, store.Doc)
 @store.Doc(name: "deliveries")
 pub struct Delivery {
+    pub parts: u64 = 0, pub bytes: u64 = 0,
     pub prompt: str = "", pub missing: str = "",
     pub id: str,
     pub hook: str = "",
@@ -96,7 +97,7 @@ pub struct Delivery {
 
 /// What one address has got in this minute, and what was refused. Only in memory: a stranger must not be able to fill
 /// the database.
-pub struct HookLoad { pub minute: u64 = 0, pub count: u64 = 0, pub refused: u64 = 0, pub refused_at: u64 = 0, pub why: str = "", pub recent: Vec<(u64, str)> = [] }
+pub struct HookLoad { pub arrivals: Vec<u64> = [], pub refused: u64 = 0, pub refused_at: u64 = 0, pub why: str = "", pub recent: Vec<(u64, str)> = [] }
 
 pub fn Hook.endpoint(k: Hook) -> str { if k.address.is_empty() { k.id.clone() } else { k.address.clone() } }
 
@@ -113,14 +114,11 @@ pub fn World.hook_door(mut w: World, path: str, req: http.Request) -> Option<(u1
     if w.policy.denies("webhookTasks") { return .Some((403, "${w.policy.organization} has disabled webhook tasks.")) }
     let .Some(k) = w.hook_at(path[6..path.len()].clone()) else { return .Some((404, "There is no webhook at this address.")) }
     let id = k.id.clone()
-    let minute = now() / 60_000
+    let at = now()
     let load = w.hook_loads.get_cloned(id) ?? HookLoad {}
-    if load.minute != minute {
-        load.minute = minute
-        load.count = 0
-    }
-    load.count += 1
-    let over = load.count > (if k.kind == .GitHub { HOOK_RATE } else { 60 })
+    load.arrivals.retain({ t => t + 60_000 > at })
+    let over = load.arrivals.len() >= (if k.kind == .GitHub { HOOK_RATE } else { 60 })
+    if !over { load.arrivals.push(at) }
     w.hook_loads.insert(id.clone(), load)
     if over { return .Some(w.hook_refused(k, 429, "Too many requests in one minute.")) }
     if k.paused { return .Some(w.hook_refused(k, 403, "This webhook is paused.")) }
@@ -198,7 +196,7 @@ pub fn hook_call(world: std.sync.Shared<std.sync.Mutex<World>>, address: str, re
             for name in ["x-delivery-id", "webhook-id", "idempotency-key"] { if key.is_empty() { key = req.header(name) ?? "" } }
             event = read_plain(k.name, text)
         }
-        event.request = event_request(req, k, short(text, HOOK_BYTES))
+        event.request = event_request(req, k, text)
     }
     let fresh = false
     world.with_mutex { mut w =>
@@ -462,8 +460,9 @@ pub fn World.take_event(mut w: World, k: Hook, key: str, digest: str, e: HookEve
     let at = now()
     let same = ""
     let receipt = sha256("${k.id}:$key")
-    if k.kind == .GitHub && !key.is_empty() {
-        if w.event_receipts.find(receipt) is .Some(known) && known.at + 2_592_000_000 > at {
+    let retention: u64 = if k.kind == .GitHub { 2_592_000_000 } else { 604_800_000 }
+    if !key.is_empty() {
+        if w.event_receipts.find(receipt) is .Some(known) && known.at + retention > at {
             let delivery = known.delivery.clone()
             let _ = w.deliveries.edit(delivery, { mut d => d.times += 1 })
             w.touch("events-log:${k.workspace}")
@@ -490,20 +489,18 @@ pub fn World.take_event(mut w: World, k: Hook, key: str, digest: str, e: HookEve
     })
     w.touch("events-hooks:${k.workspace}")
     let delivery = new_id("de")
-    if k.kind == .GitHub && !key.is_empty() {
-        w.event_receipts.put(EventReceipt { id: receipt, workspace: k.workspace.clone(), hook: k.id.clone(), delivery: delivery.clone(), at })
-    }
-    w.watches_hear(k, e)
-    // The start of a check only matters to those who wait for its end.
-    if e.name.ends_with(".started") { return true }
     old.sort_by({ a, b => a.0.cmp(b.0) })
     if old.len() >= HOOK_LOG {
         let pending: Set<str> = Set.new()
         w.rules.rows.for_each({ _, rule => for b in rule.bunches { for id in b.deliveries { pending.insert(id.clone()) } } })
-        for i in 0..old.len() + 1 - HOOK_LOG { if !pending.contains(old[i].1) { w.deliveries.drop(old[i].1) } }
+        for i in 0..old.len() + 1 - HOOK_LOG { if !pending.contains(old[i].1) { w.drop_delivery(old[i].1) } }
     }
-    let d = Delivery { id: delivery, hook: k.id.clone(), key: key.clone(), digest: digest.clone(), event: e.clone(), at }
-    w.deliveries.put(d.clone())
+    let d = Delivery { id: delivery.clone(), hook: k.id.clone(), key: key.clone(), digest: digest.clone(), event: e.clone(), at }
+    w.store_delivery(d.clone())
+    if !key.is_empty() {
+        w.event_receipts.put(EventReceipt { id: receipt, workspace: k.workspace.clone(), hook: k.id.clone(), delivery: delivery.clone(), at, expires: at + retention })
+    }
+    w.watches_hear(k, e)
     w.apply_rules(k, d)
     w.flow_event(k, d)
     w.touch("events-log:${k.workspace}")
@@ -513,6 +510,7 @@ pub fn World.take_event(mut w: World, k: Hook, key: str, digest: str, e: HookEve
 /// Gives a delivery to the rules once more, for example after a rule was changed.
 pub fn World.send_again(mut w: World, id: str) -> bool needs { Change } {
     let .Some(d) = w.deliveries.rows.get_cloned(id) else { return false }
+    if d.parts > 0 { d.event.request.body = w.event_body(d) }
     let .Some(k) = w.hooks.rows.get_cloned(d.hook) else { return false }
     let _ = w.deliveries.edit(id, { mut x =>
         x.times += 1

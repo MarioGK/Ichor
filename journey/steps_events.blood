@@ -41,6 +41,10 @@ pub fn events_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let restart = try event_restart_steps(mut b, mut w, github)
     b.end_feature(move restart)
 
+    b.feature("Pull request rules")
+    let groups = try event_pull_steps(mut b,w,github)
+    b.end_feature(move groups)
+
     b.feature("Bots and events")
     let bots = try event_bot_steps(mut b, w, github)
     b.end_feature(move bots)
@@ -49,12 +53,19 @@ pub fn events_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let quiet = try event_quiet_steps(mut b, w, github)
     b.end_feature(move quiet)
 
+    b.feature("Bot routine triggers")
+    let triggers = try event_bot_triggers(mut b,w)
+    b.end_feature(move triggers)
+
     b.feature("The end of a webhook")
     let ends = try hook_end_steps(mut b, w, github)
     b.end_feature(move ends)
     b.feature("Signed fields")
     let signed = try event_field_steps(mut b, w)
     b.end_feature(move signed)
+    b.feature("Webhook limits")
+    let limits = try event_limits(mut b,w)
+    b.end_feature(move limits)
 }
 
 // --- Requests ---
@@ -310,6 +321,11 @@ priv fn rule_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fai
     b.pick("events.open-rule", "Broken deploy", .Page("/settings/events/rule/ru_"))?
     b.choose("rule.who", "anybody")?
     b.click_for("rule.save", .Text("Anybody can start it."))?
+    b.see("1 off", "#rulelist")?
+    b.click_and_answer("events.approve-rule", false, .Any)?
+    b.see("1 off", "#rulelist")?
+    b.click_and_answer("events.approve-rule", true, .Text("Rule approved and enabled."))?
+    b.see("0 off", "#rulelist")?
     // Both rules are paused, the one of the routine too.
     b.click("events.pause-rule")?
     b.wait_for("one rule is paused", "document.querySelectorAll('#rulelist .badge.wait').length === 1")?
@@ -332,6 +348,11 @@ priv fn rule_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fai
 
 priv fn event_restart_steps(mut b: Browser, mut w: World, github: Sender) needs { Drive } fails { Fault } {
     b.step("Noe still knows the secret and the deliveries")?
+    let issue = issue_body(21,"Full size","mara","MEMBER")
+    let spaces = " "
+    while spaces.len() < 26_214_400 { spaces.push(spaces.clone()) }
+    let large = "${spaces[0..26_214_400-issue.len()].clone()}$issue"
+    expect_status(github.send("issues", "d-full", large)?, 202, "a full 25 MiB signed delivery")?
     // An open page would report the lost connection as a mistake.
     b.open("about:blank")?
     w.restart_brain()?
@@ -339,6 +360,44 @@ priv fn event_restart_steps(mut b: Browser, mut w: World, github: Sender) needs 
     expect_status(github.send("issues", "d-7", issue_body(7, "New rope", "mara", "MEMBER"))?, 202, "a new delivery")?
     b.open("${w.origin}/settings/events")?
     b.see("Issue opened: New rope", "#eventlog")?
+    b.see("Repeats ignored for 30 days", "#eventlog")?
+    b.see("Issue opened: Full size", "#eventlog")?
+    b.wait_for("the entire delivery survived the restart", "document.querySelector('#eventlog').textContent.includes('Stored 26214400 bytes')")?
+    expect_status(github.send("issues", "d-full", large)?, 200, "the large delivery from before the restart")?
+    b.proves("old.events.github")
+}
+
+priv fn event_pull_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fails { Fault } {
+    b.step("Apply 128 payload fields and join two deliveries for one pull request")?
+    b.open("${w.origin}/settings/events/rule/new")?
+    b.fill("rule.name", "Inspect glass")?
+    b.choose("rule.event", "pull_request.opened")?
+    b.choose("rule.action", "wake")?
+    let fields = ""
+    let extra = ""
+    for i in 0..128 { fields.push("body.test$i = $i\n"); extra.push(",\"test$i\":$i") }
+    b.fill("rule.filters", "${fields}body.sender exists")?
+    b.click_for("rule.save", .Text("Use at most 128 conditions"))?
+    b.fill("rule.filters", fields)?
+    b.click_for("rule.save", .Text("Inspect glass"))?
+    let pull = issue_body(24,"Repair glass","mara","MEMBER").replace("\"issue\":", "\"pull_request\":")
+    let body = "${pull[0..pull.len()-1].clone()}$extra}"
+    expect_status(github.send("pull_request", "pr-wrong", body.replace(":127}",":128}"))?, 202, "last field mismatched")?
+    b.see("Filtered by body.test127", "#eventlog")?
+    expect_status(github.send("pull_request", "pr-first", body)?, 202, "first matching delivery")?
+    b.see("Grouping for up to 120 seconds", "#eventlog")?
+    expect_status(github.send("pull_request", "pr-next", body.replace("Repair glass","Repair window"))?, 202, "same pull request")?
+    b.wait_for("one start for both requests", "document.querySelector('#rulelist').innerText.includes('1 starts this hour') && document.querySelector('#eventlog').innerText.split('Inspect glass: Nobody waits for this rule now · Joined 2 deliveries').length===3")?
+    b.proves("old.events.filter")
+    b.click_for("events.open-rule", .Page("/settings/events/rule/ru_"))?
+    b.choose("rule.event", "pull_request.closed")?
+    b.click_for("rule.save", .Text("Inspect glass"))?
+    let sent = ticks()
+    expect_status(github.send("pull_request", "pr-end", body.replace("opened","closed"))?, 202, "closed pull request")?
+    b.see("2 starts this hour", "#rulelist")?
+    if ticks() - sent >= 5000 { fail Fault.Wrong("Closing a pull request waited for the grouping window") }
+    b.proves("old.events.coalesce")
+    b.click_and_answer("events.delete-rule", true, .Text("No rules yet"))?
 }
 
 // --- With a model ---
@@ -353,10 +412,10 @@ priv const EVENT_ORDERS: str = """
 
 priv fn event_bot_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fails { Fault } {
     b.step("Choose the cheap model and make a bot")?
-    let model = "claude/${w.model(.Claude)?}"
+    let model = "antigravity/${w.model(.Antigravity)?}"
     b.open(w.origin)?
     release_servers(mut b)?
-    wait_long(mut b, "both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")?
+    wait_long(mut b, "both servers offer Antigravity", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Antigravity') && e.querySelector('.dot.good')).length === 2")?
     b.open("${w.origin}/settings")?
     b.choose("settings.model", model)?
     b.click_for("settings.save", .Text("Settings saved."))?
@@ -449,6 +508,61 @@ priv fn event_quiet_steps(mut b: Browser, w: World, github: Sender) needs { Driv
     b.proves("t3.schedules.gate")
 }
 
+priv fn event_bot_triggers(mut b: Browser,w: World) needs { Drive } fails { Fault } {
+    b.step("Limit idle runs to once per quiet period and separate bot and worker completions")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    let pages: Vec<str> = []
+    for trigger in ["reply","worker","idle"] {
+        b.open("${w.origin}/routines/new")?
+        b.fill("routines.name", "Inspect $trigger")?
+        b.choose("routines.where","Bot: Pilot")?
+        b.choose("routines.model",model)?
+        b.fill("routines.instructions","Use no tools, reply only with CHECKED.")?
+        b.choose("routines.repeat","never")?
+        b.choose("routines.trigger",trigger)?
+        b.fill("routines.check","true")?
+        if trigger == "idle" {
+            for bad in ["0","10081"] {
+                b.fill("routines.idle",bad)?
+                b.click_for("routines.save",.Text("Choose 1 to 10,080 quiet minutes."))?
+            }
+            b.fill("routines.idle","1")?
+        }
+        b.click_for("routines.save",.Text("Past runs"))?
+        pages.push(b.where()?)
+    }
+    b.pick("side.bot","Pilot",.Page("/b/bo_"))?
+    b.choose("bot.where","new")?
+    b.fill("bot.text","Use Noe delegate_task once with model $model, role test, wait 45, title Lighthouse and task 'Do not use tools, answer only LANTERN.' After the worker finishes reply only PIERCLEAR.")?
+    b.click_for("bot.send",.Page("/t/th_"))?
+    wait_long(mut b,"the bot has answered", "[...document.querySelectorAll('#turns .it .md')].some(x=>x.innerText.includes('PIERCLEAR'))")?
+    b.open(pages[0])?
+    b.see("After each bot reply", "#routine")?
+    b.see("Nothing to do, so no model started", "#routine")?
+    b.proves("old.routines.after-reply")
+    b.open(pages[1])?
+    b.see("After delegated work", "#routine")?
+    b.see("Nothing to do, so no model started", "#routine")?
+    b.proves("old.routines.after-worker")
+    b.open(pages[2])?
+    b.see("No runs yet", "#routine")?
+    wait_long(mut b,"idle check completed", "document.querySelector('#routine').innerText.includes('Nothing to do, so no model started')")?
+    b.see("1 run ·", "#routine")?
+    b.see("Waiting for new activity", "#routine")?
+    b.proves("old.routines.idle")
+    b.step("Pilot can start its own routine by id")?
+    b.pick("side.bot","Pilot",.Page("/b/bo_"))?
+    b.choose("bot.where","new")?
+    let id = pages[1].replace("${w.origin}/routines/", "")
+    b.fill("bot.text","Use Noe run_routine exactly once with id $id, then answer only CALLED.")?
+    b.click_for("bot.send",.Page("/t/th_"))?
+    wait_long(mut b,"the bot started a run", "[...document.querySelectorAll('#turns .step-body pre')].some(e=>e.textContent.includes('Started /t/th_'))")?
+    b.open(pages[1])?
+    b.click_for("routines.thread", .Page("/t/th_"))?
+    b.see("CHECKED", "#turns .it .md")?
+    b.proves("old.routines.run-now")
+}
+
 priv fn hook_end_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fails { Fault } {
     b.step("A paused webhook takes nothing, and a deleted one is gone")?
     b.open("${w.origin}/settings/events")?
@@ -487,13 +601,15 @@ priv fn event_field_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.fill("rule.name", "Track buoys")?
     b.choose("rule.event", "webhook")?
     b.choose("rule.hook", "Buoy")?
-    b.choose("rule.action", "wake")?
+    b.choose("rule.action", "routine")?
+    b.choose("rule.routine", "Harbor watch")?
     let conditions = "body.items[].name = elm\nheaders.x-team starts po\nquery.site in west,east\nbody.id != 18\nbody.id exists"
     b.fill("rule.filters", "$conditions\n$conditions\n$conditions\n$conditions")?
     b.click_for("rule.save", .Text("Use at most 16 conditions"))?
     b.fill("rule.filters", conditions)?
     b.fill("rule.dedupe", "{{body.id}}")?
     b.fill("rule.join", "{{query.site}}")?
+    b.fill("rule.instructions", "Trees {{body.items[].name}} Team {{headers.x-team}} Site {{query.site}} Body {{body}} Request {{request}} Missing {{body.depth}}")?
     has_value(mut b, "rule.seconds", "120")?
     for invalid in ["9", "3601"] {
         b.fill("rule.seconds", invalid)?
@@ -531,6 +647,69 @@ priv fn event_field_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     let other = body.replace("42", "43")
     let other_tag = std.enc.base64_str(std.crypto.hmac_sha256(std.bytes.of_str(HOOK_SECRET), std.bytes.of_str(other)), .Standard)
     expect_status(deliver(url, other, [("X-Buoy", "v1=$other_tag"), ("X-Team", "port")])?, 202, "a different key at the same site")?
-    b.see("Nobody waits for this rule now · Joined 2 deliveries", "#eventlog")?
-    b.wait_for("two deliveries were handled together", "document.querySelector('#eventlog').innerText.split('Joined 2 deliveries').length===3")?
+    b.see("Harbor watch looks first whether there is work · Joined 2 deliveries", "#eventlog")?
+    b.wait_for("two deliveries were handled together", "document.querySelector('#eventlog').innerText.split('Track buoys: Harbor watch looks first whether there is work · Joined 2 deliveries').length===3")?
+    b.click_for("events.details", .Text("Empty: body.depth"))?
+    b.wait_for("the filled prompt uses the last request exactly once per field and omits credentials", "[...document.querySelectorAll('#eventlog .event pre')].some(e=>{let t=e.textContent;return t.startsWith('Rule prompt: Trees') && ['oak, elm','port','east','\"id\":43','\"headers\":','\"query\":','\"body\":'].every(x=>t.includes(x)) && !t.includes('x-buoy') && !t.includes('{{')})")?
+    b.proves("t3.schedules.webhook-template")
+    b.see("Repeats ignored for 7 days", "#eventlog")?
+    b.proves("t3.schedules.webhook-dedupe")
+}
+
+priv fn event_limits(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Run a webhook prompt and record refused deliveries")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    b.open(w.origin)?
+    hold_servers(mut b)?
+    b.open("${w.origin}/routines/new")?
+    b.fill("routines.name", "Toll keeper")?
+    b.fill("routines.instructions", "Record the ship name.")?
+    b.choose("routines.repeat", "never")?
+    b.choose("routines.model", model)?
+    b.click_for("routines.save", .Text("Past runs"))?
+    let routine = b.where()?
+    let events = "${w.origin}/settings/events"
+    b.open(events)?
+    b.click_for("events.add-hook", .Text("Where it comes from"))?
+    b.fill("hook.name", "Canal")?
+    b.choose("hook.kind", "token")?
+    b.fill("hook.value", HOOK_TOKEN)?
+    b.click_for("hook.save", .Text("Copy both now"))?
+    let url = hook_address(mut b,w)?
+    b.open(routine)?
+    b.click_for("routines.add-rule", .Page("/settings/events/rule/new"))?
+    b.fill("rule.name", "Count ships")?
+    b.choose("rule.event", "webhook")?
+    b.choose("rule.hook", "Canal")?
+    b.fill("rule.instructions", "Log {{body.ship}} from {{query.lock}} by {{headers.x-port}}")?
+    b.fill("rule.limit", "3600")?
+    b.click_for("rule.save", .Text("Starts the routine Toll keeper"))?
+    let body = "{\"ship\":\"Artemis\"}"
+    let headers: Vec<(str,str)> = [("Authorization", "Bearer $HOOK_TOKEN"),("X-Port","Piraeus")]
+    let sent = "$url?lock=Z2"
+    expect_status(deliver(sent,body,headers)?,202,"first ship")?
+    b.see("Started Toll keeper", "#eventlog")?
+    b.click_for("events.details", .Text("Header x-port: Piraeus"))?
+    b.see("Query lock: Z2", "#eventlog")?
+    b.see(body, "#eventlog")?
+    b.see("Rule prompt: Log", "#eventlog")?
+    b.click_for("events.started", .Page("/t/th_"))?
+    b.click_for("routine-line.text", .Text("Piraeus"))?
+    for word in ["Record the ship name.","Artemis","Z2"] { b.see(word, "#turns")? }
+    b.open(routine)?
+    b.click_for("routines.pause", .Text("Resume"))?
+    expect_status(deliver(sent,body,headers)?,202,"paused task")?
+    b.open(events)?
+    b.see("Its routine is paused", "#eventlog")?
+    b.open(routine)?
+    b.click_for("routines.pause", .Text("Pause"))?
+    b.open(events)?
+    b.step("Accept sixty requests in a minute, then return 429")?
+    for i in 2..60 { expect_status(deliver(sent,body,headers)?,202,"request ${i+1}")? }
+    expect_status(deliver(sent,body,headers)?,429,"the next delivery")?
+    b.see("Too many requests in one minute.", "#hooklist")?
+    b.open(routine)?
+    b.see("59 runs ·", "#routine")?
+    b.proves("t3.schedules.webhook")
+    b.proves("t3.schedules.webhook-log")
 }

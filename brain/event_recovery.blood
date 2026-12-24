@@ -31,7 +31,7 @@ pub fn missed_deliveries(p: ForgePlace, c: DeliveryCheck) -> Result<Vec<Recovere
         let .Some(event) = read_github(jtext(row, "event"), text) else { continue }
         if event.repo != c.repo { continue }
         event.sent = sent
-        event.request.body = short(text, HOOK_BYTES)
+        event.request.body = text.clone()
         out.push(RecoveredEvent { key, event })
     }
     out.reverse()

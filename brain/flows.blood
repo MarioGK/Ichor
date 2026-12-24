@@ -30,6 +30,7 @@ pub struct FlowRun {
     pub started: u64 = 0, pub ended: u64 = 0, pub result: str = "", pub problem: str = "",
     pub cleanup: bool = false, pub ending: str = "", pub attempts: u64 = 0, pub retry: u64 = 0, pub batch: u64 = 0,
     pub reason: str = "", pub delivery: str = "",
+    pub source_hash: str = "", pub suspended: str = "",
 }
 
 @derive(std.Json, store.Doc)
@@ -69,7 +70,9 @@ pub fn World.flow_event(mut w: World, hook: Hook, d: Delivery) needs { Change } 
         let rule = Rule { id: f.id.clone(), workspace: f.workspace.clone(), event: name, hook: if wanted == hook.name { hook.id.clone() } else { wanted }, repo: jtext(v, "repo"), text: jtext(v, "text"), label: jtext(v, "label") }
         if !rule_fits(rule, hook, d.event) { continue }
         let subject = event_subject(hook, d.event)
-        let payload = if d.event.name == "webhook" { if (try std.json.Value.parse(d.event.request.body)).is_ok() { d.event.request.body.clone() } else { std.json.encode(d.event.request.body) } } else { std.json.encode(d.event) }
+        let event = d.event.clone()
+        if d.bytes > 128_000 || event.request.body.len() > 128_000 { event.request.body = short(event.request.body, 12_000) }
+        let payload = if event.name == "webhook" { if (try std.json.Value.parse(event.request.body)).is_ok() { event.request.body.clone() } else { std.json.encode(event.request.body) } } else { std.json.encode(event) }
         let id = w.flow_start(f, payload, "", subject, d.id)
         let _ = w.deliveries.edit(d.id, { mut saved => saved.outcomes.push(HookOutcome { rule: f.id.clone(), text: "Started ${f.name}", good: true, link: "/settings/flows/run/$id" }) })
     }
@@ -87,7 +90,7 @@ pub fn World.flow_named(w: World, workspace: str, name: str) -> Option<Flow> {
 pub fn World.flow_start(mut w: World, f: Flow, payload: str, parent: str, subject: str, delivery: str = "") -> str needs { Change } {
     let id = new_id("fr")
     let run = FlowRun { id: id.clone(), workspace: f.workspace.clone(), flow: f.id.clone(), name: f.name.clone(), version: f.version,
-        source: f.source.clone(), title: f.name.clone(), parent: parent.clone(), payload: payload.clone(), started: now(), delivery: delivery.clone(),
+        source: f.source.clone(), source_hash: sha256(f.source), title: f.name.clone(), parent: parent.clone(), payload: payload.clone(), started: now(), delivery: delivery.clone(),
         limit: f.limit, pool: f.pool.clone(), places: f.places, cleanup: f.cleanup, subject: subject.clone() }
     w.save_flow_run(run)
     id
@@ -134,7 +137,7 @@ pub fn World.flow_finish(mut w: World, mut r: FlowRun, state: str, why: str) nee
             w.save_flow_run(c)
         }
     }
-    if r.cleanup { r.state = "cleanup" } else { r.state = state.clone(); r.ended = now() }
+    if r.cleanup && !r.source.is_empty() { r.state = "cleanup" } else { r.state = state.clone(); r.ended = now() }
 }
 
 priv fn World.flow_position(w: World, r: FlowRun) -> u64 {
@@ -181,6 +184,7 @@ pub fn World.flow_tick(mut w: World) needs { Change } {
     for id in ids {
         let .Some(r) = w.flow_runs.rows.get_cloned(id) else { continue }
         if r.ended > 0 { continue }
+        if r.source.is_empty() { r.suspended = r.state.clone(); r.state = "paused"; r.problem = "The pinned version is missing."; w.save_flow_run(r); continue }
         if r.state == "queued" {
             let pos = w.flow_position(r)
             if pos != r.place || pos == 0 {
@@ -196,7 +200,6 @@ pub fn World.flow_tick(mut w: World) needs { Change } {
             if r.steps != before || r.state != "waiting" { w.save_flow_run(r.clone()) }
             if r.state == "waiting" || r.state == "paused" { continue }
         }
-        if r.source.is_empty() { r.state = "paused"; r.problem = "The pinned version is missing."; w.save_flow_run(r); continue }
         w.flow_send(r.workspace, FlowInput { id: id.clone(), source: r.source.clone(), steps: r.steps.clone(), payload: r.payload.clone(), ending: r.ending.clone(), result: r.result.clone(), store: w.flow_store(r.workspace).values, attempt: r.attempts + 1 })
     }
     let expired: Vec<str> = []

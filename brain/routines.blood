@@ -181,7 +181,11 @@ priv fn World.held(w: World, r: Routine) -> bool {
 /// worker first, unless a person starts it. Returns the thread, or nothing while the check runs.
 pub fn World.start_routine(mut w: World, id: str, why: str, more: str) -> str needs { Change } {
     let .Some(r) = w.routines.rows.get_cloned(id) else { return "" }
-    if why == "clock" && (r.checking > 0 || w.schedule_busy(r)) { return "" }
+    if why == "clock" && (r.checking > 0 || w.schedule_busy(r)) {
+        let _ = w.routines.edit(id, { mut x => x.skipped_at = now() })
+        w.touch_routine(id)
+        return ""
+    }
     if r.check.is_empty() || why == "hand" { return w.run_routine(id, why, more) }
     if !w.retired(r).is_empty() { return "" }
     let _ = w.routines.edit(id, { mut x =>
@@ -429,9 +433,12 @@ priv fn World.next_words(w: World, r: Routine, at: u64) -> str {
     if r.paused { return "Paused" }
     if w.held(r) { return "Waits, because the bot is paused" }
     if r.checking > 0 { return "Looks whether there is work" }
+    if r.options.trigger == "idle" && r.schedule.is_empty() { return if r.idle_since == 0 { "Waiting for new activity" } else { "Next ${w.when(r.zone, r.idle_since + r.options.idle * 60_000, at)} if still quiet" } }
     if r.schedule.is_empty() { return "No schedule" }
     if r.next == 0 { return if r.schedule.starts_with("once ") { "Schedule complete" } else { "No next run" } }
-    "Next ${w.when(r.zone, r.next, at)}"
+    let minutes = if r.next > at { (r.next - at + 59_999) / 60_000 } else { 0 }
+    let relative = if minutes == 0 { "due now" } else if minutes < 60 { "in $minutes min" } else if minutes < 1440 { "in ${minutes / 60} h" } else { "in ${minutes / 1440} d" }
+    "Next ${w.when(r.zone, r.next, at)} · $relative"
 }
 
 pub fn routine_buttons(mut h: http.HtmlBuf, r: Routine) {
@@ -488,6 +495,7 @@ pub fn World.draw_routine(w: World, id: str) -> http.SafeHtml needs { std.sys.Cl
         if r.paused || w.held(r) || r.next == 0 || r.checking > 0 { kit.say(mut h, "muted", w.next_words(r, at)) } else {
             kit.say(mut h, "muted small num", if r.schedule.starts_with("every ") { w.next_words(r, at) } else { w.next_three(r.schedule, r.zone) })
         }
+        if r.skipped_at > r.last { kit.say(mut h, "small muted", "Skipped ${w.when(r.zone,r.skipped_at,at)} because the previous run was still active.") }
         kit.say(mut h, "plain instructions", r.instructions)
         if !r.check.is_empty() {
             kit.say(mut h, "muted small", "Before each run a worker looks whether there is work:")
@@ -688,7 +696,7 @@ pub fn World.routines_act(mut w: World, q: Req) -> Reply needs { Change } {
         "pause" => {
             r.paused = !r.paused
             // A run that still waits for its check belongs to the time before.
-            if r.paused { r.checking = 0 }
+            if r.paused { r.checking = 0; r.checking_with = ""; r.checking_why = "" }
             if !r.paused { r.next = w.next_schedule(r.schedule, r.zone, now()) ?? 0 }
             w.routines.put(move r)
             for id in w.routine_items(first) { w.touch("item:$id") }

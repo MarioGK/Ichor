@@ -322,14 +322,15 @@ pub fn World.change_provider(mut w: World, t: Thread, provider: wire.Provider, m
 }
 
 /// A new conversation of the provider, with only the beginning and the end of this one.
-pub fn World.fresh_memory(mut w: World, thread: str) needs { Change } {
+pub fn World.fresh_memory(mut w: World, thread: str, empty: bool = false) needs { Change } {
     let _ = w.threads.edit(thread, { mut x =>
         x.session = ""
         x.source = Source {}
         x.epoch += 1
         x.context = 0
     })
-    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "fresh-${now()}", n: w.next_n(thread), author: .Noe, kind: .Notice, text: "The model starts with a fresh memory here. It gets the beginning and the end of the conversation above and can look up the rest.", at: now() })
+    let text = if empty { "This routine starts with empty memory. No earlier messages were included." } else { "The model starts with a fresh memory here. It gets the beginning and the end of the conversation above and can look up the rest." }
+    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "fresh-${now()}", n: w.next_n(thread), author: .Noe, kind: .Notice, text, at: now() })
     w.touch("turns:$thread")
 }
 

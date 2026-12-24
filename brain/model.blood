@@ -432,6 +432,7 @@ pub struct Routine {
     pub options: ScheduleOptions = ScheduleOptions {},
     pub total: u64 = 0,
     pub idle_since: u64 = 0,
+    pub skipped_at: u64 = 0,
     pub paused: bool = false,
     pub last: u64 = 0,
     pub next: u64 = 0,

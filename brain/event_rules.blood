@@ -10,6 +10,7 @@ priv const TOGETHER_MOST: u64 = 20
 @derive(std.Json, store.Doc)
 @store.Doc(name: "rules")
 pub struct Rule {
+    pub approval: bool = false,
     pub filters: str = "", pub dedupe: str = "", pub group_by: str = "",
     pub age: u64 = 0, pub seconds: u64 = 120,
     pub recent: Vec<EventKey> = [],
@@ -69,7 +70,7 @@ pub fn is_failure(result: str) -> bool {
 
 /// Whether the event is one that the rule waits for. Who did it is another question.
 priv fn rule_fits(r: Rule, k: Hook, e: HookEvent) -> bool {
-    if r.paused || r.workspace != k.workspace || r.event != e.name { return false }
+    if r.approval || r.paused || r.workspace != k.workspace || r.event != e.name { return false }
     if !r.hook.is_empty() && r.hook != k.id { return false }
     if !fits_name(r.repo, e.repo) { return false }
     if !r.branch.is_empty() && !fits_name(r.branch, e.branch) && !fits_name(r.branch, e.base) { return false }
@@ -94,7 +95,8 @@ priv fn rule_allows(r: Rule, e: HookEvent) -> bool {
 
 /// Gives a delivery to every rule. A rule that takes it waits a moment for more.
 pub fn World.event_preview(w: World, id: str) -> str needs { std.sys.Clock } {
-    let .Some(d) = w.deliveries.find(id) else { return "The event is gone." }
+    let .Some(d) = w.deliveries.rows.get_cloned(id) else { return "The event is gone." }
+    if d.parts > 0 { d.event.request.body = w.event_body(d) }
     let .Some(k) = w.hooks.find(d.hook) else { return "The webhook is gone." }
     let out: Vec<str> = []
     for r in w.rules.rows.values() {
@@ -119,16 +121,17 @@ pub fn World.apply_rules(mut w: World, k: Hook, d: Delivery) needs { Change } {
         if event_too_old(r, d, at) { w.rule_said(d.id, r.id, "Too old", "", false); continue }
         let key = event_fill(r.dedupe, request, true)
         let digest = if key.0.is_empty() || !key.1.is_empty() { "" } else { sha256(key.0) }
-        let recent = r.recent.filter({ x => x.at + 604_800_000 > at })
-        if !digest.is_empty() && recent.any({ x => x.digest == digest }) { w.rule_said(d.id, r.id, "Duplicate key", "", false); continue }
-        if !digest.is_empty() { recent.push(EventKey { digest, at }) }
+        if !digest.is_empty() {
+            let receipt = sha256("rule:${r.id}:$digest")
+            if (w.event_receipts.find(receipt) is .Some(v) && v.expires > at) || r.recent.any({ x => x.at + 604_800_000 > at && x.digest == digest }) { w.rule_said(d.id, r.id, "Duplicate key", "", false); continue }
+            w.event_receipts.put(EventReceipt { id: receipt, workspace: k.workspace.clone(), hook: k.id.clone(), delivery: d.id.clone(), at, expires: at + 604_800_000 })
+        }
         let grouped = event_fill(r.group_by, request, true)
         let custom = !grouped.0.is_empty() && grouped.1.is_empty()
         let subject = if custom { sha256(grouped.0) } else if d.event.name == "webhook" { d.id.clone() } else { event_subject(k, d.event) }
         let terminal = d.event.name.ends_with(".closed") || d.event.name.ends_with(".merged")
         let delay = if terminal { 0 } else if custom { r.seconds * 1000 } else if d.event.name == "webhook" { 0 } else { TOGETHER_MS }
         let _ = w.rules.edit(r.id, { mut x =>
-            x.recent = recent.clone()
             let joined = false
             for b in mut x.bunches {
                 if b.subject != subject { continue }
@@ -138,7 +141,7 @@ pub fn World.apply_rules(mut w: World, k: Hook, d: Delivery) needs { Change } {
             }
             if !joined { x.bunches.push(Bunch { subject: subject.clone(), deliveries: [d.id.clone()], first: at, due: at + delay }) }
         })
-        w.rule_said(d.id, r.id, "Starts in a moment", "", true)
+        w.rule_said(d.id, r.id, if delay == 0 { "Starting now" } else if custom { "Grouping for ${r.seconds} seconds" } else { "Grouping for up to 120 seconds" }, "", true)
     }
 }
 
@@ -159,7 +162,7 @@ pub fn World.fire_rules(mut w: World) needs { Change } {
     w.check_deliveries(at)
     if (at / 1000) % 3600 == 0 {
         let gone: Vec<str> = []
-        w.event_receipts.rows.for_each({ id, v => if v.at + 2_592_000_000 <= at || !w.hooks.has(v.hook) { gone.push(id.clone()) } })
+        w.event_receipts.rows.for_each({ id, v => if (if v.expires == 0 { v.at + 2_592_000_000 } else { v.expires }) <= at || !w.hooks.has(v.hook) { gone.push(id.clone()) } })
         for id in gone { w.event_receipts.drop(id) }
     }
     let ready: Vec<(str, Bunch)> = []
@@ -169,7 +172,7 @@ pub fn World.fire_rules(mut w: World) needs { Change } {
         r.bunches = r.bunches.filter({ b => b.subject != x.1.subject || b.due > at })
         r.fired = r.fired.filter({ t => t + 3_600_000 > at })
         w.rules.put(r.clone())
-        if r.paused {
+        if r.paused || r.approval {
             for d in x.1.deliveries { w.rule_said(d, r.id, "The rule was paused before it started", "", false) }
             continue
         }
@@ -210,6 +213,7 @@ priv fn not_started(text: str) -> HookOutcome { HookOutcome { text: text.clone()
 priv fn World.fire_rule(mut w: World, rule: Rule, b: Bunch) -> HookOutcome needs { Change } {
     let r = rule.clone()
     if w.deliveries.rows.get_cloned(b.deliveries[b.deliveries.len() - 1]) is .Some(last) {
+        if last.parts > 0 && r.instructions.contains("{{") { last.event.request.body = w.event_body(last) }
         let filled = event_fill(r.instructions, last.event.request, false)
         r.instructions = filled.0.clone()
         for id in b.deliveries { let _ = w.deliveries.edit(id, { mut d => d.prompt = r.instructions.clone(); d.missing = filled.1.clone() }) }
@@ -268,7 +272,7 @@ pub fn World.rule_problem(w: World, r: Rule) -> str {
     if !r.repo.is_empty() && !r.repo.contains("/") { return "Write the repository as owner/name, or owner/* for all of them." }
     if r.who != "members" && r.who != "named" && r.who != "anybody" { return "Say who can start it." }
     if r.who == "named" && r.names.is_empty() { return "Write down who can start it." }
-    if r.limit == 0 || r.limit > 1000 { return "The limit is a number from 1 to 1000." }
+    if r.limit == 0 || r.limit > 3600 { return "The limit is a number from 1 to 3600." }
     if r.instructions.len() > 20_000 { return "The instructions are too long." }
     match r.action {
         "bot" => {

@@ -389,7 +389,10 @@ pub fn World.draw_mission_list(w: World, m: Mission) -> http.SafeHtml needs { st
     let h = http.HtmlBuf.with_capacity(16_384)
     kit.open(mut h, "div", [("id", "mission-list"), ("class", "mission-body")])
     let tasks = w.tasks_of(m.id)
-    if tasks.is_empty() { kit.empty(mut h, "No tasks yet", "They appear here as soon as the lead has a plan.") }
+    if tasks.is_empty() {
+        kit.empty(mut h, "No tasks yet", "They appear here as soon as the lead has a plan.")
+        if m.state == .Planning { kit.button(mut h, "mission.ask-plan", "Ask for a plan", "chat", .Plain, .Post("/m/${m.id}/ask-plan")) }
+    }
     if !tasks.is_empty() { kit.div(mut h, "list") }
     for t in tasks {
         kit.open(mut h, "a", [("class", "task-row ${state_class(t)}"), ("id", "row-${t.id}"), ("href", "/m/${m.id}/list/${t.id}"), ("data-c", "mission.row")])
@@ -696,6 +699,10 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
     if id == "work" { return w.work_act(q) }
     let .Some(m) = w.missions.rows.get_cloned(id) else { return .Missing }
     match q.at(2) {
+        "ask-plan" if m.state == .Planning && w.tasks_of(id).is_empty() => {
+            w.tell_lead(id, "Please make the plan now. Use plan_mission to list the steps, who will do them and what each step needs first.")
+            return .Say("Asked the lead for a plan.")
+        }
         "pause" => w.pause_mission(id, q.user)
         "resume" => w.resume_mission(id, q.user)
         "stop" => w.give_up_mission(m, q.user)

@@ -165,6 +165,10 @@ pub fn World.flow_run_html(w: World, r: FlowRun) -> http.SafeHtml needs { std.sy
     if batch > 0 { kit.end(mut h) }
     if !r.result.is_empty() { kit.elem(mut h, "pre", [("class", "wraps")], "Result: ${r.result}") }
     if r.ended == 0 {
+        if r.source.is_empty() { kit.say(mut h, "muted wraps", "Save the original ${r.name} v${r.version} file and resume. Only an identical file can restore this run.") }
+        else if r.state == "waiting" && !w.flows.has(r.flow) && r.ending.is_empty() && r.steps.all({ s => s.state == "done" || s.kind == "wait" || s.kind == "sleep" || s.kind == "ask" }) {
+            kit.button(mut h, "flows.unpin", "Remove saved script", "", .Ghost, .Sure { url: "/settings/flows/unpin/${r.id}", question: "Pause this run and remove its last copy of the deleted script? You need the identical file to resume. Cancelling without it skips cleanup." })
+        }
         if r.state == "paused" || r.steps.any({ x => x.state == "backoff" }) { kit.button(mut h, "flows.resume", "Resume", "play", .Plain, .Post("/settings/flows/resume/${r.id}")) }
         if r.ending.is_empty() {
             flow_form(mut h, "/settings/flows/cancel/${r.id}")
@@ -264,12 +268,27 @@ pub fn World.flow_act(mut w: World, q: Req) -> Reply needs { Change } {
         w.touch("flows:$ws")
         return .Done
     }
-    if action == "cancel" || action == "resume" {
+    if action == "cancel" || action == "resume" || action == "unpin" {
         let .Some(r) = w.flow_runs.rows.get_cloned(id) else { return .Missing }
         if r.workspace != ws || r.ended > 0 { return .Missing }
-        if action == "cancel" {
+        if action == "unpin" {
+            if r.state != "waiting" || w.flows.has(r.flow) || !r.ending.is_empty() || !r.steps.all({ s => s.state == "done" || s.kind == "wait" || s.kind == "sleep" || s.kind == "ask" }) { return .Missing }
+            let _ = w.flow_leases.remove(id)
+            r.source_hash = sha256(r.source)
+            r.source = ""
+            r.suspended = r.state.clone()
+            r.state = "paused"
+            r.problem = "The pinned version is missing."
+        } else if action == "cancel" {
             if q.field("reason").trim().is_empty() || !r.ending.is_empty() { return .Say("Give a reason for cancelling.") }
             w.flow_finish(mut r, "cancelled", q.field("reason"))
+        } else if r.source.is_empty() {
+            let .Some(found) = w.flow_named(ws,r.name) else { return .Say("Restore the original file first.") }
+            if found.version != r.version || sha256(found.source) != r.source_hash { return .Say("The file differs from the pinned version.") }
+            r.source = found.source.clone()
+            r.state = if r.suspended.is_empty() { "waiting" } else { r.suspended.clone() }
+            r.problem = ""
+            r.suspended = ""
         } else {
             if r.state != "paused" && !r.steps.any({ x => x.state == "backoff" }) { return .Missing }
             for s in mut r.steps { if s.state == "failed" || s.state == "backoff" { s.state = "retry"; s.error = ""; s.started = now(); s.fixes = 0 } }

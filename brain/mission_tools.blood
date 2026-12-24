@@ -105,13 +105,17 @@ pub struct Verdict {
 /// The tools that this caller has because of its mission.
 pub fn World.mission_tools(w: World, by: Caller) -> Vec<str> {
     if by.thread.checks { return [Verdict.entry()] }
-    if !by.thread.task.is_empty() { return [AddEvidence.entry(), FinishTask.entry(), TaskBlocked.entry(), WaitFor.entry(), ReadMission.entry()] }
-    if w.mission_of(by.thread).is_none() { return [] }
-    [plan_entry(), AddTask.entry(), ChangeTask.entry(), DropTask.entry(), WaitFor.entry(), ReadMission.entry(), FinishMission.entry()]
+    if !by.thread.task.is_empty() { return [UpdateStep.entry(), AddEvidence.entry(), FinishTask.entry(), TaskBlocked.entry(), WaitFor.entry(), ReadMission.entry()] }
+    if w.mission_of(by.thread).is_none() { return [CreateWork.entry(), ListWork.entry()] }
+    [plan_entry(), AddTask.entry(), ChangeTask.entry(), DropTask.entry(), WaitFor.entry(), ReadMission.entry(), FinishMission.entry(), CreateWork.entry(), ListWork.entry()]
 }
 
 /// Runs a tool of a mission. `.None` means that this caller has no tool with this name.
 pub fn World.use_mission_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
+    if !by.thread.checks && by.thread.task.is_empty() {
+        if name == "list_work" { return .Some(.Ok(w.list_work(by))) }
+        if name == "create_work" { return .Some(match read_args<CreateWork>(args) { .Ok(a) => w.create_work(by,a), .Err(e) => .Err(e.clone()) }) }
+    }
     let m = w.mission_of(by.thread)?
     if by.thread.checks {
         if name != "verdict" { return .None }
@@ -119,6 +123,7 @@ pub fn World.use_mission_tool(mut w: World, by: Caller, name: str, args: str) ->
     }
     if w.tasks.rows.get_cloned(by.thread.task) is .Some(t) {
         return match name {
+            "update_step" => .Some(match read_args<UpdateStep>(args) { .Ok(a) => w.update_step(by,t,a), .Err(e) => .Err(e.clone()) })
             "add_evidence" => .Some(match read_args<AddEvidence>(args) { .Ok(a) => w.tool_evidence(by, t, a), .Err(e) => .Err(e.clone()) })
             "finish_task" => .Some(match read_args<FinishTask>(args) { .Ok(a) => w.tool_finish_task(by, t, a), .Err(e) => .Err(e.clone()) })
             "task_blocked" => .Some(match read_args<TaskBlocked>(args) { .Ok(a) => w.tool_blocked(by, t, a), .Err(e) => .Err(e.clone()) })
@@ -303,7 +308,7 @@ priv fn World.tool_wait(mut w: World, m: Mission, own: Option<Task>, by: str, a:
     .Ok(if by == "worker" { "Noe wakes you up. End your turn now." } else { "Task ${t.n} waits and goes on by itself." })
 }
 
-priv fn World.tool_evidence(mut w: World, by: Caller, t: Task, a: AddEvidence) -> Result<str, str> needs { Change } {
+pub fn World.tool_evidence(mut w: World, by: Caller, t: Task, a: AddEvidence) -> Result<str, str> needs { Change } {
     if let_go(by, t) is .Some(why) { return .Err(why) }
     if a.text.trim().is_empty() { return .Err("The evidence is empty.") }
     let text = short(a.text.trim(), 4000)
@@ -326,7 +331,7 @@ priv fn let_go(by: Caller, t: Task) -> Option<str> {
     .None
 }
 
-priv fn World.tool_finish_task(mut w: World, by: Caller, t: Task, a: FinishTask) -> Result<str, str> needs { Change } {
+pub fn World.tool_finish_task(mut w: World, by: Caller, t: Task, a: FinishTask) -> Result<str, str> needs { Change } {
     if let_go(by, t) is .Some(why) { return .Err(why) }
     if t.evidence.is_empty() { return .Err("There is no evidence yet. Call add_evidence with what shows that this is true: ${t.done_when}") }
     if a.summary.trim().is_empty() { return .Err("The summary is empty.") }

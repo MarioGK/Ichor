@@ -77,5 +77,5 @@ priv fn build_world(mut b: Browser, mut w: World) needs { Drive, http.HostLookup
     b.step("The brain")?
     w.start_brain()?
     b.step("The agents")?
-    w.start_agents(b.name == "mcp" || b.name == "connections")?
+    w.start_agents(b.name == "mcp" || b.name == "connections" || b.name == "events")?
 }

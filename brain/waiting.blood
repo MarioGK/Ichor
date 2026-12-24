@@ -25,7 +25,6 @@ pub fn next_waiting(mut t: Thread, taken: bool, at: u64) -> Option<Waiting> {
 
 /// Starts the turn of a waiting message, with the model that was chosen for it.
 pub fn World.start_waiting(mut w: World, thread: str, q: Waiting) needs { Change } {
-    if q.fresh_memory { w.fresh_memory(thread) }
     if !q.output_schema.is_empty() { w.ask_for_data(thread, q.output_schema) }
     if !q.wake_thread.is_empty() { w.set_pref(.Thread(thread.clone()), "wake.once", q.wake_thread) }
     if split_model(q.model) is .Some(m) {
@@ -43,6 +42,7 @@ pub fn World.start_waiting(mut w: World, thread: str, q: Waiting) needs { Change
         }
         let _ = w.threads.edit(thread, { mut x => x.effort = q.effort.clone() })
     }
+    if q.fresh_memory { w.fresh_memory(thread, q.from.starts_with("ro_")) }
     w.start_turn(thread, q.author, q.from, q.text, q.files, .Some(q.tool_session.clone()))
     w.schedule_started(thread, q)
 }

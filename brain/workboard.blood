@@ -1,6 +1,60 @@
 /// An unassigned item is an ordinary task without a mission. Starting one opens its own project thread.
 namespace brain
 
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_work", about: "Lists open to-dos on the workboard of this workspace, with their state and projects.")
+pub struct ListWork {}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "create_work", about: "Adds a to-do to the workboard. A person can start it later.")
+pub struct CreateWork {
+    @kit.Args(required: true) pub title: str = "",
+    @kit.Args(about: "Optional project name or ID, defaults to this project") pub project: str = "",
+}
+
+pub fn World.list_work(w: World, by: Caller) -> str {
+    let text = ""
+    for t in w.tasks.rows.values() {
+        if t.workspace != by.thread.workspace || !t.mission.is_empty() || t.state == .Done || t.state == .Dropped { continue }
+        text.push("${t.id} · ${state_word(t)} · ${t.title} · ${w.work_repos(t)}\n")
+    }
+    if text.is_empty() { "No open to-dos." } else { text }
+}
+
+pub fn World.create_work(mut w: World, by: Caller, a: CreateWork) -> Result<str,str> needs { Change } {
+    let title = short(one_line(a.title.trim()),240)
+    if title.is_empty() { return .Err("Give the to-do a title.") }
+    let repos = w.work_projects(by.thread.workspace, if a.project.is_empty() { by.thread.project.clone() } else { a.project.clone() })?
+    let id = new_id("ta")
+    w.tasks.put(Task { id: id.clone(), workspace: by.thread.workspace.clone(), title, repositories: repos, model: model_key(by.thread.provider, by.thread.model) })
+    w.touch("missions")
+    .Ok("Created $id on the workboard.")
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "update_step", about: "Report progress on your current task. Done submits evidence for checking; failed asks the lead to revise the plan.")
+pub struct UpdateStep {
+    @kit.Args(choices: "running|done|failed", required: true) pub state: str = "",
+    @kit.Args(required: true) pub summary: str = "",
+    @kit.Args(about: "Evidence of what happened, required before the task can finish") pub evidence: str = "",
+}
+
+pub fn World.update_step(mut w: World, by: Caller, t: Task, a: UpdateStep) -> Result<str,str> needs { Change } {
+    if let_go(by,t) is .Some(e) { return .Err(e) }
+    if t.state != .Running || a.summary.trim().is_empty() { return .Err("Only a running task can report an update. Include a summary.") }
+    if a.state != "running" && a.state != "done" && a.state != "failed" { return .Err("Choose running, done or failed.") }
+    if !a.evidence.trim().is_empty() { let _ = w.tool_evidence(by,t,AddEvidence { kind: "note", text: a.evidence.clone() })? }
+    let text = short(one_line(a.summary.trim()),300)
+    if a.state == "done" {
+        let .Some(current) = w.tasks.rows.get_cloned(t.id) else { return .Err("The task is gone.") }
+        return w.tool_finish_task(by,current,FinishTask { summary: a.summary.clone() })
+    }
+    if a.state == "failed" { w.to_lead(t,"Failed: $text"); return .Ok("Reported the failure to the lead.") }
+    let _ = w.tasks.edit(t.id,{ mut x => x.heartbeat = text.clone(); x.heard = now() })
+    w.touch_mission(t.mission)
+    .Ok("Progress recorded.")
+}
+
 pub fn World.work_projects(w: World, workspace: str, names: str) -> Result<Vec<str>, str> {
     let out: Vec<str> = []
     for name in names.split(",") {

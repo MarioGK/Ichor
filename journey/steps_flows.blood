@@ -32,6 +32,18 @@ pub fn flows_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Scheduled messages")
     let messages = try schedule_messages(mut b, w)
     b.end_feature(move messages)
+    b.feature("Project schedules")
+    let project = try schedule_project(mut b,w)
+    b.end_feature(move project)
+    b.feature("Workboard tools")
+    let work = try flow_tools(mut b,w)
+    b.end_feature(move work)
+    b.feature("Mission tools")
+    let mission = try flow_mission(mut b,w)
+    b.end_feature(move mission)
+    b.feature("Overlapping schedules")
+    let overlap = try schedule_overlap(mut b,w)
+    b.end_feature(move overlap)
 }
 
 priv fn schedule_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -136,6 +148,7 @@ priv fn schedule_messages(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.open("$talk?panel=missions")?
     b.see("Indigo watch", "#around")?
     b.click_for("routines.run", .Text("Reply only with blue"))?
+    b.see("This routine starts with empty memory", "#turns")?
     wait_long(mut b, "blue in the same thread", "document.querySelectorAll('#turns .it .md').length >= 2 && document.querySelector('#turns').innerText.includes('blue')")?
     b.proves("t3.schedules.thread-panel")
     b.step("Deleting the bound conversation removes its task but leaves independent routines")?
@@ -260,6 +273,19 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("\"total\":17", "#flow-run")?
     b.open(second)?
     wait_long(mut b, "the next version", "document.querySelector('#flow-run').innerText.includes('[13,5]')")?
+    b.step("A missing script pauses the run until the exact version returns")?
+    b.click_and_answer("flows.unpin", true, .Text("The pinned version is missing."))?
+    b.see("v2 · paused", "#flow-run")?
+    b.click_for("flows.resume", .Text("Restore the original file first."))?
+    b.open(list)?
+    b.click_for("flows.new", .Page("/settings/flows/edit/new"))?
+    b.fill("flows.file", "harbor.ts")?
+    b.fill("flows.source", code.replace("version:1", "version:2").replace("n+1", "n+10"))?
+    b.click_for("flows.save", .Text("Active: harbor v2"))?
+    b.open(second)?
+    b.click_for("flows.resume", .Text("v2 · waiting"))?
+    b.see("[13,5]", "#flow-run")?
+    b.proves("t3.workflows.versions")
     b.fill("flows.reason", "Pier closed")?
     b.click_for("flows.cancel", .Text("Pier closed"))?
     b.see("v2 · cancelled", "#flow-run")?
@@ -275,6 +301,7 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("total: 21", "#flows")?
     b.see("ends: 2", "#flows")?
     b.proves("t3.workflows.store")
+    b.click_and_answer("flows.delete", true, .Gone("Active: harbor v2"))?
     b.look("workflow-list")?
 
     b.step("Hide skipped runs and trim the oldest, including after a refresh")?
@@ -549,4 +576,167 @@ priv fn flow_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click_for("flows.cancel", .Text("v1 · cancelled"))?
     b.see("Finish the inspection later", "#flow-run")?
     b.proves("t3.workflows.run-page")
+    b.step("An agent that runs out of time pauses the workflow for a person")?
+    flow_file(mut b,w,"deadline","{version:1},async()=>agent('research',{model:'$model',brief:'Reply only with the word kelp.',timeout:1})")?
+    start_named_flow(mut b,"deadline")?
+    b.see("deadline v1 · paused", "#flow-run")?
+    b.see("Agent timed out.", "#flow-run")?
+    b.see("research · failed", "#flow-run")?
+    b.proves("t3.workflows.engine")
+    b.fill("flows.reason", "Exceeded the time limit")?
+    b.click_for("flows.cancel", .Text("v1 · cancelled"))?
+}
+
+priv fn start_named_flow(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    let button = "[...document.querySelectorAll('#flows .card')].find(c=>c.textContent.includes('$name.ts')).querySelector('[data-c=\"flows.start\"]')"
+    b.wait_for("the $name workflow in view", "($button.scrollIntoView({block:'center'}),true)")?
+    b.mouse_at(button)?
+    b.see("$name v1", "#flow-run")?
+}
+
+priv fn schedule_overlap(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Leave out an interval while the previous turn is waiting for a worker")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    b.open(w.origin)?
+    hold_servers(mut b)?
+    b.open("${w.origin}/routines/new")?
+    b.fill("routines.name", "Minute watch")?
+    b.fill("routines.instructions", "Watch the minute hand.")?
+    b.choose("routines.model",model)?
+    b.fill("routines.schedule", "every 0")?
+    b.click_for("routines.save", .Text("Choose a whole number of minutes, at least one."))?
+    b.fill("routines.schedule", "every 1")?
+    b.click_for("routines.save", .Text("Past runs"))?
+    b.see("in 1 min", "#routine")?
+    let here = b.where()?
+    b.click_for("routines.run", .Page("/t/th_"))?
+    b.see("Waiting for a server", "#main")?
+    b.open(here)?
+    wait_long(mut b,"the clock has passed the busy turn", "document.querySelector('#routine').innerText.includes('because the previous run was still active')")?
+    b.see("1 run ·", "#routine")?
+    b.see("Waiting for a server", "#routine")?
+    b.proves("t3.schedules.interval")
+    b.click_for("routines.pause", .Text("Resume"))?
+    b.click_for("routines.thread", .Page("/t/th_"))?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+}
+
+priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault } {
+    b.step("Create a project task and compare new, shared and named checkouts")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    let repo = "${w.folder}/origin"
+    make_folder(repo)?
+    let _ = project_git(w,["init","-b","main"])?
+    let _ = project_git(w,["commit","--allow-empty","-m","Initial"])?
+    let _ = project_git(w,["branch","harbor"])?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Moorings")?
+    b.fill("project.url",repo)?
+    b.fill("project.base","main")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.open("${w.origin}/routines")?
+    b.click_for("routines.new", .Page("/routines/new"))?
+    b.fill("routines.name", "Read the chart")?
+    b.fill("routines.instructions", "Reply only CHART. Use no tools.")?
+    b.choose("routines.where", "Project: Moorings")?
+    b.choose("routines.model",model)?
+    b.choose("routines.mode", "ask")?
+    b.click("routines.plan")?
+    b.click("routines.paused")?
+    b.fill("routines.base","harbor")?
+    b.click_for("routines.save", .Text("Past runs"))?
+    let routine = b.where()?
+    b.see("Moorings", "#routine")?
+    b.click_for("routines.edit", .Page("/edit"))?
+    has_value(mut b,"routines.mode","ask")?
+    has_value(mut b,"routines.base","harbor")?
+    has_value(mut b,"routines.model",model)?
+    b.wait_for("plan mode and paused are kept", "['plan','paused'].every(n=>document.querySelector('#form-routines').elements[n].checked)")?
+    b.click("routines.plan")?
+    b.choose("routines.mode", "full")?
+    b.choose("routines.checkout", "project")?
+    b.click_for("routines.save", .Text("A project checkout already has a base."))?
+    b.fill("routines.base", "")?
+    b.click_for("routines.save", .Text("Past runs"))?
+    b.click_for("routines.run", .Page("/t/th_"))?
+    let first = b.where()?
+    wait_long(mut b,"chart from a real checkout", "document.querySelector('#turns .it .md')?.innerText.includes('CHART')")?
+    b.open("$routine/edit")?
+    has_value(mut b,"routines.checkout","project")?
+    let checkout = first.replace("${w.origin}/t/", "")
+    b.choose("routines.checkout",checkout)?
+    b.click_for("routines.save", .Text("Past runs"))?
+    b.open("$routine/edit")?
+    has_value(mut b,"routines.checkout",checkout)?
+    b.click_for("routines.save", .Text("Past runs"))?
+    b.click_for("routines.run", .Page("/t/th_"))?
+    if b.where()? == first { fail Fault.Wrong("New-thread mode reused the first thread") }
+    wait_long(mut b,"second chart in a new thread", "document.querySelector('#turns .it .md')?.innerText.includes('CHART')")?
+    b.proves("t3.schedules.create")
+    b.open("$routine/edit")?
+    b.click("routines.same")?
+    b.fill("routines.search", "Read the chart")?
+    b.wait_for("only chart threads match the search", "[...document.querySelector('[name=thread]').options].filter(o=>o.value&&!o.hidden).length===2")?
+    b.choose("routines.thread-choice",checkout)?
+    b.click_for("routines.save", .Text("Past runs"))?
+    b.click_for("routines.run", .Page("/t/$checkout"))?
+    wait_long(mut b,"two answers in the existing thread", "document.querySelectorAll('#turns .it .md').length===2")?
+    b.gone("starts with empty memory", "#turns")?
+    b.proves("t3.schedules.thread-modes")
+}
+
+priv fn flow_tools(mut b: Browser,w: World) needs { Drive } fails { Fault } {
+    b.step("A project agent adds and lists a to-do, then creates, changes, runs and deletes a task")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    let _ = queue_start(mut b,w,model,"Use Noe create_work with title 'Polish the compass' and project 'Moorings', then list_work. Reply only with BOARDREADY.")?
+    wait_long(mut b,"a listed work item", "[...document.querySelectorAll('#turns .step-body pre')].some(e=>e.textContent.includes('ta_')&&e.textContent.includes('Polish the compass'))")?
+    b.open("${w.origin}/m")?
+    b.see("Polish the compass", "#missions")?
+    b.proves("old.mission.workboard-tools")
+    b.open("${w.origin}/routines")?
+    b.pick("routines.open","Read the chart",.Text("Past runs"))?
+    b.click_for("routines.thread",.Page("/t/th_"))?
+    b.fill("composer.text", "Use the Noe tools in order: create_routine named Drift with model $model and instructions 'Reply only SEAWARD'. Call change_routine to rename it Winds. Call run_routine on it and finally delete_routine. Reply only READY.")?
+    b.press("Enter")?
+    wait_long(mut b,"a new run and the changed name removed", "['Started /t/th_','Deleted Winds'].every(x=>[...document.querySelectorAll('#turns .step-body pre')].some(e=>e.textContent.includes(x)))")?
+    let run = b.read("[...document.querySelectorAll('#turns .step-body pre')].map(e=>e.textContent.match(/Started \\/t\\/(th_[a-z0-9]+)/)?.[1]).find(Boolean)")?
+    b.open("${w.origin}/t/$run")?
+    b.see("SEAWARD", "#turns .it .md")?
+    b.proves("t3.schedules.no-bot-agents")
+}
+
+priv fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A lead schedules independent steps, then starts the dependent worker after approval")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    b.open("${w.origin}/m")?
+    b.fill("missions.goal", """
+        Use plan_mission once now with outcome 'Two harbor checks and a signal' and three tasks in this exact order.
+        1. Title Port, who you (the human), done when the human confirms Port. No dependencies.
+        2. Title Starboard, who you (the human), done when the human confirms Starboard. No dependencies.
+        3. Title Signal, model $model, after ["1","2"]. Give this worker exactly this detail: First call update_step state running summary Raising. Then call task_blocked question 'Raise flag?' options Yes and No and end your turn. After approval, use the shell to run echo RAISED > flag.txt and cat flag.txt, then call update_step state done with summary Flag raised and evidence the command and its output. The done_when is that flag.txt contains RAISED.
+        End the turn after planning. Do not work on the tasks yourself.
+        """)?
+    b.choose("missions.model",model)?
+    b.choose("missions.checker",model)?
+    b.click_for("missions.start",.Page("/m/mi_"))?
+    let mission = b.where()?
+    b.click_for("mission.list",.Page("/list"))?
+    wait_long(mut b,"two independent tasks ready for the person", "document.querySelectorAll('#mission-list .needs-you').length===2 && document.querySelector('#mission-list .planned')?.innerText.includes('after 1, 2')")?
+    for title in ["Port","Starboard"] {
+        b.pick("mission.row",title,.Text("This is yours to do."))?
+        b.click_for("task.open-done",.Text("What did you do?"))?
+        b.fill("donetask.note","Confirmed $title")?
+        b.click_for("donetask.save",.Gone("What did you do?"))?
+        b.open("$mission/list")?
+        if title == "Port" { b.see("after 1, 2", "#mission-list .planned")? }
+    }
+    b.wait_for("the dependent task starts by itself", "document.querySelector('#mission-list .running, #mission-list .needs-you')?.innerText.includes('Signal')")?
+    b.proves("old.mission.tool-plan")
+    b.pick("mission.row","Signal",.Text("Raise flag?"))?
+    b.see("Raising", "#task-panel")?
+    b.pick("task.option","Yes",.Sends("/answer/"))?
+    wait_long(mut b,"the approval led to evidence", "document.querySelector('#task-panel .evidence')?.innerText.includes('RAISED')")?
+    b.proves("old.mission.approve")
+    wait_long(mut b,"verified work", "document.querySelector('#task-panel .badge')?.innerText.includes('Done')")?
+    b.proves("old.mission.tool-update")
 }

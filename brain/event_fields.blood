@@ -3,7 +3,41 @@ namespace brain
 
 @derive(std.Json, store.Doc)
 @store.Doc(name: "event_receipts")
-pub struct EventReceipt { pub id: str, pub workspace: str = "", pub hook: str = "", pub delivery: str = "", pub at: u64 = 0 }
+pub struct EventReceipt { pub id: str, pub workspace: str = "", pub hook: str = "", pub delivery: str = "", pub at: u64 = 0, pub expires: u64 = 0 }
+
+/// Keep large bodies out of the live list and below the document size limit. Replay reads the original bytes.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "event_parts")
+pub struct EventPart { pub id: str, pub text: str = "" }
+
+pub fn World.store_delivery(mut w: World, move d: Delivery) needs { store.Db } {
+    let text = d.event.request.body.clone()
+    if text.len() > 128_000 {
+        let from: u64 = 0
+        while from < text.len() {
+            let end = text.floor_char_boundary(std.num.min(text.len(), from + 128_000))
+            w.event_parts.put(EventPart { id: "${d.id}_${d.parts}", text: text[from..end].clone() })
+            d.parts += 1
+            from = end
+        }
+        d.event.request.body = short(text, 12_000)
+    }
+    d.bytes = text.len()
+    w.deliveries.put(move d)
+}
+
+pub fn World.event_body(w: World, d: Delivery) -> str {
+    if d.parts == 0 { return d.event.request.body.clone() }
+    let text = ""
+    for i in 0..d.parts { if w.event_parts.find("${d.id}_$i") is .Some(part) { text.push(part.text) } }
+    text
+}
+
+pub fn World.drop_delivery(mut w: World, id: str) needs { store.Db } {
+    let count = match w.deliveries.find(id) { .Some(d) => d.parts, .None => 0 }
+    for i in 0..count { w.event_parts.drop("${id}_$i") }
+    w.deliveries.drop(id)
+}
 
 @derive(std.Json, std.Eq)
 pub struct EventRequest { pub headers: Vec<wire.Pair> = [], pub query: Vec<wire.Pair> = [], pub body: str = "" }
