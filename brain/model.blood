@@ -522,6 +522,7 @@ pub enum MissionState { Planning, Running, Paused, Done, Dropped }
 @store.Doc(name: "missions")
 pub struct Mission {
     pub tavern_seen: u64 = 0,
+    pub partner_seen: u64 = 0,
     pub tavern_files: Vec<str> = [],
     pub tavern_rank: u64 = 0,
     pub tavern_after: Vec<str> = [],

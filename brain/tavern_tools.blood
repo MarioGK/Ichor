@@ -23,7 +23,7 @@ priv fn World.tavern_target(w: World, workspace: str, name: str) -> Result<str,s
     for m in w.missions.rows.values() {
         if m.workspace != workspace || !m.in_tavern() { continue }
         if m.id == key { return .Ok(m.id.clone()) }
-        if m.leader == key || std.text.lower(w.name_from(m.leader)) == key || std.text.lower(m.title) == key {
+        if m.leader == key || std.text.lower(w.name_from(m.leader)) == key || std.text.lower(m.title) == key || (!m.partner.is_empty() && (m.partner == key || std.text.lower(w.name_from(m.partner)) == key)) {
             if !found.is_empty() { return .Err("Use the Quest ID; that name occurs twice.") }
             found = m.id.clone()
         }
@@ -39,17 +39,23 @@ priv fn World.post_tavern(mut w: World, workspace: str, by: str, quest: str, a: 
     if !among(["note", "question", "answer", "handover", "join", "change"], a.kind) { return .Err("Choose a Tavern message kind.") }
     let feed = w.tavern_feed(workspace)
     let to = w.tavern_target(workspace, a.to)?
+    let recipient = ""
+    if w.missions.find(to) is .Some(m) {
+        let key = std.text.lower(a.to.trim())
+        recipient = if !m.partner.is_empty() && (m.partner == key || std.text.lower(w.name_from(m.partner)) == key) { m.partner.clone() } else { m.leader.clone() }
+    }
     if !a.reply.is_empty() {
         let .Some(parent) = feed.find({ p => p.id == a.reply }) else { return .Err("Unknown message.") }
         if a.kind == "question" { return .Err("Reply with an answer, not another question.") }
         if !quest.is_empty() && !parent.to.is_empty() && parent.to != quest { return .Err("Another Leader was addressed.") }
         if to.is_empty() { to = parent.quest.clone() }
         if to != parent.quest { return .Err("Reply to the original author.") }
+        if !parent.quest.is_empty() { recipient = parent.by.clone() }
     } else if a.kind == "answer" { return .Err("Give the message ID in reply.") }
     if to.is_empty() && among(["question", "join", "handover"], a.kind) { return .Err("Name the other Leader or Quest in to.") }
     if !quest.is_empty() {
-        if quest == to { return .Err("Choose another Quest.") }
-        let mine = feed.filter { p => p.quest == quest && p.by == by }
+        if quest == to && recipient == by { return .Err("Choose another Leader.") }
+        let mine = feed.filter { p => p.quest == quest && p.by != "noe" }
         if mine.len() >= TAVERN_LIMIT { return .Err("Quest message limit reached. Continue the work without more posts.") }
         if a.kind == "question" && feed.any({ p => p.kind == "question" && ((p.quest == quest && p.to == to) || (p.quest == to && p.to == quest)) }) {
             return .Err("These Leaders already exchanged a question. Read the Tavern; no further wake-up.")
@@ -58,9 +64,13 @@ priv fn World.post_tavern(mut w: World, workspace: str, by: str, quest: str, a: 
     }
     let files = tavern_paths(a.files)?
     let id = new_id("ev")
-    w.keep_tavern(TavernPost { id: id.clone(), workspace: workspace.clone(), by: by.clone(), name: if quest.is_empty() { "Owner" } else { w.name_from(by) }, quest: quest.clone(), to: to.clone(), kind: a.kind.clone(), reply: a.reply.clone(), text, files: files.clone() })
+    w.keep_tavern(TavernPost { id: id.clone(), workspace: workspace.clone(), by: by.clone(), name: if quest.is_empty() { "Owner" } else { w.name_from(by) }, quest: quest.clone(), to: to.clone(), recipient: recipient.clone(), kind: a.kind.clone(), reply: a.reply.clone(), text, files: files.clone() })
     if a.kind == "change" && !quest.is_empty() { w.tavern_claim(quest, files, false) }
-    if a.kind == "question" { w.tell_lead(to, "A Tavern question names you. Answer $id once using tavern kind=answer, reply=$id. Do not ask another question.") }
+    if a.kind == "question" {
+        let wake = "A Tavern question names you. Answer $id once using tavern kind=answer, reply=$id. Do not ask another question."
+        if w.missions.rows.get_cloned(to) is .Some(m) && !m.partner_thread.is_empty() && m.partner == recipient { w.say(m.partner_thread, .Noe, "", wake, []) }
+        else { w.tell_lead(to, wake) }
+    }
     .Ok("Posted $id.")
 }
 
@@ -77,11 +87,13 @@ pub fn World.tavern_tool(mut w: World, by: Caller, a: Tavern) -> Result<str,str>
         return .Ok(std.json.encode(feed.slice(start, feed.len())))
     }
     let .Some(m) = w.mission_of(by.thread) else { return .Err("The God can only read the Tavern.") }
-    if !m.in_tavern() || by.thread.id != m.thread || by.thread.agent != m.leader { return .Err("Only the active Leader can post.") }
+    let first = by.thread.id == m.thread && by.thread.agent == m.leader
+    let second = by.thread.id == m.partner_thread && by.thread.agent == m.partner
+    if !m.in_tavern() || (!first && !second) { return .Err("Only the active Leader can post.") }
     if a.kind == "read" {
         let news = w.tavern_new(by.thread, by.turn)
         return .Ok(if news.is_empty() { "No new messages." } else { news })
     }
-    let sent = w.post_tavern(m.workspace, m.leader, m.id, a)?
+    let sent = w.post_tavern(m.workspace, by.thread.agent, m.id, a)?
     .Ok("$sent${w.tavern_new(by.thread, by.turn)}")
 }

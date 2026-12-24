@@ -118,7 +118,7 @@ pub fn World.mission_tools(w: World, by: Caller) -> Vec<str> {
         if is_at_home(by.thread) && by.thread.room.is_empty() { return [CreateWork.entry(), ListWork.entry(), ReviewQuest.entry()] }
         return [CreateWork.entry(), ListWork.entry()]
     }
-    if w.mission_of(by.thread) is .Some(m) && m.partner_thread == by.thread.id { return [plan_entry(), ReadMission.entry(), QuestBlocked.entry()] }
+    if w.mission_of(by.thread) is .Some(m) && m.partner_thread == by.thread.id { return [plan_entry(), ReadMission.entry(), QuestBlocked.entry(), Tavern.entry()] }
     let entries = [plan_entry(), AddTask.entry(), ChangeTask.entry(), DropTask.entry(), WaitFor.entry(), ReadMission.entry(), FinishMission.entry()]
     if w.mission_of(by.thread) is .Some(m) && m.in_tavern() { entries.push(Tavern.entry()) }
     if w.mission_of(by.thread) is .Some(m) && !m.asked_in.is_empty() { entries.push(QuestBlocked.entry()) }

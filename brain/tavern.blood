@@ -13,6 +13,7 @@ pub struct TavernPost {
     /// Source Quest and addressed Quest. An owner can write with neither.
     pub quest: str = "",
     pub to: str = "",
+    pub recipient: str = "",
     pub reply: str = "",
     pub kind: str = "note",
     pub text: str,
@@ -55,14 +56,15 @@ pub fn tavern_paths(paths: Vec<str>) -> Result<Vec<str>,str> {
     .Ok(out)
 }
 
-priv fn World.tavern_digest(w: World, m: Mission, feed: Vec<TavernPost>) -> (str, u64) {
+priv fn World.tavern_digest(w: World, m: Mission, leader: str, feed: Vec<TavernPost>) -> (str, u64) {
     let lines: Vec<str> = []
     let last: u64 = 0
     for p in feed {
         // Never mark a message past the page boundary as read.
         if lines.len() == 6 { lines.push("More: tavern kind=read."); break }
         last = p.seq
-        if p.by == m.leader { continue }
+        if p.by == leader { continue }
+        if p.to == m.id && !p.recipient.is_empty() && p.recipient != leader { continue }
         if p.to != m.id && p.quest != m.id {
             if !p.to.is_empty() { continue }
             if !p.quest.is_empty() {
@@ -81,12 +83,12 @@ priv fn World.tavern_digest(w: World, m: Mission, feed: Vec<TavernPost>) -> (str
 pub fn World.tavern_new(mut w: World, t: Thread, turn: str) -> str needs { Change } {
     if t.agent.is_empty() || !t.task.is_empty() || t.checks { return "" }
     let .Some(m) = w.mission_of(t) else { return "" }
-    if !m.in_tavern() || m.thread != t.id { return "" }
+    if !m.in_tavern() || (m.thread != t.id && m.partner_thread != t.id) { return "" }
     let .Some(x) = w.turns.find(turn) else { return "" }
-    let cursor = std.num.max(m.tavern_seen, x.tavern_seen)
+    let cursor = std.num.max(if m.thread == t.id { m.tavern_seen } else { m.partner_seen }, x.tavern_seen)
     let feed = w.tavern_feed(t.workspace, cursor)
     if feed.is_empty() { return "" }
-    let (digest, last) = w.tavern_digest(m, feed)
+    let (digest, last) = w.tavern_digest(m, t.agent, feed)
     let _ = w.turns.edit(turn, { mut row => row.tavern_seen = last; row.tavern_bytes += digest.len() })
     digest
 }
