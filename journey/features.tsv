@@ -1007,14 +1007,14 @@ t3.media.video	open	Videos and sound in answers	![](clip.mp4) plays inside the a
 t3.media.viewed-images	open	Pictures that the agent looked at	Images opened or made by tools show as a row of small pictures below the tool group, also when it is folded.
 t3.media.zoom	open	Zoom and move a picture	Click, plus and minus, 0, pinch and Ctrl+scroll zoom; dragging moves.
 t3.mention.drag-files	open	Drag a file from the file tree	A file or folder dragged from the files panel becomes a mention at the drop point.
-t3.mention.drag-threads	open	Drag a thread onto the composer	A thread dragged from the side list becomes a thread chip. A thread of an unlinked installation is attached as a transcript file.
+t3.mention.drag-threads	proven	Drag a thread onto the composer	A thread dragged from the side list becomes a thread chip. A thread of an unlinked installation is attached as a transcript file.
 t3.mention.files	proven	Mention files and folders with @	@ and any part of a name searches files and folders of the whole workspace. A pick inserts a chip that shows the file icon and the path on hover.
 t3.mention.machines	proven	Mention a machine	@ offers your machines, so that the agent links or uses one.
 t3.mention.menu-keys	proven	Work the suggestion list by keyboard	Arrow keys move, Enter or Tab takes one, Escape closes it until the next trigger. Groups have headings; loading and empty lists say so.
 t3.mention.models	proven	Mention a model	@opus or @opus:opencode offers models that are ready and inserts a chip, for example for delegation. The model of the thread stays.
 t3.mention.paste-thread-link	open	A pasted thread link becomes a chip	A copied thread link pasted into any composer turns into a thread chip.
 t3.mention.projects	proven	Mention a project	@ and part of a project name inserts the full path of its folder on the machine of the thread.
-t3.mention.pull-requests	open	Mention a pull request with #	# lists up to 12 of the recent pull requests, linked ones first; digits match by number and words by text after 180 ms. The chip shows state, branches and title.
+t3.mention.pull-requests	proven	Mention a pull request with #	# lists up to 12 of the recent pull requests, linked ones first; digits match by number and words by text after 180 ms. The chip shows state, branches and title.
 t3.mention.threads	open	Mention another thread	@ and part of a title offers threads here and on linked machines, newest first and settled ones too. The chip carries a reference that the agent reads when it wants.
 t3.message.copy	proven	Copy a message	A button under each message and answer copies its Markdown. An answer can be copied once it is complete.
 t3.message.copy-prompt-link	proven	Copy a sent message as a prompt link	A button copies a link that opens a new draft with this text.
