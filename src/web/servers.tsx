@@ -85,7 +85,7 @@ function Rent({ settings, machines, work }: { settings?: Settings; machines: Ser
   return <section aria-label="Rented machines" className="rent">
     <h2>Rented</h2>
     {state?.halted ? <div className="notice"><p><b>Everything is stopped.</b> No machine is rented until you say so.</p><button className="go" onClick={() => order("rent.go")}>Start renting again</button></div>
-      : <p className="dim">{rent?.on ? "When your own servers are full, Ichor rents machines at Agent 37 and puts them to sleep when they are idle." : "Renting is off. Work waits when your own servers are full."}</p>}
+      : <p className="dim">{rent?.on ? "When your own servers are full, Ichor rents machines at Agent 37 and puts them to sleep when they are idle. They use your models and repositories through Ichor, and never hold your keys." : "Renting is off. Work waits when your own servers are full."}</p>}
     {state?.why && !state.halted && <p className="notice">{state.why}</p>}
     <label className="switch"><input type="checkbox" role="switch" checked={!!rent?.on} onChange={e => order("rent", { on: e.target.checked })} />Rent machines when yours are full</label>
     {state && <div className="costs">

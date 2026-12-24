@@ -55,6 +55,10 @@ try {
   need((await stay("/open/wrong")).status === 403, "A wrong key opens Ichor.")
 
   const key = readFileSync(`${home}/key`, "utf8")
+  const push = "/relay/git/owner/repo.git/info/refs?service=git-receive-pack"
+  need((await stay("/relay/model/v1/messages", { method: "POST", body: "{}" })).status === 401 && (await stay(push)).status === 401, "The relay is open without a token.")
+  need((await stay("/relay/model/v1/models", { headers: { authorization: `Bearer ${key}` } })).status === 401
+    && (await stay(push, { headers: { authorization: `Basic ${btoa(`ichor:${key}`)}` } })).status === 403, "The relay takes a token that is none of a machine.")
   const cookie = cookieOf(await stay(`/open/${key}`), "ichor")
   need(cookie, "The right key opens nothing.")
   const owner = live(cookie)

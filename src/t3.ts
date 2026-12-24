@@ -183,7 +183,8 @@ export async function look(r: Run): Promise<Look> {
   const last = d.messages?.at(-1)
   const text = last?.role === "assistant" ? last.text : ""
   if (pendingRequestCount) return { state: "failed", text, link, why: "The agent waits for an answer to a question. Open the thread to give it." }
-  if (["running", "starting", "queued", "preparing"].includes(status)) return { state: "busy", text, link }
+  // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
+  if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link }
   if (status !== "completed" && status !== "idle") return { state: "failed", text, link, why: d.error ? JSON.stringify(d.error).slice(0, 300) : `The agent ended with "${status}".` }
   // A message that was just sent has not begun its turn yet.
   if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link }
@@ -224,6 +225,12 @@ const PARKED_PREFIX = "refs/ichor/parked/"
 
 const PARK = `export GIT_TERMINAL_PROMPT=0 GIT_AUTHOR_NAME=Ichor GIT_AUTHOR_EMAIL=ichor@localhost GIT_COMMITTER_NAME=Ichor GIT_COMMITTER_EMAIL=ichor@localhost
 no() { echo "@no \${w##*/}: $1"; }
+# With a pass of Ichor's relay, that one is the password, and the stored one of the machine is left alone.
+helper='!f() { [ "$1" != get ] || printf "username=ichor\\npassword=%s\\n" "$PARK_TOKEN"; }; f'
+upload() {
+  [ -n "$PARK_TOKEN" ] || { git push "$@"; return; }
+  git -c "credential.$ICHOR_ORIGIN.helper=" -c "credential.$ICHOR_ORIGIN.helper=$helper" push "$@"
+}
 park() {
   cd "$w" 2>/dev/null || return 0
   b=$(git symbolic-ref -q --short HEAD || git rev-parse --short HEAD)
@@ -255,7 +262,7 @@ park() {
   [ -z "$bad" ] || { no "\${bad}looks like it holds a key"; return; }
   ref=$(printf '%s\\n' "$BRANCHES" | awk -v b="$b" '$1 == b { print $2; exit }')
   [ -n "$ref" ] || ref="${PARKED_PREFIX}$(printf %s "$b" | tr -c 'A-Za-z0-9_-' -)"
-  out=$(git push -q -f origin "$c:$ref" 2>&1) || no "it could not be pushed: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"
+  out=$(upload -q -f origin "$c:$ref" 2>&1) || no "it could not be pushed: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"
 }
 for d in "$HOME"/ichor/projects/*/; do
   d=\${d%/}
@@ -273,20 +280,23 @@ const refName = (thread: string) => thread.replace(/[^A-Za-z0-9_-]/g, "-")
 /** The Git ref where unfinished work of a run is parked. */
 export const parkedRef = (r: Pick<Run, "thread">) => `${PARKED_PREFIX}${refName(r.thread)}`
 
+type Pass = { origin: string; token: string }
 /** Saves the uncommitted and unpushed work of every ichor worktree of a server, or only `only`'s, to refs/ichor/parked/<thread>. */
-export async function park(s: Server, only?: Run): Promise<{ ok: boolean; why?: string }> {
+export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass): Promise<{ ok: boolean; why?: string }> {
+  const only = onlyOrPass && "thread" in onlyOrPass ? onlyOrPass : undefined
+  const pass = onlyOrPass && "token" in onlyOrPass ? onlyOrPass : maybePass
   if (only && !only.branch) return { ok: true }
   const runs = only
     ? [only]
     : [
-        ...all("task").flatMap(t => [t.run, (t as Task & { check?: Run }).check]),
+        ...all("task").flatMap(t => [t.run, t.check]),
         ...all("quest").flatMap(q => [q.leader, q.judge]),
         ...all("project").flatMap(p => [p.god, ...Object.values(p.halls ?? {})]),
         ...all("routine").map(r => r.run),
       ]
   const branches = runs.filter((r): r is Run => !!r?.branch && (!!only || r.server === s.id)).sort((a, b) => b.started - a.started)
     .map(r => `${r.branch} ${parkedRef(r)}`).join("\n")
-  const r = await run(s, PARK, { BRANCHES: branches.slice(0, 60_000), KEYS, ONLY: only?.branch ?? "" }, "", 300_000).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
+  const r = await run(s, PARK, { BRANCHES: branches.slice(0, 60_000), KEYS, ONLY: only?.branch ?? "", ICHOR_ORIGIN: pass?.origin ?? "", PARK_TOKEN: pass?.token ?? "" }, "", 300_000).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
   const refused = r.out.split("\n").filter(l => l.startsWith("@no ")).map(l => l.slice(4))
   if (!/^@done$/m.test(r.out)) refused.push(`The server ${s.id} did not finish: ${short(r)}`)
   return refused.length ? { ok: false, why: refused.join("; ").slice(0, 600) } : { ok: true }

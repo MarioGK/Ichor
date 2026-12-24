@@ -8,6 +8,7 @@ import { wish } from "./god.ts"
 import { speak } from "./leaders.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import { act, engine } from "./quests.ts"
+import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import * as rooms from "./rooms.ts"
 import { running, watchServers } from "./servers.ts"
 import { all, get, listen, openStore, remove, save, settled, state, newId } from "./store.ts"
@@ -292,9 +293,14 @@ async function handle(r: Request, s: Listener<Socket>): Promise<Response | undef
   const file = reads ? files.get(path) : undefined
   if (file) return new Response(file.body, { headers: { "content-type": file.body.type, "cache-control": file.cache } })
   if (!ready) return new Response("Ichor is starting.", { status: 503 })
+  const ip = caller(r, s.requestIP(r)?.address ?? "")
+  // Rented machines, with tokens of their own and no session.
+  if (first === "relay") {
+    if (stopping) return new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } })
+    return relay(r, url, ip, () => s.timeout(r, 0))
+  }
   if (first === "api") return api(r, url, s)
 
-  const ip = caller(r, s.requestIP(r)?.address ?? "")
   const hurried = (what: string) => tooMany(`${what} ${ip}`, 20)
   const slow = () => new Response("Too many tries. Wait a minute.", { status: 429, headers: { "retry-after": "60" } })
   const toPage = (cookie?: string) => new Response(null, { status: 303, headers: { location: "/", ...(cookie && { "set-cookie": cookie }) } })
@@ -363,7 +369,8 @@ const server = Bun.serve<Socket>({
   hostname: process.env.ICHOR_HOST ?? "127.0.0.1",
   port: Number(process.env.ICHOR_PORT ?? 4100),
   development: dev ? { hmr: true, console: true } : false,
-  maxRequestBodySize: MOST + 1024 * 1024,
+  // The largest is a push of a rented machine. Uploads and orders have their own, smaller limits.
+  maxRequestBodySize: Math.max(MOST + 1024 * 1024, RELAY_MOST),
   // In development Bun serves the page itself, with hot reload.
   routes: dev ? { "/": html } : {},
   async fetch(r, s) {
