@@ -1,8 +1,8 @@
 /* Changes: the tab, its choices, and comments on lines. The choices of a person are words in `data-diff` of the body. */
 :root { --plus: var(--good); --minus: var(--bad); }
 body[data-diff~="blue"] { --plus: var(--blue); --minus: var(--orange); }
-.plus { color: var(--plus); }
-.minus { color: var(--minus); }
+body[data-diff] .plus { color: var(--plus); }
+body[data-diff] .minus { color: var(--minus); }
 .dl.add { background: color-mix(in srgb, var(--plus) 11%, transparent); }
 .dl.del { background: color-mix(in srgb, var(--minus) 11%, transparent); }
 .dl.add mark { background: color-mix(in srgb, var(--plus) 30%, transparent); }

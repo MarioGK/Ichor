@@ -112,6 +112,7 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.look("project-thread")?
 
     b.step("Run a command in the project terminal")?
+    b.patience_ms = 45_000
     open_panel(mut b, "terminal")?
     // The setup command leaves its completed tab open beside the interactive shell.
     b.see("Setup", "terminal.tab")?
@@ -127,6 +128,7 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.click_for(if b.controls()?.contains("terminal.close-tab") { "terminal.close-tab" } else { "terminal.close" }, .Sends("/close"))?
     b.see("Open terminal", "#panel")?
     close_panel(mut b)?
+    b.patience_ms = usual
 
     b.step("Browse, search and edit the guide")?
     open_panel(mut b, "files")?

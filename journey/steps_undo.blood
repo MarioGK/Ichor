@@ -82,7 +82,8 @@ pub fn undo_cut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     w.stop_workers()?
     w.start_workers()?
     b.see("Ended with it:", "#turns")?
-    undo_said(mut b, "linden")?
+    // The resumed model can also explain why it left the background command stopped.
+    b.wait_for("the resumed answer includes LINDEN on its own line", "/^linden[.!]?$/im.test([...document.querySelectorAll('#turns .it > .md')].at(-1)?.innerText.trim() ?? '') && !document.querySelector('[data-c=\"thread.stop\"]')")?
     if runs_sleep(947)? { fail Fault.Wrong("The command in the background outlived its server") }
 
     b.step("With the switch off a turn stays where the server left it")?
@@ -291,7 +292,7 @@ priv fn undo_back(mut b: Browser, w: World, thread: str) needs { Drive } fails {
     b.click_for("thread.menu", .Text("Fork in the same folder"))?
     b.click_for("thread.fork-same", .Text("(fork)"))?
     // The fork is in the same worktree and on the same branch.
-    b.see("ASPEN", "#turns")?
+    undo_said(mut b, "aspen")?
     std.sys.write_text("$tree/shared.txt", "one folder\n") catch { e => fail Fault.Wrong("cannot write: $e") }
     open_panel(mut b, "changes")?
     b.see("shared.txt", "#diff")?
@@ -342,7 +343,7 @@ pub fn undo_diff_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.step("Changed files stand under the answer, and open the diff at the file")?
     b.open("${w.origin}/p")?
     b.fill("project.name", "Garden")?
-    b.fill("project.url", repo.clone())?
+    b.fill("project.url", repo)?
     b.click_for("project.save", .Page("/p/pr_"))?
     tools_model(mut b, model)?
     undo_do(mut b, "echo mint > herbs.txt && rm old.txt && echo roses >> plan.md && printf 'P\\0NG1234567' > photo.png", "maple")?
@@ -551,7 +552,7 @@ pub fn undo_look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.look("undo-blue")?
     b.open("${w.origin}/t/$thread?panel=changes")?
     b.see("398 399 400", "#diff")?
-    b.wait_for("both choices stay", "getComputedStyle(document.querySelector('#diff .plus')).color !== ${std.json.encode(green)} && (e => e.scrollWidth <= e.clientWidth + 1)(document.querySelector('#diff .hunks'))")?
+    b.wait_for("both choices stay", "getComputedStyle(document.querySelector('#diff .plus')).color !== ${std.json.encode(green)} && (e => e.scrollWidth > e.clientWidth + 100)(document.querySelector('#diff .hunks'))")?
     b.proves("t3.diffs.colors")
 
     b.step("Side by side stays chosen, and Settings has the same choices")?
@@ -613,6 +614,13 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.enter(w)?
     b.see("Box tree", "side.thread")?
 
+    let toast = try undo_toast_steps(mut b, w)
+    b.end_feature(move toast)
+    b.feature("Offline changes to threads")
+    undo_offline_steps(mut b, mut w)?
+}
+
+priv fn undo_toast_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Settle, and undo it with the button for five seconds")?
     b.pick("side.thread", "Oak tree", .Page("/t/th_tree_oak"))?
     b.click_for("thread.menu", .Text("Settle"))?
@@ -624,9 +632,12 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     undo_place(mut b, "Oak", "active")?
 
     b.step("Pins come back to their places, and a snoozed thread to its time")?
-    for name in ["Oak", "Elm", "Ash"] { undo_menu(mut b, name, "thread.pin", "Pinned.")? }
+    for name in ["Oak", "Elm", "Ash"] {
+        row_button(mut b, "$name tree", "side.pin", .Sends("/threads/pin"))?
+        undo_place(mut b, name, "pinned")?
+    }
     b.wait_for("three pinned threads, the newest first", "$UNDO_PINNED === 'Ash tree|Elm tree|Oak tree'")?
-    undo_menu(mut b, "Elm", "thread.unpin", "Unpinned.")?
+    row_button(mut b, "Elm tree", "side.pin", .Text("Unpinned."))?
     b.wait_for("one pin less", "$UNDO_PINNED === 'Ash tree|Oak tree'")?
     // The key does the same as the button.
     b.wait_for("nothing has the focus", "(document.activeElement.blur(), true)")?
@@ -674,8 +685,17 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.click_for("toast.undo", .Gone("Draft discarded."))?
     b.see("A plan for the hedge", "side.draft")?
     b.proves("t3.threads.undo.toast")
+}
 
+priv fn undo_offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Without a connection both wait in the browser, and Noe gets them when it is back")?
+    let at = brain.now()
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_threads([brain.Thread { id: "th_tree_yew", title: "Yew tree", named: true, created: at, updated: at },
+        brain.Thread { id: "th_tree_box", title: "Box tree", named: true, created: at, updated: at },
+        brain.Thread { id: "th_tree_ash", title: "Ash tree", named: true, created: at, updated: at }])?
+    w.start_brain()?
     b.open("${w.origin}/t/th_tree_yew")?
     b.right_click("side.thread", "Box tree")?
     b.click_for("thread.snooze", .Text("Until you wake it"))?
@@ -726,12 +746,6 @@ priv const UNDO_PINNED: str = "[...document.querySelectorAll('#side [data-part=p
 
 priv fn undo_place(mut b: Browser, name: str, part: str) needs { Drive } fails { Fault } {
     b.wait_for("$name is $part", "document.querySelector('#side-th_tree_${std.text.lower(name)}')?.dataset.part === '$part'")?
-}
-
-priv fn undo_menu(mut b: Browser, name: str, control: str, text: str) needs { Drive } fails { Fault } {
-    b.wait_for("no old message is there", "(document.querySelector('#toasts').replaceChildren(), true)")?
-    b.right_click("side.thread", "$name tree")?
-    b.click_for(control, .Text(text.clone()))?
 }
 
 /// A number of `Thread.stand` as the database has it.

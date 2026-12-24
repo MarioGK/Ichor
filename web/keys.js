@@ -134,6 +134,7 @@
 
   const find = name => {
     const all = [...document.querySelectorAll(`[data-c="${CSS.escape(name)}"]`)].filter(el => !el.disabled && el.getAttribute('aria-disabled') !== 'true')
+    if (name === 'toast.undo') all.reverse()
     return all.find(seen) ?? all[0]
   }
   const functions = {}
@@ -161,7 +162,8 @@
     }
     if (kind === 'panel') {
       if (!document.querySelector('a#panel-toggle')) return false
-      const open = document.querySelector(`#panel .panel-head a[href="?panel=${what}"][aria-current=page]`)
+      // A tab keeps its last view, so its address may also name a commit or file.
+      const open = document.querySelector(`#panel [data-c="panel.${CSS.escape(what)}"][aria-current=page]`)
       return only || (noe.visit(seen(open) ? '?panel=off' : '?panel=' + what), true)
     }
     if (kind === 'run') {
