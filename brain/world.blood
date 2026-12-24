@@ -228,7 +228,7 @@ pub struct World {
     pub safe_work: Map<str, SafeWork> = Map.new(),
     pub safe_looked: u64 = 0,
     pub lost_looked: u64 = 0,
-    /// Messages that a browser may send again because it lost the answer, by their ids. See `unsent.js`.
+    /// Messages that a browser may send again because it lost the answer, by their ids. See `offline.js`.
     pub sent_once: Map<str, str> = Map.new(),
     /// Messages between bots that may follow from one message of a person. See `peers.blood`.
     pub peer_chain: u64 = PEER_CHAIN,
