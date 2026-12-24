@@ -3,10 +3,10 @@
 namespace brain
 
 /// Every item: its name in the choice, its words, and whether it shows before anybody chose.
-priv const DETAILS: [(str, str, bool); 16] = [
+priv const DETAILS: [(str, str, bool); 15] = [
     ("environment", "Server", true), ("workspace", "Folder", true), ("openIn", "Open the files", true), ("scripts", "Actions", true), ("branch", "Branch, pull requests and issues", true),
     ("gitActions", "Git", false), ("repositories", "Repositories", true), ("changes", "Changes", true), ("servers", "Programs with a port", true), ("automations", "Routines", true),
-    ("lineage", "Related threads", true), ("sideChats", "Side chats", true), ("tasks", "To-do list", false), ("usage", "Limits of the plan", false), ("context", "Memory of the model", false), ("machineLoad", "Load of the server", false),
+    ("lineage", "Related threads", true), ("tasks", "To-do list", false), ("usage", "Limits of the plan", false), ("context", "Memory of the model", false), ("machineLoad", "Load of the server", false),
 ]
 
 /// The items in the order of a person, each with whether it shows. "a,b,-c" says that `c` is hidden. New items keep their
@@ -196,7 +196,6 @@ priv fn World.draw_detail(w: World, mut h: http.HtmlBuf, id: str, t: Thread) nee
             detail_link(mut h, "details.routine", "/routines/${r.id}", "clock/teal", r.name, if r.paused { "paused" } else if r.next > 0 { w.when(w.own_zone(t.workspace), r.next, at) } else { "" })
         }
         "lineage" => w.draw_family(mut h, t)
-        "sideChats" => for c in w.side_chats_of(t.id) { if w.threads.rows.get_cloned(c) is .Some(x) { detail_link(mut h, "details.side-chat", "/t/$c", "chat/blue", x.title) } }
         "tasks" => w.draw_todo(mut h, t)
         "usage" => if w.loads.get_view(t.host) is .Some(l) { for x in l.quotas { if x.provider == t.provider { detail_line(mut h, "pulse/sky", "${x.name}: ${x.used}% used", if x.until * 1000 > at { "again ${w.when(w.own_zone(t.workspace), x.until * 1000, at)}" } else { "" }) } } }
         "context" => if t.context > 0 { detail_line(mut h, "brain/pink", if t.context_limit > 0 { "${t.context * 100 / t.context_limit}% used" } else { "${kit.tokens(t.context)} tokens" }, if t.context_limit > 0 { "${kit.tokens(t.context)} of ${kit.tokens(t.context_limit)}" } else { "" }) }
@@ -213,7 +212,7 @@ priv fn World.draw_family(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.
     if w.fork_source(t) is .Some(s) { row.push(("forked from", move s)) }
     for f in w.forks_of(t) { row.push(("fork", f.0.clone())) }
     // Threads that this one started and that are nobody's agents.
-    w.threads.rows.for_each({ id, x => if x.parent == t.id && x.agent.is_empty() && !w.is_child(id) && !w.is_side_chat(x) && !row.any({ r => r.1.id == id }) { row.push(("started here", x.clone())) } })
+    w.threads.rows.for_each({ id, x => if x.parent == t.id && x.agent.is_empty() && !w.is_child(id) && !row.any({ r => r.1.id == id }) { row.push(("started here", x.clone())) } })
     let done: Vec<Thread> = []
     for x in w.team(t.id) { if w.is_at_work(x.id) || x.state == .Asking { row.push(("agent", x.clone())) } else { done.push(x.clone()) } }
     for r in row { w.family_row(mut h, r.0, r.1) }

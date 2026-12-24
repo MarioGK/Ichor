@@ -1,7 +1,7 @@
 // Phone and installed-app behaviors: Web Share API, share_target draft handoff, workspace navigation,
 // streaming haptics, long-press link/file sheets, camera capture,
 // voice dictation & read-aloud bar, QR scanner, external editor URI, paste-as-plain-text, file drag-out & copy,
-// folder drop, popout windows, system-wake & low-power mode, and window zoom.
+// folder drop, system-wake & low-power mode, and window zoom.
 (() => {
   const byId = id => document.getElementById(id)
   const $ = (css, root = document) => root.querySelector(css)
@@ -77,7 +77,6 @@
     if (form.elements.system_accent) b.systemAccent = form.elements.system_accent.checked ? 'on' : ''
     if (form.elements.enter_sends) b.enterSends = form.elements.enter_sends.value
     if (form.elements.voice_rate) b.voiceRate = form.elements.voice_rate.value
-    if (form.elements.popout) b.popout = form.elements.popout.checked ? 'on' : ''
     if (form.elements.low_power) b.lowPower = form.elements.low_power.checked ? 'on' : ''
     if (form.elements.editor) b.editor = form.elements.editor.value
   })
@@ -531,72 +530,6 @@
     openExternal(uri)
   }
 
-  // --- Separate window ---
-
-  const popoutChannel = 'BroadcastChannel' in window ? new BroadcastChannel('noe-popout') : null
-  const popouts = new Map()
-
-  function showPopoutPlaceholder(id) {
-    const main = byId('main')
-    if (!main || location.pathname !== '/t/' + id) return
-    let box = byId('popout-placeholder')
-    if (!box) {
-      box = document.createElement('div')
-      box.id = 'popout-placeholder'
-      box.className = 'popout-placeholder card'
-      box.innerHTML = '<h2>This thread is open in its own window</h2><p class="muted">Changes stay in sync automatically.</p><div class="line"></div>'
-      const line = box.querySelector('.line')
-      const focusBtn = document.createElement('button')
-      focusBtn.type = 'button'; focusBtn.className = 'btn main'; focusBtn.dataset.c = 'popout.focus'; focusBtn.textContent = 'Focus window'
-      focusBtn.onclick = () => { popouts.get(id)?.focus?.(); toast('Focused popout window.') }
-      const backBtn = document.createElement('button')
-      backBtn.type = 'button'; backBtn.className = 'btn'; backBtn.dataset.c = 'popout.return'; backBtn.textContent = 'Bring back here'
-      backBtn.onclick = () => {
-        popoutChannel?.postMessage({ type: 'close', id })
-        try { popouts.get(id)?.close() } catch {}
-        popouts.delete(id)
-        box.remove()
-        main.classList.remove('is-popped-out')
-      }
-      line.append(focusBtn, backBtn)
-      main.append(box)
-    }
-    main.classList.add('is-popped-out')
-  }
-
-  function popout(id) {
-    const url = `/t/${id}?popout=1`
-    const win = window.open(url, 'noe-popout-' + id, 'popup,width=900,height=760')
-    if (win) popouts.set(id, win)
-    showPopoutPlaceholder(id)
-  }
-
-  popoutChannel?.addEventListener('message', e => {
-    const { type, id } = e.data || {}
-    if (type === 'returned' && id) {
-      popouts.delete(id)
-      byId('popout-placeholder')?.remove()
-      byId('main')?.classList.remove('is-popped-out')
-    } else if (type === 'close' && document.body?.dataset.popoutWindow === '1' && location.pathname === '/t/' + id) {
-      window.close()
-    }
-  })
-
-  if (document.body?.dataset.popoutWindow === '1') {
-    addEventListener('beforeunload', () => {
-      const m = location.pathname.match(/^\/t\/([\w-]+)$/)
-      if (m) popoutChannel?.postMessage({ type: 'returned', id: m[1] })
-    })
-  }
-  if (window.noe?.commands) {
-    window.noe.commands.popout = () => {
-      const m = location.pathname.match(/^\/t\/([\w-]+)$/)
-      if (!m) return false
-      popout(m[1])
-      return true
-    }
-  }
-
   // --- System wake detection & Low power mode ---
 
   let lastBeat = Date.now()
@@ -665,7 +598,7 @@
     share, shareRetry, haptic,
     dictate, speak, cite,
     startQrScan, useQrPaste, copyFile,
-    openExternal, openEditor, popout,
+    openExternal, openEditor,
     pastePlain, zoom, onWake,
   }
   const main = byId('main')

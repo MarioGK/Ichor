@@ -1,4 +1,4 @@
-/// Settings for haptics, appearance, keyboards, microphone, local editor, windows and power.
+/// Settings for haptics, appearance, keyboards, microphone, local editor and power.
 /// All preferences live in `brain/prefs.blood` (`World.pref` / `World.set_pref`).
 namespace brain
 
@@ -45,10 +45,6 @@ pub fn World.phone_settings_page(w: World, q: Req) -> Page needs { std.sys.Clock
     kit.card(mut h, "Desktop and external editor", "Choose a local editor, adjust zoom or reduce animations.")
     kit.open(mut h, "form", [("class", "form"), ("data-on:submit__prevent", "@post('/settings/phone/desktop', {contentType: 'form'})")])
     phone_select_row(mut h, "phone.editor", "editor", "Favorite local editor", EDITOR_CHOICES, w.pref_or(me.clone(), "editor.favorite", "vscode"))
-    kit.input(mut h, "phone", kit.Field {
-        name: "popout", label: "Open chats in their own window", value: w.pref(me.clone(), "phone.popout"), kind: "switch",
-        hint: "Adds Open in its own window to threads while showing a placeholder in the main window.",
-    })
     kit.input(mut h, "phone", kit.Field {
         name: "low_power", label: "Low power mode", value: w.pref(dev.clone(), "phone.low_power"), kind: "switch",
         hint: "Reduces animations and background checks on battery.",
@@ -101,7 +97,6 @@ pub fn World.phone_settings_act(mut w: World, q: Req) -> Reply needs { Change } 
         "desktop" => {
             let ed = q.field("editor")
             if EDITOR_CHOICES.any({ c => c.0 == ed }) { w.set_pref(me.clone(), "editor.favorite", ed) }
-            w.set_pref(me, "phone.popout", if q.field("popout") == "on" { "on" } else { "" })
             w.set_pref(dev, "phone.low_power", if q.field("low_power") == "on" { "on" } else { "" })
             .Say("Desktop settings saved.")
         }

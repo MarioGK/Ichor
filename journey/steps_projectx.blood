@@ -554,7 +554,6 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         """)?
     b.proves("t3.multi-repo.worktree-folder")
     b.proves("t3.multi-repo.choose-repos")
-    b.proves("t3.project-settings.default-workspace-mode")
 
     b.step("Name one of the repositories in a message")?
     b.fill("composer.text", "Use no tools. Which folder has the repository that I name? Answer only with the path as it was given to you. @ui")?

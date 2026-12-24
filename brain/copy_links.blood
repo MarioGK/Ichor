@@ -93,7 +93,7 @@ pub fn canonical_repo_key(raw: str) -> str {
 }
 
 /// Last path segment of a repo key, suitable as a default project name.
-priv fn repo_short_name(raw: str) -> str {
+pub fn repo_short_name(raw: str) -> str {
     let key = canonical_repo_key(raw)
     let parts = key.split("/")
     let last = parts.get_cloned(parts.len() - 1) ?? key
@@ -200,7 +200,7 @@ priv fn World.resolve_prompt_model(w: World, workspace: str, provider_raw: str, 
     ("", "Model \"$ask\" is not available here. Using the workspace default instead.")
 }
 
-/// `GET /new?prompt=...&repo=...&provider=...&model=...&pr=...`: opens a filled draft without ever auto-sending.
+/// `GET /new?prompt=...&repo=...&provider=...&model=...&pr=...`: fills the composer of the workspace chat without ever auto-sending.
 pub fn World.prompt_link_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let (cleaned_raw, stripped) = strip_invisible(q.asked("prompt"))
     let (prompt, truncated) = trim_prompt_link(cleaned_raw)
@@ -208,15 +208,27 @@ pub fn World.prompt_link_page(w: World, q: Req) -> Page needs { std.sys.Clock } 
     let pr_raw = q.asked("pr")
     let pr_ref = w.parse_pr_param(q.workspace, pr_raw)
     let effective_repo = if !repo_raw.is_empty() { repo_raw.clone() } else { match pr_ref { .Some(at) => at.repo.clone(), .None => "" } }
+    let target_ws = q.workspace.clone()
     let matched = w.match_repo_project(q.workspace, effective_repo)
-    let (chosen_model, model_warn) = w.resolve_prompt_model(q.workspace, q.asked("provider"), q.asked("model"))
+    if matched.is_none() && !effective_repo.is_empty() {
+        for ws_id in w.workspace_ids() {
+            if ws_id == q.workspace || !w.may_enter(q.user, ws_id) { continue }
+            if w.match_repo_project(ws_id, effective_repo) is .Some(p) {
+                matched = .Some(p)
+                target_ws = ws_id.clone()
+                break
+            }
+        }
+    }
+    let chat_id = w.workspace_chat(target_ws) ?? ""
+    let (chosen_model, model_warn) = w.resolve_prompt_model(target_ws, q.asked("provider"), q.asked("model"))
 
     let h = http.HtmlBuf.new()
-    bar(mut h, "New thread from link")
+    bar(mut h, "Prompt link")
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap home\">")
     kit.elem(mut h, "h2", [("class", "greet")], "Review before sending")
-    kit.say(mut h, "muted", "This draft came from a link. Nothing is sent until you press Send, and your branch stays as usual.")
+    kit.say(mut h, "muted", "This prompt came from a link and fills the chat of ${w.workspace_name(target_ws)}. Nothing is sent until you press Send.")
 
     if stripped > 0 {
         kit.div(mut h, "card warn-card")
@@ -247,7 +259,7 @@ pub fn World.prompt_link_page(w: World, q: Req) -> Page needs { std.sys.Clock } 
             if matched is .Some(p) { kit.say(mut h, "small", "Project: ${p.name}") }
         } else {
             let places: Vec<(str, str)> = [("", "Choose project")]
-            for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace { places.push((p.id.clone(), p.name.clone())) } }
+            for p in w.projects.rows.values() { if !p.archived && p.workspace == target_ws { places.push((p.id.clone(), p.name.clone())) } }
             select(mut h, "prompt-link.project", "project", "Project", places, "")
         }
         kit.div(mut h, "line")
@@ -259,21 +271,26 @@ pub fn World.prompt_link_page(w: World, q: Req) -> Page needs { std.sys.Clock } 
 
     if !effective_repo.is_empty() && matched.is_none() {
         kit.card(mut h, "Repository not found locally", "")
-        kit.say(mut h, "muted", "No project in this workspace matches \"$effective_repo\".")
+        kit.say(mut h, "muted", "No repository in this workspace matches \"$effective_repo\".")
         kit.div(mut h, "line")
         let clone_url = "/p?url=${url_encode(repo_clone_url(effective_repo))}&name=${url_encode(repo_short_name(effective_repo))}"
-        kit.button(mut h, "prompt-link.clone", "Clone", "folder", .Main, .Go(clone_url))
-        let plain_url = if prompt.is_empty() { "/new" } else { "/new?prompt=${url_encode(prompt)}" }
-        kit.button(mut h, "prompt-link.no-project", "Use without project", "", .Plain, .Go(plain_url))
+        kit.button(mut h, "prompt-link.clone", "Add repository", "folder", .Main, .Go(clone_url))
         kit.end(mut h)
         kit.end(mut h)
     }
 
     let proj_id = match matched { .Some(p) => p.id.clone(), .None => "" }
-    w.compose_prefilled(mut h, q, "", "/t", proj_id, prompt, chosen_model)
+    if !chat_id.is_empty() {
+        w.compose_prefilled(mut h, q, chat_id, "/t/$chat_id/say", proj_id, prompt, chosen_model)
+    } else {
+        kit.card(mut h, "No workspace chat yet", "Create your first workspace on the Welcome page so prompt links can fill its chat.")
+        kit.button(mut h, "prompt-link.welcome", "Create workspace", "spark/blue", .Main, .Go("/welcome"))
+        kit.end(mut h)
+        w.compose_prefilled(mut h, q, "", "/t", proj_id, prompt, chosen_model)
+    }
     kit.end(mut h)
     kit.end(mut h)
-    Page { title: "New thread from link", on: ["overview"], main: h.finish() }
+    Page { title: "Prompt link", on: ["overview"], main: h.finish() }
 }
 
 /// `POST /new/checkout`: creates a worktree draft thread for a PR prompt link and links the PR.

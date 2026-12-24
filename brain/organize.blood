@@ -138,11 +138,7 @@ pub fn World.take_step(mut w: World, id: str, step: Step) -> str needs { Change 
             }
         }
     })
-    if step is .Archive {
-        w.stop_guest(id)
-        for child in w.side_chats_of(id) { let _ = w.take_step(child, .Archive) }
-    }
-    if step is .Unarchive { for child in w.side_chats_of(id) { let _ = w.take_step(child, .Unarchive) } }
+    if step is .Archive { w.stop_guest(id) }
     if step is .Archive || step is .Unarchive { w.touch("archive:${workspace_key(t.workspace)}") }
     if step is .Archive { w.unwatch_all(id) }
     if step is .Settle { w.after_settling(id) }
@@ -150,13 +146,6 @@ pub fn World.take_step(mut w: World, id: str, step: Step) -> str needs { Change 
     w.touch("queue:$id")
     w.touch("side")
     ""
-}
-
-/// The side chats that go where their thread goes.
-pub fn World.side_chats_of(w: World, thread: str) -> Vec<str> {
-    let out: Vec<str> = []
-    w.threads.rows.for_each({ id, _ => if w.pref(.Thread(id.clone()), "side.of") == thread { out.push(id.clone()) } })
-    out
 }
 
 /// Settling frees what the thread holds.

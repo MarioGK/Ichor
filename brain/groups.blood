@@ -114,7 +114,7 @@ pub fn World.tidy_group(mut w: World, group: str) needs { store.Db } {
 pub fn World.group_with(mut w: World, starter: str, fresh: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(starter) else { return }
     let .Some(n) = w.threads.rows.get_cloned(fresh) else { return }
-    if !w.groups_on(t.workspace) || !w.is_listed(t) || !w.is_listed(n) || !t.agent.is_empty() || !n.agent.is_empty() || w.is_side_chat(t) || w.is_side_chat(n) { return }
+    if !w.groups_on(t.workspace) || !w.is_listed(t) || !w.is_listed(n) || !t.agent.is_empty() || !n.agent.is_empty() { return }
     let group = t.stand.group.clone()
     if !w.thread_groups.has(group) {
         group = w.new_group(t.workspace, t.title, "")
@@ -122,9 +122,6 @@ pub fn World.group_with(mut w: World, starter: str, fresh: str) needs { Change }
     }
     w.set_group(fresh, group)
 }
-
-/// The conversations beside a thread, which lists do not show.
-pub fn World.is_side_chat(w: World, t: Thread) -> bool { !w.pref(.Thread(t.id.clone()), "side.of").is_empty() }
 
 /// `/threads/group` with `group` or a `name`, and `/threads/ungroup`.
 pub fn World.group_act(mut w: World, q: Req) -> Reply needs { Change } {
@@ -235,8 +232,8 @@ pub fn World.group_menu(w: World, q: Req) -> Option<http.SafeHtml> needs { std.s
     }
     let here = "/menu/g/${g.id}?part=$part"
     if q.at(3) == "snooze" { return .Some(w.snooze_menu(q, sent, here)) }
-    let list: Vec<kit.Choice> = [kit.Choice { control: "group.new-thread", label: "New thread in group", sign: "plus/blue", act: .Go("/?group=${g.id}") }]
-    list.push(if part == "pinned" { kit.Choice { control: "group.unpin", label: "Unpin", sign: "pin", act: .Post("/threads/unpin"), apart: true } } else { kit.Choice { control: "group.pin", label: "Pin", sign: "pin", act: .Post("/threads/pin"), apart: true } })
+    let list: Vec<kit.Choice> = []
+    list.push(if part == "pinned" { kit.Choice { control: "group.unpin", label: "Unpin", sign: "pin", act: .Post("/threads/unpin") } } else { kit.Choice { control: "group.pin", label: "Pin", sign: "pin", act: .Post("/threads/pin") } })
     list.push(if part == "snoozed" { kit.Choice { control: "group.wake", label: "Wake", sign: "moon", act: .Post("/threads/wake") } } else { kit.Choice { control: "group.snooze", label: "Snooze", sign: "moon", act: .Menu("/menu/g/${g.id}/snooze?part=$part"), off: if quiet { "" } else { "One of them waits for you." } } })
     list.push(if part == "settled" { kit.Choice { control: "group.reopen", label: "Open again", sign: "undo", act: .Post("/threads/open") } } else { kit.Choice { control: "group.settle", label: "Settle", sign: "check", act: .Post("/threads/settle") } })
     list.push(kit.Choice { control: "group.edit", label: "Edit group", sign: "edit", act: .Post("/groups/${g.id}/edit"), apart: true })

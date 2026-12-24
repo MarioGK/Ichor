@@ -91,7 +91,7 @@ priv fn World.cli_branch_of(w: World, t: Thread) -> str {
 pub fn World.api_threads_list(w: World, q: Req) -> str {
     let list: Vec<CliThreadSummary> = []
     w.threads.rows.for_each({ _, t =>
-        if t.workspace != q.workspace || t.is_archived() || w.is_side_chat(t) { return }
+        if t.workspace != q.workspace || t.is_archived() { return }
         let pname = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" }
         list.push(CliThreadSummary {
             id: t.id.clone(), title: t.title.clone(), project: t.project.clone(), project_name: pname,

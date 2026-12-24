@@ -28,11 +28,9 @@
   // --- Ways to send ---
 
   const running = () => !!document.querySelector('#head [data-c="thread.stop"]')
-  // When Ctrl+Enter is the way to send, it does only that. And the next thread waits while this one is not done.
-  for (const name of ['sendOther', 'sendBackground', 'sendNew', 'sendNext']) {
-    const can = noe.commands[name].can
-    noe.commands[name].can = () => { const form = composer(); return !!form && entersSend(form) && !(name === 'sendNext' && document.querySelector('#queue .queued')) && can() }
-  }
+  // When Ctrl+Enter is the way to send, it does only that.
+  const canSendOther = noe.commands.sendOther.can
+  noe.commands.sendOther.can = () => { const form = composer(); return !!form && entersSend(form) && canSendOther() }
 
   // --- Commands ---
 
@@ -223,35 +221,7 @@
     list.showPopover()
   }, true)
 
-  // --- The project of a new thread ---
-
-  function hero(root) {
-    const form = root?.querySelector('#composer'), box = root?.querySelector('#project-pick'), list = form?.elements.project
-    if (!box || list?.localName !== 'select') return
-    const search = box.querySelector('input'), rows = [...box.querySelectorAll('[data-c="home.pick"]')]
-    const look = () => {
-      const name = list.value && list.selectedOptions[0].text
-      byId('greet').textContent = name ? `What should happen in ${name}?` : 'What should happen?'
-      root.querySelector('[data-c="home.project"] span').textContent = name || 'Without a project'
-    }
-    search.oninput = () => { for (const r of rows) r.hidden = !r.textContent.toLowerCase().includes(search.value.trim().toLowerCase()) }
-    search.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); rows.find(r => !r.hidden)?.click() } }
-    box.addEventListener('beforetoggle', e => { if (e.newState === 'open') { search.value = ''; search.oninput() } })
-    box.addEventListener('toggle', e => { if (e.newState === 'open') search.focus() })
-    box.addEventListener('click', e => {
-      const row = e.target.closest('.item[data-project]')
-      if (!row) return
-      list.value = row.dataset.project
-      list.dispatchEvent(new Event('change', { bubbles: true }))
-      box.hidePopover()
-      field(form).focus()
-    })
-    form.addEventListener('change', look)
-    form.addEventListener('input', look)
-    look()
-  }
-
-  for (const feature of [rests, guard, next, hero]) {
+  for (const feature of [rests, guard, next]) {
     feature(byId('main'), [])
     noe.features.main.push(feature)
   }

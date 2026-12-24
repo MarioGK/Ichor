@@ -71,7 +71,6 @@ priv fn World.palette_matches(w: World, q: Req) -> http.SafeHtml needs { std.sys
     let found: Vec<PaletteRow> = []
     if !q.field("menu").is_empty() { found = w.palette_list(q, q.field("menu")) } else {
         if scope.is_empty() || scope == "@" || scope == "#" { w.palette_places(mut found, q, scope, term) }
-        if scope == "@" || scope.is_empty() && !term.is_empty() { w.palette_new_in(mut found, q, if scope.is_empty() { "New thread in " } else { "" }) }
         if scope != "@" && scope != "#" { w.palette_commands(mut found, q.user, scope) }
         if scope.is_empty() || scope == ">" { w.palette_actions(mut found, q.field("at")) }
         if scope == ":" || (scope.is_empty() && term.len() > 2) { w.settings_found(mut found, q) }
@@ -92,7 +91,6 @@ priv fn World.palette_matches(w: World, q: Req) -> http.SafeHtml needs { std.sys
         shown += 1
     }
     if q.field("menu").is_empty() && scope.is_empty() {
-        w.palette_models(mut h, q.workspace, term)
         w.palette_hits(mut h, query, q.workspace, q.session)
     }
     if scope == "?" { kit.button(mut h, "palette.shortcuts", "Change the shortcuts", "gear/slate", .Item, .Go("/settings/keys")) }
@@ -137,13 +135,6 @@ priv fn World.palette_places(w: World, mut found: Vec<PaletteRow>, q: Req, scope
 
 priv const RECENT_PLACES: u64 = 12
 
-priv fn World.palette_new_in(w: World, mut found: Vec<PaletteRow>, q: Req, before: str) {
-    if before.is_empty() { return }
-    for p in w.projects.rows.values() {
-        if !p.archived && p.workspace == q.workspace { found.push(PaletteRow { control: "palette.new-in", name: "$before${p.name}", sign: "plus/blue", also: p.folder.clone(), url: "/p/${p.id}" }) }
-    }
-}
-
 priv fn World.palette_commands(w: World, mut found: Vec<PaletteRow>, user: str, scope: str) {
     let all = w.commands_for(user)
     let rules = w.key_rules(user, all)
@@ -166,10 +157,6 @@ priv fn World.palette_commands(w: World, mut found: Vec<PaletteRow>, user: str, 
 priv fn World.palette_list(w: World, q: Req, name: str) -> Vec<PaletteRow> {
     let out: Vec<PaletteRow> = []
     match name {
-        "new-in" => {
-            for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace { out.push(PaletteRow { control: "palette.new-in", name: p.name.clone(), sign: "folder/teal", url: "/p/${p.id}", under: "New thread in…" }) } }
-            out.push(PaletteRow { control: "palette.new-in", name: "No project", sign: "chat/blue", url: "/", under: "New thread in…" })
-        }
         "workspaces" => {
             for id in w.workspace_ids() { if w.may_enter(q.user, id) { out.push(PaletteRow { control: "palette.workspace", name: w.workspace_name(id), sign: if id == q.workspace { "check" } else { "layers/teal" }, act: "post:/settings/workspaces/${workspace_key(id)}/open", under: "Workspaces" }) } }
         }

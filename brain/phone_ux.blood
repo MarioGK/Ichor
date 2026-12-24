@@ -38,9 +38,7 @@ pub fn World.phone_body_attrs(w: World, q: Req, mut body: Vec<(str, str)>) {
     body.push(("data-enter-sends", w.pref_or(dev.clone(), "phone.enter_sends", "send")))
     body.push(("data-voice-rate", w.pref_or(dev.clone(), "phone.voice_rate", "1")))
     body.push(("data-low-power", w.pref(dev, "phone.low_power")))
-    body.push(("data-popout", w.pref(me.clone(), "phone.popout")))
-    body.push(("data-editor", w.pref_or(me.clone(), "editor.favorite", "vscode")))
-    if q.asked("popout") == "1" { body.push(("data-popout-window", "1")) }
+    body.push(("data-editor", w.pref_or(me, "editor.favorite", "vscode")))
 }
 
 /// Builds a deep URI for the person's local editor.

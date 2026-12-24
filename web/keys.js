@@ -247,7 +247,7 @@
       const keys = [...new Set([best(id), ...keysOf(id)])].filter(Boolean)
       if (!keys.length) continue
       for (const a of c.act.split(' or ')) {
-        const name = /^(click|show):/.test(a) ? a.slice(a.indexOf(':') + 1) : a.startsWith('panel:') ? a.replace(':', '.') : { 'run:palette': 'palette.open', 'run:new': 'side.new' }[a]
+        const name = /^(click|show):/.test(a) ? a.slice(a.indexOf(':') + 1) : a.startsWith('panel:') ? a.replace(':', '.') : { 'run:palette': 'palette.open' }[a]
         if (name && !all.has(name)) all.set(name, keys)
       }
     }
@@ -308,12 +308,6 @@
     noe.say(`${pull()[0]} copied.`)
   }
   functions.copyPull.can = () => !!pull()[0]
-  functions.popout = () => {
-    const id = location.pathname.match(/^\/t\/([\w-]+)/)?.[1]
-    if (!id) return false
-    window.open(location.pathname, 'noe-' + id, 'popup,width=760,height=900')
-  }
-  functions.popout.can = () => location.pathname.startsWith('/t/')
   // `sidebar` is in `side.js`, with the width of the menu.
   noe.say = words => {
     const note = document.createElement('div')

@@ -51,21 +51,6 @@ priv fn composer_ways(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.proves("t3.composer.send-shortcut")
     b.proves("t3.threads.queue.multi-line-shortcut")
 
-    b.step("Start a thread in the background, and send and begin a new one")?
-    b.press("Control+Enter")?
-    b.see("Started in background: hold on", "#composer")?
-    composer_is(mut b, "")?
-    if b.where()? != "${w.origin}/" { fail Fault.Wrong("The page left Home after a start in the background") }
-    b.see("hold on", "side.thread")?
-    b.click_for("composer.started", .Page("/t/th_"))?
-    b.see("hold on", "#turns .mine")?
-    b.fill("composer.text", "and this too")?
-    b.press("Control+Alt+Enter")?
-    b.see("What should happen?")?
-    b.pick("side.thread", "hold on", .Page("/t/th_"))?
-    b.see("and this too", "#queue")?
-    b.proves("t3.composer.send-background")
-
     b.step("Write plain text without formatting")?
     b.open("${w.origin}/settings/composer")?
     b.click("composer-settings.rich")?

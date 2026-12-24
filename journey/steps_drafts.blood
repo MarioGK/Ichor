@@ -85,26 +85,6 @@ priv fn composer_drafts(mut b: Browser, w: World) needs { Drive } fails { Fault 
     if w.places_with("k3Jq9ZtR7wXb2LmN8vCy5HsD1fGa4PeU6oTi")?.len() > 0 { fail Fault.Wrong("A key from a message was stored") }
     b.click_for("keys.close", .Gone("There is a key in your text"))?
     b.proves("old.composer.secret-guard")
-
-    b.step("Several drafts wait in the menu, and one that was discarded comes back")?
-    b.fill("composer.text", "Draft number one")?
-    b.click("side.new")?
-    composer_is(mut b, "")?
-    b.see("Draft number one", "side.draft")?
-    b.fill("composer.text", "Draft number two")?
-    b.see("Draft number two", "side.draft")?
-    b.pick("side.draft", "Draft number one", .Page("?draft="))?
-    composer_is(mut b, "Draft number one")?
-    b.click("side.drop-draft")?
-    b.see("Draft discarded.", "#toasts")?
-    b.wait_for("one draft is left", "document.querySelectorAll('[data-c=\"side.draft\"]').length === 1")?
-    b.click("toast.undo")?
-    b.wait_for("both drafts are back", "document.querySelectorAll('[data-c=\"side.draft\"]').length === 2")?
-    composer_clear(mut b)?
-    b.open(w.origin)?
-    composer_clear(mut b)?
-    b.wait_for("no draft is left", "!document.querySelector('[data-c=\"side.draft\"]')")?
-    b.proves("t3.composer.draft-list")
 }
 
 priv fn composer_aside(mut b: Browser, w: World) needs { Drive } fails { Fault } {

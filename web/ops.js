@@ -214,7 +214,7 @@ noe.onMain((root, ending) => {
     ['list-ask.delete', true], ['list-ask.unpin', false], ['list-ask.archive', false],
     ['list-groups.tint', false], ['list-tags.on', false], ['list-tags.tags', ''],
     ['thread-settings.enter', 'wait'], ['thread-settings.days', '7'], ['thread-settings.mode', ''],
-    ['thread-settings.gate', ''], ['thread-settings.side-target', 'panel'], ['thread-settings.proactive', 'off'],
+    ['thread-settings.gate', ''],
     ['file-settings.autosave', false],
     ['terminal-look.size', '13'], ['terminal-look.font', ''], ['terminal-look.confirm', true], ['terminal-shell.name', '']
   ])

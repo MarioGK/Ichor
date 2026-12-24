@@ -400,7 +400,6 @@ priv fn git_share(mut b: Browser, w: World, project: str, model: str) needs { Dr
     let path = git_tree(w, first)?
     b.wait_for("both worktree tools returned the shared path and branch", "[...document.querySelectorAll('#turns details pre:last-child')].filter(e => e.textContent.includes(${std.json.encode(path)}) && e.textContent.includes(${std.json.encode(shared)})).length >= 2")?
     if git_tree_exists(w, second) { fail Fault.Wrong("The second thread got a worktree of its own") }
-    b.proves("t3.worktrees.reuse")
     b.proves("t3.worktrees.status-tool")
 
     b.step("Nobody switches the branch while another thread works in the same folder")?

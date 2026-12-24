@@ -18,7 +18,6 @@ pub fn talk_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     defer context_patience(mut b, usual)
     composer_section(mut b, "Files of the folder", try context_files(mut b, w, thread))
     composer_section(mut b, "Quotes", try context_quotes(mut b, w, thread))
-    composer_section(mut b, "Side chats", try context_side(mut b, w, thread))
     composer_section(mut b, "What the model gets", try context_model(mut b, w, thread))
     composer_section(mut b, "Memory", try context_memory(mut b, w, thread))
     composer_section(mut b, "Goals", try context_goal(mut b, w))
@@ -218,23 +217,6 @@ priv fn context_new(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.fill("host.name", "Spare server")?
     b.click_for("host.save", .Text("Copy this token now"))?
     b.press("Escape")?
-    b.open(w.origin)?
-    b.press("Control+Shift+h")?
-    b.wait_for("the menu of servers has the focus", "document.activeElement?.dataset.c === 'composer.host'")?
-    b.press("Escape")?
-    b.choose("composer.host", b.read("[...document.querySelector('[data-c=\"composer.host\"]').options].find(o => o.text.startsWith('Spare server')).value")?)?
-    b.look("context-host")?
-    b.fill("composer.text", "Only there")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    b.see("Spare server is not connected.", "#queue")?
-    b.click_for("thread.stop", .Gone("Waiting for a server"))?
-    b.open(w.origin)?
-    b.fill("composer.text", "Anywhere")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    b.see("Work server is paused.", "#queue")?
-    b.see("Spare server is not connected.", "#queue")?
-    b.click_for("thread.stop", .Gone("Waiting for a server"))?
-    b.proves("t3.composer.host-pick")
 
     b.step("Each paragraph takes its direction from its own words")?
     b.fill("composer.text", "سلام دنیا\n\nHello there\n\n```\ncode\n```")?
@@ -716,40 +698,6 @@ priv fn context_model(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.wait_for("the answer is complete", "document.querySelector('#turns .it > .md') && !document.querySelector('#head [data-c=\"thread.stop\"]')")?
     b.see("otter", "#turns .it .md")?
     b.proves("t3.mention.threads")
-}
-
-priv fn context_side(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
-    b.step("Ask in a side chat while the thread goes on")?
-    b.open(thread)?
-    composer_clear(mut b)?
-    b.fill("composer.text", "Run the shell command sleep 25 now. Then reply with the word HARBOR only.")?
-    b.press("Enter")?
-    b.see("sleep 25", "item.command")?
-    b.fill("composer.text", "/side Use no tools. Which animal sleeps on the third plank? One word.")?
-    b.press("Escape")?
-    b.press("Enter")?
-    b.wait_for("the side chat is beside the thread", "location.search.includes('panel=thread&other=th_')")?
-    b.wait_for("it answers from what the thread knows", "/otter/i.test([...document.querySelectorAll('#side-turns .it .md')].at(-1)?.innerText ?? '')")?
-    b.see("HARBOR", "#turns .it .md")?
-    context_done(mut b)?
-    b.look("context-side")?
-    b.click_for("side-chat.add", .Any)?
-    b.wait_for("it is a chip of the message", "document.querySelector('#main noe-editor .chp[data-kind=thread]')")?
-    composer_clear(mut b)?
-    b.click_for("side-thread.promote", .Page("/t/th_"))?
-    b.wait_for("it is a thread of its own", "/otter/i.test(document.querySelector('#turns .it .md')?.innerText ?? '')")?
-    b.open(thread)?
-
-    b.step("Ask about a passage in a new side chat, and delete it")?
-    b.fill("composer.text", "a draft of the thread")?
-    context_mark(mut b, "The heron stands on the last one.")?
-    b.click_for("selection.side-chat", .Page("panel=thread"))?
-    b.wait_for("the passage waits in its message, and nothing is sent", "document.querySelector('#side-composer textarea').value.includes('The heron stands') && !document.querySelector('#side-turns .mine')")?
-    composer_is(mut b, "a draft of the thread")?
-    b.proves("t3.quote.side-chat")
-    b.click_and_answer("side-chat.delete", true, .Page("panel=off"))?
-    composer_clear(mut b)?
-    b.proves("t3.command.side")
 }
 
 priv fn context_memory(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {

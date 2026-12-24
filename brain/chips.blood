@@ -317,9 +317,9 @@ pub struct ReadMentioned {
     @kit.Args(about: "How many messages, 20 without a number and at most 100") pub count: u64 = 0,
 }
 
-/// Only what a person named in this conversation can be read, plus the main thread of a side chat.
+/// Only what a person named in this conversation can be read.
 pub fn World.read_mentioned(w: World, by: Caller, a: ReadMentioned) -> Result<str, str> {
-    let named = w.side_parent(by.thread.id) == a.thread
+    let named = false
     for id in w.shown_items(by.thread.id) {
         if named { break }
         let .Some(i) = w.items.find(id) else { continue }
@@ -435,15 +435,7 @@ priv fn World.chip_card(w: World, mut h: http.HtmlBuf, q: Req, kind: str, value:
             let .Some(t) = w.threads.rows.get_cloned(value) else { return false }
             if t.workspace != q.workspace { return false }
             kit.say(mut h, "muted", "${word_of(t)}. Last news ${kit.ago(t.updated, now())}.")
-            let cur = q.field("thread")
-            if !cur.is_empty() && cur != value {
-                kit.open(mut h, "a", [("class", "btn"), ("href", "/t/$cur?panel=thread&other=$value"), ("data-main-href", "/t/$value"), ("data-side-link", "1"), ("data-c", "chip.open")])
-                kit.icon(mut h, "out")
-                h.text("Open")
-                kit.close(mut h, "a")
-            } else {
-                kit.button(mut h, "chip.open", "Open", "out", .Plain, .Go("/t/$value"))
-            }
+            kit.button(mut h, "chip.open", "Open", "out", .Plain, .Go("/t/$value"))
         }
         "project" => {
             let .Some(p) = w.projects.find(value) else { return false }

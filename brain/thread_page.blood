@@ -6,20 +6,25 @@ pub const RECENT: u64 = 30
 
 pub fn World.home_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
-    bar(mut h, "New thread")
+    bar(mut h, w.workspace_name(q.workspace))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap home\">")
     kit.open(mut h, "img", [("class", "greet-mark"), ("src", file_address("icon.svg", w.web_files)), ("alt", "")])
-    kit.elem(mut h, "h2", [("class", "greet"), ("id", "greet")], "What should happen?")
-    if w.projects.rows.values().any({ p => p.workspace == q.workspace && !p.archived }) { w.project_picker(mut h, q.workspace, q.session) } else { home_first(mut h) }
+    kit.elem(mut h, "h2", [("class", "greet"), ("id", "greet")], "Welcome to Noe")
     w.home_welcome_banner(mut h)
     h.safe(w.draw_empty_machine())
-    w.composer(mut h, q, "", "/t")
-    home_ideas(mut h)
+    if !w.needs_welcome() {
+        kit.card(mut h, "Set up a workspace", "Each workspace has its repositories and one chat with its God.")
+        kit.div(mut h, "line")
+        kit.button(mut h, "home.setup", "Create workspace", "spark/blue", .Main, .Go("/welcome"))
+        kit.button(mut h, "home.projects", "Repositories", "folder", .Plain, .Go("/p"))
+        kit.end(mut h)
+        kit.end(mut h)
+    }
     h.safe(w.draw_overview(q.workspace))
     kit.end(mut h)
     kit.end(mut h)
-    Page { title: "New thread", on: ["overview", "fleet"], main: h.finish() }
+    Page { title: w.workspace_name(q.workspace), on: ["overview", "fleet"], main: h.finish() }
 }
 
 /// The box to write in. For a new thread it also asks who and where.
@@ -39,7 +44,6 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     form.append_move(w.composer_marks(q, "draft:$thread:$slot"))
     kit.open(mut h, "form", form)
     h.raw("<div id=\"composer-notes\"></div>")
-    if thread.is_empty() { h.raw("<div id=\"started-behind\"></div>") }
     if !thread.is_empty() { changing_bar(mut h) }
     let hint = if thread.is_empty() { "Describe the work, or ask something" } else { "Write a message" }
     let initial = if !prefill_text.is_empty() { prefill_text.clone() } else { w.draft_of(thread) }
@@ -91,7 +95,6 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         }
         kit.close(mut h, "select")
     }
-    if thread.is_empty() && !room { w.host_choice(mut h) }
     if !room {
         let pick = w.first_pick(q, workspace, project)
         if w.threads.find(thread) is .Some(t) { pick = ModelPick { key: model_key(t.provider, t.model), effort: t.effort.clone(), options: w.thread_options(t) } }
@@ -100,40 +103,11 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         w.draw_picker(mut h, q, workspace, pick, thread, match w.threads.find(thread) { .Some(t) => t.project.clone(), .None => project.clone() })
         w.plan_switch(mut h, thread)
     }
-    if thread.is_empty() { w.several_menu(mut h, workspace) }
     h.raw("<span id=\"composer-extra\"></span><span class=\"grow\"></span>")
     w.composer_more(mut h, thread, project, room)
     if !thread.is_empty() && !room { stop_buttons(mut h, thread) }
     send_button(mut h)
     kit.end(mut h)
-    if thread.is_empty() && !project.is_empty() && w.projects.find(project) is .Some(p) && p.folder.is_empty() {
-        let default_mode = w.pref(.Project(project.clone()), "project.workspace-mode")
-        if default_mode.is_empty() { default_mode = w.pref_or(.Workspace(workspace.clone()), "threads.workspace-mode", "worktree") }
-        let from_origin = w.project_choice(project, workspace, "git.newest", w.pref_or(.Project(project.clone()), "origin", w.pref_or(.Workspace(workspace.clone()), "threads.from-origin", "on"))) != "off"
-        let prev_wt = w.pref(.Person(q.user.clone()), "composer.prev-worktree.$project")
-        kit.div(mut h, "line small workspace-bar")
-        select(mut h, "composer.workspace-mode", "workspace_mode", "Workspace mode", [("worktree", "New worktree"), ("local", "Local checkout")], default_mode)
-        w.compose_place(mut h, project)
-        kit.open(mut h, "label", [("class", "check")])
-        let origin_attrs: Vec<(str, str)> = [("type", "checkbox"), ("name", "from_origin"), ("value", "on"), ("data-c", "composer.from-origin")]
-        if from_origin { origin_attrs.push(("checked", "")) }
-        kit.open(mut h, "input", origin_attrs)
-        h.raw("<span>From origin</span>")
-        kit.close(mut h, "label")
-        let wt_opts: Vec<(str, str)> = [("", "Fresh folder")]
-        for existing in w.threads.rows.values() {
-            if existing.project == project && !existing.is_archived() && existing.folder.is_empty() && w.has_own_tree(existing) {
-                wt_opts.push((existing.id.clone(), short(existing.title, 28)))
-            }
-        }
-        if wt_opts.len() > 1 {
-            select(mut h, "composer.existing-worktree", "existing_worktree", "Existing worktree", wt_opts, "")
-        }
-        if !prev_wt.is_empty() && w.threads.has(prev_wt) {
-            kit.button(mut h, "composer.prev-worktree", "Previous worktree", "undo", .Ghost, .Here("noe.pickPrevWorktree?.('${prev_wt}')"))
-        }
-        kit.end(mut h)
-    }
     if !room { w.kept_branch(mut h, thread) }
     kit.close(mut h, "form")
     if !room { add_key_dialog(mut h) }
@@ -168,12 +142,6 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     let t = w.threads.rows.get_cloned(id)?
     if q.is_guest { return .Some(w.guest_thread_page(q, t)) }
     let h = http.HtmlBuf.with_capacity(65_536)
-    if q.asked("popout") == "1" {
-        kit.div(mut h, "line popout-bar")
-        kit.elem(mut h, "span", [("class", "muted small grow")], "Separate window")
-        kit.button(mut h, "popout.return", "Open in full view", "out", .Ghost, .Here("location.assign('/t/$id')"))
-        kit.end(mut h)
-    }
     h.safe(w.draw_head(t))
     follow_parts(mut h)
     kit.open(mut h, "div", [("class", "scroll thread"), ("id", "scroll"), ("tabindex", "-1"), ("role", "region"), ("aria-label", "Conversation")])
@@ -257,8 +225,6 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     let h = http.HtmlBuf.new()
     kit.open(mut h, "header", [
         ("id", "head"), ("data-menu", "/menu/t/${t.id}"), ("data-part", was_part(t)),
-        ("data-subagents", w.running_subagent_ids(t.id)),
-        ("data-side-chat", if w.is_side_chat(t) { "1" } else { "" }),
         // `web/model_now.js` moves the menu of the composer along.
         ("data-model", if w.selected_profile(t) is .Some(a) { "${t.provider.name()}@${a.id}/${t.model}" } else { model_key(t.provider, t.model) }),
     ])
@@ -317,7 +283,6 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     kit.button(mut h, "thread.drawer", "Terminal below the chat", "terminal", .Item, .Here("el.closest('[popover]').hidePopover(); noe.drawer()"))
     if !room { kit.button(mut h, "thread.related", "Related threads", "fork", .Item, .Show("lineage")) }
     if !room && !helper {
-        if !w.is_side_chat(t) && !w.is_child(t.id) { kit.button(mut h, "thread.side-chat", "Start side chat", "chat", .Item, .Post("/t/${t.id}/side")) }
         kit.button(mut h, "thread.guest", "Share with guest", "users", .Item, .Show("guest-share"))
         kit.button(mut h, "thread.share", "Share frozen copy", "out", .Item, .Show("share-frozen"))
     }
@@ -327,7 +292,6 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     if !room && t.project.is_empty() && t.bot.is_empty() && t.folder.is_empty() && !t.host.is_empty() { kit.button(mut h, "thread.to-project", "Turn into project", "folder", .Item, .Post("/t/${t.id}/project")) }
     kit.button(mut h, "thread.usage", "Usage", "gear", .Item, .Show("thread-usage"))
     kit.button(mut h, "editor.open", "Open in local editor", "code", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.openEditor(${kit.js(t.host)},${kit.js(t.branch)})"))
-    kit.button(mut h, "thread.popout", "Open in its own window", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.popout('${t.id}')"))
     kit.button(mut h, "thread.share-device", "Share with device", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.share({title:${kit.js(t.title)},url:location.origin+'/t/${t.id}'})"))
     kit.button(mut h, "thread.never", if t.stand.never { "May settle by itself again" } else { "Never settle by itself" }, "clock", .Item, .Post("/t/${t.id}/stand/never"))
     kit.button(mut h, "thread.settle", if t.settled { "Open again" } else { "Settle" }, "check", .Item, .Post("/t/${t.id}/settle"))
@@ -540,8 +504,6 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             let .Some(project) = w.projects.find(q.field("project")) else { return .Missing }
             if project.archived { return .Say("This project is archived.") }
         }
-        let existing_wt = q.field("existing_worktree")
-        if !existing_wt.is_empty() && (q.field("project").is_empty() || !q.field("bot").is_empty()) { return .Missing }
         let n = NewThread {
             workspace: q.workspace.clone(), profile: profile.clone(), effort: q.field("effort"), bot: q.field("bot"),
             project: q.field("project"), plan: q.field("plan"),
@@ -550,16 +512,10 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             n.provider = .Some(m.0.clone())
             n.model = m.1.clone()
         }
-        if q.field("bot").is_empty() && !q.field("host").is_empty() {
-            let .Some(x) = w.hosts.find(q.field("host")) else { return .Say("That server was removed. Choose another server.") }
-            if x.role != .Workers || x.paused || !x.machine.is_empty() { return .Say("That server cannot take a new thread. Choose another server.") }
-            n.host = x.id.clone()
-        }
         if !q.field("folder").is_empty() { w.share_folder(mut n, q.field("folder")) }
         let files = match w.take_files(q, "") { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
         if w.thread_for_files(mut n, files) is .Some(problem) { return .Say(problem) }
         if !several_of(q).is_empty() && !n.project.is_empty() { return w.start_several(q, n, text, files) }
-        let proj_for_wt = n.project.clone()
         let id = w.create_thread(n)
         let why = w.choose_place(id, q)
         if !why.is_empty() {
@@ -568,18 +524,12 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.touch("side")
             return .Say(why)
         }
-        if !proj_for_wt.is_empty() {
-            let ws_mode = q.field("workspace_mode")
-            if ws_mode == "local" || ws_mode == "worktree" { w.set_pref(.Thread(id.clone()), "start.from-origin", if q.field("from_origin") == "on" { "on" } else { "off" }) }
-            w.set_pref(.Person(q.user.clone()), "composer.prev-worktree.$proj_for_wt", if existing_wt.is_empty() { id.clone() } else { existing_wt })
-        }
         if w.projects.rows.get_cloned(q.field("project")) is .Some(p) { if !p.folder.is_empty() { let _ = w.choose_suite(id, p, q) } }
         if !q.field("project").is_empty() { w.set_pref(.Person(q.user.clone()), "home.project.${workspace_key(q.workspace)}", q.field("project")) }
         if q.field("triage") == "1" { w.set_pref(.Thread(id.clone()), "triage", "on") }
         if w.workspace_of_group(q.field("group")) == .Some(q.workspace.clone()) { w.set_group(id, q.field("group")) }
         w.take_pick(q, id)
         w.speak(id, q.user, text, w.keep_files(files))
-        if q.field("way") == "background" { return w.started_behind(id) }
         w.keep_receipt(q.user, message_receipt(q), id)
         return accepted("/t/$id")
     }
@@ -605,7 +555,6 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         "stand" => return w.stand_act(q, t)
         "share" => return w.share_thread_act(q, t)
         "guest" => return w.guest_act(q, t)
-        "side" => return w.side_chat_act(q, t)
         "goal" => return w.goal_act(q, t)
         "project" => return w.thread_to_project(t)
         "lost" => return w.lost_folder_act(q, t)
@@ -614,7 +563,6 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             if t.is_archived() { return .Say("This thread is archived and takes no messages. Unarchive it first.") }
             if text.trim().is_empty() && q.field("file").is_empty() && q.field("kept").is_empty() { return .Say("Write something first.") }
             if q.field("waiting").is_empty() {
-                if w.maybe_side_command(q, t, text) is .Some(reply) { return reply }
                 if w.maybe_goal_command(q, t, text) is .Some(reply) { return reply }
             }
             let files = match w.take_files(q, id) { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
@@ -662,7 +610,6 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.take_pick(q, id)
             w.speak(id, q.user, text, all)
             if later { w.choose_for_last(id, if q.field("model").is_empty() { choice } else { q.field("model") }, q.field("effort")) } else if !t.turn.is_empty() { w.steer_if_wanted(id, q.field("way") == "other") }
-            if !q.asked("in_panel").is_empty() { return .Go("/t/${q.asked("in_panel")}?panel=thread&other=$id") }
             return accepted("")
         }
         "promote" => w.promote_aside(id, q.user, q.at(3))

@@ -572,7 +572,7 @@
     applyFields(more.fields)
     const menu = new Menu(form)
     let typing = false
-    const FIELD_KEYS = ['bot', 'project', 'model', 'effort', 'host', 'workspace_mode', 'base_branch', 'from_origin', 'existing_worktree']
+    const FIELD_KEYS = ['bot', 'project', 'model', 'effort']
     const save = () => {
       if (area.value) localStorage.setItem(name, area.value)
       else localStorage.removeItem(name)

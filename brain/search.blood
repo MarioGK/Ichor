@@ -765,7 +765,7 @@ pub fn World.side_search(w: World, q: Req) -> Reply needs { std.sys.Clock } {
     let matched: Vec<(u64, u64, str, str)> = []
     let seen: Set<str> = Set.new()
     w.threads.rows.for_each({ id, t =>
-        if t.workspace != q.workspace || !w.is_findable(q.session, t) || w.is_side_chat(t) { return }
+        if t.workspace != q.workspace || !w.is_findable(q.session, t) { return }
         let m = w.thread_meta_match(t, q_plain)
         if m.0 > 0 {
             let _ = seen.insert(id.clone())
@@ -776,7 +776,6 @@ pub fn World.side_search(w: World, q: Req) -> Reply needs { std.sys.Clock } {
     for x in msg_hits.hits {
         if seen.contains(x.thread) { continue }
         let .Some(t) = w.threads.find(x.thread) else { continue }
-        if w.is_side_chat(t) { continue }
         let _ = seen.insert(x.thread.clone())
         let snip = if w.items.find(x.item) is .Some(i) { short(one_line(text_of(i)), 64) } else { "message" }
         matched.push((40 + x.score, x.at, x.thread.clone(), snip))

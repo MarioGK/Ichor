@@ -63,12 +63,10 @@
       const list = listOf(form)
       if (list.length) files('put', list, name)
       else files('delete', name)
-      side()
     })
     watch.observe(box, { childList: true })
     later.push(() => watch.disconnect())
     count()
-    side()
   }
 
   // --- The copy for other devices ---
@@ -82,60 +80,7 @@
       const kept_ = answer?.ok && (await answer.json()).kept, more = kept(name + ':more', null)
       if (kept_ && more && (localStorage.getItem(name) ?? '') === text) keep(name + ':more', { ...more, at: Date.now(), copied: true })
     }, text ? 1500 : 0)
-    side()
   })
-
-  // --- Drafts of new threads in the menu ---
-
-  // The menu shows them, see side.js.
-  const side = () => noe.side?.drafts()
-  // Forgets a draft, and answers with a function that brings all of it back.
-  async function discard({ key }) {
-    const text = localStorage.getItem(key), more = localStorage.getItem(key + ':more'), list = await files('get', key)
-    const form = composer(), open = form && nameOf(form) === key
-    if (open) {
-      const area = field(form)
-      if (area.replace) area.replace(0, area.value.length, '', 'set')
-      else { area.value = ''; changed(area) }
-      form.querySelector('#images').replaceChildren()
-    }
-    localStorage.removeItem(key)
-    localStorage.removeItem(key + ':more')
-    await files('delete', key)
-    post('/composer/draft', { name: key, text: '', chips: '' }).then(a => a.text()).catch(() => {})
-    return async () => {
-      localStorage.setItem(key, text)
-      if (more) localStorage.setItem(key + ':more', more)
-      if (list) await files('put', list, key)
-      if (open && form.isConnected) {
-        field(form).setRangeText(text, 0, field(form).value.length)
-        changed(field(form))
-        bring(form, list)
-      }
-    }
-  }
-  noe.drafts = { discard }
-  // "New thread" on a page that has one already puts that one aside in the menu.
-  addEventListener('click', e => {
-    const form = composer()
-    if (!e.target.closest?.('[data-c="side.new"]') || location.pathname !== '/' || !form || !field(form).value.trim() || e.ctrlKey || e.metaKey) return
-    const from = nameOf(form)
-    if (from === 'draft::') {
-      const to = 'draft::' + ':' + Date.now().toString(36)
-      const text = field(form).value, more = localStorage.getItem(from + ':more')
-      localStorage.setItem(to, text)
-      if (more) localStorage.setItem(to + ':more', more)
-      const list = listOf(form)
-      if (list.length) files('put', list, to)
-      post('/composer/draft', { name: to, text, chips: JSON.stringify(recordsOf(text)) }).then(a => a.text()).catch(() => {})
-      if (field(form).replace) field(form).replace(0, text.length, '', 'set')
-      else { field(form).value = ''; changed(field(form)) }
-      form.querySelector('#images').replaceChildren()
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      side()
-    }
-  }, true)
 
   // --- Put aside ---
 
@@ -215,6 +160,5 @@
   })
   for (const f of noe.features.main.slice(-1)) f(byId('main'))
   follow(byId('main'), [])
-  side()
   noe.features.main.push(follow)
 }

@@ -186,7 +186,7 @@ pub fn World.draw_archive(w: World, workspace: str, search: str) -> http.SafeHtm
     let below: Map<str, Vec<Thread>> = Map.new()
     let count: u64 = 0
     w.threads.rows.for_each({ _, t =>
-        if t.workspace == workspace && t.is_archived() && t.room.is_empty() && !w.is_side_chat(t) {
+        if t.workspace == workspace && t.is_archived() && t.room.is_empty() {
             let project = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" }
             let host = match w.hosts.find(t.host) { .Some(x) => x.name.clone(), .None => "" }
             if term.is_empty() || plain_text("${t.title} $project $host").contains(term) {

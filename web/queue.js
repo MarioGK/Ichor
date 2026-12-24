@@ -130,24 +130,10 @@
     if (then) form.addEventListener('sent', () => setTimeout(then), { once: true })
     form.requestSubmit()
   }
-  // The thread that needs somebody most: a question, then a failure, then a new answer. Otherwise the one after this one.
-  function nextThread() {
-    const links = [...document.querySelectorAll('#side a[href^="/t/"]')].filter((a, i, all) => all.findIndex(b => b.getAttribute('href') === a.getAttribute('href')) === i)
-    for (const tone of ['ask', 'bad', 'good']) {
-      const wants = links.find(a => a.getAttribute('href') !== location.pathname && a.closest('.side-line, .row, a').querySelector('.dot.' + tone))
-      if (wants) return wants.getAttribute('href')
-    }
-    const here = links.findIndex(a => a.getAttribute('href') === location.pathname)
-    return links[here + 1]?.getAttribute('href') ?? (here > 0 ? links[0].getAttribute('href') : '/')
-  }
   Object.assign(noe.commands, {
     sendOther: () => send('other'),
-    // The new thread starts, and the composer stays for the next one, with the same choices.
-    sendBackground: () => send('background'),
-    sendNew: () => send('', () => noe.visit('/')),
-    sendNext: () => { const to = nextThread(); return send('', () => noe.visit(to)) },
   })
-  for (const name of ['sendOther', 'sendBackground', 'sendNew', 'sendNext']) noe.commands[name].can = () => !!ready()
+  noe.commands.sendOther.can = () => !!ready()
 
   // With Control the button does the other one too. `detail` is 0 when Enter pressed it.
   document.addEventListener('click', e => {

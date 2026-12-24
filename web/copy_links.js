@@ -1,21 +1,9 @@
 'use strict'
-// Prompt links (/new?prompt=... and /t/<id>?prompt=...),
-// transcript attachment fallback for unlinked threads, and /side command routing.
+// Prompt links (/new?prompt=... and /t/<id>?prompt=...) and
+// transcript attachment fallback for unlinked threads.
 {
   const MAX_PROMPT = 8000
   const byId = id => document.getElementById(id)
-
-  // Ensure /side and /btw from the slash menu start a side chat in the right panel.
-  if (noe.slash) {
-    const startSide = async form => {
-      const tid = form?.dataset?.thread
-      if (!tid) return
-      const res = await fetch(`/t/${tid}/side`, { method: 'POST', body: new URLSearchParams() }).catch(() => null)
-      if (res?.ok) await noe.apply?.(res)
-    }
-    noe.slash.side = startSide
-    noe.slash.btw = startSide
-  }
 
   // --- Prompt links ---
 

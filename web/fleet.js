@@ -62,14 +62,6 @@
   addEventListener('noe-page', news)
   news()
 
-  ;(noe.commands ??= {}).nextHost = () => {
-    const list = document.querySelector('#composer select[name=host]')
-    if (!list) return
-    list.selectedIndex = (list.selectedIndex + 1) % list.length
-    list.dispatchEvent(new Event('change', { bubbles: true }))
-    list.focus()
-  }
-
   // A link can open a page with the dialog for moving a thread.
   noe.features.main.push(root => {
     if (new URLSearchParams(location.search).has('move')) setTimeout(() => root.querySelector('[data-c="thread.continue"]')?.click(), 300)

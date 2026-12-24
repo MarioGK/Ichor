@@ -1,46 +1,4 @@
-/* Side chats, split right panel thread view, selection toolbar and pop-out windows */
-.side-pane {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  gap: 8px;
-}
-.side-pane-head {
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line);
-}
-.side-pane-meta {
-  padding: 0 2px;
-}
-.side-pane-meta .link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 28px;
-}
-.side-pane-scroll {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.side-composer {
-  margin-top: auto;
-}
-.side-chat-link {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  text-decoration: none;
-  color: var(--text);
-}
-.side-chat-link:hover {
-  background: var(--raised);
-}
+/* Selection toolbar, prompt links, and sidebar search */
 .sel-toolbar {
   position: fixed;
   z-index: 60;
@@ -55,13 +13,6 @@
 }
 .sel-toolbar[hidden] {
   display: none;
-}
-.popout-shell {
-  grid-template-columns: 1fr;
-}
-.popout-notice {
-  margin: 8px 16px 0;
-  padding: 10px 14px;
 }
 .warn-card {
   border-left: 3px solid var(--amber, var(--accent));
@@ -102,40 +53,4 @@
 }
 .side-search-hit.active-hit {
   background: var(--hover, var(--line));
-}
-.draft-meta {
-  display: block;
-  font-size: 11px;
-}
-.side-draft-row .side-do {
-  display: flex;
-  opacity: 1;
-}
-#side-list .side-line[data-draft] .row::after {
-  content: "Draft";
-  margin-left: 6px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-size: 10px;
-  background: var(--line);
-  color: var(--muted);
-}
-.draft-hero {
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.draft-hero-select {
-  font-size: 1.15em;
-  font-weight: 600;
-}
-.workspace-bar {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.ws-branch {
-  max-width: 140px;
 }

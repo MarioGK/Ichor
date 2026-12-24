@@ -338,22 +338,6 @@ pub fn arrange_groups(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     group_does(mut b, "group.wake", "Awake: 5 threads.")?
     b.proves("t3.threads.group.heading")
 
-    b.step("Start a thread in a group")?
-    b.right_click("side.group", "Summer launch")?
-    b.click_for("group.new-thread", .Page("/?group=gr_"))?
-    b.see("In the group Summer launch", "#composer")?
-    b.wait_for("it asks for the project, because the group has several", "document.querySelector('[data-c=\"composer.project\"]').value === ''")?
-    b.look("sidebar-group-draft")?
-    b.fill("composer.text", "Plan the summer")?
-    b.click_for("side.new", .Page(w.origin.clone()))?
-    b.wait_for("the usual draft is another one", "document.querySelector('#composer [name=text]').value === ''")?
-    b.pick("side.draft", "Plan the summer", .Page("/?group=gr_"))?
-    b.choose("composer.project", "Orchard")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    b.wait_for("it is in the group", "document.querySelector('.side-group [aria-current=page]')")?
-    b.click_for("thread.stop", .Gone("Waiting for a server"))?
-    b.proves("t3.threads.group.new-thread")
-
     b.step("Drag threads into a group, out of it, and the group itself")?
     b.drag_to(side_row("Loose talk 2"), ("#side-list .side-heading", "Summer launch"), 0.5)?
     b.wait_for("the heading takes it", "document.querySelector('#side-th_loose_2').closest('.side-group')")?

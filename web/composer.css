@@ -103,8 +103,4 @@ noe-editor .lang:hover { background: var(--active); color: var(--text); }
 .languages { width: 230px; } .languages input { margin-bottom: 5px; } .language-list { max-height: 230px; overflow-y: auto; }
 .language-list .item[aria-selected="true"] { background: var(--active); }
 
-/* The start page */
-.greet-where { display: flex; justify-content: center; margin: -6px 0 8px; }
-.project-pick { width: 280px; } .project-pick input { margin-bottom: 5px; } .project-list { max-height: 40dvh; overflow-y: auto; }
-
 .chip-part { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; } .chip-part .chip-text { max-height: 22dvh; }

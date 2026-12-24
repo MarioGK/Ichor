@@ -22,40 +22,6 @@ pub fn queue_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Subagents without a model")
     let hands = try queue_children(mut b, w)
     b.end_feature(move hands)
-
-    b.feature("Sending in the background")
-    queue_background(mut b, w)?
-}
-
-priv fn queue_background(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Start a thread and stay for the next one, with the same project")?
-    b.open("${w.origin}/p")?
-    b.fill("project.name", "Harbor")?
-    b.fill("project.url", "https://example.com/harbor.git")?
-    b.click_for("project.save", .Page("/p/pr_"))?
-    b.open(w.origin)?
-    b.choose("composer.project", "Harbor")?
-    let chosen = b.value("composer.project")?
-    b.fill("composer.text", "Repair the crane")?
-    b.press("Control+Enter")?
-    b.see("Repair the crane", "#started-behind")?
-    queue_composer(mut b, "")?
-    if b.where()? != "${w.origin}/" || b.value("composer.project")? != chosen { fail Fault.Wrong("the next draft has another page or project") }
-    b.see("Repair the crane", "#side")?
-
-    b.step("In an idle thread the same keys send and open the next thread")?
-    b.fill("composer.text", "Paint the crane")?
-    b.press("Enter")?
-    b.see("Paint the crane", "#turns .mine")?
-    b.click_for("composer.stop", .Gone("Waiting for a server"))?
-    let first = b.where()?
-    b.fill("composer.text", "Paint it green")?
-    b.press("Control+Enter")?
-    b.wait_for("another thread is open", "location.pathname.startsWith('/t/') && location.href !== ${std.json.encode(first)}")?
-    b.open(first)?
-    b.see("Paint it green", "#turns .mine")?
-    b.click_for("composer.stop", .Gone("Waiting for a server"))?
-    b.proves("t3.threads.queue.background-send")
 }
 
 /// The other groups are parts of their own, so that they run at the same time.

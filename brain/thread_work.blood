@@ -304,7 +304,7 @@ pub fn called(i: Item) -> Item {
     Item { tool: name.clone(), text: name, input, ..i.clone() }
 }
 
-/// A step with all of its details in it and nothing that leads anywhere, for guests and side chats.
+/// A step with all of its details in it and nothing that leads anywhere, for guests.
 pub fn command_row(i: Item) -> kit.CommandRow {
     kit.CommandRow { command: if i.input.is_empty() { i.tool.clone() } else { i.input.clone() }, about: i.purpose.clone(), output: i.output.clone(), done: i.done, failed: i.failed, exit: i.exit, took: i.took }
 }

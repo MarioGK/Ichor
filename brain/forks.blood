@@ -101,7 +101,6 @@ pub fn World.lineage(w: World, mut h: http.HtmlBuf, t: Thread) {
         kit.elem(mut h, "h3", [], "Forks")
         for f in forks { list_row(mut h, "lineage.open", "/t/${f.0.id}", tone_of(f.0), word_of(f.0), f.0.title, if w.pref(.Thread(t.id.clone()), "merged.${f.0.id}").is_empty() { "" } else { "merged back" }) }
     }
-    if w.draw_side_chats_lineage(mut h, t) { any = true }
     if !any { kit.say(mut h, "muted", "This thread has no source and no forks.") }
     kit.end(mut h)
 }

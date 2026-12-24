@@ -32,7 +32,6 @@
     }
   },
   "shortcuts": [
-    { "name": "New thread", "short_name": "New", "url": "/", "description": "Start a new conversation" },
     { "name": "Questions", "short_name": "Inbox", "url": "/asks", "description": "Requests waiting for you" },
     { "name": "Models", "short_name": "Models", "url": "/settings/models", "description": "Choose available models" },
     { "name": "Servers", "short_name": "Fleet", "url": "/settings/servers", "description": "Manage connected servers" }

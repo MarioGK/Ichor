@@ -35,10 +35,8 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 | Feature | What it does | From | Noe today | Release |
 |---|---|---|---|---|
 | Undo files with a rewind | Files go back too | both | an earlier message can be edited or sent again, and files stay as they are | R4 |
-| Side chat | Ask without disturbing the main thread | T3 | none | R4 |
 | Rename, archive and delete for everybody | Shared instead of personal | T3 | shared rename, settle and reopen | R1 |
 | Tags and groups | Organize many threads | T3 | none | Later |
-| Two threads side by side | Split view | T3 | none | Later |
 | One prompt to several models | Compare answers | T3 | the same task for a fork and its original, side by side | R4, as a bot fork |
 
 ## Composer

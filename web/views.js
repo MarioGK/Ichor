@@ -1,100 +1,12 @@
-// Side chats selection toolbar, split right-panel thread navigation (Ctrl/Cmd+click & middle-click),
-// proactive panels for new subagents, reopen closed panel tab (Ctrl/Cmd+Shift+T), and pop-out windows.
+// Selection toolbar (Copy / Cite), sidebar search with recent searches, and /goal slash handler.
 (() => {
   const byId = id => document.getElementById(id)
-  const PROACTIVE_KEY = 'noe-proactive-dismissed'
-  const openPopouts = new Map()
 
   function threadId() {
     return location.pathname.match(/^\/t\/([\w-]+)$/)?.[1] ?? ''
   }
 
-  // Mark proactive panel dismissed whenever the user closes the panel via toggle.
-  document.addEventListener('click', e => {
-    const toggle = e.target.closest?.('#panel-toggle')
-    if (toggle && toggle.getAttribute('href')?.includes('panel=off')) markProactiveDismissed()
-  }, true)
-
-  async function postSide(url, fields) {
-    const body = new URLSearchParams({ ...fields, json: '1' })
-    const res = await fetch(url, { method: 'POST', body })
-    if (!res.ok) return false
-    const ct = res.headers.get('content-type') || ''
-    if (ct.includes('application/json')) {
-      const target = await res.json().catch(() => '')
-      if (target) noe.visit(target)
-      return true
-    }
-    const html = await res.text()
-    if (html) byId('toasts')?.insertAdjacentHTML('beforeend', html)
-    return false
-  }
-
-  // --- Ctrl/Cmd+click or middle-click on subagents & side chats opens in the opposite view ---
-  function handleSplitClick(e) {
-    const link = e.target.closest?.('[data-main-href]')
-    if (!link) return
-    const modified = e.button === 1 || e.ctrlKey || e.metaKey
-    const preferMain = link.dataset.sideLink === '1' && document.body.dataset.sideTarget === 'main'
-    if (preferMain && !modified && e.type === 'click') {
-      e.preventDefault()
-      e.stopPropagation()
-      noe.visit(link.dataset.mainHref)
-    } else if (modified) {
-      e.preventDefault()
-      e.stopPropagation()
-      const dest = preferMain ? link.getAttribute('href') : link.dataset.mainHref
-      if (dest) noe.visit(dest)
-    }
-  }
-  document.addEventListener('click', handleSplitClick, true)
-  document.addEventListener('auxclick', handleSplitClick, true)
-
-  // --- Proactive panels: open Subagents tab when a new subagent starts ---
-  function dismissedSet(tid) {
-    try { return new Set(JSON.parse(sessionStorage.getItem(PROACTIVE_KEY) || '{}')[tid] || []) } catch { return new Set() }
-  }
-  function saveDismissed(tid, set) {
-    try {
-      const all = JSON.parse(sessionStorage.getItem(PROACTIVE_KEY) || '{}')
-      all[tid] = [...set]
-      sessionStorage.setItem(PROACTIVE_KEY, JSON.stringify(all))
-    } catch {}
-  }
-  function markProactiveDismissed() {
-    const tid = threadId()
-    const head = byId('head')
-    if (!tid || !head) return
-    const running = (head.dataset.subagents || '').split(',').filter(Boolean)
-    const seen = dismissedSet(tid)
-    for (const id of running) seen.add(id)
-    saveDismissed(tid, seen)
-  }
-  function checkProactive() {
-    if (document.body.dataset.proactive !== 'on') return
-    const tid = threadId()
-    const head = byId('head')
-    if (!tid || !head) return
-    const running = (head.dataset.subagents || '').split(',').filter(Boolean)
-    if (!running.length) return
-    const seen = dismissedSet(tid)
-    const fresh = running.some(id => !seen.has(id))
-    if (!fresh) return
-    const panel = byId('panel')
-    const alreadyAgents = panel && !panel.hidden && panel.querySelector('[data-c="panel.subagents"][aria-current="page"]')
-    if (alreadyAgents) {
-      for (const id of running) seen.add(id)
-      saveDismissed(tid, seen)
-      return
-    }
-    for (const id of running) seen.add(id)
-    saveDismissed(tid, seen)
-    noe.visit(`/t/${tid}?panel=subagents`)
-  }
-  new MutationObserver(checkProactive).observe(document.documentElement, { childList: true, subtree: true, attributeFilter: ['data-subagents'] })
-  addEventListener('noe-page', checkProactive)
-
-  // --- Selection toolbar on assistant answers: "Ask in side chat" and "Cite" ---
+  // --- Selection toolbar on messages: "Copy" and "Cite" ---
   let toolbar = null
   function ensureToolbar() {
     if (toolbar?.isConnected) return toolbar
@@ -102,19 +14,6 @@
     toolbar.id = 'sel-toolbar'
     toolbar.className = 'sel-toolbar'
     toolbar.hidden = true
-    const ask = document.createElement('button')
-    ask.type = 'button'
-    ask.className = 'btn ghost'
-    ask.dataset.c = 'selection.side-chat'
-    ask.textContent = 'Ask in side chat'
-    ask.onmousedown = e => e.preventDefault()
-    ask.onclick = async () => {
-      const tid = threadId()
-      const text = getSelection()?.toString().trim()
-      toolbar.hidden = true
-      if (!tid || !text) return
-      await postSide(`/t/${tid}/side`, { quote: text })
-    }
     const cite = document.createElement('button')
     cite.type = 'button'
     cite.className = 'btn ghost'
@@ -140,14 +39,14 @@
       await navigator.clipboard.writeText(noe.chat.markdown(range.cloneContents()).trim() || range.toString())
       noe.chat.toast('Copied.')
     }
-    toolbar.append(copy, ask, cite)
+    toolbar.append(copy, cite)
     document.body.append(toolbar)
     return toolbar
   }
   function updateSelectionToolbar() {
     const tid = threadId()
     const head = byId('head')
-    if (!tid || !head || head.dataset.sideChat === '1' || head.dataset.guestCheck) {
+    if (!tid || !head || head.dataset.guestCheck) {
       if (toolbar) toolbar.hidden = true
       return
     }
@@ -167,74 +66,14 @@
     const bar = ensureToolbar()
     const rect = range.getBoundingClientRect()
     bar.hidden = false
-    // Only an answer is cited or asked about.
-    for (const name of ['side-chat', 'cite']) bar.querySelector(`[data-c="selection.${name}"]`).hidden = !answer
+    bar.querySelector('[data-c="selection.cite"]').hidden = !answer
     bar.style.left = Math.max(8, Math.min(rect.left, innerWidth - bar.offsetWidth - 8)) + 'px'
     bar.style.top = Math.max(8, rect.top - bar.offsetHeight - 8) + 'px'
   }
   document.addEventListener('selectionchange', () => setTimeout(updateSelectionToolbar, 10))
   addEventListener('noe-page', () => { if (toolbar) toolbar.hidden = true })
 
-  // --- Pop-out window (closest web form: window.open without sidebar + focus existing + main-window banner) ---
-  function showPoppedNotice(tid, win) {
-    let box = byId('popout-notice')
-    const main = byId('main')
-    if (!main) return
-    if (!box) {
-      box = document.createElement('div')
-      box.id = 'popout-notice'
-      box.className = 'card line popout-notice'
-      const msg = document.createElement('span')
-      msg.className = 'grow'
-      msg.textContent = 'This thread is in its own window.'
-      const showBtn = document.createElement('button')
-      showBtn.type = 'button'
-      showBtn.className = 'btn'
-      showBtn.dataset.c = 'popout.focus'
-      showBtn.textContent = 'Show window'
-      showBtn.onclick = () => { const w = openPopouts.get(tid); if (w && !w.closed) w.focus() }
-      const backBtn = document.createElement('button')
-      backBtn.type = 'button'
-      backBtn.className = 'btn ghost'
-      backBtn.dataset.c = 'popout.bring-back'
-      backBtn.textContent = 'Bring back here'
-      backBtn.onclick = () => {
-        const w = openPopouts.get(tid)
-        if (w && !w.closed) w.close()
-        openPopouts.delete(tid)
-        box.remove()
-      }
-      box.append(msg, showBtn, backBtn)
-      main.prepend(box)
-    }
-    const watch = setInterval(() => {
-      if (!win || win.closed) {
-        clearInterval(watch)
-        openPopouts.delete(tid)
-        byId('popout-notice')?.remove()
-      }
-    }, 500)
-  }
-
-  function popoutCurrent() {
-    const tid = threadId()
-    if (!tid) return false
-    const existing = openPopouts.get(tid)
-    if (existing && !existing.closed) {
-      existing.focus()
-      return true
-    }
-    const win = window.open(`/t/${tid}`, `noe-${tid}`, 'popup,width=960,height=800')
-    if (win) {
-      openPopouts.set(tid, win)
-      showPoppedNotice(tid, win)
-      return true
-    }
-    noe.say?.('The browser blocked opening a new window.')
-    return true
-  }
-
-  // --- Sidebar thread search (title, branch, project, server, PR, message text) + recent searches ---
+  // --- Sidebar search (title, branch, project, server, message text) + recent searches ---
   const RECENT_KEY = 'noe.side.searches'
   const readRecent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]') } catch { return [] } }
   const saveRecent = q => {
@@ -373,87 +212,7 @@
     runSideSearch('')
   }, true)
 
-  // --- New thread project picker (when multiple projects are open; Shift+click uses current project) ---
-  document.addEventListener('click', e => {
-    const btn = e.target?.closest?.('[data-c="side.new"]')
-    if (!btn) return
-    const projects = [...document.querySelectorAll('#side .side-folder[data-project], #side .side-member[data-member]')].map(el => ({
-      id: el.dataset.project || el.dataset.member,
-      name: el.querySelector('.side-place .name, [data-c="side.member"]')?.textContent?.trim() || el.dataset.project || el.dataset.member,
-    }))
-    if (projects.length < 2) return
-    e.preventDefault()
-    e.stopPropagation()
-    const currentProj = byId('main')?.dataset?.project || ''
-    if (e.shiftKey) {
-      noe.visit(currentProj ? `/p/${currentProj}` : '/')
-      return
-    }
-    let menu = byId('new-thread-picker')
-    if (menu) menu.remove()
-    menu = document.createElement('div')
-    menu.id = 'new-thread-picker'
-    menu.className = 'menu context'
-    menu.setAttribute('popover', 'auto')
-    menu.setAttribute('role', 'menu')
-    for (const p of projects) {
-      const item = document.createElement('button')
-      item.type = 'button'
-      item.className = 'btn item'
-      item.dataset.c = 'new.pick-project'
-      item.textContent = p.name
-      item.onclick = () => { menu.hidePopover(); noe.visit(`/p/${p.id}`) }
-      menu.append(item)
-    }
-    const none = document.createElement('button')
-    none.type = 'button'
-    none.className = 'btn item'
-    none.dataset.c = 'new.pick-none'
-    none.textContent = 'No project'
-    none.onclick = () => { menu.hidePopover(); noe.visit('/') }
-    menu.append(none)
-    document.body.append(menu)
-    menu.showPopover()
-    const rect = btn.getBoundingClientRect()
-    menu.style.left = Math.max(8, rect.left) + 'px'
-    menu.style.top = (rect.bottom + 4) + 'px'
-  }, true)
-
-  // --- Previous worktree shortcut (button and Alt+Shift+W) ---
-  noe.pickPrevWorktree = id => {
-    const sel = document.querySelector('#composer [data-c="composer.existing-worktree"]')
-    if (sel && [...sel.options].some(o => o.value === id)) {
-      sel.value = id
-      sel.dispatchEvent(new Event('change', { bubbles: true }))
-      noe.say?.('Selected previous worktree.')
-    }
-  }
-  document.addEventListener('keydown', e => {
-    if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'w') {
-      const btn = document.querySelector('[data-c="composer.prev-worktree"]')
-      if (btn) { e.preventDefault(); btn.click() }
-    }
-  })
-
-  // --- Register commands & slash handlers ---
-  if (window.noe?.commands) {
-    Object.assign(noe.commands, {
-      popout: Object.assign(() => popoutCurrent(), { can: () => !!threadId() }),
-    })
-  }
   if (window.noe?.slash) {
-    noe.slash.side = form => {
-      const area = form.elements.text
-      if (!area) return
-      const rest = area.value.trim()
-      if (!rest) {
-        postSide(`/t/${form.dataset.thread}/side`, {})
-      } else {
-        area.value = '/side ' + rest
-        form.requestSubmit()
-      }
-    }
-    noe.slash.btw = noe.slash.side
     noe.slash.goal = form => {
       const area = form.elements.text
       if (!area) return
@@ -464,5 +223,4 @@
       area.focus()
     }
   }
-  checkProactive()
 })()

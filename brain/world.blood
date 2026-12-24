@@ -420,23 +420,20 @@ pub fn World.touch(mut w: World, part: str) {
     if w.touch_shared(part) { return }
     let _ = w.dirty.insert(part.clone())
     if part == "fleet" { let _ = w.dirty.insert("empty-machine") }
-    // Mirror thread updates to the guest-only topic and right-panel side-chat topic when needed.
+    // Mirror thread updates to the guest-only topic when needed.
     if part.starts_with("turns:") {
         let tid = part[6..part.len()].clone()
         if w.has_guest_session(tid) { let _ = w.dirty.insert("guest-turns:$tid") }
-        if w.has_side_panel_interest(tid) { let _ = w.dirty.insert("side-turns:$tid") }
     } else if part.starts_with("turn:") {
         let tid = part[5..part.len()].clone()
         if w.turns.find(tid) is .Some(x) {
             if w.has_guest_session(x.thread) { let _ = w.dirty.insert("guest-turn:$tid") }
-            if w.has_side_panel_interest(x.thread) { let _ = w.dirty.insert("side-turns:${x.thread}") }
         }
     } else if part.starts_with("item:") {
         let iid = part[5..part.len()].clone()
         let th = if w.partial.get_view(iid) is .Some(p) { p.thread.clone() } else if w.items.find(iid) is .Some(i) { i.thread.clone() } else { "" }
         if !th.is_empty() {
             if w.has_guest_session(th) { let _ = w.dirty.insert("guest-item:$iid") }
-            if w.has_side_panel_interest(th) { let _ = w.dirty.insert("side-turns:$th") }
         }
     }
     if part == "fleet" {

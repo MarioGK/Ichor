@@ -83,16 +83,13 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     // A narrow window has no room for a third column. There the panel lies above the page, and only when the address
     // asks for it, not because it was open on another page.
     let asked = p.panel.is_some() || (panel.is_some() && !q.asked("panel").is_empty())
-    let popout = q.asked("popout") == "1"
-    let class = if popout { "app popout-shell" } else { "app" }
+    let class = "app"
     if panel.is_some() { class.push(" wide") }
     if asked { class.push(" panel-open") }
     if about.is_some() { class.push(" can-panel") }
 
     let body: Vec<(str, str)> = [
         ("data-diff", w.diff_words(q.user)), ("data-workspace", workspace_key(q.workspace)), ("data-files", w.web_files.clone()),
-        ("data-proactive", if w.proactive_panels(q.user) { "on" } else { "off" }),
-        ("data-side-target", w.side_open_target(q.user)),
         ("data-notify-mode", w.notify_mode(q.session)), ("data-notify-in-app", if w.notify_in_app(q.session) { "on" } else { "" }),
         ("data-signals", "{side: false}"),
         ("data-live", live_address([side_topic(q.workspace, q.session), "keys:${person_key(q.user)}", "look:${person_key(q.user)}", "notice:${person_key(q.user)}"], w.mark())),
@@ -110,7 +107,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
         h.safe(w.draw_commands(q.user))
         h.safe(w.draw_notice_state(q.user))
         w.palette(mut h, q.workspace)
-        if !popout { h.safe(w.draw_side(q.workspace, q.session)) }
+        h.safe(w.draw_side(q.workspace, q.session))
     }
     // The connection opens before the page asks for anything, so that it hears the answers.
     let on: Vec<str> = []

@@ -438,10 +438,3 @@ pub fn World.touch_machines(mut w: World, host: str) {
     for t in w.fleet.listened.keys() { if t.starts_with("thread:") { open.push(t[7..t.len()].clone()) } }
     for id in open { if w.threads.find(id) is .Some(t) { if t.host == host { w.touch("machine:$id") } } }
 }
-
-/// A person can choose a specific worker even if it is currently the only one.
-pub fn World.host_choice(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
-    let list: Vec<(str, str)> = [("", "Any server")]
-    for x in w.hosts_in_order() { if x.role == .Workers && x.machine.is_empty() && !x.paused { list.push((x.id.clone(), if w.online(x.id) { x.name.clone() } else { "${x.name} (${std.text.lower(w.host_state(x).word())})" })) } }
-    if list.len() > 1 { select(mut h, "composer.host", "host", "Server", list, "") }
-}

@@ -325,20 +325,6 @@ pub fn menu_field(mut h: http.HtmlBuf, label: str) {
     kit.elem(mut h, "span", [("class", "label")], label)
 }
 
-/// The favorites and other models that a search finds, each as a new thread with it.
-pub fn World.palette_models(w: World, mut h: http.HtmlBuf, workspace: str, term: str) {
-    if term.is_empty() { return }
-    let hits: u64 = 0
-    for m in w.menu_models(workspace) {
-        if hits == 5 { return }
-        if !std.text.lower("${m.name} ${m.id}").contains(term) { continue }
-        let url = "/?model="
-        std.url.encode_component(mut url, m.key)
-        kit.button(mut h, "palette.model", "New thread with ${model_label(m)}", "", .Item, .Go(url))
-        hits += 1
-    }
-}
-
 // --- The checker of missions ---
 
 /// A model of `host` that is on, for checking the work of `model`: a favorite of another provider, the default model if

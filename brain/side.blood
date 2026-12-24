@@ -199,7 +199,7 @@ pub fn World.side_lists(w: World, v: SideView) -> SideLists needs { std.sys.Cloc
     let tags = w.pref(.Workspace(v.workspace.clone()), "tags.hide") == "on"
     let groups = w.groups_on(v.workspace)
     w.threads.rows.for_each({ id, t =>
-        if t.workspace == v.workspace && w.is_listed(t) && !v.hides(t) && !(tags && w.is_tagged_away(t)) && !w.is_side_chat(t) {
+        if t.workspace == v.workspace && w.is_listed(t) && !v.hides(t) && !(tags && w.is_tagged_away(t)) {
             let place = place_of_thread(t, v.by_created)
             if t.settled {
                 if t.agent.is_empty() { l.settled.push((id.clone(), std.num.max(t.stand.settled, t.updated))) }
@@ -239,7 +239,6 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     h.raw("<b>Noe</b>")
     if !w.look.stage.is_empty() { kit.elem(mut h, "span", [("class", "stage-mark"), ("translate", "no"), ("title", "This is a test version")], w.look.stage) }
     kit.button(mut h, "palette.open", "Find or open", "search", .Icon, .Show("palette"))
-    kit.button(mut h, "side.new", "New thread", "plus/blue", .Icon, .Go("/"))
     kit.end(mut h)
     kit.div(mut h, "side-top")
     w.side_workspace(mut h, workspace)
@@ -263,8 +262,6 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     kit.open(mut h, "div", [("class", "side-list"), ("id", "side-list")])
     w.phone_workspaces(mut h, session)
     h.raw("<div id=\"side-search-results\" hidden data-ignore-morph></div>")
-    // `web/side.js` writes what was typed and not sent, because only this browser knows it.
-    h.raw("<div id=\"side-drafts\" data-ignore-morph></div>")
     w.side_part(mut h, v, "pinned", "Pinned", "pin/blue", l.pinned, 0)
     h.raw("<div data-entry=\"bots\">")
     w.side_bots(mut h, workspace, v)
@@ -455,9 +452,6 @@ priv fn World.side_folder(w: World, mut h: http.HtmlBuf, v: SideView, p: Project
     if wait > 0 { kit.elem(mut h, "span", [("class", "badge ask num"), ("title", "Questions that wait")], "$wait") }
     else if worst.tone != .Idle { kit.dot(mut h, worst.tone, worst.word) } else if folded && !mine.is_empty() { kit.elem(mut h, "small", [("class", "num")], "${mine.len()}") }
     kit.close(mut h, "a")
-    kit.div(mut h, "side-do")
-    kit.button(mut h, "side.new-in", "New thread in ${p.name}", "plus", .Icon, .Go("/p/${p.id}"))
-    kit.end(mut h)
     kit.end(mut h)
     for member in members {
         if member == p.id { continue }

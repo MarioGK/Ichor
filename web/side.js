@@ -411,9 +411,6 @@
       const away = only.length > 0 && !only.includes(el.dataset.project ?? '')
       if (el.hasAttribute('data-away') !== away) el.toggleAttribute('data-away', away)
     }
-    // A new thread starts in the project that the list shows.
-    const fresh = $('#side [data-c="side.new"]'), to = only.length === 1 ? '/p/' + only[0] : '/'
-    if (fresh && fresh.getAttribute('href') !== to) fresh.setAttribute('href', to)
     const view = $('#side [data-c="side.view"]')
     view?.classList.toggle('on', only.length > 0)
   }
@@ -433,97 +430,6 @@
   }, drafts }
 
   // --- What was typed and not sent ---
-
-  function draftAge(ts) {
-    if (!ts) return 'now'
-    const s = Math.max(0, (Date.now() - ts) / 1000)
-    return s < 60 ? 'now' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`
-  }
-  function drafts() {
-    const box = document.getElementById('side-drafts')
-    if (!box) return
-    const list = []
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i), at = key.match(/^draft::([\w:-]*)$/), text = at && localStorage.getItem(key).trim()
-      // The composer keeps what else belongs to a draft beside it, see `composer.js`.
-      if (!text || key.endsWith(':more') || at[1] === 'link') continue
-      let more = {}
-      try { more = JSON.parse(localStorage.getItem(key + ':more') || '{}') || {} } catch {}
-      // A place can have several drafts, and each further one has an id of its own, see drafts.js.
-      const [slot, id] = at[1].split(':')
-      const projectId = slot.startsWith('pr_') ? slot : (more.fields?.project || '')
-      const projectName = projectId ? (document.querySelector(`#side .side-folder[data-project="${CSS.escape(projectId)}"] .side-place .name`)?.textContent?.trim() || '') : ''
-      const url = (slot.startsWith('gr_') ? '/?group=' + slot : slot ? '/p/' + slot : '/') + (id ? (slot.startsWith('gr_') ? '&' : '?') + 'draft=' + id : '')
-      list.push({
-        key, url, projectId, projectName,
-        branch: more.fields?.base_branch || '',
-        age: draftAge(more.updatedAt),
-        text: (noe.composer?.plain(text) ?? text).split('\n')[0].slice(0, 80),
-      })
-    }
-    list.sort((a, b) => a.key.localeCompare(b.key))
-    const now = JSON.stringify(list)
-    if (box.dataset.shown === now) return
-    box.dataset.shown = now
-    box.replaceChildren(...(list.length ? [title()] : []), ...list.map(d => {
-      const line = document.createElement('div'), link = document.createElement('a'), lines = document.createElement('span'), name = document.createElement('span'), meta = document.createElement('small'), away = document.createElement('div'), drop = document.createElement('button')
-      line.className = 'side-line side-draft-row'
-      line.dataset.draftKey = d.key
-      if (d.projectId) line.dataset.draftProject = d.projectId
-      if (d.branch) line.dataset.draftBranch = d.branch
-      link.className = 'row'
-      link.href = d.url
-      link.draggable = false
-      link.dataset.c = 'side.draft'
-      lines.className = 'grow'
-      name.className = 'name'
-      name.textContent = d.text
-      meta.className = 'muted small draft-meta'
-      meta.textContent = [d.projectName || 'No project', d.age].filter(Boolean).join(' · ')
-      lines.append(name, ' ', meta)
-      link.append(lines)
-      const discard = () => noe.drafts.discard(d).then(bring => { drafts(); toast('Draft discarded.', 'Undo', () => bring().then(drafts)) })
-      away.className = 'side-do'
-      drop.type = 'button'
-      drop.className = 'btn ghost icon'
-      drop.dataset.c = 'side.drop-draft'
-      drop.title = 'Discard this draft'
-      drop.setAttribute('aria-label', 'Discard this draft')
-      drop.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>'
-      drop.onclick = discard
-      line.addEventListener('contextmenu', e => {
-        e.preventDefault()
-        e.stopPropagation()
-        const menu = document.getElementById('context-menu')
-        if (!menu) return
-        menu.replaceChildren()
-        const addBtn = (ctrl, label, fn) => {
-          const b = document.createElement('button')
-          b.type = 'button'
-          b.className = 'btn item'
-          b.dataset.c = ctrl
-          b.textContent = label
-          b.onclick = () => { menu.hidePopover(); fn() }
-          menu.append(b)
-        }
-        if (d.branch) addBtn('draft.copy-branch', 'Copy branch', () => noe.copyText(d.branch))
-        if (d.projectId) addBtn('draft.project', 'Project settings', () => noe.visit('/p/' + d.projectId))
-        addBtn('draft.discard', 'Discard draft', discard)
-        menu.showPopover()
-        menu.style.left = Math.min(e.clientX, innerWidth - menu.offsetWidth - 8) + 'px'
-        menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 8) + 'px'
-      })
-      away.append(drop)
-      line.append(link, away)
-      return line
-    }))
-  }
-  function title() {
-    const el = document.createElement('div')
-    el.className = 'side-title'
-    el.innerHTML = '<span>Drafts</span>'
-    return el
-  }
 
   // A dialog of a menu opens with its `data-init`, and that runs again only when it is new on the element.
   document.addEventListener('toggle', e => {
@@ -825,10 +731,9 @@
   // --- Start ---
 
   new MutationObserver(paint).observe(side(), { childList: true, subtree: true, attributeFilter: ['class', 'data-thread', 'data-project', 'data-last'] })
-  addEventListener('input', e => { if (e.target.closest?.('#composer')) setTimeout(() => { drafts(); paint() }) })
-  document.addEventListener('sent', () => setTimeout(() => { drafts(); paint() }), true)
-  addEventListener('noe-page', () => { drafts(); paint() })
-  addEventListener('storage', () => { drafts(); paint() })
-  drafts()
+  addEventListener('input', e => { if (e.target.closest?.('#composer')) setTimeout(paint) })
+  document.addEventListener('sent', () => setTimeout(paint), true)
+  addEventListener('noe-page', paint)
+  addEventListener('storage', paint)
   paint()
 })()

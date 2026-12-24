@@ -122,8 +122,6 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open("${w.origin}/t/th_sail?panel=details")?
     b.click_for("details.server", .Page("/settings/servers"))?
     b.open("${w.origin}/t/th_sail?panel=details")?
-    b.click_for("details.side-chat", .Page("/t/th_sail_side"))?
-    b.open("${w.origin}/t/th_sail?panel=details")?
     b.see("Work server", "#details")?
     b.press("Control+Shift+b")?
     b.wait_for("the same keys close it", "![...document.querySelectorAll('#details')].some(e => e.checkVisibility())")?
@@ -409,30 +407,6 @@ pub fn outlook_places(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.open("${w.origin}/settings/threads")?
     b.choose("chat.begin", "place")?
     b.proves("t3.threads.read.open-position")
-
-    b.step("Home begins where somebody worked last, and helps when there is no project")?
-    b.open("${w.origin}/p")?
-    b.pick("project.open", "Orchard", .Page("/p/pr_"))?
-    b.fill("composer.text", "Say yes")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    // It can have failed already, because there is nothing at the address of this project.
-    b.wait_for("nothing works there any more", "(document.querySelector('[data-c=\"thread.stop\"]')?.click(), !document.querySelector('[data-c=\"thread.stop\"]'))")?
-    b.open(w.origin)?
-    b.wait_for("Home has the last project", "document.querySelector('[data-c=\"composer.project\"]').selectedOptions[0].text === 'Orchard'")?
-    b.open("${w.origin}/settings/workspaces")?
-    b.click_for("workspaces.new", .Text("Create workspace"))?
-    b.fill("workspace-new.name", "Empty shed")?
-    b.click_for("workspace-new.save", .Page("/settings/accounts"))?
-    b.see("Empty shed", "side.workspace")?
-    b.open(w.origin)?
-    b.see("What should we work on?")?
-    b.look("sidebar-first-home")?
-    b.click("home.no-project")?
-    b.wait_for("the field waits for words", "document.activeElement.closest('#composer')")?
-    b.click_for("home.add-project", .Page("/p"))?
-    b.click_for("side.workspace", .Text("Main"))?
-    b.pick("workspace.open", "Main", .Any)?
-    b.proves("t3.threads.home.page")
 }
 
 pub fn outlook_triage(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {

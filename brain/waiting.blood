@@ -369,23 +369,6 @@ pub fn World.thread_settings(w: World, q: Req) -> Page {
     kit.elem(mut h, "small", [], "Ctrl and Enter does the other one.")
     kit.close(mut h, "label")
     kit.input(mut h, "thread-settings", kit.field(s.quiet_days, "days", "Settle quiet threads after days", "0 leaves them open. An answer that you have not read keeps its thread open.", "number", "", true))
-    kit.open(mut h, "label", [("class", "field")])
-    kit.elem(mut h, "span", [("class", "label")], "Open subagents and side chats in")
-    select(mut h, "thread-settings.side-target", "side_target", "Open subagents and side chats in", [("panel", "Right panel"), ("main", "Main view")], w.side_open_target(q.user))
-    kit.elem(mut h, "small", [], "Ctrl or Cmd and click, or the middle button, opens in the other view.")
-    kit.close(mut h, "label")
-    kit.open(mut h, "label", [("class", "field")])
-    kit.elem(mut h, "span", [("class", "label")], "Proactive panels")
-    select(mut h, "thread-settings.proactive", "proactive", "Proactive panels", [("off", "Off"), ("on", "Open subagents panel when a new subagent starts")], if w.proactive_panels(q.user) { "on" } else { "off" })
-    kit.close(mut h, "label")
-    kit.open(mut h, "label", [("class", "field")])
-    kit.elem(mut h, "span", [("class", "label")], "Default workspace for new threads")
-    select(mut h, "thread-settings.workspace-mode", "workspace_mode", "Default workspace for new threads", [("worktree", "New worktree"), ("local", "Local checkout")], w.pref_or(.Workspace(q.workspace.clone()), "threads.workspace-mode", "worktree"))
-    kit.close(mut h, "label")
-    kit.open(mut h, "label", [("class", "field")])
-    kit.elem(mut h, "span", [("class", "label")], "New worktrees start from origin")
-    select(mut h, "thread-settings.from-origin", "from_origin", "New worktrees start from origin", [("on", "Yes, start from origin"), ("off", "Use local branch")], w.pref_or(.Workspace(q.workspace.clone()), "threads.from-origin", "on"))
-    kit.close(mut h, "label")
     kit.form_end(mut h, "thread-settings", "Save")
     kit.end(mut h)
     w.pull_settings(mut h, q.workspace)
@@ -410,12 +393,6 @@ pub fn World.thread_settings_act(mut w: World, q: Req) -> Reply needs { Change }
     s.enter_steers = q.field("enter") == "steer"
     s.quiet_days = days
     w.settings.put(move s)
-    let target = if q.field("side_target") == "main" { "main" } else { "panel" }
-    w.set_pref(.Person(q.user.clone()), "views.side-target", target)
-    let proactive = if q.field("proactive") == "on" { "on" } else { "off" }
-    w.set_pref(.Person(q.user.clone()), "views.proactive", proactive)
-    w.set_pref(.Workspace(q.workspace.clone()), "threads.workspace-mode", if q.field("workspace_mode") == "local" { "local" } else { "worktree" })
-    w.set_pref(.Workspace(q.workspace.clone()), "threads.from-origin", if q.field("from_origin") == "off" { "off" } else { "on" })
     w.quiet_at = 0
     .Say("Settings saved.")
 }

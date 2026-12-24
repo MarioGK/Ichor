@@ -59,10 +59,8 @@ pub fn going_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Finding and citing")
     let find = try going_find(mut b, w)
     b.end_feature(move find)
-
-    b.feature("New threads")
-    let new = try going_new(mut b, w, project)
-    b.end_feature(move new)
+    // The numbers, back and forward, and next and previous were seen in the steps before.
+    b.proves("t3.threads.navigation.shortcuts")
 
     b.feature("The palette")
     let palette = try going_palette(mut b, w, project)
@@ -246,34 +244,6 @@ priv fn going_find(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.keys.cite")
 }
 
-priv fn going_new(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {
-    b.step("New threads by key: here, in a chosen project, and without one")?
-    b.open("${w.origin}$project")?
-    b.press("Control+Alt+n")?
-    b.see("What should happen?", "#main")?
-    b.press("Control+Shift+n")?
-    b.see("New thread in…", "#matches")?
-    b.see("No project", "palette.new-in")?
-    b.fill("palette.search", "harb")?
-    b.gone("No project", "#matches")?
-    b.pick("palette.new-in", "Harbor map", .Page(project.clone()))?
-    b.wait_for("ready to write", "document.activeElement.dataset.c === 'composer.text'")?
-    b.fill("composer.text", "Chart the pier")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    b.click_for("thread.stop", .Sends("/stop"))?
-    // A thread of a project leads to a new one in the same project.
-    b.press("Control+Shift+o")?
-    at_page(mut b, project)?
-    b.press("Control+k")?
-    b.fill("palette.search", "new thread in harbor")?
-    b.pick("palette.new-in", "New thread in Harbor map", .Any)?
-    at_page(mut b, project)?
-    b.proves("t3.keys.new-thread")
-    // The numbers, back and forward, and next and previous were seen in the steps before.
-    b.proves("t3.threads.navigation.shortcuts")
-    b.proves("t3.threads.palette.new-thread-in")
-}
-
 priv fn going_palette(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {
     b.step("The palette: the last places first, signs, lists inside, numbers, and a new tab")?
     b.open("${w.origin}/t/th_talk_02")?
@@ -281,7 +251,6 @@ priv fn going_palette(mut b: Browser, w: World, project: str) needs { Drive } fa
     b.wait_for("the places of this person come first, without the open one", "(a => a.length === 12 && !a.some(e => e.getAttribute('href') === location.pathname) && document.querySelectorAll('#matches .item')[12].dataset.command)([...document.querySelectorAll('#matches .item')].slice(0, 12).filter(e => /^palette[.](thread|project)$/.test(e.dataset.c)))")?
     b.click("palette.scope")?
     b.wait_for("only actions", "document.querySelector('[data-c=\"palette.search\"]').value === '>' && [...document.querySelectorAll('#matches .item')].every(e => e.dataset.command)")?
-    b.see("Ctrl+Shift+O", "#matches")?
     b.fill("palette.search", "@")?
     b.wait_for("only projects", "(a => a.length === 1 && a[0].dataset.c === 'palette.project')([...document.querySelectorAll('#matches .item')])")?
     b.fill("palette.search", "#talk 1")?

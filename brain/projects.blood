@@ -72,23 +72,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     h.safe(w.draw_clone(id))
     if !p.folder.is_empty() && !w.is_cloning(id) { kit.elem(mut h, "i", [("hidden", ""), ("data-init", "@post('/p/$id/facts')")], "") }
-    if !p.archived { h.safe(w.draw_strip(id)) }
-    if !p.archived {
-        kit.div(mut h, "line draft-hero")
-        kit.elem(mut h, "h2", [("class", "greet")], "What should we build in")
-        kit.open(mut h, "select", [("class", "quiet draft-hero-select"), ("data-c", "new.project-switch"), ("aria-label", "Switch project"), ("data-on:change", "el.value ? noe.visit('/p/' + el.value) : noe.visit('/')")])
-        kit.elem(mut h, "option", [("value", "")], "No project")
-        for key in w.project_order(w.side_view(p.workspace, q.session), Map.new()) {
-            let .Some(other) = w.projects.find(key) else { continue }
-            let attrs: Vec<(str, str)> = [("value", other.id.clone())]
-            if other.id == p.id { attrs.push(("selected", "")) }
-            kit.elem(mut h, "option", attrs, other.name)
-        }
-        kit.close(mut h, "select")
-        kit.elem(mut h, "h2", [("class", "greet")], "?")
-        kit.end(mut h)
-        w.compose(mut h, q, "", "/t", id)
-    } else { kit.badge(mut h, .Idle, "Archived") }
+    if !p.archived { h.safe(w.draw_strip(id)) } else { kit.badge(mut h, .Idle, "Archived") }
     cost_line(mut h, w.cost_sum("", "", id))
     if !p.archived { w.project_instructions(mut h, id, q.asked("words") == "template") }
     for settled in [false, true] {
@@ -103,9 +87,6 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     w.ops_group_field(mut h, .Project(id.clone()), true)
     menu_field(mut h, "Continue interrupted turns after restart")
     select(mut h, "project.resume", "resume", "Continue interrupted turns after restart", [("", "Use the server setting"), ("on", "Always"), ("off", "Never")], w.pref(.Project(id.clone()), "go-on"))
-    kit.close(mut h, "label")
-    menu_field(mut h, "Default workspace")
-    select(mut h, "project.workspace-mode", "workspace_mode", "Default workspace", [("", "As in Settings, Threads"), ("worktree", "New worktree"), ("local", "Local checkout")], w.pref(.Project(id.clone()), "project.workspace-mode"))
     kit.close(mut h, "label")
     menu_field(mut h, "Default model")
     w.model_menu(mut h, ModelMenu { control: "project.model", workspace: p.workspace.clone(), chosen: (w.project_pick(id) ?? ModelPick {}).key, none: "Last used model", missing: true, project: id.clone() })
@@ -182,7 +163,6 @@ pub fn World.project_act(mut w: World, q: Req, basic: bool = false) -> Reply nee
         p.setup = f.setup.clone()
         if !basic && !id.is_empty() {
             w.ops_group_choice(.Project(p.id.clone()), q)
-            w.set_pref(.Project(p.id.clone()), "project.workspace-mode", match q.field("workspace_mode") { "worktree" | "local" => q.field("workspace_mode"), _ => "" })
             if (w.project_pick(id) ?? ModelPick {}).key != q.field("model") {
                 w.keep_default_pick(.Project(id.clone()), p.workspace, ModelPick { key: q.field("model") })
             }

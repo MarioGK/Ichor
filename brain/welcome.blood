@@ -19,19 +19,29 @@ priv fn vendor_package(id: str) -> str {
     }
 }
 
+/// The single bot chat thread of a workspace, if one has been created yet.
+pub fn World.workspace_chat(w: World, workspace: str) -> Option<str> {
+    for b in w.bots.rows.values() {
+        if !b.archived && b.workspace == workspace && !b.main.is_empty() && w.threads.has(b.main) {
+            return .Some(b.main.clone())
+        }
+    }
+    .None
+}
+
 /// True on a fresh installation before onboarding was finished or skipped.
 pub fn World.needs_welcome(w: World) -> bool {
     w.pref(.Host("noe"), ONBOARD_PREF).is_empty() && w.threads.len() == 0
 }
 
-/// Compact welcome prompt shown on Home on a fresh installation without blocking the composer.
+/// Compact welcome prompt shown on Home on a fresh installation.
 pub fn World.home_welcome_banner(w: World, mut h: http.HtmlBuf) {
     if !w.needs_welcome() { return }
     kit.div(mut h, "card welcome-banner")
     kit.div(mut h, "line")
     kit.div(mut h, "grow")
     kit.elem(mut h, "b", [], "Welcome to Noe")
-    kit.say(mut h, "muted small", "Set up your agents, import old CLI conversations, and connect your phone.")
+    kit.say(mut h, "muted small", "Set up your agents, create your first workspace with its repositories, and import old conversations.")
     kit.end(mut h)
     kit.button(mut h, "home.welcome", "Open welcome guide", "spark/blue", .Main, .Go("/welcome"))
     kit.button(mut h, "home.welcome-dismiss", "Skip", "", .Ghost, .Post("/welcome/skip"))
@@ -83,6 +93,7 @@ pub fn World.welcome_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     h.raw("<div class=\"scroll\"><div class=\"wrap work stack\">")
     h.safe(w.draw_empty_machine())
     h.safe(w.draw_welcome_agents(q.workspace, focus))
+    w.draw_welcome_workspace(mut h, q.workspace)
     w.draw_import_card(mut h, q.workspace)
     w.draw_welcome_phone(mut h)
     h.safe(w.draw_welcome_footer(q.workspace))
@@ -208,11 +219,54 @@ pub fn World.draw_welcome_agents(w: World, workspace: str, focus: str) -> http.S
     h.finish()
 }
 
-/// Step 2 (and Projects page): Scan & import CLI projects and conversations.
+/// Step 2: Create the first workspace with its repositories and its single bot chat.
+priv fn World.draw_welcome_workspace(w: World, mut h: http.HtmlBuf, workspace: str) {
+    let ws_name = w.workspace_name(workspace)
+    let repos: Vec<Project> = []
+    for p in w.projects.rows.values() {
+        if !p.archived && p.workspace == workspace { repos.push(p.clone()) }
+    }
+    let chat = w.workspace_chat(workspace)
+    kit.card(mut h, "2. Create your first workspace", "A workspace groups one or more repositories with one God and one endless chat.")
+    if !repos.is_empty() || chat.is_some() {
+        kit.div(mut h, "line")
+        kit.div(mut h, "grow")
+        kit.elem(mut h, "b", [], ws_name)
+        let repo_names = repos.map { r => r.name.clone() }
+        if !repo_names.is_empty() {
+            kit.say(mut h, "muted small", "Repositories: ${std.text.join(repo_names, ", ")}")
+        }
+        kit.end(mut h)
+        if chat is .Some(tid) {
+            kit.button(mut h, "welcome.open-chat", "Open workspace chat", "chat/blue", .Main, .Go("/t/$tid"))
+        }
+        kit.end(mut h)
+    }
+    kit.open(mut h, "form", [("class", "stack"), ("data-on:submit__prevent", "@post('/welcome/workspace', {contentType: 'form'})")])
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Workspace name")
+    kit.open(mut h, "input", [("type", "text"), ("name", "name"), ("data-c", "welcome.ws-name"), ("placeholder", "For example Bryta or TerraScale"), ("required", ""), ("maxlength", "60"), ("autocomplete", "off")])
+    kit.close(mut h, "label")
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Repositories (one Git address per line)")
+    kit.elem(mut h, "textarea", [("name", "repos"), ("data-c", "welcome.ws-repos"), ("rows", "3"), ("placeholder", "https://github.com/org/app\nhttps://github.com/org/api")], "")
+    kit.close(mut h, "label")
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Base branch")
+    kit.open(mut h, "input", [("type", "text"), ("name", "base"), ("data-c", "welcome.ws-base"), ("value", "main"), ("maxlength", "60"), ("autocomplete", "off")])
+    kit.close(mut h, "label")
+    kit.div(mut h, "line")
+    kit.button(mut h, "welcome.ws-create", "Create workspace", "plus", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+}
+
+/// Step 3 (and Projects page): Scan & import CLI projects and conversations.
 pub fn World.draw_import_card(w: World, mut h: http.HtmlBuf, workspace: str) needs { std.sys.Clock } {
     let ws = workspace_key(workspace)
     let saved_root = w.pref(.Workspace(workspace.clone()), IMPORT_ROOT_PREF)
-    kit.card(mut h, "2. Import projects and conversations", "Scan Claude Code and Codex sessions on your worker server (last 30 days). Repositories with at least 3 recent conversations are preselected.")
+    kit.card(mut h, "3. Import old conversations", "Scan Claude Code and Codex sessions on your worker server (last 30 days). Repositories with at least 3 recent conversations are preselected.")
     kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/welcome/import/scan', {contentType: 'form'})")])
     kit.open(mut h, "input", [
         ("type", "text"), ("name", "root"), ("data-c", "import.root"), ("class", "grow mono"),
@@ -287,10 +341,10 @@ pub fn World.draw_import_box(w: World, workspace: str) -> http.SafeHtml needs { 
     h.finish()
 }
 
-/// Step 3: Connect your phone (QR code + Add to Home Screen + one-time pairing code).
+/// Step 4: Connect your phone (QR code + Add to Home Screen + one-time pairing code).
 priv fn World.draw_welcome_phone(w: World, mut h: http.HtmlBuf) {
     let addr = w.usual_address()
-    kit.card(mut h, "3. Connect your phone", "Scan this QR code on your phone to open Noe, then choose Add to Home Screen. Or create a one-time pairing code to sign your phone in directly.")
+    kit.card(mut h, "4. Connect your phone", "Scan this QR code on your phone to open Noe, then choose Add to Home Screen. Or create a one-time pairing code to sign your phone in directly.")
     kit.div(mut h, "line")
     kit.open(mut h, "div", [("class", "qr"), ("role", "img"), ("aria-label", "Open Noe on your phone"), ("data-qr", addr.clone())])
     kit.end(mut h)
@@ -330,13 +384,14 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
             if !w.has_ready_agent(q.workspace) { return .Say("Set up at least one agent first, or choose Start without an agent.") }
             w.set_pref(.Host("noe"), ONBOARD_PREF, "${now()}")
             w.set_pref(.Host("noe"), WELCOME_QUEUE, "")
-            .Go("/")
+            match w.workspace_chat(q.workspace) { .Some(tid) => .Go("/t/$tid"), .None => .Go("/") }
         }
         "skip" => {
             w.set_pref(.Host("noe"), ONBOARD_PREF, "${now()}")
             w.set_pref(.Host("noe"), WELCOME_QUEUE, "")
-            .Go("/")
+            match w.workspace_chat(q.workspace) { .Some(tid) => .Go("/t/$tid"), .None => .Go("/") }
         }
+        "workspace" => w.welcome_create_workspace(q)
         "pair" => {
             if !w.policy.connect_enabled() { return .Say("${w.policy.organization} has disabled pairing.") }
             let code = w.add_pairing(Pairing {
@@ -410,6 +465,51 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
         "import" => w.import_act(q)
         _ => .Missing
     }
+}
+
+priv fn World.welcome_create_workspace(mut w: World, q: Req) -> Reply needs { Change } {
+    let name = short(one_line(q.field("name").trim()), 60)
+    if name.is_empty() { return .Say("Enter a name for the workspace.") }
+    let base = q.field("base").trim()
+    if base.is_empty() { base = "main" }
+    // Replace the default unnamed "Main" workspace when it is empty, otherwise create a new workspace.
+    let target_ws = q.workspace.clone()
+    let has_repos = w.projects.rows.values().any({ p => p.workspace == target_ws && !p.archived })
+    let has_bots = w.bots.rows.values().any({ b => b.workspace == target_ws && !b.archived })
+    if target_ws.is_empty() && w.workspace_doc("").name.is_empty() && !has_repos && !has_bots {
+        w.edit_workspace("", { mut doc => doc.name = name.clone() })
+    } else {
+        target_ws = new_id("ws")
+        w.workspaces.put(Workspace { id: target_ws.clone(), name: name.clone(), created: now() })
+        w.give_pools()
+        let _ = w.sessions.edit(q.session, { mut s => s.workspace = target_ws.clone() })
+    }
+    let added_repos: u64 = 0
+    for raw_line in q.field("repos").lines() {
+        let url = raw_line.trim()
+        if url.is_empty() { continue }
+        let repo_name = short(one_line(repo_short_name(url)), 60)
+        let pid = new_id("pr")
+        w.projects.put(Project { id: pid, workspace: target_ws.clone(), name: repo_name, url: url.clone(), base: base.clone(), created: now() })
+        added_repos += 1
+    }
+    // Create the workspace's single bot and its one endless chat thread.
+    if w.workspace_chat(target_ws).is_none() {
+        let (provider, model) = w.default_model(target_ws)
+        let bot_id = new_id("bo")
+        let bot_host = w.host_for_bot(bot_id, target_ws, provider, "") ?? ""
+        let bot = Bot {
+            id: bot_id.clone(), workspace: target_ws.clone(), name: name.clone(),
+            purpose: "Workspace God for $name", provider, model, host: bot_host, created: now(),
+        }
+        w.bots.put(bot.clone())
+        let chat_id = w.create_thread(NewThread { title: name.clone(), workspace: target_ws.clone(), bot: bot_id.clone() })
+        let _ = w.bots.edit(bot_id, { mut b => b.main = chat_id.clone() })
+        w.touch("bots")
+    }
+    w.touch("side")
+    w.touch("welcome:${workspace_key(target_ws)}")
+    .Leave("/welcome")
 }
 
 priv fn World.import_act(mut w: World, q: Req) -> Reply needs { Change } {

@@ -1,4 +1,4 @@
-/// Side chats, guests, frozen shares, links, copy/export, search, welcome, import and thread options.
+/// Guests, frozen shares, links, copy/export, search, welcome, import and thread options.
 namespace journey
 
 @derive(std.Json)
@@ -64,7 +64,6 @@ pub fn views_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th2/stop", "", 204)?
 
     shares_and_guests_steps(mut b, mut w, th1, th2)?
-    side_chats_and_split_steps(mut b, mut w, th1, th2)?
     views_copy_and_links_steps(mut b, mut w)?
     views_search_and_new_thread_steps(mut b, mut w)?
     views_mobile_and_links_steps(mut b, mut w)?
@@ -101,189 +100,6 @@ priv fn views_model_in_composer(mut b: Browser, w: World) -> str needs { Drive }
         std.sys.Clock.sleep(std.time.millis(500))
     }
     candidates[0].clone()
-}
-
-priv fn side_chats_and_split_steps(mut b: Browser, mut w: World, th1: str, th2: str) needs { Drive } fails { Fault } {
-    b.step("Start side chats with /side and /btw without disturbing the main thread")?
-    b.open("${w.origin}/t/$th1")?
-    b.fill("composer.text", "/side Quick side check alpha")?
-    b.press("Enter")?
-    b.wait_for("side chat opened in right panel", "location.search.includes('panel=thread') && !!document.getElementById('side-pane')")?
-    let side1 = decoded<str>(b.ask("document.getElementById('side-pane').dataset.sideThread")?)?
-    if !side1.starts_with("th_") { fail Fault.Wrong("missing side chat id: $side1") }
-    b.see("Quick side check alpha", "#side-turns")?
-    b.gone("Quick side check alpha", "#turns")?
-    b.gone("Quick side check alpha", "#side")?
-    b.see("Context from", "#side-pane")?
-    b.look("views-side-chat")?
-    // Stop side1's queued turn while servers are paused.
-    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$side1/stop", "", 204)?
-
-    // Cannot start a side chat from a side chat.
-    let nested = views_status(w, by_cookie(w.cookie), .Post, "/t/$side1/side", "", 200)?
-    if !nested.text.contains("cannot start another side chat") { fail Fault.Wrong("nested side chat was not refused: ${nested.text}") }
-
-    // /btw starts another side chat cleanly.
-    b.fill("composer.text", "/btw Second side note")?
-    b.press("Enter")?
-    b.wait_for("second side chat opened", "document.getElementById('side-pane')?.dataset.sideThread && document.getElementById('side-pane').dataset.sideThread !== ${quoted(side1)}")?
-    let side2 = decoded<str>(b.ask("document.getElementById('side-pane').dataset.sideThread")?)?
-    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$side2/stop", "", 204)?
-    b.proves("t3.threads.side-chat.start")
-
-    b.step("Add a side chat back into the main composer as a thread chip")?
-    b.click_for("side-chat.add", .Text("Second side note"))?
-    b.wait_for("thread chip inserted in main composer", "!!document.querySelector('#composer .chp[data-kind=\"thread\"][data-value=${quoted(side2)}]')")?
-    b.proves("t3.threads.side-chat.add-to-chat")
-
-    b.step("Close an unused side chat to delete it, list used ones, promote, Ctrl+click, and test setting")?
-    // Create an unused side chat from the thread menu and close it -> deleted automatically.
-    b.click_for("thread.menu", .Text("Start side chat"))?
-    b.click_for("thread.side-chat", .Any)?
-    b.wait_for("unused side chat opened", "document.getElementById('side-pane')?.dataset.sideThread && document.getElementById('side-pane').dataset.sideThread !== ${quoted(side2)}")?
-    let unused_id = decoded<str>(b.ask("document.getElementById('side-pane').dataset.sideThread")?)?
-    b.click_for("side-thread.close", .Page("panel=off"))?
-    // Confirm the unused side chat was deleted (404).
-    let _ = views_status(w, by_cookie(w.cookie), .Get, "/t/$unused_id", "", 404)?
-
-    // Related threads shows the two used side chats; normal click opens in right panel.
-    b.click_for("thread.menu", .Text("Related threads"))?
-    b.click_for("thread.related", .Text("Side chats"))?
-    b.see("Quick side check alpha", "#lineage")?
-    b.see("Second side note", "#lineage")?
-    b.pick("side-chat.open", "Quick side check alpha", .Page("panel=thread"))?
-    // Switch panel tab to Files and back to Beside (opens newest side chat side2).
-    b.click_for("panel.files", .Page("panel=files"))?
-    b.click_for("panel.beside", .Page("panel=thread"))?
-    // Promote side chat to main view, then click parent link back.
-    b.click_for("side-thread.promote", .Page("/t/$side2"))?
-    b.click_for("thread.menu", .Text("Related threads"))?
-    b.click_for("thread.related", .Text("Context from"))?
-    b.click_for("lineage.open", .Page("/t/$th1"))?
-
-    // Delete side2 via the side panel delete button.
-    b.click_for("thread.menu", .Text("Related threads"))?
-    b.click_for("thread.related", .Text("Second side note"))?
-    b.pick("side-chat.open", "Second side note", .Page("panel=thread"))?
-    b.click_and_answer("side-chat.delete", true, .Page("panel=off"))?
-    let _ = views_status(w, by_cookie(w.cookie), .Get, "/t/$side2", "", 404)?
-
-    // Ctrl+click on a side chat link opens it directly in the main view.
-    b.click_for("thread.menu", .Text("Related threads"))?
-    b.click_for("thread.related", .Text("Quick side check alpha"))?
-    let _ = b.ask("(() => { const a = [...document.querySelectorAll('#lineage [data-c=\"side-chat.open\"]')].find(e => e.textContent.includes('Quick side check alpha')); a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })); })()")?
-    b.wait_for("ctrl+click opened in main view", "location.pathname === '/t/$side1'")?
-
-    // Change setting "Open subagents and side chats in" to Main view and verify plain click opens in main view.
-    open_settings(mut b, "threads", "/settings/threads")?
-    b.choose("thread-settings.side-target", "main")?
-    b.click_for("thread-settings.save", .Text("Settings saved."))?
-    b.open("${w.origin}/t/$th1")?
-    b.click_for("thread.menu", .Text("Related threads"))?
-    b.click_for("thread.related", .Text("Quick side check alpha"))?
-    b.pick("side-chat.open", "Quick side check alpha", .Page("/t/$side1"))?
-    // Switch setting back to Right panel.
-    open_settings(mut b, "threads", "/settings/threads")?
-    b.choose("thread-settings.side-target", "panel")?
-    b.click_for("thread-settings.save", .Text("Settings saved."))?
-    b.proves("t3.threads.split.right-panel")
-
-    // Reopen closed panel tab with Ctrl+Shift+T (view.reopenClosed).
-    b.step("Reopen closed right-panel tabs with Ctrl+Shift+T")?
-    b.open("${w.origin}/t/$th1?panel=files")?
-    b.wait_for("files panel open", "document.querySelector('#panel [data-c=\"panel.files\"][aria-current=page]')")?
-    b.click_for("panel.toggle", .Page("panel=off"))?
-    let _ = b.ask("noe.run('view.reopenClosed')")?
-    b.wait_for("files panel reopened", "document.querySelector('#panel [data-c=\"panel.files\"][aria-current=page]')")?
-    let _ = b.ask("noe.run('rightPanel.close')")?
-    b.wait_for("panel closed by command", "location.search.includes('panel=off')")?
-    b.proves("t3.threads.split.reopen-closed")
-
-    // Proactive panels: off by default, opens Subagents automatically when turned on, stays closed once dismissed.
-    b.step("Proactive panels open Subagents only when turned on and stay closed when dismissed")?
-    b.open("${w.origin}/t/$th1?panel=off")?
-    b.wait_for("proactive off by default", "document.body.dataset.proactive === 'off'")?
-    b.click_for("thread.menu", .Text("New subagent"))?
-    b.click_for("thread.child", .Text("Task"))?
-    b.fill("child.text", "Check status one")?
-    b.click_for("child.save", .Page("/t/th_"))?
-    b.open("${w.origin}/t/$th1?panel=off")?
-    b.wait_for("panel stays closed when proactive is off", "document.getElementById('panel').hidden")?
-
-    open_settings(mut b, "threads", "/settings/threads")?
-    b.choose("thread-settings.proactive", "on")?
-    b.click_for("thread-settings.save", .Text("Settings saved."))?
-    b.open("${w.origin}/t/$th1?panel=off")?
-    b.wait_for("subagents panel opened proactively", "document.querySelector('#panel [data-c=\"panel.subagents\"][aria-current=page]')")?
-    // Close the panel and verify it stays closed for the same subagent.
-    b.click_for("panel.toggle", .Page("panel=off"))?
-    b.wait_for("panel stayed closed", "document.getElementById('panel').hidden")?
-    // Stop the subagent and restore proactive off.
-    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/stop-team", "", 204)?
-    open_settings(mut b, "threads", "/settings/threads")?
-    b.choose("thread-settings.proactive", "off")?
-    b.click_for("thread-settings.save", .Text("Settings saved."))?
-    b.proves("t3.threads.split.proactive")
-
-    // Archiving a parent thread archives its side chats too, and unarchiving brings them back.
-    b.step("Archiving a parent thread archives its side chats too")?
-    let _ = views_status(w, by_cookie(w.cookie), .Post, "/threads/archive", "thread=$th1", 200)?
-    let arch_side = views_status(w, by_cookie(w.cookie), .Post, "/t/$side1/say", "text=blocked", 200)?
-    if !arch_side.text.contains("archived") { fail Fault.Wrong("side chat was not archived with parent: ${arch_side.text}") }
-    let _ = views_status(w, by_cookie(w.cookie), .Post, "/threads/unarchive", "thread=$th1", 200)?
-    b.proves("t3.threads.side-chat.list-lifecycle")
-
-    // Pop-out window (closest web form: ?popout=1 without sidebar + return button).
-    b.step("Open thread in its own window view without sidebar")?
-    b.open("${w.origin}/t/$th1?popout=1")?
-    b.wait_for("popout hides sidebar", "!document.getElementById('side') && document.querySelector('.popout-shell')")?
-    b.click_for("popout.return", .Page("/t/$th1"))?
-    b.wait_for("full view restores sidebar", "!!document.getElementById('side')")?
-
-    // Selection toolbar & live side chat context with a real low-tier model.
-    let model = views_model(w)
-    if !model.is_empty() {
-        b.step("Select text in an assistant answer to cite or ask in a side chat, with main-thread context")?
-        // Resume servers for a quick real turn.
-        open_settings(mut b, "servers", "/settings/servers")?
-        b.pick("fleet.pause", "Resume", .Text("Pause"))?
-        b.pick("fleet.pause", "Resume", .Gone("Resume"))?
-
-        let saved_patience = b.patience_ms
-        b.patience_ms = 60_000
-        b.open("${w.origin}/t/$th1")?
-        let live_model = views_model_in_composer(mut b, w)?
-        b.choose("composer.model", live_model)?
-        b.fill("composer.text", "Reply with only this exact code word and nothing else: MARBLE_TOWER_99")?
-        b.press("Enter")?
-        b.wait_for("model replied with code word", "[...document.querySelectorAll('#main article.it:not(.live)')].some(e => e.innerText.includes('MARBLE_TOWER_99'))")?
-
-        // Select text in #main article.it -> Cite inserts quote chip, Ask in side chat opens side chat with quote.
-        let _ = b.ask("(() => { const el = [...document.querySelectorAll('#main article.it:not(.live)')].pop(); const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new Event('selectionchange')); })()")?
-        b.wait_for("selection toolbar shown", "!document.getElementById('sel-toolbar')?.hidden")?
-        b.click_for("selection.cite", .Text("MARBLE_TOWER_99"))?
-        b.wait_for("quote chip added", "!!document.querySelector('#composer .chp[data-kind=\"cite\"]')")?
-        b.press("Escape")?
-
-        let _ = b.ask("(() => { const el = [...document.querySelectorAll('#main article.it:not(.live)')].pop(); const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.dispatchEvent(new Event('selectionchange')); })()")?
-        b.wait_for("selection toolbar shown again", "!document.getElementById('sel-toolbar')?.hidden")?
-        b.click_for("selection.side-chat", .Page("panel=thread"))?
-        b.wait_for("side chat prefilled with quote", "document.querySelector('#side-composer textarea')?.value.includes('MARBLE_TOWER_99')")?
-        b.proves("t3.threads.side-chat.selection")
-
-        // Send a question in the side chat and confirm it answers with main-thread context.
-        b.fill("side-chat.text", "What exact code word did I ask for in the main thread? Reply with only that code word.")?
-        b.click_for("side-chat.send", .Any)?
-        b.wait_for("side chat answered with context", "[...document.querySelectorAll('#side-turns article.it:not(.live)')].some(e => e.innerText.includes('MARBLE_TOWER_99'))")?
-        b.click_for("side-chat.parent", .Page("/t/$th1"))?
-        b.proves("t3.threads.side-chat.context")
-        b.patience_ms = saved_patience
-
-        // Pause servers again for deterministic subsequent steps.
-        open_settings(mut b, "servers", "/settings/servers")?
-        b.pick("fleet.pause", "Pause", .Text("Resume"))?
-        b.pick("fleet.pause", "Pause", .Gone("Pause"))?
-    }
 }
 
 priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str) needs { Drive } fails { Fault } {
@@ -583,7 +399,7 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
     b.wait_for("mention chip inserted", "document.querySelector('#composer [name=text]').value.includes('noe:thread/$th1')")?
     let _ = b.ask("document.querySelector('#composer .chp[data-value=\"$th1\"]')?.click()")?
     b.wait_for("chip card", "!!document.querySelector('#chip-card [data-c=\"chip.open\"]')")?
-    b.click_for("chip.open", .Page("other=$th1"))?
+    b.click_for("chip.open", .Page("/t/$th1"))?
     b.proves("t3.threads.mention.thread")
 
     b.step("Create prompt links from composer and sent message")?
@@ -617,7 +433,7 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
     if !comp_thread.contains("/t/$th1?prompt=") { fail Fault.Wrong("prompt-link.copy-thread gave '$comp_thread'") }
     b.proves("t3.threads.prompt-link.create")
 
-    b.step("Open prompt link with invisible char stripping, unknown model fallback and missing repo options")?
+    b.step("Open prompt link fills the workspace chat composer with invisible char stripping, unknown model fallback and missing repo options")?
     b.open("${w.origin}/new?prompt=Hello%E2%80%8Bworld&repo=acme/missing-repo&provider=fake&model=ghost")?
     b.see("Removed 1 invisible character")?
     b.see("is not available here")?
@@ -625,11 +441,12 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
     b.look("prompt-link-open")?
     let prefilled = decoded<str>(b.ask("document.querySelector('#composer [name=text]').value")?)?
     if prefilled != "Helloworld" { fail Fault.Wrong("prompt link prefill expected 'Helloworld', got '$prefilled'") }
+    // Composer targets the workspace's single bot chat (/t/<chat>/say), never a manual new thread!
+    let pl_post = decoded<str>(b.ask("document.getElementById('composer')?.dataset.post || ''")?)?
+    if !pl_post.starts_with("/t/th_") || !pl_post.ends_with("/say") { fail Fault.Wrong("prompt link composer should target workspace chat /t/<id>/say, got '$pl_post'") }
     b.click_for("prompt-link.clone", .Page("/p?url="))?
     let clone_val = decoded<str>(b.ask("document.querySelector('[data-c=\"project.url\"]').value")?)?
     if !clone_val.contains("acme/missing-repo") { fail Fault.Wrong("Clone form did not prefill URL: '$clone_val'") }
-    b.open("${w.origin}/new?prompt=Solo+task&repo=acme/missing-repo")?
-    b.click_for("prompt-link.no-project", .Gone("Repository not found locally"))?
     b.open("${w.origin}/new?prompt=Matched+task&repo=acme/demo")?
     b.see("Review before sending")?
     b.proves("t3.threads.prompt-link.open")
@@ -756,24 +573,14 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
     b.click_for("side.search-clear", .Gone("Recent searches"))?
     b.proves("t3.threads.search.threads")
 
-    b.step("Drafts persist text, fields and cross-tab updates, and appear in the sidebar with menu and undo")?
-    b.open("${w.origin}/p")?
-    b.fill("project.name", "Second Repo")?
-    b.fill("project.url", "https://github.com/acme/second")?
-    b.fill("project.base", "main")?
-    b.click_for("project.save", .Page("/p/"))?
-    let proj2_url = decoded<str>(b.ask("location.pathname")?)?
-    let proj2_id = proj2_url.replace("/p/", "")
-
-    // Type draft and change base branch on Second Repo.
+    b.step("Draft text persists across reload and syncs between tabs in the workspace chat")?
+    b.open(w.origin)?
+    b.wait_for("home opens workspace chat", "location.pathname.startsWith('/t/th_') || !!document.querySelector('#composer')")?
+    let chat_path = decoded<str>(b.ask("location.pathname")?)?
     b.fill("composer.text", "Draft sync alpha notes")?
-    b.fill("composer.base-branch", "release/v2")?
-    let _ = b.ask("document.querySelector('[data-c=\"composer.base-branch\"]').dispatchEvent(new Event('change', { bubbles: true }))")?
-    // Reload page and confirm text + base branch persisted.
-    b.open("${w.origin}/p/$proj2_id")?
+    b.open("${w.origin}$chat_path")?
     let kept_text = decoded<str>(b.ask("document.querySelector('#composer [name=text]').value")?)?
-    let kept_branch = decoded<str>(b.ask("document.querySelector('[data-c=\"composer.base-branch\"]').value")?)?
-    if kept_text != "Draft sync alpha notes" || kept_branch != "release/v2" { fail Fault.Wrong("draft did not persist: text='$kept_text' branch='$kept_branch'") }
+    if kept_text != "Draft sync alpha notes" { fail Fault.Wrong("draft did not persist: text='$kept_text'") }
     // Simulate cross-tab storage event and verify open composer syncs immediately.
     let _ = b.ask("""
       (() => {
@@ -783,104 +590,12 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
       })()
     """)?
     b.wait_for("cross-tab draft synced", "document.querySelector('#composer [name=text]').value === 'Cross-tab synced draft'")?
-    b.proves("t3.threads.draft.keep")
-
-    // Check sidebar draft list shows text, project name, age, context menu, and discard with Undo.
-    b.wait_for("draft listed in sidebar", "document.getElementById('side-drafts').innerText.includes('Cross-tab synced draft') && document.getElementById('side-drafts').innerText.includes('Second Repo')")?
-    let _ = b.ask("document.getElementById('toasts').replaceChildren(); document.querySelector('#side-drafts .side-draft-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))")?
-    b.wait_for("draft context menu", "!!document.querySelector('[data-c=\"draft.copy-branch\"]')")?
-    b.click_for("draft.copy-branch", .Text("Copied."))?
-    let _ = b.ask("document.querySelector('#side-drafts .side-draft-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))")?
-    b.wait_for("draft context menu project", "!!document.querySelector('[data-c=\"draft.project\"]')")?
-    b.click_for("draft.project", .Page("/p/$proj2_id"))?
-    let _ = b.ask("document.querySelector('#side-drafts .side-draft-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 120 }))")?
-    b.wait_for("draft context menu discard", "!!document.querySelector('[data-c=\"draft.discard\"]')")?
-    b.click_for("draft.discard", .Text("Draft discarded."))?
-    // Click Undo in toast to bring draft back, click draft row, then discard with side.drop-draft.
-    b.click_for("toast.undo", .Text("Cross-tab synced draft"))?
-    b.click_for("side.draft", .Page("/p/$proj2_id"))?
-    b.click_for("side.drop-draft", .Gone("Cross-tab synced draft"))?
-    b.proves("t3.threads.draft.list")
-
-    b.step("New thread picker, hero heading, project defaults, no-project thread, machine and workspace choices")?
-    // Click side.new when >=2 projects exist -> opens project picker popover!
-    b.click_for("side.new", .Text("Second Repo"))?
-    b.click_for("new.pick-none", .Page("/"))?
-    // Verify no-project page hides workspace-bar Git controls.
-    let has_ws_on_home = decoded<bool>(b.ask("!!document.querySelector('.workspace-bar')")?)?
-    if has_ws_on_home { fail Fault.Wrong("no-project home should hide workspace Git controls") }
-    // Create a no-project thread, confirm scratch path, delete it cleanly.
-    let np_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=Scratch+only+thread+note", 200)?
-    let th_np = extract_thread_id(np_res.text)
-    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_np/stop", "", 204)?
-    let del_np = w.direct(by_cookie(w.cookie), .Post, "/threads/forget", "thread=$th_np")?
-    if del_np.status != 200 && del_np.status != 204 { fail Fault.Wrong("/threads/forget failed: ${del_np.status}") }
-    b.proves("t3.threads.new.no-project")
-
-    // Click side.new again and pick a project, check hero heading & project switcher.
-    b.click_for("side.new", .Text("Second Repo"))?
-    b.click_for("new.pick-project", .Page("/p/"))?
-    b.see("What should we build in")?
-    let cur_proj = decoded<str>(b.ask("document.querySelector('[data-c=\"new.project-switch\"]').value")?)?
-    let other_proj = decoded<str>(b.ask("[...document.querySelectorAll('[data-c=\"new.project-switch\"] option')].find(o => o.value && o.value !== ${quoted(cur_proj)})?.value || ''")?)?
-    if !other_proj.is_empty() {
-        b.choose("new.project-switch", other_proj)?
-        b.wait_for("switched project hero", "location.pathname === '/p/$other_proj'")?
+    // Clear draft cleanly and confirm no sidebar drafts container exists.
+    let _ = b.ask("const a = document.querySelector('#composer [name=text]'); if (a.replace) a.replace(0, a.value.length, '', 'set'); else a.value = ''; a.dispatchEvent(new Event('input', { bubbles: true }))")?
+    if decoded<bool>(b.ask("!!document.getElementById('side-drafts') || !!document.querySelector('[data-c=\"side.new\"]')")?)? {
+        fail Fault.Wrong("removed side-drafts or side.new still present in sidebar")
     }
-    b.open("${w.origin}/p/$proj2_id")?
-    // Edit project default workspace mode & model.
-    b.click_for("project.edit", .Text("Default workspace"))?
-    b.choose("project.workspace-mode", "worktree")?
-    let proj_model_opt = decoded<str>(b.ask("document.querySelector('[data-c=\"project.model\"] option[value*=\"/\"]')?.value || ''")?)?
-    if !proj_model_opt.is_empty() { b.choose("project.model", proj_model_opt)? }
-    b.click_for("project.save", .Page("/p/$proj2_id"))?
-    b.proves("t3.threads.new.thread")
-
-    // Settings -> Servers: add second worker to prove Load balancing weights, then remove it.
-    open_settings(mut b, "servers", "/settings/servers")?
-    b.click_for("fleet.add", .Text("Create token"))?
-    b.fill("host.name", "beta-worker")?
-    b.click_for("host.save", .Text("Copy this token now"))?
-    b.click_for("add-host.close", .Any)?
-    b.wait_for("load balancing shown", "document.getElementById('fleet').innerText.includes('Load balancing')")?
-    b.choose("fleet.weight", "100")?
-    b.wait_for("weight updated toast", "document.getElementById('toasts').innerText.includes('Load balancing updated.')")?
-    b.open("${w.origin}/settings/servers")?
-    b.wait_for("weight 100 persisted", "document.querySelector('[data-c=\"fleet.weight\"]').value === '100'")?
-    b.choose("fleet.weight", "50")?
-    b.click_and_answer("fleet.remove", true, .Gone("beta-worker"), "beta-worker")?
-
-    // Settings -> Threads: workspace mode and start-from-origin defaults.
-    open_settings(mut b, "threads", "/settings/threads")?
-    b.choose("thread-settings.workspace-mode", "local")?
-    b.choose("thread-settings.from-origin", "off")?
-    b.click_for("thread-settings.save", .Text("Settings saved."))?
-    b.choose("thread-settings.workspace-mode", "worktree")?
-    b.choose("thread-settings.from-origin", "on")?
-    b.click_for("thread-settings.save", .Text("Settings saved."))?
-
-    // On /p/$proj2_id, pick server (composer.host), workspace mode, base branch, from-origin, and create thread.
-    b.open("${w.origin}/p/$proj2_id")?
-    let first_host = decoded<str>(b.ask("document.querySelector('[data-c=\"composer.host\"] option:nth-child(2)')?.value || ''")?)?
-    if !first_host.is_empty() { b.choose("composer.host", first_host)? }
-    b.choose("composer.workspace-mode", "local")?
-    b.choose("composer.workspace-mode", "worktree")?
-    b.fill("composer.base-branch", "main")?
-    b.click_for("composer.from-origin", .Any)?
-    b.click_for("composer.from-origin", .Any)?
-    b.fill("composer.text", "First worktree thread in second repo")?
-    b.click_for("composer.send", .Page("/t/"))?
-    let wt1_path = decoded<str>(b.ask("location.pathname")?)?
-    let wt1_id = wt1_path.replace("/t/", "")
-    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$wt1_id/stop", "", 204)?
-    // Return to /p/$proj2_id -> composer.existing-worktree and composer.prev-worktree are now available!
-    b.open("${w.origin}/p/$proj2_id")?
-    b.choose("composer.existing-worktree", wt1_id)?
-    b.choose("composer.existing-worktree", "")?
-    b.wait_for("prev worktree button", "!!document.querySelector('[data-c=\"composer.prev-worktree\"]')")?
-    b.click_for("composer.prev-worktree", .Text("Selected previous worktree."))?
-    b.proves("t3.threads.new.machine-choice")
-    b.proves("t3.threads.new.workspace-choice")
+    b.proves("t3.threads.draft.keep")
 
     b.step("Worktree setup progress card shows failure output, retry, cancel and without-setup")?
     let setup_model = views_model(w)
@@ -902,11 +617,10 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
     b.pick("fleet.pause", "Resume", .Text("Pause"))?
     b.pick("fleet.pause", "Resume", .Gone("Resume"))?
 
-    b.open("${w.origin}/p/$setup_proj_id")?
-    b.choose("composer.model", setup_model)?
-    if b.value("composer.model")? != setup_model { fail Fault.Wrong("Unexpected model for setup") }
-    b.fill("composer.text", "Run setup script test")?
-    b.click_for("composer.send", .Page("/t/"))?
+    let setup_res = views_post_json_auth(w, w.cookie, "/api/threads", "{\"project\":\"$setup_proj_id\",\"title\":\"Run setup script test\",\"model\":\"$setup_model\",\"worktree\":true,\"prompt\":\"Run setup script test\"}")?
+    if setup_res.status != 200 { fail Fault.Wrong("could not start setup test thread: ${setup_res.text}") }
+    let setup_tid = extract_json_field(setup_res.text, "id")
+    b.open("${w.origin}/t/$setup_tid")?
     b.wait_for("setup failed card shown", "document.getElementById('cards').innerText.includes('The folder could not be prepared') && document.getElementById('cards').innerText.includes('SETUP_MARKER_FAIL')")?
     b.click_for("setup.retry", .Any)?
     b.wait_for("setup failed again after retry", "document.getElementById('cards').innerText.includes('The folder could not be prepared')")?
@@ -1143,12 +857,13 @@ priv fn views_post_json_auth(w: World, cookie: str, path: str, body: str) -> Ans
 }
 
 priv fn views_welcome_early_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Fresh installation shows Welcome guide, agent setup, phone pairing and Start/Skip")?
+    b.step("Fresh installation shows Welcome guide leading to creating the first workspace with its repositories")?
     b.see("Welcome to Noe")?
     b.click_for("home.welcome", .Page("/welcome"))?
     b.see("1. Set up agents")?
-    b.see("2. Import projects and conversations")?
-    b.see("3. Connect your phone")?
+    b.see("2. Create your first workspace")?
+    b.see("3. Import old conversations")?
+    b.see("4. Connect your phone")?
     b.see("@anthropic-ai/claude-code")?
     b.see("@openai/codex")?
     if !views_model(w).is_empty() {
@@ -1180,15 +895,32 @@ priv fn views_welcome_early_steps(mut b: Browser, mut w: World) needs { Drive } 
     b.click_for("welcome.home", .Page("/"))?
     b.see("Welcome to Noe")?
     b.click_for("home.welcome-dismiss", .Gone("Open welcome guide"))?
+    // Before a workspace exists, the home page leads to creating one or adding repositories.
+    b.click_for("home.projects", .Page("/p"))?
+    b.open(w.origin)?
+    b.click_for("home.setup", .Page("/welcome"))?
 
-    // Reopen Welcome from Settings -> About -> Guided setup, test Start without an agent and Start.
+    // Reopen Welcome from Settings -> About -> Guided setup, create the first workspace with its repository!
     b.open("${w.origin}/settings/about")?
     b.click_for("about.onboarding", .Page("/welcome"))?
-    b.click_for("welcome.skip", .Page("/"))?
+    b.fill("welcome.ws-name", "Bryta")?
+    b.fill("welcome.ws-repos", "https://github.com/acme/bryta-web")?
+    b.fill("welcome.ws-base", "main")?
+    b.click_for("welcome.ws-create", .Text("Open workspace chat"))?
+    b.see("Bryta")?
+    b.see("bryta-web")?
+    b.click_for("welcome.open-chat", .Page("/t/th_"))?
+    // Visiting / now opens the workspace's single bot chat directly (no manual New thread page).
+    b.open(w.origin)?
+    b.wait_for("root opens workspace chat", "location.pathname.startsWith('/t/th_') || document.getElementById('head')?.innerText.includes('Bryta')")?
+
+    // Test Start without an agent and Start from /welcome.
+    b.open("${w.origin}/welcome")?
+    b.click_for("welcome.skip", .Page("/t/th_"))?
     b.open("${w.origin}/welcome")?
     let start_disabled = decoded<bool>(b.ask("!!document.querySelector('[data-c=\"welcome.start\"]')?.disabled")?)?
     if !start_disabled {
-        b.click_for("welcome.start", .Page("/"))?
+        b.click_for("welcome.start", .Page("/t/th_"))?
     }
     b.proves("t3.threads.welcome.page")
 }

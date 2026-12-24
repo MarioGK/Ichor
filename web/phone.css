@@ -5,7 +5,7 @@
   .app > .main, .app > .side { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   .app:has(> #main[data-view="/"]):has(> #side):not(.panel-open) > #main { display: none; }
   .app:has(> #main[data-view="/"]):not(.panel-open) > #side { position: relative; width: 100%; transform: none; box-shadow: none; z-index: auto; border: 0; min-height: 0; }
-  #side:has(.phone-workspaces) :is(.side-top, .side-list > :not(.phone-workspaces, [data-entry=rooms]), [data-c="side.new"], [data-c="side.view"]) { display: none; }
+  #side:has(.phone-workspaces) :is(.side-top, .side-list > :not(.phone-workspaces, [data-entry=rooms]), [data-c="side.view"]) { display: none; }
   #side .phone-workspaces { display: grid; gap: 4px; padding: 8px 0 18px; }
   #side .phone-workspaces h2 { margin: 4px 10px 10px; font-size: 22px; }
   #side .phone-workspaces .row, #side [data-c="side.room"] { min-height: 60px; gap: 14px; padding: 8px 12px; font-size: 16px; font-weight: 550; }
@@ -57,12 +57,7 @@ body[data-low-power="on"] *, body[data-low-power="on"] *::before, body[data-low-
   transition-duration: 0.001ms !important;
 }
 
-/* Popout window */
-body:not([data-popout="on"]) [data-c="thread.popout"] { display: none; }
-body[data-popout-window="1"] .app { grid-template-columns: minmax(0, 1fr); }
-body[data-popout-window="1"] .side, body[data-popout-window="1"] #side-edge, body[data-popout-window="1"] #phone-tabs { display: none; }
-main.is-popped-out > *:not(#popout-placeholder):not(header) { display: none; }
-.popout-placeholder { margin: 40px auto; max-width: 440px; text-align: center; justify-items: center; }
+/* Low power */
 
 /* Keep sidebar footer icon buttons full tap target size; Update row sits above Settings cleanly */
 .side-foot { flex-wrap: wrap; }

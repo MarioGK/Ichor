@@ -131,14 +131,12 @@ priv fn acts_choices(mut b: Browser, w: World, project: str) needs { Drive } fai
         b.press("Escape")?
         b.wait_for("and Escape closes it", "!document.querySelector('#${go.1}:popover-open')")?
     }
-    for go in [("Control+Shift+x", "composer.workspace-mode"), ("Control+Shift+g", "composer.base-branch")] {
+    for go in [("Control+Shift+g", "composer.base-branch")] {
         b.press(go.0)?
         b.wait_for("${go.0} goes to ${go.1}", "$focus === '${go.1}'")?
         // Its list is open. Escape closes it and leaves the choice.
         b.press("Escape")?
     }
-    b.press("Control+Shift+l")?
-    b.wait_for("the worktree of the last thread is chosen", "document.querySelector('[data-c=\"composer.existing-worktree\"]').value === '$first'")?
     let effort = "document.querySelector('[data-c=\"composer.effort\"]').value"
     tools_model(mut b, "claude/haiku")?
     b.wait_for("the message has the focus", "(e => (e.focus(), true))(document.querySelector('#composer [name=text]'))")?
@@ -148,10 +146,6 @@ priv fn acts_choices(mut b: Browser, w: World, project: str) needs { Drive } fai
     b.wait_for("one step less", "$effort && $effort !== '$more'")?
     b.press("Control+Shift+.")?
     b.wait_for("and one more", "$effort === '$more'")?
-    b.open(w.origin)?
-    b.press("Control+Shift+h")?
-    b.wait_for("the server", "$focus === 'composer.host'")?
-    b.press("Escape")?
     // Without a microphone it ends at once, so either sign that it began is enough.
     b.wait_for("watch for the start of dictation", "(new MutationObserver(l => { if (l.some(m => m.target.classList?.contains('active')) || document.querySelector('#toasts').textContent.includes('Dictation stopped')) window.dictated = true }).observe(document.body, { subtree: true, childList: true, attributeFilter: ['class'] }), true)")?
     b.press("Control+Shift+d")?
@@ -173,8 +167,8 @@ priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the number", "navigator.clipboard.readText().then(t => t === '#12')")?
     b.proves("t3.keys.pr-number")
 
-    b.step("Pin, mark unread, settle, a new title, and an own window")?
-    write_keys(mut b, w, r#"[{"key":"alt+u","command":"thread.toggleRead"},{"key":"alt+o","command":"thread.popout"},{"key":"alt+t","command":"thread.regenerateTitle"}]"#)?
+    b.step("Pin, mark unread, settle, and a new title")?
+    write_keys(mut b, w, r#"[{"key":"alt+u","command":"thread.toggleRead"},{"key":"alt+t","command":"thread.regenerateTitle"}]"#)?
     b.open("${w.origin}/t/th_act_03")?
     b.press("Control+Shift+p")?
     b.see("Pinned.", "#toasts")?
@@ -185,11 +179,6 @@ priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("unread", "document.querySelector('#side-th_act_03 .dot').title === 'New answer'")?
     b.press("Alt+u")?
     b.wait_for("read", "document.querySelector('#side-th_act_03 .dot').title !== 'New answer'")?
-    // The window really opens. This only writes down its address on the way.
-    b.wait_for("write down new windows", "(open => (window.open = (...how) => (window.opened = how[0] + ' ' + how[2], open.apply(window, how)), true))(window.open)")?
-    b.press("Alt+o")?
-    b.wait_for("the thread in a window of its own", "window.opened.startsWith('/t/th_act_03?popout=1 popup')")?
-    b.click_for("popout.return", .Gone("This thread is open in its own window"))?
     b.press("Alt+t")?
     b.wait_for("Noe was asked for a title", "document.querySelector('#toasts').childElementCount > 0")?
     b.press("Control+Shift+s")?
