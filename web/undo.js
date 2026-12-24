@@ -55,8 +55,15 @@
 
   // Each entry is one request that Noe did not get: its address, its fields, and the threads with the mark that they had.
   const KEY = 'noe-outbox'
-  const box = () => { try { return JSON.parse(localStorage.getItem(KEY)) ?? [] } catch { return [] } }
-  const put = list => { list.length ? localStorage.setItem(KEY, JSON.stringify(list)) : localStorage.removeItem(KEY); paint() }
+  const person = () => document.body.dataset.live?.match(/on=keys:(\w+)/)?.[1] ?? ''
+  const stored = () => { try { const entries = JSON.parse(localStorage.getItem(KEY)); return Array.isArray(entries) ? entries : [] } catch { return [] } }
+  const here = x => x.who === person() && x.workspace === document.body.dataset.workspace
+  const box = () => stored().filter(here)
+  const put = entries => {
+    const list = [...stored().filter(x => !here(x)), ...entries]
+    list.length ? localStorage.setItem(KEY, JSON.stringify(list)) : localStorage.removeItem(KEY)
+    paint()
+  }
   const rowOf = id => document.getElementById('side-' + id)
   const markOf = id => rowOf(id)?.dataset.mark ?? ''
   const WORDS = { settle: 'Settled', snooze: 'Snoozed', open: 'Open again' }
@@ -78,10 +85,13 @@
   window.fetch = async (to, options) => {
     const entry = waiting(to, options)
     if (!entry) return ask(to, options)
+    entry.who = person()
+    entry.workspace = document.body.dataset.workspace
     let answer = null
     try { answer = await ask(to, options) } catch (e) { if (!(e instanceof TypeError)) throw e }
     // The way to Noe can answer for it while it is gone.
     if (answer && ![502, 503, 504].includes(answer.status)) return answer
+    if (!entry.who || !here(entry)) return answer ?? Response.error()
     entry.id = `w${Date.now()}`
     entry.marks = Object.fromEntries(entry.ids.map(id => [id, markOf(id)]))
     put([...box().map(x => ({ ...x, ids: x.ids.filter(id => !entry.ids.includes(id)) })).filter(x => x.ids.length), entry])
@@ -107,21 +117,29 @@
     if (sending || !box().length) return
     sending = true
     try {
-      for (const entry of box()) {
+      for (;;) {
+        const entry = box()[0]
+        if (!entry) break
         const fields = new URLSearchParams(entry.fields.filter(f => f[0] !== 'thread'))
         for (const id of entry.ids) { fields.append('thread', id); fields.set('mark:' + id, entry.marks[id]) }
         fields.set('waited', '1')
-        const answer = await ask(entry.url, { method: 'POST', body: fields })
-        if ([502, 503, 504].includes(answer.status)) break
+        const answer = await ask(entry.url, { method: 'POST', body: fields, headers: { 'X-Noe-Workspace': entry.workspace }, signal: AbortSignal.timeout(20_000) })
+        if (!here(entry) || answer.status === 401 || answer.status === 429 || answer.status >= 500) break
         put(box().filter(x => x.id !== entry.id))
-        if (answer.ok) await noe.apply(answer)
+        await noe.apply(answer)
       }
     } catch { /* It is still away. */ }
     sending = false
   }
   noe.outbox = { drop: id => put(box().filter(x => x.id !== id)) }
-  addEventListener('online', flush)
-  setInterval(flush, 3000)
+  function send() {
+    if (sending || !box().length) return
+    if (!navigator.locks) return flush()
+    navigator.locks.request(KEY, { ifAvailable: true }, lock => lock && flush())
+  }
+  addEventListener('storage', e => { if (e.key === KEY) paint() })
+  addEventListener('online', send)
+  setInterval(send, 3000)
   const side = byId('side')
   if (side) new MutationObserver(() => { if (box().length) paint() }).observe(side, { childList: true, subtree: true })
   addEventListener('noe-page', paint)

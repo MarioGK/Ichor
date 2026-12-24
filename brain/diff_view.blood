@@ -497,8 +497,8 @@ pub fn World.draw_stamp(w: World, id: str) -> Option<Drawn> needs { std.sys.Cloc
         // Only the end of a turn is news for somebody who does not look at the changes.
         if x.ended > 0 && x.ended + 5_000 > now() {
             turn = x.id.clone()
-            // Subagents that this turn started are more news than its files.
-            w.threads.rows.for_each({ _, y => if y.parent == id && y.created >= x.started { opens = "subagents" } })
+            // Show work this turn started before offering the changes to its files.
+            w.threads.rows.for_each({ _, y => if y.parent == id && y.created >= x.started && y.created <= x.ended { opens = "subagents" } })
             for r in x.repos {
                 files += r.files.len() + r.more
                 for f in r.files { lines += f.added + f.removed }

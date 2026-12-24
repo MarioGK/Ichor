@@ -170,7 +170,7 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.look("line-comment")?
     b.click_for("changes.add", .Text("guide.md:1"))?
     b.look("line-comment-waits")?
-    b.click_for("composer.send", .Text("Comment on the files"))?
+    b.click_for("composer.send", .Sends("/say"))?
     b.see("Keep this heading", ".mine")?
     b.patience_ms = 60_000
     b.wait_for("the review turn to finish", "!document.querySelector('[data-c=\"thread.stop\"]')")?

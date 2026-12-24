@@ -190,7 +190,8 @@ pub fn World.memory_at(w: World, t: Thread, n: u64) -> Source {
         if !is_said(x) { continue }
         if x.author != .Model { return Source {} }
         let .Some(turn) = w.turns.rows.get_cloned(name) else { return Source {} }
-        if turn.state == .Queued || turn.state == .Sent || turn.state == .Running { return Source {} }
+        // A provider can leave a partial tool exchange behind when a turn is cut off.
+        if turn.state != .Finished { return Source {} }
         if !w.ends_turn(turn, x) { return Source {} }
         let session = turn.session.clone()
         if session.is_empty() {

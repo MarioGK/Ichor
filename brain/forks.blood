@@ -16,6 +16,7 @@ priv const MODELS_AT_ONCE: u64 = 12
 pub fn World.note_fork(mut w: World, from: str, to: str, at: u64, count: u64) needs { store.Db } {
     w.set_pref(.Thread(to.clone()), "fork.from", from)
     w.set_pref(.Thread(to.clone()), "account.profile", w.inherit_account(from, ""))
+    for p in w.prefs_from(.Thread(from.clone()), "mcp.enable.") { w.set_pref(.Thread(to.clone()), p.name, p.value) }
     w.set_pref(.Thread(to.clone()), "fork.count", "$count")
     w.set_pref(.Thread(from.clone()), "fork.to.$to", "$at")
     w.touch("turns:$from")

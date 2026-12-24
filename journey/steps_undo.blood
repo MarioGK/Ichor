@@ -616,8 +616,9 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.pick("side.thread", "Oak tree", .Page("/t/th_tree_oak"))?
     b.click_for("thread.menu", .Text("Settle"))?
     undo_settle(mut b)?
-    b.look("undo-toast")?
     undo_same("how long Undo stays", b.read("getComputedStyle(document.querySelector('.toast.offer')).animationDelay")?, "5s")?
+    b.wait_for("Undo stays while focused", "(e => { e.focus(); return getComputedStyle(e.closest('.toast')).animationPlayState === 'paused' })(document.querySelector('[data-c=\"toast.undo\"]'))")?
+    b.look("undo-toast")?
     undo_undo(mut b)?
     undo_place(mut b, "Oak", "active")?
 
@@ -684,11 +685,13 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.click_for("thread.settle", .Text("Settled. Waiting to sync with Noe."))?
     b.see("Settled, and waiting to sync with Noe.", "#composer-notes")?
     b.wait_for("both rows say so", "[...document.querySelectorAll('#side-list [data-pending]')].map(e => e.id).sort().join() === 'side-th_tree_box,side-th_tree_yew'")?
+    b.wait_for("the Pending label stays outside the truncated title", "[...document.querySelectorAll('#side-list [data-pending] > .row')].filter(e => getComputedStyle(e, '::after').content.includes('Pending')).length === 2")?
     b.look("undo-offline")?
     b.wait_for("the device keeps it", "JSON.parse(localStorage.getItem('noe-outbox')).length === 2")?
     w.start_brain()?
     b.wait_for("nothing waits any more", "!document.querySelector('#side-list [data-pending]') && !localStorage.getItem('noe-outbox')")?
     b.expect_offline(false)
+    b.pick("side.fold", "Settled", .Text("Yew tree"))?
     undo_place(mut b, "Yew", "settled")?
     let end = ticks() + b.patience_ms
     while undo_stand(w, "box", "asleep")? == "0" { if ticks() > end { fail Fault.Wrong("The snoozed thread is not asleep") }; nap(200) }
@@ -831,7 +834,6 @@ pub fn undo_note_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     if b.read("String(document.querySelector('[data-c=\"diffs.open\"]').checked)")? != "false" { fail Fault.Wrong("Changes open by themselves before anybody asked for it") }
     b.click("diffs.open")?
     b.open("${w.origin}/t/$thread")?
-    b.wait_for("the panel is closed", "document.querySelector('#panel').hidden || true")?
     if !b.read("String(document.querySelector('#panel').hidden)")?.contains("true") { close_panel(mut b)? }
     b.open("${w.origin}/t/$thread")?
     undo_do(mut b, "touch one.txt two.txt three.txt && echo done", "maple")?
@@ -847,16 +849,21 @@ pub fn undo_note_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("six.txt", ".changed")?
     nap(1500)
     b.wait_for("the panel is still closed", "document.querySelector('#panel').hidden")?
-    // One file with one line is not worth it.
-    undo_do(mut b, "echo little > seven.txt", "rowan")?
+    // Stay below both thresholds, then reach the threshold for lines in one file.
+    undo_do(mut b, "seq 1 49 > seven.txt && touch eight.txt", "rowan")?
+    b.see("eight.txt", ".changed")?
     nap(1500)
     b.wait_for("the panel stays closed for a small change", "document.querySelector('#panel').hidden")?
+    undo_do(mut b, "seq 1 50 > nine.txt", "acorn")?
+    b.see("nine.txt", "#diff")?
+    close_panel(mut b)?
 
     b.step("A turn that starts a subagent opens the tab with subagents")?
     b.fill("composer.text", "Call the Noe tool delegate_task once with the model claude/${w.model(.Claude)?} and the task: Reply with the word fern. Then end your turn at once with the word elm.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("the tab with subagents is open", "document.querySelector('#panel [data-c=\"panel.subagents\"][aria-current=page]')")?
     b.wait_for("everything is done", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.proves("t3.diffs.proactive")
 }
 
 /// Marks whole lines of the file in the panel, as with the mouse.
@@ -934,6 +941,9 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
 
     b.step("A fork and its source link to each other")?
+    b.open("${w.origin}/settings/list")?
+    b.click("list-groups.groups")?
+    b.click_for("list-groups.save", .Text("Settings saved."))?
     let model = "claude/${w.model(.Claude)?}"
     let usual = b.patience_ms
     b.patience_ms = 90_000
@@ -945,6 +955,8 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     undo_said(mut b, "maple")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     let source = b.where()?
+    b.wait_for("the thread is pinned", "(async () => { await noe.post('/threads/pin', { thread: location.pathname.split('/').pop() }); return true })()")?
+    b.wait_for("its row is in the section on top", "document.querySelector('#side-' + location.pathname.split('/').pop())?.dataset.part === 'pinned'")?
     // The fork is made while a later turn runs, and gets only what was finished.
     b.fill("composer.text", "Run the shell command sleep 90 now. When it is done, reply with the word birch in capital letters only.")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -958,6 +970,8 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     if b.where()? != source { fail Fault.Wrong("The fork does not lead to its source") }
     b.click_for("fork.open", .Text("Forked from conversation"))?
     let fork = b.where()?
+    b.wait_for("the fork is not pinned", "document.querySelector('#side-' + location.pathname.split('/').pop())?.dataset.part === 'active'")?
+    undo_same("the model of the fork", b.value("composer.model")?, model)?
     b.proves("t3.threads.fork.from-response")
 
     b.step("The command makes a fork up to the last finished answer")?
@@ -971,12 +985,15 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.command.fork")
     b.open(source)?
     b.click_for("thread.stop", .Text("This turn was interrupted."))?
+    b.wait_for("the source is unpinned", "(async () => { await noe.post('/threads/unpin', { thread: location.pathname.split('/').pop() }); return true })()")?
+    b.wait_for("the group contains the source and both copies", "document.querySelectorAll('#side .side-group .side-line[data-thread]').length === 3")?
 
     b.step("The fork remembers, and its result goes back into the source")?
     b.open(fork)?
-    b.fill("composer.text", "The secret animal is an otter. Reply with the word cedar in capital letters only.")?
+    b.fill("composer.text", "The secret animal is an otter. Reply with the secret color that I told you in capital letters only, or with UNKNOWN.")?
     b.click_for("composer.send", .Sends("/say"))?
-    undo_said(mut b, "cedar")?
+    undo_said(mut b, "teal")?
+    rewind_was_copied(mut b, w)?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.click_for("thread.menu", .Text("Related threads"))?
     b.click_for("thread.related", .Text("Merge back to"))?
@@ -998,17 +1015,34 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.proves("t3.threads.fork.merge-back")
 
+    b.step("A fork after a turn that was cut off remembers too")?
+    b.fill("composer.text", "The secret plant is a fern. Run the shell command sleep 30 now.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("sleep 30", "item.command")?
+    b.click_for("thread.stop", .Text("This turn was interrupted."))?
+    b.click_for("thread.menu", .Text("Fork from here"))?
+    b.click_for("thread.fork", .Text("Forked from conversation"))?
+    b.fill("composer.text", "Run nothing. Which secret color, secret animal and secret plant do you know? Answer in one short line.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the model knows all three", "(t => t.includes('teal') && t.includes('otter') && t.includes('fern'))(([...document.querySelectorAll('#turns .it > .md')].at(-1)?.innerText ?? '').toLowerCase())")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.proves("t3.threads.fork.memory")
+
     b.step("An agent forks its thread, and nothing starts there")?
     let before = w.documents("threads")?.len()
     b.fill("composer.text", "Use the Noe tool thread_transfer with the action fork and the title Agent copy. Then use it with the action status. Answer only with the number of forks that status lists.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("Agent copy", "#side")?
-    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]') && /used [2-9] tools/i.test([...document.querySelectorAll('[data-c=\"turn.work\"]')].at(-1)?.innerText ?? '')")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    open_work(mut b)?
+    b.pick("item.tool", "status", .Text("after message"))?
+    b.wait_for("status lists the new fork and its source point", "[...document.querySelectorAll('#turns .step-body')].some(e => /Agent copy.*after message [1-9]/.test(e.textContent))")?
     let end = ticks() + 20_000
     while w.documents("threads")?.len() != before + 1 { if ticks() > end { fail Fault.Wrong("The agent did not make exactly one thread") }; nap(300) }
     b.pick("side.thread", "Agent copy", .Text("Forked from conversation"))?
     b.wait_for("nothing runs there", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.see("otter", "#turns")?
+    b.gone("Then use it with the action status", "#turns")?
     undo_same("the model of the copy", b.value("composer.model")?, model)?
     b.proves("t3.threads.fork.agent-tool")
 }
