@@ -227,6 +227,7 @@ fn Live.drive(mut l: Live, job: Job, notes: std.sync.Channel<Note>, mut child: s
             }
         }
         l.look_aside()
+        if job.turn.provider == .Antigravity { l.agy_helpers(job) }
         if l.ready || (open && l.end.session != "") {
             for i in 0..l.steers.len() {
                 if l.steers[i].way != .Waits { continue }

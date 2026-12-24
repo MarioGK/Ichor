@@ -5,7 +5,7 @@
 /// |---|---|
 /// | Claude Code | the call of its tool: `parent_tool_use_id` of each entry, `task_started` and `task_notification` |
 /// | Codex | its own thread, with `parentThreadId` |
-/// | Antigravity | the call `invoke_subagent`. Its request ends when all of them are done, and tells nothing in between |
+/// | Antigravity | the call `invoke_subagent`. What one does comes from files, see `agy_helpers.blood` |
 /// | OpenCode | the call `task`, with its answer |
 namespace agent
 
@@ -33,6 +33,9 @@ struct Beside {
     /// The model has ended its answer and waits.
     idle: bool = false,
     looked_at: u64 = 0,
+    /// Subagents of Antigravity whose steps are read, and when that was last.
+    tales: Map<str, Tale> = Map.new(),
+    told_at: u64 = 0,
     /// The running turn of each subagent of Codex.
     turns: Map<str, str> = Map.new(),
 }

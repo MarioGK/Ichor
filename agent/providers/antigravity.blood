@@ -160,6 +160,7 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
             return
         }
         if l.requests == 0 {
+            l.agy_helpers(job, true)
             l.helpers_done()
             l.finish()
         }

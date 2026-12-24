@@ -284,6 +284,8 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         ("id", "head"), ("data-menu", "/menu/t/${t.id}"), ("data-part", was_part(t)),
         ("data-subagents", w.running_subagent_ids(t.id)),
         ("data-side-chat", if w.is_side_chat(t) { "1" } else { "" }),
+        // `web/model_now.js` moves the menu of the composer along.
+        ("data-model", if w.selected_profile(t) is .Some(a) { "${t.provider.name()}@${a.id}/${t.model}" } else { model_key(t.provider, t.model) }),
     ])
     w.draw_thread_state(mut h, t)
     bar(mut h, t.title, if w.is_room(t.id) { "Rooms" } else { "Threads" })

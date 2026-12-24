@@ -68,7 +68,7 @@ priv fn use_fallback(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     provider_wait(mut b, "who failed and who goes on", "document.querySelector('#turns').innerText.includes('OpenCode failed before it did anything, so Claude goes on with the same message.')", 240)?
     turn_says(mut b, "the answer of the default model", "Umber", 120)?
     b.gone("Stop", "#head")?
-    if b.value("composer.model")? != haiku { fail Fault.Wrong("The thread does not show the model that goes on") }
+    b.wait_for("the open page shows the model that goes on", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(haiku)}")?
 
     b.step("With the switch off nobody takes over")?
     b.open("${w.origin}/settings/models")?

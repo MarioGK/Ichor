@@ -287,7 +287,7 @@ old.providers.balance	open	Choose how accounts share the work	By quota, in turn,
 old.providers.claude	open	Sign in to Claude	Opens the page of Claude; the code goes back into Noe.
 old.providers.codex	open	Sign in to Codex	Device code of OpenAI shown with copy and link; several accounts.
 old.providers.custom-endpoint	open	Own endpoint that speaks like OpenAI	Address, optional key, model names, Responses or Chat Completions.
-old.providers.defaults	open	Default models for three uses	One for bots, one for coding, one for summaries.
+old.providers.defaults	proven	Default models for three uses	One for bots, one for coding, one for summaries.
 old.providers.edit	open	Rename, pause and delete an account	Display name, on or off, delete after a question.
 old.providers.fallback	open	Go on with another provider	When a provider fails, the default of the workspace takes over.
 old.providers.health	open	State of each account	Active calls, requests, failures and until when it rests.
@@ -1326,11 +1326,11 @@ t3.projects.tool-list-read	open	Agent lists and reads projects	t3_project_list (
 t3.projects.unarchive	open	Bring an archived project back	Unarchive from Settings, Projects; adding the same folder again also unarchives it.
 t3.projects.wsl	native	Open folders inside WSL	On Windows a WSL folder can be added, served by a backend inside the distribution.
 t3.providers.account-check	open	Errors of the provider in plain words	Errors such as SUBSCRIPTION_REQUIRED, a sandbox that cannot start or a forgotten session are explained with a link or a next step.
-t3.providers.acp-local	open	Any local ACP command	Executable, arguments one per row and a name add an own ACP agent.
-t3.providers.acp-registry	open	Agents from the ACP Registry	Search the official registry (512 agents, query up to 120 characters), see version, license, source and icon, add with one click: download with SHA-256 or through npx or uvx, updates by itself. Any other agent such as GitHub Copilot then works like a provider.
+t3.providers.acp-local	proven	Any local ACP command	Executable, arguments one per row and a name add an own ACP agent.
+t3.providers.acp-registry	proven	Agents from the ACP Registry	Search the official registry (512 agents, query up to 120 characters), see version, license, source and icon, add with one click: download with SHA-256 or through npx or uvx, updates by itself. Any other agent such as GitHub Copilot then works like a provider.
 t3.providers.acp-routing	open	Model services inside an ACP agent	List the services an agent can use, set protocol, base URL and write-only headers for one, or disable it.
 t3.providers.acp-sessions	proven	Sessions of an ACP agent	List, import, resume and delete the agent's own sessions for a project, page by page; an import becomes a thread with its history.
-t3.providers.antigravity	open	Antigravity	Runs agy as an ACP agent with images, tools, resume, fork and steering.
+t3.providers.antigravity	proven	Antigravity	Runs agy as an ACP agent with images, tools, resume, fork and steering.
 t3.providers.attachments	open	Files as the provider wants them	Images go to the model, PDFs and text as documents where the provider takes them, audio (up to 20 MB, Antigravity) and video directly, else a file path; Office files as text.
 t3.providers.auto-update	open	Update CLIs by themselves	Setting (off): installs a release after it has been the newest for a day, when no agent works, tries a failed one once more a day later, and skips versions known to be broken.
 t3.providers.background-work	open	Show and stop background work	Shells, monitors and helpers that go on after a turn are listed with title, time and state, with a Stop; the thread stays Working while the agent waits for them.
@@ -1351,7 +1351,7 @@ t3.providers.muse	open	Muse Code	Runs muse with its login or META_API_KEY per in
 t3.providers.native-subagents	open	Show the provider's own subagents	Helpers that Claude, Codex, Antigravity, Grok Build, fx or Pi start appear as read-only child threads with name, model, state, time, steps and result, in a tab at the side; the parent can be written to.
 t3.providers.opencode	open	OpenCode	Runs a private OpenCode server per machine (1.14.19+ and 2.0.18+), with models of all its services.
 t3.providers.opencode-external	open	OpenCode server at an address	Server URL and password use a running OpenCode server; T3 can update and restart it when it is a local service.
-t3.providers.pi	open	Pi	Runs pi (0.84.3+) with its models, thinking levels, speed, skills, extensions with their dialogs and status text, and native sessions.
+t3.providers.pi	proven	Pi	Runs pi (0.84.3+) with its models, thinking levels, speed, skills, extensions with their dialogs and status text, and native sessions.
 t3.providers.probe-timeouts	open	Longer time for provider checks	T3CODE_<PROVIDER>_PROBE_TIMEOUT_MS raises the limit of the readiness check for a slow machine.
 t3.providers.restart-session	open	Restart the agent session	A palette command restarts the CLI of a thread with the same conversation, so that new tools, skills and logins count.
 t3.providers.resume-after-restart	open	Go on after a restart	After an update, crash or reboot interrupted threads continue by themselves; after 3 crashes in one turn it waits. Helpers and monitors that ended are named to the agent. Setting, on by default.

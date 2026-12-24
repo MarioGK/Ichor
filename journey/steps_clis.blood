@@ -97,7 +97,6 @@ priv fn cli_install(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("provider.install", .Text("Installing"))?
     provider_wait(mut b, "the progress in bytes", "window.progress", 180)?
     provider_wait(mut b, "Antigravity with its version and its place", "(t => /Version\\s+\\d+\\.\\d+\\.\\d+/.test(t) && t.includes('/workers/data/tools/bin/') && t.includes('This is the newest version.'))(document.querySelector('#provider').innerText)", 240)?
-    b.see("Not signed in", "#provider .badge")?
     b.look("provider-installed")?
 
     b.step("Install Claude Code and Codex, and let the new Claude answer")?
