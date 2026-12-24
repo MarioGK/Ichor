@@ -580,7 +580,7 @@ priv fn shield(mut head: http.ResponseHead, https: bool) {
 priv fn cut_off(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.Mutex<Map<u64, Live>>) needs { http.SseHub, std.sys.Clock } {
     let all: Vec<Live> = lives.with({ mut l => l.values() })
     let gone: Vec<http.ConnId> = []
-    let told: Vec<http.ConnId> = []
+    let told: Vec<(http.ConnId, bool)> = []
     world.with_mutex { mut w =>
         for x in all {
             let good = if x.host.is_empty() {
@@ -588,7 +588,14 @@ priv fn cut_off(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.M
             } else { w.hosts.has(x.host) }
             if !good { gone.push(x.conn) }
             let changed = match w.sessions.find(x.session) { .Some(s) => w.reranked.contains(s.user), .None => false }
-            if !x.session.is_empty() && (changed || !good) { told.push(x.conn) }
+            if !x.session.is_empty() && (changed || !good) {
+                // A project can be gone before its delete response reaches the browser.
+                let removed = x.topics.any({ topic =>
+                    let (kind, id) = split_part(topic)
+                    (kind == "project" || kind == "clone" || kind == "new-suite") && !w.projects.has(id)
+                })
+                told.push((x.conn, removed))
+            }
         }
         w.reranked = []
     }
@@ -596,12 +603,13 @@ priv fn cut_off(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.M
         http.SseHub.unsubscribe_all(c)
     }
     // These pages load again and show what this browser may see now.
-    for c in told { let _ = http.SseHub.push_to(c, reload_frame()) }
+    for (c, removed) in told { let _ = http.SseHub.push_to(c, reload_frame(removed)) }
 }
 
 /// Makes a page load again as a whole.
-priv fn reload_frame() -> http.SseFrame {
-    http.SseFrame { event: "datastar-patch-elements", data: "selector body\nmode append\nelements <i data-init=\"location.reload()\"></i>" }
+priv fn reload_frame(removed: bool) -> http.SseFrame {
+    let code = if removed { "location.replace('/p')" } else { "location.reload()" }
+    http.SseFrame { event: "datastar-patch-elements", data: "selector body\nmode append\nelements <i data-init=\"$code\"></i>" }
 }
 
 /// Where a request came from, as Caddy wrote it down. The last address is the one that Caddy itself has seen.
