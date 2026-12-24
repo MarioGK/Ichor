@@ -1242,11 +1242,8 @@ priv fn views_import_and_cli_steps(mut b: Browser, mut w: World) needs { Drive }
     b.open("${w.origin}/t/$unconf_id")?
     b.see("OpenCode")?
     b.click_for("accounts.setup", .Page("/welcome?agent=opencode"))?
-    b.see("npm install -g opencode-ai")?
-    if decoded<bool>(b.ask("!!document.querySelector('[data-agent=\"opencode\"] [data-c=\"welcome.setup\"]')")?)? {
-        b.click("welcome.setup")?
-        let _ = views_status(w, by_cookie(w.cookie), .Post, "/welcome/cancel/opencode", "", 200)?
-    }
+    b.see("Installer: opencode-ai")?
+    b.wait_for("provider setup is expanded", "document.querySelector('details[data-agent=opencode]')?.open")?
     b.proves("t3.threads.welcome.from-chat")
 
     import_project_sessions(mut b, w)?

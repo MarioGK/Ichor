@@ -101,7 +101,7 @@
     const box = document.getElementById('toasts')
     if (!box) return
     for (const old of box.querySelectorAll('.notice-banner')) {
-      if (old.dataset.noticeTag === ev.tag || old.dataset.noticeUrl === ev.url) old.remove()
+      if (old.dataset.noticeTag === ev.tag) old.remove()
     }
     const note = document.createElement('div')
     note.className = 'toast notice-banner' + (ev.needs ? ' needs' : '')
@@ -121,7 +121,7 @@
     open.className = 'btn plain'
     open.href = ev.url || '/activity'
     open.dataset.c = 'notice.open'
-    open.textContent = ev.thread ? 'Open thread' : 'Open'
+    open.textContent = 'Open'
     open.onclick = () => note.remove()
     const close = document.createElement('button')
     close.type = 'button'
@@ -139,6 +139,32 @@
       note.append(icon)
     }
     note.append(body, open, close)
+    if (ev.ask) {
+      const form = document.createElement('form')
+      form.className = 'line notice-reply'
+      const field = document.createElement('input')
+      field.dataset.c = 'notice.text'
+      field.placeholder = field.ariaLabel = 'Your answer'
+      field.required = true
+      field.className = 'grow'
+      const send = document.createElement('button')
+      send.className = 'btn plain'
+      send.dataset.c = 'notice.reply'
+      send.textContent = 'Answer'
+      form.append(field, send)
+      form.onsubmit = async e => {
+        e.preventDefault()
+        if (!field.value.trim() || send.disabled) return
+        send.disabled = true
+        try {
+          const result = await fetch(`/asks/${encodeURIComponent(ev.ask)}/answer`, { method: 'POST', body: new URLSearchParams({ text: field.value }) })
+          if (result.status === 204) return note.remove()
+        } catch {}
+        send.disabled = false
+        text.textContent = 'Could not answer. Open the chat to retry.'
+      }
+      note.append(form)
+    }
     box.append(note)
   }
 
@@ -151,20 +177,22 @@
       renotify: true,
       icon: ev.icon || '/web/app-192.png',
       badge: '/web/badge-96.png',
-      data: { url: ev.url || '/activity', thread: ev.thread || '', tag },
+      data: { url: ev.url || '/activity', thread: ev.thread || '', ask: ev.ask || '', tag },
     }
     try {
       const r = await navigator.serviceWorker?.getRegistration('/')
       if (r?.active) {
         opts.actions = [
-          { action: 'open', title: ev.thread ? 'Open thread' : 'Open' },
+          ev.ask ? { action: 'reply', type: 'text', title: 'Answer', placeholder: 'Your answer' } : { action: 'open', title: 'Open' },
           { action: 'seen', title: 'Mark seen' },
         ]
-        await r.showNotification(ev.title || 'Noe', opts)
+        try { await r.showNotification(ev.title || 'Noe', opts) }
+        catch { delete opts.actions; await r.showNotification(ev.title || 'Noe', opts) }
         return
       }
     } catch {}
     try {
+      delete opts.actions
       const n = new Notification(ev.title || 'Noe', opts)
       n._url = ev.url
       openNotices.set(tag, n)

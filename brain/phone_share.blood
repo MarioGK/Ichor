@@ -1,6 +1,6 @@
 /// Sharing into Noe (`share_target` in the web manifest, and GET `/share?title=&text=&url=` for iPhone Shortcuts).
 /// Accepts text, one address, and up to 8 images, videos or files (up to 50 MB each). Names what is too large or
-/// unsupported, lets the person pick a project/bot/model, and supports retry and cancel.
+/// unsupported and opens the selected workspace chat with an unsent draft.
 namespace brain
 
 priv const SHARE_MAX_FILES: u64 = 8
@@ -17,6 +17,7 @@ pub struct SharedDraft {
     pub id: str = "",
     pub user: str = "",
     pub workspace: str = "",
+    pub target: str = "",
     pub title: str = "",
     pub text: str = "",
     pub url: str = "",
@@ -203,7 +204,7 @@ priv fn share_combined_text(title: str, text: str, url: str) -> str {
 }
 
 /// Renders `/share` (from GET query params) or `/share/<id>` (from POST share_target).
-pub fn World.share_page(w: World, q: Req) -> Page {
+pub fn World.share_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let id = q.at(1)
     let draft = if !id.is_empty() {
         match w.shared_drafts.get_cloned(id) {
@@ -220,15 +221,26 @@ pub fn World.share_page(w: World, q: Req) -> Page {
     let body = share_combined_text(draft.title, draft.text, draft.url)
     let h = http.HtmlBuf.new()
     bar(mut h, "Share into Noe", "Threads")
-    kit.button(mut h, "share.cancel", "Cancel", "x", .Ghost, .Go("/"))
+    kit.button(mut h, "share.cancel", "Cancel", "x", .Ghost, .Post("/share/cancel/${draft.id}"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     kit.open(mut h, "form", [
         ("class", "card form share-form"), ("id", "share-form"),
         ("data-share-id", draft.id.clone()),
-        ("data-on:submit__prevent", "@post('/share/send', {contentType: 'form'})"),
+        ("data-on:submit__prevent", "@post('/share/draft', {contentType: 'form'})"),
     ])
-    kit.elem(mut h, "h2", [], "New draft from shared content")
+    hidden(mut h, "share_id", draft.id.clone())
+    let choices: Vec<(str, str)> = [("", "Select workspace…")]
+    for ws in w.workspace_ids() {
+        if w.rights_in(q.session, ws).contains("threads.write") && !w.phone_chat(ws).is_empty() {
+            choices.push((workspace_key(ws), w.workspace_name(ws)))
+        }
+    }
+    kit.elem(mut h, "h2", [], "Choose a workspace")
+    if choices.len() == 1 {
+        kit.say(mut h, "hint", "Set up a workspace to receive this draft.")
+        kit.button(mut h, "share.setup", "Workspaces", "gear", .Plain, .Go("/settings/workspaces"))
+    } else { select(mut h, "share.workspace", "destination", "Workspace", choices, "") }
     if !draft.url.is_empty() {
         kit.div(mut h, "line small muted")
         kit.icon(mut h, "globe")
@@ -269,21 +281,10 @@ pub fn World.share_page(w: World, q: Req) -> Page {
         kit.end(mut h)
         kit.end(mut h)
     }
-    kit.div(mut h, "line")
-    let projects: Vec<(str, str)> = [("", "No project")]
-    for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace { projects.push((p.id.clone(), p.name.clone())) } }
-    select(mut h, "share.project", "project", "Project", projects, "")
-    let bots: Vec<(str, str)> = [("", "No bot")]
-    for b in w.bots.rows.values() { if !b.archived && b.workspace == q.workspace { bots.push((b.id.clone(), b.name.clone())) } }
-    select(mut h, "share.bot", "bot", "Bot", bots, "")
-    w.model_menu(mut h, ModelMenu { control: "share.model", workspace: q.workspace.clone(), chosen: "", missing: true })
-    kit.end(mut h)
-    hidden(mut h, "share_id", draft.id.clone())
     kit.elem(mut h, "p", [("class", "wrong"), ("id", "share-error"), ("role", "alert")], "")
     kit.div(mut h, "line form-foot")
-    kit.button(mut h, "share.draft", "Open as draft", "edit", .Plain, .Here("noePhone.shareToDraft()"))
-    kit.button(mut h, "share.retry", "Retry files", "reload", .Ghost, .Here("noePhone.shareRetry()"))
-    kit.button(mut h, "share.send", "Start thread", "send", .Main, .Submit)
+    if !draft.files.is_empty() { kit.button(mut h, "share.retry", "Retry files", "reload", .Ghost, .Here("noePhone.shareRetry()")) }
+    if choices.len() > 1 { kit.button(mut h, "share.draft", "Open as draft", "edit", .Main, .Submit) }
     kit.end(mut h)
     kit.close(mut h, "form")
     h.raw("</div></div>")
@@ -292,28 +293,48 @@ pub fn World.share_page(w: World, q: Req) -> Page {
 
 pub fn World.share_act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(1) {
-        "cancel" => {
-            let sid = q.field("share_id")
+        "cancel" | "used" => {
+            let sid = q.at(2)
             if w.shared_drafts.get_view(sid) is .Some(d) { if d.user == q.user { let _ = w.shared_drafts.remove(sid) } }
-            .Go("/")
+            if q.at(1) == "used" { .Done } else { .Go("/") }
         }
-        "send" => {
+        "draft" => {
+            if q.field("destination").is_empty() { return .Say("Choose a workspace first.") }
+            let ws = workspace_id(q.field("destination"))
+            let target = w.phone_chat(ws)
+            if target.is_empty() || !w.rights_in(q.session, ws).contains("threads.write") { return .Missing }
             let sid = q.field("share_id")
-            let text = q.field("text").trim()
-            if text.is_empty() && q.field("file").is_empty() { return .Say("Write something first.") }
-            if !w.fits(q, q.field("bot"), q.field("project")) { return .Missing }
-            let n = NewThread { workspace: q.workspace.clone(), bot: q.field("bot"), project: q.field("project") }
-            if split_model(q.field("model")) is .Some(m) {
-                n.provider = .Some(m.0.clone())
-                n.model = m.1.clone()
+            let draft = if sid.is_empty() {
+                SharedDraft { id: new_id("sh"), user: q.user.clone(), created: now() }
+            } else {
+                let .Some(d) = w.shared_drafts.get_view(sid) else { return .Say("Share expired. Please share again.") }
+                if d.user != q.user { return .Missing }
+                w.shared_drafts.remove(sid) ?? return .Missing
             }
-            let files = match w.take_files(q, "") { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
-            if w.thread_for_files(mut n, files) is .Some(problem) { return .Say(problem) }
-            let id = w.create_thread(n)
-            w.speak(id, q.user, text, w.keep_files(files))
-            if w.shared_drafts.get_view(sid) is .Some(d) { if d.user == q.user { let _ = w.shared_drafts.remove(sid) } }
-            .Go("/t/$id")
+            draft.text = q.field("text")
+            draft.target = target.clone()
+            draft.workspace = ws
+            let id = draft.id.clone()
+            w.shared_drafts.insert(id.clone(), move draft)
+            .Go("/t/$target?shared=$id")
         }
         _ => .Missing
     }
+}
+
+pub fn World.phone_chat(w: World, workspace: str) -> str {
+    for bot in w.bots.rows.values() {
+        if bot.workspace == workspace && !bot.archived && bot.fork_of.is_empty() && w.threads.has(bot.main) { return bot.main.clone() }
+    }
+    ""
+}
+
+pub fn World.phone_draft(w: World, mut h: http.HtmlBuf, q: Req, thread: str) {
+    let .Some(d) = w.shared_drafts.get_view(q.asked("shared")) else { return }
+    if d.user != q.user || d.target != thread || d.workspace != q.workspace { return }
+    kit.open(mut h, "div", [("hidden", ""), ("id", "incoming-share"), ("data-id", d.id.clone()), ("data-text", d.text.clone())])
+    for i in 0..d.files.len() {
+        kit.elem(mut h, "i", [("data-share-file", "/share/${d.id}/file/$i"), ("data-share-name", d.files[i].name.clone())], "")
+    }
+    kit.end(mut h)
 }

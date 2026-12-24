@@ -82,6 +82,7 @@ pub fn World.keep_event(mut w: World, move e: TaskEvent) needs { Change } {
 
 /// Draws everything about a mission again.
 pub fn World.touch_mission(mut w: World, mission: str) {
+    for user in w.users.rows.keys() { w.touch_notice_user(user) }
     for part in ["mhead", "mmap", "mlist", "mtime", "mthreads"] { w.touch("$part:$mission") }
     for t in w.tasks_of(mission) { w.touch("mtask:${t.id}") }
     w.touch("missions")

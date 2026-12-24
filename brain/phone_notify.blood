@@ -4,6 +4,7 @@ namespace brain
 @derive(std.Json)
 priv struct NoticeItem {
     icon: str = "",
+    ask: str = "",
     id: str = "",
     kind: str = "",
     thread: str = "",
@@ -28,28 +29,70 @@ pub fn World.notify_in_app(w: World, session: str) -> bool {
     w.pref(.Device(session.clone()), "notify.in_app") == "on"
 }
 
-/// Stable tag so one notification per thread is replaced when its state changes.
+/// A quest can span many task threads. Its mission id stays the same throughout.
 pub fn notice_tag(a: Activity) -> str {
+    if !a.mission.is_empty() { return "quest:${a.mission}" }
+    if a.kind == .Mention { return "room:${a.thread}" }
     if !a.thread.is_empty() { "thread:${a.thread}" } else { a.url.clone() }
+}
+
+pub fn World.phone_mentions(mut w: World, room: str, from: str, text: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(room) else { return }
+    let names: Vec<(str, str)> = []
+    for u in w.users.rows.values() {
+        if u.id == from || !w.may_enter(u.id, t.workspace) { continue }
+        let name = std.text.lower(u.name.trim())
+        if name.is_empty() { continue }
+        names.push((name.clone(), u.id.clone()))
+        if name.contains(" ") { names.push((name.replace(" ", "-"), u.id.clone())) }
+    }
+    for id in room_named_in(text, names) {
+        w.happened(Activity { id: "", kind: .Mention, recipient: id.clone(), thread: room.clone(), workspace: t.workspace.clone(),
+            title: "${w.name_from(from)} mentioned you in ${t.title}", text: text.clone(), url: "/t/$room" })
+    }
+}
+
+/// The activity feed also has ordinary answers and memory reviews. Neither is an alert.
+pub fn World.alert_for(w: World, a: Activity, user: str) -> bool {
+    if a.kind == .Answer || a.kind == .Review || a.seen.contains(user) { return false }
+    if !a.recipient.is_empty() && a.recipient != user { return false }
+    if !a.ask.is_empty() {
+        let .Some(ask) = w.asks.find(a.ask) else { return false }
+        if ask.answered != 0 { return false }
+    }
+    w.may_enter(user, a.workspace)
+}
+
+/// Structured decisions and secrets must use their own forms inside Noe.
+pub fn World.reply_ask(w: World, a: Activity) -> str {
+    let .Some(ask) = w.asks.find(a.ask) else { return "" }
+    if ask.answered != 0 || !ask.secret.is_empty() || !ask.fields.is_empty() || ask.request.is_some() || ask.gate || !ask.bot_name.is_empty() || !ask.from.is_empty() { return "" }
+    ask.id.clone()
 }
 
 /// Whether an activity needs the person's attention (used for distinct sound and priority).
 pub fn notice_needs(kind: ActivityKind) -> bool {
-    match kind { .Question | .Blocked | .Review | .Failure => true, _ => false }
+    match kind { .Question | .Blocked | .Mention | .Failure => true, _ => false }
 }
 
 /// Actions shown on a notification for an activity.
 pub fn notice_actions(a: Activity) -> Vec<PushAction> {
     if a.url.is_empty() { return [] }
-    [PushAction { action: "open", title: if a.thread.is_empty() { "Open" } else { "Open thread" } }, PushAction { action: "seen", title: "Mark seen" }]
+    [PushAction { action: "open", title: "Open" }, PushAction { action: "seen", title: "Mark seen" }]
 }
 
-/// Counts unseen activities across all workspaces that this person may enter, for the app icon badge.
+/// Reading a question does not answer it. Count open asks and active requests for help.
 pub fn World.unseen_badge(w: World, user: str) -> u64 {
     let count: u64 = 0
-    w.activity.rows.for_each({ _, a =>
-        if w.may_enter(user, a.workspace) && !a.seen.contains(user) { count += 1 }
-    })
+    for ws in w.workspace_ids() {
+        if w.may_enter(user, ws) { count += w.asks_in(ws).len() }
+    }
+    for t in w.tasks.rows.values() {
+        if t.state != .NeedsYou { continue }
+        if w.missions.find(t.mission) is .Some(m) {
+            if m.state != .Done && m.state != .Dropped && w.may_enter(user, m.workspace) { count += 1 }
+        }
+    }
     count
 }
 
@@ -57,7 +100,8 @@ pub fn World.unseen_badge(w: World, user: str) -> u64 {
 pub fn World.note_cleared_notice(mut w: World, user: str, page: str) {
     if page.is_empty() { return }
     let list = w.cleared_notices.remove(user) ?? []
-    if !list.contains(page) { list.push(page.clone()) }
+    list = list.filter { s => s != page }
+    list.push(page.clone())
     if page.starts_with("/t/") {
         let tag = "thread:${page[3..page.len()]}"
         if !list.contains(tag) { list.push(tag) }
@@ -84,17 +128,20 @@ pub fn World.draw_notice_state(w: World, user: str) -> http.SafeHtml needs { std
     let recent: Vec<Activity> = []
     let cutoff = if now() > 600_000 { now() - 600_000 } else { 0 }
     w.activity.rows.for_each({ _, a =>
-        if a.at >= cutoff && !a.seen.contains(user) && w.may_enter(user, a.workspace) {
+        if a.at >= cutoff && w.alert_for(a, user) {
             let p = w.notify_prefs(user)
             let when = p.when(bot_word(a.bot), a.kind)
-            if when != .Off && !(a.kind == .Answer && a.took < p.longer * 1000) { recent.push(a.clone()) }
+            if when == .On || (when == .Away && !w.is_here(user)) { recent.push(a.clone()) }
         }
     })
     recent.sort_by({ a, b => a.at.cmp(b.at) })
     if recent.len() > 12 { recent = recent.slice(recent.len() - 12, recent.len()) }
     let items: Vec<NoticeItem> = []
     for a in recent {
+        let tag = notice_tag(a)
+        items.retain({ item => item.tag != tag })
         items.push(NoticeItem {
+            ask: w.reply_ask(a),
             id: a.id.clone(), kind: a.kind.word(), thread: a.thread.clone(), title: w.activity_line(a),
             icon: w.picture_url(a.workspace),
             text: a.text.clone(), url: a.url.clone(), tag: notice_tag(a), needs: notice_needs(a.kind), at: a.at,
@@ -115,11 +162,11 @@ pub fn World.draw_notice_state(w: World, user: str) -> http.SafeHtml needs { std
 pub fn World.phone_notify_card(w: World, mut h: http.HtmlBuf, q: Req) {
     let mode = w.notify_mode(q.session)
     let in_app = w.notify_in_app(q.session)
-    kit.card(mut h, "Alerts on this device", "Choose how this browser alerts you while Noe is open, and whether another thread shows a banner in front of you.")
+    kit.card(mut h, "Alerts on this device", "Choose how this browser alerts you while Noe is open.")
     kit.open(mut h, "form", [("class", "stack notify-device-mode"), ("data-on:change", "@post('/notify/mode', {contentType: 'form'})")])
     kit.open(mut h, "label", [("class", "line")])
-    kit.elem(mut h, "span", [("class", "grow")], "Thread alerts")
-    select(mut h, "notify.mode", "mode", "Thread alerts", [
+    kit.elem(mut h, "span", [("class", "grow")], "Alerts")
+    select(mut h, "notify.mode", "mode", "Alerts", [
         ("off", "Off"),
         ("notifications", "Notifications"),
         ("sound", "Sound"),
@@ -127,8 +174,8 @@ pub fn World.phone_notify_card(w: World, mut h: http.HtmlBuf, q: Req) {
     ], mode)
     kit.close(mut h, "label")
     kit.input(mut h, "notify", kit.Field {
-        name: "in-app", label: "In-app banner for other threads", value: if in_app { "on" } else { "" }, kind: "switch",
-        hint: "Shows a banner with Open thread while Noe is open. Closes when you open that thread.",
+        name: "in-app", label: "In-app banners", value: if in_app { "on" } else { "" }, kind: "switch",
+        hint: "Show alerts for other chats while Noe is open.",
     })
     kit.close(mut h, "form")
     kit.div(mut h, "line")

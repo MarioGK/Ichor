@@ -2,20 +2,32 @@
 namespace journey
 
 pub fn phone_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    phone_onboarding_steps(mut b, mut w)?
-    let first_thread = phone_manifest_and_share(mut b, mut w)?
-    phone_notify_and_offline(mut b, mut w)?
+    let intro = try phone_onboarding_steps(mut b, mut w)
+    b.end_feature(move intro)
+    b.feature("Workspace chats")
+    b.size(1280, 800)?
+    let first_thread = phone_workspace(mut b, mut w)?
+    let share = try phone_manifest_and_share(mut b, mut w, first_thread)
+    b.end_feature(move share)
+    b.feature("Phone alerts")
+    b.size(1280, 800)?
+    let alerts = try phone_notify_and_offline(mut b, mut w)
+    b.end_feature(move alerts)
+    b.feature("Phone gestures")
+    b.size(1280, 800)?
     phone_settings_and_tabs(mut b, mut w)?
-    phone_gestures_and_native_ux(mut b, mut w, first_thread)?
-    phone_tablet_keys_and_desktop(mut b, mut w, first_thread)?
-    phone_widgets_steps(mut b, mut w)?
-}
-
-priv fn phone_shell_ok(script: str) needs { Drive } fails { Fault } {
-    let cmd = std.sys.command("sh")
-    cmd.args = ["-c", script.clone()]
-    let out = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("shell helper failed to run") }
-    if !(out.status is .Code { code: 0 }) { fail Fault.Wrong("shell helper exited non-zero: ${out.stderr}") }
+    let gestures = try phone_gestures_and_native_ux(mut b, mut w, first_thread)
+    b.end_feature(move gestures)
+    b.feature("Tablet and desktop")
+    let tablet = try phone_tablet_keys_and_desktop(mut b, mut w, first_thread)
+    b.end_feature(move tablet)
+    b.feature("Widgets")
+    b.size(1280, 800)?
+    let widgets = try phone_widgets_steps(mut b, mut w)
+    b.end_feature(move widgets)
+    b.feature("Reply from a phone alert")
+    b.size(1280, 800)?
+    phone_reply_steps(mut b, mut w)?
 }
 
 priv fn phone_pick_model(w: World) -> str {
@@ -26,7 +38,7 @@ priv fn phone_pick_model(w: World) -> str {
 }
 
 priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Fresh install shows empty-machine state without agents, then Welcome, agent setup, thread banner and CLI import")?
+    b.step("Fresh install shows empty-machine state without agents, then Welcome, agent setup and the chat banner")?
     b.enter(w)?
     b.wait_for("session cookie is HttpOnly", "!document.cookie.includes('noe_session')")?
     b.proves("t3.mobile.secure-storage")
@@ -114,102 +126,28 @@ priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fai
     b.wait_for("opencode details open on welcome", "document.querySelector('details[data-agent=\"opencode\"]')?.open === true")?
     b.proves("t3.onboarding.banner-setup")
 
-    // Scan and import Claude Code, Codex AND Pi CLI projects + conversations (verifying 30-day >=3 git repo preselect, Downloads exclusion, 200-msg cap, and repeatability).
-    let cli_home = "${w.folder}/phone-cli-home"
-    let repos = "${w.folder}/phone-cli-repos"
-    let harbour = "$repos/harbour-app"
-    let small = "$repos/small-lib"
-    let dl = "$cli_home/Downloads"
-    phone_shell_ok(std.text.join([
-        "mkdir -p '$harbour' '$small' '$dl' '$cli_home/.claude/projects/harbour' '$cli_home/.codex/sessions/2026' '$cli_home/.pi/agent/sessions/harbour'",
-        "git -C '$harbour' init -b main >/dev/null 2>&1",
-        "git -C '$harbour' config user.email test@example.com && git -C '$harbour' config user.name Test",
-        "echo harbour > '$harbour/README.md' && git -C '$harbour' add . && git -C '$harbour' commit -m init >/dev/null 2>&1",
-        "git -C '$small' init -b main >/dev/null 2>&1",
-        "git -C '$small' config user.email test@example.com && git -C '$small' config user.name Test",
-        "echo small > '$small/README.md' && git -C '$small' add . && git -C '$small' commit -m init >/dev/null 2>&1",
-    ], " && "))?
-    // Claude session with 210 messages (to prove 200-message cap!).
-    let claude_lines: Vec<str> = ["{\"type\":\"summary\",\"summary\":\"Harbour long chat\",\"sessionId\":\"ph-claude-1\",\"cwd\":\"$harbour\"}"]
-    for i in 1..=105 {
-        claude_lines.push("{\"type\":\"user\",\"sessionId\":\"ph-claude-1\",\"cwd\":\"$harbour\",\"message\":{\"role\":\"user\",\"content\":\"Question $i\"}}")
-        claude_lines.push("{\"type\":\"assistant\",\"sessionId\":\"ph-claude-1\",\"cwd\":\"$harbour\",\"message\":{\"role\":\"assistant\",\"content\":\"Answer $i\"}}")
-    }
-    claude_lines.push("")
-    let codex_s = std.text.join([
-        "{\"type\":\"session_meta\",\"payload\":{\"id\":\"ph-codex-1\",\"cwd\":\"$harbour\",\"title\":\"Harbour codex chat\"}}",
-        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Check harbour tests.\"}]}}",
-        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"All harbour tests pass.\"}]}}",
-        "",
-    ], "\n")
-    let pi_s = std.text.join([
-        "{\"type\":\"session\",\"sessionId\":\"ph-pi-1\",\"cwd\":\"$harbour\",\"title\":\"Harbour pi chat\"}",
-        "{\"role\":\"user\",\"content\":\"Summarize harbour deployment.\"}",
-        "{\"role\":\"assistant\",\"content\":\"Deployed cleanly to edge.\"}",
-        "",
-    ], "\n")
-    let small_s = std.text.join([
-        "{\"type\":\"session\",\"sessionId\":\"ph-pi-small\",\"cwd\":\"$small\",\"title\":\"Small lib note\"}",
-        "{\"role\":\"user\",\"content\":\"Note for small-lib.\"}",
-        "",
-    ], "\n")
-    let dl_s = std.text.join([
-        "{\"type\":\"session\",\"sessionId\":\"ph-pi-dl\",\"cwd\":\"$dl\",\"title\":\"Downloads junk\"}",
-        "{\"role\":\"user\",\"content\":\"Should be excluded.\"}",
-        "",
-    ], "\n")
-    std.sys.Fs.write("$cli_home/.claude/projects/harbour/ph-claude-1.jsonl", std.bytes.of_str(std.text.join(claude_lines, "\n"))) catch { _ => fail Fault.Wrong("write claude jsonl failed") }
-    std.sys.Fs.write("$cli_home/.codex/sessions/2026/ph-codex-1.jsonl", std.bytes.of_str(codex_s)) catch { _ => fail Fault.Wrong("write codex jsonl failed") }
-    std.sys.Fs.write("$cli_home/.pi/agent/sessions/harbour/ph-pi-1.jsonl", std.bytes.of_str(pi_s)) catch { _ => fail Fault.Wrong("write pi jsonl failed") }
-    std.sys.Fs.write("$cli_home/.pi/agent/sessions/harbour/ph-pi-small.jsonl", std.bytes.of_str(small_s)) catch { _ => fail Fault.Wrong("write small jsonl failed") }
-    std.sys.Fs.write("$cli_home/.pi/agent/sessions/harbour/ph-pi-dl.jsonl", std.bytes.of_str(dl_s)) catch { _ => fail Fault.Wrong("write dl jsonl failed") }
-
-    b.open("${w.origin}/welcome")?
-    b.fill("import.root", cli_home)?
-    b.click_for("import.scan", .Text("Found 2 project(s)"))?
-    b.see("harbour-app")?
-    b.see("Active repo")?
-    b.wait_for("harbour includes claude, codex and pi; excludes Downloads and hides small-lib", """
-        (() => {
-            const t = document.querySelector('[id^="import-box-"]')?.innerText || ''
-            return t.includes('harbour-app') && t.includes('claude') && t.includes('codex') && t.includes('pi')
-                && !t.includes('Downloads') && !t.includes('small-lib')
-        })()
-    """)?
-    b.click_for("import.review-all", .Text("small-lib"))?
-    b.click_for("import.review-all", .Gone("small-lib"))?
-    b.click("import.pick")?
-    b.click("import.pick")?
-    b.click_for("import.run", .Text("Imported 3 conversation(s) (0 skipped, 0 broken)"))?
-    // Verify 200-message cap on Harbour long chat (210 input messages -> capped to 200).
-    b.wait_for("long imported conversation capped at 200 messages", """
-        (window.__capOk ??= (async () => {
-            const r = await fetch('/api/threads')
-            const list = JSON.parse(await r.text())
-            const long = (list.threads || list).find(t => t.title === 'Harbour long chat')
-            if (!long) return false
-            const r2 = await fetch('/api/threads/' + long.id + '?limit=250')
-            const detail = JSON.parse(await r2.text())
-            return Array.isArray(detail.messages) && detail.messages.length === 200
-        })(), window.__capOk)
-    """)?
-    // Pass 2 repeats cleanly without duplicating already-imported conversations.
-    b.click_for("import.run", .Text("Imported 0 conversation(s) (3 skipped, 0 broken)"))?
-    b.proves("t3.onboarding.import-projects")
 }
 
-priv fn phone_manifest_and_share(mut b: Browser, mut w: World) -> str needs { Drive } fails { Fault } {
+priv fn phone_workspace(mut b: Browser, mut w: World) -> str needs { Drive } fails { Fault } {
     b.step("Check manifest, shortcuts, deep links and HttpOnly session")?
-    open_settings(mut b, "servers", "/settings/servers")?
+    b.open("${w.origin}/settings/servers")?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
-    b.pick("fleet.pause", "Pause", .Text("Resume"))?
-    b.pick("fleet.pause", "Pause", .Gone("Pause"))?
-
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.fill("composer.text", "Inspect the lighthouse lantern")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let model = phone_pick_model(w)
+    if model.is_empty() { fail Fault.Missing("No approved bot model is signed in") }
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Harbour")?
+    b.fill("bot-new.purpose", "Looks after the lighthouse.")?
+    if b.value("bot-new.model")? != model { b.choose("bot-new.model", model)? }
+    has_value(mut b, "bot-new.model", model)?
+    b.click_for("bot-new.save", .Page("/t/th_"))?
     let first_thread = b.read("location.pathname")?
+    if b.read("String(!!document.querySelector('[data-c=\"thread.stop\"]'))")? == "true" { b.click_for("thread.stop", .Sends("/stop"))? }
+    hold_servers(mut b)?
+    first_thread
+}
 
+priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str) needs { Drive } fails { Fault } {
+    b.step("Workspace shortcuts on the app icon")?
     b.wait_for("manifest has shortcuts, share_target and deep links", """
         (window.__mf ??= fetch('/web/app.webmanifest').then(r => r.json()).then(m => {
             const urls = (m.shortcuts || []).map(s => s.url)
@@ -232,6 +170,19 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World) -> str needs { Dr
     b.open("${w.origin}/open?url=https%3A%2F%2Fevil.example%2Fphish")?
     b.wait_for("external deep link falls back to home", "location.pathname === '/'")?
     b.proves("t3.desktop.deep-links")
+    b.step("The list opens first. The back button and an edge swipe return to it")?
+    b.size(390, 844)?
+    let _ = b.call("Emulation.setTouchEmulationEnabled", "{\"enabled\":true,\"maxTouchPoints\":5}")?
+    b.wait_for("workspace list fills the phone", "document.querySelector('#side').getBoundingClientRect().width >= 389 && !document.querySelector('#main').checkVisibility()")?
+    b.look("phone-workspaces")?
+    b.click_for("phone.workspace", .Page(first_thread.clone()))?
+    b.wait_for("one chat, no tab bar", "!!document.querySelector('#composer') && !document.getElementById('phone-tabs')")?
+    b.look("phone-chat")?
+    b.click_for("side.open", .Page("/"))?
+    b.click_for("phone.workspace", .Page(first_thread.clone()))?
+    touch_swipe(mut b, "document.querySelector('#scroll')", 155, 0)?
+    b.wait_for("edge swipe returns to workspaces", "location.pathname === '/' && document.querySelector('#side').getBoundingClientRect().left === 0")?
+    b.proves("t3.mobile.app")
 
     b.step("Share into Noe via share_target: text, URL, files, skipped oversized/unsupported, retry, draft and cancel")?
     b.wait_for("multipart share_target post succeeds", """
@@ -240,7 +191,8 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World) -> str needs { Dr
             fd.append('title', 'Field notes')
             fd.append('text', 'Check this lighthouse report')
             fd.append('url', 'https://example.com/lighthouse')
-            for (let i = 1; i <= 9; i++) {
+            fd.append('files', await fetch('/web/app-192.png').then(r => r.blob()), 'photo.png')
+            for (let i = 2; i <= 9; i++) {
                 fd.append('files', new Blob(['note ' + i], { type: 'text/plain' }), 'note-' + i + '.txt')
             }
             fd.append('files', new Blob(['MZ'], { type: 'application/x-msdownload' }), 'bad.exe')
@@ -260,33 +212,22 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World) -> str needs { Dr
     b.look("phone-share")?
     b.click("share.retry")?
     b.see("8 files ready.", "#toasts")?
-    b.click_for("share.draft", .Page("/"))?
-    b.wait_for("draft holds shared text", "localStorage.getItem('draft::')?.includes('Check this lighthouse report')")?
-
+    b.choose("share.workspace", "first")?
+    b.click_for("share.draft", .Page(first_thread.clone()))?
+    b.wait_for("shared picture, files, text and URL remain unsent in this workspace", "document.querySelectorAll('#images .chip').length === 8 && document.querySelector('#composer [name=text]').value.includes('Check this lighthouse report') && document.querySelector('#composer [name=text]').value.includes('https://example.com/lighthouse') && !document.querySelector('#turns').innerText.includes('lighthouse report')")?
+    b.look("phone-draft")?
     b.open("${w.origin}/share?title=Quick&text=Hello+from+phone&url=https%3A%2F%2Fexample.com")?
     b.wait_for("GET /share text prefilled", "document.querySelector('[data-c=\"share.text\"]')?.value.includes('Hello from phone')")?
     b.fill("share.text", "Edited shared note")?
     b.click_for("share.cancel", .Page("/"))?
 
-    b.open("${w.origin}/share?text=Start+shared+thread")?
-    b.click_for("share.send", .Page("/t/th_"))?
-    b.see("Start shared thread", "#main")?
     b.proves("t3.mobile.share-into")
-
-    b.step("Share out from a thread uses navigator.share")?
-    let _ = b.read("""
-        (() => {
-            window.__shared = null
-            navigator.share = async data => { window.__shared = data }
-            return 'ok'
-        })()
-    """)?
+    b.open("${w.origin}$first_thread")?
     b.click_for("thread.menu", .Text("Share"))?
     b.click("thread.share-device")?
-    b.wait_for("navigator.share was called with thread URL", "window.__shared && window.__shared.url.includes('/t/th_')")?
-    b.proves("t3.mobile.share-out")
+    b.wait_for("device share falls back to a copied link", "navigator.clipboard.readText().then(t => t.endsWith(location.pathname))")?
     b.proves("old.pwa.share-link")
-    first_thread
+    b.proves("t3.mobile.share-out")
 }
 
 priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -314,17 +255,16 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
     // Per-kind only-when-needed: Questions/Failures/Blocked default to on; switch Answers to off and verify persistence.
     b.choose("notify.question", "away")?
     b.choose("notify.question", "on")?
-    b.choose("notify.answer", "off")?
+    b.choose("notify.done", "off")?
     b.open("${w.origin}/settings/notifications")?
     b.wait_for("mode and in-app persisted on reload", "document.body.dataset.notifyMode === 'both' && document.body.dataset.notifyInApp === 'on'")?
-    b.wait_for("only-when-needed choices persisted", "document.querySelector('[data-c=\"notify.answer\"]')?.value === 'off' && document.querySelector('[data-c=\"notify.question\"]')?.value === 'on' && document.querySelector('[data-c=\"notify.blocked\"]')?.value === 'on'")?
+    b.wait_for("only-when-needed choices persisted", "document.querySelector('[data-c=\"notify.done\"]')?.value === 'off' && document.querySelector('[data-c=\"notify.question\"]')?.value === 'on' && document.querySelector('[data-c=\"notify.failure\"]')?.value === 'on' && !document.querySelector('[data-c=\"notify.answer\"]')")?
     b.proves("t3.notify.modes")
     b.proves("t3.notify.only-when-needed")
 
     // Verify push payloads carry no content: /notify/take rejects unauthenticated callers (401).
     let unauth_take = w.direct(.Nobody, .Post, "/notify/take", "endpoint=https://push.example/sub")?
-    if unauth_take.status != 401 { fail Fault.Wrong("expected 401 for unauthenticated /notify/take, got ${unauth_take.status}") }
-    b.proves("t3.notify.publish-switch")
+    if unauth_take.status != 401 { fail Fault.Wrong("Expected sign-in before taking notifications") }
 
     b.step("Real server activity triggers sound, SW system notification with actions, in-app banner, and cross-device clear")?
     b.wait_for("service worker active", """
@@ -383,7 +323,7 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
         }).then(async r => { await r.text(); return r.ok }), window.__cleared)
     """)?
     b.gone("Check foghorn valve", "#toasts")?
-    b.wait_for("badge count clears to 0 after seen", "document.getElementById('notify-state')?.dataset.badge === '0'")?
+    b.wait_for("reading leaves the pending task on the badge", "document.getElementById('notify-state')?.dataset.badge === '1'")?
     b.proves("t3.notify.badge")
     b.proves("old.notify.badge")
     if has_notif == "true" {
@@ -429,7 +369,7 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
             body: new URLSearchParams({ title: 'Foreground silent task', who: 'you', detail: 'No toast', done_when: 'Quiet' })
         }).then(async r => { await r.text(); return r.ok }), window.__fgTask)
     """)?
-    b.wait_for("no banner or unseen badge for foreground mission task", "!document.querySelector('#toasts .notice-banner') && document.getElementById('notify-state')?.dataset.badge === '0'")?
+    b.wait_for("foreground task is on the badge without an alert", "!document.querySelector('#toasts .notice-banner') && document.getElementById('notify-state')?.dataset.badge === '4'")?
     b.proves("t3.notify.foreground")
 
     // Quiet rules: stopped thread produces no activity/notification entry.
@@ -445,6 +385,7 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
     b.open("${w.origin}/m/${mission_id}")?
     b.click_for("mission.menu", .Text("Give up"))?
     b.click_and_answer("mission.stop", true, .Text("Given up"))?
+    b.wait_for("badge clears when nothing is waiting", "document.getElementById('notify-state')?.dataset.badge === '0'")?
 
     b.step("Offline page appears when Noe cannot be reached and recovers on reconnect")?
     b.expect_offline(true)
@@ -468,7 +409,7 @@ priv fn touch_swipe(mut b: Browser, expr: str, dx: i64, dy: i64) needs { Drive }
     b.wait_for("touch target visible", "(() => { const el = ($expr); if (!el) return false; el.scrollIntoView({ block: 'center', inline: 'nearest' }); const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 })()")?
     let at = b.read("(() => { const r = ($expr).getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ',' + Math.round(r.top + r.height / 2) })()")?
     let parts = at.split(",")
-    let sx = (std.num.parse_i64(parts[0]) ?? 150)
+    let sx: i64 = 16
     let sy = (std.num.parse_i64(parts[1]) ?? 200)
     b.drain()?
     let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":$sx,\"y\":$sy,\"id\":1}]}")?
@@ -502,28 +443,10 @@ priv fn touch_hold(mut b: Browser, expr: str, left_edge: bool = false) needs { D
 }
 
 priv fn phone_settings_and_tabs(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Configure phone tabs, appearance, haptics, swipe actions, hardware keyboard, editor, popout and zoom")?
+    b.step("Configure appearance, haptics, hardware keyboard, editor, popout and zoom")?
     open_settings(mut b, "phone", "/settings/phone")?
     b.wait_for("haptics default off", "document.body.dataset.haptics === ''")?
     b.look("phone-settings")?
-
-    // Reorder, hide, show and reset bottom tabs.
-    b.click("phone.tab-down")?
-    b.click("phone.tab-up")?
-    b.click("phone.tab-toggle")?
-    b.see("Hidden", "#main")?
-    b.click("phone.tab-reset")?
-    b.choose("phone.nav-style", "floating")?
-    b.see("Saved.", "#toasts")?
-    b.click("phone.rail")?
-    b.see("Saved.", "#toasts")?
-
-    // Configure swipe actions on threads.
-    b.choose("phone.swipe-l1", "pin")?
-    b.choose("phone.swipe-l2", "copy")?
-    b.choose("phone.swipe-r1", "settle")?
-    b.choose("phone.swipe-r2", "archive")?
-    b.wait_for("swipe attributes updated", "document.body.dataset.swipeLeft === 'pin,copy' && document.body.dataset.swipeRight === 'settle,archive'")?
 
     // Configure phone appearance, haptics, keyboard and voice.
     b.click("phone.haptics")?
@@ -545,7 +468,6 @@ priv fn phone_settings_and_tabs(mut b: Browser, mut w: World) needs { Drive } fa
 
     // Configure external editor, Labs popout and low power mode.
     b.choose("phone.editor", "cursor")?
-    b.fill("phone.ssh_host", "delta.local")?
     b.click("phone.popout")?
     b.click("phone.low_power")?
     b.click_for("phone.desktop-save", .Text("Desktop settings saved."))?
@@ -566,18 +488,10 @@ priv fn phone_settings_and_tabs(mut b: Browser, mut w: World) needs { Drive } fa
     b.wait_for("mod+0 reset zoom", "document.documentElement.style.zoom === ''")?
     b.proves("t3.desktop.zoom")
 
-    // Verify compact side rail when sidebar is hidden on desktop.
-    b.press("Control+\\@Backslash")?
-    b.wait_for("sidebar hidden and side rail shown", "document.documentElement.hasAttribute('data-side-hidden') && getComputedStyle(document.getElementById('phone-tabs')).display === 'flex'")?
-    b.press("Control+\\@Backslash")?
-    b.wait_for("sidebar restored", "!document.documentElement.hasAttribute('data-side-hidden')")?
-    // Reset text size to normal so subsequent 390px screenshots show crisp default typography.
     b.choose("phone.text-size", "normal")?
-    b.choose("phone.nav-style", "standard")?
 }
 
 priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread: str) needs { Drive } fails { Fault } {
-    // Create two extra threads (one with a markdown link) so we can test swipes, multi-select and long-press menus cleanly.
     b.step("Create threads for phone gestures, attach photo with camera, and verify 390 px native phone UX")?
     let shot = b.shot("camera-sample")?
     b.click_for("side.new", .Text("What should happen?"))?
@@ -587,51 +501,28 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread:
     b.proves("t3.mobile.camera")
 
     b.fill("composer.text", "See the [harbour guide](https://example.com/harbour) for mooring rules")?
+    fleet_model(mut b, phone_pick_model(w))?
     b.click_for("composer.send", .Page("/t/th_"))?
     let second_thread = b.read("location.pathname")?
 
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.fill("composer.text", "Third thread for bulk actions")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let third_thread = b.read("location.pathname")?
-
-    // Switch to real iPhone 14 size (390x844) and inspect bottom tabs + thread UX.
-    b.size(390, 844)?
-    b.open("${w.origin}$second_thread")?
-    b.wait_for("bottom tab bar visible on 390 px", "getComputedStyle(document.getElementById('phone-tabs')).display === 'grid'")?
-    b.look("phone-thread-390")?
-    b.pick("phone.tab", "Questions", .Page("/asks"))?
-    b.pick("phone.tab", "Threads", .Page("/t"))?
-    b.proves("t3.mobile.tabs")
-    b.proves("t3.mobile.app")
-
-    // Pull to refresh on 390px sends POST /phone/refresh.
-    b.open("${w.origin}/activity")?
-    b.wait_for("scroll at top", "document.querySelector('#main .scroll').scrollTop === 0")?
-    let _ = b.read("window.__refreshed = false; const _f = fetch; window.fetch = function(u, o) { if (String(u).includes('/phone/refresh')) window.__refreshed = true; return _f.apply(this, arguments) }; 'ok'")?
-    touch_swipe(mut b, "document.querySelector('#main .scroll')", 0, 110)?
-    b.wait_for("pull to refresh called /phone/refresh", "window.__refreshed === true")?
-    b.proves("t3.mobile.pull-refresh")
-
     // Long-press menus on 390px: message, markdown link, and file row.
+    b.size(390, 844)?
     b.open("${w.origin}$second_thread")?
     b.wait_for("message article present", "document.querySelector('#turns article[data-menu]') !== null")?
     let _ = b.read("""
         (() => {
             window.__haptics = []
             addEventListener('noe-haptic', e => window.__haptics.push({ kind: e.detail.kind, at: Date.now() }))
-            window.__shared = null
-            navigator.share = async d => { window.__shared = d }
             return 'ok'
         })()
     """)?
     touch_hold(mut b, "document.querySelector('#turns article[data-menu]')", true)?
     b.wait_for("message long-press sheet open", "document.getElementById('context-menu')?.matches(':popover-open')")?
+    let _ = b.shot("phone-actions-390")?
     b.click("msg.copy")?
     b.wait_for("copy triggered haptic", "window.__haptics.some(h => h.kind === 'copy')")?
     touch_hold(mut b, "document.querySelector('#turns article[data-menu]')", true)?
     b.click("msg.share")?
-    b.wait_for("message quote shared", "window.__shared && window.__shared.text.includes('harbour guide')")?
     touch_hold(mut b, "document.querySelector('#turns article[data-menu]')", true)?
     b.click("msg.cite")?
     b.wait_for("cited text inserted into composer", "document.querySelector('#composer [name=text]').value.includes('> See the')")?
@@ -644,27 +535,6 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread:
     b.wait_for("voice bar hidden", "document.getElementById('voice-bar').hidden")?
     b.click("composer.dictate")?
     b.proves("t3.mobile.voice")
-
-    // Verify streaming haptics throttle (>= 320 ms between streaming ticks).
-    b.wait_for("streaming haptic fires and respects 320 ms throttle", """
-        (window.__shTest ??= (async () => {
-            const turns = document.getElementById('turns')
-            const a = document.createElement('article')
-            a.id = 'live-haptic-probe'; a.className = 'live'; a.textContent = 'a'
-            turns.append(a)
-            await new Promise(r => setTimeout(r, 40))
-            a.textContent = 'ab'
-            await new Promise(r => setTimeout(r, 40))
-            a.textContent = 'abc'
-            await new Promise(r => setTimeout(r, 350))
-            a.textContent = 'abcd'
-            await new Promise(r => setTimeout(r, 40))
-            a.remove()
-            const ticks = window.__haptics.filter(h => h.kind === 'stream')
-            return ticks.length === 2 && (ticks[1].at - ticks[0].at) >= 310
-        })(), window.__shTest)
-    """)?
-    b.proves("t3.mobile.haptics")
 
     // Long-press on link inside `.md` opens preview sheet with Copy / Share / Open.
     touch_hold(mut b, "document.querySelector('.md a[href]')")?
@@ -687,11 +557,9 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread:
         (() => {
             const row = document.querySelector('[data-download-url]')
             if (!row) return false
-            const map = {}
-            const ev = new Event('dragstart', { bubbles: true })
-            ev.dataTransfer = { setData: (k, v) => { map[k] = v } }
+            const ev = new DragEvent('dragstart', { bubbles: true, dataTransfer: new DataTransfer() })
             row.dispatchEvent(ev)
-            return (map.DownloadURL || '').includes('notes.md')
+            return ev.dataTransfer.getData('DownloadURL').includes('notes.md')
         })()
     """)?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
@@ -701,76 +569,17 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread:
     b.click("fmenu.share")?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
     b.click("fmenu.editor")?
-    b.wait_for("file external editor URI uses cursor+ssh", "window.noePhone.lastExternal.startsWith('cursor://vscode-remote/ssh-remote+delta.local/')")?
+    b.wait_for("file opens in the local editor", "window.noePhone.lastExternal.startsWith('cursor://file/')")?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
     b.click("fmenu.download")?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
     b.click("fmenu.open")?
     b.click("files.share")?
     b.proves("t3.desktop.file-drag")
-
-    // Open sidebar drawer on 390px: stop current thread so it can be archived later, then test 2-button partial swipe, full swipe + Undo notice, long-press thread, and multi-select!
-    b.open("${w.origin}$second_thread")?
-    b.click_for("thread.stop", .Gone("Stop"))?
-    b.click_for("side.open", .Text("Threads"))?
-    b.look("phone-sidebar-390")?
-
-    // Partial swipe left reveals 2 configured buttons (Pin, Copy) -> tap Copy button.
-    let t1_id = first_thread[3..first_thread.len()].clone()
-    let t3_id = third_thread[3..third_thread.len()].clone()
-    touch_swipe(mut b, "document.querySelector('.side-line[data-thread=${quoted(t1_id)}]')", -78, 0)?
-    b.wait_for("two swipe buttons revealed", "document.querySelectorAll('.side-line[data-thread=${quoted(t1_id)}] .swipe-btn').length === 2")?
-    b.pick("swipe.act", "Pin", .Text("Pinned"))?
-    b.proves("t3.mobile.swipe-actions")
-
-    // Full swipe right runs primary right action (Settle) and shows Undo notice -> click Undo to reverse!
-    touch_swipe(mut b, "document.querySelector('.side-line[data-thread=${quoted(t1_id)}]')", 136, 0)?
-    b.see("Settled", "#toasts")?
-    b.click_for("toast.undo", .Gone("Settled"))?
-    b.wait_for("undone thread back in pinned", "document.querySelector('.side-line[data-thread=${quoted(t1_id)}][data-part=\"pinned\"]') !== null")?
-    b.proves("t3.mobile.undo-notice")
-
-    // Long-press thread row -> choose "Select threads" (`thread.select`) to enter multi-select mode!
-    touch_hold(mut b, "document.querySelector('.side-line[data-thread=${quoted(t1_id)}] a.row')")?
-    b.wait_for("thread long-press sheet open", "document.getElementById('context-menu')?.matches(':popover-open')")?
-    b.click("thread.select")?
-    b.wait_for("multi-select bar visible", "!document.getElementById('multi-bar').hidden")?
     b.proves("t3.mobile.long-press")
+    b.open("${w.origin}$second_thread")?
+    b.click_for("thread.stop", .Sends("/stop"))?
 
-    // Tap a second thread in select mode -> 2 selected -> test Settle, Snooze, Archive, Cancel, and Delete!
-    let _ = b.read("document.querySelector('.side-line[data-thread=${quoted(t3_id)}] a.row')?.scrollIntoView({ block: 'center', inline: 'nearest' }); 'ok'")?
-    b.mouse_at("document.querySelector('.side-line[data-thread=${quoted(t3_id)}] a.row')")?
-    b.see("2 selected", "#multi-bar")?
-    b.click("multi.settle")?
-    b.see("Settled", "#toasts")?
-    let t2_id = second_thread[3..second_thread.len()].clone()
-    b.click("side.select-mode")?
-    let _ = b.read("document.querySelector('.side-line[data-thread=${quoted(t2_id)}] a.row')?.scrollIntoView({ block: 'center', inline: 'nearest' }); 'ok'")?
-    b.mouse_at("document.querySelector('.side-line[data-thread=${quoted(t2_id)}] a.row')")?
-    b.see("1 selected", "#multi-bar")?
-    b.click("multi.snooze")?
-    b.wait_for("snooze menu opened from multi-bar", "document.getElementById('context-menu')?.matches(':popover-open')")?
-    let _ = b.read("document.getElementById('context-menu')?.hidePopover(); 'ok'")?
-    b.click_for("multi.archive", .Sends("/threads/archive"))?
-    b.wait_for("archived thread gone from sidebar", "!document.querySelector('.side-line[data-thread=${quoted(t2_id)}]')")?
-    // Test multi.cancel cleanly.
-    b.click_for("side.open", .Text("Threads"))?
-    b.click("side.select-mode")?
-    b.click("multi.cancel")?
-    // Create a throwaway thread to delete with multi.delete.
-    b.click_for("side.new", .Text("What should happen?"))?
-    b.fill("composer.text", "Throwaway for multi delete")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let drop_id = b.read("location.pathname.slice(3)")?
-    b.click_for("thread.stop", .Gone("Stop"))?
-    b.click_for("side.open", .Text("Threads"))?
-    b.click("side.select-mode")?
-    let _ = b.read("document.querySelector('.side-line[data-thread=${quoted(drop_id)}] a.row')?.scrollIntoView({ block: 'center', inline: 'nearest' }); 'ok'")?
-    b.mouse_at("document.querySelector('.side-line[data-thread=${quoted(drop_id)}] a.row')")?
-    b.click("multi.delete")?
-    b.click("delete.save")?
-    b.wait_for("deleted thread gone", "!document.querySelector('.side-line[data-thread=${quoted(drop_id)}]')")?
-    b.proves("t3.mobile.multi-select")
 }
 
 priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread: str) needs { Drive } fails { Fault } {
@@ -820,10 +629,10 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
     """)?
     b.proves("t3.desktop.paste-as-text")
 
-    // External editor from thread menu builds cursor://vscode-remote/ssh-remote+delta.local/...
+    // External editor from the chat menu.
     b.click_for("thread.menu", .Text("Open in local editor"))?
     b.click("editor.open")?
-    b.wait_for("external editor URI generated", "window.noePhone.lastExternal.startsWith('cursor://vscode-remote/ssh-remote+delta.local/')")?
+    b.wait_for("external editor URI generated", "window.noePhone.lastExternal.startsWith('cursor://file/')")?
     b.proves("t3.desktop.external-editor")
 
     // Labs popout thread window: main shows placeholder with Focus & Bring back here; ?popout=1 hides sidebar.
@@ -870,16 +679,21 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
 }
 
 priv fn phone_widgets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Enable Home Screen widgets preview, create routine, and let a real agent author and update a widget")?
+    b.step("Open Running now at its own Home Screen address")?
     // Resume servers so a real model turn and routine can run.
     open_settings(mut b, "servers", "/settings/servers")?
-    while b.read("String([...document.querySelectorAll('[data-c=\"fleet.pause\"]')].some(e => e.textContent.includes('Resume')))")? == "true" {
-        b.pick("fleet.pause", "Resume", .Text("Pause"))?
-    }
+    b.pick("fleet.pause", "Resume", .Text("Pause"))?
+    b.pick("fleet.pause", "Resume", .Gone("Resume"))?
 
     // Open Settings -> Widgets and enable the preview feature.
     open_settings(mut b, "widgets", "/settings/widgets")?
-    b.see("No widgets yet")?
+    b.see("No custom widgets yet")?
+    b.click_for("widget.running", .Page("/w/running-first"))?
+    b.see("0 running", ".widget-card")?
+    b.wait_for("home screen address opens with its own manifest", "fetch(document.querySelector('link[rel=manifest]').href).then(r => r.json()).then(m => m.id === location.pathname && m.start_url === location.pathname)")?
+    b.look("phone-running")?
+    b.click_for("widget.all", .Page("/settings/widgets"))?
+    b.step("Create a routine and let a real agent author a widget")?
     b.click_for("widgets.enable", .Text("Turn off widget tools"))?
 
     let model = phone_pick_model(w)
@@ -897,7 +711,7 @@ priv fn phone_widgets_steps(mut b: Browser, mut w: World) needs { Drive } fails 
 
     // Start a real thread asking the model to call t3_widget_set (all 6 element types) and t3_widget_list.
     b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", model)?
+    fleet_model(mut b, model)?
     let prompt = "Use the Noe tool t3_widget_set right now with title \"Morning Brief\" and elements JSON: [{\"type\":\"text\",\"text\":\"3 open PRs\",\"style\":\"metric\",\"tone\":\"accent\"},{\"type\":\"gauge\",\"label\":\"Sprint\",\"value\":0.75,\"valueText\":\"75%\",\"tone\":\"success\"},{\"type\":\"list\",\"toggleable\":true,\"items\":[{\"text\":\"Review auth\",\"detail\":\"PR #12\",\"done\":false},{\"text\":\"Ship release\",\"done\":false}]},{\"type\":\"counter\",\"label\":\"Pomodoros\",\"value\":2,\"step\":1,\"tone\":\"primary\"},{\"type\":\"button\",\"label\":\"Refresh now\",\"action\":{\"type\":\"prompt\",\"text\":\"Refresh widget from button\"}},{\"type\":\"row\",\"items\":[{\"type\":\"text\",\"text\":\"CI green\",\"style\":\"caption\"},{\"type\":\"button\",\"label\":\"Docs\",\"action\":{\"type\":\"url\",\"url\":\"https://example.com/docs\"}},{\"type\":\"button\",\"label\":\"Run 8am\",\"action\":{\"type\":\"runTask\",\"scheduledTaskId\":\"$routine_id\"}}]}]. After t3_widget_set succeeds, also call t3_widget_list once, then reply with DONE."
     b.fill("composer.text", prompt)?
     b.click_for("composer.send", .Page("/t/th_"))?
@@ -934,11 +748,11 @@ priv fn phone_widgets_steps(mut b: Browser, mut w: World) needs { Drive } fails 
     b.wait_for("checklist toggle and counter value persisted", "document.querySelector('[data-c=\"widget.toggle\"]')?.dataset.done === '1' && document.querySelector('.widget-counter-val')?.textContent === '3'")?
 
     // Offline edit queueing & reconnect sync!
-    let _ = b.read("window.noeWidgets.setOffline(true); 'ok'")?
+    b.cut(true)?
     b.click("widget.inc")?
     b.see("Saved on device", "[data-widget-status]")?
     b.wait_for("offline edit queued in localStorage", "window.noeWidgets.queueOf(${quoted(widget_id)}).counters.length === 1")?
-    let _ = b.read("window.noeWidgets.setOffline(false); dispatchEvent(new Event('online')); 'ok'")?
+    b.cut(false)?
     b.wait_for("queued edit synced on online event", "document.querySelector('[data-widget-status]')?.textContent === 'Synced' && window.noeWidgets.queueOf(${quoted(widget_id)}).counters.length === 0")?
     b.open("${w.origin}/w/$widget_id")?
     b.wait_for("offline counter increment persisted as 4", "document.querySelector('.widget-counter-val')?.textContent === '4'")?
@@ -987,5 +801,33 @@ priv fn phone_widgets_steps(mut b: Browser, mut w: World) needs { Drive } fails 
     b.click_for("widget.thread", .Page("/t/th_"))?
     b.open("${w.origin}/settings/widgets")?
     b.click_for("widget.delete", .Text("Widget deleted."))?
-    b.see("No widgets yet")?
+    b.see("No custom widgets yet")?
+}
+
+priv fn phone_reply_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Answer the bot inside a live banner and check the badge and chat")?
+    let model = phone_pick_model(w)
+    if model.is_empty() { fail Fault.Missing("No approved model for a live question") }
+    b.open("${w.origin}/")?
+    fleet_model(mut b, model)?
+    b.fill("composer.text", "Call the Noe ask_user tool once with the exact question Which light is out? Then end the turn. When answered, describe in twelve short sentences how a lighthouse works.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let path = b.read("location.pathname")?
+    b.click_for("side.settings", .Page("/settings"))?
+    b.size(390, 844)?
+    wait_long(mut b, "an answerable question appeared", "document.querySelector('.notice-banner')?.innerText.includes('Which light is out') && document.querySelector('[data-c=\"notice.text\"]')")?
+    b.wait_for("the badge shows a pending question", "Number(document.getElementById('notify-state').dataset.badge) === 1")?
+    let _ = b.shot("phone-reply-390")?
+    b.fill("notice.text", "The northern beacon")?
+    b.click_for("notice.reply", .Gone("Which light is out?"))?
+    b.wait_for("the answer cleared the badge", "document.getElementById('notify-state').dataset.badge === '0'")?
+    let _ = b.read("window.__ticks = []; addEventListener('noe-haptic', e => { if (e.detail.kind === 'stream') window.__ticks.push(Date.now()) }); 'ok'")?
+    let _ = b.read("noe.visit(${quoted(path)}).then(() => 'ok')")?
+    b.see("The northern beacon", "#turns")?
+    b.proves("t3.notify.actions")
+    b.step("Vibrate at most once per 320 milliseconds while a real answer arrives")?
+    wait_long(mut b, "the answer ended", "!document.querySelector('[data-c=\"thread.stop\"]') && document.querySelector('#turns .it .md')")?
+    if b.read("String(window.__ticks.length < 2)")? == "true" { fail Fault.Missing("The provider delivered too few streaming chunks to measure vibration timing") }
+    b.wait_for("stream ticks stay at least 320 ms apart", "window.__ticks.every((t,i,a) => !i || t-a[i-1] >= 320)")?
+    b.proves("t3.mobile.haptics")
 }

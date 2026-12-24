@@ -238,7 +238,10 @@ priv fn World.room_speaker(w: World, room: str, here: Vec<str>) -> str {
 priv fn World.room_hear(mut w: World, room: str, author: Author, from: str, text: str, files: Vec<str>, to: Vec<str>) needs { Change } {
     let at = now()
     let id = new_id("it")
-    if author == .Person { w.room_free(room, false) }
+    if author == .Person {
+        w.room_free(room, false)
+        if w.is_room(room) { w.phone_mentions(room, from, text) }
+    }
     w.add_item(Item {
         id: id.clone(), thread: room.clone(), turn: id.clone(), n: w.next_n(room), author, from: from.clone(), kind: .Text,
         text: text.clone(), files: files.clone(), at,

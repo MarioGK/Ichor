@@ -1,6 +1,7 @@
 /* Agent-authored Home Screen widgets: thread cards, standalone full-size view, and interactive controls. */
 
 .widget-card {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -21,7 +22,8 @@
 .widget-title {
   font-weight: 600;
   font-size: 16px;
-  color: var(--ink);
+  color: var(--text);
+  min-height: 24px;
   text-decoration: none;
   margin: 0;
 }
@@ -44,7 +46,7 @@
 .widget-gauge-track {
   height: 8px;
   border-radius: 999px;
-  background: var(--well);
+  background: var(--raised);
   overflow: hidden;
   border: 1px solid var(--line);
 }
@@ -80,8 +82,8 @@
   padding: 6px 8px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  background: var(--well);
-  color: var(--ink);
+  background: var(--raised);
+  color: var(--text);
   text-align: left;
   cursor: pointer;
 }
@@ -101,7 +103,7 @@
 .widget-list-item.is-done .widget-box {
   background: var(--good);
   border-color: var(--good);
-  color: #000;
+  color: var(--bg);
 }
 .widget-list-item.is-done .widget-item-text {
   text-decoration: line-through;
@@ -117,7 +119,7 @@
   padding: 8px 10px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  background: var(--well);
+  background: var(--raised);
 }
 .widget-counter-ctrl {
   display: flex;
@@ -157,11 +159,15 @@ body.widget-page {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  overflow-y: auto;
+  height: 100dvh;
   padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
   background: var(--bg);
 }
 .widget-stage {
+  flex: none;
+  margin: auto 0;
+  overflow: visible;
   width: 100%;
   max-width: 440px;
   display: flex;
@@ -180,7 +186,7 @@ body.widget-page {
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  background: var(--well);
+  background: var(--raised);
   overflow-x: auto;
   white-space: pre-wrap;
   word-break: break-all;
@@ -190,7 +196,7 @@ details.welcome-agent {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 10px 12px;
-  background: var(--well);
+  background: var(--raised);
 }
 details.welcome-agent.focused {
   border-color: var(--accent, var(--blue));

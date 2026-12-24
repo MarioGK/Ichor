@@ -6,9 +6,9 @@
 namespace brain
 
 @derive(Copy, std.Json, std.Eq, std.Show)
-pub enum ActivityKind { Question, Answer, Failure, Done, Blocked, Review }
+pub enum ActivityKind { Question, Answer, Failure, Done, Blocked, Review, Mention }
 
-pub const ACTIVITY_KINDS: [ActivityKind; 6] = [ActivityKind.Question, ActivityKind.Answer, ActivityKind.Failure, ActivityKind.Done, ActivityKind.Blocked, ActivityKind.Review]
+pub const ACTIVITY_KINDS: [ActivityKind; 7] = [ActivityKind.Question, ActivityKind.Answer, ActivityKind.Failure, ActivityKind.Done, ActivityKind.Blocked, ActivityKind.Review, ActivityKind.Mention]
 
 /// Entries on one page, and all that are kept.
 priv const ACTIVITY_PAGE: u64 = 100
@@ -26,6 +26,8 @@ pub struct Activity {
     pub bot: str = "",
     pub thread: str = "",
     pub mission: str = "",
+    pub ask: str = "",
+    pub recipient: str = "",
     pub title: str = "",
     pub text: str = "",
     /// The page that shows it.
@@ -39,22 +41,23 @@ pub struct Activity {
 
 /// The name in addresses and forms.
 pub fn ActivityKind.word(k: ActivityKind) -> str {
-    match k { .Question => "question", .Answer => "answer", .Failure => "failure", .Done => "done", .Blocked => "blocked", .Review => "review" }
+    match k { .Question => "question", .Answer => "answer", .Failure => "failure", .Done => "done", .Blocked => "blocked", .Review => "review", .Mention => "mention" }
 }
 
 pub fn ActivityKind.label(k: ActivityKind) -> str {
     match k {
         .Question => "Questions", .Answer => "Answers", .Failure => "Failures", .Done => "Finished missions"
         .Blocked => "Missions that need you", .Review => "Memory reviews"
+        .Mention => "Room mentions"
     }
 }
 
 priv fn ActivityKind.tone(k: ActivityKind) -> kit.Tone {
-    match k { .Question | .Blocked | .Review => .Ask, .Failure => .Bad, .Answer | .Done => .Good }
+    match k { .Question | .Blocked | .Review | .Mention => .Ask, .Failure => .Bad, .Answer | .Done => .Good }
 }
 
 priv fn ActivityKind.verb(k: ActivityKind) -> str {
-    match k { .Question => "Asks", .Answer => "Finished", .Failure => "Failed", .Done => "Mission done", .Blocked => "Needs you", .Review => "To review" }
+    match k { .Question => "Asks", .Answer => "Finished", .Failure => "Failed", .Done => "Quest done", .Blocked => "Needs you", .Review => "To review", .Mention => "Mentioned you" }
 }
 
 /// One line that says what happened, for a notification.
@@ -63,7 +66,8 @@ pub fn World.activity_line(w: World, a: Activity) -> str {
         .Question => "${if w.bots.has(a.bot) { w.name_from(a.bot) } else { a.title.clone() }} asks"
         .Answer => a.title.clone()
         .Failure => "Failed: ${a.title}"
-        .Done => "Mission done: ${a.title}"
+        .Done => "Quest done: ${a.title}"
+        .Mention => a.title.clone()
         .Blocked => "Needs you: ${a.title}"
         .Review => a.title.clone()
     }
@@ -158,7 +162,7 @@ pub fn World.activity_asked(mut w: World, ask: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(a.thread) else { return }
     let mission = match w.mission_of(t) { .Some(m) => m.id.clone(), .None => "" }
     let text = if a.secret.is_empty() { a.question.clone() } else { "Needs ${a.secret}: ${a.question}" }
-    w.happened(Activity { id: "", workspace: t.workspace.clone(), kind: .Question, bot: t.bot.clone(), thread: t.id.clone(), mission, title: t.title.clone(), text, url: "/t/${t.id}" })
+    w.happened(Activity { id: "", workspace: t.workspace.clone(), kind: .Question, ask: ask.clone(), bot: t.bot.clone(), thread: t.id.clone(), mission, title: t.title.clone(), text, url: "/t/${t.id}" })
 }
 
 /// A mission is done, or cannot go on without a person. `task` is the one that waits, if it is only one.
@@ -197,6 +201,7 @@ priv fn World.mark_seen(mut w: World, user: str, ids: Vec<str>) needs { Change }
         let .Some(a) = w.activity.rows.get_cloned(id) else { continue }
         if a.seen.contains(user) { continue }
         a.seen.push(user.clone())
+        if a.kind != .Answer && a.kind != .Review { w.note_cleared_notice(user, notice_tag(a)) }
         w.touch_activity(a)
         w.touch("side")
         w.activity.put(move a)
@@ -263,7 +268,7 @@ pub fn World.draw_activity(w: World, view: str, before: u64) -> http.SafeHtml ne
     let kind = words.get_cloned(3) ?? ""
     let found: Vec<Activity> = []
     let fresh: u64 = 0
-    w.activity.rows.for_each({ _, a => if a.workspace == workspace {
+    w.activity.rows.for_each({ _, a => if a.workspace == workspace && (a.recipient.is_empty() || a.recipient == user) {
         if !a.seen.contains(user) { fresh += 1 }
         let fits = (bot.is_empty() || bot_word(a.bot) == bot) && (kind.is_empty() || a.kind.word() == kind)
         if fits && (before == 0 || a.at < before) { found.push(a.clone()) }
@@ -314,7 +319,7 @@ pub fn World.activity_mark(w: World, mut h: http.HtmlBuf, workspace: str) {
     let news: u64 = 0
     let done: Set<str> = Set.new()
     let failed: Set<str> = Set.new()
-    w.activity.rows.for_each({ _, a => if a.workspace == workspace && a.seen.is_empty() {
+    w.activity.rows.for_each({ _, a => if a.workspace == workspace && a.recipient.is_empty() && a.seen.is_empty() {
         news += 1
         if a.kind == .Answer { let _ = done.insert(a.thread.clone()) }
         if a.kind == .Failure { let _ = failed.insert(a.thread.clone()) }
@@ -325,7 +330,7 @@ pub fn World.activity_mark(w: World, mut h: http.HtmlBuf, workspace: str) {
     let label = if news == 0 { "Activity" } else { "Activity, $news new" }
     // The newest entry, so that a page can say it while somebody looks at something else. See `web/side.js`.
     let last: Option<Activity> = .None
-    w.activity.rows.for_each({ _, a => if a.workspace == workspace {
+    w.activity.rows.for_each({ _, a => if a.workspace == workspace && a.recipient.is_empty() && a.kind != .Answer && a.kind != .Review {
         let newer = match last { .Some(l) => a.at > l.at, .None => true }
         if newer { last = .Some(a.clone()) }
     } })

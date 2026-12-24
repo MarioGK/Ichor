@@ -49,9 +49,8 @@ priv fn choice_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("settings.notifications", .Page("/settings/notifications"))?
     b.wait_for("the page knows what this browser can do", "document.documentElement.dataset.notify")?
     b.look("notifications")?
-    let wanted: [(str, str); 7] = [
-        ("notify.question", "away"), ("notify.answer", "on"), ("notify.failure", "off"), ("notify.done", "off"), ("notify.blocked", "away")
-        ("notify.review", "off"), ("notify.longer", "0"),
+    let wanted: [(str, str); 4] = [
+        ("notify.question", "away"), ("notify.mention", "away"), ("notify.failure", "off"), ("notify.done", "off"),
     ]
     for (control, value) in wanted { b.choose(control, value)? }
     b.see("Saved.", "#toasts")?
@@ -61,7 +60,7 @@ priv fn choice_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("old.notify.live-title")
 
     b.step("Choose something else for work without a bot")?
-    b.pick("notify.bot", "Work without a bot", .Page("for=none"))?
+    b.pick("notify.bot", "Other work", .Page("for=none"))?
     has_value(mut b, "notify.question", "")?
     b.wait_for("it names the usual choice", "document.querySelector('[data-c=\"notify.failure\"]').selectedOptions[0].text === 'As usual: Off'")?
     b.look("notifications-bot")?

@@ -123,7 +123,7 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
         "reviews" => match w.reviews.find(id) { .Some(r) => .Some(w.workspace_of_bot(r.bot) ?? ""), .None => .None }
         "asks" => match w.asks.find(id) { .Some(a) => if a.thread.is_empty() { .Some(a.workspace.clone()) } else { w.workspace_of_thread(a.thread) }, .None => .None }
         "reports" => match w.reports.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
-        "w" => match w.widgets.find(id) { .Some(wg) => .Some(wg.workspace.clone()), .None => .None }
+        "w" => w.widget_workspace(id)
         "image" => w.workspace_of_file(id)
         "page" => match w.items.find(id) { .Some(i) => w.workspace_of_thread(i.thread), .None => .None }
         "settings" => {
@@ -154,7 +154,7 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
         "noes" => return .Some(workspace_id(rest))
         "details" => w.workspace_of_thread(id)
         "sidelist" | "archive" | "welcome" | "import" | "chat-import" | "widgets" => .Some(workspace_id(id))
-        "widget" => match w.widgets.find(id) { .Some(wg) => .Some(wg.workspace.clone()), .None => .None }
+        "widget" => w.widget_workspace(id)
         // These name the workspace itself.
         "endpoints" => .Some(workspace_id(id))
         "reports" | "events" | "models" | "texts" | "limits" | "connectionlist" | "skilllist" | "cleaned" => .Some(id.clone())

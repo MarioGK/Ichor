@@ -1,5 +1,25 @@
-/* Phone and installed app styles: safe areas, bottom tabs, floating pill, 2-button swipes, multi-select bar,
-   pull-to-refresh, voice bar, share_target, popout windows, low power mode, and foldable hinge layout. */
+/* Phone and installed app styles */
+.phone-workspaces { display: none; }
+@media (max-width: 860px) {
+  .app { height: calc(var(--phone-height, 100dvh) / var(--zoom)); overscroll-behavior-x: none; }
+  .app > .main, .app > .side { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .app:has(> #main[data-view="/"]):has(> #side):not(.panel-open) > #main { display: none; }
+  .app:has(> #main[data-view="/"]):not(.panel-open) > #side { position: relative; width: 100%; transform: none; box-shadow: none; z-index: auto; border: 0; min-height: 0; }
+  #side:has(.phone-workspaces) :is(.side-top, .side-list > :not(.phone-workspaces, [data-entry=rooms]), [data-c="side.new"], [data-c="side.view"]) { display: none; }
+  #side .phone-workspaces { display: grid; gap: 4px; padding: 8px 0 18px; }
+  #side .phone-workspaces h2 { margin: 4px 10px 10px; font-size: 22px; }
+  #side .phone-workspaces .row, #side [data-c="side.room"] { min-height: 60px; gap: 14px; padding: 8px 12px; font-size: 16px; font-weight: 550; }
+  #side .phone-workspaces .workspace-picture { width: 42px; height: 42px; border-radius: 50%; }
+  #side .side-list { overscroll-behavior: contain; }
+  #side .side-foot .item, #side .side-head .btn, .bar .open-side .btn, #context-menu .item { min-height: 44px; min-width: 44px; }
+  .bar .open-side .btn svg { display: none; }
+  .bar .open-side .btn::before { content: ''; width: 11px; height: 11px; transform: rotate(45deg); border-left: 2px solid; border-bottom: 2px solid; }
+  #context-menu.context { bottom: max(8px, env(safe-area-inset-bottom)); }
+  .app.panel-open > #panel { inset: auto 0 0; height: min(90dvh, var(--phone-height, 90dvh)); border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 0 0 100vmax var(--shade); }
+  #toasts { bottom: calc(14px + env(safe-area-inset-bottom)); }
+  #composer [name=text], #share-form textarea, #share-form select { font-size: 16px; }
+  #share-form .form-foot { flex-wrap: wrap; }
+}
 
 .share-skipped { border: 1px solid color-mix(in srgb, var(--ask) 45%, var(--bg)); background: color-mix(in srgb, var(--ask) 12%, var(--bg)); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 6px; }
 .share-skipped ul { margin: 0; padding-left: 18px; color: var(--soft); }
@@ -8,6 +28,9 @@
 /* In-app notification banner for another thread */
 .toast.notice-banner { display: flex; align-items: center; gap: 10px; animation: none; border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong)); box-shadow: 0 10px 28px var(--shade); }
 .toast.notice-banner.needs { border-color: color-mix(in srgb, var(--ask) 55%, var(--line-strong)); }
+.toast.notice-banner:has(.notice-reply) { flex-wrap: wrap; }
+.notice-reply { flex: 1 0 100%; }
+.notice-reply input { min-width: 0; font-size: 16px; }
 .toast.notice-banner .notice-body { display: grid; gap: 2px; min-width: 0; }
 .toast.notice-banner .notice-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toast.notice-banner .notice-text { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -41,36 +64,11 @@ body[data-popout-window="1"] .side, body[data-popout-window="1"] #side-edge, bod
 main.is-popped-out > *:not(#popout-placeholder):not(header) { display: none; }
 .popout-placeholder { margin: 40px auto; max-width: 440px; text-align: center; justify-items: center; }
 
-/* 2-button swipe tray behind a thread row */
-.swipe-tray { position: absolute; inset: 0; display: flex; align-items: stretch; pointer-events: auto; }
-.swipe-tray.left { justify-content: flex-end; }
-.swipe-tray.right { justify-content: flex-start; }
-.swipe-btn { border: 0; min-width: 68px; padding: 0 10px; font-size: 12.5px; font-weight: 600; color: var(--accent-ink); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
-.swipe-btn.tone-good { background: var(--good); }
-.swipe-btn.tone-violet { background: var(--violet); }
-.swipe-btn.tone-blue { background: var(--accent); }
-.swipe-btn.tone-slate { background: var(--slate); }
-.swipe-btn.tone-sky { background: var(--sky); }
-.swipe-btn.tone-bad { background: var(--bad); }
-#side-list .side-line[data-thread] { touch-action: pan-y; }
-.side-line[data-swipe] > a.row { position: relative; z-index: 2; transition: translate .12s ease-out; }
-
 /* Keep sidebar footer icon buttons full tap target size; Update row sits above Settings cleanly */
 .side-foot { flex-wrap: wrap; }
 .side-foot a.item[data-c="side.updates"] { flex: 1 0 100%; }
 .side-foot .item { width: auto; min-width: 0; }
 .side-foot .btn.icon { flex: none; min-width: 32px; width: 32px; }
-
-/* Multi-select bar in sidebar */
-.multi-bar { border-top: 1px solid var(--line); background: var(--card); padding: 8px; display: grid; gap: 6px; }
-.multi-count { color: var(--muted); font-weight: 500; padding: 0 4px; }
-.multi-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.multi-actions .btn { height: 32px; padding: 0 10px; font-size: 12.5px; }
-.side.selecting .side-line[data-thread] > a.row::before { content: ""; width: 16px; height: 16px; border: 1.5px solid var(--line-strong); border-radius: 4px; flex: none; }
-.side.selecting .side-line.picked > a.row::before { background: var(--accent); border-color: var(--accent); }
-
-/* Pull-to-refresh indicator */
-.pull-refresh { position: fixed; top: 8px; left: 50%; margin-left: -80px; width: 160px; z-index: 65; text-align: center; padding: 6px 12px; border-radius: 99px; border: 1px solid var(--line-strong); background: var(--raised); color: var(--text); font-size: 12.5px; box-shadow: 0 6px 20px var(--shade); pointer-events: none; }
 
 /* Voice read-aloud floating bar */
 .voice-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 68px; z-index: 55; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); box-shadow: 0 10px 28px var(--shade); max-width: calc(100vw - 24px); }
@@ -79,19 +77,6 @@ main.is-popped-out > *:not(#popout-placeholder):not(header) { display: none; }
 
 /* QR video preview */
 .qr-video { width: 100%; max-height: 260px; border-radius: 8px; background: #000; object-fit: cover; }
-
-/* Bottom tabs hidden on desktop unless side rail is enabled */
-.phone-tabs { display: none; }
-
-/* Compact side rail on wide screens when sidebar is hidden and rail preference is enabled */
-@media (min-width: 861px) {
-  body[data-rail="on"] .phone-tabs { display: flex; flex-direction: column; position: fixed; left: 0; top: 0; bottom: 0; width: 56px; padding: 10px 6px; gap: 6px; border-right: 1px solid var(--line); background: var(--side-bg); z-index: 20; align-items: center; }
-  html:not([data-side-hidden]) body[data-rail="on"] .phone-tabs { display: none; }
-  html[data-side-hidden] body[data-rail="on"] .app { padding-left: 56px; }
-  body[data-rail="on"] .phone-tab { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 9px; color: var(--muted); }
-  body[data-rail="on"] .phone-tab span { display: none; }
-  body[data-rail="on"] .phone-tab[aria-current="page"] { background: color-mix(in srgb, var(--accent) 18%, var(--side-bg)); color: var(--text); }
-}
 
 /* Tablet landscape: 3 columns fit from 960px when panel is open */
 @media (min-width: 960px) and (max-width: 1100px) {
@@ -102,54 +87,4 @@ main.is-popped-out > *:not(#popout-placeholder):not(header) { display: none; }
 /* Foldable devices with a vertical hinge: keep sidebar in segment 0 and main in segment 1 */
 @media (horizontal-viewport-segments: 2) {
   .app { grid-template-columns: env(viewport-segment-width 0 0, var(--side)) minmax(0, 1fr); column-gap: calc(env(viewport-segment-left 1 0, var(--side)) - env(viewport-segment-width 0 0, var(--side))); }
-}
-
-/* Phone native-app ergonomics at 390px */
-@media (max-width: 860px) {
-  body { -webkit-tap-highlight-color: transparent; }
-  .app { padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
-  body[data-nav-style="floating"] .app { padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px)); }
-  .bar { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
-  #toasts { left: 12px; right: 12px; bottom: calc(66px + env(safe-area-inset-bottom, 0px)); max-width: none; }
-
-  .phone-tabs {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-    position: fixed;
-    left: 0; right: 0; bottom: 0;
-    z-index: 24;
-    min-height: 56px;
-    padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0px));
-    border-top: 1px solid var(--line);
-    background: color-mix(in srgb, var(--side-bg) 94%, transparent);
-    backdrop-filter: blur(14px);
-  }
-  body[data-nav-style="floating"] .phone-tabs {
-    left: 12px; right: 12px; bottom: max(10px, env(safe-area-inset-bottom, 10px));
-    border: 1px solid var(--line-strong);
-    border-radius: 18px;
-    padding: 4px 8px;
-    box-shadow: 0 10px 30px var(--shade);
-  }
-  .phone-tab {
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 2px; min-height: 44px; padding: 4px 2px; border-radius: 10px;
-    color: var(--muted); font-size: 11px; line-height: 1.2;
-  }
-  .phone-tab svg { width: 18px; height: 18px; }
-  .phone-tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .phone-tab[aria-current="page"] { color: var(--text); background: color-mix(in srgb, var(--accent) 12%, var(--side-bg)); font-weight: 600; }
-  .phone-tab[aria-current="page"] svg { color: var(--accent); }
-
-  /* Hide camera button on non-phone screens? Keep visible on touch & phone; works cleanly on desktop too */
-  .side { padding-bottom: env(safe-area-inset-bottom, 0px); }
-}
-
-/* Keep composer camera button visible everywhere so touch/tablet and tests can use it cleanly */
-.phone-tab-row { gap: 6px; flex-wrap: nowrap; }
-.phone-tab-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 860px) {
-  .phone-tab-row .btn.icon { width: 32px; height: 32px; }
-  .phone-tab-row .btn.ghost { height: 32px; padding: 0 8px; }
 }

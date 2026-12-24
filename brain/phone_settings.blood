@@ -1,30 +1,6 @@
-/// Settings, Phone & Apps: navigation tabs, swipe actions, haptics, phone appearance, hardware keyboard,
-/// voice/microphone, external editor, Labs popout windows, low power mode, and zoom.
+/// Settings for haptics, appearance, keyboards, microphone, local editor, windows and power.
 /// All preferences live in `brain/prefs.blood` (`World.pref` / `World.set_pref`).
 namespace brain
-
-/// Available bottom-bar tabs (Settings always stays last on phones).
-priv const PHONE_TAB_LIST: [(str, str, str, str); 6] = [
-    ("threads", "Threads", "/t", "chat/blue"),
-    ("asks", "Questions", "/asks", "bell/amber"),
-    ("projects", "Projects", "/p", "folder/teal"),
-    ("bots", "Bots", "/b", "bot/violet"),
-    ("activity", "Activity", "/activity", "pulse/blue"),
-    ("usage", "Usage", "/settings/usage", "chart/green"),
-]
-
-priv const DEFAULT_PHONE_TABS: str = "threads,asks,projects,usage"
-
-priv const SWIPE_CHOICES: [(str, str); 8] = [
-    ("settle", "Settle / Reopen"),
-    ("snooze", "Snooze"),
-    ("pin", "Pin / Unpin"),
-    ("archive", "Archive"),
-    ("copy", "Copy link"),
-    ("unread", "Mark unread / read"),
-    ("delete", "Delete"),
-    ("none", "None"),
-]
 
 priv const EDITOR_CHOICES: [(str, str); 6] = [
     ("vscode", "VS Code"),
@@ -35,43 +11,6 @@ priv const EDITOR_CHOICES: [(str, str); 6] = [
     ("antigravity", "Antigravity"),
 ]
 
-/// Current enabled tabs in order for this device.
-pub fn World.phone_tab_order(w: World, session: str) -> Vec<str> {
-    let raw = w.pref_or(.Device(session.clone()), "phone.tabs", DEFAULT_PHONE_TABS)
-    let out: Vec<str> = []
-    for part in raw.split(",") {
-        let p = part.trim()
-        if PHONE_TAB_LIST.any({ t => t.0 == p }) && !out.contains(p) { out.push(p) }
-    }
-    if out.is_empty() {
-        for part in DEFAULT_PHONE_TABS.split(",") { out.push(part.clone()) }
-    }
-    out
-}
-
-/// Hidden tabs for this device.
-pub fn World.phone_tabs_hidden(w: World, session: str) -> Vec<str> {
-    let raw = w.pref(.Device(session.clone()), "phone.tabs_hidden")
-    let out: Vec<str> = []
-    for part in raw.split(",") {
-        let p = part.trim()
-        if !p.is_empty() && !out.contains(p) { out.push(p) }
-    }
-    out
-}
-
-/// All 6 tabs in configured order (enabled + hidden).
-priv fn World.phone_all_tabs(w: World, session: str) -> Vec<str> {
-    let out = w.phone_tab_order(session)
-    for t in PHONE_TAB_LIST { if !out.contains(t.0) { out.push(t.0.clone()) } }
-    out
-}
-
-pub fn phone_tab_info(id: str) -> Option<(str, str, str, str)> {
-    for t in PHONE_TAB_LIST { if t.0 == id { return .Some((t.0.clone(), t.1.clone(), t.2.clone(), t.3.clone())) } }
-    .None
-}
-
 pub fn World.phone_settings_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let dev: Whose = .Device(q.session.clone())
     let me: Whose = .Person(q.user.clone())
@@ -81,48 +20,6 @@ pub fn World.phone_settings_page(w: World, q: Req) -> Page needs { std.sys.Clock
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Phone")
 
-    // 1. Navigation tabs (order, hide/show, floating vs standard, side rail)
-    kit.card(mut h, "Navigation on phones and tablets", "Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.")
-    let order = w.phone_all_tabs(q.session)
-    let hidden_tabs = w.phone_tabs_hidden(q.session)
-    kit.div(mut h, "list")
-    for i in 0..order.len() {
-        let id = order[i].clone()
-        let .Some(info) = phone_tab_info(id) else { continue }
-        let is_hidden = hidden_tabs.contains(id)
-        kit.div(mut h, "line phone-tab-row")
-        kit.icon(mut h, info.3)
-        kit.elem(mut h, "span", [("class", "grow phone-tab-name")], info.1)
-        if is_hidden { kit.elem(mut h, "span", [("class", "muted small")], "Hidden") }
-        if i > 0 { kit.button(mut h, "phone.tab-up", "Move ${info.1} up", "up", .Icon, .Post("/settings/phone/tab-up/$id")) }
-        if i + 1 < order.len() { kit.button(mut h, "phone.tab-down", "Move ${info.1} down", "down", .Icon, .Post("/settings/phone/tab-down/$id")) }
-        kit.button(mut h, "phone.tab-toggle", if is_hidden { "Show" } else { "Hide" }, "", .Ghost, .Post("/settings/phone/tab-toggle/$id"))
-        kit.end(mut h)
-    }
-    kit.end(mut h)
-    kit.open(mut h, "form", [("class", "form"), ("data-on:change", "@post('/settings/phone/nav', {contentType: 'form'})")])
-    kit.open(mut h, "label", [("class", "line")])
-    kit.elem(mut h, "span", [("class", "grow")], "Bottom bar style")
-    select(mut h, "phone.nav-style", "nav_style", "Bottom bar style", [("standard", "Standard bar"), ("floating", "Floating pill")], w.pref_or(dev.clone(), "phone.nav_style", "standard"))
-    kit.close(mut h, "label")
-    kit.input(mut h, "phone", kit.Field { name: "rail", label: "Compact side rail when sidebar is hidden", value: w.pref(dev.clone(), "phone.rail"), kind: "switch" })
-    kit.close(mut h, "form")
-    kit.div(mut h, "line")
-    kit.button(mut h, "phone.tab-reset", "Reset tabs", "undo", .Ghost, .Post("/settings/phone/tab-reset"))
-    kit.end(mut h)
-    kit.end(mut h)
-
-    // 2. Swipe actions on threads
-    kit.card(mut h, "Swipe actions on threads", "Swiping a thread row reveals two actions. Swiping all the way runs the first one.")
-    kit.open(mut h, "form", [("class", "stack notify-choices"), ("data-on:change", "@post('/settings/phone/swipes', {contentType: 'form'})")])
-    phone_select_row(mut h, "phone.swipe-l1", "swipe_l1", "Swipe left (primary)", SWIPE_CHOICES, w.pref_or(me.clone(), "phone.swipe_l1", "settle"))
-    phone_select_row(mut h, "phone.swipe-l2", "swipe_l2", "Swipe left (secondary)", SWIPE_CHOICES, w.pref_or(me.clone(), "phone.swipe_l2", "archive"))
-    phone_select_row(mut h, "phone.swipe-r1", "swipe_r1", "Swipe right (primary)", SWIPE_CHOICES, w.pref_or(me.clone(), "phone.swipe_r1", "snooze"))
-    phone_select_row(mut h, "phone.swipe-r2", "swipe_r2", "Swipe right (secondary)", SWIPE_CHOICES, w.pref_or(me.clone(), "phone.swipe_r2", "pin"))
-    kit.close(mut h, "form")
-    kit.end(mut h)
-
-    // 3. Appearance, haptics, keyboard & voice on phone
     kit.card(mut h, "Phone appearance, haptics and keyboard", "Saved on this device.")
     kit.open(mut h, "form", [("class", "stack notify-choices"), ("data-on:change", "@post('/settings/phone/feel', {contentType: 'form'})")])
     kit.input(mut h, "phone", kit.Field {
@@ -145,16 +42,11 @@ pub fn World.phone_settings_page(w: World, q: Req) -> Page needs { std.sys.Clock
     kit.close(mut h, "form")
     kit.end(mut h)
 
-    // 4. Desktop app, external editor, Labs popout, low power, zoom, shell alias
-    kit.card(mut h, "Desktop and external editor", "Open thread folders in a local editor over SSH, pop out threads, or adjust zoom and power.")
+    kit.card(mut h, "Desktop and external editor", "Choose a local editor, adjust zoom or reduce animations.")
     kit.open(mut h, "form", [("class", "form"), ("data-on:submit__prevent", "@post('/settings/phone/desktop', {contentType: 'form'})")])
     phone_select_row(mut h, "phone.editor", "editor", "Favorite local editor", EDITOR_CHOICES, w.pref_or(me.clone(), "editor.favorite", "vscode"))
     kit.input(mut h, "phone", kit.Field {
-        name: "ssh_host", label: "SSH host for remote servers", value: w.pref(me.clone(), "editor.ssh_host"),
-        hint: "Optional SSH alias such as delta or user@host for vscode://vscode-remote/ssh-remote+host/path links.",
-    })
-    kit.input(mut h, "phone", kit.Field {
-        name: "popout", label: "Open threads in their own window (Labs)", value: w.pref(me.clone(), "phone.popout"), kind: "switch",
+        name: "popout", label: "Open chats in their own window", value: w.pref(me.clone(), "phone.popout"), kind: "switch",
         hint: "Adds Open in its own window to threads while showing a placeholder in the main window.",
     })
     kit.input(mut h, "phone", kit.Field {
@@ -171,9 +63,6 @@ pub fn World.phone_settings_page(w: World, q: Req) -> Page needs { std.sys.Clock
     kit.button(mut h, "phone.zoom-reset", "100%", "", .Plain, .Here("noePhone.zoom(0)"))
     kit.button(mut h, "phone.zoom-in", "Zoom in", "plus", .Icon, .Here("noePhone.zoom(0.1)"))
     kit.end(mut h)
-    let origin = if w.origin.is_empty() { "https://noe.example" } else { w.origin.clone() }
-    kit.say(mut h, "muted small", "Open a Git repository from your terminal:")
-    kit.elem(mut h, "pre", [("class", "token")], "alias noe-open='open \"${origin}/p?new=$(git remote get-url origin)\"'")
     kit.end(mut h)
 
     h.raw("</div></div>")
@@ -193,48 +82,6 @@ pub fn World.phone_settings_act(mut w: World, q: Req) -> Reply needs { Change } 
     let dev: Whose = .Device(q.session.clone())
     let me: Whose = .Person(q.user.clone())
     match q.at(2) {
-        "tab-up" | "tab-down" => {
-            let id = q.at(3)
-            let order = w.phone_all_tabs(q.session)
-            if order.find_index({ x => x == id }) is .Some(idx) {
-                let target = if q.at(2) == "tab-up" && idx > 0 { idx - 1 } else if q.at(2) == "tab-down" && idx + 1 < order.len() { idx + 1 } else { idx }
-                if target != idx {
-                    let a = order[idx].clone()
-                    let b = order[target].clone()
-                    order[idx] = b
-                    order[target] = a
-                    w.set_pref(dev, "phone.tabs", std.text.join(order, ","))
-                }
-            }
-            .Leave("/settings/phone")
-        }
-        "tab-toggle" => {
-            let id = q.at(3)
-            let hidden_tabs = w.phone_tabs_hidden(q.session)
-            if hidden_tabs.contains(id) { hidden_tabs = hidden_tabs.filter { x => x != id } }
-            else { hidden_tabs.push(id) }
-            w.set_pref(dev, "phone.tabs_hidden", std.text.join(hidden_tabs, ","))
-            .Leave("/settings/phone")
-        }
-        "tab-reset" => {
-            w.set_pref(dev.clone(), "phone.tabs", "")
-            w.set_pref(dev, "phone.tabs_hidden", "")
-            .Leave("/settings/phone")
-        }
-        "nav" => {
-            let style = if q.field("nav_style") == "floating" { "floating" } else { "" }
-            let rail = if q.field("rail") == "on" { "on" } else { "" }
-            w.set_pref(dev.clone(), "phone.nav_style", style)
-            w.set_pref(dev, "phone.rail", rail)
-            .Say("Saved.")
-        }
-        "swipes" => {
-            for (field, key) in [("swipe_l1", "phone.swipe_l1"), ("swipe_l2", "phone.swipe_l2"), ("swipe_r1", "phone.swipe_r1"), ("swipe_r2", "phone.swipe_r2")] {
-                let val = q.field(field)
-                if SWIPE_CHOICES.any({ c => c.0 == val }) { w.set_pref(me.clone(), key, val) }
-            }
-            .Say("Saved.")
-        }
         "feel" => {
             w.set_pref(dev.clone(), "phone.haptics", if q.field("haptics") == "on" { "on" } else { "" })
             let ts = match q.field("text_size") { "small" | "large" => q.field("text_size"), _ => "" }
@@ -254,7 +101,6 @@ pub fn World.phone_settings_act(mut w: World, q: Req) -> Reply needs { Change } 
         "desktop" => {
             let ed = q.field("editor")
             if EDITOR_CHOICES.any({ c => c.0 == ed }) { w.set_pref(me.clone(), "editor.favorite", ed) }
-            w.set_pref(me.clone(), "editor.ssh_host", short(q.field("ssh_host").trim(), 120))
             w.set_pref(me, "phone.popout", if q.field("popout") == "on" { "on" } else { "" })
             w.set_pref(dev, "phone.low_power", if q.field("low_power") == "on" { "on" } else { "" })
             .Say("Desktop settings saved.")

@@ -1041,8 +1041,8 @@ t3.mobile.haptics	proven	Vibrate while an answer arrives	Streaming haptics, defa
 t3.mobile.hardware-keys	proven	Hardware keyboard on tablets	mod+1 to 9 with numbers while held, mod+k, mod+n, mod+f, mod+[, mod+shift+f files, t terminal, r review, c copy link, h host, mod+\ sidebar; Return sends or makes a new line as chosen.
 t3.mobile.live-activity	native	Live progress on the lock screen	iOS Live Activity and Dynamic Island with state of the running agents, finished ones for up to 15 minutes; switch in Settings.
 t3.mobile.long-press	proven	Menu by long press	A long press on a thread, link, file or message opens its actions with a preview.
-t3.mobile.multi-select	proven	Choose several threads	Select threads and archive, settle, snooze or delete them together.
-t3.mobile.pull-refresh	proven	Pull to refresh	Pulling a list down asks the machines again.
+t3.mobile.multi-select	dropped	Choose several threads	Select threads and archive, settle, snooze or delete them together.
+t3.mobile.pull-refresh	dropped	Pull to refresh	Pulling a list down asks the machines again.
 t3.mobile.qr-scan	proven	Scan the pairing code	Camera with scanner, or paste address and code.
 t3.mobile.quick-actions	proven	Quick actions on the app icon	A long press on the icon offers New task and the last three threads.
 t3.mobile.rate	native	Ask for a rating in the store	Rate T3 Code and the system dialog after good use.
@@ -1050,10 +1050,10 @@ t3.mobile.secure-storage	proven	Sign-in kept in the safe storage	Tokens lie in t
 t3.mobile.share-into	proven	Share from other apps into a draft	Text, one address, up to 8 images, videos or files from the share sheet become a draft; choose machine and project; what is too large or not supported is named; retry and cancel.
 t3.mobile.share-out	proven	Share from the app	Files, images, links and quotes go to the share sheet; images to the photo library.
 t3.mobile.store-update	proven	Update of the app	Update available in the thread list half a day after a store release, dismissed per release; small updates arrive over the air and apply when the app is left.
-t3.mobile.swipe-actions	proven	Swipe actions on threads	Swiping a row shows two buttons, a full swipe runs the first; which ones can be chosen (settle, snooze, pin, archive, copy, unread, delete).
+t3.mobile.swipe-actions	dropped	Swipe actions on threads	Swiping a row shows two buttons, a full swipe runs the first; which ones can be chosen (settle, snooze, pin, archive, copy, unread, delete).
 t3.mobile.tablet	proven	Columns on tablets and foldables	List, thread and inspector side by side on tablets, adapted to the hinge of foldables, columns can be resized.
-t3.mobile.tabs	proven	Tabs at the bottom	Bottom bar with Threads, Pull requests, Issues, Usage and others, large screens get a side rail; order can be chosen.
-t3.mobile.undo-notice	proven	Undo after a swipe	Settled, Snoozed or Unpinned thread with Undo for some seconds.
+t3.mobile.tabs	dropped	Tabs at the bottom	Bottom bar with Threads, Pull requests, Issues, Usage and others, large screens get a side rail; order can be chosen.
+t3.mobile.undo-notice	dropped	Undo after a swipe	Settled, Snoozed or Unpinned thread with Undo for some seconds.
 t3.mobile.usage-widget	native	Widget with subscription limits	iOS and Android widget: what is left of session and week for Codex and Claude, next reset, choice of period, tap opens the app.
 t3.mobile.voice	proven	Dictate and listen on the phone	Speech recognition on the device, bar with play and speed for reading aloud, order of microphones with Bluetooth and CarPlay.
 t3.model.effort	proven	Reasoning effort	A control sets the effort that the model offers. Ctrl/Cmd+Shift+E opens it, Ctrl+Shift+, and . step it down and up. It can show as word or bars.

@@ -44,6 +44,7 @@ pub fn World.show_asking(mut w: World, thread: str) needs { Change } {
 }
 
 pub fn World.touch_asks(mut w: World, thread: str) {
+    for user in w.users.rows.keys() { w.touch_notice_user(user) }
     if !thread.is_empty() {
         w.touch("asks:$thread")
         w.touch("head:$thread")

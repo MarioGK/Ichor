@@ -1,5 +1,5 @@
-// Phone and installed-app behaviors: Web Share API, share_target draft handoff, 2-button configurable swipe actions,
-// touch multi-select bar, pull-to-refresh, streaming haptics (<= 320 ms), long-press link/file sheets, camera capture,
+// Phone and installed-app behaviors: Web Share API, share_target draft handoff, workspace navigation,
+// streaming haptics, long-press link/file sheets, camera capture,
 // voice dictation & read-aloud bar, QR scanner, external editor URI, paste-as-plain-text, file drag-out & copy,
 // folder drop, popout windows, system-wake & low-power mode, and window zoom.
 (() => {
@@ -51,10 +51,8 @@
       const id = live.id || 'live', len = (live.textContent || '').length
       if (!streamSeeded) { streamSeeded = true; lastStreamId = id; lastStreamLen = len; return }
       const now = Date.now()
-      if (id !== lastStreamId) {
-        lastStreamId = id; lastStreamLen = len; lastStreamTick = now
-        haptic(6, 'stream')
-      } else if (len > lastStreamLen && now - lastStreamTick >= STREAM_HAPTIC_MS) {
+      if ((id !== lastStreamId || len > lastStreamLen) && now - lastStreamTick >= STREAM_HAPTIC_MS) {
+        lastStreamId = id
         lastStreamLen = len; lastStreamTick = now
         haptic(6, 'stream')
       }
@@ -72,8 +70,6 @@
     if (!form || location.pathname !== '/settings/phone') return
     const b = document.body?.dataset
     if (!b) return
-    if (form.elements.nav_style) b.navStyle = form.elements.nav_style.value
-    if (form.elements.rail) b.rail = form.elements.rail.checked ? 'on' : ''
     if (form.elements.haptics) b.haptics = form.elements.haptics.checked ? 'on' : ''
     if (form.elements.text_size) b.textSize = form.elements.text_size.value
     if (form.elements.code_size) b.codeSize = form.elements.code_size.value
@@ -81,12 +77,9 @@
     if (form.elements.system_accent) b.systemAccent = form.elements.system_accent.checked ? 'on' : ''
     if (form.elements.enter_sends) b.enterSends = form.elements.enter_sends.value
     if (form.elements.voice_rate) b.voiceRate = form.elements.voice_rate.value
-    if (form.elements.swipe_l1 && form.elements.swipe_l2) b.swipeLeft = `${form.elements.swipe_l1.value},${form.elements.swipe_l2.value}`
-    if (form.elements.swipe_r1 && form.elements.swipe_r2) b.swipeRight = `${form.elements.swipe_r1.value},${form.elements.swipe_r2.value}`
     if (form.elements.popout) b.popout = form.elements.popout.checked ? 'on' : ''
     if (form.elements.low_power) b.lowPower = form.elements.low_power.checked ? 'on' : ''
     if (form.elements.editor) b.editor = form.elements.editor.value
-    if (form.elements.ssh_host) b.editorHost = form.elements.ssh_host.value.trim()
   })
 
   // --- Sharing out (navigator.share with clipboard fallback) ---
@@ -125,290 +118,88 @@
 
   // --- Share into Noe (/share) ---
 
-  async function uploadSharedFiles(form) {
-    const rows = [...form.querySelectorAll('.share-file-row[data-share-file]')]
-    if (!rows.length) return []
-    const files = []
-    for (const row of rows) {
-      const res = await fetch(row.dataset.shareFile)
-      if (!res.ok) throw Error(`Could not read ${row.dataset.shareName}`)
-      const blob = await res.blob()
-      files.push(new File([blob], row.dataset.shareName, { type: row.dataset.shareMime || blob.type }))
-    }
-    const meta = new URLSearchParams()
-    meta.set('bot', form.elements.bot?.value ?? '')
-    meta.set('project', form.elements.project?.value ?? '')
-    meta.set('model', form.elements.model?.value ?? '')
-    meta.set('files', JSON.stringify(files.map(f => ({ name: f.name, mime: f.type, size: f.size }))))
-    const ans = await fetch('/attach/new', { method: 'POST', body: meta })
-    if (!ans.ok) throw Error('Noe could not accept the files.')
-    const { error, ids } = JSON.parse(await ans.text())
-    if (error) throw Error(error)
-    for (let i = 0; i < files.length; i++) {
-      if (typeof noePut === 'function') await noePut(`/put/f/${ids[i]}?path=`, files[i], false, () => {}, undefined)
-    }
-    return ids
-  }
-
-  function initSharePage(root) {
-    const form = root.querySelector('#share-form')
-    if (!form) return
-    const err = form.querySelector('#share-error')
-    form.addEventListener('submit', async e => {
-      const rows = form.querySelectorAll('.share-file-row[data-share-file]')
-      if (!rows.length || form.querySelector('input[name="file"]')) return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      err.textContent = ''
-      try {
-        const ids = await uploadSharedFiles(form)
-        for (const id of ids) {
-          const inp = document.createElement('input')
-          inp.type = 'hidden'
-          inp.name = 'file'
-          inp.value = id
-          form.append(inp)
-        }
-        form.requestSubmit()
-      } catch (ex) {
-        err.textContent = ex.message || 'Could not upload shared files. Try Retry files.'
-      }
-    }, true)
-  }
-
-  function shareToDraft() {
-    const form = byId('share-form')
-    if (!form) return
-    const project = form.elements.project?.value ?? ''
-    const text = form.elements.text?.value ?? ''
-    localStorage.setItem(`draft::${project}`, text)
-    window.noe?.visit(project ? `/p/${project}` : '/')
+  async function sharedFiles(root) {
+    return Promise.all($$('[data-share-file]', root).map(async row => {
+      const r = await fetch(row.dataset.shareFile)
+      if (!r.ok) throw Error(`Could not load ${row.dataset.shareName}.`)
+      const blob = await r.blob()
+      return new File([blob], row.dataset.shareName, { type: blob.type })
+    }))
   }
 
   async function shareRetry() {
-    const form = byId('share-form')
-    if (!form) return
-    const err = form.querySelector('#share-error')
-    err.textContent = ''
+    try { toast(`${(await sharedFiles(byId('share-form'))).length} files ready.`) }
+    catch (e) { byId('share-error').textContent = e.message }
+  }
+
+  async function initSharePage(root) {
+    const data = root.querySelector('#incoming-share')
+    if (!data || data.dataset.loading) return
+    data.dataset.loading = '1'
     try {
-      const ids = await uploadSharedFiles(form)
-      for (const old of form.querySelectorAll('input[name="file"]')) old.remove()
-      for (const id of ids) {
-        const inp = document.createElement('input')
-        inp.type = 'hidden'
-        inp.name = 'file'
-        inp.value = id
-        form.append(inp)
-      }
-      toast(ids.length ? `${ids.length} file${ids.length === 1 ? '' : 's'} ready.` : 'Nothing to retry.')
-    } catch (ex) {
-      err.textContent = ex.message || 'Could not upload shared files.'
-    }
+      const files = await sharedFiles(data)
+      const form = root.querySelector('#composer'), field = form?.querySelector('[name=text]')
+      if (!root.isConnected) return
+      if (!field || !form.attachFiles) throw Error('The composer is unavailable.')
+      if (form.querySelectorAll('#images .chip').length + files.length > 20) throw Error('Remove some attachments before adding these files.')
+      field.value = [field.value, data.dataset.text].filter(Boolean).join('\n\n')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      form.attachFiles(files)
+      const url = new URL(location.href)
+      url.searchParams.delete('shared')
+      history.replaceState(history.state, '', url)
+      data.remove()
+      await fetch('/share/used/' + data.dataset.id, { method: 'POST' }).then(r => r.text())
+    } catch (e) { toast(`${e.message} Reload to retry.`, true) }
   }
 
-  // --- Configurable 2-button swipe actions on thread rows (partial swipe shows 2 buttons; full swipe runs 1st) ---
-
-  const SWIPE_META = {
-    settle: { label: 'Settle', tone: 'good' },
-    snooze: { label: 'Snooze', tone: 'violet' },
-    pin: { label: 'Pin', tone: 'blue' },
-    archive: { label: 'Archive', tone: 'slate' },
-    copy: { label: 'Copy', tone: 'sky' },
-    unread: { label: 'Unread', tone: 'blue' },
-    delete: { label: 'Delete', tone: 'bad' },
-  }
-
-  function swipeActionsFor(dir) {
-    const raw = (dir === 'left' ? document.body?.dataset.swipeLeft : document.body?.dataset.swipeRight) || (dir === 'left' ? 'settle,archive' : 'snooze,pin')
-    return raw.split(',').map(s => s.trim()).filter(s => s && s !== 'none' && SWIPE_META[s])
-  }
-
-  function runSwipeAction(action, row) {
-    const id = row.dataset.thread
-    if (!id) return
-    haptic(12, 'swipe')
-    if (action === 'copy') return void window.noe?.copyText?.(location.origin + '/t/' + id)
-    if (action === 'delete') return void window.noe?.post?.('/threads/delete', window.noe.side.fieldsFor([id]))
-    if (action === 'snooze') {
-      const fields = window.noe.side.fieldsFor([id])
-      fields.set('zone', Intl.DateTimeFormat().resolvedOptions().timeZone)
-      return void window.noe.menu(`/menu/t/${id}/snooze`, row, fields)
+  const narrow = matchMedia('(max-width: 860px)')
+  function viewport() {
+    const v = window.visualViewport
+    if (!v || !narrow.matches || v.scale !== 1) {
+      document.documentElement.style.removeProperty('--phone-height')
+      return
     }
-    let verb = action
-    if (action === 'settle') verb = row.dataset.part === 'settled' ? 'open' : 'settle'
-    else if (action === 'pin') verb = row.dataset.part === 'pinned' ? 'unpin' : 'pin'
-    else if (action === 'unread') {
-      const isNew = ['New answer', 'Woke from snooze'].includes(row.querySelector('.dot')?.title)
-      verb = isNew ? 'read' : 'unread'
-    }
-    window.noe?.side?.act?.(verb, [id])
+    document.documentElement.style.setProperty('--phone-height', `${v.height}px`)
   }
+  window.visualViewport?.addEventListener('resize', viewport)
+  narrow.addEventListener('change', viewport)
+  viewport()
 
-  let openSwipeRow = null
-  function closeSwipe(row = openSwipeRow) {
-    if (!row) return
-    const link = $('a.row', row)
-    if (link) link.style.translate = ''
-    delete row.dataset.swipe
-    row.removeAttribute('data-far')
-    row.querySelector('.swipe-tray')?.remove()
-    if (openSwipeRow === row) openSwipeRow = null
-  }
-
-  function buildTray(row, dir, actions) {
-    row.querySelector('.swipe-tray')?.remove()
-    if (!actions.length) return
-    const tray = document.createElement('div')
-    tray.className = 'swipe-tray ' + dir
-    for (const act of actions) {
-      const btn = document.createElement('button')
-      btn.type = 'button'
-      btn.className = 'swipe-btn tone-' + SWIPE_META[act].tone
-      btn.dataset.c = 'swipe.act'
-      btn.dataset.swipeAct = act
-      btn.textContent = act === 'settle' && row.dataset.part === 'settled' ? 'Reopen' : act === 'pin' && row.dataset.part === 'pinned' ? 'Unpin' : SWIPE_META[act].label
-      btn.onclick = e => { e.preventDefault(); e.stopPropagation(); closeSwipe(row); runSwipeAction(act, row) }
-      tray.append(btn)
-    }
-    row.prepend(tray)
-  }
-
-  let sw = null, swipeJustRan = false
-  addEventListener('pointerdown', e => {
-    if (e.target.closest?.('.swipe-tray')) return
-    if (openSwipeRow && !openSwipeRow.contains(e.target)) closeSwipe()
-    if (e.pointerType !== 'touch') return
-    const row = e.target.closest?.('#side-list .side-line[data-thread]')
-    if (!row || selectMode) return
-    sw = { row, x: e.clientX, y: e.clientY, dx: 0, on: false, dir: '', far: false }
-  }, { passive: true })
-
-  addEventListener('pointermove', e => {
-    if (!sw || e.pointerType !== 'touch') return
-    const dx = e.clientX - sw.x, dy = e.clientY - sw.y
-    if (!sw.on) {
-      if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) { sw = null; return }
-      if (Math.abs(dx) < 12) return
-      sw.on = true
-      if (openSwipeRow && openSwipeRow !== sw.row) closeSwipe()
-      sw.row.setPointerCapture?.(e.pointerId)
-    }
-    const dir = dx < 0 ? 'left' : 'right'
-    const actions = swipeActionsFor(dir)
-    if (!actions.length) return
-    if (sw.dir !== dir) {
-      sw.dir = dir
-      buildTray(sw.row, dir, actions)
-    }
-    sw.dx = Math.max(-164, Math.min(164, dx))
-    sw.row.dataset.swipe = dir
-    const far = Math.abs(sw.dx) >= 104
-    if (far && !sw.far) haptic(8, 'swipe-threshold')
-    sw.far = far
-    sw.row.toggleAttribute('data-far', far)
-    const link = $('a.row', sw.row)
-    if (link) link.style.translate = `${sw.dx}px`
-  }, { passive: true })
-
-  const endSwipe = e => {
-    if (!sw) return
-    const cur = sw
-    sw = null
-    if (!cur.on) return
-    swipeJustRan = true
-    const actions = swipeActionsFor(cur.dir)
-    if (e.type === 'pointerup' && Math.abs(cur.dx) >= 104 && actions[0]) {
-      closeSwipe(cur.row)
-      runSwipeAction(actions[0], cur.row)
-    } else if (e.type === 'pointerup' && Math.abs(cur.dx) >= 44 && actions.length) {
-      const snap = cur.dir === 'left' ? -(actions.length * 68) : (actions.length * 68)
-      const link = $('a.row', cur.row)
-      if (link) link.style.translate = `${snap}px`
-      cur.row.removeAttribute('data-far')
-      openSwipeRow = cur.row
-    } else {
-      closeSwipe(cur.row)
-    }
-  }
-  addEventListener('pointerup', endSwipe)
-  addEventListener('pointercancel', endSwipe)
+  // The same button receives the edge gesture from moving.js.
   addEventListener('click', e => {
-    if (swipeJustRan && e.target.closest?.('#side-list') && !e.target.closest?.('.swipe-tray')) {
-      swipeJustRan = false
-      e.preventDefault()
-      e.stopPropagation()
-    }
-  }, true)
-
-  // --- Multi-select mode & selection action bar ---
-
-  let selectMode = false
-  function renderMultiBar() {
-    const bar = byId('multi-bar')
-    if (!bar) return
-    const ids = window.noe?.side?.picked?.() ?? []
-    const show = selectMode || ids.length > 0
-    bar.hidden = !show
-    document.getElementById('side')?.classList.toggle('selecting', selectMode)
-    if (!show) return
-    const n = ids.length
-    bar.innerHTML = ''
-    const count = document.createElement('span')
-    count.className = 'multi-count small'
-    count.textContent = n ? `${n} selected` : 'Tap threads to select'
-    const row = document.createElement('div')
-    row.className = 'multi-actions'
-    const mk = (c, label, fn, danger) => {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = danger ? 'btn danger' : 'btn'
-      b.dataset.c = c
-      b.disabled = !n && c !== 'multi.cancel'
-      b.textContent = label
-      b.onclick = () => { haptic(8, 'multi'); fn() }
-      return b
-    }
-    row.append(
-      mk('multi.settle', 'Settle', async () => { await window.noe.side.act('settle', ids); setSelectMode(false) }),
-      mk('multi.snooze', 'Snooze', () => {
-        const fields = window.noe.side.fieldsFor(ids)
-        fields.set('zone', Intl.DateTimeFormat().resolvedOptions().timeZone)
-        window.noe.menu(`/menu/t/${ids[0]}/snooze`, bar, fields)
-      }),
-      mk('multi.archive', 'Archive', async () => { await window.noe.side.act('archive', ids); setSelectMode(false) }),
-      mk('multi.delete', 'Delete', async () => { await window.noe.post('/threads/delete', window.noe.side.fieldsFor(ids)); setSelectMode(false) }, true),
-      mk('multi.cancel', 'Done', () => setSelectMode(false)),
-    )
-    bar.append(count, row)
-  }
-
-  function setSelectMode(on) {
-    selectMode = !!on
-    if (!selectMode) window.noe?.side?.selectNone?.()
-    renderMultiBar()
-  }
-
-  function toggleSelect() { setSelectMode(!selectMode) }
-  function selectThread(id) {
-    selectMode = true
-    window.noe?.side?.select?.([id])
-    renderMultiBar()
-  }
-
-  addEventListener('click', e => {
-    if (!selectMode) return
-    const row = e.target.closest?.('#side-list .side-line[data-thread]')
-    if (!row || e.target.closest('.side-do, input')) return
+    if (!narrow.matches || !e.target.closest?.('[data-c="side.open"]') || !byId('side')) return
     e.preventDefault()
-    e.stopPropagation()
-    haptic(6, 'select')
-    window.noe?.side?.togglePicked?.(row.dataset.thread)
-    renderMultiBar()
+    e.stopImmediatePropagation()
+    haptic(8, 'back')
+    noe.visit('/')
   }, true)
 
-  if (byId('side')) {
-    new MutationObserver(renderMultiBar).observe(byId('side'), { subtree: true, attributes: true, attributeFilter: ['class'] })
+  // A sheet only drags from its heading. Scrolling the file list or the terminal stays local.
+  let sheet
+  addEventListener('touchstart', e => {
+    const heading = e.target.closest?.('#panel .panel-head, #context-menu .context-title, .dialog[popover] > header')
+    sheet = narrow.matches && e.touches.length === 1 && heading && !e.target.closest('button, a, input')
+      ? { el: heading.closest('#panel, [popover]'), y: e.touches[0].clientY, dy: 0 } : null
+  }, { passive: true })
+  addEventListener('touchmove', e => {
+    if (!sheet || e.touches.length !== 1) return
+    sheet.dy = Math.max(0, e.touches[0].clientY - sheet.y)
+    if (sheet.dy > 6 && e.cancelable) e.preventDefault()
+    sheet.el.style.translate = `0 ${sheet.dy}px`
+  }, { passive: false })
+  function releaseSheet(e) {
+    if (!sheet) return
+    const { el, dy } = sheet
+    sheet = null
+    el.style.removeProperty('translate')
+    if (e.type !== 'touchend' || dy < 66) return
+    if (el.id === 'panel') byId('panel-toggle')?.click()
+    else if (el.matches(':popover-open')) el.hidePopover()
+    haptic(8, 'dismiss')
   }
+  addEventListener('touchend', releaseSheet)
+  addEventListener('touchcancel', releaseSheet)
 
   // --- Long-press preview for links inside `.md` and file rows (`data-path`) ---
 
@@ -462,59 +253,6 @@
   addEventListener('click', e => {
     if (linkSwallow && e.target.closest?.('.md a[href]')) { linkSwallow = false; e.preventDefault(); e.stopPropagation() }
   }, true)
-
-  // --- Pull to refresh on touch screens ---
-
-  let pull = null
-  function pullBox() {
-    let el = byId('pull-refresh')
-    if (!el) {
-      el = document.createElement('div')
-      el.id = 'pull-refresh'
-      el.className = 'pull-refresh'
-      el.setAttribute('role', 'status')
-      el.hidden = true
-      document.body.append(el)
-    }
-    return el
-  }
-  addEventListener('touchstart', e => {
-    if (e.touches.length !== 1) return
-    const scroller = e.target.closest?.('#main .scroll, #side-list')
-    if (!scroller || scroller.scrollTop > 0) return
-    pull = { scroller, y: e.touches[0].clientY, x: e.touches[0].clientX, dy: 0 }
-  }, { passive: true })
-  addEventListener('touchmove', e => {
-    if (!pull || e.touches.length !== 1) return
-    if (pull.scroller.scrollTop > 0) { pull = null; pullBox().hidden = true; return }
-    const dy = e.touches[0].clientY - pull.y
-    const dx = Math.abs(e.touches[0].clientX - pull.x)
-    if (dy <= 14 || dx > dy) return
-    e.preventDefault()
-    pull.dy = Math.min(120, dy)
-    const box = pullBox()
-    box.hidden = false
-    box.textContent = pull.dy >= 64 ? 'Release to refresh' : 'Pull to refresh'
-    box.style.transform = `translateY(${Math.min(48, pull.dy / 2)}px)`
-  }, { passive: false })
-  const endPull = async e => {
-    if (!pull) return
-    const dy = pull.dy
-    pull = null
-    const box = pullBox()
-    if (e.type === 'touchend' && dy >= 64) {
-      haptic(10, 'refresh')
-      box.textContent = 'Refreshing…'
-      await fetch('/phone/refresh', { method: 'POST', body: new URLSearchParams() }).then(r => r.text()).catch(() => {})
-      window.noe?.visit?.(location.href)
-      setTimeout(() => { box.hidden = true; box.style.transform = '' }, 400)
-    } else {
-      box.hidden = true
-      box.style.transform = ''
-    }
-  }
-  addEventListener('touchend', endPull)
-  addEventListener('touchcancel', endPull)
 
   // --- Camera input in composer ---
 
@@ -788,15 +526,12 @@
 
   function openEditor(hostName, branch) {
     const ed = document.body?.dataset.editor || 'vscode'
-    const host = document.body?.dataset.editorHost || hostName || ''
     const path = branch ? `/${branch}` : '/'
-    const uri = ed === 'zed' ? (host ? `zed://ssh/${host}${path}` : `zed://file${path}`)
-      : ed === 'jetbrains' ? (host ? `jetbrains://gateway/ssh/environment?h=${host}&p=${path}` : 'jetbrains://gateway')
-      : host ? `${ed}://vscode-remote/ssh-remote+${host}${path}` : `${ed}://file${path}`
+    const uri = ed === 'jetbrains' ? 'jetbrains://gateway' : `${ed}://file${path}`
     openExternal(uri)
   }
 
-  // --- Popout thread window (Labs) ---
+  // --- Separate window ---
 
   const popoutChannel = 'BroadcastChannel' in window ? new BroadcastChannel('noe-popout') : null
   const popouts = new Map()
@@ -910,20 +645,6 @@
     else if (e.key === '0') { e.preventDefault(); zoom(0) }
   })
 
-  // --- Update active state on bottom phone tabs on SPA navigation ---
-
-  function markPhoneTabs() {
-    for (const a of $$('#phone-tabs a.phone-tab')) {
-      const to = a.getAttribute('href')
-      const on = (to === '/t' && (location.pathname === '/' || location.pathname.startsWith('/t'))) ||
-                 (to === '/settings' && location.pathname.startsWith('/settings') && location.pathname !== '/settings/usage') ||
-                 (to !== '/t' && to !== '/settings' && location.pathname.startsWith(to))
-      if (on) a.setAttribute('aria-current', 'page')
-      else a.removeAttribute('aria-current')
-    }
-  }
-  addEventListener('noe-page', markPhoneTabs)
-
   // --- Register lifecycle hooks ---
 
   function onMain(root, later) {
@@ -941,9 +662,7 @@
     window.noe.features.main.push(onMain)
   }
   window.noePhone = {
-    swipe: true,
-    share, shareToDraft, shareRetry,
-    haptic, toggleSelect, selectThread, setSelectMode, selecting: () => selectMode,
+    share, shareRetry, haptic,
     dictate, speak, cite,
     startQrScan, useQrPaste, copyFile,
     openExternal, openEditor, popout,
@@ -951,5 +670,4 @@
   }
   const main = byId('main')
   if (main) onMain(main, [])
-  markPhoneTabs()
 })()

@@ -38,7 +38,7 @@ priv struct AppManifest {
 /// Serves `/web/app.webmanifest`, including static app shortcuts and (when signed in) the last three active threads.
 pub fn phone_manifest(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, req: http.Request) -> http.Response needs { std.sys.Clock } {
     let shortcuts: Vec<ManifestShortcut> = [
-        ManifestShortcut { name: "New thread", short_name: "New", url: "/", description: "Start a new conversation" },
+        ManifestShortcut { name: "Workspaces", short_name: "Chats", url: "/", description: "Open a workspace or room" },
         ManifestShortcut { name: "Questions", short_name: "Inbox", url: "/asks", description: "Requests waiting for you" },
         ManifestShortcut { name: "Models", short_name: "Models", url: "/settings/models", description: "Choose available models" },
         ManifestShortcut { name: "Servers", short_name: "Fleet", url: "/settings/servers", description: "Manage connected servers" },
@@ -53,14 +53,15 @@ pub fn phone_manifest(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
                     if w.session_enters(sid, user, ws) {
                         picture = w.picture_url(ws)
                         let recent: Vec<Thread> = []
-                        w.threads.rows.for_each({ _, t =>
-                            if t.workspace == ws && w.is_listed(t) && !t.settled && !t.title.is_empty() { recent.push(t.clone()) }
-                        })
+                        for id in w.workspace_ids() {
+                            if !w.rights_in(sid, id).contains("threads.read") { continue }
+                            if w.threads.rows.get_cloned(w.phone_chat(id)) is .Some(t) { recent.push(t.clone()) }
+                        }
                         recent.sort_by({ a, b => b.updated.cmp(a.updated) })
                         for i in 0..std.num.min(3u64, recent.len()) {
                             let t = recent[i].clone()
                             shortcuts.push(ManifestShortcut {
-                                name: short(t.title, 48), short_name: short(t.title, 18), url: "/t/${t.id}", description: "Open thread",
+                                name: short(w.workspace_name(t.workspace), 48), short_name: short(w.workspace_name(t.workspace), 18), url: "/t/${t.id}", description: "Open workspace",
                             })
                         }
                     }
@@ -69,7 +70,7 @@ pub fn phone_manifest(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
         }
     }
     let m = AppManifest {
-        id: "/", name: "Noe", short_name: "Noe", description: "Your bots, their work and their memory.",
+        id: "/", name: "Noe", short_name: "Noe", description: "Your workspaces, rooms and quests.",
         start_url: "/", scope: "/", display: "standalone", background_color: "#000000", theme_color: "#000000",
         handle_links: "preferred",
         launch_handler: ManifestLaunch { client_mode: ["navigate-existing", "auto"] },

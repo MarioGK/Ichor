@@ -262,6 +262,7 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     kit.end(mut h)
 
     kit.open(mut h, "div", [("class", "side-list"), ("id", "side-list")])
+    w.phone_workspaces(mut h, session)
     h.raw("<div id=\"side-search-results\" hidden data-ignore-morph></div>")
     // `web/side.js` writes what was typed and not sent, because only this browser knows it.
     h.raw("<div id=\"side-drafts\" data-ignore-morph></div>")
@@ -284,13 +285,11 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     w.side_part(mut h, v, "snoozed", "Snoozed", "moon/violet", l.snoozed, 0)
     w.side_part(mut h, v, "settled", "Settled", "check/green", l.settled, SIDE_SETTLED)
     kit.end(mut h)
-    h.raw("<div id=\"multi-bar\" class=\"multi-bar\" hidden data-ignore-morph></div>")
     kit.div(mut h, "side-foot")
     h.raw("<div id=\"side-update-notice\" style=\"display:contents\">")
     w.side_updates(mut h, session)
     kit.end(mut h)
     kit.button(mut h, "side.settings", "Settings", "gear/slate", .Item, .Go("/settings"))
-    kit.button(mut h, "side.select-mode", "Select threads", "check", .Icon, .Here("noePhone.toggleSelect()"))
     kit.button(mut h, "side.view", "Arrange and filter this list", "sliders", .Icon, .Menu("/menu/side"))
     kit.end(mut h)
     kit.close(mut h, "nav")

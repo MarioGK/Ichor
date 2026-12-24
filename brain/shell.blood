@@ -134,7 +134,6 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     } else { h.raw("<aside id=\"panel\" hidden></aside>") }
     if about.is_some() { panel_toggle(mut h, q) } else { h.raw("<i id=\"panel-toggle\" hidden></i>") }
     h.raw("<div id=\"side-edge\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Width of the menu\" tabindex=\"0\"></div>")
-    if !q.part { w.draw_phone_tabs(mut h, q) }
     kit.end(mut h)
     h.raw("<div id=\"voice-bar\" class=\"voice-bar\" hidden data-ignore-morph></div>")
     h.raw("<div id=\"ask-dialog\" hidden></div><div id=\"move-box\"></div><div id=\"side-card\" class=\"side-card\" popover=\"manual\" data-ignore-morph></div>")

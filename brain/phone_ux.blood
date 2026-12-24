@@ -1,19 +1,35 @@
-/// Phone UI helpers: bottom tab bar, body data-attributes for phone/desktop preferences, pull-to-refresh endpoint,
+/// Phone UI helpers: workspace chats, phone and desktop preferences, wake checks,
 /// long-press menus for messages & files, and local/remote external editor URI builder.
 namespace brain
+
+/// Workspace links for the compact layout of the existing live sidebar.
+pub fn World.phone_workspaces(w: World, mut h: http.HtmlBuf, session: str) needs { std.sys.Clock } {
+    kit.div(mut h, "phone-workspaces")
+    kit.elem(mut h, "h2", [], "Workspaces")
+    let empty = true
+    for ws in w.workspace_ids() {
+        if !w.rights_in(session, ws).contains("threads.read") { continue }
+        let chat = w.phone_chat(ws)
+        let .Some(t) = w.threads.find(chat) else { continue }
+        empty = false
+        kit.open(mut h, "a", [("class", "row"), ("href", "/t/$chat"), ("data-c", "phone.workspace")])
+        w.picture(mut h, .Workspace(ws.clone()), "large")
+        kit.elem(mut h, "span", [("class", "grow")], w.workspace_name(ws))
+        let tone = w.bot_tone(t.bot)
+        if tone != .Idle { kit.dot(mut h, tone, if tone == .Ask { "Needs you" } else { "Working" }) }
+        kit.close(mut h, "a")
+    }
+    if empty {
+        kit.say(mut h, "muted", "Connect your first workspace to start a chat.")
+        kit.button(mut h, "phone.setup", "Open welcome guide", "spark", .Plain, .Go("/welcome"))
+    }
+    kit.end(mut h)
+}
 
 /// Attaches phone & desktop preference attributes to `<body>`.
 pub fn World.phone_body_attrs(w: World, q: Req, mut body: Vec<(str, str)>) {
     let dev: Whose = .Device(q.session.clone())
     let me: Whose = .Person(q.user.clone())
-    let sl1 = w.pref_or(me.clone(), "phone.swipe_l1", "settle")
-    let sl2 = w.pref_or(me.clone(), "phone.swipe_l2", "archive")
-    let sr1 = w.pref_or(me.clone(), "phone.swipe_r1", "snooze")
-    let sr2 = w.pref_or(me.clone(), "phone.swipe_r2", "pin")
-    body.push(("data-nav-style", w.pref_or(dev.clone(), "phone.nav_style", "standard")))
-    body.push(("data-rail", w.pref(dev.clone(), "phone.rail")))
-    body.push(("data-swipe-left", "$sl1,$sl2"))
-    body.push(("data-swipe-right", "$sr1,$sr2"))
     body.push(("data-haptics", w.pref(dev.clone(), "phone.haptics")))
     body.push(("data-text-size", w.pref_or(dev.clone(), "phone.text_size", "normal")))
     body.push(("data-code-size", w.pref_or(dev.clone(), "phone.code_size", "12.5")))
@@ -24,51 +40,17 @@ pub fn World.phone_body_attrs(w: World, q: Req, mut body: Vec<(str, str)>) {
     body.push(("data-low-power", w.pref(dev, "phone.low_power")))
     body.push(("data-popout", w.pref(me.clone(), "phone.popout")))
     body.push(("data-editor", w.pref_or(me.clone(), "editor.favorite", "vscode")))
-    body.push(("data-editor-host", w.pref(me, "editor.ssh_host")))
     if q.asked("popout") == "1" { body.push(("data-popout-window", "1")) }
 }
 
-/// Bottom navigation bar for phones (and compact side rail when enabled on wide screens).
-pub fn World.draw_phone_tabs(w: World, mut h: http.HtmlBuf, q: Req) {
-    let order = w.phone_tab_order(q.session)
-    let hidden_tabs = w.phone_tabs_hidden(q.session)
-    let shown: Vec<(str, str, str, str)> = []
-    for id in order {
-        if hidden_tabs.contains(id) { continue }
-        if phone_tab_info(id) is .Some(info) { shown.push(info) }
-        if shown.len() >= 4 { break }
-    }
-    shown.push(("settings", "Settings", "/settings", "gear/slate"))
-    kit.open(mut h, "nav", [("id", "phone-tabs"), ("class", "phone-tabs"), ("aria-label", "Navigation")])
-    for t in shown {
-        let on = (t.2 == "/t" && (q.at(0) == "t" || q.at(0).is_empty())) ||
-                 (t.2 == "/settings" && in_settings(q) && q.at(1) != "usage") ||
-                 (t.2 != "/t" && t.2 != "/settings" && "/${std.text.join(q.path, "/")}".starts_with(t.2))
-        let attrs: Vec<(str, str)> = [("href", t.2.clone()), ("data-c", "phone.tab"), ("data-tab", t.0.clone()), ("class", "phone-tab")]
-        if on { attrs.push(("aria-current", "page")) }
-        kit.open(mut h, "a", attrs)
-        kit.icon(mut h, t.3)
-        kit.elem(mut h, "span", [], t.1)
-        kit.close(mut h, "a")
-    }
-    kit.close(mut h, "nav")
-}
-
-/// Builds a deep URI to open a project/thread path in the person's favorite local editor (locally or over SSH).
+/// Builds a deep URI for the person's local editor.
 pub fn World.editor_uri(w: World, user: str, host_id: str, path: str) -> str {
     let ed = w.pref_or(.Person(user.clone()), "editor.favorite", "vscode")
-    let ssh = w.pref(.Person(user.clone()), "editor.ssh_host")
-    if ssh.is_empty() {
-        if w.hosts.find(host_id) is .Some(h) { ssh = h.name.clone() }
-    }
     let clean = if path.is_empty() { "/" } else if path.starts_with("/") { path.clone() } else { "/$path" }
     match ed {
-        "cursor" => if ssh.is_empty() { "cursor://file$clean" } else { "cursor://vscode-remote/ssh-remote+$ssh$clean" }
-        "zed" => if ssh.is_empty() { "zed://file$clean" } else { "zed://ssh/$ssh$clean" }
-        "windsurf" => if ssh.is_empty() { "windsurf://file$clean" } else { "windsurf://vscode-remote/ssh-remote+$ssh$clean" }
-        "jetbrains" => if ssh.is_empty() { "jetbrains://gateway" } else { "jetbrains://gateway/ssh/environment?h=$ssh&p=$clean" }
-        "antigravity" => if ssh.is_empty() { "antigravity://file$clean" } else { "antigravity://vscode-remote/ssh-remote+$ssh$clean" }
-        _ => if ssh.is_empty() { "vscode://file$clean" } else { "vscode://vscode-remote/ssh-remote+$ssh$clean" }
+        "cursor" | "zed" | "windsurf" | "antigravity" => "$ed://file$clean"
+        "jetbrains" => "jetbrains://gateway"
+        _ => "vscode://file$clean"
     }
 }
 
@@ -78,7 +60,7 @@ pub fn World.editor_label(w: World, user: str) -> str {
     "Open in VS Code"
 }
 
-/// Pull-to-refresh and wake handler: refreshes sidebar, fleet and current status.
+/// Refresh the sidebar, fleet and current status on wake.
 pub fn World.phone_refresh_act(mut w: World, q: Req) -> Reply needs { Change } {
     w.touch("side")
     w.touch("fleet")

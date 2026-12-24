@@ -83,14 +83,19 @@ function setBadge(count) {
 
 // A push has no content. What to show comes from Noe, with the session of the person who is signed in here.
 addEventListener('push', event => event.waitUntil((async () => {
-  let notice = { title: 'Noe', body: 'There is something new. Open Noe to see it.', url: '/activity', tag: '/activity', actions: [] }
+  let notices = []
   try {
     const sub = await registration.pushManager.getSubscription()
     if (sub) {
       const answer = await post('take', { endpoint: sub.endpoint })
-      if (answer.ok) notice = await answer.json()
+      if (answer.ok) notices = await answer.json()
     }
   } catch {}
+  if (!Array.isArray(notices)) notices = [notices]
+  for (const notice of notices) await showNotice(notice)
+})()))
+
+async function showNotice(notice) {
   if (notice.badge != null) setBadge(notice.badge)
   const tag = notice.tag || (notice.thread ? 'thread:' + notice.thread : notice.url)
   const opts = {
@@ -99,12 +104,13 @@ addEventListener('push', event => event.waitUntil((async () => {
     renotify: true,
     icon: notice.icon || '/web/app-192.png',
     badge: '/web/badge-96.png',
-    data: { url: notice.url, thread: notice.thread || '', tag },
+    data: { url: notice.url, thread: notice.thread || '', ask: notice.ask || '', tag },
   }
   if (Array.isArray(notice.actions) && notice.actions.length) opts.actions = notice.actions.slice(0, 2)
-  // Browsers end a subscription when a push shows nothing, so there is always something.
-  await registration.showNotification(notice.title, opts)
-})()))
+  if (notice.ask) opts.actions = [{ action: 'reply', type: 'text', title: 'Answer', placeholder: 'Your answer' }, { action: 'open', title: 'Open' }]
+  try { await registration.showNotification(notice.title, opts) }
+  catch { delete opts.actions; await registration.showNotification(notice.title, opts) }
+}
 
 addEventListener('notificationclick', event => {
   const data = event.notification.data ?? {}
@@ -123,6 +129,18 @@ addEventListener('notificationclick', event => {
   }
   const url = new URL(data.url ?? '/activity', location.origin)
   event.waitUntil((async () => {
+    if (event.action === 'reply' && data.ask && event.reply?.trim()) {
+      try {
+        const sent = await fetch(`/asks/${encodeURIComponent(data.ask)}/answer`, {
+          method: 'POST', body: new URLSearchParams({ text: event.reply.trim() }), signal: AbortSignal.timeout(10000),
+        })
+        if (sent.status === 204) {
+          const info = await post('status', {}).then(r => r.json())
+          setBadge(info.badge)
+          return
+        }
+      } catch {}
+    }
     for (const page of await clients.matchAll({ type: 'window', includeUncontrolled: true })) {
       if (new URL(page.url).pathname === url.pathname) return page.focus()
     }

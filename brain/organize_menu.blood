@@ -60,7 +60,6 @@ pub fn World.thread_menu(w: World, q: Req) -> Option<http.SafeHtml> needs { std.
         list.push(kit.Choice { control: "thread.new-tab", label: "Open in a new tab", sign: "out", act: .Here("window.open('/t/${t.id}', '_blank')") })
         list.push(kit.Choice { control: "thread.copy", label: "Copy", sign: "files", act: .Menu("$here/copy") })
         list.push(kit.Choice { control: "thread.share", label: "Share", sign: "out", act: .Here("noePhone.share({title:${kit.js(t.title)},url:location.origin+'/t/${t.id}'})") })
-        list.push(kit.Choice { control: "thread.select", label: "Select threads", sign: "check", act: .Here("noePhone.selectThread('${t.id}')") })
     }
     list.push(if away { kit.Choice { control: "thread.unarchive", label: "Unarchive", sign: "archive", act: .Post("/threads/unarchive"), apart: true } } else { kit.Choice { control: "thread.archive", label: "Archive", sign: "archive", act: sure(w.asks_first(q.session, "archive"), "/threads/archive", "Archive this thread? It leaves the lists and takes no messages."), off: w.no_step(t, .Archive), apart: true } })
     list.push(kit.Choice { control: "thread.delete", label: if w.asks_first(q.session, "delete") { "Delete…" } else { "Delete" }, sign: "trash", act: .Post("/threads/delete"), bad: true, off: w.no_delete(t) })

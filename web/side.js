@@ -94,7 +94,6 @@
     } else if (e.shiftKey) {
       for (const x of between(anchor || openThread() || id, id)) picked.add(x)
     } else {
-      if (window.noePhone?.selecting?.()) return
       anchor = id
       if (picked.size) select([])
       return
@@ -539,6 +538,7 @@
   // The first look only learns what is there. Whoever looks at the page of the news needs no note.
   let lastNews = null
   function news() {
+    if (document.getElementById('notify-state')) return
     const mark = document.getElementById('activity-mark')
     if (!mark) return
     const { last, lastText, lastUrl } = mark.dataset

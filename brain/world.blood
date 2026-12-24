@@ -407,6 +407,7 @@ pub fn World.touch(mut w: World, part: str) {
     // The list on the left is another one for each browser.
     if part == "side" {
         let _ = w.touch_shared("overview")
+        for id in w.workspace_ids() { let _ = w.dirty.insert("widget:running-${workspace_key(id)}") }
         return w.touch_side()
     }
     // A list that every workspace has for itself.

@@ -262,7 +262,7 @@ priv fn parse_widget_payload(raw: str) -> Result<(str, str, Vec<WidgetElement>),
 }
 
 priv fn World.tool_widget_set(mut w: World, by: Caller, raw: str) -> Result<str, str> needs { Change } {
-    if !w.widgets_enabled(by.thread.workspace) { return .Err("Home Screen widgets preview is off. Enable it in Settings, Widgets or with T3CODE_FEATURE_FLAGS=home_widgets.") }
+    if !w.widgets_enabled(by.thread.workspace) { return .Err("Enable widget tools in Settings, Widgets.") }
     let (given_id, title, elements) = parse_widget_payload(raw)?
     let at = now()
     let existing = if given_id.is_empty() { Option<Widget>.None } else { w.widgets.rows.get_cloned(given_id) }
@@ -480,10 +480,41 @@ priv fn draw_widget_element(mut h: http.HtmlBuf, wg_id: str, el_idx: u64, el: Wi
     }
 }
 
+pub fn World.widget_workspace(w: World, id: str) -> Option<str> {
+    if id.starts_with("running-") {
+        let ws = workspace_id(id[8..id.len()].clone())
+        if w.workspace_ids().contains(ws) && id == "running-${workspace_key(ws)}" { return .Some(ws) }
+        return .None
+    }
+    match w.widgets.find(id) { .Some(wg) => .Some(wg.workspace.clone()), .None => .None }
+}
+
+/// A live widget for every workspace, available before a bot has made any custom ones.
+priv fn World.widget_for(w: World, id: str) -> Option<Widget> {
+    if !id.starts_with("running-") { return w.widgets.rows.get_cloned(id) }
+    let ws = w.widget_workspace(id)?
+    let busy: u64 = 0
+    let waiting = w.asks_in(ws).len()
+    let lines: Vec<WidgetElement> = []
+    for t in w.threads.rows.values() {
+        if t.workspace != ws || t.is_archived() { continue }
+        if t.state == .Running || t.state == .Queued { busy += 1 }
+    }
+    lines.push(WidgetElement { r#type: "text", style: "metric", text: "$busy running" })
+    lines.push(WidgetElement { r#type: "text", text: if waiting == 0 { "No questions waiting" } else { "Waiting for you: $waiting" } })
+    for m in w.missions.rows.values() {
+        if m.workspace != ws || (m.state != .Running && m.state != .Planning) { continue }
+        let tasks = w.tasks_of(m.id)
+        let done = tasks.count { t => t.state == .Done }
+        lines.push(WidgetElement { r#type: "text", text: "${m.title} · $done of ${tasks.len()} tasks done" })
+    }
+    .Some(Widget { id: id.clone(), workspace: ws.clone(), title: "${w.workspace_name(ws)} · Now", thread: w.phone_chat(ws), elements: lines })
+}
+
 /// Renders one widget card (inside a thread, inside Settings, or inside `/w/<id>`).
 pub fn World.draw_widget_card(w: World, mut h: http.HtmlBuf, id: str, in_thread: bool, standalone: bool = false) {
-    let .Some(wg) = w.widgets.rows.get_cloned(id) else {
-        kit.div(mut h, "card widget-card widget-gone")
+    let .Some(wg) = w.widget_for(id) else {
+        kit.open(mut h, "div", [("id", if standalone { "widget-standalone-$id" } else { "widget-card-$id" }), ("class", "card widget-card widget-gone")])
         kit.say(mut h, "muted small", "This widget was deleted.")
         kit.end(mut h)
         return
@@ -536,7 +567,7 @@ priv struct WidgetManifest {
 pub fn widget_manifest_response(world: std.sync.Shared<std.sync.Mutex<World>>, id: str) -> http.Response {
     let title = "Noe Widget"
     world.with_mutex { mut w =>
-        if w.widgets.find(id) is .Some(wg) { title = wg.title.clone() }
+        if w.widget_for(id) is .Some(wg) { title = wg.title.clone() }
     }
     let m = WidgetManifest {
         id: "/w/$id",
@@ -558,7 +589,7 @@ pub fn widget_manifest_response(world: std.sync.Shared<std.sync.Mutex<World>>, i
 
 /// Full-size standalone widget page (`GET /w/<id>`) without sidebar so it feels like a native widget on the Home Screen.
 pub fn World.widget_standalone_html(w: World, q: Req, id: str) -> Option<http.SafeHtml> needs { std.sys.Clock } {
-    let wg = w.widgets.rows.get_cloned(id)?
+    let wg = w.widget_for(id)?
     if wg.workspace != q.workspace { return .None }
     let h = http.HtmlBuf.with_capacity(16_384)
     h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"color-scheme\" content=\"dark\"><meta name=\"theme-color\" content=\"#000\"><title>")
@@ -567,6 +598,7 @@ pub fn World.widget_standalone_html(w: World, q: Req, id: str) -> Option<http.Sa
     kit.open(mut h, "link", [("rel", "manifest"), ("crossorigin", "use-credentials"), ("href", "/w/${wg.id}/manifest.webmanifest")])
     kit.open(mut h, "link", [("rel", "icon"), ("href", file_address("icon.svg", w.web_files))])
     kit.open(mut h, "link", [("rel", "stylesheet"), ("href", file_address("all.css", w.web_files))])
+    kit.elem(mut h, "script", [("defer", ""), ("src", file_address("connection.js", w.web_files))], "")
     kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", w.web_files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("widgets.js", w.web_files))], "")
     h.raw("</head>")
@@ -577,10 +609,10 @@ pub fn World.widget_standalone_html(w: World, q: Req, id: str) -> Option<http.Sa
     kit.open(mut h, "main", [("class", "widget-stage"), ("id", "main"), ("tabindex", "-1")])
     w.draw_widget_card(mut h, wg.id, false, true)
     kit.div(mut h, "widget-stage-foot")
-    kit.say(mut h, "muted small", "Add this page to your Home Screen for one-tap full-size access.")
+    kit.say(mut h, "muted small", "On iPhone, tap Share, then Add to Home Screen. On Android, choose Add to Home screen in the browser menu.")
     kit.div(mut h, "line")
     if !wg.thread.is_empty() {
-        kit.elem(mut h, "a", [("class", "btn plain"), ("href", "/t/${wg.thread}"), ("data-c", "widget.back-thread")], "Open thread")
+        kit.elem(mut h, "a", [("class", "btn plain"), ("href", "/t/${wg.thread}"), ("data-c", "widget.back-thread")], "Open chat")
     }
     kit.elem(mut h, "a", [("class", "btn ghost"), ("href", "/settings/widgets"), ("data-c", "widget.all")], "All widgets")
     kit.end(mut h)
@@ -602,6 +634,7 @@ pub fn World.widgets_settings_page(w: World, q: Req) -> Page needs { std.sys.Clo
     let enabled = w.widgets_enabled(q.workspace)
     let by_flag = w.preview_flags.contains("home_widgets")
     kit.card(mut h, "Home Screen widgets", "Agents can create interactive cards with text, gauges, checklists, counters and buttons. Open any widget full size and choose Add to Home Screen.")
+    kit.button(mut h, "widget.running", "Running now", "pulse", .Plain, .Go("/w/running-$ws"))
     if by_flag {
         kit.say(mut h, "muted small", "Enabled by the server (home_widgets).")
     } else {
@@ -621,7 +654,7 @@ pub fn World.draw_widgets_list(w: World, workspace: str) -> http.SafeHtml {
     w.widgets.rows.for_each({ _, wg => if wg.workspace == workspace { list.push(wg.clone()) } })
     list.sort_by({ a, b => b.updated.cmp(a.updated) })
     if list.is_empty() {
-        kit.empty(mut h, "No widgets yet", "Ask an agent to create a widget with t3_widget_set. It will appear in the thread and here.")
+        kit.empty(mut h, "No custom widgets yet", "Ask for a widget in your workspace chat. It will appear in the chat and here.")
     } else {
         for wg in list {
             kit.div(mut h, "stack widget-settings-item")
@@ -629,7 +662,7 @@ pub fn World.draw_widgets_list(w: World, workspace: str) -> http.SafeHtml {
             kit.div(mut h, "line")
             kit.button(mut h, "widget.open", "Open full size", "out", .Plain, .Go("/w/${wg.id}"))
             if !wg.thread.is_empty() {
-                kit.button(mut h, "widget.thread", "Open thread", "chat", .Ghost, .Go("/t/${wg.thread}"))
+                kit.button(mut h, "widget.thread", "Open chat", "chat", .Ghost, .Go("/t/${wg.thread}"))
             }
             kit.button(mut h, "widget.delete", "Delete", "trash", .Icon, .Post("/settings/widgets/${wg.id}/delete"))
             kit.end(mut h)

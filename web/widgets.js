@@ -45,12 +45,18 @@
     return q
   }
 
-  let forceOffline = false
+  // A response can only acknowledge the taps that were in its own request.
+  const pending = new Map()
+  function sync(id) {
+    const next = (pending.get(id) || Promise.resolve()).then(() => flush(id))
+    pending.set(id, next)
+    return next.finally(() => { if (pending.get(id) === next) pending.delete(id) })
+  }
 
-  async function sync(id) {
+  async function flush(id) {
     const q = loadQueue(id)
     if (!q.items.length && !q.counters.length) return { applied: 0, skipped: 0, queued: 0 }
-    if (forceOffline || !navigator.onLine) {
+    if (!navigator.onLine) {
       setStatus(id, 'Saved on device · will sync when online')
       return { applied: 0, skipped: 0, queued: q.items.length + q.counters.length }
     }
@@ -66,7 +72,11 @@
         return { applied: 0, skipped: 0, queued: q.items.length + q.counters.length }
       }
       const data = JSON.parse(text || '{}')
-      saveQueue(id, { items: [], counters: [] })
+      const still = loadQueue(id)
+      for (const key of ['items', 'counters']) {
+        still[key] = still[key].filter(x => !q[key].some(y => JSON.stringify(x) === JSON.stringify(y)))
+      }
+      saveQueue(id, still)
       if (data.skipped > 0 && !data.applied) setStatus(id, 'Widget changed before sync · skipped')
       else if (data.applied > 0) setStatus(id, 'Synced')
       return data
@@ -105,7 +115,7 @@
       if (li) li.classList.toggle('is-done', next)
       const box = toggle.querySelector('.widget-box')
       if (box) box.textContent = next ? '✓' : ''
-      window.noePhone?.haptic?.('tap')
+      window.noePhone?.haptic?.(8, 'tap')
       upsertItemEdit(id, el, item, text, next)
       await sync(id)
       return
@@ -128,7 +138,7 @@
         const valEl = wrap.querySelector('.widget-counter-val')
         if (valEl) valEl.textContent = String(next)
       }
-      window.noePhone?.haptic?.('tap')
+      window.noePhone?.haptic?.(8, 'tap')
       upsertCounterEdit(id, el, label, next)
       await sync(id)
       return
@@ -141,7 +151,7 @@
       const id = actBtn.dataset.widgetAct
       const payload = { element: Number(actBtn.dataset.el) }
       if (actBtn.dataset.cell !== undefined) payload.cell = Number(actBtn.dataset.cell)
-      window.noePhone?.haptic?.('tap')
+      window.noePhone?.haptic?.(8, 'tap')
       try {
         const res = await fetch('/w/' + encodeURIComponent(id) + '/act', {
           method: 'POST',
@@ -183,6 +193,5 @@
     sync,
     syncAll,
     queueOf: loadQueue,
-    setOffline: v => { forceOffline = !!v },
   }
 })()
