@@ -170,6 +170,9 @@ pub struct BrowserInspectAsk {
 
 @derive(std.Json)
 pub enum AgentTask {
+    /// Brings a repository to the store of the workspace, or its commits from there. This group is
+    /// almost as large as the compiler allows, see docs/blood-compiler.md, so the next question goes into another one.
+    Artifacts { remote: str, folder: str, pull: bool },
     /// Checks out a branch that exists, with the changes that are there. Git refuses when they do not fit.
     Switch { branch: str },
     /// Folders, repositories and clones on this worker.
@@ -259,7 +262,6 @@ pub enum Question {
     /// Files that Ichor itself writes into the repository of a bot, in one commit. The answer is the commit, or nothing when
     /// all of it was there. Refused with `AT_WORK` while a turn works in the same folder.
     Keep { files: Vec<Note>, message: str },
-    Artifacts { remote: str, folder: str, pull: bool },
     Push,
     /// Saves everything in the folder at the server of its project, also what is not committed, so that this machine
     /// can go. The next machine that gets the thread finds it there. The answer is the commit, or empty.

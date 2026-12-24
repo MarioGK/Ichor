@@ -29,6 +29,9 @@ workspace.blood
 
 `brain` does not depend on `agent`, and `agent` does not depend on `brain`.
 
+An enum with JSON may have only so many cases: three times its cases with fields, plus all their fields, must stay at 150 or
+less, or the build fails although `blood check` is clean. See [blood-compiler.md](blood-compiler.md).
+
 ## The brain
 
 Everything the brain knows is in memory, in one `World` behind one lock (`brain/world.blood`). There is one brain, so there is one writer and no conflict to solve.

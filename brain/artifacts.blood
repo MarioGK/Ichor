@@ -188,7 +188,7 @@ priv fn World.artifact_apply(mut w: World, q: Req, original: Secret, space: str,
 priv fn World.artifact_work(mut w: World, host: str, place: wire.Place, id: str, folder: str, remote: str, pull: bool) needs { Change } {
     let part = "artifact-sync:$id"
     w.seen.insert(part.clone(), Answer { text: if pull { "Pulling…" } else { "Pushing…" }, at: now() })
-    w.look(host, place.clone(), .Artifacts { remote: remote.clone(), folder: folder.clone(), pull }, part)
+    w.look(host, place.clone(), .Agent(.Artifacts { remote: remote.clone(), folder: folder.clone(), pull }), part)
 }
 
 pub fn World.artifact_bot(mut w: World, id: str) needs { Change } {
