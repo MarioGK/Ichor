@@ -128,6 +128,22 @@ priv fn first_line_of(text: str) -> str {
     ""
 }
 
+/// A folder project can be anywhere on disk. Keep only a digest of sessions started here so a deleted
+/// thread cannot reappear as an external conversation, even after the worker restarts.
+priv fn chat_marker(data: str, provider: wire.Provider, session: str) -> str {
+    "$data/own-chats/${digest("${provider.name()}:$session")}"
+}
+
+pub fn remember_chat(data: str, provider: wire.Provider, session: str) needs { std.sys.Fs, std.sys.Stdio } {
+    if session.is_empty() || data.is_empty() || (provider != .Claude && provider != .Codex && provider.name() != "pi") { return }
+    let marker = chat_marker(data, provider, session)
+    if has(marker) { return }
+    try {
+        std.sys.Fs.make_dir_all("$data/own-chats")?
+        std.sys.write_text(marker, "")?
+    } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("Cannot record a local chat for import filtering: $kind") }
+}
+
 priv fn scan_chats(setup: Setup) -> Vec<wire.ChatFolder> needs { std.sys.Fs, std.sys.Process } {
     let files: Vec<ChatFile> = []
     chat_files(chat_root(setup, .Claude), "", .Claude, 1, mut files)
@@ -139,6 +155,7 @@ priv fn scan_chats(setup: Setup) -> Vec<wire.ChatFolder> needs { std.sys.Fs, std
         let (folder, c) = chat_facts(f)
         // What Noe has started is a thread already.
         if folder.is_empty() || c.id.is_empty() || c.id.contains(":") || c.title.is_empty() || folder.starts_with("${setup.data}/") || folder == setup.data { continue }
+        if has(chat_marker(setup.data, c.provider, c.id)) { continue }
         let one = folders.remove(folder) ?? wire.ChatFolder { path: folder.clone(), remote: remote_of(setup, folder) }
         one.chats.push(c)
         folders.insert(folder, move one)

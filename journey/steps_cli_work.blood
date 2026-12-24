@@ -150,7 +150,7 @@ pub fn cli_model_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
 
     b.step("An own event starts a routine, and can be sent again")?
     let id_of = json_at(w.noe_ends(0, ["routine", "list", "--json"])?, "0.id")?
-    let rule = w.command(by_cookie(w.cookie), "/api/do/settings/events/rule/add", "{\"name\":\"On a release\",\"event\":\"webhook\",\"label\":\"custom.release\",\"who\":\"members\",\"action\":\"routine\",\"routine\":\"$id_of\",\"limit\":\"10\"}", "")?
+    let rule = w.command(by_cookie(w.cookie), "/api/do/settings/events/rule/add", "{\"name\":\"On a release\",\"event\":\"webhook\",\"label\":\"custom.release\",\"who\":\"members\",\"action\":\"routine\",\"routine\":\"$id_of\",\"limit\":\"10\",\"seconds\":\"60\"}", "")?
     if rule.status != 200 { fail Fault.Wrong("The rule was not made: ${rule.text}") }
     let _ = w.noe_says(["events", "handlers"], "On a release")?
     let sent = w.noe_ends(0, ["events", "emit", "custom.release", "--title", "Version five"])?

@@ -292,6 +292,7 @@ pub fn run(job: Job, notes: std.sync.Channel<Note>) -> wire.End needs { Report, 
         .Other { .. } => { l.end.error = p.gone() }
     }
     l.close_usage()
+    remember_chat(job.data, p, l.end.session)
     for s in l.steers { Report.say(.Answer { order: s.order.clone(), error: MISSED }) }
     l.end
 }

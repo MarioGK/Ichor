@@ -120,9 +120,10 @@ pub fn outside_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/apps")?
     b.wait_for("name, level, use and end", "/Night owl[^]*Read only · Last used just now · until 20/.test(document.querySelector('#apps').innerText)")?
     b.look("apps-connected")?
-    b.click_and_answer("apps.revoke", false, .Any)?
+    b.click_and_answer("apps.revoke", false, .Any, "Night owl")?
     b.see("Night owl", "#apps")?
-    b.click_and_answer("apps.revoke", true, .Gone("Night owl"))?
+    b.click_and_answer("apps.revoke", true, .Gone("Night owl"), "Night owl")?
+    b.see("Careful", "#apps")?
     let _ = app_ask(w, reads, "tools/list", "{}", 401)?
     b.proves("t3.outside.revoke")
 

@@ -77,15 +77,15 @@ old.chat.thinking	proven	Line that says what happens now	"Thinking" shows while 
 old.chat.tool-groups	proven	Finished steps folded into one row	Two or more tool steps in a row become "Ran 7 actions - 3 files" with duration, kinds and time. It opens to the single steps.
 old.chat.turn-jump	proven	Jump between turns	Alt+Shift+Up and Down, or a menu, go to the previous or next message of the person.
 old.chat.worker-report	proven	Result of a worker in the chat	When the workers of a request are done, the bot gets one report, reads it and writes a summary, also after failures.
-old.cli.account	open	Create the owner or reset a password	noe auth create-owner, bootstrap-code (one-time sign-in link) and reset-passphrase, which ends all sessions.
+old.cli.account	proven	Create the owner or reset a password	noe auth create-owner, bootstrap-code (one-time sign-in link) and reset-passphrase, which ends all sessions.
 old.cli.authority	dead	Move the authority to another node	noe authority status, transfer, force-recover, unfreeze, voters.
 old.cli.config-file	proven	All settings in one file	noe.toml with checks and clear errors for listeners, storage, budgets, sandboxes, sharing and more; NOE_ variables override it.
-old.cli.demo	open	Demo without a login	noe up --demo starts with sample data on this machine only.
+old.cli.demo	proven	Demo without a login	noe up --demo starts with sample data on this machine only.
 old.cli.events	open	Look at and send events	noe events catalog, handlers, runs, emit custom.*, replay.
 old.cli.image	proven	Images for sandboxes	noe image list, build, promote, verify-lock. build only did a dry run.
 old.cli.init	proven	Set up a node with a wizard	noe init writes noe.toml, folders and keys for a role.
 old.cli.ledger	proven	Look at uncertain effects	noe ledger effects, show, quarantined, resolve.
-old.cli.mcp	open	MCP servers	noe mcp list, add, remove, matrix (which program supports what).
+old.cli.mcp	proven	MCP servers	noe mcp list, add, remove, matrix (which program supports what).
 old.cli.mission	proven	Missions: list and add	noe mission list, add a goal to the checklist of a project.
 old.cli.none	proven	A command line for people and scripts	The program noe has groups of commands, each with --json, exit codes and secrets hidden in error messages.
 old.cli.peer	dead	Peers of the mesh	noe peer list, show, invite, approve, revoke and noe join.
@@ -93,9 +93,9 @@ old.cli.project	proven	Projects: list, show, archive	noe project list, show, arc
 old.cli.repo	proven	Repositories: list, attach, remove	noe repo list, attach <project> <alias> <address>, remove.
 old.cli.routine	proven	Routines: list and run	noe routine list, run.
 old.cli.sandbox	proven	Sandboxes and budget	noe sandbox list, wake, sleep, delete, budget.
-old.cli.secret	open	Secrets from standard input	noe secret list, set (value only from standard input), delete, rotate, grants, revoke-grant.
-old.cli.share	open	Share links	noe share create for a thread (the link is printed once), list, revoke.
-old.cli.skill	open	Skills with approval by digest	noe skill list, approve a version by its SHA-256, verify all.
+old.cli.secret	proven	Secrets from standard input	noe secret list, set (value only from standard input), delete, rotate, grants, revoke-grant.
+old.cli.share	proven	Share links	noe share create for a thread (the link is printed once), list, revoke.
+old.cli.skill	proven	Skills with approval by digest	noe skill list, approve a version by its SHA-256, verify all.
 old.cli.soul	proven	Guidance of a bot	noe soul show, add-rule.
 old.cli.team	proven	Models of a workspace	noe team list, create, models.
 old.cli.up	proven	Start, stop and look at the server	noe up (--bind, --port, --public-port, --role, --open-browser), noe down (--timeout-seconds, default 15), noe status.
@@ -588,19 +588,19 @@ t3.ci.logs	open	Read logs of a failed job	ci_logs gives the last lines (1 to 200
 t3.ci.rerun	open	Run checks again	ci_rerun starts the failing checks or one by name again. GitHub, GitLab, Bitbucket, GitCafe, TanStack Source.
 t3.cli.auth	proven	t3 auth pairing, session, connect-device	Create, list and revoke one-time pairing codes (--ttl, --label, --base-url), issue, list and revoke bearer sessions with scopes, approve and revoke waiting devices.
 t3.cli.browser	proven	t3 browser open and setup	open shows a URL in the browser of the thread (used as BROWSER in terminals of threads); setup prepares sandbox, libraries and fonts on Linux once.
-t3.cli.doctor	open	t3 doctor	Checks database size and settings files, names an unreadable file, reclaims space; --dry-run shows, --fix repairs without asking.
-t3.cli.environment	open	t3 environment name, link, list, unlink	Names the installation on every device or links another one with an address, pairing code and access level (default approval-required); list says whether each answers now.
-t3.cli.mcp-url	open	t3 mcp url	Prints the MCP address of the running server; --json also says whether it goes through T3 Connect.
-t3.cli.project	open	t3 project add, remove, rename	add <path> [--title] [--track folder], remove <id or path> [--force also deletes threads], rename <id> <title>. Works also while the server is off.
+t3.cli.doctor	proven	t3 doctor	Checks database size and settings files, names an unreadable file, reclaims space; --dry-run shows, --fix repairs without asking.
+t3.cli.environment	proven	t3 environment name, link, list, unlink	Names the installation on every device or links another one with an address, pairing code and access level (default approval-required); list says whether each answers now.
+t3.cli.mcp-url	proven	t3 mcp url	Prints the MCP address of the running server; --json also says whether it goes through T3 Connect.
+t3.cli.project	proven	t3 project add, remove, rename	add <path> [--title] [--track folder], remove <id or path> [--force also deletes threads], rename <id> <title>. Works also while the server is off.
 t3.cli.service-update	open	t3 serve, up, service, update, status, pair	Start the server, set up remote access, run it as a service, update or change channel, show how it can be reached, print a pairing link and QR code.
 t3.cli.theme	proven	t3 theme set, clear, show	Publishes a theme file or picks a built-in one as default for every client of the server.
-t3.cli.thread-configure	open	t3 thread configure, settle, unsettle	Prints or changes provider, model and options of a thread; a running turn keeps its model and blocks a provider change. settle and unsettle file it away or bring it back.
-t3.cli.thread-env	open	Thread id in the environment of agents	Shells of a thread have T3CODE_THREAD_ID and T3CODE_WORKTREE_PATH, so scripts can address their own thread.
-t3.cli.thread-send	open	t3 thread send	Sends a message to a thread; answers its open question if there is one. --fresh starts a new provider session, --wait prints the reply and exits 0, 1 on failure or stop, 2 when a person must answer. --json gives data.
-t3.cli.thread-show-list	open	t3 thread show and list	show prints state and the last messages (--messages n); JSON has createdBy, creationSource and senderThreadId per message. list prints threads of a project newest first, with 'needs input'.
-t3.cli.thread-start	open	t3 thread start	t3 thread start <project id or path> <message or -> prints the thread id. Options --title, --generate-title, --provider with --model, --option id=value (repeatable), --worktree <base>, --branch, --wait, --json, --output-schema. - reads the message from stdin.
-t3.cli.trace	open	t3 trace summary	Counts, rates and latency per span from the local trace file, busiest first; --since 30m, --limit.
-t3.cli.triage	open	t3 triage	Starts Claude Code, Codex or Antigravity in the terminal with a playbook that diagnoses a T3 problem; --agent, --model.
+t3.cli.thread-configure	proven	t3 thread configure, settle, unsettle	Prints or changes provider, model and options of a thread; a running turn keeps its model and blocks a provider change. settle and unsettle file it away or bring it back.
+t3.cli.thread-env	proven	Thread id in the environment of agents	Shells of a thread have T3CODE_THREAD_ID and T3CODE_WORKTREE_PATH, so scripts can address their own thread.
+t3.cli.thread-send	proven	t3 thread send	Sends a message to a thread; answers its open question if there is one. --fresh starts a new provider session, --wait prints the reply and exits 0, 1 on failure or stop, 2 when a person must answer. --json gives data.
+t3.cli.thread-show-list	proven	t3 thread show and list	show prints state and the last messages (--messages n); JSON has createdBy, creationSource and senderThreadId per message. list prints threads of a project newest first, with 'needs input'.
+t3.cli.thread-start	proven	t3 thread start	t3 thread start <project id or path> <message or -> prints the thread id. Options --title, --generate-title, --provider with --model, --option id=value (repeatable), --worktree <base>, --branch, --wait, --json, --output-schema. - reads the message from stdin.
+t3.cli.trace	proven	t3 trace summary	Counts, rates and latency per span from the local trace file, busiest first; --since 30m, --limit.
+t3.cli.triage	proven	t3 triage	Starts Claude Code, Codex or Antigravity in the terminal with a playbook that diagnoses a T3 problem; --agent, --model.
 t3.cli.usage	proven	t3 usage limits, tokens, cost	Prints one JSON object from cached data: limits with remaining percent, reset times and notices; tokens and cost per day and model with --since and --until (UTC days, inclusive, default today), unpriced records and cache savings. Never refreshes or spends anything.
 t3.cli.workflow	proven	t3 workflow commands	start (--input JSON, --key), list (--status, --tag, --subject, --limit, --before), show, resume, cancel --reason, questions --kind, signal (--run with --wait, or --workflow with --channel, --id), withdraw, hooks, store list, set, delete.
 t3.command.clear	open	/clear starts a fresh session	The next message starts a fresh provider session in the same thread, with a notice and 'Keep the current session' before sending. Older messages stay above a 'New session' divider.
@@ -784,7 +784,7 @@ t3.feedback.report-card	proven	Agent feedback with a preview card	Asked for it, 
 t3.feedback.report-list	proven	List of reports that were sent	t3 feedback list, also as JSON; a copy of each stays on the machine.
 t3.feedback.star	open	Ask for a star	A card asks once for a star on GitHub, stars with the own account, and can be dismissed for all devices.
 t3.feedback.triage	proven	Let an agent look into a problem	Triage an issue in the palette opens a thread without project with a playbook: read logs and state, look at the source of the installed version, search known issues, draft an issue; asks before it changes or posts anything.
-t3.feedback.triage-terminal	open	Triage when the app does not start	t3 triage starts Claude Code, Codex or Antigravity in the terminal with the same playbook.
+t3.feedback.triage-terminal	proven	Triage when the app does not start	t3 triage starts Claude Code, Codex or Antigravity in the terminal with the same playbook.
 t3.files.breadcrumbs	proven	Path with menus	Each part of the path opens a menu with the files beside it.
 t3.files.browse	proven	Browse the files of a thread	Tree of the folder with icons; folders load when opened, ignored files are dimmed; the open folders are remembered.
 t3.files.conflict	proven	Agent changed the file meanwhile	Both texts are kept and you choose: save yours or load the file.
@@ -1123,10 +1123,10 @@ t3.onboarding.welcome	open	First steps on a new install	Shown once on an empty i
 t3.open-in.editor-local	proven	Open in an editor on this computer	Folder or file with line in Cursor, VS Code, Insiders, VSCodium, Zed, Trae, Kiro, Devin, Antigravity or a JetBrains program; only installed ones are listed; mod+o takes the favorite.
 t3.open-in.editor-remote	dropped	Open in an editor over SSH	For a remote machine a link such as vscode://vscode-remote/ssh-remote+host/path, Zed and JetBrains Gateway opens your own editor there.
 t3.open-in.file-manager	native	Show in the file manager	Reveals a file in Finder, Explorer or Files on the host.
-t3.outside.approve-access	open	Approve an outside app with a level	The first connection opens a page to approve: Read only, Supervised, Auto-accept edits, Auto or Full access. Sign-ins last 30 days. Above the granted level everything is refused.
-t3.outside.cli-mcp-url	open	Print the MCP address	t3 mcp url, --json tells whether it goes through T3 Connect.
+t3.outside.approve-access	proven	Approve an outside app with a level	The first connection opens a page to approve: Read only, Supervised, Auto-accept edits, Auto or Full access. Sign-ins last 30 days. Above the granted level everything is refused.
+t3.outside.cli-mcp-url	proven	Print the MCP address	t3 mcp url, --json tells whether it goes through T3 Connect.
 t3.outside.cli-project	proven	Projects from scripts	t3 project add, remove, rename, list.
-t3.outside.cli-thread	open	Threads from scripts	t3 thread start, send, show, configure, settle, unsettle, list with --wait, --json, --worktree, --provider, --model, --option, --fresh; exit code 1 for failed, 2 for needs input.
+t3.outside.cli-thread	proven	Threads from scripts	t3 thread start, send, show, configure, settle, unsettle, list with --wait, --json, --worktree, --provider, --model, --option, --fresh; exit code 1 for failed, 2 for needs input.
 t3.outside.copy-url	proven	Copy the MCP address	Settings, Sharing and access shows the address to copy; it needs https or localhost.
 t3.outside.events	proven	Events for outside agents	MCP Events: poll, stream or subscribe with an HTTPS webhook (lease up to 1 hour, last 1000 events in memory) to turns, approvals, guests, pull request watches and workflow events.
 t3.outside.import-cli-sessions	open	Import chats of the CLIs	Scans the machine for sessions of Claude, Codex and Pi, grouped by project folder with number and last use; a project's chats are imported as threads that can go on. Repeats are skipped.
