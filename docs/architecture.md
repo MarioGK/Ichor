@@ -270,6 +270,32 @@ encrypted there like any other, and reaches no other server. When it ends, Noe a
 **New commits.** `PullSeen.shown` is the commit that a reader sees. When the branch moves on, the page only says so. Reviews
 and merges name the commit that was read and are refused when it is not the newest one.
 
+## Issues
+
+Forges keep issues, and Linear and Jira keep nothing else. Both are asked in the same way: a page or a tool puts an `IssueJob` into the
+world, one of four tasks waits for the tracker, and `World.issue_heard` keeps the answer and draws the pages. Nothing that a tracker said
+is stored, only the links between issues and threads.
+
+| File | What is in it |
+|---|---|
+| `brain/tracker.blood` | The types that all trackers share (`Issue`, `IssueNote`, `IssueEvent`, `IssueStep`, `IssueAsk`), one function for each thing that a tracker can do (`tracker_issues`, `tracker_issue`, `tracker_create`, `tracker_move` and more), and what each one can do (`tracker_traits`) |
+| `brain/tracker_<name>.blood` | How one tracker does it. `tracker_others.blood` has GitCafe and TanStack Source |
+| `brain/tracker_text.blood` | Forms of issue templates as text, and the documents of Jira to and from Markdown |
+| `brain/tracker_logins.blood` | The sign-ins of Linear and Jira, which teams belong to a project (`World.places_of`), and the issue that an address or a key names (`World.read_issue_name`) |
+| `brain/issue_work.blood`, `brain/issue_links.blood` | The tasks, and the links to threads |
+| `brain/issues.blood`, `brain/issue_page.blood`, `brain/tracker_page.blood`, `brain/issue_tools.blood` | The list, one issue, Settings, Issues, and the tools of models |
+
+- **A place** is where issues are: a repository, a team of Linear (`ENG`), or a project of Jira or Azure DevOps. Bound teams come first, then the
+  repository of the project. New issues go to the first place.
+- **Whose token counts.** A forge uses its sign-in from Source control. Linear and Jira have their own, encrypted in the same way.
+- **What may be changed.** Only issues of a place that a project has, and those of a connected Linear. All others can be read. What the
+  tracker allows this person is in `IssueRights`, and the page leaves out the rest.
+- **States** are those of the tracker. An issue of Jira moves only along the steps that its workflow offers.
+- **Customers.** A comment on an issue of Jira Service Management is an internal note unless somebody says otherwise, and Noe asks Jira each time
+  which kind of project it is. When Jira does not say, nothing is sent.
+- **Text from outside** reaches models only as a quote, see `outside`.
+- **A new tracker** is a name in `TrackerKind`, a line in `tracker_traits`, an arm in each function of `tracker.blood`, and a file.
+
 ## Pages from models
 
 A model can put an HTML page into a thread with the tool `show_page`. It runs in a frame without `allow-same-origin` and with its own strict policy, so it cannot read Noe's page, session or data.
@@ -410,7 +436,7 @@ own server ── HTTP inside Tailscale's encryption ── noe-brain
 sandbox or machine outside of Tailscale ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── noe-brain
 noe-brain ── curl ── HTTPS ── MCP servers with an address
 noe-brain ── curl ── HTTPS ── another Noe that is linked
-noe-brain ── curl ── HTTPS ── forges: GitHub, Forgejo and others
+noe-brain ── curl ── HTTPS ── forges: GitHub, Forgejo and others, and the trackers Linear and Jira
 ```
 
 Blood programs never open a TLS connection themselves. The brain calls MCP servers and forges with the program `curl`.

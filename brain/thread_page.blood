@@ -212,7 +212,8 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     kit.end(mut h)
     w.room_dialog(mut h, id)
     h.safe(w.draw_device_float(id))
-    .Some(Page { title: t.title.clone(), on: ["thread:$id"], main: h.finish() })
+    pull_said(mut h)
+    .Some(Page { title: t.title.clone(), on: ["thread:$id", "forge-said:${person_key(q.user)}"], main: h.finish() })
 }
 
 pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
@@ -274,6 +275,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     w.sign_in_needed(mut h, t)
     if !room && !helper { w.mcp_notices(mut h, t) }
     w.parent_line(mut h, t)
+    w.draw_thread_issues(mut h, t)
     kit.menu(mut h, "thread-menu")
     if !room && !helper { kit.button(mut h, "thread.tools", "Tools and skills", "gear", .Item, .Show("thread-tools")) }
     kit.button(mut h, "thread.rename", "Rename", "edit", .Item, .Show("rename"))

@@ -41,7 +41,7 @@ pub fn all_parts() -> Vec<str> {
         "pulls", "pullread", "pullcode", "pullguide", "pullhub",
         "merge",
         "forges",
-        "issues",
+        "issues", "issuework", "issuemore",
         "projectx",
         "look",
         "keys",
@@ -404,6 +404,16 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "issues" => {
             b.feature("Issues")
             let done = try issues_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "issuework" => {
+            b.feature("Issues, threads and models")
+            let done = try issue_work_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "issuemore" => {
+            b.feature("Issues of other trackers")
+            let done = try issue_other_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "projectx" => {

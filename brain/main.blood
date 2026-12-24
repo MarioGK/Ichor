@@ -52,9 +52,9 @@ priv layer Clockwork(signals: std.sys.SignalWatcher): http.Ticker needs { std.sy
     }
 }
 
-/// Twelve tasks for MCP servers and six for forges. One place starts them all, because the compiler takes only one such loop.
+/// Twelve tasks for MCP servers and six for forges, and four for issues. One place starts them all, because the compiler takes only one such loop.
 priv fn serve_outside(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>, i: u64) needs { Change, std.sys.Process } {
-    if i < 12 { serve_connections(world, config, stop) } else { serve_forges(world, config, stop) }
+    if i < 12 { serve_connections(world, config, stop) } else if i < 18 { serve_forges(world, config, stop) } else { serve_issues(world, stop) }
 }
 
 priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.tasks.Tasks, http.Client } fails { store.DbError, std.sys.IoError, http.RouteConflict } {
@@ -138,6 +138,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.open_connections(config.age_key)
         loaded.open_links(config.age_key)
         loaded.open_forges(config.age_key)
+        loaded.open_trackers(config.age_key)
         loaded.open_push(config.age_key)
         loaded.open_hooks(config.age_key)
         loaded.fill_search()
@@ -178,7 +179,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
             defer elastic.join_ok()
             // Calls to MCP servers and forges wait for a network, so they have tasks of their own.
             let callers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
-            for i in 0..18 { callers.push_linear(fork { serve_outside(world, config, stop, i) }) }
+            for i in 0..22 { callers.push_linear(fork { serve_outside(world, config, stop, i) }) }
             defer callers.drain_with({ move t => t.join_ok() })
             defer stop.store(true, .Relaxed)
             provide { Web(world, config, lines), Clockwork(signals), http.WorkerLane.None, http.PipeLane.None } {

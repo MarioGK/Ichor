@@ -1,0 +1,452 @@
+/// The general connection to a tracker of issues: the forges that keep issues, and Linear and Jira, which keep nothing else.
+/// This file has the types and one function for each thing that a tracker can do. How one tracker does it is in its own
+/// file: `tracker_github.blood`, `tracker_linear.blood` and so on. A new tracker is one name in `TrackerKind`, one line in
+/// `tracker_traits` and one arm in each function here.
+///
+/// Every function waits for the network, so none may run while the world is locked. `issue_work.blood` runs them in tasks.
+/// A forge is asked with its sign-in from `forge_logins.blood`, Linear and Jira with one from `tracker_logins.blood`.
+namespace brain
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum TrackerKind { GitHub, Forgejo, Gitea, GitLab, Azure, GitCafe, TanStack, Linear, Jira }
+
+/// What a tracker can do. The pages show only what is true here.
+pub struct TrackerTraits {
+    pub key: str,
+    pub name: str,
+    /// What it calls the place of its issues.
+    pub scope: str = "repository",
+    pub create: bool = true,
+    pub edit: bool = true,
+    pub comment: bool = true,
+    pub label: bool = true,
+    pub assign: bool = true,
+    /// An issue has one person at most.
+    pub one: bool = false,
+    /// Signs under an issue and its comments, or only under comments.
+    pub react: bool = true,
+    pub react_issue: bool = true,
+    /// It says which pull requests belong to an issue.
+    pub pulls: bool = true,
+    pub templates: bool = true,
+    /// It can say which issues name a person.
+    pub mentions: bool = true,
+}
+
+pub fn tracker_traits(kind: TrackerKind) -> TrackerTraits {
+    match kind {
+        .GitHub => TrackerTraits { key: "github", name: "GitHub" }
+        .Forgejo => TrackerTraits { key: "forgejo", name: "Forgejo" }
+        .Gitea => TrackerTraits { key: "gitea", name: "Gitea" }
+        .GitLab => TrackerTraits { key: "gitlab", name: "GitLab", scope: "project", mentions: false }
+        .Azure => TrackerTraits { key: "azure", name: "Azure DevOps", scope: "project", one: true, react_issue: false, templates: false, mentions: false }
+        .GitCafe => TrackerTraits { key: "gitcafe", name: "GitCafe", create: false, edit: false, comment: false, label: false, assign: false, react: false, react_issue: false, pulls: false, templates: false, mentions: false }
+        .TanStack => TrackerTraits { key: "tanstack", name: "TanStack Source", react: false, react_issue: false, templates: false }
+        .Linear => TrackerTraits { key: "linear", name: "Linear", scope: "team", one: true }
+        .Jira => TrackerTraits { key: "jira", name: "Jira", scope: "project", one: true, react: false, react_issue: false, pulls: false, templates: false }
+    }
+}
+
+/// The tracker of a forge, by the word that the forge has in addresses. Bitbucket and Origin have none.
+pub fn tracker_of(kind: ForgeKind) -> Option<TrackerKind> {
+    match forge_traits(kind).key {
+        "github" => .Some(.GitHub), "forgejo" => .Some(.Forgejo), "gitea" => .Some(.Gitea), "gitlab" => .Some(.GitLab)
+        "azure" | "azure-devops" => .Some(.Azure), "gitcafe" => .Some(.GitCafe), "tanstack" | "tanstack-source" => .Some(.TanStack)
+        _ => .None
+    }
+}
+
+/// Where to ask, and as whom.
+pub struct TrackerPlace {
+    pub kind: TrackerKind,
+    /// The name in addresses: `github.com`, `linear.app/acme`, `acme.atlassian.net`.
+    pub host: str,
+    pub web: str,
+    pub token: str = "",
+    /// Jira wants the address of the account beside the token.
+    pub email: str = "",
+    /// The id of the sign-in, and the name of the person there.
+    pub login: str = "",
+    pub viewer: str = "",
+    /// The forge that keeps the issues. Linear and Jira have none.
+    pub forge: Option<ForgePlace> = Option.None,
+}
+
+// --- What it is about ---
+
+/// One issue, wherever it is. `scope` is the repository, team or project, and `key` its number or a word such as `ENG-12`.
+@derive(std.Json, std.Eq)
+pub struct IssueRef { pub host: str = "", pub scope: str = "", pub key: str = "" }
+
+/// `github.com/owner/name/12`, the end of the address of its page in Noe.
+pub fn IssueRef.path(r: IssueRef) -> str { "${r.host}/${r.scope}/${r.key}" }
+
+/// Where an issue stands, in the words of its tracker. `how` says how a closed one ended, when that is known.
+@derive(std.Json, std.Eq)
+pub struct IssueStep { pub name: str = "Open", pub closed: bool = false, pub how: str = "" }
+
+/// What the viewer may do. A page leaves out the rest.
+@derive(std.Json, std.Eq)
+pub struct IssueRights { pub moves: bool = false, pub comment: bool = false, pub edit: bool = false, pub label: bool = false, pub assign: bool = false }
+
+pub fn all_issue_rights() -> IssueRights { IssueRights { moves: true, comment: true, edit: true, label: true, assign: true } }
+
+@derive(std.Json, std.Eq)
+pub struct Issue {
+    pub host: str = "",
+    pub scope: str = "",
+    pub key: str = "",
+    /// `#12` or `ENG-12`.
+    pub shown: str = "",
+    pub title: str = "",
+    pub url: str = "",
+    pub text: str = "",
+    pub author: ForgePerson = ForgePerson {},
+    pub step: IssueStep = IssueStep {},
+    /// Where it can go. Empty when nobody can move it from here.
+    pub steps: Vec<IssueStep> = [],
+    pub created: u64 = 0,
+    pub updated: u64 = 0,
+    pub closed: u64 = 0,
+    pub people: Vec<ForgePerson> = [],
+    pub labels: Vec<ForgeLabel> = [],
+    pub comments: u64 = 0,
+    /// False when a list does not say how many comments there are.
+    pub counted: bool = true,
+    pub rights: IssueRights = IssueRights {},
+    pub reactions: Vec<PullReaction> = [],
+    /// A customer reads along: a comment is an internal note unless somebody wants it otherwise.
+    pub service: bool = false,
+    /// What the tracker calls it inside, for its other questions.
+    pub node: str = "",
+}
+
+pub fn Issue.at(x: Issue) -> IssueRef { IssueRef { host: x.host.clone(), scope: x.scope.clone(), key: x.key.clone() } }
+
+@derive(std.Json, std.Eq)
+pub struct IssueNote {
+    pub id: str = "",
+    pub author: ForgePerson = ForgePerson {},
+    pub text: str = "",
+    pub at: u64 = 0,
+    pub url: str = "",
+    /// The customer does not see it.
+    pub internal: bool = false,
+    pub reactions: Vec<PullReaction> = [],
+    pub node: str = "",
+}
+
+/// Something that happened, as a sentence without the person. `what` is `closed`, `reopened`, `labeled`, `unlabeled`,
+/// `assigned`, `unassigned`, `renamed`, `mentioned` or `moved`.
+@derive(std.Json, std.Eq)
+pub struct IssueEvent { pub what: str = "", pub author: ForgePerson = ForgePerson {}, pub at: u64 = 0, pub text: str = "", pub url: str = "" }
+
+/// A pull request that names the issue. `closes` means that merging it closes the issue.
+@derive(std.Json, std.Eq)
+pub struct IssuePull { pub repo: str = "", pub number: u64 = 0, pub title: str = "", pub url: str = "", pub state: PullState = PullState.Open, pub draft: bool = false, pub closes: bool = false }
+
+/// Comments, the oldest first. `more` is where older ones begin, empty when all are here. `gone` means that the sign-in may
+/// read the issue and not its comments.
+@derive(std.Json, std.Eq)
+pub struct IssueNotes { pub notes: Vec<IssueNote> = [], pub more: str = "", pub gone: bool = false }
+
+/// An issue with everything that was said and done.
+@derive(std.Json, std.Eq)
+pub struct IssueWhole { pub issue: Issue = Issue {}, pub talk: IssueNotes = IssueNotes {}, pub events: Vec<IssueEvent> = [], pub pulls: Vec<IssuePull> = [] }
+
+@derive(std.Json, std.Eq)
+pub struct IssueList { pub issues: Vec<Issue> = [], pub more: str = "" }
+
+/// Which issues of one place. Empty texts mean "any".
+@derive(std.Json, std.Eq)
+pub struct IssueAsk {
+    /// `open`, `closed` or `all`.
+    pub state: str = "open",
+    /// `assigned`, `authored` or `mentioned`, for the viewer.
+    pub who: str = "",
+    pub text: str = "",
+    /// An issue has all of them.
+    pub labels: Vec<str> = [],
+    pub person: str = "",
+    /// `updated` or `created`.
+    pub sort: str = "updated",
+    pub more: str = "",
+}
+
+pub struct IssueNew { pub title: str, pub text: str = "", pub labels: Vec<str> = [], pub people: Vec<str> = [] }
+
+/// What changes. Labels and people are always the whole list.
+pub struct IssueEdit { pub title: Option<str> = Option.None, pub text: Option<str> = Option.None, pub labels: Option<Vec<str>> = Option.None, pub people: Option<Vec<str>> = Option.None }
+
+/// A start for a new issue. One with an address can only be filled in on the pages of the tracker.
+@derive(std.Json, std.Eq)
+pub struct IssueTemplate { pub name: str = "", pub about: str = "", pub title: str = "", pub text: str = "", pub labels: Vec<str> = [], pub people: Vec<str> = [], pub url: str = "" }
+
+/// `blank` is false when the repository wants every issue to begin with a template.
+@derive(std.Json, std.Eq)
+pub struct IssueTemplates { pub list: Vec<IssueTemplate> = [], pub blank: bool = true }
+
+/// Labels and people to choose from. `cut` means that there are more, so a name can be missing here and still be right.
+/// The id of a person is what the tracker wants to hear in a change.
+@derive(std.Json, std.Eq)
+pub struct IssueCrowd { pub labels: Vec<ForgeLabel> = [], pub people: Vec<ForgePerson> = [], pub cut: bool = false }
+
+/// A team of Linear or a project of Jira.
+@derive(std.Json, std.Eq)
+pub struct TrackerScope { pub key: str = "", pub name: str = "" }
+
+/// Who a token belongs to, and what it reaches. `host` is the name of the place in addresses of Noe.
+pub struct TrackerMe { pub who: ForgePerson, pub host: str, pub web: str, pub scopes: Vec<TrackerScope> = [] }
+
+pub const STEP_OPEN: str = "Open"
+pub const STEP_CLOSED: str = "Closed"
+/// The two states of most forges.
+pub fn plain_steps() -> Vec<IssueStep> { [IssueStep { name: STEP_OPEN }, IssueStep { name: STEP_CLOSED, closed: true }] }
+pub fn plain_step(closed: bool) -> IssueStep { if closed { IssueStep { name: STEP_CLOSED, closed: true } } else { IssueStep { name: STEP_OPEN } } }
+
+/// The step with this name. A model may write it in other letters.
+pub fn issue_step_named(steps: Vec<IssueStep>, name: str) -> Option<IssueStep> {
+    for s in steps { if s.name == name { return .Some(s.clone()) } }
+    for s in steps { if std.text.lower(s.name) == std.text.lower(name.trim()) { return .Some(s.clone()) } }
+    .None
+}
+
+pub fn no_step(kind: TrackerKind, name: str, steps: Vec<IssueStep>) -> ForgeFault {
+    let names: Vec<str> = []
+    for s in steps { names.push(s.name.clone()) }
+    .Refused("${tracker_traits(kind).name} has no state \"$name\" for this issue.${if names.is_empty() { "" } else { " It can be ${std.text.join(names, ", ")}." }}")
+}
+
+/// The number in the key of an issue of a forge.
+pub fn issue_number(key: str) -> Result<u64, ForgeFault> {
+    let n = std.num.parse_u64(key) ?? 0
+    if n == 0 || "$n" != key { .Err(.Missing("$key is no number of an issue.")) } else { .Ok(n) }
+}
+
+// --- What a tracker does ---
+
+priv fn forge_in(p: TrackerPlace) -> Result<ForgePlace, ForgeFault> {
+    match p.forge { .Some(f) => .Ok(f.clone()), .None => .Err(.Broken("${p.host} is no forge.")) }
+}
+
+/// Who the token belongs to. Only for Linear and Jira: a forge has `forge_me`.
+pub fn tracker_me(p: TrackerPlace) -> Result<TrackerMe, ForgeFault> needs { Outside } {
+    match p.kind { .Linear => linear_me(p), .Jira => jira_me(p), _ => .Err(.Broken("${p.host} is a forge. Sign in to it in Settings, Source control.")) }
+}
+
+/// Issues of one place, the last changed ones first.
+pub fn tracker_issues(p: TrackerPlace, scope: str, ask: IssueAsk) -> Result<IssueList, ForgeFault> needs { Outside } {
+    match p.kind {
+        .GitHub => github_issues(forge_in(p)?, scope, ask), .Forgejo | .Gitea => forgejo_issues(forge_in(p)?, scope, ask), .GitLab => gitlab_issues(forge_in(p)?, scope, ask)
+        .Azure => azure_issues(forge_in(p)?, scope, ask), .GitCafe => gitcafe_issues(forge_in(p)?, scope, ask), .TanStack => tanstack_issues(forge_in(p)?, scope, ask)
+        .Linear => linear_issues(p, scope, ask), .Jira => jira_issues(p, scope, ask)
+    }
+}
+
+pub fn tracker_issue(p: TrackerPlace, at: IssueRef) -> Result<IssueWhole, ForgeFault> needs { Outside } {
+    match p.kind {
+        .GitHub => github_issue(forge_in(p)?, at), .Forgejo | .Gitea => forgejo_issue(forge_in(p)?, at), .GitLab => gitlab_issue(forge_in(p)?, at)
+        .Azure => azure_issue(forge_in(p)?, at), .GitCafe => gitcafe_issue(forge_in(p)?, at), .TanStack => tanstack_issue(forge_in(p)?, at)
+        .Linear => linear_issue(p, at), .Jira => jira_issue(p, at)
+    }
+}
+
+/// Older comments, from where `IssueNotes.more` says.
+pub fn tracker_notes(p: TrackerPlace, at: IssueRef, more: str) -> Result<IssueNotes, ForgeFault> needs { Outside } {
+    match p.kind {
+        .GitHub => github_issue_notes(forge_in(p)?, at, more), .Forgejo | .Gitea => forgejo_issue_notes(forge_in(p)?, at, more), .GitLab => gitlab_issue_notes(forge_in(p)?, at, more)
+        .Azure => azure_issue_notes(forge_in(p)?, at, more), .TanStack => tanstack_issue_notes(forge_in(p)?, at, more)
+        .GitCafe => .Ok(IssueNotes {})
+        .Linear => linear_notes(p, at, more), .Jira => jira_notes(p, at, more)
+    }
+}
+
+/// Files an issue and returns its key.
+pub fn tracker_create(p: TrackerPlace, scope: str, x: IssueNew) -> Result<str, ForgeFault> needs { Outside } {
+    if x.title.trim().is_empty() { return .Err(.Refused("An issue needs a title.")) }
+    match p.kind {
+        .GitHub => github_create_issue(forge_in(p)?, scope, x), .Forgejo | .Gitea => forgejo_create_issue(forge_in(p)?, scope, x), .GitLab => gitlab_create_issue(forge_in(p)?, scope, x)
+        .Azure => azure_create_issue(forge_in(p)?, scope, x), .TanStack => tanstack_create_issue(forge_in(p)?, scope, x)
+        .GitCafe => .Err(read_only(p.kind))
+        .Linear => linear_create(p, scope, x), .Jira => jira_create(p, scope, x)
+    }
+}
+
+/// `open` shows the comment to the customer too, where there is one.
+pub fn tracker_comment(p: TrackerPlace, x: Issue, text: str, open: bool) -> Result<(), ForgeFault> needs { Outside } {
+    match p.kind {
+        .GitHub => github_comment(forge_in(p)?, pull_like(x)?, text), .Forgejo | .Gitea => forgejo_comment(forge_in(p)?, pull_like(x)?, text), .GitLab => gitlab_comment_issue(forge_in(p)?, x.at(), text)
+        .Azure => azure_comment_issue(forge_in(p)?, x.at(), text), .TanStack => tanstack_comment_issue(forge_in(p)?, x.at(), text)
+        .GitCafe => .Err(read_only(p.kind))
+        .Linear => linear_comment(p, x, text), .Jira => jira_comment(p, x, text, open)
+    }
+}
+
+pub fn tracker_update(p: TrackerPlace, x: Issue, e: IssueEdit) -> Result<(), ForgeFault> needs { Outside } {
+    if e.title is .Some(t) { if t.trim().is_empty() { return .Err(.Refused("An issue needs a title.")) } }
+    if e.people is .Some(list) { if tracker_traits(p.kind).one && list.len() > 1 { return .Err(.Refused("An issue of ${tracker_traits(p.kind).name} has one person at most.")) } }
+    match p.kind {
+        .GitHub => github_update_issue(forge_in(p)?, x.at(), e), .Forgejo | .Gitea => forgejo_update_issue(forge_in(p)?, x.at(), e), .GitLab => gitlab_update_issue(forge_in(p)?, x.at(), e)
+        .Azure => azure_update_issue(forge_in(p)?, x.at(), e), .TanStack => tanstack_update_issue(forge_in(p)?, x.at(), e)
+        .GitCafe => .Err(read_only(p.kind))
+        .Linear => linear_update(p, x, e), .Jira => jira_update(p, x, e)
+    }
+}
+
+/// Moves an issue to one of its states, by name.
+pub fn tracker_move(p: TrackerPlace, x: Issue, name: str) -> Result<(), ForgeFault> needs { Outside } {
+    // Two moves of Jira can end in the same state, so there the name of the move counts too.
+    if p.kind == .Jira { return jira_move(p, x, name) }
+    let .Some(step) = issue_step_named(x.steps, name) else { return .Err(no_step(p.kind, name, x.steps)) }
+    if step.name == x.step.name { return .Ok(()) }
+    match p.kind {
+        .GitHub => github_move_issue(forge_in(p)?, x, step), .Forgejo | .Gitea => forge_do(forge_in(p)?, "PATCH", "${fj_repo(x.scope)}/issues/${x.key}", "{\"state\":\"${if step.closed { "closed" } else { "open" }}\"}")
+        .GitLab => gitlab_move_issue(forge_in(p)?, x.at(), step), .Azure => azure_move_issue(forge_in(p)?, x.at(), step), .TanStack => tanstack_move_issue(forge_in(p)?, x.at(), step)
+        .GitCafe | .Jira => .Err(read_only(p.kind))
+        .Linear => linear_move(p, x, step)
+    }
+}
+
+/// Gives a sign or takes it back. `note` is empty for the issue itself.
+pub fn tracker_react(p: TrackerPlace, x: Issue, note: Option<IssueNote>, what: str, on: bool) -> Result<(), ForgeFault> needs { Outside } {
+    let t = tracker_traits(p.kind)
+    if !t.react { return .Err(.Refused("${t.name} has no signs.")) }
+    if note.is_none() && !t.react_issue { return .Err(.Refused("${t.name} takes signs only under comments.")) }
+    if !PULL_REACTIONS.any({ s => s.0 == what }) { return .Err(.Refused("There is no such sign.")) }
+    let under: Option<PullNote> = match note { .Some(n) => .Some(PullNote { id: n.id.clone(), node: n.node.clone() }), .None => .None }
+    match p.kind {
+        .GitHub => github_react(forge_in(p)?, pull_like(x)?, under, what, on), .Forgejo | .Gitea => forgejo_react(forge_in(p)?, pull_like(x)?, under, what, on)
+        .GitLab => gitlab_react_issue(forge_in(p)?, x.at(), note, what, on), .Azure => azure_react_issue(forge_in(p)?, x.at(), note, what, on)
+        .Linear => linear_react(p, x, note, what, on)
+        _ => .Err(read_only(p.kind))
+    }
+}
+
+pub fn tracker_templates(p: TrackerPlace, scope: str) -> Result<IssueTemplates, ForgeFault> needs { Outside } {
+    match p.kind {
+        .GitHub => github_templates(forge_in(p)?, scope), .Forgejo | .Gitea => forgejo_templates(forge_in(p)?, scope), .GitLab => gitlab_templates(forge_in(p)?, scope)
+        .Linear => linear_templates(p, scope)
+        _ => .Ok(IssueTemplates {})
+    }
+}
+
+/// Labels and people of a place. With a `term` the tracker itself looks for people with this name.
+pub fn tracker_crowd(p: TrackerPlace, scope: str, term: str) -> Result<IssueCrowd, ForgeFault> needs { Outside } {
+    match p.kind {
+        .GitHub => github_crowd(forge_in(p)?, scope, term), .Forgejo | .Gitea => forgejo_crowd(forge_in(p)?, scope, term), .GitLab => gitlab_crowd(forge_in(p)?, scope, term)
+        .Azure => azure_crowd(forge_in(p)?, scope, term), .TanStack => tanstack_crowd(forge_in(p)?, scope), .GitCafe => gitcafe_crowd(forge_in(p)?, scope)
+        .Linear => linear_crowd(p, scope, term), .Jira => jira_crowd(p, scope, term)
+    }
+}
+
+priv fn read_only(kind: TrackerKind) -> ForgeFault { .Refused("Issues of ${tracker_traits(kind).name} can only be read.") }
+
+/// GitHub, Forgejo and Gitea take comments and signs for issues at the same address as for pull requests.
+priv fn pull_like(x: Issue) -> Result<Pull, ForgeFault> { .Ok(Pull { host: x.host.clone(), repo: x.scope.clone(), number: issue_number(x.key)?, node: x.node.clone() }) }
+
+// --- Asking Linear and Jira ---
+
+priv const TRACKER_MS: u64 = 30_000
+
+/// Asks Linear or Jira. The token goes to the address of the sign-in and nowhere else, also when an answer points away.
+pub fn track_json(p: TrackerPlace, method: str, path: str, body: str) -> Result<std.json.Value, ForgeFault> needs { Outside } {
+    if p.token.is_empty() { return .Err(.Locked("${tracker_traits(p.kind).name} wants a sign-in.")) }
+    let base = if p.kind == .Linear { "https://api.linear.app" } else { p.web.clone() }
+    let pass = if p.kind == .Linear { p.token.clone() } else { "Basic ${std.enc.base64_str("${p.email}:${p.token}", .Standard)}" }
+    let headers: Vec<(str, str)> = [("Accept", "application/json"), ("Authorization", pass)]
+    if !body.is_empty() { headers.push(("Content-Type", "application/json")) }
+    let got = match curl(CurlAsk { url: "$base$path", method: method.clone(), post: false, headers, body: body.clone(), limit_ms: TRACKER_MS }) {
+        .Ok(x) => x.clone()
+        .Err(why) => return .Err(.Away("${p.host}: $why"))
+    }
+    let v = if got.body.trim().is_empty() { std.json.Value.Null } else { std.json.Value.parse(got.body) ?? .Null }
+    // Linear explains itself in the answer, whatever its status is.
+    if got.status >= 200 && got.status < 300 || p.kind == .Linear && got.status == 400 && jpart(v, "errors").len() > 0 { return .Ok(v) }
+    .Err(track_refusal(p, got, v, now()))
+}
+
+/// Jira writes its reasons for people. Linear answers with a list of errors, also when it was asked too often.
+priv fn track_refusal(p: TrackerPlace, got: CurlAnswer, v: std.json.Value, at: u64) -> ForgeFault {
+    let name = tracker_traits(p.kind).name
+    let said: Vec<str> = []
+    let list = jpart(v, "errorMessages")
+    for i in 0..list.len() { if list.at_view(i) is .Some(e) { said.push(e.as_str() ?? "") } }
+    // Jira names a field for each error, Linear has a list.
+    let errors = jpart(v, "errors")
+    if errors is .Object { keys, .. } { for i in 0..keys.len() { said.push(jtext(errors, keys[i])) } }
+    let limited = false
+    if errors.at_view(0) is .Some(e) {
+        said.push(jtext(e, "message"))
+        limited = jtext(jpart(e, "extensions"), "code") == "RATELIMITED"
+    }
+    if said.is_empty() { said.push(jtext(v, "message")) }
+    let why = short(one_line(std.text.join(said.filter { s => !s.is_empty() }, " ")), 400)
+    if got.status == 429 || limited {
+        let wait = std.num.parse_u64(header_in(got.headers, "retry-after")) ?? 60
+        return .Limited { until: at + std.num.max(wait, 1) * 1000, why: "$name was asked too often." }
+    }
+    match got.status {
+        401 => .Locked("$name does not accept the sign-in any more.")
+        403 => .Refused(if why.is_empty() { "This account may not do that at $name." } else { "$name refuses this. $why" })
+        404 => .Missing(if why.is_empty() { "$name does not know this, or the account may not see it." } else { "$name: $why" })
+        500 | 502 | 503 | 504 => .Away("$name has trouble right now, status ${got.status}.")
+        _ => .Broken(if why.is_empty() { "$name answered with the status ${got.status}." } else { "$name: $why" })
+    }
+}
+
+// --- What more than one tracker needs ---
+
+/// An issue as GitHub, Forgejo and Gitea write it.
+pub fn issue_of_rest(host: str, repo: str, v: std.json.Value) -> Issue {
+    let closed = jtext(v, "state") == "closed"
+    let step = plain_step(closed)
+    if closed {
+        step = match jtext(v, "state_reason") {
+            "completed" => IssueStep { name: "Closed as completed", closed: true, how: "completed" }
+            "not_planned" => IssueStep { name: "Closed as not planned", closed: true, how: "not planned" }
+            "duplicate" => IssueStep { name: "Closed as duplicate", closed: true, how: "duplicate" }
+            _ => step.clone()
+        }
+    }
+    let people = jeach(jpart(v, "assignees"), { a => person_of(a) })
+    Issue {
+        host: host.clone(), scope: repo.clone(), key: "${jnumber(v, "number")}", shown: "#${jnumber(v, "number")}", title: jtext(v, "title"), url: jtext(v, "html_url"), text: jtext(v, "body"),
+        author: person_of(jpart(v, "user")), step, created: jtime(v, "created_at"), updated: jtime(v, "updated_at"), closed: jtime(v, "closed_at"), people,
+        labels: jeach(jpart(v, "labels"), { l => label_of(l) }), comments: jnumber(v, "comments"), node: jtext(v, "node_id"),
+    }
+}
+
+/// `is about "x"` with quotes that a search cannot leave.
+pub fn search_quoted(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+/// Whether two names are the same for a tracker.
+pub fn same_name(a: str, b: str) -> bool { !a.is_empty() && std.text.lower(a.trim()) == std.text.lower(b.trim()) }
+
+/// Rows that a tracker could not filter by itself.
+pub fn issue_fits(x: Issue, labels: Vec<str>, person: str) -> bool {
+    if !labels.all({ n => x.labels.any({ l => same_name(l.name, n) }) }) { return false }
+    person.is_empty() || x.people.any({ p => same_name(p.login, person) || same_name(p.name, person) })
+}
+
+/// Whether a text says that it closes the issue: `Fixes #12`, or with the repository in front.
+pub fn text_closes(text: str, repo: str, number: str) -> bool {
+    let words = std.text.lower(text.replace("\n", " ").replace(":", " ")).split(" ").filter { x => !x.is_empty() }
+    for i in 1..std.num.max(words.len(), 1) {
+        let verb = match words[i - 1] { "close" | "closes" | "closed" | "fix" | "fixes" | "fixed" | "resolve" | "resolves" | "resolved" => true, _ => false }
+        if !verb { continue }
+        let what: str = words[i].clone()
+        while !what.is_empty() && (what.ends_with(".") || what.ends_with(",") || what.ends_with(")") || what.ends_with(";")) { what = what[0..what.len() - 1].clone() }
+        if what == "#$number" || what == "${std.text.lower(repo)}#$number" || what.ends_with("/${std.text.lower(repo)}/issues/$number") { return true }
+    }
+    false
+}
+
+/// A part of what a tracker sent, in the order from old to new.
+pub fn oldest_first(mut n: IssueNotes) { n.notes.sort_by({ a, b => a.at.cmp(b.at) }) }
+
+/// A JSON object from fields that are JSON already. Empty ones are left out.
+pub fn json_fields(fields: Vec<(str, str)>) -> str {
+    let out: Vec<str> = []
+    for f in fields { if !f.1.is_empty() { out.push("${std.json.encode(f.0)}:${f.1}") } }
+    "{${std.text.join(out, ",")}}"
+}

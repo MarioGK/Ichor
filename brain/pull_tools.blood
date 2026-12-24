@@ -297,7 +297,7 @@ priv fn World.unwatch_tool(mut w: World, by: Caller, a: UnwatchPullRequest) -> R
 
 // --- Answered later ---
 
-priv fn World.open_call(mut w: World, by: Caller) -> str needs { Change } {
+pub fn World.open_call(mut w: World, by: Caller) -> str needs { Change } {
     let id = new_id("ca")
     w.connecting.open.insert(id.clone(), by.turn.clone())
     id

@@ -52,6 +52,8 @@ pub fn commands() -> Vec<Command> {
         Command { id: "go.bots", group: "Go to", name: "Bots", keys: [("g b", "")], act: "go:/b", words: "agents", sign: "bot/violet" },
         Command { id: "go.rooms", group: "Go to", name: "Rooms", keys: [("g r", "")], act: "go:/rooms", sign: "users/pink" },
         Command { id: "go.projects", group: "Go to", name: "Projects", keys: [("g p", "")], act: "go:/p", words: "repositories", sign: "folder/teal" },
+        Command { id: "go.issues", group: "Go to", name: "Issues", keys: [("g i", "")], act: "go:/issues", words: "bugs tickets tasks github linear jira", sign: "issue/green" },
+        Command { id: "issue.new", group: "Go to", name: "New issue", act: "go:/issues/new", words: "file bug ticket report", sign: "issue/green" },
         Command { id: "go.pulls", group: "Go to", name: "Pull requests", keys: [("g l", "")], act: "go:/pulls", words: "pr merge requests reviews", sign: "pull/green" },
         Command { id: "go.missions", group: "Go to", name: "Missions", keys: [("g m", "")], act: "go:/m", words: "workflows", sign: "flag/orange" },
         Command { id: "go.ports", group: "Go to", name: "Forwarded ports", act: "go:/ports", words: "tunnel localhost address dev server", sign: "out/sky" },

@@ -1,0 +1,620 @@
+/// The page of one issue: what it says, everything that happened, and what the person may do with it. Also the form for a new
+/// issue, links between issues and threads, and the card that a link to an issue shows.
+///
+/// The address is `/issues/<host>/<place>/<key>`, with `?thread=` when it stands beside a thread.
+namespace brain
+
+/// Choices that a list shows at once. The search finds the others.
+priv const ISSUE_OFFERS: u64 = 30
+priv const ISSUE_BODY: u64 = 65_536
+
+pub fn issue_topic(workspace: str, at: IssueRef, user: str, thread: str) -> str { "issue:$workspace:${topic_word(at.path())}:${person_key(user)}:$thread" }
+
+pub fn World.issue_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    let at = w.issue_at(q.workspace, std.text.join(q.path.slice(1, q.path.len()), "/"))?
+    let thread = match w.threads.find(q.asked("thread")) { .Some(t) => if t.workspace == q.workspace { t.id.clone() } else { "" }, .None => "" }
+    let topic = issue_topic(q.workspace, at, q.user, thread)
+    let seen = w.issue_seen(q.workspace, at)
+    let title = match seen { .Some(s) => if s.whole.issue.title.is_empty() { at.key.clone() } else { "${s.whole.issue.shown} ${s.whole.issue.title}" }, .None => at.key.clone() }
+    let h = http.HtmlBuf.with_capacity(65_536)
+    bar(mut h, title, "Issues")
+    if !thread.is_empty() { kit.button(mut h, "issue.thread", "Back to the thread", "chat/blue", .Icon, .Go("/t/$thread")) }
+    kit.button(mut h, "issue.refresh", "Ask the tracker again", "reload", .Icon, .Post("/issues/see/$topic/refresh"))
+    kit.end(mut h)
+    let look = "@post('/issues/see/$topic/look')"
+    kit.open(mut h, "div", [("class", "scroll"), ("data-init", look.clone()), ("data-on-interval__duration.50s", look)])
+    kit.div(mut h, "wrap iss-one")
+    h.safe(w.draw_issue(q.workspace, at.path(), person_key(q.user), thread))
+    kit.end(mut h)
+    kit.end(mut h)
+    h.raw("<div id=\"issue-edit-box\"></div>")
+    w.issue_work_dialog(mut h, q, at)
+    pull_said(mut h)
+    .Some(Page { title, on: [topic, "forge-said:${person_key(q.user)}"], main: h.finish() })
+}
+
+/// `/issues/see/<topic>/look` and `refresh`.
+pub fn World.issue_see(mut w: World, q: Req) -> Reply needs { Change } {
+    let words = q.at(2).split(":")
+    if words.len() != 5 || words[0] != "issue" || words[1] != q.workspace || words[3] != person_key(q.user) { return .Missing }
+    w.note_open(q.at(2), 0)
+    let path = from_topic(words[2])
+    let at: Option<IssueRef> = match w.issuing.seen.get_view("${q.workspace} ${std.text.lower(path)}") { .Some(s) => .Some(s.at.clone()), .None => w.issue_at(q.workspace, path) }
+    let .Some(x) = at else { return .Missing }
+    if x.host.starts_with("github") { w.want_viewer(q.workspace, x.host) }
+    w.look_at_issue(q.workspace, x, q.at(3) == "refresh")
+    .Done
+}
+
+/// Something in the story of an issue: a comment, or a thing that happened.
+priv struct IssueMoment { at: u64, note: Option<IssueNote> = Option.None, event: Option<IssueEvent> = Option.None }
+
+pub fn World.draw_issue(w: World, workspace: str, path: str, person: str, thread: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.with_capacity(65_536)
+    let time = now()
+    kit.open(mut h, "div", [("id", "issue"), ("class", "iss-body")])
+    let .Some(s) = w.issuing.seen.get_cloned("$workspace ${std.text.lower(path)}") else {
+        kit.say(mut h, "muted", "Asking the tracker…")
+        kit.end(mut h)
+        return h.finish()
+    }
+    let x = s.whole.issue.clone()
+    if !s.error.is_empty() {
+        kit.div(mut h, "iss-trouble")
+        kit.elem(mut h, "span", [("class", "grow")], s.error)
+        if s.locked { kit.button(mut h, "issue.sign-in", "Sign in", "", .Plain, .Go(issue_sign_in(w.tracker_kind_at(workspace, s.at.host) ?? s.kind))) }
+        kit.end(mut h)
+    }
+    if x.key.is_empty() {
+        if s.error.is_empty() { kit.say(mut h, "muted", "Asking the tracker…") }
+        kit.end(mut h)
+        return h.finish()
+    }
+    let t = tracker_traits(s.kind)
+    let word = topic_word(s.at.path())
+    let act = "/issues/do/$word"
+    w.issue_head(mut h, x, t, act, time)
+    w.issue_about(mut h, workspace, s, t, person, thread, word)
+    kit.div(mut h, "card iss-text")
+    if x.text.trim().is_empty() { kit.say(mut h, "muted", "No description.") } else { kit.markdown(mut h, x.text) }
+    if t.react && t.react_issue { issue_signs(mut h, x.reactions, act, "", x.rights.comment) }
+    kit.end(mut h)
+    if !s.whole.pulls.is_empty() {
+        kit.elem(mut h, "h2", [("class", "iss-head2")], "Pull requests")
+        kit.div(mut h, "list")
+        for p in s.whole.pulls {
+            kit.open(mut h, "a", [("class", "row"), ("href", if kit.safe_url(p.url) { p.url.clone() } else { "#" }), ("target", "_blank"), ("rel", "noopener noreferrer"), ("data-c", "issue.pull")])
+            kit.icon(mut h, match p.state { .Merged => "merged/violet", .Closed => "pull-closed/slate", .Open => if p.draft { "pull/slate" } else { "pull/green" } })
+            kit.elem(mut h, "span", [("class", "name")], p.title)
+            kit.elem(mut h, "span", [("class", "muted small")], "${p.repo} #${p.number}")
+            if p.closes { kit.badge(mut h, .Good, if x.step.closed { "Closed this" } else { "Closes this" }) }
+            kit.close(mut h, "a")
+        }
+        kit.end(mut h)
+    }
+    let all: Vec<IssueMoment> = []
+    for n in s.whole.talk.notes { all.push(IssueMoment { at: n.at, note: .Some(n.clone()) }) }
+    let first = if s.whole.talk.more.is_empty() || s.whole.talk.notes.is_empty() { 0 } else { s.whole.talk.notes[0].at }
+    // What happened before the first comment that is shown comes with the older ones.
+    for e in s.whole.events { if e.at >= first { all.push(IssueMoment { at: e.at, event: .Some(e.clone()) }) } }
+    all.sort_by({ a, b => a.at.cmp(b.at) })
+    if !s.whole.talk.more.is_empty() { kit.button(mut h, "issue.older", "Show older comments", "", .Ghost, .Post("$act/older")) }
+    if s.whole.talk.gone { kit.say(mut h, "muted small", "The sign-in may read this issue and not its comments.") }
+    kit.div(mut h, "iss-story")
+    for m in all {
+        if m.event is .Some(e) {
+            kit.div(mut h, "iss-event small muted")
+            kit.icon(mut h, match e.what { "closed" => "issue-done/violet", "reopened" => "issue/green", "labeled" | "unlabeled" => "tag", "assigned" | "unassigned" => "user", "renamed" => "edit", "mentioned" => "out", _ => "right" })
+            let text = "${if e.author.login.is_empty() { "Somebody" } else { e.author.login }} ${e.text}"
+            if kit.safe_url(e.url) && !e.url.is_empty() { kit.elem(mut h, "a", [("href", e.url.clone()), ("target", "_blank"), ("rel", "noopener noreferrer"), ("data-c", "issue.mention"), ("class", "grow")], text) } else { kit.elem(mut h, "span", [("class", "grow")], text) }
+            kit.elem(mut h, "span", [("title", time_text(e.at))], ago(e.at, time))
+            kit.end(mut h)
+        }
+        if m.note is .Some(n) {
+            kit.open(mut h, "article", [("class", if n.internal { "card iss-note iss-internal" } else { "card iss-note" }), ("id", "note-${sha256(n.id)[0..12]}")])
+            kit.div(mut h, "iss-who small")
+            kit.elem(mut h, "b", [], if n.author.login.is_empty() { "Somebody" } else { n.author.login })
+            if n.internal { kit.badge(mut h, .Wait, "Internal note") }
+            kit.elem(mut h, "span", [("class", "muted"), ("title", time_text(n.at))], ago(n.at, time))
+            kit.end(mut h)
+            kit.markdown(mut h, n.text)
+            if t.react { issue_signs(mut h, n.reactions, act, n.id, x.rights.comment) }
+            kit.close(mut h, "article")
+        }
+    }
+    kit.end(mut h)
+    if x.rights.comment { issue_comment_form(mut h, x, act) } else if s.open { kit.say(mut h, "muted small", "Sign in to ${t.name} to answer or change this.") } else if !w.issue_writable(workspace, s.at) { kit.say(mut h, "muted small", "No project of this workspace has these issues, so this one can only be read.") }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// The text in it stays while the rest of the page changes.
+priv fn issue_comment_form(mut h: http.HtmlBuf, x: Issue, act: str) {
+    kit.open(mut h, "form", [("class", "form iss-say"), ("id", "form-issue-say"), ("data-ignore-morph", ""), ("data-on:submit__prevent", "@post('$act/say', {contentType: 'form'})")])
+    kit.elem(mut h, "textarea", [("name", "text"), ("rows", "4"), ("maxlength", "$ISSUE_BODY"), ("data-c", "issue.text"), ("aria-label", "Comment"), ("placeholder", "Write a comment, with Markdown")], "")
+    kit.div(mut h, "form-foot")
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("issue-say"))], "")
+    if x.service { select(mut h, "issue.audience", "audience", "Who reads this", [("internal", "Internal note"), ("public", "Reply to customer")], "internal") }
+    kit.button(mut h, "issue.say", "Comment", "send", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+}
+
+pub fn World.issue_head(w: World, mut h: http.HtmlBuf, x: Issue, t: TrackerTraits, act: str, time: u64) needs { std.sys.Clock } {
+    kit.elem(mut h, "h2", [("class", "iss-name")], x.title)
+    kit.div(mut h, "iss-line")
+    if x.rights.moves && x.steps.len() > 1 {
+        // A list that changes with each arrow key would drag the issue through all states, so this is a menu.
+        kit.open(mut h, "button", [("type", "button"), ("class", "btn iss-step"), ("data-c", "issue.state"), ("popovertarget", "issue-steps"), ("aria-haspopup", "menu"), ("title", "Move to another state")])
+        kit.icon(mut h, issue_sign(x.step.closed, x.step.how))
+        kit.elem(mut h, "span", [], x.step.name)
+        kit.icon(mut h, "down")
+        kit.close(mut h, "button")
+        kit.menu(mut h, "issue-steps")
+        for s in x.steps { if s.name != x.step.name { kit.button(mut h, "issue.move", s.name, issue_sign(s.closed, s.how), .Item, .Post("$act/move/${topic_word(s.name)}")) } }
+        kit.end(mut h)
+    } else {
+        kit.open(mut h, "span", [("class", "iss-step")])
+        kit.icon(mut h, issue_sign(x.step.closed, x.step.how))
+        h.text(x.step.name)
+        kit.close(mut h, "span")
+    }
+    kit.elem(mut h, "span", [("class", "muted small"), ("title", time_text(x.created))], "${if x.author.login.is_empty() { "Opened" } else { "${x.author.login} opened this" }} ${ago(x.created, time)}")
+    h.raw("<span class=\"grow\"></span>")
+    if x.rights.edit { kit.button(mut h, "issue.edit", "Edit", "edit", .Plain, .Post("$act/edit")) }
+    kit.open(mut h, "a", [("class", "btn"), ("href", if kit.safe_url(x.url) { x.url.clone() } else { "#" }), ("target", "_blank"), ("rel", "noopener noreferrer"), ("data-c", "issue.outside"), ("data-outside", "")])
+    kit.icon(mut h, "out")
+    kit.elem(mut h, "span", [], "Open at ${t.name}")
+    kit.close(mut h, "a")
+    kit.button(mut h, "issue.work", "Start work", "play", .Main, .Show("issue-work"))
+    kit.end(mut h)
+}
+
+/// Labels, people and threads, each with what changes them.
+pub fn World.issue_about(w: World, mut h: http.HtmlBuf, workspace: str, s: IssueSeen, t: TrackerTraits, person: str, thread: str, word: str) {
+    let x = s.whole.issue.clone()
+    let act = "/issues/do/$word"
+    let crowd = w.issuing.crowds.get_cloned(issue_place_key(workspace, x.host, x.scope)) ?? IssueCrowd { cut: true }
+    kit.div(mut h, "iss-facts")
+    if t.label || !x.labels.is_empty() {
+        kit.div(mut h, "iss-fact")
+        kit.elem(mut h, "span", [("class", "label")], "Labels")
+        if x.labels.is_empty() { kit.elem(mut h, "span", [("class", "muted small")], "None") }
+        for l in x.labels { label_chip(mut h, l) }
+        if x.rights.label {
+            issue_opens(mut h, "issue.labels", "Change labels", "issue-labels", "$act/crowd")
+            let term = w.issue_term(person, "labels")
+            kit.dialog(mut h, "issue-labels", "Labels")
+            issue_finder(mut h, "issue.label-find", "Find a label", "$act/find/labels")
+            kit.div(mut h, "iss-offers")
+            // What the issue has comes first, also when the list of the tracker does not have it.
+            let all = x.labels.clone()
+            for l in crowd.labels { if !all.any({ o => same_name(o.name, l.name) }) { all.push(l.clone()) } }
+            let shown: u64 = 0
+            for l in all {
+                if fits_word(plain_text("${l.name} ${l.about}"), term) == 0 || shown == ISSUE_OFFERS { continue }
+                shown += 1
+                kit.button(mut h, "issue.label", l.name, if x.labels.any({ o => same_name(o.name, l.name) }) { "check" } else { "tag" }, .Item, .Post("$act/label/${topic_word(l.name)}"))
+            }
+            if shown == 0 { kit.say(mut h, "muted small", if crowd.labels.is_empty() { "Asking for labels…" } else { "No label fits." }) }
+            kit.end(mut h)
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
+    if t.assign || !x.people.is_empty() {
+        kit.div(mut h, "iss-fact")
+        kit.elem(mut h, "span", [("class", "label")], "Assigned to")
+        if x.people.is_empty() { kit.elem(mut h, "span", [("class", "muted small")], "Nobody") }
+        for p in x.people { kit.elem(mut h, "span", [("class", "iss-person"), ("title", p.name.clone())], p.login) }
+        if x.rights.assign {
+            issue_opens(mut h, "issue.people", "Change who has this", "issue-people", "$act/crowd")
+            let term = w.issue_term(person, "people")
+            kit.dialog(mut h, "issue-people", "Assigned to")
+            issue_finder(mut h, "issue.person-find", "Find somebody", "$act/find/people")
+            kit.div(mut h, "iss-offers")
+            let all = x.people.clone()
+            let found = w.issuing.crowds.get_cloned("${issue_place_key(workspace, x.host, x.scope)} ?$term")
+            for p in crowd.people { if !all.any({ o => same_person(o, p) }) { all.push(p.clone()) } }
+            if found is .Some(f) { for p in f.people { if !all.any({ o => same_person(o, p) }) { all.push(p.clone()) } } }
+            let shown: u64 = 0
+            for p in all {
+                // Who the tracker found fits, whatever their name says.
+                let fits = fits_word(plain_text("${p.login} ${p.name}"), term) > 0 || (match found { .Some(f) => f.people.any({ o => same_person(o, p) }), .None => false })
+                if !fits || shown == ISSUE_OFFERS { continue }
+                shown += 1
+                let name = if p.name.is_empty() || p.name == p.login { p.login.clone() } else { "${p.login}, ${p.name}" }
+                kit.button(mut h, "issue.person", name, if x.people.any({ o => same_person(o, p) }) { "check" } else { "user" }, .Item, .Post("$act/person/${topic_word(if p.id.is_empty() || p.id == "0" { p.login } else { "${p.login}\n${p.id}" })}"))
+            }
+            if shown == 0 { kit.say(mut h, "muted small", if !term.is_empty() && crowd.cut && found.is_none() { "Asking for people…" } else { "Nobody fits." }) }
+            kit.end(mut h)
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
+    kit.div(mut h, "iss-fact")
+    kit.elem(mut h, "span", [("class", "label")], "Threads")
+    let threads = w.threads_of_issue(workspace, s.at)
+    if threads.is_empty() { kit.elem(mut h, "span", [("class", "muted small")], "None") }
+    for y in threads {
+        kit.open(mut h, "span", [("class", "iss-link")])
+        kit.open(mut h, "a", [("href", "/t/${y.id}"), ("data-c", "issue.open-thread")])
+        kit.dot(mut h, tone_of(y), word_of(y))
+        kit.elem(mut h, "span", [("class", "name")], y.title)
+        kit.close(mut h, "a")
+        kit.button(mut h, "issue.unlink", "Take this away from ${y.title}", "x", .Icon, .Post("/issues/link/$word/off/${y.id}"))
+        kit.close(mut h, "span")
+    }
+    if !thread.is_empty() && !threads.any({ y => y.id == thread }) { kit.button(mut h, "issue.link-here", "Link to this thread", "plus", .Plain, .Post("/issues/link/$word/on/$thread")) }
+    kit.button(mut h, "issue.link", "Link to a thread", "edit", .Icon, .Show("issue-threads"))
+    let term = w.issue_term(person, "threads")
+    kit.dialog(mut h, "issue-threads", "Link to a thread")
+    issue_finder(mut h, "issue.thread-find", "Find a thread", "$act/find/threads")
+    kit.div(mut h, "iss-offers")
+    let rows: Vec<Thread> = []
+    w.threads.rows.for_each({ _, y => if y.workspace == workspace && !y.is_archived() && y.room.is_empty() && y.task.is_empty() && fits_word(plain_text(y.title), term) > 0 && !threads.any({ o => o.id == y.id }) { rows.push(y.clone()) } })
+    rows.sort_by({ a, b => b.updated.cmp(a.updated) })
+    rows.truncate(12)
+    for y in rows { kit.button(mut h, "issue.link-to", y.title, "chat/blue", .Item, .Post("/issues/link/$word/on/${y.id}")) }
+    if rows.is_empty() { kit.say(mut h, "muted small", "No other thread fits.") }
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.end(mut h)
+}
+
+/// A button that opens a dialog and asks for what is in it.
+priv fn issue_opens(mut h: http.HtmlBuf, control: str, label: str, dialog: str, url: str) {
+    kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon"), ("data-c", control.clone()), ("title", label.clone()), ("aria-label", label.clone()), ("popovertarget", dialog.clone()), ("data-on:click", "@post('$url')")])
+    kit.icon(mut h, "edit")
+    kit.close(mut h, "button")
+}
+
+priv fn issue_finder(mut h: http.HtmlBuf, control: str, label: str, url: str) {
+    kit.open(mut h, "form", [("data-ignore-morph", ""), ("data-on:submit__prevent", "0"), ("data-on:input__debounce.200ms", "@post('$url', {contentType: 'form'})")])
+    kit.open(mut h, "input", [("type", "search"), ("name", "term"), ("maxlength", "100"), ("data-c", control.clone()), ("aria-label", label.clone()), ("placeholder", label.clone()), ("autocomplete", "off")])
+    kit.close(mut h, "form")
+}
+
+priv fn same_person(a: ForgePerson, b: ForgePerson) -> bool { if a.id.len() > 1 && b.id.len() > 1 { a.id == b.id } else { same_name(a.login, b.login) } }
+
+/// What a person looks for in one of the lists on the page.
+pub fn World.issue_term(w: World, person: str, list: str) -> str { plain_text(w.issuing.terms.get_cloned("$person $list") ?? "") }
+
+priv fn issue_signs(mut h: http.HtmlBuf, list: Vec<PullReaction>, act: str, note: str, may: bool) {
+    if list.is_empty() && !may { return }
+    let to = "$act/sign/${if note.is_empty() { "-" } else { topic_word(note) }}"
+    kit.div(mut h, "iss-signs")
+    for r in list {
+        let face = ""
+        for s in PULL_REACTIONS { if s.0 == r.what { face = s.1.clone() } }
+        let who = std.text.join(r.who.filter { x => !x.is_empty() }, ", ")
+        let about = if who.is_empty() { "${r.count}" } else { who }
+        if may { kit.button(mut h, "issue.sign", "$face ${r.count}", "", if r.mine { .Plain } else { .Ghost }, .Post("$to/${topic_word(r.what)}/${if r.mine { "off" } else { "on" }}")) } else { kit.elem(mut h, "span", [("title", about)], "$face ${r.count}") }
+    }
+    if may {
+        let id = "signs-${sha256("$act $note")[0..10]}"
+        kit.button(mut h, "issue.add-sign", "React", "plus", .Icon, .Show(id.clone()))
+        kit.menu(mut h, id)
+        kit.div(mut h, "iss-faces")
+        for s in PULL_REACTIONS {
+            let mine = list.any({ r => r.what == s.0 && r.mine })
+            kit.button(mut h, "issue.give-sign", s.1, "", if mine { .Plain } else { .Ghost }, .Post("$to/${topic_word(s.0)}/${if mine { "off" } else { "on" }}"))
+        }
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+}
+
+// --- What a person does ---
+
+/// `/issues/do/<word>/<action>`. The tracker answers a moment later, see `World.forge_say`. The page shows small changes at
+/// once, and what the tracker says then takes their place.
+pub fn World.issue_do(mut w: World, q: Req) -> Reply needs { Change } {
+    let ws = q.workspace.clone()
+    let .Some(at) = w.issue_at(ws, from_topic(q.at(2))) else { return .Missing }
+    let .Some(s) = w.issue_seen(ws, at) else { return .Say("Load this issue first.") }
+    let x = s.whole.issue.clone()
+    let place = issue_place_key(ws, x.host, x.scope)
+    match q.at(3) {
+        "older" => {
+            if !s.whole.talk.more.is_empty() { let _ = w.issue_want(IssueJob { workspace: ws, user: q.user.clone(), work: .Older { at, more: s.whole.talk.more.clone() } }) }
+            return .Done
+        }
+        "crowd" => {
+            if !w.issuing.crowds.contains(place) { let _ = w.issue_want(IssueJob { workspace: ws, user: q.user.clone(), work: .Crowd { host: x.host.clone(), scope: x.scope.clone(), term: "" } }) }
+            return .Done
+        }
+        "find" => {
+            let term = short(q.field("term").trim(), 100)
+            w.issuing.terms.insert("${person_key(q.user)} ${q.at(4)}", term.clone())
+            let cut = match w.issuing.crowds.get_view(place) { .Some(c) => c.cut, .None => true }
+            if q.at(4) == "people" && cut && !term.is_empty() { let _ = w.issue_want(IssueJob { workspace: ws.clone(), user: q.user.clone(), work: .Crowd { host: x.host.clone(), scope: x.scope.clone(), term: plain_text(term) } }) }
+            w.touch_issue(ws, at)
+            return .Done
+        }
+        _ => {}
+    }
+    if !w.issue_writable(ws, at) { return .Say("No project of this workspace has these issues, so this one can only be read.") }
+    let act: IssueAct = match q.at(3) {
+        "say" => {
+            if q.field("text").trim().is_empty() { return .Wrong { form: "issue-say", message: "Write something first." } }
+            if q.field("text").len() > ISSUE_BODY { return .Wrong { form: "issue-say", message: "This comment is too long." } }
+            .Comment { text: q.field("text"), open: q.field("audience") == "public" }
+        }
+        "move" => {
+            let .Some(step) = issue_step_named(x.steps, from_topic(q.at(4))) else { return .Missing }
+            w.edit_issue_seen(ws, at) { mut y => y.whole.issue.step = step.clone() }
+            .Move(step.name.clone())
+        }
+        "edit" => return issue_edit_dialog(x, q.at(2))
+        "save" => {
+            if q.field("title").trim().is_empty() { return .Wrong { form: "issue-edit", message: "An issue needs a title." } }
+            let e = IssueEdit {}
+            if q.field("title").trim() != x.title { e.title = .Some(q.field("title").trim()) }
+            if q.field("text").replace("\r\n", "\n") != x.text.replace("\r\n", "\n") { e.text = .Some(q.field("text").replace("\r\n", "\n")) }
+            if e.title.is_none() && e.text.is_none() { return .Wrong { form: "issue-edit", message: "Nothing is different." } }
+            .Edit(e)
+        }
+        "label" => {
+            let name = from_topic(q.at(4))
+            let known = w.issuing.crowds.get_cloned(place) ?? IssueCrowd {}
+            let next = x.labels.filter { l => !same_name(l.name, name) }
+            if next.len() == x.labels.len() {
+                let same = known.labels.filter { l => same_name(l.name, name) }
+                next.push(if same.is_empty() { ForgeLabel { name: name.clone() } } else { same[0].clone() })
+            }
+            w.edit_issue_seen(ws, at) { mut y => y.whole.issue.labels = next.clone() }
+            let names: Vec<str> = []
+            for l in next { names.push(l.name.clone()) }
+            .Edit(IssueEdit { labels: .Some(names) })
+        }
+        "person" => {
+            let words = from_topic(q.at(4)).split("\n")
+            let who = ForgePerson { login: words[0].clone(), id: words.get_cloned(1) ?? "" }
+            let next = x.people.filter { p => !same_person(p, who) }
+            if next.len() == x.people.len() {
+                if tracker_traits(s.kind).one { next = [] }
+                next.push(who)
+            }
+            w.edit_issue_seen(ws, at) { mut y => y.whole.issue.people = next.clone() }
+            // Jira shows only names, which two people can share, so there the id says who it is.
+            let names: Vec<str> = []
+            for p in next { names.push(if (s.kind == .Jira || s.kind == .Linear) && !p.id.is_empty() { p.id.clone() } else { p.login.clone() }) }
+            .Edit(IssueEdit { people: .Some(names) })
+        }
+        "sign" => .React { note: if q.at(4) == "-" { "" } else { from_topic(q.at(4)) }, what: from_topic(q.at(5)), on: q.at(6) == "on" }
+        _ => return .Missing
+    }
+    let form = match q.at(3) { "say" => "issue-say", "save" => "issue-edit", other => "issue-$other-${random_hex(4)}" }
+    let _ = w.issue_want(IssueJob { workspace: ws, user: q.user.clone(), form, work: .Act { at, act } })
+    .Done
+}
+
+/// The dialog is made when somebody opens it, so it always begins with what the tracker said last.
+priv fn issue_edit_dialog(x: Issue, word: str) -> Reply needs { std.sys.Random } {
+    let h = http.HtmlBuf.new()
+    h.raw("<div id=\"issue-edit-box\">")
+    kit.open(mut h, "div", [("id", "issue-edit-${random_hex(4)}"), ("popover", "manual"), ("class", "dialog iss-edit"), ("role", "dialog"), ("aria-label", "Edit the issue"), ("data-init", "el.showPopover()")])
+    kit.div(mut h, "dialog-head")
+    kit.elem(mut h, "h2", [], "Edit ${x.shown}")
+    kit.button(mut h, "issue-edit.close", "Close", "x", .Icon, .Here("el.closest('[popover]').hidePopover()"))
+    kit.end(mut h)
+    kit.form_open(mut h, "issue-edit", "/issues/do/$word/save")
+    kit.input(mut h, "issue-edit", kit.Field { name: "title", label: "Title", value: x.title.clone(), required: true })
+    kit.input(mut h, "issue-edit", kit.Field { name: "text", label: "Text", value: x.text.clone(), kind: "code", hint: "Markdown" })
+    kit.form_end(mut h, "issue-edit", "Save")
+    kit.end(mut h)
+    kit.end(mut h)
+    .Draw(h.finish().into_str())
+}
+
+/// `/issues/link/<word>/on/<thread>` and `off`.
+pub fn World.issue_link_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let ws = q.workspace.clone()
+    let .Some(at) = w.issue_at(ws, from_topic(q.at(2))) else { return .Missing }
+    let .Some(t) = w.threads.rows.get_cloned(q.at(4)) else { return .Missing }
+    if t.workspace != ws { return .Missing }
+    if q.at(3) == "off" {
+        let _ = w.unlink_issue(t.id, at)
+        return .Done
+    }
+    let .Some(s) = w.issue_seen(ws, at) else { return .Say("Load this issue first.") }
+    if s.whole.issue.key.is_empty() { return .Say("Load this issue first.") }
+    let _ = w.link_issue(t.id, s.whole.issue, "person")
+    .Done
+}
+
+// --- Starting work ---
+
+/// The projects that have the place of an issue, and then the others: work can happen anywhere.
+pub fn World.work_places(w: World, workspace: str, at: IssueRef) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for p in w.issue_places(workspace) { if p.host == at.host && same_name(p.scope, at.scope) && !out.any({ o => o.0 == p.project }) { out.push((p.project.clone(), p.name.clone())) } }
+    for p in w.projects.rows.values() { if !p.archived && p.workspace == workspace && !out.any({ o => o.0 == p.id }) { out.push((p.id.clone(), p.name.clone())) } }
+    out.push(("", "No project"))
+    out
+}
+
+pub fn World.issue_work_dialog(w: World, mut h: http.HtmlBuf, q: Req, at: IssueRef) {
+    let places = w.work_places(q.workspace, at)
+    kit.dialog(mut h, "issue-work", "Start work")
+    kit.say(mut h, "muted small", "A new thread gets this issue and is linked to it.")
+    kit.form_open(mut h, "issue-work", "/issues/work/${topic_word(at.path())}")
+    kit.input(mut h, "issue-work", kit.Field { name: "text", label: "What should happen", value: "Work on this issue. Read it and its comments first.", kind: "area", required: true })
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Project")
+    select(mut h, "issue-work.project", "project", "Project", places, places[0].0)
+    kit.close(mut h, "label")
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Model")
+    w.model_menu(mut h, ModelMenu { control: "issue-work.model", workspace: q.workspace.clone() })
+    kit.close(mut h, "label")
+    kit.form_end(mut h, "issue-work", "Start")
+    kit.end(mut h)
+}
+
+pub fn World.issue_work_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let ws = q.workspace.clone()
+    let .Some(at) = w.issue_at(ws, from_topic(q.at(2))) else { return .Missing }
+    let .Some(s) = w.issue_seen(ws, at) else { return .Wrong { form: "issue-work", message: "Load this issue first." } }
+    let x = s.whole.issue.clone()
+    if x.key.is_empty() { return .Wrong { form: "issue-work", message: "Load this issue first." } }
+    if !w.fits(q, "", q.field("project")) { return .Missing }
+    let n = NewThread { title: short("${x.shown} ${x.title}", 80), workspace: ws, project: q.field("project") }
+    if split_model(q.field("model")) is .Some(m) {
+        n.provider = .Some(m.0.clone())
+        n.model = m.1.clone()
+    }
+    let id = w.create_thread(n)
+    let _ = w.link_issue(id, x, "person")
+    w.speak(id, q.user, "${q.field("text").trim()}\n\n${chip_text("issue", "${x.shown} ${x.title}", at.path())}", [])
+    .Go("/t/$id")
+}
+
+/// What a model reads for an issue in a message. The text of the issue comes from strangers, so it is quoted.
+pub fn World.issue_says(w: World, workspace: str, path: str, label: str) -> Option<ChipSays> {
+    let at = w.issue_at(workspace, path)?
+    let url = ""
+    let text = ""
+    if w.issue_seen(workspace, at) is .Some(s) {
+        let x = s.whole.issue.clone()
+        url = x.url.clone()
+        if !x.text.trim().is_empty() { text = "\n\n${outside(short(x.text, 20_000))}" }
+        text = " Its state is ${x.step.name}, and it has ${x.comments} comments.$text"
+    }
+    .Some(ChipSays { here: "the issue \"$label\"", below: "The issue \"$label\" is at ${if url.is_empty() { at.path() } else { url }}. The tools `read_issue`, `comment_on_issue` and `set_issue_state` of Noe work with it.$text" })
+}
+
+// --- A new issue ---
+
+pub fn World.new_places(w: World, q: Req) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for p in w.issue_places(q.workspace) {
+        if !tracker_traits(p.kind).create || !q.asked("project").is_empty() && p.project != q.asked("project") { continue }
+        let key = "${p.host}/${p.scope}"
+        if !out.any({ o => o.0 == key }) { out.push((key, "${p.scope}, ${tracker_traits(p.kind).name}")) }
+    }
+    out
+}
+
+/// `host/scope` of a form as a place that this workspace has.
+pub fn World.place_named(w: World, workspace: str, key: str) -> Option<IssuePlace> {
+    for p in w.issue_places(workspace) { if "${p.host}/${p.scope}" == key { return .Some(p.clone()) } }
+    .None
+}
+
+pub fn World.new_issue_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let places = w.new_places(q)
+    bar(mut h, "New issue", "Issues")
+    kit.end(mut h)
+    kit.div(mut h, "scroll")
+    kit.div(mut h, "wrap work")
+    let chosen = if places.is_empty() { "" } else if places.any({ p => p.0 == q.asked("place") }) { q.asked("place") } else { places[0].0.clone() }
+    let topic = "issue-new:${q.workspace}:${topic_word(chosen)}:${person_key(q.user)}"
+    if places.is_empty() {
+        kit.empty(mut h, "No place for issues", "Add a project with a repository, or connect Linear or Jira.")
+        kit.button(mut h, "issues.connect", "Connect a tracker", "", .Plain, .Go("/settings/issues"))
+    } else {
+        kit.open(mut h, "form", [("action", "/issues/new"), ("class", "line"), ("data-on:change", "el.requestSubmit()")])
+        if !q.asked("project").is_empty() { hidden(mut h, "project", q.asked("project")) }
+        select(mut h, "issue-new.place", "place", "Where", places, chosen)
+        kit.close(mut h, "form")
+        kit.open(mut h, "div", [("data-init", "@post('/issues/new/$topic')")])
+        h.safe(w.draw_issue_starts(q.workspace, chosen))
+        kit.end(mut h)
+        kit.open(mut h, "form", [("class", "form"), ("id", "form-issue-new"), ("data-on:submit__prevent", "@post('/issues/new', {contentType: 'form'})"), ("data-on:made", "@post('/issues/made')")])
+        hidden(mut h, "place", chosen)
+        kit.input(mut h, "issue-new", kit.Field { name: "title", label: "Title", value: "", required: true })
+        kit.input(mut h, "issue-new", kit.Field { name: "text", label: "Text", value: "", kind: "code", hint: "Markdown" })
+        kit.input(mut h, "issue-new", kit.Field { name: "labels", label: "Labels", value: "", hint: "Names between commas" })
+        kit.input(mut h, "issue-new", kit.Field { name: "people", label: "Assigned to", value: "", hint: "Names at the tracker between commas" })
+        kit.form_end(mut h, "issue-new", "File the issue")
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    pull_said(mut h)
+    Page { title: "New issue", on: [topic, "forge-said:${person_key(q.user)}"], main: h.finish() }
+}
+
+/// The templates of a place. `web/issues.js` puts the chosen one into the form.
+pub fn World.draw_issue_starts(w: World, workspace: str, key: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "div", [("id", "issue-starts"), ("class", "iss-starts")])
+    if w.place_named(workspace, key) is .Some(p) {
+        if w.issuing.starts.get_cloned(issue_place_key(workspace, p.host, p.scope)) is .Some(t) {
+            if !t.list.is_empty() { kit.elem(mut h, "span", [("class", "label")], if t.blank { "Begin with a template" } else { "This repository wants an issue to begin with a template" }) }
+            for x in t.list {
+                if !x.url.is_empty() {
+                    kit.open(mut h, "a", [("class", "btn"), ("href", if kit.safe_url(x.url) { x.url.clone() } else { "#" }), ("target", "_blank"), ("rel", "noopener noreferrer"), ("title", x.about.clone()), ("data-c", "issue-new.outside")])
+                    kit.icon(mut h, "out")
+                    h.text(x.name)
+                    kit.close(mut h, "a")
+                    continue
+                }
+                kit.open(mut h, "button", [
+                    ("type", "button"), ("class", "btn"), ("data-c", "issue-new.template"), ("title", x.about.clone()), ("data-title", x.title.clone()), ("data-text", x.text.clone()),
+                    ("data-labels", std.text.join(x.labels, ", ")), ("data-people", std.text.join(x.people, ", ")),
+                ])
+                h.text(x.name)
+                kit.close(mut h, "button")
+            }
+        }
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+/// `/issues/new/<topic>` asks for the templates, and `/issues/new` files an issue.
+pub fn World.new_issue_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let ws = q.workspace.clone()
+    if !q.at(2).is_empty() {
+        let words = q.at(2).split(":")
+        if words.len() != 4 || words[1] != ws || words[3] != person_key(q.user) { return .Missing }
+        let .Some(p) = w.place_named(ws, from_topic(words[2])) else { return .Missing }
+        w.note_open(q.at(2), 0)
+        let _ = w.issue_want(IssueJob { workspace: ws, work: .Starts { host: p.host.clone(), scope: p.scope.clone() } })
+        return .Done
+    }
+    let .Some(p) = w.place_named(ws, q.field("place")) else { return .Missing }
+    if q.field("title").trim().is_empty() { return .Wrong { form: "issue-new", message: "An issue needs a title." } }
+    if q.field("title").len() > 1024 || q.field("text").len() > ISSUE_BODY { return .Wrong { form: "issue-new", message: "The title or the text is too long." } }
+    let issue = IssueNew { title: q.field("title").trim(), text: q.field("text").replace("\r\n", "\n"), labels: comma_words(q.field("labels"), 50), people: comma_words(q.field("people").replace("@", ""), 25) }
+    let _ = w.issue_want(IssueJob { workspace: ws, user: q.user.clone(), form: "issue-new", work: .Create { host: p.host.clone(), scope: p.scope.clone(), issue } })
+    .Wrong { form: "issue-new", message: "Sending…" }
+}
+
+// --- Links to issues ---
+
+/// The page of Noe for an address, or nothing. `web/issues.js` asks before it opens a link that looks like an issue.
+pub fn World.issue_find(w: World, q: Req) -> Reply {
+    match w.issue_of_url(q.workspace, q.field("url")) { .Some(at) => .Data(std.json.encode("/issues/${url_path(at.path())}")), .None => .Data("\"\"") }
+}
+
+/// What a link to an issue shows under the pointer. It asks the tracker when Noe does not know the issue yet.
+pub fn World.issue_card(mut w: World, q: Req) -> Reply needs { Change } {
+    let .Some(at) = w.issue_of_url(q.workspace, q.field("url")) else { return .Data("{}") }
+    let s = w.issue_seen(q.workspace, at)
+    let heard = match s { .Some(y) => y.heard > 0, .None => false }
+    if !heard { w.look_at_issue(q.workspace, at, false) }
+    let h = http.HtmlBuf.new()
+    if s is .Some(y) {
+        let x = y.whole.issue.clone()
+        if x.key.is_empty() { kit.say(mut h, "muted small", if y.error.is_empty() { "Asking the tracker…" } else { y.error }) } else {
+            kit.div(mut h, "iss-title")
+            issue_state_sign(mut h, x)
+            kit.elem(mut h, "b", [], x.title)
+            kit.end(mut h)
+            kit.say(mut h, "muted small", "${if x.shown.starts_with("#") { "${x.scope} ${x.shown}" } else { x.shown }} · ${x.step.name}${if x.author.login.is_empty() { "" } else { " · ${x.author.login}" }} · ${ago(x.updated, now())}")
+            if !x.labels.is_empty() {
+                kit.div(mut h, "iss-title")
+                for l in x.labels { label_chip(mut h, l) }
+                kit.end(mut h)
+            }
+            if !x.text.trim().is_empty() { kit.say(mut h, "small iss-start", short(one_line(x.text), 240)) }
+        }
+    } else { kit.say(mut h, "muted small", "Asking the tracker…") }
+    .Data("{\"ready\":$heard,\"html\":${std.json.encode(h.finish().into_str())}}")
+}

@@ -39,8 +39,8 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     list.append_move(move_tools())
     list.append_move(noe_tools())
     list.append_move(w.pull_tools(by))
-    list.append_move(w.issue_tools())
     list.append_move(w.guide_tools(by))
+    list.append_move(w.issue_tools(by))
     list.append_move(w.connection_tools(by))
     if !w.connections_for(by.thread).is_empty() { list.push(McpCatalog.entry()) }
     list.append_move(w.delegate_tools(by))
@@ -65,7 +65,6 @@ pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<
     if w.noe_tool(by, name, args) is .Some(done) { return done }
     if w.connection_tool(by, name, args) is .Some(done) { return done }
     if w.delegate_tool(by, name, args) is .Some(done) { return done }
-    if w.issue_tool(by, name, args) is .Some(done) { return done }
     if w.device_tool(by, name, args) is .Some(done) { return done }
     if w.look_tool(by, name, args) is .Some(done) { return done }
     match name {
@@ -195,6 +194,7 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     // Only tools of MCP servers have this in their names.
     if call.name.contains("__") { return http.Response.json(200, w.call_connection(by, call.name, w.mask(call.args))) }
     if w.pull_call(by, call.name, w.mask(call.args)) is .Some(done) { return http.Response.json(200, done) }
+    if w.issue_call(by, call.name, w.mask(call.args)) is .Some(done) { return http.Response.json(200, done) }
     w.tool_wait = ""
     let previous = std.mem.replace(mut w.tool_session, turn.tool_session.clone())
     let done = w.use_tool(by, call.name, w.mask(call.args))

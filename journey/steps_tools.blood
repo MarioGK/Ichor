@@ -90,7 +90,7 @@ priv fn tool_issue_links(mut b: Browser, w: World, model: str) needs { Drive } f
     for text in ["FRUIT-47", "Pick pears", "In progress", "Assignees: Ann, Bob"] { b.see(text, ".linked-items-pane .linked-row")? }
     queue_send(mut b, "Call unlink_issue with key FRUIT-47, then list_thread_issues. Reply only UNLINKED47.")?
     queue_says(mut b, "UNLINKED47")?
-    tool_heard(mut b, "No issues are linked to this thread.")?
+    tool_heard(mut b, "No issue is linked to this conversation.")?
     b.see("No issues linked yet.", ".linked-items-pane")?
     b.gone("FRUIT-47", ".linked-items-pane")?
     b.proves("t3.tools.issue-links")

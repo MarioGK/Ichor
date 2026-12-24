@@ -551,6 +551,28 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/source/token", "accounts.manage", "Signed in to a forge")
         rule("POST /settings/source/remove/*", "accounts.manage", "Signed out of a forge")
         rule("POST /settings/source/**", "accounts.manage", "Changed the sign-ins to forges")
+        // Issues.
+        rule("GET /issues/**", "threads.read")
+        rule("POST /issues/list/**", "threads.read")
+        rule("POST /issues/see/**", "threads.read")
+        rule("POST /issues/find", "threads.read")
+        rule("POST /issues/card", "threads.read")
+        rule("POST /issues/made", OWN)
+        rule("POST /issues/view/**", OWN)
+        rule("POST /issues/do/*/older", "threads.read")
+        rule("POST /issues/do/*/crowd", "threads.read")
+        rule("POST /issues/do/*/find/*", "threads.read")
+        rule("POST /issues/do/*/edit", "source.write")
+        rule("POST /issues/do/*/say", "source.write", "Commented on an issue")
+        rule("POST /issues/do/*/move/*", "source.write", "Moved an issue to another state")
+        rule("POST /issues/do/**", "source.write", "Changed an issue")
+        rule("POST /issues/new/*", "threads.read")
+        rule("POST /issues/new", "source.write", "Filed an issue")
+        rule("POST /issues/link/**", "threads.write", "Changed the issues of a thread")
+        rule("POST /issues/work/*", "threads.write", "Started work on an issue")
+        rule("POST /settings/issues/token/*", "accounts.manage", "Connected a tracker")
+        rule("POST /settings/issues/remove/*", "accounts.manage", "Disconnected a tracker")
+        rule("POST /settings/issues/**", "settings.write", "Changed the issues of a project")
         // New lines go above this one.
     ]
 }
@@ -629,6 +651,9 @@ priv fn topic_right(kind: str) -> str {
         "bot-files" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
         "noes" => "access.read"
         "linked" | "overview" | "sidelist" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "phone" | "phone-float" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" => "threads.read"
+        "forge-said" => OWN
+        "forges" | "trackers" => "diagnostics.read"
+        "pulls" | "pull" | "issues" | "issue" | "issue-new" => "threads.read"
         "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "side-panel" | "linked-items" | "welcome" | "import" => "threads.read"
         _ => if kind == "bot" || kind.starts_with("bot-") { "threads.read" } else { EVERYTHING }
     }

@@ -71,6 +71,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.tick_guides()
     w.tick_actions()
     w.tick_pull_watches()
+    w.tick_issues()
     w.tick_making()
 }
 

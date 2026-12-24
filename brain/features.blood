@@ -84,13 +84,13 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if w.phone_page(q) is .Some(p) { return .Some(p) }
     if w.events_page(q) is .Some(p) { return .Some(p) }
     if w.pull_pages(q) is .Some(p) { return .Some(p) }
+    if w.issue_pages(q) is .Some(p) { return .Some(p) }
     if w.connection_pages(q) is .Some(p) { return .Some(p) }
     if w.simulators_page(q) is .Some(p) { return .Some(p) }
     match q.at(0) {
         "" => .Some(w.home_page(q))
         "welcome" => .Some(w.welcome_page(q))
         "new" => .Some(w.prompt_link_page(q))
-        "issues" => .Some(w.issue_page(q))
         "share-into" => .Some(w.share_into_page(q))
         "e" => if !q.at(2).is_empty() { w.thread_page(Req { path: ["t", q.at(2)], ..q.clone() }) } else { .None }
         "t" => if q.at(1).is_empty() { .Some(w.threads_page(q)) } else { w.thread_page(q) }
@@ -150,6 +150,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.phone_act(q) is .Some(r) { return r }
     if w.events_act(q) is .Some(r) { return r }
     if w.pull_acts(q) is .Some(r) { return r }
+    if w.issue_acts(q) is .Some(r) { return r }
     if w.connection_acts(q) is .Some(r) { return r }
     if w.simulators_act(q) is .Some(r) { return r }
     match q.at(0) {
@@ -210,6 +211,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     if kind == "around" { return .Some(Drawn { topic: part.clone(), html: w.draw_around(id) }) }
     if w.events_draw(kind, id) is .Some(d) { return .Some(d) }
     if w.draw_pull_part(kind, id) is .Some(d) { return .Some(d) }
+    if w.draw_issue_part(kind, id) is .Some(d) { return .Some(d) }
     if w.draw_connection_part(kind, id) is .Some(d) { return .Some(d) }
     if w.simulators_draw(kind, id) is .Some(d) { return .Some(d) }
     match kind {
@@ -256,6 +258,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if is_pull_topic(topic) { return [topic.clone()] }
     if topic.starts_with("sidelist:") || topic.starts_with("archive:") { return [topic.clone()] }
     if topic == "providers" || topic == "registry" || topic == "updates" || topic.starts_with("providerone:") { return [topic.clone()] }
+    if is_issue_topic(topic) { return [topic.clone()] }
     if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("look:") || topic.starts_with("notice:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("noes:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("guest:") {

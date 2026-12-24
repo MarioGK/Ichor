@@ -100,8 +100,8 @@ pub fn World.row_issues(w: World, mut h: http.HtmlBuf, t: Thread) {
     let list = w.issues_of(t.id)
     if list.is_empty() { return }
     for x in list {
-        let tip = "${x.key}${if x.title.is_empty() { "" } else { " — ${x.title}" }} (${issue_state_label(x.state)})"
-        kit.elem(mut h, "small", [("class", "row-tag issue-badge"), ("title", tip)], x.key)
+        let tip = "${x.key}${if x.title.is_empty() { "" } else { " — ${x.title}" }} (${x.word()})"
+        kit.elem(mut h, "small", [("class", "row-tag issue-badge"), ("title", tip)], x.shown())
     }
 }
 
@@ -173,7 +173,7 @@ pub fn World.card_act(w: World, q: Req) -> Reply needs { std.sys.Clock } {
         let who = if x.assignees.is_empty() { "" } else { " · ${std.text.join(x.assignees, ", ")}" }
         kit.div(mut h, "card-fact")
         kit.icon(mut h, "tag")
-        kit.elem(mut h, "span", [], "${x.key} (${issue_state_label(x.state)})${if x.title.is_empty() { "" } else { " — ${x.title}" }}$who")
+        kit.elem(mut h, "span", [], "${x.key} (${x.word()})${if x.title.is_empty() { "" } else { " — ${x.title}" }}$who")
         kit.end(mut h)
     }
     .Draw(h.finish().into_str())

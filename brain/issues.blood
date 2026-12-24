@@ -1,4 +1,7 @@
-/// Linked issues and the "Linked items" panel (pull requests + issues) for a thread, plus `/issues/<key>` pages.
+/// Which issues belong to a thread, and the tab "Linked items" with them and the pull requests.
+///
+/// An issue of a tracker that Noe knows has its place in `at`, and what the tracker says takes the place of what somebody
+/// wrote. One of any other tracker has only what a person or a model told about it, and a small page `/issues/<key>`.
 namespace brain
 
 @derive(std.Json, std.Eq, store.Doc)
@@ -18,7 +21,15 @@ pub struct IssueLink {
     pub from: str = "person",
     pub gone: bool = false,
     pub created: u64 = 0,
+    /// Where it is, at a tracker that Noe knows. `state` then has the words of that tracker.
+    pub at: IssueRef = IssueRef {},
+    pub closed: bool = false,
 }
+
+pub fn IssueLink.known(l: IssueLink) -> bool { !l.at.host.is_empty() }
+/// `#17` or `ENG-42`, without the repository in front.
+pub fn IssueLink.shown(l: IssueLink) -> str { if l.known() { l.key[(l.key.find("#") ?? 0)..l.key.len()].clone() } else { l.key.clone() } }
+pub fn IssueLink.page(l: IssueLink) -> str { if l.known() { "/issues/${url_path(l.at.path())}" } else { "/issues/${url_encode(l.key)}" } }
 
 priv fn issue_link_id(thread: str, key: str) -> str {
     "il_${sha256("$thread ${std.text.lower(key.trim())}")[0..24]}"
@@ -33,7 +44,7 @@ pub fn World.issues_of(w: World, thread: str) -> Vec<IssueLink> {
 }
 
 /// Threads in `workspace` linked to an issue key (case-insensitive).
-pub fn World.threads_of_issue(w: World, workspace: str, key: str) -> (Option<IssueLink>, Vec<Thread>) {
+pub fn World.threads_of_key(w: World, workspace: str, key: str) -> (Option<IssueLink>, Vec<Thread>) {
     let want = std.text.lower(key.trim())
     let sample: Option<IssueLink> = .None
     let out: Vec<Thread> = []
@@ -47,8 +58,8 @@ pub fn World.threads_of_issue(w: World, workspace: str, key: str) -> (Option<Iss
     (sample, out)
 }
 
-/// Links an issue to a thread. Returns true if newly linked or updated.
-pub fn World.link_issue(mut w: World, thread: str, key: str, title: str, state: str, assignees: Vec<str>, url: str, from: str) -> bool needs { Change } {
+/// Links an issue of a tracker that Noe does not know. Returns true if newly linked or updated.
+pub fn World.link_issue_key(mut w: World, thread: str, key: str, title: str, state: str, assignees: Vec<str>, url: str, from: str) -> bool needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return false }
     let clean_key = short(one_line(key.trim()), 80)
     if clean_key.is_empty() { return false }
@@ -72,7 +83,95 @@ pub fn World.link_issue(mut w: World, thread: str, key: str, title: str, state: 
     true
 }
 
-pub fn World.unlink_issue(mut w: World, thread: str, key: str) -> bool needs { Change } {
+/// Links an issue of a known tracker. Returns whether it is new.
+pub fn World.link_issue(mut w: World, thread: str, x: Issue, from: str) -> bool needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return false }
+    let at = x.at()
+    let old = w.issue_link_at(thread, at)
+    let people: Vec<str> = []
+    for p in x.people { people.push(p.login.clone()) }
+    let key = if x.shown.starts_with("#") { "${x.scope}${x.shown}" } else { x.shown.clone() }
+    let l = IssueLink { id: match old { .Some(o) => o.id.clone(), .None => issue_link_id(thread, at.path()) }, workspace: t.workspace.clone(), thread: thread.clone(), key, title: x.title.clone(), state: x.step.name.clone(), closed: x.step.closed, assignees: people, url: x.url.clone(), from: from.clone(), created: now(), at }
+    w.issue_links.put(move l)
+    w.touch_issue_links(t.workspace, thread, x.at())
+    old.is_none()
+}
+
+/// The link of a thread to an issue of a known tracker. One with only its key, from before the tracker was known, counts too.
+priv fn World.issue_link_at(w: World, thread: str, at: IssueRef) -> Option<IssueLink> {
+    let path = std.text.lower(at.path())
+    for l in w.issues_of(thread) { if l.known() && std.text.lower(l.at.path()) == path || !l.known() && same_name(l.key, at.key) && !at.key.is_empty() && at.key.contains("-") { return .Some(l.clone()) } }
+    .None
+}
+
+/// Takes the link to an issue of a known tracker away. The issue stays as it is.
+pub fn World.unlink_issue(mut w: World, thread: str, at: IssueRef) -> bool needs { Change } {
+    let .Some(l) = w.issue_link_at(thread, at) else { return false }
+    let _ = w.issue_links.edit(l.id, { mut y => y.gone = true })
+    w.touch_issue_links(l.workspace, thread, at)
+    true
+}
+
+priv fn World.touch_issue_links(mut w: World, workspace: str, thread: str, at: IssueRef) {
+    w.touch("linked-items:$thread")
+    w.touch("head:$thread")
+    w.touch("side")
+    w.touch_issue(workspace, at)
+}
+
+/// The threads of an issue, the one with the last news first.
+pub fn World.threads_of_issue(w: World, workspace: str, at: IssueRef) -> Vec<Thread> {
+    let out: Vec<Thread> = []
+    let path = std.text.lower(at.path())
+    w.issue_links.rows.for_each({ _, l =>
+        if l.workspace == workspace && !l.gone && l.known() && std.text.lower(l.at.path()) == path { if w.threads.rows.get_cloned(l.thread) is .Some(t) { out.push(t) } }
+    })
+    out.sort_by({ a, b => b.updated.cmp(a.updated) })
+    out
+}
+
+/// A tracker said how an issue is. Every thread that has it shows that.
+pub fn World.issue_links_hear(mut w: World, workspace: str, x: Issue) needs { Change } {
+    let path = std.text.lower(x.at().path())
+    let mine: Vec<IssueLink> = []
+    let people: Vec<str> = []
+    for p in x.people { people.push(p.login.clone()) }
+    w.issue_links.rows.for_each({ _, l => if l.workspace == workspace && !l.gone && std.text.lower(l.at.path()) == path && (l.title != x.title || l.state != x.step.name || l.assignees != people) { mine.push(l.clone()) } })
+    for l in mine {
+        let _ = w.issue_links.edit(l.id, { mut y =>
+            y.title = x.title.clone()
+            y.state = x.step.name.clone()
+            y.closed = x.step.closed
+            y.assignees = people.clone()
+        })
+        w.touch("linked-items:${l.thread}")
+        w.touch("head:${l.thread}")
+        w.touch("side")
+    }
+}
+
+/// The picture of a state.
+pub fn issue_sign(closed: bool, how: str) -> str { if !closed { "issue/green" } else if how.is_empty() || how == "completed" { "issue-done/violet" } else { "issue-done/slate" } }
+
+/// The issues of a thread below its title. Nothing when it has none.
+pub fn World.draw_thread_issues(w: World, mut h: http.HtmlBuf, t: Thread) {
+    let all = w.issues_of(t.id).filter { l => l.known() }
+    if all.is_empty() { return }
+    kit.open(mut h, "div", [("class", "iss-links"), ("aria-label", "Linked issues")])
+    for l in all {
+        kit.open(mut h, "span", [("class", "iss-link")])
+        kit.open(mut h, "a", [("href", "${l.page()}?thread=${t.id}"), ("data-c", "thread.issue"), ("title", "${l.key} ${l.title}, ${l.state}")])
+        kit.icon(mut h, issue_sign(l.closed, ""))
+        kit.elem(mut h, "b", [], l.shown())
+        kit.elem(mut h, "span", [("class", "name")], l.title)
+        kit.close(mut h, "a")
+        kit.button(mut h, "thread.issue-unlink", "Take ${l.shown()} away from this thread", "x", .Icon, .Post("/issues/link/${topic_word(l.at.path())}/off/${t.id}"))
+        kit.close(mut h, "span")
+    }
+    kit.end(mut h)
+}
+
+pub fn World.unlink_issue_key(mut w: World, thread: str, key: str) -> bool needs { Change } {
     let id = issue_link_id(thread, key)
     let .Some(x) = w.issue_links.rows.get_cloned(id) else { return false }
     if x.gone { return false }
@@ -83,79 +182,35 @@ pub fn World.unlink_issue(mut w: World, thread: str, key: str) -> bool needs { C
     true
 }
 
-// --- Agent tools for issues ---
-
-@derive(std.Json, kit.Args)
-@kit.Args(tool: "link_issue", about: "Links an issue (Linear, Jira, or GitHub) to this conversation so it shows in the details card and Linked items.")
-pub struct LinkIssueTool {
-    @kit.Args(about: "Issue key such as ENG-42 or owner/repo#17", required: true) pub key: str = "",
-    @kit.Args(about: "Short issue title") pub title: str = "",
-    @kit.Args(about: "open, in_progress, or closed", choices: "open|in_progress|closed") pub state: str = "open",
-    @kit.Args(about: "Comma-separated assignees") pub assignees: str = "",
-    @kit.Args(about: "Web URL of the issue") pub url: str = "",
-}
-
-@derive(std.Json, kit.Args)
-@kit.Args(tool: "unlink_issue", about: "Removes a linked issue from this conversation.")
-pub struct UnlinkIssueTool {
-    @kit.Args(about: "Issue key to unlink", required: true) pub key: str = "",
-}
-
-@derive(std.Json, kit.Args)
-@kit.Args(tool: "list_thread_issues", about: "Lists all issues linked to this conversation.")
-pub struct ListThreadIssuesTool {}
-
-pub fn World.issue_tools(w: World) -> Vec<str> {
-    [LinkIssueTool.entry(), UnlinkIssueTool.entry(), ListThreadIssuesTool.entry()]
-}
-
-pub fn World.issue_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
-    match name {
-        "link_issue" => .Some(match read_args<LinkIssueTool>(args) {
-            .Ok(a) => {
-                let people: Vec<str> = []
-                for p in a.assignees.split(",") { if !p.trim().is_empty() { people.push(p.trim().clone()) } }
-                if w.link_issue(by.thread.id, a.key, a.title, a.state, people, a.url, "model") {
-                    .Ok("Linked issue ${a.key.trim()} to this thread.")
-                } else { .Err("Provide a non-empty issue key.") }
-            }
-            .Err(e) => .Err(e.clone())
-        })
-        "unlink_issue" => .Some(match read_args<UnlinkIssueTool>(args) {
-            .Ok(a) => .Ok(if w.unlink_issue(by.thread.id, a.key) { "Unlinked issue ${a.key.trim()}." } else { "That issue was not linked." })
-            .Err(e) => .Err(e.clone())
-        })
-        "list_thread_issues" => .Some({
-            let list = w.issues_of(by.thread.id)
-            if list.is_empty() { .Ok("No issues are linked to this thread.") }
-            else {
-                let lines: Vec<str> = []
-                for x in list {
-                    let who = if x.assignees.is_empty() { "" } else { " · ${std.text.join(x.assignees, ", ")}" }
-                    lines.push("- ${x.key} [${x.state}] ${x.title}$who")
-                }
-                .Ok(std.text.join(lines, "\n"))
-            }
-        })
-        _ => .None
-    }
-}
-
 // --- Thread HTTP actions for linked PRs and issues ---
 
 pub fn World.thread_issue_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
     if q.at(3) == "unlink" {
         let key = q.field("key")
         if key.is_empty() { key = q.asked("key") }
-        let ok = w.unlink_issue(t.id, key)
+        let ok = w.unlink_issue_named(t, key)
         return .Say(if ok { "Unlinked issue $key." } else { "Issue was not linked." })
     }
     let key = q.field("key").trim()
     if key.is_empty() { return .Say("Enter an issue key first.") }
     let people: Vec<str> = []
     for p in q.field("assignees").split(",") { if !p.trim().is_empty() { people.push(p.trim().clone()) } }
-    let _ = w.link_issue(t.id, key, q.field("title"), q.field("state"), people, q.field("url"), "person")
+    // A tracker that Noe knows tells the rest itself.
+    if w.read_issue_name(t.workspace, t.project, if q.field("url").is_empty() { key } else { q.field("url") }) is .Ok(at) {
+        let _ = w.issue_want(IssueJob { workspace: t.workspace.clone(), user: q.user.clone(), form: "linked-issue", thread: t.id.clone(), work: .Read { at } })
+        return .Say("Asking the tracker for $key.")
+    }
+    let _ = w.link_issue_key(t.id, key, q.field("title"), q.field("state"), people, q.field("url"), "person")
     .Say("Linked issue $key.")
+}
+
+/// Takes away the link that somebody names by its key or address.
+pub fn World.unlink_issue_named(mut w: World, t: Thread, name: str) -> bool needs { Change } {
+    for l in w.issues_of(t.id) {
+        if !same_name(l.key, name) && !same_name(l.url, name) { continue }
+        return if l.known() { w.unlink_issue(t.id, l.at) } else { w.unlink_issue_key(t.id, l.key) }
+    }
+    match w.read_issue_name(t.workspace, t.project, name) { .Ok(at) => w.unlink_issue(t.id, at), .Err(_) => false }
 }
 
 pub fn World.thread_pull_more_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
@@ -185,11 +240,12 @@ pub fn World.thread_pull_more_act(mut w: World, q: Req, t: Thread) -> Reply need
 
 // --- Issue page: GET /issues/<key> ---
 
-pub fn World.issue_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+/// The page of an issue whose tracker Noe does not know.
+pub fn World.issue_key_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let key = q.at(1)
-    let (sample, threads) = w.threads_of_issue(q.workspace, key)
+    let (sample, threads) = w.threads_of_key(q.workspace, key)
     let h = http.HtmlBuf.new()
-    bar(mut h, if sample is .Some(s) { s.key.clone() } else { key.clone() }, "Threads")
+    bar(mut h, if sample is .Some(s) { s.key.clone() } else { key.clone() }, "Issues")
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     if sample is .Some(s) {
@@ -219,6 +275,10 @@ pub fn World.issue_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     h.raw("</div></div>")
     Page { title: "Issue $key", main: h.finish() }
 }
+
+/// The state in the words of the tracker, or as somebody wrote it.
+pub fn IssueLink.word(l: IssueLink) -> str { if l.known() { l.state.clone() } else { issue_state_label(l.state) } }
+pub fn IssueLink.tone(l: IssueLink) -> kit.Tone { if l.known() { if l.closed { .Idle } else { .Good } } else { issue_tone(l.state) } }
 
 pub fn issue_tone(state: str) -> kit.Tone {
     match state { "open" => .Good, "in_progress" => .Busy, _ => .Idle }
@@ -299,8 +359,8 @@ pub fn World.linked_items_panel(w: World, mut h: http.HtmlBuf, t: Thread, mut on
         for x in issues {
             kit.div(mut h, "linked-row stack")
             kit.div(mut h, "line")
-            kit.badge(mut h, issue_tone(x.state), issue_state_label(x.state))
-            kit.elem(mut h, "a", [("class", "grow"), ("href", "/issues/${url_encode(x.key)}"), ("data-c", "issue.open")], "${x.key}${if x.title.is_empty() { "" } else { " — ${x.title}" }}")
+            kit.badge(mut h, x.tone(), x.word())
+            kit.elem(mut h, "a", [("class", "grow"), ("href", if x.known() { "${x.page()}?thread=${t.id}" } else { x.page() }), ("data-c", "issue.open")], "${x.key}${if x.title.is_empty() { "" } else { " — ${x.title}" }}")
             kit.button(mut h, "issue.unlink", "Unlink", "x", .Ghost, .Post("/t/${t.id}/issue/unlink?key=${url_encode(x.key)}"))
             kit.end(mut h)
             if !x.assignees.is_empty() { kit.say(mut h, "muted small", "Assignees: ${std.text.join(x.assignees, ", ")}") }

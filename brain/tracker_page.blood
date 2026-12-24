@@ -1,0 +1,148 @@
+/// Settings, Issues: the accounts at Linear and Jira, and which of their teams and projects belong to a project of Noe.
+namespace brain
+
+priv const LINEAR_KEYS: str = "https://linear.app/settings/account/security"
+priv const JIRA_KEYS: str = "https://id.atlassian.com/manage-profile/security/api-tokens"
+
+pub fn World.trackers_page(w: World, q: Req) -> Page {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.button(mut h, "trackers.linear", "Connect Linear", "plus", .Plain, .Show("tracker-linear"))
+    kit.button(mut h, "trackers.jira", "Connect Jira", "plus", .Plain, .Show("tracker-jira"))
+    kit.end(mut h)
+    settings_frame(mut h, "Issues")
+    kit.say(mut h, "muted", "Issues of GitHub, Forgejo and other forges come with their sign-in in Source control. Here you connect trackers of their own.")
+    h.safe(w.draw_trackers(q.workspace))
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.dialog(mut h, "tracker-linear", "Connect Linear")
+    tracker_form(mut h, "linear", LINEAR_KEYS, "Personal API key")
+    kit.end(mut h)
+    kit.dialog(mut h, "tracker-jira", "Connect Jira")
+    tracker_form(mut h, "jira", JIRA_KEYS, "API token")
+    kit.end(mut h)
+    pull_said(mut h)
+    Page { title: "Issues", on: ["trackers:${q.workspace}", "forge-said:${person_key(q.user)}"], main: h.finish() }
+}
+
+priv fn tracker_form(mut h: http.HtmlBuf, kind: str, keys: str, label: str) {
+    let name = "tracker-$kind"
+    // The token leaves the page as soon as it is sent.
+    kit.open(mut h, "form", [("class", "form"), ("id", "form-$name"), ("data-on:submit__prevent", "@post('/settings/issues/token/$kind', {contentType: 'form'}); evt.target.querySelector('[name=value]').value = ''")])
+    if kind == "jira" {
+        kit.input(mut h, name, kit.Field { name: "site", label: "Site", value: "", hint: "yourteam.atlassian.net", required: true })
+        kit.input(mut h, name, kit.Field { name: "email", label: "Email of the account", value: "", required: true })
+    }
+    kit.input(mut h, name, kit.Field { name: "value", label: label.clone(), value: "", kind: "secret", required: true })
+    kit.open(mut h, "a", [("href", keys.clone()), ("target", "_blank"), ("rel", "noopener noreferrer"), ("class", "small iss-make"), ("data-c", "$name.make")])
+    h.text("Make one at ${if kind == "jira" { "Atlassian" } else { "Linear" }}")
+    kit.close(mut h, "a")
+    kit.form_end(mut h, name, "Connect")
+}
+
+pub fn World.draw_trackers(w: World, workspace: str) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    let all = w.tracker_logins_in(workspace)
+    kit.open(mut h, "div", [("id", "tracker-list"), ("class", "stack")])
+    if all.is_empty() { kit.empty(mut h, "No tracker is connected", "Connect Linear or Jira to list their issues, work on them and let agents write to them.") }
+    for l in all {
+        kit.card(mut h, "", "")
+        kit.div(mut h, "line")
+        kit.dot(mut h, if l.problem.is_empty() { .Good } else { .Bad }, if l.problem.is_empty() { "Connected" } else { "Does not work" })
+        kit.elem(mut h, "h3", [("class", "grow")], l.host)
+        kit.badge(mut h, .Idle, tracker_traits(l.tracker()).name)
+        kit.button(mut h, "trackers.remove", "Disconnect ${l.host}", "x", .Icon, .Sure { url: "/settings/issues/remove/${l.id}", question: "Disconnect ${l.host}? Noe forgets the token, and projects lose their teams there." })
+        kit.end(mut h)
+        kit.say(mut h, "muted small", "${l.name}. ${l.scopes.len()} ${tracker_traits(l.tracker()).scope}s")
+        if !l.problem.is_empty() { kit.say(mut h, "wrong small", l.problem) }
+        kit.end(mut h)
+    }
+    let projects = w.projects.rows.values().filter { p => !p.archived && p.workspace == workspace }
+    if !all.is_empty() && !projects.is_empty() {
+        kit.elem(mut h, "h2", [], "Projects")
+        kit.say(mut h, "muted small", "New issues go to the first place unless somebody names another one.")
+        for p in projects {
+            kit.card(mut h, "", "")
+            kit.elem(mut h, "h3", [], p.name)
+            let own = w.bound_scopes(p.id)
+            for i in 0..own.len() {
+                let b = own[i].clone()
+                kit.div(mut h, "line")
+                kit.elem(mut h, "span", [("class", "grow")], "${b.scope}, ${b.host}")
+                if i == 0 { kit.badge(mut h, .Idle, "New issues") } else { kit.button(mut h, "trackers.first", "New issues go here", "", .Ghost, .Post("/settings/issues/bind/${p.id}/first/$i")) }
+                kit.button(mut h, "trackers.unbind", "Take ${b.scope} away", "x", .Icon, .Post("/settings/issues/bind/${p.id}/off/$i"))
+                kit.end(mut h)
+            }
+            let options: Vec<(str, str)> = [("", "Add a team or project")]
+            for l in all { for s in l.scopes { if !own.any({ b => b.login == l.id && b.scope == s.key }) { options.push(("${l.id}/${s.key}", "${s.key}, ${s.name} (${l.host})")) } } }
+            kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/settings/issues/bind/${p.id}/on', {contentType: 'form'})")])
+            select(mut h, "trackers.bind", "scope", "Add a team or project to ${p.name}", options, "")
+            kit.button(mut h, "trackers.add", "Add", "plus", .Plain, .Submit)
+            kit.close(mut h, "form")
+            kit.end(mut h)
+        }
+    }
+    kit.end(mut h)
+    h.finish()
+}
+
+pub fn World.trackers_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let ws = q.workspace.clone()
+    match q.at(2) {
+        "token" => {
+            let kind = q.at(3)
+            if kind != "linear" && kind != "jira" { return .Missing }
+            let form = "tracker-$kind"
+            let wrong = value_problem(q)
+            if !wrong.is_empty() { return .Wrong { form, message: wrong } }
+            let l = TrackerLogin { id: "", workspace: ws.clone(), kind: kind.clone(), sealed: q.field("sealed"), host: "linear.app", web: "https://linear.app" }
+            if kind == "jira" {
+                let .Some(site) = jira_site(q.field("site")) else { return .Wrong { form, message: "Write the site as yourteam.atlassian.net." } }
+                l.web = site.clone()
+                l.host = host_of_url(site)
+                l.email = q.field("email").trim()
+                if !l.email.contains("@") || l.email.contains(":") { return .Wrong { form, message: "Write the email of the Atlassian account." } }
+            }
+            let name = l.host.clone()
+            let _ = w.issue_want(IssueJob { workspace: ws, user: q.user.clone(), form: form.clone(), work: .SignIn { login: l, token: q.field("value") } })
+            .Wrong { form, message: "Asking $name…" }
+        }
+        "remove" => {
+            let .Some(l) = w.tracker_logins.find(q.at(3)) else { return .Missing }
+            if l.workspace != ws { return .Missing }
+            w.drop_tracker_login(q.at(3))
+            .Done
+        }
+        "bind" => {
+            let .Some(p) = w.projects.rows.get_cloned(q.at(3)) else { return .Missing }
+            if p.workspace != ws { return .Missing }
+            let list = w.bound_scopes(p.id)
+            let i = std.num.parse_u64(q.at(5)) ?? list.len()
+            match q.at(4) {
+                "on" => {
+                    let text = q.field("scope")
+                    if text.is_empty() { return .Done }
+                    let cut = text.find("/") ?? return .Missing
+                    let .Some(l) = w.tracker_logins.rows.get_cloned(text[0..cut].clone()) else { return .Missing }
+                    let key = text[cut + 1..text.len()].clone()
+                    if l.workspace != ws || !l.scopes.any({ s => s.key == key }) { return .Missing }
+                    if list.len() == 250 { return .Say("A project takes up to 250 places.") }
+                    if !list.any({ b => b.login == l.id && b.scope == key }) { list.push(BoundScope { login: l.id.clone(), host: l.host.clone(), scope: key }) }
+                }
+                "off" | "first" => {
+                    if i >= list.len() { return .Missing }
+                    let one = list[i].clone()
+                    let rest: Vec<BoundScope> = []
+                    if q.at(4) == "first" { rest.push(one) }
+                    for k in 0..list.len() { if k != i { rest.push(list[k].clone()) } }
+                    list = move rest
+                }
+                _ => return .Missing
+            }
+            w.set_bound(p.id, list)
+            w.touch("trackers:$ws")
+            .Done
+        }
+        _ => .Missing
+    }
+}

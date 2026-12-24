@@ -41,6 +41,7 @@ pub fn chip_kinds() -> Vec<(str, str, str)> {
         ("server", "server/sky", "Server"),
         ("skill", "book/pink", "Skill"),
         ("pull", "fork/green", "Pull request"),
+        ("issue", "issue/green", "Issue"),
         ("terminal", "terminal/slate", "Terminal"),
         ("review", "diff/green", "Comment on lines"),
         ("element", "code/violet", "Element of a page"),
@@ -196,6 +197,7 @@ priv fn World.chip_says(w: World, t: Thread, s: ChipSpot, value: str) -> Option<
             let h = w.hosts.rows.get_cloned(value)?
             .Some(ChipSays { here: "the server \"${h.name}\"", below: "The server \"${h.name}\" has the id ${h.id} and runs ${h.system}. It is ${if t.host == h.id { "the one you work on" } else { "another one than you work on" }}." })
         }
+        "issue" => w.issue_says(t.workspace, value, s.label)
         "skill" => .Some(ChipSays { here: "the skill `$value`", below: "The person wants you to use the skill `$value` for this message. Read its SKILL.md first." })
         // It has the lines in a fence of its own, and the words of the person after them.
         "review" => .Some(ChipSays { here: "my comment on ${s.label}", below: "### Comment on $value" })
@@ -346,6 +348,10 @@ priv fn World.chip_card(w: World, mut h: http.HtmlBuf, q: Req, kind: str, value:
         "server" => {
             let .Some(x) = w.hosts.find(value) else { return false }
             kit.say(mut h, "", "${x.system}. ${if w.online(value) { "Connected." } else { "Not connected." }}")
+        }
+        "issue" => {
+            kit.say(mut h, "mono", value)
+            kit.button(mut h, "chip.open", "Open", "out", .Plain, .Go("/issues/${url_path(value)}"))
         }
         "skill" => return w.skill_card(mut h, q.workspace, value)
         _ => {

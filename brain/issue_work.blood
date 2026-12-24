@@ -1,0 +1,468 @@
+/// The work that waits for a tracker, and what it brought. The world only says what it wants, as an `IssueJob`. Tasks beside it
+/// ask the trackers, and `World.issue_heard` keeps the answers and draws the pages again. Nothing of it is stored: it is
+/// what a tracker said a moment ago. Only the links between issues and threads are kept, see `issue_links.blood`.
+namespace brain
+
+/// Issues that one place brings at first. More come on request.
+priv const ISSUES_FIRST: u64 = 200
+priv const ISSUES_KEEP: u64 = 80
+priv const ISSUES_KEEP_MS: u64 = 3_600_000
+priv const ISSUE_JOB_MS: u64 = 240_000
+
+pub struct IssueState {
+    pub jobs: Vec<IssueJob> = [],
+    /// Jobs that wait or run, by their key, and since when.
+    pub busy: Map<str, u64> = Map.new(),
+    pub lists: Map<str, IssueListed> = Map.new(),
+    pub seen: Map<str, IssueSeen> = Map.new(),
+    /// Labels and people, and templates, of a place.
+    pub crowds: Map<str, IssueCrowd> = Map.new(),
+    pub starts: Map<str, IssueTemplates> = Map.new(),
+    /// What each person looks for in the lists of a page.
+    pub terms: Map<str, str> = Map.new(),
+    /// The last issue that a person filed, for the page that waits for it.
+    pub made: Map<str, str> = Map.new(),
+}
+
+pub struct IssueListed { pub host: str, pub scope: str, pub ask: IssueAsk, pub issues: Vec<Issue> = [], pub more: str = "", pub at: u64 = 0, pub error: str = "", pub locked: bool = false }
+
+/// One issue with everything that is known.
+pub struct IssueSeen {
+    pub at: IssueRef,
+    pub workspace: str,
+    pub kind: TrackerKind = TrackerKind.GitHub,
+    pub open: bool = false,
+    pub viewer: str = "",
+    pub whole: IssueWhole = IssueWhole {},
+    pub heard: u64 = 0,
+    pub looked: u64 = 0,
+    pub error: str = "",
+    pub locked: bool = false,
+}
+
+pub struct IssueJob {
+    pub workspace: str,
+    pub work: IssueWork,
+    /// Who gets to know what came of it, and the form that it began with.
+    pub user: str = "",
+    pub form: str = "",
+    /// The call of a model that waits for the answer, and its turn and thread.
+    pub call: str = "",
+    pub turn: str = "",
+    pub thread: str = "",
+}
+
+pub enum IssueWork {
+    SignIn { login: TrackerLogin, token: str },
+    /// `count` is how many are wanted at once.
+    List { host: str, scope: str, ask: IssueAsk, count: u64 },
+    /// A part of a list for a model: `limit` issues behind the first `skip`.
+    Page { host: str, scope: str, ask: IssueAsk, skip: u64, limit: u64 },
+    Read { at: IssueRef },
+    Older { at: IssueRef, more: str },
+    Crowd { host: str, scope: str, term: str },
+    Starts { host: str, scope: str },
+    Create { host: str, scope: str, issue: IssueNew },
+    Act { at: IssueRef, act: IssueAct },
+}
+
+/// Something that a person or a model does to an issue.
+pub enum IssueAct {
+    /// `open` shows it to a customer too.
+    Comment { text: str, open: bool },
+    Edit(IssueEdit),
+    Move(str),
+    /// `note` is empty for the issue itself.
+    React { note: str, what: str, on: bool },
+}
+
+priv fn issue_job_key(j: IssueJob) -> str {
+    let what = match j.work {
+        .SignIn { login, .. } => "sign ${login.kind} ${login.web} ${sha256(login.sealed)}"
+        .List { host, scope, ask, .. } => "list $host/$scope ${std.json.encode(ask)}"
+        .Page { host, scope, .. } => "page $host/$scope"
+        .Read { at } => "read ${at.path()} ${j.thread}"
+        .Older { at, more } => "older ${at.path()} $more"
+        .Crowd { host, scope, term } => "crowd $host/$scope $term"
+        .Starts { host, scope } => "starts $host/$scope"
+        .Create { host, scope, issue } => "create ${j.user} $host/$scope ${issue.title}"
+        // Two comments with the same words are two comments.
+        .Act { at, .. } => return "act ${j.user} ${at.path()} ${j.form}"
+    }
+    "${j.workspace} ${j.call} $what"
+}
+
+/// Wants something from a tracker. Returns false when the same is already on its way.
+pub fn World.issue_want(mut w: World, move j: IssueJob) -> bool needs { std.sys.Clock } {
+    let key = issue_job_key(j)
+    let at = now()
+    if !(j.work is .Act { .. }) { if w.issuing.busy.get_cloned(key) is .Some(since) { if since + ISSUE_JOB_MS > at { return false } } }
+    w.issuing.busy.insert(key, at)
+    w.issuing.jobs.push(move j)
+    true
+}
+
+// --- What pages want ---
+
+pub fn issue_list_key(workspace: str, host: str, scope: str, ask: IssueAsk) -> str { "$workspace $host/$scope ${sha256(std.json.encode(IssueAsk { more: "", ..ask.clone() }))[0..16]}" }
+pub fn issue_key(workspace: str, at: IssueRef) -> str { "$workspace ${std.text.lower(at.path())}" }
+pub fn issue_place_key(workspace: str, host: str, scope: str) -> str { "$workspace $host/${std.text.lower(scope)}" }
+
+pub fn World.issue_stale(w: World, workspace: str, host: str, scope: str, heard: u64) -> bool needs { std.sys.Clock } {
+    let signed = match w.tracker_place(workspace, host, scope) { .Ok(p) => !p.token.is_empty(), .Err(_) => true }
+    heard + (if signed { FORGE_FRESH_MS } else { FORGE_FRESH_OPEN_MS }) < now()
+}
+
+/// Asks for the list of a place when there is none or it is old. `force` asks in any case.
+pub fn World.want_issues(mut w: World, workspace: str, host: str, scope: str, ask: IssueAsk, force: bool) needs { std.sys.Clock } {
+    let have = match w.issuing.lists.get_view(issue_list_key(workspace, host, scope, ask)) { .Some(l) => l.at, .None => 0 }
+    if !force && have > 0 && ask.more.is_empty() && !w.issue_stale(workspace, host, scope, have) { return }
+    let _ = w.issue_want(IssueJob { workspace: workspace.clone(), work: .List { host: host.clone(), scope: scope.clone(), ask: ask.clone(), count: ISSUES_FIRST } })
+}
+
+/// Somebody has an issue open.
+pub fn World.look_at_issue(mut w: World, workspace: str, at: IssueRef, force: bool) needs { std.sys.Clock } {
+    let key = issue_key(workspace, at)
+    let s = w.issuing.seen.remove(key) ?? IssueSeen { at: at.clone(), workspace: workspace.clone() }
+    s.looked = now()
+    let stale = force || s.heard == 0 || w.issue_stale(workspace, at.host, at.scope, s.heard)
+    w.issuing.seen.insert(key, move s)
+    if stale { let _ = w.issue_want(IssueJob { workspace: workspace.clone(), work: .Read { at: at.clone() } }) }
+}
+
+pub fn World.issue_seen(w: World, workspace: str, at: IssueRef) -> Option<IssueSeen> { w.issuing.seen.get_cloned(issue_key(workspace, at)) }
+
+/// Changes what is known about an issue and draws the pages that show it.
+pub fn World.edit_issue_seen(mut w: World, workspace: str, at: IssueRef, change: |mut IssueSeen| -> ()) {
+    let key = issue_key(workspace, at)
+    let .Some(s) = w.issuing.seen.remove(key) else { return }
+    change(mut s)
+    w.issuing.seen.insert(key, move s)
+    w.touch_issue(workspace, at)
+}
+
+/// People write names in small or large letters, and trackers do not mind.
+pub fn World.touch_issue(mut w: World, workspace: str, at: IssueRef) {
+    let path = std.text.lower(at.path())
+    let parts: Vec<str> = []
+    for t in w.forging.open.keys_view() { if t.starts_with("issue:$workspace:") { if std.text.lower(from_topic(t.split(":").get_cloned(2) ?? "")) == path { parts.push(t.clone()) } } }
+    for p in parts { w.touch(p) }
+}
+pub fn World.touch_issue_lists(mut w: World, workspace: str) { w.touch_open("issues:$workspace:") }
+
+pub fn World.touch_open(mut w: World, start: str) {
+    let parts: Vec<str> = []
+    for t in w.forging.open.keys_view() { if t.starts_with(start) { parts.push(t.clone()) } }
+    for p in parts { w.touch(p) }
+}
+
+/// Runs every second: forgets what nobody looks at.
+pub fn World.tick_issues(mut w: World) needs { std.sys.Clock } {
+    let time = now()
+    if w.issuing.seen.len() > ISSUES_KEEP {
+        let old: Vec<(u64, str)> = []
+        for k in w.issuing.seen.keys() { if w.issuing.seen.get_view(k) is .Some(s) { old.push((s.looked, k.clone())) } }
+        old.sort_by({ a, b => b.0.cmp(a.0) })
+        for i in ISSUES_KEEP..old.len() { let _ = w.issuing.seen.remove(old[i].1) }
+    }
+    for k in w.issuing.lists.keys() { if w.issuing.lists.get_view(k) is .Some(l) { if l.at > 0 && l.at + ISSUES_KEEP_MS < time { let _ = w.issuing.lists.remove(k) } } }
+}
+
+// --- The tasks ---
+
+pub enum IssueNews {
+    Signed(TrackerMe),
+    Listed(IssueList),
+    Whole(IssueWhole),
+    Older(IssueNotes),
+    Crowd(IssueCrowd),
+    Starts(IssueTemplates),
+    Made(IssueWhole),
+    Done,
+}
+
+/// Takes work from the world until Noe stops. Several of these run at the same time.
+pub fn serve_issues(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.Atomic<bool>) needs { Change, std.sys.Process } {
+    provide { HaltWhen(stop) } {
+        while !Halting.halting() {
+            let next: Option<(IssueJob, Result<TrackerPlace, ForgeFault>, Option<IssueSeen>)> = .None
+            world.with_mutex { mut w =>
+                if w.issuing.jobs.len() == 0 { return }
+                let j = w.issuing.jobs.remove(0) catch { NotFound => return }
+                let place = w.place_for_issue(j)
+                let seen = match j.work { .Act { at, .. } => w.issue_seen(j.workspace, at), _ => Option<IssueSeen>.None }
+                next = .Some((j, place, seen))
+            }
+            let .Some(n) = next else {
+                std.sys.Clock.sleep(std.time.millis(40))
+                continue
+            }
+            let news = match n.1 { .Ok(p) => do_issue_job(p, n.0, n.2), .Err(f) => Result<IssueNews, ForgeFault>.Err(f.clone()) }
+            world.with_mutex { mut w => w.issue_heard(n.0, news) }
+        }
+    }
+}
+
+pub fn World.place_for_issue(w: World, j: IssueJob) -> Result<TrackerPlace, ForgeFault> needs { std.sys.Clock } {
+    let (host, scope) = match j.work {
+        .SignIn { login, token } => return .Ok(TrackerPlace { kind: login.tracker(), host: login.host.clone(), web: login.web.clone(), token: token.clone(), email: login.email.clone() })
+        .List { host, scope, .. } | .Page { host, scope, .. } | .Crowd { host, scope, .. } | .Starts { host, scope } | .Create { host, scope, .. } => (host.clone(), scope.clone())
+        .Read { at } | .Older { at, .. } | .Act { at, .. } => (at.host.clone(), at.scope.clone())
+    }
+    // What a person does right now goes through.
+    if !(j.work is .Act { .. } || j.work is .Create { .. }) { if w.forge_rests(j.workspace, host) is .Some(p) { return .Err(.Limited { until: p.0, why: p.1.clone() }) } }
+    w.tracker_place(j.workspace, host, scope)
+}
+
+priv fn do_issue_job(p: TrackerPlace, j: IssueJob, seen: Option<IssueSeen>) -> Result<IssueNews, ForgeFault> needs { Outside } {
+    match j.work {
+        .SignIn { .. } => .Ok(.Signed(tracker_me(p)?))
+        .List { scope, ask, count, .. } => {
+            let out = tracker_issues(p, scope, ask)?
+            // Trackers send 50 or 100 at once. Without a sign-in one request has to do.
+            while out.issues.len() < count && !out.more.is_empty() && !p.token.is_empty() {
+                let next = tracker_issues(p, scope, IssueAsk { more: out.more.clone(), ..ask.clone() })?
+                if next.issues.is_empty() && next.more == out.more { break }
+                for x in next.issues { if !out.issues.any({ o => o.key == x.key }) { out.issues.push(x.clone()) } }
+                out.more = next.more.clone()
+            }
+            .Ok(.Listed(out))
+        }
+        .Page { scope, ask, .. } => .Ok(.Listed(tracker_issues(p, scope, ask)?))
+        .Read { at } => .Ok(.Whole(tracker_issue(p, at)?))
+        .Older { at, more } => .Ok(.Older(tracker_notes(p, at, more)?))
+        .Crowd { scope, term, .. } => .Ok(.Crowd(tracker_crowd(p, scope, term)?))
+        .Starts { scope, .. } => .Ok(.Starts(tracker_templates(p, scope)?))
+        .Create { host, scope, issue } => {
+            let key = tracker_create(p, scope, issue)?
+            .Ok(.Made(tracker_issue(p, IssueRef { host: host.clone(), scope: scope.clone(), key })?))
+        }
+        .Act { at, act } => {
+            let known: Option<Issue> = match seen { .Some(s) => if s.heard > 0 { .Some(s.whole.issue.clone()) } else { .None }, .None => .None }
+            // A state can only be reached from where the issue is now, and a model has not seen it here.
+            let x = match known { .Some(k) => if act is .Move(_) || !j.call.is_empty() { tracker_issue(p, at)?.issue.clone() } else { k.clone() }, .None => tracker_issue(p, at)?.issue.clone() }
+            match act {
+                .Comment { text, open } => tracker_comment(p, x, text, open)?
+                .Edit(e) => tracker_update(p, x, e)?
+                .Move(name) => tracker_move(p, x, name)?
+                .React { note, what, on } => {
+                    let to: Option<IssueNote> = .None
+                    if seen is .Some(s) { for n in s.whole.talk.notes { if n.id == note { to = .Some(n.clone()) } } }
+                    if to.is_none() && !note.is_empty() { return .Err(.Missing("This comment is gone.")) }
+                    tracker_react(p, x, to, what, on)?
+                }
+            }
+            .Ok(.Done)
+        }
+    }
+}
+
+// --- What came back ---
+
+pub fn World.issue_heard(mut w: World, j: IssueJob, news: Result<IssueNews, ForgeFault>) needs { Change } {
+    let _ = w.issuing.busy.remove(issue_job_key(j))
+    if news is .Err(f) {
+        w.issue_failed(j, f)
+        return
+    }
+    let .Ok(got) = news else { return }
+    let ws = j.workspace.clone()
+    w.forge_well(ws, host_of_issue_job(j))
+    let time = now()
+    match j.work {
+        .SignIn { login, token } => if got is .Signed(me) {
+            w.keep_tracker_login(login.clone(), me, token)
+            w.forge_say(j.user, j.form, true, "Connected ${me.host} as ${me.who.login}.")
+        }
+        .List { host, scope, ask, .. } => if got is .Listed(l) {
+            let key = issue_list_key(ws, host, scope, ask)
+            let old = w.issuing.lists.remove(key) ?? IssueListed { host: host.clone(), scope: scope.clone(), ask: IssueAsk { more: "", ..ask.clone() } }
+            let rows = l.issues.clone()
+            if !ask.more.is_empty() {
+                let all = old.issues.clone()
+                for r in rows { if !all.any({ o => o.key == r.key }) { all.push(r.clone()) } }
+                old.issues = all
+            } else { old.issues = rows }
+            old.more = l.more.clone()
+            old.at = time
+            old.error = ""
+            old.locked = false
+            w.issuing.lists.insert(key, move old)
+            w.touch_issue_lists(ws)
+        }
+        .Page { .. } => {}
+        .Read { at } => if got is .Whole(x) {
+            w.know_issue(ws, at, x)
+            if !j.thread.is_empty() {
+                let fresh = w.link_issue(j.thread, x.issue, if j.call.is_empty() { "person" } else { "model" })
+                w.forge_say(j.user, j.form, true, if fresh { "Linked ${x.issue.shown}." } else { "${x.issue.shown} was linked already." })
+            }
+        }
+        .Older { at, .. } => if got is .Older(n) {
+            w.edit_issue_seen(ws, at) { mut s => with_older(mut s, n) }
+        }
+        .Crowd { host, scope, term } => if got is .Crowd(c) {
+            // Searches for people have a key of their own. When there are too many, all of them go.
+            if w.issuing.crowds.len() > 300 { w.issuing.crowds = Map.new() }
+            w.issuing.crowds.insert(if term.is_empty() { issue_place_key(ws, host, scope) } else { "${issue_place_key(ws, host, scope)} ?$term" }, c.clone())
+            let shown: Vec<IssueRef> = []
+            for s in w.issuing.seen.values() { if s.workspace == ws && s.at.host == host && same_name(s.at.scope, scope) { shown.push(s.at.clone()) } }
+            for at in shown { w.touch_issue(ws, at) }
+        }
+        .Starts { host, scope } => if got is .Starts(t) {
+            w.issuing.starts.insert(issue_place_key(ws, host, scope), t.clone())
+            w.touch_open("issue-new:$ws:")
+        }
+        .Create { host, scope, .. } => if got is .Made(x) {
+            let at = x.issue.at()
+            let time_seen = IssueSeen { at: at.clone(), workspace: ws.clone(), looked: time }
+            w.issuing.seen.insert(issue_key(ws, at), move time_seen)
+            w.know_issue(ws, at, x)
+            w.refresh_issues(ws, host, scope)
+            if !j.user.is_empty() { w.issuing.made.insert(j.user.clone(), at.path()) }
+            if !j.thread.is_empty() { let _ = w.link_issue(j.thread, x.issue, if j.call.is_empty() { "person" } else { "model" }) }
+            w.forge_say(j.user, j.form, true, "Filed ${x.issue.shown}.")
+        }
+        .Act { at, act } => {
+            w.forge_say(j.user, j.form, true, issue_act_word(act))
+            // The page shows it as soon as the tracker says so itself.
+            let _ = w.issue_want(IssueJob { workspace: ws.clone(), work: .Read { at: at.clone() } })
+        }
+    }
+    if !j.call.is_empty() { w.finish_pull_call(j.call, j.turn, true, w.issue_answer(j, got)) }
+}
+
+priv fn issue_act_word(act: IssueAct) -> str {
+    match act { .Comment { .. } => "Comment sent.", .Move(name) => "Moved to $name.", .Edit(e) => if e.title.is_some() || e.text.is_some() { "Saved." } else { "" }, .React { .. } => "" }
+}
+
+/// Older comments go in front of those that are here.
+priv fn with_older(mut s: IssueSeen, n: IssueNotes) {
+    let have = std.mem.take(mut s.whole.talk.notes)
+    let all = n.notes.filter { x => !have.any({ o => o.id == x.id }) }
+    all.append_move(move have)
+    s.whole.talk.notes = move all
+    s.whole.talk.more = n.more.clone()
+}
+
+/// The issue as the tracker has it now. Older comments that somebody asked for before stay.
+priv fn with_news(mut s: IssueSeen, x: IssueWhole) {
+    let have = std.mem.take(mut s.whole.talk.notes)
+    let more = s.whole.talk.more.clone()
+    let first = if x.talk.notes.is_empty() { 0 } else { x.talk.notes[0].at }
+    let all = have.filter { n => n.at < first && !x.talk.notes.any({ o => o.id == n.id }) }
+    s.whole = x.clone()
+    if x.talk.more.is_empty() || all.is_empty() { return }
+    all.append_cloned(x.talk.notes)
+    s.whole.talk.notes = move all
+    s.whole.talk.more = more
+}
+
+/// An issue was read. The page, the lists and the threads that name it show it.
+pub fn World.know_issue(mut w: World, workspace: str, at: IssueRef, x: IssueWhole) needs { Change } {
+    let place = w.tracker_place(workspace, at.host, at.scope)
+    let time = now()
+    let may = w.issue_writable(workspace, x.issue.at())
+    if w.issue_seen(workspace, at).is_none() { w.issuing.seen.insert(issue_key(workspace, at), IssueSeen { at: at.clone(), workspace: workspace.clone(), looked: time }) }
+    w.edit_issue_seen(workspace, at) { mut s =>
+        if place is .Ok(p) {
+            s.kind = p.kind
+            s.open = p.token.is_empty()
+            s.viewer = p.viewer.clone()
+        }
+        with_news(mut s, x)
+        if !may { s.whole.issue.rights = IssueRights {} }
+        s.heard = time
+        s.error = ""
+        s.locked = false
+    }
+    w.put_issue_row(workspace, x.issue)
+    w.issue_links_hear(workspace, x.issue)
+}
+
+/// A row that is known better now takes the place of the old one in every list.
+pub fn World.put_issue_row(mut w: World, workspace: str, x: Issue) {
+    for k in w.issuing.lists.keys() {
+        if !k.starts_with("$workspace ${x.host}/") { continue }
+        let .Some(l) = w.issuing.lists.remove(k) else { continue }
+        if same_name(l.scope, x.scope) {
+            for r in mut l.issues { if r.key == x.key { r = Issue { text: "", ..x.clone() } } }
+            let state = l.ask.state.clone()
+            l.issues.retain({ r => state == "all" || r.step.closed == (state == "closed") })
+        }
+        w.issuing.lists.insert(k.clone(), move l)
+    }
+    w.touch_issue_lists(workspace)
+}
+
+/// Lists of a place are asked for again as soon as somebody looks.
+pub fn World.refresh_issues(mut w: World, workspace: str, host: str, scope: str) needs { std.sys.Clock } {
+    let shown = false
+    for t in w.forging.open.keys_view() { if t.starts_with("issues:$workspace:") { shown = true } }
+    let asks: Vec<IssueAsk> = []
+    for k in w.issuing.lists.keys() {
+        let .Some(l) = w.issuing.lists.remove(k) else { continue }
+        if k.starts_with("$workspace ") && l.host == host && same_name(l.scope, scope) {
+            l.at = 0
+            asks.push(l.ask.clone())
+        }
+        w.issuing.lists.insert(k.clone(), move l)
+    }
+    if shown { for a in asks { w.want_issues(workspace, host, scope, a, true) } }
+}
+
+priv fn host_of_issue_job(j: IssueJob) -> str {
+    match j.work {
+        .List { host, .. } | .Page { host, .. } | .Crowd { host, .. } | .Starts { host, .. } | .Create { host, .. } => host.clone()
+        .Read { at } | .Older { at, .. } | .Act { at, .. } => at.host.clone()
+        .SignIn { login, .. } => login.host.clone()
+    }
+}
+
+pub fn World.issue_failed(mut w: World, j: IssueJob, f: ForgeFault) needs { Change } {
+    let ws = j.workspace.clone()
+    let why = f.text()
+    let locked = f is .Locked(_)
+    let host = host_of_issue_job(j)
+    // Everything else that asks this place waits too, and longer each time.
+    if w.forge_rests(ws, host).is_none() {
+        match f {
+            .Limited { until, .. } => w.rest_forge(ws, host, until, why)
+            .Away(_) => if !(j.work is .SignIn { .. }) { w.rest_forge(ws, host, 0, why) }
+            _ => {}
+        }
+    }
+    // A sign-in to Linear or Jira that stopped working says so in Settings.
+    if locked && !(j.work is .SignIn { .. }) {
+        for l in w.tracker_logins_in(ws) { if l.host == host && l.problem.is_empty() { let _ = w.tracker_logins.edit(l.id, { mut y => y.problem = why.clone() }) } }
+        w.touch("trackers:$ws")
+    }
+    match j.work {
+        .List { host, scope, ask, .. } => {
+            let key = issue_list_key(ws, host, scope, ask)
+            let old = w.issuing.lists.remove(key) ?? IssueListed { host: host.clone(), scope: scope.clone(), ask: IssueAsk { more: "", ..ask.clone() } }
+            old.at = now()
+            old.error = why.clone()
+            old.locked = locked
+            w.issuing.lists.insert(key, move old)
+            w.touch_issue_lists(ws)
+        }
+        .Read { at } => w.edit_issue_seen(ws, at) { mut s =>
+            s.error = why.clone()
+            s.locked = locked
+            // The last good answer stays, and nobody asks again at once.
+            if s.heard == 0 { s.heard = 1 }
+        }
+        .Starts { host, scope } => {
+            w.issuing.starts.insert(issue_place_key(ws, host, scope), IssueTemplates {})
+            w.touch_open("issue-new:$ws:")
+        }
+        .Act { at, .. } => {
+            // What the page showed ahead of the tracker is not true.
+            let _ = w.issue_want(IssueJob { workspace: ws.clone(), work: .Read { at: at.clone() } })
+        }
+        _ => {}
+    }
+    if !j.user.is_empty() { w.forge_say(j.user, j.form, false, why) }
+    if !j.call.is_empty() { w.finish_pull_call(j.call, j.turn, false, why) }
+}
