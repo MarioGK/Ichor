@@ -15,7 +15,7 @@ priv fn forge_log_box(mut h: http.HtmlBuf, s: PullSeen, c: PullCheck) {
     kit.close(mut h, "details")
 }
 
-priv fn World.want_forge_log(mut w: World, ws: str, at: PullRef, key: str) -> Reply needs { std.sys.Clock } {
+pub fn World.want_forge_log(mut w: World, ws: str, at: PullRef, key: str) -> Reply needs { std.sys.Clock } {
     let .Some(s) = w.pull_seen(ws, at) else { return .Missing }
     if s.kind != .TanStack { return .Missing }
     for c in s.checks {
@@ -26,10 +26,11 @@ priv fn World.want_forge_log(mut w: World, ws: str, at: PullRef, key: str) -> Re
     .Missing
 }
 
-priv fn World.forge_log_heard(mut w: World, ws: str, at: PullRef, key: str, text: str) {
+pub fn World.forge_log_heard(mut w: World, ws: str, at: PullRef, key: str, text: str) {
+    let .Some(seen) = w.pull_seen(ws, at) else { return }
+    if !seen.checks.any({ c => forge_log_key(seen, c) == key }) { return }
     let lines = if text.is_empty() { "No output yet." } else { short(w.without_keys(text), 64_000) }
     w.edit_seen(ws, at) { mut s =>
-        if !s.checks.any({ c => forge_log_key(s, c) == key }) { return }
         if s.logs.len() >= 8 && !s.logs.contains(key) { s.logs.clear() }
         s.logs.insert(key.clone(), lines.clone())
     }

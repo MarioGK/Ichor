@@ -144,7 +144,8 @@ priv const REST_MOST_MS: u64 = 900_000
 /// Retry-After accepts both seconds from now and an HTTP date. Reset headers count from the epoch.
 priv fn forge_retry_at(value: str, start: u64) -> u64 {
     if value.is_empty() { return 0 }
-    if (try std.num.parse_u64(value.trim())) is .Ok(seconds) {
+    let numeric: Option<u64> = try std.num.parse_u64(value.trim())
+    if numeric is .Some(seconds) {
         if seconds == 0 || seconds > (9_007_199_254_740_991 - start) / 1000 { return 0 }
         return start + seconds * 1000
     }

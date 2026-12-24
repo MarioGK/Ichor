@@ -4,19 +4,19 @@ namespace brain
 /// Azure needs an organization even for the short project/repository form.
 priv const AZURE_ORG: str = "forge.azure.organization"
 
-priv fn World.azure_repo_name(w: World, workspace: str, host: str, name: str) -> str {
+pub fn World.azure_repo_name(w: World, workspace: str, host: str, name: str) -> str {
     if host != "dev.azure.com" || name.split("/").len() != 2 { return name.clone() }
     let org = w.pref(.Workspace(workspace.clone()), AZURE_ORG)
     if org.is_empty() { name.clone() } else { "$org/$name" }
 }
 
-priv fn World.azure_org_form(w: World, mut h: http.HtmlBuf, workspace: str) {
+pub fn World.azure_org_form(w: World, mut h: http.HtmlBuf, workspace: str) {
     kit.form_open(mut h, "azure-org", "/settings/source/azure-org")
     kit.input(mut h, "azure-org", kit.Field { name: "organization", label: "Azure DevOps organization", value: w.pref(.Workspace(workspace.clone()), AZURE_ORG), hint: "Used for project/repository when cloning or publishing. Leave empty to enter organization/project/repository each time." })
     kit.form_end(mut h, "azure-org", "Save organization")
 }
 
-priv fn World.azure_org_act(mut w: World, q: Req) -> Reply needs { Change } {
+pub fn World.azure_org_act(mut w: World, q: Req) -> Reply needs { Change } {
     let name = q.field("organization").trim()
     if name.len() > 50 || name.starts_with("-") || name.ends_with("-") { return .Wrong { form: "azure-org", message: "Enter the organization name from dev.azure.com." } }
     for c in name.chars() {
