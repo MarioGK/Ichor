@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import type { Leader, Quest } from "../types.ts"
 import mark from "./brand/icon.svg"
 import { frames, frameStyle, type FrameKind } from "./frames.ts"
+import { Markdown } from "./markdown.tsx"
 import { sigil, sigils, vacant } from "./sigils.ts"
 
 export { mark }
@@ -79,6 +80,15 @@ export function Sure({ children, ask, onYes, className }: { children: ReactNode;
   const [armed, arm] = useState(false)
   useEffect(() => { if (!armed) return; const t = setTimeout(() => arm(false), 4000); return () => clearTimeout(t) }, [armed])
   return <button type="button" className={className} data-armed={armed || undefined} onClick={() => { if (armed) onYes(); arm(!armed) }}>{armed ? ask : children}</button>
+}
+
+export function Known({ title, empty, items, forget }: { title?: string; empty: string; items: { id: string; name?: string; text: string; note?: string }[]; forget: (id: string) => void }) {
+  const list = !items.length ? <p><small>{empty}</small></p>
+    : <ul className="known">{items.map(x => <li key={x.id}>
+      <div>{x.name && <b>{x.name}</b>}<Markdown text={x.text} />{x.note && <small>{x.note}</small>}</div>
+      <Sure className="quiet" ask="Forget it?" onYes={() => forget(x.id)}>Forget</Sure>
+    </li>)}</ul>
+  return title ? <details className="known"><summary>{title} <span>{items.length}</span></summary>{list}</details> : list
 }
 
 /** A field that saves when somebody leaves it or presses Enter, and takes what others change meanwhile. */

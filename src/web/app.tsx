@@ -13,17 +13,18 @@ import { go, Icon, mark, needs, useRoute, type Route } from "./ui.tsx"
 /** The chat that shows: the one in the address, else the last one, else the first. */
 function chosen(live: State, route: Route) {
   const guest = live.me?.role === "guest"
+  const explicit = route.at === "w" || route.at === "r"
   let at = route.at, id = route.id
-  if (at !== "w" && at !== "r") {
+  if (!explicit) {
     let last = ""
     try { last = localStorage.getItem("last") ?? "" } catch {}
     ;[at = "home", id = ""] = last.split("/") as [Route["at"]?, string?]
   }
-  const project = !guest && at === "w" ? live.project.find(p => p.id === id) : undefined
-  const room = at === "r" ? live.room.find(r => r.id === id) : undefined
+  const project = !guest && at === "w" ? live.project.find(p => p.id === id && (explicit || !p.archived)) : undefined
+  const room = at === "r" ? live.room.find(r => r.id === id && (explicit || !r.archived)) : undefined
   if (project || room) return { project, room }
-  const first = guest ? undefined : [...live.project].sort((a, b) => a.name.localeCompare(b.name))[0]
-  return { project: first, room: first ? undefined : [...live.room].sort((a, b) => a.name.localeCompare(b.name))[0] }
+  const first = guest ? undefined : live.project.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))[0]
+  return { project: first, room: first ? undefined : live.room.filter(r => !r.archived).sort((a, b) => a.name.localeCompare(b.name))[0] }
 }
 
 function App() {
@@ -31,15 +32,21 @@ function App() {
   const guest = live.me?.role === "guest"
   const { project, room } = chosen(live, route)
   const id = room?.id ?? project?.id
-  const asks = guest ? 0 : live.quest.filter(needs).length
+  const archivedProjects = new Set(live.project.filter(p => p.archived).map(p => p.id))
+  const archivedRooms = new Set(live.room.filter(r => r.archived).map(r => r.id))
+  const asks = guest ? 0 : live.quest.filter(q => needs(q) && !archivedProjects.has(q.project) && (!q.room || !archivedRooms.has(q.room))).length
 
   useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
-  useEffect(() => { if ((route.at === "w" || route.at === "r") && route.id === id) try { localStorage.setItem("last", `${route.at}/${id}`) } catch {} }, [route, id])
+  useEffect(() => {
+    if ((route.at === "w" && project && !project.archived && route.id === id) || (route.at === "r" && room && !room.archived && route.id === id)) {
+      try { localStorage.setItem("last", `${route.at}/${id}`) } catch {}
+    }
+  }, [route, id, project?.archived, room?.archived])
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       // Alt and a number opens a workspace, Escape leaves what lies over the chat.
       if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
-        const p = [...live.project].sort((a, b) => a.name.localeCompare(b.name))[Number(e.code.slice(5)) - 1]
+        const p = live.project.filter(x => !x.archived).sort((a, b) => a.name.localeCompare(b.name))[Number(e.code.slice(5)) - 1]
         if (p) { e.preventDefault(); go(`w/${p.id}`) }
       } else if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element).closest?.("input, textarea, select")) {
         if (route.view && route.view !== "chat") go(`${route.at}/${route.id}`)

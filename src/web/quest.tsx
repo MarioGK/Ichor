@@ -14,15 +14,17 @@ function Since({ run }: { run: Run }) { const now = useNow(); return <>{span((ru
 function Age({ q }: { q: Quest }) { const now = useNow(); return q.at ? <small className="age">{span((q.ended ?? now) - q.at)}</small> : null }
 
 /** `full` is the card on the board. In the chat it is short and leads there. */
-export function QuestCard({ q, full, open }: { q: Quest; full?: boolean; open?: boolean }) {
+export function QuestCard({ q, full, open, archived }: { q: Quest; full?: boolean; open?: boolean; archived?: boolean }) {
   const live = useLive()
   const owner = live.me?.role !== "guest"
+  const locked = !!archived || !!live.project.find(p => p.id === q.project)?.archived
   const tasks = tasksOf(live.task, q), hero = live.leader.find(l => l.id === q.hero)
+  const summary = q.state === "delivered" ? q.built : q.plan?.summary
   const card = useRef<HTMLElement>(null)
   const [more, setMore] = useState(!!open)
   useEffect(() => { if (!open || !full) return; setMore(true); card.current?.scrollIntoView({ block: "nearest" }) }, [open, full])
   const board = `w/${q.project}/board/${q.id}`
-  return <article ref={card} className="quest" data-state={q.state} data-needs={(owner && needs(q)) || undefined} data-full={full || undefined}>
+  return <article ref={card} className="quest" data-state={q.state} data-needs={(owner && !locked && needs(q)) || undefined} data-full={full || undefined}>
     <header>
       {owner && <Face leader={hero} size={full ? 44 : 34} />}
       <div>
@@ -32,14 +34,14 @@ export function QuestCard({ q, full, open }: { q: Quest; full?: boolean; open?: 
     </header>
     <div className="line"><State q={q} guest={!owner} /><Age q={q} /></div>
     {q.why && !over(q) && <p className="why">{q.why}</p>}
-    {full && q.plan?.summary && <Markdown text={q.plan.summary} />}
+    {full && summary && <Markdown text={summary} />}
     {tasks.length > 0 && <Way tasks={tasks} state={q.state} />}
     {full && <Party q={q} tasks={tasks} hero={hero} />}
     {full && q.state === "asking" && q.plan && <>
       <List title="Taken for granted" items={q.plan.assumed} />
       <List title="What can go wrong" items={q.plan.risks} />
     </>}
-    {owner && <Orders q={q} full={full} />}
+    {owner && !locked && <Orders q={q} full={full} />}
     {full ? owner && <Details q={q} tasks={tasks} open={more} set={setMore} />
       : owner && <button className="quiet open" onClick={() => go(board)}>Open on the quest board</button>}
   </article>
@@ -97,6 +99,7 @@ function Details({ q, tasks, open, set }: { q: Quest; tasks: Task[]; open: boole
     <button className="quiet fold" aria-expanded={open} onClick={() => set(!open)}><Icon name="down" size={14} />Details{tasks.length ? `, ${done} of ${tasks.length} tasks done` : ""}{q.round > 1 ? `, judge round ${q.round}` : ""}</button>
     {open && <div>
       <h4>Goal</h4><Markdown text={q.goal} />
+      {q.state === "delivered" && q.plan?.summary && <><h4>Plan</h4><Markdown text={q.plan.summary} /></>}
       {!!q.words?.length && <><h4>Your words</h4>{q.words.map((w, i) => <blockquote key={i}>{w}</blockquote>)}</>}
       {tasks.length > 0 && <><h4>Tasks</h4><ol className="tasks">{tasks.map(t => <li key={t.id} data-task={t.state}>
         <b>{t.n}. {t.title}</b>

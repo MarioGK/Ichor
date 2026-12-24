@@ -1,19 +1,23 @@
 /** The quest board, the Leaders of the workspace and their tavern. */
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { levelOf } from "../level.ts"
-import type { Leader, Project, Quest, Room, Tavern } from "../types.ts"
+import type { Leader, Message, Project, Quest, Room, Tavern } from "../types.ts"
 import { order, useLive } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { QuestCard } from "./quest.tsx"
-import { busy, clock, day, Face, Field, go, Icon, mark, needs, over, Person, Sure } from "./ui.tsx"
+import { busy, clock, day, Face, Field, go, Icon, Known, mark, needs, over, Person, span, Sure, useNow } from "./ui.tsx"
 
 const tabs = [["board", "Quests"], ["leaders", "Leaders"], ["tavern", "Tavern"]] as const
 
 export function Board({ project, room, view, quest }: { project?: Project; room?: Room; view: string; quest: string }) {
   const live = useLive()
   const guest = live.me?.role === "guest"
+  const archived = !!(room ? room.archived : project?.archived)
   const tab = guest || room ? "board" : view === "leaders" || view === "tavern" ? view : "board"
   const base = room ? `r/${room.id}` : `w/${project!.id}`
+  const notes = live.message
+    .filter(m => m.from === "you" && m.note === "open" && (room ? m.room === room.id : m.project === project!.id))
+    .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
   const keys = (e: React.KeyboardEvent<HTMLElement>) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
     const next = tabs[(tabs.findIndex(t => t[0] === tab) + (e.key === "ArrowRight" ? 1 : 2)) % 3]![0]
@@ -28,13 +32,17 @@ export function Board({ project, room, view, quest }: { project?: Project; room?
       </nav>}
     </header>
     <div className="panel">
-      {tab === "board" ? <Quests quests={live.quest.filter(q => room ? q.room === room.id : q.project === project!.id)} chosen={quest} />
+      {archived && <div className="archived-bar" role="status">
+        <p>{room ? "This room is archived. Nothing runs." : "This workspace is archived. Nothing runs."}</p>
+        {!guest && <button className="go" onClick={() => order(room ? "room" : "project", { id: room ? room.id : project!.id, archived: false })}>Bring it back</button>}
+      </div>}
+      {tab === "board" ? <Quests quests={live.quest.filter(q => room ? q.room === room.id : q.project === project!.id)} notes={notes} inRoom={!!room} chosen={quest} archived={archived} />
         : tab === "leaders" ? <Leaders project={project!} /> : <TavernView project={project!} />}
     </div>
   </>
 }
 
-function Quests({ quests, chosen }: { quests: Quest[]; chosen: string }) {
+function Quests({ quests, notes, inRoom, chosen, archived }: { quests: Quest[]; notes: Message[]; inRoom: boolean; chosen: string; archived: boolean }) {
   const [all, setAll] = useState(false)
   const latest = (a: Quest, b: Quest) => (b.n ?? 0) - (a.n ?? 0)
   const delivered = quests.filter(q => q.state === "delivered").sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))
@@ -46,26 +54,66 @@ function Quests({ quests, chosen }: { quests: Quest[]; chosen: string }) {
     ["Stopped", quests.filter(q => q.state === "stopped").sort(latest).slice(0, all ? undefined : 2)],
   ]
   const hidden = delivered.length + quests.filter(q => q.state === "stopped").length - groups[3]![1].length - groups[4]![1].length
-  if (!quests.length) return <div className="nothing"><img src={mark} alt="" width={56} height={56} /><h3>The board is empty</h3><p>Write what you want in the chat. Each wish becomes a quest here.</p></div>
+  if (!quests.length && !notes.length) return <div className="nothing"><img src={mark} alt="" width={56} height={56} /><h3>The board is empty</h3><p>Write what you want in the chat. Each wish becomes a quest here.</p></div>
+  const group = ([title, list]: [string, Quest[]]) => list.length > 0 && <section key={title} aria-label={title}>
+    <h2>{title}<span>{title === "Delivered" ? delivered.length : list.length}</span></h2>
+    {list.map(q => <QuestCard key={q.id} q={q} full open={q.id === chosen} archived={archived} />)}
+  </section>
   return <>
-    {groups.map(([title, list]) => list.length > 0 && <section key={title} aria-label={title}>
-      <h2>{title}<span>{title === "Delivered" ? delivered.length : list.length}</span></h2>
-      {list.map(q => <QuestCard key={q.id} q={q} full open={q.id === chosen} />)}
-    </section>)}
+    {group(groups[0]!)}
+    {notes.length > 0 && <OpenNotes notes={notes} inRoom={inRoom} />}
+    {groups.slice(1).map(group)}
     {!all && hidden > 0 && <button className="quiet" onClick={() => setAll(true)}>Show {hidden} older</button>}
   </>
+}
+
+function OpenNotes({ notes, inRoom }: { notes: Message[]; inRoom: boolean }) {
+  const live = useLive(), now = useNow()
+  return <section aria-label="Open notes">
+    <h2>Open notes<span>{notes.length}</span></h2>
+    <ul className="open-notes">{notes.map(m => {
+      const proj = live.project.find(p => p.id === m.project)
+      const fromProject = live.project.find(p => p.id === m.by)
+      const user = live.user.find(u => u.id === m.by)
+      const who = fromProject ? `The God of ${fromProject.name}` : (!m.by || m.by === live.me?.id) ? "You" : user?.name ?? "Somebody"
+      const roomName = !inRoom && m.room ? live.room.find(r => r.id === m.room)?.name : undefined
+      const reading = !!proj?.reading?.includes(m.id)
+      const state = reading ? "reading" : m.state === "failed" ? "failed" : "waiting"
+      const label = reading ? "The God is reading" : m.state === "failed" ? "Not answered" : "Waits"
+      const to = m.room ? `r/${m.room}` : `w/${m.project}`
+      return <li key={m.id}>
+        <a className="open-note" href={`#${to}`} data-state={state}>
+          <header>
+            <b>{who}</b>
+            {roomName && <span className="room-tag">{roomName}</span>}
+            <small className="age">{span(Math.max(0, now - m.at))} ago</small>
+          </header>
+          <p className="open-note-text">{m.text.trim() || "Attached a file"}</p>
+          <small className="open-note-state" data-state={state}>{label}</small>
+        </a>
+      </li>
+    })}</ul>
+  </section>
 }
 
 function Leaders({ project }: { project: Project }) {
   const live = useLive()
   const team = live.leader.filter(l => l.project === project.id).sort((a, b) => b.level - a.level || b.xp - a.xp)
+  const active = team.filter(l => !l.archived)
+  const archived = team.filter(l => !!l.archived)
   if (!team.length) return <div className="nothing"><Face size={56} /><h3>No Leader yet</h3><p>The first quest of this workspace calls one. They stay, learn and grow.</p></div>
-  return <>{team.map(l => <LeaderCard key={l.id} l={l} quest={live.quest.find(q => q.id === l.quest && !over(q))} />)}</>
+  return <>
+    {active.map(l => <LeaderCard key={l.id} l={l} quest={live.quest.find(q => q.id === l.quest && !over(q))} />)}
+    {archived.length > 0 && <details className="archived-fold">
+      <summary>Archived Leaders <span>{archived.length}</span></summary>
+      {archived.map(l => <LeaderCard key={l.id} l={l} quest={live.quest.find(q => q.id === l.quest && !over(q))} />)}
+    </details>}
+  </>
 }
 
 function LeaderCard({ l, quest }: { l: Leader; quest?: Quest }) {
   const { level, have, need } = levelOf(l.xp)
-  return <article className="leader">
+  return <article className="leader" data-archived={!!l.archived || undefined}>
     <header>
       <Face leader={l} size={56} />
       <div>
@@ -76,21 +124,16 @@ function LeaderCard({ l, quest }: { l: Leader; quest?: Quest }) {
     </header>
     <div className="xp" role="progressbar" aria-label="To the next level" aria-valuenow={have} aria-valuemin={0} aria-valuemax={need}><i style={{ width: `${(have / need) * 100}%` }} /></div>
     <small>{need - have} points to level {level + 1}. A delivered quest gives 10, a hard one 16, a skill that works 5 and a memory that helps 3.</small>
-    <small>{l.delivered === 1 ? "1 quest delivered." : `${l.delivered} quests delivered.`} {quest ? <a href={`#w/${quest.project}/board/${quest.id}`}>Now on quest {quest.n}: {quest.title}</a> : "Free for the next one."}</small>
+    <small>{l.delivered === 1 ? "1 quest delivered." : `${l.delivered} quests delivered.`} {quest ? <a href={`#w/${quest.project}/board/${quest.id}`}>{l.archived ? `Finishes quest ${quest.n}: ${quest.title}` : `Now on quest ${quest.n}: ${quest.title}`}</a> : l.archived ? "Archived." : "Free for the next one."}</small>
     <Known title="Memory" empty="Nothing learned yet." items={l.memory.map(m => ({ id: m.id, text: m.text, note: m.from }))} forget={id => order("leader.forget", { id: l.id, memory: id })} />
     <Known title="Skills" empty="No skill yet." items={l.skills.map(s => ({ id: s.id, name: s.name, text: s.text, note: s.tried ? `worked ${s.tried} ${s.tried === 1 ? "time" : "times"}` : "not tried yet" }))} forget={id => order("leader.forget", { id: l.id, skill: id })} />
+    <div className="leader-archive">
+      <small>{l.archived ? "Gets no new quest." : "Gets no new quest, and finishes the one it has."}</small>
+      {l.archived
+        ? <button onClick={() => order("leader", { id: l.id, archived: false })}>Bring back</button>
+        : <Sure className="quiet" ask="Archive this Leader?" onYes={() => order("leader", { id: l.id, archived: true })}>Archive</Sure>}
+    </div>
   </article>
-}
-
-function Known({ title, empty, items, forget }: { title: string; empty: string; items: { id: string; name?: string; text: string; note?: string }[]; forget: (id: string) => void }) {
-  return <details className="known">
-    <summary>{title} <span>{items.length}</span></summary>
-    {!items.length && <p><small>{empty}</small></p>}
-    <ul>{items.map(x => <li key={x.id}>
-      <div>{x.name && <b>{x.name}</b>}<Markdown text={x.text} />{x.note && <small>{x.note}</small>}</div>
-      <Sure className="quiet" ask="Forget it?" onYes={() => forget(x.id)}>Forget</Sure>
-    </li>)}</ul>
-  </details>
 }
 
 function TavernView({ project }: { project: Project }) {
@@ -116,10 +159,10 @@ function TavernView({ project }: { project: Project }) {
       </li> })}
     </ol>
     <div ref={end} />
-    <form className="stack" onSubmit={send}>
+    {!project.archived && <form className="stack" onSubmit={send}>
       <textarea value={text} rows={2} maxLength={1000} placeholder="Write to the Leaders" aria-label="Write into the tavern" onChange={e => write(e.target.value)}
         onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) send(e) }} />
       <button className="go" disabled={!text.trim()}>Write</button>
-    </form>
+    </form>}
   </div>
 }

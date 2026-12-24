@@ -360,3 +360,47 @@ aside { border-left: 1px solid var(--seam) }
 @media (pointer: coarse) {
   .outbox-actions button { min-height: 34px }
 }
+
+/* --- Open notes, archived spaces and God memory --- */
+
+.open-notes { display: grid; gap: 9px }
+.open-note { display: grid; gap: 5px; background: var(--plate); border: 1px solid var(--seam); border-radius: 14px; padding: 11px 13px; text-decoration: none; color: inherit; transition: border-color .15s }
+.open-note:hover { border-color: var(--seam-2) }
+.open-note[data-state=reading] { border-color: color-mix(in srgb, var(--blood) 65%, transparent) }
+.open-note[data-state=failed] { border-color: color-mix(in srgb, var(--bright) 60%, transparent) }
+.open-note > header { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap }
+.open-note > header b { font-size: 13.5px; font-weight: 650 }
+.open-note > header .age { margin-left: auto }
+.room-tag { font-size: 11.5px; color: var(--dim); background: var(--raise); border: 1px solid var(--seam); border-radius: 20px; padding: 0 8px; line-height: 1.6 }
+.open-note-text { font-size: 13.5px; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
+.open-note-state { display: inline-flex; align-items: center; gap: 6px; font-weight: 600 }
+.open-note-state[data-state=reading] { color: var(--bright) }
+.open-note-state[data-state=reading]::before { content: ""; width: 6px; height: 6px; background: var(--blood); rotate: 45deg; animation: beat 1.3s infinite }
+.open-note-state[data-state=waiting] { color: var(--ask) }
+.open-note-state[data-state=waiting]::before { content: ""; width: 6px; height: 6px; border: 1.5px solid var(--ask); rotate: 45deg }
+.open-note-state[data-state=failed] { color: var(--bright) }
+.open-note-state[data-state=failed]::before { content: "✕" }
+
+.archived-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: var(--plate); border: 1px solid color-mix(in srgb, var(--ask) 55%, transparent); border-radius: 14px; padding: 10px 14px; font-size: 14px }
+.archived-bar p { color: var(--text) }
+.chatpane > .archived-bar { flex: none; width: min(712px, calc(100% - 28px)); margin: 0 auto 14px }
+.panel > .archived-bar { margin-bottom: 14px }
+
+.leader[data-archived] { opacity: .82; border-style: dashed }
+.leader-archive { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--seam); padding-top: 8px; margin-top: 2px }
+.leader-archive button { font-size: 13px; min-height: 32px; padding: 3px 10px }
+.archived-fold { margin-top: 16px }
+.archived-fold > summary { cursor: pointer; font-size: 13px; color: var(--dim); min-height: 30px; padding: 4px 2px }
+.archived-fold > summary span { margin-left: 4px }
+.archived-fold > .leader { margin-top: 10px }
+
+.archive-list { display: grid; gap: 10px }
+.archive-list li { display: flex; align-items: center; gap: 11px; flex-wrap: wrap; border: 1px solid var(--seam); border-radius: 12px; padding: 9px 12px; background: var(--plate) }
+.archive-list li > span { display: grid; flex: 1; min-width: 120px }
+.archive-list li b { font-weight: 600 }
+.archive-list li .orders { margin-left: auto }
+.column section > ul.known li:first-child { border-top: 0; padding-top: 2px }
+
+@media (max-width: 759px) {
+  .chatpane > .archived-bar { width: calc(100% - 16px); margin-bottom: 8px }
+}
