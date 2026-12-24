@@ -6,6 +6,7 @@ import { godFailed, godStep } from "./god.ts"
 import { brief, delivered, heroFor, known, looksSecret, overlap, rested, speak, tavernFor } from "./leaders.ts"
 import { read } from "./media.ts"
 import * as prompts from "./prompts.ts"
+import { hide } from "./secret.ts"
 import { allowed, place, run, type Ran } from "./servers.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import * as t3 from "./t3.ts"
@@ -276,6 +277,8 @@ function late(q: Quest, had: number, r: Run, keep: (r: Run) => void) {
 export function add(quest: Quest, text: string, media?: string[]): Quest {
   const q = fresh(quest), p = q && get("project", q.project)
   if (!q || !p) return quest
+  text = hide(text).trim().slice(0, 20_000)
+  if (!text) return q
   if (q.state === "delivered" || q.state === "stopped" || q.state === "pushing")
     return post(p, { title: q.title, goal: `A follow-up to quest ${q.n} "${q.title}", which ${q.state === "pushing" ? "is on its way to the main branch" : `is ${q.state}`}: ${text}`, words: [text], media, room: q.room, by: q.by })
   const words = q.words?.includes(text) ? q.words : [...(q.words ?? []), text].slice(-30)
@@ -309,7 +312,7 @@ const added = (text: string) => ({ title: "Add what was asked for", brief: `This
 export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "again" | "change" | "say" | (string & {}), text = "") {
   const q = fresh(quest), p = q && get("project", q.project)
   if (!q || !p) return
-  text = text.trim().slice(0, 8_000)
+  text = hide(text).trim().slice(0, 8_000)
   const set = (change: Partial<Kept>) => save("quest", { ...q, ...change } as Kept)
   if (what === "go" && q.state === "asking") set({ state: "working", why: undefined })
   else if (what === "push" && q.state === "push?") set({ state: "pushing", why: undefined })
