@@ -11,10 +11,9 @@ pub fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/b?new=1")?
     b.fill("bot-new.name", "Harbormaster")?
     b.fill("bot-new.purpose", "Post work promptly. Use $model for all Party roles and scratch worktrees unless asked otherwise.")?
-    if b.value("bot-new.model")? != model { b.choose("bot-new.model", model)? }
-    if b.value("bot-new.model")? != model { fail Fault.Wrong("The approved God model is unavailable.") }
     b.click_for("bot-new.save", .Page("/t/"))?
     queue_quiet(mut b)?
+    b.wait_for("the God uses the approved workspace model", "document.querySelector('[data-model=\"$model\"]')")?
     let words = "Create beacon.txt containing NORTH in a scratch worktree and verify it with cat. One small task, start now."
     b.fill("composer.text", words)?
     b.click_for("composer.send", .Sends("/say"))?

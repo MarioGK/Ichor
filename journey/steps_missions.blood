@@ -347,11 +347,11 @@ priv fn await_text(mut b: Browser, text: str, within: str) needs { Drive } fails
 
 /// Makes a bot and lets it start a mission. Returns the addresses of the conversation and of the mission.
 priv fn bot_starts_mission(mut b: Browser, claude: str, codex: str) -> (str, str) needs { Drive } fails { Fault } {
+    prepare_model(mut b, "claude/$claude")?
     b.click_for("side.bots", .Page("/b"))?
     b.click_for("bots.new", .Text("What it takes care of."))?
     b.fill("bot-new.name", "Fern")?
     b.fill("bot-new.purpose", "Knows which fruit people like.")?
-    b.choose("bot-new.model", "claude/$claude")?
     b.click_for("bot-new.save", .Page("/t/th_"))?
     // Its introduction is a matter of another part.
     b.click_for("thread.stop", .Sends("/stop"))?
