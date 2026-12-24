@@ -239,7 +239,10 @@ pub fn World.choose_for_last(mut w: World, thread: str, model: str, effort: str)
 pub fn World.draw_session_note(w: World, thread: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "session-note"), ("class", "session-note")])
-    if w.threads.rows.get_cloned(thread) is .Some(t) { w.draw_place_notes(mut h, t) }
+    if w.threads.rows.get_cloned(thread) is .Some(t) {
+        w.draw_composer_notes(mut h, t)
+        w.draw_place_notes(mut h, t)
+    }
     kit.end(mut h)
     h.finish()
 }

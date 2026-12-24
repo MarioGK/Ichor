@@ -289,6 +289,7 @@ pub fn World.accounts_answer(mut w: World, part: str, answer: Answer) needs { Ch
 
 /// Once a second: models that no server could tell before.
 pub fn World.tick_accounts(mut w: World) needs { Change } {
+    w.tick_composer_notes()
     if now() / 1000 % 15 != 0 { return }
     // No hello arrives when an agent disappears. Refresh its last known state once the heartbeat expires.
     let at = now()

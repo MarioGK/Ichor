@@ -281,6 +281,7 @@ priv fn World.offer_skills(mut w: World, who: Asking, term: str, way: str) -> Of
 /// a thread that exists.
 pub fn slash_commands() -> Vec<(str, str, str, bool, bool)> {
     [
+        ("restart", "reload/slate", "Start the agent anew with this conversation: new skills, tools and sign-ins count", false, true),
         ("secret", "key/green", "Add a secret. The message only has its name", true, false),
         ("model", "spark/ichor", "Choose the model and thinking level of the God", true, true),
         ("clear", "undo/slate", "Start a new session: the model forgets what is above", false, true),

@@ -68,6 +68,10 @@
     goal.focus()
   }
   ichor.slash.soul = (form, bot) => ichor.visit(`/b/${bot}/edit/SOUL.md`)
+  ichor.slash.restart = async form => {
+    const answer = await post(`/t/${form.dataset.thread}/restart`, {}).catch(() => null)
+    await ichor.composer.apply(answer)
+  }
   ichor.slash.fleet = () => ichor.visit('/settings/servers')
   addEventListener('ichor-sent', ({ detail: { form } }) => { for (const name of ['fresh', 'aside']) { form.elements[name].value = ''; ichor.unnote(name) } })
 

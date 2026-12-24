@@ -54,7 +54,8 @@ ichor-editor .lang:hover { background: var(--active); color: var(--text); }
 .sent-file { display: inline-flex; max-width: 100%; }
 
 #composer-notes { display: grid; gap: 4px; }
-#composer-notes:not(:empty) { margin-bottom: 4px; }
+#composer-notes:has(.cnote:not([hidden]), .line, .context-line) { margin-bottom: 4px; }
+.cnote[hidden] { display: none; } .cnote b { font-weight: 600; } .cnote-text { margin-inline-start: 8px; color: var(--muted); }
 .cnote { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; min-height: 34px; padding: 3px 4px 3px 11px; border-radius: 9px; background: var(--raised); font-size: 13px; }
 .cnote.bad { color: var(--bad); } .cnote.ask { color: var(--ask); }
 .cnote > .grow { flex: 1 1 180px; } .cnote .btn { height: 28px; } .cnote .btn.icon { width: 28px; }

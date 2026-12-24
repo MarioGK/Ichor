@@ -150,6 +150,8 @@ pub struct World {
     pub born: u64 = 0,
     pub sent: u64 = 0,
     pub sent_to: Map<str, u64> = Map.new(),
+    /// The notices at the composer of each open thread, as they were drawn last. See `composer_notes.blood`.
+    pub notes_drawn: Map<str, str> = Map.new(),
     /// Where people reach this Ichor. No browser of a thread may open it.
     pub origin: str = "",
     pub network: NetworkAccess = NetworkAccess {},

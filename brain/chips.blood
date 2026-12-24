@@ -60,7 +60,7 @@ pub fn chips_in(text: str) -> Vec<ChipSpot> {
     let at: u64 = 0
     loop {
         let mid = text.find_from("](ichor:", at) catch { NotFound => break }
-        at = mid + 6
+        at = mid + "](ichor:".len()
         let end = text.find_from(")", at) catch { NotFound => break }
         let from = mid
         while from > 0 && mid - from <= CHIP_LABEL * 4 && text.byte(from) != '[' && text.byte(from) != '\n' { from -= 1 }

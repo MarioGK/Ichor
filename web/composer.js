@@ -347,6 +347,14 @@
     return row
   }
   ichor.unnote = id => composer()?.querySelector(`#composer-notes [data-note="${CSS.escape(id)}"]`)?.remove()
+  // The brain draws notices too and takes them away when they are over. Until then a dismissed one stays out of sight.
+  const hidden = new Set()
+  ichor.hideNote = el => { hidden.add(el.closest('[data-note]').dataset.note); quiet() }
+  function quiet() {
+    const all = [...document.querySelectorAll('#session-note [data-note]')]
+    for (const n of all) if (hidden.has(n.dataset.note) && !n.hidden) n.hidden = true
+    for (const key of hidden) if (!all.some(n => n.dataset.note === key)) hidden.delete(key)
+  }
 
   // --- Sending ---
 
@@ -627,7 +635,17 @@
     for (const id of gone) ichor.lost.add(id)
     if (gone.length) area.repaint?.()
   }
-  ichor.composer = { form: composer, field, records, recordsOf, takeRecords, say, kept, keep, post, ready, entersSend, put, plain, fine, queue: form => send(form, null, true) }
+  ichor.composer = { apply, form: composer, field, records, recordsOf, takeRecords, say, kept, keep, post, ready, entersSend, put, plain, fine, queue: form => send(form, null, true) }
   start(byId('main'), [])
   ichor.features.main.push(start)
+  const notes = (root, later) => {
+    const box = root?.querySelector('#session-note')
+    if (!box) return
+    const watch = new MutationObserver(quiet)
+    watch.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] })
+    later.push(() => watch.disconnect())
+    quiet()
+  }
+  notes(byId('main'), [])
+  ichor.features.main.push(notes)
 }
