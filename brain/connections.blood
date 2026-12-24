@@ -145,7 +145,7 @@ pub fn World.connection_entries(w: World, by: Caller) -> Vec<str> {
 /// A call to a tool of a server. Nothing waits here: the brain makes the call in the background, or the agent does it.
 pub fn World.call_connection(mut w: World, by: Caller, label: str, input: str) -> wire.Called needs { Change } {
     for c in w.connections_for(by.thread) {
-        if !label.starts_with("${c.name}__") || c.checked == 0 { continue }
+        if !label.starts_with("${wire.tool_prefix(c.name)}__") || c.checked == 0 { continue }
         for t in c.tools {
             if t.off || !t.ui.model || wire.tool_label(c.name, t.name) != label { continue }
             if input.len() > 1_000_000 { return wire.Called { text: "The arguments are larger than 1 MB.", failed: true } }
@@ -919,7 +919,7 @@ pub fn World.tools_as_text(w: World, by: Caller) -> str {
         any = true
         let on: u64 = 0
         for x in c.tools { if !x.off { on += 1 } }
-        let state = if !c.proposed.is_empty() { "proposed, waits for a person" } else if c.off { "switched off" } else if !w.mcp_enabled(t, c.id, reaches(t, c.workspace, c.wide, c.rules)) { "not for this conversation" } else if c.locked { "a person has to sign in" } else if on == 0 { "no tools" } else { "you have its $on tools, named ${c.name}__…" }
+        let state = if !c.proposed.is_empty() { "proposed, waits for a person" } else if !w.mcp_enabled(t, c.id, !c.off && reaches(t, c.workspace, c.wide, c.rules)) { if c.off { "switched off" } else { "not for this conversation" } } else if c.locked { "a person has to sign in" } else if on == 0 { "no tools" } else { "you have its $on tools, named ${wire.tool_prefix(c.name)}__…" }
         out.push("\n- ${c.name} (${if c.kind == .Address { host_of_url(c.url) } else { c.command.clone() }}): $state")
     }
     if !any { out.push("\nNone.") }

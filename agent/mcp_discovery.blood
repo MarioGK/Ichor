@@ -23,9 +23,9 @@ pub fn mcp_google_rules(mut turn: wire.Turn) needs { std.sys.Fs, std.sys.Env } {
     let home = std.sys.Env.var_non_empty("HOME") ?? return
     for name in ["AGENTS.md", "GEMINI.md"] {
         let path = "$home/.gemini/$name"
-        let st = std.sys.Fs.lstat(path) catch { _ => continue }
+        let st = std.sys.Fs.lstat(path) ?? continue
         if st.kind != .File || st.len > 64_000 { continue }
-        let text = std.sys.Fs.read_text(path) catch { _ => continue }
+        let text = std.sys.Fs.read_text(path) ?? continue
         turn.system.push("\n\nGlobal Antigravity instructions ($name):\n$text\n")
     }
 }

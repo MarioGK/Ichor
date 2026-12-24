@@ -24,7 +24,44 @@ pub struct McpReadSkill { @kit.Args(required: true) pub name: str = "", pub offs
 pub struct McpSaveSkill {
     @kit.Args(required: true) pub name: str = "",
     @kit.Args(required: true) pub description: str = "",
-    @kit.Args(required: true) pub instructions: str = "",
+    pub instructions: str = "",
+    @kit.Args(about: "Instead of retyping instructions, use this numbered fenced code block from the person's current message, starting at 1.") pub source_block: u64 = 0,
+}
+
+/// Let a model quote a long task or document exactly, without generating it a second time.
+pub fn World.mcp_words(w: World, by: Caller, text: str, block: u64) -> Result<str, str> {
+    if block == 0 { return .Ok(text.clone()) }
+    if !text.is_empty() { return .Err("Give either text or a source block.") }
+    let no: Result<str, str> = .Err("Choose a complete fenced code block from the person's current message.")
+    let .Some(turn) = w.turns.find(by.turn) else { return no }
+    let .Some(i) = w.items.find(turn.prompt) else { return no }
+    if i.thread != by.thread.id || i.author != .Person { return no }
+    let n: u64 = 0
+    let inside = false
+    let lines: Vec<str> = []
+    for line in i.text.lines() {
+        if !inside && line.starts_with("```") { n += 1; inside = true; continue }
+        if inside && line.trim() == "```" {
+            if n == block { return .Ok(w.mask(std.text.join(lines, "\n"))) }
+            inside = false
+        } else if inside && n == block { lines.push(line.clone()) }
+    }
+    no
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "add_bot_rule", about: "Save a standing instruction for your bot and its agents when the person asks. To read or change your own guidance use read_file and write_file on SOUL.md.")
+pub struct McpBotRule { @kit.Args(required: true) pub text: str = "" }
+
+pub fn World.mcp_rule(mut w: World, by: Caller, a: McpBotRule) -> Result<str, str> needs { Change } {
+    let .Some(turn) = w.turns.find(by.turn) else { return .Err("No current turn.") }
+    let .Some(i) = w.items.find(turn.prompt) else { return .Err("No current message.") }
+    if i.author != .Person || w.person_of(turn.tool_session) != .Some(i.from.clone()) { return .Err("Only a person can ask for a standing rule.") }
+    let text = one_line(a.text).trim()
+    if text.len() > RULE_MOST { return .Err("A rule has at most $RULE_MOST characters.") }
+    let .Some(f) = rule_made("", text) else { return .Err("Write a whole sentence.") }
+    let (_, fresh) = w.add_rule(by.thread.bot, f, "bot", by.thread.id)
+    .Ok(if fresh { "Saved a standing rule: ${f.text}" } else { "This rule is there already." })
 }
 
 pub fn World.mcp_read_skill(w: World, by: Caller, a: McpReadSkill) -> Result<str, str> {
@@ -50,15 +87,16 @@ pub fn World.mcp_read_skill(w: World, by: Caller, a: McpReadSkill) -> Result<str
 }
 
 pub fn World.mcp_save_skill(mut w: World, by: Caller, a: McpSaveSkill) -> Result<str, str> needs { Change } {
-    if !wire.is_plain_name(a.name, 64) || a.description.trim().is_empty() || a.instructions.trim().is_empty() { return .Err("Give a skill name, description and instructions.") }
+    let instructions = w.mcp_words(by, a.instructions, a.source_block)?
+    if !wire.is_plain_name(a.name, 64) || a.description.trim().is_empty() || instructions.trim().is_empty() { return .Err("Give a skill name, description and instructions.") }
     let n: u64 = 0
-    for _ in a.instructions.chars() { n += 1 }
+    for _ in instructions.chars() { n += 1 }
     if n > 32_000 { return .Err("Use at most 32,000 characters.") }
     if w.too_many_proposals(by.thread.bot) { return .Err("A person has to decide about the open proposals first.") }
     let f = SkillFetch { workspace: by.thread.workspace.clone(), thread: by.thread.id.clone(), why: short(one_line(a.description), 500) }
-    let text = "---\nname: ${a.name}\ndescription: ${std.json.encode(one_line(a.description))}\n---\n\n${a.instructions}"
+    let text = "---\nname: ${a.name}\ndescription: ${std.json.encode(one_line(a.description))}\n---\n\n$instructions"
     w.take_skill(f, wire.SkillPack { files: [text_file("SKILL.md", text, false)] })?
-    .Ok("Saved for a person to review. It will be available after approval.")
+    .Ok("Saved $n characters for a person to review. It will be available after approval.")
 }
 
 pub fn World.mcp_workspace(mut w: World, by: Caller, a: McpWorkspace) -> Result<str, str> needs { Change } {

@@ -16,9 +16,10 @@ pub struct ListModels {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "delegate_task", about: "Gives a part of the work to a subagent, which runs beside you in a thread of its own. It sees only the task. Its result arrives here as a message, so go on with something else or end your turn. For several parts call this several times. If the person named a model for it, use that one.")
+@kit.Args(tool: "delegate_task", about: "Gives work to a subagent in a thread of its own. A bot also shares its recent conversation in the same project. The result arrives as a message. Call several times for parallel tasks. If the person named a model, use it.")
 pub struct DelegateTask {
-    @kit.Args(about: "The whole task: goal, context, limits, and what the result must have. The subagent sees nothing of this conversation.", required: true) pub task: str = "",
+    @kit.Args(about: "The whole task: goal, context, limits and expected result. At most 8,000 characters for a bot.") pub task: str = "",
+    @kit.Args(about: "Instead of retyping a task, use this numbered fenced code block from the person's current message, starting at 1.") pub source_block: u64 = 0,
     @kit.Args(about: "A short title, at most six words") pub title: str = "",
     @kit.Args(about: "provider/model, as list_models gives it. Leave it out for your own model.") pub model: str = "",
     @kit.Args(about: "A level of effort that the model takes") pub effort: str = "",
@@ -180,9 +181,10 @@ pub fn World.wait_result(mut w: World, by: Caller, id: str) -> Option<wire.Calle
 }
 
 priv fn World.delegate_task(mut w: World, by: Caller, a: DelegateTask) -> Result<str, str> needs { Change } {
+    let task = w.mcp_words(by, a.task, a.source_block)?
     if !by.thread.bot.is_empty() {
         let length: u64 = 0
-        for _ in a.task.chars() { length += 1 }
+        for _ in task.chars() { length += 1 }
         if length > 8000 { return .Err("Give the worker a task up to 8,000 characters.") }
     }
     let project = if a.project.trim().is_empty() { "" } else { w.project_named(by.thread, a.project)? }
@@ -195,7 +197,7 @@ priv fn World.delegate_task(mut w: World, by: Caller, a: DelegateTask) -> Result
         if !problem.is_empty() { return .Err(problem) }
     }
     let id = w.start_child(by.thread.id, .Bot, by.thread.id, ChildWork {
-        task: a.task.clone(), title: a.title.clone(), model: a.model.clone(), effort: a.effort.clone(), project, server: if a.server.trim().is_empty() { "" } else { w.server_named(by.thread, a.server)? }, own_folder: a.folder == "own" || a.folder == "worktree", together: a.together, shape: a.schema.trim().clone(),
+        task, title: a.title.clone(), model: a.model.clone(), effort: a.effort.clone(), project, server: if a.server.trim().is_empty() { "" } else { w.server_named(by.thread, a.server)? }, own_folder: a.folder == "own" || a.folder == "worktree", together: a.together, shape: a.schema.trim().clone(),
         mode: a.mode.clone(), plan: a.plan,
         role: a.role.clone(), committed: a.folder == "worktree",
     })?

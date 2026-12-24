@@ -161,10 +161,13 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     if what == "skill" { return w.skill_download(by, http.Form.get_cloned(query, "id") ?? "") }
     let call = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }
     if call.name == "tool_call" {
-        let .Ok(a) = read_args<McpInvoke>(call.args) else { return http.Response.json(200, wire.Called { text: "Give the tool name and JSON arguments.", failed: true }) }
-        if !(std.json.Value.parse(a.arguments) ?? .Null).is_object() { return http.Response.json(200, wire.Called { text: "Arguments must be a JSON object.", failed: true }) }
-        call.name = a.name.clone()
-        call.args = a.arguments.clone()
+        // Some ACP clients decode the JSON argument string before handing the request to MCP.
+        let wrapper = std.json.Value.parse(call.args) ?? .Null
+        let args = wrapper.get("arguments") ?? (std.json.Value.parse("{}") ?? .Null)
+        let parsed = if args.is_object() { args.clone() } else { std.json.Value.parse(args.as_str() ?? "") ?? .Null }
+        call.name = jtext(wrapper, "name")
+        if call.name.is_empty() || !parsed.is_object() { return http.Response.json(200, wire.Called { text: "Give name and arguments, e.g. {\"name\":\"list_projects\",\"arguments\":\"{}\"}.", failed: true }) }
+        call.args = parsed.encode()
     }
     // Check the actual tool after unwrapping a search result, including stale lists and guessed names.
     if call.name != "t3_tool_search" && !w.tools_for(by).any({ entry => tool_name(entry) == call.name }) && !w.extra_tools(by).any({ entry => tool_name(entry) == call.name }) {

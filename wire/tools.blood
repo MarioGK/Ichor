@@ -73,20 +73,30 @@ pub const SKILL_BYTES: u64 = 2_000_000
 
 // --- Names ---
 
-/// The name under which a model sees a tool of an MCP server. The name of a server has no `_`, so two servers never
-/// meet, and the tools of Noe have no `__`. Providers put their own words in front and allow 64 characters in all.
+/// Keep the separator unambiguous even in names with underscores, and leave space for the provider's prefix.
+pub fn tool_prefix(server: str) -> str {
+    if server.len() <= 40 && !server.contains("__") && !server.ends_with("_") { return server.clone() }
+    let sum = std.crypto.sha256(server)
+    let mark = std.bytes.Bytes.new()
+    for i in 0..6 { mark.push_hex(sum[i].to_u64(), 2, .Lower) }
+    let end = server.floor_char_boundary(std.num.min(server.len(), 27))
+    "${server[0..end].clone().replace("_", "-")}-${mark.to_str() ?? ""}"
+}
+
+/// The name under which a model sees a tool of an MCP server.
 pub fn tool_label(server: str, tool: str) -> str {
     let clean = std.bytes.Bytes.new()
     for i in 0..tool.len() { clean.push_byte(if is_name_byte(tool.byte(i)) { tool.byte(i) } else { '_' }) }
     let name = clean.to_str() ?? ""
-    let room: u64 = if server.len() < 40 { 48 - server.len() } else { 8 }
-    if name == tool && name.len() <= room { return "${server}__${name}" }
+    let prefix = tool_prefix(server)
+    let room: u64 = 48 - prefix.len()
+    if name == tool && name.len() <= room { return "${prefix}__${name}" }
     // What had to be changed gets a mark of its own, so that two names never become one.
     let sum = std.crypto.sha256(tool)
     let mark = std.bytes.Bytes.new()
     for i in 0..3 { mark.push_hex(sum[i].to_u64(), 2, .Lower) }
     let keep = std.num.min(name.len(), room - 7)
-    "${server}__${name[0..keep]}_${mark.to_str() ?? ""}"
+    "${prefix}__${name[0..keep]}_${mark.to_str() ?? ""}"
 }
 
 priv fn is_name_byte(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' }

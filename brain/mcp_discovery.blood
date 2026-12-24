@@ -133,8 +133,13 @@ pub fn World.mcp_inventory(w: World, mut h: http.HtmlBuf, workspace: str, skills
             if row.unsupported { kit.badge(mut h, .Ask, "SSE import unsupported") }
             kit.end(mut h)
             if (row.kind == "skill" || row.kind == "server") && row.name != "noe" {
-                let hidden = w.mcp_disabled(t, row.kind, host.id).contains(row.name)
-                kit.button(mut h, "mcp.hide", "${if hidden { "Enable" } else { "Disable" }} ${row.name}", "", .Ghost, .Post("/settings/tools/hide/${host.id}/${t.id}/$n"))
+                let key = "mcp.hide.$workspace.${row.kind}.${row.name}"
+                let machine = !w.pref(.Host(host.id.clone()), key).is_empty()
+                if t.id != "home" && machine { kit.badge(mut h, .Idle, "Disabled on machine") }
+                else {
+                    let hidden = machine || (t.id != "home" && !w.pref(.Project(t.project.clone()), key).is_empty())
+                    kit.button(mut h, "mcp.hide", "${if hidden { "Enable" } else { "Disable" }} ${row.name}", "", .Ghost, .Post("/settings/tools/hide/${host.id}/${t.id}/$n"))
+                }
             }
             if row.kind == "server" && !row.unsupported {
                 kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "mcp.import"), ("data-project", if row.project.is_empty() { "" } else { t.project.clone() }), ("data-found", std.json.encode(row)), ("data-on:click", "noe.mcpImport(el)")], "Add")

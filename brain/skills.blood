@@ -64,7 +64,8 @@ priv const SKILLS_MOST: u64 = 200
 pub fn World.skills_for(w: World, t: Thread) -> Vec<wire.SkillRef> {
     let out: Vec<wire.SkillRef> = []
     if is_tidy(t) { return out }
-    w.skills.rows.for_each({ id, s => if s.workspace == t.workspace && s.proposed.is_empty() && !s.hash.is_empty() && w.mcp_enabled(t, id, !s.off && reaches(t, s.workspace, s.wide, s.rules)) { out.push(wire.SkillRef { id: id.clone(), name: s.name.clone(), hash: s.hash.clone() }) } })
+    let hidden = w.mcp_disabled(t, "skill", t.host)
+    w.skills.rows.for_each({ id, s => if s.workspace == t.workspace && s.proposed.is_empty() && !s.hash.is_empty() && !hidden.contains(s.name) && w.mcp_enabled(t, id, !s.off && reaches(t, s.workspace, s.wide, s.rules)) { out.push(wire.SkillRef { id: id.clone(), name: s.name.clone(), hash: s.hash.clone() }) } })
     out
 }
 

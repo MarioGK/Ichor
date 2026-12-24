@@ -1794,7 +1794,7 @@ t3.tool.turn-fold	open	A finished turn folds to its answer	The work of a complet
 t3.tool.visibility	open	How much activity to show	Setting per device: Show all (default), Hide successful, Hide all or Zen (only prompt and final answer). Questions, approvals and errors always show.
 t3.tools-settings.mcp-eager	proven	Start a server with every session	A command server starts on first use by default; eager starts it with each session. The notice to sign in can be dismissed for good.
 t3.tools-settings.mcp-found	proven	Servers found in the agents' own files	MCP servers in the configuration of Claude, Codex, Grok, Cursor, Kiro and Antigravity are listed as Found in your agents and can be imported or skipped.
-t3.tools-settings.mcp-servers	open	MCP servers for all agents	Settings, Tools: add, edit, switch off and remove servers by command or address, sign in with OAuth, for everybody or one project; secrets are never shown.
+t3.tools-settings.mcp-servers	proven	MCP servers for all agents	Settings, Tools: add, edit, switch off and remove servers by command or address, sign in with OAuth, for everybody or one project; secrets are never shown.
 t3.tools-settings.skills-hidden	open	Hide skills from agents	Names of skills that no agent on the machine, or in one project, gets.
 t3.tools.analytics	proven	Counts of tool use and errors	Each tool call is counted with name, result and error code when usage data is on.
 t3.tools.background-wait	open	Tool: keep the thread working	t3_background_wait marks up to 20 background shells or monitors that the agent waits for; the thread stays Working and wakes when they end. needsUserAction says that a person must finish it.

@@ -27,7 +27,7 @@ pub fn mcp_short_list(list: Vec<str>) -> Vec<str> {
     if list.len() <= 64 { out.append_cloned(list); return out }
     for entry in list {
         let name = jtext(std.json.Value.parse(entry) ?? .Null, "name")
-        if among(["rename_thread", "read_conversation", "start_thread", "read_thread", "ask_user", "list_agents", "list_tools_and_skills", "mcp_catalog"], name) { out.push(entry.clone()) }
+        if among(["rename_thread", "read_conversation", "start_thread", "read_thread", "ask_user", "list_agents", "list_tools_and_skills", "mcp_catalog", "propose_mcp_server", "propose_skill", "ask_secret"], name) { out.push(entry.clone()) }
     }
     out
 }

@@ -225,7 +225,7 @@ pub fn World.draw_connection(w: World, id: str) -> http.SafeHtml needs { std.sys
     kit.end(mut h)
     kit.end(mut h)
     w.draw_reach(mut h, "connection", url, c.workspace, c.wide, c.rules)
-    kit.card(mut h, "Tools", if c.tools.is_empty() { "" } else { "${tool_count(c)}. A model sees them as ${c.name}__name." })
+    kit.card(mut h, "Tools", if c.tools.is_empty() { "" } else { "${tool_count(c)}. A model sees them as ${wire.tool_prefix(c.name)}__name." })
     if c.tools.is_empty() { kit.say(mut h, "muted", if busy { "Asking the server…" } else { "None yet." }) }
     for t in c.tools {
         kit.div(mut h, "line tool-row")

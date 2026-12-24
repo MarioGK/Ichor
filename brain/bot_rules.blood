@@ -131,7 +131,7 @@ pub fn World.draw_bot_rules(w: World, bot: str) -> http.SafeHtml {
             kit.open(mut h, "input", box)
             kit.div(mut h, "grow")
             kit.elem(mut h, "div", [("class", if r.off { "muted" } else { "" })], rule_sentence(r))
-            kit.elem(mut h, "small", [("class", "muted")], match r.origin { "message" => "From a message", "learned" => "Learned", _ => "By hand" })
+            kit.elem(mut h, "small", [("class", "muted")], match r.origin { "message" => "From a message", "learned" => "Learned", "bot" => "Added by the bot", _ => "By hand" })
             kit.end(mut h)
             if r.pinned { kit.badge(mut h, .Good, "Pinned") }
             kit.button(mut h, "rule.pin", if r.pinned { "Unpin" } else { "Pin, so that it wins over others" }, "pin", .Icon, .Post("/b/$bot/rules/${r.id}/pin"))

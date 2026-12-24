@@ -14,6 +14,10 @@ pub fn World.mcp_interrupted(mut w: World, turn: Turn) needs { Change } {
             .Tool => short(one_line(i.tool.replace("mcp__noe__", "")), 128)
             _ => continue
         }
+        if name == "tool_call" {
+            let target = jtext(std.json.Value.parse(i.input) ?? .Null, "name")
+            if !target.is_empty() { name = short(one_line(target), 128) }
+        }
         if !name.is_empty() && !names.contains(name) { names.push(name) }
     }
     if names.is_empty() { return }

@@ -30,7 +30,7 @@ pub fn World.mcp_tool_badge(w: World, mut h: http.HtmlBuf, i: Item) {
     if !i.tool.contains("__") { return }
     let .Some(t) = w.threads.find(i.thread) else { return }
     for c in w.connections.rows.values() {
-        if i.tool.contains("${c.name}__") && w.mcp_in_scope(t, c) { mcp_badge(mut h, c); return }
+        if i.tool.replace("mcp__noe__", "").starts_with("${wire.tool_prefix(c.name)}__") && w.mcp_in_scope(t, c) { mcp_badge(mut h, c); return }
     }
 }
 
@@ -96,6 +96,7 @@ pub fn World.mcp_thread_dialog(w: World, mut h: http.HtmlBuf, t: Thread) {
     }
     for s in w.skills.rows.values() {
         if s.workspace != t.workspace || !s.proposed.is_empty() { continue }
+        if w.mcp_disabled(t, "skill", t.host).contains(s.name) { kit.say(mut h, "muted", "${s.name} · Hidden on this machine or in this project"); continue }
         w.mcp_thread_line(mut h, t, s.id, s.name, "Skill · Workspace", !s.off && reaches(t, s.workspace, s.wide, s.rules))
     }
     kit.end(mut h)

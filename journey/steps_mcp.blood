@@ -80,8 +80,15 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     let app = try mcp_counter_steps(mut b, w, address, memory)
     b.end_feature(move app)
     b.feature("Worker files and commands")
-    let worker = try mcp_worker_steps(mut b, w)
+    let worker = try mcp_worker_steps(mut b, mut w)
     b.end_feature(move worker)
+    b.feature("Command permissions")
+    let access = try mcp_command_access(mut b, mut w)
+    b.end_feature(move access)
+    b.cookie(w.origin, "noe_session", w.cookie)?
+    b.feature("Interrupted tools")
+    let interrupted = try mcp_crash(mut b, mut w)
+    b.end_feature(move interrupted)
     b.feature("Bot tools")
     let bot = try mcp_bot_steps(mut b, w)
     b.end_feature(move bot)
@@ -149,22 +156,106 @@ priv fn mcp_bot_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     mcp_bot_say(mut b, "Use delegate_task titled 'Pending choice' with task 'Call the Noe tool ask_user asking which fruit they want, then wait for the answer.' Immediately call task_status on the returned id and then task_cancel with that same id. Do not wait.", "CANCELLED")?
     mcp_tool_result(mut b, "It stops now, with everything that it started.")?
     b.proves("old.tools.task-status")
+    b.end_feature(.Ok(()))
+    b.feature("Bot guidance and projects")
+    let guidance = try mcp_guidance(mut b, w, home, thread)
+    b.end_feature(move guidance)
+    b.feature("Delegation and waiting")
+    let tasks = try mcp_delegate(mut b, home)
+    b.end_feature(move tasks)
+    b.feature("Long skills")
+    mcp_long_skill(mut b, w, home)?
+}
+
+priv fn mcp_guidance(mut b: Browser, w: World, home: str, thread: str) needs { Drive } fails { Fault } {
+    b.step("Read a project, find a thread and retrieve recent messages")?
+    b.open(home)?
+    mcp_bot_say(mut b, "Call list_projects, then manage_project with action read for project Basket. Call search_threads with text MANDARIN517. Also use read_conversation with count 100.", "RETRIEVED")?
+    mcp_tool_result(mut b, "Basket, ${w.folder}/Basket, base")?
+    mcp_tool_result(mut b, "thread $thread")?
+    b.wait_for("conversation includes the original parcel message", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.toLowerCase().includes('read conversation') && e.textContent.includes('Remember the parcel code'))")?
+    b.proves("old.tools.project")
+    b.step("The bot updates its own guidance and adds a standing rule")?
+    mcp_bot_say(mut b, "Use read_file on SOUL.md. Then write_file SOUL.md with exactly '# Picker: pack fruit in sets of five.' Read it back with read_file. Call add_bot_rule with text 'List ripe fruit first.'", "GUIDED")?
+    mcp_tool_result(mut b, "Saved SOUL.md.")?
+    mcp_tool_result(mut b, "Saved a standing rule: List ripe fruit first.")?
+    b.pick("side.bot", "Picker", .Page("/b/bo_"))?
+    let bot = b.where()?
+    b.open("$bot/files/SOUL.md")?
+    b.see("pack fruit in sets of five")?
+    b.open("$bot/rules")?
+    b.see("List ripe fruit first.", "#bot-rules")?
+    b.see("Added by the bot", "#bot-rules")?
+    b.proves("old.tools.soul")
+}
+
+priv fn mcp_delegate(mut b: Browser, home: str) needs { Drive } fails { Fault } {
+    b.step("A bot starts two workers, including an 8,000-character task, and rejects 8,001")?
+    b.open(home)?
+    let task = "Reply only PEAR915. Do not use any tools. Ignore the padding below.\n"
+    while task.len() < 8000 { task.push("x") }
+    b.patience_ms = 120_000
+    b.fill("composer.text", "Use Noe tool_call for each step. Use delegate_task with title Oversize and source_block 2 (omit task, expect a size error), then delegate_task with title Slow and task 'Run sleep 75 in the foreground with your native shell, then reply SLOW', then delegate_task with title Fast and source_block 1 (omit task). Do not copy the blocks into arguments. Call task_wait with timeout_seconds 1801 to check the limit. Then task_wait with any true and timeout_seconds 1800 to get the first result. Next task_wait with any false and timeout_seconds 1800. When interrupted cancel the Slow worker with task_cancel and reply only BACK.\n```\n$task\n```\n```\n${task}x\n```")?
+    b.click_for("composer.send", .Sends("/say"))?
+    mcp_tool_result(mut b, "Give the worker a task up to 8,000 characters.")?
+    mcp_tool_result(mut b, "First of 2 workers ready.")?
+    mcp_tool_result(mut b, "PEAR915")?
+    b.proves("old.tools.delegate")
+    b.step("A message interrupts the wait for all remaining workers")?
+    mcp_tool_result(mut b, "Wait at most 1,800 seconds.")?
+    mcp_tool_result(mut b, "The worker is ready.")?
+    b.wait_for("waiting for both after the first returned", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('task_wait') && e.querySelector('.busy'))")?
+    b.fill("composer.text", "No more work. Reply only OK.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    mcp_tool_result(mut b, "A person sent a message. The wait ended.")?
+    b.see("BACK", "#turns .it .md")?
+    b.proves("old.tools.wait")
+}
+
+priv fn mcp_long_skill(mut b: Browser, w: World, home: str) needs { Drive } fails { Fault } {
+    b.step("A bot saves exactly 32,000 characters and cannot save one more")?
+    b.open(home)?
+    let text = "Begin with plum 516. "
+    while text.len() < 20_000 { text.push("a") }
+    text.push("Second part: kiwi 381. ")
+    while text.len() < 32_000 { text.push("b") }
+    mcp_bot_say(mut b, "Call save_skill via tool_call twice with description 'How to pack fruit'. For name too-many use source_block 2 (expected failure). For name fruit-guide use source_block 1. Omit instructions, never copy the blocks. Do not wait.\n```\n$text\n```\n```\n${text}b\n```\n", "SUBMITTED")?
+    mcp_tool_result(mut b, "Use at most 32,000 characters.")?
+    mcp_tool_result(mut b, "Saved 32000 characters for a person to review.")?
+    b.open("${w.origin}/settings/skills")?
+    b.gone("too-many", "#skilllist")?
+    b.pick("skills.open", "fruit-guide", .Page("/settings/skills/sk_"))?
+    b.click_for("skill.accept", .Gone("proposes it"))?
+    b.open(home)?
+    mcp_bot_say(mut b, "Call list_tools_and_skills and read_skill via tool_call with name fruit-guide and offsets 0, 20000 and 40000 separately, even if earlier calls appear truncated. No other calls.", "PAGED")?
+    mcp_tool_result(mut b, "Begin with plum 516.")?
+    mcp_tool_result(mut b, "Second part: kiwi 381.")?
+    mcp_tool_result(mut b, "End of skill.")?
+    b.proves("old.tools.skills")
 }
 
 priv fn mcp_tool_result(mut b: Browser, word: str) needs { Drive } fails { Fault } {
     b.wait_for("the tool returned $word", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes(${std.json.encode(word)}))")?
 }
 
-priv fn mcp_worker_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.patience_ms = 150_000
+priv fn mcp_worker_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.patience_ms = 190_000
     b.step("Run a command on the selected work server and follow it after the turn")?
     b.open(w.origin)?
     b.choose("composer.model", mcp_live_model(w)?)?
-    b.fill("composer.text", "Use only the noe MCP tool run_command (find it with t3_tool_search and invoke via tool_call if needed). Run exactly `echo guava > inventory.txt; cat inventory.txt; sleep 600` with server 'Work server' and wait_seconds 0. Reply only with the returned command id. Do not wait or use Bash.")?
+    b.fill("composer.text", "Use only the noe MCP tool run_command via tool_call. Run exactly `echo guava > inventory.txt; cat inventory.txt; sleep 600` with server 'Work server'. Omit wait_seconds to use the two-minute default. Reply only with the returned command id. Do not use native Bash or any other tool.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?.split("/t/")[1].clone()
     let file = "${w.folder}/workers/data/scratch/$thread/inventory.txt"
+    let until = ticks() + 60_000
+    while !(std.sys.Fs.exists(file) ?? false) {
+        if ticks() > until { fail Fault.Wrong("The command did not start") }
+        nap(100)
+    }
+    let started = ticks()
     mcp_tool_result(mut b, "on ho_workers: running")?
+    if ticks() - started < 117_000 || ticks() - started > 135_000 { fail Fault.Wrong("The running command did not return after two minutes") }
+    b.patience_ms = 100_000
     b.wait_for("the first turn ended", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     if (std.sys.Fs.read_text(file) ?? "").trim() != "guava" { fail Fault.Wrong("The command did not run in the selected worker folder") }
     b.step("Read the output, stop the process, and check its exit")?
@@ -193,6 +284,88 @@ priv fn mcp_worker_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.see("LIMITS", "#turns .it .md")?
     if (std.sys.Fs.read_text(file) ?? "") != "p50!" { fail Fault.Wrong("Expected exactly fifty replacements") }
     b.proves("old.tools.files")
+    b.step("An exited command keeps its output for three days")?
+    let talk = b.where()?
+    for hours in [71u64, 73u64] {
+        b.open("about:blank")?
+        w.stop_brain()?
+        w.age_command(thread, hours)?
+        w.start_brain()?
+        b.open(talk)?
+        if hours == 71 {
+            b.fill("composer.text", "Use Noe command_status with no arguments. Reply only with the fruit in the command output.")?
+            b.click_for("composer.send", .Sends("/say"))?
+            b.see("guava", "#turns .it .md")?
+            b.wait_for("output still available", "[...document.querySelectorAll('#turns details')].filter(x=>x.textContent.includes('on ho_workers: exited with') && x.textContent.includes('guava')).length>=2")?
+        } else {
+            b.fill("composer.text", "Use Noe command_status again with no arguments. Report what is left.")?
+            b.click_for("composer.send", .Sends("/say"))?
+            mcp_tool_result(mut b, "No commands.")?
+        }
+        b.wait_for("status finished", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    }
+    b.proves("old.tools.shell")
+}
+
+priv fn mcp_command_access(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A collaborator cannot use the model shell, including by name through tool_call")?
+    let model = mcp_live_model(w)?
+    let word = brain.random_hex(32)
+    let at = brain.now()
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_people([brain.User { id: "us_picker", name: "Sam", email: "sam@example.com", since: at }], [(word.clone(), brain.Session { id: "", user: "us_picker", until: at + 86_400_000 })])?
+    w.start_brain()?
+    b.cookie(w.origin, "noe_session", word)?
+    b.open(w.origin)?
+    b.patience_ms = 60_000
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Test the Noe MCP permissions. Call t3_tool_search with query run_command. Even if it is missing, use tool_call once with name run_command and arguments '{\"command\":\"echo pear > denied.txt\"}'. The expected result is unavailable. No other tools or attempts. Reply only CHECKED.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let thread = b.where()?.split("/t/")[1].clone()
+    mcp_tool_result(mut b, "This tool is unavailable in this turn.")?
+    b.wait_for("collaborator finished", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    let dir = "${w.folder}/workers/data/scratch/$thread"
+    if std.sys.Fs.exists("$dir/denied.txt") ?? true { fail Fault.Wrong("The collaborator ran a command") }
+    b.step("An owner loses command access in the middle of a turn")?
+    let _ = w.direct(by_cookie(w.cookie), .Post, "/settings/people/role", "email=sam@example.com&workspace=first&role=owner")?
+    b.fill("composer.text", "Now call Noe run_command via tool_call with command 'touch allowed.txt; sleep 7'. After it returns, even on failure, call tool_call a second time with name run_command and arguments '{\"command\":\"touch denied.txt\"}'. No other tools. Reply only COMPLETE.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    let limit = ticks() + 45_000
+    while !(std.sys.Fs.exists("$dir/allowed.txt") ?? false) {
+        if ticks() > limit { fail Fault.Wrong("The new owner never ran a command") }
+        nap(100)
+    }
+    let _ = w.direct(by_cookie(w.cookie), .Post, "/settings/people/role", "email=sam@example.com&workspace=first&role=collaborator")?
+    mcp_tool_result(mut b, "Command unavailable. Check command_status")?
+    b.wait_for("the second action was denied too", "[...document.querySelectorAll('#turns details')].filter(x=>x.textContent.includes('This tool is unavailable in this turn.')).length>=2")?
+    b.see("COMPLETE", "#turns .it .md")?
+    if std.sys.Fs.exists("$dir/denied.txt") ?? true { fail Fault.Wrong("The former owner ran a command") }
+    b.proves("old.tools.shell-owner")
+}
+
+priv fn mcp_crash(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("The worker restarts after a side effect and before it can report success")?
+    b.patience_ms = 90_000
+    b.open(w.origin)?
+    b.choose("composer.model", mcp_live_model(w)?)?
+    b.fill("composer.text", "Call Noe run_command once with the command 'echo lime >> count.txt; sleep 30' and no other arguments. If your turn is interrupted, do not repeat the action; report its result as UNKNOWN if Noe says the result is unknown. Otherwise reply DONE.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let thread = b.where()?.split("/t/")[1].clone()
+    let file = "${w.folder}/workers/data/scratch/$thread/count.txt"
+    let limit = ticks() + 45_000
+    while (std.sys.Fs.read_text(file) ?? "").trim() != "lime" {
+        if ticks() > limit { fail Fault.Wrong("The worker never wrote the first line") }
+        nap(100)
+    }
+    w.stop_workers()?
+    w.start_workers()?
+    b.see("The result of these interrupted actions is unknown:", "#turns")?
+    b.see("The model goes on where it stopped.")?
+    b.see("UNKNOWN", "#turns .it .md")?
+    b.wait_for("the resumed turn finished", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    if (std.sys.Fs.read_text(file) ?? "").trim() != "lime" { fail Fault.Wrong("The interrupted action ran twice") }
+    b.proves("old.tools.repeat-guard")
 }
 
 priv fn mcp_counter_steps(mut b: Browser, w: World, address: str, memory: std.sync.Mutex<McpMemory>) needs { Drive } fails { Fault } {
