@@ -295,6 +295,25 @@ is stored, only the links between issues and threads.
   which kind of project it is. When Jira does not say, nothing is sent.
 - **Text from outside** reaches models only as a quote, see `outside`.
 - **A new tracker** is a name in `TrackerKind`, a line in `tracker_traits`, an arm in each function of `tracker.blood`, and a file.
+## Pull requests of a thread
+
+| File | What is in it |
+|---|---|
+| `brain/pull_links.blood` | `PullLink`: which pull requests belong to a thread, what the forge said last, and settling when all are over |
+| `brain/pull_watch.blood` | `judge_watch` compares what a forge says now with what the model was told, and changes nothing itself |
+| `brain/pull_make.blood` | Opening one: a server commits and pushes (`agent/publish.blood`), a model writes what is missing, the forge opens it |
+| `brain/merge_forge.blood` | What a forge can do around merging (`merge_traits`), logs of checks, required checks, credits of agents |
+| `brain/pull_stack.blood` | Stacks, found by their branches at every forge: merging, rebasing, and merging when all is ready |
+| `brain/pull_tools.blood` | The tools of models. A call that needs a forge gets an id, and the agent fetches the answer |
+| `brain/pull_panel.blood`, `brain/pull_context.blood` | The tab Pull requests, the chip after `#`, and the choices in Settings, Threads |
+
+**The watch** belongs to a link and goes on after each message. Noe asks every two minutes, and every 30 seconds while checks run
+(`NOE_PULL_WATCH_SECONDS` changes both). It ends at a merge or close, with Stop, settling or archiving, after ten messages in a row
+with nothing but comments, and after eight answers that did not come. A link that somebody took away is kept with `gone`, so that Noe
+does not find it again.
+
+**Pushing** uses the sign-in to Git of the server. The sign-in to the forge stays in the brain. Only when a workspace switches it on in
+Settings, Threads, agents get it as `GH_TOKEN`, and only for github.com and ghe.com.
 
 ## Pages from models
 

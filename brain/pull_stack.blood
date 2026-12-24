@@ -113,3 +113,45 @@ pub fn forge_retarget(p: ForgePlace, x: Pull, base: str) -> Result<(), ForgeFaul
     if !like_github(p.kind) { return other_retarget(p, x, base) }
     forge_do(p, "PATCH", "/repos/${url_path(x.repo)}/pulls/${x.number}", "{\"base\":${std.json.encode(base)}}")
 }
+
+/// Rebases every branch of a stack at the forge, from the bottom to the top. No folder of a thread is touched. A layer that
+/// conflicts stops it, and the ones below stay rebased.
+pub fn rebase_stack(p: ForgePlace, x: Pull) -> Result<str, ForgeFault> needs { Outside } {
+    let layers = forge_stack(p, x)?
+    if layers.len() < 2 { return .Err(.Missing("${x.repo}#${x.number} is in no stack.")) }
+    let done: Vec<str> = []
+    for l in layers {
+        let y = forge_pull(p, l.repo, l.number)?
+        if y.head_sha != l.head_sha { return .Err(.Moved("#${y.number} got new commits meanwhile. Load them, then try again.")) }
+        // A layer that has everything of its base stays as it is.
+        let m = forge_merging(p, y, PullTimeline {})?
+        if m.behind == 0 { continue }
+        match forge_update_branch(p, y, true) {
+            .Ok(_) => done.push("#${y.number}")
+            .Err(f) => return .Err(.Refused("#${y.number} could not be rebased: ${f.text()}${if done.is_empty() { "" } else { " Rebased before that: ${std.text.join(done, ", ")}." }}"))
+        }
+    }
+    .Ok(if done.is_empty() { "Every layer is up to date already." } else { "Rebased ${std.text.join(done, ", ")}." })
+}
+
+/// How one try to merge a stack went, while Noe waits until all of its layers are ready.
+pub enum StackTry { Waits(str), Merged(str) }
+
+/// Merges a layer and every open one below it when all of them are ready, and otherwise says what is missing. Forges can only
+/// wait for one pull request, so Noe tries again by itself.
+pub fn try_stack(p: ForgePlace, x: Pull, how: str, clean: bool) -> Result<StackTry, ForgeFault> needs { Outside } {
+    if x.state != .Open { return .Err(.Refused("${x.repo}#${x.number} is ${pull_state_word(x.state)} already.")) }
+    let layers = stack_up_to(forge_stack(p, x)?, x.number)
+    // The layers below can be merged by somebody else meanwhile. Then one is left, and it merges alone.
+    if layers.is_empty() { layers.push(x.clone()) }
+    for l in layers {
+        let y = forge_pull(p, l.repo, l.number)?
+        let why = if y.draft { "is a draft" } else if y.fit == .Conflicts { "conflicts with ${y.base}" } else if y.checks == .Failing { "has failed checks" } else if y.checks == .Pending { "has checks that still run" } else if y.decision == .Changes { "has requested changes" } else if y.decision == .Required { "needs a review" } else { "" }
+        if !why.is_empty() { return .Ok(.Waits("#${y.number} $why")) }
+    }
+    if layers.len() < 2 {
+        merge_one(p, x, MergeWish { how: how.clone(), sha: x.head_sha.clone() }, clean)?
+        return .Ok(.Merged("Merged #${x.number} into ${x.base}."))
+    }
+    .Ok(.Merged(merge_stack(p, x, x.head_sha, how, clean)?))
+}

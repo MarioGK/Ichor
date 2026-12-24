@@ -201,6 +201,7 @@ priv fn World.chip_says(w: World, t: Thread, s: ChipSpot, value: str) -> Option<
         "skill" => .Some(ChipSays { here: "the skill `$value`", below: "The person wants you to use the skill `$value` for this message. Read its SKILL.md first." })
         // It has the lines in a fence of its own, and the words of the person after them.
         "review" => .Some(ChipSays { here: "my comment on ${s.label}", below: "### Comment on $value" })
+        "pull" => w.pull_says(t, value)
         _ => .Some(ChipSays { here: "\"${s.label}\"", below: "### ${s.label}\n${fenced_text(value)}" })
     }
 }
@@ -357,6 +358,7 @@ priv fn World.chip_card(w: World, mut h: http.HtmlBuf, q: Req, kind: str, value:
             kit.button(mut h, "chip.open", "Open", "out", .Plain, .Go("/issues/${url_path(value)}"))
         }
         "skill" => return w.skill_card(mut h, q.workspace, value)
+        "pull" => return w.pull_chip_card(mut h, q.workspace, value)
         _ => {
             kit.open(mut h, "pre", [("class", "chip-text")])
             h.text(short(value, CHIP_BYTES))

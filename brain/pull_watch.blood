@@ -5,15 +5,13 @@
 /// `judge_watch` compares what a forge says now with what was told before. It asks nobody and changes nothing.
 namespace brain
 
-/// How often a forge is asked: usually, and while checks run.
+/// How often a forge is asked. While checks run it is asked four times as often. `NOE_PULL_WATCH_SECONDS` changes it, and
+/// the time without checks with it.
 pub const PULL_WATCH_MS: u64 = 120_000
-pub const PULL_WATCH_RUNNING_MS: u64 = 30_000
 /// Wakes in a row with nothing but comments, so that two bots do not talk forever.
 pub const PULL_WATCH_WAKES: u64 = 10
 /// Answers in a row that did not come.
 pub const PULL_WATCH_FAILS: u64 = 8
-/// After this time without any check the model hears that there is none.
-pub const PULL_WATCH_NO_CHECKS_MS: u64 = 900_000
 priv const WATCH_LISTED: u64 = 10
 
 /// What the model knows already. Empty in a link that nobody watches.
@@ -21,6 +19,8 @@ priv const WATCH_LISTED: u64 = 10
 pub struct PullWatch {
     pub on: bool = false,
     pub since: u64 = 0,
+    /// A person started it, so no model ends it.
+    pub by_person: bool = false,
     /// `checks` keeps the thread working until the checks are over, `merged` until the end.
     pub until: str = "checks",
     pub sha: str = "",
@@ -93,7 +93,10 @@ priv fn notes_of_others(x: PullNow) -> Vec<(PullNote, str)> {
     out
 }
 
-pub fn judge_watch(w: PullWatch, x: PullNow, at: u64) -> WatchNews {
+/// `every` is how often the forge is asked. After 7.5 times that without any check, usually 15 minutes, the model hears
+/// that there is none.
+pub fn judge_watch(w: PullWatch, x: PullNow, at: u64, every: u64) -> WatchNews {
+    let bare_ms = every * 15 / 2
     let next = w.clone()
     let lines: Vec<str> = []
     next.fails = 0
@@ -140,7 +143,8 @@ pub fn judge_watch(w: PullWatch, x: PullNow, at: u64) -> WatchNews {
     let must = deciding(x.checks)
     let passed = !must.is_empty() && must.all({ c => c.status == "success" || c.status == "skipped" || c.status == "neutral" })
     if passed && !next.passed && !w.fresh {
-        lines.push("All ${must.len()} ${if must[0].required { "required " } else { "" }}checks passed$commit.")
+        let sort = if must[0].required { "required " } else { "" }
+        lines.push(if must.len() == 1 { "The only ${sort}check passed$commit." } else { "All ${must.len()} ${sort}checks passed$commit." })
         other_news = true
     }
     next.failed = []
@@ -153,8 +157,8 @@ pub fn judge_watch(w: PullWatch, x: PullNow, at: u64) -> WatchNews {
     if x.checks.is_empty() {
         if next.bare_since == 0 { next.bare_since = at }
         if !next.bare_told {
-            if next.bare_since + PULL_WATCH_NO_CHECKS_MS <= at {
-                lines.push("No check has reported$commit for 15 minutes. Perhaps none is set up for this change.")
+            if next.bare_since + bare_ms <= at {
+                lines.push("No check has reported$commit for ${kit.duration(bare_ms)}. Perhaps none is set up for this change.")
                 next.bare_told = true
                 other_news = true
             } else { next.running = true }
@@ -170,7 +174,7 @@ pub fn judge_watch(w: PullWatch, x: PullNow, at: u64) -> WatchNews {
         let failures = bot_failures(n.0)
         if n.0.at < w.heard || (n.0.at == w.heard && w.notes.contains(id)) {
             // An edited text of a review bot can name other checks than before.
-            if failures.is_empty() || failures == w.bot_said || !w.notes.is_empty() && w.bot_said.is_empty() { continue }
+            if failures.is_empty() || failures == w.bot_said { continue }
         }
         if n.0.at > newest {
             newest = n.0.at
@@ -221,14 +225,14 @@ pub fn judge_watch(w: PullWatch, x: PullNow, at: u64) -> WatchNews {
 pub fn PullWatch.works(w: PullWatch) -> bool { w.on && (w.until == "merged" || w.running || w.fresh) }
 
 /// How long until the forge is asked again.
-pub fn PullWatch.pause(w: PullWatch) -> u64 { if w.running && !w.fresh { PULL_WATCH_RUNNING_MS } else { PULL_WATCH_MS } }
+pub fn PullWatch.pause(w: PullWatch, every: u64) -> u64 { if w.running && !w.fresh { every / 4 } else { every } }
 
 /// The message for the model. What people and forges wrote is marked as text from outside.
 pub fn watch_text(at: PullRef, url: str, news: WatchNews) -> str {
     let name = "${at.repo}#${at.number}"
     if news.lines.is_empty() { return "The pull request [$name]($url) is over, so Noe does not watch it any more. ${news.over}" }
     let end = if news.over.is_empty() {
-        "Look at each point and do what your task needs. Noe goes on watching and wakes you again, so do not start another watch. When you give the work back to the person, call unwatch_pull_request first."
+        "Look at each point and do what your task needs. Noe goes on watching and wakes you again, so do not start another watch.${if news.next.by_person { " The person started this watch, so leave it on." } else { " When you give the work back to the person, call unwatch_pull_request first." }}"
     } else { "Noe stopped watching. ${news.over} Call watch_pull_request to go on." }
     "News about the pull request [$name]($url), which Noe watches for you.\n\n${outside(std.text.join(news.lines, "\n"))}\n\n$end"
 }

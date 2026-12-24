@@ -167,7 +167,20 @@ pub struct MergeWish {
     pub text: str = "",
 }
 
+/// Merges, or lets the forge merge later. After a change of the base a forge needs a moment to find out whether a pull request
+/// still fits, and says "try again later" until then.
 pub fn forge_merge(p: ForgePlace, x: Pull, m: MergeWish) -> Result<(), ForgeFault> needs { Outside } {
+    let got = merge_now(p, x, m)
+    for _ in 0..20 {
+        let later = match got { .Err(.Broken(why)) => std.text.lower(why).contains("try again later"), _ => false }
+        if !later { break }
+        std.sys.Clock.sleep(std.time.millis(750))
+        got = merge_now(p, x, m)
+    }
+    got
+}
+
+priv fn merge_now(p: ForgePlace, x: Pull, m: MergeWish) -> Result<(), ForgeFault> needs { Outside } {
     if m.sha.is_empty() { return .Err(.Moved("Load the pull request before you merge it.")) }
     if !m.auto && m.title.is_empty() && m.text.is_empty() { return forge_change(p, x, .Merge { how: m.how.clone(), sha: m.sha.clone() }) }
     match p.kind {
@@ -262,6 +275,45 @@ pub fn forge_approve_runs(p: ForgePlace, x: Pull) -> Result<u64, ForgeFault> nee
 }
 
 // --- Checks ---
+
+/// The checks of a pull request, with a mark on those that its base requires. A forge that does not say which ones leaves
+/// all without a mark.
+pub fn forge_checks_of(p: ForgePlace, x: Pull) -> Result<Vec<PullCheck>, ForgeFault> needs { Outside } {
+    let list = forge_pull_checks(p, x)?
+    if x.state != .Open || p.token.is_empty() { return .Ok(list) }
+    let must = mf_required(p, x)
+    for c in mut list { if must.any({ m => check_fits(m, c.name) }) { c.required = true } }
+    // One that is required and has not begun is missing in the list.
+    for m in must { if !m.contains("*") && !list.any({ c => check_fits(m, c.name) }) { list.push(PullCheck { name: m.clone(), status: "pending", about: "Has not begun", required: true }) } }
+    .Ok(list)
+}
+
+/// A rule can be a pattern such as `test / *`. Forgejo writes the event behind the name: `build (pull_request)`.
+priv fn check_fits(rule: str, name: str) -> bool {
+    if rule == name || name.starts_with("$rule (") { return true }
+    let star = (try rule.find("*")).ok()
+    if star is .Some(at) { name.starts_with(rule[0..at]) && name.ends_with(rule[at + 1..rule.len()]) } else { false }
+}
+
+priv fn mf_required(p: ForgePlace, x: Pull) -> Vec<str> needs { Outside } {
+    match p.kind {
+        .GitHub => {
+            let query = "query($$id:ID!){node(id:$$id){... on PullRequest{commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{... on CheckRun{name isRequired(pullRequestId:$$id)} ... on StatusContext{context isRequired(pullRequestId:$$id)}}}}}}}}}}"
+            let .Ok(v) = mf_graph(p, query, "{\"id\":${std.json.encode(x.node)}}") else { return [] }
+            let .Some(c) = jdeep(v, "node.commits.nodes").at_view(0) else { return [] }
+            let out: Vec<str> = []
+            for n in jeach(jdeep(c, "commit.statusCheckRollup.contexts.nodes"), { y => (if jtext(y, "name").is_empty() { jtext(y, "context") } else { jtext(y, "name") }, jflag(y, "isRequired")) }) { if n.1 { out.push(n.0.clone()) } }
+            out
+        }
+        .Forgejo | .Gitea => {
+            let .Ok(v) = forge_get(p, "${mf_repo(x.repo)}/branches/${url_path(x.base)}") else { return [] }
+            if !jflag(v, "enable_status_check") { return [] }
+            jeach(jpart(v, "status_check_contexts"), { y => y.as_str() ?? "" })
+        }
+        // The others say it with the check itself, or not at all.
+        _ => []
+    }
+}
 
 /// The number of a job in the address of a check at GitHub: `.../actions/runs/1/job/2`.
 priv fn mf_job(url: str) -> str {

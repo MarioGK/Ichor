@@ -1,0 +1,133 @@
+/// One lasting watch over a pull request: what wakes the model, what does not, and what ends it. Noe asks the forge every four
+/// seconds here instead of every two minutes, and the other times follow from that.
+namespace journey
+
+pub fn mergewatch_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe, which asks forges more often here")?
+    w.vault()?
+    w.brain_env = ["NOE_PULL_WATCH_SECONDS=4"]
+    w.restart_brain()?
+    b.enter(w)?
+    let fj = merge_forge(w, "forgejo")?
+    let done = try mergewatch_day(mut b, w, fj)
+    fj.stop()
+    done?
+}
+
+priv fn mergewatch_day(mut b: Browser, w: World, fj: ForgeServer) needs { Drive } fails { Fault } {
+    let g = merge_ground(mut b, w, fj, "claude/${w.model(.Claude)?}")?
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    let done = try mergewatch_all(mut b, w, fj, g)
+    b.patience_ms = usual
+    done?
+}
+
+/// How many messages of Noe about the watched pull request are in the conversation with this text.
+priv fn mergewatch_told(mut b: Browser, text: str, times: u64) needs { Drive } fails { Fault } {
+    b.wait_for("Noe said $times times: $text", "[...document.querySelectorAll('#turns .note, #queue')].map(e => e.innerText).join('\\n').split(${std.json.encode(text)}).length - 1 === $times")?
+}
+
+priv fn mergewatch_comment(s: ForgeServer, n: str, who: str, text: str) -> str needs { Drive } fails { Fault } {
+    let said = merge_call(s, "bob", "POST", "/repos/bob/garden/issues/$n/comments?sudo=$who", "{\"body\":${std.json.encode(text)}}")?
+    "${brain.jnumber(std.json.Value.parse(said) ?? .Null, "id")}"
+}
+
+priv fn mergewatch_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround) needs { Drive } fails { Fault } {
+    let branch = "noe/${g.thread}"
+
+    b.step("The pull request of the branch is found after a turn, and one that was taken away stays away")?
+    let _ = undo_shell(w, g.tree, "printf 'oak\\n' > oak.txt && git add -A && git -c user.name=J -c user.email=j@example.com commit -qm 'Plant an oak'")?
+    let _ = undo_shell(w, g.tree, "git push -q http://bob:$$(cat '${fj.folder}/bob.token')@127.0.0.1:${fj.port}/bob/garden.git HEAD:refs/heads/$branch")?
+    let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/pulls", "{\"head\":\"$branch\",\"base\":\"main\",\"title\":\"Plant an oak\",\"body\":\"One tree.\"}")?
+    let n = merge_number(fj, branch)?
+    let row = merge_row(fj, n)
+    merge_linked(mut b, w, g)?
+    b.fill("composer.text", "Do not read or run anything. Reply with the word cedar in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    undo_said(mut b, "cedar")?
+    b.see("found for the branch", row)?
+    merge_menu(mut b, "#$n")?
+    b.click_for("prs.unlink", .Text("No pull requests"))?
+    b.fill("composer.text", "Do not read or run anything. Reply with the word birch in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    undo_said(mut b, "birch")?
+    nap(4000)
+    b.see("No pull requests", "#thread-prs")?
+
+    b.step("Watch it with the eye. What was there before wakes nobody")?
+    let sha = undo_git(w, g.tree, ["rev-parse", "HEAD"])?
+    let _ = mergewatch_comment(fj, n, "cid", "An old word")?
+    merge_status(fj, sha, "build", "pending", "Waits for a machine")?
+    b.click_for("pull.link", .Text("Link a pull request"))?
+    b.fill("pull-link.pull", n)?
+    b.click_for("pull-link.save", .Text("Plant an oak"))?
+    b.click_for("prs.watch", .Text("watched"))?
+    b.look("prs-watched")?
+    nap(9000)
+    b.gone("News about the pull request", "#turns")?
+
+    b.step("The thread counts as working while its checks run")?
+    b.wait_for("the row in the list says so", "!!document.querySelector('#side-list [data-thread=\"${g.thread}\"] [title=\"Watching checks\"], #side-list [data-thread=\"${g.thread}\"] [aria-label=\"Watching checks\"]')")?
+
+    b.step("A failed check wakes the model once")?
+    merge_status(fj, sha, "build", "failure", "The oak does not build")?
+    mergewatch_told(mut b, "Checks failed on ${sha[0..7]}", 1)?
+    nap(9000)
+    mergewatch_told(mut b, "Checks failed on ${sha[0..7]}", 1)?
+
+    b.step("Then all checks pass")?
+    merge_status(fj, sha, "build", "success", "It builds")?
+    mergewatch_told(mut b, "The only check passed on ${sha[0..7]}", 1)?
+
+    b.step("A comment of somebody else wakes it, an own one does not")?
+    let _ = mergewatch_comment(fj, n, "bob", "My own word")?
+    let _ = mergewatch_comment(fj, n, "cid", "Is this oak tall?")?
+    mergewatch_told(mut b, "Is this oak tall?", 1)?
+    b.gone("My own word", "#turns")?
+    b.gone("An old word", "#turns")?
+
+    b.step("A review bot that writes its failed checks again wakes it only once")?
+    let _ = merge_call(fj, "bob", "POST", "/admin/users", "{\"username\":\"coderabbitai\",\"email\":\"rabbit@example.com\",\"password\":\"journey-rabbit-1\",\"must_change_password\":false}")?
+    let _ = merge_call(fj, "bob", "PUT", "/repos/bob/garden/collaborators/coderabbitai", "{\"permission\":\"write\"}")?
+    let summary = "Walkthrough one.\n\nFailed checks (1 warning): the title is vague\n<!-- pre_merge_checks_walkthrough_end -->\n\nMore."
+    let id = mergewatch_comment(fj, n, "coderabbitai", summary)?
+    mergewatch_told(mut b, "coderabbitai:", 1)?
+    let _ = merge_call(fj, "bob", "PATCH", "/repos/bob/garden/issues/comments/$id?sudo=coderabbitai", "{\"body\":${std.json.encode(summary.replace("Walkthrough one", "Walkthrough two"))}}")?
+    nap(9000)
+    mergewatch_told(mut b, "coderabbitai:", 1)?
+    let _ = merge_call(fj, "bob", "PATCH", "/repos/bob/garden/issues/comments/$id?sudo=coderabbitai", "{\"body\":${std.json.encode(summary.replace("the title is vague", "the text is empty"))}}")?
+    mergewatch_told(mut b, "coderabbitai:", 2)?
+    b.proves("t3.pr-watch.review-bots")
+
+    b.step("A conflict wakes it")?
+    let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/contents/oak.txt", "{\"branch\":\"main\",\"message\":\"Another oak\",\"content\":\"b3RoZXIK\"}")?
+    mergewatch_told(mut b, "The branch conflicts with main.", 1)?
+
+    b.step("Ten times nothing but comments ends the watch")?
+    for i in 1..=10 {
+        let _ = mergewatch_comment(fj, n, "cid", "Word number $i.")?
+        mergewatch_told(mut b, "Word number $i.", 1)?
+    }
+    mergewatch_told(mut b, "10 times in a row there was nothing but comments.", 1)?
+    b.gone("watched", row)?
+
+    b.step("Stop and settling end it too")?
+    b.click_for("prs.watch", .Text("watched"))?
+    b.fill("composer.text", "Run the shell command sleep 30 now, and say done afterwards.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.click_for("thread.stop", .Any)?
+    b.gone("watched", row)?
+    b.click_for("prs.watch", .Text("watched"))?
+    let _ = b.read("fetch('/threads/settle', {method: 'POST', body: new URLSearchParams({thread: '${g.thread}'})}).then(() => 'ok')")?
+    b.gone("watched", row)?
+    let _ = b.read("fetch('/threads/open', {method: 'POST', body: new URLSearchParams({thread: '${g.thread}'})}).then(() => 'ok')")?
+
+    b.step("A merge ends the watch and settles the thread")?
+    let _ = undo_shell(w, g.tree, "git fetch -q http://127.0.0.1:${fj.port}/bob/garden.git main && git -c user.name=J -c user.email=j@example.com merge -q -X ours --no-edit FETCH_HEAD && git push -q http://bob:$$(cat '${fj.folder}/bob.token')@127.0.0.1:${fj.port}/bob/garden.git HEAD:refs/heads/$branch")?
+    b.click_for("prs.watch", .Text("watched"))?
+    nap(6000)
+    let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/pulls/$n/merge", "{\"Do\":\"merge\"}")?
+    mergewatch_told(mut b, "It was merged into main by bob.", 1)?
+    b.gone("watched", row)?
+}

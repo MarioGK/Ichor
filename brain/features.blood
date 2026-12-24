@@ -182,6 +182,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "menu" => w.menu_act(q)
         "linked" => w.linked_act(q)
         "links" => w.text_links_act(q)
+        "prs" => w.prs_act(q)
         "palette" => w.palette_act(q)
         "m" => w.mission_act(q)
         "fleet" => w.fleet_act(q)
@@ -243,6 +244,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "plan-saved" => w.draw_plan_saved(part)
         "side-turns" => w.draw_side_panel_turns(id)
         "linked-items" => w.draw_links_part(id)
+        "prs" => .Some(Drawn { topic: "prs:$id", html: w.draw_prs(id) })
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
         _ => w.draw_mission_part(kind, id)
     }
@@ -288,6 +290,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("shell:") { return ["shells:${topic[6..topic.len()]}", "ports:${topic[6..topic.len()]}"] }
     if topic.starts_with("side-panel:") { return ["side-turns:${topic[11..topic.len()]}"] }
     if topic.starts_with("welcome:") { return [topic.clone(), "welcome-footer:${topic[8..topic.len()]}"] }
+    if topic.starts_with("prs:") { return [topic.clone()] }
     if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("beside:") || topic.starts_with("strip:") || topic.starts_with("linked-items:") || topic.starts_with("import:") || topic.starts_with("phone:") || topic.starts_with("simulators:") { return [topic.clone()] }
     if topic.starts_with("screen:") {
         let words = topic.split(":")

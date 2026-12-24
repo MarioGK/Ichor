@@ -113,6 +113,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         loaded.notices = std.sys.Fs.read_text("${config.web}/THIRD_PARTY_NOTICES.md") ?? (std.sys.Fs.read_text("${config.web}/../THIRD_PARTY_NOTICES.md") ?? "")
         loaded.compact_from = (try std.num.parse_u64(setting("NOE_COMPACT_FROM", ""))).ok() ?? COMPACT_FROM
         loaded.compact_kept = ((try std.num.parse_u64(setting("NOE_COMPACT_SECONDS", ""))).ok() ?? COMPACT_KEPT / 1000) * 1000
+        loaded.forging.every = std.num.clamp(std.num.parse_u64(setting("NOE_PULL_WATCH_SECONDS", "120")) ?? 120, 1, 86_400) * 1000
         loaded.least_disk = std.num.min((try std.num.parse_u64(setting("NOE_LEAST_DISK_GB", ""))).ok() ?? 5, 1_000_000_000) * 1_073_741_824
         // The journey cannot wait for a day.
         if (try std.num.parse_u64(setting("NOE_RELEASE_REST_SECONDS", ""))).ok() is .Some(s) { loaded.release_rest = std.num.min(s, 10_000_000) * 1000 }

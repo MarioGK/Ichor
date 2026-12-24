@@ -42,7 +42,7 @@ pub fn World.make_pull(mut w: World, move m: PullMaking) -> str needs { Change }
     m.step = "Pushing the branch…"
     let ask = m.ask.clone()
     w.forging.making.insert(t.id.clone(), move m)
-    w.touch("pull-make:${t.id}")
+    w.touch("prs:${t.id}")
     w.look(t.host, w.place_of(t, t.branch), .Publish { ask }, "pull-push:${t.id}")
     ""
 }
@@ -51,14 +51,14 @@ priv fn World.making_step(mut w: World, thread: str, step: str) {
     let .Some(m) = w.forging.making.remove(thread) else { return }
     m.step = step.clone()
     w.forging.making.insert(thread.clone(), move m)
-    w.touch("pull-make:$thread")
+    w.touch("prs:$thread")
 }
 
 /// Ends it. `text` is for whoever began.
 priv fn World.making_over(mut w: World, thread: str, good: bool, text: str) needs { std.sys.Clock } {
     let .Some(m) = w.forging.making.remove(thread) else { return }
-    w.touch("pull-make:$thread")
-    if m.call.is_empty() { w.forge_say(m.user, "pull-new", good, text) } else { w.finish_pull_call(m.call, m.turn, good, text) }
+    w.touch("prs:$thread")
+    if m.call.is_empty() { w.prs_say(thread, good, text) } else { w.finish_pull_call(m.call, m.turn, good, text) }
 }
 
 /// The person decided about the hooks of a push, see `World.ask_about_hooks`.

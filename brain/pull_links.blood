@@ -26,9 +26,15 @@ pub struct PullLink {
     pub fit: PullFit = PullFit.Unknown,
     pub merged: u64 = 0,
     pub closed: u64 = 0,
+    pub updated: u64 = 0,
     pub heard: u64 = 0,
     pub created: u64 = 0,
     pub watch: PullWatch = PullWatch {},
+    /// This layer and those below merge by themselves, in this way, as soon as all are ready. What is missing, and when Noe
+    /// looked last.
+    pub stack_auto: str = "",
+    pub stack_waits: str = "",
+    pub stack_tried: u64 = 0,
 }
 
 priv fn link_id(thread: str, at: PullRef) -> str { "pk_${sha256("$thread ${std.text.lower(at.path())}")[0..24]}" }
@@ -84,6 +90,7 @@ pub fn World.unlink_pull(mut w: World, thread: str, at: PullRef) -> bool needs {
     let .Some(l) = w.link_of(thread, at) else { return false }
     let _ = w.pull_links.edit(l.id, { mut x =>
         x.gone = true
+        x.stack_auto = ""
         x.watch = PullWatch {}
     })
     w.touch_links(thread)
@@ -92,7 +99,7 @@ pub fn World.unlink_pull(mut w: World, thread: str, at: PullRef) -> bool needs {
 
 priv fn World.touch_links(mut w: World, thread: str) {
     w.touch("linked-items:$thread")
-    w.touch("links:$thread")
+    w.touch("prs:$thread")
     w.touch("head:$thread")
     w.touch("side")
 }
@@ -108,6 +115,7 @@ priv fn fill_link(mut l: PullLink, x: Pull) {
     l.fit = x.fit
     l.merged = x.merged
     l.closed = x.closed
+    l.updated = x.updated
     if !x.url.is_empty() { l.url = x.url.clone() }
 }
 
@@ -195,7 +203,7 @@ pub fn World.watch_pull(mut w: World, thread: str, at: PullRef, until: str, from
     if l.state != .Open { return .Err("This pull request is already ${if l.state == .Merged { "merged" } else { "closed" }}, so there is nothing to watch.") }
     let was = l.watch.on
     let _ = w.pull_links.edit(l.id, { mut x =>
-        if !x.watch.on { x.watch = PullWatch { on: true, since: now() } }
+        if !x.watch.on { x.watch = PullWatch { on: true, since: now(), by_person: from == "person" } }
         if !until.is_empty() { x.watch.until = until.clone() }
     })
     w.touch_links(thread)
@@ -219,7 +227,8 @@ pub fn World.unwatch_all(mut w: World, thread: str) needs { Change } {
 pub fn World.tick_pull_watches(mut w: World) needs { Change } {
     let time = now()
     let due: Vec<PullLink> = []
-    w.pull_links.rows.for_each({ _, l => if l.watch.on && l.watch.asked + l.watch.pause() <= time { due.push(l.clone()) } })
+    let every = w.forging.every
+    w.pull_links.rows.for_each({ _, l => if l.watch.on && l.watch.asked + l.watch.pause(every) <= time { due.push(l.clone()) } })
     for l in due {
         let open = match w.threads.find(l.thread) { .Some(t) => !t.settled, .None => false }
         if !open {
@@ -235,7 +244,7 @@ pub fn World.tick_pull_watches(mut w: World) needs { Change } {
 pub fn World.watch_heard(mut w: World, link: str, x: PullNow) needs { Change } {
     let .Some(l) = w.pull_links.rows.get_cloned(link) else { return }
     if !l.watch.on { return }
-    let news = judge_watch(l.watch, x, now())
+    let news = judge_watch(l.watch, x, now(), w.forging.every)
     let _ = w.pull_links.edit(link, { mut y => y.watch = news.next.clone() })
     w.touch_links(l.thread)
     if news.lines.is_empty() && news.over.is_empty() { return }
@@ -254,4 +263,54 @@ pub fn World.watch_failed(mut w: World, link: str, why: str) needs { Change } {
     if !last { return }
     w.touch_links(l.thread)
     w.say(l.thread, .Noe, "", "Noe stopped watching the pull request [${l.at.repo}#${l.at.number}](${l.url}), because it could not be read $PULL_WATCH_FAILS times in a row: $why\n\nCall watch_pull_request to go on.", [])
+}
+
+// --- A stack that merges by itself ---
+
+/// Switches it on with a way to merge, or off with an empty one.
+pub fn World.auto_stack(mut w: World, link: str, how: str) needs { Change } {
+    let .Some(l) = w.pull_links.rows.get_cloned(link) else { return }
+    let _ = w.pull_links.edit(link, { mut x =>
+        x.stack_auto = how.clone()
+        x.stack_tried = 0
+        x.stack_waits = ""
+    })
+    w.touch_links(l.thread)
+}
+
+/// Runs every second: tries each such stack again when it is time.
+pub fn World.tick_stacks(mut w: World) needs { Change } {
+    let time = now()
+    let every = w.forging.every
+    let due: Vec<PullLink> = []
+    w.pull_links.rows.for_each({ _, l => if !l.stack_auto.is_empty() && !l.gone && l.stack_tried + every <= time { due.push(l.clone()) } })
+    for l in due {
+        let project = match w.threads.find(l.thread) { .Some(t) => t.project.clone(), .None => "" }
+        let _ = w.pull_links.edit(l.id, { mut x => x.stack_tried = time })
+        let _ = w.forge_want(ForgeJob { workspace: l.workspace.clone(), work: .TryStack { at: l.at.clone(), link: l.id.clone(), how: l.stack_auto.clone(), clean: w.drops_credits(l.workspace, project) } })
+    }
+}
+
+pub fn World.stack_tried(mut w: World, link: str, got: StackTry) needs { Change } {
+    let .Some(l) = w.pull_links.rows.get_cloned(link) else { return }
+    match got {
+        .Waits(why) => {
+            if l.stack_waits == why { return }
+            let _ = w.pull_links.edit(link, { mut x => x.stack_waits = why.clone() })
+            w.touch_links(l.thread)
+        }
+        .Merged(text) => {
+            w.auto_stack(link, "")
+            w.prs_say(l.thread, true, text)
+            for x in w.links_of(l.thread) { if x.at.host == l.at.host && x.at.repo == l.at.repo { w.look_at_pull(x.workspace, x.at, true) } }
+        }
+    }
+}
+
+/// A fault ends it, so that nothing is merged later by surprise. Only a forge that does not answer is asked again.
+pub fn World.stack_failed(mut w: World, link: str, f: ForgeFault) needs { Change } {
+    if f is .Limited { .. } || f is .Away(_) { return }
+    let .Some(l) = w.pull_links.rows.get_cloned(link) else { return }
+    w.auto_stack(link, "")
+    w.prs_say(l.thread, false, "The stack does not merge by itself any more. ${f.text()}")
 }

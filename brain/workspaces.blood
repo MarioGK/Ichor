@@ -109,6 +109,7 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
     let next = path.get_cloned(2) ?? ""
     match path.get_cloned(0) ?? "" {
         "api" if id == "work-items" => match w.tasks.find(next) { .Some(t) => if t.mission.is_empty() { .Some(t.workspace.clone()) } else { w.workspace_of_mission(t.mission) }, .None => .None }
+        "prs" => w.workspace_of_thread(id)
         "t" | "changes" | "files" | "terminal" | "actions" | "ports" | "browser" | "devices" | "attach" | "rooms" => w.workspace_of_thread(id)
         "guest" => w.workspace_of_thread(if id == "check" { next } else { id })
         "raw" | "put" | "shelf" => match id { "t" => w.workspace_of_thread(next), "b" => w.workspace_of_bot(next), "f" => w.workspace_of_file(next), _ => .None }
@@ -162,6 +163,7 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
             "home" => .Some(more.clone()), "bot" => w.workspace_of_bot(more), "project" => w.workspace_of_project(more)
             "mission" => w.workspace_of_mission(more), "thread" => w.workspace_of_thread(more), _ => .None
         }
+        "prs" => w.workspace_of_thread(id)
         "thread" | "browser" | "phone" | "phone-float" | "shell" | "room" | "roomset" | "team" | "beside" | "guest" | "side-panel" | "linked-items" => w.workspace_of_thread(id)
         "strip" => w.workspace_of_project(id)
         "routine" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }

@@ -581,6 +581,15 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/issues/token/*", "accounts.manage", "Connected a tracker")
         rule("POST /settings/issues/remove/*", "accounts.manage", "Disconnected a tracker")
         rule("POST /settings/issues/**", "settings.write", "Changed the issues of a project")
+        // Pull requests that are linked to a thread, see `pull_panel.blood`.
+        rule("POST /prs/*/look", "threads.read")
+        rule("POST /prs/*/refresh", "threads.read")
+        rule("POST /prs/*/sort", "threads.read")
+        rule("POST /prs/*/open", "source.write", "Opened a pull request")
+        rule("POST /prs/*/do/*/merge", "source.write", "Merged a pull request")
+        rule("POST /prs/*/do/*/merge-stack", "source.write", "Merged a stack of pull requests")
+        rule("POST /prs/*/do/**", "source.write", "Changed a pull request")
+        rule("POST /prs/**", "threads.write", "Changed the pull requests of a thread")
         // New lines go above this one.
     ]
 }
@@ -606,7 +615,7 @@ pub fn World.thread_at(w: World, path: Vec<str>) -> str {
     let id = path.get_cloned(1) ?? ""
     let next = path.get_cloned(2) ?? ""
     match path.get_cloned(0) ?? "" {
-        "t" | "changes" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "rooms" => id
+        "t" | "changes" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "prs" | "rooms" => id
         "api" => if id == "threads" { next } else { "" }
         "guest" => if id == "check" { next } else { id }
         "raw" | "put" | "shelf" => match id { "t" => next, "f" => match w.files.find(next) { .Some(f) => f.thread.clone(), .None => "" }, _ => "" }
@@ -659,6 +668,7 @@ priv fn topic_right(kind: str) -> str {
         "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "connectionlist" | "skilllist" | "connection" | "skill" | "simulators" => "diagnostics.read"
         "bot-files" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
         "noes" => "access.read"
+        "prs" => "threads.read"
         "linked" | "overview" | "sidelist" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "phone" | "phone-float" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" => "threads.read"
         "forge-said" => OWN
         "forges" | "trackers" => "diagnostics.read"

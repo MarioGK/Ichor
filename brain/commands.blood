@@ -141,6 +141,7 @@ pub fn commands() -> Vec<Command> {
         Command { id: "rightPanel.close", group: "Panel", name: "Close the panel or its tab", keys: [("mod+w", FREE), ("alt+w", FREE)], act: "run:closePanel", quiet: true },
         Command { id: "view.reopenClosed", group: "Panel", name: "Open the last closed tab again", keys: [("mod+shift+t", ""), ("alt+shift+t", FREE)], act: "run:reopen", words: "reopen undo close", sign: "undo/slate" },
         Command { id: "panel.missions", group: "Panel", name: "Missions in the panel", act: "panel:missions", sign: "flag/orange" },
+        Command { id: "prs.toggle", group: "Panel", name: "Pull requests of this thread", act: "panel:prs", words: "linked pr merge checks", sign: "pull/green" },
         Command { id: "diff.toggle", group: "Panel", name: "Changes of this thread", keys: [("mod+d", FREE)], act: "panel:changes", words: "diff commit git", sign: "diff/green" },
         Command { id: "thread.agents", group: "Threads", name: "Agents of this thread", act: "panel:agents", words: "subagents helpers team", sign: "bot/violet" },
         Command { id: "terminal.toggle", group: "Panel", name: "Terminal of this thread", keys: [("mod+j", "")], act: "run:drawer or panel:terminal", words: "shell console drawer", sign: "terminal/slate" },

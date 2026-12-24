@@ -1,0 +1,185 @@
+/// Pull requests around a conversation: what `#` offers, what a chip says to a model, how Noe finds the one of a branch by
+/// itself, which sign-in a model gets, and the choices about all of it.
+namespace brain
+
+priv const OFFERED_PULLS: u64 = 12
+
+// --- As a chip ---
+
+/// Pull requests of the project for the list after `#`. The forge is asked once, and the page asks again until it answered.
+pub fn World.offer_pulls(mut w: World, who: Asking, term: str) -> OfferGroup needs { Change } {
+    let out = OfferGroup { name: "Pull requests" }
+    let own = match who.thread { .Some(t) => t.project.clone(), .None => who.project.clone() }
+    let linked: Vec<str> = []
+    if who.thread is .Some(t) {
+        for l in w.links_of(t.id) {
+            if !pull_fits(term, l.at.number, l.title) { continue }
+            linked.push(l.at.path())
+            out.list.push(offered_pull(l.at, l.title, "Linked, ${pull_state_word(l.state)}", l.url))
+        }
+    }
+    let .Some(p) = w.projects.rows.get_cloned(own) else { return out }
+    let .Some(at) = w.repo_at(p.workspace, p.url) else { return out }
+    if w.forge_kind_at(p.workspace, at.0).is_none() { return out }
+    let ask = if term.is_empty() { PullAsk {} } else { PullAsk { state: "all", text: term.clone() } }
+    w.want_list(p.workspace, at.0, at.1, ask, false)
+    let .Some(l) = w.forging.lists.get_view(list_key(p.workspace, at.0, at.1, ask)) else {
+        out.note = "Loading pull requests…"
+        return out
+    }
+    if !l.error.is_empty() && out.list.is_empty() { out.note = l.error.clone() }
+    for x in l.pulls {
+        if out.list.len() >= OFFERED_PULLS { break }
+        if linked.contains(x.at().path()) { continue }
+        out.list.push(offered_pull(x.at(), x.title, "${x.author.login}, ${if x.draft { "draft" } else { pull_state_word(x.state) }}", x.url))
+    }
+    out
+}
+
+priv fn pull_fits(term: str, number: u64, title: str) -> bool { term.is_empty() || "$number".starts_with(term) || fits_word(plain_text(title), term) > 0 }
+
+priv fn offered_pull(at: PullRef, title: str, about: str, url: str) -> Offered {
+    Offered { control: "composer.pull", sign: "fork/green", name: "#${at.number} ${short(one_line(title), 100)}", about: about.clone(), chip: .Some(("pull", url.clone())) }
+}
+
+/// What a model reads for a chip with the address of a pull request.
+pub fn World.pull_says(w: World, t: Thread, url: str) -> Option<ChipSays> {
+    let at = match w.read_pull(t.workspace, t.project, url) { .Ok(x) => x.clone(), .Err(_) => return .None }
+    let name = "${at.repo}#${at.number}"
+    let more = ""
+    if w.pull_known(t.workspace, at) is .Some(x) {
+        more = " It is ${if x.draft { "a draft" } else { pull_state_word(x.state) }}, from ${x.head} into ${x.base}, commit ${x.head_sha}.\n${outside(x.title)}"
+    }
+    .Some(ChipSays { here: "the pull request $name", below: "The pull request $name is at $url.$more\nRead it with the tool `pull_request_read` of Noe when you need more." })
+}
+
+/// What Noe knows about a pull request right now, from its page or from a list.
+pub fn World.pull_known(w: World, workspace: str, at: PullRef) -> Option<Pull> {
+    if w.forging.pulls.get_view(pull_key(workspace, at)) is .Some(s) { if s.heard > 1 { return .Some(s.pull.clone()) } }
+    for k in w.forging.lists.keys_view() {
+        if !k.starts_with("$workspace ${at.host}/") { continue }
+        let .Some(l) = w.forging.lists.get_view(k) else { continue }
+        if std.text.lower(l.repo) != std.text.lower(at.repo) { continue }
+        for x in l.pulls { if x.number == at.number { return .Some(x.clone()) } }
+    }
+    .None
+}
+
+/// The card of a chip.
+pub fn World.pull_chip_card(w: World, mut h: http.HtmlBuf, workspace: str, url: str) -> bool {
+    let at = match w.read_pull(workspace, "", url) { .Ok(x) => x.clone(), .Err(_) => return false }
+    if w.pull_known(workspace, at) is .Some(x) {
+        kit.elem(mut h, "b", [], x.title)
+        kit.say(mut h, "muted", "${if x.draft { "Draft" } else { pull_state_word(x.state) }}, ${x.head} → ${x.base}, by ${x.author.login}")
+    }
+    kit.say(mut h, "mono", "${at.repo}#${at.number}")
+    kit.open(mut h, "a", [("class", "btn"), ("href", if kit.safe_url(url) { url.clone() } else { "#" }), ("target", "_blank"), ("rel", "noreferrer"), ("data-c", "chip.open-pull")])
+    h.text("Open")
+    kit.close(mut h, "a")
+    true
+}
+
+// --- Found by itself ---
+
+/// After a turn: the pull request of the branch, and those that a program such as `gh` or `glab` has opened in it.
+pub fn World.pulls_after_turn(mut w: World, thread: str, turn: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    for id in w.by_thread.get_cloned(thread) ?? [] {
+        let .Some(i) = w.items.find(id) else { continue }
+        if i.turn != turn || i.author != .Model || i.output.is_empty() { continue }
+        let asked = "${i.tool} ${i.input}"
+        if !["pr create", "mr create", "pr new", "pull create"].any({ c => asked.contains(c) }) { continue }
+        for url in pull_urls(i.output) { if w.read_pull(t.workspace, t.project, url) is .Ok(at) { let _ = w.link_pull(thread, at, "branch", url) } }
+    }
+    if t.branch.is_empty() { return }
+    let .Some(at) = w.forge_of_thread(t) else { return }
+    let signed = match w.forge_place(t.workspace, at.0, at.1) { .Ok(p) => !p.token.is_empty(), .Err(_) => false }
+    if !signed || w.links_of(thread).any({ l => l.head == t.branch && l.state == .Open }) { return }
+    let _ = w.forge_want(ForgeJob { workspace: t.workspace.clone(), work: .Find { host: at.0.clone(), repo: at.1.clone(), branch: t.branch.clone(), thread: thread.clone() } })
+}
+
+/// The addresses in a text that look like pull requests.
+priv fn pull_urls(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in text.replace("\n", " ").replace("\t", " ").split(" ") {
+        let w = word.trim()
+        if (w.starts_with("https://") || w.starts_with("http://")) && (w.contains("/pull/") || w.contains("/pulls/") || w.contains("/merge_requests/")) && !out.contains(w) { out.push(w.clone()) }
+    }
+    out
+}
+
+// --- The sign-in of models ---
+
+/// `GH_TOKEN` of the sign-in that counts for the repository of a thread. Only where a workspace has switched that on, only
+/// for github.com and ghe.com, and never over a secret of the vault with that name.
+pub fn World.pull_env(w: World, t: Thread, have: Vec<wire.Pair>) -> Vec<wire.Pair> {
+    if w.pref(.Workspace(t.workspace.clone()), "pulls.agent-login") != "on" { return [] }
+    if have.any({ p => p.name == "GH_TOKEN" || p.name == "GITHUB_TOKEN" }) { return [] }
+    let .Some(at) = w.forge_of_thread(t) else { return [] }
+    if at.0 != "github.com" && !at.0.ends_with(".ghe.com") { return [] }
+    match w.forge_place(t.workspace, at.0, at.1) {
+        .Ok(p) => if p.token.is_empty() || p.login.is_empty() { [] } else { [wire.Pair { name: "GH_TOKEN", value: p.token.clone() }] }
+        .Err(_) => []
+    }
+}
+
+// --- Choices ---
+
+priv const PULL_SWITCHES: [(str, str, str, str); 4] = [
+    ("settle", "pulls.settle", "Settle a thread when its pull requests are merged or closed", "on"),
+    ("keep", "pulls.keep", "Keep quiet threads open while a pull request is open", "off"),
+    ("credits", "pulls.no-credits", "Take credits of agents out of the messages of merges", "off"),
+    ("login", "pulls.agent-login", "Let agents use the sign-in to GitHub of this workspace", "off"),
+]
+
+priv const PULL_WAYS: [(str, str); 5] = [("", "What the repository allows first"), ("merge", "Merge with a commit"), ("squash", "Squash and merge"), ("rebase", "Rebase and merge"), ("fast-forward", "Fast-forward")]
+
+pub fn World.pull_settings(w: World, mut h: http.HtmlBuf, workspace: str) {
+    let of = Whose.Workspace(workspace.clone())
+    kit.card(mut h, "Pull requests", "")
+    kit.form_open(mut h, "pull-settings", "/settings/threads/pulls")
+    let ways: Vec<(str, str)> = []
+    for x in PULL_WAYS { ways.push((x.0.clone(), x.1.clone())) }
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Usual way to merge")
+    select(mut h, "pull-settings.merge", "merge", "Usual way to merge", ways, w.pref(of, "pulls.merge"))
+    kit.elem(mut h, "small", [], "The way that was used last in a repository goes before it.")
+    kit.close(mut h, "label")
+    for s in PULL_SWITCHES { prs_tick(mut h, "pull-settings.${s.0}", s.0, s.2, w.pref_or(of, s.1, s.3) == "on") }
+    kit.elem(mut h, "small", [("class", "muted")], "With their sign-in, agents reach everything that it may do at GitHub, as GH_TOKEN on the server. Without it they use the tools of Noe.")
+    let projects: Vec<Project> = []
+    for p in w.projects.rows.values() { if !p.archived && p.workspace == workspace { projects.push(p.clone()) } }
+    if !projects.is_empty() {
+        kit.open(mut h, "details", [("class", "pull-ways")])
+        kit.elem(mut h, "summary", [("data-c", "pull-settings.projects")], "Another way for a project")
+        ways[0].1 = "As above"
+        for p in projects {
+            kit.open(mut h, "label", [("class", "line")])
+            kit.elem(mut h, "span", [("class", "grow name")], p.name)
+            select(mut h, "pull-settings.project", "merge:${p.id}", "Way to merge in ${p.name}", ways, w.pref(.Project(p.id.clone()), "pulls.merge"))
+            kit.close(mut h, "label")
+        }
+        kit.close(mut h, "details")
+    }
+    kit.form_end(mut h, "pull-settings", "Save")
+    kit.end(mut h)
+}
+
+priv fn is_merge_way(way: str) -> bool { PULL_WAYS.any({ x => x.0 == way }) }
+
+pub fn World.pull_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let of = Whose.Workspace(q.workspace.clone())
+    for f in q.sent {
+        if f.0 == "merge" { if is_merge_way(f.1) { w.set_pref(of, "pulls.merge", f.1) } }
+        if f.0.starts_with("merge:") && is_merge_way(f.1) {
+            let id = f.0[6..f.0.len()].clone()
+            let here = match w.projects.find(id) { .Some(p) => p.workspace == q.workspace, .None => false }
+            if here { w.set_pref(.Project(id), "pulls.merge", f.1) }
+        }
+    }
+    for s in PULL_SWITCHES {
+        let now_ = if q.field(s.0) == "on" { "on" } else { "off" }
+        w.set_pref(of, s.1, if now_ == s.3 { "" } else { now_ })
+    }
+    .Say("Settings saved.")
+}

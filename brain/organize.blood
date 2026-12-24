@@ -141,6 +141,7 @@ pub fn World.take_step(mut w: World, id: str, step: Step) -> str needs { Change 
         for child in w.side_chats_of(id) { let _ = w.take_step(child, .Archive) }
     }
     if step is .Unarchive { for child in w.side_chats_of(id) { let _ = w.take_step(child, .Unarchive) } }
+    if step is .Archive { w.unwatch_all(id) }
     if step is .Settle { w.after_settling(id) }
     w.touch("head:$id")
     w.touch("queue:$id")

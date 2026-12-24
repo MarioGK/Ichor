@@ -1,0 +1,174 @@
+/// Merging by itself, stacks at the forge, the choices about merging, and pull requests in a message. Everything is written to
+/// a Forgejo on this machine, and what counts is what that Forgejo says afterwards.
+namespace journey
+
+pub fn mergemore_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe, which looks at waiting stacks more often here")?
+    w.vault()?
+    w.brain_env = ["NOE_PULL_WATCH_SECONDS=4"]
+    w.restart_brain()?
+    b.enter(w)?
+    let fj = merge_forge(w, "forgejo")?
+    let done = try mergemore_day(mut b, w, fj)
+    fj.stop()
+    done?
+}
+
+priv fn mergemore_day(mut b: Browser, w: World, fj: ForgeServer) needs { Drive } fails { Fault } {
+    let g = merge_ground(mut b, w, fj, "claude/${w.model(.Claude)?}")?
+    let usual = b.patience_ms
+    b.patience_ms = 45_000
+    let done = try mergemore_all(mut b, w, fj, g)
+    b.patience_ms = usual
+    done?
+}
+
+/// A branch with one new file, and its pull request. Returns the number.
+priv fn mergemore_pull(s: ForgeServer, branch: str, base: str, text: str) -> str needs { Drive } fails { Fault } {
+    let _ = merge_call(s, "bob", "POST", "/repos/bob/garden/branches", "{\"new_branch_name\":\"$branch\",\"old_branch_name\":\"$base\"}")?
+    let _ = merge_call(s, "bob", "POST", "/repos/bob/garden/contents/$branch.txt", "{\"branch\":\"$branch\",\"message\":\"Build the $branch\",\"content\":\"eAo=\"}")?
+    let _ = merge_call(s, "bob", "POST", "/repos/bob/garden/pulls", "{\"head\":\"$branch\",\"base\":\"$base\",\"title\":\"Build the $branch\",\"body\":${std.json.encode(text)}}")?
+    merge_number(s, branch)?
+}
+
+priv fn mergemore_link(mut b: Browser, s: ForgeServer, n: str) needs { Drive } fails { Fault } {
+    b.click_for("pull.link", .Text("Link a pull request"))?
+    b.fill("pull-link.pull", n)?
+    b.click_for("pull-link.save", .Sends("/link"))?
+    b.wait_for("the row of #$n is read", "document.querySelector('${merge_row(s, n)}')?.dataset.head")?
+}
+
+priv fn mergemore_part(s: ForgeServer, n: str, part: str, field: str) -> str needs { Drive } fails { Fault } {
+    let x = std.json.Value.parse(s.says("bob", "/repos/bob/garden/pulls/$n")?) catch { _ => fail Fault.Wrong("the forge sent no pull request") }
+    brain.jtext(if part.is_empty() { x } else { brain.jpart(x, part) }, field)
+}
+
+/// The message of the newest commit of main.
+priv fn mergemore_message(s: ForgeServer) -> str needs { Drive } fails { Fault } {
+    let list = std.json.Value.parse(s.says("bob", "/repos/bob/garden/commits?sha=main&limit=1")?) catch { _ => fail Fault.Wrong("the forge sent no commits") }
+    match list.at_view(0) { .Some(c) => brain.jtext(brain.jpart(c, "commit"), "message"), .None => "" }
+}
+
+priv fn mergemore_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround) needs { Drive } fails { Fault } {
+    let path = "/repos/bob/garden/pulls"
+
+    b.step("Choose a usual way to merge, for everything and for one project")?
+    b.open("${w.origin}/settings/threads")?
+    b.choose("pull-settings.merge", "squash")?
+    b.click_for("pull-settings.projects", .Text("Garden"))?
+    b.choose("pull-settings.project", "rebase")?
+    b.click("pull-settings.credits")?
+    b.look("pull-settings")?
+    b.click_for("pull-settings.save", .Text("Settings saved."))?
+    b.open("${w.origin}/settings/threads")?
+    if b.value("pull-settings.merge")? != "squash" { fail Fault.Wrong("the usual way to merge was not kept") }
+
+    b.step("The way of the project counts, and then the one that was used last")?
+    let gate = mergemore_pull(fj, "gate", "main", "A gate.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\nCo-authored-by: Claude <noreply@anthropic.com>\nCo-authored-by: Ann <ann@example.com>")?
+    let bench = mergemore_pull(fj, "bench", "main", "A bench.")?
+    merge_linked(mut b, w, g)?
+    mergemore_link(mut b, fj, gate)?
+    mergemore_link(mut b, fj, bench)?
+    merge_menu(mut b, "#$gate")?
+    b.wait_for("rebase is the usual way", "document.querySelector('[data-c=\"prs.merge-rebase\"] small')?.textContent === 'usual'")?
+    b.click_and_answer("prs.merge-squash", true, .Text("Merged."))?
+    fj.wait_for("bob", "$path/$gate", "\"merged\":true")?
+    merge_menu(mut b, "#$bench")?
+    b.wait_for("squash was used last", "document.querySelector('[data-c=\"prs.merge-squash\"] small')?.textContent === 'usual'")?
+    b.proves("t3.pr-merge.method-default")
+
+    b.step("Credits of agents are gone from the message, and people stay")?
+    let message = mergemore_message(fj)?
+    if message.contains("Generated with") || message.contains("noreply@anthropic.com") { fail Fault.Wrong("the message still credits an agent: $message") }
+    if !message.contains("Co-authored-by: Ann <ann@example.com>") || !message.contains("A gate.") { fail Fault.Wrong("the message lost a person or its text: $message") }
+    b.proves("t3.pr-merge.agent-credits")
+
+    b.step("Merge with a commit, with a rebase and with a fast-forward")?
+    b.click_and_answer("prs.merge-merge", true, .Text("Merged."))?
+    fj.wait_for("bob", "$path/$bench", "\"merged\":true")?
+    if !mergemore_message(fj)?.starts_with("Merge pull request") { fail Fault.Wrong("there is no commit of the merge") }
+    for (branch, way) in [("lamp", "rebase"), ("bell", "fast-forward")] {
+        let n = mergemore_pull(fj, branch, "main", "")?
+        merge_linked(mut b, w, g)?
+        mergemore_link(mut b, fj, n)?
+        merge_menu(mut b, "#$n")?
+        b.click_and_answer("prs.merge-$way", true, .Text("Merged."))?
+        fj.wait_for("bob", "$path/$n", "\"merged\":true")?
+        if !mergemore_message(fj)?.starts_with("Build the $branch") { fail Fault.Wrong("$way made a commit of its own") }
+    }
+
+    b.step("Merge by itself when the checks pass, and take that back")?
+    let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/branch_protections", "{\"rule_name\":\"main\",\"enable_push\":true,\"enable_status_check\":true,\"status_check_contexts\":[\"build\"]}")?
+    let kite = mergemore_pull(fj, "kite", "main", "A kite.")?
+    merge_status(fj, mergemore_part(fj, kite, "head", "sha")?, "build", "pending", "Waits")?
+    merge_linked(mut b, w, g)?
+    mergemore_link(mut b, fj, kite)?
+    merge_menu(mut b, "#$kite")?
+    b.click_for("prs.auto-on", .Text("Merges by itself when the checks pass."))?
+    b.see("Merges by itself when the checks pass", merge_row(fj, kite))?
+    merge_menu(mut b, "#$kite")?
+    b.click_for("prs.auto-off", .Text("Does not merge by itself any more."))?
+    b.gone("Merges by itself", merge_row(fj, kite))?
+    merge_menu(mut b, "#$kite")?
+    b.click_for("prs.auto-on", .Text("Merges by itself when the checks pass."))?
+    if mergemore_part(fj, kite, "", "state")? != "open" { fail Fault.Wrong("it was merged before its check passed") }
+    merge_status(fj, mergemore_part(fj, kite, "head", "sha")?, "build", "success", "It flies")?
+    fj.wait_for("bob", "$path/$kite", "\"merged\":true")?
+    let _ = merge_call(fj, "bob", "PATCH", "/repos/bob/garden/branch_protections/main", "{\"enable_status_check\":false,\"status_check_contexts\":[]}")?
+    b.proves("t3.pr-merge.auto-merge")
+
+    b.step("Rebase a stack at the forge, and leave the folder of the thread alone")?
+    let low = mergemore_pull(fj, "stone", "main", "")?
+    let top = mergemore_pull(fj, "wall", "stone", "")?
+    let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/contents/moon.txt", "{\"branch\":\"main\",\"message\":\"Hang the moon\",\"content\":\"bQo=\"}")?
+    merge_linked(mut b, w, g)?
+    mergemore_link(mut b, fj, low)?
+    mergemore_link(mut b, fj, top)?
+    let before = undo_shell(w, g.tree, "git rev-parse HEAD; git status --porcelain")?
+    merge_menu(mut b, "#$top")?
+    b.click_and_answer("prs.rebase-stack", true, .Text("Rebased #$low, #$top."))?
+    for branch in ["stone", "wall"] { if !fj.says("bob", "/repos/bob/garden/contents?ref=$branch")?.contains("moon.txt") { fail Fault.Wrong("$branch does not have the newest main") } }
+    if undo_shell(w, g.tree, "git rev-parse HEAD; git status --porcelain")? != before { fail Fault.Wrong("the folder of the thread changed") }
+    b.proves("t3.pr-stacks.rebase")
+
+    b.step("A stack merges by itself when all of it is ready")?
+    let sha = mergemore_part(fj, low, "head", "sha")?
+    merge_status(fj, sha, "build", "pending", "Waits")?
+    merge_menu(mut b, "#$top")?
+    b.click_for("prs.auto-stack", .Text("This and all below merge by themselves."))?
+    b.see("Waiting: #$low has checks that still run.", merge_row(fj, top))?
+    b.look("prs-auto-stack")?
+    merge_menu(mut b, "#$top")?
+    b.click_for("prs.auto-stack-off", .Gone("This and all below merge by themselves."))?
+    merge_menu(mut b, "#$top")?
+    b.click_for("prs.auto-stack", .Text("This and all below merge by themselves."))?
+    merge_status(fj, sha, "build", "success", "It stands")?
+    for n in [low, top] { fj.wait_for("bob", "$path/$n", "\"merged\":true")? }
+    b.proves("t3.pr-stacks.auto-merge")
+
+    b.step("Order the tab, by number and by what is ready")?
+    let last = mergemore_pull(fj, "pearl", "main", "")?
+    merge_linked(mut b, w, g)?
+    mergemore_link(mut b, fj, last)?
+    b.choose("prs.sort", "number")?
+    b.wait_for("the highest number is on top", "document.querySelector('.prs-row').dataset.pull.endsWith('/$last')")?
+    b.choose("prs.sort", "blocked")?
+    b.choose("prs.sort", "ready")?
+    b.wait_for("the open one is on top", "document.querySelector('.prs-row').dataset.pull.endsWith('/$last')")?
+
+    b.step("Put a pull request into a message, with # and by dragging")?
+    b.fill("composer.text", "Do not read or run anything. Which pull request do I mean? Answer with its number only. #pearl")?
+    b.click_for("composer.pull", .Any)?
+    b.wait_for("a chip is in the message", "document.querySelector('#composer [data-kind=\"pull\"]')?.textContent.includes('#$last')")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = 90_000
+    b.wait_for("the model knows which one", "[...document.querySelectorAll('#turns .it > .md')].at(-1)?.innerText.includes('$last')")?
+
+    b.step("The thread settles when its last pull request is merged")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    let _ = merge_call(fj, "bob", "POST", "$path/$last/merge", "{\"Do\":\"merge\"}")?
+    b.click_for("prs.refresh", .Sends("/refresh"))?
+    b.wait_for("the row says merged", "!!document.querySelector('${merge_row(fj, last)} [aria-label=\"Merged\"]')")?
+    b.open("${w.origin}/t?state=settled")?
+    b.wait_for("the thread is among the settled ones", "!!document.querySelector('a[href=\"/t/${g.thread}\"]')")?
+}

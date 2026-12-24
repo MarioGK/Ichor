@@ -140,7 +140,7 @@ pub enum PullToolWork {
 pub struct PullTool { pub host: str, pub repo: str, pub number: u64 = 0, pub branch: str = "", pub thread: str, pub call: str, pub turn: str, pub work: PullToolWork }
 
 /// Whether a thread has a repository at a forge that Noe knows.
-priv fn World.forge_of_thread(w: World, t: Thread) -> Option<(str, str)> {
+pub fn World.forge_of_thread(w: World, t: Thread) -> Option<(str, str)> {
     let p = w.projects.rows.get_cloned(t.project)?
     let at = w.repo_at(p.workspace, p.url)?
     let _ = w.forge_kind_at(p.workspace, at.0)?
@@ -288,10 +288,15 @@ priv fn World.watch_tool(mut w: World, by: Caller, a: WatchPullRequest) -> Resul
 priv fn World.unwatch_tool(mut w: World, by: Caller, a: UnwatchPullRequest) -> Result<str, str> needs { Change } {
     if a.pull.trim().is_empty() {
         let n: u64 = 0
-        for l in w.links_of(by.thread.id) { if w.unwatch_pull(by.thread.id, l.at) { n += 1 } }
+        let kept: u64 = 0
+        for l in w.links_of(by.thread.id) {
+            if l.watch.on && l.watch.by_person { kept += 1 } else if w.unwatch_pull(by.thread.id, l.at) { n += 1 }
+        }
+        if kept > 0 { return .Ok("The person started ${if kept == 1 { "a watch" } else { "$kept watches" }} here, which goes on.") }
         return .Ok(if n == 0 { "Nothing was watched." } else { "Noe watches nothing here any more." })
     }
     let at = w.read_pull(by.thread.workspace, by.thread.project, a.pull)?
+    if w.link_of(by.thread.id, at) is .Some(l) { if l.watch.on && l.watch.by_person { return .Ok("The person started this watch, so it goes on. You need not do anything.") } }
     .Ok(if w.unwatch_pull(by.thread.id, at) { "Noe does not watch ${at.repo}#${at.number} any more." } else { "${at.repo}#${at.number} was not watched." })
 }
 
@@ -419,7 +424,7 @@ priv const TOOL_DIFF: u64 = 60_000
 
 priv fn tool_read(p: ForgePlace, x: Pull, a: PullRequestRead) -> Result<str, ForgeFault> needs { Outside } {
     let time = forge_timeline(p, x)?
-    let checks = forge_checks(p, x.repo, x.head_sha)?
+    let checks = forge_checks_of(p, x)?
     let merging = forge_merging(p, x, time)?
     let bad: Vec<str> = []
     let good: u64 = 0

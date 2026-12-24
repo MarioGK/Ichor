@@ -39,10 +39,14 @@ pub struct ForgeState {
     /// The last thing to tell each person.
     pub said: Map<str, ForgeSaid> = Map.new(),
     pub count: u64 = 0,
+    /// How often a watched pull request is asked for, in milliseconds.
+    pub every: u64 = PULL_WATCH_MS,
     /// Pull requests that are being opened, by their thread. See `pull_make.blood`.
     pub making: Map<str, PullMaking> = Map.new(),
     /// Pictures and videos that need a sign-in. See `pull_words.blood`.
     pub media: Map<str, PullMedia> = Map.new(),
+    /// What came of the last thing that somebody did in the tab Pull requests, by the thread. See `pull_panel.blood`.
+    pub told: Map<str, PrsSaid> = Map.new(),
 }
 
 pub struct ForgeOpen { pub at: u64 = 0, pub limit: u64 = 0 }
@@ -118,6 +122,10 @@ pub enum ForgeWork {
     Watch { at: PullRef, link: str },
     /// Opens a pull request for a thread.
     Open { host: str, repo: str, thread: str, pull: NewPull },
+    /// Merges a stack when all of it is ready, for the link with this id.
+    TryStack { at: PullRef, link: str, how: str, clean: bool },
+    /// Looks for the open pull request of a branch, to link it to its thread.
+    Find { host: str, repo: str, branch: str, thread: str },
     /// A call of a model, see `pull_tools.blood`.
     Tool(PullTool),
 }
@@ -141,6 +149,8 @@ pub enum PullAct {
     Merge { wish: MergeWish, clean: bool },
     /// The layer with the commit of the wish and every open one below it.
     MergeStack { wish: MergeWish, clean: bool },
+    /// Rebases every branch of the stack, from the bottom to the top, at the forge.
+    RebaseStack,
     StopAuto,
     LeaveQueue,
     UpdateBranch { rebase: bool },
@@ -168,6 +178,8 @@ priv fn job_key(j: ForgeJob) -> str {
         .Artifacts { at } => "artifacts ${at.path()}"
         .Open { thread, .. } => "open $thread"
         .Tool(t) => "tool ${t.call}"
+        .Find { thread, branch, .. } => "find $thread $branch"
+        .TryStack { link, .. } => "stack $link"
         .Watch { at, link } => "watch ${at.path()} $link"
         .Media { url, .. } => "media $url"
         // Two comments with the same words are two comments.
@@ -252,6 +264,7 @@ pub fn from_topic(word: str) -> str {
 
 /// Draws the pages that show a pull request. `only` names one of its tabs.
 pub fn World.touch_pull(mut w: World, workspace: str, at: PullRef, only: str = "") {
+    for t in w.threads_of_pull(workspace, at) { w.touch("prs:${t.id}") }
     let start = "pull:$workspace:${topic_word(at.path())}:$only"
     let parts: Vec<str> = []
     for t in w.forging.open.keys_view() { if t.starts_with(start) { parts.push(t.clone()) } }
@@ -272,6 +285,10 @@ pub fn World.note_open(mut w: World, topic: str, limit: u64) needs { std.sys.Clo
 
 /// Tells a person what came of something.
 pub fn World.forge_say(mut w: World, user: str, form: str, good: bool, text: str) needs { std.sys.Clock } {
+    if form.starts_with(PRS_FORM) {
+        w.prs_say(form[PRS_FORM.len()..form.len()].clone(), good, text)
+        return
+    }
     if user.is_empty() { return }
     w.forging.count += 1
     w.forging.said.insert(user.clone(), ForgeSaid { n: w.forging.count, form: form.clone(), good, text: text.clone(), at: now() })
@@ -346,6 +363,8 @@ pub enum ForgeNews {
     Said(PullToolNews),
     /// Done, with words of its own for the person.
     Told(str),
+    Found(Option<Pull>),
+    Tried(StackTry),
     Done,
 }
 
@@ -379,7 +398,7 @@ pub fn serve_forges(world: std.sync.Shared<std.sync.Mutex<World>>, config: Confi
 priv fn at_of_work(work: ForgeWork) -> Option<PullRef> {
     match work {
         .Read { at } | .Labels { at } | .Artifacts { at } => .Some(at.clone())
-        .Files { at, .. } | .Held { at, .. } | .People { at, .. } | .Matches { at, .. } | .Media { at, .. } | .Act { at, .. } | .Watch { at, .. } => .Some(at.clone())
+        .Files { at, .. } | .Held { at, .. } | .People { at, .. } | .Matches { at, .. } | .Media { at, .. } | .Act { at, .. } | .Watch { at, .. } | .TryStack { at, .. } => .Some(at.clone())
         _ => .None
     }
 }
@@ -390,7 +409,7 @@ priv fn World.place_for_job(w: World, j: ForgeJob) -> Result<ForgePlace, ForgeFa
         .Missed(c) => ("github.com", c.repo.clone())
         .SignIn { login, token, .. } => return .Ok(ForgePlace { kind: login.kind, host: login.host.clone(), web: login.web.clone(), api: login.api.clone(), token: token.clone() })
         .Viewer { host } => (host.clone(), "")
-        .List { host, repo, .. } | .Open { host, repo, .. } => (host.clone(), repo.clone())
+        .List { host, repo, .. } | .Open { host, repo, .. } | .Find { host, repo, .. } => (host.clone(), repo.clone())
         .Fill { row } => (row.host.clone(), row.repo.clone())
         .Tool(t) => (t.host.clone(), t.repo.clone())
         other => match at_of_work(other) { .Some(at) => (at.host.clone(), at.repo.clone()), .None => ("", "") }
@@ -423,7 +442,7 @@ priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<Pu
             let merging = forge_merging(p, x, time)?
             // Without a sign-in every question counts, and nobody can merge.
             let stack: Vec<Pull> = if p.token.is_empty() || x.state != .Open { [] } else { forge_stack(p, x)? }
-            .Ok(.Whole { time, checks: forge_pull_checks(p, x)?, viewed: forge_viewed(p, x)?, merging, stack, pull: x })
+            .Ok(.Whole { time, checks: forge_checks_of(p, x)?, viewed: forge_viewed(p, x)?, merging, stack, pull: x })
         }
         .Files { at, commit, more } => .Ok(.Changed(forge_files(p, seen_pull(p, at, seen)?, commit, more)?))
         .Held { at, commit, path } => .Ok(.File(read_held(p, seen_pull(p, at, seen)?, seen, commit, path)?))
@@ -438,6 +457,8 @@ priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<Pu
             if forge_pull_of_branch(p, repo, pull.head)? is .Some(old) { return .Ok(.Opened { pull: old, fresh: false }) }
             .Ok(.Opened { pull: forge_open_pull(p, repo, pull)?, fresh: true })
         }
+        .TryStack { at, how, clean, .. } => .Ok(.Tried(try_stack(p, forge_pull(p, at.repo, at.number)?, how, clean)?))
+        .Find { repo, branch, .. } => .Ok(.Found(forge_pull_of_branch(p, repo, branch)?))
         .Tool(t) => .Ok(.Said(do_pull_tool(p, t)?))
         .Watch { at, .. } => {
             // A vault credential may not have visited the sign-in page. The author of the
@@ -449,7 +470,7 @@ priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<Pu
             let x = forge_pull(p, at.repo, at.number)?
             let time = forge_timeline(p, x)?
             let merging = forge_merging(p, x, time)?
-            .Ok(.Now(PullNow { checks: forge_checks(p, at.repo, x.head_sha)?, time, merging, viewer, pull: x }))
+            .Ok(.Now(PullNow { checks: forge_checks_of(p, x)?, time, merging, viewer, pull: x }))
         }
     }
 }
@@ -507,6 +528,7 @@ priv fn do_pull_act(p: ForgePlace, x: Pull, seen: Option<PullSeen>, act: PullAct
         .Viewed { paths, on } => forge_mark_viewed(p, x, paths, on)?
         .Merge { wish, clean } => merge_one(p, forge_pull(p, x.repo, x.number)?, wish, clean)?
         .MergeStack { wish, clean } => return .Ok(.Told(merge_stack(p, forge_pull(p, x.repo, x.number)?, wish.sha, wish.how, clean)?))
+        .RebaseStack => return .Ok(.Told(rebase_stack(p, forge_pull(p, x.repo, x.number)?)?))
         .StopAuto => forge_stop_auto(p, x)?
         .LeaveQueue => forge_leave_queue(p, x)?
         .UpdateBranch { rebase } => forge_update_branch(p, x, rebase)?
@@ -634,6 +656,8 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
         .People { at, term } => if got is .Crowd(l) { w.edit_seen(ws, at) { mut s => s.people = l.clone(); s.people_for = term.clone() } }
         .Matches { at, sign, term } => if got is .Fits(l) { w.edit_seen(ws, at) { mut s => s.matches = l.clone(); s.matches_for = "$sign$term" } }
         .Open { thread, .. } => if got is .Opened { pull, fresh } { w.pull_opened(thread, pull, fresh) }
+        .TryStack { link, .. } => if got is .Tried(x) { w.stack_tried(link, x) }
+        .Find { thread, .. } => if got is .Found(one) { if one is .Some(x) { let _ = w.link_pull(thread, x.at(), "branch", x.url) } }
         .Tool(t) => if got is .Said(n) {
             if n.pull is .Some(x) {
                 w.links_hear(ws, x)
@@ -703,7 +727,7 @@ priv fn World.put_row(mut w: World, workspace: str, x: Pull) {
 priv fn host_of_job(j: ForgeJob) -> str {
     if j.work is .Missed(_) { return "github.com" }
     if j.work is .Workflow(f) { return f.host.clone() }
-    match j.work { .SignIn { login, .. } => login.host.clone(), .Viewer { host } | .List { host, .. } | .Open { host, .. } => host.clone(), .Fill { row } => row.host.clone(), .Tool(t) => t.host.clone(), other => match at_of_work(other) { .Some(at) => at.host.clone(), .None => "" } }
+    match j.work { .SignIn { login, .. } => login.host.clone(), .Viewer { host } | .List { host, .. } | .Open { host, .. } | .Find { host, .. } => host.clone(), .Fill { row } => row.host.clone(), .Tool(t) => t.host.clone(), other => match at_of_work(other) { .Some(at) => at.host.clone(), .None => "" } }
 }
 
 priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Change } {
@@ -754,6 +778,8 @@ priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Cha
         .Watch { link, .. } => w.watch_failed(link, why)
         .Open { thread, .. } => w.pull_not_opened(thread, why)
         .Tool(t) => w.finish_pull_call(t.call, t.turn, false, why)
+        .Find { .. } => {}
+        .TryStack { link, .. } => w.stack_failed(link, f)
         .Workflow(x) => w.flow_forge_heard(x, "", why)
         .Missed(c) => w.recovered(c, [], why)
         .Media { at, url } => {

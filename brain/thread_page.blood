@@ -269,6 +269,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     bar(mut h, t.title, if w.is_room(t.id) { "Rooms" } else { "Threads" })
     w.draw_mission_link(mut h, t)
     if t.state != .Idle { kit.badge(mut h, tone_of(t), word_of(t)) }
+    w.pull_mark(mut h, t.id)
     w.head_cost(mut h, t)
     let room = w.is_room(t.id)
     if room { kit.button(mut h, "room.open", "Bots in this room", "bot", .Icon, .Show("room-set")) }

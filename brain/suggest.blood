@@ -43,6 +43,7 @@ priv fn World.suggestions(mut w: World, who: Asking, sign: str, word: str, start
         "@" => [w.offer_bots(who, term), w.offer_files(who, term), w.offer_threads(who, term), w.offer_projects(who, term), w.offer_models(who, term), w.offer_servers(term)]
         "$" => [w.offer_skills(who, term, false)]
         "/" => [w.offer_commands(who, term, start), w.offer_skills(who, term, true), w.mcp_commands(who, term)]
+        "#" => [w.offer_pulls(who, term)]
         _ => []
     }
 }
