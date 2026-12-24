@@ -38,6 +38,10 @@ pub fn composer_ground(mut b: Browser, w: World) -> str needs { Drive } fails { 
 /// Starts a thread with a message through the interface of Ichor, opens it and returns its address. People write to the god of
 /// a workspace and start no threads, so no page has a button for that. `more` has further fields, such as `&model=`.
 pub fn composer_thread(mut b: Browser, w: World, text: str, more: str = "") -> str needs { Drive } fails { Fault } {
+    // A thread gets the model of the workspace, so that is chosen first.
+    let model = ""
+    for part in more.split("&") { if part.starts_with("model=") { model = part[6..part.len()].clone() } }
+    if !model.is_empty() { workspace_model(mut b, w, model)? }
     let got = w.direct(by_cookie(w.cookie), .Post, "/t", "text=${brain.url_encode(text)}$more")?
     let parts = got.text.split("/t/th_")
     if got.status != 200 || parts.len() < 2 { fail Fault.Wrong("No thread was started, but ${got.status}: ${brain.short(got.text, 300)}") }
@@ -49,6 +53,7 @@ pub fn composer_thread(mut b: Browser, w: World, text: str, more: str = "") -> s
     }
     let address = "${w.origin}/t/th_$id"
     b.open(address)?
+    if !model.is_empty() && b.read("document.querySelector('#head')?.dataset.model ?? ''")? != model { fail Fault.Wrong("The thread does not have the model $model") }
     address
 }
 

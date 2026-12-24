@@ -178,7 +178,10 @@ pub fn World.write(w: World, name: str, text: str) needs { std.sys.Fs } fails { 
 pub fn World.env(w: World, name: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { Fault } {
     let home = "${w.folder}/$name"
     make_folder("$home/tmp")?
-    bare_env(home)
+    let env = bare_env(home)
+    // Claude Code takes its most expensive model when nobody names one. No test may ever do that, whatever a step forgets.
+    env.push("ANTHROPIC_MODEL=haiku")
+    env
 }
 
 priv fn seed(w: World, key: str) needs { http.Client, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Fault } {

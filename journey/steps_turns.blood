@@ -17,7 +17,7 @@ fn turn_says(mut b: Browser, what: str, text: str, seconds: u64 = 90) needs { Dr
 }
 /// A thread as a member of a party has one, with this model. People start none themselves.
 fn turn_begin(mut b: Browser, w: World, model: str, text: str) needs { Drive } fails { Fault } {
-    let _ = composer_thread(mut b, w, text, "&model=${brain.url_encode(model)}")?
+    let _ = composer_thread(mut b, w, text, "&model=$model")?
 }
 
 priv fn turn_makes_room(mut b: Browser, w: World) needs { Drive } fails { Fault } {
