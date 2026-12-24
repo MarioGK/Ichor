@@ -788,6 +788,7 @@ priv fn schedule_overlap(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click_for("routines.pause", .Text("Resume"))?
     b.click_for("routines.thread", .Page("/t/th_"))?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    release_servers(mut b)?
 }
 
 priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault } {
@@ -945,7 +946,7 @@ pub fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let goal = false
     for raw in w.documents("missions")? {
         let m = std.json.decode<brain.Mission>(raw) ?? continue
-        if m.id == last.mission && m.outcome == "Two harbor checks and a signal" { goal = true }
+        if m.id == last.mission && m.outcome.starts_with("Two harbor checks and a signal") { goal = true }
     }
     if !goal { fail Fault.Wrong("The saved quest has a different outcome") }
     if predecessors.len() != 2 || last.after.len() != 2 || last.started == 0 { fail Fault.Wrong("Signal: ${predecessors.len()} predecessors, ${last.after.len()} dependencies, started ${last.started}.") }

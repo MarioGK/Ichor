@@ -205,8 +205,8 @@ pub fn open_settings(mut b: Browser, page: str, address: str) needs { Drive } fa
 /// Opens the page with all missions.
 pub fn open_missions(mut b: Browser) needs { Drive } fails { Fault } {
     b.click_for("palette.open", .Text("Find or open"))?
-    // `>` lists only what does something, and this is a place.
-    b.fill("palette.search", "Quests")?
+    // `>` lists only what does something, and this is a place. A page with a panel also has "Quests in the panel".
+    b.fill("palette.search", "missions workflows")?
     b.pick("palette.command", "Quests", .Page("/m"))?
     b.see("Quests", ".bar .title")?
 }

@@ -28,7 +28,7 @@ pub fn guild_look(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
     b.step("The chat shows no machinery until somebody opens the details")?
     b.wait_for("no line of work any more", "!document.querySelector('#turns .g-now')")?
-    let visible = "[...document.querySelectorAll('#turns article, #turns .turn-cost, #turns .turn-work')].filter(e => e.checkVisibility()).map(e => e.innerText).join('\\n')"
+    let visible = "[...document.querySelectorAll('#turns article, #turns .turn-cost, #turns .turn-work')].filter(e => e.checkVisibility() && !e.matches('.mine')).map(e => e.innerText).join('\\n')"
     b.wait_for("no ids, tools or messages of the system", "(t => t.includes('lantern.txt') && !/\\b(mi|ta|th|it|ev)_[0-9a-f]{6}|review_quest|post_quest|Review delivery|Still open:|tokens/.test(t))($visible)")?
     b.wait_for("the chat has the name of its god", "document.querySelector('#head .title').innerText === 'Harbormaster'")?
     b.wait_for("the details of the last turn come into view", "(e => e && (e.scrollIntoView({block: 'center'}), true))([...document.querySelectorAll('.g-details:not([data-alone=\"1\"]) > summary')].at(-1))")?

@@ -47,7 +47,16 @@ pub fn World.task_record(w: World, m: Mission, t: Task, all: Vec<Task>) -> str {
     let after: Vec<str> = []
     for p in all { if t.after.contains(p.id) { after.push("${p.title} (passed after ${since_posted(m, p.ended)})") } }
     let order = if after.is_empty() { "waited for no other task" } else { "waited for ${std.text.join(after, ", ")}" }
-    "Ichor’s record: ${if t.role.is_empty() { "Party member" } else { t.role }} on $model $order, started ${since_posted(m, t.started)} and passed its check ${since_posted(m, t.ended)} after the Quest was posted. A separate Judge on $judge checked it."
+    "Ichor’s record: ${if t.role.is_empty() { "Party member" } else { t.role }} on $model $order, started ${since_posted(m, t.started)} and passed its check ${since_posted(m, t.ended)} after the Quest was posted. A separate Judge on $judge checked it.${w.refused_checks(t)}"
+}
+
+/// What a Judge or Ichor sent back before the task passed. The worktree only has the corrected result.
+priv fn World.refused_checks(w: World, t: Task) -> str {
+    let said = ""
+    for e in w.quest_events(t.mission) {
+        if e.task == t.id && e.kind == "check" && (e.text.starts_with("Failed, round ") || e.text.starts_with("Completion refused")) { said.push(" Before that: ${short(one_line(e.text), 200)}") }
+    }
+    short(said, 700)
 }
 
 pub fn World.check_quest(mut w: World, m: Mission, all: Vec<Task>) needs { Change } {

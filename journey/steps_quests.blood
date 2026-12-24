@@ -161,6 +161,8 @@ priv fn quest_workers(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":2,\"y\":2}")?
     b.look("quest-workers")?
     b.click_for("mission.list", .Page("/list"))?
+    // A strict Judge can send work back, and a second round takes as long as the first.
+    b.patience_ms = 420_000
     b.wait_for("six checked tasks and a combined test", "document.querySelectorAll('#mission-list .task-row.done').length>=6 && document.querySelector('#mission-list').innerText.includes('Test the whole result')")?
     b.pick("mission.row", "Alpha", .Text("Check passed"))?
     b.see("READY", "#task-panel .evidence")?
