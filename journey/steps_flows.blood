@@ -136,7 +136,8 @@ priv fn schedule_messages(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.fill("routines.name", "Amber watch")?
     b.fill("routines.instructions", "Answer with just amber. Do not use tools.")?
     b.click("routines.paused")?
-    b.click_for("routines.save", .Text("Paused"))?
+    b.click_for("routines.save", .Page("/routines/ro_"))?
+    b.see("Paused", "#routine")?
     let here = b.where()?
     b.click_for("routines.run", .Page("/t/th_"))?
     wait_long(mut b, "answer", "[...document.querySelectorAll('#turns .md')].some(x=>x.innerText.trim().toLowerCase()==='amber')")?
@@ -170,7 +171,7 @@ priv fn schedule_messages(mut b: Browser, w: World) needs { Drive } fails { Faul
     wait_long(mut b, "blue in the same thread", "document.querySelectorAll('#turns .it .md').length >= 2 && document.querySelector('#turns').innerText.includes('blue')")?
     b.proves("t3.schedules.thread-panel")
     b.step("Deleting the bound conversation removes its task but leaves independent routines")?
-    b.right_click("side.thread", "Amber watch")?
+    b.right_click("thread.menu")?
     b.click_for("thread.delete", .Text("permanently clears conversation history"))?
     b.click_for("delete.save", .Sends("/threads/forget"))?
     b.open("${w.origin}/routines")?
