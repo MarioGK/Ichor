@@ -49,8 +49,10 @@ let before = app()?.classList.contains('wide')
 
 // Panels change at once. Who chose a time sees them slide, unless the device or the person wants less motion.
 function slide() {
+  // There the panel lies above the page. Asked first, because the next line works out the styles.
+  if (matchMedia('(max-width: 1100px)').matches) return
   const time = parseFloat(getComputedStyle(root).getPropertyValue('--panel-ms')) || 0
-  if (!time || root.dataset.motion === 'less' || matchMedia('(prefers-reduced-motion: reduce)').matches || innerWidth <= 1100) return
+  if (!time || root.dataset.motion === 'less' || matchMedia('(prefers-reduced-motion: reduce)').matches) return
   const columns = getComputedStyle(app()).gridTemplateColumns.split(' ').map(parseFloat)
   const wide = app().classList.contains('wide'), right = wide ? columns.pop() : slide.last, main = columns.pop() + (wide ? right : 0)
   // The menu is the first column, unless it is hidden.

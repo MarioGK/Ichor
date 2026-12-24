@@ -155,6 +155,7 @@
     ichor.announce?.(el.innerText.slice(0, 200))
   }
   run.turn = async by => {
+    ichor.wholeThread?.()
     const list = scroller(), all = prompts()
     if (!list || !all.length) return false
     const top = list.getBoundingClientRect().top + 14
@@ -192,7 +193,7 @@
       drawn = now
       rail.hidden = all.length < 2
       rail.replaceChildren(...some.map(el => {
-        const b = element('button', { type: 'button', 'data-c': 'turn.rail', 'data-for': el.id, 'aria-label': 'Go to: ' + el.innerText.slice(0, 80) })
+        const b = element('button', { type: 'button', 'data-c': 'turn.rail', 'data-for': el.id, 'aria-label': 'Go to: ' + (el.querySelector('.md, .plain') ?? el).textContent.trim().slice(0, 80) })
         b.addEventListener('click', () => { const to = byId(el.id); if (to) goTo(to) })
         return b
       }))
@@ -230,11 +231,11 @@
     rail.addEventListener('focusin', show)
     rail.addEventListener('pointerleave', hide)
     rail.addEventListener('focusout', hide)
-    const changes = new MutationObserver(draw), size = new ResizeObserver(draw)
+    const changes = new MutationObserver(moved), size = new ResizeObserver(moved)
     changes.observe(list, { childList: true, subtree: true })
     size.observe(list)
     later.push(() => { changes.disconnect(); size.disconnect(); cancelAnimationFrame(soon); for (const end of ['pointerup', 'pointercancel']) removeEventListener(end, release) })
-    draw()
+    ichor.laidOut(draw)
   })
 
   // --- Areas ---
@@ -321,7 +322,7 @@
   ichor.closed = to => sessionStorage.setItem(CLOSED, JSON.stringify([...kept(CLOSED).filter(x => x !== to), to].slice(-30)))
   const view = () => {
     const words = new URLSearchParams(location.search), panel = words.get('panel')
-    if (panel === 'off' || !seen(byId('panel'))) return ''
+    if (panel === 'off' || byId('panel')?.hidden || !seen(byId('panel'))) return ''
     const rawTab = panel ?? document.querySelector('#panel .panel-head [aria-current=page]')?.dataset.c.replace('panel.', '')
     const tab = rawTab === 'beside' ? 'thread' : rawTab
     if (!tab) return ''

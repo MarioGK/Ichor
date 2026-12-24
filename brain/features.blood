@@ -15,6 +15,8 @@ pub struct Req {
     pub device: str = "",
     /// Only the changing part of the page is wanted, because the menu is already there.
     pub part: bool = false,
+    /// The page before belongs to another workspace that looks the same, so the menu is wanted too and the rest can stay.
+    pub moves: bool = false,
     pub path: Vec<str>,
     pub query: Vec<(str, str)>,
     /// The fields of the form.

@@ -142,11 +142,14 @@
     #writing = false
     #gone = new AbortController()
     #needed = false
+    #made = false
 
     connectedCallback() {
       this.#follow()
-      if (this.isContentEditable) return
-      this.contentEditable = 'true'
+      // Asking the browser whether it can be edited would make it work out the style of the whole page.
+      if (this.#made) return
+      this.#made = true
+      if (!this.hasAttribute('contenteditable')) this.setAttribute('contenteditable', 'true')
       this.role = 'textbox'
       this.ariaMultiLine = 'true'
       this.spellcheck = true

@@ -31,6 +31,16 @@ const features = { main: [terminals, settings], panel: [terminals] }
 const ending = { main: [], panel: [] }
 window.ichor = Object.assign(window.ichor ?? {}, { features, PANEL_WORDS, visit: to => { ahead = null; return visit(to) } })
 
+// What asks for a size or a place, or moves the focus, goes through `ichor.laidOut`. While a page is put in place it waits until
+// every script has made its changes, so that the browser lays the page out once and not again for each of them.
+let looks = null
+ichor.laidOut = f => { if (looks) looks.push(f); else f() }
+function lookNow() {
+  const all = looks ?? []
+  looks = null
+  for (const f of all) try { f() } catch (error) { console.warn(error); ichor.broken?.(`${error?.stack ?? error}`, () => visit(location.href)) }
+}
+
 function start(part) {
   const root = byId(part)
   if (!root) return
@@ -49,6 +59,8 @@ const address = url => url.pathname + url.search
 const places = JSON.parse(sessionStorage.getItem('ichor-places') || '{}')
 let here = history.state?.ichor ?? `${Date.now()}`
 let turn = 0, stopper, ahead
+// The path that somebody has just chosen, until its page is there.
+let going = null
 history.scrollRestoration = 'manual'
 
 // A thread at its end stays at its end, however long it is by then.
@@ -119,13 +131,20 @@ async function visit(to, entry) {
   const ready = ahead?.key === address(url) && performance.now() - ahead.at < 5000 ? ahead.page : null
   ahead = null
   document.documentElement.dataset.visiting = ''
+  // The menu shows at once where it goes.
+  going = url.pathname
+  mark()
+  // The mark is on the screen before the page is built. A window that nobody sees gets no pictures.
+  const seen = document.hidden ? null : new Promise(ok => { requestAnimationFrame(() => setTimeout(ok)); setTimeout(ok, 100) })
   try {
     const page = await ready || await load(url, stopper.signal)
+    await seen
     if (mine !== turn) return
     const doc = new DOMParser().parseFromString(page.html, 'text/html')
-    // Another version of Ichor, another workspace with its own menu, a page for people who are not signed in, or no page:
-    // the browser opens it as a whole.
-    if (!page.ok || !doc.getElementById('main') || ['files', 'workspace'].some(name => doc.body.dataset[name] !== document.body.dataset[name])) {
+    // Another version of Ichor, other rights in another workspace, a page for people who are not signed in, or no page: the
+    // browser opens it as a whole.
+    const moves = doc.body.dataset.workspace !== document.body.dataset.workspace
+    if (!page.ok || !doc.getElementById('main') || ['files', 'rights', 'rules', 'why'].some(name => doc.body.dataset[name] !== document.body.dataset[name]) || (moves && !(doc.getElementById('side') && ichor.patch))) {
       if (entry) location.reload()
       else location.assign(url)
       return
@@ -143,7 +162,11 @@ async function visit(to, entry) {
     window.ichorOfferRecovery?.()
     byId('toasts').append(note)
   } finally {
-    if (mine === turn) delete document.documentElement.dataset.visiting
+    if (mine === turn) {
+      delete document.documentElement.dataset.visiting
+      going = null
+      mark()
+    }
   }
 }
 
@@ -164,10 +187,12 @@ function show(doc, url, entry) {
   }
 
   const parts = onlyPanel ? ['panel', 'panel-toggle'] : ['live', 'main', 'panel', 'panel-toggle']
-  for (const part of parts) {
-    if (ending[part]) end(part)
-    byId(part).replaceWith(doc.getElementById(part))
-  }
+  for (const part of parts) if (ending[part]) end(part)
+  if (doc.body.dataset.workspace !== document.body.dataset.workspace) enter(doc)
+  looks = []
+  // Going back to a place in the middle needs everything above it.
+  if (!same && !(entry && places[entry]?.[0] != null)) ichor.trim?.(doc, url)
+  for (const part of parts) byId(part).replaceWith(doc.getElementById(part))
   const app = document.querySelector('.app'), next = doc.querySelector('.app')
   for (const name of ['wide', 'panel-open', 'can-panel']) app.classList.toggle(name, next.classList.contains(name))
   document.title = doc.title
@@ -177,6 +202,7 @@ function show(doc, url, entry) {
   }
   start('panel')
   mark()
+  lookNow()
 
   if (entry) scrollBack(places[here], onlyPanel ? [1] : undefined)
   // Older messages come in above. What somebody reads stays where it is.
@@ -185,6 +211,17 @@ function show(doc, url, entry) {
   if (url.hash) byId(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView()
   focusAfter(onlyPanel, same && used)
   dispatchEvent(new CustomEvent('ichor-page'))
+}
+
+// Another workspace: what the frame of the page has of it changes, and the menu gets its marks. Everything else stays.
+const OF_WORKSPACE = ['data-workspace', 'data-live', 'data-rank', 'data-can-report', 'data-keep-original', 'data-render-width', 'data-capture-flash']
+function enter(doc) {
+  for (const name of OF_WORKSPACE) {
+    const value = doc.body.getAttribute(name)
+    if (value === null) document.body.removeAttribute(name)
+    else document.body.setAttribute(name, value)
+  }
+  ichor.patch(doc.getElementById('side').outerHTML)
 }
 
 // The focus stays on the control that somebody used, or goes to the field that waits for them, or to the new page.
@@ -241,11 +278,11 @@ addEventListener('pagehide', () => {
 
 // The brain draws one menu for everybody, so the browser marks where this window is.
 function mark() {
-  const area = byId('main')?.dataset.area
+  const area = going === null ? byId('main')?.dataset.area : '', path = going ?? location.pathname
   for (const link of document.querySelectorAll('#side a[href]')) {
     const to = link.getAttribute('href')
-    const inside = to.split('/').length > 2 && location.pathname.startsWith(to + '/')
-    const on = to === '/' ? false : to === location.pathname || to === area || inside
+    const inside = to.split('/').length > 2 && path.startsWith(to + '/')
+    const on = to === '/' ? false : to === path || to === area || inside
     if (on !== (link.getAttribute('aria-current') === 'page')) {
       if (on) link.setAttribute('aria-current', 'page')
       else link.removeAttribute('aria-current')

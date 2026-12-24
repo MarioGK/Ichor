@@ -104,7 +104,7 @@ pub fn World.draw_heartbeat(w: World, mut h: http.HtmlBuf, t: Task) needs { std.
 }
 
 pub fn World.workboard(w: World, mut h: http.HtmlBuf, workspace: str) needs { std.sys.Clock } {
-    kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/m/work/add', {contentType:'form'})")])
+    kit.open(mut h, "form", [("class", "line work-new"), ("data-on:submit__prevent", "@post('/m/work/add', {contentType:'form'})")])
     kit.open(mut h, "input", [("name", "title"), ("class", "grow"), ("data-c", "work.title"), ("placeholder", "New to-do"), ("aria-label", "To-do"), ("required", "")])
     let places: Vec<(str,str)> = [("", "No project")]
     w.projects.rows.for_each({ id, p => if p.workspace == workspace && !p.archived { places.push((id.clone(),p.name.clone())) } })

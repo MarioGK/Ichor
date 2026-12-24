@@ -531,12 +531,14 @@
     if (localStorage.getItem('ichor.rich') !== 'off') {
       const rich = document.createElement('ichor-editor')
       for (const a of area.attributes) if (!['rows', 'placeholder', 'required'].includes(a.name)) rich.setAttribute(a.name, a.value)
+      // Before it is on the page this costs nothing.
+      rich.setAttribute('contenteditable', 'true')
       rich.placeholder = area.placeholder
       if (!fine.matches) rich.removeAttribute('autofocus')
       const waits = document.activeElement === area || (document.activeElement === document.body && rich.hasAttribute('autofocus'))
       area.replaceWith(rich)
       area = rich
-      if (waits) area.focus({ preventScroll: true })
+      if (waits) ichor.laidOut(() => rich.focus({ preventScroll: true }))
     }
     area.required = true
     area.setAttribute('aria-autocomplete', 'list')

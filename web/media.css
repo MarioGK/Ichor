@@ -1,7 +1,7 @@
 /* Media: thumbnails, upload ring, file cards, inline audio, lightbox gallery, drawing, frames & browser annotations. */
 
 /* Hide floating jump-to-bottom button while fullscreen media lightbox is open */
-body:has(#media-lightbox:popover-open) [data-c="thread.end"] { display: none; }
+html[data-lightbox] [data-c="thread.end"] { display: none; }
 
 /* Early upload progress ring & retry state */
 #images { max-height: min(26dvh, 210px); overflow-y: auto; align-items: center; }

@@ -99,9 +99,9 @@
     form.prepend(line)
     const small = matchMedia('(max-width: 860px)')
     const wake = () => form.classList.remove('resting')
-    let last = box.scrollTop
+    let last = null
     const look = () => {
-      const up = box.scrollTop < last - 4, end = box.scrollHeight - box.scrollTop - box.clientHeight < 80
+      const up = last !== null && box.scrollTop < last - 4, end = box.scrollHeight - box.scrollTop - box.clientHeight < 80
       last = box.scrollTop
       if (!small.matches || end) return wake()
       if (!up || form.contains(document.activeElement) || form.querySelector('#images').childElementCount) return

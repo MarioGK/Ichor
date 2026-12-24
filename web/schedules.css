@@ -18,8 +18,8 @@
 .flow-question[hidden], .flow-row[hidden] { display:none }
 .flow-question a, .flow-related a, .flow-row, #hooklist summary { display:block; min-height:32px; padding-block:5px }
 .flow-row { border-bottom:1px solid var(--line) }
-#missions form:has([data-c="work.title"]) { flex-wrap:wrap }
-#missions form:has([data-c="work.title"]) > * { min-width:0; max-width:100% }
+#missions .work-new { flex-wrap:wrap }
+#missions .work-new > * { min-width:0; max-width:100% }
 [data-c="flows.source"] { min-height:52vh; font:var(--code-size)/1.6 var(--mono) }
 .flow-inbox .field { flex:1 1 120px; min-width:0 }
 .work-ring { flex:none; width:16px; height:16px; border-radius:50%; background:conic-gradient(var(--good, currentColor) var(--progress), var(--line) 0); mask:radial-gradient(circle, transparent 42%, black 46%) }

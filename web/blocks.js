@@ -277,7 +277,7 @@
   document.addEventListener('scroll', e => { if (e.target.classList?.contains('md-scroll')) edges(e.target) }, true)
   const sizes = new ResizeObserver(list => { for (const x of list) edges(x.target.closest('.md-scroll')) })
   const seen = new WeakSet()
-  function tables() { for (const box of document.querySelectorAll('.md-scroll')) if (!seen.has(box)) { seen.add(box); sizes.observe(box); sizes.observe(box.firstElementChild); edges(box) } }
+  function tables() { for (const box of document.querySelectorAll('.md-scroll')) if (!seen.has(box)) { seen.add(box); sizes.observe(box); sizes.observe(box.firstElementChild) } }
   new MutationObserver(tables).observe(document.body, { childList: true, subtree: true })
   tables()
 }

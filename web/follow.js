@@ -28,12 +28,15 @@
     if (!box) return
     const button = byId('to-end'), turns = byId('turns')
     const ids = () => [...box.querySelectorAll('article[id^="i-"]')].map(e => e.id)
+    const rest = waiting?.turns === turns ? waiting : null
+    waiting = null
+    const known = [...(rest?.nodes ?? []).flatMap(el => [...el.querySelectorAll('article[id^="i-"]')].map(e => e.id)), ...ids()]
     const was = places[thread] ?? {}
     // An address can name a message, for example from a search. Then that one comes into view, with its details open.
     // The same with older turns that were asked for by an address: somebody reads up there.
     const named = location.hash.startsWith('#i-') || byId('found-in') || new URLSearchParams(location.search).has('older')
     const found = location.hash.startsWith('#i-') && byId(location.hash.slice(1))
-    const state = now = { box, thread, stay: !named, seen: new Set(ids()), fresh: 0, sent: false }
+    const state = now = { box, thread, stay: !named, seen: new Set(known), fresh: 0, sent: false }
     let moved = 0
 
     const down = () => { if (state.stay) box.scrollTop = box.scrollHeight }
@@ -67,7 +70,12 @@
       if (box.scrollTop < 600) older()
     }, { passive: true })
 
-    const news = new MutationObserver(() => {
+    // Once for each picture, however many scripts change something.
+    let soon = 0
+    const news = new MutationObserver(() => { soon ||= requestAnimationFrame(arrived) })
+    function arrived() {
+      soon = 0
+      if (!box.isConnected) return
       for (const id of ids()) if (!state.seen.has(id)) {
         state.seen.add(id)
         const el = byId(id)
@@ -81,48 +89,98 @@
       }
       down()
       show()
-    })
-    const size = new ResizeObserver(() => { box.style.setProperty('--view', `${box.clientHeight - 28}px`); down(); show() })
+    }
+    // Every element of the thread would get a new style for it, so only while the last turn is as tall as the window.
+    const view = () => { if (box.classList.contains('anchored')) box.style.setProperty('--view', `${box.clientHeight - 28}px`) }
+    const size = new ResizeObserver(() => { view(); down(); show() })
     news.observe(box, { childList: true, subtree: true, characterData: true })
     size.observe(box)
-    box.style.setProperty('--view', `${box.clientHeight - 28}px`)
 
     // The turn of a new message is as tall as the window, so its message is at the top when the page is at its end.
     function anchor() {
       state.sent = false
       if (!main.querySelector('#room-here')) box.classList.add('anchored')
+      view()
       state.stay = true
     }
     const sent = () => { state.sent = true }
     main.addEventListener('sent', sent, true)
     // The message can be here before the answer to its form is.
     main.addEventListener('submit', e => { if (e.target.id === 'composer') sent() }, true)
-    later.push(() => { news.disconnect(); size.disconnect(); clearTimeout(moved); keep(); closeFind() })
+    later.push(() => { news.disconnect(); size.disconnect(); cancelAnimationFrame(soon); clearTimeout(moved); keep(); closeFind() })
 
     // What came since the last visit has a line above it.
-    if (was.last && was.last !== ids().at(-1)) {
-      const all = ids(), first = all[all.indexOf(was.last) + 1]
+    if (was.last && was.last !== known.at(-1)) {
+      const all = known, first = all[all.indexOf(was.last) + 1]
       if (all.includes(was.last) && first) {
         const line = document.createElement('style')
         line.textContent = `#${CSS.escape(first)}::before{content:"New since your last visit";display:block;margin-bottom:10px;padding-top:8px;border-top:1px solid var(--accent);color:var(--accent);font-size:12px}`
         box.append(line)
       }
     }
-    if (found) {
-      found.querySelector('details')?.setAttribute('open', '')
-      found.scrollIntoView({ block: 'center' })
-    } else if (!named) {
-      const mine = root.dataset.begin === 'mine' ? own().at(-1) : null
-      if (was.item && byId(was.item)) {
-        state.stay = false
-        box.scrollTop += byId(was.item).getBoundingClientRect().top - box.getBoundingClientRect().top - was.off
-      } else if (mine) {
-        state.stay = false
-        mine.scrollIntoView({ block: 'start' })
-      } else down()
-    }
-    show()
+    if (rest) later.push(fillLater(state, rest, down))
+    ichor.laidOut(() => {
+      if (found) {
+        found.querySelector('details')?.setAttribute('open', '')
+        found.scrollIntoView({ block: 'center' })
+      } else if (!named) {
+        const mine = root.dataset.begin === 'mine' ? own().at(-1) : null
+        if (was.item && byId(was.item)) {
+          state.stay = false
+          box.scrollTop += byId(was.item).getBoundingClientRect().top - box.getBoundingClientRect().top - was.off
+        } else if (mine) {
+          state.stay = false
+          mine.scrollIntoView({ block: 'start' })
+        } else down()
+      }
+      show()
+    })
   }
+
+  // --- The first picture of a long thread ---
+
+  // Before a page is put in place, this takes out the turns above what can be seen. They come back one after the other while
+  // the browser has nothing else to do, or all at once when something needs them, and what somebody reads stays where it is.
+  let waiting = null, tall = innerHeight
+  addEventListener('resize', () => { tall = innerHeight })
+  ichor.trim = (doc, url) => {
+    waiting = null
+    const turns = doc.getElementById('turns'), thread = url.pathname.match(/^\/t\/([\w-]+)$/)?.[1]
+    // Here the page does not begin at its end.
+    if (!turns || !thread || places[thread]?.item || root.dataset.begin === 'mine' || url.hash || doc.getElementById('found-in') || ['older', 'find', 'at'].some(name => url.searchParams.has(name))) return
+    // Rather too low than too high, so that there are always enough of them: lines of 110 letters.
+    const all = [...turns.children], first = all.findIndex(el => el.matches('.turn'))
+    let i = all.length, room = tall + 200
+    while (i > first && (room > 0 || i > all.length - 4)) room -= 40 + all[--i].textContent.length / 110 * 18
+    if (first < 0 || i - first < 2) return
+    waiting = { turns, nodes: all.slice(first, i), before: all[i] }
+    for (const el of waiting.nodes) el.remove()
+  }
+  function fillLater(state, { turns, nodes, before }, down) {
+    const { box } = state, idle = window.requestIdleCallback ?? (f => setTimeout(f, 30)), stop = window.cancelIdleCallback ?? clearTimeout
+    let wait = 0
+    const fill = (time, all) => {
+      if (!nodes.length || !box.isConnected) return
+      const below = box.scrollHeight - box.scrollTop
+      do {
+        const el = nodes.pop()
+        // After a lost connection the brain sends the whole list again.
+        if (el.id && byId(el.id)) continue
+        const next = before.isConnected ? before : byId(before.id)
+        turns.insertBefore(el, next ?? turns.querySelector(':scope > .turn'))
+        before = el
+      } while (nodes.length && (all || (time?.timeRemaining?.() ?? 0) > 8))
+      if (state.stay) down()
+      else box.scrollTop = box.scrollHeight - below
+      stop(wait)
+      if (nodes.length) wait = idle(fill)
+    }
+    state.fill = () => fill(null, true)
+    requestAnimationFrame(() => requestAnimationFrame(() => { wait = idle(fill) }))
+    return () => { stop(wait); nodes.length = 0 }
+  }
+  // Everything of the open thread that the page has got is in it from now on.
+  ichor.wholeThread = () => now?.fill?.()
   addEventListener('pagehide', () => { if (now) now.box.dispatchEvent(new Event('scroll')) })
 
   addEventListener('click', e => {
@@ -139,6 +197,7 @@
   const more = () => document.querySelector('#scroll .history > .older') ?? (document.querySelector('#scroll .history') ? null : document.querySelector('#turns > .older'))
   // They come above what is read now, and that stays where it is.
   function older() {
+    ichor.wholeThread()
     if (loading || !more() || !now) return loading ?? Promise.resolve(false)
     const { box } = now
     loading = (async () => {
@@ -256,6 +315,7 @@
   }
   function openFind(words) {
     if (!now?.thread) return false
+    ichor.wholeThread()
     bar().hidden = false
     if (typeof words === 'string' && words) field().value = words
     const marked = getSelection().toString().trim()

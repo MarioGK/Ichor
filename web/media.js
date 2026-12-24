@@ -1439,6 +1439,7 @@
     overlay.append(header, stage, foot)
     document.body.append(overlay)
     try { overlay.showPopover() } catch {}
+    document.documentElement.setAttribute('data-lightbox', '')
     overlay.focus({ preventScroll: true })
     renderSlide()
   }
@@ -1447,6 +1448,7 @@
     if (!lbState) return
     const { overlay, returnFocus } = lbState
     lbState = null
+    document.documentElement.removeAttribute('data-lightbox')
     try { if (overlay.matches(':popover-open')) overlay.hidePopover() } catch {}
     overlay.remove()
     if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true })

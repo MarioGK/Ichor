@@ -128,7 +128,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
         h.safe(w.draw_notice_state(q.user))
         w.palette(mut h, q.workspace)
         h.safe(w.draw_side(q.workspace, q.session))
-    }
+    } else if q.moves { h.safe(w.draw_side(q.workspace, q.session)) }
     // The connection opens before the page asks for anything, so that it hears the answers.
     let on: Vec<str> = []
     for t in p.on { on.push(topic_in(t, q.workspace)) }

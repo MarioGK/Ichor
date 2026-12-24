@@ -23,7 +23,13 @@
 
   // Datastar listens to this event only once it has started. What comes earlier waits.
   let started = false, early = []
-  const hand = detail => { started ? document.dispatchEvent(new CustomEvent('datastar-fetch', { detail })) : early.push(detail) }
+  const hand = detail => {
+    // A change of a turn that has not come into the page yet.
+    if (/\bid="(turns?|i)-?/.test(detail.argsRaw?.elements ?? '') || /#(turn|i)-/.test(detail.argsRaw?.selector ?? '')) ichor.wholeThread?.()
+    started ? document.dispatchEvent(new CustomEvent('datastar-fetch', { detail })) : early.push(detail)
+  }
+  // Puts elements in the place of those with the same ids, as if they had come with a stream.
+  ichor.patch = elements => hand({ type: 'datastar-patch-elements', el: document.body, argsRaw: { elements } })
   document.addEventListener('datastar-ready', () => {
     started = true
     for (const detail of early.splice(0)) hand(detail)

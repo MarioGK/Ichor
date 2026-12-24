@@ -141,6 +141,13 @@ pub fn World.look_now(w: World, q: Req) -> LookNow {
     out
 }
 
+/// Whether a page of `q` looks as one of the workspace `other`, which can have a theme of its own.
+pub fn World.looks_alike(w: World, q: Req, other: str) -> bool {
+    let a = w.look_now(q)
+    let b = w.look_now(Req { workspace: other.clone(), ..q.clone() })
+    a.style == b.style && a.theme == b.theme
+}
+
 priv fn look_get(values: Map<str, str>, name: str) -> str { values.lookup(name) ?? "" }
 
 priv fn look_number(values: Map<str, str>, name: str, usual: f64) -> f64 { std.num.parse_f64(look_get(values, name)) ?? usual }

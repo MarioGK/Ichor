@@ -6,7 +6,9 @@
 .guest > .from, .mine > .from { color: var(--muted); font-size: 12.5px; font-weight: 500; }
 /* Answers to the same message stand side by side while there is room for them. */
 .turn:has(> .guest ~ .guest) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
-.turn:has(> .guest ~ .guest) > :not(.guest) { grid-column: 1 / -1; }
+/* Without guests there is only one column. A rule for any element behind a `:has()` would make the browser style the whole
+   page again whenever something is added to it. */
+.turn > :not(.guest) { grid-column: 1 / -1; }
 .turn:has(> .guest ~ .guest) > .guest { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); padding: 12px 14px; }
 .room-bar { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; min-width: 0; }
 .room-bar:empty { display: none; }
