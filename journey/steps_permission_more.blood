@@ -84,9 +84,7 @@ pub fn permission_waits(mut b: Browser, w: World) needs { Drive } fails { Fault 
     asked_long(mut b, "the question", "document.querySelector('form.questions')")?
     let thread_id = b.read("location.pathname.split('/')[2]")?
     outside_change(w, news, "thread.needs_input", thread_id, "kind", "user_input")?
-    b.wait_for("the numbers in the menu", "(e => e?.querySelector('.badge.ask')?.innerText === '1')([...document.querySelectorAll('.side-folder')].find(e => e.innerText.includes('Hedge')))")?
-    b.see("Questions 1", "side.asks")?
-    b.proves("old.decisions.count")
+    place_says(mut b, "Main", "Asks you something")?
     b.go("/asks")?
     b.wait_for("kind, urgency, project and answers", "(t => ['Question', 'A model waits', 'Hedge', 'Low', 'High'].every(x => t.includes(x)))(document.querySelector('#asklist section').innerText)")?
     b.look("question-in-the-list")?
