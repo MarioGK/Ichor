@@ -168,7 +168,13 @@ priv fn seed(w: World, key: str) needs { http.Client, std.sys.Fs, std.sys.Stdio,
     for c in brain.collections() { collections.push(c.clone()) }
     provide { store.TerraScale(store.Config { url: w.api.clone(), key: key.clone(), database: w.database.clone(), folder: "${w.folder}/seed" }) } {
         try {
-            store.Db.open(collections)?
+            // A copy of a new database can still be catching up. It asks to be tried again.
+            let end = ticks() + 90_000
+            loop {
+                let opened = try store.Db.open(collections)
+                if opened is .Err(e) { if !store.is_behind(e.status, e.message) || ticks() > end { fail store.DbError { status: e.status, message: e.message.clone() } }; nap(500); continue }
+                break
+            }
             let now = brain.now()
             let users: store.Table<brain.User> = store.Table.new()
             users.put(brain.User { id: PERSON, email: "journey@example.com", name: "Journey", owner: true, since: now })
@@ -179,7 +185,13 @@ priv fn seed(w: World, key: str) needs { http.Client, std.sys.Fs, std.sys.Stdio,
             let hosts: store.Table<brain.Host> = store.Table.new()
             hosts.put(brain.Host { id: "ho_bots", name: "Bot server", role: .Bots, token: brain.sha256(w.bots_token) })
             hosts.put(brain.Host { id: "ho_workers", name: "Work server", role: .Workers, token: brain.sha256(w.workers_token) })
-            while store.Db.send()? > 0 {}
+            loop {
+                match try store.Db.send() {
+                    .Ok(left) => if left == 0 { break }
+                    .Err(e) => { if !store.is_behind(e.status, e.message) || ticks() > end { fail store.DbError { status: e.status, message: e.message.clone() } }; nap(500) }
+                }
+                continue
+            }
         } catch { store.DbError { status, message } => fail Fault.Wrong("TerraScale answered $status: $message") }
     }
 }

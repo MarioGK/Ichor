@@ -247,8 +247,22 @@ priv fn open_database(q: std.sync.Mutex<Queue>, config: Config, collections: Vec
         if have.contains(name) { continue }
         make_collection(q, config, name)?
     }
-    while send_batch(q, config)? > 0 {}
+    let tries: u64 = 0
+    loop {
+        let sent = try { send_batch(q, config)? } catch {
+            DbError { status, message } => {
+                tries += 1
+                if tries == 100 || !is_behind(status, message) { fail DbError { status, message } }
+                1
+            }
+        }
+        if sent == 0 { return }
+        continue
+    }
 }
+
+/// A copy that is still catching up says so, and a new one does not know the database yet. Both know it a moment later.
+pub fn is_behind(status: u16, message: str) -> bool { (status == 404 && message.contains("database_not_found")) || (status == 503 && message.contains("replication_catching_up")) }
 
 /// The answers can come from copies that are a moment behind. So a collection that is there already is fine, and a new
 /// database that this copy does not know yet is asked for again.
@@ -257,7 +271,7 @@ priv fn make_collection(q: std.sync.Mutex<Queue>, config: Config, name: str) nee
         let done = try { ask(q, config, .Post, "/collections", "{\"name\":\"$name\"}", "")? } catch {
             DbError { status, message } => {
                 if status == 409 { return }
-                if left == 99 || status != 404 || !message.contains("database_not_found") { fail DbError { status, message } }
+                if left == 99 || !is_behind(status, message) { fail DbError { status, message } }
                 ""
             }
         }
