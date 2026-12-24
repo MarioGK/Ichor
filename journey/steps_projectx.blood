@@ -670,6 +670,7 @@ priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let tide = b.where()?
     b.click_for("project.settings", .Page("/settings"))?
     b.see("Looked for new commits", "#project-facts")?
+    b.see("Current interval: 30 seconds.", "#project-facts")?
     let _ = px_sh(w, "cd code/tide-other; echo high > tide.txt; git commit -qam High; git push -q")?
     let usual = b.patience_ms
     b.patience_ms = 75_000
@@ -689,6 +690,19 @@ priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         let _ = px_sh(w, "test $before = $$(git -C code/tide rev-parse HEAD)")?
     }
     b.proves("t3.project-settings.auto-pull")
+
+    b.step("Slow down after a quiet fetch and stop when automatic checks are off")?
+    px_set(mut b, "project.fetch", "Every minute", "60")?
+    b.see("Current interval: 120 seconds.", "#project-facts")?
+    px_set(mut b, "project.fetch", "Never", "off")?
+    b.see("Automatic checks are off.", "#project-facts")?
+    let latest = px_sh(w, "cd code/tide-other; git commit -q --allow-empty -m Quiet; git push -q; git rev-parse HEAD")?
+    nap(6_000)
+    let _ = px_sh(w, "test $$(git -C code/tide rev-parse origin/main) != $latest")?
+    px_set(mut b, "project.fetch", "Every 30 seconds", "30")?
+    px_until(b, w, "fetching again after a settings change", "test $$(git -C code/tide rev-parse origin/main) = $latest")?
+    b.see("Current interval: 30 seconds.", "#project-facts")?
+    b.proves("t3.project-settings.fetch-interval")
 
     b.step("Give a project its own model, and switch a provider off")?
     let model = px_live_model(w)?

@@ -5,16 +5,21 @@ namespace brain
 /// Seconds, at most.
 priv const FETCH_SLOWEST: u64 = 600
 
-/// When a project is due again, and how long it waits now, both in seconds.
-@derive(std.Json)
-priv struct FetchClock { due: u64 = 0, wait: u64 = 0 }
+/// Only reset the schedule of projects within the scope that changed.
+pub fn World.reset_project_fetch(mut w: World, workspace: str, scope: Scope) {
+    for p in w.projects.rows.values() {
+        let applies = match scope { .OneProject(id) => p.id == id, .OneHost(host) => p.host == host, .All => p.workspace == workspace }
+        if applies { let _ = w.seen.remove("fetch-clock:${p.id}") }
+    }
+}
 
 pub fn World.tick_fetches(mut w: World) needs { Change } {
     let at = now() / 1000
     let due: Vec<Project> = []
     for p in w.projects.rows.values() {
-        if p.archived || p.folder.is_empty() || !w.reachable(p.host) { continue }
+        if p.archived || p.folder.is_empty() || !w.reachable(p.host) || w.is_cloning(p.id) { continue }
         if match w.seen.get_view("fetch-clock:${p.id}") { .Some(a) => a.at > at, .None => false } { continue }
+        if w.looks.values().any({ l => l.part == "fetched:${p.id}" }) { continue }
         due.push(p.clone())
     }
     for p in due {
@@ -34,9 +39,11 @@ pub fn World.fetch_answered(mut w: World, part: str, answer: Answer) needs { Cha
     let _ = w.seen.remove(part)
     let .Some(p) = w.projects.rows.get_cloned(id) else { return }
     let f = std.json.decode<wire.Fetched>(answer.text) ?? wire.Fetched { wrong: answer.error.clone() }
-    let every = std.num.parse_u64(w.setting_of(id, "project.fetch")) ?? 30
+    // A request that started before a settings change must not put the old timer back.
+    if !w.seen.contains("fetch-clock:$id") { return }
+    let every = std.num.parse_u64(w.setting_of(id, "project.fetch")) ?? return
     let was = match w.seen.get_view("fetch-clock:$id") { .Some(a) => std.num.parse_u64(a.text) ?? every, .None => every }
-    let next = if f.news { every } else { std.num.max(every, std.num.min(was * 2, FETCH_SLOWEST)) }
+    let next = if f.news || !w.seen.contains("fetch-says:$id") { every } else { std.num.max(every, std.num.min(was * 2, FETCH_SLOWEST)) }
     w.seen.insert("fetch-clock:$id", Answer { text: "$next", at: now() / 1000 + next })
     w.seen.insert("fetch-says:$id", Answer { text: answer.text.clone(), error: f.wrong.clone(), at: now() })
     if f.news || !f.pulled.is_empty() { w.ask_facts(p) }
@@ -50,6 +57,9 @@ pub fn World.fetch_line(w: World, mut h: http.HtmlBuf, id: str) needs { std.sys.
     let words = "Looked for new commits ${kit.ago(a.at, now())}."
     if !f.pulled.is_empty() { words.push(" Moved forward: ${std.text.join(f.pulled, ", ")}.") }
     if !f.kept.is_empty() { words.push(" Stayed: ${std.text.join(f.kept, " ")}") }
-    kit.say(mut h, "muted small", words)
+    let interval = if w.setting_of(id, "project.fetch") == "off" { "off" } else { match w.seen.get_view("fetch-clock:$id") { .Some(clock) => clock.text.clone(), .None => "" } }
+    if interval == "off" { words.push(" Automatic checks are off.") }
+    else if !interval.is_empty() && interval != "0" { words.push(" Current interval: $interval seconds.") }
+    kit.elem(mut h, "p", [("class", "muted small"), ("data-fetch-interval", interval)], words)
     if !a.error.is_empty() { kit.say(mut h, "wrong", "The remote did not answer: ${a.error}") }
 }

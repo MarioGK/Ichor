@@ -176,6 +176,7 @@ priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate) -> Re
     let said: Vec<str> = []
     if !a.name.trim().is_empty() { let to = short(one_line(a.name.trim()), 200); let _ = w.projects.edit(p.id, { mut x => x.name = to.clone() }); said.push("name") }
     for c in chosen { w.set_pref(own, c.0, c.1); said.push(c.0.clone()) }
+    if said.contains("project.fetch") || said.contains("project.pull") { w.reset_project_fetch(p.workspace, .OneProject(p.id.clone())) }
     if !icon.is_empty() { w.set_pref(own, "icon", if icon == "auto" { "" } else { icon }); if icon.starts_with("file:") { w.ask_facts(p) }; said.push("icon") }
     if !scripts.is_empty() { w.put_scripts(p, scripts); said.push("actions") }
     if !a.pin.is_empty() { w.set_pref(own, "side.pinned", if a.pin == "on" { "on" } else { "" }); said.push("pin") }

@@ -207,7 +207,7 @@ pub fn World.projects_settings_act(mut w: World, q: Req) -> Reply needs { Change
             if scope is .OneHost(_) && !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change servers.") }
             w.set_pref(scope.whose(q.workspace), l.name, value)
             // A shorter time counts at once.
-            if l.name == "project.fetch" || l.name == "project.pull" { for key in w.seen.keys() { if key.starts_with("fetch-clock:") { let _ = w.seen.remove(key) } } }
+            if l.name == "project.fetch" || l.name == "project.pull" { w.reset_project_fetch(q.workspace, scope) }
             .Go(match scope { .All => "/settings/projects", .OneHost(id) => "/settings/projects?for=$id", .OneProject(id) => "/p/$id/settings" })
         }
         "home" => w.projects_home_act(q)
@@ -217,6 +217,7 @@ pub fn World.projects_settings_act(mut w: World, q: Req) -> Reply needs { Change
             let ids: Vec<str> = []
             for p in w.projects.rows.values() { if p.workspace == q.workspace { ids.push(p.id.clone()) } }
             for id in ids { w.set_pref(.Project(id.clone()), name, "") }
+            if name == "project.fetch" || name == "project.pull" { w.reset_project_fetch(q.workspace, .All) }
             .Go("/settings/projects")
         }
         _ => .Missing
