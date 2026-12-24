@@ -357,8 +357,8 @@ priv struct ApiAccount { provider: str, place: str, account: str, signed_in: boo
 priv fn World.api_list_accounts(w: World, q: Req) -> Told {
     let list: Vec<ApiAccount> = []
     if w.pools.get_view(q.workspace) is .Some(p) { for a in p.accounts { list.push(ApiAccount { provider: name_of(a.provider), place: "Ichor", account: a.email.clone(), signed_in: a.broken.is_empty() && !a.off, models: 0 }) } }
-    if w.may_use_servers(q.workspace) {
-        for h in w.hosts_for(q.workspace) { for o in h.offers { list.push(ApiAccount { provider: name_of(o.provider), place: h.name.clone(), account: "", signed_in: o.signed_in, models: o.models.len() }) } }
+    if !w.lenders(q.workspace).is_empty() {
+        for h in w.lenders(q.workspace) { for o in h.offers { list.push(ApiAccount { provider: name_of(o.provider), place: h.name.clone(), account: "", signed_in: o.signed_in, models: o.models.len() }) } }
     }
     let lines: Vec<str> = []
     for a in list { lines.push("${a.provider}  ${a.place}  ${if a.signed_in { "signed in" } else { "signed out" }}  ${a.account}".trim()) }
@@ -393,8 +393,8 @@ priv fn World.api_usage_limits(w: World, q: Req) -> Told needs { std.sys.Clock }
     let seen: Vec<str> = []
     let groups: Vec<(str, Vec<wire.Quota>)> = []
     if w.pools.get_view(q.workspace) is .Some(p) { for a in p.accounts { groups.push((a.email.clone(), a.limits.clone())) } }
-    if w.may_use_servers(q.workspace) {
-        for x in w.hosts_for(q.workspace) {
+    if !w.lenders(q.workspace).is_empty() {
+        for x in w.lenders(q.workspace) {
             let .Some(load) = w.loads.get_view(x.id) else { continue }
             if !w.online(x.id) {
                 out.notices.push("${x.name} is not connected, so its limits are missing.")

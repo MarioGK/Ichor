@@ -222,7 +222,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
                 w.judge_strain(host)
                 if was_blocked && !w.capacity_blocked(host) { w.dispatch() }
                 w.touch_machines(host)
-                if changed { for id in w.workspace_ids() { if w.may_use_servers(id) { w.touch("limits:$id") } } }
+                if changed { for id in w.workspace_ids() { if w.lends(host, id) { w.touch("limits:$id") } } }
                 w.touch("fleet")
             }
             .Charges { file, lines } => w.take_charges(host, file, lines)

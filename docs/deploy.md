@@ -217,7 +217,7 @@ copies of the conversations that Codex, Antigravity and OpenCode write into the 
 `~/.codex/sessions`: delete them there when the workspace should leave nothing behind.
 
 Every model can read the keys in `env` of its own server. So give each server keys of its own there, or none: a key that is
-in the `env` of two servers is shared by both workspaces.
+in the `env` of two servers is shared by both workspaces. A server that works for only one workspace lends it what it is signed in to.
 
 ### In a container
 

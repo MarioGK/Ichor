@@ -22,4 +22,5 @@ form:has(option[value="groq"]:checked) [data-service="groq"], form:has(option[va
 .account-work input.tiny { width: 58px; min-height: 26px; }
 
 /* The servers on the page of a workspace. */
+label.server-line { min-height: 28px; }
 .server-line a { display: flex; align-items: center; min-height: 24px; }

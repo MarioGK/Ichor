@@ -34,7 +34,7 @@ priv fn World.pool_offer(w: World, workspace: str, provider: wire.Provider) -> O
 pub fn World.offers_on(w: World, h: Host, workspace: str) -> Vec<wire.Offer> {
     let out: Vec<wire.Offer> = []
     if !w.serves(h.id, workspace) { return out }
-    let own = w.may_use_servers(workspace)
+    let own = w.lends(h.id, workspace)
     for o in h.offers {
         if w.provider_off(h.id, o.provider) || !w.policy.allows(o.provider) { continue }
         if h.gate && w.pool_offer(workspace, o.provider) is .Some(p) {

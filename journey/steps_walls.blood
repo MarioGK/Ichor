@@ -40,10 +40,13 @@ pub fn walls_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 
     b.step("Two workspaces, and a server that works for both says so")?
     b.enter(w)?
+    b.open("${w.origin}/settings/providers")?
+    provider_shows(mut b, "Work server", "Claude", "Ready", 90)?
     let _ = b.new_workspace(w, "Acme", WALLS_REPOSITORY)?
     let acme = b.read("document.body.dataset.workspace")?
     let god = b.read("location.pathname.split('/').pop()")?
-    let _ = b.new_workspace(w, "Zoo", WALLS_REPOSITORY)?
+    // This one may not use the sign-ins of the servers. Its own server still lends it what it has.
+    let _ = b.new_workspace(w, "Zoo", WALLS_REPOSITORY, false)?
     let zoo = b.read("document.body.dataset.workspace")?
     b.open("${w.origin}/settings/workspaces/$acme")?
     b.see("Shared with 2 others", "#main")?

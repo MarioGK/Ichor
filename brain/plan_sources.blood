@@ -113,7 +113,7 @@ fn World.use_saved_reset(mut w: World, q: Req) -> Reply needs { Change } {
                     found = true
                 }
                 if !found { return .Missing }
-            } else if c.provider != .Codex || !w.may_use_servers(q.workspace) { return .Missing }
+            } else if c.provider != .Codex || !w.lends(host, q.workspace) { return .Missing }
             if host.is_empty() || !w.online(host) || !w.serves(host, q.workspace) { return .Say("This server is not connected right now.") }
             w.set_pref(of, pref, key)
             w.seen.insert(part.clone(), Answer {})

@@ -15,6 +15,16 @@ pub fn World.serves(w: World, host: str, workspace: str) -> bool {
     list.is_empty() || list.contains(workspace_key(workspace))
 }
 
+/// Whether a workspace may use what a server is signed in to itself: because the owner allowed it for all servers, or because
+/// the server works for nobody else. A rented machine has nothing of its own.
+pub fn World.lends(w: World, host: str, workspace: str) -> bool {
+    if !w.serves(host, workspace) { return false }
+    w.may_use_servers(workspace) || (w.machine_of(host).is_none() && w.host_limits(host).len() == 1)
+}
+
+/// The servers whose sign-ins a workspace may use.
+pub fn World.lenders(w: World, workspace: str) -> Vec<Host> { w.hosts.rows.values().filter { h => w.lends(h.id, workspace) } }
+
 /// The servers that work for a workspace.
 pub fn World.hosts_for(w: World, workspace: str) -> Vec<Host> { w.hosts.rows.values().filter { h => w.serves(h.id, workspace) } }
 
@@ -87,7 +97,7 @@ pub fn World.vault_pairs(w: World, workspace: str) -> Vec<wire.Pair> {
 pub fn World.host_workspaces_card(w: World, mut h: http.HtmlBuf, x: Host) {
     if w.workspace_ids().len() < 2 && w.host_limits(x.id).is_empty() { return }
     let list = w.host_limits(x.id)
-    kit.card(mut h, "Workspaces", "Work of all workspaces on one server is not separated: it runs as the same system user and can read each other's files. Give a workspace a server of its own when that matters.")
+    kit.card(mut h, "Workspaces", "Work of all workspaces on one server is not separated: it runs as the same system user and can read each other's files. Give a workspace a server of its own when that matters. A server for only one workspace also lends it its sign-ins.")
     if !x.machine.is_empty() {
         kit.say(mut h, "", if list.is_empty() { "This rented machine takes the workspace of its first thread." } else { "This rented machine works only for ${w.workspace_name(workspace_id(list[0]))}." })
         kit.end(mut h)
@@ -97,7 +107,7 @@ pub fn World.host_workspaces_card(w: World, mut h: http.HtmlBuf, x: Host) {
     kit.open(mut h, "div", [("class", "field"), ("role", "group"), ("aria-label", "Workspaces that may use this server")])
     kit.elem(mut h, "span", [("class", "label")], "Works only for these. None means all")
     for id in w.workspace_ids() {
-        kit.open(mut h, "label", [("class", "line")])
+        kit.open(mut h, "label", [("class", "line server-line")])
         let attrs: Vec<(str, str)> = [("type", "checkbox"), ("name", "workspace"), ("value", workspace_key(id)), ("data-c", "host.workspace")]
         if list.contains(workspace_key(id)) { attrs.push(("checked", "")) }
         kit.open(mut h, "input", attrs)
@@ -114,6 +124,8 @@ pub fn World.host_workspaces_card(w: World, mut h: http.HtmlBuf, x: Host) {
 
 /// `/fleet/<server>/workspaces`
 pub fn World.host_workspaces_act(mut w: World, q: Req, x: Host) -> Reply needs { Change } {
+    // A server for one workspace also lends it its sign-ins.
+    if !w.is_owner(q.user) { return .Say("Only the owner of this Ichor can change the workspaces of a server.") }
     if !x.machine.is_empty() { return .Say("A rented machine belongs to the workspace of its first thread.") }
     let list: Vec<str> = []
     for f in q.sent {

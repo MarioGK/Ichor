@@ -53,7 +53,7 @@ pub fn World.draw_limits_part(w: World, workspace: str) -> http.SafeHtml needs {
         }
     }
     let off: Vec<str> = []
-    for x in w.hosts_for(workspace) { if !w.online(x.id) && w.may_use_servers(workspace) { off.push(x.name.clone()) } }
+    for x in w.hosts_for(workspace) { if !w.online(x.id) && w.lends(x.id, workspace) { off.push(x.name.clone()) } }
     if !silent.is_empty() || !off.is_empty() {
         kit.card(mut h, "Without data", "")
         for s in silent {
