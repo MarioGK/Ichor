@@ -158,11 +158,11 @@ pub fn World.menu_models(w: World, workspace: str) -> Vec<ModelRow> {
 }
 
 /// "claude/haiku" as provider and model, for the tools of models and for forms. Empty text is the default model.
-pub fn World.model_named(w: World, workspace: str, name: str) -> Result<(wire.Provider, str), str> {
+pub fn World.model_named(w: World, workspace: str, name: str, project: str = "") -> Result<(wire.Provider, str), str> {
     let want = name.trim()
     if want.is_empty() { return .Ok((wire.Provider.Claude, "")) }
     if !profile_choice(want).0.is_empty() {
-        let problem = w.profile_problem(workspace, "", "", want)
+        let problem = w.profile_problem(workspace, "", project, want)
         if !problem.is_empty() { return .Err(problem) }
         if split_model(want) is .Some(m) { return .Ok(m) }
     }

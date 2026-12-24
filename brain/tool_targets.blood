@@ -31,6 +31,14 @@ pub fn World.tool_worker(w: World, t: Thread, provider: wire.Provider, server: s
     .Err("Choose another worker from list_servers.")
 }
 
+pub fn World.check_inherited_profile(w: World, t: Thread, model: str, project: str) -> Result<(), str> {
+    if !model.trim().is_empty() || project == t.project { return .Ok(()) }
+    let id = w.inherit_account(t.id, "")
+    if id.is_empty() { return .Ok(()) }
+    let why = w.profile_problem(t.workspace, "", project, "${t.provider.name()}@$id/${t.model}")
+    if why.is_empty() { .Ok(()) } else { .Err(why) }
+}
+
 pub fn World.tool_models(mut w: World, by: Caller, a: ListModels, server: str) -> str needs { Change } {
     let here = by.thread.workspace.clone()
     let s = ""
@@ -51,5 +59,17 @@ pub fn World.tool_models(mut w: World, by: Caller, a: ListModels, server: str) -
         s.push("Refresh requested. These are the last reported offers.\n")
     }
     s.push(w.models_as_text(here, a.search, server))
+    let rows = w.all_models(here)
+    let want = std.text.lower(a.search.trim())
+    for profile in w.account_profiles(here) {
+        let target = Thread { provider: profile.provider.clone(), ..by.thread.clone() }
+        if !w.hosts.rows.values().any({ h => servers.contains(h.id) && w.profile_available(h, target, profile.id) }) { continue }
+        for model in w.profile_models(profile, rows) {
+            let key = "${profile.provider.name()}@${profile.id}/$model"
+            if !std.text.lower("$key ${profile.label()}").contains(want) { continue }
+            let levels = w.efforts_of(here, key)
+            s.push("\n- $key (${profile.label()})${if levels.is_empty() { "" } else { ", effort: ${std.text.join(levels, ", ")}" }}")
+        }
+    }
     s
 }

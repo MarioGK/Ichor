@@ -282,7 +282,7 @@ priv fn World.configure_thread(mut w: World, by: Caller, a: ConfigureThread) -> 
     if !a.model.trim().is_empty() {
         let issue = w.profile_problem(t.workspace, t.id, t.project, a.model.trim())
         if !issue.is_empty() { return .Err(issue) }
-        let m = w.model_named(t.workspace, a.model)?
+        let m = w.model_named(t.workspace, a.model, t.project)?
         provider = m.0.clone()
         model = m.1.clone()
     }

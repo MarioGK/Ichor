@@ -61,6 +61,16 @@ pub fn World.inherit_account(w: World, parent: str, model: str) -> str {
     if model.trim().is_empty() { w.pref(.Thread(parent.clone()), "account.profile") } else { profile_choice(model.trim()).0 }
 }
 
+pub fn World.profile_models(w: World, a: AccountProfile, rows: Vec<ModelRow>) -> Vec<str> {
+    let models = a.models.clone()
+    if models.is_empty() && a.method == "own" && w.pools.get_view(a.pool_key) is .Some(pool) {
+        for x in pool.accounts { if x.provider == a.provider && !x.off && x.broken.is_empty() { models.append_cloned(x.models) } }
+    }
+    if models.is_empty() { for row in rows { if row.provider == a.provider && row.on { models.push(row.id.clone()) } } }
+    if models.is_empty() && a.provider == .Claude { models = ["haiku", "sonnet", "opus"] }
+    models
+}
+
 pub fn World.profile_options(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
     let all = w.account_profiles(m.workspace)
     if all.is_empty() { return }
@@ -75,12 +85,7 @@ pub fn World.profile_options(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
             }
         }
         if exceptions.is_empty() && !w.profile_enabled(a, m.project) { continue }
-        let models = a.models.clone()
-        if models.is_empty() && a.method == "own" && w.pools.get_view(a.pool_key) is .Some(pool) {
-            for x in pool.accounts { if x.provider == a.provider && !x.off && x.broken.is_empty() { models.append_cloned(x.models) } }
-        }
-        if models.is_empty() { for row in rows { if row.provider == a.provider && row.on { models.push(row.id.clone()) } } }
-        if models.is_empty() && a.provider == .Claude { models = ["haiku", "sonnet", "opus"] }
+        let models = w.profile_models(a, rows)
         if models.is_empty() { continue }
         let reason = w.profile_lock(m.thread, a.id, a.home, a.provider)
         let attrs: Vec<(str, str)> = [("label", "${a.label()} · ${a.provider.title()}")]

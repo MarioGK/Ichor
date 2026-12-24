@@ -307,13 +307,14 @@ pub fn World.project_named(w: World, t: Thread, name: str) -> Result<str, str> {
 /// Starts a thread for somebody in the thread `by`. It stands on its own, and `by` shows a line with a link to it.
 pub fn World.launch_thread(mut w: World, by: Thread, o: LaunchOrder) -> Result<str, str> needs { Change } {
     if o.task.trim().is_empty() { return .Err("A thread needs a task.") }
+    let project = if o.project.trim() == "none" { "" } else if o.project.trim().is_empty() { by.project.clone() } else { w.project_named(by, o.project)? }
+    let _ = w.check_inherited_profile(by, o.model, project)?
     let (provider, model) = (by.provider.clone(), by.model.clone())
     if !o.model.trim().is_empty() {
-        let m = w.model_named(by.workspace, o.model)?
+        let m = w.model_named(by.workspace, o.model, project)?
         provider = m.0.clone()
         model = m.1.clone()
     }
-    let project = if o.project.trim() == "none" { "" } else if o.project.trim().is_empty() { by.project.clone() } else { w.project_named(by, o.project)? }
     if project.is_empty() && (!o.base.trim().is_empty() || o.pull_request > 0) { return .Err("A branch and a pull request need a project.") }
     if o.base.trim().starts_with("-") || o.base.contains(" ") { return .Err("This is no name of a branch: ${o.base}") }
     let (mode, plan) = w.child_mode(by, o.mode, o.plan)?

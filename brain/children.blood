@@ -116,10 +116,11 @@ pub fn World.start_child(mut w: World, parent: str, author: Author, from: str, c
         let problem = shape_problem(c.shape)
         if !problem.is_empty() { return .Err(problem) }
     }
+    let project = if c.project.is_empty() { p.project.clone() } else { c.project.clone() }
     let (provider, model) = (p.provider.clone(), p.model.clone())
     let effort = p.effort.clone()
     if !c.model.trim().is_empty() {
-        let m = w.model_named(p.workspace, c.model)?
+        let m = w.model_named(p.workspace, c.model, project)?
         provider = m.0.clone()
         model = m.1.clone()
         effort = ""
@@ -131,7 +132,7 @@ pub fn World.start_child(mut w: World, parent: str, author: Author, from: str, c
     }
     // A bot works in its own repository, on the server for bots. Its children work on the others.
     let at_home = !p.bot.is_empty() && p.agent.is_empty()
-    let project = if c.project.is_empty() { p.project.clone() } else { c.project.clone() }
+    let _ = w.check_inherited_profile(p, c.model, project)?
     let same = !at_home && project == p.project && !p.host.is_empty() && (c.server.is_empty() || c.server == p.host)
     if !c.server.is_empty() && c.server != p.host { let _ = w.tool_worker(p, provider, c.server)? }
     if c.committed && !same { return .Err("A worktree from your commit needs the same project and server.") }

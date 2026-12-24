@@ -36,6 +36,7 @@ pub fn World.tool_answer_from_person(w: World, by: Caller, answer: str) -> bool 
 
 pub fn World.thread_tool_summary(w: World, t: Thread) -> str {
     let s = "${link_to(t)}: ${state_as_text(t)}, ${model_key(t.provider, t.model)}, effort ${if t.effort.is_empty() { "default" } else { t.effort.clone() }}"
+    if w.selected_profile(t) is .Some(a) { s.push(", account ${a.label()} (${t.provider.name()}@${a.id}/${t.model})") }
     if !t.turn.is_empty() { s.push(", turn ${t.turn}") }
     if t.is_pinned() { s.push(", pinned") }
     if t.is_archived() { s.push(", archived") }
