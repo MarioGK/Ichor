@@ -153,17 +153,13 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
         // The environment is read from a copy, because tasks run on several threads.
         for i in 0..LONG_WORKERS { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { work_on(crew, i, crew.work) } }) }
         for i in 0..SHORT_WORKERS { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { work_on(crew, i, crew.asks) } }) }
-        tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { tend_browser(crew) } })
-        tasks.push_linear(fork { show_browsers(crew) })
+        tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { mind_browsers(crew) } })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { tend_shells(crew) } })
         tasks.push_linear(fork { watch_ports(crew) })
         tasks.push_linear(fork { carry_lines(crew) })
-        tasks.push_linear(fork { serve_hands(crew) })
-        for _ in 0..BROWSER_WORKERS { tasks.push_linear(fork { serve_browser(crew) }) }
         tasks.push_linear(fork { send_events(crew) })
-        tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { report_load(crew) } })
+        tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { mind_programs(crew) } })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { listen(crew) } })
-        tasks.push_linear(fork { provide { std.sys.Env.Snapshot, std.tasks.PoolTasks } { mind_programs(crew) } })
         while (std.sys.Signals.wait(signals, .None) ?? .None) is .None {}
         stop(crew)
         // Connections and shells would hold the tasks for longer. The journal is complete, so nothing is lost.
@@ -171,6 +167,19 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
         for t in move tasks { std.tasks.Task.join_ok(move t) }
     }
     crew.close()
+}
+
+/// Everything about the browsers of the threads. The compiler has room for so many tasks only in one function, so tasks
+/// that belong together have one of their own, like `mind_programs`.
+priv fn mind_browsers(crew: Crew) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Net, std.tasks.Tasks } {
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        tasks.push_linear(fork { show_browsers(crew) })
+        tasks.push_linear(fork { serve_hands(crew) })
+        for _ in 0..BROWSER_WORKERS { tasks.push_linear(fork { serve_browser(crew) }) }
+        tend_browser(crew)
+        for t in move tasks { std.tasks.Task.join_ok(move t) }
+    }
 }
 
 /// Takes no more orders, stops the turns and lets their last events reach the brain.

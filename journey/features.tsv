@@ -1329,7 +1329,7 @@ t3.providers.account-check	open	Errors of the provider in plain words	Errors suc
 t3.providers.acp-local	open	Any local ACP command	Executable, arguments one per row and a name add an own ACP agent.
 t3.providers.acp-registry	open	Agents from the ACP Registry	Search the official registry (512 agents, query up to 120 characters), see version, license, source and icon, add with one click: download with SHA-256 or through npx or uvx, updates by itself. Any other agent such as GitHub Copilot then works like a provider.
 t3.providers.acp-routing	open	Model services inside an ACP agent	List the services an agent can use, set protocol, base URL and write-only headers for one, or disable it.
-t3.providers.acp-sessions	open	Sessions of an ACP agent	List, import, resume and delete the agent's own sessions for a project, page by page; an import becomes a thread with its history.
+t3.providers.acp-sessions	proven	Sessions of an ACP agent	List, import, resume and delete the agent's own sessions for a project, page by page; an import becomes a thread with its history.
 t3.providers.antigravity	open	Antigravity	Runs agy as an ACP agent with images, tools, resume, fork and steering.
 t3.providers.attachments	open	Files as the provider wants them	Images go to the model, PDFs and text as documents where the provider takes them, audio (up to 20 MB, Antigravity) and video directly, else a file path; Office files as text.
 t3.providers.auto-update	open	Update CLIs by themselves	Setting (off): installs a release after it has been the newest for a day, when no agent works, tries a failed one once more a day later, and skips versions known to be broken.
@@ -1341,7 +1341,7 @@ t3.providers.codex	open	Codex	Runs codex app-server: text, reasoning, plan, comm
 t3.providers.force-stop	open	Force stop a hanging turn	When Stop has no effect a Force stop kills the process of the agent.
 t3.providers.fx	open	fx	Runs fx (0.0.13+) with its backends as headings in the picker, effort, skills, own MCP file, read-only helpers.
 t3.providers.grok-build	open	Grok Build (Cursor)	Runs the bundled Cursor SDK (Node 22.13+) with browser sign-in or CURSOR_API_KEY: streaming, plans, images, steering, rewind, read-only subagents, sandbox in restricted modes.
-t3.providers.health	open	State of each provider with reasons	Ready, disabled, not installed, not signed in, warning or error with message, version and time of the check.
+t3.providers.health	proven	State of each provider with reasons	Ready, disabled, not installed, not signed in, warning or error with message, version and time of the check.
 t3.providers.image-generation	open	Images made by Codex	Pictures that Codex generates show in the thread.
 t3.providers.install-cli	open	Install a CLI from the page	Set up installs Claude Code, Codex or Antigravity on the machine with progress in bytes, cancel, version and where it is; falls back to a managed copy (Antigravity needs 1.25 GB free). Remove downloaded runtime deletes it.
 t3.providers.keep-awake	open	Keep the machine awake while agents work	Holds a sleep inhibitor while a turn runs and lets go afterwards.

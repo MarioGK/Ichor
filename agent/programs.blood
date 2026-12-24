@@ -344,10 +344,12 @@ pub fn Crew.keep_programs(c: Crew, list: Vec<wire.Program>, mark: str) {
     }
 }
 
-/// Everything about programs that runs beside the turns: looking at them, telling the brain, and installing.
+/// What a server says about itself beside the turns: how busy it is, which programs it has, and installing them. One
+/// function has room for so many tasks only, so these are together.
 pub fn mind_programs(crew: Crew) needs { http.Client, Report, Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, std.sys.Net, std.sys.Poll, pty.PtySys, std.os.Libc } {
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        tasks.push_linear(fork { report_load(crew) })
         tasks.push_linear(fork { tell_programs(crew) })
         for i in 0..SETUP_WORKERS { tasks.push_linear(fork { work_on(crew, i, crew.setups) }) }
         tend_programs(crew)
