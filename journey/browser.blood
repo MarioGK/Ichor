@@ -826,7 +826,11 @@ pub fn Browser.drag_from_to(mut b: Browser, from: str, to: str, rests: i64 = 0) 
     for i in 1..=8 {
         let part = i.to_f64() / 8.0
         let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":${a[0] + (z[0] - a[0]) * part},\"y\":${a[1] + (z[1] - a[1]) * part}}")?
+        // A drag of the browser itself begins a moment later, and moves that come too early are lost to it.
+        nap(30)
     }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"button\":\"left\",\"buttons\":1,\"x\":${z[0]},\"y\":${z[1]}}")?
+    nap(200)
     let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"x\":${z[0]},\"y\":${z[1]}}")?
     b.settle()?
     b.check()?
