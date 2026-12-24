@@ -93,7 +93,7 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     let routines: Vec<brain.Routine> = [brain.Routine { id: "ro_sail", name: "Look at the sail", instructions: "Write one line.", thread: "th_sail", same_thread: true, paused: true, created: brain.now() }]
     w.write_rows(routines)?
     w.start_brain()?
-    b.open("${w.origin}/t/th_sail")?
+    b.open("${w.origin}/t/th_sail?panel=off")?
     b.press("Control+Shift+b")?
     b.see("Work server", "#details")?
     let wanted: [(str, str); 9] = [("changes", "Look at the changes"), ("openIn", "Browse the files"), ("environment", "connected"), ("workspace", "trees/th_sail"), ("branch", "ichor/th_sail"), ("repositories", "boatyard"), ("automations", "Look at the sail"), ("lineage", "Sail plan of the bot"), ("scripts", "Dev")]
@@ -327,7 +327,7 @@ pub fn outlook_rules(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.patience_ms = 15_000
     b.fill("asks.text", "The left one. Reply with only the word knot.")?
     b.click_for("asks.send", .Sends("/answer"))?
-    open_missions(mut b)?
+    b.open("${w.origin}/m")?
     b.fill("missions.goal", "Tidy the rope locker")?
     b.click_for("missions.start", .Page("/m/mi_"))?
     b.click_for("mission.menu", .Text("Give up"))?
