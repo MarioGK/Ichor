@@ -183,7 +183,10 @@ pub fn World.room_dialog(w: World, mut h: http.HtmlBuf, thread: str, q: Req) nee
     h.safe(w.draw_room_set(thread))
     let other: Vec<(str, str)> = [("", "Choose a God")]
     for b in w.bots.rows.values() {
-        if !b.archived && b.workspace != q.workspace && w.room_can_add(q, b.workspace) { other.push((b.id.clone(), "${b.name} · ${w.workspace_name(b.workspace)}")) }
+        if !b.archived && b.workspace != q.workspace && w.room_can_add(q, b.workspace) {
+            let name = w.workspace_name(b.workspace)
+            other.push((b.id.clone(), if b.name == name { name } else { "${b.name} · $name" }))
+        }
     }
     if other.len() > 1 {
         room_form(mut h, "/rooms/$thread/add")

@@ -285,22 +285,14 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     let model = flow_model(mut b, w, true)?
     let homes: Vec<str> = []
     for name in ["Beacon", "Mariner"] {
-        if name == "Mariner" {
-            b.open("${w.origin}/settings/workspaces")?
-            b.click_for("workspaces.new", .Text("Create workspace"))?
-            b.fill("workspace-new.name", "Shipyard")?
-            b.click_for("workspace-new.save", .Page("/settings/accounts"))?
-            b.click_for("accounts.own", .Text("Do not use them"))?
-        }
-        quest_model_only(mut b, w, model)?
-        let _ = b.call_god(w, name, "Harbor work. Use $model for the entire Party, in scratch folders only.")?
+        let _ = b.call_god(w, name, "Harbor work. Use $model for the entire Party, in scratch folders only.", model)?
         homes.push(b.read("location.pathname")?)
-        queue_quiet(mut b)?
+        quest_model_only(mut b, w, model)?
     }
     b.open("${w.origin}${homes[0]}")?
     let room = room_create(mut b, w, "Joint planning", "Beacon")?
     b.click_for("room.open", .Text("People and Gods"))?
-    b.choose("room.other", "Mariner · Shipyard")?
+    b.choose("room.other", "Mariner")?
     b.click_for("room.bring", .Sends("/add"))?
     b.see("Mariner", "#room-here")?
     b.click_for("room-set.close", .Gone("Invite someone"))?

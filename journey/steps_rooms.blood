@@ -58,15 +58,14 @@ priv fn rooms_empty(mut b: Browser) needs { Drive } fails { Fault } {
 
 /// Their first turns run beside the next steps.
 priv fn rooms_bots(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
-    b.step("Create two bots")?
+    b.step("Create two workspaces with their Gods")?
     b.open("${w.origin}/fleet")?
     b.patience_ms = 60_000
     let ready = try b.wait_for("both servers offer Claude", "(cards => cards.length === 2 && cards.every(c => [...c.querySelectorAll('.offer')].some(x => x.innerText.includes('Claude') && x.querySelector('.dot.good'))))([...document.querySelectorAll('#fleet .card')])")
     b.patience_ms = ROOM_PAGE_MS
     ready?
-    workspace_model(mut b, w, "claude/$model")?
     for name in ["Ping", "Pong"] {
-        let _ = b.call_god(w, name, ROOM_PURPOSE)?
+        let _ = b.call_god(w, name, ROOM_PURPOSE, "claude/$model")?
     }
 }
 
@@ -157,7 +156,7 @@ priv fn rooms_stop(mut b: Browser) needs { Drive } fails { Fault } {
 priv fn rooms_find(mut b: Browser, w: World, room: str) needs { Drive } fails { Fault } {
     b.step("The room is in the side list, on its page and in the palette, and its hidden conversations are nowhere")?
     b.pick("side.room", "Word game", .Page(room.clone()))?
-    b.click_for("side.rooms", .Text("Quiet room"))?
+    b.click_for("side.rooms", .Text("Word game"))?
     b.see("Ping, Pong", "rooms.open")?
     b.look("rooms-list")?
     b.pick("rooms.open", "Word game", .Page(room.clone()))?
@@ -165,8 +164,8 @@ priv fn rooms_find(mut b: Browser, w: World, room: str) needs { Drive } fails { 
     b.fill("palette.search", "word game")?
     b.wait_for("only the room is found", "document.querySelectorAll('#matches [data-c=\"palette.room\"]').length === 1 && !document.querySelector('#matches [data-c=\"palette.thread\"]')")?
     b.pick("palette.room", "Word game", .Page(room.clone()))?
-    b.open("${w.origin}/t")?
-    b.wait_for("one row for the room", "[...document.querySelectorAll('[data-c=\"threads.open\"]')].filter(e => e.innerText.includes('Word game')).length === 1")?
+    b.open("${w.origin}/rooms")?
+    b.wait_for("one row for the room", "[...document.querySelectorAll('[data-c=\"rooms.open\"]')].filter(e => e.innerText.includes('Word game')).length === 1")?
 }
 
 priv fn rooms_guest(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
