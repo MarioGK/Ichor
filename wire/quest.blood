@@ -17,6 +17,6 @@ pub struct QuestWork {
     pub whole: bool = false,
     pub checking: bool = false,
     pub expected: str = "",
-    pub test: str = "",
+    pub test_command: str = "",
     pub inputs: Vec<QuestResult> = [],
 }

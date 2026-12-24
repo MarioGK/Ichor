@@ -58,10 +58,10 @@ priv fn quest_result(setup: Setup, stopping: std.sync.Atomic<bool>, path: str, t
         if q.scratch { return out }
         if !git_ok(setup, path, ["merge-base", "--is-ancestor", base.clone(), head.clone()]) { fail Refused { text: "Main advanced. Integrate and test the new revision." } }
         let _ = git(setup, path, ["diff", "--check", base.clone(), head.clone()])?
-        let ran = run_command(setup, stopping, path, q.test, 1800)?
+        let ran = run_command(setup, stopping, path, q.test_command, 1800)?
         if ran.exit != 0 { fail Refused { text: "Combined tests failed (${ran.exit}): ${clip(ran.output, 1200)}" } }
         if quest_head(setup, path)? != head || quest_main(setup, path, q.url)? != base { fail Refused { text: "The tested revision or main changed. Check again." } }
-        out.output = "${q.test} · exit 0\n${clip(ran.output, 2000)}"
+        out.output = "${q.test_command} · exit 0\n${clip(ran.output, 2000)}"
     } else if q.scratch || !git_ok(setup, path, ["merge-base", "--is-ancestor", head.clone(), base.clone()]) {
         let file = "${setup.data}/${turn.id}.bundle"
         defer { let _ = try std.sys.Fs.remove(file) }

@@ -35,7 +35,7 @@ priv fn World.quest_work(w: World, thread: Thread) -> wire.QuestWork {
     q.scratch = m.project.is_empty()
     if w.projects.find(m.project) is .Some(p) {
         q.url = p.url.clone()
-        q.test = w.pref_or(.Project(p.id.clone()), "quest.test", "git diff --check origin/main HEAD")
+        q.test_command = w.pref_or(.Project(p.id.clone()), "quest.test", "git diff --check origin/main HEAD")
     }
     q.whole = t.integration
     q.checking = thread.checks
