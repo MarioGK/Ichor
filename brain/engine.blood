@@ -240,6 +240,7 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let (images, files) = w.files_for(message.files, host)
     let board = w.at_board(t)
     let system = if board { w.bot_system(t) } else { w.system_for(t) }
+    system.push(w.tavern_new(t, turn.id))
     let effort = if board { w.fit_effort(t.workspace, model_key(t.provider, t.model), "low") } else { t.effort.clone() }
     let recall = w.recall_for(t, turn, host, message, system.len())
     let hide = if place is .Bot { .. } { w.vault_pairs() } else { [] }
@@ -540,6 +541,11 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     w.touch("next:${turn.thread}")
     w.touch("queue:${turn.thread}")
     w.touch("turn:$id")
+    if turn.tavern_seen > 0 && state == .Finished && !end.cut_off {
+        if w.threads.find(turn.thread) is .Some(t) && w.mission_of(t) is .Some(m) && m.thread == turn.thread {
+            let _ = w.missions.edit(m.id, { mut x => x.tavern_seen = std.num.max(x.tavern_seen, turn.tavern_seen) })
+        }
+    }
     w.after_turn(turn.thread, id)
     // The page asks for a suggestion as soon as it hears that the turn is over.
     w.touch("next:${turn.thread}")

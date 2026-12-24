@@ -157,7 +157,7 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
         "sidelist" | "archive" | "welcome" | "import" | "chat-import" | "widgets" => .Some(workspace_id(id))
         "widget" => w.widget_workspace(id)
         // These name the workspace itself.
-        "endpoints" => .Some(workspace_id(id))
+        "endpoints" | "tavern" => .Some(workspace_id(id))
         "reports" | "events" | "models" | "texts" | "limits" | "connectionlist" | "skilllist" | "cleaned" => .Some(id.clone())
         "flows" => .Some(id.clone())
         "forges" => .Some(id.clone())

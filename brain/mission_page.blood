@@ -45,6 +45,7 @@ priv fn World.open_ask_of(w: World, m: Mission) -> str {
 pub fn World.mission_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     match q.at(1) {
         "" => .Some(w.missions_page(q))
+        "tavern" => .Some(w.tavern_page(q))
         "playbooks" => if q.at(2).is_empty() { .Some(w.playbooks_page(q)) } else { w.playbook_page(q.at(2)) }
         _ => w.one_mission_page(q)
     }
@@ -52,12 +53,14 @@ pub fn World.mission_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
 
 /// The names of the parts that belong to a topic.
 pub fn World.mission_parts(w: World, topic: str) -> Vec<str> {
+    if topic.starts_with("tavern:") { return [topic.clone()] }
     if topic.starts_with("mtask:") { return [topic.clone()] }
     for kind in ["mhead:", "mmap:", "mlist:", "mtime:", "mthreads:"] { if topic.starts_with(kind) { return [topic.clone()] } }
     []
 }
 
 pub fn World.draw_mission_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
+    if kind == "tavern" { return .Some(Drawn { topic: "tavern:$id", html: w.draw_tavern(workspace_id(id)) }) }
     if kind == "mtask" { return .Some(Drawn { topic: "mtask:$id", html: w.draw_task(w.tasks.rows.get_cloned(id)?) }) }
     if !kind.starts_with("m") { return .None }
     let m = w.missions.rows.get_cloned(id)?
@@ -74,6 +77,7 @@ pub fn World.draw_mission_part(w: World, kind: str, id: str) -> Option<Drawn> ne
 priv fn World.missions_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(32_768)
     bar(mut h, "Quests")
+    kit.button(mut h, "missions.tavern", "Tavern", "", .Plain, .Go("/m/tavern"))
     kit.button(mut h, "missions.playbooks", "Playbooks", "file", .Plain, .Go("/m/playbooks"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
@@ -714,6 +718,7 @@ priv fn World.take_dialog(w: World, mut h: http.HtmlBuf, m: Mission) {
 
 pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
+    if id == "tavern" { return w.tavern_act(q) }
     if id.is_empty() {
         if q.field("goal").trim().is_empty() { return .Say("Write what should happen first.") }
         if !w.fits(q, q.field("bot"), q.field("project"), q.field("playbook")) { return .Missing }

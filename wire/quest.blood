@@ -12,6 +12,7 @@ pub struct QuestResult {
 
 @derive(std.Json)
 pub struct QuestWork {
+    pub ordered: bool = false,
     pub scratch: bool = false,
     pub url: str = "",
     pub whole: bool = false,

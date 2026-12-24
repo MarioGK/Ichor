@@ -28,7 +28,7 @@ priv fn prepare_quest(setup: Setup, path: str, turn: wire.Turn) needs { std.sys.
         }
     } else {
         let main = quest_main(setup, path, q.url)?
-        if !q.whole && q.inputs.is_empty() { return }
+        if !q.ordered && !q.whole && q.inputs.is_empty() { return }
         let _ = git(setup, path, ["merge", "--no-edit", main])?
     }
     let file = "${setup.data}/${turn.id}.bundle"

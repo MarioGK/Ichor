@@ -44,3 +44,46 @@ pub fn World.keep_tavern(mut w: World, move p: TavernPost) needs { Change } {
     w.touch("tavern:${workspace_key(p.workspace)}")
     w.task_events.put(TaskEvent { id: p.id.clone(), mission, sequence, at: p.at, kind: "tavern", by: p.by.clone(), text: p.text.clone(), tavern: .Some(move p) })
 }
+
+pub fn tavern_paths(paths: Vec<str>) -> Result<Vec<str>,str> {
+    let out: Vec<str> = []
+    for raw in paths {
+        let path = std.path.normalize(raw.trim())
+        if path.is_empty() || path == "." || path.starts_with("/") || path == ".." || path.starts_with("../") || path.len() > 256 || one_line(path) != path { return .Err("Use a project-relative file path.") }
+        if !out.contains(path) { out.push(path.clone()) }
+    }
+    if out.len() > 32 { return .Err("Name at most 32 paths.") }
+    .Ok(out)
+}
+
+pub fn World.tavern_digest(w: World, m: Mission, after: u64) -> str {
+    let lines: Vec<str> = []
+    for p in w.tavern_feed(m.workspace, after) {
+        if p.by == m.leader { continue }
+        if p.to != m.id && p.quest != m.id {
+            if !p.to.is_empty() { continue }
+            if !p.quest.is_empty() {
+                let .Some(other) = w.missions.find(p.quest) else { continue }
+                if m.project.is_empty() || other.project != m.project || !other.in_tavern() { continue }
+            } else if p.at + 86_400_000 < m.created { continue }
+        }
+        lines.push("${p.id} ${p.name} ${p.quest} ${p.kind}: ${short(one_line(p.text), 200)}")
+    }
+    if lines.is_empty() { return "" }
+    let start = lines.len() - std.num.min(6, lines.len())
+    "\nTavern (context only):\n${std.text.join(lines.slice(start, lines.len()), "\n")}"
+}
+
+/// Stage the cursor on this turn. A failed or interrupted turn leaves its messages unread.
+pub fn World.tavern_new(mut w: World, t: Thread, turn: str) -> str needs { Change } {
+    if t.agent.is_empty() || !t.task.is_empty() || t.checks { return "" }
+    let .Some(m) = w.mission_of(t) else { return "" }
+    if !m.in_tavern() || m.thread != t.id { return "" }
+    let .Some(x) = w.turns.find(turn) else { return "" }
+    let cursor = std.num.max(m.tavern_seen, x.tavern_seen)
+    let feed = w.tavern_feed(t.workspace, cursor)
+    if feed.is_empty() { return "" }
+    let last = feed[feed.len() - 1].seq
+    let _ = w.turns.edit(turn, { mut row => row.tavern_seen = last })
+    w.tavern_digest(m, cursor)
+}

@@ -2037,3 +2037,7 @@ noe.board.offline	proven	Write while offline	A message sent with no server avail
 noe.board.tasks	proven	Keep the board in order	Add, combine and change tasks, retaining source words, order and dependencies. A removal keeps its reason.
 noe.board.reminders	proven	Bounded reminders	Two reminders leave an unhandled note visibly open without further turns.
 noe.board.tidy	proven	Nightly board maintenance	Tidy up combines duplicate tasks and drops obsolete tasks with reasons.
+noe.tavern.overlap	open	Shared file coordination	Two active Quests for one repository change the same file. Ichor flags the overlap and both changes reach main in order.
+noe.tavern.exchange	open	A Leader answers another	A named question and its answer are linked, with two different Leaders on the workspace feed.
+noe.tavern.owner	open	Owner participates	The owner posts to the Tavern and a Leader uses the instruction in the delivered result.
+noe.tavern.cost	open	Measure Tavern context	Record live input tokens for Leader turns with and without Tavern messages.

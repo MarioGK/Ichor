@@ -77,6 +77,6 @@ priv fn build_world(mut b: Browser, mut w: World) needs { Drive, http.HostLookup
     b.step("The brain")?
     w.start_brain()?
     b.step("The agents")?
-    w.restrict_models = b.name == "quests" || b.name == "guild" || b.name == "missions" || b.name == "flows" || b.name == "board"
-    w.start_agents(b.name == "quests" || b.name == "guild" || b.name == "board" || b.name == "mcp" || b.name == "projectx" || b.name == "connections" || b.name == "events" || b.name == "care", b.name == "modelx" || b.name == "usagex")?
+    w.restrict_models = b.name == "quests" || b.name == "guild" || b.name == "missions" || b.name == "flows" || b.name == "board" || b.name == "tavern"
+    w.start_agents(b.name == "tavern" || b.name == "quests" || b.name == "guild" || b.name == "board" || b.name == "mcp" || b.name == "projectx" || b.name == "connections" || b.name == "events" || b.name == "care", b.name == "modelx" || b.name == "usagex")?
 }

@@ -68,12 +68,13 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     if w.at_board(by.thread) {
         let relay = match w.quest_request(by) { .Some(i) => i.author == .Bot && i.way == "bot-command", .None => false }
         list = list.filter { e => !among(["start_thread", "start_mission", "delegate_task", "launch_threads", "run_command", "edit_file", "write_file", "delete_file"], tool_name(e)) && (relay || tool_name(e) != "start_quest") }
-        list.append_move([ReadBoard.entry(), EditBoard.entry(), PostQuest.entry()])
+        list.append_move([ReadBoard.entry(), EditBoard.entry(), PostQuest.entry(), Tavern.entry()])
     }
     w.allowed_tools(by, list)
 }
 
 priv fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
+    if name == "tavern" { return w.tavern_tool(by, read_args<Tavern>(args)?) }
     if is_tidy(by.thread) || w.at_board(by.thread) {
         if name == "read_board" { return w.read_board(by.thread.bot, read_args<ReadBoard>(args)?) }
         if name == "edit_board" { return w.edit_board(by, read_args<EditBoard>(args)?) }
@@ -261,7 +262,7 @@ pub fn World.any_tool(mut w: World, by: Caller, name: str, args: str, session: s
     // The tool has begun to wait for something, and the agent asks for its answer.
     if done is .Ok(_) && !w.tool_wait.is_empty() { return wire.Called { text: "", wait: std.mem.replace(mut w.tool_wait, "") } }
     match done {
-        .Ok(text) => wire.Called { text: text.clone() }
+        .Ok(text) => wire.Called { text: "$text${w.tavern_new(by.thread, by.turn)}" }
         .Err(text) => wire.Called { text: text.clone(), failed: true }
     }
 }

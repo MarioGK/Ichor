@@ -33,6 +33,7 @@ pub fn World.quest_work(w: World, thread: Thread) -> wire.QuestWork {
     let .Some(t) = w.tasks.find(thread.task) else { return q }
     let .Some(m) = w.missions.find(t.mission) else { return q }
     q.scratch = m.project.is_empty()
+    q.ordered = !m.tavern_after.is_empty()
     if w.projects.find(m.project) is .Some(p) {
         q.url = p.url.clone()
         q.test_command = w.pref_or(.Project(p.id.clone()), "quest.test", "git diff --check origin/main HEAD")
@@ -54,6 +55,13 @@ pub fn World.quest_turn_ended(mut w: World, turn: Turn, end: wire.End) needs { C
     let .Some(thread) = w.threads.rows.get_cloned(turn.thread) else { return }
     if thread.task.is_empty() || thread.turn != turn.id { return }
     let .Some(t) = w.tasks.rows.get_cloned(thread.task) else { return }
+    if !thread.checks && !t.integration && t.thread == thread.id {
+        let paths: Vec<str> = []
+        for repo in end.repos {
+            for file in repo.files { paths.push(if repo.path.is_empty() { file.path.clone() } else { "${repo.path}/${file.path}" }) }
+        }
+        w.tavern_claim(t.mission, paths, true)
+    }
     if end.result == .Quota && (t.thread == thread.id || t.check_thread == thread.id) {
         let role = if thread.checks { "Judge" } else { "Party member" }
         w.note(t.mission, t.id, "quota", "noe", "Provider limit reached: $role · ${turn.provider.name()}/${turn.model}.")
@@ -78,6 +86,7 @@ pub fn World.quest_turn_ended(mut w: World, turn: Turn, end: wire.End) needs { C
 }
 
 pub fn World.deliver_checked(mut w: World, m: Mission, whole: Task) needs { Change } {
+    if w.tavern_wait(m) { return }
     if whole.state != .Done || !whole.integration || !w.checked_task(whole) || m.probe_at > now() { return }
     let .Some(p) = w.projects.rows.get_cloned(m.project) else { w.set_problem(m.id, "The repository is missing."); return }
     let data = whole.revision_data.clone()

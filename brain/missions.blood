@@ -361,6 +361,7 @@ priv fn World.dependencies_ready(mut w: World, t: Task) -> bool needs { Change }
 /// Starts what can start. A task that goes on is first, because its worker already knows the work.
 priv fn World.start_ready(mut w: World, m: Mission) needs { Change } {
     if m.state != .Running || (m.large && !m.approved) || !m.problem.is_empty() || !w.shared_plan_ready(m) { return }
+    if w.tavern_wait(m) { return }
     let all = w.tasks_of(m.id)
     let full = w.budget_used(m) >= 100
     for goes_on in [true, false] {

@@ -659,6 +659,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /rooms/*/stop|on|add|limit", "threads.write", "Changed a room")
         rule("POST /rooms/*/remove|host/*", "threads.write", "Changed a room")
         rule("POST /m", "threads.write", "Started a Quest")
+        rule("POST /m/tavern", "threads.write", "Wrote in the Tavern")
         rule("POST /m/*/push/*/*", "git.write", "Approved a checked Quest revision for main")
         rule("POST /p/*/quest", "settings.write", "Changed Quest delivery rules")
         rule("POST /m/work/add", "threads.write", "Added work")
@@ -997,7 +998,7 @@ priv fn topic_right(kind: str) -> str {
         "linked" | "overview" | "sidelist" | "details" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" | "bases" => "threads.read"
         "forge-said" => OWN
         "forges" => "diagnostics.read"
-        "quest" | "board" | "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "welcome" | "import" => "threads.read"
+        "quest" | "board" | "tavern" | "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "welcome" | "import" => "threads.read"
         "widget" | "widgets" => "threads.read"
         "bot" | "bot-skills" | "bot-rules" | "bot-agents" | "bot-note" | "bot-face" | "bot-trials" => "threads.read"
         _ => DENIED

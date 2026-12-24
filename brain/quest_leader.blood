@@ -148,6 +148,7 @@ pub fn World.review_quest(mut w: World, by: Caller, a: ReviewQuest) -> Result<st
 /// Survives restarts. Allow a second chance to answer a handoff, then surface the missing step.
 pub fn World.watch_quest(mut w: World, id: str) needs { Change } {
     let .Some(m) = w.missions.rows.get_cloned(id) else { return }
+    if w.tavern_wait(m) { return }
     if (m.state != .Running && m.state != .Planning) || !m.problem.is_empty() || (m.large && !m.approved && m.state == .Running && m.returned.is_empty()) { return }
     let last = std.num.max(m.progress, std.num.max(m.created, m.changed))
     let at = now()
