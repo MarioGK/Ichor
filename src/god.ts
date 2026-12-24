@@ -32,6 +32,7 @@ const inOrder = (a: Message, b: Message) => a.at - b.at || a.id.localeCompare(b.
 export function wish(p: Project, m: { id?: string; text: string; by?: string; room?: string; media?: string[]; hops?: number; back?: boolean }): Message {
   const old = m.id ? get("message", m.id) : undefined
   if (old) return old
+  if (project(p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
   return save("message", { id: m.id ?? newId(), project: p.id, from: "you", text: hide(m.text).trim().slice(0, 20_000), by: m.by, room: m.room, media: m.media?.length ? m.media : undefined, hops: m.hops, back: m.back, at: Date.now(), note: "open", missed: 0 } as Note)
 }
 
@@ -77,8 +78,8 @@ function stateOf(p: Project, room: string | undefined, notes: Note[], files: str
     // What Ichor knows about the owner stays out of rooms.
     memory: room ? [] : (p.memory ?? []).map(m => m.text),
     routing: room ? undefined : p.routing,
-    leaders: all("leader").filter(l => l.project === p.id).map(l => `${l.name} (${l.field})`),
-    gods: all("project").filter(x => x.id !== p.id).map(x => x.name),
+    leaders: all("leader").filter(l => l.project === p.id && !l.archived).map(l => `${l.name} (${l.field})`),
+    gods: all("project").filter(x => x.id !== p.id && !x.archived).map(x => x.name),
     room: room ? get("room", room)?.name ?? "a room" : undefined,
     files: files || undefined,
   }
@@ -92,7 +93,7 @@ const chatOf = (p: Project, room: string | undefined, notes: Note[]) => all("mes
 
 export async function godStep(project_: Project) {
   const p = project(project_.id)
-  if (!p) return
+  if (!p || p.archived) return
   return p.reading?.length ? reading(p) : starting(p)
 }
 
@@ -102,14 +103,18 @@ function waits(p: Project, m: Note, why: string) {
 }
 
 export function godFailed(p: Project, why: string) {
-  const m = openNotes(p).find(m => (m.missed ?? 0) < MISSES)
+  if (project(p.id)?.archived) return
+  const m = openNotes(p).find(m => (m.missed ?? 0) < MISSES && (!m.room || !get("room", m.room)?.archived))
   if (m) waits(p, m, why)
 }
 
+class Archived extends Error {}
+
 async function starting(p: Kept) {
+  if (project(p.id)?.archived) return
   settleNotes(p)
   const open = openNotes(p)
-  const first = open.find(m => (m.missed ?? 0) < MISSES)
+  const first = open.find(m => (m.missed ?? 0) < MISSES && (!m.room || !get("room", m.room)?.archived))
   if (!first) return
   const room = first.room
   // All open notes of one place, the ones given up too: a later turn may well understand them.
@@ -123,10 +128,23 @@ async function starting(p: Kept) {
   const server = old && get("server", old.server)
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
   if (old && server?.on && server.load?.online && allowed(p, server) && old.model === chosen.model) {
+    let stopped: Run | undefined
     try {
-      await tellRun(old, async () => prompts.godOn(stateOf(project(p.id)!, room, notes, await bring(server, media))), r => setTurn(p, room, r, ids))
+      await tellRun(old, async () => {
+        const cur = project(p.id)
+        if (!cur || cur.archived || (room && get("room", room)?.archived)) throw new Archived()
+        const files = await bring(server, media)
+        const after = project(p.id)
+        if (!after || after.archived || (room && get("room", room)?.archived)) throw new Archived()
+        return prompts.godOn(stateOf(after, room, notes, files))
+      }, r => {
+        if (project(p.id)?.archived) { stopped = r; return }
+        setTurn(p, room, r, ids)
+      })
+      if (stopped) await t3.stop(stopped).catch(() => {})
       return
     } catch (e) {
+      if (e instanceof Archived || project(p.id)?.archived) return
       console.error(`The God of ${p.name} did not get its old thread:`, e instanceof Error ? e.message : e)
       setTurn(p, room, undefined, undefined)
     }
@@ -134,12 +152,18 @@ async function starting(p: Kept) {
   const s = place(p)
   if ("full" in s) return void (s.full !== "The servers are being measured." && waits(p, first, s.full))
   const files = await bring(s, media)
-  const title = room ? `${t3.titles.god(p)} · ${get("room", room)?.name ?? "room"} ${room.slice(-4)}` : t3.titles.god(p)
+  const now = project(p.id)
+  if (!now || now.archived || (room && get("room", room)?.archived)) return
+  const title = room ? `${t3.titles.god(now)} · ${get("room", room)?.name ?? "room"} ${room.slice(-4)}` : t3.titles.god(now)
   try {
-    const now = project(p.id)!
-    const run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${p.branch}`, branch: `ichor/god-${newId().slice(-6)}`, message: prompts.god(stateOf(now, room, notes, files), chatOf(now, room, notes)) })
+    const run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${now.branch}`, branch: `ichor/god-${newId().slice(-6)}`, message: prompts.god(stateOf(now, room, notes, files), chatOf(now, room, notes)) })
+    if (project(p.id)?.archived) {
+      await t3.stop(run).catch(() => {})
+      return
+    }
     setTurn(p, room, run, ids)
   } catch (e) {
+    if (project(p.id)?.archived) return
     if (/limit|quota/i.test(e instanceof Error ? e.message : "")) spent(chosen.model)
     throw e
   }
@@ -148,6 +172,7 @@ async function starting(p: Kept) {
 type Answer = { reply?: unknown; notes?: unknown; quests?: unknown; steer?: unknown; remember?: unknown; tell?: unknown }
 
 async function reading(p: Kept) {
+  if (p.archived) return
   const notes = (p.reading ?? []).map(id => get("message", id)).filter((m): m is Note => !!m && m.note === "open")
   if (!notes.length) return void save("project", { ...p, reading: undefined })
   const room = notes[0]!.room
@@ -156,7 +181,7 @@ async function reading(p: Kept) {
   const l = await patient(run)
   const now = project(p.id)
   const same = now && (room ? now.halls?.[room] : now.god)
-  if (!now || same?.thread !== run.thread || same.started !== run.started) return
+  if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
   const done: Run = { ...run, link: l.link, ended: Date.now() }
   if (l.state === "busy") {
     if (Date.now() - run.started > TURN_MS) {
@@ -253,7 +278,7 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
 
   const hops = 1 + Math.max(0, ...notes.map(m => m.hops ?? 0))
   if (trusted) for (const x of list(a.tell, 4)) {
-    const other = all("project").find(o => o.id !== p.id && o.name.toLowerCase() === clean(x?.god, 100).toLowerCase())
+    const other = all("project").find(o => o.id !== p.id && !o.archived && o.name.toLowerCase() === clean(x?.god, 100).toLowerCase())
     const text = clean(x?.text, 4_000)
     if (!other || !text) continue
     if (hops > HOPS) { tellChat(`hops-${first.id}-${other.id}`, p.id, `I did not send this to ${other.name} again, so that we do not talk in circles: ${text}`, { room }); continue }
@@ -263,7 +288,7 @@ export function apply(p: Project, room: string | undefined, notes: Note[], a: An
   // What another God asked gets one answer back.
   for (const id of new Set(notes.filter(m => closed.has(m.id) && !m.back && m.by).map(m => m.by!))) {
     const asker = project(id)
-    if (asker && reply && hops <= HOPS && !list(a.tell, 4).some(x => clean(x?.god, 100).toLowerCase() === asker.name.toLowerCase())) wish(asker, { text: reply, by: p.id, hops, back: true })
+    if (asker && !asker.archived && reply && hops <= HOPS && !list(a.tell, 4).some(x => clean(x?.god, 100).toLowerCase() === asker.name.toLowerCase())) wish(asker, { text: reply, by: p.id, hops, back: true })
   }
 
   return notes.filter(m => !closed.has(m.id))

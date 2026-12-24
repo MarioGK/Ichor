@@ -7,7 +7,7 @@ import { defaults, elastic, go, stopAll } from "./elastic.ts"
 import { wish } from "./god.ts"
 import { speak } from "./leaders.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
-import { act, engine } from "./quests.ts"
+import { act, archiveProject, engine } from "./quests.ts"
 import { MOST as RELAY_MOST, relay } from "./relay.ts"
 import * as rooms from "./rooms.ts"
 import { hide } from "./secret.ts"
@@ -105,11 +105,16 @@ function setProject(x: Record<string, unknown>) {
   if (x.allowed !== undefined) change.allowed = tiers(x.allowed, v => list(v, 20, model))
   if (x.routing !== undefined) change.routing = hide(text(x.routing, 2_000)).slice(0, 2_000)
   if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])
+  const archived = opt(x.archived, flag)
   const chosen = opt(x.models, v => tiers(v, model))
-  if (old) return void save("project", { ...old, ...change, models: { ...old.models, ...chosen } })
+  if (old) {
+    const next: Project = { ...old, ...change, models: { ...old.models, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? Date.now()) : undefined }
+    if (archived === true) return void archiveProject(next)
+    return void save("project", next)
+  }
   const url = change.url ?? no("Give the address of a Git repository.")
   const name = change.name ?? (url.replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "").slice(0, 80) || "Workspace")
-  save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...models, ...chosen } })
+  save("project", { branch: "main", rule: "any", servers: [], push: "ask", ...change, id: newId(), name, url, models: { ...models, ...chosen }, ...(archived ? { archived: Date.now() } : {}) })
 }
 
 function setRent(x: Record<string, unknown>) {
@@ -170,7 +175,8 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me) => unknown> = 
   },
   leader(x) {
     const l = hero(x.id)
-    save("leader", { ...l, name: opt(x.name, v => line(v, 40)) ?? l.name, field: opt(x.field, v => line(v, 80)) ?? l.field })
+    const archived = opt(x.archived, flag)
+    save("leader", { ...l, name: opt(x.name, v => line(v, 40)) ?? l.name, field: opt(x.field, v => line(v, 80)) ?? l.field, archived: archived === undefined ? l.archived : archived ? (l.archived ?? Date.now()) : undefined })
   },
   "leader.forget"(x) {
     const l = hero(x.id)
@@ -192,8 +198,12 @@ const orders: Record<string, (x: Record<string, unknown>, me: Me) => unknown> = 
     const next = (p.memory ?? []).filter(m => m.id !== memory)
     if (next.length !== (p.memory ?? []).length) save("project", { ...p, memory: next })
   },
-  tavern(x, me) { speak(workspace(x.project).id, { from: me.id, kind: "you", text: text(x.text, 2_000) }) },
-  room(x, me) { rooms.setRoom(me, { id: opt(x.id, id), name: opt(x.name, v => line(v, 80)), gods: opt(x.gods, v => list(v, 10, id)) }) },
+  tavern(x, me) {
+    const p = workspace(x.project)
+    if (p.archived) no("This workspace is archived. Bring it back first.")
+    speak(p.id, { from: me.id, kind: "you", text: text(x.text, 2_000) })
+  },
+  room(x, me) { rooms.setRoom(me, { id: opt(x.id, id), name: opt(x.name, v => line(v, 80)), gods: opt(x.gods, v => list(v, 10, id)), archived: opt(x.archived, flag) }) },
   "room.leave"(x, me) { rooms.remove(rooms.mine(me, id(x.id)).id, me.id) },
   "room.invite"(x, me) {
     const room = rooms.mine(me, id(x.id))
@@ -213,7 +223,9 @@ const GUESTS = new Set(["say", "typing", "room.leave", "older"])
 // --- The API for agents and the CLI, with the key as bearer ---
 
 const OWNER: Me = { id: "owner", owner: true, session: "" }
-const byName = (ref: unknown) => typeof ref === "string" ? get("project", ref) ?? all("project").find(p => p.name === ref) : undefined
+const byName = (ref: unknown) => typeof ref === "string"
+  ? get("project", ref) ?? all("project").find(p => p.name === ref && !p.archived) ?? all("project").find(p => p.name === ref)
+  : undefined
 function find(ref: string, p?: Project): Quest | undefined {
   return get("quest", ref) ?? (/^\d+$/.test(ref) ? all("quest").find(q => q.n === Number(ref) && (!p || q.project === p.id)) : undefined)
 }

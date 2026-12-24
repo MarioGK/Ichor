@@ -255,10 +255,13 @@ try {
   }
   db.run("UPDATE docs SET json = ? WHERE kind = 'project' AND id = ?", [JSON.stringify(pDoc), project.id])
   db.run("INSERT INTO docs VALUES ('quest', 'q-smoke-1', ?)", [JSON.stringify({ id: "q-smoke-1", n: 1, project: project.id, title: "Smoke", goal: "Test", state: "planning", round: 1, at: Date.now() })])
+  db.run("INSERT INTO docs VALUES ('leader', 'l-smoke-1', ?)", [JSON.stringify({ id: "l-smoke-1", project: project.id, name: "Ada", field: "Testing", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: Date.now() })])
   db.close()
 
   app = spawnApp()
   await waitReady()
+  const owner2 = live(cookie)
+  await owner2.until("Owner did not reconnect.", m => m.docs)
   const guest2 = live(guestCookie)
   const sees2 = await guest2.until("Guest did not reconnect.", m => m.docs && m)
   const guestProj = sees2.docs.project.find((p: any) => p.id === project.id)
@@ -272,8 +275,97 @@ try {
   need(qRes.words?.includes("Add note with (hidden) here") && !JSON.stringify(qRes).includes(questSecret), "Quest add() did not hide key.")
   need(!storedBytes().includes(questSecret), "Quest secret leaked into ichor.db.")
 
+  // Upload a file to the room so we can check guest media access across room archive/restore.
+  const roomUp = await fetch(`${url}/media?name=room.png&room=${room.id}`, { method: "POST", body: png, headers: { cookie, origin: url } })
+  const roomFile = await roomUp.json() as { id: string }
+  need(roomUp.ok && (await stay(`/media/${roomFile.id}`, { headers: { cookie: guestCookie } })).status === 200, "Guest could not read room file before archive.")
+
+  // Archive and bring back a workspace: guest sees archived, messages/steers/tavern/care are refused, settings/memory work, CLI marks it.
+  guest2.order("project", { id: project.id, archived: true })
+  await guest2.until("Guest was allowed to archive workspace.", m => m.wrong === "Only the owner can do that.")
+  owner2.order("project", { id: project.id, archived: true })
+  const archProj = await owner2.until("Workspace was not archived.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.archived && m.doc)
+  need(archProj.god?.ended && !archProj.reading, "Archiving workspace did not end running God turn.")
+  await guest2.until("Guest did not get archived on project.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.archived)
+
+  const archSayId = "aaaaaaaaaaaaaaaaaaaa0099"
+  owner2.order("say", { id: archSayId, project: project.id, text: "Should be refused." })
+  const archRefused = await owner2.until("Say to archived workspace was not refused.", m => m.wrong && m.id === archSayId && m)
+  need(!archRefused.again && /archived/i.test(archRefused.wrong), `Unexpected archived say refusal: ${JSON.stringify(archRefused)}`)
+  const apiArchSay = await fetch(`${url}/api/say`, { method: "POST", headers: bearer, body: JSON.stringify({ project: project.id, text: "API refused." }) })
+  need(apiArchSay.status === 400 && /archived/i.test((await apiArchSay.json() as { wrong?: string }).wrong ?? ""), "POST /api/say to archived workspace was not refused.")
+  const apiArchQuest = await fetch(`${url}/api/quest/q-smoke-1`, { method: "POST", headers: bearer, body: JSON.stringify({ what: "pause" }) })
+  need(apiArchQuest.status === 400 && /archived/i.test((await apiArchQuest.json() as { wrong?: string }).wrong ?? ""), "POST /api/quest on archived workspace was not refused.")
+  owner2.order("tavern", { project: project.id, text: "Refused tavern." })
+  await owner2.until("Tavern on archived workspace was not refused.", m => m.wrong && !m.id && /archived/i.test(m.wrong))
+  owner2.order("care", { project: project.id, kind: "tidy" })
+  await owner2.until("Care on archived workspace was not refused.", (_, all) => all.filter(m => m.wrong && !m.id && /archived/i.test(m.wrong)).length >= 2)
+  owner2.order("memory.add", { project: project.id, text: "Memory while archived." })
+  await owner2.until("Memory could not be added on archived workspace.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.memory?.some((x: any) => x.text === "Memory while archived."))
+
+  // byName() prefers a non-archived workspace when two share a name.
+  owner2.order("project", { url: "https://example.invalid/owners-own-copy.git", name: "owners-own" })
+  const dupProj = await owner2.until("Duplicate-named workspace could not be added.", m => m.kind === "project" && m.doc?.id !== project.id && m.doc?.name === "owners-own" && m.doc)
+  const byNameState = await (await fetch(`${url}/api/state?project=owners-own`, { headers: bearer })).json() as { projects: { id: string }[] }
+  need(byNameState.projects.length === 1 && byNameState.projects[0]?.id === dupProj.id, `byName() did not prefer non-archived workspace: ${JSON.stringify(byNameState.projects)}`)
+
+  const cli = Bun.spawnSync([process.execPath, "deploy/ichor.ts", "state"], { cwd: `${import.meta.dir}/..`, env: { PATH: process.env.PATH!, HOME: home, ICHOR_URL: url, ICHOR_KEY: key } })
+  const cliOut = cli.stdout.toString()
+  need(cli.exitCode === 0 && cliOut.includes("owners-own (archived)") && !cliOut.includes("Q1 "), `Unexpected CLI state output:\n${cliOut}`)
+
+  // Room message with one archived God and one active God asks only the active one; with all archived it is talk among people.
+  const onlyActiveId = "dddddddddddddddddddd0002"
+  owner2.order("say", { id: onlyActiveId, room: room.id, text: "@owners-own @second-god only active hears." })
+  await owner2.until("Room say with one archived God did not confirm.", m => m.got === onlyActiveId)
+  const onlyActiveMsgs = owner2.told.filter(m => m.kind === "message" && m.doc?.text === "@owners-own @second-god only active hears.").map(m => m.doc)
+  need(onlyActiveMsgs.length === 1 && onlyActiveMsgs[0].project === project2.id, `Archived God heard room message: ${JSON.stringify(onlyActiveMsgs)}`)
+  owner2.order("project", { id: project2.id, archived: true })
+  await owner2.until("Second workspace was not archived.", m => m.kind === "project" && m.doc?.id === project2.id && m.doc?.archived)
+  const talkOnlyId = "dddddddddddddddddddd0003"
+  owner2.order("say", { id: talkOnlyId, room: room.id, text: "Nobody hears this." })
+  await owner2.until("Room talk with all Gods archived did not confirm.", m => m.got === talkOnlyId)
+  const talkMsg = owner2.told.find(m => m.kind === "message" && m.doc?.id === talkOnlyId)?.doc
+  need(talkMsg && !talkMsg.note && talkMsg.project === "", `Expected talk among people when all room Gods archived, got: ${JSON.stringify(talkMsg)}`)
+  owner2.order("project", { id: project2.id, archived: false })
+  await owner2.until("Second workspace was not brought back.", m => m.kind === "project" && m.doc?.id === project2.id && m.doc?.archived === undefined)
+
+  owner2.order("project", { id: project.id, archived: false })
+  await owner2.until("Workspace was not brought back.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.archived === undefined && m.doc?.memory?.length === 1)
+  await guest2.until("Guest did not see workspace brought back.", m => m.kind === "project" && m.doc?.id === project.id && m.doc?.archived === undefined)
+  const backSayId = "aaaaaaaaaaaaaaaaaaaa0098"
+  owner2.order("say", { id: backSayId, project: project.id, text: "Back again." })
+  await owner2.until("Say after bringing workspace back did not confirm.", m => m.got === backSayId)
+
+  // Archive and bring back a room: guest loses room and messages at once, invite stops working, owner gets plain refusal on say, guest gets everything back on restore.
+  const hadRoomMsg = sees2.docs.message.find((m: any) => m.room === room.id)?.id
+  need(hadRoomMsg, "Guest had no room message before room archive.")
+  owner2.order("room", { id: room.id, archived: true })
+  await owner2.until("Room was not archived.", m => m.kind === "room" && m.doc?.id === room.id && m.doc?.archived)
+  await guest2.until("Guest did not lose archived room.", m => m.kind === "room" && m.gone === room.id)
+  await guest2.until("Guest did not lose archived room messages.", m => m.kind === "message" && m.gone === hadRoomMsg)
+  need((await stay(new URL(invite.url).pathname)).status === 404, "Invite link worked for an archived room.")
+  need((await stay("/live", { headers: { cookie: guestCookie } })).status === 403, "Guest with only archived rooms opened /live.")
+  need((await stay(`/media/${roomFile.id}`, { headers: { cookie: guestCookie } })).status === 404, "Guest read file of an archived room.")
+  const archRoomSayId = "cccccccccccccccccccc0099"
+  owner2.order("say", { id: archRoomSayId, room: room.id, text: "No writing here." })
+  const archRoomRefused = await owner2.until("Owner say in archived room was not refused.", m => m.wrong && m.id === archRoomSayId && m)
+  need(!archRoomRefused.again && /archived/i.test(archRoomRefused.wrong), `Unexpected archived room refusal: ${JSON.stringify(archRoomRefused)}`)
+
+  owner2.order("room", { id: room.id, archived: false })
+  await guest2.until("Guest did not get restored room back.", m => m.kind === "room" && m.doc?.id === room.id)
+  await guest2.until("Guest did not get restored room messages back.", m => m.kind === "message" && m.doc?.id === hadRoomMsg)
+  need((await stay(new URL(invite.url).pathname)).status === 303, "Invite link did not work again after restoring room.")
+  need((await stay(`/media/${roomFile.id}`, { headers: { cookie: guestCookie } })).status === 200, "Guest could not read room file after restoring room.")
+
+  // Archive and bring back a Leader.
+  owner2.order("leader", { id: "l-smoke-1", archived: true })
+  await owner2.until("Leader was not archived.", m => m.kind === "leader" && m.doc?.id === "l-smoke-1" && m.doc?.archived)
+  owner2.order("leader", { id: "l-smoke-1", archived: false })
+  await owner2.until("Leader was not brought back.", m => m.kind === "leader" && m.doc?.id === "l-smoke-1" && m.doc?.archived === undefined)
+
+  owner2.close()
   guest2.close()
-  console.log("Ichor starts, keeps strangers out, confirms messages, hides keys, manages memory, and its page, files and API work.")
+  console.log("Ichor starts, keeps strangers out, confirms messages, hides keys, manages memory, archives and restores, and its page, files and API work.")
 } catch (e) { console.error(e instanceof Error ? e.message : e); code = 1 }
 app.kill()
 await app.exited

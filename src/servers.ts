@@ -142,8 +142,11 @@ export function room(s: Server, quest?: string): number {
 const waiting = new Map<string, number>()
 /** Work that found no room a moment ago. */
 export function wanting(): { at: number; projects: string[] } {
-  for (const [id, at] of waiting) if (Date.now() - at > WANTING_MS) waiting.delete(id)
+  for (const [id, at] of waiting) if (Date.now() - at > WANTING_MS || get("project", id)?.archived) waiting.delete(id)
   return { at: Math.max(0, ...waiting.values()), projects: [...waiting.keys()] }
+}
+export function forgetWaiting(project: string) {
+  waiting.delete(project)
 }
 
 export function place(p: Project, quest?: string): Server | { full: string } {
@@ -156,7 +159,7 @@ export function place(p: Project, quest?: string): Server | { full: string } {
   // Right after a start nothing is measured yet, which is no reason to rent a machine.
   if (may.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
   // A rented machine would not be in the list of a project that names its servers.
-  if (may.length || p.rule !== "only") waiting.set(p.id, Date.now())
+  if (!p.archived && (may.length || p.rule !== "only")) waiting.set(p.id, Date.now())
   if (!may.length) return { full: "This project allows no server that is on." }
   if (!may.some(s => s.load?.online)) return { full: "No server answers." }
   if (may.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space." }

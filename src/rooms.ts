@@ -12,11 +12,11 @@ import type { Change, Docs, Kind, Message, Room } from "./types.ts"
 const PAGE = 300
 const MEMBERS = 100
 
-export const roomsOf = (user: string) => all("room").filter(r => r.members.includes(user))
+export const roomsOf = (user: string) => all("room").filter(r => !r.archived && r.members.includes(user))
 /** A room that this user may use. The same words for "not yours" and "not there", so nobody can look for rooms. */
 export function mine(me: Me, id: string): Room {
   const room = get("room", id)
-  if (!room || (!me.owner && !room.members.includes(me.id))) throw new Error("There is no such room.")
+  if (!room || (!me.owner && (room.archived || !room.members.includes(me.id)))) throw new Error("There is no such room.")
   return room
 }
 
@@ -33,8 +33,8 @@ function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefine
   const inRoom = (room?: string) => !!room && s.rooms.has(room)
   switch (kind) {
     case "room": {
-      const d = doc as Docs["room"]
-      return s.rooms.has(d.id) ? d : undefined
+      const { id, name, owner, members, gods, at } = doc as Docs["room"]
+      return s.rooms.has(id) ? { id, name, owner, members, gods, at } as Room : undefined
     }
     case "message": {
       const { id, project, room, from, by, text, media, at, note, became, quest, state } = doc as Docs["message"]
@@ -53,11 +53,11 @@ function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefine
       return inRoom(room) ? { id, name, type, size, by, at, room } as Docs["media"] : undefined
     }
     case "project": {
-      const { id, name, halls } = doc as Docs["project"]
+      const { id, name, halls, archived } = doc as Docs["project"]
       if (!s.gods.has(id)) return
       const own = halls && Object.entries(halls).filter(([r]) => s.rooms.has(r))
         .map(([r, run]) => [r, { started: run.started, ...(run.ended !== undefined && { ended: run.ended }) }])
-      return { id, name, ...(own?.length && { halls: Object.fromEntries(own) }) } as Docs["project"]
+      return { id, name, ...(archived !== undefined && { archived }), ...(own?.length && { halls: Object.fromEntries(own) }) } as Docs["project"]
     }
     default: return
   }
@@ -139,7 +139,7 @@ export function connect(me: Me, send: (text: string) => void, close: () => void)
   return {
     docs,
     /** Says who is here, once the page has its documents. */
-    greet: () => { for (const r of all("room")) if (me.owner || r.members.includes(me.id)) here(r.id) },
+    greet: () => { for (const r of all("room")) if (me.owner || (!r.archived && r.members.includes(me.id))) here(r.id) },
     off: () => { peers.delete(peer); for (const r of roomsOf(me.id)) here(r.id) },
   }
 }
@@ -159,7 +159,7 @@ function here(id: string) {
   const users = [...new Set([...peers].map(p => p.me.id).filter(u => room.members.includes(u)))]
   const typing = users.filter(u => (typed.get(`${id} ${u}`) ?? 0) > Date.now())
   const text = JSON.stringify({ here: { room: id, users, typing } })
-  for (const p of peers) if (p.me.owner || room.members.includes(p.me.id)) p.send(text)
+  for (const p of peers) if (p.me.owner || (!room.archived && room.members.includes(p.me.id))) p.send(text)
 }
 
 export function typing(me: Me, id: string) {
@@ -173,15 +173,21 @@ export function typing(me: Me, id: string) {
 
 // --- Rooms and their members ---
 
-export function setRoom(me: Me, x: { id?: string; name?: string; gods?: string[] }) {
+export function setRoom(me: Me, x: { id?: string; name?: string; gods?: string[]; archived?: boolean }) {
   const gods = x.gods && [...new Set(x.gods)]
   if (gods?.some(g => !get("project", g))) throw new Error("There is no such workspace.")
   if (x.id) {
     const old = mine(me, x.id)
-    return save("room", { ...old, name: x.name ?? old.name, gods: gods ?? old.gods })
+    const archived = x.archived === undefined ? old.archived : x.archived ? (old.archived ?? Date.now()) : undefined
+    const saved = save("room", { ...old, name: x.name ?? old.name, gods: gods ?? old.gods, archived })
+    if (!old.archived && archived) {
+      for (const k of [...typed.keys()]) if (k.startsWith(`${old.id} `)) typed.delete(k)
+      here(old.id)
+    } else if (old.archived && !archived) here(old.id)
+    return saved
   }
   if (!x.name) throw new Error("A room needs a name.")
-  return save("room", { id: newId(), name: x.name, owner: me.id, members: [me.id], gods: gods ?? [], at: Date.now() })
+  return save("room", { id: newId(), name: x.name, owner: me.id, members: [me.id], gods: gods ?? [], at: Date.now(), ...(x.archived ? { archived: Date.now() } : {}) })
 }
 
 function add(room: Room, user: string) {
@@ -212,7 +218,8 @@ export function invite(room: string) {
 export const revoke = (room: string) => { db.run("DELETE FROM invites WHERE room = ?", [room]) }
 export function invited(t: string | undefined) {
   const row = t ? invitation.get(sha(t), Date.now()) : undefined
-  return row ? get("room", row.room) : undefined
+  const room = row ? get("room", row.room) : undefined
+  return room && !room.archived ? room : undefined
 }
 export const admits = (user: string, t?: string) => !!invited(t) || roomsOf(user).length > 0
 export function join(user: string, t: string) {
@@ -238,12 +245,13 @@ const derived = (id: string, project: string) => id.slice(0, 12) + sha(`${id}:${
 /** A message in a room. A God hears it when it is named, or when it is the only one there. Others are talk among people. */
 export function say(me: Me, x: { id?: string; room: string; project?: string; text: string; media: string[] }) {
   let room = mine(me, x.room)
+  if (room.archived) throw new Error("This room is archived. Bring it back first.")
   if (x.media.some(id => get("media", id)?.room !== room.id)) throw new Error("That file does not belong to this room.")
   if (x.id && get("message", x.id)) return
   const text = hide(x.text).trim().slice(0, 20_000)
   // The others have to know who spoke.
   if (me.owner) room = add(room, me.id)
-  const gods = room.gods.flatMap(id => get("project", id) ?? [])
+  const gods = room.gods.flatMap(id => { const p = get("project", id); return p && !p.archived ? [p] : [] })
   const named = gods.filter(p => names(text, p.name))
   const asked = named.length ? named : gods.length === 1 ? gods : []
   const media = x.media.length ? x.media : undefined

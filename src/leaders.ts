@@ -80,11 +80,12 @@ function recruit(p: Project, q: Quest, crew: Leader[]) {
 
 /** Gives the quest to one Leader at once. It never waits, so two quests cannot get the same free one. */
 export function heroFor(p: Project, q: Quest): Leader {
-  const crew = team(p.id)
+  const allCrew = team(p.id)
   const take = (l: Leader) => l.quest === q.id ? l : save("leader", { ...l, quest: q.id })
-  const has = crew.find(l => l.quest === q.id)
-  if (has) return has
-  // Who the God named, or who had it before.
+  const has = allCrew.find(l => l.quest === q.id || (q.hero && l.id === q.hero))
+  if (has) return take(has)
+  const crew = allCrew.filter(l => !l.archived)
+  // Who the God named, among those not archived.
   const named = q.hero ? crew.find(l => l.id === q.hero || same(l.name, q.hero!)) : undefined
   const load = new Map(crew.map(l => [l.id, holds(l, q.id).length]))
   if (named && !load.get(named.id)) return take(named)
@@ -93,7 +94,7 @@ export function heroFor(p: Project, q: Quest): Leader {
     .sort((a, b) => b.f - a.f || (isHard ? b.l.level - a.l.level : 0) || (a.l.rested ?? 0) - (b.l.rested ?? 0) || a.l.at - b.l.at)[0]?.l
   const free = best(crew.filter(l => !load.get(l.id)))
   if (free) return take(free)
-  if (crew.length < MOST_LEADERS) return recruit(p, q, crew)
+  if (crew.length < MOST_LEADERS) return recruit(p, q, allCrew)
   const least = Math.min(...load.values())
   return take(best(crew.filter(l => load.get(l.id) === least))!)
 }
