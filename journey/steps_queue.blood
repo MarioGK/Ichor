@@ -68,13 +68,10 @@ pub fn queue_until(mut b: Browser, what: str, condition: str) needs { Drive } fa
     done?
 }
 
-/// Starts a thread and stays in it.
-pub fn queue_start(mut b: Browser, w: World, model: str, text: str) -> str needs { Drive } fails { Fault } {
-    b.open(w.origin)?
-    if !model.is_empty() { tools_model(mut b, model)? }
-    b.fill("composer.text", text)?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    b.where()?
+/// Starts a thread and stays in it. No page has a button for that any more, see `composer_thread`.
+pub fn queue_start(mut b: Browser, w: World, model: str, text: str, project: str = "") -> str needs { Drive } fails { Fault } {
+    let more = "${if model.is_empty() { "" } else { "&model=$model" }}${if project.is_empty() { "" } else { "&project=$project" }}"
+    composer_thread(mut b, w, text, more)?
 }
 
 pub fn queue_wait(mut b: Browser, text: str) needs { Drive } fails { Fault } {
@@ -111,9 +108,6 @@ priv fn queue_child_form(mut b: Browser) needs { Drive } fails { Fault } {
     b.click_for("thread.menu", .Text("New subagent"))?
     b.click_for("thread.child", .Text("It sees only this text."))?
 }
-
-/// Chooses a model, unless the page has kept it from the last thread.
-pub fn queue_model(mut b: Browser, model: str) needs { Drive } fails { Fault } { if b.value("composer.model")? != model { b.choose("composer.model", model)? } }
 
 /// Uses "Send now" of one waiting message.
 priv fn queue_send_now(mut b: Browser, text: str) needs { Drive } fails { Fault } {
@@ -855,10 +849,8 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     queue_tool(mut b, "list projects", "Apples  (main)")?
     b.open("${w.origin}/p")?
     b.pick("project.open", "Apples", .Page("/p/pr_"))?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Read variety.txt and reply only with NEAR and the word in the file.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let thread = b.where()?
+    let apples = b.where()?.split("/p/")[1].split("?")[0].clone()
+    let thread = queue_start(mut b, w, model, "Read variety.txt and reply only with NEAR and the word in the file.", apples)?
     queue_says(mut b, "NEAR")?
     b.see("CORTLAND", "#turns .it .md")?
     let original = agent_tree(w, thread.split("/t/")[1].split("?")[0])?
@@ -904,10 +896,8 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     queue_tool(mut b, "list projects", "New orchard  (main)")?
     b.open("${w.origin}/p")?
     b.pick("project.open", "New orchard", .Page("/p/pr_"))?
-    b.choose("composer.host", "ho_workers")?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Read README.md and reply only with its heading.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let grown = b.where()?.split("/p/")[1].split("?")[0].clone()
+    let _ = queue_start(mut b, w, model, "Read README.md and reply only with its heading.", "$grown&host=ho_workers")?
     queue_says(mut b, "New orchard")?
     let tree = agent_tree(w, b.read("location.pathname.split('/').at(-1)")?)?
     if agent_git(w, tree, ["show", "origin/main:README.md"])?.trim() != "# New orchard" { fail Fault.Wrong("Missing initial commit on main.") }

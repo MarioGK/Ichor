@@ -30,6 +30,8 @@ pub struct BoardEntry {
 pub fn BoardEntry.pending(e: BoardEntry) -> bool { e.state == "open" || e.state == "ready" || e.state == "waiting" }
 
 pub fn World.at_board(w: World, t: Thread) -> bool {
+    // A run that learns skills writes files itself, and hears nobody.
+    if !w.pref(.Thread(t.id.clone()), "learns").is_empty() { return false }
     is_at_home(t) && t.task.is_empty() && t.room.is_empty() && !is_tidy(t) && w.mission_of(t).is_none() && !w.is_child(t.id)
 }
 

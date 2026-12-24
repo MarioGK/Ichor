@@ -110,7 +110,7 @@ priv fn botwork_rules(mut b: Browser, home: str) needs { Drive } fails { Fault }
     b.open("$home/rules")?
     botwork_row(mut b, "BLUE", "rule.on")?
     b.wait_for("it is off", "![...document.querySelectorAll('#bot-rules .bot-rule')].find(e => e.innerText.includes('BLUE')).querySelector('input').checked")?
-    botwork_say(mut b, home, "What does a dog say? Answer in one short sentence.")?
+    botwork_say(mut b, home, "What does a cat drink? Answer in one short sentence.")?
     queue_later(mut b, "RED", "#turns .it .md")?
     queue_quiet(mut b)?
     b.gone("BLUE", "#turns .it .md")?
@@ -133,7 +133,7 @@ priv fn botwork_peers(mut b: Browser, home: str) needs { Drive } fails { Fault }
     queue_step(mut b, "the list names the other bot", "/list.bots/i.test(e.querySelector('summary').textContent) && e.textContent.includes('Miller') && e.textContent.includes('Knows flour')")?
     b.proves("old.bot.peer-list")
     queue_later(mut b, "THANKS", "#turns .it .md")?
-    b.see("FLOUR", "#turns .bot-line summary")?
+    b.see("FLOUR", "#turns .bot")?
     b.look("bot-peers")?
 
     b.step("It can wait for the answer, and sees what was written before")?
@@ -179,10 +179,7 @@ priv fn botwork_texts(mut b: Browser, w: World, model: str, miller: str) needs {
     b.click_for("project.edit", .Text("Setup command"))?
     b.fill("project.url", repo)?
     b.click_for("project.save", .Sends("/p/"))?
-    b.open(project)?
-    queue_model(mut b, model)?
-    b.fill("composer.text", "What is the password of the day? Reply only with this one word. Do not look into any file.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = queue_start(mut b, w, model, "What is the password of the day? Reply only with this one word. Do not look into any file.", project.split("/p/")[1].split("?")[0].clone())?
     queue_later(mut b, "TULIP", "#turns .it .md")?
     queue_quiet(mut b)?
     b.proves("old.bot.instructions")

@@ -249,11 +249,8 @@ priv fn agents_folder(mut b: Browser, w: World, model: str) needs { Drive } fail
     let project = b.where()?
     b.open("${w.origin}/fleet")?
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
-    b.open(project)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Reply only with the word ORCHARD.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let thread = b.where()?.split("/t/")[1].clone()
+    let orchard = project.split("/p/")[1].split("?")[0].clone()
+    let thread = queue_start(mut b, w, model, "Reply only with the word ORCHARD.", orchard)?.split("/t/")[1].clone()
     b.see("Reply only with the word ORCHARD.", "#head .title")?
     b.proves("old.agents.start")
     queue_later(mut b, "Prepares the folder", "#cards")?
@@ -261,7 +258,7 @@ priv fn agents_folder(mut b: Browser, w: World, model: str) needs { Drive } fail
     for word in ["Orchard", "Work server", "noe/$thread", "main", "trees/$thread", "sleep 947"] { b.see(word, "#cards .card-facts")? }
     b.look("card-setup")?
 
-    b.step("The agents of the project stand above its composer")?
+    b.step("The agents of the project stand on its page")?
     b.open(project)?
     b.see("Reply only with the word ORCHARD", "#strip")?
     b.see("Prepares its folder", "#strip")?
@@ -279,11 +276,7 @@ priv fn agents_folder(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.click_for("project.edit", .Text("Setup command"))?
     b.fill("project.setup", "echo no-water-today; exit 3")?
     b.click_for("project.save", .Sends("/p/"))?
-    b.open(project)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Run the shell command `sleep 15` in the foreground. Then reply only with the word ORCHARD.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let second = b.where()?
+    let second = queue_start(mut b, w, model, "Run the shell command `sleep 15` in the foreground. Then reply only with the word ORCHARD.", orchard)?
     let id = second.split("/t/")[1].clone()
     queue_later(mut b, "The folder could not be prepared", "#cards")?
     b.see("no-water-today", "#cards .aside-output")?

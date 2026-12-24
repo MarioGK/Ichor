@@ -314,6 +314,7 @@ priv fn World.run_routine(mut w: World, id: str, why: str, told: str) -> str nee
     // The last sentence is the one that small models follow best.
     if r.quiet { text.push("${if more.is_empty() { "" } else { "\n\n---" }}\n\nIf nothing has changed and nobody has to know or do anything, answer with exactly these two words and nothing else: $NO_NEWS. Then nobody gets a message.") }
     if r.same_thread { let _ = w.routines.edit(id, { mut x => x.thread = thread.clone() }) }
+    if r.learns { w.set_pref(.Thread(thread.clone()), "learns", "1") }
     let run = w.schedule_message(r, thread, text, Run { at, thread: thread.clone(), why: why.clone() })
     w.keep_run(id, run)
     thread
