@@ -172,6 +172,8 @@ pub enum Question {
     /// Snapshots of the files, and two states of them side by side. See `snapshots.blood`.
     Snapshots { work: SnapshotWork },
     Compare { ask: Compare },
+    /// Commits, pushes and collects what a pull request is made of. The answer is `Published`. See `publish.blood`.
+    Publish { ask: Publish },
 }
 
 pub const AT_WORK: str = "The bot works in this folder."

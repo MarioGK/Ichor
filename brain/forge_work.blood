@@ -31,6 +31,8 @@ pub struct ForgeState {
     /// The last thing to tell each person.
     pub said: Map<str, ForgeSaid> = Map.new(),
     pub count: u64 = 0,
+    /// Pull requests that are being opened, by their thread. See `pull_make.blood`.
+    pub making: Map<str, PullMaking> = Map.new(),
 }
 
 pub struct ForgeOpen { pub at: u64 = 0, pub limit: u64 = 0 }
@@ -98,6 +100,10 @@ pub enum ForgeWork {
     Act { at: PullRef, act: PullAct },
     /// What a watched pull request says now, for the link with this id.
     Watch { at: PullRef, link: str },
+    /// Opens a pull request for a thread.
+    Open { host: str, repo: str, thread: str, pull: NewPull },
+    /// A call of a model, see `pull_tools.blood`.
+    Tool(PullTool),
 }
 
 /// Something that a person or a model does to a pull request.
@@ -131,6 +137,8 @@ priv fn job_key(j: ForgeJob) -> str {
         .People { at, term } => "people ${at.path()} $term"
         .Matches { at, sign, term } => "match ${at.path()} $sign$term"
         .Artifacts { at } => "artifacts ${at.path()}"
+        .Open { thread, .. } => "open $thread"
+        .Tool(t) => "tool ${t.call}"
         .Watch { at, link } => "watch ${at.path()} $link"
         // Two comments with the same words are two comments.
         .Act { at, .. } => return "act ${j.user} ${at.path()} ${j.form}"
@@ -297,6 +305,8 @@ pub enum ForgeNews {
     Papers(Vec<PullArtifact>),
     Thread(PullThread),
     Now(PullNow),
+    Opened { pull: Pull, fresh: bool },
+    Said(PullToolNews),
     Done,
 }
 
@@ -334,8 +344,9 @@ priv fn World.place_for_job(w: World, j: ForgeJob) -> Result<ForgePlace, ForgeFa
     let (host, repo) = match j.work {
         .SignIn { login, token, .. } => return .Ok(ForgePlace { kind: login.kind, host: login.host.clone(), web: login.web.clone(), api: login.api.clone(), token: token.clone() })
         .Viewer { host } => (host.clone(), "")
-        .List { host, repo, .. } => (host.clone(), repo.clone())
+        .List { host, repo, .. } | .Open { host, repo, .. } => (host.clone(), repo.clone())
         .Fill { row } => (row.host.clone(), row.repo.clone())
+        .Tool(t) => (t.host.clone(), t.repo.clone())
         other => match at_of_work(other) { .Some(at) => (at.host.clone(), at.repo.clone()), .None => ("", "") }
     }
     if w.forging.paused.get_cloned("${j.workspace} $host") is .Some(p) { if p.0 > now() { return .Err(.Limited { until: p.0, why: p.1.clone() }) } }
@@ -369,6 +380,12 @@ priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<Pu
         .Matches { at, sign, term } => .Ok(.Fits(forge_matches(p, at.repo, sign, term)?))
         .Artifacts { at } => .Ok(.Papers(forge_artifacts(p, seen_pull(p, at, seen)?)?))
         .Act { at, act } => do_pull_act(p, seen_pull(p, at, seen)?, seen, act)
+        .Open { repo, pull, .. } => {
+            // Two pull requests for one branch help nobody.
+            if forge_pull_of_branch(p, repo, pull.head)? is .Some(old) { return .Ok(.Opened { pull: old, fresh: false }) }
+            .Ok(.Opened { pull: forge_open_pull(p, repo, pull)?, fresh: true })
+        }
+        .Tool(t) => .Ok(.Said(do_pull_tool(p, t)?))
         .Watch { at, .. } => {
             let x = forge_pull(p, at.repo, at.number)?
             let time = forge_timeline(p, x)?
@@ -539,6 +556,14 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
         .Labels { at } => if got is .Names(l) { w.edit_seen(ws, at) { mut s => s.labels = l.clone() } }
         .People { at, term } => if got is .Crowd(l) { w.edit_seen(ws, at) { mut s => s.people = l.clone(); s.people_for = term.clone() } }
         .Matches { at, sign, term } => if got is .Fits(l) { w.edit_seen(ws, at) { mut s => s.matches = l.clone(); s.matches_for = "$sign$term" } }
+        .Open { thread, .. } => if got is .Opened { pull, fresh } { w.pull_opened(thread, pull, fresh) }
+        .Tool(t) => if got is .Said(n) {
+            if n.pull is .Some(x) {
+                w.links_hear(ws, x)
+                w.put_row(ws, x)
+            }
+            w.finish_pull_call(t.call, t.turn, true, n.text)
+        }
         .Watch { link, .. } => if got is .Now(x) {
             w.links_hear(ws, x.pull)
             w.put_row(ws, x.pull)
@@ -592,7 +617,7 @@ priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Cha
     let ws = j.workspace.clone()
     let why = f.text()
     let locked = f is .Locked(_)
-    let host = match j.work { .SignIn { login, .. } => login.host.clone(), .Viewer { host } | .List { host, .. } => host.clone(), .Fill { row } => row.host.clone(), other => match at_of_work(other) { .Some(at) => at.host.clone(), .None => "" } }
+    let host = match j.work { .SignIn { login, .. } => login.host.clone(), .Viewer { host } | .List { host, .. } | .Open { host, .. } => host.clone(), .Fill { row } => row.host.clone(), .Tool(t) => t.host.clone(), other => match at_of_work(other) { .Some(at) => at.host.clone(), .None => "" } }
     if f is .Limited { until, .. } { w.forging.paused.insert("$ws $host", (until, why.clone())) }
     // A sign-in that stopped working says so on its page.
     if locked && !(j.work is .SignIn { .. }) { if w.forge_place(ws, host, match at_of_work(j.work) { .Some(at) => at.repo.clone(), .None => "" }) is .Ok(p) { if !p.login.is_empty() {
@@ -626,6 +651,8 @@ priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Cha
             s.diffs.insert(commit.clone(), move d)
         }
         .Watch { link, .. } => w.watch_failed(link, why)
+        .Open { thread, .. } => w.pull_not_opened(thread, why)
+        .Tool(t) => w.finish_pull_call(t.call, t.turn, false, why)
         _ => w.forge_say(j.user, j.form, false, why)
     }
 }

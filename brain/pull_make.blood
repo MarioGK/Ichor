@@ -84,7 +84,7 @@ pub fn World.pull_make_answer(mut w: World, part: str, answer: Answer) needs { C
                 return
             }
             w.making_step(thread, "Writing the title and the text…")
-            let facts = PullFacts { base: made.base.clone(), changes: made.changes.clone(), commits: made.commits.clone(), examples: made.examples.clone(), template: made.template.clone(), talk: w.talk_of(t.id, 16_000) }
+            let facts = PullFacts { base: made.base.clone(), changes: made.changes.clone(), commits: made.commits.clone(), examples: made.examples.clone(), template: made.template.clone(), talk: w.talk_end(t.id, 16_000) }
             w.ask_pull_text(t, .Pull, w.pull_prompt(t.workspace, t.project, facts))
         }
         "pull-commit" => {
@@ -122,22 +122,11 @@ priv fn World.ask_pull_text(mut w: World, t: Thread, what: MadeText, prompt: str
     if !why.is_empty() { w.making_over(t.id, false, "$why You can also write it yourself.") }
 }
 
-/// The conversation as text, for whoever writes about it: its newest part.
-priv fn World.talk_of(w: World, thread: str, most: u64) -> str {
-    let out: Vec<str> = []
-    let size: u64 = 0
-    let ids = w.shown_items(thread)
-    let i = ids.len()
-    while i > 0 && size < most {
-        i -= 1
-        let .Some(x) = w.items.find(ids[i]) else { continue }
-        if x.kind != .Text || x.text.trim().is_empty() { continue }
-        let line = "${if x.author == .Person { "Person" } else { "Model" }}: ${short(chips_as_words(x.text), 3000)}"
-        size += line.len()
-        out.push(line)
-    }
-    out.reverse()
-    std.text.join(out, "\n\n")
+/// The newest part of a conversation, for whoever writes about it.
+priv fn World.talk_end(w: World, thread: str, most: u64) -> str {
+    let all = w.talk_of(thread).0
+    if all.len() <= most { return all }
+    all[all.floor_char_boundary(all.len() - most)..all.len()].clone()
 }
 
 /// Everything is there: the forge opens it, or says that the branch has one already.
@@ -176,4 +165,10 @@ pub fn World.tick_making(mut w: World) needs { Change } {
         let old = match w.forging.making.get_view(id) { .Some(m) => m.at + MAKE_MS < time, .None => false }
         if old { w.making_over(id, false, "This took too long. Look at the branch, then try again.") }
     }
+}
+
+/// A call of a model that waited for a forge has its answer. `GET /agent/call` fetches it, as for tools of MCP servers.
+pub fn World.finish_pull_call(mut w: World, call: str, turn: str, good: bool, text: str) needs { std.sys.Clock } {
+    let _ = w.connecting.open.remove(call)
+    w.connecting.results.insert(call.clone(), ConnectionResult { called: wire.Called { text: w.mask(text), failed: !good }, turn: turn.clone(), at: now() })
 }

@@ -1,0 +1,495 @@
+/// The tools of models for pull requests. Links and watches are known here and answered at once. Everything else asks a
+/// forge: the call gets an id, a task does the work, and the model fetches the answer, see `World.finish_pull_call`.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "link_pull_request", about: "Links pull requests to this conversation. Noe shows their state beside it. One that you open with pull_request_create is linked already.")
+pub struct LinkPullRequest { @kit.Args(about: "Addresses, or numbers in the repository of this project", required: true) pub pulls: Vec<str> = [] }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "unlink_pull_request", about: "Takes links to pull requests away from this conversation: those that you name, or all in some states.")
+pub struct UnlinkPullRequest {
+    @kit.Args(about: "Addresses, or numbers in the repository of this project") pub pulls: Vec<str> = [],
+    @kit.Args(about: "Instead of names: open, closed or merged, as last known") pub states: Vec<str> = [],
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "list_thread_pull_requests", about: "Lists the pull requests that are linked to this conversation, with their last known state. Those that build on each other are in order, from the bottom to the top.")
+pub struct ListThreadPulls { @kit.Args(about: "Only these: open, closed or merged") pub states: Vec<str> = [] }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "watch_pull_request", about: "Noe watches an open pull request and wakes you here when a check fails, all required checks pass, a check waits for approval, somebody else comments or reviews, it conflicts, it leaves the merge queue, or it is merged or closed. Look at old comments first, only new ones wake you. End your turn afterwards. The watch goes on after each message, so call this once.")
+pub struct WatchPullRequest {
+    @kit.Args(about: "Address or number. Left out it is the one of this branch.") pub pull: str = "",
+    @kit.Args(about: "How long this conversation counts as working: until the checks are over, or until it is merged or closed because you act on it yourself. checks when left out.", choices: "checks|merged") pub until: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "unwatch_pull_request", about: "Ends the watch of a pull request. It stays linked. Do this before you give the work back to the person.")
+pub struct UnwatchPullRequest { @kit.Args(about: "Address or number. Left out it is every one that you watch.") pub pull: str = "" }
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "pull_request_create", about: "Pushes your branch, opens its pull request and links it here. When the branch has an open one already, you get that. Commit first: what is not committed stays behind.")
+pub struct PullRequestCreate {
+    @kit.Args(about: "Short and exact", required: true) pub title: str = "",
+    @kit.Args(about: "Markdown: what changes and why, and how it was checked", required: true) pub body: str = "",
+    @kit.Args(about: "Another branch than the one of your folder") pub head: str = "",
+    @kit.Args(about: "Where it goes. The main branch of the project when left out. Name the branch of another pull request to build on that one.") pub base: str = "",
+    pub draft: bool = false,
+    @kit.Args(about: "Only people who may write see it. Not every forge has this.") pub private: bool = false,
+    @kit.Args(about: "Names of labels that the repository has") pub labels: Vec<str> = [],
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "pull_request_update", about: "Changes a pull request. Leave out what stays the same.")
+pub struct PullRequestUpdate {
+    @kit.Args(about: "Number. Left out it is the one of this branch.") pub number: u64 = 0,
+    pub title: str = "",
+    pub body: str = "",
+    @kit.Args(about: "closed or open again, ready for review, or a draft again", choices: "open|closed|ready|draft") pub state: str = "",
+    pub add_labels: Vec<str> = [],
+    pub remove_labels: Vec<str> = [],
+    @kit.Args(about: "Logins, with team: in front of a team") pub request_reviewers: Vec<str> = [],
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "pull_request_read", about: "Reads a pull request: its state, its newest commit, the checks and how many conversations are open. Ask for more with include.")
+pub struct PullRequestRead {
+    @kit.Args(about: "Number. Left out it is the one of this branch.") pub number: u64 = 0,
+    @kit.Args(about: "body, checks, threads (conversations on the code), comments, diff, artifacts") pub include: Vec<str> = [],
+    @kit.Args(about: "Also conversations that are resolved") pub resolved: bool = false,
+    @kit.Args(about: "Where the next part of the diff begins, from the last answer") pub cursor: u64 = 0,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "pull_request_list", about: "Lists pull requests of the repository of this project, the last changed ones first.")
+pub struct PullRequestList {
+    @kit.Args(about: "open when left out", choices: "open|closed|merged|all") pub state: str = "",
+    @kit.Args(about: "Only yours, or only those that wait for your review", choices: "mine|review") pub involvement: str = "",
+    @kit.Args(about: "Words to look for") pub query: str = "",
+    @kit.Args(about: "1 to 100. 30 when left out") pub limit: u64 = 0,
+    @kit.Args(about: "Where the next part begins, from the last answer") pub cursor: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "pull_request_respond", about: "Answers a conversation on the code, resolves it or opens it again. Without a conversation it writes a comment.")
+pub struct PullRequestRespond {
+    @kit.Args(about: "Number. Left out it is the one of this branch.") pub number: u64 = 0,
+    @kit.Args(about: "The id from pull_request_read") pub thread: str = "",
+    pub body: str = "",
+    @kit.Args(about: "What to do with the conversation", choices: "resolve|reopen") pub then: str = "",
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "pull_request_merge", about: "Merges a pull request. It is refused when there are newer commits than the one you name.")
+pub struct PullRequestMerge {
+    @kit.Args(about: "Number. Left out it is the one of this branch.") pub number: u64 = 0,
+    @kit.Args(about: "The commit that you read with pull_request_read", required: true) pub expected_head: str = "",
+    @kit.Args(about: "Left out it is the usual one of the repository", choices: "merge|squash|rebase|fast-forward") pub method: str = "",
+    @kit.Args(about: "Merge by itself as soon as the checks pass") pub auto: bool = false,
+    @kit.Args(about: "Also every open one below it in its stack, from the bottom to the top") pub stack: bool = false,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "ci_logs", about: "Reads the last lines of the logs of the failed checks of a pull request, or of one check.")
+pub struct CiLogs {
+    @kit.Args(about: "Number. Left out it is the one of this branch.") pub number: u64 = 0,
+    @kit.Args(about: "The name of one check") pub check: str = "",
+    @kit.Args(about: "1 to 2000. 200 when left out") pub lines: u64 = 0,
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "ci_rerun", about: "Starts the failed checks of a pull request again, or one check.")
+pub struct CiRerun {
+    @kit.Args(about: "Number. Left out it is the one of this branch.") pub number: u64 = 0,
+    @kit.Args(about: "The name of one check") pub check: str = "",
+}
+
+@derive(std.Json)
+pub struct ReviewLine { pub path: str = "", pub line: u64 = 0, pub start_line: u64 = 0, pub side: str = "", pub body: str = "" }
+@derive(std.Json)
+pub struct PullRequestReview { pub number: u64 = 0, pub verdict: str = "", pub expected_head: str = "", pub body: str = "", pub comments: Vec<ReviewLine> = [] }
+
+/// Written by hand, because `kit.Args` has no lists of objects.
+priv fn review_entry() -> str {
+    kit.tool_entry("pull_request_review", "Sends a review of a pull request, with comments on lines when you like. To approve you name the commit that you read.", [
+        kit.arg<u64>("number", "Number. Left out it is the one of this branch.", "", false),
+        kit.arg<str>("verdict", "", "approve|changes|comment", true),
+        kit.arg<str>("expected_head", "The commit that you read with pull_request_read. It is refused when there are newer ones.", "", false),
+        kit.arg<str>("body", "The review in Markdown", "", false),
+        ("comments", "{\"type\":\"array\",\"maxItems\":50,\"items\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"line\":{\"type\":\"integer\"},\"start_line\":{\"type\":\"integer\"},\"side\":{\"type\":\"string\",\"enum\":[\"new\",\"old\"],\"description\":\"old for removed lines, with the numbers of the base\"},\"body\":{\"type\":\"string\"}},\"required\":[\"path\",\"line\",\"body\"]}}", false),
+    ])
+}
+
+/// What a tool asks of a forge.
+pub enum PullToolWork {
+    Update(PullRequestUpdate),
+    Read(PullRequestRead),
+    List(PullRequestList),
+    Respond(PullRequestRespond),
+    Review(PullRequestReview),
+    Merge { ask: PullRequestMerge, how: str, clean: bool },
+    Logs(CiLogs),
+    Rerun(CiRerun),
+}
+
+/// `number` 0 means the pull request of `branch`.
+pub struct PullTool { pub host: str, pub repo: str, pub number: u64 = 0, pub branch: str = "", pub thread: str, pub call: str, pub turn: str, pub work: PullToolWork }
+
+/// Whether a thread has a repository at a forge that Noe knows.
+priv fn World.forge_of_thread(w: World, t: Thread) -> Option<(str, str)> {
+    let p = w.projects.rows.get_cloned(t.project)?
+    let at = w.repo_at(p.workspace, p.url)?
+    let _ = w.forge_kind_at(p.workspace, at.0)?
+    .Some(at)
+}
+
+pub fn World.pull_tools(w: World, by: Caller) -> Vec<str> {
+    if by.thread.checks { return [] }
+    let out: Vec<str> = [LinkPullRequest.entry(), UnlinkPullRequest.entry(), ListThreadPulls.entry()]
+    if by.thread.parent.is_empty() { for t in [WatchPullRequest.entry(), UnwatchPullRequest.entry()] { out.push(t.clone()) } }
+    if w.forge_of_thread(by.thread) is .Some(_) {
+        for t in [PullRequestCreate.entry(), PullRequestUpdate.entry(), PullRequestRead.entry(), PullRequestList.entry(), PullRequestRespond.entry(), review_entry(), PullRequestMerge.entry(), CiLogs.entry(), CiRerun.entry()] { out.push(t.clone()) }
+    }
+    out
+}
+
+/// Answers a call, or says that the answer comes later. None when the tool is not one of these.
+pub fn World.pull_call(mut w: World, by: Caller, name: str, args: str) -> Option<wire.Called> needs { Change } {
+    if by.thread.checks || is_tidy(by.thread) { return .None }
+    let said: Result<str, str> = match name {
+        "link_pull_request" => match read_args<LinkPullRequest>(args) { .Ok(a) => w.link_tool(by, a), .Err(e) => .Err(e.clone()) }
+        "unlink_pull_request" => match read_args<UnlinkPullRequest>(args) { .Ok(a) => w.unlink_tool(by, a), .Err(e) => .Err(e.clone()) }
+        "list_thread_pull_requests" => match read_args<ListThreadPulls>(args) { .Ok(a) => w.list_links_tool(by, a), .Err(e) => .Err(e.clone()) }
+        "watch_pull_request" => match read_args<WatchPullRequest>(args) { .Ok(a) => w.watch_tool(by, a), .Err(e) => .Err(e.clone()) }
+        "unwatch_pull_request" => match read_args<UnwatchPullRequest>(args) { .Ok(a) => w.unwatch_tool(by, a), .Err(e) => .Err(e.clone()) }
+        "pull_request_create" => match read_args<PullRequestCreate>(args) { .Ok(a) => return .Some(w.create_tool(by, a)), .Err(e) => .Err(e.clone()) }
+        "pull_request_update" => match read_args<PullRequestUpdate>(args) { .Ok(a) => return .Some(w.ask_for_tool(by, a.number, .Update(a))), .Err(e) => .Err(e.clone()) }
+        "pull_request_read" => match read_args<PullRequestRead>(args) { .Ok(a) => return .Some(w.ask_for_tool(by, a.number, .Read(a))), .Err(e) => .Err(e.clone()) }
+        "pull_request_list" => match read_args<PullRequestList>(args) { .Ok(a) => return .Some(w.ask_for_tool(by, 0, .List(a))), .Err(e) => .Err(e.clone()) }
+        "pull_request_respond" => match read_args<PullRequestRespond>(args) { .Ok(a) => return .Some(w.ask_for_tool(by, a.number, .Respond(a))), .Err(e) => .Err(e.clone()) }
+        "pull_request_review" => match read_args<PullRequestReview>(args) { .Ok(a) => return .Some(w.ask_for_tool(by, a.number, .Review(a))), .Err(e) => .Err(e.clone()) }
+        "pull_request_merge" => match read_args<PullRequestMerge>(args) {
+            .Ok(a) => {
+                let how = if a.method.is_empty() { w.usual_merge(by.thread) } else { a.method.clone() }
+                return .Some(w.ask_for_tool(by, a.number, .Merge { ask: a, how, clean: w.drops_credits(by.thread.workspace, by.thread.project) }))
+            }
+            .Err(e) => .Err(e.clone())
+        }
+        "ci_logs" => match read_args<CiLogs>(args) { .Ok(a) => return .Some(w.ask_for_tool(by, a.number, .Logs(a))), .Err(e) => .Err(e.clone()) }
+        "ci_rerun" => match read_args<CiRerun>(args) { .Ok(a) => return .Some(w.ask_for_tool(by, a.number, .Rerun(a))), .Err(e) => .Err(e.clone()) }
+        _ => return .None
+    }
+    .Some(match said { .Ok(text) => wire.Called { text: text.clone() }, .Err(text) => wire.Called { text: text.clone(), failed: true } })
+}
+
+/// Whether credits of agents are taken out of the messages of merges.
+pub fn World.drops_credits(w: World, workspace: str, project: str) -> bool {
+    w.pref_first([Whose.Project(project.clone()), Whose.Workspace(workspace.clone())], "pulls.no-credits", "off") == "on"
+}
+
+/// The way to merge that a project or its workspace chose. Empty takes the first that the repository allows.
+pub fn World.usual_merge(w: World, t: Thread) -> str { w.pref_first([Whose.Project(t.project.clone()), Whose.Workspace(t.workspace.clone())], "pulls.merge", "") }
+
+// --- Answered at once ---
+
+priv fn World.link_tool(mut w: World, by: Caller, a: LinkPullRequest) -> Result<str, str> needs { Change } {
+    if a.pulls.is_empty() { return .Err("Name at least one pull request.") }
+    let out: Vec<str> = []
+    let good = false
+    for text in a.pulls {
+        match w.read_pull(by.thread.workspace, by.thread.project, text) {
+            .Ok(at) => {
+                good = true
+                let name = "${at.repo}#${at.number}"
+                out.push(if w.link_pull(by.thread.id, at, "model", if text.contains("://") { text } else { "" }) { "Linked $name." } else { "$name was linked already." })
+            }
+            .Err(why) => out.push("${short(text, 200)}: $why")
+        }
+    }
+    let text = std.text.join(out, "\n")
+    if !by.thread.parent.is_empty() && good { text.push("\nAnother conversation gave you this work. End your answer with: PR <address>, head <commit>, checks and reviews <state>.") }
+    if good { .Ok(text) } else { .Err(text) }
+}
+
+priv fn World.unlink_tool(mut w: World, by: Caller, a: UnlinkPullRequest) -> Result<str, str> needs { Change } {
+    let out: Vec<str> = []
+    if !a.states.is_empty() {
+        for l in w.links_of(by.thread.id) {
+            // Nobody knows the state of one that was never read, so it stays.
+            if l.heard == 0 || !a.states.contains(pull_state_word(l.state)) { continue }
+            if w.unlink_pull(by.thread.id, l.at) { out.push("Took away ${l.at.repo}#${l.at.number}.") }
+        }
+        return .Ok(if out.is_empty() { "No linked pull request is in these states." } else { std.text.join(out, "\n") })
+    }
+    if a.pulls.is_empty() { return .Err("Name pull requests or states.") }
+    for text in a.pulls {
+        let at = w.read_pull(by.thread.workspace, by.thread.project, text)?
+        out.push(if w.unlink_pull(by.thread.id, at) { "Took away ${at.repo}#${at.number}." } else { "${at.repo}#${at.number} was not linked." })
+    }
+    .Ok(std.text.join(out, "\n"))
+}
+
+pub fn pull_state_word(s: PullState) -> str { match s { .Open => "open", .Closed => "closed", .Merged => "merged" } }
+
+/// Whether `b` builds on `a`.
+priv fn is_below(a: PullLink, b: PullLink) -> bool { a.id != b.id && a.at.host == b.at.host && a.at.repo == b.at.repo && !a.head.is_empty() && a.head == b.base }
+
+/// Links in the order of their stacks: what another one builds on comes before it. The number says how high it is.
+pub fn stacked_links(list: Vec<PullLink>) -> Vec<(PullLink, u64)> {
+    let out: Vec<(PullLink, u64)> = []
+    for l in list { if !list.any({ o => is_below(o, l) }) { put_layer(mut out, list, l, 1) } }
+    // Branches in a circle have no bottom.
+    for l in list { if !out.any({ o => o.0.id == l.id }) { out.push((l.clone(), 1)) } }
+    out
+}
+
+priv fn put_layer(mut out: Vec<(PullLink, u64)>, list: Vec<PullLink>, l: PullLink, level: u64) {
+    if out.any({ o => o.0.id == l.id }) || level > 50 { return }
+    out.push((l.clone(), level))
+    for o in list { if is_below(l, o) { put_layer(mut out, list, o, level + 1) } }
+}
+
+priv fn World.list_links_tool(w: World, by: Caller, a: ListThreadPulls) -> Result<str, str> {
+    let out: Vec<str> = []
+    for x in stacked_links(w.links_of(by.thread.id)) {
+        let l = x.0
+        if !a.states.is_empty() && !a.states.contains(pull_state_word(l.state)) { continue }
+        let state = if l.heard == 0 { "not read yet" } else { "${if l.draft { "draft, " } else { "" }}${pull_state_word(l.state)}" }
+        let from = match l.from { "person" => "a person", "model" => "a model", "opened" => "opened here", "branch" => "found for the branch", _ => "its stack" }
+        out.push("${l.at.repo}#${l.at.number}  $state  ${l.title}  (${l.head} into ${l.base}, layer ${x.1}, linked by $from${if l.watch.on { ", watched" } else { "" }})  ${l.url}")
+    }
+    .Ok(if out.is_empty() { "No pull request is linked to this conversation." } else { std.text.join(out, "\n") })
+}
+
+/// The pull request that somebody means, or the one of the branch of this thread.
+priv fn World.meant_pull(w: World, by: Caller, text: str) -> Result<PullRef, str> {
+    if !text.trim().is_empty() { return w.read_pull(by.thread.workspace, by.thread.project, text) }
+    let links = w.links_of(by.thread.id)
+    let open = links.filter { l => l.state == .Open }
+    for l in open { if !by.thread.branch.is_empty() && l.head == by.thread.branch { return .Ok(l.at.clone()) } }
+    if open.len() == 1 { return .Ok(open[0].at.clone()) }
+    .Err(if open.is_empty() { "No open pull request is linked to this conversation. Name one, or open it with pull_request_create." } else { "Several pull requests are linked here. Name one." })
+}
+
+priv fn World.watch_tool(mut w: World, by: Caller, a: WatchPullRequest) -> Result<str, str> needs { Change } {
+    let at = w.meant_pull(by, a.pull)?
+    let was = w.watch_pull(by.thread.id, at, a.until, "model")?
+    let checks = match w.link_of(by.thread.id, at) { .Some(l) => l.checks == .Passing, .None => false }
+    let more = if checks { " Its checks pass already, so no message will come for them. Act on that now." } else { "" }
+    .Ok("Noe ${if was { "watches" } else { "now watches" }} ${at.repo}#${at.number} and writes here when something happens.$more End your turn now.")
+}
+
+priv fn World.unwatch_tool(mut w: World, by: Caller, a: UnwatchPullRequest) -> Result<str, str> needs { Change } {
+    if a.pull.trim().is_empty() {
+        let n: u64 = 0
+        for l in w.links_of(by.thread.id) { if w.unwatch_pull(by.thread.id, l.at) { n += 1 } }
+        return .Ok(if n == 0 { "Nothing was watched." } else { "Noe watches nothing here any more." })
+    }
+    let at = w.read_pull(by.thread.workspace, by.thread.project, a.pull)?
+    .Ok(if w.unwatch_pull(by.thread.id, at) { "Noe does not watch ${at.repo}#${at.number} any more." } else { "${at.repo}#${at.number} was not watched." })
+}
+
+// --- Answered later ---
+
+priv fn World.open_call(mut w: World, by: Caller) -> str needs { Change } {
+    let id = new_id("ca")
+    w.connecting.open.insert(id.clone(), by.turn.clone())
+    id
+}
+
+priv fn World.create_tool(mut w: World, by: Caller, a: PullRequestCreate) -> wire.Called needs { Change } {
+    if a.title.trim().is_empty() { return wire.Called { text: "Write a title.", failed: true } }
+    // Forges that have private pull requests come with their own file. None of those here has them.
+    if a.private { return wire.Called { text: "This forge has no private pull requests. Open it without private, or ask the person.", failed: true } }
+    let call = w.open_call(by)
+    let why = w.make_pull(PullMaking {
+        thread: by.thread.id.clone(), call: call.clone(), turn: by.turn.clone(), title: one_line(a.title.trim()), text: a.body.clone(), draft: a.draft, labels: a.labels.clone(),
+        ask: wire.Publish { head: a.head.trim(), base: a.base.trim() },
+    })
+    if why.is_empty() { return wire.Called { text: "", wait: call } }
+    let _ = w.connecting.open.remove(call)
+    wire.Called { text: why, failed: true }
+}
+
+priv fn World.ask_for_tool(mut w: World, by: Caller, number: u64, move work: PullToolWork) -> wire.Called needs { Change } {
+    let .Some(at) = w.forge_of_thread(by.thread) else { return wire.Called { text: "This conversation has no project with a repository at a forge.", failed: true } }
+    let n = number
+    let branch = by.thread.branch.clone()
+    if n == 0 && !(work is .List(_)) {
+        if w.meant_pull(by, "") is .Ok(one) { if one.host == at.0 && one.repo == at.1 { n = one.number } }
+        if n == 0 && branch.is_empty() { return wire.Called { text: "This branch has no pull request. Name a number.", failed: true } }
+    }
+    let call = w.open_call(by)
+    let tool = PullTool { host: at.0.clone(), repo: at.1.clone(), number: n, branch, thread: by.thread.id.clone(), call: call.clone(), turn: by.turn.clone(), work }
+    let _ = w.forge_want(ForgeJob { workspace: by.thread.workspace.clone(), work: .Tool(tool) })
+    wire.Called { text: "", wait: call }
+}
+
+/// What a tool brought. `pull` is what is known better now.
+pub struct PullToolNews { pub text: str, pub pull: Option<Pull> = Option.None }
+
+/// Does the work of a tool. It waits for the network.
+pub fn do_pull_tool(p: ForgePlace, t: PullTool) -> Result<PullToolNews, ForgeFault> needs { Outside } {
+    if t.work is .List(a) { return .Ok(PullToolNews { text: tool_list(p, t.repo, a)? }) }
+    let number = t.number
+    if number == 0 {
+        let .Some(x) = forge_pull_of_branch(p, t.repo, t.branch)? else { return .Err(.Missing("This branch has no open pull request. Name a number, or open one with pull_request_create.")) }
+        number = x.number
+    }
+    let x = forge_pull(p, t.repo, number)?
+    let name = "${x.repo}#${x.number}"
+    let text = match t.work {
+        .Read(a) => tool_read(p, x, a)?
+        .Update(a) => tool_update(p, x, a)?
+        .Respond(a) => {
+            if a.thread.is_empty() {
+                if a.body.trim().is_empty() { return .Err(.Missing("Write a comment, or name a conversation.")) }
+                forge_comment(p, x, a.body)?
+                return .Ok(PullToolNews { text: "Commented on $name.", pull: .Some(x) })
+            }
+            let story = forge_timeline(p, x)?
+            for c in story.threads {
+                if c.id != a.thread { continue }
+                if !a.body.trim().is_empty() { forge_reply(p, x, c, a.body)? }
+                if !a.then.is_empty() { forge_resolve(p, x, c, a.then == "resolve")? }
+                return .Ok(PullToolNews { text: "${if a.body.trim().is_empty() { "" } else { "Answered. " }}${match a.then { "resolve" => "The conversation is resolved.", "reopen" => "The conversation is open again.", _ => "" }}".trim(), pull: .Some(x) })
+            }
+            return .Err(.Missing("There is no conversation ${a.thread} in $name. pull_request_read with threads shows the ids."))
+        }
+        .Review(a) => {
+            if a.verdict == "approve" && a.expected_head.is_empty() { return .Err(.Refused("Name the commit that you read as expected_head to approve.")) }
+            if a.comments.len() > 50 { return .Err(.Refused("A review takes at most 50 comments on lines.")) }
+            let notes: Vec<LineNote> = []
+            for c in a.comments { notes.push(LineNote { path: c.path.clone(), line: c.line, start: if c.start_line == 0 { c.line } else { c.start_line }, old: c.side == "old", text: c.body.clone() }) }
+            forge_review(p, x, PullVerdict { verdict: a.verdict.clone(), text: a.body.clone(), notes, sha: a.expected_head.clone() })?
+            "Sent the review of $name."
+        }
+        .Merge { ask, how, clean } => {
+            if ask.expected_head.is_empty() { return .Err(.Refused("Name the commit that you read as expected_head.")) }
+            if ask.stack { merge_stack(p, x, ask.expected_head, how, clean)? } else {
+                merge_one(p, x, MergeWish { how, sha: ask.expected_head.clone(), auto: ask.auto }, clean)?
+                if ask.auto { "$name merges by itself as soon as its checks pass." } else { "Merged $name into ${x.base}." }
+            }
+        }
+        .Logs(a) => {
+            let out: Vec<str> = []
+            for l in forge_logs(p, x, a.check, a.lines)? { out.push("## ${l.name} ${l.url}\n${if l.text.is_empty() { l.about.clone() } else { "${if l.cut { "The last lines:\n" } else { "" }}${outside(l.text)}" }}") }
+            std.text.join(out, "\n\n")
+        }
+        .Rerun(a) => {
+            let out: Vec<str> = []
+            for r in forge_rerun(p, x, a.check)? { out.push(if r.1.is_empty() { "${r.0} runs again." } else { "${r.0}: ${r.1}" }) }
+            std.text.join(out, "\n")
+        }
+        .List(_) => ""
+    }
+    // What a change made of it is read once more, so that the page is right at once.
+    let fresh = if t.work is .Read(_) || t.work is .Logs(_) { x } else { match forge_pull(p, t.repo, number) { .Ok(y) => y.clone(), .Err(_) => x } }
+    .Ok(PullToolNews { text, pull: .Some(fresh) })
+}
+
+priv fn tool_list(p: ForgePlace, repo: str, a: PullRequestList) -> Result<str, ForgeFault> needs { Outside } {
+    let most = std.num.clamp(if a.limit == 0 { 30 } else { a.limit }, 1, 100)
+    let ask = PullAsk { state: if a.state.is_empty() { "open" } else { a.state.clone() }, who: a.involvement.clone(), text: a.query.clone(), more: a.cursor.clone() }
+    let rows: Vec<Pull> = []
+    let more = ask.more.clone()
+    // A forge gives at most 50 at once, and not every one filters by itself.
+    for _ in 0..4 {
+        let part = forge_pulls(p, repo, PullAsk { more: more.clone(), ..ask.clone() })?
+        for x in part.pulls {
+            let fits = match ask.state { "closed" => x.state == .Closed, "merged" => x.state == .Merged, "open" => x.state == .Open, _ => true }
+            if fits && (a.involvement != "review" || x.wants_me) && rows.len() < most { rows.push(x.clone()) }
+        }
+        more = part.more.clone()
+        if more.is_empty() || rows.len() >= most { break }
+    }
+    if rows.is_empty() { return .Ok("No pull request fits.") }
+    let out: Vec<str> = []
+    for x in rows { out.push("#${x.number}  ${if x.draft { "draft, " } else { "" }}${pull_state_word(x.state)}  ${one_line(x.title)}  (${x.author.login}, ${x.head} into ${x.base})  ${x.url}") }
+    .Ok("${outside(std.text.join(out, "\n"))}${if more.is_empty() { "" } else { "\n\nThere are more: cursor $more" }}")
+}
+
+priv const TOOL_DIFF: u64 = 60_000
+
+priv fn tool_read(p: ForgePlace, x: Pull, a: PullRequestRead) -> Result<str, ForgeFault> needs { Outside } {
+    let time = forge_timeline(p, x)?
+    let checks = forge_checks(p, x.repo, x.head_sha)?
+    let merging = forge_merging(p, x, time)?
+    let bad: Vec<str> = []
+    let good: u64 = 0
+    let wait: u64 = 0
+    for c in checks { if c.failed() { bad.push(c.name.clone()) } else if c.status == "pending" || c.status == "action-required" { wait += 1 } else { good += 1 } }
+    let open: u64 = 0
+    for t in time.threads { if !t.resolved { open += 1 } }
+    let h: Vec<str> = ["${x.repo}#${x.number}: ${one_line(x.title)}", x.url.clone(), "State: ${if x.draft { "draft, " } else { "" }}${pull_state_word(x.state)}, by ${x.author.login}, ${x.head} into ${x.base}", "Head: ${x.head_sha}"]
+    h.push("Merging: ${match x.fit { .Fits => "no conflicts", .Conflicts => "conflicts with ${x.base}", .Unknown => "not known yet" }}${if merging.behind > 0 { ", ${merging.behind} commits behind ${x.base}" } else { "" }}${if merging.auto { ", merges by itself when the checks pass" } else { "" }}${if merging.queue.position > 0 { ", number ${merging.queue.position} in the merge queue" } else { "" }}")
+    h.push("Checks: $good passed, $wait waiting, ${bad.len()} failed${if bad.is_empty() { "" } else { ": ${std.text.join(bad, ", ")}" }}")
+    h.push("Open conversations: $open${if time.cut { " or more" } else { "" }}")
+    if a.include.contains("checks") { for c in checks { h.push("- ${c.name}: ${c.status}${if c.required { " (required)" } else { "" }} ${c.about} ${c.url}") } }
+    let said: Vec<str> = []
+    if a.include.contains("body") { said.push("## Text\n${x.text}") }
+    if a.include.contains("threads") {
+        for t in time.threads {
+            if t.resolved && !a.resolved { continue }
+            said.push("## Conversation ${t.id} on ${t.path}:${t.line}${if t.resolved { " (resolved)" } else { "" }}${if t.outdated { " (outdated)" } else { "" }}")
+            for n in t.notes { said.push("${n.author.login}: ${n.text}") }
+        }
+    }
+    if a.include.contains("comments") { for n in time.notes { said.push("## ${n.author.login}${if n.verdict.is_empty() { "" } else { " (${n.verdict})" }}\n${n.text}") } }
+    if a.include.contains("artifacts") { for f in forge_artifacts(p, x)? { said.push("## Artifact ${f.id}: ${f.name}\n${short(f.text, 20_000)}") } }
+    let more = ""
+    if a.include.contains("diff") {
+        let all = ""
+        let next = ""
+        loop {
+            let part = forge_files(p, x, "", next)?
+            for f in part.files { all.push("--- ${if f.old.is_empty() { f.path } else { f.old }}\n+++ ${f.path} (${f.status}, +${f.added} -${f.removed})\n${if f.held { "The forge holds this file back, because it is large.\n" } else { f.patch.clone() }}") }
+            next = part.more.clone()
+            if next.is_empty() || all.len() > a.cursor + TOOL_DIFF { break }
+            continue
+        }
+        let from = all.floor_char_boundary(std.num.min(a.cursor, all.len()))
+        let to = all.floor_char_boundary(std.num.min(from + TOOL_DIFF, all.len()))
+        said.push("## Diff\n${all[from..to]}")
+        if to < all.len() || !next.is_empty() { more = "\n\nThe diff goes on: cursor $to" }
+    }
+    .Ok("${std.text.join(h, "\n")}${if said.is_empty() { "" } else { "\n\n${outside(std.text.join(said, "\n\n"))}" }}$more")
+}
+
+priv fn tool_update(p: ForgePlace, x: Pull, a: PullRequestUpdate) -> Result<str, ForgeFault> needs { Outside } {
+    let done: Vec<str> = []
+    if a.add_labels.len() > 25 || a.remove_labels.len() > 25 || a.request_reviewers.len() > 25 { return .Err(.Refused("At most 25 at once.")) }
+    if !a.title.trim().is_empty() {
+        forge_change(p, x, .Title(one_line(a.title.trim())))?
+        done.push("title")
+    }
+    if !a.body.trim().is_empty() {
+        forge_change(p, x, .Text(a.body.clone()))?
+        done.push("text")
+    }
+    for l in [(a.add_labels.clone(), true), (a.remove_labels.clone(), false)] {
+        if l.0.is_empty() { continue }
+        let all = forge_labels(p, x.repo)?
+        for name in l.0 { if !all.any({ y => y.name == name }) { return .Err(.Missing("The repository has no label \"$name\".")) } }
+        forge_set_labels(p, x, all.filter { y => l.0.contains(y.name) }, l.1)?
+        done.push("labels")
+    }
+    if !a.request_reviewers.is_empty() {
+        let who: Vec<PullReviewer> = []
+        for name in a.request_reviewers {
+            let team = name.starts_with("team:")
+            who.push(PullReviewer { who: ForgePerson { login: if team { name[5..name.len()].clone() } else { name.clone() } }, team })
+        }
+        forge_ask_reviewers(p, x, who, true)?
+        done.push("reviewers")
+    }
+    if !a.state.is_empty() {
+        // A new title was written a moment ago, and a draft is part of the title at some forges.
+        let y = if a.title.trim().is_empty() { x.clone() } else { forge_pull(p, x.repo, x.number)? }
+        forge_change(p, y, match a.state { "closed" => .Close, "open" => .Reopen, "draft" => .Draft, _ => .Ready })?
+        done.push("state")
+    }
+    if done.is_empty() { return .Err(.Missing("Say what to change.")) }
+    .Ok("Changed ${std.text.join(done, ", ")} of ${x.repo}#${x.number}.")
+}

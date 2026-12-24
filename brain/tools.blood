@@ -30,6 +30,7 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> {
     list.append_move(w.room_tools(by))
     list.append_move(event_tools(by))
     list.append_move(move_tools())
+    list.append_move(w.pull_tools(by))
     list.append_move(w.connection_tools(by))
     list
 }
@@ -102,6 +103,7 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     let call = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }
     // Only tools of MCP servers have this in their names.
     if call.name.contains("__") { return http.Response.json(200, w.call_connection(by, call.name, w.mask(call.args))) }
+    if w.pull_call(by, call.name, w.mask(call.args)) is .Some(done) { return http.Response.json(200, done) }
     match w.use_tool(by, call.name, w.mask(call.args)) {
         .Ok(text) => http.Response.json(200, wire.Called { text: text.clone() })
         .Err(text) => http.Response.json(200, wire.Called { text: text.clone(), failed: true })

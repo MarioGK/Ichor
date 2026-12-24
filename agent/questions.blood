@@ -81,6 +81,7 @@ priv fn about_git(setup: Setup, f: Folder, what: wire.Question) -> str needs { s
             if made.commit.is_empty() { fail Refused { text: "There is nothing to commit." } }
             made.commit
         }
+        .Publish { ask } => std.json.encode(publish(setup, f, ask)?)
         .Push => {
             if !git_ok(setup, f.path, ["remote", "get-url", "origin"]) { fail Refused { text: "This repository has no server to push to." } }
             let _ = git(setup, f.path, ["push", "--quiet", "origin", "HEAD:refs/heads/${f.branch}"])?
