@@ -88,26 +88,29 @@ priv fn World.offer_bots(w: World, who: Asking, term: str) -> OfferGroup {
     OfferGroup { name: "Bots", list: best_offers(move found, FOUND_EACH) }
 }
 
-/// Files and folders of the whole workspace of the thread. The server sends all names at once and the search happens here.
-priv fn World.offer_files(mut w: World, who: Asking, term: str) -> OfferGroup needs { Change } {
-    let out = OfferGroup { name: "Files" }
-    let .Some(t) = who.thread else { return out }
-    let .Some(s) = w.spot_of(Shelf { kind: "t", id: t.id.clone() }, "") else { return out }
+/// The names of all files in the folder of a thread, or a note when they are not here yet. Whoever gets the note asks again.
+pub fn World.paths_near(mut w: World, t: Thread) -> (Vec<str>, str) needs { Change } {
+    let .Some(s) = w.spot_of(Shelf { kind: "t", id: t.id.clone() }, "") else { return ([], "This thread has no folder yet.") }
     let part = "paths:${t.id}"
     let known = w.seen.get_cloned(part)
     let old = match known { .Some(a) => a.at + PATHS_OLD_MS < now(), .None => true }
     let asked = false
     w.looks.for_each({ _, l => if l.part == part { asked = true } })
     if old && !asked { w.look(s.host, s.place.clone(), .Paths, part) }
-    let .Some(a) = known else {
-        out.note = "Loading files…"
+    let .Some(a) = known else { return ([], "Loading files…") }
+    if !a.error.is_empty() { return ([], a.error.clone()) }
+    (std.json.decode<Vec<str>>(a.text) ?? [], "")
+}
+
+/// Files and folders of the whole workspace of the thread. The server sends all names at once and the search happens here.
+priv fn World.offer_files(mut w: World, who: Asking, term: str) -> OfferGroup needs { Change } {
+    let out = OfferGroup { name: "Files" }
+    let .Some(t) = who.thread else { return out }
+    let (paths, note) = w.paths_near(t)
+    if !note.is_empty() {
+        out.note = note
         return out
     }
-    if !a.error.is_empty() {
-        out.note = a.error.clone()
-        return out
-    }
-    let paths = std.json.decode<Vec<str>>(a.text) ?? []
     let found: Vec<(u64, Offered)> = []
     let folders: Set<str> = Set.new()
     for p in paths {
@@ -130,7 +133,7 @@ priv fn World.offer_files(mut w: World, who: Asking, term: str) -> OfferGroup ne
 }
 
 /// The name of a file counts more than its folder.
-priv fn fits_path(path: str, term: str) -> u64 {
+pub fn fits_path(path: str, term: str) -> u64 {
     if term.is_empty() { return if path.contains("/") { 0 } else { 1 } }
     let whole = plain_text(path)
     let name = fits_word(file_name_of(whole), term)

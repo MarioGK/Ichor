@@ -266,6 +266,8 @@ priv fn going_new(mut b: Browser, w: World, project: str) needs { Drive } fails 
     b.pick("palette.new-in", "New thread in Harbor map", .Any)?
     at_page(mut b, project)?
     b.proves("t3.keys.new-thread")
+    // The numbers, back and forward, and next and previous were seen in the steps before.
+    b.proves("t3.threads.navigation.shortcuts")
     b.proves("t3.threads.palette.new-thread-in")
 }
 
@@ -364,13 +366,28 @@ priv fn going_panel(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the changes again", panel_tab_is("changes"))?
     b.press("Alt+w")?
     b.wait_for("closed with the keys for a tab", "!($open)")?
+    b.click_for("panel.toggle", .Page("panel="))?
+    b.click_for("panel.files", .Page("panel=files"))?
+    b.press("Control+w")?
+    b.wait_for("closed with the usual keys too", "!($open)")?
     b.press("Control+Shift+t")?
-    b.wait_for("the last closed view is back", panel_tab_is("changes"))?
+    b.wait_for("the last closed view is back", panel_tab_is("files"))?
+    b.press("Control+w")?
+    b.press("Control+Shift+t")?
+    b.press("Control+Shift+t")?
+    b.wait_for("and then the one before it", panel_tab_is("changes"))?
+    b.proves("t3.keys.reopen")
+    b.press("Control+t")?
+    b.see("Missions", "palette.panel")?
+    b.pick("palette.panel", "Browser", .Page("panel=browser"))?
+    b.press("Control+d")?
+    b.wait_for("the changes once more", panel_tab_is("changes"))?
     b.press("Alt+m")?
     b.wait_for("over the whole window", "document.querySelector('#panel').getBoundingClientRect().width === innerWidth")?
     b.look("going-panel-full")?
     b.press("Control+Alt+e")?
     b.wait_for("and back", "document.querySelector('#panel').getBoundingClientRect().width < 500")?
+    b.proves("t3.keys.panel-toggle")
     b.click_for("panel.wide", .Any)?
     b.wait_for("a wide panel", "document.querySelector('#panel').getBoundingClientRect().width > innerWidth * .55")?
     b.click_for("panel.full", .Any)?

@@ -229,4 +229,4 @@ pub fn take_action(mut b: Browser, name: str) needs { Drive } fails { Fault } {
 }
 
 /// Leaves the field that a page gives the focus to, for keys that would only write a letter there.
-priv fn unfocus(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("no field has the focus", "(document.activeElement.blur(), true)")? }
+pub fn unfocus(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("no field has the focus", "(document.activeElement.blur(), true)")? }

@@ -290,6 +290,14 @@ pub fn World.models_to_sign_in(w: World, workspace: str) -> Vec<(str, str)> {
 
 /// Goes into the form with that menu.
 pub fn World.sign_in_notes(w: World, mut h: http.HtmlBuf, workspace: str) {
+    if !all_providers().any({ p => w.has_provider(workspace, p) }) {
+        // Nothing can run here yet, whatever is chosen below.
+        kit.div(mut h, "line no-provider")
+        kit.elem(mut h, "span", [("class", "grow")], "No provider is signed in here, so no model can work yet.")
+        kit.button(mut h, "accounts.start", "Set up a provider", "user/violet", .Plain, .Go("/settings/accounts"))
+        kit.end(mut h)
+        return
+    }
     for p in all_providers() { if !w.has_provider(workspace, p) { sign_in_note(mut h, p, name_of(p)) } }
 }
 

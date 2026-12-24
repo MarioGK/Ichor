@@ -1,0 +1,254 @@
+/// Commands that act on something: threads, pull requests, files, terminals and actions of a project. The threads are in the
+/// database from the start and one of them is on the server for work, so no model runs here.
+namespace journey
+
+pub fn acts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A project and threads, one with a pull request, and what this person opened before")?
+    b.enter(w)?
+    b.wait_for("a project", "fetch('/p', { method: 'POST', body: new URLSearchParams({ name: 'Harbor map', url: '${w.folder}/harbor', base: 'main' }) }).then(r => r.text()).then(() => true)")?
+    b.open("${w.origin}/p")?
+    b.click_for("project.open", .Page("/p/pr_"))?
+    let project = b.words_of("location.pathname.split('/').at(-1)")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let at = brain.now()
+    let list: Vec<brain.Thread> = []
+    for i in 1..=6 { list.push(brain.Thread { id: "th_act_0$i", title: "Lamp $i", named: true, created: at - i * 60_000, updated: at - i * 60_000 }) }
+    // Both were never touched since, but this person opened the fifth one often a long time ago and the sixth one today.
+    list.push(brain.Thread { id: "th_act_work", title: "Work on the pier", named: true, project: project.clone(), host: "ho_workers", folder: "", created: at, updated: at })
+    let shell = brain.Thread { id: "th_act_shell", title: "Shell of the pier", named: true, host: "ho_workers", created: at, updated: at }
+    list.push(shell)
+    let pull = brain.PullLink { id: "pk_act", thread: "th_act_02", at: brain.PullRef { host: "git.example.org", repo: "harbor/lamps", number: 12 }, url: "https://git.example.org/harbor/lamps/pulls/12", title: "Longer lamps", created: at }
+    let seen = brain.Visits { id: PERSON, places: [
+        brain.Visit { url: "/t/th_act_06", heat: 1000, at: at },
+        brain.Visit { url: "/t/th_act_05", heat: 4000, at: at - 56 * 86_400_000 },
+    ] }
+    w.write_more(list, [], [pull], [seen])?
+    w.start_brain()?
+    b.end_feature(.Ok(()))
+    b.patience_ms = 15_000
+
+    b.feature("Ranking")
+    let ranking = try acts_ranking(mut b, w)
+    b.end_feature(move ranking)
+
+    b.feature("Threads by key")
+    let keys = try acts_keys(mut b, w)
+    b.end_feature(move keys)
+
+    b.feature("Threads from the palette")
+    let palette = try acts_palette(mut b, w)
+    b.end_feature(move palette)
+
+    b.feature("Files and terminals by key")
+    let files = try acts_files(mut b, w)
+    b.end_feature(move files)
+
+    b.feature("Actions of a project by key")
+    let scripts = try acts_scripts(mut b, w, project)
+    b.end_feature(move scripts)
+}
+
+priv fn acts_ranking(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The palette puts first what was open often and lately, and what was taken for the same words")?
+    let names = "[...document.querySelectorAll('#matches [data-c=\"palette.thread\"] .name')].map(e => e.textContent)"
+    b.open("${w.origin}/asks")?
+    b.press("Control+k")?
+    // Without words: the places of this person, the last one first, then the newest threads.
+    b.wait_for("the last places come first", "(a => a[0] === 'Lamp 6' && a[1] === 'Lamp 5' && a.length <= 12)($names)")?
+    b.proves("old.nav.palette-recents")
+    b.fill("palette.search", "lamp")?
+    // Four openings, halved four times in eight weeks, are a quarter of one.
+    b.wait_for("one opening today counts more than four of eight weeks ago", "(a => a[0] === 'Lamp 6' && a[1] === 'Lamp 5' && a.length === 6)($names)")?
+    b.press("Escape")?
+    for _ in 0..3 {
+        b.open("${w.origin}/t/th_act_04")?
+        b.wait_for("Noe knows that the page is open", "new Promise(go => setTimeout(() => go(true), 1300))")?
+        b.open("${w.origin}/asks")?
+        b.wait_for("and that it is not any more", "new Promise(go => setTimeout(() => go(true), 1300))")?
+    }
+    b.press("Control+k")?
+    b.fill("palette.search", "lamp")?
+    b.wait_for("three openings are more than one", "$names[0] === 'Lamp 4'")?
+    b.pick("palette.thread", "Lamp 1", .Page("/t/th_act_01"))?
+    b.press("Control+k")?
+    b.fill("palette.search", "lamp")?
+    b.wait_for("the choice for these words is first now", "$names[0] === 'Lamp 1'")?
+    b.fill("palette.search", "lam")?
+    b.wait_for("but not for other words", "$names[0] === 'Lamp 4'")?
+    b.press("Escape")?
+    b.proves("t3.threads.palette.ranking")
+}
+
+priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Copy the link of a thread or of its pull request, and the number")?
+    b.open("${w.origin}/t/th_act_01")?
+    b.press("Control+Shift+c")?
+    b.see("Link copied.", "#toasts")?
+    b.wait_for("the address of the thread", "navigator.clipboard.readText().then(t => t === '${w.origin}/t/th_act_01')")?
+    b.open("${w.origin}/t/th_act_02")?
+    b.press("Control+Shift+c")?
+    b.see("Link of #12 copied.", "#toasts")?
+    b.wait_for("the address of the pull request", "navigator.clipboard.readText().then(t => t === 'https://git.example.org/harbor/lamps/pulls/12')")?
+    b.press("Control+Shift+k")?
+    b.wait_for("the number", "navigator.clipboard.readText().then(t => t === '#12')")?
+    b.proves("t3.keys.pr-number")
+
+    b.step("Pin, mark unread, settle, a new title, and an own window")?
+    write_keys(mut b, w, r#"[{"key":"alt+u","command":"thread.toggleRead"},{"key":"alt+o","command":"thread.popout"},{"key":"alt+t","command":"thread.regenerateTitle"}]"#)?
+    b.open("${w.origin}/t/th_act_03")?
+    b.press("Control+Shift+p")?
+    b.see("Pinned.", "#toasts")?
+    b.wait_for("on top of the menu", "document.querySelector('#side-th_act_03').dataset.part === 'pinned'")?
+    b.press("Control+Shift+p")?
+    b.wait_for("and back", "document.querySelector('#side-th_act_03').dataset.part !== 'pinned'")?
+    b.press("Alt+u")?
+    b.wait_for("unread", "document.querySelector('#side-th_act_03 .dot').title === 'New answer'")?
+    b.press("Alt+u")?
+    b.wait_for("read", "document.querySelector('#side-th_act_03 .dot').title !== 'New answer'")?
+    b.wait_for("a window is asked for", "(window.open = (url, name, how) => { window.opened = url + ' ' + how; return null }, true)")?
+    b.press("Alt+o")?
+    b.wait_for("the thread in a window of its own", "window.opened.startsWith('/t/th_act_03 popup')")?
+    b.press("Alt+t")?
+    b.wait_for("Noe was asked for a title", "document.querySelector('#toasts').childElementCount > 0")?
+    b.press("Control+Shift+s")?
+    b.wait_for("settled", "document.querySelector('#side-th_act_03')?.dataset.part !== 'active'")?
+
+    b.step("Undo the last actions on threads, several of a kind too, and only for a moment")?
+    b.open("${w.origin}/t/th_act_04")?
+    b.press("Control+Shift+s")?
+    b.see("Settled", "#toasts")?
+    unfocus(mut b)?
+    b.press("Control+z")?
+    b.wait_for("open again", "document.querySelector('#side-th_act_04')?.dataset.part === 'active'")?
+    b.click_with("Control", "side.thread", "Lamp 5", .Any)?
+    b.click_with("Control", "side.thread", "Lamp 6", .Any)?
+    b.press("Control+Shift+s")?
+    b.wait_for("both are settled", "['5', '6'].every(n => document.querySelector('#side-th_act_0' + n)?.dataset.part !== 'active')")?
+    unfocus(mut b)?
+    b.press("Control+z")?
+    b.wait_for("both are back", "['5', '6'].every(n => document.querySelector('#side-th_act_0' + n)?.dataset.part === 'active')")?
+    b.proves("t3.keys.thread-undo")
+}
+
+priv fn acts_palette(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Everything of the thread menu is in the palette for the open thread, and nothing of it elsewhere")?
+    b.open("${w.origin}/asks")?
+    b.press("Control+k")?
+    b.fill("palette.search", ">")?
+    b.see("New thread", "#matches")?
+    b.wait_for("nothing for a thread here", "!['Pin or unpin', 'Snooze', 'Archive', 'Fork from here'].some(n => [...document.querySelectorAll('#matches .name')].some(e => e.textContent === n))")?
+    b.press("Escape")?
+    b.open("${w.origin}/t/th_act_02")?
+    b.press("Control+k")?
+    b.fill("palette.search", ">")?
+    b.wait_for("all actions of a thread", "['Pin or unpin', 'Settle or open again', 'Snooze', 'Put into a group', 'Mark read or unread', 'Rename', 'Find a new title', 'Fork from here', 'Start with a fresh memory', 'Archive', 'Delete', 'Copy the link of the thread or its pull request', 'Copy the number of the pull request', 'Find in this thread', 'Go to a file', 'Search in the files', 'Open in its own window', 'Usage of this thread', 'Agents of this thread', 'Link a pull request', 'Continue on another server'].every(n => [...document.querySelectorAll('#matches .name')].some(e => e.textContent === n))")?
+    b.look("acts-palette")?
+    b.press("Escape")?
+    take_action(mut b, "Rename")?
+    b.wait_for("a field for the name", "document.activeElement.matches('#side input, [data-c=\"rename.title\"]')")?
+    b.press("Escape")?
+    take_action(mut b, "Snooze")?
+    b.see("Until you wake it", "#context-menu")?
+    b.press("Escape")?
+    take_action(mut b, "Put into a group")?
+    b.wait_for("the groups", "!!document.querySelector('#context-menu:popover-open')")?
+    b.press("Escape")?
+    take_action(mut b, "Link a pull request")?
+    b.fill("palette.search", "https://github.com/harbor-example/lamps/pull/7")?
+    b.pick("palette.link-pull", "harbor-example/lamps/pull/7", .Text("Linked"))?
+    b.wait_for("it is the one of the thread now", "document.querySelector('#thread-state').dataset.pull.startsWith('#7 ')")?
+    take_action(mut b, "Agents of this thread")?
+    b.wait_for("they are in the panel", "document.querySelector('#panel [data-c=\"panel.agents\"][aria-current=page]')")?
+    take_action(mut b, "Fork from here")?
+    b.wait_for("a fork is open", "location.pathname.startsWith('/t/') && location.pathname !== '/t/th_act_02'")?
+    b.open("${w.origin}/t/th_act_02")?
+    take_action(mut b, "Archive")?
+    b.wait_for("it left the menu", "!document.querySelector('#side-th_act_02')")?
+    b.proves("t3.threads.palette.thread-actions")
+}
+
+priv fn acts_files(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Several terminals by key, only while one has the focus")?
+    b.open("${w.origin}/t/th_act_shell")?
+    b.press("Control+j")?
+    b.wait_for("the drawer", "!!document.querySelector('#drawer')")?
+    b.press("Control+Shift+d")?
+    b.wait_for("nothing is split from outside", "document.querySelectorAll('#drawer .console').length <= 1")?
+    if !b.controls()?.contains("terminal.keys") { b.click_for("terminal.open", .Any)? }
+    shell_ready(mut b)?
+    shell_run(mut b, "mkdir -p lights && echo 'the lamp is out' > lights/north-lamp.txt && echo ready")?
+    b.see("ready", "#drawer")?
+    let count = "[...document.querySelectorAll('#drawer .console')].filter(e => e.checkVisibility()).length"
+    b.press("Control+Alt+d")?
+    b.wait_for("two beside each other", "$count === 2")?
+    shell_ready(mut b)?
+    b.press("Control+Shift+d")?
+    b.wait_for("a third one below", "$count === 3")?
+    shell_ready(mut b)?
+    b.press("Alt+w")?
+    b.wait_for("closed again", "$count === 2")?
+    b.wait_for("the focus is in one of them", "(e => (e.focus(), document.activeElement === e))(document.querySelector('#drawer .screen'))")?
+    b.press("Control+Alt+n")?
+    b.wait_for("a new one in a tab of its own", "$count === 1")?
+    shell_ready(mut b)?
+    b.press("Control+Alt+[")?
+    b.wait_for("the tab before", "$count === 2")?
+    b.press("Control+Alt+]")?
+    b.wait_for("and the next one", "$count === 1")?
+    b.proves("t3.keys.terminal-keys")
+
+    b.step("Terminals that finish loading leave the focus with somebody who writes")?
+    b.open("${w.origin}/t/th_act_shell")?
+    b.wait_for("the drawer comes back by itself", "!!document.querySelector('#drawer .screen .vt-cursor')")?
+    b.wait_for("the message has the focus", "document.activeElement.dataset.c === 'composer.text'")?
+
+    b.step("Go to a file by its name, and search what is in the files")?
+    b.open("${w.origin}/t/th_act_shell")?
+    b.press("Control+p")?
+    b.see("Back", "palette.back")?
+    b.fill("palette.search", "nrth")?
+    b.fill("palette.search", "north")?
+    b.see("north-lamp.txt", "palette.file")?
+    b.look("acts-files")?
+    b.press("Enter")?
+    b.wait_for("the file is in the panel", "location.search.includes('north-lamp.txt')")?
+    b.see("the lamp is out", "#panel")?
+    b.press("Control+Shift+f")?
+    b.wait_for("the field to search has the focus", "document.activeElement.dataset.c === 'files.search'")?
+    b.fill("files.search", "lamp is out")?
+    b.press("Enter")?
+    b.see("north-lamp.txt", "files.hit")?
+    b.proves("t3.keys.files-search")
+}
+
+priv fn acts_scripts(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {
+    b.step("An action of a project is a command: its keys are on the page with shortcuts, can be changed there, and run it")?
+    b.open("${w.origin}/settings/actions?edit=new")?
+    b.fill("action.name", "Count lamps")?
+    b.fill("action.command", "echo lamps: $$((40 + 2))")?
+    b.wait_for("the field for the keys", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"action.keys\"]'))")?
+    b.press("Alt+x")?
+    b.click_for("action.save", .Text("Count lamps"))?
+    b.open("${w.origin}/settings/keys")?
+    b.fill("keys.search", "count lamps")?
+    b.wait_for("the action is a command with its keys", "(r => r.length === 1 && /^script\\.ac_\\w+\\.run$/.test(r[0].dataset.command) && r[0].querySelector('kbd').textContent === 'Alt+X' && r[0].closest('.key-group').querySelector('h4').textContent === 'Project scripts')([...document.querySelectorAll('.key-row')].filter(e => e.checkVisibility()))")?
+    b.open("${w.origin}/t/th_act_work")?
+    b.press("Alt+x")?
+    b.see("lamps: 42", "#drawer")?
+    b.open("${w.origin}/settings/keys")?
+    b.fill("keys.search", "count lamps")?
+    b.click_for("keys.edit", .Text("Add a shortcut"))?
+    b.wait_for("the field", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"keys.key\"]'))")?
+    b.press("Alt+Shift+x")?
+    b.click_for("keys.save", .Sends("/settings/keys/save"))?
+    b.see("Alt+Shift+X", "#keys-list")?
+    b.click_for("keys-edit.close", .Gone("Add a shortcut"))?
+    b.open("${w.origin}/t/th_act_work")?
+    let runs = "[...document.querySelectorAll('#drawer .vt-line')].filter(l => l.textContent.trim() === 'lamps: 42').length"
+    b.wait_for("the old keys do nothing now", "document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', code: 'KeyX', altKey: true, bubbles: true, cancelable: true }))")?
+    b.press("Alt+Shift+x")?
+    b.wait_for("the new keys run it", "$runs >= 1")?
+    b.proves("t3.keys.scripts")
+    let _ = project
+}

@@ -4,6 +4,7 @@
   const box = document.getElementById('palette')
   if (box) {
     const field = box.querySelector('input'), back = document.getElementById('palette-in')
+    const usual = field.placeholder, HINTS = { files: 'Name of a file', 'link-pull': 'Address or number of the pull request', 'new-in': 'Project', workspaces: 'Workspace', views: 'View' }
     let menu = '', asking = null, before = null, marked = null
     const matches = () => box.querySelector('#matches')
     const open = () => box.matches(':popover-open')
@@ -16,6 +17,8 @@
         .then(html => {
           if (asking !== request) return
           matches().outerHTML = html
+          // The names of the files are on their way.
+          if (matches().querySelector('[data-again="1"]')) { setTimeout(() => { if (asking === request && open()) search() }, 250); return }
           tidy()
         }).catch(() => { if (asking === request) matches().textContent = 'Search failed. Try again.' })
       asking = request
@@ -50,6 +53,7 @@
     function enter(name, term = '') {
       menu = name
       field.value = term
+      field.placeholder = HINTS[name] ?? usual
       back.hidden = !name
       back.querySelector('span').textContent = name ? 'Back' : ''
       search()
@@ -101,6 +105,7 @@
       before = document.activeElement
       menu = ''
       field.value = ''
+      field.placeholder = usual
       back.hidden = true
     })
     // The page can be another one since the last time, so it asks again whenever it opens.

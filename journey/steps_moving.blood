@@ -127,5 +127,5 @@ priv fn moving_asked(mut b: Browser, w: World, project: str, model: str) needs {
     b.wait_for("the model goes on with its own words", "document.querySelector('#turns .turn:last-of-type .it .md')?.innerText.toLowerCase().includes('walnut')")?
     move_done(mut b)?
     let _ = move_tree(w, way.to, move_id(mut b)?)?
-    for row in ["t3.threads.move.agent-asks", "t3.card.handoff", "t3.tools.thread-handoff"] { b.proves(row) }
+    for row in ["t3.links.handoff-agent", "t3.threads.move.agent-asks", "t3.card.handoff", "t3.tools.thread-handoff"] { b.proves(row) }
 }

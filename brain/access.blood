@@ -353,6 +353,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /attach/**", "threads.write")
         rule("POST /t", "threads.write", "Started a thread")
         rule("POST /t/*/find", "threads.read")
+        rule("POST /t/*/pull", "threads.write", "Linked a pull request to a thread")
         rule("POST /t/*/say", "threads.write", "Wrote a message")
         rule("POST /t/*/stop", "threads.write", "Stopped a turn")
         rule("POST /t/*/rename", "threads.write", "Renamed a thread")
@@ -466,6 +467,10 @@ pub fn World.thread_at(w: World, path: Vec<str>) -> str {
 
 /// Why this request may not go on, or nothing when it may. The workspace of `q` must be the right one already.
 pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sys.Clock } {
+    // The token of a link is for the door in `link_door.blood` and nothing else. There its level counts, which the rights of
+    // a session cannot say: only threads that the link started, for example.
+    let linked = match w.sessions.find(q.session) { .Some(s) => s.kind == "link", .None => false }
+    if linked != (q.at(0) == "link") { return .Some("This is only for another Noe that is linked.") }
     let rule = w.rule_at(post, q.path)
     let .Some(s) = w.sessions.rows.get_cloned(q.session) else { return .Some("You are not signed in.") }
     if w.person_of(q.session) != .Some(q.user.clone()) { return .Some("You are not signed in.") }
@@ -506,6 +511,7 @@ priv fn topic_right(kind: str) -> str {
 pub fn World.heard_by(w: World, session: str, topics: Vec<str>) -> Vec<str> needs { std.sys.Clock } {
     let .Some(user) = w.person_of(session) else { return [] }
     let .Some(s) = w.sessions.rows.get_cloned(session) else { return [] }
+    if s.kind == "link" { return [] }
     let out: Vec<str> = []
     for t in topics {
         if !w.may_hear(user, t) { continue }

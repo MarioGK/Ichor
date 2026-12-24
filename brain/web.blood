@@ -80,8 +80,14 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             }
             "link" if second == "enter" => {
                 let into: Option<(str, str)> = .None
-                world.with_mutex { mut w => into = w.enter_link(http.Form.get_cloned(query, "code") ?? "", req.header("user-agent") ?? "", sender_of(req)) }
+                let known = false
+                world.with_mutex { mut w =>
+                    known = w.session_with(http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_session")) ?? "", false).is_some()
+                    into = w.enter_link(http.Form.get_cloned(query, "code") ?? "", req.header("user-agent") ?? "", sender_of(req))
+                }
                 let .Some(x) = into else { return .Reply(http.Response.html(403, login_page(config, "This way in was used already or is older than a minute. Open the thread again."))) }
+                // Whoever is signed in here already stays who they are.
+                if known { return .Reply(http.Response.empty(302).with_header("Location", x.1)) }
                 let set = http.Cookie.format(config.cookie("noe_session"), x.0, config.cookie_options(LINK_DAYS * 86_400)) ?? ""
                 return .Reply(http.Response.empty(302).with_header("Location", x.1).with_header("Set-Cookie", set))
             }

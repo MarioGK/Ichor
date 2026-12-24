@@ -141,6 +141,8 @@ priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fail
     // Something happens over there while somebody looks from here.
     let there = b.words_of("location.search.split('/').at(-1)")?
     b.wait_for("the first page keeps its thread", "location.href.startsWith('${mine.split("?")[0].clone()}')")?
+    // This browser is not signed in over there.
+    b.cookie(other.origin, "noe_session", "nobody")?
     b.click_for("linked.enter", .Page("/t/$there"))?
     b.wait_for("signed in on the other Noe, at the thread", "location.origin === '${other.origin}' && !!document.querySelector('[data-c=\"composer.send\"]')")?
     b.choose("composer.effort", "low")?
@@ -150,6 +152,20 @@ priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fail
     b.click_for("linked.open", .Page("panel=linked"))?
     b.see("harbor", "#linked .it")?
     b.proves("t3.links.link-read-thread")
+
+    b.step("The token of a link opens no other address")?
+    let word = noes_code(mut b, other, "full")?.split(" ")[1].clone()
+    b.allow_status(403)
+    b.wait_for("a page and a change are refused, and the door answers", """
+        (async () => {
+          const given = await (await fetch('/link/redeem', { method: 'POST', body: JSON.stringify({ code: '$word', name: 'Test' }) })).json()
+          const headers = { Authorization: 'Bearer ' + given.token }, post = (to, body) => fetch(to, { method: 'POST', headers, body, credentials: 'omit' })
+          const page = await fetch('/t', { headers, credentials: 'omit' }), say = await post('/t', new URLSearchParams({ text: 'x' }))
+          const door = await post('/link/mcp', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))
+          await Promise.all([page.text(), say.text()])
+          return page.status === 403 && say.status === 403 && (await door.json()).result.tools.length === 7
+        })()
+        """)?
 
     b.step("Below Full a link only changes what it started, and with Read only it starts nothing")?
     b.cookie(other.origin, "noe_session", other.cookie)?

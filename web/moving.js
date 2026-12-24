@@ -414,7 +414,10 @@
     document.querySelector('[data-c="files.search"]')?.focus()
   }
   run.searchFiles.can = () => !!byId('panel-toggle')?.matches('a')
-  run.goToFile = run.searchFiles
+  run.linkPull = () => noe.palette('', 'link-pull')
+  run.linkPull.can = () => location.pathname.startsWith('/t/')
+  run.goToFile = () => noe.palette('', 'files')
+  run.goToFile.can = () => location.pathname.startsWith('/t/')
   run.workspace = async n => {
     const answer = await fetch('/settings/workspaces/menu', { method: 'POST' })
     if (!answer.ok) return

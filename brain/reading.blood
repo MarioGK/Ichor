@@ -42,6 +42,13 @@ priv fn reading_switch(mut h: http.HtmlBuf, name: str, label: str, hint: str) {
     kit.close(mut h, "label")
 }
 
+/// The pull request of a thread for the commands that copy it: its number and its address. The newest open one counts.
+priv fn World.pull_words(w: World, thread: str) -> str {
+    let found = ""
+    for l in w.links_of(thread) { if l.state == .Open { found = "#${l.at.number} ${l.url}" } }
+    found
+}
+
 /// What the script reads about the thread on the page. It is drawn with the head, so it changes with the state.
 pub fn World.draw_thread_state(w: World, mut h: http.HtmlBuf, t: Thread) {
     let state = if t.turn.is_empty() { "" } else { "working" }
@@ -50,7 +57,7 @@ pub fn World.draw_thread_state(w: World, mut h: http.HtmlBuf, t: Thread) {
         state = if approval { "approval" } else if state == "approval" { state } else { "input" }
     }
     let project = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" }
-    kit.open(mut h, "span", [("id", "thread-state"), ("hidden", ""), ("data-state", state), ("data-title", t.title.clone()), ("data-project", project)])
+    kit.open(mut h, "span", [("id", "thread-state"), ("hidden", ""), ("data-state", state), ("data-title", t.title.clone()), ("data-project", project), ("data-pull", w.pull_words(t.id))])
     kit.close(mut h, "span")
 }
 

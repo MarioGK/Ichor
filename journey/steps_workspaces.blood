@@ -92,11 +92,11 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.click_for("workspaces.open", .Text("What should happen?"))?
     b.see("Lighthouse", "side.workspace")?
 
-    b.step("A provider that nobody signed in to says so where it is chosen")?
-    b.choose("composer.model", "antigravity/")?
-    b.see("Nobody has signed in to Antigravity in this workspace.")?
+    b.step("Without a provider the first page says so and leads to the setup")?
+    b.see("No provider is signed in here, so no model can work yet.", "#composer")?
     b.look("not-signed-in")?
-    b.click_for("accounts.go", .Page("/settings/accounts"))?
+    b.click_for("accounts.start", .Page("/settings/accounts"))?
+    b.proves("old.nav.setup-hint")
 
     accounts_steps(mut b, mut w)?
 }
