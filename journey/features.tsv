@@ -860,7 +860,7 @@ t3.files.dialog	open	Look at a file over the chat	A file link in the chat opens 
 t3.files.download	open	Save a file	Any file can be saved.
 t3.files.drag	open	Drag a file into the message	Files and folders of the tree become mentions when dropped on the composer.
 t3.files.edit	proven	Edit a file	Editor with syntax colors in the panel; saves by itself.
-t3.files.find	proven	Search in a file	mod+f in source, rendered Markdown and PDF, with count and next match.
+t3.files.find	open	Search in a file	mod+f in source, rendered Markdown and PDF, with count and next match.
 t3.files.line-links	open	Links to a line	src/a.ts:12 opens the file, marks and shows the line; also line ranges and columns.
 t3.files.live	open	Open file follows the disk	An open file and the tree change when an agent writes.
 t3.files.menu	proven	Menu of a file	Open in new tab, open preview, open with an editor, reveal, save, copy file, copy path or relative path, copy mention, add to chat.

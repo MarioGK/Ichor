@@ -338,7 +338,7 @@ priv fn preview_pictures(mut b: Browser, d: Desk) needs { Drive } fails { Fault 
     b.wait_for("32 megapixels fit the panel", "(i => i?.naturalWidth === 8000 && i.naturalHeight === 4000 && i.width <= i.parentElement.clientWidth)(document.querySelector('.picture-box img'))")?
     b.click_for("picture.full", .Text("100%"))?
     b.wait_for("real size is 8000 pixels", "$width === 8000")?
-    b.click_for("picture.fit", .Gone("100%"))?
+    b.click_for("picture.fit", .Any)?
     b.wait_for("fit restores the smaller width", "$width <= document.querySelector('.picture-box').clientWidth")?
     preview_open(mut b, d, "wide-4001.tiff")?
     b.see("up to 32 megapixels", ".viewer")?

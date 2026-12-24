@@ -347,9 +347,10 @@
         drawTree()
       }
       if (file) {
-        const mark = marks[folders.length]
-        if (d.seen != null && d.seen !== mark) fileChanged(d, mark)
-        d.seen = mark
+        const mark = marks[folders.length], form = d.querySelector('form[data-edit]')
+        // The first mark can be younger than the text on the page, so the editor compares its text once.
+        if (d.seen !== mark && (d.seen != null || form)) fileChanged(d, mark)
+        if (!form || form.made) d.seen = mark
       }
     } catch { /* The next look comes soon. */ } finally { looking = false }
   }
