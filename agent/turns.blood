@@ -118,8 +118,12 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     note_used(crew.setup, turn.place)
     if !turn.quest.url.is_empty() || turn.quest.scratch {
         if !(turn.place is .Project { .. }) && !(turn.quest.scratch && turn.place is .Scratch { .. }) { fail Refused { text: "A quest needs a worker folder." } }
-        prepare_quest(crew.setup, folder.path, turn)?
-        let end = run_in(crew, me, turn, folder)?
+        let conflict = prepare_quest(crew.setup, folder.path, turn)?
+        let end = if conflict.is_empty() { run_in(crew, me, turn, folder)? } else {
+            let resolving = turn.clone()
+            resolving.prompt.push(conflict)
+            run_in(crew, me, resolving, folder)?
+        }
         if end.result == .Finished {
             end.quest = quest_result(crew.setup, crew.stopping, folder.path, turn) catch { Refused { text } => wire.QuestResult { error: text } }
         }

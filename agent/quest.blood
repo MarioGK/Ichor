@@ -14,12 +14,13 @@ priv fn quest_head(setup: Setup, path: str) -> str needs { std.sys.Process } fai
     git(setup, path, ["rev-parse", "HEAD"])?.trim()
 }
 
-priv fn prepare_quest(setup: Setup, path: str, turn: wire.Turn) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+priv fn prepare_quest(setup: Setup, path: str, turn: wire.Turn) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     let q = turn.quest.clone()
     if q.checking {
         if q.expected.is_empty() || quest_head(setup, path)? != q.expected { fail Refused { text: "The worker revision changed before checking." } }
-        return
+        return ""
     }
+    let revisions: Vec<str> = []
     if q.scratch {
         if !has("$path/.git") {
             let _ = git(setup, path, ["init", "--quiet", "-b", "work"])?
@@ -28,8 +29,8 @@ priv fn prepare_quest(setup: Setup, path: str, turn: wire.Turn) needs { std.sys.
         }
     } else {
         let main = quest_main(setup, path, q.url)?
-        if !q.ordered && !q.whole && q.inputs.is_empty() { return }
-        let _ = git(setup, path, ["merge", "--no-edit", main])?
+        if !q.ordered && !q.whole && q.inputs.is_empty() { return "" }
+        revisions.push(main)
     }
     let file = "${setup.data}/${turn.id}.bundle"
     defer { let _ = try std.sys.Fs.remove(file) }
@@ -40,21 +41,34 @@ priv fn prepare_quest(setup: Setup, path: str, turn: wire.Turn) needs { std.sys.
             std.sys.Fs.write(file, data) catch { e => fail refused(e) }
             let _ = git(setup, path, ["bundle", "unbundle", file.clone()])?
         }
-        let _ = git(setup, path, ["merge", "--no-edit", "--allow-unrelated-histories", input.commit.clone()])?
+        revisions.push(input.commit.clone())
     }
+    // All input objects must be present even if the first pair conflicts. Let the worker
+    // resolve the actual merge, then check ancestry before allowing a Judge to sign off.
+    for revision in revisions {
+        let args: Vec<str> = ["merge", "--no-edit"]
+        if q.scratch { args.push("--allow-unrelated-histories") }
+        args.push(revision.clone())
+        let _ = git(setup, path, args) catch { Refused { text } => {
+            if !git_ok(setup,path,["rev-parse", "--verify", "MERGE_HEAD"]) { fail Refused { text } }
+            return "\n\nThere is a Git merge conflict in your worktree. Inspect git status, resolve it against the Quest requirements and commit the merge. Merge any remaining inputs before testing. All these commits must be ancestors of HEAD: ${std.text.join(revisions, ", ")}. Never push. If a decision is missing, call task_blocked."
+        } }
+    }
+    ""
 }
 
 priv fn quest_result(setup: Setup, stopping: std.sync.Atomic<bool>, path: str, turn: wire.Turn) -> wire.QuestResult needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     let q = turn.quest.clone()
+    if !q.checking && git_ok(setup,path,["rev-parse", "--verify", "MERGE_HEAD"]) { fail Refused { text: "Resolve and commit the pending merge before submitting evidence." } }
     if q.scratch && !q.checking { let _ = commit_all(setup, path, "Task result")? }
     let head = quest_head(setup, path)?
+    for input in q.inputs { if !git_ok(setup, path, ["merge-base", "--is-ancestor", input.commit.clone(), head.clone()]) { fail Refused { text: "A checked prerequisite is missing from the result: ${input.commit}." } } }
     let out = wire.QuestResult { commit: head.clone() }
     if !q.checking { return out }
     if head != q.expected { fail Refused { text: "The commit changed during the check." } }
     let base = if q.scratch { "" } else { quest_main(setup, path, q.url)? }
     out.base = base.clone()
     if q.whole {
-        for input in q.inputs { if !git_ok(setup, path, ["merge-base", "--is-ancestor", input.commit.clone(), head.clone()]) { fail Refused { text: "A checked task is missing from the combined result." } } }
         if q.scratch { return out }
         if !git_ok(setup, path, ["merge-base", "--is-ancestor", base.clone(), head.clone()]) { fail Refused { text: "Main advanced. Integrate and test the new revision." } }
         let _ = git(setup, path, ["diff", "--check", base.clone(), head.clone()])?
