@@ -169,11 +169,12 @@ priv fn World.api_settle(mut w: World, mut q: Req, given: std.json.Value) -> Res
             "mission" => match w.missions.find(id) { .Some(m) => .Some(m.workspace.clone()), .None => .None }
             _ => match w.api_routine(q, id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
         }
+        let label = match name { "bot" => "God", "mission" => "Quest", _ => name.clone() }
         let .Some(place) = found else {
             w.api_place(mut q, before)
-            return .Err("There is no $name ${short(id, 80)}.")
+            return .Err("There is no $label ${short(id, 80)}.")
         }
-        if at is .Some(other) { if other != place { return .Err("The $name $id is in another workspace.") } }
+        if at is .Some(other) { if other != place { return .Err("The $label $id is in another workspace.") } }
         at = .Some(place)
         named = true
     }

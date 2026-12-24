@@ -16,7 +16,7 @@ Settings, Other apps shows the address and the steps for each app. A sign-in las
 |---|---|
 | Read only | Reads projects, threads and models |
 | Own threads | Also starts threads and goes on with them. It cannot write to threads that it did not start |
-| Full access | Also projects, routines, missions and the pages |
+| Full access | Also writes to other threads, talks to Gods and manages projects, routines and Quests |
 
 An app below full access changes things through the named operations. `/mcp?tools=short` offers `search_tool`, `explain_tool` and `execute_tool`. Each search page contains up to 15 tools.
 
@@ -41,6 +41,8 @@ In an empty browser panel, **Prepare browser** checks Chromium on the worker. `n
 In **Settings → Devices**, the installation owner can sign out everywhere and cancel unused device and app codes. Password changes belong to TerraScale. Make sure you can sign back in before ending all sessions.
 
 The Linux and Apple silicon Mac releases include `noe` and `install/noe.sh`. The client uses `curl` to contact the brain. Scripts can request `--json` on data commands. Exit status 0 means success, 1 means failure and 2 means a person has to act.
+
+`noe god list` finds the workspace God. `noe quest list` shows Quests, newest first. Existing scripts can still use `noe bot` and `noe mission`. JSON fields and MCP operation names stay the same.
 
 ```sh
 noe login https://noe.example.com

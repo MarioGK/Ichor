@@ -38,8 +38,8 @@ pub enum Top {
     Browser { cmd: BrowserCommand },
     @cli.Command(help: "Check the speech service")
     Voice { cmd: VoiceCommand },
-    @cli.Command(help: "Missions: a goal, its tasks and its report")
-    Mission { cmd: MissionCommand },
+    @cli.Command(help: "Quests: a goal, its tasks and its report")
+    Quest { cmd: MissionCommand },
     @cli.Command(help: "Routines: work at certain times")
     Routine { cmd: RoutineCommand },
     @cli.Command(help: "Events that start work")
@@ -54,8 +54,8 @@ pub enum Top {
     Secret { cmd: SecretCommand },
     @cli.Command(help: "Skills of the agents")
     Skill { cmd: SkillCommand },
-    @cli.Command(help: "Bots and their guidance")
-    Bot { cmd: BotCommand },
+    @cli.Command(help: "Workspace Gods and their guidance")
+    God { cmd: BotCommand },
     @cli.Command(help: "Workspaces, their people and their models")
     Workspace { cmd: WorkspaceCommand },
     @cli.Command(help: "The name of this Noe, and links to other Noes")
@@ -107,7 +107,13 @@ pub enum Top {
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         try {
-            command(cli.parse<Top>(std.os.args())?)?
+            // Keep existing scripts working without changing positional arguments such as messages.
+            let args = std.os.args()
+            if !args.is_empty() {
+                if args[0] == "mission" { args[0] = "quest" }
+                if args[0] == "bot" { args[0] = "god" }
+            }
+            command(cli.parse<Top>(args)?)?
         } catch {
             Trouble { text, code } => {
                 std.sys.Stdio.eprintln("noe: ${hide_tokens(text)}")
@@ -136,7 +142,7 @@ priv fn command(c: Top) -> u8 needs { std.sys.Host } fails { Trouble } {
         .Ledger { cmd } => ledger(cmd)?
         .Browser { cmd } => browser(cmd)?
         .Voice { cmd } => voice(cmd)?
-        .Mission { cmd } => mission(cmd)?
+        .Quest { cmd } => mission(cmd)?
         .Routine { cmd } => routine(cmd)?
         .Events { cmd } => events(cmd)?
         .Share { cmd } => share(cmd)?
@@ -144,7 +150,7 @@ priv fn command(c: Top) -> u8 needs { std.sys.Host } fails { Trouble } {
         .Workflow { cmd } => workflow(cmd)?
         .Secret { cmd } => secret(cmd)?
         .Skill { cmd } => skill(cmd)?
-        .Bot { cmd } => bot(cmd)?
+        .God { cmd } => bot(cmd)?
         .Workspace { cmd } => workspace(cmd)?
         .Environment { cmd } => environment(cmd)?
         .Sandbox { cmd } => sandbox(cmd)?

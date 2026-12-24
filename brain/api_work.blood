@@ -33,10 +33,10 @@ pub struct ApiListEvents {
 pub struct ApiListSecrets { @kit.Args(about: "Id or name of the workspace") pub workspace: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "limit_secret", about: "Takes a secret from everybody but one bot. Its value stays.")
+@kit.Args(tool: "limit_secret", about: "Restricts a secret to one God. Its value stays.")
 pub struct ApiLimitSecret {
     @kit.Args(about: "Id of the secret", required: true) pub secret: str = "",
-    @kit.Args(about: "Id or name of the bot that keeps it", required: true) pub bot: str = "",
+    @kit.Args(about: "Id or name of the God that keeps it", required: true) pub bot: str = "",
 }
 
 @derive(std.Json, kit.Args)
@@ -95,7 +95,7 @@ pub fn api_work_ops() -> Vec<ApiOp> {
         api_op("run_routine", ApiRunRoutine.entry(), "threads.write", "Ran a routine")
         api_op("list_events", ApiListEvents.entry(), "diagnostics.read")
         api_op("list_secrets", ApiListSecrets.entry(), "diagnostics.read")
-        api_op("limit_secret", ApiLimitSecret.entry(), "secrets.write", "Limited a secret to a bot")
+        api_op("limit_secret", ApiLimitSecret.entry(), "secrets.write", "Limited a secret to a God")
         api_op("list_skills",ApiListSkills.entry(), "diagnostics.read")
         api_op("list_connections", ApiListConnections.entry(), "diagnostics.read")
         api_op("list_people", ApiListPeople.entry(), "access.read")
@@ -244,7 +244,7 @@ priv fn World.api_list_secrets(w: World, q: Req) -> Told {
         else if !s.service.is_empty() { "the service ${s.service}" }
         else if !s.project.is_empty() { match w.projects.find(s.project) { .Some(p) => "threads of ${p.name}", .None => "a removed project" } }
         else if s.bot.is_empty() { "" }
-        else { match w.bots.find(s.bot) { .Some(b) => b.name.clone(), .None => match w.connections.find(s.bot) { .Some(c) => "the MCP server ${c.name}", .None => "a private integration or removed bot" } } }
+        else { match w.bots.find(s.bot) { .Some(b) => b.name.clone(), .None => match w.connections.find(s.bot) { .Some(c) => "the MCP server ${c.name}", .None => "a private integration or removed God" } } }
         lines.push("${s.name}  ${if owner.is_empty() { "everybody" } else { "only $owner" }}  ${one_line(s.hint)}".trim())
         list.push(ApiSecret { id: s.id.clone(), name: s.name.clone(), about: s.hint.clone(), bot: s.bot.clone(), project: s.project.clone(), who: if owner.is_empty() { "everybody" } else { "only $owner" }, version: s.version, updated: audit_time(s.at), last_used: if s.last == 0 { "" } else { audit_time(s.last) }, used_by: s.uses.clone() })
     }
@@ -256,10 +256,10 @@ priv fn World.api_limit_secret(mut w: World, q: Req, args: str) -> Result<Told, 
     let .Some(s) = w.secrets.rows.get_cloned(a.secret.trim()) else { return .Err("There is no secret ${short(a.secret, 60)}.") }
     if s.workspace != q.workspace { return .Err("There is no secret ${short(a.secret, 60)}.") }
     if speech_setting(s.name) || !s.service.is_empty() { return .Err("This value belongs to a service.") }
-    let .Some(b) = w.api_bot(q, a.bot.trim()) else { return .Err("There is no bot ${short(a.bot, 60)}.") }
-    if b.workspace != s.workspace { return .Err("There is no bot ${short(a.bot, 60)}.") }
-    if !s.project.is_empty() || (!s.bot.is_empty() && s.bot != b.id) { return .Err("Only a secret shared with everybody can be limited to this bot.") }
-    if w.secret_of(s.name, b.id, s.workspace) is .Some(old) && old.id != s.id { return .Err("This bot already has a secret with that name.") }
+    let .Some(b) = w.api_bot(q, a.bot.trim()) else { return .Err("There is no God ${short(a.bot, 60)}.") }
+    if b.workspace != s.workspace { return .Err("There is no God ${short(a.bot, 60)}.") }
+    if !s.project.is_empty() || (!s.bot.is_empty() && s.bot != b.id) { return .Err("Only a secret shared with everybody can be limited to this God.") }
+    if w.secret_of(s.name, b.id, s.workspace) is .Some(old) && old.id != s.id { return .Err("This God already has a secret with that name.") }
     let _ = w.secrets.edit(s.id, { mut x => x.bot = b.id.clone() })
     w.touch("secretlist")
     .Ok(Told { text: "Only ${b.name} gets ${s.name} from the next turn on." })

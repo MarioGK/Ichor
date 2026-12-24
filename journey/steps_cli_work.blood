@@ -19,7 +19,7 @@ pub fn cli_work_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     if json_at(w.noe_ends(0, ["secret", "list", "--json"])?, "1.name")? != "" { fail Fault.Wrong("Replacing made a second secret") }
     let _ = w.noe_says(["secret", "grants", "HARBOR_KEY"], "everybody")?
     let nobody = w.noe_ends(1, ["secret", "revoke-grant", "HARBOR_KEY", "--keep", "bo_none"])?
-    if !nobody.contains("There is no bot") { fail Fault.Wrong("A bot that is not there was taken: $nobody") }
+    if !nobody.contains("There is no God") { fail Fault.Wrong("A God that is not there was taken: $nobody") }
     let _ = w.noe_says(["secret", "delete", "harbor_key"], "Deleted.")?
     b.gone("HARBOR_KEY", "#secretlist")?
     for v in [value, second] { if !w.places_with(v)?.is_empty() { fail Fault.Wrong("A value stands somewhere in readable form") } }
@@ -91,7 +91,7 @@ pub fn cli_model_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.step("A mission from a script: start, pause, go on and give up")?
     let id = w.noe_ends(0, ["mission", "add", "Answer with one word and make no plan."])?
     if !id.starts_with("mi_") { fail Fault.Wrong("It printed: $id") }
-    let _ = w.noe_says(["mission", "list"], id)?
+    let _ = w.noe_says(["quest", "list"], id)?
     let _ = w.noe_says(["mission", "pause", id.clone()], "Paused.")?
     let _ = w.noe_says(["mission", "show", id.clone()], "paused")?
     let _ = w.noe_says(["mission", "resume", id.clone()], "It goes on.")?
@@ -104,7 +104,7 @@ pub fn cli_model_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.step("A bot: its guidance, and one more rule")?
     let made = w.direct(by_cookie(w.cookie), .Post, "/b/new", "name=Keeper&purpose=Keeps the light&model=claude/$model")?
     if made.status != 200 { fail Fault.Wrong("The bot was not made: ${made.status} ${made.text}") }
-    let bots = w.noe_ends(0, ["bot", "list", "--json"])?
+    let bots = w.noe_ends(0, ["god", "list", "--json"])?
     let main = json_at(bots, "0.main_thread")?
     let _ = w.noe(["thread", "wait", main.clone()])?
     let _ = w.noe_says(["bot", "add-rule", "Keeper", "Never whistle at night."], "")?

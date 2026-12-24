@@ -17,7 +17,7 @@ pub enum ThreadCommand {
         @cli.Command(help: "Begin the worktree at this branch", value_name: "BASE") worktree: Option<str>,
         @cli.Command(help: "Name for the new branch") branch: Option<str>,
         @cli.Command(help: "A file with a JSON schema, or the schema itself. The answer is then data that fits it") output_schema: Option<str>,
-        @cli.Command(help: "Id or name of a bot to talk to") bot: Option<str>,
+        @cli.Command(help: "Id or name of the workspace God to talk to") bot: Option<str>,
         @cli.Command(help: "Id or name of the workspace") workspace: Option<str>,
         @cli.Command(help: "Wait for the end and print the answer") wait: bool,
         json: bool,

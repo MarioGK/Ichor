@@ -4,23 +4,23 @@ namespace noe
 
 @derive(cli.Command)
 pub enum MissionCommand {
-    @cli.Command(help: "List missions, newest first")
+    @cli.Command(help: "List Quests, newest first")
     List { @cli.Command(help: "Id or name of the workspace") workspace: Option<str>, json: bool },
-    @cli.Command(help: "Show a mission with its tasks and its report")
-    Show { @cli.Command(positional: true, help: "Id of the mission") mission: str, json: bool },
-    @cli.Command(help: "Start a mission for a goal")
+    @cli.Command(help: "Show a Quest with its tasks and its report")
+    Show { @cli.Command(positional: true, help: "Id of the Quest") quest: str, json: bool },
+    @cli.Command(help: "Start a Quest for a goal")
     Add {
         @cli.Command(positional: true, help: "The goal, or - for standard input") goal: str,
         @cli.Command(help: "Id, name or folder of the project") project: Option<str>,
-        @cli.Command(help: "Id of the bot that leads it") bot: Option<str>,
+        @cli.Command(help: "Id of the God that assigns it") bot: Option<str>,
         json: bool,
     },
-    @cli.Command(help: "Pause a mission")
-    Pause { @cli.Command(positional: true) mission: str, json: bool },
-    @cli.Command(help: "Go on with a mission")
-    Resume { @cli.Command(positional: true) mission: str, json: bool },
-    @cli.Command(help: "Give a mission up")
-    Stop { @cli.Command(positional: true) mission: str, json: bool },
+    @cli.Command(help: "Pause a Quest")
+    Pause { @cli.Command(positional: true) quest: str, json: bool },
+    @cli.Command(help: "Resume a Quest")
+    Resume { @cli.Command(positional: true) quest: str, json: bool },
+    @cli.Command(help: "Stop a Quest")
+    Stop { @cli.Command(positional: true) quest: str, json: bool },
 }
 
 @derive(cli.Command)
@@ -59,13 +59,13 @@ pub enum SecretCommand {
     Set {
         @cli.Command(positional: true, help: "Name, such as GITHUB_TOKEN") name: str,
         @cli.Command(help: "What it is for") about: Option<str>,
-        @cli.Command(help: "Id of the only bot that may use it") bot: Option<str>,
+        @cli.Command(help: "Id of the only God that may use it") bot: Option<str>,
         json: bool,
     },
     @cli.Command(help: "Say who may use a secret, and which threads got it last")
     Grants { @cli.Command(positional: true, help: "Name or id") name: str, json: bool },
-    @cli.Command(help: "Take a secret from everybody but one bot")
-    RevokeGrant { @cli.Command(positional: true, help: "Name or id") name: str, @cli.Command(help: "Id or name of the bot that keeps it") keep: str, json: bool },
+    @cli.Command(help: "Restrict a secret to one God")
+    RevokeGrant { @cli.Command(positional: true, help: "Name or id") name: str, @cli.Command(help: "Id or name of the God that keeps it") keep: str, json: bool },
     @cli.Command(help: "Delete a secret")
     Delete { @cli.Command(positional: true, help: "Name or id") name: str, json: bool },
 }
@@ -96,12 +96,12 @@ pub enum McpCommand {
 
 @derive(cli.Command)
 pub enum BotCommand {
-    @cli.Command(help: "List bots")
+    @cli.Command(help: "List workspace Gods")
     List { @cli.Command(help: "Id or name of the workspace") workspace: Option<str>, json: bool },
-    @cli.Command(help: "Show SOUL.md, the guidance of a bot")
-    Soul { @cli.Command(positional: true, help: "Id or name") bot: str, json: bool },
+    @cli.Command(help: "Show SOUL.md, the guidance of a God")
+    Soul { @cli.Command(positional: true, help: "Id or name") god: str, json: bool },
     @cli.Command(help: "Add a rule at the end of SOUL.md")
-    AddRule { @cli.Command(positional: true, help: "Id or name") bot: str, @cli.Command(positional: true) rule: str, json: bool },
+    AddRule { @cli.Command(positional: true, help: "Id or name") god: str, @cli.Command(positional: true) rule: str, json: bool },
 }
 
 @derive(cli.Command)
@@ -173,9 +173,9 @@ pub fn mission(c: MissionCommand) -> u8 needs { std.sys.Host } fails { Trouble }
     let l = known_login()
     match c {
         .List { workspace, json } => show(run(l, "list_missions", in_workspace(workspace))?, json, ["id", "state", "title"])?
-        .Show { mission, json } => {
+        .Show { quest, json } => {
             let a = Args {}
-            a.text("mission", mission)
+            a.text("mission", quest)
             let body = run(l, "show_mission", a.json())?
             if json { return say(body)? }
             let v = std.json.Value.parse(body) ?? .Null
@@ -194,9 +194,9 @@ pub fn mission(c: MissionCommand) -> u8 needs { std.sys.Host } fails { Trouble }
             if url.is_empty() { fail trouble(text_of(std.json.Value.parse(body) ?? .Null, "message")) }
             say(if json { body } else { url.replace("/m/", "") })?
         }
-        .Pause { mission, json } => done(act(l, "/m/$mission/pause", Args {})?, json, "Paused.")?
-        .Resume { mission, json } => done(act(l, "/m/$mission/resume", Args {})?, json, "It goes on.")?
-        .Stop { mission, json } => done(act(l, "/m/$mission/stop", Args {})?, json, "Given up.")?
+        .Pause { quest, json } => done(act(l, "/m/$quest/pause", Args {})?, json, "Paused.")?
+        .Resume { quest, json } => done(act(l, "/m/$quest/resume", Args {})?, json, "It goes on.")?
+        .Stop { quest, json } => done(act(l, "/m/$quest/stop", Args {})?, json, "Given up.")?
     }
 }
 
@@ -342,26 +342,26 @@ pub fn bot(c: BotCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
     let l = known_login()
     match c {
         .List { workspace, json } => show(run(l, "list_bots", in_workspace(workspace))?, json, ["id", "name", "purpose"])?
-        .Soul { bot, json } => {
-            let text = soul_of(l, text_of(find(l, "list_bots", bot, "bot")?, "id"))?
+        .Soul { god, json } => {
+            let text = soul_of(l, text_of(find(l, "list_bots", god, "God")?, "id"))?
             say(if json { "{\"text\":${std.json.encode(text)}}" } else { text })?
         }
-        .AddRule { bot, rule, json } => {
+        .AddRule { god, rule, json } => {
             if rule.trim().is_empty() { fail trouble("The rule is empty.") }
-            let id = text_of(find(l, "list_bots", bot, "bot")?, "id")
+            let id = text_of(find(l, "list_bots", god, "God")?, "id")
             let old = soul_of(l, id)?
             let a = Args {}
             a.text("text", "${old.trim_end()}\n- ${rule.trim().replace("\n", " ")}\n")
             // The server refuses it when somebody changed the file in the meantime.
             a.text("was", hash(old))
-            done(act(l, "/b/$id/save/noe/SOUL.md", a)?, json, "Added. The bot follows it from its next turn on.")?
+            done(act(l, "/b/$id/save/noe/SOUL.md", a)?, json, "Added. The God follows it from its next turn on.")?
         }
     }
 }
 
 priv fn soul_of(l: Login, id: str) -> str needs { std.sys.Process } fails { Trouble } {
     let a = send(l, "GET", "/raw/b/$id?path=SOUL.md&source=1", "")?
-    if a.status != 200 { fail trouble(if a.status == 503 { a.body } else { "The bot has no SOUL.md yet." }) }
+    if a.status != 200 { fail trouble(if a.status == 503 { a.body } else { "The God has no SOUL.md yet." }) }
     a.body
 }
 

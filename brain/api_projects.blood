@@ -45,7 +45,7 @@ pub struct ApiRemoveProject {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "list_bots", about: "Lists the bots of a workspace.")
+@kit.Args(tool: "list_bots", about: "Finds the God of a workspace.")
 pub struct ApiListBots { @kit.Args(about: "Id or name of the workspace") pub workspace: str = "" }
 
 pub fn api_project_ops() -> Vec<ApiOp> {
@@ -241,5 +241,5 @@ priv fn World.api_list_bots(w: World, q: Req) -> Result<Told, str> {
         lines.push("${b.id}  ${b.name}${if b.paused { "  paused" } else { "" }}  ${short(one_line(b.purpose), 80)}")
         list.push(ApiBot { id: b.id.clone(), name: b.name.clone(), purpose: b.purpose.clone(), model: model_key(b.provider, b.model), paused: b.paused, main_thread: b.main.clone() })
     }
-    .Ok(Told { text: if lines.is_empty() { "No bots." } else { std.text.join(lines, "\n") }, data: std.json.encode(list) })
+    .Ok(Told { text: if lines.is_empty() { "No God in this workspace." } else { std.text.join(lines, "\n") }, data: std.json.encode(list) })
 }

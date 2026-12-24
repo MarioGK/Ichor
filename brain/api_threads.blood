@@ -13,8 +13,8 @@ pub struct ApiStartThread {
     @kit.Args(about: "Branch that the worktree begins at. Without it the base branch of the project.") pub base: str = "",
     @kit.Args(about: "Name for the new branch") pub branch: str = "",
     @kit.Args(about: "A JSON schema. The answer is then data that fits it, and wait_thread returns it as `data`.") pub schema: str = "",
-    @kit.Args(about: "Id or name of a bot to talk to") pub bot: str = "",
-    @kit.Args(about: "Id or name of the workspace, when there is no project or bot") pub workspace: str = "",
+    @kit.Args(about: "Id or name of the workspace God to talk to") pub bot: str = "",
+    @kit.Args(about: "Id or name of the workspace, when there is no project or God") pub workspace: str = "",
 }
 
 @derive(std.Json, kit.Args)
@@ -43,7 +43,7 @@ pub struct ApiReadThread {
 @kit.Args(tool: "list_threads", about: "Lists threads, newest first, with their state. `needs_input` means that a person has to answer.")
 pub struct ApiListThreads {
     @kit.Args(about: "Id, name or Git address of a project") pub project: str = "",
-    @kit.Args(about: "Id or name of a bot") pub bot: str = "",
+    @kit.Args(about: "Id or name of a God") pub bot: str = "",
     @kit.Args(about: "Id or name of the workspace") pub workspace: str = "",
     @kit.Args(about: "Which ones. Without it `active`.", choices: "active|settled|archived|all") pub show: str = "active",
     @kit.Args(about: "At most so many, up to 500. Without it 50.") pub limit: u64 = 50,
@@ -193,10 +193,10 @@ priv fn World.api_start_thread(mut w: World, q: Req, args: str, way: str) -> Res
         n.project = p.id.clone()
     }
     if !a.bot.trim().is_empty() {
-        let .Some(b) = w.api_bot(q, a.bot.trim()) else { return .Err("There is no bot ${a.bot}.") }
-        if b.archived { return .Err("The bot ${b.name} is not in use any more.") }
+        let .Some(b) = w.api_bot(q, a.bot.trim()) else { return .Err("There is no God ${a.bot}.") }
+        if b.archived { return .Err("The God ${b.name} is not in use any more.") }
         n.bot = b.id.clone()
-        if !w.app_is_full(q.session) { return .Err("Only an app with full access can talk to bots.") }
+        if !w.app_is_full(q.session) { return .Err("Only an app with full access can talk to Gods.") }
     }
     if !a.model.trim().is_empty() {
         let m = w.model_named(q.workspace, a.model, n.project)?
