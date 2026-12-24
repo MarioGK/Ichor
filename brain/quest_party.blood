@@ -60,7 +60,7 @@ pub fn World.assign_quest(mut w: World, p: QuestPost) -> Result<str, str> needs 
     if !p.requested_by_turn.is_empty() || !p.notes.is_empty() {
         for old in w.missions.rows.values() {
             if old.bot != b.id || old.project != p.project || old.goal != p.result.trim() { continue }
-            if (!p.notes.is_empty() && old.notes == p.notes) || (!p.requested_by_turn.is_empty() && old.requested_by_turn == p.requested_by_turn) { return .Ok(old.id.clone()) }
+            if (!p.notes.is_empty() && old.notes == p.notes) || (p.notes.is_empty() && !p.requested_by_turn.is_empty() && old.requested_by_turn == p.requested_by_turn) { return .Ok(old.id.clone()) }
         }
     }
     .Ok(w.start_mission(b.id, NewMission {

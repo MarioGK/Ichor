@@ -13,22 +13,28 @@ pub fn World.quest_request(w: World, by: Caller) -> Option<Item> {
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "steer_quest", about: "Pass the owner's change, pause, resume or stop to an existing quest. Never use for a new wish.")
 pub struct SteerQuest {
+    @kit.Args(about: "Owner note ID for the instruction, especially if it arrived during this turn") pub note: str = "",
     @kit.Args(required: true) pub quest: str = "",
     @kit.Args(choices: "change|pause|resume|stop", required: true) pub action: str = "",
 }
 
 pub fn World.steer_quest(mut w: World, by: Caller, a: SteerQuest) -> Result<str,str> needs { Change } {
     let .Some(m) = w.missions.rows.get_cloned(a.quest) else { return .Err("Unknown quest.") }
-    let .Some(i) = w.quest_request(by) else { return .Err("The request is missing.") }
-    if m.bot != by.thread.bot || m.asked_in != by.thread.id || i.author != .Person || w.rank_in(i.from, m.workspace) != .Some(Rank.Owner) { return .Err("Only the workspace owner can steer this quest in its chat.") }
+    let key = if !a.note.is_empty() { a.note.clone() } else { match w.quest_request(by) { .Some(i) => i.board_note.clone(), .None => "" } }
+    let .Some(i) = w.board.rows.get_cloned(key) else { return .Err("Give the ID of the owner’s open note.") }
+    if i.state != "open" || i.bot != m.bot || i.thread != by.thread.id || m.bot != by.thread.bot || m.asked_in != by.thread.id || w.rank_in(i.from, m.workspace) != .Some(Rank.Owner) { return .Err("Only the workspace owner can steer this Quest in its chat.") }
     if m.state == .Done || m.state == .Dropped { return .Err("This quest is closed.") }
     match a.action {
         "pause" => w.pause_mission(m.id, i.from)
         "resume" => w.resume_mission(m.id, i.from)
         "stop" => w.give_up_mission(m, i.from)
-        "change" => w.update_quest(m.bot, m.id, [i.id.clone()], i.text)?
+        "change" => w.update_quest(m.bot, m.id, [i.id.clone()], i.words)?
         _ => return .Err("Choose change, pause, resume or stop.")
     }
+    i.state = "posted"
+    i.missions.push(m.id.clone())
+    i.reason = a.action.clone()
+    w.keep_board(move i)
     .Ok("Quest updated.")
 }
 
@@ -44,7 +50,11 @@ pub fn World.quest_go(mut w: World, t: Thread, user: str, text: str) -> bool nee
            (words == "go" || words == "go ${std.text.lower(m.title)}" || words == "go ${m.id}") { waiting.push(m.clone()) }
     })
     if waiting.is_empty() { return false }
-    w.add_item(Item { id: new_id("it"), thread: t.id.clone(), turn: new_id("note"), n: w.next_n(t.id), author: .Person, from: user.clone(), text: text.clone(), at: now() })
+    let key = new_id("it")
+    let note = BoardEntry { id: key.clone(), thread: t.id.clone(), bot: t.bot.clone(), from: user.clone(), words: text.clone(), created: now(), state: "answered", reason: "Several plans are waiting. Write go followed by the Quest title." }
+    if waiting.len() == 1 { note.state = "posted"; note.reason = "Approved the plan."; note.missions.push(waiting[0].id.clone()) }
+    w.keep_board(move note)
+    w.add_item(Item { id: key.clone(), board_note: key, thread: t.id.clone(), turn: new_id("note"), n: w.next_n(t.id), author: .Person, from: user.clone(), text: text.clone(), at: now() })
     if waiting.len() != 1 { w.tell_thread(t.id, "Several plans are waiting. Write go followed by the quest title."); return true }
     let id = waiting[0].id.clone()
     let _ = w.missions.edit(id, { mut m => m.approved = true })

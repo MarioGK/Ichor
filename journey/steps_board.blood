@@ -45,7 +45,7 @@ pub fn board_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
                 let e = std.json.decode<brain.BoardEntry>(line) ?? continue
                 if e.words != words { continue }
                 if !e.missions.contains(m.id) || e.state != "posted" { continue }
-                if !m.goal.contains(words) || m.created < e.created { fail Fault.Wrong("The Leader did not get the exact request.") }
+                if !m.original.contains(words) || !m.notes.contains(e.id) || m.created < e.created { fail Fault.Wrong("The Leader did not get the exact request.") }
                 b.say("Quest posted in ${m.created - e.created} ms")
                 if m.created - e.created < 30_000 { b.proves("noe.board.fast") }
                 posted = true
@@ -228,7 +228,7 @@ priv fn board_burst(mut b: Browser, mut w: World, home: str, id: str, fruit: str
     let shared = false
     for raw in w.documents("missions")? {
         let m = std.json.decode<brain.Mission>(raw) ?? continue
-        if m.id == notes[0].missions[0] && m.goal.contains(words[0]) && m.goal.contains(words[1]) { shared = true }
+        if m.id == notes[0].missions[0] && m.original.contains(words[0]) && m.original.contains(words[1]) && m.notes.contains(notes[0].id) && m.notes.contains(notes[1].id) { shared = true }
     }
     if !shared || notes[3].state != "answered" || !notes[3].reason.contains("23") || notes[5].reason.is_empty() { fail Fault.Wrong("Missing Quest words, answer or retraction reason.") }
     let dropped = notes[2].state == "dropped" && !notes[2].reason.is_empty()

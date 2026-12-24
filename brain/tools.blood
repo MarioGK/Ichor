@@ -65,7 +65,8 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     list.append_move(look_tools())
     list.append_move(w.widget_tools(by))
     if w.at_board(by.thread) {
-        list = list.filter { e => !among(["start_thread", "start_mission", "delegate_task", "run_command", "edit_file", "write_file", "delete_file"], tool_name(e)) }
+        let relay = match w.quest_request(by) { .Some(i) => i.author == .Bot && i.way == "bot-command", .None => false }
+        list = list.filter { e => !among(["start_thread", "start_mission", "delegate_task", "launch_threads", "run_command", "edit_file", "write_file", "delete_file"], tool_name(e)) && (relay || tool_name(e) != "start_quest") }
         list.append_move([ReadBoard.entry(), EditBoard.entry(), PostQuest.entry()])
     }
     w.allowed_tools(by, list)
@@ -198,7 +199,7 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     if what == "tools" {
         let list = if w.at_board(by.thread) || is_tidy(by.thread) {
             if is_tidy(by.thread) { w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry()]) }
-            else { mcp_short_list(w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry(), PostQuest.entry()])) }
+            else { mcp_short_list(w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry(), PostQuest.entry(), SteerQuest.entry(), ReviewQuest.entry()])) }
         } else if w.wants_few(by.thread.workspace) { few_tools() } else { mcp_short_list(w.tools_for(by)) }
         return http.Response.text(200, "[${std.text.join(list, ",")}]").with_content_type("application/json")
     }

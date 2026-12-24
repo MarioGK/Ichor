@@ -20,6 +20,8 @@ pub struct EditBoard {
 @kit.Args(tool: "post_quest", about: "Give a Leader one Quest from note/task IDs, or send changes to a running Quest. Owner words go automatically.")
 pub struct PostQuest {
     @kit.Args(required: true) pub ids: Vec<str> = [],
+    @kit.Args(about: "Observable acceptance criteria for the Judge") pub done_when: str = "",
+    @kit.Args(about: "True for large, expensive, risky or ambiguous work. Show the plan and wait for the owner's go.") pub large: bool = false,
     @kit.Args(required: true, about: "Short result and how to verify it") pub goal: str = "",
     @kit.Args(about: "Existing Quest ID for a change") pub quest: str = "",
     pub project: str = "",
@@ -137,28 +139,25 @@ pub fn World.post_quest(mut w: World, by: Caller, a: PostQuest) -> Result<str, s
         if e.state != "open" && e.state != "ready" && e.state != "posted" && !(e.state == "joined" && e.sources.is_empty()) { return .Err("${e.id} is ${e.state}. Check read_board.") }
         if w.board_blocked(bot, e.after, [])? { return .Err("A prerequisite of ${e.id} is unfinished.") }
     }
-    let notes = w.board_entries(bot, sources_of(entries))?
-    let goal = "${a.goal.trim()}\n\nOwner's exact words:"
-    for note in notes { goal.push("\n[${note.id}] ${note.words}") }
+    let keys = sources_of(entries)
+    let notes = w.board_entries(bot, keys)?
+    if notes.is_empty() { return .Err("Include the original board note.") }
+    let originals: Vec<str> = []
+    for note in notes { originals.push(note.words.clone()) }
+    let words = std.text.join(originals, "\n\n")
     let id = a.quest.trim()
     if id.is_empty() {
         let project = w.project_or_error(bot, a.project)?
-        for key in entries[0].missions {
-            if w.missions.find(key) is .Some(old) && old.bot == bot && old.goal == goal && old.project == project { return .Ok("Already posted: $key.") }
-        }
-        id = w.start_mission(bot, NewMission { bot: bot.clone(), goal, project, asked_in: by.thread.id.clone() })
+        id = w.assign_quest(QuestPost {
+            bot: bot.clone(), project, asked_in: by.thread.id.clone(), requested_by_turn: by.turn.clone(), notes: keys.clone(),
+            requester: w.name_from(notes[0].from), words: words.clone(), result: a.goal.trim(), large: a.large,
+            done_when: if a.done_when.trim().is_empty() { a.goal.trim() } else { a.done_when.trim() },
+        })?
     } else {
         let .Some(m) = w.missions.rows.get_cloned(id) else { return .Err("Unknown Quest.") }
         if m.bot != bot || m.workspace != by.thread.workspace || m.state == .Done || m.state == .Dropped { return .Err("No such open Quest.") }
-        let .Some(lead) = w.threads.rows.get_cloned(m.thread) else { return .Err("No Leader for this Quest.") }
-        if lead.is_archived() { return .Err("The Leader's conversation is archived.") }
         if entries.all({ e => e.missions.contains(id) }) { return .Ok("Already linked to $id.") }
-        let _ = w.missions.edit(id, { mut x => x.goal.push("\n\n$goal") })
-        w.note(id, "", "change", bot, goal)
-        w.say(m.thread, .Bot, bot, goal, [])
-        if !lead.turn.is_empty() && w.threads.rows.get_cloned(m.thread) is .Some(t) && t.queue.len() > lead.queue.len() {
-            w.steer(t.id, t.queue[t.queue.len() - 1].id)
-        }
+        w.update_quest(bot, id, keys, words)?
     }
     for old in entries {
         let e = old.clone()
