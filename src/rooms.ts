@@ -36,8 +36,8 @@ function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefine
       return s.rooms.has(d.id) ? d : undefined
     }
     case "message": {
-      const { id, project, room, from, by, text, media, at, note, became, quest, state } = doc as Docs["message"]
-      return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state } as Message : undefined
+      const { id, project, room, from, by, text, media, at, note, became, quest, state, asks } = doc as Docs["message"]
+      return inRoom(room) ? { id, project, room, from, by, text, media, at, note, became, quest, state, asks } as Message : undefined
     }
     case "user": {
       const { id, name, email, picture, role, at, seen } = doc as Docs["user"]
@@ -60,6 +60,11 @@ function guest(s: Scope, kind: Kind, doc: Docs[Kind]): { id: string } | undefine
 }
 
 export const mayRead = (me: Me, media: string) => { const m = get("media", media); return m && (me.owner || (!!m.room && scope(me).rooms.has(m.room))) ? m : undefined }
+
+/** One document as this user may see it, or undefined when they may not. */
+export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | undefined {
+  return me.owner ? doc : guest(scope(me), kind, doc) as Docs[K] | undefined
+}
 
 function newest(messages: Message[], by: (m: Message) => string) {
   const count = new Map<string, number>()

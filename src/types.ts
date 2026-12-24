@@ -67,6 +67,8 @@ export type Message = {
   hops?: number
   /** The answer of another God, which is not answered to it again. */
   back?: boolean
+  /** True when the God's reply asks the person something. */
+  asks?: boolean
 }
 
 export type QuestState = "posted" | "planning" | "asking" | "working" | "judging" | "pushing" | "push?" | "delivered" | "stopped" | "stuck" | "paused"
