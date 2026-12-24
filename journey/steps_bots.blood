@@ -19,7 +19,7 @@ pub fn bots_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     edit_files(mut b, home)?
     undo_commit(mut b, home)?
     edit_memory(mut b)?
-    make_agent(mut b, model)?
+    make_agent(mut b)?
     fork_bot(mut b)?
     write_to_copy(mut b)?
     change_settings(mut b, w, model)?
@@ -111,7 +111,7 @@ priv fn edit_memory(mut b: Browser) needs { Drive } fails { Fault } {
     b.see("INDEX.md", "files.file")?
 }
 
-priv fn make_agent(mut b: Browser, model: str) needs { Drive } fails { Fault } {
+priv fn make_agent(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("Create an agent")?
     go(mut b, "workspace-tab.leaders")?
     b.see("No leaders yet")?
@@ -121,11 +121,9 @@ priv fn make_agent(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.click_for("bot.new-agent", .Text("Create Leader"))?
     b.fill("agent-new.name", "Helper")?
     b.fill("agent-new.instructions", "Helps with everything.")?
-    b.choose("agent-new.model", "claude/$model")?
-    b.choose("agent-new.effort", "low")?
     go(mut b, "agent-new.save")?
     b.see("Helps with everything.", "#bot-agents")?
-    b.see("claude/$model", "#bot-agents")?
+    b.see("Model of the God", "#bot-agents")?
 
     b.step("Two agents cannot have the same name")?
     b.click_for("bot.new-agent", .Text("Create Leader"))?
@@ -141,14 +139,12 @@ priv fn make_agent(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     go(mut b, "agent.edit")?
     b.fill("agent-edit.name", "Chooser")?
     b.fill("agent-edit.instructions", "Does exactly what the task says and nothing else.")?
-    b.choose("agent-edit.model", "")?
-    b.choose("agent-edit.effort", "medium")?
     go(mut b, "agent-edit.save")?
     b.see("Chooser", "#bot-agents")?
     b.see("Does exactly what the task says and nothing else.", "#bot-agents")?
     b.see("Model of the God", "#bot-agents")?
     go(mut b, "agent.edit")?
-    has_value(mut b, "agent-edit.effort", "medium")?
+    has_value(mut b, "agent-edit.name", "Chooser")?
     go_and_answer(mut b, "agent.archive")?
     b.see("No leaders yet")?
     go(mut b, "agent.restore")?
