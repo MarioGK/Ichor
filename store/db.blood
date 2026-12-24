@@ -286,6 +286,7 @@ priv fn ask(q: std.sync.Mutex<Queue>, config: Config, method: http.Method, path:
 
 priv fn request(q: std.sync.Mutex<Queue>, config: Config, method: http.Method, url: str, body: str, bookmark: str) -> str needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { DbError } {
     try {
+        let reads = (method is .Get) || url.ends_with("/query")
         let req = http.ClientRequest.new(method, url).with_bearer(config.key)?
             .with_max_response_bytes(64 * 1024 * 1024)
         if !body.is_empty() { req = req.with_json_body(body) }
@@ -295,7 +296,6 @@ priv fn request(q: std.sync.Mutex<Queue>, config: Config, method: http.Method, u
         if resp.status < 200 || resp.status >= 300 { fail DbError { status: resp.status, message: text } }
         if resp.header("x-terrascale-bookmark") is .Some(mark) {
             // A reader must not take back the bookmark that a write has set meanwhile. Else a restart could miss that write.
-            let reads = (method is .Get) || url.ends_with("/query")
             q.with { mut s =>
                 if !reads || s.bookmark == bookmark {
                     s.bookmark = mark.clone()
