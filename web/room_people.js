@@ -64,7 +64,11 @@
     showTyping()
     let following = feed.matches('.shared-scroll')
     if (following) {
-      feed.addEventListener('scroll', () => { following = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 48 })
+      const atEnd = () => { following = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 48 }
+      feed.addEventListener('scroll', atEnd)
+      // What somebody opens stays where they clicked. Otherwise it moves away under the pointer.
+      feed.addEventListener('click', e => { if (e.target.closest('summary')) following = false })
+      feed.addEventListener('toggle', atEnd, true)
       size = new ResizeObserver(() => { if (following) feed.scrollTop = feed.scrollHeight })
       size.observe(feed)
       size.observe(feed.querySelector('#shared-messages'))

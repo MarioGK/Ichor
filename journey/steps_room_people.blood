@@ -328,10 +328,18 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     guest.see("People 2", "#room-here h2")?
     let title = guest.read("document.querySelector('#shared-messages .quest-card strong').textContent")?
     if !brain.check_quest_title(title).is_ok() || title == "Quest" { fail Fault.Wrong("Expected the short Quest title") }
+    let folded = "document.querySelector('#shared-messages .quest-request')?.open === false"
+    guest.wait_for("the original request starts folded", folded)?
     guest.gone("Never touch live data", ".quest-card")?
+    let place = "Math.round(document.querySelector('#shared-messages [data-c=\"room.request\"]').getBoundingClientRect().top)"
+    let before = guest.read("String($place)")?
     guest.click_for("room.request", .Any)?
+    guest.wait_for("the original request opens", "document.querySelector('#shared-messages .quest-request')?.open")?
     guest.see(request, ".quest-card .quest-request p")?
+    let after = guest.read("String($place)")?
+    if before != after { fail Fault.Wrong("The card moved under the pointer when its request was opened, from $before to $after.") }
     guest.click_for("room.request", .Any)?
+    guest.wait_for("the original request folds again", folded)?
     guest.gone("Never touch live data", ".quest-card")?
     room_check_public(mut guest, w, room, false)?
     guest.look("room-quest")?
