@@ -292,7 +292,7 @@ old.providers.edit	proven	Rename, pause and delete an account	Display name, on o
 old.providers.fallback	proven	Go on with another provider	When a provider fails, the default of the workspace takes over.
 old.providers.health	open	State of each account	Active calls, requests, failures and until when it rests.
 old.providers.install	open	Install provider programs by themselves	The first sign-in downloads the official program and checks its hash.
-old.providers.isolation	open	Accounts belong to one workspace	Each workspace has its own folders and keys; the sign-in of the host is never used.
+old.providers.isolation	proven	Accounts belong to one workspace	Each workspace has its own folders and keys; the sign-in of the host is never used.
 old.providers.models	proven	Switch models on and off	Per provider, with search, all on, only the default; one must stay on.
 old.providers.opencode	open	OpenCode with free models and import	Free models without a sign-in; import of an exported sign-in from the own computer.
 old.providers.pi	dead	The program Pi	Adapter for Pi.
@@ -1356,7 +1356,7 @@ t3.providers.probe-timeouts	open	Longer time for provider checks	T3CODE_<PROVIDE
 t3.providers.restart-session	open	Restart the agent session	A palette command restarts the CLI of a thread with the same conversation, so that new tools, skills and logins count.
 t3.providers.resume-after-restart	proven	Go on after a restart	After an update, crash or reboot interrupted threads continue by themselves; after 3 crashes in one turn it waits. Helpers and monitors that ended are named to the agent. Setting, on by default.
 t3.providers.steer-background	proven	Steering moves work to the background	A message to a running Claude or OpenCode turn moves its shell command or helper to the background, so that the model reads it at once.
-t3.providers.task-list	open	Task list of the agent	Plan and todo steps of the provider show in the thread details with their state.
+t3.providers.task-list	proven	Task list of the agent	Plan and todo steps of the provider show in the thread details with their state.
 t3.providers.update-all	proven	Update everything with one button	The Update button in the menu updates providers and servers on all machines, shows what will change, progress per machine, failures to retry and how many threads pause.
 t3.providers.update-cli	proven	Update a CLI from the page	Shows installed and newest version; Update now runs the right updater (own updater, npm, pnpm, Yarn, Bun, Volta, Homebrew, mise) with progress, or shows the command to copy when it cannot. Running chats keep the old one. Unsupported and broken versions are named.
 t3.question.collapse	proven	Fold a question	The card folds to one line, so that the thread can be read first.

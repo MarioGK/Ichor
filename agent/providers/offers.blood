@@ -51,6 +51,10 @@ priv fn open_probe(program: str, args: Vec<str>, limit: u64, env: Vec<str>, plac
     cmd
 }
 
+/// How often, and after which time, a server of OpenCode is asked again when it names no models yet.
+priv const FIRST_ASKS: u64 = 5
+priv const FIRST_MS: i64 = 3_000
+
 /// Installed providers, with no model calls.
 pub fn offers(env: Vec<str>, place: (str, str)) -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let programs = ["claude", "codex", "agy", "opencode"]
@@ -102,8 +106,18 @@ pub fn offers(env: Vec<str>, place: (str, str)) -> Vec<wire.Offer> needs { std.s
                     offer.signed_in = status.contains("stored") || status.contains("environment") || status.contains("API key") || status.contains("OAuth") || outputs[8].stdout.contains("-free")
                     offer.details = open_models(outputs[8].stdout, outputs[9].stdout)
                     if !place.0.is_empty() {
+                        // A server that has just started names its models some seconds later.
+                        for _ in 0..FIRST_ASKS {
+                            if !offer.details.is_empty() || !(outputs[8].status is .Code { code: 0 }) { break }
+                            std.sys.Clock.sleep(ms(FIRST_MS))
+                            let more = std.sys.run_batch([open_probe(paths[3], ["models"], limits[3], env, place), open_probe(paths[3], ["api", "GET", "/api/model"], limits[3], env, place)], 2) ?? []
+                            if more.len() == 2 { offer.details = open_models(more[0].stdout, more[1].stdout) }
+                        }
                         offer.signed_in = !offer.details.is_empty()
-                        if !offer.signed_in { offer.note = "The OpenCode server at ${place.0} does not answer. ${clip(outputs[9].stderr.trim(), 200)}" }
+                        if !offer.signed_in {
+                            offer.note = if outputs[8].status is .Code { code: 0 } { "The OpenCode server at ${place.0} answers, but it names no models. Sign in to a service there." }
+                                else { "The OpenCode server at ${place.0} does not answer. ${clip(outputs[8].stderr.trim().split("\n")[0], 200)}" }
+                        }
                     }
                 }
                 .Other { .. } => {}

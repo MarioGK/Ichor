@@ -22,6 +22,7 @@ pub fn clis_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     cli_install(mut b, w)?
     cli_update(mut b, w)?
     cli_alone(mut b, mut w)?
+    cli_first(mut b, mut w)?
     ops_update_all(mut b, mut w)?
 }
 
@@ -86,6 +87,10 @@ priv fn cli_follow(mut b: Browser) needs { Drive } fails { Fault } {
 }
 
 priv fn cli_install(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("What is not installed is in a list of its own")?
+    b.wait_for("the programs that are not there", "document.querySelector('.provider-missing summary')?.innerText.startsWith('Not installed')")?
+    b.click("providers.missing")?
+    b.see("Not installed", ".provider-missing[open]")?
     // The largest one, so that there is time to stop it.
     b.step("Install Antigravity from the page, stop it, and install it again")?
     provider_open(mut b, w, "Work server", "Antigravity")?
@@ -201,4 +206,25 @@ priv fn cli_alone(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     if ticks() < retry + 5_000 || !path.starts_with("$tools/opencode/") || path.contains("/2.6.5/") { fail Fault.Wrong("The delayed automatic retry did not change the worker's executable") }
     b.proves("t3.providers.auto-update")
     b.proves("t3.update.provider-auto")
+}
+
+/// Somebody who only wants to sign in gets the program on the way.
+priv fn cli_first(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("The first sign-in fetches the official program")?
+    b.open("about:blank")?
+    w.stop_agents()?
+    cli_run("PATH='${w.folder}/plain-bin' HOME='${w.folder}/workers' npm uninstall --silent -g --prefix '${w.folder}/workers/npm' @openai/codex", "the old Codex cannot be removed")?
+    w.start_agents_again()?
+    b.open("${w.origin}/welcome")?
+    let row = "document.querySelector('[data-agent=codex]')"
+    provider_wait(mut b, "a server without Codex", "$row?.querySelector('[data-c=\"welcome.setup\"]') && $row.innerText.includes('Not installed')", 60)?
+    b.pick("welcome.setup", "Codex", .Sends("/setup/codex"))?
+    provider_wait(mut b, "Codex is there and wants a sign-in", "$row.innerText.includes('Not signed in') && $row.innerText.includes('Sign in')", 240)?
+    let real = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/codex") ?? ""
+    if !real.starts_with("${w.folder}/workers/data/tools/codex/") { fail Fault.Wrong("The program does not come from the installation of Noe") }
+    b.pick("welcome.setup", "Codex", .Page("/login/pty_"))?
+    // The link and the code are real, and nobody uses them.
+    provider_wait(mut b, "the page of OpenAI and its code", "document.querySelector('[data-c=\"login.open\"]')?.href.startsWith('https://auth.openai.com/') && document.querySelector('.signin pre.token')?.textContent.trim().length > 0", 60)?
+    b.click_for("login.back", .Page("/fleet"))?
+    b.proves("old.providers.install")
 }
