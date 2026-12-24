@@ -351,19 +351,19 @@ old.threads.show-hidden	open	Show archived and snoozed in place	A row says how m
 old.threads.snooze	open	Hide a thread for a time	1 hour, until tomorrow or 1 week; comes back by itself.
 old.threads.tree	open	Threads below each project in the menu	Opens on demand, with parent and child, state and filter from 6 threads on.
 old.threads.unread	open	Mark as read or unread	New answers have a mark; a menu changes it.
-old.tools.delegate	open	Bot starts workers	delegate_task with title and task up to 8,000 characters, any number at once.
+old.tools.delegate	proven	Bot starts workers	delegate_task with title and task up to 8,000 characters, any number at once.
 old.tools.files	proven	File tools for models	read_file, list_files, search, write_file, edit_file (up to 50 replacements, all or none), delete_file, inside of the folder only.
 old.tools.model-set	proven	Bot changes its own model	model.get, model.set with provider, model and effort; models.refresh.
 old.tools.project	open	Bot reads project and threads	project.get, threads.list, chat.recent.
 old.tools.repeat-guard	open	No repeated tool with effects after a crash	A call that had started is not run again; the model hears that the result is unknown.
 old.tools.settings	proven	Bot reads settings, usage, events and audit	settings.get, analytics.get, events.list, audit.list (owner), models.list.
-old.tools.shell	open	Shell for models	run_command with bash, no time limit, answers after 2 minutes and goes on; command_status, command_stop; output kept 3 days.
-old.tools.shell-owner	open	Shell only for owners	Turns of other people have no shell; checked before each command.
+old.tools.shell	proven	Shell for models	run_command with bash, no time limit, answers after 2 minutes and goes on; command_status, command_stop; output kept 3 days.
+old.tools.shell-owner	proven	Shell only for owners	Turns of other people have no shell; checked before each command.
 old.tools.shell-server	proven	Command on another server by name	run_command with server.
 old.tools.skills	open	Bot reads and saves skills	skills.list, skills.read in parts of 20,000, skills.save up to 32,000 characters.
 old.tools.soul	open	Bot reads and changes its guidance	bot.soul, bot.instructions.set, bot.rules.add.
 old.tools.task-status	proven	Bot looks at and stops a worker	task_status, task_cancel.
-old.tools.wait	open	Wait for workers without tokens	task_wait for all or the first, up to 30 minutes; a message of a person ends it.
+old.tools.wait	proven	Wait for workers without tokens	task_wait for all or the first, up to 30 minutes; a message of a person ends it.
 old.tools.worker-context	proven	Workers know the conversation	A worker gets the recent messages of the bot's conversation with its task.
 old.usage.by-model	open	Usage by model with a filter	Table with search.
 old.usage.export	open	Download the usage	CSV and JSON lines.
@@ -978,7 +978,7 @@ t3.mcp-app.show	proven	Interactive apps of MCP servers	A tool of a server with M
 t3.mcp-app.sign-in	proven	Sign in to MCP servers in the thread	When a tool needs a sign-in, a card in the thread starts it, takes the address of the last page if needed, and offers Turn off and Don't ask again.
 t3.mcp.add-command	proven	Add an MCP server that is a command	Command, arguments one per row, environment variables with a Secret switch. Started for the session on the machine of the agent.
 t3.mcp.add-http	proven	Add an MCP server with an address	Settings, Tools, Add server: name (small letters, digits, - and _, starts with a letter, max 48, t3-code reserved), URL, headers with a Secret switch. Every agent gets it at its next session start.
-t3.mcp.agents-own-servers	open	Agents keep the servers of their own config	Servers in the config of a CLI stay available in T3 sessions beside those of T3, and each can be turned off for T3 (disabledAgentMcpServers) or on again.
+t3.mcp.agents-own-servers	proven	Agents keep the servers of their own config	Servers in the config of a CLI stay available in T3 sessions beside those of T3, and each can be turned off for T3 (disabledAgentMcpServers) or on again.
 t3.mcp.apps	proven	Interactive MCP apps in a thread	A tool result can bring its own small interface: a locked frame that calls tools of its server, reads resources and updates what the model knows.
 t3.mcp.eager	proven	Start a server with every session	Switch 'Start with every session' for servers that watch files or open a port; a server of a project has its own.
 t3.mcp.edit-remove	proven	Change, switch off and remove a server	Edit all fields, switch off without removing (enabled false), remove after a question. Open sessions lose a server that was changed or switched off.
@@ -1501,7 +1501,7 @@ t3.skills.disable	open	Hide a skill from agents	disabledSkills hides a skill by 
 t3.skills.discover	open	Skills from the machine and project	Skills in the folders of each provider, in the project (.claude/skills, .agents/skills, .gemini/skills) and in Claude plugins are found and listed per provider with description and scope.
 t3.skills.dollar-menu	proven	Use a skill with $	$ in the composer lists the skills of the chosen provider and inserts a chip; a setting also shows them in the / menu.
 t3.skills.provider-commands	proven	Commands of the provider with /	/ lists commands that the provider advertises beside those of T3 (/model, /secret, /side, /btw, /fork, /clear, /compact, /usage-limits) with a search.
-t3.skills.rules-files	open	Global rule files of a provider	Rules in the config folder of a CLI (~/.gemini/AGENTS.md, CLAUDE.md) count in T3 threads.
+t3.skills.rules-files	proven	Global rule files of a provider	Rules in the config folder of a CLI (~/.gemini/AGENTS.md, CLAUDE.md) count in T3 threads.
 t3.snapshot.app-text	native	Capture with text and controls	The capture carries app name, window title and the accessibility tree, up to 32,000 characters. A setting leaves it out.
 t3.snapshot.capture	native	Capture a window into the draft	A global shortcut takes a picture of the window in front, adds it to the active draft or a new one and brings the app forward. Off by default.
 t3.snapshot.details	open	Look into a capture	The preview switches between picture, extracted text and accessibility JSON, and the whole capture can be copied.

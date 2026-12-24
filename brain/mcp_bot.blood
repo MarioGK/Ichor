@@ -17,7 +17,11 @@ pub struct McpModel {
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "read_skill", about: "Read an enabled skill's SKILL.md in parts of up to 20,000 characters. List names with list_tools_and_skills.")
-pub struct McpReadSkill { @kit.Args(required: true) pub name: str = "", pub offset: u64 = 0 }
+pub struct McpReadSkill {
+    @kit.Args(required: true) pub name: str = "",
+    pub offset: u64 = 0,
+    @kit.Args(about: "Characters to read, at most 20,000.") pub limit: u64 = 20_000,
+}
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "save_skill", about: "Propose a new workspace skill for approval. Give a lowercase name, description and up to 32,000 characters of instructions.")
@@ -64,6 +68,7 @@ pub fn World.mcp_rule(mut w: World, by: Caller, a: McpBotRule) -> Result<str, st
 }
 
 pub fn World.mcp_read_skill(w: World, by: Caller, a: McpReadSkill) -> Result<str, str> {
+    if a.limit == 0 || a.limit > 20_000 { return .Err("Read 1 to 20,000 characters at a time.") }
     for s in w.skills_for(by.thread) {
         if s.name != a.name { continue }
         for f in w.files_of(s.id) {
@@ -74,7 +79,7 @@ pub fn World.mcp_read_skill(w: World, by: Caller, a: McpReadSkill) -> Result<str
             let from: u64 = 0
             while at < text.len() {
                 if count == a.offset { from = at }
-                if count >= a.offset && count - a.offset == 20_000 { break }
+                if count >= a.offset && count - a.offset == a.limit { break }
                 at += std.text.decode_char(text, at).len
                 count += 1
             }

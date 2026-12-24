@@ -170,10 +170,10 @@ priv fn mcp_bot_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 priv fn mcp_guidance(mut b: Browser, w: World, home: str, thread: str) needs { Drive } fails { Fault } {
     b.step("Read a project, find a thread and retrieve recent messages")?
     b.open(home)?
-    mcp_bot_say(mut b, "Call list_projects, then manage_project with action read for project Basket. Call search_threads with text MANDARIN517. Also use read_conversation with count 100.", "RETRIEVED")?
+    mcp_bot_say(mut b, "Call list_projects, then manage_project with action read for project Basket. Call search_threads with text MANDARIN517. Also use read_conversation with recent true and count 10.", "RETRIEVED")?
     mcp_tool_result(mut b, "Basket, ${w.folder}/Basket, base")?
     mcp_tool_result(mut b, "thread $thread")?
-    b.wait_for("conversation includes the original parcel message", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.toLowerCase().includes('read conversation') && e.textContent.includes('Remember the parcel code'))")?
+    b.wait_for("conversation includes the original parcel message", "[...document.querySelectorAll('#turns details')].some(e=>/read[ _]conversation/i.test(e.textContent) && e.textContent.includes('Remember the parcel code'))")?
     b.proves("old.tools.project")
     b.step("The bot updates its own guidance and adds a standing rule")?
     mcp_bot_say(mut b, "Use read_file on SOUL.md. Then write_file SOUL.md with exactly '# Picker: pack fruit in sets of five.' Read it back with read_file. Call add_bot_rule with text 'List ripe fruit first.'", "GUIDED")?
@@ -227,7 +227,8 @@ priv fn mcp_long_skill(mut b: Browser, w: World, home: str) needs { Drive } fail
     b.pick("skills.open", "fruit-guide", .Page("/settings/skills/sk_"))?
     b.click_for("skill.accept", .Gone("proposes it"))?
     b.open(home)?
-    mcp_bot_say(mut b, "Call list_tools_and_skills and read_skill via tool_call with name fruit-guide and offsets 0, 20000 and 40000 separately, even if earlier calls appear truncated. No other calls.", "PAGED")?
+    mcp_bot_say(mut b, "Call list_tools_and_skills and read_skill via tool_call with name fruit-guide and limit 20001 (expect an error). Then use read_skill with limit 250 and offsets 0, 20000 and 40000 separately. No other calls.", "PAGED")?
+    mcp_tool_result(mut b, "Read 1 to 20,000 characters at a time.")?
     mcp_tool_result(mut b, "Begin with plum 516.")?
     mcp_tool_result(mut b, "Second part: kiwi 381.")?
     mcp_tool_result(mut b, "End of skill.")?

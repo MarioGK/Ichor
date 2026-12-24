@@ -470,6 +470,7 @@ pub fn World.told_since(w: World, t: Thread, n: u64, limit: u64) -> str {
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "read_conversation", about: "Reads earlier messages of this conversation, also those you do not remember, with the commands and tools that were used and their output. Every message has a number.")
 pub struct ReadConversation {
+    @kit.Args(about: "Start with the most recent messages and return them in chronological order, without tool activity.") pub recent: bool = false,
     @kit.Args(about: "The number of the first message. Without it, the start") pub from: u64 = 0,
     @kit.Args(about: "How many messages, 20 without a number and at most 100") pub count: u64 = 0,
 }
@@ -479,12 +480,15 @@ pub fn World.read_conversation(w: World, by: Caller, a: ReadConversation) -> Res
     let want = if a.count == 0 { 20 } else { std.num.min(a.count, 100) }
     let out: Vec<str> = []
     let size: u64 = 0
-    for id in w.shown_items(t.id) {
+    let ids = w.shown_items(t.id)
+    if a.recent { ids.reverse() }
+    for id in ids {
         let .Some(i) = w.items.rows.get_cloned(id) else { continue }
         if i.n < a.from { continue }
+        if a.recent && (i.kind != .Text || !i.done) { continue }
         let .Some(e) = w.entry_of(t, i) else { continue }
         if out.len() >= want || size > 50_000 {
-            out.push("[There is more. Go on with `from`: ${i.n}.]")
+            if !a.recent { out.push("[There is more. Go on with `from`: ${i.n}.]") }
             break
         }
         let s = e.show(12_000)
@@ -492,5 +496,6 @@ pub fn World.read_conversation(w: World, by: Caller, a: ReadConversation) -> Res
         size += s.len()
         out.push(s)
     }
+    if a.recent { out.reverse() }
     .Ok(if out.is_empty() { "There are no messages from this number on." } else { std.text.join(out, "\n\n") })
 }
