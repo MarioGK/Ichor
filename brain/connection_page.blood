@@ -6,6 +6,7 @@ pub fn World.connection_pages(w: World, q: Req) -> Option<Page> needs { std.sys.
     if q.at(0) != "settings" { return .None }
     if q.at(1) == "tools" && w.policy.denies("mcpGateway") { return .Some(w.policy_blocked_page("Tools", "the MCP gateway")) }
     match q.at(1) {
+        "instructions" => .Some(w.library_page(q))
         "tools" => if q.at(2).is_empty() { .Some(w.connections_page(q)) } else { w.connection_page(q) }
         "skills" => if q.at(2).is_empty() { .Some(w.skills_page(q)) } else { w.skill_page(q) }
         _ => .None
@@ -14,6 +15,7 @@ pub fn World.connection_pages(w: World, q: Req) -> Option<Page> needs { std.sys.
 
 pub fn World.connection_acts(mut w: World, q: Req) -> Option<Reply> needs { Change } {
     if q.at(0) != "settings" { return .None }
+    if q.at(1) == "instructions" { return .Some(w.library_act(q)) }
     if q.at(1) == "tools" && w.policy.denies("mcpGateway") { return .Some(.Say("${w.policy.organization} has disabled the MCP gateway.")) }
     match q.at(1) { "tools" => .Some(w.connections_act(q)), "skills" => .Some(w.skills_act(q)), _ => .None }
 }
@@ -23,6 +25,7 @@ pub fn World.draw_connection_part(w: World, kind: str, id: str) -> Option<Drawn>
         "connectionlist" => w.draw_connections(id)
         "connection" => w.draw_connection(id)
         "skilllist" => w.draw_skills(id)
+        "library" => w.library_preview(id)
         "skill" => w.draw_skill(id)
         _ => return .None
     }
@@ -31,7 +34,7 @@ pub fn World.draw_connection_part(w: World, kind: str, id: str) -> Option<Drawn>
 
 /// These parts have the names of their topics.
 pub fn is_connection_topic(topic: str) -> bool {
-    for start in ["connectionlist:", "connection:", "skilllist:", "skill:"] { if topic.starts_with(start) { return true } }
+    for start in ["connectionlist:", "connection:", "skilllist:", "skill:", "library:"] { if topic.starts_with(start) { return true } }
     false
 }
 

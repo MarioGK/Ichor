@@ -118,6 +118,7 @@ pub fn World.keep_event(mut w: World, move e: TaskEvent) needs { Change } {
         if advances && x.problem.is_empty() { x.alerts = 0; x.progress = at }
     })
     e.sequence = sequence
+    if e.kind == "check" && e.by == "check" && w.missions.rows.get_cloned(mission) is .Some(m) && m.room.is_empty() { w.mark_improve(m.bot, e.at) }
     w.task_events.put(move e)
     w.touch_mission(mission)
 }
@@ -705,6 +706,7 @@ pub fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Ch
         m.ended = at
     })
     w.note(id, "", "state", by, "The quest is done.")
+    if current.room.is_empty() && !current.lesson.is_empty() { w.mark_improve(current.bot, at) }
     w.remember_quest(current)
     w.note_mission(id)
     w.activity_mission(id, "", .Done, report)

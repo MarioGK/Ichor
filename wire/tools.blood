@@ -55,6 +55,9 @@ pub struct SkillRef { pub id: str, pub name: str, pub hash: str }
 @derive(std.Json, std.Eq)
 pub struct SkillFile { pub path: str, pub data: str = "", pub run: bool = false }
 
+@derive(std.Json)
+pub struct LibraryFile { pub kind: str, pub path: str, pub text: str = "", pub files: Vec<SkillFile> = [], pub problem: str = "" }
+
 /// What a server found: one skill with its files, or several to choose from.
 @derive(std.Json)
 pub struct SkillPack { pub commit: str = "", pub folder: str = "", pub files: Vec<SkillFile> = [], pub others: Vec<SkillSpot> = [] }

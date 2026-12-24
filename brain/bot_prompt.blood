@@ -50,6 +50,7 @@ pub fn World.bot_system(w: World, t: Thread) -> str {
     s.push("\nLeaders:")
     let busy = w.busy_leaders(b.id)
     for a in w.agents.rows.values() { if a.bot == b.id && !a.archived { s.push("\n${a.name} (${if busy.contains(a.id) { "busy" } else { "free" }}): ${short(one_line(a.instructions), 60)}") } }
+    if w.at_board(t) { s.push("\n${w.library_words(t.workspace)}") }
     s
 }
 

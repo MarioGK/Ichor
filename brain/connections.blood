@@ -114,7 +114,7 @@ pub enum ConnectionWork {
 
 /// Whether something with these rules is for a thread. The nearest rule wins: agent, bot, project, everybody.
 pub fn reaches(t: Thread, workspace: str, wide: bool, rules: Vec<Reach>) -> bool {
-    if t.workspace != workspace { return false }
+    if t.workspace != workspace && workspace != LIBRARY_ALL { return false }
     for who in [t.agent.clone(), t.bot.clone(), t.project.clone()] {
         if who.is_empty() { continue }
         for r in rules { if r.who == who { return r.on } }
@@ -475,7 +475,7 @@ pub fn read_pairs(text: str, sign: str) -> Result<Vec<wire.Pair>, str> {
 }
 
 /// The JSON that other programs use: `mcpServers`, `servers` or `mcp`, or only what is inside.
-priv fn read_pasted(text: str, mut out: Vec<ConnectionDraft>) -> Result<(), str> {
+pub fn read_pasted(text: str, mut out: Vec<ConnectionDraft>) -> Result<(), str> {
     let v = std.json.Value.parse(text) catch { _ => return .Err("This is not JSON. Copy the whole block with its outer braces.") }
     let list = v.clone()
     for key in ["mcpServers", "servers", "mcp"] {
@@ -596,6 +596,7 @@ pub fn World.keep_connection(mut w: World, old: Connection, d: ConnectionDraft, 
     c.checked = 0
     let _ = w.connecting.busy.remove(c.id)
     w.connections.put(c.clone())
+    w.server_edition(c.id, server_snapshot(old))
     w.keep_connection_secrets(c, vault)
     if old.name.is_empty() { w.share_mcp_grant(c) }
     w.end_conversations(c.id)
@@ -706,6 +707,8 @@ pub fn World.drop_connection(mut w: World, id: str) needs { Change } {
     for key in own { w.drop_connection_secret(key) }
     w.forget_tokens(id)
     w.end_conversations(id)
+    let before = server_snapshot(c)
+    if !before.is_empty() { let _ = w.record_edit(c.workspace, "server", id, c.name, before, "") }
     w.connections.drop(id)
     w.touch("connectionlist:${c.workspace}")
     w.touch("connection:$id")
@@ -842,6 +845,7 @@ pub fn World.connections_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         _ => return .Missing
     }
+    if q.at(3) == "switch" || q.at(3) == "reach" { w.server_edition(id, server_snapshot(c)) }
     w.touch_connection(id)
     .Done
 }
@@ -970,6 +974,7 @@ priv fn World.propose_connection(mut w: World, by: Caller, a: ProposeServer) -> 
 
 priv fn World.accept_connection(mut w: World, id: str) needs { Change } {
     let _ = w.connections.edit(id, { mut c => c.proposed = "" })
+    w.server_edition(id, "")
     w.test_connection(id)
     w.touch_connection(id)
 }

@@ -55,6 +55,17 @@ ichor.room.gods	proven	Gods from different workspaces	An owner brings Gods from 
 ichor.room.quest	proven	A guest requests work	A wish addressed to a God becomes a Quest credited to its author in the room and the correct workspace chat.
 ichor.room.owner	proven	Owner control	A guest cannot open the workspace behind the God, approve a plan or push. The plan still awaits its owner.
 ichor.quest.notify	proven	Quiet progress	Only completed quests, questions and failures notify the owner.
+ichor.self.instructions	proven	Scoped instructions	The owner saves all-workspace and individual Markdown separately and can undo an edit.
+ichor.self.skills	proven	Skill history	Create, change, remove and undo a shared skill in Ichor.
+ichor.self.servers	proven	Server history	Import a server, change it, then restore the previous definition.
+ichor.self.import	open	Standalone import	Preview a copy of TerraScale, refuse an oversized skill with the limit, import instructions and a multi-file skill, identify duplicates and keep the files after the source disappears.
+ichor.self.delivery	proven	Agent instructions	A live agent follows both sets of instructions alongside AGENTS.md and CLAUDE.md.
+ichor.self.tools	open	Bot library tools	The bot reads, creates and changes library entries for the owner.
+ichor.self.routines	open	Quiet routines	Tidy up and Improve have separate switches, schedules and run now controls and skip idle runs.
+ichor.self.tidy	open	Automatic tidy-up	A real tidy-up changes memory without approval, with one small reversible chat entry.
+ichor.self.correction	open	Learn a correction	An owner correction produces an instruction and the owner can undo it in chat.
+ichor.self.repetition	open	Learn a skill	Three similar tasks yield a skill after a real trial on a completed case.
+ichor.self.reject	open	Reject a bad skill	A failed trial on a real past case prevents installation.
 old.access.accept-invite	proven	Accept an invitation	/auth/invite takes the token, a handle and a new password, creates the account and opens a session.
 old.access.bootstrap-link	proven	One-time sign-in link	The host prints a link with a code behind #c=. Opening it once signs the owner in on this browser. Used or old codes show a message.
 old.access.change-role	proven	Change the role of a member	Owner sets another role (HTTP only, no page).

@@ -65,7 +65,7 @@ pub fn World.skills_for(w: World, t: Thread) -> Vec<wire.SkillRef> {
     let out: Vec<wire.SkillRef> = []
     if is_tidy(t) { return out }
     let hidden = w.mcp_disabled(t, "skill", t.host)
-    w.skills.rows.for_each({ id, s => if s.workspace == t.workspace && s.proposed.is_empty() && !s.hash.is_empty() && !hidden.contains(s.name) && w.mcp_enabled(t, id, !s.off && reaches(t, s.workspace, s.wide, s.rules)) { out.push(wire.SkillRef { id: id.clone(), name: s.name.clone(), hash: s.hash.clone() }) } })
+    w.skills.rows.for_each({ id, s => if w.skill_in_scope(t, s) && !s.hash.is_empty() && !hidden.contains(s.name) && w.mcp_enabled(t, id, !s.off && reaches(t, s.workspace, s.wide, s.rules)) { out.push(wire.SkillRef { id: id.clone(), name: s.name.clone(), hash: s.hash.clone() }) } })
     out
 }
 
@@ -81,7 +81,7 @@ pub fn World.skill_download(w: World, by: Caller, id: str) -> http.Response {
 pub fn World.skills_as_text(w: World, t: Thread) -> str {
     let out = ""
     for s in w.skills.rows.values() {
-        if s.workspace != t.workspace { continue }
+        if !w.skill_in_scope(t, s) && (s.workspace != t.workspace || s.proposed.is_empty()) { continue }
         let state = if !s.proposed.is_empty() { "proposed, waits for a person" } else if s.off { "switched off" } else if !reaches(t, s.workspace, s.wide, s.rules) { "not for this conversation" } else { "you have it" }
         out.push("\n- ${s.name}: $state. ${short(one_line(s.about), 200)}")
     }
@@ -93,7 +93,15 @@ pub fn World.touch_skill(mut w: World, id: str) {
     if w.skills.find(id) is .Some(s) { w.touch("skilllist:${s.workspace}") }
 }
 
-priv fn World.skill_named(w: World, workspace: str, name: str) -> Option<Skill> {
+pub fn World.skill_in_scope(w: World, t: Thread, s: Skill) -> bool {
+    if !s.proposed.is_empty() { return false }
+    if s.workspace == t.workspace { return true }
+    if s.workspace != LIBRARY_ALL { return false }
+    if w.skill_named(t.workspace, s.name) is .Some(local) { return !local.proposed.is_empty() }
+    true
+}
+
+pub fn World.skill_named(w: World, workspace: str, name: str) -> Option<Skill> {
     let found: Option<Skill> = .None
     w.skills.rows.for_each({ _, s => if s.workspace == workspace && s.name == name { found = .Some(s.clone()) } })
     found
@@ -146,7 +154,7 @@ priv fn first_words(text: str) -> str {
 }
 
 /// Checks the files of a skill and keeps them. `s` has everything else.
-priv fn World.keep_skill(mut w: World, move s: Skill, files: Vec<wire.SkillFile>) -> Result<str, str> needs { Change } {
+pub fn World.keep_skill(mut w: World, move s: Skill, files: Vec<wire.SkillFile>) -> Result<str, str> needs { Change } {
     if files.len() > wire.SKILL_FILES { return .Err("A skill has at most ${wire.SKILL_FILES} files.") }
     let size: u64 = 0
     let main = ""
@@ -178,14 +186,17 @@ priv fn World.keep_skill(mut w: World, move s: Skill, files: Vec<wire.SkillFile>
     s.hash = sha256(std.json.encode(out))
     s.updated = now()
     let id = s.id.clone()
+    let before = w.skill_snapshot(id)
     w.skill_files.put(SkillFiles { id: id.clone(), files: out })
     w.skills.put(move s)
+    w.skill_edition(id, before)
     w.touch_skill(id)
     .Ok(id)
 }
 
 pub fn World.drop_skill(mut w: World, id: str) needs { Change } {
     let .Some(s) = w.skills.rows.get_cloned(id) else { return }
+    if s.proposed.is_empty() { let _ = w.record_edit(s.workspace, "skill", id, s.name, w.skill_snapshot(id), "") }
     w.skills.drop(id)
     w.skill_files.drop(id)
     w.touch("skilllist:${s.workspace}")
@@ -194,6 +205,7 @@ pub fn World.drop_skill(mut w: World, id: str) needs { Change } {
 
 pub fn World.accept_skill(mut w: World, id: str) needs { Change } {
     let _ = w.skills.edit(id, { mut s => s.proposed = "" })
+    w.skill_edition(id, "")
     w.touch_skill(id)
 }
 
@@ -378,6 +390,7 @@ pub fn World.skills_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     let .Some(s) = w.skills.rows.get_cloned(id) else { return .Missing }
     if s.workspace != q.workspace { return .Missing }
+    let before = w.skill_snapshot(id)
     match q.at(3) {
         "switch" => { let _ = w.skills.edit(id, { mut x => x.off = !x.off }) }
         "remove" => {
@@ -431,6 +444,7 @@ pub fn World.skills_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         _ => return .Missing
     }
+    if q.at(3) == "switch" || q.at(3) == "reach" { w.skill_edition(id, before) }
     w.touch_skill(id)
     .Done
 }

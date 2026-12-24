@@ -302,6 +302,7 @@ pub fn World.may_hear(w: World, user: str, topic: str) -> bool {
     match kind {
         // These belong to one person.
         "screen" | "mine" | "browse" | "reach" => return id == sha256(user)
+        "library" => return id == sha256(user) && w.is_owner(user)
         "devices" | "look" | "notice" | "sessions" | "apps" | "keys" | "keylist" | "joins" => return id == person_key(user)
         "orders" => return false
         "details" => if split_part(rest).1 != person_key(user) { return false }

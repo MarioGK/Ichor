@@ -202,6 +202,8 @@ pub enum AgentTask {
     /// The models that an address like OpenAI names. The answer is `Vec<str>`.
     EndpointModels { endpoint: Endpoint },
     ScanSessions { root: str = "" },
+    Library { source: str },
+    TidyMerge { branch: str, expected: str },
     /// Conversations from Claude Code and Codex outside Ichor. See `chats.blood`.
     Chats { work: ChatWork },
     /// An owner-requested health check only. Speech and credentials stay out of this request.

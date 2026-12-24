@@ -59,6 +59,7 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
             "project_create" | "project_clone" | "project_update" | "project_delete" => rights.contains("git.write") && w.personal_tool(turn, by.thread)
             "ask_for_link" | "list_linked_ichors" => w.policy.links_enabled()
             "manage_mcp_server" | "propose_mcp_server" => !w.policy.denies("mcpGateway")
+            "agent_library" => full && w.personal_tool(turn, by.thread)
             "read_look" | "set_look" | "arrange_rows" => w.personal_tool(turn, by.thread) && (name == "read_look" || full)
             _ => true
         }

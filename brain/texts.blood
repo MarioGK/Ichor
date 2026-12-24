@@ -211,7 +211,7 @@ pub fn World.branch_prompt(w: World, workspace: str, project: str, task: str) ->
 // --- What came back ---
 
 /// The answer without a code block around it.
-priv fn bare_text(text: str) -> str {
+pub fn bare_text(text: str) -> str {
     let t = text.trim().clone()
     if !t.starts_with("```") || !t.ends_with("```") || t.len() < 7 { return t }
     let from = t.find("\n") ?? return t

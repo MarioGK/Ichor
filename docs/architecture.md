@@ -274,7 +274,11 @@ machines with the mark of this Ichor. See [install/agent37.md](../install/agent3
 
 ## Memory reviews
 
-A tidy-up is a conversation of the bot on its own branch `tidy/<date>`, without Ichor's tools. After its turn the brain asks for the changes since the branch began and keeps them as a review. Each file can be accepted, edited or rejected. When every file is decided, the branch is merged into the one of the bot. Undo is a revert commit. Rejecting puts the file back as it was when the branch began, so what the bot has written since then stays.
+Settings → Routines has Tidy up and Improve for each bot. They have independent local times and switches. Their changes appear as short chat entries with Undo.
+
+Orca's tidy-up takes a bounded slice of owner conversations, checks a draft or numbered edits against the original memory, and limits how much can disappear. Ichor uses its existing isolated Git branch and a worker to verify the patch before merging it. An automatic tidy-up can change Markdown under `memory/` only. The worker checks the exact patch again and requires a nonempty index of at most 200 lines. Undo reverts the merge. The separate preview on the Memory reviews page still allows per-file decisions.
+
+Improve collects completed owner requests, results, failed checks and repeated attempts since the last successful pass. A model on the bot server proposes changes with evidence IDs. A skill requires three distinct work cases. A fresh worker turn gets the procedure and one real request without its earlier answer. Only an exact match with that answer can install the skill. This deliberately rejects results that need unavailable context or have many valid wordings. An owner edit invalidates a stale undo. An undone automatic change blocks relearning that target.
 
 ## Rooms
 

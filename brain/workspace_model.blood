@@ -42,6 +42,7 @@ pub fn World.save_workspace_model(mut w: World, q: Req) -> Reply needs { Change 
     let problem = w.set_god_pick(q.workspace, q.field("model").trim(), q.field("effort"))
     if !problem.is_empty() { return .Wrong { form: "workspace-model", message: problem } }
     let own = Whose.Workspace(q.workspace.clone())
+    if words != w.model_rules(q.workspace) { w.set_pref(own, "models.rules.owner", "yes") }
     w.set_pref(own, "models.rules", words)
     w.set_pref(own, "god.purpose", purpose)
     w.set_pref(own, "god.instructions", instructions)

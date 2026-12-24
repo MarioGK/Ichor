@@ -5,6 +5,10 @@ namespace brain
 pub fn World.system_for(w: World, t: Thread) -> str needs { std.sys.Clock } {
     let parts: Vec<str> = []
     for p in [w.bot_system(t), w.mission_system(t), w.room_system(t), w.child_system(t), w.project_words(t), w.triage_system(t), w.goal_system(t)] { if !p.is_empty() { parts.push(p.clone()) } }
+    if !w.at_board(t) {
+        let guidance = w.library_words(t.workspace)
+        if !guidance.is_empty() { parts.push(guidance) }
+    }
     std.text.join(parts, "\n\n")
 }
 
@@ -101,6 +105,7 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     if part.starts_with("project-tool:") { w.project_initialized(part, answer); return }
     if part.starts_with("worktree-tool:") { w.worktree_answer(part, answer); return }
     w.reviews_answer(part, answer)
+    if part.starts_with("improve:") { w.improve_answer(part, answer) }
     if part.starts_with("hostlog:") { w.touch("host:${part[8..part.len()]}") }
     if part.starts_with("came:") { w.piece_came(part, answer) }
     if part.starts_with("unpacked:") { w.unpacked_over(part, answer) }

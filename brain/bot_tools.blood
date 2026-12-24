@@ -100,7 +100,7 @@ pub fn World.bot_tools(w: World, by: Caller) -> Vec<str> {
     [
         CreateAgent.entry(), ChangeAgent.entry(), ListAgents.entry(), StartThread.entry(), StartMission.entry(), SteerQuest.entry(), MessageThread.entry(),
         ReadThread.entry(), StopThread.entry(), SettleThread.entry(), SearchThreads.entry(), ChangeYourself.entry(),
-        McpWorkspace.entry(), ModelRules.entry(), McpReadSkill.entry(), McpSaveSkill.entry(), McpBotRule.entry(),
+        McpWorkspace.entry(), ModelRules.entry(), McpReadSkill.entry(), McpSaveSkill.entry(), McpBotRule.entry(), LibraryTool.entry(),
     ]
 }
 
@@ -111,6 +111,7 @@ pub fn World.use_bot_tool(mut w: World, by: Caller, name: str, args: str) -> Res
     if name == "model_rules" { return w.use_model_rules(by, read_args<ModelRules>(args)?) }
     if name == "read_skill" { return w.mcp_read_skill(by, read_args<McpReadSkill>(args)?) }
     if name == "save_skill" { return w.mcp_save_skill(by, read_args<McpSaveSkill>(args)?) }
+    if name == "agent_library" { return w.library_tool(by, read_args<LibraryTool>(args)?) }
     if name == "add_bot_rule" { return w.mcp_rule(by, read_args<McpBotRule>(args)?) }
     match name {
         "create_agent" => w.create_agent(by, read_args<CreateAgent>(args)?)

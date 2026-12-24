@@ -46,6 +46,7 @@ pub fn World.use_model_rules(mut w: World, by: Caller, a: ModelRules) -> Result<
     if after.len() > MODEL_RULE_SIZE { return .Err("Shorten the instructions to 8,000 bytes.") }
     if after == before { return .Ok("The instructions are unchanged.") }
     w.set_pref(.Workspace(t.workspace.clone()), "models.rules", after)
+    w.set_pref(.Workspace(t.workspace.clone()), "models.rules.owner", "yes")
     let changed = "Which model for what changed.\nBefore: ${if before.is_empty() { "Automatic" } else { before.clone() }}\nNow: ${if after.is_empty() { "Automatic" } else { after.clone() }}"
     w.tell_thread(t.id, changed)
     .Ok(changed)

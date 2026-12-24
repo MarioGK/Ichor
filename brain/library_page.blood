@@ -1,0 +1,147 @@
+namespace brain
+
+priv fn library_scope(q: Req) -> str { if q.asked("scope") == "all" || q.field("scope") == "all" { LIBRARY_ALL.clone() } else { q.workspace.clone() } }
+priv fn library_url(space: str) -> str { if space == LIBRARY_ALL { "/settings/instructions?scope=all" } else { "/settings/instructions?scope=workspace" } }
+priv fn library_key(q: Req, space: str) -> str { "${sha256(q.user)}:$space" }
+
+pub fn World.library_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let space = library_scope(q)
+    let all = space == LIBRARY_ALL
+    let key = library_key(q, space)
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    settings_frame(mut h, "Instructions")
+    if !w.is_owner(q.user) { kit.say(mut h, "muted", "Only the owner can manage the agent library.") }
+    else {
+        kit.div(mut h, "line")
+        kit.elem(mut h, "h2", [("class", "grow")], if all { "All workspaces" } else { "This workspace" })
+        kit.button(mut h, "library.scope", if all { "This workspace" } else { "All workspaces" }, "", .Plain, .Go(library_url(if all { q.workspace.clone() } else { LIBRARY_ALL.clone() })))
+        kit.end(mut h)
+        kit.say(mut h, "muted", "Agents read both sets of instructions alongside AGENTS.md and CLAUDE.md. A workspace skill or server takes precedence over a shared one with the same name.")
+        let words = w.pref(.Workspace(space.clone()), "library.instructions")
+        kit.form_open(mut h, "library", "/settings/instructions/save")
+        hidden(mut h, "scope", if all { "all" } else { "workspace" })
+        hidden(mut h, "was", sha256(words))
+        kit.input(mut h, "library", kit.Field { name: "text", label: "Instructions · Markdown", kind: "area", value: words, hint: "8 KiB per scope. Keep detailed procedures in skills." })
+        kit.form_end(mut h, "library", "Save instructions")
+        let learned = w.learned_words(space)
+        if !learned.is_empty() { kit.elem(mut h, "h3", [], "Lessons"); kit.elem(mut h, "pre", [], learned) }
+        let guidance = w.model_rules(space)
+        if !guidance.is_empty() { kit.elem(mut h, "h3", [], "Which model for what"); kit.elem(mut h, "pre", [], guidance) }
+        kit.elem(mut h, "h3", [], "Import from a folder or Git")
+        let hosts = w.worker_choices()
+        if hosts.is_empty() { kit.say(mut h, "muted", "Connect a worker to read a folder or repository.") } else {
+            kit.form_open(mut h, "library-scan", "/settings/instructions/scan")
+            hidden(mut h, "scope", if all { "all" } else { "workspace" })
+            server_field(mut h, "library-scan.host", hosts, "")
+            kit.input(mut h, "library-scan", kit.Field { name: "source", label: "Worker folder or HTTPS Git address", value: "", required: true, hint: "Review each item before copying it into Ichor. Ichor keeps its own copy." })
+            kit.form_end(mut h, "library-scan", "Preview")
+            h.safe(w.library_preview(key))
+        }
+        kit.elem(mut h, "h3", [], "Skills and MCP servers")
+        let choices: Vec<(str, str)> = [("skill", "New skill"), ("server", "New MCP server")]
+        let edit = q.asked("edit")
+        let name = ""
+        let text = ""
+        let chosen = "skill"
+        for s in w.skills.rows.values() {
+            if s.workspace != space || !s.proposed.is_empty() { continue }
+            kit.button(mut h, "library.edit", "Skill · ${s.name} · ${s.count} files", "edit", .Item, .Go("${library_url(space)}&edit=${s.id}"))
+            if s.id == edit {
+                name = s.name.clone()
+                for f in w.files_of(s.id) { if f.path == "SKILL.md" { text = w.without_keys(skill_text(f) ?? "") } }
+            }
+        }
+        for c in w.connections.rows.values() {
+            if c.workspace != space || !c.project.is_empty() || server_snapshot(c).is_empty() { continue }
+            kit.button(mut h, "library.edit", "Server · ${c.name}", "edit", .Item, .Go("${library_url(space)}&edit=${c.id}"))
+            if c.id == edit { name = c.name.clone(); chosen = "server"; text = w.without_keys(server_json(server_draft(c))) }
+        }
+        kit.form_open(mut h, "library-entry", "/settings/instructions/entry")
+        hidden(mut h, "scope", if all { "all" } else { "workspace" })
+        if name.is_empty() { select(mut h, "library-entry.kind", "kind", "Kind", choices, chosen) }
+        else { hidden(mut h, "kind", chosen); hidden(mut h, "id", edit); hidden(mut h, "was", sha256(text)) }
+        kit.input(mut h, "library-entry", kit.Field { name: "name", label: "Name", value: name.clone(), required: true })
+        kit.input(mut h, "library-entry", kit.Field { name: "text", label: "SKILL.md or mcpServers JSON", value: text, kind: "code", required: true, hint: "For servers, use vault references. For skills, include a name and description in the header." })
+        kit.form_end(mut h, "library-entry", if name.is_empty() { "Add" } else { "Save changes" })
+        if !name.is_empty() { kit.button(mut h, "library.remove", "Remove $name", "trash", .Ghost, .Post("/settings/instructions/remove/$edit/${if all { "all" } else { "workspace" }}")) }
+        kit.elem(mut h, "h3", [], "History")
+        let history: Vec<Edition> = []
+        w.editions.rows.for_each({ id, e => if e.workspace == space {
+            // History can include many copies of a whole folder. Only the selected undo loads its old files.
+            history.push(Edition { id: id.clone(), workspace: space.clone(), name: e.name.clone(), target: e.target.clone(), kind: e.kind.clone(), before: if e.before.is_empty() { "" } else { "changed" }, after: e.after.clone(), undone: e.undone, at: e.at })
+        } })
+        history.sort_by({ a, b => b.at.cmp(a.at) })
+        let current: Map<str, str> = Map.new()
+        for e in history {
+            kit.div(mut h, "line")
+            let verb = if e.undone { "Undone" } else if e.before.is_empty() { "Added" } else if e.after == sha256("") { "Removed" } else { "Changed" }
+            kit.elem(mut h, "span", [("class", "grow")], "$verb ${e.name} · ${ago(e.at, now())}")
+            if !current.contains(e.target) { current.insert(e.target.clone(), sha256(w.library_current(e))) }
+            if !e.undone && current.get_cloned(e.target) == .Some(e.after.clone()) { kit.button(mut h, "library.undo", "Undo", "undo", .Ghost, .Post("/settings/instructions/undo/${e.id}")) }
+            kit.end(mut h)
+        }
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    Page { title: "Instructions", on: ["library:$key"], main: h.finish() }
+}
+
+pub fn World.library_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if !w.is_owner(q.user) { return .Missing }
+    let space = if q.at(4) == "all" { LIBRARY_ALL.clone() } else { library_scope(q) }
+    let id = q.at(3)
+    let key = library_key(q, space)
+    match q.at(2) {
+        "routine" | "run" => return w.care_action(q)
+        "save" => {
+            if sha256(w.pref(.Workspace(space.clone()), "library.instructions")) != q.field("was") { return .Say("Instructions changed. Open the page again.") }
+            if w.library_instruction(space, "library.instructions", q.field("text")) is .Err(why) { return .Wrong { form: "library", message: why } }
+        }
+        "entry" => {
+            let a = LibraryTool { action: "save", kind: q.field("kind"), name: q.field("name").trim(), text: q.field("text") }
+            if a.kind != "skill" && a.kind != "server" { return .Missing }
+            let found = if a.kind == "skill" { match w.skill_named(space, a.name) { .Some(s) => s.id.clone(), .None => "" } } else { match w.connection_named(space, a.name) { .Some(c) => c.id.clone(), .None => "" } }
+            if found != q.field("id") { return .Say("Name already taken or changed. Reopen this entry.") }
+            if !found.is_empty() {
+                let read = LibraryTool { action: "read", kind: a.kind.clone(), name: a.name.clone() }
+                if sha256(w.library_entry(space, read, []).ok() ?? "") != q.field("was") { return .Say("This entry changed. Reopen it first.") }
+            }
+            if w.library_entry(space, a, []) is .Err(why) { return .Wrong { form: "library-entry", message: why } }
+        }
+        "remove" => {
+            if w.skills.find(id) is .Some(s) && s.workspace == space && s.proposed.is_empty() { w.drop_skill(id) }
+            else if w.connections.find(id) is .Some(c) && c.workspace == space && !server_snapshot(c).is_empty() { w.drop_connection(id) }
+            else { return .Missing }
+        }
+        "undo" | "back" => {
+            let .Some(e) = w.editions.rows.get_cloned(id) else { return .Missing }
+            if e.workspace != q.workspace && e.workspace != LIBRARY_ALL { return .Missing }
+            if w.undo_edition(e) is .Err(why) { return .Say(why) }
+            return if q.at(2) == "back" { .Done } else { .Go(library_url(e.workspace)) }
+        }
+        "scan" => {
+            let host = q.field("host")
+            let source = q.field("source").trim()
+            if !w.worker_choices().any({ x => x.0 == host }) || !w.online(host) { return .Say("Choose a connected worker.") }
+            if w.without_keys(source) != source || source.contains("@") { return .Say("Use a source without credentials.") }
+            if w.looks_for("library:$key") { return .Say("Reading this folder already.") }
+            w.seen.insert("library:$key", Answer {})
+            w.look(host, .Packs, .Agent(.Library { source }), "library:$key")
+            w.touch("library:$key")
+            return .Done
+        }
+        "copy" => {
+            let .Some(a) = w.seen.get_cloned("library:$key") else { return .Missing }
+            if a.at + 900_000 < now() || q.at(5) != sha256(a.text) { return .Say("Preview changed or expired. Preview the folder again.") }
+            let .Some(f) = w.imports(a).get_cloned(std.num.parse_u64(id) ?? 9999) else { return .Missing }
+            let why = w.import_problem(space, f)
+            if !why.is_empty() { return .Say(why) }
+            let text = if f.kind == "instructions" { "${w.pref(.Workspace(space.clone()), "library.instructions")}\n\n${f.text}" } else { f.text.clone() }
+            if w.library_entry(space, LibraryTool { action: "save", kind: f.kind.clone(), name: f.name.clone(), text }, f.files) is .Err(why) { return .Say(why) }
+        }
+        _ => return .Missing
+    }
+    .Go(library_url(space))
+}

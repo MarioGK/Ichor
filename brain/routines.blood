@@ -451,6 +451,7 @@ pub fn World.draw_routinelist(w: World, workspace: str) -> http.SafeHtml needs {
     let h = http.HtmlBuf.new()
     let at = now()
     kit.open(mut h, "div", [("id", "routinelist"), ("class", "stack")])
+    w.care_controls(mut h, workspace)
     if !w.routines.rows.values().any({ r => r.workspace == workspace }) {
         kit.empty(mut h, "No routines yet", "At the chosen time Ichor sends your instructions to a thread. Open any past run to see the work.")
         schedule_examples(mut h)

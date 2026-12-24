@@ -456,7 +456,7 @@ pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) n
         kit.close(mut h, "article")
         return
     }
-    if i.kind == .Notice && i.author == .Ichor && !i.from.starts_with("br_") && i.text.len() < 200 && !i.text.contains("\n") {
+    if i.kind == .Notice && i.author == .Ichor && !i.from.starts_with("br_") && !i.turn.starts_with("care-") && i.text.len() < 200 && !i.text.contains("\n") {
         // What happened to the thread between two messages, with a link to where it leads.
         kit.open(mut h, "article", [("class", "note"), ("id", dom_id(i.id))])
         kit.open(mut h, "div", [("class", "thread-mark"), ("role", "separator")])
@@ -473,7 +473,7 @@ pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) n
         attrs.append_move([("data-author", person_key(i.from)), ("data-at", "${i.at}")])
     }
     kit.open(mut h, "article", attrs)
-    if w.draw_routine_message(mut h, i) || w.draw_rule_note(mut h, i) {
+    if w.draw_routine_message(mut h, i) || w.draw_rule_note(mut h, i) || w.draw_care_note(mut h, i) {
         kit.close(mut h, "article")
         return
     }

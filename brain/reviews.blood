@@ -1,5 +1,4 @@
-/// The nightly tidy-up of a bot's memory and the reviews of what it changed. The work happens on a branch, so the bot
-/// goes on with its old memory until a person decides.
+/// Automatic tidy-ups and optional previews use isolated branches and the same reversible merge history.
 namespace brain
 
 priv const TIDY: str = "Tidy your memory now. You are on your own branch, and a person reviews every change before it counts.\n\n1. Merge duplicates.\n2. Remove what is proven wrong. Move what is outdated, but may be asked for again, into memory/archive/<topic>.md. No turn loads the archive.\n3. Move details out of the index into topic files and keep the index short: at most 200 lines, because the rest of it reaches no turn.\n\nChange only memory files. Do not invent facts. In your last message, list each change in one line and say why. If nothing needs to change, say so and change nothing."
@@ -38,13 +37,13 @@ priv fn World.tidy_blocked(w: World, b: Bot) -> str needs { std.sys.Clock } {
 }
 
 /// Makes the branch. The turn starts when the agent has made it.
-pub fn World.start_tidy(mut w: World, bot: str) -> Result<str, str> needs { Change } {
+pub fn World.start_tidy(mut w: World, bot: str, automatic: bool = false) -> Result<str, str> needs { Change } {
     let .Some(b) = w.bots.rows.get_cloned(bot) else { return .Err("There is no God like that.") }
     let blocked = w.tidy_blocked(b)
     if !blocked.is_empty() { return .Err(blocked) }
     w.tidy_leader_notes(bot)
     let at = now()
-    let date = w.date_in(w.own_zone(b.workspace), at)
+    let date = "${if automatic { "auto-" } else { "" }}${w.date_in(w.own_zone(b.workspace), at)}"
     // Forks share the repository, so a name counts for all bots, also while its branch is still being made.
     let taken: Set<str> = Set.new()
     w.threads.rows.for_each({ _, t => if is_tidy(t) { let _ = taken.insert(t.branch.clone()) } })
@@ -58,6 +57,7 @@ pub fn World.start_tidy(mut w: World, bot: str) -> Result<str, str> needs { Chan
     }
     let _ = w.seen.remove("rvstart:$bot")
     // It stays untidy until the branch exists, so that a lost order costs one night and not the whole tidy-up.
+    if automatic { w.set_pref(.Workspace(b.workspace.clone()), "care.$bot.tidy.since", "${b.tidied}") }
     let _ = w.bots.edit(bot, { mut x => x.tidied = at })
     w.look(b.host, place(b, b.branch), .Branch { name: branch.clone() }, "rvbranch:$bot:$branch")
     w.touch("reviewlist")
@@ -68,13 +68,7 @@ pub fn World.start_tidy(mut w: World, bot: str) -> Result<str, str> needs { Chan
 pub fn World.tick_tidy(mut w: World) needs { Change } {
     w.find_unread_tidy()
     let at = now()
-    let ids: Vec<str> = []
-    for workspace in w.workspace_ids() {
-    let .Some(due) = w.next_run("0 ${w.setting_in(workspace).tidy_hour} * * *", w.own_zone(workspace), at - 21_600_000) else { continue }
-    if due > at { continue }
-    for b in w.bots.rows.values() { if b.workspace == workspace && !b.archived && !b.paused && b.untidy && b.tidied < due { ids.push(b.id.clone()) } }
-    }
-    for id in ids { let _ = w.start_tidy(id) }
+    w.tick_improve(at)
 }
 
 /// After a turn: a bot has something new, or a tidy-up is ready to be compared.
@@ -85,6 +79,7 @@ pub fn World.reviews_after_turn(mut w: World, thread: str, turn: str) needs { Ch
     // A tidy-up that did not finish is tried again in another night.
     if !is_tidy(t) || x.state != .Finished {
         let _ = w.bots.edit(t.bot, { mut b => b.untidy = true })
+        if !is_tidy(t) { w.mark_improve(t.bot, x.ended) }
         return
     }
     w.compare(t)
@@ -162,6 +157,7 @@ pub fn World.reviews_answer(mut w: World, part: str, answer: Answer) needs { Cha
             })
             w.touch_review(id)
             w.drop_folder(r.thread)
+            if r.branch.starts_with("tidy/auto-") { w.care_note(r.bot, r.id, "Tidied memory · ${short(one_line(w.without_keys(r.reason)), 160)}") }
         }
         "rvundo" => {
             if !answer.error.is_empty() { return w.note_review(id, "Undo did not work. ${merge_problem(answer.error)}") }
@@ -171,6 +167,7 @@ pub fn World.reviews_answer(mut w: World, part: str, answer: Answer) needs { Cha
                 x.note = ""
             })
             w.touch_review(id)
+            if w.bots.find(r.bot) is .Some(b) { w.touch("turns:${b.main}") }
         }
         "rvreject" => w.on_reject(r, path, answer)
         "rvedit" => w.touch_review(id)
@@ -219,7 +216,12 @@ priv fn World.on_branch(mut w: World, bot: str, branch: str, answer: Answer) nee
     let _ = w.threads.edit(thread, { mut x => x.branch = branch.clone() })
     let _ = w.bots.edit(bot, { mut x => x.untidy = false })
     let long = if b.index_left > 0 { "\n\nThe index is too long now: its last ${b.index_left} lines reach no turn. Shorten it first." } else { "" }
-    w.say(thread, .Ichor, "", "$TIDY$long", [])
+    let prompt = if branch.starts_with("tidy/auto-") {
+        let context = b.clone()
+        context.tidied = std.num.parse_u64(w.pref(.Workspace(b.workspace.clone()), "care.$bot.tidy.since")) ?? 0
+        w.tidy_prompt(context)
+    } else { TIDY.clone() }
+    w.say(thread, .Ichor, "", "$prompt$long", [])
     w.touch("reviewlist")
 }
 
@@ -250,6 +252,9 @@ priv fn World.on_diff(mut w: World, thread: str, answer: Answer) needs { Change 
                 w.touch("reviewlist")
             }
         }
+    } else if t.branch.starts_with("tidy/auto-") && !w.safe_tidy(c) {
+        w.note_in(thread, "Skipped: this change was too broad, unsafe or outside memory.")
+        w.drop_folder(thread)
     } else { w.keep_review(b, t, mine ?? Review { id: new_id("re"), at: now() }, c.patch) }
     if t.turn.is_empty() { let _ = w.threads.edit(thread, { mut x => x.settled = true }) }
     w.touch("side")
@@ -265,12 +270,12 @@ priv fn World.keep_review(mut w: World, b: Bot, t: Thread, old: Review, patch: s
     }
     let r = Review {
         id: old.id.clone(), bot: b.id.clone(), branch: t.branch.clone(), title: "Memory tidy-up, ${w.date_in(w.own_zone(b.workspace), t.created)}",
-        reason: w.last_words(t.id), thread: t.id.clone(), patch: patch.clone(), rejected: old.rejected.clone(), base: b.branch.clone(),
+        reason: w.without_keys(w.last_words(t.id)), thread: t.id.clone(), patch: patch.clone(), rejected: old.rejected.clone(), base: b.branch.clone(),
         at: old.at, accepted,
     }
     w.reviews.put(r.clone())
     w.touch_review(r.id)
-    if all_accepted(r) { w.merge_review(r, b) } else if old.thread.is_empty() { w.activity_review(r.id) }
+    if r.branch.starts_with("tidy/auto-") || all_accepted(r) { w.merge_review(r, b) } else if old.thread.is_empty() { w.activity_review(r.id) }
 }
 
 /// Whether every change that is left was accepted.
@@ -282,7 +287,8 @@ priv fn all_accepted(r: Review) -> bool {
 }
 
 priv fn World.merge_review(mut w: World, r: Review, b: Bot) needs { Change } {
-    w.look(b.host, place(b, r.base), .Merge { branch: r.branch.clone() }, "rvmerge:${r.id}")
+    let what: wire.Question = if r.branch.starts_with("tidy/auto-") { .Agent(.TidyMerge { branch: r.branch.clone(), expected: sha256(r.patch) }) } else { .Merge { branch: r.branch.clone() } }
+    w.look(b.host, place(b, r.base), what, "rvmerge:${r.id}")
     w.touch_review(r.id)
 }
 
@@ -401,7 +407,7 @@ pub fn World.draw_reviewlist(w: World, workspace: str) -> http.SafeHtml needs { 
     let done: Vec<Review> = []
     for r in w.reviews.rows.values() { if w.reviewed_in(r.bot) != workspace { continue }; if r.state == .Open { open.push(r.clone()) } else { done.push(r.clone()) } }
     if open.is_empty() {
-        kit.empty(mut h, "Nothing to review", "After a tidy-up, the changes to a God's memory wait here for your decision.")
+        kit.empty(mut h, "Nothing to review", "Automatic tidy-ups appear in chat with Undo. You can also preview a tidy-up here.")
     } else {
         kit.div(mut h, "list")
         for r in open { w.review_row(mut h, r, at) }
@@ -525,7 +531,7 @@ pub fn World.reviews_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     if !bots.is_empty() {
         kit.open(mut h, "form", [("class", "line tidy"), ("data-on:submit__prevent", "@post('/reviews/tidy', {contentType: 'form'})")])
         select(mut h, "reviews.bot", "bot", "God", bots, "")
-        kit.button(mut h, "reviews.tidy", "Tidy now", "brain", .Plain, .Submit)
+        kit.button(mut h, "reviews.tidy", "Preview tidy-up", "brain", .Plain, .Submit)
         kit.close(mut h, "form")
     }
     h.safe(w.draw_reviewlist(q.workspace))

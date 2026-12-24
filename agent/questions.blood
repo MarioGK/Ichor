@@ -25,6 +25,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     if what is .Compose { kind, url, key, model, prompt } { return ask_service(kind, url, key, model, prompt)? }
     if what is .Agent(.EndpointModels { endpoint }) { return std.json.encode(endpoint_models(setup, endpoint)?) }
     if what is .Agent(.ScanSessions { root }) { return std.json.encode(scan_sessions(setup, root)) }
+    if what is .Agent(.Library { source }) { return scan_library(setup, source)? }
     if what is .Agent(.ImportSessions { root, projects, already }) { return std.json.encode(import_sessions(setup, root, projects, already)) }
     if what is .Skill { url, branch, folder } && !url.is_empty() { return fetch_skill(setup, url, branch, folder)? }
     if what is .Models { .. } && place is .Project { .. } {
@@ -141,6 +142,20 @@ priv fn about_git(setup: Setup, f: Folder, what: wire.Question) -> str needs { s
         .Agent(.Switch { branch }) => {
             check_branch(branch)?
             let _ = git(setup, f.path, ["switch", "--quiet", "--no-guess", branch.clone()])?
+            head(setup, f.path)?
+        }
+        .Agent(.TidyMerge { branch, expected }) => {
+            check_branch(branch)?
+            let tip = git(setup, f.path, ["rev-parse", "refs/heads/$branch"])?.trim()
+            check_commit(tip)?
+            let c = wire.Changes { branch: branch.clone() }
+            diff_of(setup, f.path, ["HEAD...$tip"], "", mut c)?
+            if digest(c.patch) != expected || c.patch.len() >= TEXT_LIMIT || !git_ok(setup, f.path, ["diff", "--quiet", "HEAD"]) { fail Refused { text: "Memory changed during tidy-up." } }
+            let index = git(setup, f.path, ["show", "$tip:memory/INDEX.md"])?.trim()
+            if index.is_empty() || index.split("\n").len() > 200 { fail Refused { text: "The index must contain 1 to 200 lines." } }
+            let _ = git(setup, f.path, ["merge", "--quiet", "--no-ff", "--no-edit", tip]) catch {
+                e => { let _ = git_ok(setup, f.path, ["merge", "--abort"]); fail e }
+            }
             head(setup, f.path)?
         }
         .Merge { branch } => {

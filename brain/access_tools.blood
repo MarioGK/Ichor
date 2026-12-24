@@ -4,6 +4,7 @@ namespace brain
 
 pub fn tool_right(name: str) -> Option<str> {
     match name {
+        "agent_library" => .Some(EVERYTHING.clone())
         "t3_widget_list" => .Some("threads.read")
         "t3_widget_set" | "t3_widget_delete" => .Some("threads.write")
         "read_board" => .Some("threads.read")

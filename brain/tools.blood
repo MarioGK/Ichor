@@ -205,6 +205,7 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
             else {
                 let board: Vec<str> = [ReadBoard.entry(), EditBoard.entry(), PostQuest.entry(), SteerQuest.entry(), ReviewQuest.entry(), ListBots.entry(), AskBot.entry(), ListAgents.entry(), CreateAgent.entry()]
                 board.push(ModelRules.entry())
+                board.push(LibraryTool.entry())
                 if w.quest_request(by) is .Some(i) && i.author == .Bot && i.way == "bot-command" { board.push(StartMission.entry()) }
                 mcp_short_list(w.allowed_tools(by, board))
             }

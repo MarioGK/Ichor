@@ -1,12 +1,21 @@
 # Tools and skills
 
-MCP servers are at Settings, Tools. Skills are at Settings, Skills. Both belong to a workspace, and nothing has to be set
-up on a worker.
+**Settings → Instructions** holds the owner's library. Choose **This workspace** or **All workspaces** before editing
+or importing. A worker reads a folder or an HTTPS Git repository for the preview. Import copies the selected files into
+Ichor. The source can then disappear. A skill over 200 files or 2 MB is refused as a whole. MCP secrets belong in the
+vault; use references in imported configuration. Restoring a server definition does not restore a deleted credential.
+
+**History** lists changes and offers Undo when the entry still has that version. **Settings → Tools** and
+**Settings → Skills** have the detailed workspace controls. The `agent_library` bot tool can read and save Markdown,
+skills and MCP definitions during an owner's unrestricted turn.
 
 ## Who gets what
 
 Something is for everybody in the workspace, or for nobody, and exceptions name a bot, an agent or a project. The nearest
 rule wins: agent, then bot, then project, then the default. A change counts from the next turn on.
+Workspace definitions shadow shared names. Agents get the two sets of Markdown alongside repository guidance. Each
+Markdown field holds up to 8 KiB. Improve keeps a separate list of up to eight distinct lessons of 180 bytes each and
+leaves owner text intact. Longer procedures belong in skills, whose full text is read only when needed.
 
 In **Settings → Tools**, choose **Defined in** to give a project its own server. It replaces the workspace server of
 the same name in that project. In a conversation, **Tools and skills** shows the source, the saved setting and the

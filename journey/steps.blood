@@ -44,7 +44,7 @@ pub fn all_parts() -> Vec<str> {
         "permanswers",
         "permprivate",
         "permothers",
-        "mcp",
+        "mcp", "improve",
         "providers",
         "clis",
         "turns",
@@ -461,6 +461,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "permothers" => {
             b.feature("Questions of the other providers")
             let done = try permission_others_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "improve" => {
+            b.feature("Agent library")
+            let done = try improve_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "mcp" => {

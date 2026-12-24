@@ -47,7 +47,8 @@ pub fn mcp_name(name: str) -> bool {
 
 /// A definition in the project shadows the workspace one even when turned off.
 pub fn World.mcp_in_scope(w: World, t: Thread, c: Connection) -> bool {
-    if !c.proposed.is_empty() || t.workspace != c.workspace { return false }
+    if !c.proposed.is_empty() || (t.workspace != c.workspace && c.workspace != LIBRARY_ALL) { return false }
+    if c.workspace == LIBRARY_ALL && w.connection_named(t.workspace, c.name) is .Some(local) && local.proposed.is_empty() { return false }
     if !c.project.is_empty() { return c.project == t.project }
     if !t.project.is_empty() {
         if w.connection_named(t.workspace, c.name, t.project) is .Some(other) { return !other.proposed.is_empty() }
@@ -97,7 +98,7 @@ pub fn World.mcp_thread_dialog(w: World, mut h: http.HtmlBuf, t: Thread) {
         w.mcp_thread_line(mut h, t, c.id, c.name, "Server · ${w.mcp_scope_text(c)}", !c.off && reaches(t, c.workspace, c.wide, c.rules))
     }
     for s in w.skills.rows.values() {
-        if s.workspace != t.workspace || !s.proposed.is_empty() { continue }
+        if !w.skill_in_scope(t, s) { continue }
         if w.mcp_disabled(t, "skill", t.host).contains(s.name) { kit.say(mut h, "muted", "${s.name} · Hidden on this machine or in this project"); continue }
         w.mcp_thread_line(mut h, t, s.id, s.name, "Skill · Workspace", !s.off && reaches(t, s.workspace, s.wide, s.rules))
     }
@@ -112,7 +113,7 @@ pub fn World.mcp_thread_act(mut w: World, t: Thread, q: Req) -> Reply needs { Ch
         if !w.mcp_in_scope(t, c) || !q.can("accounts.manage") { return .Missing }
         let _ = w.connecting.sessions.remove("$id/${t.id}")
     } else if w.skills.find(id) is .Some(s) {
-        if s.workspace != t.workspace || !s.proposed.is_empty() || !q.can("settings.write") { return .Missing }
+        if !w.skill_in_scope(t, s) || !q.can("settings.write") { return .Missing }
     } else { return .Missing }
     w.set_pref(.Thread(t.id.clone()), "mcp.enable.$id", if mode == "reset" { "" } else { mode })
     w.touch("head:${t.id}")

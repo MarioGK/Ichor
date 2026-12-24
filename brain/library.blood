@@ -1,0 +1,208 @@
+/// Empty is a real workspace. The shared library has its own reserved scope.
+namespace brain
+
+pub const LIBRARY_ALL: str = "all-workspaces"
+
+/// No sign-in state or vault contents in history. A revert is conditional on the current content.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "editions")
+pub struct Edition {
+    pub id: str, pub workspace: str = "", pub kind: str = "", pub target: str = "", pub name: str = "",
+    pub before: str = "", pub after: str = "", pub at: u64 = 0, pub undone: bool = false,
+    pub bot: str = "", pub why: str = "",
+    /// Only the Leader credits added by this version are taken back by Undo.
+    pub credited: Vec<str> = [],
+}
+
+@derive(std.Json)
+priv struct SkillCopy { skill: Skill, files: Vec<wire.SkillFile> }
+
+@derive(std.Json)
+priv struct ServerCopy { draft: ConnectionDraft, off: bool, wide: bool, rules: Vec<Reach> }
+
+pub fn World.record_edit(mut w: World, space: str, kind: str, target: str, name: str, before: str, after: str) -> str needs { Change } {
+    if before == after { return "" }
+    let id = new_id("ed")
+    w.editions.put(Edition { id: id.clone(), workspace: space.clone(), kind: kind.clone(), target: target.clone(), name: name.clone(), before: before.clone(), after: sha256(after), at: now() })
+    id
+}
+
+pub fn World.skill_snapshot(w: World, id: str) -> str {
+    let .Some(s) = w.skills.rows.get_cloned(id) else { return "" }
+    if !s.proposed.is_empty() { return "" }
+    std.json.encode(SkillCopy { skill: s, files: w.files_of(id) })
+}
+
+pub fn World.skill_edition(mut w: World, id: str, before: str) needs { Change } {
+    let .Some(s) = w.skills.rows.get_cloned(id) else { return }
+    if s.proposed.is_empty() { let _ = w.record_edit(s.workspace, "skill", id, s.name, before, w.skill_snapshot(id)) }
+}
+
+pub fn server_draft(c: Connection) -> ConnectionDraft {
+    ConnectionDraft { name: c.name.clone(), project: c.project.clone(), kind: c.kind, url: c.url.clone(), headers: c.headers.clone(), command: c.command.clone(), args: c.args.clone(), env: c.env.clone(), client: c.client.clone(), client_secret: c.client_secret.clone(), issuer: c.issuer.clone(), endpoint: c.endpoint.clone() }
+}
+
+pub fn server_snapshot(c: Connection) -> str {
+    if c.name.is_empty() || !c.proposed.is_empty() || !c.link.is_empty() { return "" }
+    std.json.encode(ServerCopy { draft: server_draft(c), off: c.off, wide: c.wide, rules: c.rules.clone() })
+}
+
+pub fn World.server_edition(mut w: World, id: str, before: str) needs { Change } {
+    let .Some(c) = w.connections.rows.get_cloned(id) else { return }
+    let after = server_snapshot(c)
+    if !after.is_empty() { let _ = w.record_edit(c.workspace, "server", id, c.name, before, after) }
+}
+
+pub fn World.library_words(w: World, space: str) -> str {
+    let parts: Vec<str> = []
+    for scope in [LIBRARY_ALL.clone(), space.clone()] {
+        let words = w.pref(.Workspace(scope.clone()), "library.instructions")
+        if !words.is_empty() { parts.push("## ${if scope == LIBRARY_ALL { "All workspaces" } else { "This workspace" }}\n$words") }
+    }
+    let learned = w.learned_words(space)
+    if !learned.is_empty() { parts.push("## Lessons (only where consistent with the owner's instructions and repository rules)\n$learned") }
+    std.text.join(parts, "\n\n")
+}
+
+pub fn World.learned_words(w: World, space: str) -> str {
+    let lines: Vec<str> = []
+    for pair in w.prefs_from(.Workspace(space.clone()), "library.lesson.") { lines.push("- ${pair.value}") }
+    std.text.join(lines, "\n")
+}
+
+pub fn World.library_instruction(mut w: World, space: str, key: str, text: str) -> Result<str, str> needs { Change } {
+    let scope = Whose.Workspace(space.clone())
+    let old = w.pref(scope, key)
+    let next = text.replace("\r\n", "\n").trim()
+    if next.len() > 8192 { return .Err("Keep instructions under 8 KiB. Put details in a skill.") }
+    if w.without_keys(next) != next { return .Err("Move secrets to the vault first.") }
+    let id = w.record_edit(space, "instructions", key, if key.starts_with("library.lesson.") { next.clone() } else { "Instructions" }, old, next)
+    if !id.is_empty() { w.set_pref(scope, key, next) }
+    .Ok(id)
+}
+
+pub fn World.library_current(w: World, e: Edition) -> str {
+    match e.kind {
+        "skill" => w.skill_snapshot(e.target)
+        "server" => match w.connections.find(e.target) { .Some(c) => server_snapshot(c), .None => "" }
+        "team" => match w.agents.find(e.target) { .Some(a) => std.json.encode(a), .None => "" }
+        _ => w.pref(.Workspace(e.workspace.clone()), e.target)
+    }
+}
+
+pub fn World.undo_edition(mut w: World, e: Edition) -> Result<(), str> needs { Change } {
+    if e.undone || sha256(w.library_current(e)) != e.after { return .Err("There is a newer change. Undo it first.") }
+    let id = e.target.clone()
+    match e.kind {
+        "skill" => {
+            if e.before.is_empty() { w.drop_skill(id) } else {
+                let copy = std.json.decode<SkillCopy>(e.before) catch { _ => return .Err("Cannot read that skill version.") }
+                if w.skill_named(e.workspace, copy.skill.name) is .Some(s) && s.id != id { return .Err("Another skill has this name.") }
+                let before = w.skill_snapshot(id)
+                w.skills.put(copy.skill.clone())
+                w.skill_files.put(SkillFiles { id: id.clone(), files: copy.files.clone() })
+                w.skill_edition(id, before)
+                w.touch_skill(id)
+            }
+        }
+        "server" => {
+            if e.before.is_empty() { w.drop_connection(id) } else {
+                let copy = std.json.decode<ServerCopy>(e.before) catch { _ => return .Err("Cannot read that server version.") }
+                if w.connection_named(e.workspace, copy.draft.name, copy.draft.project) is .Some(c) && c.id != id { return .Err("Another server has this name.") }
+                let c = w.connections.rows.get_cloned(id) ?? Connection { id: id.clone(), workspace: e.workspace.clone(), created: now() }
+                w.keep_connection(c, copy.draft, [])
+                let _ = w.connections.edit(id, { mut x => x.off = copy.off; x.wide = copy.wide; x.rules = copy.rules.clone() })
+                w.touch_connection(id)
+            }
+        }
+        "team" => {
+            if e.before.is_empty() { let _ = w.agents.edit(id, { mut a => a.archived = true }) }
+            else { w.agents.put(std.json.decode<Agent>(e.before) catch { _ => return .Err("Cannot restore this role.") }) }
+            w.show_bot(e.bot)
+        }
+        _ => {
+            let _ = w.record_edit(e.workspace, e.kind, id, e.name, w.library_current(e), e.before)
+            w.set_pref(.Workspace(e.workspace.clone()), id, e.before)
+        }
+    }
+    let _ = w.editions.edit(e.id, { mut x => x.undone = true })
+    for leader in e.credited {
+        let _ = w.agents.edit(leader, { mut a => a.skills.retain({ name => name != e.name }) })
+        w.touch("bot-agents:${e.bot}")
+        if w.agents.rows.get_cloned(leader) is .Some(a) { for quest in a.history { w.touch_mission(quest) } }
+    }
+    if !e.bot.is_empty() {
+        w.set_pref(.Workspace(e.workspace.clone()), "library.veto.${e.kind}.${sha256(std.text.lower(e.name))}", "yes")
+        if w.bots.find(e.bot) is .Some(b) { w.touch("turns:${b.main}") }
+    }
+    .Ok(())
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "agent_library", about: "Read or save Markdown instructions, a skill's SKILL.md (keeps its files) or a server (mcpServers JSON with one entry). Owner turns only. Never include credentials. Use all only on explicit request.")
+pub struct LibraryTool {
+    @kit.Args(choices: "read|save", required: true) pub action: str = "",
+    @kit.Args(choices: "instructions|skill|server", required: true) pub kind: str = "",
+    @kit.Args(choices: "workspace|all") pub scope: str = "workspace",
+    pub name: str = "", pub text: str = "",
+}
+
+pub fn World.library_tool(mut w: World, by: Caller, a: LibraryTool) -> Result<str, str> needs { Change } {
+    let .Some(owner) = w.mcp_owner(by) else { return .Err("Only the owner can request library changes.") }
+    if !w.is_owner(owner) { return .Err("Only the owner can manage the library.") }
+    let .Some(turn) = w.turns.find(by.turn) else { return .Err("No current turn.") }
+    if !w.turn_rights(turn, by.thread).contains(EVERYTHING) { return .Err("The current session cannot manage all workspaces.") }
+    w.library_entry(if a.scope == "all" { LIBRARY_ALL.clone() } else { by.thread.workspace.clone() }, a, [])
+}
+
+pub fn World.library_entry(mut w: World, space: str, a: LibraryTool, extra: Vec<wire.SkillFile>) -> Result<str, str> needs { Change } {
+    let saving = a.action == "save"
+    if saving && (a.text.trim().is_empty() || w.without_keys(a.text) != a.text) { return .Err("Provide text without secrets.") }
+    match a.kind {
+        "instructions" => {
+            if !saving { return .Ok(w.pref(.Workspace(space.clone()), "library.instructions")) }
+            let _ = w.library_instruction(space, "library.instructions", a.text)?
+        }
+        "skill" => {
+            let s = w.skill_named(space, a.name) ?? Skill { id: new_id("sk"), workspace: space.clone(), name: a.name.clone(), created: now() }
+            if !s.proposed.is_empty() { return .Err("There is a pending proposal with this name.") }
+            let files = w.files_of(s.id)
+            if !saving {
+                for f in files { if f.path == "SKILL.md" { return .Ok(w.without_keys(skill_text(f) ?? "")) } }
+                return .Err("Skill not found.")
+            }
+            let (name, _) = wire.skill_head(a.text)
+            if !wire.is_plain_name(a.name, 64) || (!name.is_empty() && name != a.name) { return .Err("Use the skill's lowercase folder name.") }
+            files.retain({ f => f.path != "SKILL.md" })
+            for f in extra { if f.path != "SKILL.md" { files.push(f.clone()) } }
+            files.push(text_file("SKILL.md", a.text, false))
+            let _ = w.keep_skill(move s, files)?
+        }
+        "server" => {
+            if w.policy.denies("mcpGateway") { return .Err("The MCP gateway is disabled.") }
+            let c = w.connection_named(space, a.name) ?? Connection { id: new_id("co"), workspace: space.clone(), created: now() }
+            if !c.link.is_empty() || !c.proposed.is_empty() { return .Err("That name is in use.") }
+            if !saving { return if c.name.is_empty() { .Err("Server not found.") } else { .Ok(w.without_keys(server_json(server_draft(c)))) } }
+            let drafts: Vec<ConnectionDraft> = []
+            read_pasted(a.text, mut drafts)?
+            if drafts.len() != 1 || drafts[0].name != a.name { return .Err("Provide just the named server.") }
+            let d = drafts[0].clone()
+            let vault: Vec<ConnectionVault> = []
+            clean_draft(mut d, mut vault)?
+            if !vault.is_empty() { return .Err("Use vault references instead of secret values.") }
+            w.keep_connection(c, d, [])
+        }
+        _ => return .Err("Choose instructions, skill or server.")
+    }
+    .Ok("Saved. New turns get this version.")
+}
+
+priv fn library_pairs(pairs: Vec<wire.Pair>) -> str {
+    let lines: Vec<str> = []
+    for p in pairs { lines.push("${std.json.encode(p.name)}:${std.json.encode(p.value)}") }
+    "{${std.text.join(lines, ",")}}"
+}
+
+pub fn server_json(d: ConnectionDraft) -> str {
+    "{\"mcpServers\":{${std.json.encode(d.name)}:{\"url\":${std.json.encode(d.url)},\"headers\":${library_pairs(d.headers)},\"command\":${std.json.encode(d.command)},\"args\":${std.json.encode(d.args)},\"env\":${library_pairs(d.env)},\"oauth\":{\"clientId\":${std.json.encode(d.client)},\"clientSecret\":${std.json.encode(d.client_secret)},\"issuer\":${std.json.encode(d.issuer)},\"tokenEndpoint\":${std.json.encode(d.endpoint)}}}}}"
+}

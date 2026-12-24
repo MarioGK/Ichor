@@ -42,6 +42,7 @@ pub fn World.keep_tavern(mut w: World, move p: TavernPost) needs { Change } {
         w.touch("mtime:$mission")
     }
     w.touch("tavern:${workspace_key(p.workspace)}")
+    w.improve_tavern_post(p)
     w.task_events.put(TaskEvent { id: p.id.clone(), mission, sequence, at: p.at, kind: "tavern", by: p.by.clone(), text: p.text.clone(), tavern: .Some(move p) })
 }
 

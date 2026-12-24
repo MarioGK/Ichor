@@ -422,6 +422,11 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /settings/audit", "audit.read")
         rule("GET /export/audit", "audit.read")
         rule("GET /settings/backups", EVERYTHING)
+        rule("GET /settings/instructions", EVERYTHING)
+        rule("POST /settings/instructions/save|entry|scan", EVERYTHING, "Managed the agent library")
+        rule("POST /settings/instructions/undo|back/*", EVERYTHING, "Undid a library change")
+        rule("POST /settings/instructions/copy/*/*/*", EVERYTHING, "Imported a library entry")
+        rule("POST /settings/instructions/remove|routine|run/*/*", EVERYTHING, "Changed the library or its routines")
         rule("GET /settings/storage", EVERYTHING)
         rule("GET /settings/service/*", EVERYTHING)
         rule("GET /settings/background/*", EVERYTHING)
@@ -1035,7 +1040,7 @@ priv fn topic_right(kind: str) -> str {
     match kind {
         "host" | "joins" => "servers.manage"
         "screen" | "shell" => "terminals.read"
-        "backups" => EVERYTHING
+        "backups" | "library" => EVERYTHING
         "flows" | "flow-run" => "diagnostics.read"
         "mine" | "devices" | "look" | "notice" | "keys" | "keylist" | "voice" => OWN
         "browse" => "settings.write"
