@@ -1,0 +1,165 @@
+/// A pull request as work for an agent: a question about it, what has to be fixed, and its branch in the folder of a thread.
+/// What people wrote at the forge is quoted and marked, because it comes from strangers.
+namespace brain
+
+/// Findings in one message, and letters of each.
+priv const FINDINGS: u64 = 40
+priv const FINDING_WORDS: u64 = 1200
+
+/// The words with which every message about a pull request begins.
+priv fn pull_words_for_agent(x: Pull) -> str { "pull request #${x.number} of ${x.repo}: \"${short(one_line(x.title), 200)}\"\n${x.url}\nIts branch is `${x.head}`${if x.head_repo.is_empty() { "" } else { " in ${x.head_repo}" }}, and it goes into `${x.base}`." }
+
+/// `/pulls/work/<word>/ask`, `fix`, `one` and `checkout`. Each one opens a thread with a draft that nobody has sent yet.
+pub fn World.pull_work(mut w: World, q: Req) -> Reply needs { Change } {
+    let .Some(at) = w.pull_of_word(q.at(2)) else { return .Missing }
+    let .Some(s) = w.pull_seen(q.workspace, at) else { return .Say("Load the pull request first.") }
+    if s.heard < 2 { return .Say("Load the pull request first.") }
+    let x = s.pull.clone()
+    let thread = q.field("thread")
+    if !thread.is_empty() { match w.threads.find(thread) { .Some(t) => if t.workspace != q.workspace { return .Missing }, .None => return .Missing } }
+    let draft = match q.at(3) {
+        "ask" => {
+            if q.field("text").trim().is_empty() { return .Wrong { form: "pull-ask", message: "Write a question first." } }
+            "${q.field("text").trim()}\n\nThis is about ${pull_words_for_agent(x)}\n${how_to_read(x)}"
+        }
+        "fix" => fix_words(s)
+        "one" => {
+            let words = ""
+            for t in s.time.threads { if t.id == q.asked("thread") { words = thread_words(t) } }
+            if words.is_empty() { return .Missing }
+            "Look at this comment on ${pull_words_for_agent(x)}\n${how_to_read(x)}\n\n${outside(words)}"
+        }
+        "checkout" => {
+            let .Some(p) = w.project_of_pull(q.workspace, at) else { return .Missing }
+            return w.pull_checkout(q, x, p, thread)
+        }
+        _ => return .Missing
+    }
+    .Go(w.pull_draft(q, at, thread, draft, "#${x.number} ${x.title}"))
+}
+
+priv fn how_to_read(x: Pull) -> str { "Get it with: `${checkout_command(x)}`" }
+
+/// Puts a draft into a thread, or makes one for it. What was in the draft before stays above.
+priv fn World.pull_draft(mut w: World, q: Req, at: PullRef, thread: str, draft: str, title: str) -> str needs { Change } {
+    let id = thread.clone()
+    if id.is_empty() {
+        let project = match w.project_of_pull(q.workspace, at) { .Some(p) => p.id.clone(), .None => "" }
+        id = w.create_thread(NewThread { title: short(one_line(title), 80), workspace: q.workspace.clone(), project })
+    }
+    let _ = w.threads.edit(id, { mut t => t.draft = if t.draft.trim().is_empty() { draft.clone() } else { "${t.draft}\n\n$draft" } })
+    "/t/$id"
+}
+
+priv fn thread_words(t: PullThread) -> str {
+    let out = "${t.path}, line ${t.line}${if t.old { " of the old version" } else { "" }}\n"
+    if !t.hunk.is_empty() {
+        let lines = t.hunk.split("\n")
+        let from = if lines.len() > 8 { lines.len() - 8 } else { 0 }
+        out.push("${fenced_text(std.text.join(lines.slice(from, lines.len()), "\n"))}\n")
+    }
+    for n in t.notes { out.push("${person_link(n.author)}: ${short(n.text.trim(), FINDING_WORDS)}\n") }
+    out
+}
+
+/// Failed checks, open conversations and a conflict, as a task.
+priv fn fix_words(s: PullSeen) -> str {
+    let x = s.pull.clone()
+    let found: Vec<str> = []
+    if x.fit == .Conflicts { found.push("The branch has conflicts with `${x.base}`. Merge `${x.base}` into it and solve them.") }
+    for c in s.checks { if c.status == "failure" || c.status == "cancelled" { found.push("The check \"${short(one_line(c.name), 200)}\" ended with ${c.status}.${if c.about.is_empty() { "" } else { " ${short(one_line(c.about), 300)}" }}${if c.url.is_empty() { "" } else { " ${c.url}" }}") } }
+    for n in s.time.notes { if n.kind == "review" && n.verdict == "changes" && !n.text.trim().is_empty() { found.push("${person_link(n.author)} asked for changes: ${short(n.text.trim(), FINDING_WORDS)}") } }
+    for t in s.time.threads { if !t.resolved && !t.notes.is_empty() { found.push(thread_words(t)) } }
+    let left = if found.len() > FINDINGS { found.len() - FINDINGS } else { 0 }
+    found.truncate(FINDINGS)
+    let head = "Fix what is open in ${pull_words_for_agent(x)}\n${how_to_read(x)}\nCheck first whether each point is right, change only what it needs, and push to the same branch."
+    if found.is_empty() { return "$head\n\nNoe found no failed check, no open conversation and no conflict. Look at the pull request yourself first." }
+    "$head\n\n${outside(std.text.join(found, "\n\n"))}${if left > 0 { "\n\n$left more points were left out." } else { "" }}"
+}
+
+// --- Checking out ---
+
+/// Brings the branch into the folder of a thread. A new thread gets a folder of its own, and its setup runs there.
+priv fn World.pull_checkout(mut w: World, q: Req, x: Pull, p: Project, thread: str) -> Reply needs { Change } {
+    let id = thread.clone()
+    let fresh = id.is_empty()
+    if fresh { id = w.create_thread(NewThread { title: short("#${x.number} ${one_line(x.title)}", 80), workspace: q.workspace.clone(), project: p.id.clone() }) }
+    let .Some(t) = w.threads.rows.get_cloned(id) else { return .Missing }
+    if t.project != p.id { return .Wrong { form: "pull-checkout", message: "This thread belongs to another project." } }
+    if t.state == .Running { return .Wrong { form: "pull-checkout", message: "A model works in this thread. Wait until it has finished." } }
+    let host = if t.host.is_empty() { w.pick_host(t) ?? return .Wrong { form: "pull-checkout", message: "No server can take this right now. Look at Servers." } } else { t.host.clone() }
+    if !w.online(host) { return .Wrong { form: "pull-checkout", message: "The server of this thread is not connected." } }
+    let branch = if t.branch.is_empty() { "noe/$id" } else { t.branch.clone() }
+    let _ = w.threads.edit(id, { mut y =>
+        y.host = host.clone()
+        y.branch = branch.clone()
+    })
+    // Its setup runs with the files of the pull request, before the first turn.
+    if fresh { w.set_pref(.Thread(id.clone()), "move.setup", "1") }
+    w.set_pref(.Thread(id.clone()), "pulls.at", x.at().path())
+    let now_t = w.threads.rows.get_cloned(id) ?? t
+    w.say_notice(id, "Checking out pull request #${x.number}, `${x.head}`.")
+    w.look(host, w.place_of(now_t, branch), .Run { command: checkout_script(x, fresh), seconds: 300 }, "pull-checkout:$id")
+    .Go("/t/$id")
+}
+
+/// Keeps everything that is not committed and every commit that is nowhere else. Then it says so instead.
+priv fn checkout_script(x: Pull, fresh: bool) -> str {
+    let local = if x.head_repo.is_empty() { x.head.clone() } else { "pull-${x.number}" }
+    let name = quoted_word(local)
+    """
+    set -e
+    git fetch --quiet origin "+refs/pull/${x.number}/head:refs/remotes/origin/pull/${x.number}"
+    to=refs/remotes/origin/pull/${x.number}
+    if [ -n "$$(git status --porcelain)" ]; then echo "KEPT files that are not committed"; exit 0; fi
+    old=$$(git rev-parse --verify --quiet refs/heads/$name || true)
+    if [ -n "$$old" ] && ! git merge-base --is-ancestor "$$old" "$$to"; then
+        git switch --quiet $name 2>/dev/null || true
+        echo "KEPT commits that were not pushed"; exit 0
+    fi
+    here=$$(git symbolic-ref --quiet --short HEAD || true)
+    if [ "$$here" = $name ]; then git merge --quiet --ff-only "$$to"
+    elif [ -z "$$old" ]; then git switch --quiet --no-track -c $name "$$to"
+    elif git switch --quiet $name 2>/dev/null; then git merge --quiet --ff-only "$$to"
+    else git switch --quiet --detach "$$to"; echo "DETACHED"; fi
+    echo "AT $$(git rev-parse HEAD) $$(git symbolic-ref --quiet --short HEAD || true)"
+    """
+}
+
+/// A word for a shell. Names of branches come from strangers.
+priv fn quoted_word(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+/// The server has checked it out, or says why not.
+pub fn World.pull_checked_out(mut w: World, part: str, answer: Answer) needs { Change } {
+    let id = part[14..part.len()].clone()
+    let _ = w.seen.remove(part)
+    if !w.threads.has(id) { return }
+    let why = answer.error.clone()
+    let ran = std.json.decode<wire.Ran>(answer.text) ?? wire.Ran { exit: 1, output: "" }
+    if why.is_empty() && ran.exit != 0 { why = short(ran.output.trim(), 600) }
+    if !why.is_empty() {
+        w.say_notice(id, "The pull request could not be checked out. $why")
+        return
+    }
+    let words = ran.output.trim()
+    if words.contains("KEPT") {
+        let rest: str = words[(words.find("KEPT") ?? 0) + 5..words.len()].clone()
+        let what = rest.split("\n")[0].clone()
+        w.say_notice(id, "The folder does not have the newest commit, because it has $what. Commit and push them, or remove them, and check out again.")
+        return
+    }
+    let line = ""
+    for l in words.split("\n") { if l.starts_with("AT ") { line = l[3..l.len()].clone() } }
+    let parts = line.split(" ")
+    let branch = parts.get_cloned(1) ?? ""
+    if !branch.is_empty() { let _ = w.threads.edit(id, { mut t => t.branch = branch.clone() }) }
+    w.say_notice(id, "The folder has the newest commit ${short(parts[0], 10)}${if branch.is_empty() { ". Its branch is open in another thread, so this one has no branch" } else { " on the branch `$branch`" }}.")
+    // The setup of the project runs now, and not only when somebody writes the first message.
+    if w.pref(.Thread(id.clone()), "move.setup") == "1" { if w.threads.rows.get_cloned(id) is .Some(t) { if w.projects.rows.get_cloned(t.project) is .Some(p) { let _ = w.run_setup(t, p) } } }
+    w.touch("head:$id")
+}
+
+/// An entry of Noe in a thread, without a turn.
+priv fn World.say_notice(mut w: World, thread: str, text: str) needs { Change } {
+    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: new_id("tu"), n: w.next_n(thread), author: .Noe, kind: .Notice, text: text.clone(), at: now() })
+}

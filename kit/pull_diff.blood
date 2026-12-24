@@ -140,3 +140,120 @@ priv fn way_back(steps: Vec<Vec<u64>>, mid: u64, n: u64, m: u64, last: u64) -> V
     out.reverse()
     out
 }
+
+// --- Drawing ---
+
+/// One file of a pull request. `slots` has HTML that stands below a line, by `old:12` or `new:12`.
+pub struct PullLines {
+    /// In front of the id of each line.
+    pub id: str,
+    pub control: str = "",
+    /// Its end says the language.
+    pub path: str = "",
+    pub patch: str,
+    /// Lines that differ only in their spaces count as equal.
+    pub no_space: bool = false,
+    pub slots: Map<str, http.SafeHtml> = Map.new(),
+}
+
+/// The lines of a file with their numbers. The same elements serve both views, as in `patch`.
+pub fn pull_lines(mut h: http.HtmlBuf, p: PullLines) {
+    let files = read_patch("--- a\n+++ b\n${p.patch}")
+    let .Some(f) = files.get_view(0) else { return }
+    div(mut h, "hunks pr-lines")
+    let left = MAX_LINES
+    for k in 0..f.hunks.len() {
+        if left == 0 { break }
+        let .Some(hunk) = f.hunks.get_view(k) else { continue }
+        say(mut h, "hunk", hunk.head.clone())
+        let paint = paint_of(p.path, hunk)
+        let at: u64 = 0
+        while at < hunk.lines.len() && left > 0 {
+            let same = sign_at(hunk.lines, at) == ' '
+            let mid = at
+            let to = at
+            if same {
+                while mid < hunk.lines.len() && sign_at(hunk.lines, mid) == ' ' { mid += 1 }
+                to = mid
+            } else {
+                while mid < hunk.lines.len() && sign_at(hunk.lines, mid) == '-' { mid += 1 }
+                to = mid
+                while to < hunk.lines.len() && sign_at(hunk.lines, to) == '+' { to += 1 }
+            }
+            left -= std.num.min(to - at, left)
+            // With an equal number of lines on both sides, those that differ only in spaces are no change.
+            let quiet = p.no_space && !same && mid - at == to - mid && only_spaces(hunk.lines, at, mid)
+            h.raw(if same || quiet { "<div class=\"chg same\"><div class=\"olds\">" } else { "<div class=\"chg\"><div class=\"olds\">" })
+            for i in at..mid {
+                pull_line(mut h, p, hunk.lines, i, if same { to } else { mid + (i - at) }, to, "old", quiet, paint.old)
+                if !quiet && !same { slot(mut h, p, hunk.lines, i, "old") }
+            }
+            h.raw("</div><div class=\"news\">")
+            for i in (if same { at } else { mid })..to {
+                let other = if same { to } else if at + (i - mid) < mid { at + (i - mid) } else { to }
+                pull_line(mut h, p, hunk.lines, i, other, to, "new", quiet, paint.new)
+                slot(mut h, p, hunk.lines, i, "new")
+                // A comment on the old side of a line that stayed has its place here too.
+                if same { slot(mut h, p, hunk.lines, i, "old") }
+            }
+            h.raw("</div></div>")
+            at = to
+        }
+    }
+    if f.total > MAX_LINES { say(mut h, "diff-note", "${f.total - MAX_LINES} more lines are not shown.") }
+    end(mut h)
+}
+
+priv fn pull_line(mut h: http.HtmlBuf, p: PullLines, lines: Vec<DiffLine>, i: u64, other: u64, to: u64, side: str, quiet: bool, paint: Vec<Vec<syntax.Span>>) {
+    if quiet {
+        let .Some(l) = lines.get_view(i) else { return }
+        let plain = DiffLine { sign: ' ', old: l.old, new: l.new, text: l.text.clone() }
+        pair_line(mut h, [plain], 0, 1, 0, p.id, side, p.control, [paint.get_cloned(i) ?? []])
+        return
+    }
+    pair_line(mut h, lines, i, other, to, p.id, side, p.control, paint)
+}
+
+priv fn slot(mut h: http.HtmlBuf, p: PullLines, lines: Vec<DiffLine>, i: u64, side: str) {
+    let .Some(l) = lines.get_view(i) else { return }
+    let number = if side == "old" { l.old } else { l.new }
+    if p.slots.get_view("$side:$number") is .Some(html) { h.safe(html) }
+}
+
+priv fn only_spaces(lines: Vec<DiffLine>, at: u64, mid: u64) -> bool {
+    for i in at..mid {
+        let .Some(a) = lines.get_view(i) else { return false }
+        let .Some(b) = lines.get_view(mid + (i - at)) else { return false }
+        if bare(a.text) != bare(b.text) { return false }
+    }
+    true
+}
+
+priv fn bare(text: str) -> str { text.replace(" ", "").replace("\t", "") }
+
+/// The last lines of a hunk, for a conversation outside of the code.
+pub fn patch_part(mut h: http.HtmlBuf, path: str, hunk: str, most: u64) {
+    let files = read_patch("--- a\n+++ b\n$hunk")
+    let .Some(f) = files.get_view(0) else { return }
+    let n = f.hunks.len()
+    if n == 0 { return }
+    let .Some(last) = f.hunks.get_view(n - 1) else { return }
+    let paint = paint_of(path, last)
+    div(mut h, "patch plain pr-part")
+    div(mut h, "hunks")
+    let from = if last.lines.len() > most { last.lines.len() - most } else { 0 }
+    for i in from..last.lines.len() { pair_line(mut h, last.lines, i, last.lines.len(), 0, "", "new", "", paint.new) }
+    end(mut h)
+    end(mut h)
+}
+
+/// The text of a line of a patch, or nothing when the patch does not show it.
+pub fn line_of_patch(patch: str, old: bool, number: u64) -> Option<str> {
+    for f in read_patch("--- a\n+++ b\n$patch") {
+        for i in 0..f.hunks.len() {
+            let .Some(k) = f.hunks.get_view(i) else { continue }
+            for j in 0..k.lines.len() { if k.lines.get_view(j) is .Some(l) { if (if old { l.old } else { l.new }) == number && !(old && l.sign == '+') && !(!old && l.sign == '-') { return .Some(l.text.clone()) } } }
+        }
+    }
+    .None
+}

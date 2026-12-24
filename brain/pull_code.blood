@@ -1,0 +1,332 @@
+/// The changes of a pull request, the comments that a person writes on their lines, and the review that sends them. Drafts
+/// stay in Noe until then, see `pull_desks.blood`.
+namespace brain
+
+/// Files that are drawn at once. More come while the page scrolls.
+priv const CODE_FILES: u64 = 20
+/// A larger file begins folded.
+priv const CODE_LARGE: u64 = 400
+/// Ticks in one change.
+priv const VIEWED_MOST: u64 = 500
+
+/// What a person chose for this tab.
+priv const CODE_CHOICES: [(str, str); 4] = [("split", "Side by side"), ("wrap", "Wrap lines"), ("space", "Hide changes of spaces"), ("tests", "Hide tests")]
+
+priv fn World.code_choice(w: World, user: str, name: str) -> bool { w.pref(.Person(user.clone()), "pulls.code.$name") == "1" }
+
+/// Whether a person has looked at a file, and whether it changed since then.
+@derive(Copy, std.Eq)
+pub enum Viewed { No, Yes, Changed }
+
+pub fn World.viewed_state(w: World, s: PullSeen, d: PullDesk, f: PullFile) -> Viewed {
+    if forge_traits(s.kind).viewed && !s.open {
+        for v in s.viewed { if v.0 == f.path { return if v.1 { .Changed } else { .Yes } } }
+        return .No
+    }
+    for v in d.viewed { if v.path == f.path { return if v.mark == f.mark { .Yes } else { .Changed } } }
+    .No
+}
+
+/// The first letters of the id of a commit.
+pub fn sha_word(sha: str, most: u64) -> str { sha[0..std.num.min(most, sha.len())].clone() }
+
+pub fn file_anchor(path: str) -> str { "f-${sha256(path)[0..12]}" }
+
+pub fn World.pull_code(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen) needs { std.sys.Clock } {
+    let desk = w.desk(l.user, l.workspace, l.at)
+    let x = s.pull.clone()
+    let d = s.diffs.get_cloned(l.commit)
+    kit.div(mut h, "pr-code-bar")
+    kit.open(mut h, "form", [("action", l.page()), ("class", "pr-commits")])
+    hidden(mut h, "tab", "code")
+    let commits: Vec<(str, str)> = [("", if s.time.commits.len() == 1 { "The only commit" } else { "All ${s.time.commits.len()} commits" })]
+    for c in s.time.commits { commits.push((c.sha.clone(), "${sha_word(c.sha, 7)} ${short(c.title, 60)}")) }
+    kit.open(mut h, "select", [("name", "commit"), ("data-c", "pull.commits"), ("aria-label", "Changes of"), ("class", "quiet"), ("data-on:change", "el.form.requestSubmit()")])
+    for c in commits {
+        let a: Vec<(str, str)> = [("value", c.0.clone())]
+        if c.0 == l.commit { a.push(("selected", "")) }
+        kit.elem(mut h, "option", a, c.1)
+    }
+    kit.close(mut h, "select")
+    kit.close(mut h, "form")
+    kit.open(mut h, "input", [("type", "search"), ("data-c", "pull.find"), ("placeholder", "Find in the changes"), ("aria-label", "Find in the changes"), ("data-more", pull_more_url(l, 3000)), ("data-ignore-morph", "")])
+    h.raw("<span id=\"pull-hits\" class=\"muted small\" data-ignore-morph></span><span class=\"grow\"></span>")
+    kit.button(mut h, "pull.view", "View", "eye", .Ghost, .Show("pull-code-view"))
+    if l.commit.is_empty() && (x.rights.judge || x.rights.comment) {
+        kit.button(mut h, "pull.review", if desk.notes.is_empty() { "Review" } else { "Review · ${desk.notes.len()}" }, "check", .Main, .Show("pull-review-box"))
+    }
+    kit.end(mut h)
+    kit.menu(mut h, "pull-code-view")
+    for c in CODE_CHOICES {
+        kit.button(mut h, "pull.code-${c.0}", c.1, if w.code_choice(l.user, c.0) { "check" } else { "minus/slate" }, .Item, .Post("/pulls/desk/${l.word()}/code/${c.0}"))
+    }
+    h.raw("<hr>")
+    kit.button(mut h, "pull.fold", "Fold all files", "layers/slate", .Item, .Here("document.querySelectorAll('.pr-file').forEach(f => f.open = false)"))
+    kit.button(mut h, "pull.unfold", "Open all files", "layers/slate", .Item, .Here("document.querySelectorAll('.pr-file').forEach(f => f.open = true)"))
+    kit.end(mut h)
+    let .Some(diff) = d else {
+        kit.say(mut h, "muted", "Asking for the changes…")
+        return
+    }
+    if !diff.error.is_empty() { pull_trouble(mut h, l.at.host, diff.error, false) }
+    let hide_tests = w.code_choice(l.user, "tests")
+    let files = diff.files.filter { f => !hide_tests || file_kind(f.path) != "tests" }
+    if files.is_empty() && diff.error.is_empty() { kit.empty(mut h, "No changes", "There is nothing to compare here.") }
+    let states: Vec<Viewed> = []
+    let done: u64 = 0
+    for f in files {
+        let v = w.viewed_state(s, desk, f)
+        if v == .Yes { done += 1 }
+        states.push(v)
+    }
+    let ticks = l.commit.is_empty()
+    kit.div(mut h, "pr-code-info small muted")
+    kit.elem(mut h, "span", [("id", "pull-files-count")], "${if files.len() == 1 { "1 file" } else { "${files.len()} files" }}${if diff.more.is_empty() { "" } else { " and more" }}")
+    if hide_tests && files.len() < diff.files.len() { kit.elem(mut h, "span", [], "${diff.files.len() - files.len()} tests are hidden") }
+    if ticks && !files.is_empty() {
+        kit.elem(mut h, "span", [("id", "pull-viewed-count")], "$done of ${files.len()} viewed")
+        kit.button(mut h, "pull.view-all", if done == files.len() { "Mark all as not viewed" } else { "Mark all as viewed" }, "", .Ghost, .Post("${l.act("viewed")}?all=1&on=${if done == files.len() { "" } else { "1" }}"))
+    }
+    kit.end(mut h)
+    kit.div(mut h, "pr-code-body")
+    file_tree(mut h, files, states)
+    let class = "pr-files patch"
+    if w.code_choice(l.user, "split") { class.push(" split") }
+    if w.code_choice(l.user, "wrap") { class.push(" wrap-lines") }
+    kit.open(mut h, "div", [("class", class), ("id", "pull-files"), ("data-word", l.word()), ("data-may", if ticks && x.rights.comment { "1" } else { "" }), ("data-range", if forge_traits(s.kind).range { "1" } else { "" })])
+    let topic = l.topic("code")
+    let limit = std.num.max(CODE_FILES, match w.forging.open.get_view(topic) { .Some(o) => o.limit, .None => 0 })
+    let time = now()
+    for i in 0..std.num.min(limit, files.len()) { w.pull_code_file(mut h, l, s, desk, files[i], states[i], time) }
+    if files.len() > limit || !diff.more.is_empty() {
+        let next = limit + CODE_FILES
+        kit.elem(mut h, "div", [("class", "muted small pr-more"), ("id", "pull-more-$next"), ("data-on-intersect__once", "@post('${pull_more_url(l, next)}')")], "Loading more files…")
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    if ticks { w.review_box(mut h, l, s, desk) }
+}
+
+priv fn pull_more_url(l: PullLook, limit: u64) -> str { "/pulls/see/${l.word()}/more?limit=$limit&commit=${l.commit}" }
+
+/// The files as a tree of folders. A folder that has only one folder in it shares its line.
+priv fn file_tree(mut h: http.HtmlBuf, files: Vec<PullFile>, states: Vec<Viewed>) {
+    kit.open(mut h, "nav", [("class", "pr-tree small"), ("aria-label", "Files")])
+    let last = ""
+    for i in 0..files.len() {
+        let path = files[i].path.clone()
+        let cut = path.rfind("/") ?? 0
+        let folder: str = path[0..cut].clone()
+        if folder != last {
+            kit.elem(mut h, "div", [("class", "pr-folder"), ("title", folder.clone())], if folder.is_empty() { "/" } else { folder.clone() })
+            last = folder
+        }
+        kit.open(mut h, "a", [("href", "#${file_anchor(path)}"), ("class", if states[i] == .Yes { "done" } else { "" }), ("data-c", "pull.tree"), ("title", path.clone())])
+        kit.icon(mut h, if states[i] == .Yes { "check/green" } else { kit.file_sign(path) })
+        kit.elem(mut h, "span", [("class", "grow name")], if cut == 0 { path.clone() } else { path[cut + 1..path.len()].clone() })
+        kit.close(mut h, "a")
+    }
+    kit.close(mut h, "nav")
+}
+
+priv fn World.pull_code_file(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen, desk: PullDesk, f: PullFile, v: Viewed, time: u64) {
+    let key = sha256(f.path)[0..12].clone()
+    // Another state is another element, so that a tick folds a file and a new version opens it again.
+    let word = match v { .Yes => "y", .No => "n", .Changed => "c" }
+    let a: Vec<(str, str)> = [("class", "file pr-file"), ("id", "file-$key-$word"), ("data-path", f.path.clone()), ("data-old", f.old.clone()), ("data-preserve-attr", "open")]
+    if v != .Yes && f.added + f.removed <= CODE_LARGE { a.push(("open", "")) }
+    kit.open(mut h, "div", [("id", file_anchor(f.path)), ("class", "pr-file-place")])
+    kit.open(mut h, "details", a)
+    kit.open(mut h, "summary", [("data-c", "pull.file")])
+    kit.elem(mut h, "span", [("class", "path")], if f.status == "renamed" && !f.old.is_empty() { "${f.old} → ${f.path}" } else { f.path.clone() })
+    match f.status { "added" => kit.badge(mut h, .Good, "added"), "removed" => kit.badge(mut h, .Bad, "deleted"), _ => {} }
+    if v == .Changed { kit.badge(mut h, .Busy, "Changed") }
+    line_counts(mut h, f.added, f.removed)
+    if l.commit.is_empty() {
+        kit.open(mut h, "label", [("class", "pr-tick")])
+        let t: Vec<(str, str)> = [("type", "checkbox"), ("data-c", "pull.viewed"), ("aria-label", "Viewed: ${f.path}"), ("data-on:change", "@post('${l.act("viewed")}?path=${url_part(f.path).replace("'", "%27")}&on=${if v == .Yes { "" } else { "1" }}')")]
+        if v == .Yes { t.push(("checked", "")) }
+        kit.open(mut h, "input", t)
+        kit.elem(mut h, "span", [], "Viewed")
+        kit.close(mut h, "label")
+    }
+    kit.close(mut h, "summary")
+    if f.held {
+        kit.div(mut h, "pr-held")
+        kit.elem(mut h, "span", [("class", "muted")], "This file is too large to come along.")
+        kit.button(mut h, "pull.held", "Load it", "", .Plain, .Post("/pulls/see/${l.word()}/held?commit=${l.commit}&path=${url_part(f.path).replace("'", "%27")}"))
+        kit.end(mut h)
+    } else if f.binary { kit.say(mut h, "diff-note", "No text, so there is nothing to compare.") }
+    else if f.patch.is_empty() { kit.say(mut h, "diff-note", if f.status == "renamed" { "Only the name is another one." } else { "The file is empty." }) }
+    else {
+        let slots: Map<str, http.SafeHtml> = Map.new()
+        let lost: Vec<PullThread> = []
+        if l.commit.is_empty() {
+            for t in s.time.threads {
+                if t.path != f.path || t.notes.is_empty() { continue }
+                if thread_is_old(t, s) { lost.push(t.clone()); continue }
+                let b = http.HtmlBuf.new()
+                w.pull_thread(mut b, l, s, t, time, false)
+                add_slot(mut slots, "${if t.old { "old" } else { "new" }}:${t.line}", b.finish())
+            }
+            for n in desk.notes {
+                if n.path != f.path { continue }
+                let b = http.HtmlBuf.new()
+                w.draft_note(mut b, l, n)
+                add_slot(mut slots, "${if n.old { "old" } else { "new" }}:${n.line}", b.finish())
+            }
+        }
+        kit.pull_lines(mut h, kit.PullLines { id: key, control: "pull.line", path: f.path.clone(), patch: f.patch.clone(), no_space: w.code_choice(l.user, "space"), slots })
+        if !lost.is_empty() {
+            kit.div(mut h, "pr-lost")
+            for t in lost { w.pull_thread(mut h, l, s, t, time, false) }
+            kit.end(mut h)
+        }
+    }
+    kit.close(mut h, "details")
+    kit.end(mut h)
+}
+
+priv fn add_slot(mut slots: Map<str, http.SafeHtml>, key: str, html: http.SafeHtml) {
+    let b = http.HtmlBuf.new()
+    if slots.remove(key) is .Some(old) { b.safe(old) }
+    b.raw("<div class=\"pr-slot\">")
+    b.safe(html)
+    b.raw("</div>")
+    slots.insert(key.clone(), b.finish())
+}
+
+/// A comment that is not sent yet.
+priv fn World.draft_note(w: World, mut h: http.HtmlBuf, l: PullLook, n: LineNote) {
+    kit.open(mut h, "article", [("class", "pr-note draft"), ("id", "draft-${n.id}")])
+    kit.div(mut h, "pr-note-head small")
+    kit.badge(mut h, .Wait, "Draft")
+    kit.elem(mut h, "span", [("class", "muted grow")], if n.start < n.line { "Lines ${n.start} to ${n.line}" } else { "Line ${n.line}" })
+    kit.button(mut h, "pull.draft-edit", "Edit", "edit", .Icon, .Show("draft-edit-${n.id}"))
+    kit.button(mut h, "pull.draft-drop", "Drop", "trash", .Icon, .Post("/pulls/desk/${l.word()}/drop/${n.id}"))
+    kit.end(mut h)
+    w.forge_words(mut h, l, n.text)
+    kit.dialog(mut h, "draft-edit-${n.id}", "Edit the draft")
+    kit.form_open(mut h, "draft-${n.id}", "/pulls/desk/${l.word()}/note?id=${n.id}")
+    words_field(mut h, l, "draft-edit.text", "draft-${n.id}-${sha256(n.text)[0..10]}", n.text, "Comment", true)
+    kit.div(mut h, "form-foot")
+    kit.button(mut h, "draft-edit.save", "Save", "", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+    kit.close(mut h, "article")
+}
+
+// --- The review ---
+
+priv fn World.review_box(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen, desk: PullDesk) {
+    let x = s.pull.clone()
+    kit.dialog(mut h, "pull-review-box", "Send a review")
+    kit.form_open(mut h, "pull-review", "${l.act("review")}?sha=${s.shown}")
+    let words: Vec<(str, str, str)> = [("comment", "Comment", "Say something without a judgement")]
+    if x.rights.judge {
+        words.push(("approve", "Approve", if x.rights.no_weight { "It is noted, but it does not count: this sign-in may not write to the repository" } else { "This can be merged" }))
+        words.push(("changes", "Request changes", "Something has to change before this is merged"))
+    }
+    kit.open(mut h, "fieldset", [("class", "pr-verdicts"), ("data-ignore-morph", "")])
+    for v in words {
+        kit.open(mut h, "label", [("class", "item")])
+        let a: Vec<(str, str)> = [("type", "radio"), ("name", "verdict"), ("value", v.0.clone()), ("data-c", "pull-review.${v.0}")]
+        if v.0 == "comment" { a.push(("checked", "")) }
+        kit.open(mut h, "input", a)
+        kit.elem(mut h, "b", [], v.1)
+        kit.elem(mut h, "span", [("class", "muted small")], v.2)
+        kit.close(mut h, "label")
+    }
+    kit.close(mut h, "fieldset")
+    if !x.rights.judge && x.author.login == s.viewer { kit.say(mut h, "muted small", "Nobody can approve an own ${forge_traits(s.kind).word}.") }
+    words_field(mut h, l, "pull-review.text", "pull-review-text", "", "Summary", false)
+    kit.say(mut h, "muted small", match desk.notes.len() { 0 => "No comments on lines. Choose a line in the changes to write one.", 1 => "One comment on a line goes along.", _ => "${desk.notes.len()} comments on lines go along." })
+    kit.form_end(mut h, "pull-review", "Send")
+    kit.end(mut h)
+}
+
+pub fn World.pull_review(mut w: World, q: Req, at: PullRef, row: Option<Pull>) -> Reply needs { Change } {
+    let no = "pull-review"
+    let .Some(x) = row else { return .Missing }
+    let verdict = q.field("verdict")
+    if verdict != "comment" && verdict != "approve" && verdict != "changes" { return .Missing }
+    if verdict != "comment" && !x.rights.judge { return .Wrong { form: no, message: "Nobody can approve an own pull request." } }
+    let text = w.mask(q.field("text"))
+    if letters(text) > PULL_WORDS { return .Wrong { form: no, message: "The text has more than 65,536 letters." } }
+    let desk = w.desk(q.user, q.workspace, at)
+    if text.trim().is_empty() && desk.notes.is_empty() && verdict != "approve" { return .Wrong { form: no, message: "Write a summary, or a comment on a line." } }
+    if text.trim().is_empty() && verdict == "changes" { return .Wrong { form: no, message: "Say in the summary what has to change." } }
+    let notes = desk.notes.clone()
+    for n in mut notes { n.text = w.mask(n.text) }
+    let act: PullAct = .Review(PullVerdict { verdict, text, notes, sha: q.asked("sha") })
+    let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), form: no, work: .Act { at: at.clone(), act } })
+    .Wrong { form: "pull-review", message: "Sending…" }
+}
+
+/// Ticks for one file or for all of them.
+pub fn World.pull_viewed(mut w: World, q: Req, at: PullRef) -> Reply needs { Change } {
+    let .Some(s) = w.pull_seen(q.workspace, at) else { return .Missing }
+    let .Some(d) = s.diffs.get_cloned("") else { return .Missing }
+    let on = q.asked("on") == "1"
+    let files = d.files.filter { f => q.asked("all") == "1" || f.path == q.asked("path") }
+    if files.is_empty() { return .Missing }
+    if files.len() > VIEWED_MOST { files.truncate(VIEWED_MOST) }
+    let paths: Vec<str> = []
+    for f in files { paths.push(f.path.clone()) }
+    if forge_traits(s.kind).viewed && !s.open {
+        // The page shows it at once, and the forge says a moment later whether it is so.
+        let marks = s.viewed.filter { v => !paths.contains(v.0) }
+        if on { for p in paths { marks.push((p.clone(), false)) } }
+        w.edit_seen(q.workspace, at) { mut x => x.viewed = marks.clone() }
+        let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), form: "viewed ${sha256(std.text.join(paths, "\n"))}", work: .Act { at: at.clone(), act: .Viewed { paths: paths.clone(), on } } })
+        return .Done
+    }
+    let desk = w.desk(q.user, q.workspace, at)
+    desk.viewed = desk.viewed.filter { v => !paths.contains(v.path) }
+    if on { for f in files { desk.viewed.push(ViewedFile { path: f.path.clone(), mark: f.mark.clone() }) } }
+    w.keep_desk(move desk)
+    .Done
+}
+
+/// `/pulls/desk/<word>/...`: what belongs to the person and not to the forge.
+pub fn World.pull_desk_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let .Some(at) = w.pull_of_word(q.at(2)) else { return .Missing }
+    let l = PullLook { workspace: q.workspace.clone(), user: q.user.clone(), at: at.clone() }
+    match q.at(3) {
+        "story" => return w.pull_story_act(q)
+        "code" => {
+            if !CODE_CHOICES.any({ c => c.0 == q.at(4) }) { return .Missing }
+            w.set_pref(.Person(q.user.clone()), "pulls.code.${q.at(4)}", if w.code_choice(q.user, q.at(4)) { "" } else { "1" })
+            w.touch_pull(q.workspace, at, "code")
+            return .Done
+        }
+        "note" => {
+            let text = q.field("text")
+            if text.trim().is_empty() { return .Say("Write something first.") }
+            if letters(text) > PULL_WORDS { return .Say("The text has more than 65,536 letters.") }
+            let desk = w.desk(q.user, q.workspace, at)
+            let id = q.asked("id")
+            if !id.is_empty() {
+                for n in mut desk.notes { if n.id == id { n.text = text.clone() } }
+            } else {
+                let line = std.num.parse_u64(q.field("line")) ?? 0
+                let start = std.num.parse_u64(q.field("start")) ?? line
+                if line == 0 || q.field("path").is_empty() { return .Missing }
+                if desk.notes.len() >= 200 { return .Say("Send these comments first. There are 200 already.") }
+                desk.notes.push(LineNote { id: random_hex(6), path: q.field("path"), old_path: q.field("old_path"), line: std.num.max(line, start), start: std.num.min(line, start), old: q.field("side") == "old", text })
+            }
+            w.keep_desk(move desk)
+            return .Done
+        }
+        "drop" => {
+            let desk = w.desk(q.user, q.workspace, at)
+            desk.notes = desk.notes.filter { n => n.id != q.at(4) }
+            w.keep_desk(move desk)
+            // The last one is gone, and an empty desk is not kept.
+            w.touch(l.topic("code"))
+            return .Done
+        }
+        _ => .Missing
+    }
+}

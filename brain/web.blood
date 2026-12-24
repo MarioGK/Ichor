@@ -343,6 +343,13 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             let .Some(f) = file else { return .Reply(http.Response.status(404)) }
             return .Reply(image_response(f))
         }
+        if first == "pulls" && (second == "media" || second == "paper") {
+            let found: Option<PullFileReply> = .None
+            world.with_mutex { mut w => found = w.pull_file(q) }
+            let .Some(f) = found else { return .Reply(http.Response.status(404)) }
+            let own = http.Response.bytes(200, f.bytes.clone()).with_content_type(f.mime)
+            return .Reply(if f.framed { own.with_header("Content-Security-Policy", kit.frame_csp()) } else { own })
+        }
         if first == "page" {
             let html: Option<str> = if second == "showcase" { .Some(SHOWCASE_HTML.clone()) } else { .None }
             let app = false

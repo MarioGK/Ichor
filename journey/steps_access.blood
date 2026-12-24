@@ -466,7 +466,7 @@ priv fn role_steps(mut b: Browser, mut w: World, vera: str) needs { Drive } fail
     let _ = access_status(w, by_cookie(vera), .Post, "/t/$thread/rename", "title=Tides", 204)?
     b.see("Tides", "#head")?
     let _ = refused_everywhere(w, vera, thread, [
-        "threads.read", "threads.write", "settings.write", "browser.use", "diagnostics.read", "terminals.read", "terminals.use", "git.write", "files.read", "files.write", "access.read", "access.write",
+        "threads.read", "threads.write", "settings.write", "browser.use", "diagnostics.read", "terminals.read", "terminals.use", "git.write", "source.write", "files.read", "files.write", "access.read", "access.write",
     ])?
     let _ = access_status(w, by_cookie(vera), .Get, "/settings/audit", "", 403)?
 

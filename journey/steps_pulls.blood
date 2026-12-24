@@ -2,24 +2,32 @@
 /// GitHub only a public repository is read. Steps that write at GitHub need a repository and a token for tests.
 namespace journey
 
-pub fn pulls_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+pub fn pulls_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
     w.vault()?
-    let fj = ForgeServer.start(w, "forgejo")?
-    let gt = try ForgeServer.start(w, "gitea")
-    match move gt {
-        .Ok(server) => {
-            let done = try pull_day(mut b, mut w, fj, server)
-            server.stop()
-            fj.stop()
-            done?
-        }
+    let fj = ForgeServer.start(w.folder, "forgejo")?
+    let second = try ForgeServer.start(w.folder, "gitea")
+    let gt = match move second {
+        .Ok(server) => move server
         .Err(f) => {
             fj.stop()
             fail f
         }
     }
+    let done: Result<(), Fault> = .Ok(())
+    let one = (fj.folder.clone(), fj.port)
+    let two = (gt.folder.clone(), gt.port)
+    let wrong = ""
+    scope {
+        let a = fork { forge_ready(one.0, one.1) }
+        let b2 = fork { forge_ready(two.0, two.1) }
+        wrong = "${a.join_ok()}${b2.join_ok()}"
+    }
+    done = if wrong.is_empty() { try pull_day(mut b, mut w, fj, gt) } else { .Err(Fault.Wrong(wrong)) }
+    gt.stop()
+    fj.stop()
+    done?
 }
 
 priv fn pull_day(mut b: Browser, mut w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
@@ -29,6 +37,22 @@ priv fn pull_day(mut b: Browser, mut w: World, fj: ForgeServer, gt: ForgeServer)
     b.feature("The list of pull requests")
     let list = try pull_list_steps(mut b, w, fj, gt)
     b.end_feature(move list)
+
+    b.feature("Finding pull requests")
+    let filters = try pull_filter_steps(mut b, w, fj, gt)
+    b.end_feature(move filters)
+
+    b.feature("Changes from the list")
+    let live = try pull_live_steps(mut b, w, fj, gt)
+    b.end_feature(move live)
+
+    b.feature("One pull request")
+    let one = try pull_page_steps(mut b, w, fj, gt)
+    b.end_feature(move one)
+
+    b.feature("Reviewing changes")
+    let code = try pull_code_steps(mut b, w, fj, gt)
+    b.end_feature(move code)
 }
 
 /// Signs in to a forge with a token in Settings, Source control.
@@ -67,7 +91,7 @@ priv fn pull_sign_ins(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer
     if !places.is_empty() { fail Fault.Wrong("the token of the forge can be read in ${std.text.join(places, ", ")}") }
 
     b.step("Projects on both forges")?
-    for (name, url) in [("Garden", "${fj.web}/bob/garden.git"), ("Greenhouse", "${gt.web}/bob/garden.git")] {
+    for (name, url) in [("Garden", "${fj.web}/bob/garden.git"), ("Greenhouse", "${gt.web}/bob/garden.git"), ("Cellar", "${fj.web}/bob/cellar.git")] {
         b.open("${w.origin}/p")?
         b.fill("project.name", name)?
         b.fill("project.url", url)?
@@ -92,7 +116,7 @@ priv fn pull_list_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     let g = "${gt.port}"
     b.step("Pull requests of all projects and forges on one page")?
     b.open("${w.origin}/pulls")?
-    b.wait_for("eight open ones of two forges", "document.querySelectorAll('.pl-row').length === 8")?
+    b.wait_for("nine open ones of two forges", "document.querySelectorAll('.pl-row').length === 9")?
     let row = "[data-pull=\"127.0.0.1:$f/bob/garden/1\"]"
     for text in ["Plant roses", "bob/garden #1", "bob", "roses → main", "flowers", "+7", "Review required"] { b.see(text, row)? }
     b.wait_for("its state and its checks", "['Open', 'Checks pass'].every(t => document.querySelector(${std.json.encode(row)} + ' [aria-label=\"' + t + '\"]'))")?
@@ -101,7 +125,7 @@ priv fn pull_list_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     b.look("pulls")?
 
     b.step("Sections say what each one is to you")?
-    b.wait_for("three sections in order", "[...document.querySelectorAll('.pl-group')].map(e => e.textContent).join('|') === 'Review requested 2|Authored 2|Others 4'")?
+    b.wait_for("three sections in order", "[...document.querySelectorAll('.pl-group')].map(e => e.textContent).join('|') === 'Review requested 2|Authored 2|Others 5'")?
     pull_filter(mut b, "pulls.group", "ready", true)?
     b.see("Conflicts 2", ".pl-all")?
     b.see("Drafts 2", ".pl-all")?
@@ -117,13 +141,303 @@ priv fn pull_list_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     b.see("Dig the pond", ".pl-all")?
     b.gone("Dig the shed", ".pl-all")?
     b.click_for("pulls.state.all", .Page("state=all"))?
-    b.wait_for("all twelve", "document.querySelectorAll('.pl-row').length === 12")?
+    b.wait_for("all thirteen", "document.querySelectorAll('.pl-row').length === 13")?
     b.click_for("pulls.state.open", .Page("/pulls"))?
     b.click_for("pulls.who.your-review", .Page("who=review"))?
     b.wait_for("the two that wait for Ann", "[...document.querySelectorAll('.pl-title a')].map(e => e.textContent).join() === 'Plant roses,Plant roses'")?
     b.click_for("pulls.who.yours", .Page("who=mine"))?
     b.wait_for("the two of Ann", "[...document.querySelectorAll('.pl-title a')].map(e => e.textContent).join() === 'Sow the lawn,Sow the lawn'")?
     b.click_for("pulls.who.anyone", .Page("/pulls"))?
-    b.wait_for("all open ones again", "document.querySelectorAll('.pl-row').length === 8")?
+    b.wait_for("all open ones again", "document.querySelectorAll('.pl-row').length === 9")?
     b.proves("t3.pr-list.state-tabs")
+}
+
+/// The titles in the order of the page.
+priv fn pull_titles(mut b: Browser, what: str, wanted: Vec<str>) needs { Drive } fails { Fault } {
+    b.wait_for("$what: ${std.text.join(wanted, ", ")}", "[...document.querySelectorAll('.pl-title a')].map(e => e.textContent).join('|') === ${std.json.encode(std.text.join(wanted, "|"))}")?
+}
+
+priv fn pull_filter_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+    let f = "127.0.0.1:${fj.port}"
+    b.step("Filters by draft, review, checks, labels, author, project, host and forge")?
+    b.open("${w.origin}/pulls")?
+    b.click_for("pulls.filters", .Text("Merge readiness"))?
+    b.look("pull-filters")?
+    b.click_for("pull-filters.close", .Gone("Merge readiness"))?
+    // One forge from here on, so that each title is there once.
+    pull_filter(mut b, "pulls.host", f, true)?
+    b.wait_for("the five of this host", "document.querySelectorAll('.pl-row').length === 5")?
+    pull_filter(mut b, "pulls.project", "Garden", true)?
+    pull_titles(mut b, "the four of Forgejo", ["Plant roses", "Sow the lawn", "Lay the path", "WIP: Paint the fence"])?
+    pull_filter(mut b, "pulls.draft", "only", true)?
+    pull_titles(mut b, "only drafts", ["WIP: Paint the fence"])?
+    pull_filter(mut b, "pulls.draft", "hide", true)?
+    pull_titles(mut b, "no drafts", ["Plant roses", "Sow the lawn", "Lay the path"])?
+    pull_filter(mut b, "pulls.checks", "passing", true)?
+    pull_titles(mut b, "checks that pass", ["Plant roses"])?
+    pull_filter(mut b, "pulls.checks", "failing", true)?
+    pull_titles(mut b, "checks that fail", ["Sow the lawn"])?
+    b.click_for("pulls.filters", .Text("Merge readiness"))?
+    b.click_for("pulls.clear", .Page("/pulls"))?
+    b.wait_for("all are back", "document.querySelectorAll('.pl-row').length === 9")?
+    pull_filter(mut b, "pulls.project", "Garden", true)?
+    pull_filter(mut b, "pulls.review", "required", true)?
+    pull_titles(mut b, "a review is required", ["Plant roses"])?
+    pull_filter(mut b, "pulls.review", "none", true)?
+    pull_titles(mut b, "nobody was asked", ["Sow the lawn", "Lay the path", "WIP: Paint the fence"])?
+    b.open("${w.origin}/pulls?group=none")?
+    pull_filter(mut b, "pulls.kind", "gitea", true)?
+    b.wait_for("only Gitea", "document.querySelectorAll('.pl-row').length === 4 && [...document.querySelectorAll('.pl-row')].every(r => r.dataset.pull.startsWith('127.0.0.1:${gt.port}'))")?
+    pull_filter(mut b, "pulls.labels", "bug|flowers", false)?
+    pull_titles(mut b, "one of two labels", ["Plant roses", "Sow the lawn"])?
+    pull_filter(mut b, "pulls.labels", "bug,flowers", false)?
+    b.see("Nothing fits these filters.")?
+    pull_filter(mut b, "pulls.labels", "bug|flowers", false)?
+    pull_filter(mut b, "pulls.without", "flowers", false)?
+    pull_titles(mut b, "without a label", ["Sow the lawn"])?
+    b.open("${w.origin}/pulls?group=none&host=$f")?
+    pull_filter(mut b, "pulls.author", "me", false)?
+    pull_titles(mut b, "of me", ["Sow the lawn"])?
+    pull_filter(mut b, "pulls.author", "bob", false)?
+    pull_titles(mut b, "of Bob", ["Plant roses", "Lay the path", "WIP: Paint the fence"])?
+    b.proves("t3.pr-list.filters")
+
+    b.step("Search by title, number, author, branch and words such as label:bug")?
+    let at = "${w.origin}/pulls?group=none&state=all&host=$f"
+    b.open(at)?
+    b.wait_for("the search takes 200 letters", "document.querySelector('[data-c=\"pulls.search\"]').maxLength === 200")?
+    let tries: Vec<(str, Vec<str>)> = [
+        ("roses", ["Plant roses"]), ("#4", ["Dig the shed"]), ("label:bug", ["Sow the lawn"]), ("-label:bug -label:flowers is:draft", ["WIP: Paint the fence"]), ("author:ann", ["Sow the lawn"]), ("Forty-five", ["Sow the lawn"]),
+    ]
+    for t in tries {
+        b.fill("pulls.search", t.0)?
+        b.click_for("pulls.find", .Page("q="))?
+        pull_titles(mut b, t.0, t.1)?
+    }
+    b.open(at)?
+    b.fill("pulls.search", "fence")?
+    b.press("Enter")?
+    pull_titles(mut b, "with Enter, by the branch and the title", ["WIP: Paint the fence"])?
+
+    b.step("Sort the list in seven ways")?
+    let open = "${w.origin}/pulls?group=none&host=$f"
+    b.open(open)?
+    pull_titles(mut b, "changed last first", ["Plant roses", "Sow the lawn", "Lay the path", "WIP: Paint the fence"])?
+    let orders: Vec<(str, Vec<str>)> = [
+        ("newest", ["Lay the path", "WIP: Paint the fence", "Sow the lawn", "Plant roses"]), ("oldest", ["Plant roses", "Sow the lawn", "WIP: Paint the fence", "Lay the path"]),
+        ("ready", ["Plant roses", "Sow the lawn", "Lay the path", "WIP: Paint the fence"]), ("blocked", ["Plant roses", "Sow the lawn", "Lay the path", "WIP: Paint the fence"]),
+    ]
+    for o in orders {
+        pull_filter(mut b, "pulls.sort", o.0, true)?
+        pull_titles(mut b, o.0, o.1)?
+    }
+    pull_filter(mut b, "pulls.sort", "largest", true)?
+    b.wait_for("the largest first", "document.querySelector('.pl-title a').textContent === 'Sow the lawn' && document.querySelectorAll('.pl-title a')[1].textContent === 'Plant roses'")?
+    pull_filter(mut b, "pulls.sort", "smallest", true)?
+    b.wait_for("the largest last", "[...document.querySelectorAll('.pl-title a')].at(-1).textContent === 'Sow the lawn'")?
+    b.proves("t3.pr-list.sort")
+
+    b.step("Save a set of filters, change it and forget it")?
+    b.open("${w.origin}/pulls")?
+    b.click_for("pulls.views", .Text("PRs Requesting My Review"))?
+    b.look("pull-views")?
+    b.pick("pulls.view", "PRs Requesting My Review", .Page("who=review"))?
+    b.open("${w.origin}/pulls?checks=failing")?
+    b.click_for("pulls.views", .Text("Save this view as"))?
+    b.fill("pull-view.name", "Broken")?
+    b.click_for("pull-view.save", .Sends("/pulls/view/save"))?
+    b.open("${w.origin}/pulls?checks=failing&host=$f")?
+    b.click_for("pulls.views", .Text("Broken"))?
+    b.fill("pull-view.name", "Broken")?
+    b.click_for("pull-view.save", .Sends("/pulls/view/save"))?
+    b.open("${w.origin}/pulls")?
+    b.click_for("pulls.views", .Text("Broken"))?
+    b.pick("pulls.view", "Broken", .Page("host="))?
+    pull_titles(mut b, "the changed view", ["Sow the lawn"])?
+    b.click_for("pulls.views", .Text("Broken"))?
+    b.click_for("pulls.view-delete", .Sends("/pulls/view/delete"))?
+    b.wait_for("the usual one is gone", "!document.querySelector('#pull-views').textContent.includes('PRs Requesting My Review') && document.querySelector('#pull-views').textContent.includes('Broken')")?
+    b.proves("t3.pr-list.saved-views")
+}
+
+priv fn pull_live_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+    let f = "127.0.0.1:${fj.port}"
+    b.step("The button asks all forges again")?
+    b.open("${w.origin}/pulls?host=$f&group=none")?
+    b.see("Plant roses", ".pl-all")?
+    let _ = fj.change("bob", "PATCH", "/repos/bob/garden/pulls/6", "{\"title\":\"Lay the stony path\"}")?
+    b.click_for("pulls.refresh", .Text("Lay the stony path"))?
+
+    b.step("Holding Shift shows what can be done with each row at once")?
+    b.wait_for("nothing without Shift", "![...document.querySelectorAll('.pl-quick button')].some(e => e.checkVisibility())")?
+    b.hold("Shift")?
+    b.see("Merge", ".pl-quick")?
+    b.pick("pulls.close", "Lay the stony path", .Gone("Lay the stony path"))?
+    b.release("Shift")?
+    fj.wait_for("bob", "/repos/bob/garden/pulls/6", "\"state\":\"closed\"")?
+    b.open("${w.origin}/pulls?host=$f&group=none&state=closed")?
+    b.see("Lay the stony path", ".pl-all")?
+    b.hold("Shift")?
+    b.pick("pulls.reopen", "Lay the stony path", .Gone("Lay the stony path"))?
+    b.release("Shift")?
+    b.open("${w.origin}/pulls?host=$f&group=none")?
+    b.see("Lay the stony path", ".pl-all")?
+    b.hold("Shift")?
+    b.pick("pulls.ready", "Paint the fence", .Gone("WIP:"))?
+    b.see("Paint the fence", ".pl-all")?
+    b.pick("pulls.merge", "Paint the fence", .Gone("Paint the fence"))?
+    b.release("Shift")?
+    fj.wait_for("bob", "/repos/bob/garden/pulls/3", "\"merged\":true")?
+
+    b.step("Pulling over rows with Shift closes them, and Escape lets them be")?
+    let g = "127.0.0.1:${gt.port}"
+    b.open("${w.origin}/pulls?host=$g&group=none")?
+    b.wait_for("four rows", "document.querySelectorAll('.pl-row').length === 4")?
+    b.hold("Shift")?
+    pull_over(mut b, "Lay the path", "Paint the fence", false)?
+    b.press("Escape")?
+    b.wait_for("nothing is marked", "!document.querySelector('.pl-marked')")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"modifiers\":8,\"x\":600,\"y\":20}")?
+    b.wait_for("all four are still open", "document.querySelectorAll('.pl-row').length === 4")?
+    pull_over(mut b, "Lay the path", "Paint the fence", true)?
+    b.wait_for("two are left", "document.querySelectorAll('.pl-row').length === 2")?
+    b.release("Shift")?
+    for n in ["3", "6"] { gt.wait_for("bob", "/repos/bob/garden/pulls/$n", "\"state\":\"closed\"")? }
+    b.proves("t3.pr-list.row-actions")
+
+    b.step("The list follows what others do")?
+    b.open("${w.origin}/pulls?host=$f&group=none")?
+    b.see("Plant roses", ".pl-all")?
+    let _ = fj.change("bob", "PATCH", "/repos/bob/garden/pulls/1", "{\"title\":\"Plant red roses\"}")?
+}
+
+@derive(std.Json)
+priv struct RowSpot { x: f64 = 0.0, y: f64 = 0.0 }
+
+/// Where the middle of a row is.
+priv fn row_spot(mut b: Browser, title: str) -> RowSpot needs { Drive } fails { Fault } {
+    decoded<RowSpot>(b.ask("(r => ({ x: r.left + r.width / 2, y: r.bottom - 8 }))([...document.querySelectorAll('.pl-row')].find(e => e.textContent.includes(${std.json.encode(title)})).getBoundingClientRect())")?)?
+}
+
+/// Pulls the mouse with Shift held from one row to another, and lets go when `end` says so.
+priv fn pull_over(mut b: Browser, from: str, to: str, end: bool) needs { Drive } fails { Fault } {
+    let p = row_spot(mut b, from)?
+    let q = row_spot(mut b, to)?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"modifiers\":8,\"x\":${p.x},\"y\":${p.y}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"left\",\"buttons\":1,\"clickCount\":1,\"modifiers\":8,\"x\":${p.x},\"y\":${p.y}}")?
+    for i in 1..=6 {
+        let part = i.to_f64() / 6.0
+        let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"buttons\":1,\"modifiers\":8,\"x\":${p.x},\"y\":${p.y + (q.y - p.y) * part}}")?
+    }
+    b.wait_for("both rows are marked", "document.querySelectorAll('.pl-marked').length === 2")?
+    if end { let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"modifiers\":8,\"x\":${q.x},\"y\":${q.y}}")? }
+}
+
+// --- One pull request ---
+
+/// The page of a pull request, by the part after its host.
+priv fn open_pull(mut b: Browser, w: World, s: ForgeServer, rest: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/pulls/127.0.0.1:${s.port}/bob/$rest")?
+    b.wait_for("the pull request is there", "document.querySelector('#pull-head .pr-state')")?
+}
+
+priv fn pull_page_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+    let first = "/repos/bob/garden/pulls/1"
+    b.step("Read a pull request")?
+    b.open("${w.origin}/pulls?host=127.0.0.1:${gt.port}&group=none")?
+    b.pick("pulls.open", "Plant roses", .Page("/pulls/127.0.0.1:${gt.port}/bob/garden/1"))?
+    for text in ["Plant roses", "Open", "bob", "roses", "→ main", "+8", "opened"] { b.see(text, "#pull-head")? }
+    b.wait_for("the text is Markdown", "document.querySelector('.pr-text .md strong')?.textContent === 'roses'")?
+    for text in ["ann", "Asked", "flowers", "build", "It builds"] { b.see(text, ".pr-side")? }
+    b.look("pull")?
+    b.wait_for("lines by kind of file", "['code:+3−2', 'tests:+1−0', 'mocks:+1−0', 'generated:+1−0', 'docs:+2−0'].every(k => [...document.querySelectorAll('.pr-kind')].some(e => e.dataset.kind + ':' + [...e.querySelectorAll('.num')].map(x => x.textContent).join('') === k))")?
+    b.proves("t3.pr-detail.breakdown")
+
+    b.step("Comment, change the comment and close with one")?
+    open_pull(mut b, w, gt, "garden/1")?
+    b.click_for("pull-comment.save", .Text("Write something first."))?
+    b.fill("pull-comment.text", "Which **soil** do they need?")?
+    b.click_for("pull-comment.text-preview", .Text("Which soil do they need?"))?
+    b.click_for("pull-comment.text-preview", .Any)?
+    b.click_for("pull-comment.save", .Text("Comment sent."))?
+    b.see("Which soil do they need?", ".pr-note")?
+    b.wait_for("the field is empty again", "document.querySelector('[data-c=\"pull-comment.text\"]').value === ''")?
+    gt.wait_for("bob", "/repos/bob/garden/issues/1/comments", "Which **soil** do they need?")?
+    b.click_for("pull.note-edit", .Text("Edit your comment"))?
+    b.fill("note-edit.text", "Which soil do roses need?")?
+    b.click_for("note-edit.save", .Text("Which soil do roses need?"))?
+    b.see("edited", ".pr-note")?
+    b.wait_for("65,536 letters fit", "document.querySelector('[data-c=\"pull-comment.text\"]').maxLength === 65536")?
+    b.fill("pull-comment.text", "Not this year.")?
+    b.click_for("pull-comment.close", .Text("Closed."))?
+    b.see("Closed", "#pull-head")?
+    gt.wait_for("bob", first, "\"state\":\"closed\"")?
+    gt.wait_for("bob", "/repos/bob/garden/issues/1/comments", "Not this year.")?
+    b.click_for("pull.menu", .Text("Open it again"))?
+    b.look("pull-menu")?
+    b.click_for("pull.state", .Text("Opened again."))?
+    b.see("Open", "#pull-head .pr-state")?
+    b.proves("t3.pr-detail.comment")
+
+    b.step("Change the title and the description")?
+    b.click_for("pull.edit-title", .Text("Title"))?
+    b.fill("pull-title.title", "")?
+    b.fill("pull-title.title", "Plant red roses")?
+    b.click_for("pull-title.save", .Text("Saved."))?
+    b.see("Plant red roses", "#pull-head h2")?
+    b.click_for("pull.edit-text", .Text("Description"))?
+    b.look("pull-text")?
+    b.fill("pull-text.text", "Adds *red* roses.")?
+    b.click_for("pull-text.text-preview", .Text("Adds red roses."))?
+    b.click_for("pull-text.save", .Text("Saved."))?
+    b.wait_for("the new text", "document.querySelector('.pr-text .md em')?.textContent === 'red'")?
+    gt.wait_for("bob", first, "Adds *red* roses.")?
+    b.proves("t3.pr-detail.edit")
+
+    b.step("Labels")?
+    b.click_for("pull.labels", .Text("Something is broken"))?
+    b.look("pull-labels")?
+    b.fill("pull-labels.search", "bug")?
+    b.wait_for("only what fits, and what is chosen", "[...document.querySelectorAll('#pull-labels-pick [data-word]')].filter(e => e.checkVisibility()).length === 2")?
+    b.fill("pull-labels.search", "")?
+    b.pick("pull-labels.label", "bug", .Any)?
+    b.pick("pull-labels.label", "flowers", .Any)?
+    b.click_for("pull-labels.save", .Text("Labels changed."))?
+    b.wait_for("bug instead of flowers", "document.querySelector('.pr-labels').textContent === 'bug'")?
+    gt.wait_for("bob", first, "\"name\":\"bug\"")?
+    b.proves("t3.pr-detail.labels")
+
+    b.step("Ask for a review and take it back")?
+    b.click_for("pull.people", .Text("cid"))?
+    b.look("pull-people")?
+    b.fill("pull-people.search", "ci")?
+    b.pick("pull-people.who", "cid", .Any)?
+    b.click_for("pull-people.save", .Text("Asked for a review."))?
+    b.see("cid", ".pr-side")?
+    gt.wait_for("bob", first, "\"login\":\"cid\"")?
+    b.click_for("pull.people", .Text("cid"))?
+    b.pick("pull-people.who", "cid", .Any)?
+    b.click_for("pull-people.save", .Text("Request taken back."))?
+    b.gone("cid", ".pr-reviewer")?
+    b.proves("t3.pr-detail.reviewers")
+
+    b.step("Signs under the text and under comments")?
+    b.click_for("pull.signs", .Any)?
+    b.look("pull-signs")?
+    b.wait_for("eight signs", "document.querySelectorAll('.pr-sign-menu:popover-open button').length === 8")?
+    b.pick("pull.react", "🚀", .Text("🚀 1"))?
+    b.wait_for("with the name", "document.querySelector('.pr-text .pr-sign.mine').title === 'ann'")?
+    gt.wait_for("bob", "/repos/bob/garden/issues/1/reactions", "rocket")?
+    let _ = gt.change("bob", "POST", "/repos/bob/garden/issues/1/reactions", "{\"content\":\"rocket\"}")?
+    b.click_for("pull.refresh", .Text("🚀 2"))?
+    b.click_for("pull.sign", .Text("🚀 1"))?
+    b.proves("t3.pr-detail.reactions")
+}
+
+priv fn pull_code_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+    b.step("Read the changes")?
+    open_pull(mut b, w, gt, "garden/1")?
+    b.click_for("pull.tab.code", .Page("tab=code"))?
+    b.see("line five of the garden", ".pr-files")?
+    b.look("pull-code")?
 }

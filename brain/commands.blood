@@ -98,6 +98,7 @@ pub fn commands() -> Vec<Command> {
         Command { id: "thread.popout", group: "Threads", name: "Open in its own window", act: "click:thread.popout or run:popout", words: "pop out", sign: "out/slate" },
         Command { id: "thread.usage", group: "Threads", name: "Usage of this thread", act: "click:thread.usage", words: "context cost tokens", sign: "chart/green" },
         Command { id: "thread.copyReference", group: "Threads", name: "Copy the link of the thread or its pull request", keys: [("mod+shift+c", FREE)], act: "run:copyLink", words: "url address reference share", sign: "out/slate" },
+        Command { id: "thread.copyReference", group: "Threads", name: "Copy the link", keys: [("mod+shift+c", FREE)], act: "click:pull.copy-link or run:copyLink", words: "url address reference share", sign: "out/slate" },
         Command { id: "thread.undo", group: "Threads", name: "Undo the last action on threads", keys: [("mod+z", "!terminalFocus && !editableFocus")], act: "click:toast.undo", words: "settle archive snooze", sign: "undo/slate" },
         Command { id: "thread.next", group: "Threads", name: "Next thread", keys: [("mod+shift+]", ""), ("ctrl+tab", "isDesktop"), ("alt+j", FREE)], act: "run:thread:1", words: "down", sign: "down/blue" },
         Command { id: "thread.previous", group: "Threads", name: "Thread before", keys: [("mod+shift+[", ""), ("ctrl+shift+tab", "isDesktop"), ("alt+k", FREE)], act: "run:thread:-1", words: "up previous", sign: "send/blue" },

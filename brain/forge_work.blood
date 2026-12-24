@@ -20,6 +20,8 @@ pub struct ForgeState {
     pub jobs: Vec<ForgeJob> = [],
     /// Jobs that wait or run, by their key, and since when.
     pub busy: Map<str, u64> = Map.new(),
+    /// Jobs to do once more, because something changed while they ran.
+    pub again: Set<str> = Set.new(),
     pub lists: Map<str, PullListed> = Map.new(),
     pub pulls: Map<str, PullSeen> = Map.new(),
     /// Hosts that want no question before a time, with a workspace in front.
@@ -39,6 +41,8 @@ pub struct ForgeState {
     pub count: u64 = 0,
     /// Pull requests that are being opened, by their thread. See `pull_make.blood`.
     pub making: Map<str, PullMaking> = Map.new(),
+    /// Pictures and videos that need a sign-in. See `pull_words.blood`.
+    pub media: Map<str, PullMedia> = Map.new(),
 }
 
 pub struct ForgeOpen { pub at: u64 = 0, pub limit: u64 = 0 }
@@ -108,6 +112,7 @@ pub enum ForgeWork {
     People { at: PullRef, term: str },
     Matches { at: PullRef, sign: str, term: str },
     Artifacts { at: PullRef },
+    Media { at: PullRef, url: str },
     Act { at: PullRef, act: PullAct },
     /// What a watched pull request says now, for the link with this id.
     Watch { at: PullRef, link: str },
@@ -164,6 +169,7 @@ priv fn job_key(j: ForgeJob) -> str {
         .Open { thread, .. } => "open $thread"
         .Tool(t) => "tool ${t.call}"
         .Watch { at, link } => "watch ${at.path()} $link"
+        .Media { url, .. } => "media $url"
         // Two comments with the same words are two comments.
         .Act { at, .. } => return "act ${j.user} ${at.path()} ${j.form}"
     }
@@ -178,6 +184,12 @@ pub fn World.forge_want(mut w: World, move j: ForgeJob) -> bool needs { std.sys.
     w.forging.busy.insert(key, at)
     w.forging.jobs.push(move j)
     true
+}
+
+/// The same, but what is on its way already may be too old, so then it is done once more.
+pub fn World.forge_want_new(mut w: World, move j: ForgeJob) needs { std.sys.Clock } {
+    let key = job_key(j)
+    if !w.forge_want(move j) { let _ = w.forging.again.insert(key) }
 }
 
 pub fn World.forge_busy(w: World, workspace: str, work: ForgeWork) -> bool { w.forging.busy.contains(job_key(ForgeJob { workspace: workspace.clone(), work: work.clone() })) }
@@ -197,7 +209,8 @@ priv fn World.forge_stale(w: World, workspace: str, host: str, repo: str, heard:
 pub fn World.want_list(mut w: World, workspace: str, host: str, repo: str, ask: PullAsk, force: bool) needs { std.sys.Clock } {
     let have = match w.forging.lists.get_view(list_key(workspace, host, repo, ask)) { .Some(l) => l.at, .None => 0 }
     if !force && have > 0 && ask.more.is_empty() && !w.forge_stale(workspace, host, repo, have) { return }
-    let _ = w.forge_want(ForgeJob { workspace: workspace.clone(), work: .List { host: host.clone(), repo: repo.clone(), ask: ask.clone() } })
+    let j = ForgeJob { workspace: workspace.clone(), work: .List { host: host.clone(), repo: repo.clone(), ask: ask.clone() } }
+    if force { w.forge_want_new(move j) } else { let _ = w.forge_want(move j) }
 }
 
 /// Somebody has a pull request open. The first look after a while shows the newest commit. Later a new one is only
@@ -267,19 +280,17 @@ pub fn World.forge_say(mut w: World, user: str, form: str, good: bool, text: str
 
 /// Something changed in a repository: a turn ended, somebody pushed, or a webhook said so. Pages that show it ask again.
 pub fn World.forge_changed(mut w: World, workspace: str, host: str, repo: str) needs { std.sys.Clock } {
-    let lists: Vec<PullAsk> = []
     for k in w.forging.lists.keys() {
         let .Some(l) = w.forging.lists.remove(k) else { continue }
         if k.starts_with("$workspace ") && l.host == host && std.text.lower(l.repo) == std.text.lower(repo) {
             l.at = 0
-            lists.push(l.ask.clone())
         }
         w.forging.lists.insert(k.clone(), move l)
     }
-    let shown = false
-    for t in w.forging.open.keys_view() { if t.starts_with("pulls:$workspace:") { shown = true } }
-    if shown { for a in lists { w.want_list(workspace, host, repo, a, true) } }
     let time = now()
+    let shown: Vec<str> = []
+    for t in w.forging.open.keys() { if w.forging.open.get_view(t) is .Some(o) { if t.starts_with("pulls:$workspace:") && o.at + FORGE_LOOK_MS > time { shown.push(t.clone()) } } }
+    for t in shown { w.look_at_lists(t, host, repo) }
     let pulls: Vec<PullRef> = []
     for k in w.forging.pulls.keys() {
         let .Some(s) = w.forging.pulls.remove(k) else { continue }
@@ -289,7 +300,7 @@ pub fn World.forge_changed(mut w: World, workspace: str, host: str, repo: str) n
         }
         w.forging.pulls.insert(k.clone(), move s)
     }
-    for at in pulls { let _ = w.forge_want(ForgeJob { workspace: workspace.clone(), work: .Read { at: at.clone() } }) }
+    for at in pulls { w.forge_want_new(ForgeJob { workspace: workspace.clone(), work: .Read { at: at.clone() } }) }
 }
 
 /// A turn can push or change a pull request with a tool of its own.
@@ -328,6 +339,7 @@ pub enum ForgeNews {
     Crowd(Vec<PullReviewer>),
     Fits(Vec<ForgeMatch>),
     Papers(Vec<PullArtifact>),
+    Media(PullMedia),
     Thread(PullThread),
     Now(PullNow),
     Opened { pull: Pull, fresh: bool },
@@ -367,7 +379,7 @@ pub fn serve_forges(world: std.sync.Shared<std.sync.Mutex<World>>, config: Confi
 priv fn at_of_work(work: ForgeWork) -> Option<PullRef> {
     match work {
         .Read { at } | .Labels { at } | .Artifacts { at } => .Some(at.clone())
-        .Files { at, .. } | .Held { at, .. } | .People { at, .. } | .Matches { at, .. } | .Act { at, .. } | .Watch { at, .. } => .Some(at.clone())
+        .Files { at, .. } | .Held { at, .. } | .People { at, .. } | .Matches { at, .. } | .Media { at, .. } | .Act { at, .. } | .Watch { at, .. } => .Some(at.clone())
         _ => .None
     }
 }
@@ -419,6 +431,7 @@ priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<Pu
         .Labels { at } => .Ok(.Names(forge_labels(p, at.repo)?))
         .People { at, term } => .Ok(.Crowd(forge_reviewers(p, seen_pull(p, at, seen)?, term)?))
         .Matches { at, sign, term } => .Ok(.Fits(forge_matches(p, at.repo, sign, term)?))
+        .Media { url, .. } => .Ok(.Media(fetch_media(p, url)?))
         .Artifacts { at } => .Ok(.Papers(forge_artifacts(p, seen_pull(p, at, seen)?)?))
         .Act { at, act } => do_pull_act(p, seen_pull(p, at, seen)?, seen, act)
         .Open { repo, pull, .. } => {
@@ -519,6 +532,7 @@ priv fn thread_named(time: PullTimeline, id: str) -> Result<PullThread, ForgeFau
 
 priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, ForgeFault>) needs { Change } {
     let _ = w.forging.busy.remove(job_key(j))
+    if w.forging.again.remove(job_key(j)) { let _ = w.forge_want(j.clone()) }
     if news is .Err(f) {
         w.forge_failed(j, f)
         return
@@ -633,6 +647,10 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
             w.put_row(ws, x.pull)
             w.watch_heard(link, x)
         }
+        .Media { at, url } => if got is .Media(m) {
+            w.keep_media(ws, url, m.clone())
+            w.touch_pull(ws, at)
+        }
         .Artifacts { at } => if got is .Papers(l) { w.edit_seen(ws, at) { mut s => s.artifacts = .Some(l.clone()) } }
         .Act { at, act } => {
             if got is .Thread(t) {
@@ -642,7 +660,8 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
             if act is .Review(_) { w.clear_notes(j.user, ws, at) }
             w.forge_say(j.user, j.form, true, match got { .Told(text) => text.clone(), _ => act_word(act) })
             // The list and the page show it as soon as the forge says so itself.
-            let _ = w.forge_want(ForgeJob { workspace: ws.clone(), work: .Read { at: at.clone() } })
+            w.forge_want_new(ForgeJob { workspace: ws.clone(), work: .Read { at: at.clone() } })
+            if act is .Change(_) || act is .Comment { close: true, .. } { w.forge_changed(ws, at.host, at.repo) }
         }
     }
 }
@@ -738,6 +757,11 @@ priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Cha
         .Tool(t) => w.finish_pull_call(t.call, t.turn, false, why)
         .Workflow(x) => w.flow_forge_heard(x, "", why)
         .Missed(c) => w.recovered(c, [], why)
+        .Media { at, url } => {
+            w.keep_media(ws, url, PullMedia { error: why.clone() })
+            w.touch_pull(ws, at)
+        }
+        .Artifacts { at } => w.edit_seen(ws, at) { mut s => if s.artifacts.is_none() { s.artifacts = .Some([]) } }
         _ => w.forge_say(j.user, j.form, false, why)
     }
 }

@@ -181,6 +181,19 @@ pub fn curl(ask: CurlAsk) -> Result<CurlAnswer, str> needs { Outside } {
     .Ok(out)
 }
 
+/// A whole answer as it came, for files.
+pub struct CurlBytes { pub status: u64, pub headers: Vec<(str, str)>, pub body: Vec<u8> }
+
+pub fn curl_bytes(ask: CurlAsk) -> Result<CurlBytes, str> needs { Outside } {
+    let c = match curl_start(ask) { .Ok(x) => move x, .Err(why) => return .Err(why) }
+    while c.more() {}
+    let body: Vec<u8> = []
+    for b in c.came.view_of()[c.at..c.came.len()] { body.push(b) }
+    let out = CurlBytes { status: c.status, headers: c.headers.clone(), body }
+    c.stop()
+    .Ok(move out)
+}
+
 // --- MCP ---
 
 priv fn McpPlace.all_headers(p: McpPlace) -> Vec<(str, str)> {

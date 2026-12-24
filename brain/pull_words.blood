@@ -1,0 +1,223 @@
+/// The words of people at a forge. They write Markdown with pieces of HTML in it, and Noe shows no HTML of others, so the
+/// tags that mean something become Markdown and the rest goes. Pictures and videos that need the sign-in are fetched by the
+/// brain and shown from its memory.
+namespace brain
+
+/// One file in memory at most, and all together.
+priv const MEDIA_BYTES: u64 = 20_000_000
+priv const MEDIA_ALL: u64 = 120_000_000
+
+/// A picture or video of a private text. `error` says why it is not there.
+pub struct PullMedia { pub workspace: str = "", pub bytes: Vec<u8> = [], pub mime: str = "", pub error: str = "", pub at: u64 = 0 }
+
+/// Draws a text of the forge.
+pub fn World.forge_words(w: World, mut h: http.HtmlBuf, l: PullLook, text: str) {
+    let plain = plain_markdown(text)
+    let place = match w.forge_place(l.workspace, l.at.host, l.at.repo) { .Ok(p) => p.clone(), .Err(_) => ForgePlace { kind: .GitHub, host: "", web: "", api: "" } }
+    let private = match w.pull_seen(l.workspace, l.at) { .Some(s) => s.pull.private, .None => false }
+    let part = ""
+    for line in plain.split("\n") {
+        let found = media_in(line, place, private)
+        if found.is_empty() {
+            part.push(line)
+            part.push("\n")
+            continue
+        }
+        let rest = line.clone()
+        for m in found { rest = rest.replace(m.1, "") }
+        if !rest.trim().is_empty() { part.push("$rest\n") }
+        if !part.trim().is_empty() { kit.markdown(mut h, part) }
+        part = ""
+        for m in found { w.draw_media(mut h, l, m.0) }
+    }
+    if !part.trim().is_empty() { kit.markdown(mut h, part) }
+}
+
+/// The addresses in a line that only the sign-in may open, with the words that they stand in.
+priv fn media_in(line: str, p: ForgePlace, private: bool) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if p.token.is_empty() || (p.kind == .GitHub && !private) { return out }
+    let at: u64 = 0
+    while (try line.find_from("![", at)).ok() is .Some(from) {
+        let mid = line.find_from("](", from) ?? return out
+        let end = line.find_from(")", mid) ?? return out
+        let inner: str = line[mid + 2..end].clone()
+        let url = inner.split(" ")[0].clone()
+        if url.starts_with("/") && !url.starts_with("//") { url = "${p.web}$url" }
+        if is_forge_media(url, p) { out.push((url, line[from..end + 1].clone())) }
+        at = end + 1
+    }
+    // A video is an address on a line of its own.
+    let alone = line.trim()
+    if out.is_empty() && !alone.contains(" ") && is_forge_media(alone, p) { out.push((alone.clone(), alone.clone())) }
+    out
+}
+
+/// Only what the forge itself keeps for its texts. The token goes nowhere else.
+pub fn is_forge_media(url: str, p: ForgePlace) -> bool {
+    if p.kind == .GitHub {
+        return url.starts_with("${p.web}/user-attachments/assets/") || (url.starts_with("${p.web}/") && url.contains("/assets/")) || url.starts_with("https://private-user-images.githubusercontent.com/")
+    }
+    url.starts_with("${p.web}/attachments/") || (url.starts_with("${p.web}/") && url.contains("/raw/"))
+}
+
+pub fn media_key(workspace: str, url: str) -> str { sha256("$workspace $url")[0..32].clone() }
+
+priv fn World.draw_media(w: World, mut h: http.HtmlBuf, l: PullLook, url: str) {
+    let key = media_key(l.workspace, url)
+    let have = w.forging.media.get_view(key)
+    if have is .Some(m) {
+        if !m.error.is_empty() { kit.say(mut h, "muted small", "This file cannot be shown: ${m.error}") }
+        else if m.mime.starts_with("video/") { kit.open(mut h, "video", [("class", "pr-media"), ("controls", ""), ("src", "/pulls/media/$key"), ("data-c", "pull.video")]); kit.close(mut h, "video") }
+        else { kit.open(mut h, "img", [("class", "pr-media"), ("src", "/pulls/media/$key"), ("alt", "A picture in this text")]) }
+        return
+    }
+    kit.elem(mut h, "div", [("class", "muted small"), ("data-init", "@post('/pulls/see/${l.word()}/media?url=${url_part(url)}')")], "Loading a file of this text…")
+}
+
+/// Asks for a file with the sign-in. The forge may send it to another place, which gets no token.
+pub fn fetch_media(p: ForgePlace, url: str) -> Result<PullMedia, ForgeFault> needs { Outside } {
+    if !is_forge_media(url, p) { return .Err(.Refused("This is no file of ${p.host}.")) }
+    let to = url.clone()
+    let headers: Vec<(str, str)> = [("Accept", "*/*"), ("Authorization", if p.kind == .GitHub { "Bearer ${p.token}" } else { "token ${p.token}" })]
+    for _ in 0..4 {
+        let got = match curl_bytes(CurlAsk { url: to.clone(), method: "GET", headers: headers.clone(), limit_ms: 60_000 }) { .Ok(x) => x.clone(), .Err(why) => return .Err(.Broken(why)) }
+        let next = header_in(got.headers, "location")
+        if got.status >= 301 && got.status <= 308 && !next.is_empty() {
+            to = joined_url(to, next)
+            if !to.starts_with("https://") && origin_of(to) != origin_of(p.web) { return .Err(.Broken("${p.host} sends this to a place without encryption.")) }
+            if origin_of(to) != origin_of(p.web) { headers = [("Accept", "*/*")] }
+            continue
+        }
+        if got.status != 200 { return .Err(.Missing("${p.host} answered with the status ${got.status}.")) }
+        let mime = kind_of_bytes(got.body.view_of())
+        if mime.is_empty() { return .Err(.Refused("it is no picture and no video.")) }
+        if got.body.len() > MEDIA_BYTES { return .Err(.Refused("it is larger than 20 MB.")) }
+        return .Ok(PullMedia { bytes: got.body.clone(), mime })
+    }
+    .Err(.Broken("${p.host} sends this in a circle."))
+}
+
+/// The type by the first bytes. What the other side says about it does not count, and a drawing in SVG could run scripts.
+priv fn kind_of_bytes(b: [u8]) -> str {
+    if b.len() < 12 { return "" }
+    if b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' { return "image/png" }
+    if b[0] == 0xff && b[1] == 0xd8 { return "image/jpeg" }
+    if b[0] == 'G' && b[1] == 'I' && b[2] == 'F' { return "image/gif" }
+    if b[0] == 'R' && b[1] == 'I' && b[8] == 'W' && b[9] == 'E' { return "image/webp" }
+    if b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p' { return if b[8] == 'a' && b[9] == 'v' { "image/avif" } else { "video/mp4" } }
+    if b[0] == 0x1a && b[1] == 0x45 && b[2] == 0xdf && b[3] == 0xa3 { return "video/webm" }
+    ""
+}
+
+/// Keeps a file, and forgets the oldest ones when there is too much.
+pub fn World.keep_media(mut w: World, workspace: str, url: str, move m: PullMedia) needs { std.sys.Clock } {
+    let all = m.bytes.len()
+    let x = move m
+    x.at = now()
+    x.workspace = workspace.clone()
+    let old: Vec<(u64, str, u64)> = []
+    for k in w.forging.media.keys() { if w.forging.media.get_view(k) is .Some(o) { old.push((o.at, k.clone(), o.bytes.len())); all += o.bytes.len() } }
+    old.sort_by({ a, b => a.0.cmp(b.0) })
+    for o in old {
+        if all <= MEDIA_ALL { break }
+        all -= o.2
+        let _ = w.forging.media.remove(o.1)
+    }
+    w.forging.media.insert(media_key(workspace, url), move x)
+}
+
+// --- HTML in Markdown ---
+
+/// Takes HTML out of Markdown. Code stays as it is.
+pub fn plain_markdown(text: str) -> str {
+    let all = without_comments(text.replace("\r", ""))
+    if !all.contains("<") { return all }
+    let out = ""
+    let part = ""
+    let fenced = false
+    for line in all.split("\n") {
+        let t = line.trim()
+        let mark = t.starts_with("```") || t.starts_with("~~~")
+        if mark && !fenced {
+            out.push(without_tags(part))
+            part = ""
+        }
+        if fenced || mark { out.push("$line\n") } else { part.push("$line\n") }
+        if mark { fenced = !fenced }
+    }
+    out.push(without_tags(part))
+    out
+}
+
+priv fn without_comments(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while (try text.find_from("<!--", at)).ok() is .Some(from) {
+        out.push(text[at..from])
+        at = (text.find_from("-->", from) ?? return out) + 3
+    }
+    out.push(text[at..text.len()])
+    out
+}
+
+priv fn attribute(tag: str, name: str) -> str {
+    let from = (tag.find("$name=\"") ?? return "") + name.len() + 2
+    let end = tag.find_from("\"", from) ?? return ""
+    tag[from..end].clone().replace("&amp;", "&")
+}
+
+priv fn without_tags(text: str) -> str {
+    let out = ""
+    let links: Vec<str> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let lt = text.find_from("<", at) ?? text.len()
+        // Between two backticks nothing is a tag.
+        let tick = text.find_from("`", at) ?? text.len()
+        if tick < lt {
+            let close = text.find_from("`", tick + 1) ?? text.len()
+            let to = std.num.min(close + 1, text.len())
+            out.push(text[at..to])
+            at = to
+            continue
+        }
+        out.push(text[at..lt])
+        if lt == text.len() { break }
+        let gt = text.find_from(">", lt) ?? text.len()
+        if gt == text.len() {
+            out.push(text[lt..text.len()])
+            break
+        }
+        let tag: str = text[lt + 1..gt].clone()
+        let closes = tag.starts_with("/")
+        let word: str = if closes { tag[1..tag.len()].clone() } else { tag.clone() }
+        let name = std.text.lower(word.split(" ")[0].split("/")[0].split("\n")[0].trim())
+        at = gt + 1
+        match name {
+            "img" => { let src = attribute(tag, "src"); if !src.is_empty() { out.push("![${attribute(tag, "alt").replace("]", "")}]($src)") } }
+            "video" | "source" => { let src = attribute(tag, "src"); if !src.is_empty() { out.push("\n$src\n") } }
+            "a" => if closes { if links.len() > 0 { let to = (try links.pop()).ok() ?? ""; out.push(if to.is_empty() { "" } else { "]($to)" }) } } else {
+                let to = attribute(tag, "href")
+                links.push(to.clone())
+                if !to.is_empty() { out.push("[") }
+            }
+            "br" => out.push("  \n")
+            "hr" => out.push("\n\n---\n\n")
+            "b" | "strong" => out.push("**")
+            "i" | "em" => out.push("*")
+            "del" | "s" => out.push("~~")
+            "code" | "kbd" | "samp" => out.push("`")
+            "summary" => out.push(if closes { "**\n\n" } else { "\n\n**" })
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => out.push(if closes { "\n\n" } else { "\n\n#### " })
+            "li" => if !closes { out.push("\n- ") }
+            "tr" => out.push("\n")
+            "td" | "th" => out.push(" ")
+            "p" | "div" | "details" | "table" | "blockquote" | "ul" | "ol" | "pre" | "center" => out.push("\n\n")
+            "sub" | "sup" | "span" | "picture" | "font" | "thead" | "tbody" | "tfoot" | "small" | "u" | "ins" | "caption" | "section" | "figure" | "figcaption" => {}
+            // Something like `Vec<T>` or an address between angle brackets is no tag.
+            _ => out.push(text[lt..gt + 1])
+        }
+    }
+    out
+}

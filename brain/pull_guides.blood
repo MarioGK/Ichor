@@ -1,0 +1,5 @@
+/// Guides through a pull request, written by a model.
+namespace brain
+
+pub fn World.guides_on(w: World, workspace: str) -> bool { false }
+pub fn World.pull_guide(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen) {}

@@ -549,6 +549,8 @@ priv fn pull_row(mut h: http.HtmlBuf, r: PullRow, time: u64) {
     for l in x.labels { label_chip(mut h, l) }
     kit.end(mut h)
     kit.div(mut h, "pl-about muted small")
+    // Two forges can have repositories of the same name.
+    if !std.text.lower(x.repo).ends_with("/${std.text.lower(r.project)}") { kit.elem(mut h, "span", [("title", x.host.clone())], r.project) }
     kit.elem(mut h, "span", [], "${x.repo} #${x.number}")
     kit.elem(mut h, "span", [], x.author.login)
     if !x.head.is_empty() { kit.elem(mut h, "span", [("class", "pl-branch")], "${x.head} → ${x.base}") }
@@ -624,6 +626,15 @@ priv fn World.pulls_list_act(mut w: World, q: Req) -> Reply needs { Change } {
     .Done
 }
 
+/// Asks again for the lists of an open page that show a repository.
+pub fn World.look_at_lists(mut w: World, topic: str, host: str, repo: str) needs { std.sys.Clock } {
+    let words = topic.split(":")
+    if words.len() != 4 { return }
+    let v = (std.json.decode<PullsView>(from_topic(words[2])) catch { std.json.Bad { .. } => return }).read_words()
+    let (repos, _) = w.repos_of_view(words[1], v)
+    for r in repos { if r.host == host && std.text.lower(r.repo) == std.text.lower(repo) { w.want_list(words[1], r.host, r.repo, w.ask_for(words[1], r, v), true) } }
+}
+
 /// A token of the vault says nothing about the person, so Noe asks once.
 pub fn World.want_viewer(mut w: World, workspace: str, host: str) needs { std.sys.Clock } {
     let .Ok(p) = w.forge_place(workspace, host, "") else { return }
@@ -637,7 +648,7 @@ pub fn World.pull_pages(w: World, q: Req) -> Option<Page> needs { std.sys.Clock 
     if q.at(0) == "settings" && q.at(1) == "source" { return .Some(w.forge_page(q)) }
     if q.at(0) != "pulls" { return .None }
     if q.at(1).is_empty() { return .Some(w.pulls_page(q)) }
-    .None
+    w.pull_page(q)
 }
 
 pub fn World.pull_acts(mut w: World, q: Req) -> Option<Reply> needs { Change } {
@@ -646,7 +657,10 @@ pub fn World.pull_acts(mut w: World, q: Req) -> Option<Reply> needs { Change } {
     .Some(match q.at(1) {
         "list" => w.pulls_list_act(q)
         "view" => w.pull_view_act(q)
+        "see" => w.pull_see(q)
         "do" => w.pull_do(q)
+        "desk" => w.pull_desk_act(q)
+        "work" => w.pull_work(q)
         _ => .Missing
     })
 }
@@ -655,6 +669,7 @@ pub fn World.draw_pull_part(w: World, kind: str, id: str) -> Option<Drawn> needs
     match kind {
         "forges" => .Some(Drawn { topic: "forges:$id", html: w.draw_forges(id) })
         "forge-said" => w.draw_forge_said(id)
+        "pull" => w.draw_pull("pull:$id")
         "pulls" => {
             let words = id.split(":")
             if words.len() != 3 { return .None }
@@ -694,27 +709,7 @@ priv fn read_pull_path(path: str) -> Option<PullRef> {
     .Some(PullRef { host: words[0].clone(), repo: std.text.join(words.slice(1, words.len() - 1), "/"), number })
 }
 
-/// Changes a pull request. The answer of the forge comes a moment later, see `World.forge_say`.
-priv fn World.pull_do(mut w: World, q: Req) -> Reply needs { Change } {
-    let .Some(at) = w.pull_of_word(q.at(2)) else { return .Missing }
-    let seen = w.pull_seen(q.workspace, at)
-    let row: Option<Pull> = match seen { .Some(s) => .Some(s.pull.clone()), .None => w.pull_row_of(q.workspace, at) }
-    let act: PullAct = match q.at(3) {
-        "close" => .Change(.Close)
-        "reopen" => .Change(.Reopen)
-        "ready" => .Change(.Ready)
-        "draft" => .Change(.Draft)
-        "merge" => {
-            let .Some(x) = row else { return .Say("Load the pull request first.") }
-            .Change(.Merge { how: w.merge_way(q.user, x), sha: x.head_sha.clone() })
-        }
-        _ => return .Missing
-    }
-    let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), form: q.at(3), work: .Act { at, act } })
-    .Done
-}
-
-priv fn World.pull_row_of(w: World, workspace: str, at: PullRef) -> Option<Pull> {
+pub fn World.pull_row_of(w: World, workspace: str, at: PullRef) -> Option<Pull> {
     for l in w.forging.lists.values() { if l.host == at.host && std.text.lower(l.repo) == std.text.lower(at.repo) { for x in l.pulls { if x.number == at.number { return .Some(x.clone()) } } } }
     .None
 }
