@@ -7,7 +7,8 @@ pub fn owner_sign_in(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     w.write_people([brain.User { id: PERSON, email: "former@example.com", name: "Previous owner", since: brain.now() }], [])?
     w.start_brain()?
     let printed = w.start_link()?
-    let link = printed[printed.find("http://") ?? fail Fault.Wrong("No start link")..].trim()
+    let from = printed.find("http://") ?? fail Fault.Wrong("No start link")
+    let link = printed[from..].trim()
     open_start(mut b, w, link)?
     b.wait_for("the owner's first sign-in", "!!document.querySelector('#side')")?
     b.open("${w.origin}/settings/people")?
