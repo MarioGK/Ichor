@@ -124,7 +124,7 @@ priv fn World.workspace_repositories(w: World, mut h: http.HtmlBuf, q: Req, id: 
     for p in here {
         kit.div(mut h, "")
         w.picture(mut h, .Repository(p.id.clone()))
-        kit.open(mut h, "a", [("class", "grow"), ("href", "/p/${p.id}/settings"), ("data-c", "workspace.repository"), ("translate", "no")])
+        kit.open(mut h, "a", [("class", "grow repo-link"), ("href", "/p/${p.id}/settings"), ("data-c", "workspace.repository"), ("translate", "no")])
         kit.elem(mut h, "b", [], p.name)
         kit.elem(mut h, "small", [("class", "muted repo-address")], p.url)
         kit.close(mut h, "a")
@@ -225,7 +225,7 @@ pub fn World.call_god(mut w: World, workspace: str) -> str needs { Change } {
     let own = Whose.Workspace(workspace.clone())
     let profile = w.pref(own, "account.for.default")
     let host = w.host_for_bot(id, workspace, provider, profile) ?? ""
-    let god = Bot { id: id.clone(), workspace: workspace.clone(), name: name.clone(), purpose: w.pref_or(own, "god.purpose", "God of the workspace $name"), provider, model, effort: w.god_pick(workspace).effort, host, created: now() }
+    let god = Bot { id: id.clone(), workspace: workspace.clone(), name: name.clone(), purpose: w.pref(own, "god.purpose"), provider, model, effort: w.god_pick(workspace).effort, host, created: now() }
     if !profile.is_empty() { w.set_pref(own, "account.for.$id", profile) }
     w.bots.put(god.clone())
     if !god.host.is_empty() { w.keep_bot(god) }

@@ -401,7 +401,7 @@ old.terminal.tabs	proven	Tabs for terminals	Up to 8, with arrow keys, name from 
 old.terminal.watch	proven	Watch the terminal of another person	People without the right to write see the same screen.
 old.threads.archive	proven	Archive a thread for me	Leaves the list; Settings lists archived ones of all projects with search and restore.
 old.threads.pin	dropped	Pin a thread	Stays on top, only for this person.
-old.threads.rename	open	Own name for a thread	Up to 120 characters, only for this person; reset to the title.
+old.threads.rename	proven	Own name for a thread	Up to 120 characters, only for this person; reset to the title.
 old.threads.settle	proven	Settle a thread	Marks work as finished.
 old.threads.show-hidden	dropped	Show archived and snoozed in place	A row says how many are hidden and shows them.
 old.threads.snooze	dropped	Hide a thread for a time	1 hour, until tomorrow or 1 week; comes back by itself.
@@ -1680,7 +1680,7 @@ t3.threads.guest.create	proven	Share a thread with a guest	Labs setting on the m
 t3.threads.guest.stop	proven	Stop sharing	"Stop sharing" ends it at once; so do 24 hours, a new link, archiving, unlinking T3 Connect; turning the setting off pauses all links
 t3.threads.guest.watch	proven	Guest watches live without an account	The guest gives a name (one line, up to 40 characters) and sees messages, thoughts, plans, questions, images, HTML renders and command output live, older turns on demand; not diffs, file list, models or approvals. Access is checked again every 30 seconds
 t3.threads.guest.write	proven	Guest proposes messages	Up to 4,000 characters and 4 files of 10 MB together; at most 3 waiting and 20 MB in all. They wait at the end of the thread ("Request" in the list) until the owner presses Send (a normal turn, marked "<name> (guest)") or Dismiss, which deletes the files. The guest sees the outcome
-t3.threads.home.back-forward	open	Back, forward and focus	Buttons and keys for back and forward, swipe on a trackpad; F6 moves the focus between sidebar, chat and panel
+t3.threads.home.back-forward	proven	Back, forward and focus	Buttons and keys for back and forward, swipe on a trackpad; F6 moves the focus between sidebar, chat and panel
 t3.threads.home.page	dropped	Home page	Opens the empty draft of the last project, or "What should we work on?" with "Add project" and "Start without a project" when there are none
 t3.threads.import.conversations	proven	Continue conversations from the CLIs	Imports those of the last 30 days as threads: first prompt and the newest messages, 200 in all, no tool calls and files; title from the CLI; the next message resumes the real session of the provider. 100 conversations and 4 GB for each project in one pass; a second pass goes on; imported ones are skipped, broken ones counted
 t3.threads.import.scan	proven	Find old projects and conversations	Scans the folders of Claude Code, Codex and Pi, also from Settings, Projects. Repositories used in the last 30 days with at least 3 conversations are preselected; "Review all"; home, temp and Downloads are never offered. Up to 5,000 files a source; worktrees count to their main checkout
@@ -1791,7 +1791,7 @@ t3.threads.sidebar.filter-project	dropped	Show only some projects	"Projects" bes
 t3.threads.sidebar.host-pressure	proven	Warning when a machine is overloaded	A notice names the threads that use much CPU or memory of a busy machine, with Move, Force stop and dismissing until it clears, for an hour or until tomorrow
 t3.threads.sidebar.hover-card	proven	Card with details of a thread	Resting on a row or chip shows a card with title, state, project, branch, machine, pull requests and times
 t3.threads.sidebar.project-order	dropped	Order of projects and threads	Projects by last activity, by creation or by hand (dragging headings, pinned projects first); threads by last activity or creation
-t3.threads.sidebar.resize-hide	open	Width of the sidebar, hide and show it	Drag the right edge; past the minimum it hides; hovering the window edge brings it back; key Ctrl/Cmd+B
+t3.threads.sidebar.resize-hide	proven	Width of the sidebar, hide and show it	Drag the right edge; past the minimum it hides; hovering the window edge brings it back; key Ctrl/Cmd+B
 t3.threads.sidebar.row-content	dropped	What a row shows, and choosing it	Title, project icon and name, environment, branch and worktree, running terminals, pull request, linked issues, provider, running subagents, time, spacer. Settings, Appearance: drag these to top, title, bottom line or hidden, with a preview; an agent can set it with t3_theme_set
 t3.threads.sidebar.sections	dropped	List in sections	Pinned, Active, Working, Snoozed, Settled, each with a heading and count; Snoozed and Settled can be folded. Drafts stand on top
 t3.threads.sidebar.status	dropped	State of each thread in the list	Connecting, reconnecting, offline, needs approval, needs input, action needed, guest request, setting up, working with time, waiting, failed, limited, done and not yet seen, woke, unsent draft, pending sync. Failed and done fade after opening
@@ -2053,16 +2053,16 @@ ichor.picture.refresh	proven	Follow edits to picture files	A worker picks up a c
 ichor.picture.app	proven	Use the picture for the installed app	The authenticated web manifest names the current workspace picture and the browser loads a fixed 192 pixel square image.
 ichor.picture.bot	proven	Shared workspace and bot picture	The bot card and the workspace use the same picture.
 ichor.picture.organization	proven	Use the GitHub organization picture	A repository with no logo or icon uses its GitHub organization avatar when available.
-ichor.menu.empty	open	First screen without a workspace	Nothing but the offer to make the first workspace. An empty Main never shows. Search and Settings are there.
-ichor.menu.workspaces	open	Menu like a messenger	Workspaces with picture and name, the one used last on top. A click opens the one chat with its God. Rooms stand below, then search and Settings.
-ichor.menu.dots	open	Dots in the menu	Amber while a workspace asks a person something, until somebody answers.
-ichor.menu.phone	open	The menu on a phone	At 390 px the menu is the first screen, each line is at least 44 px high, and the way back from a chat leads to it.
-ichor.workspace.create	open	Make a workspace	A name and repositories are enough. The God and the chat come with it, and a wrong address or a second one with the same name is refused.
-ichor.workspace.one-god	open	One God for each workspace	No page and no address makes a second God or a thread by hand.
+ichor.menu.empty	proven	First screen without a workspace	Nothing but the offer to make the first workspace. An empty Main never shows. Search and Settings are there.
+ichor.menu.workspaces	proven	Menu like a messenger	Workspaces with picture and name, the one used last on top. A click opens the one chat with its God. Rooms stand below, then search and Settings.
+ichor.menu.dots	proven	Dots in the menu	Amber while a workspace asks a person something, until somebody answers.
+ichor.menu.phone	proven	The menu on a phone	At 390 px the menu is the first screen, each line is at least 44 px high, and the way back from a chat leads to it.
+ichor.workspace.create	proven	Make a workspace	A name and repositories are enough. The God and the chat come with it, and a wrong address or a second one with the same name is refused.
+ichor.workspace.one-god	proven	One God for each workspace	No page and no address makes a second God or a thread by hand.
 ichor.workspace.settings	open	Settings of a workspace	One page with tabs for the workspace, its repositories, the God, Leaders, rules, files, history and routines. A new name is also the one of the God and the chat.
 ichor.workspace.repositories	open	Repositories of a workspace	Add, take out and bring back a repository.
-ichor.workspace.older	open	Older data stays readable	Bots and threads from before stand in the workspace Main and open for reading.
-ichor.workspace.call-god	open	Call a God	A workspace from before without a God can call one.
+ichor.workspace.older	proven	Older data stays readable	Bots and threads from before stand in the workspace Main and open for reading.
+ichor.workspace.call-god	proven	Call a God	A workspace from before without a God can call one.
 ichor.board.prompt	proven	Short God prompt	The fixed prompt fits 1,200 characters and tells the God to give work to Leaders immediately.
 ichor.board.fast	proven	Quick Quest	A small fix becomes a Quest in seconds with the owner's exact words and the board link.
 ichor.board.burst	proven	Ten requests in a minute	Ten loose messages sent during work each leave exactly one durable note with a disposition. Related wishes reach one Leader, a question gets an answer and a retraction has a reason.

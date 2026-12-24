@@ -1,5 +1,5 @@
 /* The menu on the left: the workspaces like the chats of a messenger, the rooms below them, and search and Settings. */
-.side-places { display: grid; gap: 2px; }
+.side-places { display: grid; gap: 2px; padding-top: 6px; }
 .row.place { position: relative; min-height: 44px; gap: 10px; padding: 5px 8px; font-size: 14px; }
 .row.place:hover { background: var(--raised); color: var(--text); }
 .place-picture { flex: none; width: 28px; height: 28px; border-radius: 30%; }
@@ -15,7 +15,8 @@
 
 /* A workspace on the page with all of them */
 .place-card { display: flex; align-items: center; gap: 12px; }
-.repo-address { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-link { display: block; min-width: 0; }
+.repo-address { display: block; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Small words of a row */
 .row small { color: var(--faint); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }

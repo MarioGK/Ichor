@@ -25,8 +25,8 @@ pub fn living_begin(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     }
     b.wait_for("both servers work", "!document.querySelector('#fleet').innerText.includes('Resume')")?
     // The agents tell which models they have a moment after they are connected.
-    b.patience_ms = 150_000
-    b.wait_for("the cheap model is offered", "fetch('/t/th_card_a').then(r => r.text()).then(t => [...new DOMParser().parseFromString(t, 'text/html').querySelectorAll('[data-c=\"picker.row\"]')].some(o => o.getAttribute('value') === 'claude/${w.model(.Claude)?}'))")?
+    b.patience_ms = 60_000
+    b.wait_for("the cheap model is offered", "fetch('/settings/workspaces').then(r => r.text()).then(t => [...new DOMParser().parseFromString(t, 'text/html').querySelectorAll('[data-c=\"picker.row\"]')].some(o => o.getAttribute('value') === 'claude/${w.model(.Claude)?}'))")?
     b.patience_ms = 15_000
 }
 

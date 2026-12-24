@@ -57,6 +57,8 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.wait_for("the page of workspaces", "location.pathname === '/settings/workspaces'")?
     b.see("Create workspace")?
     b.pick("side.workspace", "Lighthouse", .Page("/t/th_"))?
+    // A page without a composer asks for nothing when the session ends.
+    b.open("${w.origin}/settings/workspaces")?
     let printed = w.start_link()?
     b.open("about:blank")?
     b.cookie(w.origin, "ichor_session", "")?

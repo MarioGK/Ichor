@@ -201,7 +201,7 @@ priv fn menu_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.look("workspace-repositories")?
     b.fill("repository-add.repos", "${w.folder}/pier")?
     b.click_for("repository-add.save", .Text("pier"))?
-    b.click_and_answer("workspace.repository-remove", true, .Text("Taken out"), "harbor")?
+    b.click_and_answer("workspace.repository-remove", true, .Text("Taken out"))?
     b.click_for("workspace.repository-back", .Gone("Taken out"))?
     b.click_for("workspace.repository", .Page("/p/pr_"))?
     b.proves("ichor.workspace.repositories")

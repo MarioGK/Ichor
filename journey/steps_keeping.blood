@@ -328,7 +328,7 @@ pub fn keeping_quiet(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 /// The id of a project by its name.
 pub fn keeping_project(w: World, name: str) -> str needs { Drive } fails { Fault } {
     for d in w.documents("projects")? {
-        let p = std.json.decode<brain.Project>(d) catch { _ => continue }
+        let p = std.json.decode<brain.Project>(d) ?? continue
         if p.name == name { return p.id.clone() }
     }
     fail Fault.Wrong("There is no project $name")
