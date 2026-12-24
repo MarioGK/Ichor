@@ -1,6 +1,8 @@
 /** The documents of the server, live. */
 import { useSyncExternalStore } from "react"
+import { hide } from "../secret.ts"
 import type { Change, Docs, Kind, Message, Quest, User } from "../types.ts"
+import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello, onRefused } from "./outbox.ts"
 
 type All = { [K in Kind]: Docs[K][] }
 export type Store = { kind: string; ok: boolean; why?: string }
@@ -11,6 +13,7 @@ export type State = All & {
   /** A first `hello` came, so there is something to show even without a connection. */
   seen: boolean
   wrong: string
+  note: string
   me?: User
   store?: Store
   speech: boolean
@@ -23,14 +26,14 @@ export type State = All & {
   version: string
 }
 type Hello = { hello: string; me?: User; docs: Partial<All>; store?: Store; speech?: boolean }
-type Incoming = Hello | Change | { wrong: string } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { store: Store }
+type Incoming = Hello | Change | { got: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { room: string } } | { invite: { room: string; url: string } } | { older: Message[] } | { store: Store }
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
 const maps = Object.fromEntries(names.map(k => [k, new Map()])) as unknown as { [K in Kind]: Map<string, Docs[K]> }
 const lists = () => Object.fromEntries(names.map(k => [k, [...maps[k].values()]])) as unknown as All
 
-let now: State = { ...lists(), state: "opening", seen: false, wrong: "", speech: false, here: {}, update: false, first: {}, version: "" }
+let now: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "" }
 const listeners = new Set<() => void>()
 const subscribe = (f: () => void) => (listeners.add(f), () => void listeners.delete(f))
 const snapshot = () => now
@@ -75,17 +78,31 @@ let ws: WebSocket | undefined, version = "", tries = 0, again: ReturnType<typeof
 // Which workspaces, or rooms of a guest, were asked for older messages, in the order of the answers.
 let asked: string[] = []
 let clear: ReturnType<typeof setTimeout> | undefined
+let clearNote: ReturnType<typeof setTimeout> | undefined
 function wrong(text: string) {
   set({ wrong: text })
   clearTimeout(clear)
   if (text) clear = setTimeout(() => set({ wrong: "" }), 9000)
 }
+export function notice(text: string) {
+  set({ note: text })
+  clearTimeout(clearNote)
+  if (text) clearNote = setTimeout(() => set({ note: "" }), 8000)
+}
+
+holds.add(hasVolatile)
+attach(payload => {
+  if (ws?.readyState !== 1) return false
+  try { ws.send(JSON.stringify(payload)); return true } catch { return false }
+}, notice)
 
 function take(m: Incoming) {
   if ("hello" in m) {
     // A new version is live: take it.
-    if (version && version !== m.hello) update()
-    else version = m.hello
+    if (version && version !== m.hello) {
+      update()
+      if (!writing()) return
+    } else version = m.hello
     set({ version })
     for (const k of names) {
       const old = maps[k]
@@ -95,7 +112,12 @@ function take(m: Incoming) {
       dirty.add(k)
     }
     set({ state: "open", seen: true, me: m.me, store: m.store, speech: !!m.speech, first: {}, here: {} })
-  } else if ("wrong" in m) wrong(m.wrong)
+    onHello(m.me?.id)
+  } else if ("got" in m) onGot(m.got)
+  else if ("wrong" in m) {
+    if (m.id) onRefused(m.id, m.wrong, !!m.again)
+    else wrong(m.wrong)
+  }
   else if ("here" in m) set({ here: { ...(pending.here ?? now.here), [m.here.room]: { users: m.here.users, typing: m.here.typing } } })
   else if ("invite" in m) set({ invite: m.invite })
   else if ("store" in m) set({ store: m.store })
@@ -124,6 +146,7 @@ function open() {
   socket.onmessage = e => { try { take(JSON.parse(e.data)) } catch (x) { console.error("Ichor sent something the page cannot read", x) } }
   socket.onclose = () => {
     if (ws !== socket) return
+    onClose()
     set({ state: "closed" })
     // A socket does not say why it was refused; a plain request does.
     void fetch("/live").then(r => {
@@ -138,12 +161,22 @@ addEventListener("online", nudge)
 document.addEventListener("visibilitychange", nudge)
 open()
 
+const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add"])
+
 /** Sends an order. False when there is no connection, so that the caller keeps what was written. */
 export function order(name: string, x: object = {}) {
   if (ws?.readyState !== 1) { wrong("Ichor is not connected right now. Nothing was sent."); return false }
   if (name !== "typing") wrong("")
-  if (name === "older") asked.push((x as { project?: string }).project ?? (x as { room: string }).room)
-  ws.send(JSON.stringify({ order: name, ...x }))
+  let body = x as Record<string, unknown>
+  if (HIDDEN_ORDERS.has(name) && typeof body.text === "string") {
+    const clean = hide(body.text)
+    if (clean !== body.text) {
+      body = { ...body, text: clean }
+      notice(HIDDEN_NOTICE)
+    }
+  }
+  if (name === "older") asked.push((body as { project?: string }).project ?? (body as { room: string }).room)
+  ws.send(JSON.stringify({ order: name, ...body }))
   return true
 }
 export const forgetInvite = () => set({ invite: undefined })

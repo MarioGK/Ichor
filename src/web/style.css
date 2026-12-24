@@ -339,3 +339,24 @@ aside { border-left: 1px solid var(--seam) }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
 }
+
+/* --- Outbox and calm notices --- */
+
+.notices .calm { border-color: var(--seam-2) }
+.outbox { display: grid; gap: 5px; min-width: 0; max-width: 100%; max-height: min(220px, 30dvh); overflow-y: auto; overflow-x: hidden }
+.outbox li { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; background: var(--plate); border: 1px solid var(--seam); border-radius: 12px; padding: 6px 10px }
+.outbox li[data-wrong] { border-color: var(--bright); align-items: flex-start }
+.outbox-body { display: grid; gap: 1px; flex: 1; min-width: 0 }
+.outbox-text { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
+.outbox-state { font-size: 12px; color: var(--dim); overflow-wrap: anywhere }
+.outbox li[data-wrong] .outbox-state { color: var(--bright) }
+.outbox-actions { display: flex; gap: 2px; flex: none }
+.outbox-actions button { min-height: 28px; padding: 2px 8px; font-size: 12.5px }
+@media (max-width: 759px) {
+  .app:has(.outbox:focus-within) .tabbar { display: none }
+  .outbox li[data-wrong] { flex-wrap: wrap }
+  .outbox-actions { margin-left: auto }
+}
+@media (pointer: coarse) {
+  .outbox-actions button { min-height: 34px }
+}

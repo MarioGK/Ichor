@@ -14,7 +14,11 @@ import { go, Icon, mark, needs, useRoute, type Route } from "./ui.tsx"
 function chosen(live: State, route: Route) {
   const guest = live.me?.role === "guest"
   let at = route.at, id = route.id
-  if (at !== "w" && at !== "r") [at = "home", id = ""] = (localStorage.getItem("last") ?? "").split("/") as [Route["at"]?, string?]
+  if (at !== "w" && at !== "r") {
+    let last = ""
+    try { last = localStorage.getItem("last") ?? "" } catch {}
+    ;[at = "home", id = ""] = last.split("/") as [Route["at"]?, string?]
+  }
   const project = !guest && at === "w" ? live.project.find(p => p.id === id) : undefined
   const room = at === "r" ? live.room.find(r => r.id === id) : undefined
   if (project || room) return { project, room }
@@ -30,7 +34,7 @@ function App() {
   const asks = guest ? 0 : live.quest.filter(needs).length
 
   useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
-  useEffect(() => { if ((route.at === "w" || route.at === "r") && route.id === id) localStorage.setItem("last", `${route.at}/${id}`) }, [route, id])
+  useEffect(() => { if ((route.at === "w" || route.at === "r") && route.id === id) try { localStorage.setItem("last", `${route.at}/${id}`) } catch {} }, [route, id])
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       // Alt and a number opens a workspace, Escape leaves what lies over the chat.
@@ -104,6 +108,7 @@ function Notices({ live }: { live: State }) {
     {live.state === "closed" && <p role="status">No connection. This is what was there last. Trying again.</p>}
     {live.state === "open" && live.store && !live.store.ok && <p role="status" title={live.store.why}>The store does not answer. Changes are kept and sent later.</p>}
     {live.update && <p role="status">A new version is ready. <button onClick={() => location.reload()}>Reload</button></p>}
+    {live.note && <p className="calm" role="status">{live.note}</p>}
     {live.wrong && <p className="wrong" role="alert">{live.wrong}</p>}
   </div>
 }

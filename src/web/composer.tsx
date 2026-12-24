@@ -1,11 +1,13 @@
 /** Where a message is written: the text stays as a draft, files go up at once, and sending does not wait for them. */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
-import { holds, order, useLive } from "./live.ts"
+import { hide } from "../secret.ts"
+import { holds, useLive } from "./live.ts"
+import { enqueue, makeId, removeQueued, useOutbox, type OutboxItem, type Target } from "./outbox.ts"
 import { Icon, size } from "./ui.tsx"
 
 type File_ = { key: string; name: string; type: string; size: number; id?: string; part: number; preview?: string; error?: string; stop?: () => void }
 type Box = { text: string; files: File_[]; queued: boolean; note: string }
-export type Target = { project?: string; room?: string }
+export type { Target }
 
 // One box for each chat. It lives outside of the page, so uploads go on when somebody looks elsewhere.
 const boxes = new Map<string, Box>()
@@ -15,18 +17,25 @@ const sends = new Map<string, () => void>()
 function box(chat: string): Box {
   let b = boxes.get(chat)
   if (!b) {
-    let files: File_[] = []
-    try { files = (JSON.parse(localStorage.getItem(`files ${chat}`) ?? "[]") as File_[]).map(f => ({ ...f, part: 1 })) } catch {}
-    boxes.set(chat, b = { text: localStorage.getItem(`draft ${chat}`) ?? "", files, queued: false, note: "" })
+    let files: File_[] = [], text = ""
+    try {
+      const raw = JSON.parse(localStorage.getItem(`files ${chat}`) ?? "[]")
+      if (Array.isArray(raw)) files = raw.filter(f => f && typeof f === "object" && typeof f.id === "string").map(f => ({ ...f, part: 1 }))
+    } catch {}
+    try { text = localStorage.getItem(`draft ${chat}`) ?? "" } catch {}
+    boxes.set(chat, b = { text, files, queued: false, note: "" })
   }
   return b
 }
 function change(chat: string, x: Partial<Box>) {
   const next = { ...box(chat), ...x }
   boxes.set(chat, next)
-  if (next.text) localStorage.setItem(`draft ${chat}`, next.text); else localStorage.removeItem(`draft ${chat}`)
-  const done = next.files.filter(f => f.id).map(({ key, name, type, size, id }) => ({ key, name, type, size, id }))
-  if (done.length) localStorage.setItem(`files ${chat}`, JSON.stringify(done)); else localStorage.removeItem(`files ${chat}`)
+  try {
+    const draft = hide(next.text)
+    if (draft) localStorage.setItem(`draft ${chat}`, draft); else localStorage.removeItem(`draft ${chat}`)
+    const done = next.files.filter(f => f.id).map(({ key, name, type, size, id }) => ({ key, name, type, size, id }))
+    if (done.length) localStorage.setItem(`files ${chat}`, JSON.stringify(done)); else localStorage.removeItem(`files ${chat}`)
+  } catch {}
   for (const f of listeners) f()
   if (next.queued && next.files.every(f => f.id)) sends.get(chat)?.()
 }
@@ -36,7 +45,7 @@ const patch = (chat: string, key: string, x: Partial<File_>) => change(chat, { f
 
 /** Sends one file. The answer of the server may carry the words of a recording. */
 function upload(chat: string, target: Target, file: Blob, name: string, heard?: (text?: string) => void) {
-  const key = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`, type = file.type || "application/octet-stream"
+  const key = makeId(), type = file.type || "application/octet-stream"
   const x = new XMLHttpRequest()
   const where = target.room ? `room=${encodeURIComponent(target.room)}` : `project=${encodeURIComponent(target.project!)}`
   change(chat, { note: "", files: [...box(chat).files, { key, name, type, size: file.size, part: 0, preview: /^(image|video)\//.test(type) ? URL.createObjectURL(file) : undefined, stop: () => x.abort() }] })
@@ -67,16 +76,19 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const [dragging, setDragging] = useState(false)
   const [at, setAt] = useState<{ from: number; word: string; on: number } | undefined>()
   const found = at ? names.filter(n => n.toLowerCase().startsWith(at.word.toLowerCase())).slice(0, 6) : []
-  const last = useRef<{ chat: string; text: string; files: File_[]; when: number } | undefined>(undefined)
   const live = useLive()
-  // Ichor said no right after a send: the words come back, so nothing that was written is lost.
+  const queued = useOutbox()
+  const waiting = queued.filter(m => m.person === live.me?.id && m.chat === chat)
+  const [, tick] = useState(0)
+  const clock = Date.now()
+  const soon = open ? waiting.filter(m => !m.wrong).map(m => m.at + 1000 - clock).filter(ms => ms > 0) : []
+  const delay = soon.length ? Math.min(...soon) : 0
   useEffect(() => {
-    const sent = last.current
-    if (!live.wrong || !sent || Date.now() - sent.when > 5000 || box(sent.chat).text) return
-    if (live.message.some(m => m.from === "you" && m.text === sent.text.trim() && Math.abs(m.at - sent.when) < 60_000)) return
-    last.current = undefined
-    change(sent.chat, { text: sent.text, files: sent.files })
-  }, [live.wrong])
+    if (!delay) return
+    const t = setTimeout(() => tick(n => n + 1), delay + 20)
+    return () => clearTimeout(t)
+  }, [delay, waiting])
+  const shown = waiting.filter(m => m.wrong || !open || clock - m.at >= 1000)
 
   const add = (files: Iterable<File>) => {
     for (const f of files) {
@@ -90,13 +102,35 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     if (!text && !media.length) return
     if (media.some(f => !f.id)) return change(chat, { queued: true })
     if (now.files.some(f => f.error)) return change(chat, { queued: false, note: "Remove the file that failed, then send." })
-    if (!order("say", { ...target(text), text, media: media.length ? media.map(f => f.id!) : undefined })) return change(chat, { queued: false })
+    const res = enqueue({
+      person: live.me?.id,
+      chat,
+      target,
+      text,
+      files: media.map(({ id, name, type, size }) => ({ id: id!, name, type, size })),
+    })
+    if (!res.ok) return change(chat, { queued: false, note: res.note })
     // The previews of the browser end here; a file that comes back shows from the server.
-    last.current = { chat, text: now.text, files: now.files.map(f => ({ ...f, preview: undefined })), when: Date.now() }
     for (const f of now.files) if (f.preview) URL.revokeObjectURL(f.preview)
     change(chat, { text: "", files: [], queued: false, note: "" })
   }
   sends.set(chat, send)
+
+  const editQueued = (m: OutboxItem) => {
+    const cur = box(chat)
+    if (cur.text.trim() || cur.files.length) {
+      change(chat, { note: "Clear what you are writing first to edit that message." })
+      field.current?.focus()
+      return
+    }
+    removeQueued(m.id)
+    const files: File_[] = (m.media ?? []).map(id => {
+      const info = m.files?.find(f => f.id === id) ?? live.media.find(x => x.id === id)
+      return { key: makeId(), id, name: info?.name ?? "Attached file", type: info?.type ?? "application/octet-stream", size: info?.size ?? 0, part: 1 }
+    })
+    change(chat, { text: m.text, files, queued: false, note: "" })
+    requestAnimationFrame(() => field.current?.focus())
+  }
 
   // Files can be pasted and dropped anywhere while the chat is open.
   useEffect(() => {
@@ -142,6 +176,22 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     {found.length > 0 && <ul className="mentions" role="listbox" aria-label="People and Gods">
       {found.map((n, i) => <li key={n} role="option" aria-selected={i === at!.on}><button type="button" tabIndex={-1} onMouseDown={e => { e.preventDefault(); pick(n) }}>@{n}</button></li>)}
     </ul>}
+    {shown.length > 0 && <ul className="outbox" aria-label="Messages waiting to send">
+      {shown.map(m => {
+        const count = m.media?.length ?? 0
+        const label = m.text || (count === 1 ? (m.files?.[0]?.name ?? "1 attached file") : `${count} attached files`)
+        return <li key={m.id} data-wrong={m.wrong ? true : undefined} role="status">
+          <div className="outbox-body">
+            <span className="outbox-text">{label}{m.text && count > 0 ? ` (${count} ${count === 1 ? "file" : "files"})` : ""}</span>
+            <small className="outbox-state">{m.wrong ?? (open ? "Sending" : "Waits for the connection")}</small>
+          </div>
+          {m.wrong && <span className="outbox-actions">
+            <button type="button" className="quiet" onClick={() => editQueued(m)}>Edit</button>
+            <button type="button" className="quiet" onClick={() => removeQueued(m.id)}>Delete</button>
+          </span>}
+        </li>
+      })}
+    </ul>}
     {b.files.length > 0 && <ul className="tray" aria-label="Attached">
       {b.files.map(f => <li key={f.key} data-wrong={f.error ? true : undefined}>
         {f.preview && f.type.startsWith("image/") ? <img src={f.preview} alt="" /> : f.preview ? <video src={f.preview} muted preload="metadata" /> : f.id && f.type.startsWith("image/") ? <img src={`/media/${f.id}`} alt="" /> : <span className="kind"><Icon name={f.type.startsWith("audio/") ? "mic" : "file"} /></span>}
@@ -173,7 +223,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       })} onWrong={note => change(chat, { note })} />}
       <button className="send" aria-label="Send" title="Send (Enter)" disabled={!b.text.trim() && !b.files.length}><Icon name="send" /></button>
     </div>
-    {(b.note || b.queued || !open) && <small className="note" role="status">{b.note || (b.queued ? "Sends when the files are through." : "No connection. What you write stays here.")}</small>}
+    {(b.note || b.queued || !open) && <small className="note" role="status">{b.note || (b.queued ? "Sends when the files are through." : "No connection. Messages you send wait here and go out by themselves.")}</small>}
   </form>
 }
 
