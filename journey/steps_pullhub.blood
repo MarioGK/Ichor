@@ -48,22 +48,43 @@ pub fn pullhub_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let write = try hub_write_steps(mut b, w)
     b.end_feature(move write)
 
+    b.feature("The GitHub CLI of the work server")
+    let cli = try hub_cli_steps(mut b, w)
+    let git = cli.is_ok()
+    b.end_feature(move cli)
+
     b.feature("Publishing to GitHub")
-    let publish = try hub_publish_steps(mut b, w, cloned)
+    let publish = try hub_publish_steps(mut b, w, cloned, git)
     b.end_feature(move publish)
 }
 
+priv fn hub_cli_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Use the test account of gh on the work server, including for Git")?
+    let (_, token) = hub_test()?
+    let program = find_program("", ["gh"], []) ?? fail Fault.Missing("The test worker needs GitHub CLI 2.81 or newer.")
+    let c = std.sys.command(program)
+    c.args = ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--with-token", "--insecure-storage"]
+    c.env = .Some(bare_env("${w.folder}/workers"))
+    let child = std.sys.spawn_stdin(c) catch { _ => fail Fault.Wrong("The GitHub CLI could not start.") }
+    let wrote = try child.write_all(std.bytes.of_str("$token\n").view_of())
+    let out = child.close() catch { _ => fail Fault.Wrong("The GitHub CLI did not finish.") }
+    if wrote.is_err() || !(out.status is .Code(0)) { fail Fault.Missing("The dedicated token could not sign the test worker into gh.") }
+    b.open("${w.origin}/settings/source")?
+    b.click_for("forges.scan", .Text(" at github.com"))?
+    b.pick("forges.take", "at github.com", .Text("Signed in to github.com as"))?
+    b.see(", from gh on", ".forge-login")?
+    b.click_and_answer("forges.git", true, .Text("Git now uses gh for https://github.com."), "at github.com")?
+}
+
 /// Only a dedicated account and organization that explicitly allow new private test repositories.
-priv fn hub_publish_steps(mut b: Browser, w: World, cloned: bool) needs { Drive } fails { Fault } {
+priv fn hub_publish_steps(mut b: Browser, w: World, cloned: bool, git: bool) needs { Drive } fails { Fault } {
     b.step("Publish private repositories for a test account and its test organization")?
-    let (repo, token) = hub_test()?
+    let (repo, _) = hub_test()?
     let user = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_PUBLISH_USER") ?? fail Fault.Missing("No test account for publishing.")
     let org = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_PUBLISH_ORG") ?? fail Fault.Missing("No test organization for publishing.")
     if !cloned { fail Fault.Missing("The GitHub clone step did not finish.") }
     if user != repo.split("/")[0] || user == org || brain.project_repo_name(org) != org || std.text.lower(org) == "mariogk" { fail Fault.Wrong("Publishing needs a test repository under the test user and a separate test organization.") }
-    // Git uses the worker's own sign-in. Only this temporary worker has this file.
-    w.write("workers/.gitconfig", "[credential \"https://github.com\"]\n\thelper = store\n")?
-    w.write("workers/.git-credentials", "https://x-access-token:${brain.url_part(token)}@github.com\n")?
+    if !git { fail Fault.Missing("Git on the test worker needs its GitHub sign-in.") }
     for owner in [user, org] {
         let name = "noe-journey-${brain.random_hex(8)}"
         b.open("${w.origin}/p?add=new")?
