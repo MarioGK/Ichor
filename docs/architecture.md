@@ -231,7 +231,7 @@ sign-in, and nothing that a forge said is stored: it is in memory while somebody
 | File | What is in it |
 |---|---|
 | `brain/forge.blood` | The types that all forges share (`Pull`, `PullTimeline`, `PullThread`, `PullFile`, `PullCheck`, `PullVerdict`), one function for each thing that a forge can do (`forge_me`, `forge_pulls`, `forge_pull`, `forge_timeline`, `forge_files`, `forge_checks`, `forge_review` and more), what each one can do (`forge_traits`), and the requests with their faults (`forge_json`, `forge_do`, `ForgeFault`) |
-| `brain/forge_github.blood`, `brain/forge_forgejo.blood` | How one forge does it. The second one also speaks for Gitea |
+| `brain/forge_github.blood`, `forge_gitlab`, `forge_forgejo`, `forge_bitbucket`, `forge_azure`, `forge_gitcafe`, `forge_tanstack`, `forge_origin` | How one forge does it. That of Forgejo also speaks for Gitea |
 | `brain/forge_logins.blood` | The sign-ins, whose token counts for a repository (`World.forge_place`), and which repository belongs to a project (`World.repo_at`) |
 | `brain/forge_work.blood` | The tasks that wait for the network, and what they brought |
 
@@ -249,6 +249,10 @@ and in `forge_heard`, a new change of a pull request one in `PullAct` or `PullCh
 `GITHUB_TOKEN` of the vault. Without any only public things are read. GitHub allows 60 requests in an hour for that, so then a page
 asks again only after 15 minutes or when somebody presses the button. A token is sent to the address of its own forge and nowhere else, also
 when an answer points to another place.
+
+**Names of a repository.** Each repository has one name in Noe, however its address is written. `repo_address` knows the other hosts for SSH,
+the `@` of TanStack Source, and the four ways in which Azure DevOps writes `organization/project/repository`. A project of GitLab can lie in
+several groups, so a path may have more than two parts.
 
 **Faults.** `Locked` wants a sign-in, `Refused` may not, `Moved` means new commits, and `Limited` says until when nobody may ask. A
 limited host is left alone until then.

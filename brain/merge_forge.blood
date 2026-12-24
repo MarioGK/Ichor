@@ -12,6 +12,8 @@ pub struct NewPull {
     pub text: str = "",
     pub draft: bool = false,
     pub labels: Vec<str> = [],
+    /// Only for people who may see the repository from inside. TanStack Source has that for public repositories.
+    pub private: bool = false,
 }
 
 /// A place in the merge queue. `position` begins with 1, and 0 means that it is in none.
@@ -23,6 +25,8 @@ pub struct PullQueue { pub position: u64 = 0, pub state: str = "", pub removed: 
 pub struct PullMerging {
     /// Commits of the base that the branch does not have.
     pub behind: u64 = 0,
+    /// The base went on, and the forge does not say how far.
+    pub stale: bool = false,
     /// It merges by itself when the checks pass.
     pub auto: bool = false,
     pub queue: PullQueue = PullQueue {},
@@ -38,13 +42,15 @@ pub struct CheckLog { pub name: str = "", pub url: str = "", pub text: str = "",
 @derive(Copy)
 pub struct MergeTraits {
     pub auto: bool = true,
+    /// Brings the base into the branch, by a merge and by a rebase.
     pub update: bool = true,
+    pub update_merge: bool = true,
     pub delete: bool = true,
     pub revert: bool = false,
     pub approve: bool = false,
     pub queue: bool = false,
     pub logs: bool = false,
-    /// Every forge here can take credits out of a message, because Noe writes the message itself.
+    /// Takes a message for the merge from Noe, so that credits of agents can be left out.
     pub message: bool = true,
 }
 
@@ -52,8 +58,17 @@ pub fn merge_traits(kind: ForgeKind) -> MergeTraits {
     match kind {
         .GitHub => MergeTraits { revert: true, approve: true, queue: true, logs: true }
         .Forgejo | .Gitea => MergeTraits {}
+        .GitLab => MergeTraits { update_merge: false, revert: true, logs: true }
+        .Bitbucket => MergeTraits { auto: false, update: false, update_merge: false, delete: false, logs: true }
+        .Azure => MergeTraits { update: false, update_merge: false, delete: false }
+        .GitCafe => MergeTraits { auto: false, update_merge: false, delete: false, logs: true, message: false }
+        .TanStack => MergeTraits { delete: false, revert: true, logs: true }
+        .Origin => MergeTraits { auto: false, update: false, update_merge: false, delete: false, message: false }
     }
 }
+
+/// Those whose interface follows that of GitHub. The others are in `merge_others.blood`.
+pub fn like_github(kind: ForgeKind) -> bool { kind == .GitHub || kind == .Forgejo || kind == .Gitea }
 
 priv fn mf_repo(repo: str) -> str { "/repos/${url_path(repo)}" }
 priv fn mf_pull(x: Pull) -> str { "${mf_repo(x.repo)}/pulls/${x.number}" }
@@ -71,6 +86,7 @@ pub fn forge_pull_of_branch(p: ForgePlace, repo: str, head: str) -> Result<Optio
     let path = match p.kind {
         .GitHub => "${mf_repo(repo)}/pulls?state=open&per_page=20&head=${url_part("$owner:$branch")}"
         .Forgejo | .Gitea => "${mf_repo(repo)}/pulls?state=open&limit=50&sort=recentupdate"
+        _ => return other_pull_of_branch(p, repo, owner, branch)
     }
     for x in jeach(forge_get(p, path)?, { v => pull_of_rest(p, repo, v) }) {
         let from = x.head_place()
@@ -80,6 +96,7 @@ pub fn forge_pull_of_branch(p: ForgePlace, repo: str, head: str) -> Result<Optio
 }
 
 pub fn forge_open_pull(p: ForgePlace, repo: str, n: NewPull) -> Result<Pull, ForgeFault> needs { Outside } {
+    if !like_github(p.kind) { return other_open_pull(p, repo, n) }
     let wip = p.kind != .GitHub && n.draft
     let title = if wip { "WIP: ${n.title}" } else { n.title.clone() }
     let more = if p.kind == .GitHub { ",\"draft\":${n.draft}" } else { "" }
@@ -119,6 +136,7 @@ pub fn forge_merging(p: ForgePlace, x: Pull, time: PullTimeline) -> Result<PullM
             if x.head_repo.is_empty() { if forge_get(p, "${mf_repo(x.repo)}/compare/${url_part(x.head)}...${url_part(x.base)}") is .Ok(v) { out.behind = jnumber(v, "total_commits") } }
             for e in time.events { match e.what { "pull_scheduled_merge" => { out.auto = true }, "pull_cancel_scheduled_merge" => { out.auto = false }, _ => {} } }
         }
+        _ => return other_merging(p, x)
     }
     .Ok(out)
 }
@@ -169,6 +187,7 @@ pub fn forge_merge(p: ForgePlace, x: Pull, m: MergeWish) -> Result<(), ForgeFaul
             let body = "{\"Do\":${std.json.encode(way)},\"head_commit_id\":${std.json.encode(m.sha)},\"merge_when_checks_succeed\":${m.auto}$words}"
             mf_moved(forge_do(p, "POST", "${mf_pull(x)}/merge", body))
         }
+        _ => other_merge(p, x, m)
     }
 }
 
@@ -188,6 +207,7 @@ pub fn forge_stop_auto(p: ForgePlace, x: Pull) -> Result<(), ForgeFault> needs {
             .Ok(())
         }
         .Forgejo | .Gitea => forge_do(p, "DELETE", "${mf_pull(x)}/merge", "")
+        _ => other_stop_auto(p, x)
     }
 }
 
@@ -211,6 +231,7 @@ pub fn forge_update_branch(p: ForgePlace, x: Pull, rebase: bool) -> Result<(), F
             .Err(.Moved(_)) => .Err(.Refused("The base cannot be brought in, because both changed the same lines."))
             other => other
         }
+        _ => other_update_branch(p, x, rebase)
     }
 }
 
@@ -219,7 +240,7 @@ pub fn forge_delete_branch(p: ForgePlace, x: Pull) -> Result<(), ForgeFault> nee
     if x.state == .Open { return .Err(.Refused("The pull request is still open, so its branch stays.")) }
     if x.head.is_empty() || (x.head_repo.is_empty() && x.head == x.base) { return .Err(.Refused("This branch cannot be deleted.")) }
     let repo = mf_repo(x.head_place())
-    let path = match p.kind { .GitHub => "$repo/git/refs/heads/${url_path(x.head)}", .Forgejo | .Gitea => "$repo/branches/${url_path(x.head)}" }
+    let path = match p.kind { .GitHub => "$repo/git/refs/heads/${url_path(x.head)}", .Forgejo | .Gitea => "$repo/branches/${url_path(x.head)}", _ => return other_delete_branch(p, x) }
     forge_do(p, "DELETE", path, "")
 }
 
@@ -227,6 +248,7 @@ pub fn forge_delete_branch(p: ForgePlace, x: Pull) -> Result<(), ForgeFault> nee
 pub fn forge_revert(p: ForgePlace, x: Pull) -> Result<u64, ForgeFault> needs { Outside } {
     if !merge_traits(p.kind).revert { return .Err(.Refused("${forge_traits(p.kind).name} cannot open a revert from outside.")) }
     if x.state != .Merged { return .Err(.Refused("Only a merged pull request can be reverted.")) }
+    if p.kind != .GitHub { return other_revert(p, x) }
     let v = mf_graph(p, "mutation($$id:ID!){revertPullRequest(input:{pullRequestId:$$id}){revertPullRequest{number}}}", "{\"id\":${std.json.encode(x.node)}}")?
     .Ok(jnumber(jdeep(v, "revertPullRequest.revertPullRequest"), "number"))
 }
@@ -274,8 +296,20 @@ pub fn last_lines(text: str, most: u64) -> (str, bool) {
 pub fn forge_logs(p: ForgePlace, x: Pull, name: str, lines: u64) -> Result<Vec<CheckLog>, ForgeFault> needs { Outside } {
     let most = std.num.clamp(if lines == 0 { 200 } else { lines }, 1, 2000)
     let out: Vec<CheckLog> = []
-    for c in checks_meant(forge_checks(p, x.repo, x.head_sha)?, name)? {
+    for c in checks_meant(forge_pull_checks(p, x)?, name)? {
         let log = CheckLog { name: c.name.clone(), url: c.url.clone() }
+        if !like_github(p.kind) {
+            match other_log(p, x, c, most) {
+                .Ok(text) => {
+                    let (end, cut) = last_lines(text, most)
+                    log.text = end
+                    log.cut = cut
+                }
+                .Err(f) => { log.about = f.text() }
+            }
+            out.push(move log)
+            continue
+        }
         let job = if merge_traits(p.kind).logs { mf_job(c.url) } else { "" }
         if job.is_empty() {
             // Another program made this check, so its own page has the log.
@@ -313,7 +347,11 @@ priv fn mf_job_log(p: ForgePlace, repo: str, job: str) -> Result<str, ForgeFault
 /// Starts checks again. Each name comes back with why it could not be started, or nothing.
 pub fn forge_rerun(p: ForgePlace, x: Pull, name: str) -> Result<Vec<(str, str)>, ForgeFault> needs { Outside } {
     let out: Vec<(str, str)> = []
-    for c in checks_meant(forge_checks(p, x.repo, x.head_sha)?, name)? {
+    for c in checks_meant(forge_pull_checks(p, x)?, name)? {
+        if !like_github(p.kind) {
+            out.push((c.name.clone(), other_rerun(p, x, c)))
+            continue
+        }
         let job = if merge_traits(p.kind).logs { mf_job(c.url) } else { "" }
         if job.is_empty() {
             out.push((c.name.clone(), "Another program made this check, so only that one can start it again."))

@@ -1,6 +1,6 @@
 /// The general connection to a forge: GitHub, Forgejo and others that keep repositories and pull requests. This file has
 /// the types and one function for each thing that a forge can do. How one forge does it is in its own file:
-/// `forge_github.blood`, `forge_forgejo.blood`. A new forge is one name in `ForgeKind`, one line in `forge_traits` and
+/// `forge_github.blood`, `forge_forgejo.blood`, `forge_gitlab.blood` and so on. A new forge is one name in `ForgeKind`, one line in `forge_traits` and
 /// one arm in each function here.
 ///
 /// Every function waits for the network, so none may run while the world is locked. `forge_work.blood` runs them in tasks
@@ -8,9 +8,9 @@
 namespace brain
 
 @derive(Copy, std.Json, std.Eq, std.Show)
-pub enum ForgeKind { GitHub, Forgejo, Gitea }
+pub enum ForgeKind { GitHub, Forgejo, Gitea, GitLab, Bitbucket, Azure, GitCafe, TanStack, Origin }
 
-pub const FORGE_KINDS: [ForgeKind; 3] = [.GitHub, .Forgejo, .Gitea]
+pub const FORGE_KINDS: [ForgeKind; 9] = [.GitHub, .GitLab, .Forgejo, .Gitea, .Bitbucket, .Azure, .GitCafe, .TanStack, .Origin]
 
 /// What a forge calls things, and what it can do. The pages show only what is true here.
 @derive(std.Eq)
@@ -38,13 +38,76 @@ pub struct ForgeTraits {
     pub artifacts: bool = false,
     /// Lets the maintainers of the base push to the branch.
     pub maintainer_edits: bool = true,
+    /// Comments at all, those on lines of the code, and changing an own one.
+    pub comments: bool = true,
+    pub lines: bool = true,
+    pub edit_notes: bool = true,
+    /// Approves and asks for changes.
+    pub verdicts: bool = true,
+    /// Switches between draft and ready, and opens a closed pull request again.
+    pub drafts: bool = true,
+    pub reopen: bool = true,
+    pub labels: bool = true,
+    /// Says who can be asked for a review.
+    pub people: bool = true,
+    /// Finds pull requests by words.
+    pub search: bool = true,
+    /// Shows the changes of a single commit.
+    pub commits: bool = true,
+    /// Has only its public place, so a sign-in needs no address.
+    pub only_home: bool = false,
+    /// Clones over SSH when nobody chose. Otherwise over HTTPS.
+    pub ssh: bool = false,
+    /// How the path of a repository is written.
+    pub path: str = "owner/repository",
+    /// Where a token is made, below the address of the forge or as a whole address, and what it must be allowed to do.
+    pub token_page: str = "",
+    pub token_needs: str = "",
+    /// The program for the command line that can hold a sign-in, and how one signs in with it.
+    pub program: str = "",
+    pub program_login: str = "",
 }
 
 pub fn forge_traits(kind: ForgeKind) -> ForgeTraits {
     match kind {
-        .GitHub => ForgeTraits { key: "github", name: "GitHub", home: "github.com", viewed: true, artifacts: true }
-        .Forgejo => ForgeTraits { key: "forgejo", name: "Forgejo", home: "codeberg.org", resolve: false }
-        .Gitea => ForgeTraits { key: "gitea", name: "Gitea", home: "gitea.com" }
+        .GitHub => ForgeTraits {
+            key: "github", name: "GitHub", home: "github.com", viewed: true, artifacts: true,
+            token_page: "/settings/tokens/new?scopes=repo,read:org,workflow&description=Noe", token_needs: "repo, read:org and workflow", program: "gh", program_login: "gh auth login",
+        }
+        .Forgejo => ForgeTraits {
+            key: "forgejo", name: "Forgejo", home: "codeberg.org", resolve: false,
+            token_page: "/user/settings/applications", token_needs: "read and write for repository and issue, read for user and organization", program: "fj", program_login: "fj auth add-token",
+        }
+        .Gitea => ForgeTraits {
+            key: "gitea", name: "Gitea", home: "gitea.com",
+            token_page: "/user/settings/applications", token_needs: "read and write for repository and issue, read for user and organization", program: "gt", program_login: "gt auth login",
+        }
+        .GitLab => ForgeTraits {
+            key: "gitlab", name: "GitLab", home: "gitlab.com", word: "merge request", short: "MR", sign: "!", ssh: true, path: "group/project",
+            token_page: "/-/user_settings/personal_access_tokens?name=Noe&scopes=api", token_needs: "api", program: "glab", program_login: "glab auth login",
+        }
+        .Bitbucket => ForgeTraits {
+            key: "bitbucket", name: "Bitbucket", home: "bitbucket.org", reactions: false, maintainer_edits: false, drafts: false, reopen: false, labels: false, only_home: true, ssh: true,
+            path: "workspace/repository", token_page: BITBUCKET_TOKEN_PAGE, token_needs: "read and write for repositories, pull requests and pipelines, and admin for repositories to publish new ones",
+        }
+        .Azure => ForgeTraits {
+            key: "azure", name: "Azure DevOps", home: "dev.azure.com", sign: "!", reactions: false, maintainer_edits: false, comments: false, lines: false, reply: false, resolve: false, range: false,
+            edit_notes: false, verdicts: false, labels: false, people: false, search: false, commits: false, only_home: true, ssh: true, path: "organization/project/repository",
+            token_page: "https://learn.microsoft.com/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate", token_needs: "Code (read, write and manage), Build (read) and User Profile (read)",
+            program: "az", program_login: "az extension add --name azure-devops && az login",
+        }
+        .GitCafe => ForgeTraits {
+            key: "gitcafe", name: "GitCafe", home: "git.cafe", lines: false, range: false, maintainer_edits: false, commits: false, only_home: true, ssh: true,
+            token_page: "/settings/tokens", token_needs: "read and write for contents and pull requests, and pr:review:read and pr:reviewers:write", program: "cafe", program_login: "cafe auth login --host https://git.cafe/api",
+        }
+        .TanStack => ForgeTraits {
+            key: "tanstack", name: "TanStack Source", home: "source.tanstack.com", reactions: false, maintainer_edits: false, people: false, commits: false, only_home: true,
+            token_page: "/settings/tokens", token_needs: "read and write for repositories, issues and pull requests", program: "src", program_login: "src auth login --web",
+        }
+        .Origin => ForgeTraits {
+            key: "origin", name: "Cursor Origin", home: "origin.cursor.com", open: false, reactions: false, range: false, maintainer_edits: false, labels: false, people: false, search: false, only_home: true,
+            token_page: "https://cursor.com/docs/origin/cli", token_needs: "the token that `origin auth token` prints", program: "origin", program_login: "origin auth login",
+        }
     }
 }
 
@@ -372,7 +435,7 @@ pub struct ForgeMatch { pub text: str = "", pub about: str = "", pub picture: st
 
 /// A repository, for adding and publishing projects.
 @derive(std.Json, std.Eq)
-pub struct ForgeRepo { pub name: str = "", pub about: str = "", pub clone: str = "", pub web: str = "", pub base: str = "", pub private: bool = false }
+pub struct ForgeRepo { pub name: str = "", pub about: str = "", pub clone: str = "", pub ssh: str = "", pub web: str = "", pub base: str = "", pub private: bool = false }
 
 /// A document that the forge keeps for a commit.
 @derive(std.Json, std.Eq)
@@ -382,125 +445,342 @@ pub struct PullArtifact { pub id: str = "", pub name: str = "", pub author: str 
 
 /// Who the token belongs to.
 pub fn forge_me(p: ForgePlace) -> Result<ForgePerson, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_me(p), .Forgejo | .Gitea => forgejo_me(p) }
+    match p.kind {
+        .GitHub => github_me(p)
+        .Forgejo | .Gitea => forgejo_me(p)
+        .GitLab => gitlab_me(p)
+        .Bitbucket => bitbucket_me(p)
+        .Azure => azure_me(p)
+        .GitCafe => gitcafe_me(p)
+        .TanStack => tanstack_me(p)
+        .Origin => origin_me(p)
+    }
 }
 
 /// Pull requests of one repository, the last changed ones first.
 pub fn forge_pulls(p: ForgePlace, repo: str, ask: PullAsk) -> Result<PullList, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_pulls(p, repo, ask), .Forgejo | .Gitea => forgejo_pulls(p, repo, ask) }
+    match p.kind {
+        .GitHub => github_pulls(p, repo, ask)
+        .Forgejo | .Gitea => forgejo_pulls(p, repo, ask)
+        .GitLab => gitlab_pulls(p, repo, ask)
+        .Bitbucket => bitbucket_pulls(p, repo, ask)
+        .Azure => azure_pulls(p, repo, ask)
+        .GitCafe => gitcafe_pulls(p, repo, ask)
+        .TanStack => tanstack_pulls(p, repo, ask)
+        .Origin => origin_pulls(p, repo, ask)
+    }
 }
 
 /// One pull request with everything but what was said.
 pub fn forge_pull(p: ForgePlace, repo: str, number: u64) -> Result<Pull, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_pull(p, repo, number), .Forgejo | .Gitea => forgejo_pull(p, repo, number) }
+    match p.kind {
+        .GitHub => github_pull(p, repo, number)
+        .Forgejo | .Gitea => forgejo_pull(p, repo, number)
+        .GitLab => gitlab_pull(p, repo, number)
+        .Bitbucket => bitbucket_pull(p, repo, number)
+        .Azure => azure_pull(p, repo, number)
+        .GitCafe => gitcafe_pull(p, repo, number)
+        .TanStack => tanstack_pull(p, repo, number)
+        .Origin => origin_pull(p, repo, number)
+    }
 }
 
 /// The checks and the decision of a row, where a list leaves them out.
 pub fn forge_fill(p: ForgePlace, x: Pull) -> Result<Pull, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => .Ok(x.clone()), .Forgejo | .Gitea => forgejo_fill(p, x) }
+    match p.kind {
+        .GitHub => .Ok(x.clone())
+        .Forgejo | .Gitea => forgejo_fill(p, x)
+        .GitLab => gitlab_fill(p, x)
+        .Bitbucket => bitbucket_fill(p, x)
+        .Azure => azure_fill(p, x)
+        .GitCafe => gitcafe_fill(p, x)
+        .TanStack => tanstack_fill(p, x)
+        .Origin => origin_fill(p, x)
+    }
 }
 
 pub fn forge_timeline(p: ForgePlace, x: Pull) -> Result<PullTimeline, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_timeline(p, x), .Forgejo | .Gitea => forgejo_timeline(p, x) }
+    match p.kind {
+        .GitHub => github_timeline(p, x)
+        .Forgejo | .Gitea => forgejo_timeline(p, x)
+        .GitLab => gitlab_timeline(p, x)
+        .Bitbucket => bitbucket_timeline(p, x)
+        .Azure => azure_timeline(p, x)
+        .GitCafe => gitcafe_timeline(p, x)
+        .TanStack => tanstack_timeline(p, x)
+        .Origin => origin_timeline(p, x)
+    }
 }
 
 /// The checks of a commit.
 pub fn forge_checks(p: ForgePlace, repo: str, sha: str) -> Result<Vec<PullCheck>, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_checks(p, repo, sha), .Forgejo | .Gitea => forgejo_checks(p, repo, sha) }
+    match p.kind {
+        .GitHub => github_checks(p, repo, sha)
+        .Forgejo | .Gitea => forgejo_checks(p, repo, sha)
+        .GitLab => gitlab_checks(p, repo, sha)
+        .Bitbucket => bitbucket_checks(p, repo, sha)
+        .Azure => azure_checks(p, repo, sha)
+        .GitCafe => gitcafe_checks(p, repo, sha)
+        .TanStack => tanstack_checks(p, repo, sha)
+        .Origin => origin_checks(p, repo, sha)
+    }
+}
+
+/// The checks of a pull request. Some forges know more about them here than for the commit alone.
+pub fn forge_pull_checks(p: ForgePlace, x: Pull) -> Result<Vec<PullCheck>, ForgeFault> needs { Outside } {
+    match p.kind {
+        .GitLab => gitlab_pull_checks(p, x)
+        .Azure => azure_pull_checks(p, x)
+        .TanStack => tanstack_pull_checks(p, x)
+        _ => forge_checks(p, x.repo, x.head_sha)
+    }
 }
 
 /// The changes of a pull request, or of one of its commits. `more` is empty at first.
 pub fn forge_files(p: ForgePlace, x: Pull, commit: str, more: str) -> Result<PullFiles, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_files(p, x, commit, more), .Forgejo | .Gitea => forgejo_files(p, x, commit, more) }
+    match p.kind {
+        .GitHub => github_files(p, x, commit, more)
+        .Forgejo | .Gitea => forgejo_files(p, x, commit, more)
+        .GitLab => gitlab_files(p, x, commit, more)
+        .Bitbucket => bitbucket_files(p, x, commit, more)
+        .Azure => azure_files(p, x, commit, more)
+        .GitCafe => gitcafe_files(p, x, commit, more)
+        .TanStack => tanstack_files(p, x, commit)
+        .Origin => origin_files(p, x, commit, more)
+    }
 }
 
 /// The text of a file at a commit, for one that was held back.
 pub fn forge_text(p: ForgePlace, repo: str, path: str, sha: str) -> Result<str, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_text(p, repo, path, sha), .Forgejo | .Gitea => forgejo_text(p, repo, path, sha) }
+    match p.kind {
+        .GitHub => github_text(p, repo, path, sha)
+        .Forgejo | .Gitea => forgejo_text(p, repo, path, sha)
+        .GitLab => gitlab_text(p, repo, path, sha)
+        .Bitbucket => bitbucket_text(p, repo, path, sha)
+        .Azure => azure_text(p, repo, path, sha)
+        .GitCafe => gitcafe_text(p, repo, path, sha)
+        .TanStack => tanstack_text(p, repo, path, sha)
+        .Origin => origin_text(p, repo, path, sha)
+    }
 }
 
 /// Sends a review with all its comments at once.
 pub fn forge_review(p: ForgePlace, x: Pull, v: PullVerdict) -> Result<(), ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_review(p, x, v), .Forgejo | .Gitea => forgejo_review(p, x, v) }
+    match p.kind {
+        .GitHub => github_review(p, x, v)
+        .Forgejo | .Gitea => forgejo_review(p, x, v)
+        .GitLab => gitlab_review(p, x, v)
+        .Bitbucket => bitbucket_review(p, x, v)
+        .Azure => .Err(cannot(p, "take reviews from Noe"))
+        .GitCafe => gitcafe_review(p, x, v)
+        .TanStack => tanstack_review(p, x, v)
+        .Origin => origin_review(p, x, v)
+    }
 }
 
 pub fn forge_comment(p: ForgePlace, x: Pull, text: str) -> Result<(), ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_comment(p, x, text), .Forgejo | .Gitea => forgejo_comment(p, x, text) }
+    match p.kind {
+        .GitHub => github_comment(p, x, text)
+        .Forgejo | .Gitea => forgejo_comment(p, x, text)
+        .GitLab => gitlab_comment(p, x, text)
+        .Bitbucket => bitbucket_comment(p, x, text)
+        .Azure => .Err(cannot(p, "take comments from Noe"))
+        .GitCafe => gitcafe_comment(p, x, text)
+        .TanStack => tanstack_comment(p, x, text)
+        .Origin => origin_comment(p, x, text)
+    }
 }
 
 /// Changes an own text. `kind` is that of the note.
 pub fn forge_edit_note(p: ForgePlace, x: Pull, kind: str, id: str, text: str) -> Result<(), ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_edit_note(p, x, kind, id, text), .Forgejo | .Gitea => forgejo_edit_note(p, x, id, text) }
+    match p.kind {
+        .GitHub => github_edit_note(p, x, kind, id, text)
+        .Forgejo | .Gitea => forgejo_edit_note(p, x, id, text)
+        .GitLab => gitlab_edit_note(p, x, kind, id, text)
+        .Bitbucket => bitbucket_edit_note(p, x, id, text)
+        .Azure => .Err(cannot(p, "change comments from Noe"))
+        .GitCafe => gitcafe_edit_note(p, x, id, text)
+        .TanStack => tanstack_edit_note(p, x, id, text)
+        .Origin => origin_edit_note(p, x, id, text)
+    }
 }
 
 pub fn forge_reply(p: ForgePlace, x: Pull, thread: PullThread, text: str) -> Result<(), ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_reply(p, x, thread, text), .Forgejo | .Gitea => forgejo_reply(p, x, thread, text) }
+    match p.kind {
+        .GitHub => github_reply(p, x, thread, text)
+        .Forgejo | .Gitea => forgejo_reply(p, x, thread, text)
+        .GitLab => gitlab_reply(p, x, thread, text)
+        .Bitbucket => bitbucket_reply(p, x, thread, text)
+        .Azure => .Err(cannot(p, "take comments from Noe"))
+        .GitCafe => gitcafe_reply(p, x, thread, text)
+        .TanStack => tanstack_reply(p, x, thread, text)
+        .Origin => origin_reply(p, x, thread, text)
+    }
 }
 
 pub fn forge_resolve(p: ForgePlace, x: Pull, thread: PullThread, done: bool) -> Result<(), ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_resolve(p, thread, done), .Forgejo | .Gitea => forgejo_resolve(p, x, thread, done) }
+    match p.kind {
+        .GitHub => github_resolve(p, thread, done)
+        .Forgejo | .Gitea => forgejo_resolve(p, x, thread, done)
+        .GitLab => gitlab_resolve(p, x, thread, done)
+        .Bitbucket => bitbucket_resolve(p, x, thread, done)
+        .Azure => .Err(cannot(p, "resolve conversations from Noe"))
+        .GitCafe => gitcafe_resolve(p, x, thread, done)
+        .TanStack => tanstack_resolve(p, x, thread, done)
+        .Origin => origin_resolve(p, x, thread, done)
+    }
 }
 
 /// The comments of a conversation that did not come along.
 pub fn forge_more_replies(p: ForgePlace, x: Pull, thread: PullThread) -> Result<PullThread, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_more_replies(p, x, thread), .Forgejo | .Gitea => .Ok(thread.clone()) }
+    match p.kind {
+        .GitHub => github_more_replies(p, x, thread)
+        .Forgejo | .Gitea => .Ok(thread.clone())
+        _ => .Ok(thread.clone())
+    }
 }
 
 /// Gives a sign or takes it back. `note` is empty for the text of the pull request.
 pub fn forge_react(p: ForgePlace, x: Pull, note: Option<PullNote>, what: str, on: bool) -> Result<(), ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_react(p, x, note, what, on), .Forgejo | .Gitea => forgejo_react(p, x, note, what, on) }
+    match p.kind {
+        .GitHub => github_react(p, x, note, what, on)
+        .Forgejo | .Gitea => forgejo_react(p, x, note, what, on)
+        .GitLab => gitlab_react(p, x, note, what, on)
+        .GitCafe => gitcafe_react(p, x, note, what, on)
+        _ => .Err(cannot(p, "take reactions"))
+    }
 }
 
 pub fn forge_change(p: ForgePlace, x: Pull, change: PullChange) -> Result<(), ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_change(p, x, change), .Forgejo | .Gitea => forgejo_change(p, x, change) }
+    match p.kind {
+        .GitHub => github_change(p, x, change)
+        .Forgejo | .Gitea => forgejo_change(p, x, change)
+        .GitLab => gitlab_change(p, x, change)
+        .Bitbucket => bitbucket_change(p, x, change)
+        .Azure => azure_change(p, x, change)
+        .GitCafe => gitcafe_change(p, x, change)
+        .TanStack => tanstack_change(p, x, change)
+        .Origin => origin_change(p, x, change)
+    }
 }
 
 /// The labels of a repository.
 pub fn forge_labels(p: ForgePlace, repo: str) -> Result<Vec<ForgeLabel>, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_labels(p, repo), .Forgejo | .Gitea => forgejo_labels(p, repo) }
+    match p.kind {
+        .GitHub => github_labels(p, repo)
+        .Forgejo | .Gitea => forgejo_labels(p, repo)
+        .GitLab => gitlab_labels(p, repo)
+        .GitCafe => gitcafe_labels(p, repo)
+        .TanStack => tanstack_labels(p, repo)
+        _ => .Ok([])
+    }
 }
 
 /// Puts labels on or takes them off, at most 25 at once.
 pub fn forge_set_labels(p: ForgePlace, x: Pull, labels: Vec<ForgeLabel>, on: bool) -> Result<(), ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_set_labels(p, x, labels, on), .Forgejo | .Gitea => forgejo_set_labels(p, x, labels, on) }
+    match p.kind {
+        .GitHub => github_set_labels(p, x, labels, on)
+        .Forgejo | .Gitea => forgejo_set_labels(p, x, labels, on)
+        .GitLab => gitlab_set_labels(p, x, labels, on)
+        .GitCafe => gitcafe_set_labels(p, x, labels, on)
+        .TanStack => tanstack_set_labels(p, x, labels, on)
+        _ => .Err(cannot(p, "change labels from Noe"))
+    }
 }
 
 /// People and teams who can be asked for a review.
 pub fn forge_reviewers(p: ForgePlace, x: Pull, term: str) -> Result<Vec<PullReviewer>, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_reviewers(p, x, term), .Forgejo | .Gitea => forgejo_reviewers(p, x) }
+    match p.kind {
+        .GitHub => github_reviewers(p, x, term)
+        .Forgejo | .Gitea => forgejo_reviewers(p, x)
+        .GitLab => gitlab_reviewers(p, x, term)
+        .Bitbucket => bitbucket_reviewers(p, x, term)
+                .GitCafe => gitcafe_reviewers(p, x)
+        .Azure | .TanStack | .Origin => .Ok([])
+    }
 }
 
 pub fn forge_ask_reviewers(p: ForgePlace, x: Pull, who: Vec<PullReviewer>, on: bool) -> Result<(), ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_ask_reviewers(p, x, who, on), .Forgejo | .Gitea => forgejo_ask_reviewers(p, x, who, on) }
+    match p.kind {
+        .GitHub => github_ask_reviewers(p, x, who, on)
+        .Forgejo | .Gitea => forgejo_ask_reviewers(p, x, who, on)
+        .GitLab => gitlab_ask_reviewers(p, x, who, on)
+        .Bitbucket => bitbucket_ask_reviewers(p, x, who, on)
+        .Azure => azure_ask_reviewers(p, x, who, on)
+        .GitCafe => gitcafe_ask_reviewers(p, x, who, on)
+        .TanStack => tanstack_ask_reviewers(p, x, who, on)
+        .Origin => .Err(cannot(p, "ask for a review from Noe"))
+    }
 }
 
 /// What fits behind an `@` or a `#`.
 pub fn forge_matches(p: ForgePlace, repo: str, sign: str, term: str) -> Result<Vec<ForgeMatch>, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_matches(p, repo, sign, term), .Forgejo | .Gitea => forgejo_matches(p, repo, sign, term) }
+    match p.kind {
+        .GitHub => github_matches(p, repo, sign, term)
+        .Forgejo | .Gitea => forgejo_matches(p, repo, sign, term)
+        .GitLab => gitlab_matches(p, repo, sign, term)
+        .Bitbucket => bitbucket_matches(p, repo, sign, term)
+        .GitCafe => gitcafe_matches(p, repo, sign, term)
+        .TanStack => tanstack_matches(p, repo, sign, term)
+        .Azure | .Origin => .Ok([])
+    }
 }
 
 /// The files that the viewer has marked at the forge, with whether they changed since.
 pub fn forge_viewed(p: ForgePlace, x: Pull) -> Result<Vec<(str, bool)>, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_viewed(p, x), .Forgejo | .Gitea => .Ok([]) }
+    match p.kind {
+        .GitHub => github_viewed(p, x)
+        .Forgejo | .Gitea => .Ok([])
+        _ => .Ok([])
+    }
 }
 
 pub fn forge_mark_viewed(p: ForgePlace, x: Pull, paths: Vec<str>, on: bool) -> Result<(), ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_mark_viewed(p, x, paths, on), .Forgejo | .Gitea => .Ok(()) }
+    match p.kind {
+        .GitHub => github_mark_viewed(p, x, paths, on)
+        .Forgejo | .Gitea => .Ok(())
+        _ => .Ok(())
+    }
 }
 
 pub fn forge_artifacts(p: ForgePlace, x: Pull) -> Result<Vec<PullArtifact>, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_artifacts(p, x), .Forgejo | .Gitea => .Ok([]) }
+    match p.kind {
+        .GitHub => github_artifacts(p, x)
+        .Forgejo | .Gitea => .Ok([])
+        _ => .Ok([])
+    }
 }
 
 /// Repositories that the viewer can reach and whose name has `term` in it.
 pub fn forge_repos(p: ForgePlace, term: str) -> Result<Vec<ForgeRepo>, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_repos(p, term), .Forgejo | .Gitea => forgejo_repos(p, term) }
+    match p.kind {
+        .GitHub => github_repos(p, term)
+        .Forgejo | .Gitea => forgejo_repos(p, term)
+        .GitLab => gitlab_repos(p, term)
+        .Bitbucket => bitbucket_repos(p, term)
+        .Azure => azure_repos(p, term)
+        .GitCafe => gitcafe_repos(p, term)
+        .TanStack => tanstack_repos(p, term)
+        .Origin => origin_repos(p, term)
+    }
 }
 
 /// Makes an empty repository. `owner` is empty for the viewer, or an organization.
 pub fn forge_make_repo(p: ForgePlace, owner: str, name: str, private: bool) -> Result<ForgeRepo, ForgeFault> needs { Outside } {
-    match p.kind { .GitHub => github_make_repo(p, owner, name, private), .Forgejo | .Gitea => forgejo_make_repo(p, owner, name, private) }
+    match p.kind {
+        .GitHub => github_make_repo(p, owner, name, private)
+        .Forgejo | .Gitea => forgejo_make_repo(p, owner, name, private)
+        .GitLab => gitlab_make_repo(p, owner, name, private)
+        .Bitbucket => bitbucket_make_repo(p, owner, name, private)
+        .Azure => azure_make_repo(p, owner, name, private)
+        .GitCafe => gitcafe_make_repo(p, owner, name, private)
+        .TanStack => tanstack_make_repo(p, owner, name, private)
+        .Origin => origin_make_repo(p, owner, name, private)
+    }
 }
+
+/// What a page may not have offered.
+pub fn cannot(p: ForgePlace, what: str) -> ForgeFault { .Refused("${forge_traits(p.kind).name} cannot $what.") }
 
 // --- Asking ---
 
@@ -511,10 +791,22 @@ priv const FORGE_MS: u64 = 25_000
 /// Who asks too often waits at least this long when the forge names no time.
 priv const FORGE_PAUSE_MS: u64 = 60_000
 
+/// How a forge wants to see a token.
+priv fn forge_shows(p: ForgePlace) -> str {
+    match p.kind {
+        .Forgejo | .Gitea => "token ${p.token}"
+        // The email of an account and its token, or the token of a repository, project or workspace.
+        .Bitbucket => if p.token.contains(":") { "Basic ${std.enc.base64_str(p.token, .Standard)}" } else { "Bearer ${p.token}" }
+        // A personal token has no name. What `az` hands out is a JSON web token.
+        .Azure => if p.token.starts_with("eyJ") { "Bearer ${p.token}" } else { "Basic ${std.enc.base64_str(":${p.token}", .Standard)}" }
+        _ => "Bearer ${p.token}"
+    }
+}
+
 /// Asks and gives back the whole answer, also when it is a refusal. Only a forge that does not answer is a fault.
 pub fn forge_send(p: ForgePlace, ask: ForgeAsk) -> Result<CurlAnswer, ForgeFault> needs { Outside } {
     let headers: Vec<(str, str)> = [("Accept", ask.accept.clone())]
-    if !p.token.is_empty() { headers.push(("Authorization", match p.kind { .GitHub => "Bearer ${p.token}", .Forgejo | .Gitea => "token ${p.token}" })) }
+    if !p.token.is_empty() { headers.push(("Authorization", forge_shows(p))) }
     if p.kind == .GitHub { headers.push(("X-GitHub-Api-Version", "2022-11-28")) }
     if !ask.body.is_empty() { headers.push(("Content-Type", "application/json")) }
     let url = if ask.path.starts_with("https://") || ask.path.starts_with("http://") { ask.path.clone() } else { "${p.api}${ask.path}" }
@@ -529,6 +821,8 @@ pub fn forge_send(p: ForgePlace, ask: ForgeAsk) -> Result<CurlAnswer, ForgeFault
         let to = header_in(got.headers, "location")
         if ask.method == "GET" && got.status >= 301 && got.status <= 308 && !to.is_empty() {
             let next = joined_url(url, to)
+            // Azure sends a token that it does not know to its page for people.
+            if p.kind == .Azure && next.contains("signin") { return .Err(.Locked(if p.token.is_empty() { "${p.host} wants a sign-in for this." } else { "${p.host} does not accept the sign-in any more." })) }
             if origin_of(next) != origin_of(url) { return .Err(.Broken("${p.host} sends this to another place, ${host_of_url(next)}.")) }
             url = next
             continue
@@ -560,10 +854,25 @@ pub fn forge_do(p: ForgePlace, method: str, path: str, body: str) -> Result<(), 
     .Ok(())
 }
 
+/// What the forge says itself. Each one has its own place for it.
+priv fn refusal_words(v: std.json.Value) -> str {
+    for key in ["message", "error", "detail", "error_description", "title"] {
+        let .Some(x) = v.get_view(key) else { continue }
+        if x.is_str() { if !(x.as_str() ?? "").is_empty() { return x.as_str() ?? "" } }
+        // Bitbucket and Cursor put it into an object, GitLab a list for each field.
+        if x.is_object() {
+            if !jtext(x, "message").is_empty() { return jtext(x, "message") }
+            return std.json.Value.encode(x)
+        }
+        if x.is_array() { return std.json.Value.encode(x) }
+    }
+    ""
+}
+
 /// What a refusal means.
 priv fn forge_refusal(p: ForgePlace, got: CurlAnswer, at: u64) -> ForgeFault {
     let v = std.json.Value.parse(got.body) ?? .Null
-    let said = short(one_line(jtext(v, "message")), 300)
+    let said = short(one_line(refusal_words(v)), 300)
     if v.get_view("errors") is .Some(list) {
         for i in 0..list.len() {
             let .Some(e) = list.at_view(i) else { continue }
@@ -657,6 +966,9 @@ pub fn files_of_diff(diff: str) -> Vec<PullFile> {
                 f.old = line[12..line.len()].clone()
             }
             else if line.starts_with("rename to ") { f.path = line[10..line.len()].clone() }
+            // Some leave out the line about the mode.
+            else if line.starts_with("--- /dev/null") { f.status = "added" }
+            else if line.starts_with("+++ /dev/null") { f.status = "removed" }
             else if line.starts_with("+++ b/") { f.path = unquoted(line[6..line.len()]) }
             else if line.starts_with("index ") { f.mark = line[6..line.len()].clone() }
             else if line.starts_with("Binary files ") || line.starts_with("GIT binary patch") { f.binary = true }

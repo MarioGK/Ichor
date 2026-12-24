@@ -1,0 +1,492 @@
+/// How GitCafe does what `forge.blood` asks for. Every change names the version of the pull request that it was made for,
+/// so two people never overwrite each other. Lists come in pages with a token.
+namespace brain
+
+priv const GC_PAGE: u64 = 100
+priv const GC_PAGES: u64 = 10
+/// Files whose changes come with one request.
+priv const GC_FILES: u64 = 64
+/// How long a new repository may take until it is there.
+priv const GC_READY_MS: u64 = 30_000
+
+priv fn gc_repo(repo: str) -> str { "/repos/${url_path(repo)}" }
+priv fn gc_pull(x: Pull) -> str { "${gc_repo(x.repo)}/pulls/${x.number}" }
+
+/// All pages of a list, and whether some were left out.
+priv fn gc_all(p: ForgePlace, path: str) -> Result<(Vec<std.json.Value>, bool), ForgeFault> needs { Outside } {
+    let out: Vec<std.json.Value> = []
+    let after = ""
+    for _ in 0..GC_PAGES {
+        let v = forge_get(p, "$path${if path.contains("?") { "&" } else { "?" }}limit=$GC_PAGE${if after.is_empty() { "" } else { "&after=${url_part(after)}" }}")?
+        let items = jpart(v, "items")
+        for i in 0..items.len() { if items.at_view(i) is .Some(x) { out.push(x.to_owned()) } }
+        let next = jtext(v, "next")
+        if next.is_empty() || next == after || items.len() == 0 { return .Ok((out, false)) }
+        after = next
+    }
+    .Ok((out, true))
+}
+
+/// Somebody at GitCafe, or somebody at GitHub whose work was brought over.
+priv fn gc_person(p: ForgePlace, a: std.json.Value) -> ForgePerson {
+    let picture = jtext(a, "avatarUrl")
+    if picture.starts_with("/") { picture = "${p.web}$picture" }
+    let here = jtext(a, "kind") == "local"
+    ForgePerson {
+        login: if here { jtext(a, "handle") } else { jtext(a, "login") }, name: if here { jtext(a, "displayName") } else { "" }, picture,
+        bot: jflag(a, "bot") || jtext(a, "accountType") == "bot", id: jtext(a, "actorId"),
+    }
+}
+
+pub fn gitcafe_me(p: ForgePlace) -> Result<ForgePerson, ForgeFault> needs { Outside } {
+    let v = forge_get(p, "/auth/principal")?
+    .Ok(ForgePerson { login: jtext(v, "handle"), id: jtext(v, "actorId") })
+}
+
+// --- Reading ---
+
+priv fn gc_row(p: ForgePlace, repo: str, v: std.json.Value) -> Pull {
+    let from = jpart(v, "sourceRepo")
+    let source = if from.is_object() { "${jtext(from, "owner")}/${jtext(from, "name")}" } else { "" }
+    let x = Pull {
+        host: p.host.clone(), repo: repo.clone(), number: jnumber(v, "number"), title: jtext(v, "title"), text: jtext(v, "description"), author: gc_person(p, jpart(v, "author")),
+        draft: jflag(v, "draft"), head: jtext(v, "sourceBranch"), head_repo: if std.text.lower(source) == std.text.lower(repo) { "" } else { source }, head_sha: jtext(v, "headOid"),
+        base: jtext(v, "targetBranch"), base_sha: jtext(v, "observedBaseOid"), created: jtime(v, "createdAt"), updated: jtime(v, "updatedAt"),
+        merged: jtime(v, "mergedAt"), closed: jtime(v, "closedAt"), merge_commit: jtext(v, "mergeResultOid"), node: jtext(v, "id"),
+        labels: jeach(jpart(v, "labels"), { l => gc_label(l) }),
+    }
+    x.url = "${p.web}/$repo/pulls/${x.number}"
+    x.state = match jtext(v, "state") { "merged" => .Merged, "closed" => .Closed, _ => .Open }
+    // GitHub has merged it, and the copy here follows a moment later.
+    let there = jtime(jpart(v, "providerMerge"), "mergedAt")
+    if x.state == .Open && there > 0 {
+        x.state = .Merged
+        x.merged = there
+    }
+    gc_waits(p, mut x, jeach(jpart(v, "reviewers"), { r => gc_person(p, jpart(r, "actor")) }))
+    x
+}
+
+priv fn gc_waits(p: ForgePlace, mut x: Pull, who: Vec<ForgePerson>) {
+    x.reviewers = []
+    x.wants_me = false
+    for r in who {
+        if r.login.is_empty() { continue }
+        if !p.viewer.is_empty() && r.login == p.viewer { x.wants_me = true }
+        x.reviewers.push(PullReviewer { who: r.clone(), asked: true })
+    }
+}
+
+priv fn gc_label(l: std.json.Value) -> ForgeLabel { ForgeLabel { name: jtext(l, "name"), color: jtext(l, "color").replace("#", ""), about: jtext(l, "description"), id: jtext(l, "id") } }
+
+/// GitCafe filters by numbers of its own, so names are looked up first. What it does not find, nobody has.
+priv fn gc_actor(p: ForgePlace, login: str) -> Result<str, ForgeFault> needs { Outside } {
+    if login == p.viewer { return .Ok(gitcafe_me(p)?.id.clone()) }
+    match forge_get(p, "/users/${url_part(login)}") {
+        .Ok(v) => .Ok(jtext(v, "actorId"))
+        .Err(.Missing(_)) => .Ok("")
+        .Err(f) => .Err(f.clone())
+    }
+}
+
+pub fn gitcafe_pulls(p: ForgePlace, repo: str, ask: PullAsk) -> Result<PullList, ForgeFault> needs { Outside } {
+    let path = "${gc_repo(repo)}/pulls?limit=50&sort=newest"
+    if ask.state != "all" { path.push("&state=${ask.state}") }
+    if !ask.text.is_empty() { path.push("&q=${url_part(ask.text)}") }
+    if ask.draft == "only" { path.push("&states=${url_part("[\"draft\"]")}") }
+    if ask.draft == "hide" { path.push("&stateNots=${url_part("[\"draft\"]")}") }
+    let author = if ask.who == "mine" { p.viewer.clone() } else { ask.author.clone() }
+    for (name, login) in [("authors", author), ("reviewers", if ask.who == "review" { p.viewer.clone() } else { "" })] {
+        if login.is_empty() { continue }
+        let id = gc_actor(p, login)?
+        if id.is_empty() { return .Ok(PullList {}) }
+        path.push("&$name=${url_part(json_list([id]))}")
+    }
+    if !ask.more.is_empty() { path.push("&after=${url_part(ask.more)}") }
+    let v = forge_get(p, path)?
+    .Ok(PullList { pulls: jeach(jpart(v, "items"), { x => gc_row(p, repo, x) }), more: jtext(v, "next") })
+}
+
+pub fn gitcafe_pull(p: ForgePlace, repo: str, number: u64) -> Result<Pull, ForgeFault> needs { Outside } {
+    let v = forge_get(p, "${gc_repo(repo)}/pulls/$number")?
+    let x = gc_row(p, repo, v)
+    let may = jpart(v, "capabilities")
+    let open = x.state == .Open
+    let talk = jflag(may, "comment") && (jtext(v, "lockedAt").is_empty() || jflag(may, "moderate"))
+    let edit = jflag(may, "edit")
+    let me = jtext(v, "viewerActorId")
+    let mine = !me.is_empty() && (x.author.id == me || jtext(jdeep(v, "author.linkedProfile"), "actorId") == me)
+    x.rights = PullRights { comment: talk, edit, label: edit && open, ask: edit && open, judge: jflag(may, "review") && !mine, resolve: talk, merge: jflag(may, "merge") && open && !x.draft }
+    let status = jpart(forge_get(p, "${gc_pull(x)}/status")?, "merge")
+    x.fit = match jtext(status, "conflicts") { "conflicting" => .Conflicts, "none" => .Fits, _ => .Unknown }
+    for way in jeach(jpart(status, "strategies"), { s => s.as_str() ?? "" }) {
+        let shut = false
+        let blockers = jpart(status, "blockers")
+        for i in 0..blockers.len() { if blockers.at_view(i) is .Some(b) { if jeach(jpart(b, "blockedStrategies"), { s => s.as_str() ?? "" }).contains(way) { shut = true } } }
+        if !shut && (way == "merge" || way == "squash" || way == "rebase" || way == "fast-forward") { x.merges.push(way.clone()) }
+    }
+    if status.get_view("permitted") is .Some(m) { if m.is_bool() && !(m.as_bool() ?? true) { x.rights.merge = false } }
+    // It is on its way already.
+    for why in jeach(jpart(status, "reasons"), { s => s.as_str() ?? "" }) { if why == "provider-merge-pending" || why == "native-operation-pending" { x.rights.merge = false } }
+    x.labels = gc_all(p, "${gc_pull(x)}/labels")?.0.map { l => gc_label(l) }
+    x = gitcafe_fill(p, x)?
+    if gc_all(p, "${gc_pull(x)}/reactions/") is .Ok(all) { x.reactions = gc_signs(p, all.0, "pull_request", "") }
+    .Ok(x)
+}
+
+/// A list has neither the numbers of lines nor the reviews. A token for contents alone may not read who was asked.
+pub fn gitcafe_fill(p: ForgePlace, row: Pull) -> Result<Pull, ForgeFault> needs { Outside } {
+    let x = row.clone()
+    match gc_all(p, "${gc_pull(x)}/reviewers") {
+        .Ok(all) => gc_waits(p, mut x, all.0.map { r => gc_person(p, jpart(r, "actor")) })
+        .Err(.Refused(_)) => {}
+        .Err(f) => return .Err(f.clone())
+    }
+    let said: Vec<(ForgePerson, str, bool)> = []
+    for r in gc_all(p, "${gc_pull(x)}/reviews")?.0 { said.push((gc_person(p, jpart(r, "author")), gc_verdict(r), true)) }
+    judge(mut x, said)
+    x.checks = checks_word(gitcafe_checks(p, x.repo, x.head_sha)?)
+    if !x.counted && !x.head_sha.is_empty() {
+        let v = forge_get(p, "${gc_repo(x.repo)}/pulls/${x.number}")?
+        let whole = true
+        let after = ""
+        for _ in 0..GC_PAGES {
+            let page = forge_get(p, "${gc_pull(x)}/changes?expectedVersion=${jnumber(v, "version")}&limit=500${if after.is_empty() { "" } else { "&after=${url_part(after)}" }}")?
+            let items = jpart(page, "items")
+            for i in 0..items.len() {
+                let .Some(f) = items.at_view(i) else { continue }
+                x.files += 1
+                if f.get_view("additions").is_none() { whole = false }
+                x.added += jnumber(f, "additions")
+                x.removed += jnumber(f, "deletions")
+            }
+            after = jtext(page, "next")
+            if after.is_empty() { break }
+        }
+        x.counted = whole && after.is_empty()
+    }
+    .Ok(x)
+}
+
+priv fn gc_verdict(r: std.json.Value) -> str {
+    if jtime(r, "dismissedAt") > 0 { return "dismissed" }
+    match jtext(r, "verdict") { "approve" => "approved", "request_changes" => "changes", _ => "commented" }
+}
+
+/// The signs under one text. The answer has them for all texts of the pull request.
+priv fn gc_signs(p: ForgePlace, all: Vec<std.json.Value>, kind: str, id: str) -> Vec<PullReaction> {
+    let out: Vec<PullReaction> = []
+    for r in all {
+        let on = jpart(r, "subject")
+        if jtext(on, "kind") != kind || (!id.is_empty() && jtext(on, "id") != id) { continue }
+        let sign = gc_plain(jtext(jpart(r, "emoji"), "value"))
+        for s in PULL_REACTIONS {
+            if gc_plain(s.1) != sign { continue }
+            let who: Vec<str> = []
+            for a in jeach(jpart(r, "reactors"), { a => gc_person(p, a) }) { who.push(a.login.clone()) }
+            out.push(PullReaction { what: s.0.clone(), count: jnumber(r, "count"), who, mine: !jtext(r, "viewerReactionId").is_empty() })
+        }
+    }
+    out
+}
+
+/// Some write a heart with the sign that asks for color, some without.
+priv fn gc_plain(sign: str) -> str { sign.replace("\u{FE0F}", "") }
+
+/// Every run of a check is listed. The newest one of a name counts, whose number is the highest.
+pub fn gitcafe_checks(p: ForgePlace, repo: str, sha: str) -> Result<Vec<PullCheck>, ForgeFault> needs { Outside } {
+    if sha.is_empty() { return .Ok([]) }
+    let out: Vec<PullCheck> = []
+    let known: Vec<(str, u64)> = []
+    for c in gc_all(p, "${gc_repo(repo)}/commits/${url_part(sha)}/checks")?.0 {
+        let run = PullCheck {
+            name: jtext(c, "name"), about: jtext(c, "summary"), url: jtext(c, "detailsUrl"),
+            status: if jtext(c, "status") != "completed" { "pending" } else { match jtext(c, "conclusion") { "success" => "success", "neutral" => "neutral", "skipped" => "skipped", "cancelled" => "cancelled", "action_required" => "action-required", _ => "failure" } },
+        }
+        let id = std.num.parse_u64(jtext(c, "id")) ?? 0
+        let key = "${jtext(c, "provider")} ${jtext(c, "githubApp")} ${run.name}"
+        let at = known.len()
+        if id > 0 { for i in 0..known.len() { if known[i].0 == key { at = i } } }
+        if at == known.len() {
+            known.push((if id > 0 { key } else { "" }, id))
+            out.push(move run)
+        } else if id > known[at].1 {
+            known[at] = (key, id)
+            out[at] = move run
+        }
+    }
+    .Ok(out)
+}
+
+pub fn gitcafe_timeline(p: ForgePlace, x: Pull) -> Result<PullTimeline, ForgeFault> needs { Outside } {
+    let out = PullTimeline {}
+    let signs = match gc_all(p, "${gc_pull(x)}/reactions/") { .Ok(all) => all.0.clone(), .Err(_) => [] }
+    let comments = gc_all(p, "${gc_pull(x)}/comments")?
+    out.cut = comments.1
+    for c in comments.0 {
+        let id = jtext(c, "id")
+        let line = jnumber(c, "line")
+        let path = jtext(c, "path")
+        let at = jtime(c, "createdAt")
+        let note = PullNote {
+            id: id.clone(), kind: if line > 0 { "line" } else { "comment" }, author: gc_person(p, jpart(c, "author")), text: jtext(c, "body"), at, edited: jtime(c, "updatedAt") > at + 1000,
+            mine: jflag(jpart(c, "capabilities"), "edit"), url: x.url.clone(), reactions: gc_signs(p, signs, "pull_request_comment", id),
+        }
+        let thread = jtext(c, "threadId")
+        // An answer to a general comment is a comment too. Only those on lines are conversations here.
+        if path.is_empty() || line == 0 {
+            out.notes.push(move note)
+            continue
+        }
+        let done = jtime(c, "resolvedAt") > 0
+        let known = false
+        for t in mut out.threads {
+            if t.id != thread { continue }
+            known = true
+            t.notes.push(note.clone())
+            if id == thread { t.resolved = done }
+        }
+        if !known {
+            let sha = jtext(c, "commitOid")
+            out.threads.push(PullThread { id: thread, path, line, start: line, old: jtext(c, "side") == "left", resolved: done, outdated: !sha.is_empty() && sha != x.head_sha, notes: [move note] })
+        }
+    }
+    for t in mut out.threads {
+        t.notes.sort_by({ a, b => a.at.cmp(b.at) })
+        t.count = t.notes.len()
+    }
+    for r in gc_all(p, "${gc_pull(x)}/reviews")?.0 {
+        out.notes.push(PullNote { id: "r${jtext(r, "id")}", kind: "review", author: gc_person(p, jpart(r, "author")), text: jtext(r, "body"), at: jtime(r, "createdAt"), url: x.url.clone(), verdict: gc_verdict(r), sha: jtext(r, "commitOid") })
+    }
+    // A closed pull request whose branch is gone has no commits any more.
+    match gc_all(p, "${gc_pull(x)}/commits") {
+        .Ok(all) => for c in all.0 { out.commits.push(PullCommit { sha: jtext(c, "oid"), title: jtext(c, "summary"), at: jnumber(c, "time") * 1000 }) }
+        .Err(.Missing(_)) => {}
+        .Err(f) => return .Err(f.clone())
+    }
+    if x.merged > 0 { out.events.push(PullEvent { what: "merge", at: x.merged, text: "merged this", author: ForgePerson { login: x.merged_by.clone() } }) }
+    else if x.closed > 0 { out.events.push(PullEvent { what: "close", at: x.closed, text: "closed this" }) }
+    .Ok(out)
+}
+
+/// First the names of the files, then their changes. `more` remembers the version, so that parts of two versions never mix.
+pub fn gitcafe_files(p: ForgePlace, x: Pull, commit: str, more: str) -> Result<PullFiles, ForgeFault> needs { Outside } {
+    if !commit.is_empty() { return .Err(cannot(p, "show the changes of a single commit")) }
+    let cut = more.find(" ") ?? more.len()
+    let version = std.num.parse_u64(more[0..cut]) ?? jnumber(forge_get(p, gc_pull(x))?, "version")
+    let after = if cut < more.len() { more[cut + 1..more.len()].clone() } else { "" }
+    let page = match forge_get(p, "${gc_pull(x)}/changes?expectedVersion=$version&limit=$GC_FILES${if after.is_empty() { "" } else { "&after=${url_part(after)}" }}") {
+        .Ok(v) => v.clone()
+        .Err(.Moved(_)) => return .Err(.Moved("The pull request has changed. Load it again."))
+        .Err(f) => return .Err(f.clone())
+    }
+    let out = PullFiles { files: jeach(jpart(page, "items"), { f => gc_file(f) }) }
+    let names: Vec<str> = []
+    for f in out.files { if !f.binary && !f.held { names.push(f.path.clone()) } }
+    if !names.is_empty() {
+        let v = forge_json(p, ForgeAsk { method: "POST", path: "${gc_pull(x)}/diff-files", body: "{\"paths\":${json_list(names)},\"expectedVersion\":$version}" })?
+        for whole in jeach(jpart(v, "items"), { f => gc_file(f) }) { for f in mut out.files { if f.path == whole.path { f = whole.clone() } } }
+    }
+    let next = jtext(page, "next")
+    if !next.is_empty() && next != after { out.more = "$version $next" }
+    .Ok(out)
+}
+
+priv fn gc_file(v: std.json.Value) -> PullFile {
+    let patch = std.bytes.Bytes.new()
+    let hunks = jpart(v, "hunks")
+    for i in 0..hunks.len() {
+        let .Some(h) = hunks.at_view(i) else { continue }
+        patch.push_str("@@ -${jnumber(h, "oldStart")},${jnumber(h, "oldLines")} +${jnumber(h, "newStart")},${jnumber(h, "newLines")} @@\n")
+        let lines = jpart(h, "lines")
+        for k in 0..lines.len() {
+            let .Some(l) = lines.at_view(k) else { continue }
+            let sign = jtext(l, "origin")
+            // Its own way to say that the last line has no end.
+            if sign == "=" || sign == ">" || sign == "<" {
+                patch.push_str("\\ No newline at end of file\n")
+                continue
+            }
+            let text = jtext(l, "content")
+            patch.push_str(sign)
+            patch.push_str(text)
+            if !text.ends_with("\n") { patch.push_byte('\n') }
+        }
+    }
+    let path = jtext(v, "path")
+    let old = jtext(v, "oldPath")
+    let text = patch.to_str() ?? ""
+    PullFile {
+        old: if old == path { "" } else { old }, status: match jtext(v, "status") { "added" => "added", "deleted" => "removed", "renamed" | "copied" => "renamed", _ => "changed" }, path,
+        added: jnumber(v, "additions"), removed: jnumber(v, "deletions"), mark: if jtext(v, "newOid").is_empty() { sha256(text)[0..16].clone() } else { jtext(v, "newOid") }, patch: text,
+        binary: jflag(v, "binary"), held: jflag(v, "tooLarge") || jflag(v, "hunksOmitted"),
+    }
+}
+
+pub fn gitcafe_text(p: ForgePlace, repo: str, path: str, sha: str) -> Result<str, ForgeFault> needs { Outside } {
+    let v = forge_get(p, "${gc_repo(repo)}/blob?oid=${url_part(sha)}&path=${url_part(path)}")?
+    if jflag(v, "binary") { return .Err(.Refused("This file is not text.")) }
+    .Ok(jtext(v, "content"))
+}
+
+// --- Writing ---
+
+/// The newest state of the pull request, whose version every change names.
+priv fn gc_now(p: ForgePlace, x: Pull) -> Result<std.json.Value, ForgeFault> needs { Outside } { forge_get(p, gc_pull(x)) }
+
+priv fn gc_moved(f: ForgeFault) -> ForgeFault { match f { .Moved(_) => .Moved("Somebody changed this pull request. Load it again."), other => other.clone() } }
+
+pub fn gitcafe_review(p: ForgePlace, x: Pull, v: PullVerdict) -> Result<(), ForgeFault> needs { Outside } {
+    if !v.notes.is_empty() { return .Err(cannot(p, "take comments on lines yet")) }
+    let is = gc_now(p, x)?
+    let head = jtext(is, "headOid")
+    if !v.sha.is_empty() && head != v.sha { return .Err(.Moved("There are new commits. Load them before you send the review.")) }
+    let verdict = match v.verdict { "approve" => "approve", "changes" => "request_changes", _ => "comment" }
+    forge_do(p, "POST", "${gc_pull(x)}/reviews", "{\"verdict\":\"$verdict\",${if v.text.is_empty() { "" } else { "\"body\":${std.json.encode(v.text)}," }}\"commitOid\":${std.json.encode(head)},\"expectedVersion\":${jnumber(is, "version")},\"requestId\":${std.json.encode(gc_request(gc_pull(x)))}}")
+}
+
+/// A name for one request, so that the same one sent twice counts once.
+priv fn gc_request(about: str) -> str needs { std.sys.Clock } {
+    let h = sha256("$about ${std.sys.Clock.now()}")
+    "${h[0..8]}-${h[8..12]}-4${h[13..16]}-a${h[17..20]}-${h[20..32]}"
+}
+
+pub fn gitcafe_comment(p: ForgePlace, x: Pull, text: str) -> Result<(), ForgeFault> needs { Outside } { forge_do(p, "POST", "${gc_pull(x)}/comments/", "{\"body\":${std.json.encode(text)}}") }
+
+pub fn gitcafe_edit_note(p: ForgePlace, x: Pull, id: str, text: str) -> Result<(), ForgeFault> needs { Outside } {
+    let at = "${gc_pull(x)}/comments/${url_part(id)}"
+    let is = forge_get(p, "$at/detail")?
+    forge_do(p, "PATCH", at, "{\"body\":${std.json.encode(text)},\"expectedVersion\":${jnumber(is, "version")}}")
+}
+
+pub fn gitcafe_reply(p: ForgePlace, x: Pull, t: PullThread, text: str) -> Result<(), ForgeFault> needs { Outside } {
+    forge_do(p, "POST", "${gc_pull(x)}/comments/${url_part(t.id)}/replies", "{\"body\":${std.json.encode(text)}}")
+}
+
+pub fn gitcafe_resolve(p: ForgePlace, x: Pull, t: PullThread, done: bool) -> Result<(), ForgeFault> needs { Outside } {
+    let at = "${gc_pull(x)}/comments/${url_part(t.id)}"
+    let is = forge_get(p, "$at/detail")?
+    forge_do(p, "POST", "$at/${if done { "resolve" } else { "unresolve" }}", "{\"expectedVersion\":${jnumber(is, "version")}}")
+}
+
+pub fn gitcafe_react(p: ForgePlace, x: Pull, note: Option<PullNote>, what: str, on: bool) -> Result<(), ForgeFault> needs { Outside } {
+    let kind = if note.is_some() { "pull_request_comment" } else { "pull_request" }
+    let id = match note { .Some(n) => n.id.clone(), .None => x.node.clone() }
+    let sign = ""
+    for s in PULL_REACTIONS { if s.0 == what { sign = s.1.clone() } }
+    if on { return forge_do(p, "POST", "${gc_pull(x)}/reactions/", "{\"subject\":{\"kind\":\"$kind\",\"id\":${std.json.encode(id)}},\"emoji\":{\"kind\":\"unicode\",\"value\":${std.json.encode(sign)}}}") }
+    for r in gc_all(p, "${gc_pull(x)}/reactions/")?.0 {
+        let mine = jtext(r, "viewerReactionId")
+        if jtext(jpart(r, "subject"), "id") == id && gc_plain(jtext(jpart(r, "emoji"), "value")) == gc_plain(sign) && !mine.is_empty() { return forge_do(p, "DELETE", "${gc_pull(x)}/reactions/${url_part(mine)}", "") }
+    }
+    .Ok(())
+}
+
+pub fn gitcafe_change(p: ForgePlace, x: Pull, change: PullChange) -> Result<(), ForgeFault> needs { Outside } {
+    let is = gc_now(p, x)?
+    let version = jnumber(is, "version")
+    let done: Result<(), ForgeFault> = match change {
+        .Title(text) => forge_do(p, "PATCH", gc_pull(x), "{\"expectedVersion\":$version,\"title\":${std.json.encode(text)}}")
+        .Text(text) => forge_do(p, "PATCH", gc_pull(x), "{\"expectedVersion\":$version,\"description\":${std.json.encode(text)}}")
+        .Close => forge_do(p, "POST", "${gc_pull(x)}/close", "{\"expectedVersion\":$version}")
+        .Reopen => forge_do(p, "POST", "${gc_pull(x)}/reopen", "{\"expectedVersion\":$version}")
+        .Ready => forge_do(p, "POST", "${gc_pull(x)}/ready", "{\"expectedVersion\":$version}")
+        .Draft => forge_do(p, "POST", "${gc_pull(x)}/draft", "{\"expectedVersion\":$version}")
+        .MaintainerEdits(_) => .Err(cannot(p, "let maintainers push"))
+        .Merge { how, sha } => gc_merge(p, x, is, how, sha)
+    }
+    match done { .Ok(_) => .Ok(()), .Err(f) => .Err(gc_moved(f)) }
+}
+
+/// A merge names the commits on both sides. What was brought over from GitHub is merged there.
+priv fn gc_merge(p: ForgePlace, x: Pull, is: std.json.Value, how: str, sha: str) -> Result<(), ForgeFault> needs { Outside } {
+    if !sha.is_empty() && jtext(is, "headOid") != sha { return .Err(.Moved("There are new commits. Load them before you merge.")) }
+    let route = jtext(is, "mergeRoute")
+    if route == "unsupported" { return .Err(.Refused("GitCafe has no way to merge this pull request.")) }
+    let base = if route == "provider" { jtext(is, "observedBaseOid") } else { jtext(forge_get(p, "${gc_repo(x.repo)}/commit?ref=${url_part("refs/heads/${x.base}")}")?, "oid") }
+    let v = forge_json(p, ForgeAsk { method: "POST", path: "${gc_pull(x)}/merge", body: "{\"requestId\":${std.json.encode(gc_request(gc_pull(x)))},\"expectedVersion\":${jnumber(is, "version")},\"headOid\":${std.json.encode(jtext(is, "headOid"))},\"baseOid\":${std.json.encode(base)},\"strategy\":${std.json.encode(how)}}" })?
+    if jtext(v, "state") == "failed" { return .Err(.Refused("GitCafe could not merge it. ${jtext(v, "reason")}")) }
+    .Ok(())
+}
+
+pub fn gitcafe_labels(p: ForgePlace, repo: str) -> Result<Vec<ForgeLabel>, ForgeFault> needs { Outside } { .Ok(gc_all(p, "${gc_repo(repo)}/labels")?.0.map { l => gc_label(l) }) }
+
+/// GitCafe takes the whole list at once, so it is read, changed and sent with the version from before.
+priv fn gc_toggle(p: ForgePlace, x: Pull, list: str, key: str, ids: Vec<str>, on: bool) -> Result<(), ForgeFault> needs { Outside } {
+    let version = jnumber(gc_now(p, x)?, "version")
+    let all: Vec<str> = []
+    for i in gc_all(p, "${gc_pull(x)}/$list")?.0 { all.push(jtext(i, "id")) }
+    if on { for id in ids { if !all.contains(id) { all.push(id.clone()) } } } else { all.retain({ id => !ids.contains(id) }) }
+    match forge_do(p, "PUT", "${gc_pull(x)}/$list", "{\"expectedVersion\":$version,\"$key\":${json_list(all)}}") { .Ok(_) => .Ok(()), .Err(f) => .Err(gc_moved(f)) }
+}
+
+pub fn gitcafe_set_labels(p: ForgePlace, x: Pull, labels: Vec<ForgeLabel>, on: bool) -> Result<(), ForgeFault> needs { Outside } {
+    let ids: Vec<str> = []
+    for l in labels { ids.push(l.id.clone()) }
+    gc_toggle(p, x, "labels", "labelIds", ids, on)
+}
+
+priv const GC_SCOPES: str = "This token may not ask for reviews. It needs pr:review:read and pr:reviewers:write."
+
+pub fn gitcafe_reviewers(p: ForgePlace, x: Pull) -> Result<Vec<PullReviewer>, ForgeFault> needs { Outside } {
+    match gc_all(p, "${gc_pull(x)}/reviewer-candidates") {
+        .Ok(all) => {
+            let out: Vec<PullReviewer> = []
+            for c in all.0 {
+                let who = gc_person(p, jpart(c, "actor"))
+                who.id = jtext(c, "id")
+                if !who.login.is_empty() && who.id != x.author.id { out.push(PullReviewer { who }) }
+            }
+            .Ok(out)
+        }
+        .Err(.Refused(_)) => .Err(.Refused(GC_SCOPES))
+        .Err(f) => .Err(f.clone())
+    }
+}
+
+pub fn gitcafe_ask_reviewers(p: ForgePlace, x: Pull, who: Vec<PullReviewer>, on: bool) -> Result<(), ForgeFault> needs { Outside } {
+    let all = gitcafe_reviewers(p, x)?
+    let ids: Vec<str> = []
+    for w in who { for c in all { if c.who.login == w.who.login { ids.push(c.who.id.clone()) } } }
+    if ids.len() < who.len() { return .Err(.Missing("GitCafe does not let this person review here.")) }
+    match gc_toggle(p, x, "reviewers", "actorIds", ids, on) { .Err(.Refused(_)) => .Err(.Refused(GC_SCOPES)), .Err(f) => .Err(f.clone()), .Ok(_) => .Ok(()) }
+}
+
+/// The search for people wants two letters. Before that those of the repository are offered.
+pub fn gitcafe_matches(p: ForgePlace, repo: str, sign: str, term: str) -> Result<Vec<ForgeMatch>, ForgeFault> needs { Outside } {
+    if sign != "@" {
+        let v = forge_get(p, "${gc_repo(repo)}/pulls?limit=8&sort=newest&q=${url_part(term)}")?
+        return .Ok(jeach(jpart(v, "items"), { x => ForgeMatch { text: "#${jnumber(x, "number")}", about: jtext(x, "title"), state: jtext(x, "state") } }))
+    }
+    let v = forge_get(p, if term.len() < 2 { "${gc_repo(repo)}/collaborators?limit=8" } else { "/users?limit=8&q=${url_part(term)}" })?
+    .Ok(jeach(jpart(v, "items"), { u =>
+        let picture = jtext(u, "avatarUrl")
+        ForgeMatch { text: "@${jtext(u, "handle")}", about: jtext(u, "displayName"), picture: if picture.starts_with("/") { "${p.web}$picture" } else { picture } }
+    }))
+}
+
+// --- Repositories ---
+
+priv fn gc_repo_of(p: ForgePlace, v: std.json.Value) -> ForgeRepo {
+    let name = "${jtext(v, "owner")}/${jtext(v, "name")}"
+    ForgeRepo { about: jtext(v, "description"), clone: "${p.web}/$name.git", ssh: "ssh@${p.host}:$name.git", web: "${p.web}/$name", base: jtext(v, "defaultBranch"), private: jtext(v, "visibility") == "private", name }
+}
+
+/// GitCafe finds a repository by its whole name.
+pub fn gitcafe_repos(p: ForgePlace, term: str) -> Result<Vec<ForgeRepo>, ForgeFault> needs { Outside } {
+    if !term.contains("/") { return .Ok([]) }
+    match forge_get(p, gc_repo(term)) { .Ok(v) => .Ok([gc_repo_of(p, v)]), .Err(.Missing(_)) => .Ok([]), .Err(f) => .Err(f.clone()) }
+}
+
+/// GitCafe answers before the repository is there, so this waits for it.
+pub fn gitcafe_make_repo(p: ForgePlace, owner: str, name: str, private: bool) -> Result<ForgeRepo, ForgeFault> needs { Outside } {
+    let place = if owner.is_empty() { p.viewer.clone() } else { owner.clone() }
+    let v = forge_json(p, ForgeAsk { method: "POST", path: "/orgs/${url_part(place)}/repos", body: "{\"name\":${std.json.encode(name)},\"requestKey\":${std.json.encode(gc_request("$place/$name"))},\"visibility\":\"${if private { "private" } else { "public" }}\",\"defaultBranch\":\"main\"}" })?
+    let end = now() + GC_READY_MS
+    while jtext(v, "state") != "complete" {
+        if jtext(v, "state") == "blocked" || now() > end { return .Err(.Broken("GitCafe has not finished $place/$name. Look there before you try again.")) }
+        std.sys.Clock.sleep(std.time.millis(500))
+        v = forge_get(p, "/orgs/${url_part(jtext(v, "owner"))}/admissions/${url_part(jtext(v, "repoId"))}")?
+    }
+    .Ok(gc_repo_of(p, forge_get(p, gc_repo("${jtext(v, "owner")}/${jtext(v, "name")}"))?))
+}

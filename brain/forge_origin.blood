@@ -1,0 +1,268 @@
+/// How Cursor Origin does what `forge.blood` asks for. Its interface is in beta and writes long numbers as text. It says
+/// nothing about what the viewer may do, so Noe offers everything and shows a refusal.
+namespace brain
+
+priv const CO_PAGES: u64 = 10
+
+priv fn co_repo(repo: str) -> str { "/repos/${url_path(repo)}" }
+priv fn co_pull(x: Pull) -> str { "${co_repo(x.repo)}/pulls/${x.number}" }
+
+/// A number, also when it is written as text.
+priv fn co_number(v: std.json.Value, key: str) -> u64 {
+    let n = jnumber(v, key)
+    if n > 0 { n } else { std.num.parse_u64(jtext(v, key)) ?? 0 }
+}
+
+priv fn co_all(p: ForgePlace, path: str, key: str) -> Result<(Vec<std.json.Value>, bool), ForgeFault> needs { Outside } {
+    let out: Vec<std.json.Value> = []
+    let token = ""
+    for _ in 0..CO_PAGES {
+        let v = forge_get(p, "$path?pageSize=100${if token.is_empty() { "" } else { "&pageToken=${url_part(token)}" }}")?
+        let items = jpart(v, key)
+        for i in 0..items.len() { if items.at_view(i) is .Some(x) { out.push(x.to_owned()) } }
+        let next = jtext(v, "nextPageToken")
+        if next.is_empty() || next == token { return .Ok((out, false)) }
+        token = next
+    }
+    .Ok((out, true))
+}
+
+priv fn co_person(a: std.json.Value) -> ForgePerson {
+    let user = jpart(a, "user")
+    if user.is_object() {
+        let login = jtext(user, "handle")
+        if login.is_empty() { login = jtext(user, "email") }
+        if login.is_empty() { login = jtext(user, "displayName") }
+        return ForgePerson { login, name: jtext(user, "displayName"), id: jtext(user, "id") }
+    }
+    let app = jpart(a, "app")
+    if !app.is_object() { app = jpart(a, "serviceAccount") }
+    let name = jtext(app, "displayName")
+    ForgePerson { login: if name.is_empty() { jtext(app, "id") } else { name }, name, id: jtext(app, "id"), bot: app.is_object() }
+}
+
+/// The account is known by the name of its own place for repositories.
+pub fn origin_me(p: ForgePlace) -> Result<ForgePerson, ForgeFault> needs { Outside } {
+    let list = jpart(forge_get(p, "/namespaces")?, "namespaces")
+    for i in 0..list.len() {
+        let .Some(e) = list.at_view(i) else { continue }
+        let n = jpart(e, "namespace")
+        if jtext(n, "type") == "user" { return .Ok(ForgePerson { login: jtext(n, "slug") }) }
+    }
+    .Err(.Missing("This Cursor account has no place for repositories yet. Claim one at cursor.com/codebase."))
+}
+
+// --- Reading ---
+
+priv fn co_row(p: ForgePlace, repo: str, v: std.json.Value) -> Pull {
+    let head = jpart(v, "head")
+    let base = jpart(v, "base")
+    let x = Pull {
+        host: p.host.clone(), repo: repo.clone(), number: co_number(v, "number"), title: jtext(v, "title"), url: jtext(v, "webUrl"), text: jtext(v, "body"), author: co_person(jpart(v, "author")),
+        draft: jflag(v, "draft"), private: true, head: jtext(head, "ref"), head_sha: jtext(head, "sha"), base: jtext(base, "ref"), base_sha: jtext(base, "sha"),
+        created: jtime(v, "createdAt"), updated: jtime(v, "updatedAt"), merged: jtime(v, "mergedAt"), closed: jtime(v, "closedAt"),
+        counted: v.get_view("additions").is_some(), added: co_number(v, "additions"), removed: co_number(v, "deletions"), files: co_number(v, "changedFiles"), labels: jeach(jpart(v, "labels"), { l => label_of(l) }),
+    }
+    if x.updated == 0 { x.updated = x.created }
+    x.state = if jflag(v, "merged") || x.merged > 0 || jtext(v, "state") == "merged" { .Merged } else if jtext(v, "state") == "closed" { .Closed } else { .Open }
+    // Origin tries a merge for each version. A version that is still being made answers for the old commit.
+    let version = jpart(v, "version")
+    if x.state == .Open && jtext(version, "headSha") == x.head_sha { x.fit = match jtext(jpart(version, "potentialMergeCommit"), "state") { "prepared" => .Fits, "merge_conflict" => .Conflicts, _ => .Unknown } }
+    x
+}
+
+pub fn origin_pulls(p: ForgePlace, repo: str, ask: PullAsk) -> Result<PullList, ForgeFault> needs { Outside } {
+    let author = if ask.who == "mine" { p.viewer.clone() } else { ask.author.clone() }
+    let v = forge_get(p, "${co_repo(repo)}/pulls?state=${ask.state}&pageSize=50&sortBy=updated${if author.is_empty() { "" } else { "&author=${url_part(author)}" }}${if ask.more.is_empty() { "" } else { "&pageToken=${url_part(ask.more)}" }}")?
+    .Ok(PullList { pulls: jeach(jpart(v, "pullRequests"), { x => co_row(p, repo, x) }), more: jtext(v, "nextPageToken") })
+}
+
+pub fn origin_pull(p: ForgePlace, repo: str, number: u64) -> Result<Pull, ForgeFault> needs { Outside } {
+    let x = co_row(p, repo, forge_get(p, "${co_repo(repo)}/pulls/$number")?)
+    let mine = x.author.login == p.viewer
+    x.rights = PullRights { comment: true, edit: true, judge: !mine, resolve: true, merge: true }
+    let r = forge_get(p, co_repo(repo))?
+    for (key, way) in [("allowMergeCommit", "merge"), ("allowSquashMerge", "squash")] { if r.get_view(key) is .Some(on) { if on.as_bool() ?? true { x.merges.push(way.clone()) } } else { x.merges.push(way.clone()) } }
+    // The base went on since the merge was tried. This question counts ten times, so it is only asked here.
+    if x.state == .Open {
+        let v = forge_get(p, "${co_pull(x)}/mergeability?expectedHeadSha=${url_part(x.head_sha)}")
+        if v is .Ok(m) {
+            let clash = false
+            for k in jeach(jpart(m, "blockers"), { b => jtext(b, "kind") }) { if k == "merge_conflict" { clash = true } }
+            if clash { x.fit = .Conflicts } else if jtext(m, "verdict") == "mergeable" { x.fit = .Fits }
+        }
+    }
+    origin_fill(p, x)
+}
+
+pub fn origin_fill(p: ForgePlace, row: Pull) -> Result<Pull, ForgeFault> needs { Outside } {
+    let x = row.clone()
+    let said: Vec<(ForgePerson, str, bool)> = []
+    for r in co_all(p, "${co_pull(x)}/reviews", "reviews")?.0 { said.push((co_person(jpart(r, "author")), co_verdict(r), true)) }
+    judge(mut x, said)
+    x.checks = checks_word(origin_checks(p, x.repo, x.head_sha)?)
+    .Ok(x)
+}
+
+priv fn co_verdict(r: std.json.Value) -> str {
+    if jtime(jpart(r, "dismissal"), "dismissedAt") > 0 { return "dismissed" }
+    match jtext(r, "verdict") { "approve" => "approved", "request_changes" => "changes", _ => "commented" }
+}
+
+pub fn origin_checks(p: ForgePlace, repo: str, sha: str) -> Result<Vec<PullCheck>, ForgeFault> needs { Outside } {
+    if sha.is_empty() { return .Ok([]) }
+    let out: Vec<PullCheck> = []
+    for c in co_all(p, "${co_repo(repo)}/commits/${url_part(sha)}/check-runs", "checkRuns")?.0 {
+        let status = if jtext(c, "status") != "completed" { if jtext(c, "status") == "failing" { "failure" } else { "pending" } } else {
+            match jtext(c, "conclusion") { "success" => "success", "skipped" => "skipped", "neutral" | "stale" => "neutral", "cancelled" => "cancelled", "action_required" => "action-required", _ => "failure" }
+        }
+        out.push(PullCheck { name: jtext(c, "name"), status, about: jtext(jpart(c, "output"), "title"), url: jtext(c, "detailsUrl") })
+    }
+    .Ok(out)
+}
+
+pub fn origin_timeline(p: ForgePlace, x: Pull) -> Result<PullTimeline, ForgeFault> needs { Outside } {
+    let out = PullTimeline {}
+    let comments = co_all(p, "${co_pull(x)}/comments", "comments")?
+    out.cut = comments.1
+    for c in comments.0 {
+        let at = jtime(c, "createdAt")
+        let who = co_person(jpart(c, "author"))
+        let t = jpart(c, "thread")
+        let path = jtext(t, "path")
+        let note = PullNote { id: jtext(c, "id"), kind: if path.is_empty() { "comment" } else { "line" }, mine: who.login == p.viewer, author: who, text: jtext(c, "body"), at, edited: jtime(c, "updatedAt") > at + 1000, url: x.url.clone() }
+        if path.is_empty() {
+            out.notes.push(move note)
+            continue
+        }
+        let id = jtext(t, "id")
+        let known = false
+        for o in mut out.threads {
+            if o.id != id { continue }
+            known = true
+            o.notes.push(note.clone())
+        }
+        if known { continue }
+        let line = std.num.max(co_number(t, "endLine"), co_number(t, "startLine"))
+        let sha = jtext(jpart(t, "version"), "headSha")
+        // A conversation stays at the version it was begun for.
+        out.threads.push(PullThread { id, path, line, start: if co_number(t, "startLine") > 0 { co_number(t, "startLine") } else { line }, old: jtext(t, "side") == "left", resolved: jtime(t, "resolvedAt") > 0, outdated: !sha.is_empty() && sha != x.head_sha, notes: [move note] })
+    }
+    for t in mut out.threads {
+        t.notes.sort_by({ a, b => a.at.cmp(b.at) })
+        t.count = t.notes.len()
+    }
+    for r in co_all(p, "${co_pull(x)}/reviews", "reviews")?.0 {
+        out.notes.push(PullNote { id: "r${jtext(r, "id")}", kind: "review", author: co_person(jpart(r, "author")), text: jtext(r, "body"), at: jtime(r, "submittedAt"), url: x.url.clone(), verdict: co_verdict(r) })
+    }
+    for c in co_all(p, "${co_pull(x)}/commits", "commits")?.0 {
+        let inner = jpart(c, "commit")
+        let stats = jpart(c, "stats")
+        out.commits.push(PullCommit {
+            sha: jtext(c, "sha"), title: jtext(inner, "message").split("\n")[0].clone(), author: ForgePerson { name: jtext(jpart(inner, "author"), "name") }, at: jtime(jpart(inner, "committer"), "date"),
+            counted: stats.is_object(), added: co_number(stats, "additions"), removed: co_number(stats, "deletions"),
+        })
+    }
+    if x.merged > 0 { out.events.push(PullEvent { what: "merge", at: x.merged, text: "merged this" }) } else if x.closed > 0 { out.events.push(PullEvent { what: "close", at: x.closed, text: "closed this" }) }
+    .Ok(out)
+}
+
+pub fn origin_files(p: ForgePlace, x: Pull, commit: str, more: str) -> Result<PullFiles, ForgeFault> needs { Outside } {
+    let at = if commit.is_empty() { "${co_pull(x)}/files" } else { "${co_repo(x.repo)}/commits/${url_part(commit)}/files" }
+    let v = forge_get(p, "$at?pageSize=100${if more.is_empty() { "" } else { "&pageToken=${url_part(more)}" }}")?
+    .Ok(PullFiles { more: jtext(v, "nextPageToken"), files: jeach(jpart(v, "files"), { f =>
+        let patch = jtext(f, "patch")
+        let added: u64 = 0
+        let removed: u64 = 0
+        for l in patch.split("\n") { if l.starts_with("+") { added += 1 } else if l.starts_with("-") { removed += 1 } }
+        let name = jtext(f, "filename")
+        let old = jtext(f, "previousFilename")
+        PullFile {
+            old: if old == name { "" } else { old }, path: name, status: match jtext(f, "status") { "added" => "added", "removed" | "deleted" => "removed", "renamed" | "copied" => "renamed", _ => "changed" },
+            added, removed, held: patch.is_empty() && co_number(f, "changes") > 0, mark: sha256(patch)[0..16].clone(), patch: if patch.is_empty() || patch.ends_with("\n") { patch } else { "$patch\n" },
+        }
+    }) })
+}
+
+/// Origin keeps the text of a file with its other contents, as base64.
+pub fn origin_text(p: ForgePlace, repo: str, path: str, sha: str) -> Result<str, ForgeFault> needs { Outside } {
+    let v = forge_get(p, "${co_repo(repo)}/contents/${url_path(path)}?ref=${url_part(sha)}")?
+    let text = jtext(v, "content")
+    if jtext(v, "encoding") != "base64" { return .Ok(text) }
+    let raw = std.enc.base64_decode_vec(text.replace("\n", ""), .Standard) catch { _ => return .Err(.Broken("${p.host} sent a file that cannot be read.")) }
+    let plain = std.bytes.to_str(raw) catch { _ => return .Err(.Refused("This file is not text.")) }
+    .Ok(plain)
+}
+
+// --- Writing ---
+
+pub fn origin_review(p: ForgePlace, x: Pull, v: PullVerdict) -> Result<(), ForgeFault> needs { Outside } {
+    let head = jtext(jpart(forge_get(p, co_pull(x))?, "head"), "sha")
+    if !v.sha.is_empty() && head != v.sha { return .Err(.Moved("There are new commits. Load them before you send the review.")) }
+    let notes: Vec<str> = []
+    for n in v.notes { notes.push("{\"body\":${std.json.encode(n.text)},\"inline\":{\"path\":${std.json.encode(n.path)},\"side\":\"${if n.old { "left" } else { "right" }}\",\"startLine\":${n.line},\"endLine\":${n.line}}}") }
+    let verdict = match v.verdict { "approve" => "approve", "changes" => "request_changes", _ => "comment" }
+    forge_do(p, "POST", "${co_pull(x)}/reviews", "{\"verdict\":\"$verdict\",\"body\":${std.json.encode(v.text)},\"comments\":[${std.text.join(notes, ",")}]}")
+}
+
+pub fn origin_comment(p: ForgePlace, x: Pull, text: str) -> Result<(), ForgeFault> needs { Outside } { forge_do(p, "POST", "${co_pull(x)}/comments", "{\"body\":${std.json.encode(text)}}") }
+
+pub fn origin_edit_note(p: ForgePlace, x: Pull, id: str, text: str) -> Result<(), ForgeFault> needs { Outside } {
+    forge_do(p, "PATCH", "${co_repo(x.repo)}/pulls/comments/${url_part(id)}", "{\"body\":${std.json.encode(text)}}")
+}
+
+pub fn origin_reply(p: ForgePlace, x: Pull, t: PullThread, text: str) -> Result<(), ForgeFault> needs { Outside } {
+    forge_do(p, "POST", "${co_pull(x)}/comments", "{\"body\":${std.json.encode(text)},\"threadId\":${std.json.encode(t.id)}}")
+}
+
+pub fn origin_resolve(p: ForgePlace, x: Pull, t: PullThread, done: bool) -> Result<(), ForgeFault> needs { Outside } {
+    forge_do(p, "PATCH", "${co_repo(x.repo)}/pulls/threads/${url_part(t.id)}", "{\"resolved\":$done}")
+}
+
+pub fn origin_change(p: ForgePlace, x: Pull, change: PullChange) -> Result<(), ForgeFault> needs { Outside } {
+    let field = match change {
+        .Title(text) => "\"title\":${std.json.encode(text)}"
+        .Text(text) => "\"body\":${std.json.encode(text)}"
+        .Close => "\"state\":\"closed\""
+        .Reopen => "\"state\":\"open\""
+        .Ready => "\"draft\":false"
+        .Draft => "\"draft\":true"
+        .MaintainerEdits(_) => return .Err(cannot(p, "let maintainers push"))
+        .Merge { how, sha } => {
+            let is = forge_get(p, co_pull(x))?
+            if !sha.is_empty() && jtext(jpart(is, "head"), "sha") != sha { return .Err(.Moved("There are new commits. Load them before you merge.")) }
+            // Origin would merge every open one below it at the same time, and nobody has seen that here.
+            let below = co_number(jdeep(is, "stack.parentPullRequest"), "number")
+            if below > 0 { if co_row(p, x.repo, forge_get(p, "${co_repo(x.repo)}/pulls/$below")?).state == .Open { return .Err(.Refused("This pull request stands on #$below. Merge #$below first, or merge the whole stack at Cursor Origin.")) } }
+            return forge_do(p, "POST", "${co_pull(x)}/merge", "{\"expectedHeadSha\":${std.json.encode(sha)},\"mergeMethod\":\"${if how == "squash" { "squash" } else { "merge" }}\"}")
+        }
+    }
+    forge_do(p, "PATCH", co_pull(x), "{$field}")
+}
+
+// --- Repositories ---
+
+priv fn co_repo_of(p: ForgePlace, v: std.json.Value, asked: str) -> ForgeRepo {
+    let name = jtext(v, "fullName")
+    if name.is_empty() { name = asked.clone() }
+    let clone = jtext(v, "cloneUrl")
+    ForgeRepo { about: jtext(v, "description"), clone: if clone.is_empty() { "${p.web}/$name.git" } else { clone }, web: "https://cursor.com/codebase/$name", base: jtext(v, "defaultBranch"), private: true, name }
+}
+
+/// Origin finds a repository by its whole name.
+pub fn origin_repos(p: ForgePlace, term: str) -> Result<Vec<ForgeRepo>, ForgeFault> needs { Outside } {
+    if !term.contains("/") { return .Ok([]) }
+    match forge_get(p, co_repo(term)) { .Ok(v) => .Ok([co_repo_of(p, v, term)]), .Err(.Missing(_)) => .Ok([]), .Err(f) => .Err(f.clone()) }
+}
+
+/// A new repository is open to the whole team at first, so it is made private right after.
+pub fn origin_make_repo(p: ForgePlace, owner: str, name: str, private: bool) -> Result<ForgeRepo, ForgeFault> needs { Outside } {
+    if !private { return .Err(.Refused("Repositories at Cursor Origin are private. Choose private.")) }
+    let place = if owner.is_empty() { origin_me(p)?.login.clone() } else { owner.clone() }
+    forge_do(p, "POST", "/repos/${url_part(place)}", "{\"name\":${std.json.encode(name)}}")?
+    for i in 0..3 {
+        if i > 0 { std.sys.Clock.sleep(std.time.millis(1000)) }
+        if forge_json(p, ForgeAsk { method: "PATCH", path: co_repo("$place/$name"), body: "{\"visibility\":\"private\"}" }) is .Ok(v) { return .Ok(co_repo_of(p, v, "$place/$name")) }
+    }
+    .Err(.Broken("$place/$name is there, but Noe could not make it private, so your Cursor team can see it. Make it private at cursor.com."))
+}

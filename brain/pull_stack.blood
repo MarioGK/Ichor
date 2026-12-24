@@ -28,6 +28,7 @@ pub fn stack_in(all: Vec<Pull>, x: Pull) -> Vec<Pull> {
 
 /// Asks the forge for the open pull requests of the repository and finds the stack in them.
 pub fn forge_stack(p: ForgePlace, x: Pull) -> Result<Vec<Pull>, ForgeFault> needs { Outside } {
+    if p.kind == .GitCafe { return gitcafe_stack(p, x) }
     let all: Vec<Pull> = []
     let more = ""
     for _ in 0..4 {
@@ -67,6 +68,7 @@ pub fn merge_stack(p: ForgePlace, x: Pull, sha: str, how: str, clean: bool) -> R
         if !why.is_empty() { return .Err(.Refused("#${y.number} $why, so nothing was merged.")) }
         ready.push(y)
     }
+    if p.kind == .GitCafe { return gitcafe_land(p, x, if how.is_empty() { "merge" } else { how }) }
     let main = ready[0].base.clone()
     let done: Vec<str> = []
     for y in ready {
@@ -108,5 +110,6 @@ priv fn settled_pull(p: ForgePlace, x: Pull, base: str) -> Result<Pull, ForgeFau
 
 /// Gives a pull request another base.
 pub fn forge_retarget(p: ForgePlace, x: Pull, base: str) -> Result<(), ForgeFault> needs { Outside } {
+    if !like_github(p.kind) { return other_retarget(p, x, base) }
     forge_do(p, "PATCH", "/repos/${url_path(x.repo)}/pulls/${x.number}", "{\"base\":${std.json.encode(base)}}")
 }

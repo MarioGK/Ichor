@@ -1,0 +1,550 @@
+/// How GitLab does what `forge.blood` asks for. A project can lie in several groups, so its path has more than two parts.
+/// Conversations need a sign-in, also in public projects.
+namespace brain
+
+priv const GL_PAGE: u64 = 100
+priv const GL_PAGES: u64 = 10
+/// Texts whose signs are read. Each one is a request.
+priv const GL_SIGNS: u64 = 30
+/// How long Noe waits until GitLab has put the commits onto the base.
+priv const GL_REBASE_MS: u64 = 60_000
+
+priv fn gl_repo(repo: str) -> str { "/projects/${url_part(repo)}" }
+priv fn gl_pull(x: Pull) -> str { "${gl_repo(x.repo)}/merge_requests/${x.number}" }
+
+priv fn gl_all(p: ForgePlace, path: str) -> Result<(Vec<std.json.Value>, bool), ForgeFault> needs { Outside } {
+    let out: Vec<std.json.Value> = []
+    let page: u64 = 1
+    while page <= GL_PAGES {
+        let v = forge_get(p, "$path${if path.contains("?") { "&" } else { "?" }}per_page=$GL_PAGE&page=$page")?
+        for i in 0..v.len() { if v.at_view(i) is .Some(x) { out.push(x.to_owned()) } }
+        if v.len() < GL_PAGE { return .Ok((out, false)) }
+        page += 1
+    }
+    .Ok((out, true))
+}
+
+/// The other interface of GitLab, for the few things that only it knows.
+priv fn gl_ask(p: ForgePlace, query: str, repo: str, number: u64, more: str) -> Result<std.json.Value, ForgeFault> needs { Outside } {
+    let v = forge_json(p, ForgeAsk { method: "POST", path: "${p.web}/api/graphql", body: "{\"query\":${std.json.encode(query)},\"variables\":{\"path\":${std.json.encode(repo)},\"iid\":\"$number\"$more}}" })?
+    let bad = jpart(v, "errors")
+    if bad.len() > 0 { if bad.at_view(0) is .Some(e) { return .Err(.Broken("${p.host} refuses this. ${short(one_line(jtext(e, "message")), 300)}")) } }
+    .Ok(jpart(v, "data"))
+}
+
+priv fn gl_person(p: ForgePlace, v: std.json.Value) -> ForgePerson {
+    let picture = jtext(v, "avatar_url")
+    if picture.starts_with("/") { picture = "${p.web}$picture" }
+    let login = jtext(v, "username")
+    ForgePerson { name: jtext(v, "name"), picture, id: "${jnumber(v, "id")}", bot: jflag(v, "bot") || (login.starts_with("project_") || login.starts_with("group_")) && login.contains("_bot"), login }
+}
+
+pub fn gitlab_me(p: ForgePlace) -> Result<ForgePerson, ForgeFault> needs { Outside } { .Ok(gl_person(p, forge_get(p, "/user")?)) }
+
+// --- Reading ---
+
+priv fn gl_row(p: ForgePlace, repo: str, v: std.json.Value) -> Pull {
+    let x = Pull {
+        host: p.host.clone(), repo: repo.clone(), number: jnumber(v, "iid"), title: jtext(v, "title"), url: jtext(v, "web_url"), text: jtext(v, "description"), author: gl_person(p, jpart(v, "author")),
+        draft: jflag(v, "draft"), head: jtext(v, "source_branch"), head_sha: jtext(v, "sha"), base: jtext(v, "target_branch"), base_sha: jtext(jpart(v, "diff_refs"), "base_sha"),
+        created: jtime(v, "created_at"), updated: jtime(v, "updated_at"), merged: jtime(v, "merged_at"), closed: jtime(v, "closed_at"), merged_by: jtext(jpart(v, "merge_user"), "username"),
+        merge_commit: jtext(v, "merge_commit_sha"), maintainer_edits: jflag(v, "allow_collaboration"), node: "${jnumber(v, "id")}",
+        labels: jeach(jpart(v, "labels"), { l => ForgeLabel { name: l.as_str() ?? jtext(l, "name"), color: jtext(l, "color").replace("#", ""), about: jtext(l, "description"), id: l.as_str() ?? jtext(l, "name") } }),
+    }
+    if x.merge_commit.is_empty() { x.merge_commit = jtext(v, "squash_commit_sha") }
+    x.state = match jtext(v, "state") { "merged" => .Merged, "closed" => .Closed, _ => .Open }
+    if x.state == .Open {
+        x.fit = if jflag(v, "has_conflicts") || jtext(v, "detailed_merge_status") == "conflict" { .Conflicts } else { match jtext(v, "merge_status") { "can_be_merged" => .Fits, _ => .Unknown } }
+    }
+    for r in jeach(jpart(v, "reviewers"), { r => gl_person(p, r) }) {
+        if !p.viewer.is_empty() && r.login == p.viewer { x.wants_me = true }
+        x.reviewers.push(PullReviewer { who: r.clone(), asked: true })
+    }
+    x
+}
+
+pub fn gitlab_pulls(p: ForgePlace, repo: str, ask: PullAsk) -> Result<PullList, ForgeFault> needs { Outside } {
+    let page = std.num.parse_u64(ask.more) ?? 1
+    let path = "${gl_repo(repo)}/merge_requests?state=${match ask.state { "open" => "opened", x => x.clone() }}&order_by=updated_at&sort=desc&with_labels_details=true&per_page=50&page=$page"
+    if !ask.text.is_empty() { path.push("&in=title,description&search=${url_part(ask.text)}") }
+    if !ask.draft.is_empty() { path.push("&wip=${if ask.draft == "only" { "yes" } else { "no" }}") }
+    let author = if ask.who == "mine" { p.viewer.clone() } else { ask.author.clone() }
+    if !author.is_empty() { path.push("&author_username=${url_part(author)}") }
+    if ask.who == "review" { path.push("&reviewer_username=${url_part(p.viewer)}") }
+    // Names with a comma between them must all be there.
+    let must: Vec<str> = []
+    for l in ask.labels { if !l.contains("|") { must.push(l.clone()) } }
+    if !must.is_empty() { path.push("&labels=${url_part(std.text.join(must, ","))}") }
+    if !ask.without.is_empty() { path.push("&${url_part("not[labels]")}=${url_part(std.text.join(ask.without, ","))}") }
+    let v = forge_get(p, path)?
+    .Ok(PullList { pulls: jeach(v, { x => gl_row(p, repo, x) }), more: if v.len() == 50 { "${page + 1}" } else { "" } })
+}
+
+/// 30 may push, 40 looks after a project.
+priv fn gl_level(project: std.json.Value) -> u64 {
+    let may = jpart(project, "permissions")
+    std.num.max(jnumber(jpart(may, "project_access"), "access_level"), jnumber(jpart(may, "group_access"), "access_level"))
+}
+
+pub fn gitlab_pull(p: ForgePlace, repo: str, number: u64) -> Result<Pull, ForgeFault> needs { Outside } {
+    let v = forge_get(p, "${gl_repo(repo)}/merge_requests/$number")?
+    let x = gl_row(p, repo, v)
+    let project = forge_get(p, gl_repo(repo))?
+    x.private = jtext(project, "visibility") != "public"
+    let source = jnumber(v, "source_project_id")
+    if source > 0 && source != jnumber(v, "target_project_id") {
+        x.head_repo = match forge_get(p, "/projects/$source") { .Ok(s) => jtext(s, "path_with_namespace"), .Err(_) => "a project that Noe may not see" }
+    }
+    let level = gl_level(project)
+    let in_ = !p.token.is_empty() && !jflag(project, "archived")
+    let mine = !p.viewer.is_empty() && p.viewer == x.author.login
+    let may = in_ && jflag(jpart(v, "user"), "can_merge")
+    x.rights = PullRights { comment: in_ && !(jflag(v, "discussion_locked") && level < 30), edit: in_ && (mine || level >= 30), label: in_ && level >= 20, ask: in_ && (mine || level >= 30), judge: in_ && !mine, resolve: in_ && (mine || level >= 30), merge: may && x.state == .Open, no_weight: level < 30 }
+    x.merges = [if jtext(project, "merge_method") == "ff" { "fast-forward" } else { "merge" }]
+    if jtext(project, "squash_option") != "never" { x.merges.push("squash") }
+    x.merges.push("rebase")
+    x = gitlab_fill(p, x)?
+    let colors = gitlab_labels(p, repo)
+    if colors is .Ok(all) { for l in mut x.labels { for c in all { if c.name == l.name { l.color = c.color.clone(); l.about = c.about.clone() } } } }
+    if in_ { x.reactions = gl_signs(forge_get(p, "${gl_pull(x)}/award_emoji?per_page=$GL_PAGE")?, p.viewer) }
+    .Ok(x)
+}
+
+/// A list has neither numbers of lines nor approvals.
+pub fn gitlab_fill(p: ForgePlace, row: Pull) -> Result<Pull, ForgeFault> needs { Outside } {
+    let x = row.clone()
+    if !x.counted {
+        if gl_ask(p, "query($$path: ID!, $$iid: String!) { project(fullPath: $$path) { mergeRequest(iid: $$iid) { diffStatsSummary { additions deletions fileCount } } } }", x.repo, x.number, "") is .Ok(v) {
+            let sum = jdeep(v, "project.mergeRequest.diffStatsSummary")
+            x.counted = sum.is_object()
+            x.added = jnumber(sum, "additions")
+            x.removed = jnumber(sum, "deletions")
+            x.files = jnumber(sum, "fileCount")
+        }
+    }
+    let said: Vec<(ForgePerson, str, bool)> = []
+    if forge_get(p, "${gl_pull(x)}/reviewers") is .Ok(v) {
+        for i in 0..v.len() {
+            let .Some(r) = v.at_view(i) else { continue }
+            let word = match jtext(r, "state") { "requested_changes" => "changes", "reviewed" => "commented", _ => "" }
+            let who = gl_person(p, jpart(r, "user"))
+            if word.is_empty() { continue }
+            for k in mut x.reviewers { if k.who.login == who.login { k.asked = false } }
+            said.push((who, word, true))
+        }
+    }
+    if forge_get(p, "${gl_pull(x)}/approvals") is .Ok(v) {
+        for who in jeach(jpart(v, "approved_by"), { a => gl_person(p, jpart(a, "user")) }) {
+            for k in mut x.reviewers { if k.who.login == who.login { k.asked = false } }
+            said.push((who.clone(), "approved", true))
+        }
+    }
+    x.wants_me = x.reviewers.any({ r => r.asked && !p.viewer.is_empty() && r.who.login == p.viewer })
+    judge(mut x, said)
+    x.checks = checks_word(gitlab_pull_checks(p, x)?)
+    .Ok(x)
+}
+
+priv const GL_REACTIONS: [(str, str); 8] = [("+1", "thumbsup"), ("-1", "thumbsdown"), ("laugh", "laughing"), ("hooray", "tada"), ("confused", "confused"), ("heart", "heart"), ("rocket", "rocket"), ("eyes", "eyes")]
+
+priv fn gl_signs(v: std.json.Value, viewer: str) -> Vec<PullReaction> {
+    let out: Vec<PullReaction> = []
+    for i in 0..v.len() {
+        let .Some(r) = v.at_view(i) else { continue }
+        let what = ""
+        for s in GL_REACTIONS { if s.1 == jtext(r, "name") { what = s.0.clone() } }
+        if what.is_empty() { continue }
+        let who = jtext(jpart(r, "user"), "username")
+        let known = false
+        for x in mut out {
+            if x.what != what { continue }
+            known = true
+            x.count += 1
+            x.who.push(who.clone())
+            if who == viewer { x.mine = true }
+        }
+        if !known { out.push(PullReaction { what, count: 1, mine: !viewer.is_empty() && who == viewer, who: [who.clone()] }) }
+    }
+    out
+}
+
+/// Jobs of GitLab and what other programs said. Only the newest one of each name comes.
+pub fn gitlab_checks(p: ForgePlace, repo: str, sha: str) -> Result<Vec<PullCheck>, ForgeFault> needs { Outside } {
+    if sha.is_empty() { return .Ok([]) }
+    let all = match gl_all(p, "${gl_repo(repo)}/repository/commits/${url_part(sha)}/statuses") {
+        .Ok(all) => all.0.clone()
+        // Who sees a project may not always see its jobs, and without a sign-in nobody does.
+        .Err(.Missing(_)) | .Err(.Refused(_)) => return .Ok([])
+        .Err(.Locked(why)) => return if p.token.is_empty() { .Ok([]) } else { .Err(.Locked(why.clone())) }
+        .Err(f) => return .Err(f.clone())
+    }
+    let out: Vec<PullCheck> = []
+    for s in all {
+        let free = jflag(s, "allow_failure")
+        out.push(PullCheck {
+            name: jtext(s, "name"), about: jtext(s, "description"), url: jtext(s, "target_url"), required: !free,
+            status: match jtext(s, "status") { "success" => "success", "failed" => if free { "neutral" } else { "failure" }, "canceled" => "cancelled", "skipped" => "skipped", "manual" => if free { "skipped" } else { "action-required" }, _ => "pending" },
+        })
+    }
+    .Ok(out)
+}
+
+/// The jobs of a merge request from a fork run in that fork.
+pub fn gitlab_pull_checks(p: ForgePlace, x: Pull) -> Result<Vec<PullCheck>, ForgeFault> needs { Outside } {
+    let out = gitlab_checks(p, x.repo, x.head_sha)?
+    if out.is_empty() && x.head_repo.contains("/") { out = gitlab_checks(p, x.head_repo, x.head_sha)? }
+    if !out.is_empty() { return .Ok(out) }
+    // The jobs together, which everybody may see.
+    let .Ok(all) = forge_get(p, "${gl_pull(x)}/pipelines") else { return .Ok(out) }
+    for i in 0..all.len() {
+        let .Some(v) = all.at_view(i) else { continue }
+        if jtext(v, "sha") != x.head_sha { continue }
+        return .Ok([PullCheck { name: "Pipeline", url: jtext(v, "web_url"), status: match jtext(v, "status") { "success" => "success", "failed" => "failure", "canceled" => "cancelled", "skipped" => "skipped", "manual" => "action-required", _ => "pending" } }])
+    }
+    .Ok(out)
+}
+
+pub fn gitlab_timeline(p: ForgePlace, x: Pull) -> Result<PullTimeline, ForgeFault> needs { Outside } {
+    let out = PullTimeline {}
+    let commits = gl_all(p, "${gl_pull(x)}/commits")?
+    for c in commits.0 { out.commits.push(PullCommit { sha: jtext(c, "id"), title: jtext(c, "title"), author: ForgePerson { name: jtext(c, "author_name") }, at: jtime(c, "committed_date") }) }
+    out.commits.reverse()
+    out.cut = commits.1
+    let all = match gl_all(p, "${gl_pull(x)}/discussions") {
+        .Ok(all) => all.clone()
+        // GitLab shows conversations only to somebody who signed in.
+        .Err(.Locked(why)) => {
+            if !p.token.is_empty() { return .Err(.Locked(why.clone())) }
+            out.cut = true
+            return .Ok(out)
+        }
+        .Err(f) => return .Err(f.clone())
+    }
+    if all.1 { out.cut = true }
+    let signs: u64 = 0
+    for d in all.0 {
+        let id = jtext(d, "id")
+        let notes: Vec<PullNote> = []
+        let place: std.json.Value = .Null
+        let done = false
+        let talk = !jflag(d, "individual_note")
+        let list = jpart(d, "notes")
+        for i in 0..list.len() {
+            let .Some(n) = list.at_view(i) else { continue }
+            let who = gl_person(p, jpart(n, "author"))
+            let at = jtime(n, "created_at")
+            if jflag(n, "system") {
+                gl_event(who, at, jtext(n, "body"), mut out)
+                continue
+            }
+            if jpart(n, "position").is_object() && place.is_null() { place = jpart(n, "position") }
+            if jflag(n, "resolved") { done = true }
+            let note = PullNote { id: "${jnumber(n, "id")}", kind: "comment", mine: !p.viewer.is_empty() && who.login == p.viewer, author: who, text: jtext(n, "body"), at, edited: jtime(n, "updated_at") > at + 1000 && !jflag(n, "resolved"), url: "${x.url}#note_${jnumber(n, "id")}" }
+            if signs < GL_SIGNS && !p.token.is_empty() {
+                signs += 1
+                note.reactions = gl_signs(forge_get(p, "${gl_pull(x)}/notes/${note.id}/award_emoji")?, p.viewer)
+            }
+            notes.push(move note)
+        }
+        if notes.is_empty() { continue }
+        if !place.is_object() && !talk {
+            out.notes.append_move(move notes)
+            continue
+        }
+        // A conversation about the whole merge request has no file.
+        for n in mut notes { n.kind = "line" }
+        let old = place.is_object() && jnumber(place, "new_line") == 0
+        let line = jnumber(place, if old { "old_line" } else { "new_line" })
+        let start = jnumber(jdeep(place, "line_range.start"), if old { "old_line" } else { "new_line" })
+        let sha = jtext(place, "head_sha")
+        out.threads.push(PullThread { id, path: if old { jtext(place, "old_path") } else { jtext(place, "new_path") }, line, start: if start > 0 && start < line { start } else { line }, old, resolved: done, outdated: !sha.is_empty() && sha != x.head_sha, count: notes.len(), notes })
+    }
+    .Ok(out)
+}
+
+/// GitLab writes what happened as a sentence.
+priv fn gl_event(who: ForgePerson, at: u64, text: str, mut out: PullTimeline) {
+    let what = if text.starts_with("approved this") { "approved" } else if text.starts_with("merged") { "merge_pull" } else if text.starts_with("closed") { "close" } else if text.starts_with("reopened") { "reopen" } else { "system" }
+    if what == "approved" {
+        out.notes.push(PullNote { id: "a$at", kind: "review", author: who.clone(), at, verdict: "approved" })
+        return
+    }
+    if text.starts_with("requested changes") {
+        out.notes.push(PullNote { id: "a$at", kind: "review", author: who.clone(), at, verdict: "changes" })
+        return
+    }
+    // The commits have their own entries.
+    if text.starts_with("added ") && text.contains(" commit") { return }
+    out.events.push(PullEvent { what: what.clone(), author: who.clone(), at, text: one_line(text) })
+}
+
+priv fn gl_file(v: std.json.Value) -> PullFile {
+    let patch = jtext(v, "diff")
+    let path = jtext(v, "new_path")
+    let old = jtext(v, "old_path")
+    let added: u64 = 0
+    let removed: u64 = 0
+    for l in patch.split("\n") { if l.starts_with("+") { added += 1 } else if l.starts_with("-") { removed += 1 } }
+    let raw = patch.starts_with("Binary files ")
+    PullFile {
+        old: if old == path { "" } else { old }, path, status: if jflag(v, "new_file") { "added" } else if jflag(v, "deleted_file") { "removed" } else if jflag(v, "renamed_file") { "renamed" } else { "changed" },
+        added, removed, binary: raw, held: jflag(v, "collapsed") || jflag(v, "too_large"), mark: sha256(patch)[0..16].clone(), patch: if raw { "" } else { patch },
+    }
+}
+
+pub fn gitlab_files(p: ForgePlace, x: Pull, commit: str, more: str) -> Result<PullFiles, ForgeFault> needs { Outside } {
+    let page = std.num.parse_u64(more) ?? 1
+    let at = if commit.is_empty() { "${gl_pull(x)}/diffs" } else { "${gl_repo(x.repo)}/repository/commits/${url_part(commit)}/diff" }
+    let v = forge_get(p, "$at?per_page=50&page=$page")?
+    .Ok(PullFiles { files: jeach(v, { f => gl_file(f) }), more: if v.len() == 50 { "${page + 1}" } else { "" } })
+}
+
+pub fn gitlab_text(p: ForgePlace, repo: str, path: str, sha: str) -> Result<str, ForgeFault> needs { Outside } {
+    forge_text_of(p, ForgeAsk { path: "${gl_repo(repo)}/repository/files/${url_part(path)}/raw?ref=${url_part(sha)}", accept: "*/*" })
+}
+
+// --- Writing ---
+
+/// The same line on both sides, as GitLab wants it: the counters there, and whether the line is `new`, `old` or both.
+priv struct GlLine { old: u64, new: u64, kind: str }
+
+priv fn gl_line(patch: str, line: u64, old: bool) -> GlLine {
+    let a: u64 = 0
+    let b: u64 = 0
+    // What is outside of the changes moved by what came before it.
+    let far = GlLine { old: line, new: line, kind: "" }
+    for l in patch.split("\n") {
+        if l.starts_with("@@ ") {
+            let parts = l.split(" ")
+            let (x, y) = (hunk_start(parts.get_cloned(1) ?? ""), hunk_start(parts.get_cloned(2) ?? ""))
+            if (if old { x > line } else { y > line }) { break }
+            a = x
+            b = y
+            continue
+        }
+        if a == 0 && b == 0 { continue }
+        if l.starts_with("+") {
+            if !old && b == line { return GlLine { old: a, new: b, kind: "new" } }
+            b += 1
+        } else if l.starts_with("-") {
+            if old && a == line { return GlLine { old: a, new: b, kind: "old" } }
+            a += 1
+        } else if l.starts_with(" ") {
+            if (if old { a == line } else { b == line }) { return GlLine { old: a, new: b, kind: "" } }
+            a += 1
+            b += 1
+        }
+        far = if old { GlLine { old: line, new: line + b - std.num.min(a, line + b), kind: "" } } else { GlLine { old: line + a - std.num.min(b, line + a), new: line, kind: "" } }
+    }
+    far
+}
+
+/// 12 of `-12,7` or `+12,7`.
+priv fn hunk_start(text: str) -> u64 {
+    if text.len() < 2 { return 0 }
+    let rest = text[1..text.len()].clone()
+    std.num.parse_u64(rest[0..rest.find(",") ?? rest.len()]) ?? 0
+}
+
+priv fn gl_code(path: str, l: GlLine) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.crypto.sha1(std.bytes.of_str(path)) { out.push_hex(b.to_u64(), 2, .Lower) }
+    "${out.to_str() ?? ""}_${l.old}_${l.new}"
+}
+
+priv fn gl_sides(l: GlLine) -> str {
+    match l.kind { "new" => "\"new_line\":${l.new}", "old" => "\"old_line\":${l.old}", _ => "\"old_line\":${l.old},\"new_line\":${l.new}" }
+}
+
+priv fn gl_range_end(path: str, l: GlLine) -> str {
+    "{\"line_code\":\"${gl_code(path, l)}\",\"type\":${if l.kind.is_empty() { "null" } else { "\"${l.kind}\"" }},\"old_line\":${l.old},\"new_line\":${l.new}}"
+}
+
+/// Where a comment belongs, in GitLab's own words.
+priv fn gl_position(refs: std.json.Value, f: PullFile, n: LineNote) -> str {
+    let end = gl_line(f.patch, n.line, n.old)
+    let out = "{\"position_type\":\"text\",\"base_sha\":${std.json.encode(jtext(refs, "base_sha"))},\"start_sha\":${std.json.encode(jtext(refs, "start_sha"))},\"head_sha\":${std.json.encode(jtext(refs, "head_sha"))},\"new_path\":${std.json.encode(f.path)},\"old_path\":${std.json.encode(if f.old.is_empty() { f.path } else { f.old })},${gl_sides(end)}"
+    if n.start > 0 && n.start < n.line {
+        let start = gl_line(f.patch, n.start, n.old)
+        out.push(",\"line_range\":{\"start\":${gl_range_end(f.path, start)},\"end\":${gl_range_end(f.path, end)}}")
+    }
+    "$out}"
+}
+
+/// Asking for changes comes first, because an old GitLab cannot do it, and approving comes last, so that a review that
+/// was cut off never approves.
+pub fn gitlab_review(p: ForgePlace, x: Pull, v: PullVerdict) -> Result<(), ForgeFault> needs { Outside } {
+    let refs = jpart(forge_get(p, gl_pull(x))?, "diff_refs")
+    if !v.sha.is_empty() && jtext(refs, "head_sha") != v.sha { return .Err(.Moved("There are new commits. Load them before you send the review.")) }
+    if v.verdict == "changes" {
+        let me = ",\"who\":${json_list([p.viewer.clone()])}"
+        let _ = gl_ask(p, "mutation($$path: ID!, $$iid: String!, $$who: [String!]!) { mergeRequestSetReviewers(input: {projectPath: $$path, iid: $$iid, reviewerUsernames: $$who, operationMode: APPEND}) { errors } }", x.repo, x.number, me)?
+        let done = jpart(gl_ask(p, "mutation($$path: ID!, $$iid: String!) { mergeRequestRequestChanges(input: {projectPath: $$path, iid: $$iid}) { errors } }", x.repo, x.number, "")?, "mergeRequestRequestChanges")
+        let bad = jeach(jpart(done, "errors"), { e => e.as_str() ?? "" })
+        if !bad.is_empty() { return .Err(.Refused("${p.host}: ${std.text.join(bad, " ")}")) }
+    }
+    if !v.notes.is_empty() {
+        let files: Vec<PullFile> = []
+        let more = ""
+        for _ in 0..GL_PAGES {
+            let part = gitlab_files(p, x, "", more)?
+            files.append_cloned(part.files)
+            more = part.more.clone()
+            if more.is_empty() { break }
+        }
+        for n in v.notes {
+            let f = PullFile { path: n.path.clone(), old: n.old_path.clone() }
+            for k in files { if k.path == n.path { f = k.clone() } }
+            forge_do(p, "POST", "${gl_pull(x)}/discussions", "{\"body\":${std.json.encode(n.text)},\"position\":${gl_position(refs, f, n)}}")?
+        }
+    }
+    if !v.text.trim().is_empty() { gitlab_comment(p, x, v.text)? }
+    if v.verdict == "approve" { return forge_do(p, "POST", "${gl_pull(x)}/approve", "{\"sha\":${std.json.encode(jtext(refs, "head_sha"))}}") }
+    .Ok(())
+}
+
+pub fn gitlab_comment(p: ForgePlace, x: Pull, text: str) -> Result<(), ForgeFault> needs { Outside } { forge_do(p, "POST", "${gl_pull(x)}/notes", "{\"body\":${std.json.encode(text)}}") }
+
+pub fn gitlab_edit_note(p: ForgePlace, x: Pull, _kind: str, id: str, text: str) -> Result<(), ForgeFault> needs { Outside } {
+    forge_do(p, "PUT", "${gl_pull(x)}/notes/${url_part(id)}", "{\"body\":${std.json.encode(text)}}")
+}
+
+pub fn gitlab_reply(p: ForgePlace, x: Pull, t: PullThread, text: str) -> Result<(), ForgeFault> needs { Outside } {
+    forge_do(p, "POST", "${gl_pull(x)}/discussions/${url_part(t.id)}/notes", "{\"body\":${std.json.encode(text)}}")
+}
+
+pub fn gitlab_resolve(p: ForgePlace, x: Pull, t: PullThread, done: bool) -> Result<(), ForgeFault> needs { Outside } {
+    forge_do(p, "PUT", "${gl_pull(x)}/discussions/${url_part(t.id)}", "{\"resolved\":$done}")
+}
+
+pub fn gitlab_react(p: ForgePlace, x: Pull, note: Option<PullNote>, what: str, on: bool) -> Result<(), ForgeFault> needs { Outside } {
+    let at = match note { .Some(n) => "${gl_pull(x)}/notes/${url_part(n.id)}/award_emoji", .None => "${gl_pull(x)}/award_emoji" }
+    let name = ""
+    for s in GL_REACTIONS { if s.0 == what { name = s.1.clone() } }
+    if on { return forge_do(p, "POST", at, "{\"name\":\"$name\"}") }
+    for r in gl_all(p, at)?.0 { if jtext(r, "name") == name && jtext(jpart(r, "user"), "username") == p.viewer { return forge_do(p, "DELETE", "$at/${jnumber(r, "id")}", "") } }
+    .Ok(())
+}
+
+/// A draft is a title that begins with one of these.
+priv const GL_DRAFTS: [str; 3] = ["Draft:", "[Draft]", "(Draft)"]
+
+pub fn gitlab_change(p: ForgePlace, x: Pull, change: PullChange) -> Result<(), ForgeFault> needs { Outside } {
+    let field = match change {
+        .Title(text) => "\"title\":${std.json.encode(text)}"
+        .Text(text) => "\"description\":${std.json.encode(text)}"
+        .Close => "\"state_event\":\"close\""
+        .Reopen => "\"state_event\":\"reopen\""
+        .Draft => "\"title\":${std.json.encode("Draft: ${x.title}")}"
+        .Ready => {
+            let title = x.title.trim()
+            for start in GL_DRAFTS { if std.text.lower(title).starts_with(std.text.lower(start)) { title = title[start.len()..title.len()].trim() } }
+            "\"title\":${std.json.encode(title)}"
+        }
+        .MaintainerEdits(on) => "\"allow_collaboration\":$on"
+        .Merge { how, sha } => return gl_merge(p, x, how, sha)
+    }
+    forge_do(p, "PUT", gl_pull(x), "{$field}")
+}
+
+/// Puts the commits onto the base and waits until that is done. Answers with the new newest commit.
+pub fn gl_rebase(p: ForgePlace, x: Pull) -> Result<str, ForgeFault> needs { Outside } {
+    forge_do(p, "PUT", "${gl_pull(x)}/rebase", "")?
+    let end = now() + GL_REBASE_MS
+    while now() < end {
+        std.sys.Clock.sleep(std.time.millis(700))
+        let v = forge_get(p, "${gl_pull(x)}?include_rebase_in_progress=true")?
+        if jflag(v, "rebase_in_progress") { continue }
+        let bad = jtext(v, "merge_error")
+        if !bad.is_empty() { return .Err(.Refused("${p.host} could not put the commits onto ${x.base}. $bad")) }
+        return .Ok(jtext(v, "sha"))
+    }
+    .Err(.Broken("${p.host} still puts the commits onto ${x.base}. Look again in a moment."))
+}
+
+/// The request for a rebase names no commit, so that is looked at before.
+pub fn gl_rebase_at(p: ForgePlace, x: Pull, sha: str) -> Result<str, ForgeFault> needs { Outside } {
+    if jtext(forge_get(p, gl_pull(x))?, "sha") != sha { return .Err(.Moved("There are new commits. Load them before you go on.")) }
+    gl_rebase(p, x)
+}
+
+priv fn gl_merge(p: ForgePlace, x: Pull, how: str, sha: str) -> Result<(), ForgeFault> needs { Outside } {
+    let head = if how == "rebase" { gl_rebase_at(p, x, sha)? } else { sha.clone() }
+    gl_merged(p, forge_do(p, "PUT", "${gl_pull(x)}/merge", "{\"sha\":${std.json.encode(head)},\"squash\":${how == "squash"}}"))
+}
+
+/// What GitLab means when it refuses a merge.
+pub fn gl_merged(p: ForgePlace, r: Result<(), ForgeFault>) -> Result<(), ForgeFault> {
+    match r {
+        .Err(.Moved(_)) => .Err(.Moved("There are new commits. Load them before you merge."))
+        .Err(.Broken(why)) => .Err(.Refused(if why.contains("405") { "${p.host} does not let it be merged now. Look at its checks, reviews and conflicts." } else { why.clone() }))
+        .Err(f) => .Err(f.clone())
+        .Ok(_) => .Ok(())
+    }
+}
+
+pub fn gitlab_labels(p: ForgePlace, repo: str) -> Result<Vec<ForgeLabel>, ForgeFault> needs { Outside } {
+    .Ok(jeach(forge_get(p, "${gl_repo(repo)}/labels?per_page=$GL_PAGE&include_ancestor_groups=true")?, { l => ForgeLabel { name: jtext(l, "name"), color: jtext(l, "color").replace("#", ""), about: jtext(l, "description"), id: jtext(l, "name") } }))
+}
+
+pub fn gitlab_set_labels(p: ForgePlace, x: Pull, labels: Vec<ForgeLabel>, on: bool) -> Result<(), ForgeFault> needs { Outside } {
+    let names: Vec<str> = []
+    for l in labels { names.push(l.name.clone()) }
+    forge_do(p, "PUT", gl_pull(x), "{\"${if on { "add_labels" } else { "remove_labels" }}\":${std.json.encode(std.text.join(names, ","))}}")
+}
+
+pub fn gitlab_reviewers(p: ForgePlace, x: Pull, term: str) -> Result<Vec<PullReviewer>, ForgeFault> needs { Outside } {
+    let v = forge_get(p, "${gl_repo(x.repo)}/users?per_page=$GL_PAGE${if term.is_empty() { "" } else { "&search=${url_part(term)}" }}")?
+    let out: Vec<PullReviewer> = []
+    for who in jeach(v, { u => gl_person(p, u) }) { if who.login != x.author.login { out.push(PullReviewer { who: who.clone() }) } }
+    .Ok(out)
+}
+
+/// The whole list is sent, so it is read right before.
+pub fn gitlab_ask_reviewers(p: ForgePlace, x: Pull, who: Vec<PullReviewer>, on: bool) -> Result<(), ForgeFault> needs { Outside } {
+    let ids: Vec<str> = []
+    for r in jeach(jpart(forge_get(p, gl_pull(x))?, "reviewers"), { r => gl_person(p, r) }) { if on || !who.any({ w => w.who.login == r.login }) { ids.push(r.id.clone()) } }
+    if on {
+        for w in who {
+            let found = jeach(forge_get(p, "/users?username=${url_part(w.who.login)}")?, { u => "${jnumber(u, "id")}" })
+            if found.is_empty() { return .Err(.Missing("${p.host} knows nobody called ${w.who.login}.")) }
+            if !ids.contains(found[0]) { ids.push(found[0].clone()) }
+        }
+    }
+    forge_do(p, "PUT", gl_pull(x), "{\"reviewer_ids\":[${std.text.join(ids, ",")}]}")
+}
+
+/// `#` is an issue here and `!` a merge request, so both are offered.
+pub fn gitlab_matches(p: ForgePlace, repo: str, sign: str, term: str) -> Result<Vec<ForgeMatch>, ForgeFault> needs { Outside } {
+    if sign == "@" {
+        return .Ok(jeach(forge_get(p, "${gl_repo(repo)}/users?per_page=8&search=${url_part(term)}")?, { u => { let w = gl_person(p, u); ForgeMatch { text: "@${w.login}", about: w.name.clone(), picture: w.picture.clone() } } }))
+    }
+    let out: Vec<ForgeMatch> = []
+    let number = std.num.parse_u64(term) ?? 0
+    for (kind, mark) in [("merge_requests", "!"), ("issues", "#")] {
+        if sign == "!" && mark == "#" { continue }
+        let path = if number > 0 { "${gl_repo(repo)}/$kind?iids[]=$number" } else { "${gl_repo(repo)}/$kind?per_page=6&order_by=updated_at&in=title&search=${url_part(term)}" }
+        // A project can have its issues switched off.
+        if forge_get(p, path) is .Ok(v) { out.append_move(jeach(v, { i => ForgeMatch { text: "$mark${jnumber(i, "iid")}", about: jtext(i, "title"), state: if jtext(i, "state") == "opened" { "open" } else { jtext(i, "state") } } })) }
+    }
+    .Ok(out)
+}
+
+// --- Repositories ---
+
+priv fn gl_repo_of(v: std.json.Value) -> ForgeRepo {
+    ForgeRepo { name: jtext(v, "path_with_namespace"), about: jtext(v, "description"), clone: jtext(v, "http_url_to_repo"), ssh: jtext(v, "ssh_url_to_repo"), web: jtext(v, "web_url"), base: jtext(v, "default_branch"), private: jtext(v, "visibility") != "public" }
+}
+
+pub fn gitlab_repos(p: ForgePlace, term: str) -> Result<Vec<ForgeRepo>, ForgeFault> needs { Outside } {
+    let out: Vec<ForgeRepo> = []
+    if term.contains("/") { if forge_get(p, gl_repo(term)) is .Ok(v) { out.push(gl_repo_of(v)) } }
+    let v = forge_get(p, "/projects?simple=true&per_page=20&order_by=last_activity_at&search_namespaces=true&search=${url_part(term)}${if p.token.is_empty() { "" } else { "&membership=true" }}")?
+    for r in jeach(v, { r => gl_repo_of(r) }) { if !out.any({ o => o.name == r.name }) { out.push(r.clone()) } }
+    .Ok(out)
+}
+
+pub fn gitlab_make_repo(p: ForgePlace, owner: str, name: str, private: bool) -> Result<ForgeRepo, ForgeFault> needs { Outside } {
+    let place = if owner.is_empty() || owner == p.viewer { "" } else { ",\"namespace_id\":${jnumber(forge_get(p, "/namespaces/${url_part(owner)}")?, "id")}" }
+    .Ok(gl_repo_of(forge_json(p, ForgeAsk { method: "POST", path: "/projects", body: "{\"name\":${std.json.encode(name)},\"path\":${std.json.encode(name)},\"visibility\":\"${if private { "private" } else { "public" }}\"$place}" })?))
+}

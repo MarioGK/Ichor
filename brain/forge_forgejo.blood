@@ -396,7 +396,7 @@ pub fn ref_of_rest(v: std.json.Value) -> ForgeMatch {
 // --- Repositories ---
 
 pub fn repo_of_rest(v: std.json.Value) -> ForgeRepo {
-    ForgeRepo { name: jtext(v, "full_name"), about: jtext(v, "description"), clone: jtext(v, "clone_url"), web: jtext(v, "html_url"), base: jtext(v, "default_branch"), private: jflag(v, "private") }
+    ForgeRepo { name: jtext(v, "full_name"), about: jtext(v, "description"), clone: jtext(v, "clone_url"), ssh: jtext(v, "ssh_url"), web: jtext(v, "html_url"), base: jtext(v, "default_branch"), private: jflag(v, "private") }
 }
 
 pub fn forgejo_repos(p: ForgePlace, term: str) -> Result<Vec<ForgeRepo>, ForgeFault> needs { Outside } {

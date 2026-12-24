@@ -1,0 +1,378 @@
+/// How Azure DevOps does what `forge.blood` asks for. A repository is `organization/project/repository`, each part as an
+/// address writes it, so a space stays `%20`. Noe reads comments there and writes none: they are answered on its own page.
+/// Azure has no patch. Noe reads both sides of each file and compares them.
+namespace brain
+
+priv const AZ: str = "api-version=7.1"
+/// Files whose two sides are read at once, and the size of one up to which that is done.
+priv const AZ_FILES: u64 = 15
+priv const AZ_CHARS: u64 = 1_000_000
+
+/// `/organization/project/_apis/git/repositories/repository`
+priv fn az_repo(repo: str) -> str {
+    let parts = repo.split("/")
+    "/${parts.get_cloned(0) ?? ""}/${parts.get_cloned(1) ?? ""}/_apis/git/repositories/${parts.get_cloned(2) ?? ""}"
+}
+priv fn az_pull(x: Pull) -> str { "${az_repo(x.repo)}/pullRequests/${x.number}" }
+priv fn az_project(repo: str) -> str { let parts = repo.split("/"); "/${parts.get_cloned(0) ?? ""}/${parts.get_cloned(1) ?? ""}" }
+
+/// The page of a repository. Its interface and its pages have different paths.
+pub fn azure_web(web: str, repo: str) -> str { let parts = repo.split("/"); "$web/${parts.get_cloned(0) ?? ""}/${parts.get_cloned(1) ?? ""}/_git/${parts.get_cloned(2) ?? ""}" }
+
+priv fn az_person(v: std.json.Value) -> ForgePerson {
+    let mail = jtext(v, "uniqueName")
+    let name = jtext(v, "displayName")
+    ForgePerson { login: if mail.is_empty() { name } else { mail }, name, picture: jtext(v, "imageUrl"), id: jtext(v, "id") }
+}
+
+/// A token for one organization is asked there. One for all of them is asked at the place for accounts, which belongs to
+/// Azure too.
+pub fn azure_me(p: ForgePlace) -> Result<ForgePerson, ForgeFault> needs { Outside } {
+    let cut = p.web.find("dev.azure.com/") ?? p.web.len()
+    if cut < p.web.len() { return az_viewer(p, p.web[cut + 14..p.web.len()]) }
+    let accounts = "https://app.vssps.visualstudio.com"
+    let v = match forge_get(ForgePlace { kind: p.kind, host: p.host.clone(), web: accounts.clone(), api: accounts, token: p.token.clone() }, "/_apis/profile/profiles/me?$AZ") {
+        .Ok(v) => v.clone()
+        .Err(.Locked(_)) => return .Err(.Locked("Azure does not accept this. When the token is for one organization, write its address: https://dev.azure.com/organization"))
+        .Err(f) => return .Err(f.clone())
+    }
+    .Ok(ForgePerson { login: jtext(v, "emailAddress"), name: jtext(v, "displayName"), id: jtext(v, "id") })
+}
+
+/// Who the token is inside one organization. Its number there is another one than at the place for accounts.
+priv fn az_viewer(p: ForgePlace, organization: str) -> Result<ForgePerson, ForgeFault> needs { Outside } {
+    let v = jpart(forge_get(p, "/$organization/_apis/connectionData")?, "authenticatedUser")
+    let mail = jtext(jdeep(v, "properties.Account"), "$$value")
+    let name = jtext(v, "providerDisplayName")
+    .Ok(ForgePerson { login: if mail.is_empty() { name } else { mail }, name, id: jtext(v, "id") })
+}
+
+// --- Reading ---
+
+priv fn az_branch(ref: str) -> str { if ref.starts_with("refs/heads/") { ref[11..ref.len()].clone() } else { ref.clone() } }
+
+priv fn az_row(p: ForgePlace, repo: str, v: std.json.Value) -> Pull {
+    let x = Pull {
+        host: p.host.clone(), repo: repo.clone(), number: jnumber(v, "pullRequestId"), title: jtext(v, "title"), text: jtext(v, "description"), author: az_person(jpart(v, "createdBy")), draft: jflag(v, "isDraft"),
+        private: jtext(jdeep(v, "repository.project"), "visibility") != "public", head: az_branch(jtext(v, "sourceRefName")), head_sha: jtext(jpart(v, "lastMergeSourceCommit"), "commitId"),
+        base: az_branch(jtext(v, "targetRefName")), base_sha: jtext(jpart(v, "lastMergeTargetCommit"), "commitId"), created: jtime(v, "creationDate"), node: jtext(jdeep(v, "repository.project"), "id"),
+        labels: jeach(jpart(v, "labels"), { l => ForgeLabel { name: jtext(l, "name"), id: jtext(l, "id") } }),
+    }
+    let fork = jpart(jpart(v, "forkSource"), "repository")
+    if fork.is_object() { x.head_repo = "${repo.split("/")[0]}/${url_part(jtext(jpart(fork, "project"), "name"))}/${url_part(jtext(fork, "name"))}" }
+    x.url = "${azure_web(p.web, repo)}/pullrequest/${x.number}"
+    let ended = jtime(v, "closedDate")
+    match jtext(v, "status") {
+        "completed" => { x.state = .Merged; x.merged = ended; x.merged_by = az_person(jpart(v, "closedBy")).login.clone(); x.merge_commit = jtext(jpart(v, "lastMergeCommit"), "commitId") }
+        "abandoned" => { x.state = .Closed; x.closed = ended }
+        _ => {}
+    }
+    // Azure does not say when something changed.
+    x.updated = std.num.max(x.created, ended)
+    if x.state == .Open { x.fit = match jtext(v, "mergeStatus") { "succeeded" => .Fits, "conflicts" => .Conflicts, _ => .Unknown } }
+    let said: Vec<(ForgePerson, str, bool)> = []
+    let list = jpart(v, "reviewers")
+    for i in 0..list.len() {
+        let .Some(r) = list.at_view(i) else { continue }
+        let vote = if r.get_view("vote") is .Some(n) { n.as_i64() ?? 0 } else { 0 }
+        let who = az_person(r)
+        let team = jflag(r, "isContainer")
+        x.reviewers.push(PullReviewer { who: who.clone(), team, asked: vote == 0 })
+        if vote == 0 && !p.viewer.is_empty() && who.login == p.viewer { x.wants_me = true }
+        // 10 and 5 approve, -5 waits for the author and -10 refuses.
+        if vote != 0 && !team { said.push((who, if vote > 0 { "approved" } else { "changes" }, true)) }
+    }
+    judge(mut x, said)
+    x
+}
+
+pub fn azure_pulls(p: ForgePlace, repo: str, ask: PullAsk) -> Result<PullList, ForgeFault> needs { Outside } {
+    let skip = std.num.parse_u64(ask.more) ?? 0
+    let state = match ask.state { "open" => "active", "merged" => "completed", "closed" => "abandoned", _ => "all" }
+    let path = "${az_repo(repo)}/pullrequests?searchCriteria.status=$state&$$top=50&$$skip=$skip&$AZ"
+    let organization = repo.split("/")[0].clone()
+    if ask.who == "mine" { path.push("&searchCriteria.creatorId=${az_viewer(p, organization)?.id}") }
+    if ask.who == "review" { path.push("&searchCriteria.reviewerId=${az_viewer(p, organization)?.id}") }
+    let v = jpart(forge_get(p, path)?, "value")
+    let all = jeach(v, { x => az_row(p, repo, x) })
+    if !ask.author.is_empty() { all.retain({ x => std.text.lower(x.author.login) == std.text.lower(ask.author) || std.text.lower(x.author.name) == std.text.lower(ask.author) }) }
+    .Ok(PullList { pulls: all, more: if v.len() == 50 { "${skip + 50}" } else { "" } })
+}
+
+pub fn azure_pull(p: ForgePlace, repo: str, number: u64) -> Result<Pull, ForgeFault> needs { Outside } {
+    let x = az_row(p, repo, forge_get(p, "${az_repo(repo)}/pullRequests/$number?$AZ")?)
+    let in_ = !p.token.is_empty()
+    let open = x.state == .Open
+    // Who may do what is in lists that a token rarely may read, so a refusal of the change itself tells it.
+    x.rights = PullRights { edit: in_ && x.state != .Merged, ask: in_ && open, merge: in_ && open && !x.draft }
+    let bad = az_forbidden(p, x)
+    for (way, name) in [("merge", "noFastForward"), ("squash", "squash"), ("rebase", "rebase"), ("rebase", "rebaseMerge")] { if !bad.contains(name) && !x.merges.contains(way) { x.merges.push(way.clone()) } }
+    azure_fill(p, x)
+}
+
+pub fn azure_fill(p: ForgePlace, row: Pull) -> Result<Pull, ForgeFault> needs { Outside } {
+    let x = row.clone()
+    x.checks = checks_word(azure_pull_checks(p, x)?)
+    .Ok(x)
+}
+
+/// The rules of the branch and how each one stands. Nobody without a sign-in may read them.
+priv fn az_policies(p: ForgePlace, x: Pull) -> Vec<std.json.Value> needs { Outside } {
+    if x.node.is_empty() || p.token.is_empty() { return [] }
+    match forge_get(p, "${az_project(x.repo)}/_apis/policy/evaluations?artifactId=${url_part("vstfs:///CodeReview/CodeReviewId/${x.node}/${x.number}")}&api-version=7.1-preview.1") {
+        .Ok(v) => jeach(jpart(v, "value"), { e => e.clone() })
+        .Err(_) => []
+    }
+}
+
+/// Ways to merge that a rule of the branch does not allow.
+priv fn az_forbidden(p: ForgePlace, x: Pull) -> Vec<str> needs { Outside } {
+    let out: Vec<str> = []
+    for e in az_policies(p, x) {
+        let c = jpart(e, "configuration")
+        if jtext(jpart(c, "type"), "id") != "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab" || !jflag(c, "isBlocking") { continue }
+        let s = jpart(c, "settings")
+        let ways: [(str, str); 4] = [("allowNoFastForward", "noFastForward"), ("allowSquash", "squash"), ("allowRebase", "rebase"), ("allowRebaseMerge", "rebaseMerge")]
+        // An older form of the rule only knows squash.
+        if jflag(s, "useSquashMerge") {
+            for n in ["noFastForward", "rebase", "rebaseMerge"] { out.push(n.clone()) }
+            continue
+        }
+        if !ways.any({ w => jflag(s, w.0) }) { continue }
+        for w in ways { if !jflag(s, w.0) { out.push(w.1.clone()) } }
+    }
+    out
+}
+
+priv fn az_status(word: str) -> str { match word { "succeeded" | "approved" => "success", "failed" | "error" | "rejected" | "broken" => "failure", "notApplicable" => "skipped", _ => "pending" } }
+
+/// What programs said about a commit.
+pub fn azure_checks(p: ForgePlace, repo: str, sha: str) -> Result<Vec<PullCheck>, ForgeFault> needs { Outside } {
+    if sha.is_empty() { return .Ok([]) }
+    .Ok(az_newest(jpart(forge_get(p, "${az_repo(repo)}/commits/${url_part(sha)}/statuses?latestOnly=true&$AZ")?, "value")))
+}
+
+priv fn az_newest(list: std.json.Value) -> Vec<PullCheck> {
+    let out: Vec<PullCheck> = []
+    for i in 0..list.len() {
+        let .Some(s) = list.at_view(i) else { continue }
+        let c = jpart(s, "context")
+        let area = jtext(c, "genre")
+        let check = PullCheck { name: if area.is_empty() { jtext(c, "name") } else { "$area/${jtext(c, "name")}" }, status: az_status(jtext(s, "state")), about: jtext(s, "description"), url: jtext(s, "targetUrl") }
+        // The list goes from old to new.
+        out.retain({ o => o.name != check.name })
+        out.push(move check)
+    }
+    out
+}
+
+/// Builds and statuses that the branch asks for, and statuses of the pull request.
+pub fn azure_pull_checks(p: ForgePlace, x: Pull) -> Result<Vec<PullCheck>, ForgeFault> needs { Outside } {
+    let out = az_newest(jpart(forge_get(p, "${az_pull(x)}/statuses?$AZ")?, "value"))
+    for e in az_policies(p, x) {
+        let c = jpart(e, "configuration")
+        let kind = jtext(jpart(c, "type"), "displayName")
+        // Other rules wait for people.
+        if kind != "Build" && kind != "Status" { continue }
+        let s = jpart(c, "settings")
+        let name = jtext(s, "displayName")
+        if name.is_empty() { name = jtext(s, "statusName") }
+        if name.is_empty() { name = jtext(jpart(e, "context"), "buildDefinitionName") }
+        let must = jflag(c, "isBlocking")
+        let known = false
+        for o in mut out { if o.name == name || o.name.ends_with("/$name") { known = true; o.required = must } }
+        if known { continue }
+        let build = jnumber(jpart(e, "context"), "buildId")
+        out.push(PullCheck { name: if name.is_empty() { kind } else { name }, status: az_status(jtext(e, "status")), url: if build > 0 { "${p.web}${az_project(x.repo)}/_build/results?buildId=$build" } else { "" }, required: must })
+    }
+    .Ok(out)
+}
+
+pub fn azure_timeline(p: ForgePlace, x: Pull) -> Result<PullTimeline, ForgeFault> needs { Outside } {
+    let out = PullTimeline {}
+    let commits = jpart(forge_get(p, "${az_pull(x)}/commits?$$top=250&$AZ")?, "value")
+    for i in 0..commits.len() {
+        let .Some(c) = commits.at_view(i) else { continue }
+        let who = jpart(c, "author")
+        out.commits.push(PullCommit { sha: jtext(c, "commitId"), title: jtext(c, "comment").split("\n")[0].clone(), author: ForgePerson { name: jtext(who, "name") }, at: jtime(who, "date") })
+    }
+    out.commits.reverse()
+    out.cut = commits.len() == 250
+    let threads = jpart(forge_get(p, "${az_pull(x)}/threads?$AZ")?, "value")
+    for i in 0..threads.len() {
+        let .Some(t) = threads.at_view(i) else { continue }
+        if jflag(t, "isDeleted") { continue }
+        let notes: Vec<PullNote> = []
+        let list = jpart(t, "comments")
+        for k in 0..list.len() {
+            let .Some(c) = list.at_view(k) else { continue }
+            if jflag(c, "isDeleted") { continue }
+            let who = az_person(jpart(c, "author"))
+            let at = jtime(c, "publishedDate")
+            let text = jtext(c, "content")
+            if jtext(c, "commentType") == "system" {
+                out.events.push(PullEvent { what: "system", author: ForgePerson { login: who.login.clone() }, at, text })
+                continue
+            }
+            notes.push(PullNote { id: "${jnumber(t, "id")}-${jnumber(c, "id")}", kind: "comment", author: who, text, at, edited: jtime(c, "lastContentUpdatedDate") > at + 1000, url: "${x.url}?discussionId=${jnumber(t, "id")}" })
+        }
+        if notes.is_empty() { continue }
+        let place = jpart(t, "threadContext")
+        let path = jtext(place, "filePath")
+        if path.is_empty() {
+            out.notes.append_move(move notes)
+            continue
+        }
+        for n in mut notes { n.kind = "line" }
+        let old = !jpart(place, "rightFileEnd").is_object()
+        let end = jnumber(jpart(place, if old { "leftFileEnd" } else { "rightFileEnd" }), "line")
+        let start = jnumber(jpart(place, if old { "leftFileStart" } else { "rightFileStart" }), "line")
+        let done = match jtext(t, "status") { "fixed" | "closed" | "wontFix" | "byDesign" => true, _ => false }
+        out.threads.push(PullThread { id: "${jnumber(t, "id")}", path: path[1..path.len()].clone(), line: end, start: if start > 0 { start } else { end }, old, resolved: done, count: notes.len(), notes })
+    }
+    .Ok(out)
+}
+
+/// `more` names the version of the branch and the first file of the next part.
+pub fn azure_files(p: ForgePlace, x: Pull, commit: str, more: str) -> Result<PullFiles, ForgeFault> needs { Outside } {
+    if !commit.is_empty() { return .Err(cannot(p, "show the changes of a single commit")) }
+    let versions = jpart(forge_get(p, "${az_pull(x)}/iterations?$AZ")?, "value")
+    if versions.len() == 0 { return .Ok(PullFiles {}) }
+    let cut = more.find(" ") ?? more.len()
+    let want = std.num.parse_u64(more[0..cut]) ?? 0
+    let skip = if cut < more.len() { std.num.parse_u64(more[cut + 1..more.len()]) ?? 0 } else { 0 }
+    // The newest version, or the one that the first part came from.
+    let base = ""
+    let head = ""
+    let id: u64 = 0
+    for i in 0..versions.len() {
+        let .Some(v) = versions.at_view(i) else { continue }
+        if want > 0 && jnumber(v, "id") != want { continue }
+        id = jnumber(v, "id")
+        base = jtext(jpart(v, "commonRefCommit"), "commitId")
+        head = jtext(jpart(v, "sourceRefCommit"), "commitId")
+    }
+    if id == 0 { return .Err(.Moved("The pull request has changed. Load it again.")) }
+    let page = forge_get(p, "${az_pull(x)}/iterations/$id/changes?$$top=$AZ_FILES&$$skip=$skip&$AZ")?
+    let out = PullFiles {}
+    let list = jpart(page, "changeEntries")
+    for i in 0..list.len() {
+        let .Some(e) = list.at_view(i) else { continue }
+        let item = jpart(e, "item")
+        if jflag(item, "isFolder") || jtext(item, "gitObjectType") == "tree" { continue }
+        let kind = jtext(e, "changeType")
+        let path = az_path(jtext(item, "path"))
+        let old = az_path(jtext(e, "originalPath"))
+        if path.is_empty() { path = old.clone() }
+        let f = PullFile { status: if kind.contains("add") { "added" } else if kind.contains("delete") { "removed" } else if kind.contains("rename") { "renamed" } else { "changed" }, mark: jtext(item, "objectId"), old: if old == path { "" } else { old }, path }
+        // A file that only moved has the same content.
+        if f.status == "renamed" && !kind.contains("edit") {
+            out.files.push(move f)
+            continue
+        }
+        let before = if f.status == "added" { AzText {} } else { az_content(p, x.repo, if f.old.is_empty() { f.path } else { f.old }, base)? }
+        let after = if f.status == "removed" { AzText {} } else { az_content(p, x.repo, f.path, head)? }
+        f.binary = before.binary || after.binary
+        f.held = !f.binary && (before.large || after.large)
+        if !f.binary && !f.held {
+            f.patch = kit.patch_of(before.text, after.text)
+            for l in f.patch.split("\n") { if l.starts_with("+") { f.added += 1 } else if l.starts_with("-") { f.removed += 1 } }
+        }
+        out.files.push(move f)
+    }
+    let next = jnumber(page, "nextSkip")
+    if next > skip { out.more = "$id $next" }
+    .Ok(out)
+}
+
+priv fn az_path(path: str) -> str { if path.starts_with("/") { path[1..path.len()].clone() } else { path.clone() } }
+
+priv struct AzText { text: str = "", binary: bool = false, large: bool = false }
+
+priv fn az_content(p: ForgePlace, repo: str, path: str, sha: str) -> Result<AzText, ForgeFault> needs { Outside } {
+    match forge_get(p, "${az_repo(repo)}/items?path=${url_part("/$path")}&versionDescriptor.versionType=commit&versionDescriptor.version=${url_part(sha)}&includeContent=true&includeContentMetadata=true&$$format=json&$AZ") {
+        .Ok(v) => {
+            let text = jtext(v, "content")
+            if jflag(jpart(v, "contentMetadata"), "isBinary") { return .Ok(AzText { binary: true }) }
+            if text.len() > AZ_CHARS { return .Ok(AzText { large: true }) }
+            .Ok(AzText { text })
+        }
+        // A part of another repository, which has no content here.
+        .Err(.Missing(_)) => .Ok(AzText {})
+        .Err(f) => .Err(f.clone())
+    }
+}
+
+pub fn azure_text(p: ForgePlace, repo: str, path: str, sha: str) -> Result<str, ForgeFault> needs { Outside } { .Ok(az_content(p, repo, path, sha)?.text.clone()) }
+
+// --- Writing ---
+
+pub fn azure_change(p: ForgePlace, x: Pull, change: PullChange) -> Result<(), ForgeFault> needs { Outside } {
+    let field = match change {
+        .Title(text) => "\"title\":${std.json.encode(text)}"
+        .Text(text) => "\"description\":${std.json.encode(text)}"
+        .Close => "\"status\":\"abandoned\""
+        .Reopen => "\"status\":\"active\""
+        .Ready => "\"isDraft\":false"
+        .Draft => "\"isDraft\":true"
+        .MaintainerEdits(_) => return .Err(cannot(p, "let maintainers push"))
+        // Azure refuses when the branch has another commit now.
+        .Merge { how, sha } => "\"status\":\"completed\",\"lastMergeSourceCommit\":{\"commitId\":${std.json.encode(sha)}},\"completionOptions\":{\"mergeStrategy\":\"${az_strategy(p, x, how)}\"}"
+    }
+    forge_do(p, "PATCH", "${az_pull(x)}?$AZ", "{$field}")
+}
+
+/// A branch can allow a rebase only together with a merge.
+priv fn az_strategy(p: ForgePlace, x: Pull, how: str) -> str needs { Outside } {
+    match how {
+        "squash" => "squash"
+        "rebase" => {
+            let bad = az_forbidden(p, x)
+            if bad.contains("rebase") && !bad.contains("rebaseMerge") { "rebaseMerge" } else { "rebase" }
+        }
+        _ => "noFastForward"
+    }
+}
+
+/// Azure wants the number of a person. It is known for everybody who is a reviewer already, or somebody writes it.
+pub fn azure_ask_reviewers(p: ForgePlace, x: Pull, who: Vec<PullReviewer>, on: bool) -> Result<(), ForgeFault> needs { Outside } {
+    for w in who {
+        let id = w.who.login.clone()
+        for r in x.reviewers { if r.who.login == w.who.login { id = r.who.id.clone() } }
+        if id == p.viewer { id = az_viewer(p, x.repo.split("/")[0])?.id.clone() }
+        if id.len() != 36 || id.split("-").len() != 5 { return .Err(.Missing("Azure DevOps asks people by their id, such as 6c1f0d3e-3c0f-4f6e-9a53-0d8c1c7ed0c2. It is in the address of their profile there.")) }
+        if on { forge_do(p, "PUT", "${az_pull(x)}/reviewers/$id?$AZ", "{\"id\":\"$id\",\"vote\":0}")? } else { forge_do(p, "DELETE", "${az_pull(x)}/reviewers/$id?$AZ", "")? }
+    }
+    .Ok(())
+}
+
+// --- Repositories ---
+
+priv fn az_repo_of(p: ForgePlace, organization: str, v: std.json.Value) -> ForgeRepo {
+    let name = "$organization/${url_part(jtext(jpart(v, "project"), "name"))}/${url_part(jtext(v, "name"))}"
+    ForgeRepo { clone: azure_web(p.web, name), ssh: jtext(v, "sshUrl"), web: azure_web(p.web, name), base: az_branch(jtext(v, "defaultBranch")), private: jtext(jpart(v, "project"), "visibility") != "public", name }
+}
+
+/// `organization/project/word`. Without a whole project nothing can be asked.
+pub fn azure_repos(p: ForgePlace, term: str) -> Result<Vec<ForgeRepo>, ForgeFault> needs { Outside } {
+    let parts = term.split("/")
+    if parts.len() < 2 || parts[1].is_empty() { return .Ok([]) }
+    let word = std.text.lower(parts.get_cloned(2) ?? "")
+    let v = jpart(forge_get(p, "/${url_part(plain_part(parts[0]))}/${url_part(plain_part(parts[1]))}/_apis/git/repositories?$AZ")?, "value")
+    let all = jeach(v, { r => az_repo_of(p, parts[0], r) }).filter { r => std.text.lower(plain_part(r.name.split("/").get_cloned(2) ?? "")).contains(plain_part(word)) }
+    .Ok(all.slice(0, std.num.min(20, all.len())))
+}
+
+/// `My%20Project` and `My Project` are the same.
+priv fn plain_part(text: str) -> str { text.replace("%20", " ") }
+
+pub fn azure_make_repo(p: ForgePlace, owner: str, name: str, private: bool) -> Result<ForgeRepo, ForgeFault> needs { Outside } {
+    let parts = owner.split("/")
+    if parts.len() != 2 { return .Err(.Refused("Write the organization and the project in front, as organization/project/repository.")) }
+    let project = forge_get(p, "/${url_part(plain_part(parts[0]))}/_apis/projects/${url_part(plain_part(parts[1]))}?$AZ")?
+    let open = jtext(project, "visibility") == "public"
+    // A repository is as open as its project.
+    if open == private { return .Err(.Refused("A repository is as open as its project, and ${plain_part(parts[1])} is ${if open { "public" } else { "private" }}.")) }
+    let v = forge_json(p, ForgeAsk { method: "POST", path: "/${url_part(plain_part(parts[0]))}/${url_part(plain_part(parts[1]))}/_apis/git/repositories?$AZ", body: "{\"name\":${std.json.encode(name)},\"project\":{\"id\":${std.json.encode(jtext(project, "id"))}}}" })?
+    .Ok(az_repo_of(p, parts[0], v))
+}

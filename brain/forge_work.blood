@@ -391,7 +391,7 @@ priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<Pu
             let merging = forge_merging(p, x, time)?
             // Without a sign-in every question counts, and nobody can merge.
             let stack: Vec<Pull> = if p.token.is_empty() || x.state != .Open { [] } else { forge_stack(p, x)? }
-            .Ok(.Whole { time, checks: forge_checks(p, at.repo, x.head_sha)?, viewed: forge_viewed(p, x)?, merging, stack, pull: x })
+            .Ok(.Whole { time, checks: forge_pull_checks(p, x)?, viewed: forge_viewed(p, x)?, merging, stack, pull: x })
         }
         .Files { at, commit, more } => .Ok(.Changed(forge_files(p, seen_pull(p, at, seen)?, commit, more)?))
         .Held { at, commit, path } => .Ok(.File(read_held(p, seen_pull(p, at, seen)?, seen, commit, path)?))
