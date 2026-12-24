@@ -23,13 +23,16 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.models.order")
 
     b.step("All shown models off and on, with a filter")?
+    b.pick("models.star", "Latest Opus", .Sends("/settings/models/star"))?
     b.fill("models.find", "sonnet")?
     b.click_for("models.all-off", .Sends("/settings/models/all"))?
     b.fill("models.find", "")?
     b.wait_for("every Sonnet is off and Opus is on", "((all, off) => all.filter(e => /sonnet/i.test(e.innerText)).every(off) && all.filter(e => /opus/i.test(e.innerText)).some(e => !off(e)))([...document.querySelectorAll('#models-claude .model')], e => e.querySelector('[role=switch]').getAttribute('aria-checked') === 'false')")?
-    b.wait_for("the numbers say it", "/\\d+ of \\d+ on, 0 favorites, [1-9]\\d* hidden/.test(document.querySelector('#models-claude').innerText)")?
+    let sonnet_hidden = b.read("String([...document.querySelectorAll('#models-claude .model')].filter(e => e.querySelector('[role=switch]')?.getAttribute('aria-checked') === 'false').length)")?
+    b.wait_for("exact favorite and hidden counts", "document.querySelector('#models-claude .line .num')?.innerText.includes(', 1 favorite, $sonnet_hidden hidden')")?
     b.click_for("models.all-on", .Sends("/settings/models/all"))?
-    b.wait_for("nothing is hidden", "document.querySelector('#models-claude').innerText.includes(', 0 hidden')")?
+    b.wait_for("nothing is hidden", "document.querySelector('#models-claude').innerText.includes(', 1 favorite, 0 hidden')")?
+    b.pick("models.star", "Latest Opus", .Sends("/settings/models/star"))?
 
     b.step("An own model is always there, is changed and goes")?
     b.click_for("models.add", .Text("Save model"))?
@@ -40,9 +43,14 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.fill("own-model.name", "Harbor Nine")?
     b.click_for("own-model.save", .Sends("/settings/models/own"))?
     b.see("Harbor Nine", "#models-claude")?
+    b.open("${w.origin}/settings/models")?
     b.fill("models.find", "Harbor")?
     b.click_for("models.all-off", .Text("There was nothing to switch."))?
     b.fill("models.find", "")?
+    b.click_for("models.all-off", .Sends("/settings/models/all"))?
+    b.wait_for("custom model survives unfiltered bulk disable", "document.querySelector('#models-claude').innerText.includes('Harbor Nine') && document.querySelector('#models-claude').innerText.includes('Latest Haiku')")?
+    b.click_for("models.all-on", .Sends("/settings/models/all"))?
+    b.wait_for("all Claude models restored", "document.querySelector('#models-claude').innerText.includes(', 0 hidden')")?
     b.proves("t3.models.hide")
     b.open("${w.origin}/settings/workspaces")?
     b.choose("workspace-model.model", "Harbor Nine")?
@@ -147,7 +155,7 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("picker.state", .Page("/settings/models"))?
     b.pick("models.provider", "Antigravity", .Sends("/settings/models/provider"))?
     // A new workspace does not share server accounts. Leave the actual server sign-ins alone.
-    let _ = b.new_workspace(w, "Private catalog")?
+    let _ = b.new_workspace(w, "Private catalog", "", false)?
     b.open("${w.origin}/settings/workspaces")?
     b.click_for("workspace-model.model", .Text("All models"))?
     b.pick("picker.side", "claude/", .Any)?

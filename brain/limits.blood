@@ -65,7 +65,12 @@ pub fn World.limit_sources(w: World, workspace: str) -> Vec<LimitSource> needs {
                 // The same account on two servers has the same windows.
                 let twin: Option<u64> = .None
                 for i in 0..out.len() { if out[i].provider == s.provider && !out[i].host.is_empty() && same_windows(out[i].limits, s.limits) { twin = .Some(i) } }
-                if twin is .Some(i) { out[i].name = "${out[i].name}, ${s.name}" } else { out.push(s) }
+                if twin is .Some(i) {
+                    out[i].name = "${out[i].name}, ${s.name}"
+                    for j in 0..std.num.min(out[i].limits.len(), s.limits.len()) {
+                        if s.limits[j].used > out[i].limits[j].used { out[i].limits[j].used = s.limits[j].used }
+                    }
+                } else { out.push(s) }
             }
         }
     }
@@ -90,7 +95,8 @@ priv fn same_windows(a: Vec<wire.Quota>, b: Vec<wire.Quota>) -> bool {
     if a.is_empty() || a.len() != b.len() || !a.any({ q => q.until > 0 }) { return false }
     for i in 0..a.len() {
         let gap = if a[i].until > b[i].until { a[i].until - b[i].until } else { b[i].until - a[i].until }
-        if a[i].name != b[i].name || a[i].plan != b[i].plan || a[i].used != b[i].used || a[i].period != b[i].period || gap > 120 { return false }
+        let used_gap = if a[i].used > b[i].used { a[i].used - b[i].used } else { b[i].used - a[i].used }
+        if a[i].name != b[i].name || a[i].plan != b[i].plan || used_gap > 5 || a[i].period != b[i].period || gap > 120 { return false }
     }
     true
 }

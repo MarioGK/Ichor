@@ -128,7 +128,7 @@ priv fn limits_at(mut b: Browser, mut w: World, mut place: Program, port: u16, f
     b.end_feature(try plan_windows(mut b, w))
     b.feature("Without data")
     b.step("A workspace without shared sign-ins names the servers and offers account settings")?
-    let _ = b.new_workspace(w, "Private plans")?
+    let _ = b.new_workspace(w, "Private plans", "", false)?
     b.open("${w.origin}/settings/usage?view=limits")?
     for server in ["Bot server", "Work server"] {
         let why = "Claude, $server: Not signed in to this workspace."
@@ -344,7 +344,8 @@ priv fn spent_steps(mut b: Browser, w: World, port: u16, folder: str) needs { Dr
     b.pick("picker.side", "claude/", .Any)?
     b.see("Every account of Claude has used up its limit of 5 hours.", "#model-picker")?
     b.see("Limit reached", "picker.row")?
-    b.press("Escape")?
+    b.click_for("picker.state", .Page("/settings/usage?view=limits"))?
+    b.see("Work plan", "#limits")?
 
     b.step("A turn waits for the reset, and a person decides")?
     let _ = b.start_thread(w, "-", "Reply only with the word Harbor. Use no tool.", "claude/${w.model(.Claude)?}")?

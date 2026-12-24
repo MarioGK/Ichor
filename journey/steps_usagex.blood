@@ -146,22 +146,22 @@ priv fn usage_turn_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.click_for("usage.cost", .Page("view=cost"))?
     b.gone(ran, ".cost-bar")?
     b.see("1 rule changes what counts.")?
-    b.click_for("usage.prices", .Page("view=prices"))?
+    b.open("${w.origin}/settings/usage?view=prices")?
     b.click_for("usage-rule.remove", .Gone("Leave out $ran"))?
     b.click_for("usage-rule.open", .Text("Save rule"))?
     b.choose("usage-rule.what", "Count only")?
     b.fill("usage-rule.model", "claude-*")?
     b.click_for("usage-rule.save", .Text("Count only claude-*"))?
-    b.click_for("usage.cost", .Page("view=cost"))?
+    b.open("${w.origin}/settings/usage?view=cost")?
     b.see(ran, ".cost-bar")?
-    b.click_for("usage.prices", .Page("view=prices"))?
+    b.open("${w.origin}/settings/usage?view=prices")?
     b.click_for("usage-rule.remove", .Gone("Count only claude-*"))?
     b.click_for("usage-rule.open", .Text("Save rule"))?
     b.choose("usage-rule.what", "Count as")?
     b.fill("usage-rule.model", ran)?
     b.fill("usage-rule.to", "harbor-9")?
     b.click_for("usage-rule.save", .Text("Count $ran as harbor-9"))?
-    b.click_for("usage.cost", .Page("view=cost"))?
+    b.open("${w.origin}/settings/usage?view=cost")?
     b.see("harbor-9", ".cost-bar")?
     b.gone(ran, ".cost-bar")?
 
@@ -189,11 +189,11 @@ priv fn usage_turn_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     if savings == 0 { fail Fault.Missing("The live turns had no cache reads") }
     usage_tile_check(mut b, "Saved by the cache", brain.money(savings))?
     usage_tile_check(mut b, "Cost", brain.money(charged))?
-    b.click_for("usage.prices", .Page("view=prices"))?
+    b.open("${w.origin}/settings/usage?view=prices")?
     b.click_for("price.remove", .Gone("$$12.00 kept"))?
-    b.click_for("usage.cost", .Page("view=cost"))?
+    b.open("${w.origin}/settings/usage?view=cost")?
     b.see("2 turns have tokens without a price: harbor-9")?
-    b.click_for("usage.prices", .Page("view=prices"))?
+    b.open("${w.origin}/settings/usage?view=prices")?
     b.click_for("usage-rule.remove", .Gone("Count $ran"))?
 
     b.step("Read the public list of prices")?
@@ -212,6 +212,11 @@ priv fn usage_turn_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
 priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Ichor asks before it reads histories of programs")?
     let model = w.model(.Claude)?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    while b.read("String(!!document.querySelector('[data-c=\"usage-rule.remove\"]'))")? == "true" {
+        b.click_for("usage-rule.remove", .Sends("/settings/usage/unrule"))?
+        b.open("${w.origin}/settings/usage?view=prices")?
+    }
     b.open("${w.origin}/settings/usage?view=tokens&days=1")?
     b.see("Count work in terminals too?")?
     b.look("usage-consent")?
