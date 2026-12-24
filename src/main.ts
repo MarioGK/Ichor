@@ -5,6 +5,7 @@ import { bearer, callback, caller, checkOwner, https, live, login, logout, openK
 import { care, careNow, undo } from "./care.ts"
 import { defaults, elastic, go, stopAll } from "./elastic.ts"
 import { wish } from "./god.ts"
+import { goodAddress } from "./going.ts"
 import { speak } from "./leaders.ts"
 import { MOST, serve, speech, TooBig, transcribe, upload } from "./media.ts"
 import { act, engine } from "./quests.ts"
@@ -97,6 +98,7 @@ function setProject(x: Record<string, unknown>) {
   if (x.rule !== undefined) change.rule = one(x.rule, ["any", "only", "but"])
   if (x.servers !== undefined) change.servers = list(x.servers, 100, s => match(s, SERVER, "That is no server."))
   if (x.push !== undefined) change.push = one(x.push, ["alone", "ask"])
+  if (x.live !== undefined) { const s = text(x.live, 2_000).trim(); change.live = s ? goodAddress(s) : undefined }
   if (x.allowed !== undefined) change.allowed = tiers(x.allowed, v => list(v, 20, model))
   if (x.routing !== undefined) change.routing = text(x.routing, 2_000)
   if (x.fallback !== undefined) change.fallback = one(x.fallback, ["auto", "ask"])

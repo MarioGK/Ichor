@@ -23,6 +23,8 @@ export type Project = {
   servers: string[]
   /** Whether a judged quest goes to the main branch by itself. */
   push: "alone" | "ask"
+  /** An address that answers with the running commit; without it, delivered means pushed. */
+  live?: string
   /** provider/model:effort for each tier. */
   models: Record<Tier, string>
   /** Which other models a tier may use, in order. */
