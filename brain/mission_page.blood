@@ -35,10 +35,10 @@ pub fn World.mission_state(w: World, m: Mission, c: Tally) -> (kit.Tone, str) {
     }
 }
 
-/// An open question of the lead.
+/// The conversation where a Leader asked a question.
 priv fn World.open_ask_of(w: World, m: Mission) -> str {
     let found = ""
-    w.asks.rows.for_each({ id, a => if a.thread == m.thread && a.answered == 0 { found = id.clone() } })
+    w.asks.rows.for_each({ _, a => if !a.thread.is_empty() && (a.thread == m.thread || a.thread == m.partner_thread) && a.answered == 0 { found = a.thread.clone() } })
     found
 }
 
@@ -332,7 +332,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     kit.end(mut h)
     kit.div(mut h, "mission-about")
     if !m.requester.is_empty() { kit.say(mut h, "muted small", "Asked by ${m.requester}") }
-    if m.large && !m.approved && m.state == .Running { kit.say(mut h, "quest-ask", "Write “go” in the workspace chat to approve the plan.") }
+    if w.quest_waits_for_go(m) { kit.say(mut h, "quest-ask", "Write “go” in the workspace chat to approve the plan.") }
     if !m.outcome.is_empty() || m.goal != m.title { kit.elem(mut h, "p", [("class", "outcome")], if m.outcome.is_empty() { m.goal } else { m.outcome }) }
     if !m.original.is_empty() && m.original != m.outcome {
         kit.open(mut h, "details", [("class", "quest-request small")])
@@ -372,7 +372,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     } else if !w.open_ask_of(m).is_empty() && m.state != .Done && m.state != .Dropped {
         kit.div(mut h, "notice")
         kit.elem(mut h, "span", [("class", "grow")], "The Leader has a question.")
-        kit.button(mut h, "mission.see-ask", "Answer it", "", .Plain, .Go("/t/${m.thread}"))
+        kit.button(mut h, "mission.see-ask", "Answer it", "", .Plain, .Go("/t/${w.open_ask_of(m)}"))
         kit.end(mut h)
     }
     // Two are enough here: more would push the plan off the screen.

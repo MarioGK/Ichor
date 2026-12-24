@@ -80,7 +80,7 @@ pub fn World.draw_around(w: World, scope: str) -> http.SafeHtml needs { std.sys.
     w.missions.rows.for_each({ _, m =>
         let here = match kind {
             "home" => m.workspace == id, "bot" => m.bot == id, "project" => m.project == id, "mission" => m.id == id
-            _ => m.thread == id || m.asked_in == id
+            _ => m.thread == id || m.asked_in == id || (!id.is_empty() && m.partner_thread == id)
         }
         if here { if m.state == .Done || m.state == .Dropped { over.push(m.clone()) } else { open.push(m.clone()) } }
     })

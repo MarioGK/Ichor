@@ -161,7 +161,7 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         if !w.is_open(t.workspace) { continue }
         if w.mission_of(t) is .Some(m) {
             if m.state == .Paused || m.state == .Dropped || m.state == .Done { continue }
-            if !t.task.is_empty() && (m.state != .Running || (m.large && !m.approved)) { continue }
+            if !t.task.is_empty() && (m.state != .Running || (m.large && !m.approved) || !w.shared_plan_ready(m)) { continue }
         }
         if !t.project.is_empty() && w.is_cloning(t.project) { continue }
         // A thread or a routine from before can have a provider that is gone. The default model goes on when it may.

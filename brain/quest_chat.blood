@@ -73,7 +73,7 @@ pub fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) {
     let tasks = w.tasks_of(m.id)
     let c = tally(tasks)
     let state = w.mission_state(m, c)
-    let waiting = m.large && !m.approved && m.state == .Running
+    let waiting = w.quest_waits_for_go(m)
     if room { kit.open(mut h, "article", [("class", "quest-card"), ("id", "i-${i.id}")]) }
     else { kit.open(mut h, "a", [("class", "quest-card"), ("id", "i-${i.id}"), ("data-c", "quest.open"), ("href", "/m/${m.id}"), ("data-leader", m.leader.clone())]) }
     kit.div(mut h, "line small num")

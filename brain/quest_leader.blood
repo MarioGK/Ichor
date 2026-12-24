@@ -23,7 +23,8 @@ pub fn World.leader_fit(w: World, a: Agent, goal: str, project: str) -> u64 {
     for id in a.history {
         let .Some(old) = w.missions.find(id) else { continue }
         if !project.is_empty() && old.project == project { score += 6 }
-        for word in fit_words(old.goal) { if words.contains(word) { score += 1 } }
+        let past = if old.second_part.is_empty() { old.goal.clone() } else if old.partner == a.id { old.second_part.clone() } else { old.first_part.clone() }
+        for word in fit_words(past) { if words.contains(word) { score += 1 } }
     }
     score
 }
@@ -42,7 +43,7 @@ pub fn World.quest_leader(mut w: World, n: NewMission, exclude: str = "") -> str
         count += 1
         if a.archived || a.id == exclude || busy.contains(a.id) { continue }
         let fit = w.leader_fit(a, n.goal, n.project)
-        if fit > score { best = a.id.clone(); score = fit }
+        if fit > score || (fit == score && a.id < best) { best = a.id.clone(); score = fit }
     }
     if !best.is_empty() { return best }
     let id = new_id("ag")

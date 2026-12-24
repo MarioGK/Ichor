@@ -10,6 +10,7 @@ priv struct PlanCopy { outcome: str = "", tasks: Vec<PlanRow> = [] }
 @derive(std.Json, std.Eq)
 pub struct PlanRow {
     pub id: str,
+    pub planner: str = "",
     pub role: str = "",
     pub repositories: Vec<str> = [],
     pub title: str = "",
@@ -26,6 +27,7 @@ pub struct PlanRow {
 
 pub fn row_of(t: Task) -> PlanRow {
     PlanRow {
+        planner: t.planner.clone(),
         role: t.role.clone(),
         repositories: t.repositories.clone(),
         id: t.id.clone(), title: t.title.clone(), detail: t.detail.clone(), done_when: t.done_when.clone(), after: t.after.clone(),
@@ -80,6 +82,7 @@ pub fn World.put_task(mut w: World, mission: str, row: PlanRow) -> str needs { C
     let id = new_id("ta")
     let workspace = match w.missions.find(mission) { .Some(m) => m.workspace.clone(), .None => "" }
     w.tasks.put(Task {
+        planner: row.planner.clone(),
         role: row.role.clone(),
         workspace, repositories: row.repositories.clone(),
         id: id.clone(), mission: mission.clone(), n: n + 1, title: row.title.clone(), detail: row.detail.clone(), done_when: row.done_when.clone(),

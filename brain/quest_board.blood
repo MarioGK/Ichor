@@ -44,8 +44,12 @@ pub fn World.assign_notice(mut w: World, id: str, name: str) -> Result<(),str> n
     let .Some(m) = w.missions.rows.get_cloned(id) else { return .Err("Unknown Quest.") }
     if m.assignment != "open" || !m.leader.is_empty() || m.state != .Planning { return .Err("This Quest is no longer open.") }
     let leader = open_to(w, m.bot, name)?
-    if leader.is_empty() { leader = w.quest_leader(NewMission { bot: m.bot.clone(), goal: m.goal.clone(), project: m.project.clone() }) }
+    if leader.is_empty() { leader = w.quest_leader(NewMission { bot: m.bot.clone(), goal: m.leader_scope(), project: m.project.clone() }) }
     w.claim_notice(id, leader, true)
+}
+
+priv fn Mission.leader_scope(m: Mission) -> str {
+    if m.first_part.is_empty() { m.goal.clone() } else { m.first_part.clone() }
 }
 
 priv fn World.claim_notice(mut w: World, id: str, leader: str, assigned: bool) -> Result<(), str> needs { Change } {
@@ -53,6 +57,7 @@ priv fn World.claim_notice(mut w: World, id: str, leader: str, assigned: bool) -
     if m.assignment != "open" || m.state != .Planning || !m.leader.is_empty() || !m.thread.is_empty() { return .Err("Another Leader already took this Quest.") }
     let .Some(a) = w.agents.rows.get_cloned(leader) else { return .Err("Unknown Leader.") }
     if a.archived || a.bot != m.bot || w.busy_leaders(m.bot).contains(leader) { return .Err("The Leader is unavailable.") }
+    if !m.partner.is_empty() && w.agent_named(m.bot, m.partner).is_none() { return .Err("The second Leader is unavailable.") }
     let .Some(home) = w.threads.rows.get_cloned(m.asked_in) else { return .Err("The workspace chat is missing.") }
     let kind = if assigned { "assigned" } else { "taken" }
     let thread = w.create_thread(NewThread { title: m.title.clone(), bot: m.bot.clone(), agent: a.id.clone(), project: m.project.clone(), provider: .Some(home.provider.clone()), model: home.model.clone() })
@@ -103,12 +108,17 @@ pub fn World.match_notices(mut w: World) needs { Change } {
         let busy = w.busy_leaders(m.bot)
         for a in w.agents.rows.values() {
             if a.bot != m.bot || a.archived || busy.contains(a.id) { continue }
-            let score = w.leader_fit(a, m.goal, m.project)
+            let score = w.leader_fit(a, m.leader_scope(), m.project)
             bids.push(Bid { quest: m.id.clone(), leader: a.id.clone(), score, posted: m.created })
             w.note(m.id, "", "looked_at", a.id, "${a.name} looked at the Quest.")
         }
     }
-    bids.sort_by({ a,b => if a.score == b.score { a.posted.cmp(b.posted) } else { b.score.cmp(a.score) } })
+    bids.sort_by({ a,b =>
+        if a.score != b.score { b.score.cmp(a.score) }
+        else if a.posted != b.posted { a.posted.cmp(b.posted) }
+        else if a.quest != b.quest { a.quest.cmp(b.quest) }
+        else { a.leader.cmp(b.leader) }
+    })
     let taken: Set<str> = Set.new()
     let busy: Set<str> = Set.new()
     for bid in bids {

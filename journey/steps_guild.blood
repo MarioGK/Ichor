@@ -38,6 +38,7 @@ pub fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let events = guild_events(w,m.id)?
     if events.is_empty() || events[0].kind != "posted" || !events[0].text.contains("all free Leaders") { fail Fault.Wrong("The first notice was not posted open") }
     if m.assignment != "assigned" || m.claimed_at < m.created || m.claimed_at - m.created > 2000 || !events.any({ e => e.kind == "assigned" && e.by == m.leader }) { fail Fault.Wrong("The God did not supply a Leader within two seconds") }
+    b.say("The God assigned ${m.leader} after ${m.claimed_at - m.created} ms.")
     b.see("beacon.txt", ".quest-card")?
     b.proves("noe.quest.open")
     b.end_feature(.Ok(()))
@@ -69,10 +70,14 @@ priv fn guild_claim(mut b: Browser, w: World, m: brain.Mission) needs { Drive } 
     let looks: Set<str> = Set.new()
     let claims: u64 = 0
     for e in guild_events(w,taken.id)? {
-        if e.kind == "looked_at" { let _ = looks.insert(e.by.clone()) }
+        if e.kind == "looked_at" {
+            if claims != 0 { fail Fault.Wrong("A Leader considered an already claimed Quest.") }
+            let _ = looks.insert(e.by.clone())
+        }
         if e.kind == "taken" || e.kind == "assigned" { claims += 1 }
     }
     if !looks.contains(m.leader) || !looks.contains(named.leader) || claims != 1 || taken.assignment != "taken" || taken.leader != m.leader { fail Fault.Wrong("Expected both free Leaders to look and the previous beacon Leader alone to claim the Quest") }
+    b.say("${taken.id}: ${looks.len()} Leaders considered the notice, $claims claim by ${taken.leader} after ${taken.claimed_at - taken.created} ms.")
     b.look("guild-taken")?
     b.proves("noe.quest.take")
 }
@@ -93,8 +98,14 @@ priv fn guild_join(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         let t = std.json.decode<brain.Task>(raw) ?? continue
         if t.mission == m.id && t.verified { tasks.push(t.clone()) }
     }
-    for (leader,file) in [(m.leader.clone(),"east.txt"),(m.partner.clone(),"west.txt")] {
-        if !tasks.any({ t => t.planner == leader && t.verdict.contains(file) && tasks.any({ combined => combined.id == m.whole && combined.after.contains(t.id) }) }) { fail Fault.Wrong("Missing checked contribution for $leader: $file") }
+    let threads: Vec<brain.Thread> = []
+    for raw in w.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(raw) ?? continue
+        if t.parent == m.thread || t.parent == m.partner_thread { threads.push(t.clone()) }
+    }
+    for (leader,parent,file) in [(m.leader.clone(),m.thread.clone(),"east.txt"),(m.partner.clone(),m.partner_thread.clone(),"west.txt")] {
+        if !tasks.any({ t => t.planner == leader && t.verdict.contains(file) && threads.any({ th => th.id == t.thread && th.parent == parent }) && tasks.any({ combined => combined.id == m.whole && combined.after.contains(t.id) }) }) { fail Fault.Wrong("Missing checked contribution for $leader: $file") }
+        b.say("$leader in $parent: $file verified in receipt ${m.whole}.")
     }
     b.look("guild-joined")?
     b.proves("noe.quest.join")

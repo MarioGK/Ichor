@@ -3,7 +3,7 @@
 namespace brain
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "create_agent", about: "Creates an agent: a lasting role that works for you in its own threads. Use an existing agent when one fits.")
+@kit.Args(tool: "create_agent", about: "Create a lasting Leader for this workspace. Use an existing Leader when one fits.")
 pub struct CreateAgent {
     @kit.Args(about: "Name of the role, such as Reviewer", required: true) pub name: str = "",
     @kit.Args(about: "What the role does, how it works and what a good result is. It gets this text in every thread.", required: true) pub instructions: str = "",
@@ -21,7 +21,7 @@ pub struct ChangeAgent {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "list_agents", about: "Lists your agents with their open threads and what each thread does right now.")
+@kit.Args(tool: "list_agents", about: "List your Leaders with their open threads and what each thread does right now.")
 pub struct ListAgents {}
 
 @derive(std.Json, kit.Args)
@@ -131,8 +131,8 @@ pub fn World.use_bot_tool(mut w: World, by: Caller, name: str, args: str) -> Res
 
 priv fn World.create_agent(mut w: World, by: Caller, a: CreateAgent) -> Result<str, str> needs { Change } {
     let bot = by.thread.bot.clone()
-    if a.name.trim().is_empty() || a.instructions.trim().is_empty() { return .Err("An agent needs a name and instructions.") }
-    if w.agent_named(bot, a.name) is .Some(old) { return .Err("There is already an agent named ${old.name} (${old.id}). Use it, or change it with change_agent.") }
+    if a.name.trim().is_empty() || a.instructions.trim().is_empty() { return .Err("A Leader needs a name and instructions.") }
+    if w.agent_named(bot, a.name) is .Some(old) { return .Err("There is already a Leader named ${old.name} (${old.id}). Use this Leader or change it with change_agent.") }
     let model = w.model_named(by.thread.workspace, a.model)?
     let id = new_id("ag")
     w.set_pref(.Workspace(by.thread.workspace.clone()), "account.for.$id", profile_choice(a.model.trim()).0)
@@ -142,7 +142,7 @@ priv fn World.create_agent(mut w: World, by: Caller, a: CreateAgent) -> Result<s
     })
     w.touch("bot-agents:$bot")
     w.touch("side")
-    .Ok("Created with the id $id. Give it work with start_thread.")
+    .Ok("Created Leader $id. To assign a Quest directly, use this ID as leader in post_quest.")
 }
 
 priv fn World.change_agent(mut w: World, by: Caller, a: ChangeAgent) -> Result<str, str> needs { Change } {

@@ -143,7 +143,7 @@ pub fn World.quest_state(w: World, id: str) -> Option<QuestState> {
                 .Running => if !m.problem.is_empty() { m.problem.clone() } else if !m.offer.is_empty() { "Waiting for the God’s review" } else if m.large && !m.approved { "Waiting for go" } else { "Coordinating the Party" }
             },
         }),
-        needs_go: m.large && !m.approved && m.state == .Running, problem: m.problem.clone(), report: m.report.clone(), commit: m.delivered.clone(), revision: m.revision, changed: m.changed, sequence: m.sequence,
+        needs_go: w.quest_waits_for_go(m), problem: m.problem.clone(), report: m.report.clone(), commit: m.delivered.clone(), revision: m.revision, changed: m.changed, sequence: m.sequence,
     }
     if !m.partner_thread.is_empty() {
         x.partner = .Some(w.party_member(PartyMember { id: m.partner.clone(), role: "Leader", thread: m.partner_thread.clone(), title: m.second_part.clone(), doing: m.second_part.clone() }))

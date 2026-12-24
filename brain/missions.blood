@@ -109,10 +109,10 @@ pub fn World.touch_mission(mut w: World, mission: str) {
     w.touch("missions")
     if w.missions.rows.get_cloned(mission) is .Some(q) {
         for chat in [q.asked_in.clone(), q.room.clone()] { if !chat.is_empty() { w.touch("turns:$chat") } }
+        for thread in [q.thread.clone(), q.partner_thread.clone()] { if !thread.is_empty() { w.touch("opening:$thread") } }
     }
     w.touch("side")
     w.touch_around(mission)
-    if w.missions.find(mission) is .Some(m) { let lead = m.thread.clone(); w.touch("opening:$lead") }
     if w.missions.find(mission) is .Some(m) { if !m.bot.is_empty() {
         let bot = m.bot.clone()
         w.touch("bot:$bot")
@@ -326,25 +326,29 @@ pub fn World.to_lead(mut w: World, t: Task, why: str) needs { Change } {
     })
     let _ = w.missions.edit(t.mission, { mut m => m.nudges = 0 })
     w.note(t.mission, t.id, "state", "noe", "$why The Leader needs to change the plan.")
-    w.tell_lead(t.mission, "Task ${t.n}, \"${t.title}\", does not work as planned. $why\n\nChange the plan now. Use change_task for better instructions or another model. Use add_task and drop_task to split the work. If only the owner can decide, ask the God with quest_blocked.")
+    w.tell_lead(t.mission, "Task ${t.n}, \"${t.title}\", does not work as planned. $why\n\nChange the plan now. Use change_task for better instructions or another model. Use add_task and drop_task to split the work. If only the owner can decide, ask the God with quest_blocked.", t.planner)
+}
+
+priv fn Mission.planning_thread(m: Mission, planner: str) -> str {
+    if !m.partner_thread.is_empty() && planner == m.partner { m.partner_thread.clone() } else { m.thread.clone() }
 }
 
 /// Writes to the lead. Messages that wait together become one, so that they cost one turn.
-pub fn World.tell_lead(mut w: World, mission: str, text: str) needs { Change } {
+pub fn World.tell_lead(mut w: World, mission: str, text: str, planner: str = "") needs { Change } {
     let .Some(m) = w.missions.rows.get_cloned(mission) else { return }
-    let .Some(t) = w.threads.rows.get_cloned(m.thread) else { return }
+    let .Some(t) = w.threads.rows.get_cloned(m.planning_thread(planner)) else { return }
     if !t.turn.is_empty() {
         for q in t.queue {
             if !q.from.is_empty() { continue }
             let waiting = q.id.clone()
-            let _ = w.threads.edit(m.thread, { mut x =>
+            let _ = w.threads.edit(t.id, { mut x =>
                 for y in mut x.queue { if y.id == waiting { y.text = "${y.text}\n\n$text" } }
             })
-            w.touch("queue:${m.thread}")
+            w.touch("queue:${t.id}")
             return
         }
     }
-    w.say(m.thread, .Noe, "", text, [])
+    w.say(t.id, .Noe, "", text, [])
 }
 
 /// Whether everything that must be done before this task is done.
@@ -383,12 +387,12 @@ priv fn World.start_task(mut w: World, m: Mission, t: Task) needs { Change } {
     if !same {
         let n = NewThread {
             title: "${t.n}. ${t.title}", workspace: m.workspace.clone(), bot: t.bot.clone(), agent: t.agent.clone(), project: m.project.clone(), task: t.id.clone(),
-            parent: m.thread.clone(),
+            parent: m.planning_thread(t.planner),
         }
         if w.agents.find(t.agent) is .Some(a) { n.bot = a.bot.clone() }
         else { n.bot = "" }
         if n.bot.is_empty() {
-            if w.threads.find(m.thread) is .Some(lead) {
+            if w.threads.find(n.parent) is .Some(lead) {
                 n.provider = .Some(lead.provider.clone())
                 n.model = lead.model.clone()
                 n.profile = w.inherit_account(lead.id, "")
@@ -581,7 +585,7 @@ priv fn World.watch_lead(mut w: World, m: Mission) needs { Change } {
         w.tell_lead(m.id, "The quest has used ${w.budget_words(m)}. At the limit Noe starts no new task. Drop what is not needed, or leave the plan as it is.")
         return
     }
-    if !w.open_ask(m.thread).is_empty() || !m.problem.is_empty() { return }
+    if !w.open_ask(m.thread).is_empty() || (!m.partner_thread.is_empty() && !w.open_ask(m.partner_thread).is_empty()) || !m.problem.is_empty() { return }
     let last = w.last_turn(m.thread)
     if last is .Some(x) {
         if x.state == .Stopped {
@@ -617,7 +621,8 @@ priv fn World.watch_lead(mut w: World, m: Mission) needs { Change } {
     for t in all { if t.state == .Waiting && t.wait == .Lead { stuck.push(t.clone()) } }
     if stuck.is_empty() { return }
     if m.nudges == 0 {
-        w.nudge(m, "${failed}Task ${stuck[0].n}, \"${stuck[0].title}\", still waits for you. Change, split or drop it now.")
+        let _ = w.missions.edit(m.id, { mut x => x.nudges += 1 })
+        for t in stuck { w.tell_lead(m.id, "Task ${t.n}, \"${t.title}\", still waits for you. Change, split or drop it now.", t.planner) }
         return
     }
     for t in stuck { w.needs_person(t, "${t.wait_note} The Leader did not change the plan. Edit the task or start it again.") }
