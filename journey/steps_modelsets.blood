@@ -20,6 +20,26 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("models.sort", .Any)?
     b.pick("models.up", first, .Sends("/settings/models/up"))?
     b.wait_for("it is the first one again", "document.querySelector('#models-claude .model .strong').innerText === ${std.json.encode(first)}")?
+    let second_prov = ""
+    for candidate in ["antigravity", "codex"] {
+        if b.read("String(document.querySelectorAll('#models-$candidate .model').length >= 2)")? == "true" {
+            second_prov = candidate.clone()
+            break
+        }
+    }
+    if !second_prov.is_empty() {
+        let other_first = b.read("document.querySelector('#models-$second_prov .model .strong').innerText")?
+        b.pick("models.sort", if second_prov == "antigravity" { "Antigravity" } else { "Codex" }, .Any)?
+        b.pick("models.down", other_first, .Sends("/settings/models/down"))?
+        b.wait_for("second provider reordered independently", "document.querySelectorAll('#models-$second_prov .model .strong')[1].innerText === ${std.json.encode(other_first)} && document.querySelector('#models-claude .model .strong').innerText === ${std.json.encode(first)}")?
+        b.open("${w.origin}/settings/workspaces")?
+        b.click_for("workspace-model.model", .Text("All models"))?
+        b.wait_for("picker keeps independent order for both providers", "[...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"$second_prov/\"]')].filter(e => e.value)[1]?.dataset.name === ${std.json.encode(other_first)} && [...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"claude/\"]')].filter(e => e.value)[0]?.dataset.name === ${std.json.encode(first)}")?
+        b.open("${w.origin}/settings/models")?
+        b.pick("models.sort", if second_prov == "antigravity" { "Antigravity" } else { "Codex" }, .Any)?
+        b.pick("models.up", other_first, .Sends("/settings/models/up"))?
+        b.wait_for("second provider restored", "document.querySelector('#models-$second_prov .model .strong').innerText === ${std.json.encode(other_first)}")?
+    }
     b.proves("t3.models.order")
 
     b.step("All shown models off and on, with a filter")?

@@ -83,20 +83,55 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 
 priv fn texts_branches(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("The first worktree takes its prefix from the workspace")?
+    let first_id = b.where()?.split("/t/")[1].split("?")[0].clone()
     modelx_over(mut b)?
+    let first_branch = checked_out_branch(w, first_id)?
+    if !first_branch.starts_with("harbor/") || !(std.text.lower(first_branch).contains("lake") || std.text.lower(first_branch).contains("pond")) {
+        fail Fault.Wrong("Checked-out branch '$first_branch' did not follow workspace prefix rule")
+    }
     open_panel(mut b, "changes")?
-    b.wait_for("a branch with the chosen prefix and task", "/harbor\\/[^\\s]*(lake|pond)/i.test(document.querySelector('#diff')?.innerText)")?
+    b.see(first_branch, "#diff")?
     close_panel(mut b)?
 
-    b.step("A thread of the other project follows the rules of that project")?
-    let _ = b.start_thread(w, "Meadow", "Which is taller, a tree or a flower? Answer with one word and use no tool.", "claude/${w.model(.Claude)?}")?
+    b.step("A thread of the other project follows the rules of that project, and clearing the override restores inheritance")?
+    let meadow_id = b.start_thread(w, "Meadow", "Which is taller, a tree or a flower? Answer with one word and use no tool.", "claude/${w.model(.Claude)?}")?
     modelx_title(mut b, "Copper")?
     b.wait_for("a two-word project title", "/^Copper\\s+\\S+$/i.test(document.querySelector('#head .title').innerText.trim())")?
-    b.proves("t3.generate.title-rules")
+    let meadow_url = b.where()?
     modelx_over(mut b)?
+    let meadow_branch = checked_out_branch(w, meadow_id)?
+    if !meadow_branch.starts_with("garden/tree-") {
+        fail Fault.Wrong("Checked-out branch '$meadow_branch' did not follow Meadow's own branch rule")
+    }
     open_panel(mut b, "changes")?
-    b.see("garden/tree-", "#diff")?
+    b.see(meadow_branch, "#diff")?
     close_panel(mut b)?
+
+    b.open("${w.origin}/settings/texts")?
+    let first_proj = b.read("document.querySelector('[data-c=\"texts.place\"] option:nth-child(2)').textContent")?
+    if first_proj != "Only Meadow" {
+        b.choose("texts.place", first_proj)?
+        b.wait_for("first project loaded", "location.search.includes('project=pr_')")?
+    }
+    b.choose("texts.place", "Only Meadow")?
+    b.wait_for("Meadow settings loaded", "location.search.includes('project=pr_') && document.querySelector('[data-c=\"texts.rules.title\"]')?.value.includes('Copper')")?
+    b.fill("texts.rules.title", "")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    texts_again(mut b, meadow_url)?
+    modelx_title(mut b, "Walnut")?
+    b.wait_for("Meadow inherited workspace two-word title rule", "/^Walnut\\s+\\S+$/i.test(document.querySelector('#head .title').innerText.trim())")?
+    b.proves("t3.generate.title-rules")
+
+    b.open("${w.origin}/settings/texts")?
+    b.choose("texts.branch", "thread")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    let fixed_id = b.start_thread(w, "Harbor", "Reply only with the word Stone. Use no tool.", "claude/${w.model(.Claude)?}")?
+    modelx_over(mut b)?
+    let fixed_branch = checked_out_branch(w, fixed_id)?
+    if fixed_branch != "ichor/$fixed_id" { fail Fault.Wrong("Fixed branch mode checked out '$fixed_branch', expected 'ichor/$fixed_id'") }
+    b.open("${w.origin}/settings/texts")?
+    b.choose("texts.branch", "prefix")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
     b.proves("t3.generate.branch")
 }
 
@@ -227,8 +262,19 @@ priv fn texts_services(mut b: Browser, w: World, first: str, model: str, named: 
     if own.is_empty() { fail Fault.Missing("The service does not offer the approved model.") }
     b.choose("texts.model-small", "claude/$model")?
     b.choose("texts.model-git", own)?
+    b.choose("texts.model-voice", own)?
     b.choose("texts.style", "conventional")?
     b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    b.open(first)?
+    b.fill("composer.text", "um the harbor lights are bright /clean-dictation")?
+    b.see("/clean-dictation", "#suggest")?
+    b.press("Enter")?
+    let usual_voice = b.patience_ms
+    b.patience_ms = 90_000
+    let voice_ok = try b.wait_for("distinct voice model cleaned dictation", "/^The harbor lights are bright[.!]$/.test(document.querySelector('#composer [name=text]').value.trim())")
+    b.patience_ms = usual_voice
+    voice_ok?
+    b.fill("composer.text", "")?
     let _ = b.start_thread(w, "Harbor", "Run exactly this shell command and then reply with the word done: echo 'Boats over 12 meters need a permit from the harbor office.' >> guide.md", "claude/${w.model(.Claude)?}")?
     modelx_over(mut b)?
     open_panel(mut b, "changes")?
@@ -324,4 +370,20 @@ priv fn texts_again(mut b: Browser, thread: str) needs { Drive } fails { Fault }
 priv fn texts_key(mut b: Browser, key: str) needs { Drive } fails { Fault } {
     let done = try b.fill("text-service.value", key)
     if done.is_err() { fail Fault.Wrong("the key could not be filled in") }
+}
+
+/// Reads the actual checked-out Git branch from the worker's worktree folder for `thread_id`.
+priv fn checked_out_branch(w: World, thread_id: str) -> str needs { Drive } fails { Fault } {
+    let projects = "${w.folder}/workers/data/projects"
+    for p in std.sys.Fs.list(projects) ?? [] {
+        let tree = "$projects/${p.name}/trees/$thread_id"
+        if !(std.sys.Fs.exists("$tree/.git") ?? false) { continue }
+        let c = std.sys.command("git")
+        c.cwd = tree
+        c.env = .Some(bare_env(w.folder))
+        c.args = ["rev-parse", "--abbrev-ref", "HEAD"]
+        let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("git rev-parse failed: $e") }
+        if out.status is .Code(0) { return out.stdout.trim() }
+    }
+    fail Fault.Wrong("No checked-out worktree found for $thread_id")
 }

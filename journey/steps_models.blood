@@ -83,6 +83,13 @@ pub fn models_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup
     b.pick("picker.side", "favorites", .Any)?
     b.wait_for("only the favorite", "${picker_shows("claude/opus")} && !${picker_shows("claude/haiku")}")?
     b.press("Escape")?
+    let god_chat = b.call_god(w, "Orchard", "Keep notes.", "claude/${w.model(.Claude)?}")?
+    b.open(god_chat)?
+    b.press("Control+Shift+M")?
+    b.wait_for("the God picker opened", "document.querySelector('#model-picker:popover-open')")?
+    b.pick("picker.side", "favorites", .Any)?
+    b.wait_for("the God picker shows the same favorite order", "[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).map(e => e.value).join() === 'claude/opus'")?
+    b.press("Escape")?
     b.proves("t3.model.favorites")
     b.proves("t3.models.favorites")
 

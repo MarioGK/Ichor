@@ -1628,8 +1628,8 @@ t3.terminal.shell	proven	Choose the shell	T3CODE_TERMINAL_SHELL names another pr
 t3.terminal.split	proven	Split terminals	Side by side (mod+d) or below each other (mod+shift+d).
 t3.terminal.tool-env	proven	Agent output in the same place	Commands of the agent can be opened with their live output.
 t3.textgen.generators	open	Text generators with an own key	OpenAI, Anthropic, OpenRouter (also by sign-in) or any OpenAI-compatible address, with name, key and on/off; fast small texts without a coding agent. Test asks a tiny question, Show models lists and refreshes.
-t3.textgen.model	proven	Choose the model for titles and texts	Text generation model with options for titles and small texts; another one for commit messages, pull requests and branch names, and one for cleaning up dictation. Can differ per project.
-t3.textgen.style	proven	Own style for generated texts	Style of commits and pull requests: like the repository, a preset or own instructions, templates of the repository, branch names with a prefix or by instructions.
+t3.textgen.model	proven	Choose the model for titles and texts	Text generation model for titles and small texts; another one for commit messages and branch names, and one for cleaning up dictation. Can differ per project.
+t3.textgen.style	proven	Own style for generated texts	Style of commits: like the repository, a preset or own instructions; branch names with a prefix or by instructions.
 t3.textgen.titles	proven	Titles made by a model	After the first message a model writes the title; Regenerate title does it again, with own instructions from Settings.
 t3.threads.activity.background-announce	proven	News of other threads in the app	While another chat is open, a note says when a quest is done, something failed or somebody asks, also for screen readers. An ordinary answer makes no note. Settings, Notifications turns the notes on for a device.
 t3.threads.activity.open-diff	proven	Open the diff of an edit	"Open diff" on a file change opens it in the diff panel
