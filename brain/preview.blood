@@ -174,6 +174,20 @@ pub fn draw_script_viewer(mut h: http.HtmlBuf, viewer: str, raw: str, name: str,
     kit.end(mut h)
 }
 
+/// Standalone diagrams come from the repository. Keep configuration, markup and external resources as source.
+priv fn plain_diagram(text: str) -> bool {
+    if text.len() > 20_000 { return false }
+    for line in text.lines() { if line.trim().starts_with("---") { return false } }
+    let compact = std.text.lower(text).replace(" ", "").replace("\t", "").replace("\r", "").replace("\n", "")
+    for marker in ["%%{", "@{", "@import", "url(", "image:", "img:", "http:", "https:", "file:", "blob:", "data:", "</", "<!", "<?"] {
+        if compact.contains(marker) { return false }
+    }
+    for i in 0..compact.len() {
+        if compact.byte(i) == '<' && i + 1 < compact.len() && std.text.is_ascii_alpha(compact.byte(i + 1)) { return false }
+    }
+    true
+}
+
 /// A preview of text. `code` shows the source, with `line` marked.
 pub fn draw_text(mut h: http.HtmlBuf, path: str, text: str, code: bool, line: u64, links: kit.FileLinks) {
     let kind = kind_of_file(path)
@@ -185,9 +199,8 @@ pub fn draw_text(mut h: http.HtmlBuf, path: str, text: str, code: bool, line: u6
         kit.markdown_files(mut h, text, links)
         return
     }
-    if kind == .Diagram && !code {
-        // A diagram that cannot be drawn stays as its source.
-        kit.markdown(mut h, "~~~mermaid\n${text.replace("~~~", "")}\n~~~")
+    if kind == .Diagram && !code && plain_diagram(text) {
+        kit.diagram(mut h, text, "")
         return
     }
     let shown = if kind == .Data && !code { std.json.format_pretty(text) catch { std.json.Bad { .. } => text.clone() } } else { text.clone() }

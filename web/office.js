@@ -23,11 +23,21 @@
   // --- The parts of a file ---
 
   // A pack has `names`, `bytes(name)`, `text(name)`, and `url(name)` for pictures, sound and film.
-  function served(src, names) {
+  function served(box, src, names) {
     const have = new Set(names), kept = new Map()
+    // Each part needs another bounded read of the archive on the worker. Read them in order even when several
+    // slides enter the viewport together, and stop asking for parts of a document that has been closed.
+    let ready = Promise.resolve()
     const pack = {
       names: have,
-      bytes: name => bytesOf(null, src, { inside: name, most: 140e6 }),
+      bytes(name) {
+        const part = ready.then(() => {
+          if (!box.isConnected) throw Error('The document was closed.')
+          return bytesOf(null, src, { inside: name, most: 140e6 })
+        })
+        ready = part.then(() => {}, () => {})
+        return part
+      },
       async text(name) {
         if (!have.has(name)) return ''
         if (!kept.has(name)) kept.set(name, pack.bytes(name).then(text))
@@ -72,7 +82,7 @@
     if (!answer.ok) throw Error('Ichor does not answer. Try again in a moment.')
     const { error, answer: found } = await answer.json()
     if (!error) {
-      const pack = served(src, found.map(f => f.name))
+      const pack = served(box, src, found.map(f => f.name))
       if (!pack.names.has('META-INF/manifest.xml')) return pack
       const manifest = await pack.text('META-INF/manifest.xml')
       return manifest.includes('encryption-data') ? unlockOpen(box, src, size, manifest) : pack
@@ -753,10 +763,13 @@
       let doc = new DOMParser().parseFromString(words, 'application/xhtml+xml')
       if (doc.querySelector('parsererror')) doc = new DOMParser().parseFromString(words, 'text/html')
       if (now !== i) return
+      const players = []
       const media = async (n, tag) => {
         const own = el(tag, { controls: true, preload: 'metadata', 'aria-label': at(n, 'title') ?? (tag === 'video' ? 'Film' : 'Sound'), playsinline: true }), from = at(n, 'src') ?? at([...n.children].find(c => c.localName === 'source'), 'src')
         const url = await pack.url(path(here, decodeURIComponent(from ?? '')))
-        return url ? [Object.assign(own, { src: url })] : []
+        if (!url) return []
+        players.push([own, url])
+        return [own]
       }
       const make = async n => {
         const out = []
@@ -788,6 +801,22 @@
       page.replaceChildren(...content)
       page.scrollTop = 0
       if (anchor) jump(anchor)
+      // Show the chapter first. Stagger the media reads, without blocking playback on browsers that ignore preload.
+      for (const [player, url] of players) {
+        if (!player.isConnected) break
+        await new Promise(done => {
+          const finish = () => {
+            clearTimeout(timer)
+            player.removeEventListener('loadedmetadata', finish)
+            player.removeEventListener('error', finish)
+            done()
+          }
+          const timer = setTimeout(finish, 2000)
+          player.addEventListener('loadedmetadata', finish)
+          player.addEventListener('error', finish)
+          player.src = url
+        })
+      }
     }
     const jump = mark => page.querySelector(`[data-mark="${CSS.escape(mark)}"]`)?.scrollIntoView()
     const title = all(opf, 'title')[0]?.textContent.trim(), author = all(opf, 'creator')[0]?.textContent.trim()

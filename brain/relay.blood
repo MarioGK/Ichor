@@ -212,19 +212,21 @@ pub fn piece_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.syn
     if ferry_call(world, relays, host, id, bring, mut body) is .Some(done) { return done }
     let found = false
     relays.with { mut r =>
+        // A book or presentation can request several members at once. Leave unrelated transfers in place.
         for conn in r.list.keys() {
+            let matches = match r.list.get_view(conn) { .Some(p) => p.id == id && p.host == host, .None => false }
+            if !matches { continue }
             let .Some(p) = r.list.remove(conn) else { continue }
-            if p.id == id && p.host == host {
-                p.at = at
-                if bring && p.errand is .Down && p.asked {
-                    found = true
-                    p.arrived(mut body, size, stamp)
-                } else if !bring && p.errand is .Up {
-                    found = true
-                    body = std.mem.replace(mut p.piece, std.bytes.Bytes.new())
-                }
+            p.at = at
+            if bring && p.errand is .Down && p.asked {
+                found = true
+                p.arrived(mut body, size, stamp)
+            } else if !bring && p.errand is .Up {
+                found = true
+                body = std.mem.replace(mut p.piece, std.bytes.Bytes.new())
             }
             r.list.insert(conn, move p)
+            break
         }
     }
     if !found { return http.Response.status(404) }

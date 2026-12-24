@@ -131,7 +131,7 @@ pub fn commands() -> Vec<Command> {
         Command { id: "threadDetails.toggle", group: "Panel", name: "Details of this thread", keys: [("mod+shift+b", FREE)], act: "panel:details", words: "card info lineage", sign: "list/blue" },
         Command { id: "panel.missions", group: "Panel", name: "Quests in the panel", act: "panel:missions", sign: "quest/orange" },
         Command { id: "diff.toggle", group: "Panel", name: "Changes of this thread", keys: [("mod+d", FREE)], act: "panel:changes", words: "diff commit git", sign: "diff/green" },
-        Command { id: "thread.agents", group: "Threads", name: "Agents of this thread", act: "panel:subagents", words: "subagents helpers team", sign: "god/ichor" },
+        Command { id: "thread.agents", group: "Threads", name: "Party of this thread", act: "panel:subagents", words: "subagents helpers team", sign: "party/violet" },
         Command { id: "terminal.toggle", group: "Panel", name: "Terminal of this thread", keys: [("mod+j", "")], act: "run:drawer or panel:terminal", words: "shell console drawer", sign: "terminal/slate" },
         Command { id: "preview.toggle", group: "Panel", name: "Browser of this thread", keys: [("mod+shift+j", "")], act: "panel:browser", words: "preview web", sign: "globe/blue" },
 

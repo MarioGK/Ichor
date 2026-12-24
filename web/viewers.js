@@ -48,6 +48,7 @@
   const askPassword = (box, open) => new Promise((done, bad) => {
     const field = el('input', { c: 'viewer.password', type: 'password', name: 'password', 'aria-label': 'Password of the file', placeholder: 'Password', autocomplete: 'off' })
     const wrong = el('span', { class: 'wrong', role: 'alert' })
+    field.addEventListener('input', () => { wrong.textContent = '' })
     const button = el('button', { c: 'viewer.unlock', class: 'btn main', type: 'submit' }, 'Open')
     const form = el('form', { class: 'empty', onsubmit: async e => {
       e.preventDefault()

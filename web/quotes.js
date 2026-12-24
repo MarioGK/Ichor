@@ -33,6 +33,10 @@
 
   // The palette takes the selection away, and its command still needs it.
   let last = null
+  // The key can arrive before the browser dispatches selectionchange.
+  byId('palette')?.addEventListener('beforetoggle', e => {
+    if (e.newState === 'open') last = marked()
+  })
   document.addEventListener('selectionchange', () => {
     const now = marked()
     if (now) last = now

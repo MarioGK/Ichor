@@ -313,7 +313,8 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
                 b.mistakes.push("$line failed: $why ${p.str_or("blockedReason", "")?}")
             }
         }
-        "Page.windowOpen" => { b.opened_url = p.str_or("url", "")? }
+        // A link with rel=noopener can create a tab without an openerId on Target.targetCreated.
+        "Page.windowOpen" => { b.opened_url = p.str_or("url", "")?; b.moved = true }
         "Page.fileChooserOpened" => { b.chooser = p.opt_u64("backendNodeId")? ?? 0 }
         "Page.frameNavigated" => {
             let f = p.field("frame")?

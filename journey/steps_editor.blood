@@ -75,11 +75,15 @@ pub fn editor_desk(mut b: Browser, w: World, words: str = "Look at the harbour")
     b.fill("project.name", "Harbour")?
     b.fill("project.url", repo)?
     b.click_for("project.save", .Page("/p/pr_"))?
+    let thread = b.start_thread(w, "Harbour", "A folder for the harbour")?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    queue_quiet(mut b)?
+    // Uploading a file assigns the paused server without starting a model.
     b.attach("composer.attach", ["$repo/notes.txt"])?
     b.fill("composer.text", words)?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let page = b.where()?.split("?")[0].clone()
-    let d = Desk { thread: page.split("/t/")[1].clone(), page: page.clone(), folder: "" }
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("notes.txt", ".mine")?
+    let d = Desk { thread: thread.clone(), page: "${w.origin}/t/$thread", folder: "" }
     open_panel(mut b, "files")?
     b.see("README.md", "files.open")?
     d.folder = editor_folder(w, d.thread)?
@@ -108,7 +112,7 @@ pub fn editor_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 }
 
 priv fn editor_other_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
-    b.step("Browser, terminal, and subagents can all stay open twice")?
+    b.step("Browser, Terminal and Party can all stay open twice")?
     let views = [("browser", "Browser", ".browser"), ("terminal", "Terminal", ".terms-box"), ("subagents", "Party", "#team")]
     for v in views {
         b.click_for("panel.more", .Text("Open ${v.1}"))?
@@ -289,6 +293,8 @@ priv fn editor_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
 
 priv fn editor_many_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.step("Several tabs of one kind, each with its own view")?
+    b.click_for("panel.details", .Page("panel=details"))?
+    b.see("Work server", "#details")?
     b.open("${d.page}?panel=changes&view=working")?
     b.see("notes.txt", "#diff")?
     b.click_for("panel.more", .Text("Open another one"))?
@@ -458,7 +464,6 @@ priv fn editor_code(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     editor_text(mut b, COUNT.replace("blue", "green"))?
     editor_disk(file, COUNT.replace("blue", "green"))?
     b.proves("t3.files.edit")
-    b.proves("old.editor.monaco")
 
     b.step("Wrapping, another language and larger text")?
     let wrap = "getComputedStyle(document.querySelector('.cm-content')).whiteSpaceCollapse + getComputedStyle(document.querySelector('.cm-content')).textWrapMode"
@@ -509,6 +514,28 @@ priv fn editor_code(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     editor_write(file, "print(\"written by an agent\")\n")?
     editor_text(mut b, "print(\"written by an agent\")\n")?
     b.proves("t3.files.live")
+
+    b.step("At two million bytes the editor can still change and save the entire file")?
+    let limit = "${d.folder}/limit.txt"
+    let patience = b.patience_ms
+    b.patience_ms = 60_000
+    defer { b.patience_ms = patience }
+    preview_command("awk 'BEGIN { for (i = 0; i < 100000; i++) print \"0123456789012345678\" }' > '$limit'")?
+    editor_open(mut b, d, "read", "limit.txt")?
+    b.wait_for("all two million bytes are editable", "document.querySelector('form[data-edit] .cm-content[contenteditable=true]')?.value.length === 2000000")?
+    b.mouse_at("document.querySelector('.cm-line')")?
+    b.press("Control+Home")?
+    b.press("Shift+ArrowRight")?
+    b.type_keys("X")?
+    b.press("Control+s")?
+    b.see("Saved.", "#shelf-saved")?
+    let wrote = std.sys.Fs.read_text(limit) catch { _ => fail Fault.Wrong("Cannot read $limit as text after saving.") }
+    if wrote.len() != 2_000_000 || !wrote.starts_with("X123456789") || !wrote.ends_with("0123456789012345678\n") { fail Fault.Wrong("The editor did not save the whole file.") }
+    preview_command("printf x >> '$limit'")?
+    editor_open(mut b, d, "read", "limit.txt")?
+    b.see("only for reading", ".viewer")?
+    b.wait_for("no save form above the limit", "!document.querySelector('form[data-edit]')")?
+    b.proves("old.editor.monaco")
 }
 
 priv fn editor_autosave(mut b: Browser) needs { Drive } fails { Fault } {
@@ -556,7 +583,7 @@ priv fn editor_drafts(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.click_for("files.draft-keep", .Gone("Your text from before is back."))?
     b.open(b.where()?)?
     b.see("Your text from before is back.", "#shelf-choice")?
-    b.click("files.draft-drop")?
+    b.click_for("files.draft-drop", .Gone("Your text from before is back."))?
     editor_text(mut b, "# Mine again\n")?
     b.fill("files.text", "# Second half\n")?
     b.open("${d.page}?panel=changes")?
@@ -636,10 +663,11 @@ priv fn editor_search(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
 priv fn editor_menus(mut b: Browser, w: World, d: Desk) needs { Drive } fails { Fault } {
     b.step("The parts of the path open the files beside them")?
     editor_open(mut b, d, "read", "docs%2Findex.md")?
-    b.press_on("left", "files.beside", "", .Text("README.md"))?
+    b.click_for("files.beside", .Any)?
+    b.see("README.md", "#ichor-menu")?
     b.pick("files.sibling", "tools", .Page("path=tools"))?
     b.pick("files.open", "count.py", .Page("count.py"))?
-    b.wait_for("the last part has its own menu", "(document.querySelectorAll('.crumbs .beside')[1].click(), true)")?
+    b.pick("files.beside", "Files beside count.py", .Any)?
     b.see("index.md", "#ichor-menu")?
     b.look("editor-beside")?
     b.pick("files.sibling", "index.md", .Page("tools%2Findex.md"))?
@@ -664,13 +692,20 @@ priv fn editor_menus(mut b: Browser, w: World, d: Desk) needs { Drive } fails { 
     if !b.clipboard()?.contains("Boats come in") { fail Fault.Wrong("the text of the file is not on the clipboard") }
     b.press_on("right", "files.open", "README.md", .Text("Open the code"))?
     b.click_for("file.code", .Page("mode=read"))?
+    b.see("# Harbour", ".cm-content")?
+    b.click_for("files.menu", .Text("Open preview"))?
+    b.click_for("file.preview", .Page("mode=view"))?
+    b.see("Harbour", "#shelf-view .md h1")?
     b.click_for("files.menu", .Text("Show in the tree"))?
     b.click_for("file.reveal", .Page("mode=list"))?
+    b.see("README.md", "files.open")?
     b.press_on("right", "files.open", "notes.txt", .Text("Open in a new tab"))?
     b.click_for("file.open-tab", .Page("path=notes.txt"))?
     b.wait_for("the tab stays", "document.querySelector('[data-key=\"file:notes.txt\"]:not(.passing)')")?
     b.click_for("files.menu", .Text("Download"))?
+    b.wait_for("observe the download link", "(document.addEventListener('click', e => { if (e.target.matches('a[download]')) window.downloadLink = e.target.href }, true), true)")?
     b.click("file.download")?
+    ask_page(mut b, "the menu downloads the complete file", "const url = new URL(window.downloadLink); const r = await fetch(url); return url.pathname === '/raw/t/${d.thread}' && url.searchParams.get('path') === 'notes.txt' && r.headers.get('content-disposition').includes('attachment') && (await r.text()) === 'one boat\\ntwo boats\\nthree Boats\\nfour ships\\n'")?
     b.proves("t3.files.copy-file")
 
     b.step("A row of the tree becomes a mention in the message")?
@@ -782,14 +817,12 @@ pub fn filelinks_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     if b.controls()?.contains("thread.stop") { b.click_for("thread.stop", .Sends("/stop"))? }
     open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
-    b.open("${w.origin}/?panel=off")?
-    tools_model(mut b, model)?
-    b.wait_for("the approved model is selected", "document.querySelector('[data-c=\"composer.model\"]').value === '$model'")?
-    b.fill("composer.text", "Call the Ichor tool html_preview with the html string <h1>Quay</h1> and width 390. After you have the preview picture, use html_render with that same HTML and title Quay. Reply only QUAYDONE.")?
+    let prompt = "Call the Ichor tool html_preview with the html string <h1>Quay</h1> and width 390. After you have the preview picture, call Ichor html_render with that same HTML and title Quay. If html_render is hidden, use Ichor t3_tool_search with query html_render and then tool_call with name html_render and arguments as JSON text. Reply only QUAYDONE."
     b.patience_ms = 120_000
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let id = b.start_thread(w, "-", prompt, model)?
+    let shown = "${w.origin}/t/$id"
+    b.open("$shown?panel=off")?
     tool_response(mut b, "QUAYDONE")?
-    let shown = b.where()?.split("?")[0].clone()
     b.wait_for("the preview returned a picture", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('Preview image at 390px'))")?
     b.size(1800, 900)?
     let frame = "document.querySelector('.it .frame:has(iframe[title=Quay])')"

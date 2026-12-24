@@ -285,16 +285,18 @@
   }
   const go = (mode, path) => ichor.visit(pageOf(mode, path))
   const save = url => { const a = el('a', { href: url, download: '' }); document.body.append(a); a.click(); a.remove() }
-  const PREVIEWS = /\.(md|markdown|html?|svg|json|csv|tsv|mmd|mermaid|ipynb|geojson)$/i
+  const PREVIEWS = /\.(md|markdown|html?|svg|json|csv|tsv|mmd|mermaid|ipynb|geojson|webmanifest)$/i
 
   window.ichorFileMenu = (at, path, folder) => {
     const own = path === desk()?.dataset.path && !desk().classList.contains('only-tree')
     const outside = path.startsWith('/')
     const { editors } = openIn()
     const items = []
-    if (!folder && !own) {
-      items.push(['file.open-tab', 'Open in a new tab', async () => { await go('view', path); ichor.tabs.keep('file:' + path) }])
-      if (PREVIEWS.test(path)) items.push(['file.code', 'Open the code', () => go('read', path)])
+    if (!folder && !own) items.push(['file.open-tab', 'Open in a new tab', async () => { await go('view', path); ichor.tabs.keep('file:' + path) }])
+    if (!folder && PREVIEWS.test(path)) {
+      const previewing = own && desk().dataset.mode === 'view'
+      if (!previewing) items.push(['file.preview', 'Open preview', () => go('view', path)])
+      if (!own || previewing) items.push(['file.code', 'Open the code', () => go('read', path)])
     }
     if (!outside) {
       if (editors?.length) for (const e of editors) items.push(['file.open-in', 'Open in ' + e.name, () => openWith(e, path, folder)])

@@ -28,6 +28,7 @@ pub fn previews_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.pull("panel.resize", -300.0)?
     preview_samples(d, ["harbour.zip", "harbour.jar", "harbour.tar", "harbour.tgz", "keys.txt.gz", "harbour.dmg", "fleet.sqlite", "boats.ipynb", "boat.tiff", "boat.heic", "bell.wav", "boat.webm", "paper.rtf", "paper.pdf", "locked.pdf"])?
     let words = try preview_words(mut b, d)
+    let searched = words.is_ok()
     b.end_feature(move words)
     b.feature("Archives")
     let archives = try preview_archives(mut b, d)
@@ -46,6 +47,7 @@ pub fn previews_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.end_feature(move pictures)
     b.feature("PDF documents")
     let pdf = try preview_pdf(mut b, d)
+    if searched && pdf.is_ok() { b.proves("t3.files.find") }
     b.end_feature(move pdf)
     b.feature("Sharing and saving from a phone")
     let phone = try preview_phone(mut b, d)
@@ -68,6 +70,12 @@ priv fn preview_words(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     preview_open(mut b, d, "all.md")?
     b.click_for("files.code", .Page("mode=read"))?
     b.see("| Boat | Length |", ".cm-content")?
+    b.mouse_at("document.querySelector('#shelf-view .cm-line')")?
+    b.press("Control+f")?
+    b.fill("file-find.text", "needle")?
+    b.see("1 of 2", ".file-find-bar")?
+    b.click_for("file-find.next", .Text("2 of 2"))?
+    b.click_for("file-find.close", .Gone("2 of 2"))?
     b.click_for("files.preview", .Page("mode=view"))?
     b.proves("t3.previews.markdown")
 
@@ -88,7 +96,7 @@ priv fn preview_words(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     editor_write("${d.folder}/page.html", "<p id=\"said\">Locked page</p><script>try { top.escaped = 1 } catch { document.getElementById('said').textContent = 'Locked in' }</script>")?
     preview_open(mut b, d, "page.html")?
     b.wait_for("the page is in a locked frame", "document.querySelector('.frame iframe')?.getAttribute('sandbox') === 'allow-scripts' && window.escaped === undefined")?
-    b.click("files.alone")?
+    preview_alone(mut b)?
     b.click_for("files.code", .Page("mode=read"))?
     b.see("Locked page", ".cm-content")?
     b.proves("t3.previews.html")
@@ -120,7 +128,6 @@ priv fn preview_words(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.open("${d.page}?panel=files")?
     b.press_on("right", "files.open", "drawing.svg", .Text("Copy file"))?
     b.click_for("file.copy", .Text("The picture is copied."))?
-    let _ = b.clipboard() catch { Fault.Wrong(_) => "", Fault.Missing(_) => "" }
     ask_page(mut b, "the clipboard has a picture", "return (await navigator.clipboard.read())[0].types.includes('image/png')")?
     b.press_on("right", "files.open", "boats.csv", .Text("Download"))?
     b.click("file.download")?
@@ -228,6 +235,10 @@ priv fn preview_rich(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     editor_write("${d.folder}/broken.mmd", "this is no diagram\n")?
     preview_open(mut b, d, "broken.mmd")?
     b.see("this is no diagram", ".panel .code")?
+    editor_write("${d.folder}/resources.mmd", "flowchart LR\n  Quay --> Ferry[https://example.com/image.png]\n")?
+    preview_open(mut b, d, "resources.mmd")?
+    b.see("https://example.com/image.png", "#shelf-view .code.numbered")?
+    b.wait_for("the diagram with a resource remains source", "!document.querySelector('#shelf-view .diagram, #shelf-view img, #shelf-view code a')")?
     b.proves("t3.previews.mermaid")
     let font = std.sys.Fs.read("web/pdf-6.5.438/LiberationSans-Regular.ttf") catch { e => fail Fault.Wrong("$e") }
     std.sys.Fs.write("${d.folder}/sans.ttf", font) catch { e => fail Fault.Wrong("$e") }
@@ -304,7 +315,6 @@ priv fn preview_pdf(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.click_for("file-find.next", .Text("2 of 2"))?
     b.see("Page 2 of 2", ".pdf-tools")?
     b.click("file-find.close")?
-    b.proves("t3.files.find")
     b.wait_for("a link leads to the web, in another tab", "document.querySelector('.pdf-link')?.href === 'https://example.com/boats' && document.querySelector('.pdf-link').target === '_blank'")?
     b.click("pdf.link")?
     b.size(390, 844)?
@@ -318,6 +328,7 @@ priv fn preview_pdf(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.click_for("viewer.unlock", .Text("This password does not fit."))?
     b.look("previews-password")?
     b.fill("viewer.password", "anchor")?
+    b.gone("This password does not fit.", ".viewer")?
     b.click_for("viewer.unlock", .Text("Page 1 of 2"))?
     b.see("Harbour report", ".textLayer")?
     b.step("The PDF viewer stops above two thousand pages")?
@@ -328,13 +339,20 @@ priv fn preview_pdf(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.proves("t3.previews.pdf")
 }
 
+pub fn preview_alone(mut b: Browser) needs { Drive } fails { Fault } {
+    let address = b.read("document.querySelector('[data-c=\"files.alone\"]').href")?
+    b.opened_url = ""
+    b.click("files.alone")?
+    if address.is_empty() || b.opened_url != address { fail Fault.Wrong("The separate tab did not open the file.") }
+}
+
 priv fn preview_phone(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.step("Open the PDF by itself and save a picture on a phone")?
     b.size(390, 844)?
     preview_open(mut b, d, "paper.pdf")?
     b.see("Page 1 of 2", ".pdf-tools")?
     ask_page(mut b, "the phone gets the PDF itself", "const a = document.querySelector('.pdf-tools a'); const r = await fetch(a.href); return a.target === '_blank' && r.headers.get('content-type').startsWith('application/pdf') && (await r.text()).startsWith('%PDF-')")?
-    b.click("files.alone")?
+    preview_alone(mut b)?
     preview_command("python3 -c \"import zipfile; open('${d.folder}/boat.png', 'wb').write(zipfile.ZipFile('${d.folder}/harbour.zip').read('Papers/boat.png'))\"")?
     preview_open(mut b, d, "boat.png")?
     b.wait_for("the boat is visible", "document.querySelector('.picture-box img')?.naturalWidth === 48")?

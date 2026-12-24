@@ -6,7 +6,10 @@ priv const SECRET_LINE: str = "The ferry leaves at nine."
 
 pub fn files_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Pause the worker, so that messages wait")?
+    let patience = b.patience_ms
+    b.patience_ms = 45_000
     b.enter(w)?
+    b.patience_ms = patience
     write_samples(mut b, w)?
     open_settings(mut b, "servers", "/settings/servers")?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
@@ -94,7 +97,9 @@ pub fn ask_page(mut b: Browser, what: str, code: str) needs { Drive } fails { Fa
 /// Returns the id of the thread.
 priv fn attach_files(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
     b.step("Attach a picture, a table, a PDF and a long pasted text")?
-    b.click_for("side.new", .Text("What should happen?"))?
+    let thread = b.start_thread(w, "-", "A folder for the attachments")?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    queue_quiet(mut b)?
     b.attach("composer.attach", sample_paths(w, ["spare.csv", "harbour.png", "boats.csv", "paper.pdf"]))?
     b.wait_for("four files", "document.querySelectorAll('#images .chip').length === 4")?
     b.click_for("composer.remove", .Gone("spare.csv"))?
@@ -117,10 +122,9 @@ priv fn attach_files(mut b: Browser, w: World) -> str needs { Drive } fails { Fa
     b.look("files-attached")?
     let usual = b.patience_ms
     b.patience_ms = 60_000
-    let sent = try b.click_for("composer.send", .Page("/t/th_"))
+    let sent = try b.click_for("composer.send", .Sends("/say"))
     b.patience_ms = usual
     sent?
-    let thread = b.where()?.split("/t/")[1].clone()
     b.see("Waiting for a server", "#head")?
     b.see("boats.csv", ".mine")?
     b.see("paper.pdf", ".mine")?
@@ -173,7 +177,7 @@ priv fn look_at_attachments(mut b: Browser, w: World) needs { Drive } fails { Fa
         return answer.headers.get('content-type') === 'application/pdf' && rules.includes("script-src 'none'") && text.startsWith('%PDF-1.4') && text.trimEnd().endsWith('%%EOF')
         """)?
     b.look("files-pdf")?
-    b.click("files.alone")?
+    preview_alone(mut b)?
 
     b.step("Zoom into a picture and download it")?
     b.click_for("composer.image", .Page("file=fi_"))?
@@ -380,11 +384,13 @@ priv const FILES_TURN_MS: u64 = 120_000
 
 priv fn list_made_files(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("The model reads an attached file, and its new files are listed")?
+    let thread = b.start_thread(w, "-", "A folder for notes", "claude/$model")?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    queue_quiet(mut b)?
     open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
     put_sample(w, "word.txt", "The word is lighthouse.\n")?
-    let _ = b.start_thread(w, "-", "Reply only READY. Use no tools.", "claude/$model", ["--title", "Harbour notes"])?
-    render_wait_end(mut b)?
+    b.open("${w.origin}/t/$thread?panel=off")?
     b.attach("composer.attach", sample_paths(w, ["word.txt"]))?
     b.fill("composer.text", "Run exactly this shell command once: for i in 1 2 3 4 5 6 7 8 9 10; do printf 'one\\ntwo\\nthree\\n' > note-$$i.txt; done\nThen read the attached file and answer with the word in it, followed by exactly this Markdown link: [third line](note-1.txt:3)")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -404,7 +410,7 @@ priv fn list_made_files(mut b: Browser, w: World, model: str) needs { Drive } fa
 
 priv fn files_of_bot(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     let home = make_bot(mut b, w, model)?
-    b.step("New, deleted and restored files of a bot are commits")?
+    b.step("New, deleted and restored files of the workspace God are commits")?
     b.open("$home/files")?
     b.click_for("shelf.new", .Text("New file or folder"))?
     b.fill("shelf.name", "files/pier.md")?

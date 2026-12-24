@@ -178,7 +178,8 @@ pub fn tabs(mut h: http.HtmlBuf, control: str, items: Vec<(str, str)>, active: s
             elem(mut h, "span", [("class", "tab-group")], t.0)
             continue
         }
-        let name = std.text.lower(t.0).replace(" ", "-")
+        // Panel commands and saved shortcuts use the panel id even when its visible name changes.
+        let name = if control == "panel" && t.1.starts_with("?panel=") { t.1.split("=")[1].split("&")[0].clone() } else { std.text.lower(t.0).replace(" ", "-") }
         let current = if t.0 == active { "page" } else { "false" }
         // A narrow panel shows only the word of the open tab, so each one has its name as a title too.
         open(mut h, "a", [("href", t.1.clone()), ("data-c", "$control.$name"), ("aria-current", current), ("aria-label", t.0.clone()), ("title", t.0.clone())])
