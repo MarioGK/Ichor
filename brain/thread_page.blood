@@ -14,6 +14,7 @@ pub fn World.home_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     w.project_picker(mut h, q.workspace, q.session)
     w.home_welcome_banner(mut h)
     w.composer(mut h, q, "", "/t")
+    w.home_first(mut h, q)
     home_ideas(mut h)
     h.safe(w.draw_overview(q.workspace))
     if !w.projects.rows.values().any({ p => p.workspace == q.workspace && !p.archived }) {
@@ -63,6 +64,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         kit.elem(mut h, "span", [], "In the group ${g.name}")
         kit.end(mut h)
     }
+    if thread.is_empty() { w.triage_note(mut h, q) }
     // The thread of a room has no folder and no model of its own.
     let room = w.is_room(thread)
     w.draw_draft_files(mut h, thread)
@@ -79,7 +81,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         for b in w.bots.rows.values() { if !b.archived && b.workspace == workspace { who.push((b.id.clone(), b.name.clone())) } }
         select(mut h, "composer.bot", "bot", "Bot", who, "")
         kit.open(mut h, "select", [("name", "project"), ("data-c", "composer.project"), ("aria-label", "Project"), ("class", "quiet")])
-        let chosen_project = if group.is_empty() { q.asked("project") } else { w.project_of_group(group) }
+        let chosen_project = if group.is_empty() && !q.asked("project").is_empty() { q.asked("project") } else { w.first_project(q, group) }
         let opt_none: Vec<(str, str)> = [("value", "")]
         if chosen_project.is_empty() { opt_none.push(("selected", "")) }
         kit.elem(mut h, "option", opt_none, "No project")
@@ -216,6 +218,8 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     h.safe(w.draw_cards(t))
     h.raw(edit_closed())
     h.raw("<div id=\"move-box\"></div>")
+    // The menu of an overloaded server leads here.
+    if q.asked("move") == "1" { kit.elem(mut h, "i", [("hidden", ""), ("data-init", "@post('/t/$id/move/open')")], "") }
     h.safe(w.draw_moving(id))
     w.stamp_place(mut h, t)
     h.safe(w.draw_guest_requests(id))
@@ -283,6 +287,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     ])
     w.draw_thread_state(mut h, t)
     bar(mut h, t.title, if w.is_room(t.id) { "Rooms" } else { "Threads" })
+    w.title_said(mut h, t.id)
     w.draw_mission_link(mut h, t)
     if t.state != .Idle { kit.badge(mut h, tone_of(t), word_of(t)) }
     w.pull_mark(mut h, t.id)
@@ -565,6 +570,8 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.set_pref(.Person(q.user.clone()), "composer.prev-worktree.$proj_for_wt", if existing_wt.is_empty() { id.clone() } else { existing_wt })
         }
         if w.projects.rows.get_cloned(q.field("project")) is .Some(p) { if !p.folder.is_empty() { let _ = w.choose_suite(id, p, q) } }
+        if !q.field("project").is_empty() { w.set_pref(.Person(q.user.clone()), "home.project.${workspace_key(q.workspace)}", q.field("project")) }
+        if q.field("triage") == "1" { w.set_pref(.Thread(id.clone()), "triage", "on") }
         if w.workspace_of_group(q.field("group")) == .Some(q.workspace.clone()) { w.set_group(id, q.field("group")) }
         w.speak(id, q.user, text, w.keep_files(files))
         if q.field("way") == "background" { return w.started_behind(id) }

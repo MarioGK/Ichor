@@ -1,0 +1,394 @@
+/// The second half of organizing threads: sections, order by hand, groups, the archive, deleting, what a row shows and the
+/// width of the list. `steps_sidebar.blood` calls it with its projects and threads.
+namespace journey
+
+/// The titles that begin with `start` in a section, from the top. An empty section is everywhere.
+pub fn names_are(mut b: Browser, what: str, part: str, start: str, titles: Vec<str>) needs { Drive } fails { Fault } {
+    let css = if part.is_empty() { "#side-list" } else { "#side-list [data-part=$part]" }
+    b.wait_for(what, "[...document.querySelectorAll('$css .side-line[data-thread], $css.side-line[data-thread]')].filter(e => e.getClientRects().length).map(e => e.querySelector('.name').textContent).filter(t => t.startsWith('$start')).join('|') === ${std.json.encode(std.text.join(titles, "|"))}")?
+}
+
+priv const A_ROW: str = "#side-list .side-line[data-thread]"
+pub fn side_row(title: str) -> (str, str) { (A_ROW.clone(), title.clone()) }
+
+/// Opens the menu that arranges the list, and uses one of its lines. It stays open for more.
+pub fn arrange_with(mut b: Browser, control: str) needs { Drive } fails { Fault } {
+    if !b.sees("Threads in this list", "#context-menu")? { b.click_for("side.view", .Text("Threads in this list"))? }
+    b.click(control)?
+    b.wait_for("the choice $control is on", "[...document.querySelectorAll('#context-menu [data-c=\"$control\"]')].some(e => e.getAttribute('aria-checked') === 'true')")?
+}
+
+pub fn arrange_sections(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The list in sections by state")?
+    b.click_for("side.view", .Text("Threads in this list"))?
+    b.look("sidebar-view-menu")?
+    arrange_with(mut b, "side.by-state")?
+    b.press("Escape")?
+    b.wait_for("the section Active has its number", "(s => s && s.querySelector('small').textContent === String(document.querySelectorAll('#side-list [data-part=active] .side-line[data-thread]').length))(document.querySelector('#side-list section[data-part=active] .side-fold'))")?
+    names_are(mut b, "threads of all projects by their last use", "active", "Card", ["Card A", "Card B", "Card C", "Card D", "Card E", "Card F"])?
+    b.look("sidebar-states")?
+    b.pick("side.fold", "Active", .Any)?
+    b.wait_for("it is folded", "!document.querySelector('#side-list section[data-part=active] .side-line')")?
+    b.open("${w.origin}/t")?
+    b.wait_for("and stays folded", "document.querySelector('#side-list section[data-part=active] .side-fold').getAttribute('aria-expanded') === 'false'")?
+    b.pick("side.fold", "Active", .Any)?
+    b.see("Card A", "side.thread")?
+
+    b.step("Drafts stand on top")?
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.fill("composer.text", "A letter that is not finished")?
+    b.see("A letter that is not finished", "side.draft")?
+    b.wait_for("drafts come first", "document.querySelector('#side-list').firstElementChild.id === 'side-drafts'")?
+    b.pick("side.thread", "Card A", .Page("/t/th_card_a"))?
+    b.fill("composer.text", "Half a sentence")?
+    b.wait_for("the row says that it has a draft", "document.querySelector('#side-th_card_a').hasAttribute('data-draft')")?
+    b.fill("composer.text", "")?
+    b.click_for("side.draft", .Text("What should happen?"))?
+    b.rest_on("side.draft")?
+    b.click_for("side.drop-draft", .Text("Draft discarded."))?
+    b.gone("A letter that is not finished")?
+    b.click_for("toast.undo", .Any)?
+    b.see("A letter that is not finished", "side.draft")?
+    b.rest_on("side.draft")?
+    b.click_for("side.drop-draft", .Gone("A letter that is not finished"))?
+}
+
+pub fn arrange_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Arrange open threads by hand")?
+    b.drag_to(side_row("Card C"), side_row("Card A"), 0.2)?
+    names_are(mut b, "C is on top", "active", "Card", ["Card C", "Card A", "Card B", "Card D", "Card E", "Card F"])?
+    b.drag_to(side_row("Card A"), side_row("Card D"), 0.8)?
+    names_are(mut b, "A is below D", "active", "Card", ["Card C", "Card B", "Card D", "Card A", "Card E", "Card F"])?
+    b.drag_to(side_row("Card F"), side_row("Card C"), 0.2, false)?
+    names_are(mut b, "Escape changes nothing", "active", "Card", ["Card C", "Card B", "Card D", "Card A", "Card E", "Card F"])?
+    // Nothing of the order is in this browser.
+    b.wait_for("forget this browser's own notes", "(localStorage.clear(), sessionStorage.clear(), true)")?
+    b.open("${w.origin}/t")?
+    names_are(mut b, "the order is on the server", "active", "Card", ["Card C", "Card B", "Card D", "Card A", "Card E", "Card F"])?
+
+    b.step("Drag threads between the sections")?
+    b.drag_to(side_row("Card D"), ("#side-list :is(.drop-zone, section)[data-part=pinned]", ""), 0.5)?
+    names_are(mut b, "D is pinned", "pinned", "Card", ["Card D"])?
+    b.drag_to(side_row("Card E"), side_row("Card D"), 0.2)?
+    names_are(mut b, "E is pinned above D", "pinned", "Card", ["Card E", "Card D"])?
+    b.drag_to(side_row("Card E"), side_row("Card D"), 0.8)?
+    names_are(mut b, "the pinned ones have an order too", "pinned", "Card", ["Card D", "Card E"])?
+    b.open("${w.origin}/t")?
+    names_are(mut b, "and keep it", "pinned", "Card", ["Card D", "Card E"])?
+    from_menu(mut b, "Card B", "thread.settle", .Text("Settled."))?
+    unfold(mut b, "Settled", "settled")?
+    b.drag_to(side_row("Card A"), ("#side-list section[data-part=settled] .side-fold", ""), 0.5)?
+    names_are(mut b, "dropping on Settled settles", "settled", "Card", ["Card A", "Card B"])?
+    b.drag_to(side_row("Card A"), side_row("Card C"), 0.8)?
+    names_are(mut b, "and dragging out opens again", "active", "Card", ["Card C", "Card A", "Card F"])?
+    from_menu(mut b, "Card F", "thread.snooze", .Text("Until you wake it"))?
+    b.click_for("snooze.always", .Text("Snoozed until you wake it"))?
+    unfold(mut b, "Snoozed", "snoozed")?
+    b.drag_to(side_row("Card C"), ("#side-list section[data-part=snoozed] .side-fold", ""), 0.5)?
+    names_are(mut b, "dropping on Snoozed snoozes", "snoozed", "Card", ["Card F", "Card C"])?
+    b.drag_to(side_row("Card F"), side_row("Card A"), 0.2)?
+    names_are(mut b, "and dragging out wakes", "active", "Card", ["Card F", "Card A"])?
+    b.drag_to(side_row("Card D"), side_row("Card A"), 0.2)?
+    names_are(mut b, "dragging out of Pinned unpins", "active", "Card", ["Card F", "Card D", "Card A"])?
+    b.proves("t3.threads.pin.reorder")
+
+    b.step("Work has a section of its own")?
+    b.pick("side.thread", "Card A", .Page("/t/th_card_a"))?
+    b.fill("composer.text", "Say yes")?
+    b.click_for("composer.send", .Sends("/say"))?
+    names_are(mut b, "it is in Working", "working", "Card", ["Card A"])?
+    b.wait_for("Working comes after Active", "(l => l.indexOf('active') >= 0 && l.indexOf('active') < l.indexOf('working'))([...document.querySelectorAll('#side-list > section')].map(s => s.dataset.part))")?
+    b.look("sidebar-working")?
+    b.click_for("side.view", .Text("Threads in this list"))?
+    b.click("side.working")?
+    b.press("Escape")?
+    b.wait_for("without the section it is among the open ones", "!document.querySelector('#side-list section[data-part=working]') && document.querySelector('#side-th_card_a').dataset.part === 'active'")?
+    arrange_with(mut b, "side.working")?
+    b.press("Escape")?
+    names_are(mut b, "the section is back", "working", "Card", ["Card A"])?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    names_are(mut b, "what ended comes back on top", "active", "Card", ["Card A", "Card F", "Card D"])?
+    b.proves("t3.threads.sidebar.working-section")
+    b.proves("t3.threads.sidebar.sections")
+    arrange_with(mut b, "side.by-project")?
+    b.press("Escape")?
+}
+
+/// Only the order of the two projects.
+priv fn projects_are(mut b: Browser, what: str, names: Vec<str>) needs { Drive } fails { Fault } {
+    b.wait_for(what, "[...document.querySelectorAll('#side-list .side-place .name')].map(e => e.textContent).filter(t => ['Harbor', 'Orchard'].includes(t)).join('|') === ${std.json.encode(std.text.join(names, "|"))}")?
+}
+
+pub fn arrange_projects(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Projects are folders that fold")?
+    projects_are(mut b, "the older one is first", ["Harbor", "Orchard"])?
+    b.wait_for("six rows and the way to more", "document.querySelectorAll('.side-folder:has(.side-place[data-folder]) .side-line[data-thread]').length >= 6 && [...document.querySelectorAll('.side-folder')].find(f => f.innerText.includes('Harbor')).querySelectorAll('.side-line[data-thread]').length === 6")?
+    b.pick("side.more", "Show more", .Text("Show fewer"))?
+    b.wait_for("all of them", "[...document.querySelectorAll('.side-folder')].find(f => f.innerText.includes('Harbor')).querySelectorAll('.side-line[data-thread]').length > 6")?
+    b.fill("side.find", "work 8")?
+    b.wait_for("the filter leaves one", "[...[...document.querySelectorAll('.side-folder')].find(f => f.innerText.includes('Harbor')).querySelectorAll('.side-line[data-thread]')].filter(e => e.getClientRects().length).length === 1")?
+    b.wait_for("a thread that another one started is below it", "document.querySelector('#side-th_harbor_child').classList.contains('child') && document.querySelector('#side-th_harbor_child').previousElementSibling.id === 'side-th_harbor_7'")?
+    b.fill("side.find", "")?
+    b.look("sidebar-folder")?
+    b.click_for("side.less", .Gone("Show fewer"))?
+    b.wait_for("the sign folds a folder", "(document.querySelector('.side-folder .folder-fold').click(), true)")?
+    b.wait_for("Harbor is folded, with its number", "(f => f.classList.contains('folded') && ![...f.querySelectorAll('.side-line[data-thread]')].some(e => e.getClientRects().length) && +f.querySelector('.side-place small').textContent > 6)([...document.querySelectorAll('.side-folder')].find(f => f.innerText.includes('Harbor')))")?
+    b.click("side.folder")?
+    b.rest_on("side.project", "Orchard")?
+    b.click_for("side.new-in", .Page("/p/pr_"))?
+    b.see("Orchard", ".bar .title")?
+    b.right_click("side.project", "Harbor")?
+    b.click_for("project.new-thread", .Page("/p/pr_"))?
+    b.right_click("side.project", "Harbor")?
+    b.click_for("project.fold", .Any)?
+    b.right_click("side.project", "Harbor")?
+    b.see("Show its threads", "project.fold")?
+    b.click_for("project.fold", .Any)?
+    b.right_click("side.project", "Harbor")?
+    b.click_for("project.settled", .Page("state=settled&project=pr_"))?
+
+    b.step("Two lines for each thread below its project")?
+    b.click_for("side.view", .Text("Threads in this list"))?
+    b.click("side.two-lines")?
+    b.press("Escape")?
+    b.wait_for("two lines", "document.querySelector('#side-th_orchard_3 .row-bottom')?.getClientRects().length > 0")?
+    b.look("sidebar-two-lines")?
+    b.click_for("side.view", .Text("Threads in this list"))?
+    b.click("side.two-lines")?
+    b.press("Escape")?
+    b.wait_for("one line", "!document.querySelector('#side-th_orchard_3 .row-bottom')")?
+    b.proves("t3.threads.sidebar.by-project")
+    b.proves("old.threads.tree")
+
+    b.step("The order of projects and threads")?
+    b.click_for("side.view", .Text("Threads in this list"))?
+    b.click_for("side.order", .Text("Projects by age"))?
+    b.look("sidebar-order")?
+    b.click("side.projects-activity")?
+    projects_are(mut b, "the one that was used last", ["Orchard", "Harbor"])?
+    b.click("side.projects-created")?
+    projects_are(mut b, "by age", ["Harbor", "Orchard"])?
+    names_are(mut b, "threads by their last use", "", "Orchard", ["Orchard work 1", "Orchard work 2", "Orchard work 3"])?
+    b.click("side.threads-created")?
+    names_are(mut b, "threads by their age", "", "Orchard", ["Orchard work 3", "Orchard work 1", "Orchard work 2"])?
+    b.click("side.threads-activity")?
+    b.click("side.projects-hand")?
+    b.press("Escape")?
+    b.drag_to(("#side-list .side-place", "Harbor"), ("#side-list .side-folder", "Orchard"), 0.9)?
+    projects_are(mut b, "dragging gives them an order", ["Orchard", "Harbor"])?
+    b.right_click("side.project", "Harbor")?
+    b.click_for("project.pin", .Any)?
+    projects_are(mut b, "a pinned one goes first", ["Harbor", "Orchard"])?
+    b.right_click("side.project", "Harbor")?
+    b.see("Unpin", "project.pin")?
+    b.click_for("project.pin", .Any)?
+    projects_are(mut b, "and back", ["Orchard", "Harbor"])?
+    b.proves("t3.threads.sidebar.project-order")
+
+    b.step("Show only some projects, and hide a server")?
+    b.click_for("side.view", .Text("Threads in this list"))?
+    b.click_for("side.projects", .Text("Only these projects"))?
+    b.fill("menu.find", "orch")?
+    b.wait_for("the filter of the menu", "[...document.querySelectorAll('[data-c=\"side.only-project\"]')].filter(e => e.getClientRects().length).length === 1")?
+    b.pick("side.only-project", "Orchard", .Gone("Harbor work"))?
+    b.look("sidebar-only-project")?
+    b.click_for("side.project-settings", .Page("/p/pr_"))?
+    b.see("Orchard", ".bar .title")?
+    b.wait_for("a new thread starts there", "document.querySelector('[data-c=\"side.new\"]').getAttribute('href') === location.pathname")?
+    b.open("${w.origin}/t")?
+    b.gone("Harbor work", "side.thread")?
+    b.right_click("side.project", "Orchard")?
+    b.click_for("project.only", .Any)?
+    b.click_for("side.view", .Text("Threads in this list"))?
+    b.click_for("side.projects", .Text("Only these projects"))?
+    b.click_for("side.add-project", .Page("/p"))?
+    b.click_for("side.view", .Text("Threads in this list"))?
+    b.click_for("side.projects", .Text("Only these projects"))?
+    b.click("side.all-projects")?
+    b.press("Escape")?
+    b.see("Harbor work", "side.thread")?
+    b.proves("t3.threads.sidebar.filter-project")
+    b.see("Ferry log", "side.thread")?
+    b.click_for("side.view", .Text("Threads in this list"))?
+    b.click_for("side.servers", .Text("Threads of these servers"))?
+    b.look("sidebar-servers")?
+    b.pick("side.server", "Work server", .Gone("Ferry log"))?
+    b.press("Escape")?
+    b.open("${w.origin}/t")?
+    b.gone("Ferry log", "side.thread")?
+    find_nothing(mut b, "Ferry log")?
+    b.open("${w.origin}/search?q=Ferry")?
+    b.gone("Ferry log", "#main .hit")?
+    b.click_for("side.view", .Text("Threads in this list"))?
+    b.click_for("side.servers", .Text("Threads of these servers"))?
+    b.click("side.all-servers")?
+    b.press("Escape")?
+    b.see("Ferry log", "side.thread")?
+    b.proves("t3.threads.sidebar.filter-environment")
+}
+
+/// The palette does not have it.
+pub fn find_nothing(mut b: Browser, words: str) needs { Drive } fails { Fault } {
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", words)?
+    b.wait_for("the palette has no $words", "![...document.querySelectorAll('#matches [data-c=\"palette.thread\"]')].some(e => e.innerText.includes(${std.json.encode(words)}))")?
+    b.press("Escape")?
+}
+
+pub fn arrange_groups(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Groups are off until somebody wants them")?
+    b.right_click("side.thread", "Orchard work 1")?
+    b.gone("Add to group", "#context-menu")?
+    b.press("Escape")?
+    b.open("${w.origin}/settings/list")?
+    b.click("list-groups.groups")?
+    b.click_for("list-groups.save", .Text("Settings saved."))?
+
+    b.step("Put threads of several projects into a group")?
+    b.open("${w.origin}/t/th_loose_2")?
+    from_menu(mut b, "Orchard work 1", "thread.group", .Text("New group…"))?
+    b.click_for("group.new", .Text("Name of a new group"))?
+    b.look("sidebar-new-group")?
+    b.wait_for("up to 80 letters", "document.querySelector('[data-c=\"group.name\"]').maxLength === 80")?
+    b.fill("group.name", "Spring launch")?
+    b.click_for("group.save", .Gone("Name of a new group"))?
+    b.see("Spring launch", "side.group")?
+    names_are(mut b, "the thread is below the heading", "", "Orchard work 1", ["Orchard work 1"])?
+    from_menu(mut b, "Harbor work 7", "thread.group", .Text("Spring launch"))?
+    b.look("sidebar-join-group")?
+    b.pick("group.join", "Spring launch", .Any)?
+    group_is(mut b, "Spring launch", ["Orchard work 1", "Harbor work 7"])?
+    // The name of a group that is there means that group.
+    from_menu(mut b, "Loose talk 1", "thread.group", .Text("New group…"))?
+    b.click_for("group.new", .Text("Name of a new group"))?
+    b.fill("group.name", "spring LAUNCH")?
+    b.click_for("group.save", .Gone("Name of a new group"))?
+    group_is(mut b, "Spring launch", ["Orchard work 1", "Harbor work 7", "Loose talk 1"])?
+    b.click_with("Control", "side.thread", "Orchard work 2", .Any)?
+    b.click_with("Control", "side.thread", "Loose talk 2", .Any)?
+    b.right_click("side.thread", "Orchard work 2")?
+    b.see("Add to group (2)", "#context-menu")?
+    b.click_for("thread.group", .Text("New group…"))?
+    b.click_for("group.new", .Text("Name of a new group"))?
+    b.choose("group.choose", "Spring launch")?
+    b.click_for("group.save", .Gone("Name of a new group"))?
+    b.wait_for("five threads in it", "document.querySelectorAll('.side-group .side-line[data-thread]').length === 5")?
+    from_menu(mut b, "Loose talk 2", "thread.ungroup", .Any)?
+    b.wait_for("four are left", "document.querySelectorAll('.side-group .side-line[data-thread]').length === 4")?
+    b.proves("t3.threads.group.create")
+
+    b.step("The heading folds, and shows what matters most")?
+    b.pick("side.thread", "Orchard work 2", .Page("/t/th_orchard_2"))?
+    b.wait_for("the heading has a sign, a name and a number", "(h => h.querySelector('svg') && h.querySelector('.name').textContent === 'Spring launch' && h.querySelector('small').textContent === '4')(document.querySelector('.side-heading'))")?
+    b.click("side.group")?
+    b.wait_for("folded, only the open thread is there", "[...document.querySelectorAll('.side-group .side-line[data-thread]')].filter(e => e.getClientRects().length).map(e => e.id).join() === 'side-th_orchard_2'")?
+    b.fill("composer.text", "Say yes")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the heading shows that something waits", "document.querySelector('.side-heading .dot.wait')")?
+    b.look("sidebar-group-folded")?
+    b.open("${w.origin}/t")?
+    b.wait_for("it stays folded in this browser", "document.querySelector('.side-group').classList.contains('folded')")?
+    b.click("side.group")?
+    b.wait_for("open again", "!document.querySelector('.side-group').classList.contains('folded')")?
+    b.pick("side.thread", "Orchard work 2", .Page("/t/th_orchard_2"))?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    b.open("${w.origin}/settings/list")?
+    b.click("list-groups.tint")?
+    b.click_for("list-groups.save", .Text("Settings saved."))?
+    b.wait_for("the group has its color", "document.querySelector('.side-group.tinted') && getComputedStyle(document.querySelector('.side-group')).backgroundColor !== 'rgba(0, 0, 0, 0)'")?
+    b.look("sidebar-group-tinted")?
+
+    b.step("Act on a whole group")?
+    b.rest_on("side.group")?
+    b.click_for("group.menu", .Text("Ungroup threads"))?
+    b.look("sidebar-group-menu")?
+    b.click_for("group.edit", .Text("Picture"))?
+    b.look("sidebar-group-edit")?
+    b.fill("group-edit.name", "Summer launch")?
+    b.wait_for("choose a star in orange", "(document.querySelector('#ask-dialog [name=icon][value=star]').click(), document.querySelector('#ask-dialog [name=color][value=orange]').click(), true)")?
+    b.click_for("group-edit.save", .Text("Summer launch"))?
+    b.wait_for("the new color", "document.querySelector('.side-heading svg.h-orange')")?
+    group_does(mut b, "group.pin", "Pinned: 4 threads.")?
+    b.wait_for("all are pinned, with a heading there", "document.querySelectorAll('#side-list section[data-part=pinned] .side-group .side-line[data-thread]').length === 4")?
+    group_does(mut b, "group.unpin", "Unpinned: 4 threads.")?
+    group_does(mut b, "group.settle", "Settled: 4 threads.")?
+    from_menu(mut b, "Loose talk 2", "thread.group", .Text("New group…"))?
+    b.gone("Summer launch", "group.join")?
+    b.press("Escape")?
+    unfold(mut b, "Settled", "settled")?
+    b.wait_for("in Settled a group starts folded", "document.querySelector('#side-list section[data-part=settled] .side-group.folded')")?
+    group_does(mut b, "group.reopen", "Open again: 4 threads.")?
+    b.right_click("side.group", "Summer launch")?
+    b.click_for("group.snooze", .Text("Until you wake it"))?
+    b.pick("snooze.at", "In 3 hours", .Text("Snoozed until"))?
+    from_menu(mut b, "Loose talk 3", "thread.group", .Text("Summer launch"))?
+    b.pick("group.join", "Summer launch", .Any)?
+    unfold(mut b, "Snoozed", "snoozed")?
+    b.wait_for("who joins a group that sleeps sleeps too", "document.querySelector('#side-th_loose_3')?.dataset.part === 'snoozed'")?
+    group_does(mut b, "group.wake", "Awake: 5 threads.")?
+    b.proves("t3.threads.group.heading")
+
+    b.step("Start a thread in a group")?
+    b.right_click("side.group", "Summer launch")?
+    b.click_for("group.new-thread", .Page("/?group=gr_"))?
+    b.see("In the group Summer launch", "#composer")?
+    b.wait_for("it asks for the project, because the group has several", "document.querySelector('[data-c=\"composer.project\"]').value === ''")?
+    b.look("sidebar-group-draft")?
+    b.fill("composer.text", "Plan the summer")?
+    b.click_for("side.new", .Page(w.origin.clone()))?
+    b.wait_for("the usual draft is another one", "document.querySelector('#composer [name=text]').value === ''")?
+    b.pick("side.draft", "Plan the summer", .Page("/?group=gr_"))?
+    b.choose("composer.project", "Orchard")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.wait_for("it is in the group", "document.querySelector('.side-group [aria-current=page]')")?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
+    b.proves("t3.threads.group.new-thread")
+
+    b.step("Drag threads into a group, out of it, and the group itself")?
+    b.drag_to(side_row("Loose talk 2"), ("#side-list .side-heading", "Summer launch"), 0.5)?
+    b.wait_for("the heading takes it", "document.querySelector('#side-th_loose_2').closest('.side-group')")?
+    b.drag_to(side_row("Loose talk 2"), ("#side-list .side-folder .side-line[data-thread]", "Harbor work 8"), 0.5)?
+    b.wait_for("away from the group it leaves", "!document.querySelector('#side-th_loose_2').closest('.side-group')")?
+    b.drag_to(side_row("Loose talk 2"), ("#side-list .side-group .side-line[data-thread]", "Harbor work 7"), 0.2)?
+    b.wait_for("between its threads it has that place", "document.querySelector('#side-th_loose_2').nextElementSibling?.id === 'side-th_harbor_7' && document.querySelector('#side-th_loose_2').closest('.side-group')")?
+    from_menu(mut b, "Harbor work 8", "thread.group", .Text("New group…"))?
+    b.click_for("group.new", .Text("Name of a new group"))?
+    b.fill("group.name", "Repairs")?
+    b.click_for("group.save", .Gone("Name of a new group"))?
+    groups_are(mut b, ["Repairs", "Summer launch"])?
+    b.drag_to(("#side-list .side-heading", "Repairs"), ("#side-list .side-group", "Summer launch"), 0.9)?
+    groups_are(mut b, ["Summer launch", "Repairs"])?
+    b.proves("t3.threads.group.drag")
+    b.right_click("side.group", "Repairs")?
+    b.click_for("group.apart", .Gone("Repairs"))?
+    b.right_click("side.group", "Summer launch")?
+    b.click_for("group.apart", .Gone("Summer launch"))?
+    b.wait_for("their threads are back in the lists", "!document.querySelector('.side-group')")?
+    b.proves("t3.threads.group.actions")
+
+    b.step("A fork belongs to the goal of its thread")?
+    b.open("${w.origin}/t/th_orchard_2")?
+    b.click_for("thread.menu", .Text("Fork from here"))?
+    b.click_for("thread.fork", .Text("(fork)"))?
+    b.wait_for("both are in a new group with the name of the first", "document.querySelector('.side-heading .name')?.textContent === 'Orchard work 2' && document.querySelectorAll('.side-group .side-line[data-thread]').length === 2")?
+    let fork = b.where()?
+    from_menu(mut b, "(fork)", "thread.ungroup", .Any)?
+    b.open(fork)?
+    b.wait_for("whoever was taken out stays out", "document.querySelectorAll('.side-group .side-line[data-thread]').length === 1")?
+    from_menu(mut b, "Orchard work 2", "thread.ungroup", .Any)?
+    b.wait_for("a group without threads is gone", "!document.querySelector('.side-group')")?
+    b.open("${w.origin}/settings/list")?
+    b.click("list-groups.groups")?
+    b.click_for("list-groups.save", .Text("Settings saved."))?
+}
+
+priv fn group_is(mut b: Browser, name: str, titles: Vec<str>) needs { Drive } fails { Fault } {
+    b.wait_for("the group $name has its threads", "(g => g && [...g.querySelectorAll('.side-line[data-thread] .name')].map(e => e.textContent).join('|') === ${std.json.encode(std.text.join(titles, "|"))})([...document.querySelectorAll('.side-group')].find(g => g.querySelector('.name').textContent === ${std.json.encode(name)}))")?
+}
+priv fn groups_are(mut b: Browser, names: Vec<str>) needs { Drive } fails { Fault } {
+    b.wait_for("the groups in their order", "[...document.querySelectorAll('.side-heading .name')].map(e => e.textContent).join('|') === ${std.json.encode(std.text.join(names, "|"))}")?
+}
+priv fn group_does(mut b: Browser, control: str, words: str) needs { Drive } fails { Fault } {
+    b.right_click("side.group", "Summer launch")?
+    b.click_for(control, .Text(words.clone()))?
+}

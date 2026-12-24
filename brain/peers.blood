@@ -191,6 +191,7 @@ priv fn World.read_peer(w: World, by: Caller, a: ReadPeer) -> Result<str, str> {
 
 priv fn World.message_peer(mut w: World, by: Caller, a: MessagePeer) -> Result<str, str> needs { Change } {
     let t = w.open_peer(by, a.thread)?
+    if t.is_archived() { return .Err("This thread is archived and takes no messages. Unarchive it first with organize_thread.") }
     if a.text.trim().is_empty() { return .Err("The message is empty.") }
     if t.is_archived() || !w.taken_by(t.id).is_empty() { return .Err("This thread is archived or taken over by a person.") }
     if w.wider_than(by.thread, t) is .Some(why) { return .Err(why) }

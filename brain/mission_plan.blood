@@ -243,6 +243,7 @@ pub fn World.take_over(mut w: World, mission: str, thread: str, done_when: str, 
 pub fn World.pause_mission(mut w: World, id: str, by: str) needs { Change } {
     let _ = w.missions.edit(id, { mut m => m.state = .Paused })
     w.note(id, "", "state", by, "Paused.")
+    w.mission_milestone(id, "mission.ended", "paused", "")
 }
 
 /// Goes on after a pause, or after the mission was given up.
@@ -283,6 +284,7 @@ pub fn World.give_up_mission(mut w: World, m: Mission, by: str) needs { Change }
         x.ended = at
     })
     w.note(m.id, "", "state", by, "Given up.")
+    w.mission_milestone(m.id, "mission.ended", "dropped", "")
     // The bot that asked for it would wait for a report that never comes.
     if w.threads.has(m.asked_in) { w.say(m.asked_in, .Noe, "", "${w.name_from(by)} gave up the mission [${m.title}](/m/${m.id}). There is no report.", []) }
 }

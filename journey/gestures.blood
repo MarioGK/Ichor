@@ -95,3 +95,14 @@ pub fn Browser.swipe(mut b: Browser, control: str, text: str, way: f64) needs { 
     b.settle()?
     b.check()?
 }
+
+/// Drops files of the computer on an element, as somebody who drags them from a folder.
+pub fn Browser.drop_files(mut b: Browser, onto: (str, str), files: Vec<str>) needs { Drive } fails { Fault } {
+    b.drain()?
+    let at = b.spot_of(onto.0, onto.1, 0.5)?
+    for kind in ["dragEnter", "dragOver", "drop"] {
+        let _ = b.call("Input.dispatchDragEvent", "{\"type\":\"$kind\",\"x\":${at.x},\"y\":${at.y},\"data\":{\"items\":[],\"files\":${std.json.encode(files)},\"dragOperationsMask\":1}}")?
+    }
+    b.settle()?
+    b.check()?
+}

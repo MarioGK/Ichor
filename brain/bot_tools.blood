@@ -189,6 +189,7 @@ priv fn World.begin_mission(mut w: World, by: Caller, a: StartMission) -> Result
 
 priv fn World.message_thread(mut w: World, by: Caller, a: MessageThread) -> Result<str, str> needs { Change } {
     let t = w.agent_thread(by, a.thread)?
+    if t.is_archived() { return .Err("This thread is archived and takes no messages. Unarchive it first with organize_thread.") }
     if a.text.trim().is_empty() { return .Err("The message is empty.") }
     if t.hush == .Stopped && !t.turn.is_empty() { return .Err("This thread is still stopping. End your other work first and try again.") }
     // The result goes to the conversation that wrote last.

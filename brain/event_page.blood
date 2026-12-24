@@ -283,6 +283,7 @@ priv fn World.rule_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock 
     let events: Vec<(str, str)> = []
     for n in EVENT_NAMES { events.push((n.0.clone(), n.1.clone())) }
     rule_select(mut h, "event", "Event", events, r.event)
+    w.rule_inside(mut h, r)
     let hooks: Vec<(str, str)> = [("", "Any webhook")]
     for k in w.hooks.rows.values() { if k.workspace == r.workspace { hooks.push((k.id.clone(), k.name.clone())) } }
     rule_select(mut h, "hook", "Webhook", hooks, r.hook)
@@ -342,6 +343,15 @@ priv fn World.save_rule(mut w: World, q: Req, move r: Rule) -> Reply needs { Cha
     r.result = std.text.lower(q.field("result").trim())
     if q.field("who") == "anybody" && r.who != "anybody" { r.approval = true; r.paused = true }
     if q.field("who") != "anybody" { r.approval = false }
+    let inside = is_inside_event(r.event)
+    r.of_project = if inside && w.projects.has(q.field("of_project")) { q.field("of_project") } else { "" }
+    r.of_thread = if inside && w.threads.has(q.field("of_thread")) { q.field("of_thread") } else { "" }
+    r.of_mission = if inside && w.missions.has(q.field("of_mission")) { q.field("of_mission") } else { "" }
+    r.agents = inside && q.field("agents") == "on"
+    if inside {
+        r.repo = ""
+        r.hook = ""
+    }
     r.who = q.field("who")
     r.names = []
     for n in q.field("names").split(",") { if !n.trim().is_empty() && r.names.len() < 100 { r.names.push(n.trim().replace("@", "")) } }
@@ -379,7 +389,7 @@ pub fn World.events_act(mut w: World, q: Req) -> Option<Reply> needs { Change } 
             if mine && w.drop_watch(q.at(3), q.user) { .Done } else { .Missing }
         }
         "log" => {
-            let mine = match w.deliveries.find(q.at(3)) { .Some(d) => match w.hooks.find(d.hook) { .Some(k) => k.workspace == q.workspace, .None => false }, .None => false }
+            let mine = match w.deliveries.find(q.at(3)) { .Some(d) => match w.hooks.find(d.hook) { .Some(k) => k.workspace == q.workspace, .None => d.hook == inside_hook(q.workspace) }, .None => false }
             if mine && q.at(4) == "try" { .Say(w.event_preview(q.at(3))) } else if mine && q.at(4) == "again" && w.send_again(q.at(3)) { .Say("Sent to the rules again.") } else { .Missing }
         }
         _ => .Missing

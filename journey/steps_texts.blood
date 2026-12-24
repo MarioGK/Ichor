@@ -71,6 +71,7 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("thread.retitle", .Text("A model looks for a new title."))?
     modelx_title(mut b, "Walnut")?
     b.proves("t3.generate.title-again")
+    b.proves("t3.threads.title.instructions")
     b.proves("t3.textgen.titles")
 
     b.step("Add a service with a key, read its models and test it")?

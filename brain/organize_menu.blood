@@ -43,6 +43,7 @@ pub fn World.thread_menu(w: World, q: Req) -> Option<http.SafeHtml> needs { std.
     }
     list.push(kit.Choice { control: "thread.rename-here", label: "Rename", sign: "edit", act: .Here("noe.side.rename('$id')"), apart: !away })
     if !away {
+        list.push(kit.Choice { control: "thread.retitle-here", label: if w.seen.contains("retitle:$id") { "Looking for a title…" } else { "Find a new title" }, sign: "spark", act: .Post("/t/$id/retitle"), off: if w.seen.contains("retitle:$id") { "A model is already looking for a title." } else { "" } })
         if w.groups_on(t.workspace) {
             list.push(w.join_choice("$here/group", !t.stand.group.is_empty()))
             if !t.stand.group.is_empty() { list.push(kit.Choice { control: "thread.ungroup", label: "Remove from group", sign: "x", act: .Post("/threads/ungroup") }) }

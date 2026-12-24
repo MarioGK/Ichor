@@ -172,6 +172,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "threads" => w.threads_more(q)
         "groups" => w.groups_act(q)
         "side" => w.side_act(q)
+        "details" => w.details_act(q)
         "card" => w.card_act(q)
         "settings" if q.at(1) == "terminal" => w.terminal_settings_act(q)
         "settings" if q.at(1) == "files" => w.file_settings_act(q)
@@ -206,6 +207,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
 }
 
 pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } {
+    if part.starts_with("details:") { return w.draw_details_part(part) }
     if part.starts_with("sidelist:") { return w.draw_side_topic(part) }
     if w.draw_shared(part) is .Some(d) { return .Some(d) }
     let cut = part.find(":") ?? part.len()
@@ -291,7 +293,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("sessions:") { return [topic.clone(), "links:${split_part(topic).1}"] }
     if topic.starts_with("mine:") { return ["signin:${split_part(split_part(topic).1).1}"] }
     if is_pull_topic(topic) { return [topic.clone()] }
-    if topic.starts_with("sidelist:") || topic.starts_with("archive:") { return [topic.clone()] }
+    if topic.starts_with("sidelist:") || topic.starts_with("details:") || topic.starts_with("archive:") { return [topic.clone()] }
     if topic == "providers" || topic == "registry" || topic == "updates" || topic.starts_with("providerone:") || topic.starts_with("endpoints:") { return [topic.clone()] }
     if topic == "providers" || topic == "registry" || topic == "updates" || topic.starts_with("providerone:") { return [topic.clone()] }
     if is_issue_topic(topic) { return [topic.clone()] }

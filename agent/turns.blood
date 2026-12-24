@@ -152,6 +152,7 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     if turn.place is .Bot { .. } { told.system.push(own_words(folder.path)) }
     add_files(crew.setup, mut told, mut images)
     told.prompt.push(office_words(crew.setup, turn))
+    if !turn.triage.is_empty() { let _ = write_triage(folder.path, crew.setup.data, crew.setup.brain, crew.setup.version, turn.triage)? }
     let before = files_before(crew.setup, folder, turn)
     let skills = lay_out_skills(crew.setup, turn)
     let end = run(Job {

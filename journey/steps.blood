@@ -7,7 +7,7 @@ pub fn all_parts() -> Vec<str> {
     ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify", "navigation", "browser", "events", "rewind", "search", "files", "connections", "promises", "workspaces", "elastic",
         "move", "refusals", "moving", "lost", "handover",
         "undo", "undocut", "undodiff", "undolook", "undothreads", "undonotes", "undofork", "undorepos",
-        "sidebar",
+        "sidebar", "sidebarlive", "sidebarlook",
         "views",
         "composer",
         "sending",
@@ -269,9 +269,9 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
             let done = try undo_cut_steps(mut b, mut w)
             b.end_feature(move done)
         }
-        "sidebar" => {
+        "sidebar" | "sidebarlive" | "sidebarlook" => {
             b.feature("Organizing threads")
-            let done = try sidebar_steps(mut b, mut w)
+            let done = try sidebar_steps(name, mut b, mut w)
             b.end_feature(move done)
         }
         "views" => {

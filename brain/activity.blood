@@ -149,6 +149,7 @@ pub fn World.activity_after_turn(mut w: World, thread: str, turn: str) needs { C
 pub fn World.activity_asked(mut w: World, ask: str) needs { Change } {
     let .Some(a) = w.asks.rows.get_cloned(ask) else { return }
     w.wake_thread(a.thread, true)
+    w.milestone("thread.asks", a.thread, "asks", a.question, "")
     let .Some(t) = w.threads.rows.get_cloned(a.thread) else { return }
     let mission = match w.mission_of(t) { .Some(m) => m.id.clone(), .None => "" }
     let text = if a.secret.is_empty() { a.question.clone() } else { "Needs ${a.secret}: ${a.question}" }
@@ -158,6 +159,8 @@ pub fn World.activity_asked(mut w: World, ask: str) needs { Change } {
 /// A mission is done, or cannot go on without a person. `task` is the one that waits, if it is only one.
 pub fn World.activity_mission(mut w: World, mission: str, task: str, kind: ActivityKind, text: str) needs { Change } {
     let .Some(m) = w.missions.rows.get_cloned(mission) else { return }
+    if kind == .Blocked { w.mission_milestone(mission, "mission.asks", "asks", text) }
+    if kind == .Done { w.mission_milestone(mission, "mission.ended", "done", text) }
     let title = match w.tasks.find(task) { .Some(t) => "${m.title}: ${t.title}", .None => m.title.clone() }
     let url = if task.is_empty() { "/m/$mission" } else { "/m/$mission/map/$task" }
     // Whoever has the conversation in front of them sees it there.
@@ -315,7 +318,18 @@ pub fn World.activity_mark(w: World, mut h: http.HtmlBuf, workspace: str) {
     let good: u64 = 0
     for t in done.items() { if !failed.contains(t) { good += 1 } }
     let label = if news == 0 { "Activity" } else { "Activity, $news new" }
+    // The newest entry, so that a page can say it while somebody looks at something else. See `web/side.js`.
+    let last: Option<Activity> = .None
+    w.activity.rows.for_each({ _, a => if a.workspace == workspace {
+        let newer = match last { .Some(l) => a.at > l.at, .None => true }
+        if newer { last = .Some(a.clone()) }
+    } })
+    let (last_id, last_text, last_url): (str, str, str) = match last {
+        .Some(l) => (l.id.clone(), if l.kind == .Answer { "${l.title} is done" } else { w.activity_line(l) }, l.url.clone())
+        .None => ("", "", "")
+    }
     kit.open(mut h, "a", [
+        ("data-last", last_id), ("data-last-text", last_text), ("data-last-url", last_url),
         ("class", "btn ghost activity-mark"), ("id", "activity-mark"), ("href", "/activity"), ("data-c", "side.activity"), ("data-entry", "activity"), ("title", label.clone()), ("aria-label", label),
         ("data-done", "$good"), ("data-failed", "${failed.len()}"),
     ])

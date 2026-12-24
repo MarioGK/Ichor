@@ -3,17 +3,62 @@
 /// nothing runs until the steps at the end, which need a model.
 namespace journey
 
-pub fn sidebar_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+/// Several features, so that one that fails does not hide the others. Each begins with a page of its own.
+pub fn sidebar_steps(part: str, mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     sidebar_ground(mut b, mut w)?
-    sidebar_menu(mut b, w)?
-    sidebar_snooze(mut b, mut w)?
+    // Three parts with a world of their own, so that they run at the same time.
+    let all: Vec<str> = match part {
+        "sidebarlive" => ["Titles", "News", "Waking up", "Tools of models", "Rules", "Triage"]
+        "sidebarlook" => ["Details", "The family of a thread", "Overloaded servers", "Where things begin"]
+        _ => ["The menu of a thread", "Pinning", "Choosing several", "Settling", "Snoozing", "Sections", "Order by hand", "Folders of projects", "Groups", "The archive", "Deleting", "What a row shows", "Quiet threads", "States"]
+    }
+    for name in all {
+        b.check()?
+        b.end_feature(.Ok(()))
+        b.feature(name)
+        let done = try sidebar_feature(name, mut b, mut w)
+        b.end_feature(move done)
+    }
+}
+
+priv fn sidebar_feature(name: str, mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    // Whatever the one before left open.
+    b.size(1280, 800)?
+    b.open("${w.origin}/t")?
+    match name {
+        "The menu of a thread" => sidebar_menu(mut b, w)?
+        "Pinning" => sidebar_pin(mut b, w)?
+        "Choosing several" => sidebar_many(mut b, w)?
+        "Settling" => sidebar_settle(mut b, w)?
+        "Snoozing" => sidebar_nap(mut b, mut w)?
+        "Sections" => arrange_sections(mut b, w)?
+        "Order by hand" => arrange_by_hand(mut b, w)?
+        "Folders of projects" => arrange_projects(mut b, w)?
+        "Groups" => arrange_groups(mut b, mut w)?
+        "The archive" => keeping_archive(mut b, mut w)?
+        "Deleting" => keeping_delete(mut b, mut w)?
+        "What a row shows" => keeping_rows(mut b, mut w)?
+        "Quiet threads" => keeping_quiet(mut b, mut w)?
+        "States" => keeping_states(mut b, mut w)?
+        "Titles" => living_titles(mut b, mut w)?
+        "News" => living_news(mut b, mut w)?
+        "Waking up" => living_wake(mut b, mut w)?
+        "Tools of models" => outlook_tools(mut b, mut w)?
+        "Details" => outlook_details(mut b, mut w)?
+        "The family of a thread" => outlook_family(mut b, mut w)?
+        "Rules" => outlook_rules(mut b, mut w)?
+        "Overloaded servers" => outlook_pressure(mut b, mut w)?
+        "Where things begin" => outlook_places(mut b, mut w)?
+        "Triage" => outlook_triage(mut b, mut w)?
+        _ => fail Fault.Wrong("There is no feature named $name")
+    }
 }
 
 priv const SIDE_HOUR: u64 = 3_600_000
 priv const SIDE_DAY: u64 = 86_400_000
 
 /// A thread that nobody has used for `age` milliseconds.
-priv fn old_thread(id: str, title: str, project: str, age: u64) -> brain.Thread needs { std.sys.Clock } {
+pub fn old_thread(id: str, title: str, project: str, age: u64) -> brain.Thread needs { std.sys.Clock } {
     let at = brain.now() - age
     brain.Thread { id: "th_$id", title: title.clone(), named: true, project: project.clone(), created: at, updated: at }
 }
@@ -40,7 +85,15 @@ priv fn sidebar_ground(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     w.stop_brain()?
     let list: Vec<brain.Thread> = []
     for i in 1..=9 { list.push(old_thread("harbor_$i", "Harbor work $i", harbor, i * SIDE_HOUR)) }
-    for i in 1..=3 { list.push(old_thread("orchard_$i", "Orchard work $i", orchard, i * SIDE_HOUR + 600_000)) }
+    for i in 1..=3 { list.push(old_thread("orchard_$i", "Orchard work $i", orchard, i * SIDE_HOUR - 1_800_000)) }
+    // The last one is the newest, although nobody has used it for the longest time.
+    list[list.len() - 1].created = brain.now() - 60_000
+    list.push(old_thread("harbor_child", "Harbor work of 7", harbor, 7 * SIDE_HOUR + 60_000))
+    list[list.len() - 1].parent = "th_harbor_7"
+    let letters = ["A", "B", "C", "D", "E", "F"]
+    for i in 0..6 { list.push(old_thread("card_${std.text.lower(letters[i])}", "Card ${letters[i]}", "", (i + 1) * 60_000)) }
+    list.push(old_thread("ferry", "Ferry log", "", 2 * SIDE_HOUR))
+    list[list.len() - 1].host = "ho_workers"
     for i in 1..=3 { list.push(old_thread("loose_$i", "Loose talk $i", "", i * SIDE_HOUR + 1_200_000)) }
     w.write_threads(list)?
     w.start_brain()?
@@ -52,7 +105,7 @@ priv fn sidebar_ground(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 priv fn id_of(mut b: Browser) -> str needs { Drive } fails { Fault } { b.read("location.pathname.split('/').pop()")? }
 
 /// Whether the rows of a section are these, in this order. `within` is a CSS selector.
-priv fn rows_are(mut b: Browser, what: str, within: str, titles: Vec<str>) needs { Drive } fails { Fault } {
+pub fn rows_are(mut b: Browser, what: str, within: str, titles: Vec<str>) needs { Drive } fails { Fault } {
     b.wait_for(what, "[...document.querySelectorAll('$within .side-line[data-thread]')].filter(e => e.getClientRects().length).map(e => e.querySelector('.name').textContent).join('|') === ${std.json.encode(std.text.join(titles, "|"))}")?
 }
 
@@ -82,21 +135,185 @@ priv fn sidebar_menu(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Escape")?
     b.size(1280, 800)?
 
-    b.step("Pin threads, and undo it")?
-    b.right_click("side.thread", "Harbor work 4")?
-    b.click_for("thread.pin", .Text("Pinned."))?
-    rows_are(mut b, "it is in the section on top", PINNED, ["Harbor work 4"])?
-    b.click_for("toast.undo", .Text("Undone."))?
-    b.wait_for("the section is gone", "!document.querySelector('$PINNED')")?
 }
 
-priv fn sidebar_snooze(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Snooze a thread")?
-    b.right_click("side.thread", "Harbor work 5")?
+/// Points at a row and uses one of the buttons that it shows then.
+pub fn row_button(mut b: Browser, title: str, control: str, effect: Effect) needs { Drive } fails { Fault } {
+    b.rest_on("side.thread", title)?
+    b.wait_for("the row $title shows its buttons", "[...document.querySelectorAll('#side-list [data-c=\"$control\"]')].some(e => e.getClientRects().length && e.closest('.side-line').innerText.includes(${std.json.encode(title)}))")?
+    b.click_for(control, effect)?
+}
+
+/// Opens the menu of a row and uses one of its lines.
+pub fn from_menu(mut b: Browser, title: str, control: str, effect: Effect) needs { Drive } fails { Fault } {
+    b.right_click("side.thread", title)?
+    b.click_for(control, effect)?
+}
+
+priv fn sidebar_pin(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Pin threads with the menu, the button and the key, and undo it")?
+    from_menu(mut b, "Harbor work 4", "thread.pin", .Text("Pinned."))?
+    rows_are(mut b, "it is in the section on top", PINNED, ["Harbor work 4"])?
+    b.wait_for("the section is the first one", "document.querySelector('#side-list > section').dataset.part === 'pinned'")?
+    b.click_for("toast.undo", .Text("Undone."))?
+    b.wait_for("the section is gone", "!document.querySelector('$PINNED')")?
+    row_button(mut b, "Harbor work 4", "side.pin", .Text("Pinned."))?
+    rows_are(mut b, "the button pins", PINNED, ["Harbor work 4"])?
+    b.pick("side.thread", "Orchard work 1", .Page("/t/th_orchard_1"))?
+    b.press("Control+Shift+p")?
+    rows_are(mut b, "the key pins the open thread", PINNED, ["Orchard work 1", "Harbor work 4"])?
+    b.press("Control+Shift+p")?
+    rows_are(mut b, "and takes it back", PINNED, ["Harbor work 4"])?
+    b.look("sidebar-pinned")?
+
+    b.step("Pinning wakes a thread and opens it again")?
+    from_menu(mut b, "Harbor work 5", "thread.settle", .Text("Settled."))?
+    b.gone("Harbor work 5", "side.thread")?
+    unfold(mut b, "Settled", "settled")?
+    from_menu(mut b, "Harbor work 5", "thread.pin", .Text("Pinned."))?
+    rows_are(mut b, "the settled one is open", PINNED, ["Harbor work 5", "Harbor work 4"])?
+    from_menu(mut b, "Harbor work 6", "thread.snooze", .Text("Until you wake it"))?
+    b.click_for("snooze.always", .Text("Snoozed until you wake it"))?
+    unfold(mut b, "Snoozed", "snoozed")?
+    from_menu(mut b, "Harbor work 6", "thread.pin", .Text("Pinned."))?
+    rows_are(mut b, "the snoozed one is awake", PINNED, ["Harbor work 6", "Harbor work 5", "Harbor work 4"])?
+    b.gone("Snoozed", "#side-list")?
+
+    b.step("Unpinning asks first when somebody wants that")?
+    open_settings(mut b, "side-list", "/settings/list")?
+    b.look("sidebar-settings")?
+    b.click("list-ask.unpin")?
+    b.click_for("list-ask.save", .Text("Settings saved."))?
+    b.right_click("side.thread", "Harbor work 6")?
+    b.click_and_answer("thread.unpin", false, .Any)?
+    rows_are(mut b, "no is no", PINNED, ["Harbor work 6", "Harbor work 5", "Harbor work 4"])?
+    b.right_click("side.thread", "Harbor work 6")?
+    b.click_and_answer("thread.unpin", true, .Text("Unpinned."))?
+    rows_are(mut b, "yes unpins", PINNED, ["Harbor work 5", "Harbor work 4"])?
+    b.click("list-ask.unpin")?
+    b.click_for("list-ask.save", .Text("Settings saved."))?
+}
+
+/// Opens a folded section.
+pub fn unfold(mut b: Browser, label: str, part: str) needs { Drive } fails { Fault } {
+    if !b.sees(label, "side.fold")? { b.see(label, "side.fold")? }
+    if b.read("document.querySelector('#side [data-part=$part] .side-fold').getAttribute('aria-expanded')")? == "true" { return }
+    b.pick("side.fold", label, .Any)?
+    b.wait_for("$label is open", "document.querySelector('#side [data-part=$part] .side-fold')?.getAttribute('aria-expanded') === 'true'")?
+}
+
+priv fn sidebar_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Choose several threads with Control and Shift")?
+    b.pick("side.thread", "Orchard work 1", .Page("/t/th_orchard_1"))?
+    b.click_with("Control", "side.thread", "Orchard work 3", .Any)?
+    chosen(mut b, ["Orchard work 1", "Orchard work 3"])?
+    b.press("Escape")?
+    chosen(mut b, [])?
+    // The range begins at the open thread.
+    b.click_with("Shift", "side.thread", "Orchard work 3", .Any)?
+    chosen(mut b, ["Orchard work 1", "Orchard work 2", "Orchard work 3"])?
+    b.click_with("Control", "side.thread", "Orchard work 2", .Any)?
+    chosen(mut b, ["Orchard work 1", "Orchard work 3"])?
+    b.right_click("side.thread", "Orchard work 3")?
+    b.see("2 threads", ".context-title")?
+    b.see("Settle (2)", "threads.settle")?
+    b.look("sidebar-many")?
+    b.click_for("threads.none", .Any)?
+    chosen(mut b, [])?
+    b.proves("t3.threads.bulk.select")
+}
+
+pub fn chosen(mut b: Browser, titles: Vec<str>) needs { Drive } fails { Fault } {
+    b.wait_for("the chosen rows are ${std.text.join(titles, ", ")}", "[...document.querySelectorAll('#side .side-line.picked')].map(e => e.querySelector('.name').textContent).join('|') === ${std.json.encode(std.text.join(titles, "|"))}")?
+}
+
+priv fn sidebar_settle(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Settle with the button and the key, and go on with the next thread")?
+    b.pick("side.thread", "Orchard work 1", .Page("/t/th_orchard_1"))?
+    row_button(mut b, "Orchard work 1", "side.settle", .Text("Settled."))?
+    b.wait_for("the next thread of the list is open", "location.pathname === '/t/th_orchard_2'")?
+    b.see("Undo", "toast.undo")?
+    b.press("Control+Shift+s")?
+    b.wait_for("the key settles the open thread", "location.pathname === '/t/th_orchard_3'")?
+    unfold(mut b, "Settled", "settled")?
+    rows_are(mut b, "the last one that was settled is on top", "#side [data-part=settled]", ["Orchard work 2", "Orchard work 1"])?
+    b.pick("side.thread", "Orchard work 2", .Page("/t/th_orchard_2"))?
+    b.see("Settled just now", "#stand")?
+    b.look("sidebar-settled")?
+    b.click_for("stand.open", .Gone("Settled just now"))?
+    b.press("Control+Shift+s")?
+    b.wait_for("settled again", "document.querySelector('#head').dataset.part === 'settled' || location.pathname !== '/t/th_orchard_2'")?
+    row_button(mut b, "Orchard work 2", "side.settle", .Text("Open again."))?
+    b.click_for("side.asks", .Page("/asks"))?
+    find_result(mut b, "Orchard work 1")?
+    b.pick("palette.thread", "Orchard work 1", .Page("/t/th_orchard_1"))?
+    from_menu(mut b, "Orchard work 1", "thread.reopen", .Text("Open again."))?
+    b.wait_for("nothing is settled", "!document.querySelector('#side [data-part=settled]')")?
+    b.proves("t3.threads.settle.settle")
+
+    b.step("Settle several rows with one movement")?
+    sweep(mut b, "Loose talk 1", "Loose talk 3", false)?
+    b.see("Loose talk 2", "side.thread")?
+    sweep(mut b, "Loose talk 1", "Loose talk 3", true)?
+    b.see("Settled: 3 threads.")?
+    b.wait_for("all three are settled", "document.querySelectorAll('#side [data-part=settled] .side-line[data-thread]').length === 3")?
+    b.click_for("toast.undo", .Text("Undone."))?
+    b.wait_for("nothing is settled", "!document.querySelector('#side [data-part=settled]')")?
+    b.see("Loose talk 2", "side.thread")?
+    b.proves("t3.threads.settle.drag-range")
+}
+
+/// Presses the button to settle on one row and lets it go on another one, or presses Escape before that.
+priv fn sweep(mut b: Browser, from: str, to: str, let_go: bool) needs { Drive } fails { Fault } {
+    b.rest_on("side.thread", from)?
+    b.wait_for("the buttons of $from", "[...document.querySelectorAll('#side-list [data-c=\"side.settle\"]')].some(e => e.getClientRects().length)")?
+    b.drag_to(("#side-list .side-line:hover [data-c='side.settle']", ""), ("#side-list .side-line[data-thread]", to.clone()), 0.5, let_go)?
+}
+
+priv fn sidebar_nap(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Snooze until a time, for a while, or until somebody wakes it")?
+    b.right_click("side.thread", "Harbor work 1")?
     b.click_for("thread.snooze", .Text("Until you wake it"))?
+    // The browser of the journey is in UTC. What is over today is not in the list.
+    b.wait_for("the usual choices, the soonest first", """
+        (() => {
+          const now = new Date(), day = now.getUTCDay(), at = (days, hour) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + days, hour)
+          const all = [[+now + 36e5, 'In 1 hour'], [+now + 108e5, 'In 3 hours'], [at(0, 18), 'This evening'], [at(1, 9), 'Tomorrow'], [at((8 - day) % 7 || 7, 9), (8 - day) % 7 === 1 ? '' : 'Next week']]
+          const want = all.filter(x => x[0] > +now && x[1]).sort((a, b) => a[0] - b[0]).map(x => x[1]).join('|')
+          return [...document.querySelectorAll('[data-c="snooze.at"] .grow')].map(e => e.textContent).join('|') === want
+        })()
+        """)?
     b.look("sidebar-snooze")?
     b.click_for("menu.back", .Text("Archive"))?
     b.click_for("thread.snooze", .Text("Until you wake it"))?
-    b.pick("snooze.at", "In 1 hour", .Text("Snoozed until"))?
-    b.gone("Harbor work 5", "side.thread")?
+    b.pick("snooze.at", "In 3 hours", .Text("Snoozed until"))?
+    unfold(mut b, "Snoozed", "snoozed")?
+    b.wait_for("it left its project", "document.querySelector('#side-th_harbor_1')?.dataset.part === 'snoozed'")?
+    from_menu(mut b, "Harbor work 2", "thread.snooze", .Text("Until you wake it"))?
+    b.click_for("snooze.own", .Text("Day and time"))?
+    b.look("sidebar-snooze-own")?
+    b.choose("snooze-own.own", "for")?
+    b.choose("snooze-own.unit", "minutes")?
+    b.fill("snooze-own.amount", "50")?
+    b.click_for("snooze-own.save", .Text("Snoozed until"))?
+    from_menu(mut b, "Harbor work 3", "thread.snooze", .Text("Until you wake it"))?
+    b.click_for("snooze.own", .Text("Day and time"))?
+    b.set_time("snooze-own.at", "2020-01-01T09:00")?
+    b.click_for("snooze-own.save", .Text("This time is over. Choose a later one."))?
+    from_menu(mut b, "Harbor work 3", "thread.snooze", .Text("Until you wake it"))?
+    b.click_for("snooze.own", .Text("Day and time"))?
+    b.click_for("snooze-own.save", .Text("Snoozed until tomorrow 09:00"))?
+    from_menu(mut b, "Loose talk 1", "thread.snooze", .Text("Until you wake it"))?
+    b.click_for("snooze.always", .Text("Snoozed until you wake it"))?
+    unfold(mut b, "Snoozed", "snoozed")?
+    rows_are(mut b, "the one that comes back first is on top", "#side [data-part=snoozed]", ["Harbor work 2", "Harbor work 1", "Harbor work 3", "Loose talk 1"])?
+    b.look("sidebar-snoozed")?
+
+    b.step("Wake a snoozed thread")?
+    b.pick("side.thread", "Harbor work 1", .Page("/t/th_harbor_1"))?
+    b.see("Snoozed, 2 h 59 min left", "#stand")?
+    b.click_for("stand.wake", .Gone("Snoozed, 2 h"))?
+    row_button(mut b, "Harbor work 2", "side.settle", .Text("Awake."))?
+    from_menu(mut b, "Loose talk 1", "thread.wake", .Text("Awake."))?
+    rows_are(mut b, "one is left", "#side [data-part=snoozed]", ["Harbor work 3"])?
 }

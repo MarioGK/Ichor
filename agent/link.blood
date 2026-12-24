@@ -336,6 +336,7 @@ pub fn report_load(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sys.Proce
     let watch = StrainWatch.new()
     loop (round: u64 = 1) {
         if crew.is_stopping() { break }
+        let before = last.all
         let load = load_now(crew.setup, mut last, crew.turns.names().len())
         load.quotas = quotas.clone()
         let froze = watch.froze

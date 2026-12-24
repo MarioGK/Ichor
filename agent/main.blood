@@ -29,6 +29,17 @@ pub enum Cli {
     },
     @cli.Command(help: "Hand the input to the first reader of a pipe. The tools of Noe use this")
     Once { path: str },
+    @cli.Command(help: "Look into a problem of Noe with a model in this terminal, also when Noe does not start")
+    Triage {
+        @cli.Command(help: "claude, codex or antigravity. Without it you are asked")
+        agent: str = "",
+        @cli.Command(help: "The model to use")
+        model: str = "",
+        @cli.Command(help: "Folder with the data of the agent")
+        data: str = "/var/lib/noe",
+        @cli.Command(help: "Address of the brain")
+        brain: str = "",
+    },
     @cli.Command(help: "Show the version")
     Version,
 }
@@ -59,6 +70,7 @@ pub fn main() -> u8 {
                     give_once(path)
                     0
                 }
+                .Triage { agent, model, data, brain } => triage_here(agent, model, data, if brain.is_empty() { std.sys.Env.var("NOE_BRAIN") ?? "" } else { brain })?
                 .Tools => {
                     let bridge = Bridge { brain: std.sys.Env.var("NOE_BRAIN") ?? "", token: std.sys.Env.var("NOE_TOKEN") ?? "", browser: std.sys.Env.var("NOE_BROWSER") ?? "" }
                     provide { http.Client.Reactor(near_brain()) } { serve_tools(bridge) }

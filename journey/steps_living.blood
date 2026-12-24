@@ -1,0 +1,245 @@
+/// Organizing threads that really work: titles, news, waking up, the tools of models, details, rules, overloaded servers, old
+/// tool calls and the triage of Noe itself. Most of it needs the cheap model.
+namespace journey
+
+/// Starts a thread without a project and returns its id.
+pub fn live_thread(mut b: Browser, w: World, prompt: str) -> str needs { Drive } fails { Fault } {
+    let model = w.model(.Claude)?
+    b.open("${w.origin}/?new=1")?
+    b.wait_for("the model is in the list", "[...document.querySelector('[data-c=\"composer.model\"]').options].some(o => o.value === 'claude/$model')")?
+    if b.value("composer.model")? != "claude/$model" { b.choose("composer.model", "claude/$model")? }
+    b.fill("composer.text", prompt)?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.read("location.pathname.split('/').pop()")?
+}
+
+/// Waits for the end of the turn on the open page.
+pub fn live_end(mut b: Browser) needs { Drive } fails { Fault } {
+    b.patience_ms = 120_000
+    b.wait_for("the model is done", "document.querySelector('#head').dataset.menu && !document.querySelector('[data-c=\"thread.stop\"]') && document.querySelector('#turns .it')")?
+    b.patience_ms = 15_000
+}
+
+pub fn row_word(mut b: Browser, thread: str, word: str) needs { Drive } fails { Fault } {
+    b.wait_for("the row of $thread says $word", "document.querySelector('#side-$thread .dot')?.title.startsWith(${std.json.encode(word)})")?
+}
+
+/// Both servers take work again.
+pub fn living_begin(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/fleet")?
+    for name in ["Work server", "Bot server"] {
+        if b.read("[...document.querySelectorAll('#fleet .card')].some(e => e.innerText.includes('$name') && e.innerText.includes('Resume')) ? 'yes' : ''")? == "yes" { b.pick("fleet.pause", name, .Any)? }
+    }
+    b.wait_for("both servers work", "!document.querySelector('#fleet').innerText.includes('Resume')")?
+}
+
+pub fn living_titles(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A model finds a title, and until then the message stands there")?
+    living_begin(mut b, w)?
+    let prompt = "Name three trees that lose their leaves in winter, with one short sentence for each. Use no tool."
+    let thread = live_thread(mut b, w, prompt)?
+    b.see("Name three trees that lose", "#head .title")?
+    row_word(mut b, thread, "Work")?
+    b.wait_for("the row counts how long it works", "document.querySelector('#side-$thread .row-time.busy')")?
+    live_end(mut b)?
+    b.patience_ms = 45_000
+    b.wait_for("a title of a few words", "(t => t && !t.startsWith('Name three trees') && t.length < 90)(document.querySelector('#head .title').textContent)")?
+    b.patience_ms = 15_000
+    b.proves("t3.threads.title.generate")
+
+    b.step("Look for a better title from the menu of the row")?
+    let first = b.read("document.querySelector('#head .title').textContent")?
+    b.fill("composer.text", "Forget the trees. From now on this is about baking rye bread. Which flour is needed? One sentence, no tool.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    live_end(mut b)?
+    b.right_click("side.thread", first)?
+    b.click_for("thread.retitle-here", .Text("Looking for a title"))?
+    b.wait_for("the row says it too", "document.querySelector('#side-$thread .retitling')")?
+    b.patience_ms = 60_000
+    b.wait_for("the head says what became of it", "['Renamed', 'The title stays as it is'].includes(document.querySelector('.title-said.over')?.textContent)")?
+    b.patience_ms = 15_000
+    b.wait_for("the title knows the whole conversation", "/rye|bread|flour|bak/i.test(document.querySelector('#head .title').textContent)")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "find a new title")?
+    b.wait_for("the palette has it", "[...document.querySelectorAll('#matches .item')].some(e => e.innerText.includes('Find a new title'))")?
+    b.press("Escape")?
+    b.proves("t3.threads.title.regenerate")
+}
+
+pub fn living_news(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Mark a finished answer as new, also while it is open")?
+    living_begin(mut b, w)?
+    let maple = live_thread(mut b, w, "Reply with only the word maple.")?
+    live_end(mut b)?
+    row_word(mut b, maple, "Idle")?
+    b.press("Control+Shift+u")?
+    row_word(mut b, maple, "New answer")?
+    b.click_for("panel.toggle", .Any)?
+    row_word(mut b, maple, "New answer")?
+    b.open("${w.origin}/asks")?
+    row_word(mut b, maple, "New answer")?
+    b.open("${w.origin}/t/$maple")?
+    row_word(mut b, maple, "Idle")?
+    b.open("${w.origin}/asks")?
+    let name = b.read("document.querySelector('#side-$maple .name').textContent")?
+    from_menu(mut b, name, "thread.unread", .Text("Marked as new."))?
+    from_menu(mut b, name, "thread.read", .Any)?
+    row_word(mut b, maple, "Idle")?
+    b.right_click("side.thread", "Card A")?
+    b.wait_for("a thread without an answer cannot be new", "document.querySelector('#context-menu [data-c=\"thread.unread\"]').getAttribute('aria-disabled') === 'true'")?
+    b.press("Escape")?
+    b.proves("old.threads.unread")
+
+    b.step("Act on several threads at once, and hear which of them could not")?
+    b.click_with("Control", "side.thread", name, .Any)?
+    b.click_with("Control", "side.thread", "Card A", .Any)?
+    b.right_click("side.thread", "Card A")?
+    b.click_for("threads.unread", .Text("Marked as new: 1 thread. 1 could not be"))?
+    row_word(mut b, maple, "New answer")?
+    b.proves("t3.threads.read.mark-unread")
+    b.open("${w.origin}/settings/list")?
+    b.click("list-groups.groups")?
+    b.click_for("list-groups.save", .Text("Settings saved."))?
+    for (control, words) in [("threads.pin", "Pinned: 2 threads."), ("threads.unpin", "Unpinned: 2 threads."), ("threads.archive", "Archived: 2 threads."), ("threads.settle", "Settled: 2 threads.")] {
+        b.click_with("Control", "side.thread", name, .Any)?
+        b.click_with("Control", "side.thread", "Card A", .Any)?
+        b.right_click("side.thread", "Card A")?
+        b.see("(2)", control)?
+        b.click_for(control, .Text(words.clone()))?
+        if control == "threads.archive" || control == "threads.settle" { b.click_for("toast.undo", .Text("Undone."))? }
+    }
+    b.click_with("Control", "side.thread", name, .Any)?
+    b.click_with("Control", "side.thread", "Card A", .Any)?
+    b.right_click("side.thread", "Card A")?
+    b.click_for("threads.snooze", .Text("Until you wake it"))?
+    b.click_for("snooze.own", .Text("Snooze 2 threads until"))?
+    b.click_for("snooze-own.save", .Text("Snoozed until tomorrow 09:00."))?
+    unfold(mut b, "Snoozed", "snoozed")?
+    b.click_with("Control", "side.thread", name, .Any)?
+    b.click_with("Control", "side.thread", "Card A", .Any)?
+    b.right_click("side.thread", "Card A")?
+    b.click_for("threads.wake", .Text("Awake: 2 threads."))?
+    b.click_with("Control", "side.thread", name, .Any)?
+    b.click_with("Control", "side.thread", "Card A", .Any)?
+    b.right_click("side.thread", "Card A")?
+    b.see("Add to group (2)", "#context-menu")?
+    b.see("Delete (2)…", "threads.delete")?
+    b.click_for("thread.group", .Text("New group…"))?
+    b.click_for("group.new", .Text("Name of a new group"))?
+    b.fill("group.name", "Pair")?
+    b.click_for("group.save", .Text("Pair"))?
+    b.click_with("Control", "side.thread", name, .Any)?
+    b.click_with("Control", "side.thread", "Card A", .Any)?
+    b.right_click("side.thread", "Card A")?
+    b.see("Move to group (2)", "#context-menu")?
+    b.click_for("threads.ungroup", .Gone("Pair"))?
+    b.click_with("Control", "side.thread", name, .Any)?
+    b.click_with("Control", "side.thread", "Card A", .Any)?
+    b.right_click("side.thread", "Card A")?
+    b.click_for("threads.settle", .Text("Settled: 2 threads."))?
+    unfold(mut b, "Settled", "settled")?
+    b.click_with("Control", "side.thread", name, .Any)?
+    b.click_with("Control", "side.thread", "Card A", .Any)?
+    b.right_click("side.thread", "Card A")?
+    b.click_for("threads.reopen", .Text("Open again: 2 threads."))?
+    b.click("list-groups.groups")?
+    b.click_for("list-groups.save", .Text("Settings saved."))?
+    b.proves("t3.threads.bulk.actions")
+
+    b.step("A message opens a settled thread again, and opening one reads it")?
+    from_menu(mut b, name, "thread.settle", .Text("Settled."))?
+    b.open("${w.origin}/t/$maple")?
+    b.fill("composer.text", "Reply with only the word birch.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("it is open at once", "document.querySelector('#side-$maple').dataset.part === 'active'")?
+    // Somebody looks at another thread meanwhile.
+    b.pick("side.thread", "Card C", .Page("/t/th_card_c"))?
+    b.patience_ms = 120_000
+    b.wait_for("a note says that the thread is done, also for a screen reader", "[...document.querySelectorAll('#toasts[role=status] .toast')].some(t => t.textContent.includes('is done'))")?
+    row_word(mut b, maple, "New answer")?
+    b.click_for("toast.open", .Page("/t/$maple"))?
+    b.open("${w.origin}/settings/reading")?
+    b.click("reading.nonotes")?
+    b.open("${w.origin}/t/$maple")?
+    b.fill("composer.text", "Reply with only the word larch.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.pick("side.thread", "Card C", .Page("/t/th_card_c"))?
+    row_word(mut b, maple, "New answer")?
+    b.wait_for("without a note", "!document.querySelector('#toasts .toast')")?
+    b.open("${w.origin}/settings/reading")?
+    b.click("reading.nonotes")?
+    b.proves("t3.threads.activity.background-announce")
+    b.patience_ms = 15_000
+    b.open("${w.origin}/t/$maple")?
+    row_word(mut b, maple, "Idle")?
+    b.fill("composer.text", "Reply with only the word aspen.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("aspen", "#turns .it .md")?
+    live_end(mut b)?
+    b.click_for("side.asks", .Page("/asks"))?
+    row_word(mut b, maple, "Idle")?
+    b.proves("t3.threads.settle.reactivate")
+    b.proves("t3.threads.read.mark-read")
+}
+
+pub fn living_wake(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A snoozed thread comes back at its time, and says so until somebody looks")?
+    living_begin(mut b, w)?
+    b.open("${w.origin}/asks")?
+    let _ = b.read("fetch('/threads/snooze?until=' + (Date.now() + 5000), { method: 'POST', body: new URLSearchParams({ thread: 'th_card_c' }) }).then(r => r.text())")?
+    b.wait_for("it sleeps", "document.querySelector('#side-th_card_c')?.dataset.part !== 'active'")?
+    b.wait_for("it is back", "document.querySelector('#side-th_card_c')?.dataset.part === 'active' && document.querySelector('#side-th_card_c .row-time').textContent === 'woke'")?
+    row_word(mut b, "th_card_c", "Woke from snooze")?
+    b.look("sidebar-woke")?
+    from_menu(mut b, "Card C", "thread.fresh-off", .Any)?
+    row_word(mut b, "th_card_c", "Idle")?
+    let _ = b.read("fetch('/threads/snooze?until=' + (Date.now() + 3000), { method: 'POST', body: new URLSearchParams({ thread: 'th_card_c' }) }).then(r => r.text())")?
+    b.wait_for("it is back again", "document.querySelector('#side-th_card_c .row-time')?.textContent === 'woke'")?
+    b.pick("side.thread", "Card C", .Page("/t/th_card_c"))?
+    row_word(mut b, "th_card_c", "Idle")?
+
+    b.step("A message wakes it, its own answer does not, and a question does")?
+    let birch = live_thread(mut b, w, "Run the shell command: sleep 6. Then reply with only the word birch.")?
+    b.see("Working", "#head")?
+    let name = b.read("document.querySelector('#side-$birch .name').textContent")?
+    from_menu(mut b, name, "thread.snooze", .Text("Until you wake it"))?
+    b.click_for("snooze.always", .Text("Snoozed until you wake it"))?
+    b.open("${w.origin}/t/$birch")?
+    b.patience_ms = 120_000
+    b.see("birch", "#turns .it .md")?
+    live_end(mut b)?
+    b.see("Snoozed until you wake it", "#stand")?
+    b.fill("composer.text", "Call the tool ask_user of the server noe once, with the question `Which lamp is out?`. Then end your turn.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.gone("Snoozed until you wake it", "#stand")?
+    let _ = b.read("fetch('/threads/snooze', { method: 'POST', body: new URLSearchParams({ thread: '$birch' }) }).then(r => r.text())")?
+    b.open("${w.origin}/asks")?
+    b.patience_ms = 120_000
+    b.see("Which lamp is out?")?
+    b.patience_ms = 15_000
+    b.wait_for("the question woke it", "document.querySelector('#side-$birch')?.dataset.part === 'active'")?
+    row_word(mut b, birch, "Needs you")?
+    b.right_click("side.thread", b.read("document.querySelector('#side-$birch .name').textContent")?)?
+    b.wait_for("whoever waits for a person cannot sleep", "(l => l.getAttribute('aria-disabled') === 'true' && l.title.includes('waits for you'))(document.querySelector('#context-menu [data-c=\"thread.snooze\"]'))")?
+    b.press("Escape")?
+    b.proves("t3.threads.snooze.until")
+    b.proves("old.threads.snooze")
+
+    b.step("A failure wakes a snoozed thread")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Broken")?
+    b.fill("project.url", "${w.folder}/there-is-nothing")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.fill("composer.text", "Say yes")?
+    // The server has to try the address first, and that takes a moment.
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let broken = b.read("location.pathname.split('/').pop()")?
+    let _ = b.read("fetch('/threads/snooze', { method: 'POST', body: new URLSearchParams({ thread: '$broken' }) }).then(r => r.text())")?
+    b.open("${w.origin}/asks")?
+    b.patience_ms = 60_000
+    b.wait_for("it is awake, and failed", "document.querySelector('#side-$broken')?.dataset.part === 'active' && ['Failed', 'Woke from snooze'].includes(document.querySelector('#side-$broken .dot').title)")?
+    b.patience_ms = 15_000
+    b.open("${w.origin}/t/$broken")?
+    b.wait_for("after opening, the failure is only a word", "document.querySelector('#side-$broken .dot').matches('.idle') && document.querySelector('#side-$broken .dot').title === 'Failed'")?
+    b.proves("t3.threads.snooze.wake")
+}

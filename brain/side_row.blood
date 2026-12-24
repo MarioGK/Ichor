@@ -48,7 +48,7 @@ pub fn World.row_line(w: World, mut h: http.HtmlBuf, items: Vec<str>, t: Thread,
 pub fn World.row_item(w: World, mut h: http.HtmlBuf, item: str, t: Thread, s: Status, part: str) needs { std.sys.Clock } {
     match item {
         "title" => {
-            kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], t.title)
+            if w.seen.contains("retitle:${t.id}") { kit.elem(mut h, "span", [("class", "name retitling")], "Looking for a title") } else { kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], t.title) }
             w.shell_mark(mut h, t.id)
             let heavy = w.weighs(t)
             if !heavy.is_empty() {

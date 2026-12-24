@@ -121,6 +121,8 @@ pub struct Turn {
     pub site: str = "",
     /// The skills that apply to it.
     pub skills: Vec<SkillRef> = [],
+    /// Facts from the brain for a thread that looks into a problem of Noe. Empty for every other one. See `triage.blood`.
+    pub triage: str = "",
     /// What it may do without asking, whether it only plans, and what a person allowed for good. See `requests.blood`.
     pub mode: Mode = Mode.Full,
     pub plan: bool = false,
@@ -444,6 +446,7 @@ pub struct Load {
     /// Percentage of time some task stalled over the last ten seconds. Empty when the OS doesn't report it.
     pub cpu_pressure: str = "", pub memory_pressure: str = "", pub io_pressure: str = "",
 }
+
 
 /// How much of a plan is used up, as the program of the provider says it without calling a model.
 @derive(std.Json, std.Eq)

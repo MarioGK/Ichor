@@ -335,6 +335,7 @@ pub fn World.launch_thread(mut w: World, by: Thread, o: LaunchOrder) -> Result<s
     if !o.effort.is_empty() && w.fit_effort(by.workspace, model_key(provider, model), o.effort).is_empty() { return .Err("This model does not take that effort.") }
     let id = w.create_thread(NewThread { title: short(one_line(o.title.trim()), 80), workspace: by.workspace.clone(), project, provider: .Some(provider), profile: w.inherit_account(by.id, o.model), model, effort: o.effort.trim().clone(), mode, plan, folder, host })
     if !branch.is_empty() { let _ = w.threads.edit(id, { mut t => t.branch = branch.clone() }) }
+    w.group_with(by.id, id)
     if !o.base.trim().is_empty() { w.set_pref(.Thread(id.clone()), "start.base", o.base.trim()) }
     let _ = w.tell_about(by.id, id)
     let task = if o.pull_request == 0 { o.task.trim().clone() } else { "Review pull request #${o.pull_request}. Get it with `git fetch origin pull/${o.pull_request}/head` and look at `FETCH_HEAD`.\n\n${o.task.trim()}" }

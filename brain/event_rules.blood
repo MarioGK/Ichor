@@ -28,6 +28,11 @@ pub struct Rule {
     pub label: str = "",
     pub text: str = "",
     pub result: str = "",
+    // For events inside of Noe: only these, and work of agents and subagents too.
+    pub of_project: str = "",
+    pub of_thread: str = "",
+    pub of_mission: str = "",
+    pub agents: bool = false,
     /// `members`, `named` or `anybody`. The people in `names` are allowed in each case.
     pub who: str = "members",
     pub names: Vec<str> = [],
@@ -70,7 +75,7 @@ pub fn is_failure(result: str) -> bool {
 
 /// Whether the event is one that the rule waits for. Who did it is another question.
 priv fn rule_fits(r: Rule, k: Hook, e: HookEvent) -> bool {
-    if r.approval || r.paused || r.workspace != k.workspace || r.event != e.name { return false }
+    if r.approval || r.paused || r.workspace != k.workspace || r.event != e.name || !inside_fits(r, e) { return false }
     if !r.hook.is_empty() && r.hook != k.id { return false }
     if !fits_name(r.repo, e.repo) { return false }
     if !r.branch.is_empty() && !fits_name(r.branch, e.branch) && !fits_name(r.branch, e.base) { return false }
@@ -84,6 +89,8 @@ priv fn rule_fits(r: Rule, k: Hook, e: HookEvent) -> bool {
     if r.result.is_empty() || r.result == e.result { return true }
     r.result == "failure" && is_failure(e.result)
 }
+
+pub fn rule_wants(r: Rule, k: Hook, e: HookEvent) -> bool { rule_fits(r, k, e) }
 
 /// Whether this author may start work with the rule.
 priv fn rule_allows(r: Rule, e: HookEvent) -> bool {
@@ -242,6 +249,8 @@ priv fn World.fire_rule(mut w: World, rule: Rule, b: Bunch) -> HookOutcome needs
     // The name of a branch comes from outside, so it stays out of the title.
     let about = b.subject.split("@").get_cloned(0) ?? ""
     if w.hooks.find(b.subject) is .Some(k) { about = k.name.clone() }
+    if w.threads.find(b.subject) is .Some(t) { about = t.title.clone() }
+    if w.missions.find(b.subject) is .Some(m) { about = m.title.clone() }
     let title = "${r.name}: $about"
     match r.action {
         "wake" => {
@@ -319,6 +328,10 @@ pub fn World.rule_when(w: World, r: Rule) -> str {
     if !r.label.is_empty() { s.push(", label ${r.label}") }
     if !r.text.is_empty() { s.push(", with the text \"${r.text}\"") }
     if !r.result.is_empty() { s.push(", result ${r.result}") }
+    if w.projects.find(r.of_project) is .Some(p) { s.push(", in ${p.name}") }
+    if w.threads.find(r.of_thread) is .Some(t) { s.push(", only ${t.title}") }
+    if w.missions.find(r.of_mission) is .Some(m) { s.push(", only ${m.title}") }
+    if is_inside_event(r.event) { return "$s${if r.agents { ", also agents" } else { "" }}." }
     if w.hooks.find(r.hook) is .Some(k) { s.push(", from ${k.name}") }
     s.push(match r.who {
         "anybody" => ". Anybody can start it."
@@ -347,7 +360,7 @@ pub fn World.rule_then(w: World, r: Rule) -> str {
 @kit.Args(tool: "create_rule", about: "Makes a rule: when an event such as a GitHub issue, a failed check or a webhook arrives, Noe writes to you, starts one of your routines or starts a mission. Nothing runs until then. Only people of the repository can start it.")
 pub struct CreateRule {
     @kit.Args(about: "A short name", required: true) pub name: str = "",
-    @kit.Args(about: "What has to happen", choices: "issue.opened|issue.labeled|issue.closed|comment.written|pull_request.opened|pull_request.updated|pull_request.labeled|pull_request.merged|pull_request.closed|review.given|push|workflow.finished|check.finished|webhook", required: true) pub event: str = "",
+    @kit.Args(about: "What has to happen", choices: "issue.opened|issue.labeled|issue.closed|comment.written|pull_request.opened|pull_request.updated|pull_request.labeled|pull_request.merged|pull_request.closed|review.given|push|workflow.finished|check.finished|webhook|thread.done|thread.asks|thread.answered|thread.pull|mission.started|mission.asks|mission.ended", required: true) pub event: str = "",
     @kit.Args(about: "What to do with the event. You do not remember this conversation then, so say all of it.") pub instructions: str = "",
     @kit.Args(about: "What it starts: a message to you, a mission that you lead, one of your routines, or only wake what waits for the rule", choices: "message|mission|routine|wake") pub start: str = "",
     @kit.Args(about: "Id of the routine, when it starts one") pub routine: str = "",
@@ -515,6 +528,7 @@ pub fn World.newest_deliveries(w: World, workspace: str, most: u64) -> Vec<Deliv
     let own: Set<str> = Set.new()
     w.hooks.rows.for_each({ id, k => if k.workspace == workspace { let _ = own.insert(id.clone()) } })
     let found: Vec<(u64, str)> = []
+    let _ = own.insert(inside_hook(workspace))
     w.deliveries.rows.for_each({ id, d => if own.contains(d.hook) { found.push((d.at, id.clone())) } })
     found.sort_by({ a, b => b.0.cmp(a.0) })
     found.truncate(most)

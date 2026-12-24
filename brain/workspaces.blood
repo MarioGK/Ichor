@@ -149,6 +149,7 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
     match kind {
         "linked" => return match w.links.find(split_part(rest).0) { .Some(l) => .Some(l.workspace.clone()), .None => .None }
         "noes" => return .Some(workspace_id(rest))
+        "details" => w.workspace_of_thread(id)
         "sidelist" | "archive" | "welcome" | "import" | "simulators" => .Some(workspace_id(id))
         // These name the workspace itself.
         "endpoints" => .Some(workspace_id(id))
@@ -271,6 +272,7 @@ pub fn World.may_hear(w: World, user: str, topic: str) -> bool {
         "screen" | "mine" | "browse" | "reach" => return id == sha256(user)
         "devices" | "look" | "notice" | "sessions" | "keys" | "keylist" | "joins" => return id == person_key(user)
         "orders" => return false
+        "details" => if split_part(rest).1 != person_key(user) { return false }
         "sidelist" => if !(match w.side_session(split_part(rest).1) { .Some(s) => s.user == user, .None => false }) { return false }
         "fleet" | "host" | "providers" | "registry" | "updates" => return true
         "providerone" => return w.in_all(user)

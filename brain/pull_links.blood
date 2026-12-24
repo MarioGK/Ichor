@@ -248,6 +248,7 @@ pub fn World.watch_heard(mut w: World, link: str, x: PullNow) needs { Change } {
     let _ = w.pull_links.edit(link, { mut y => y.watch = news.next.clone() })
     w.touch_links(l.thread)
     if news.lines.is_empty() && news.over.is_empty() { return }
+    w.milestone("thread.pull", l.thread, if news.over.is_empty() { "news" } else { "over" }, watch_text(l.at, l.url, news), "")
     w.say(l.thread, .Noe, "", watch_text(l.at, l.url, news), [])
 }
 

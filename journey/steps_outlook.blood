@@ -1,0 +1,413 @@
+/// Organizing threads: the tools of models for the lists, the tab Details, rules about what happens inside of Noe, what
+/// settling frees, overloaded servers, old tool calls and the triage of Noe itself.
+namespace journey
+
+pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A model organizes other threads and its own")?
+    living_begin(mut b, w)?
+    let prompt = "Call the tool organize_thread of the server noe five times, one after the other: action pin with thread th_card_b; action snooze with thread th_harbor_9 and until 4070941200000; action archive with thread th_orchard_2; action settle with thread th_harbor_6; and at last action settle without a thread. Then reply only with the word ORDERLY."
+    let own = live_thread(mut b, w, prompt)?
+    b.patience_ms = 150_000
+    b.see("ORDERLY", "#turns .it .md")?
+    live_end(mut b)?
+    b.wait_for("its own conversation settles at the end of the turn", "document.querySelector('#head').dataset.part === 'settled'")?
+    b.wait_for("the other one is pinned", "document.querySelector('#side-th_card_b')?.dataset.part === 'pinned'")?
+    unfold(mut b, "Snoozed", "snoozed")?
+    b.wait_for("the next one sleeps", "document.querySelector('#side-th_harbor_9')?.dataset.part === 'snoozed'")?
+    unfold(mut b, "Settled", "settled")?
+    b.wait_for("one is settled", "document.querySelector('#side-th_harbor_6')?.dataset.part === 'settled'")?
+    b.open("${w.origin}/settings/archive")?
+    b.see("Orchard work 2", "archive.open")?
+    b.open("${w.origin}/t/$own")?
+    b.fill("composer.text", "Call the tool organize_thread of the server noe five times: action unpin with thread th_card_b; action wake with thread th_harbor_9; action restore with thread th_orchard_2; action reopen with thread th_harbor_6; action unread with thread th_card_b, which is refused. Then call the tool update_thread of the server noe two times: with thread th_card_b and title \"Card of the model\"; and with regenerate_title true and without a thread. Then reply only with the word UNDONE.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("UNDONE", "#turns .it .md")?
+    b.patience_ms = 60_000
+    b.see("Card of the model", "side.thread")?
+    b.wait_for("all of them are open again", "['th_card_b', 'th_harbor_9', 'th_orchard_2', 'th_harbor_6'].every(id => document.querySelector('#side-' + id)?.dataset.part === 'active')")?
+    b.wait_for("its own title was looked for", "document.querySelector('.title-said')")?
+    b.patience_ms = 15_000
+    b.proves("t3.threads.settle.agent-tool")
+    b.proves("t3.threads.title.agent-tool")
+    let _ = b.read("fetch('/t/th_card_b/rename', { method: 'POST', body: new URLSearchParams({ title: 'Card B' }) }).then(r => r.text())")?
+
+    b.step("A model puts threads into a group")?
+    b.open("${w.origin}/settings/list")?
+    b.click("list-groups.groups")?
+    b.click_for("list-groups.save", .Text("Settings saved."))?
+    b.open("${w.origin}/t/$own")?
+    b.fill("composer.text", "Call the tool group_thread of the server noe four times: action group with thread th_card_b, group \"Lanterns\" and icon star/orange; action group with thread th_card_c and group Lanterns; action rename with group Lanterns and name \"Bright lanterns\"; action ungroup with thread th_card_c. Then call it with the action list, and reply only with the name of the group that you see.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = 150_000
+    b.see("Bright lanterns", "side.group")?
+    b.see("Bright lanterns", "#turns .it .md")?
+    b.wait_for("one thread, with the picture and the color", "document.querySelector('.side-heading svg.h-orange') && document.querySelectorAll('.side-group .side-line[data-thread]').length === 1")?
+    live_end(mut b)?
+    b.proves("t3.threads.group.agent-tool")
+    b.fill("composer.text", "Call the tool launch_threads of the server noe with one thread: the title \"Second lantern\" and the task \"Reply with only the word lit.\". Then reply only with the word STARTED.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = 150_000
+    b.see("Second lantern", "side.thread")?
+    b.wait_for("both are in a new group", "(g => g && g.querySelectorAll('.side-line[data-thread]').length === 2)(document.querySelector('#side-$own')?.closest('.side-group'))")?
+    live_end(mut b)?
+    b.proves("t3.threads.group.automatic")
+    b.open("${w.origin}/settings/list")?
+    b.click("list-groups.groups")?
+    b.click_for("list-groups.save", .Text("Settings saved."))?
+}
+
+pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("The details of a thread in the right panel")?
+    living_begin(mut b, w)?
+    b.open("${w.origin}/p")?
+    let repo = "${w.folder}/boatyard"
+    keeping_repo(w, repo)?
+    b.fill("project.name", "Boatyard")?
+    b.fill("project.url", repo)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let boat = keeping_project(w, "Boatyard")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let t = old_thread("sail", "Sail plan", boat, 60_000)
+    t.host = "ho_workers"
+    t.branch = "noe/th_sail"
+    t.context = 50_000
+    t.context_limit = 200_000
+    let child = old_thread("sail_fork", "Sail plan of the bot", boat, 50_000)
+    child.parent = "th_sail"
+    w.write_threads([t, child])?
+    let actions: Vec<brain.Action> = [
+        brain.Action { id: "ac_dev", project: boat.clone(), name: "Dev", command: "exec python3 -m http.server 8734 --bind 127.0.0.1" }
+        brain.Action { id: "ac_clean", project: boat.clone(), name: "Clean", command: "echo clean >> ../../cleaned.txt", settle: true }
+        brain.Action { id: "ac_watch", project: boat.clone(), name: "Watch", command: "sleep 4321", stop: true }
+    ]
+    w.write_rows(actions)?
+    let routines: Vec<brain.Routine> = [brain.Routine { id: "ro_sail", name: "Look at the sail", instructions: "Write one line.", thread: "th_sail", same_thread: true, paused: true, created: brain.now() }]
+    w.write_rows(routines)?
+    w.start_brain()?
+    b.open("${w.origin}/t/th_sail")?
+    b.press("Control+Shift+b")?
+    b.see("Work server", "#details")?
+    let wanted: [(str, str); 7] = [("environment", "connected"), ("workspace", "trees/th_sail"), ("branch", "noe/th_sail"), ("repositories", "boatyard"), ("automations", "Look at the sail"), ("lineage", "Sail plan of the bot"), ("scripts", "Dev")]
+    for (item, words) in wanted { b.see(words, "[data-detail=$item]")? }
+    b.gone("Memory of the model", "#details")?
+    b.look("sidebar-details")?
+    b.click_for("details.branch", .Text("Copied."))?
+    b.click_for("details.thread", .Page("/t/th_sail_fork"))?
+    b.see("Sail plan", "[data-detail=lineage]")?
+    b.open("${w.origin}/t/th_sail?panel=details")?
+    b.click_for("details.routine", .Page("/routines/ro_sail"))?
+    b.open("${w.origin}/t/th_sail?panel=details")?
+    b.click_for("details.files", .Page("panel=files"))?
+    b.see("keel.md", "files.open")?
+    b.open("${w.origin}/t/th_sail?panel=details")?
+    b.click_for("details.changes", .Page("panel=changes"))?
+    b.open("${w.origin}/t/th_sail?panel=details")?
+    b.click_for("details.server", .Page("/settings/servers"))?
+
+    b.step("A program with a port, from the details")?
+    b.open("${w.origin}/t/th_sail?panel=details")?
+    b.pick("details.action", "Dev", .Any)?
+    b.patience_ms = 60_000
+    b.open("${w.origin}/t/th_sail?panel=details")?
+    b.see(":8734", "[data-detail=servers]")?
+    b.patience_ms = 15_000
+    b.look("sidebar-details-port")?
+    b.pick("details.port", ":8734", .Any)?
+    b.open("${w.origin}/t/th_sail?panel=details")?
+    b.see(":8734", "[data-detail=servers]")?
+    b.click_and_answer("details.port-stop", true, .Any)?
+    b.patience_ms = 40_000
+    b.wait_for("the program is gone", "!document.querySelector('[data-detail=servers]')")?
+    b.patience_ms = 15_000
+    b.proves("t3.threads.details.dev-servers")
+
+    b.step("Choose the items of the details and their order")?
+    b.right_click("details.branch")?
+    b.look("sidebar-details-menu")?
+    b.pick("details.item", "Memory of the model", .Any)?
+    b.see("25% used", "[data-detail=context]")?
+    b.pick("details.item", "Load of the server", .Any)?
+    b.see("Processors", "[data-detail=machineLoad]")?
+    b.pick("details.item", "Server", .Any)?
+    b.wait_for("the server is hidden", "!document.querySelector('[data-detail=environment]')")?
+    b.click_for("details.order", .Page("/settings/list"))?
+    b.drag_to(("#details-editor [data-line=top] .row-token", "Related threads"), ("#details-editor [data-line=top] .row-token", "Folder"), 0.5)?
+    b.wait_for("sixteen items on two shelves", "document.querySelectorAll('#details-editor .row-token').length === 16")?
+    b.wait_for("move one to the top with the keys", "([...document.querySelectorAll('#details-editor .row-token')].find(e => e.textContent === 'Related threads').focus(), true)")?
+    for _ in 0..15 { b.press("ArrowLeft")? }
+    b.open("${w.origin}/t/th_sail?panel=details")?
+    b.wait_for("it is the first one", "document.querySelector('#details .detail').dataset.detail === 'lineage'")?
+    b.click_for("details.choose", .Text("Details of a thread"))?
+    b.click_for("details.reset", .Text("connected"))?
+    b.wait_for("the usual order", "document.querySelector('#details .detail').dataset.detail === 'environment'")?
+    b.proves("t3.threads.details.customize")
+
+    b.step("Settling frees what a thread holds")?
+    b.open("${w.origin}/t/th_sail?panel=details")?
+    b.pick("details.action", "Watch", .Any)?
+    b.open("${w.origin}/t/th_sail?panel=terminal")?
+    open_terminal(mut b)?
+    shell_run(mut b, "echo idle-now")?
+    shell_says(mut b, "idle-now")?
+    from_menu(mut b, "Sail plan of the bot", "thread.settle", .Text("Settled."))?
+    b.open("${w.origin}/t/th_sail?panel=terminal")?
+    from_menu(mut b, "Sail plan", "thread.settle", .Text("Settled."))?
+    b.open("${w.origin}/t/th_sail?panel=terminal")?
+    b.patience_ms = 60_000
+    b.wait_for("its terminals are closed, also the one that ran something", "!document.querySelector('#panel .console')")?
+    let tree = keeping_tree(w, "th_sail")?
+    let cleaned = "${std.path.parent(std.path.parent(tree) ?? "") ?? ""}/cleaned.txt"
+    let end = ticks() + b.patience_ms
+    while (std.sys.Fs.read_text(cleaned) ?? "").trim() != "clean" {
+        if ticks() > end { fail Fault.Wrong("The command of the settled thread did not run once: \"${std.sys.Fs.read_text(cleaned) ?? "nothing"}\"") }
+        nap(300)
+    }
+    b.patience_ms = 15_000
+    b.proves("t3.threads.settle.cleanup")
+}
+
+pub fn outlook_family(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("The family of a thread, and the list of what its model wants to do")?
+    living_begin(mut b, w)?
+    let model = w.model(.Claude)?
+    let own = live_thread(mut b, w, "First write a to-do list with your own tool for it: three entries, \"Wash the brushes\", \"Mix the green\" and \"Paint the door\". Mark the first one as completed and the second one as in progress. Then call the tool delegate_task of the server noe once, with the title \"Pick a green\", the model claude/$model and the task \"Reply with only the word moss.\". Then reply only with the word PLANNED.")?
+    b.patience_ms = 150_000
+    b.see("PLANNED", "#turns .it .md")?
+    b.open("${w.origin}/t/$own?panel=details")?
+    b.see("Pick a green", "[data-detail=lineage]")?
+    b.wait_for("when it is done it is among the former ones", "document.querySelector('[data-c=\"details.former\"]')?.textContent === '1 former agent'")?
+    b.patience_ms = 15_000
+    b.click("details.former")?
+    b.pick("details.thread", "Pick a green", .Page("/t/th_"))?
+    b.see("works for", "[data-detail=lineage]")?
+    b.pick("details.thread", "works for", .Page("/t/$own"))?
+    b.click_for("thread.menu", .Text("Fork from here"))?
+    b.click_for("thread.fork", .Text("(fork)"))?
+    b.see("forked from", "[data-detail=lineage]")?
+    b.proves("t3.threads.details.lineage")
+    b.open("${w.origin}/t/$own?panel=details")?
+    b.click_for("details.choose", .Text("Details of a thread"))?
+    b.pick("details.item", "To-do list", .Any)?
+    b.press("Escape")?
+    b.see("Mix the green", "details.todo")?
+    b.see("of 3 done", "details.todo")?
+    b.click("details.todo")?
+    b.see("Paint the door", "[data-detail=tasks] .todo-open")?
+    b.look("sidebar-details-todo")?
+    b.proves("t3.threads.details.tasks")
+}
+
+pub fn outlook_rules(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Rules about what happens inside of Noe")?
+    living_begin(mut b, w)?
+    let model = w.model(.Claude)?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let routines: Vec<brain.Routine> = [brain.Routine { id: "ro_echo", name: "Echo", instructions: "Reply with only the word echo.", model: "claude/$model", created: brain.now() }]
+    w.write_rows(routines)?
+    w.start_brain()?
+    for (name, only) in [("When the card is done", "Card D"), ("When another one is done", "Card A")] {
+        b.open("${w.origin}/settings/events/rule/new")?
+        b.fill("rule.name", name)?
+        b.choose("rule.event", "thread.done")?
+        b.wait_for("the fields of a webhook are gone", "!document.querySelector('#form-rule [name=repo]').getClientRects().length && !document.querySelector('#form-rule [name=hook]').getClientRects().length")?
+        if only == "Card D" { b.look("sidebar-rule")? }
+        b.choose("rule.of_thread", only)?
+        b.fill("rule.result", "finished")?
+        b.choose("rule.action", "routine")?
+        b.choose("rule.routine", "Echo")?
+        b.click_for("rule.save", .Page("/settings/events"))?
+        b.see(name)?
+    }
+    b.open("${w.origin}/t/th_card_d")?
+    if b.value("composer.model")? != "claude/$model" { b.choose("composer.model", "claude/$model")? }
+    b.fill("composer.text", "Reply with only the word cedar.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = 120_000
+    b.see("cedar", "#turns .it .md")?
+    b.open("${w.origin}/settings/events")?
+    b.see("A thread is done: Card D", "#eventlog")?
+    b.see("When the card is done: Started Echo", "#eventlog")?
+    b.gone("When another one is done: Started", "#eventlog")?
+    b.look("sidebar-rule-log")?
+    b.click_for("events.started", .Page("/t/th_"))?
+    b.see("echo", "#turns .it .md")?
+    b.patience_ms = 15_000
+
+    b.step("A thread that asks, its answer, and a mission are events too")?
+    let rules = [("thread.asks", "Somebody is asked"), ("thread.answered", "Somebody answered"), ("mission.started", "A mission begins now"), ("mission.ended", "A mission is over")]
+    for (event, name) in rules {
+        b.open("${w.origin}/settings/events/rule/new")?
+        b.fill("rule.name", name)?
+        b.choose("rule.event", event)?
+        b.choose("rule.action", "wake")?
+        b.click_for("rule.save", .Page("/settings/events"))?
+    }
+    let asker = live_thread(mut b, w, "Call the tool ask_user of the server noe once, with the question `Which rope is loose?`. Then end your turn.")?
+    b.patience_ms = 120_000
+    b.see("Which rope is loose?", "#asks")?
+    b.patience_ms = 15_000
+    b.fill("asks.text", "The left one. Reply with only the word knot.")?
+    b.click_for("asks.send", .Gone("Which rope is loose?"))?
+    open_missions(mut b)?
+    b.fill("missions.goal", "Tidy the rope locker")?
+    b.click_for("missions.start", .Page("/m/mi_"))?
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_and_answer("mission.stop", true, .Text("Given up"))?
+    b.open("${w.origin}/settings/events")?
+    for (_, name) in rules { b.see(name, "#eventlog")? }
+    for (_, name) in rules { b.pick("events.open-rule", name, .Page("/rule/"))?; b.open("${w.origin}/settings/events")? }
+    b.proves("t3.threads.milestones.events")
+    b.open("${w.origin}/t/$asker")?
+}
+
+pub fn outlook_pressure(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A server without strength names the threads that use it, and one can be moved or stopped")?
+    living_begin(mut b, w)?
+    let model = w.model(.Claude)?
+    b.open("${w.origin}/?new=1")?
+    b.choose("composer.model", "claude/$model")?
+    b.choose("composer.host", "Work server")?
+    b.fill("composer.text", "Run exactly this shell command once, in the foreground, and wait for it: timeout 100 sh -c 'while :; do :; done'")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let busy = b.read("location.pathname.split('/').pop()")?
+    b.patience_ms = 90_000
+    b.see("timeout 100", "#turns")?
+    b.open("${w.origin}/fleet/ho_workers")?
+    b.fill("host-set.cpu", "1")?
+    b.click_for("host-set.save", .Text("Work server is overloaded"))?
+    let _ = b.wait_for("the thread is named", "(noe.menu('/menu/h/ho_workers', { x: 200, y: 200 }), new Promise(r => setTimeout(() => r(!!document.querySelector('#context-menu [data-c=\"strain.thread\"]')), 1500)))")?
+    b.look("sidebar-pressure")?
+    b.click_for("strain.thread", .Text("Force stop"))?
+    b.click_for("strain.move", .Page("/t/$busy?move=1"))?
+    b.open("${w.origin}/t/$busy")?
+    b.click_for("side.strain", .Text("Hide for 1 hour"))?
+    b.click_for("strain.thread", .Text("Force stop"))?
+    b.click_and_answer("strain.kill", true, .Any)?
+    b.wait_for("its work is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.patience_ms = 15_000
+
+    b.step("Put the sign away until it is over, for an hour or until tomorrow")?
+    b.click_for("side.strain", .Text("Hide until it is over"))?
+    b.see("Hide until tomorrow", "#context-menu")?
+    b.click_for("strain.hide-hour", .Gone("Work server is overloaded"))?
+    b.open("${w.origin}/t")?
+    b.wait_for("also after loading the page", "document.querySelector('#side-list') && !document.querySelector('[data-c=\"side.strain\"]')")?
+    b.open("${w.origin}/fleet/ho_workers")?
+    b.fill("host-set.cpu", "0")?
+    b.click_for("host-set.save", .Any)?
+    b.proves("t3.threads.sidebar.host-pressure")
+}
+
+pub fn outlook_places(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Drop a file from the computer on a row")?
+    living_begin(mut b, w)?
+    b.open("${w.origin}/asks")?
+    let file = "${w.folder}/tide-table.txt"
+    std.sys.write_text(file, "High water at six\n") catch { e => fail Fault.Wrong("cannot write: $e") }
+    b.drop_files(side_row("Ferry log"), [file])?
+    b.wait_for("the thread opens", "location.pathname === '/t/th_ferry'")?
+    b.see("tide-table.txt", "#composer")?
+    b.look("sidebar-dropped")?
+    b.proves("t3.threads.sidebar.drop-files")
+
+    b.step("Where a thread opens")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let items: Vec<brain.Item> = []
+    for i in 1..=30 {
+        items.push(brain.Item { id: "it_long_${i}a", thread: "th_long", turn: "tu_long_$i", n: i * 2 - 1, author: .Person, kind: .Text, text: "Question $i", at: brain.now() - 3_600_000 })
+        items.push(brain.Item { id: "it_long_${i}b", thread: "th_long", turn: "tu_long_$i", n: i * 2, author: .Model, kind: .Text, text: std.text.join([std.text.join(["Answer $i"], ""), "One line.", "One more line.", "And the last line."], "\n\n"), at: brain.now() - 3_600_000 })
+    }
+    // The last answer is longer than the window.
+    let long: Vec<str> = []
+    for i in 0..60 { long.push("Line $i of the last answer.") }
+    items[items.len() - 1].text = std.text.join(long, "\n\n")
+    w.write_threads([old_thread("long", "Long talk", "", 3_600_000)])?
+    w.write_rows(items)?
+    w.start_brain()?
+    b.open("${w.origin}/t/th_long")?
+    let end = "(s => s.scrollHeight - s.scrollTop - s.clientHeight < 80)(document.querySelector('#scroll'))"
+    b.wait_for("at the end", end)?
+    b.wait_for("scroll up to read", "(document.querySelector('#scroll').scrollTop = 900, true)")?
+    b.click_for("side.asks", .Page("/asks"))?
+    b.pick("side.thread", "Long talk", .Page("/t/th_long"))?
+    b.wait_for("where it was left", "Math.abs(document.querySelector('#scroll').scrollTop - 900) < 60")?
+    b.open("${w.origin}/settings/threads")?
+    b.choose("chat.begin", "mine")?
+    b.wait_for("this browser has not read it yet", "(localStorage.removeItem('noe-read'), true)")?
+    b.open("${w.origin}/t/th_long")?
+    b.wait_for("at the last message of the person", "(m => { const r = m.getBoundingClientRect(); return m.innerText.includes('Question 30') && r.top >= 0 && r.top < 300 })([...document.querySelectorAll('#turns .mine')].at(-1))")?
+    b.open("${w.origin}/settings/threads")?
+    b.choose("chat.begin", "place")?
+    b.proves("t3.threads.read.open-position")
+
+    b.step("Home begins where somebody worked last, and helps when there is no project")?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "Orchard", .Page("/p/pr_"))?
+    b.fill("composer.text", "Say yes")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    if b.sees("Stop", "#head")? { b.click_for("thread.stop", .Gone("Stop"))? }
+    b.open(w.origin)?
+    b.wait_for("Home has the last project", "document.querySelector('[data-c=\"composer.project\"]').selectedOptions[0].text === 'Orchard'")?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspaces.new", .Text("Create workspace"))?
+    b.fill("workspace-new.name", "Empty shed")?
+    b.click_for("workspace-new.save", .Page("/settings/accounts"))?
+    b.see("Empty shed", "side.workspace")?
+    b.open(w.origin)?
+    b.see("What should we work on?")?
+    b.look("sidebar-first-home")?
+    b.click("home.no-project")?
+    b.wait_for("the field waits for words", "document.activeElement.closest('#composer')")?
+    b.click_for("home.add-project", .Page("/p"))?
+    b.click_for("side.workspace", .Text("Main"))?
+    b.pick("workspace.open", "Main", .Any)?
+    b.proves("t3.threads.home.page")
+}
+
+pub fn outlook_triage(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Look into a problem of Noe with a model")?
+    living_begin(mut b, w)?
+    let model = w.model(.Claude)?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "triage")?
+    b.pick("palette.command", "Triage a problem", .Page("/?triage=1"))?
+    b.see("The model gets a playbook", "#composer")?
+    b.look("sidebar-triage")?
+    if b.value("composer.model")? != "claude/$model" { b.choose("composer.model", "claude/$model")? }
+    b.fill("composer.text", "My threads are slow. Do only this now: read noe-triage/PLAYBOOK.md and noe-triage/FACTS.md, then ask me one question about the problem that the playbook wants you to ask, and end with the word WAITING.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.patience_ms = 150_000
+    b.see("WAITING", "#turns .it .md")?
+    live_end(mut b)?
+    let thread = b.read("location.pathname.split('/').pop()")?
+    let home = "${w.folder}/workers/data/scratch/$thread/noe-triage"
+    let facts = std.sys.Fs.read_text("$home/FACTS.md") catch { _ => fail Fault.Wrong("There is no file with the facts") }
+    for words in ["Data of the agent: ${w.folder}/workers/data", "## The brain", "Right now it answers", "## Servers", "Work server: connected", "Programs of the providers"] {
+        if !facts.contains(words) { fail Fault.Wrong("The facts do not say \"$words\":\n$facts") }
+    }
+    let playbook = std.sys.Fs.read_text("$home/PLAYBOOK.md") ?? ""
+    for words in ["Get the source of this version", "Look for the same problem", "wait for a yes", "Never write anything to the outside without a yes", "gh issue create"] {
+        if !playbook.contains(words) { fail Fault.Wrong("The playbook does not say \"$words\"") }
+    }
+    b.proves("t3.threads.triage.app")
+
+    b.step("The same in a terminal, when Noe does not start")?
+    b.open("${w.origin}/t/$thread?panel=terminal")?
+    open_terminal(mut b)?
+    let agent = std.sys.Fs.resolve("out/journey/bin/noe-agent") catch { _ => fail Fault.Wrong("There is no agent") }
+    shell_run(mut b, "$agent triage --help | head -3; $agent triage --agent nobody")?
+    b.see("nobody is not installed. There is:", "#panel")?
+    shell_run(mut b, "clear; $agent triage --agent claude --model $model --data ${w.folder}/workers/data --brain ${w.origin}")?
+    b.patience_ms = 60_000
+    b.see("The playbook and the facts are in", "#panel")?
+    // Claude Code draws its own page in the terminal.
+    b.wait_for("Claude Code runs in the terminal", "/Claude|trust|theme/i.test(document.querySelector('.term-now').innerText.replace(/The playbook[^]*?noe-triage/, ''))")?
+    let _ = b.shot("sidebar-triage-terminal")?
+    b.press("Control+c")?
+    b.press("Control+c")?
+    b.patience_ms = 15_000
+    b.proves("t3.threads.triage.terminal")
+}

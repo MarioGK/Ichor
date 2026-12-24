@@ -8,7 +8,7 @@
   const box = document.getElementById('context-menu')
   if (!box) return
   const LONG = 480
-  let asked = 0, before = null, openedAt = 0, fields = new URLSearchParams()
+  let asked = 0, before = null, fields = new URLSearchParams()
 
   const lines = () => [...box.querySelectorAll('[role^=menuitem]')].filter(e => e.getClientRects().length)
   const isOpen = () => box.matches(':popover-open')
@@ -49,7 +49,6 @@
     shown = url
     box.innerHTML = html
     if (!isOpen()) box.showPopover()
-    openedAt = performance.now()
     box.scrollTop = 0
     place(spot)
     if (byKey) lines()[0]?.focus({ preventScroll: true })
@@ -114,6 +113,7 @@
     if (swallow && e.cancelable) e.preventDefault()
   }, { capture: true, passive: false })
   addEventListener('click', e => {
+    // The finger that opened the menu lets go above one of its lines. That is no choice.
     if (swallow) {
       swallow = false
       if (e.detail || !box.contains(e.target)) { e.preventDefault(); e.stopImmediatePropagation(); return }
@@ -152,7 +152,7 @@
 
   // --- Closing and keys ---
 
-  addEventListener('scroll', e => { if (isOpen() && !box.contains(e.target) && performance.now() - openedAt > 300 && matchMedia('(pointer: fine)').matches) close() }, true)
+  addEventListener('wheel', e => { if (isOpen() && !box.contains(e.target)) close() }, { capture: true, passive: true })
   addEventListener('resize', () => { if (isOpen()) place(spot) })
   addEventListener('blur', () => close())
   addEventListener('noe-page', () => close())

@@ -352,6 +352,7 @@ pub fn World.thread_settings(w: World, q: Req) -> Page {
     kit.form_end(mut h, "thread-settings", "Save")
     kit.end(mut h)
     w.pull_settings(mut h, q.workspace)
+    w.quiet_projects(mut h, q)
     w.move_settings(mut h, q.workspace)
     w.compact_settings(mut h, q.workspace)
     chat_choices(mut h)
@@ -361,6 +362,7 @@ pub fn World.thread_settings(w: World, q: Req) -> Page {
 
 pub fn World.thread_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(2) == "compact" { return w.compact_settings_act(q) }
+    if q.at(2) == "project" { return w.save_quiet_project(q) }
     if q.at(2) == "move" { return w.move_settings_act(q) }
     if q.at(2) == "pulls" { return w.pull_settings_act(q) }
     let days = std.num.parse_u64(q.field("days").trim()) ?? 9999

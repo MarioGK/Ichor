@@ -17,7 +17,7 @@
 
   // --- Words and requests ---
 
-  function toast(text, label, act) {
+  function toast(text, label, act, control = 'toast.undo') {
     const note = document.createElement('div')
     note.className = 'toast' + (label ? ' offer' : '')
     const words = document.createElement('span')
@@ -28,7 +28,7 @@
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'btn ghost'
-      button.dataset.c = 'toast.undo'
+      button.dataset.c = control
       button.textContent = label
       button.onclick = () => { note.remove(); act() }
       note.append(button)
@@ -63,6 +63,7 @@
 
   // The brain does not know what this window has chosen, so it is marked again after each drawing.
   function paint() {
+    news()
     for (const r of $$('#side-list .side-line[data-thread]')) {
       const on = picked.has(r.dataset.thread)
       if (r.classList.contains('picked') !== on) r.classList.toggle('picked', on)
@@ -73,6 +74,7 @@
   }
   function select(ids) {
     picked.clear()
+    if (!ids.length) anchor = ''
     for (const id of ids) picked.add(id)
     paint()
   }
@@ -514,6 +516,22 @@
     return el
   }
 
+  // --- News of other threads ---
+
+  // The first look only learns what is there. Whoever looks at the page of the news needs no note.
+  let lastNews = null
+  function news() {
+    const mark = document.getElementById('activity-mark')
+    if (!mark) return
+    const { last, lastText, lastUrl } = mark.dataset
+    if (last === lastNews) return
+    const first = lastNews === null
+    lastNews = last
+    if (first || !last || document.visibilityState !== 'visible' || location.pathname === lastUrl || location.pathname === '/activity') return
+    if (JSON.parse(localStorage.getItem('noe.reading') || '{}').nonotes) return
+    toast(lastText, 'Open', () => noe.visit(lastUrl), 'toast.open')
+  }
+
   // --- Times ---
 
   function times() {
@@ -686,9 +704,10 @@
   // --- The items of a row, in Settings ---
 
   let token = null
-  const savePlan = () => {
-    const line = name => $$(`.row-shelf[data-line="${name}"] .row-token`).map(t => t.dataset.item).join(',')
-    noe.post('/settings/list/row', { row: ['top', 'middle', 'bottom'].map(line).join('|') })
+  // The lines from top to bottom, the hidden ones last.
+  const savePlan = from => {
+    const box = from.closest('[data-save]')
+    noe.post(box.dataset.save, { row: $$('.row-shelf', box).map(s => $$('.row-token', s).map(t => t.dataset.item).join(',')).join('|') })
   }
   addEventListener('pointerdown', e => {
     const t = e.target.closest?.('.row-token')
@@ -700,7 +719,7 @@
   addEventListener('pointermove', e => {
     if (!token) return
     const el = document.elementFromPoint(e.clientX, e.clientY), over = el?.closest('.row-token'), shelf = el?.closest('.row-shelf')
-    if (!shelf || over === token.t) return
+    if (!shelf || over === token.t || shelf.closest('[data-save]') !== token.t.closest('[data-save]')) return
     token.moved = true
     token.t.classList.add('dragged')
     if (over) {
@@ -711,13 +730,13 @@
   addEventListener('pointerup', () => {
     if (!token) return
     token.t.classList.remove('dragged')
-    if (token.moved) savePlan()
+    if (token.moved) savePlan(token.t)
     token = null
   })
   addEventListener('keydown', e => {
     const t = e.target.closest?.('.row-token')
     if (!t) return
-    const shelves = $$('.row-shelf'), at = shelves.indexOf(t.closest('.row-shelf')), item = t.dataset.item
+    const shelves = $$('.row-shelf', t.closest('[data-save]')), at = shelves.indexOf(t.closest('.row-shelf')), item = t.dataset.item
     if (e.key === 'ArrowLeft') t.previousElementSibling?.before(t)
     else if (e.key === 'ArrowRight') t.nextElementSibling?.after(t)
     else if (e.key === 'ArrowUp' && at > 0) $('.row-tokens', shelves[at - 1]).append(t)
@@ -725,7 +744,7 @@
     else if (e.key === 'Delete' || e.key === 'Backspace') $('.row-tokens', shelves.at(-1)).append(t)
     else return
     e.preventDefault()
-    savePlan()
+    savePlan(t)
     setTimeout(() => $(`.row-token[data-item="${item}"]`)?.focus(), 200)
   })
 
@@ -772,7 +791,7 @@
 
   // --- Start ---
 
-  new MutationObserver(paint).observe(side(), { childList: true, subtree: true, attributeFilter: ['class', 'data-thread', 'data-project'] })
+  new MutationObserver(paint).observe(side(), { childList: true, subtree: true, attributeFilter: ['class', 'data-thread', 'data-project', 'data-last'] })
   addEventListener('input', e => { if (e.target.closest?.('#composer')) setTimeout(() => { drafts(); paint() }) })
   document.addEventListener('sent', () => setTimeout(() => { drafts(); paint() }), true)
   addEventListener('noe-page', () => { drafts(); paint() })

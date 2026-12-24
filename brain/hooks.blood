@@ -4,7 +4,7 @@ namespace brain
 /// Extra instructions for a turn: who the bot or agent is, what it remembers, and which task it works on.
 pub fn World.system_for(w: World, t: Thread) -> str {
     let parts: Vec<str> = []
-    for p in [w.protected_system(t), w.bot_system(t), w.mission_system(t), w.room_system(t), w.child_system(t), w.project_words(t), w.goal_system(t)] { if !p.is_empty() { parts.push(p.clone()) } }
+    for p in [w.protected_system(t), w.bot_system(t), w.mission_system(t), w.room_system(t), w.child_system(t), w.project_words(t), w.triage_system(t), w.goal_system(t)] { if !p.is_empty() { parts.push(p.clone()) } }
     std.text.join(parts, "\n\n")
 }
 
@@ -33,6 +33,7 @@ pub fn World.after_turn(mut w: World, thread: str, turn: str) needs { Change } {
     w.room_after_turn(thread, turn)
     w.count_turn(thread, turn)
     if !quiet { w.activity_after_turn(thread, turn) }
+    w.milestone_after_turn(thread, turn)
     w.stand_after_turn(thread, turn)
     w.ask_title(thread)
     w.guide_after_turn(thread, turn)
@@ -154,6 +155,7 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
 
 /// Runs when a person answered a question. By default the answer goes to the thread that asked.
 pub fn World.after_ask(mut w: World, ask: Ask) needs { Change } {
+    w.milestone("thread.answered", ask.thread, "answered", ask.question, "")
     w.proposal_answered(ask)
     w.server_answered(ask)
     if w.task_answered(ask) { return }

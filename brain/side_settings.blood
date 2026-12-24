@@ -31,6 +31,10 @@ priv fn World.side_settings(w: World, q: Req) -> Page needs { std.sys.Clock } {
     h.safe(w.row_editor(q))
     kit.end(mut h)
 
+    kit.card(mut h, "Details of a thread", "The items of the tab Details in the right panel. Drag them, or use the arrow keys.")
+    h.safe(w.details_editor(q.user))
+    kit.end(mut h)
+
     let me: Whose = .Person(q.user.clone())
     let here: Whose = .Workspace(q.workspace.clone())
     kit.card(mut h, "Ask first", "These confirmations apply to this device.")
@@ -78,7 +82,7 @@ priv fn World.side_settings(w: World, q: Req) -> Page needs { std.sys.Clock } {
 priv fn World.row_editor(w: World, q: Req) -> http.SafeHtml needs { std.sys.Clock } {
     let v = w.side_view(q.workspace, q.session)
     let h = http.HtmlBuf.new()
-    kit.open(mut h, "div", [("id", "row-editor"), ("class", "stack")])
+    kit.open(mut h, "div", [("id", "row-editor"), ("class", "stack"), ("data-save", "/settings/list/row")])
     let hidden_items: Vec<str> = []
     for i in ROW_ITEMS { if i.0 != "spacer" && !v.row.top.contains(i.0) && !v.row.middle.contains(i.0) && !v.row.bottom.contains(i.0) { hidden_items.push(i.0.clone()) } }
     // There is always one more space to take.

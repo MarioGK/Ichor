@@ -47,6 +47,7 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
     })
     if w.playbooks.has(n.playbook) { let _ = w.playbooks.edit(n.playbook, { mut p => p.used += 1 }) }
     w.note(id, "", "state", user, "The mission started.")
+    w.mission_milestone(id, "mission.started", "started", n.goal)
     w.say(thread, if n.asked_in.is_empty() { .Person } else { .Bot }, user, n.goal, [])
     id
 }

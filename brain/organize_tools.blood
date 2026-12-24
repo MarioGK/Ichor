@@ -1,0 +1,46 @@
+/// Tools of models for the names of threads. `thread_tools.blood` has the ones that pin, snooze, settle and group.
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "update_thread", about: "Gives a thread another title, or lets a model find one from the whole conversation. Leave out `thread` for this conversation.")
+pub struct UpdateThread {
+    @kit.Args(about: "Id of the thread") pub thread: str = "",
+    @kit.Args(about: "The new title, at most 512 letters") pub title: str = "",
+    @kit.Args(about: "True to let a model find a new title instead") pub regenerate_title: bool = false,
+}
+
+pub fn World.organize_tools(w: World, by: Caller) -> Vec<str> {
+    [UpdateThread.entry()]
+}
+
+pub fn World.organize_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
+    match name {
+        "update_thread" => .Some(match read_args<UpdateThread>(args) { .Ok(a) => w.use_update(by, a), .Err(e) => .Err(e.clone()) })
+        _ => .None
+    }
+}
+
+/// The thread of a call: the caller itself, or another one of its workspace that lists show.
+priv fn World.organized(w: World, by: Caller, id: str) -> Result<Thread, str> {
+    let want = if id.trim().is_empty() { by.thread.id.clone() } else { id.trim().clone() }
+    let .Some(t) = w.threads.rows.get_cloned(want) else { return .Err("There is no thread $want.") }
+    if t.workspace != by.thread.workspace || !t.room.is_empty() || !t.task.is_empty() { return .Err("There is no thread $want.") }
+    .Ok(t)
+}
+
+priv fn World.use_update(mut w: World, by: Caller, a: UpdateThread) -> Result<str, str> needs { Change } {
+    let t = w.organized(by, a.thread)?
+    if a.regenerate_title {
+        let why = w.title_again(t)
+        return if why.is_empty() { .Ok("A model looks for a new title. The list shows it in a moment.") } else { .Err(why) }
+    }
+    let title = short(one_line(a.title.trim()), 512)
+    if title.is_empty() { return .Err("The title is empty.") }
+    let _ = w.threads.edit(t.id, { mut x =>
+        x.title = title.clone()
+        x.titled = true
+    })
+    w.touch("head:${t.id}")
+    w.touch("side")
+    .Ok("The title is \"$title\" now.")
+}

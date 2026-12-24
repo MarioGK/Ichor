@@ -159,6 +159,11 @@ pub fn World.side_chats_of(w: World, thread: str) -> Vec<str> {
 /// Settling frees what the thread holds.
 pub fn World.after_settling(mut w: World, thread: str) needs { Change } {
     w.unwatch_all(thread)
+    // A terminal in which something runs goes on.
+    for s in w.shells_of(thread) {
+        let busy = match w.shell_states.get_view(s.id) { .Some(x) => x.busy, .None => false }
+        if !busy && s.why != "settle" { w.close_shell(s) }
+    }
 }
 
 /// It wakes because of a message, a question, a failure or its time. Somebody who looks at it needs no mark.
@@ -284,7 +289,7 @@ pub fn World.threads_act(mut w: World, q: Req) -> Reply needs { Change } {
     // The page with all threads shows its list again.
     if !q.field("page").is_empty() && done > 0 { return .Go(if verb == "open" { "/t?state=settled" } else { "/t" }) }
     if verb == "read" && left == 0 { return .Done }
-    let text = if done == 0 { problem.clone() } else { "${past_word(verb)}${if ids.len() > 1 { ": $done threads" } else { "" }}." }
+    let text = if done == 0 { problem.clone() } else { "${past_word(verb)}${if ids.len() > 1 { ": $done ${if done == 1 { "thread" } else { "threads" }}" } else { "" }}." }
     if verb == "snooze" && done > 0 { text = "Snoozed ${w.sleep_words(until, w.own_zone(q.workspace))}." }
     if done > 0 && left > 0 { text.push(" $left could not be: $problem") }
     if done == 0 { return .Say(text) }
@@ -400,4 +405,38 @@ pub fn World.is_held(w: World, thread: str) -> bool { match w.threads.find(threa
 /// Somebody looks at a thread. What they marked as new by hand stays new until they open it again.
 pub fn World.saw_thread(mut w: World, thread: str) needs { store.Db } {
     if !w.is_held(thread) { w.mark_read(thread) }
+}
+
+/// Projects with a number of days of their own, in the settings of threads.
+pub fn World.quiet_projects(w: World, mut h: http.HtmlBuf, q: Req) {
+    let all: Vec<Project> = []
+    for p in w.projects.rows.values() { if p.workspace == q.workspace && !p.archived { all.push(p.clone()) } }
+    if all.is_empty() { return }
+    kit.card(mut h, "Quiet threads of a project", "A project can have a number of days of its own.")
+    for p in all {
+        let own = w.pref(.Project(p.id.clone()), "threads.days")
+        if own.is_empty() { continue }
+        kit.div(mut h, "line")
+        kit.icon(mut h, kit.sign_of("Projects"))
+        kit.elem(mut h, "span", [("class", "grow")], "${p.name}: ${if own == "0" { "never" } else { "after $own days" }}")
+        kit.button(mut h, "quiet-project.drop", "Remove", "x", .Icon, .Post("/settings/threads/project/${p.id}/usual"))
+        kit.end(mut h)
+    }
+    kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/settings/threads/project', {contentType: 'form'})")])
+    select(mut h, "quiet-project.project", "project", "Project", all.map { p => (p.id.clone(), p.name.clone()) }, "")
+    kit.open(mut h, "input", [("type", "number"), ("name", "days"), ("min", "0"), ("max", "3650"), ("class", "grow"), ("required", ""), ("data-c", "quiet-project.days"), ("aria-label", "Days, or 0 for never"), ("placeholder", "Days, or 0 for never")])
+    kit.button(mut h, "quiet-project.save", "Set", "", .Plain, .Submit)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+}
+
+pub fn World.save_quiet_project(mut w: World, q: Req) -> Reply needs { Change } {
+    let id = if q.at(3).is_empty() { q.field("project") } else { q.at(3) }
+    let here = match w.projects.find(id) { .Some(p) => p.workspace == q.workspace, .None => false }
+    if !here { return .Missing }
+    let days = std.num.parse_u64(q.field("days").trim()) ?? 9999
+    if q.at(4) != "usual" && days > 3650 { return .Say("Enter a number of days from 0 to 3650.") }
+    w.set_pref(.Project(id), "threads.days", if q.at(4) == "usual" { "" } else { "$days" })
+    w.quiet_at = 0
+    .Go("/settings/threads")
 }

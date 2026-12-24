@@ -411,6 +411,7 @@ pub fn World.touch(mut w: World, part: str) {
         for name in w.fleet.listened.keys() { if name.starts_with("joins:") { let _ = w.dirty.insert(name.clone()) } }
     }
     // The pages of a bot show the states of its threads.
+    if part.starts_with("head:") || part.starts_with("links:") || part.starts_with("ports:") { w.touch_details(part.split(":")[1]) }
     if part.starts_with("head:") {
         let _ = w.agents_moved.insert(part[5..part.len()].clone())
         if w.threads.find(part[5..part.len()].clone()) is .Some(t) {

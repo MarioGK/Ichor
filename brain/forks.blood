@@ -35,10 +35,10 @@ pub fn World.whole_until(w: World, t: Thread) -> u64 {
 }
 
 /// The thread that a fork came from, while it is still there.
-priv fn World.fork_source(w: World, t: Thread) -> Option<Thread> { w.threads.rows.get_cloned(w.pref(.Thread(t.id.clone()), "fork.from")) }
+pub fn World.fork_source(w: World, t: Thread) -> Option<Thread> { w.threads.rows.get_cloned(w.pref(.Thread(t.id.clone()), "fork.from")) }
 
 /// The forks of a thread, with the item after which each one parts.
-priv fn World.forks_of(w: World, t: Thread) -> Vec<(Thread, u64)> {
+pub fn World.forks_of(w: World, t: Thread) -> Vec<(Thread, u64)> {
     let out: Vec<(Thread, u64)> = []
     for p in w.prefs_from(.Thread(t.id.clone()), "fork.to.") {
         if w.threads.rows.get_cloned(p.name[8..p.name.len()].clone()) is .Some(x) { out.push((x, std.num.parse_u64(p.value) ?? 0)) }

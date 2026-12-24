@@ -3,7 +3,7 @@ namespace brain
 
 /// The tabs of the right panel: the word in the address, and the name. A new tab is one line here and one line in
 /// `World.work_panel`.
-pub fn panel_tabs() -> Vec<(str, str)> { [("missions", "Missions"), ("changes", "Changes"), ("prs", "Pull requests"), ("files", "Files"), ("terminal", "Terminal"), ("browser", "Browser"), ("devices", "Devices"), ("subagents", "Subagents")] }
+pub fn panel_tabs() -> Vec<(str, str)> { [("details", "Details"), ("missions", "Missions"), ("changes", "Changes"), ("prs", "Pull requests"), ("files", "Files"), ("terminal", "Terminal"), ("browser", "Browser"), ("devices", "Devices"), ("subagents", "Subagents")] }
 
 /// What the panel is about: `home`, a `bot`, a `project` or a `thread`.
 pub struct About { pub kind: str, pub id: str = "", pub thread: Option<Thread> = Option.None }
@@ -101,6 +101,7 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
     if tab == "thread" && a.thread is .Some(t) { w.side_thread_panel(mut h, t, q, mut on) }
     else if tab == "linked-items" && a.thread is .Some(t) { w.linked_items_panel(mut h, t, mut on) }
     else if tab == "prs" && a.thread is .Some(t) { w.prs_panel(mut h, t, mut on) }
+    else if tab == "details" && a.thread is .Some(t) { w.details_panel(mut h, t, q, mut on) }
     else if tab == "missions" { w.missions_panel(mut h, a, q, mut on) }
     else if tab == "subagents" && a.thread is .Some(t) { w.team_panel(mut h, q, t, mut on) }
     else if tab == "linked" { w.linked_panel(mut h, q, mut on) }

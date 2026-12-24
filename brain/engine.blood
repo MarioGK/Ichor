@@ -232,7 +232,7 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
         prompt: if is_compact(message.text) { message.text.trim().clone() } else { "${recall.before}${w.mcp_interruption_text(t.id)}${w.mcp_context(t, message.from, turn.tool_session)}${w.spell(t, message.text)}" }, system: w.system_for(t),
         endpoints: w.endpoints_for(t.workspace, t.provider, t.model),
         session: recall.session.clone(), fork: recall.fork.clone(), mark: recall.mark.clone(), token: token.clone(),
-        secrets: w.secrets_for(t), images, files, commit, hide, site: w.origin.clone(), skills: w.skills_for(t),
+        secrets: w.secrets_for(t), images, files, commit, hide, site: w.origin.clone(), skills: w.skills_for(t), triage: w.triage_facts(t),
         mode, plan: w.plans(t), browses: browser_allowed && w.agents_browse(t, host), protected: w.protected_paths(t.project), allowed: w.allowed_for(t),
         local_documents: rights.contains("files.read") && mode == .Full && !w.plans(t),
         hidden_servers: w.mcp_disabled(t, "server", host), hidden_skills: w.mcp_disabled(t, "skill", host),

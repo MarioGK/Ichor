@@ -16,6 +16,7 @@ pub fn World.reading_page(w: World, q: Req) -> Page {
     reading_switch(mut h, "title", "Status in the title of the window", "The title begins with Working, Needs approval or Needs your input, then the thread and its project. Others can see it on a shared screen.")
     reading_switch(mut h, "modifier", "Send with Ctrl or Command + Enter", "Enter adds a new line. Shift + Ctrl or Command + Enter uses the other send action.")
     reading_switch(mut h, "quietTab", "Hide notification badges", "Keep unread activity counts out of the tab title, icon and installed app badge on this device.")
+    reading_switch(mut h, "nonotes", "No notes about other threads", "Otherwise a note says when a thread that you do not look at is done or needs you. A screen reader reads it too.")
     kit.close(mut h, "form")
     kit.end(mut h)
     kit.card(mut h, "Earlier device settings", "Bring over drafts, sidebar width and appearance from an older Noe or T3 browser storage export. Existing choices stay. The file and recovered text stay on this device.")

@@ -187,9 +187,11 @@ pub fn World.tick_actions(mut w: World) needs { Change } {
 priv fn World.settle_actions(mut w: World, t: Thread) needs { Change } {
     // Without a branch the thread never got a folder.
     if t.host.is_empty() || t.branch.is_empty() { return }
+    // Somebody else may still need what the command clears away.
+    let shared = w.threads.rows.values().any({ o => o.id != t.id && !o.settled && !o.is_archived() && (o.folder == t.id || (!t.folder.is_empty() && (o.folder == t.folder || o.id == t.folder))) })
     for a in w.actions_for(t.project) {
         if a.stop { for s in w.shells_of(t.id) { if s.action == a.id { w.close_shell(s) } } }
-        if a.settle { w.settle_line.push((t.id.clone(), a.id.clone())) }
+        if a.settle && !shared { w.settle_line.push((t.id.clone(), a.id.clone())) }
     }
 }
 

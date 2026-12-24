@@ -1,0 +1,100 @@
+/// What happens inside of Noe as events, so that a rule can start something when a thread is done, asks, or a mission ends.
+/// Nothing is stored for them unless a rule takes one. They go the same way as the events of GitHub, see `event_rules.blood`.
+///
+/// Work of subagents and agents says nothing unless the rule wants it. A bot does not hear of its own conversations, because
+/// that would be a circle.
+namespace brain
+
+/// The hook that these events come from. It is no document.
+pub fn inside_hook(workspace: str) -> str { "noe-${workspace_key(workspace)}" }
+
+priv const INSIDE_KEPT: u64 = 200
+
+/// Something changed for a thread. `result` is the outcome, such as `finished` or `failed`.
+pub fn World.milestone(mut w: World, name: str, thread: str, result: str, text: str, by: str) needs { Change } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    if is_tidy(t) || !t.room.is_empty() { return }
+    let mission = match w.mission_of(t) { .Some(m) => m.id.clone(), .None => "" }
+    w.inside_event(t.workspace, HookEvent {
+        name: name.clone(), title: t.title.clone(), text: short(text, 8000), result: result.clone(), author: by.clone(), member: true, url: "/t/$thread", thread: thread.clone(),
+        project: t.project.clone(), bot: if t.agent.is_empty() { t.bot.clone() } else { "" }, mission, child: w.is_child(thread) || !t.agent.is_empty() || !t.task.is_empty(),
+    })
+}
+
+/// A mission began, asks for somebody, was paused or is over.
+pub fn World.mission_milestone(mut w: World, mission: str, name: str, result: str, text: str) needs { Change } {
+    let .Some(m) = w.missions.rows.get_cloned(mission) else { return }
+    w.inside_event(m.workspace, HookEvent { name: name.clone(), title: m.title.clone(), text: short(text, 8000), result: result.clone(), member: true, url: "/m/$mission", mission: mission.clone(), project: m.project.clone(), bot: m.bot.clone() })
+}
+
+priv fn World.inside_event(mut w: World, workspace: str, move e: HookEvent) needs { Change } {
+    let k = Hook { id: inside_hook(workspace), workspace: workspace.clone(), name: "Noe" }
+    if !w.rules.rows.values().any({ r => rule_wants(r, k, e) }) { return }
+    let d = Delivery { id: new_id("de"), hook: k.id.clone(), event: move e, at: now() }
+    // The log keeps the last ones.
+    let old: Vec<(u64, str)> = []
+    w.deliveries.rows.for_each({ id, x => if x.hook == k.id { old.push((x.at, id.clone())) } })
+    if old.len() >= INSIDE_KEPT {
+        old.sort_by({ a, b => a.0.cmp(b.0) })
+        for i in 0..=old.len() - INSIDE_KEPT { w.deliveries.drop(old[i].1) }
+    }
+    w.deliveries.put(d.clone())
+    w.apply_rules(k, d)
+    w.touch("events-log:$workspace")
+}
+
+/// The hook of an event that is in the log already.
+pub fn World.inside_of(w: World, e: HookEvent) -> Hook {
+    let at = match w.threads.find(e.thread) { .Some(t) => t.workspace.clone(), .None => match w.missions.find(e.mission) { .Some(m) => m.workspace.clone(), .None => "" } }
+    Hook { id: inside_hook(at), workspace: at, name: "Noe" }
+}
+
+/// After each turn: how it ended.
+pub fn World.milestone_after_turn(mut w: World, thread: str, turn: str) needs { Change } {
+    let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
+    let result = match x.state { .Finished => "finished", .Failed | .Quota => "failed", .Stopped => "stopped", _ => return }
+    // An open question speaks for itself.
+    if x.state == .Finished && !w.open_asks(thread).is_empty() { return }
+    w.milestone("thread.done", thread, result, if x.error.is_empty() { w.last_answer(thread, turn) } else { x.error }, "")
+}
+
+/// The conditions of a rule that only these events have.
+pub fn inside_fits(r: Rule, e: HookEvent) -> bool {
+    let inside = !e.thread.is_empty() || !e.mission.is_empty()
+    if !inside { return r.of_project.is_empty() && r.of_thread.is_empty() && r.of_mission.is_empty() }
+    if e.child && !r.agents { return false }
+    if !r.of_project.is_empty() && r.of_project != e.project { return false }
+    if !r.of_thread.is_empty() && r.of_thread != e.thread { return false }
+    if !r.of_mission.is_empty() && r.of_mission != e.mission { return false }
+    // A bot that hears of itself would never stop.
+    !(r.action == "bot" && !e.bot.is_empty() && e.bot == r.bot)
+}
+
+pub fn is_inside_event(name: str) -> bool { name.starts_with("thread.") || name.starts_with("mission.") }
+
+/// The fields of the page of a rule for these events.
+pub fn World.rule_inside(w: World, mut h: http.HtmlBuf, r: Rule) {
+    kit.div(mut h, "form rule-inside")
+    let projects: Vec<(str, str)> = [("", "Every project")]
+    for p in w.projects.rows.values() { if p.workspace == r.workspace && !p.archived { projects.push((p.id.clone(), p.name.clone())) } }
+    let threads: Vec<(str, str)> = [("", "Every thread")]
+    let open: Vec<Thread> = []
+    w.threads.rows.for_each({ _, t => if t.workspace == r.workspace && w.is_listed(t) && (!t.settled || t.id == r.of_thread) { open.push(t.clone()) } })
+    open.sort_by({ a, b => b.updated.cmp(a.updated) })
+    open.truncate(100)
+    for t in open { threads.push((t.id.clone(), t.title.clone())) }
+    let missions: Vec<(str, str)> = [("", "Every mission")]
+    for m in w.missions.rows.values() { if m.workspace == r.workspace && (m.state == .Planning || m.state == .Running || m.state == .Paused || m.id == r.of_mission) { missions.push((m.id.clone(), m.title.clone())) } }
+    inside_select(mut h, "of_project", "Only this project", projects, r.of_project)
+    inside_select(mut h, "of_thread", "Only this thread", threads, r.of_thread)
+    inside_select(mut h, "of_mission", "Only this mission", missions, r.of_mission)
+    kit.input(mut h, "rule", kit.field(r.agents, "agents", "Subagents and agents too", "Their work belongs to somebody who hears of it anyway.", "", "", false))
+    kit.end(mut h)
+}
+
+priv fn inside_select(mut h: http.HtmlBuf, name: str, label: str, options: Vec<(str, str)>, chosen: str) {
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], label)
+    select(mut h, "rule.$name", name, label, options, chosen)
+    kit.close(mut h, "label")
+}

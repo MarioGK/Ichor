@@ -135,3 +135,7 @@ html[data-dragging], html[data-dragging] * { cursor: grabbing !important; user-s
 .stand-line { max-width: 860px; margin: 0 auto 8px; padding: 6px 8px 6px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--muted); font-size: 13px; }
 .stand-line .btn { height: 30px; }
 .thread-foot:has(#stand [data-c="stand.unarchive"]) .composer { display: none; }
+.title-said { white-space: nowrap; }
+.title-said.over { animation: leave .3s 8s forwards; }
+.home-first { justify-content: center; margin-top: 12px; }
+.name.retitling { font-style: italic; color: var(--faint); }

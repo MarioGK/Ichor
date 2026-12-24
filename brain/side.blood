@@ -29,13 +29,13 @@ pub fn World.side_session(w: World, key: str) -> Option<Session> {
 /// Somebody opened or left a page with this list. Only lists that are open are drawn again.
 pub fn World.side_listened(mut w: World, topics: Vec<str>, more: bool) {
     for t in topics {
-        if !t.starts_with("sidelist:") { continue }
+        if !t.starts_with("sidelist:") && !t.starts_with("details:") { continue }
         let n = w.side_open.get_cloned(t) ?? 0
         if more { w.side_open.insert(t.clone(), n + 1) } else if n > 1 { w.side_open.insert(t.clone(), n - 1) } else { let _ = w.side_open.remove(t) }
     }
 }
 
-pub fn World.touch_side(mut w: World) { for t in w.side_open.keys() { let _ = w.dirty.insert(t.clone()) } }
+pub fn World.touch_side(mut w: World) { for t in w.side_open.keys() { if t.starts_with("sidelist:") { let _ = w.dirty.insert(t.clone()) } } }
 
 pub fn World.draw_side_topic(w: World, topic: str) -> Option<Drawn> needs { std.sys.Clock } {
     let p = topic.split(":")
@@ -138,7 +138,8 @@ pub fn World.status_of(w: World, t: Thread) -> Status needs { std.sys.Clock } {
     match t.state {
         .Asking => {
             let secret = w.open_asks(t.id).any({ a => !a.secret.is_empty() })
-            return Status { tone: .Ask, word: if secret { "Needs a key" } else { "Needs you" }, since }
+            let approval = w.asks_here(t.id).any({ a => match a.request { .Some(r) => r.kind != .Question, .None => false } })
+            return Status { tone: .Ask, word: if approval { "Needs approval" } else if secret { "Needs a key" } else { "Needs you" }, since }
         }
         .Failed => {
             // Once somebody has seen it, it is only a word.
@@ -151,7 +152,7 @@ pub fn World.status_of(w: World, t: Thread) -> Status needs { std.sys.Clock } {
                 if x.not_before > at { return Status { tone: .Wait, word: "Limit reached, goes on ${w.when(w.own_zone(t.workspace), x.not_before, at).replace("Today ", "")}", since: x.queued } }
                 since = x.queued
             }
-            if w.seen.contains("setup:${t.id}") || w.seen.contains("copy:${t.id}") || !t.copy_from.is_empty() { return Status { tone: .Wait, word: "Preparing", since } }
+            if w.shells_of(t.id).any({ s => s.why == "wait" && !s.ended }) || w.seen.contains("copy:${t.id}") || !t.copy_from.is_empty() { return Status { tone: .Wait, word: "Preparing", since } }
             if !t.host.is_empty() && !w.online(t.host) { return Status { tone: .Wait, word: if w.can_wake(t.host) { "Waking up its server" } else { "Server is offline" }, since } }
             return Status { tone: .Wait, word: "Waiting for a server", since }
         }

@@ -549,6 +549,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /side/project/**", "threads.write")
         rule("POST /side/group/**", "threads.write")
         rule("POST /side/**", OWN)
+        rule("POST /details/**", OWN)
         rule("POST /groups/**", "threads.write", "Changed a group of threads")
         rule("POST /settings/list/row", OWN)
         rule("POST /settings/list/reset", OWN)
@@ -721,7 +722,7 @@ priv fn topic_right(kind: str) -> str {
         "bot-files" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
         "noes" => "access.read"
         "prs" => "threads.read"
-        "linked" | "overview" | "sidelist" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "phone" | "phone-float" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" => "threads.read"
+        "linked" | "overview" | "sidelist" | "details" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "phone" | "phone-float" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" => "threads.read"
         "forge-said" => OWN
         "forges" | "trackers" => "diagnostics.read"
         "pulls" | "pull" | "issues" | "issue" | "issue-new" => "threads.read"

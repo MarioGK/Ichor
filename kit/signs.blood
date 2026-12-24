@@ -23,6 +23,7 @@ pub fn sign_of(name: str) -> str {
         "Projects" => "folder/teal"
         "Missions" => "flag/orange"
         "Playbooks" => "book/orange"
+        "Details" | "Details of a thread" => "list/blue"
         "Changes" | "Diffs" => "diff/green"
         "Files" => "files/sky"
         "Pull requests" | "Source control" => "pull/green"

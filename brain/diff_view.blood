@@ -489,7 +489,7 @@ pub fn World.draw_stamp(w: World, id: str) -> Option<Drawn> needs { std.sys.Cloc
         if x.ended > 0 && x.ended + 5_000 > now() {
             turn = x.id.clone()
             // Subagents that this turn started are more news than its files.
-            w.threads.rows.for_each({ _, y => if y.parent == id && y.created >= x.started { opens = "agents" } })
+            w.threads.rows.for_each({ _, y => if y.parent == id && y.created >= x.started { opens = "subagents" } })
             for r in x.repos {
                 files += r.files.len() + r.more
                 for f in r.files { lines += f.added + f.removed }
