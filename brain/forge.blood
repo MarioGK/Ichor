@@ -1,0 +1,787 @@
+/// The general connection to a forge: GitHub, Forgejo and others that keep repositories and pull requests. This file has
+/// the types and one function for each thing that a forge can do. How one forge does it is in its own file:
+/// `forge_github.blood`, `forge_forgejo.blood`. A new forge is one name in `ForgeKind`, one line in `forge_traits` and
+/// one arm in each function here.
+///
+/// Every function waits for the network, so none may run while the world is locked. `forge_work.blood` runs them in tasks
+/// and keeps what they bring. The program `curl` opens the connections, see `connection_client.blood`.
+namespace brain
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum ForgeKind { GitHub, Forgejo, Gitea }
+
+pub const FORGE_KINDS: [ForgeKind; 3] = [.GitHub, .Forgejo, .Gitea]
+
+/// What a forge calls things, and what it can do. The pages show only what is true here.
+@derive(std.Eq)
+pub struct ForgeTraits {
+    /// The word in addresses and forms.
+    pub key: str,
+    pub name: str,
+    /// "pull request" or "merge request", and in short.
+    pub word: str = "pull request",
+    pub short: str = "PR",
+    /// In front of the number of a pull request.
+    pub sign: str = "#",
+    /// The public place. Empty when there is none.
+    pub home: str = "",
+    /// Reads public repositories without a sign-in.
+    pub open: bool = true,
+    /// Answers to the conversations of a review, and closes them.
+    pub reply: bool = true,
+    pub resolve: bool = true,
+    /// A comment on several lines.
+    pub range: bool = true,
+    pub reactions: bool = true,
+    /// Remembers which files somebody has looked at. Otherwise Noe does.
+    pub viewed: bool = false,
+    pub artifacts: bool = false,
+    /// Lets the maintainers of the base push to the branch.
+    pub maintainer_edits: bool = true,
+}
+
+pub fn forge_traits(kind: ForgeKind) -> ForgeTraits {
+    match kind {
+        .GitHub => ForgeTraits { key: "github", name: "GitHub", home: "github.com", viewed: true, artifacts: true }
+        .Forgejo => ForgeTraits { key: "forgejo", name: "Forgejo", home: "codeberg.org", resolve: false }
+        .Gitea => ForgeTraits { key: "gitea", name: "Gitea", home: "gitea.com" }
+    }
+}
+
+pub fn forge_kind(key: str) -> Option<ForgeKind> {
+    for k in FORGE_KINDS { if forge_traits(k).key == key { return .Some(k) } }
+    .None
+}
+
+/// Where to ask, and as whom. `World.forge_place` makes it. Without a token only public things can be read.
+pub struct ForgePlace {
+    pub kind: ForgeKind,
+    /// The name in addresses, such as `github.com` or `git.example.com:3000`.
+    pub host: str,
+    /// The address of the pages and of the interface, without a `/` at the end.
+    pub web: str,
+    pub api: str,
+    pub token: str = "",
+    /// The id of the sign-in, and the name of the person there. Empty without one.
+    pub login: str = "",
+    pub viewer: str = "",
+}
+
+/// Why a forge did not do something. The text is for a person.
+pub enum ForgeFault {
+    /// It wants a sign-in, or does not accept the one that Noe has.
+    Locked(str),
+    /// The sign-in may not do this.
+    Refused(str),
+    Missing(str),
+    /// Too many requests. Until then nothing may be asked, in milliseconds since 1970.
+    Limited { until: u64, why: str },
+    /// The branch got new commits since the person looked.
+    Moved(str),
+    Broken(str),
+}
+
+pub fn ForgeFault.text(f: ForgeFault) -> str {
+    match f {
+        .Locked(why) | .Refused(why) | .Missing(why) | .Moved(why) | .Broken(why) => why.clone()
+        .Limited { why, .. } => why.clone()
+    }
+}
+
+// --- What it is about ---
+
+/// One pull request, wherever it is.
+@derive(std.Json, std.Eq)
+pub struct PullRef { pub host: str = "", pub repo: str = "", pub number: u64 = 0 }
+
+/// `github.com/owner/name/12`, the end of the address of its page in Noe.
+pub fn PullRef.path(r: PullRef) -> str { "${r.host}/${r.repo}/${r.number}" }
+
+@derive(std.Json, std.Eq)
+pub struct ForgePerson {
+    pub login: str = "",
+    pub name: str = "",
+    pub picture: str = "",
+    pub bot: bool = false,
+    /// Its number, where the forge asks for that.
+    pub id: str = "",
+}
+
+@derive(std.Json, std.Eq)
+pub struct ForgeLabel {
+    pub name: str = "",
+    /// Six hexadecimal digits.
+    pub color: str = "",
+    pub about: str = "",
+    pub id: str = "",
+}
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum PullState { Open, Closed, Merged }
+
+/// The state of all checks together. `None` when there are none, `Unknown` when nobody has asked.
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum PullChecks { Unknown, None, Pending, Passing, Failing }
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum PullDecision { Unknown, None, Required, Approved, Changes }
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum PullFit { Unknown, Fits, Conflicts }
+
+/// Somebody who was asked for a review, or gave one. `said` is empty while Noe waits for it.
+@derive(std.Json, std.Eq)
+pub struct PullReviewer { pub who: ForgePerson = ForgePerson {}, pub team: bool = false, pub asked: bool = false, pub said: str = "" }
+
+/// How often a sign was given, by whom, and whether the viewer is one of them.
+@derive(std.Json, std.Eq)
+pub struct PullReaction { pub what: str = "", pub count: u64 = 0, pub who: Vec<str> = [], pub mine: bool = false }
+
+/// The eight signs, with the word that every forge here uses for them.
+pub const PULL_REACTIONS: [(str, str); 8] = [("+1", "👍"), ("-1", "👎"), ("laugh", "😄"), ("hooray", "🎉"), ("confused", "😕"), ("heart", "❤️"), ("rocket", "🚀"), ("eyes", "👀")]
+
+/// What the viewer may do. A page leaves out the rest.
+@derive(std.Json, std.Eq)
+pub struct PullRights {
+    pub comment: bool = false,
+    /// Title, text, draft, closing.
+    pub edit: bool = false,
+    pub label: bool = false,
+    pub ask: bool = false,
+    /// Approve or ask for changes. Nobody can do that to an own pull request.
+    pub judge: bool = false,
+    pub resolve: bool = false,
+    pub merge: bool = false,
+    /// An approval of this person is noted and does not count.
+    pub no_weight: bool = false,
+}
+
+@derive(std.Json, std.Eq)
+pub struct Pull {
+    pub host: str = "",
+    pub repo: str = "",
+    pub number: u64 = 0,
+    pub title: str = "",
+    pub url: str = "",
+    pub text: str = "",
+    pub author: ForgePerson = ForgePerson {},
+    pub state: PullState = PullState.Open,
+    pub draft: bool = false,
+    pub private: bool = false,
+    /// The branch with the changes, its repository when that is another one, and its newest commit.
+    pub head: str = "",
+    pub head_repo: str = "",
+    pub head_sha: str = "",
+    pub base: str = "",
+    pub base_sha: str = "",
+    pub created: u64 = 0,
+    pub updated: u64 = 0,
+    pub merged: u64 = 0,
+    pub closed: u64 = 0,
+    pub merged_by: str = "",
+    pub merge_commit: str = "",
+    /// Lines and files. `counted` is false while the forge has not said.
+    pub counted: bool = false,
+    pub added: u64 = 0,
+    pub removed: u64 = 0,
+    pub files: u64 = 0,
+    pub labels: Vec<ForgeLabel> = [],
+    pub reviewers: Vec<PullReviewer> = [],
+    pub checks: PullChecks = PullChecks.Unknown,
+    pub decision: PullDecision = PullDecision.Unknown,
+    pub fit: PullFit = PullFit.Unknown,
+    /// The viewer was asked for a review and has not given one.
+    pub wants_me: bool = false,
+    pub maintainer_edits: bool = false,
+    /// Ways to merge that the repository allows: `merge`, `squash`, `rebase`, `fast-forward`.
+    pub merges: Vec<str> = [],
+    pub reactions: Vec<PullReaction> = [],
+    pub rights: PullRights = PullRights {},
+    /// What the forge calls it inside, for its other questions.
+    pub node: str = "",
+}
+
+pub fn Pull.at(p: Pull) -> PullRef { PullRef { host: p.host.clone(), repo: p.repo.clone(), number: p.number } }
+
+/// `status` is one of `pending`, `action-required`, `success`, `failure`, `skipped`, `neutral` and `cancelled`.
+@derive(std.Json, std.Eq)
+pub struct PullCheck { pub name: str = "", pub status: str = "", pub about: str = "", pub url: str = "", pub required: bool = false }
+
+pub fn checks_word(list: Vec<PullCheck>) -> PullChecks {
+    if list.is_empty() { return .None }
+    let out: PullChecks = .Passing
+    for c in list {
+        match c.status {
+            "failure" | "cancelled" | "action-required" => return .Failing
+            "pending" => { out = .Pending }
+            _ => {}
+        }
+    }
+    out
+}
+
+@derive(std.Json, std.Eq)
+pub struct PullCommit {
+    pub sha: str = "",
+    pub title: str = "",
+    pub author: ForgePerson = ForgePerson {},
+    pub at: u64 = 0,
+    pub counted: bool = false,
+    pub added: u64 = 0,
+    pub removed: u64 = 0,
+}
+
+/// One text of a person: a comment, the summary of a review, or a comment in a conversation on the code.
+@derive(std.Json, std.Eq)
+pub struct PullNote {
+    pub id: str = "",
+    /// `comment`, `review` or `line`.
+    pub kind: str = "comment",
+    pub author: ForgePerson = ForgePerson {},
+    pub text: str = "",
+    pub at: u64 = 0,
+    pub edited: bool = false,
+    pub url: str = "",
+    /// Of a review: `approved`, `changes`, `commented` or `dismissed`.
+    pub verdict: str = "",
+    /// The commit that the review looked at.
+    pub sha: str = "",
+    /// The viewer may change it.
+    pub mine: bool = false,
+    pub reactions: Vec<PullReaction> = [],
+    /// What the forge calls it inside, for its other questions.
+    pub node: str = "",
+}
+
+/// A conversation on lines of the code.
+@derive(std.Json, std.Eq)
+pub struct PullThread {
+    pub id: str = "",
+    pub path: str = "",
+    /// The last line, and the first one of a range. 0 when the code there is gone.
+    pub line: u64 = 0,
+    pub start: u64 = 0,
+    /// The line is one of the old file.
+    pub old: bool = false,
+    pub resolved: bool = false,
+    pub outdated: bool = false,
+    /// The review that began it.
+    pub review: str = "",
+    pub notes: Vec<PullNote> = [],
+    /// How many there are, and where the rest begins. Empty when all are here.
+    pub count: u64 = 0,
+    pub more: str = "",
+    /// The lines around it when it was written.
+    pub hunk: str = "",
+}
+
+/// Something else that happened: `closed`, `merged`, `labeled` and so on, as a sentence without the person.
+@derive(std.Json, std.Eq)
+pub struct PullEvent { pub what: str = "", pub author: ForgePerson = ForgePerson {}, pub at: u64 = 0, pub text: str = "" }
+
+/// Everything that was said and done.
+@derive(std.Json, std.Eq)
+pub struct PullTimeline {
+    pub commits: Vec<PullCommit> = [],
+    pub notes: Vec<PullNote> = [],
+    pub threads: Vec<PullThread> = [],
+    pub events: Vec<PullEvent> = [],
+    /// Older things were left out.
+    pub cut: bool = false,
+}
+
+/// A changed file. `patch` begins with `@@` and is empty when the forge held it back.
+@derive(std.Json, std.Eq)
+pub struct PullFile {
+    pub path: str = "",
+    pub old: str = "",
+    /// `added`, `removed`, `renamed` or `changed`.
+    pub status: str = "changed",
+    pub added: u64 = 0,
+    pub removed: u64 = 0,
+    pub patch: str = "",
+    /// It changes with the content, so that a new version of a file is known.
+    pub mark: str = "",
+    /// It is not text, or too large to come along. A large one can be asked for alone.
+    pub binary: bool = false,
+    pub held: bool = false,
+}
+
+/// One part of the changes. `more` is where the next one begins, empty at the end.
+@derive(std.Json, std.Eq)
+pub struct PullFiles { pub files: Vec<PullFile> = [], pub more: str = "" }
+
+/// A part of a list. `more` is where the next one begins.
+@derive(std.Json, std.Eq)
+pub struct PullList { pub pulls: Vec<Pull> = [], pub more: str = "" }
+
+/// Which pull requests of one repository. Empty texts mean "any".
+@derive(std.Json, std.Eq, std.Hash)
+pub struct PullAsk {
+    /// `open`, `closed`, `merged` or `all`.
+    pub state: str = "open",
+    /// `mine` or `review`, for the viewer.
+    pub who: str = "",
+    pub text: str = "",
+    /// `only` or `hide`.
+    pub draft: str = "",
+    /// `approved`, `changes`, `required` or `none`.
+    pub review: str = "",
+    /// `passing` or `failing`.
+    pub checks: str = "",
+    /// Each group needs one of its labels, separated by `|`.
+    pub labels: Vec<str> = [],
+    pub without: Vec<str> = [],
+    pub author: str = "",
+    pub more: str = "",
+}
+
+/// A comment on lines that is not sent yet.
+@derive(std.Json, std.Eq)
+pub struct LineNote {
+    pub id: str = "",
+    pub path: str = "",
+    /// The name before a rename.
+    pub old_path: str = "",
+    /// The last line and the first one, which are the same for one line.
+    pub line: u64 = 0,
+    pub start: u64 = 0,
+    pub old: bool = false,
+    pub text: str = "",
+}
+
+/// A review. `verdict` is `comment`, `approve` or `changes`. `sha` is the commit that the person read.
+pub struct PullVerdict { pub verdict: str = "comment", pub text: str = "", pub notes: Vec<LineNote> = [], pub sha: str = "" }
+
+/// A change of the pull request itself.
+pub enum PullChange {
+    Title(str),
+    Text(str),
+    Close,
+    Reopen,
+    Ready,
+    Draft,
+    MaintainerEdits(bool),
+    /// `how` is one of `Pull.merges`. It is refused when the newest commit is not `sha`.
+    Merge { how: str, sha: str },
+}
+
+/// Something that somebody can write into a text: a person, an issue or a pull request.
+@derive(std.Json, std.Eq)
+pub struct ForgeMatch { pub text: str = "", pub about: str = "", pub picture: str = "", pub state: str = "" }
+
+/// A repository, for adding and publishing projects.
+@derive(std.Json, std.Eq)
+pub struct ForgeRepo { pub name: str = "", pub about: str = "", pub clone: str = "", pub web: str = "", pub base: str = "", pub private: bool = false }
+
+/// A document that the forge keeps for a commit.
+@derive(std.Json, std.Eq)
+pub struct PullArtifact { pub id: str = "", pub name: str = "", pub author: str = "", pub sha: str = "", pub text: str = "", pub html: bool = false }
+
+// --- What a forge does ---
+
+/// Who the token belongs to.
+pub fn forge_me(p: ForgePlace) -> Result<ForgePerson, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_me(p), .Forgejo | .Gitea => forgejo_me(p) }
+}
+
+/// Pull requests of one repository, the last changed ones first.
+pub fn forge_pulls(p: ForgePlace, repo: str, ask: PullAsk) -> Result<PullList, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_pulls(p, repo, ask), .Forgejo | .Gitea => forgejo_pulls(p, repo, ask) }
+}
+
+/// One pull request with everything but what was said.
+pub fn forge_pull(p: ForgePlace, repo: str, number: u64) -> Result<Pull, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_pull(p, repo, number), .Forgejo | .Gitea => forgejo_pull(p, repo, number) }
+}
+
+/// The checks and the decision of a row, where a list leaves them out.
+pub fn forge_fill(p: ForgePlace, x: Pull) -> Result<Pull, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => .Ok(x.clone()), .Forgejo | .Gitea => forgejo_fill(p, x) }
+}
+
+pub fn forge_timeline(p: ForgePlace, x: Pull) -> Result<PullTimeline, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_timeline(p, x), .Forgejo | .Gitea => forgejo_timeline(p, x) }
+}
+
+/// The checks of a commit.
+pub fn forge_checks(p: ForgePlace, repo: str, sha: str) -> Result<Vec<PullCheck>, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_checks(p, repo, sha), .Forgejo | .Gitea => forgejo_checks(p, repo, sha) }
+}
+
+/// The changes of a pull request, or of one of its commits. `more` is empty at first.
+pub fn forge_files(p: ForgePlace, x: Pull, commit: str, more: str) -> Result<PullFiles, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_files(p, x, commit, more), .Forgejo | .Gitea => forgejo_files(p, x, commit, more) }
+}
+
+/// The text of a file at a commit, for one that was held back.
+pub fn forge_text(p: ForgePlace, repo: str, path: str, sha: str) -> Result<str, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_text(p, repo, path, sha), .Forgejo | .Gitea => forgejo_text(p, repo, path, sha) }
+}
+
+/// Sends a review with all its comments at once.
+pub fn forge_review(p: ForgePlace, x: Pull, v: PullVerdict) -> Result<(), ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_review(p, x, v), .Forgejo | .Gitea => forgejo_review(p, x, v) }
+}
+
+pub fn forge_comment(p: ForgePlace, x: Pull, text: str) -> Result<(), ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_comment(p, x, text), .Forgejo | .Gitea => forgejo_comment(p, x, text) }
+}
+
+/// Changes an own text. `kind` is that of the note.
+pub fn forge_edit_note(p: ForgePlace, x: Pull, kind: str, id: str, text: str) -> Result<(), ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_edit_note(p, x, kind, id, text), .Forgejo | .Gitea => forgejo_edit_note(p, x, id, text) }
+}
+
+pub fn forge_reply(p: ForgePlace, x: Pull, thread: PullThread, text: str) -> Result<(), ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_reply(p, x, thread, text), .Forgejo | .Gitea => forgejo_reply(p, x, thread, text) }
+}
+
+pub fn forge_resolve(p: ForgePlace, x: Pull, thread: PullThread, done: bool) -> Result<(), ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_resolve(p, thread, done), .Forgejo | .Gitea => forgejo_resolve(p, x, thread, done) }
+}
+
+/// The comments of a conversation that did not come along.
+pub fn forge_more_replies(p: ForgePlace, x: Pull, thread: PullThread) -> Result<PullThread, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_more_replies(p, x, thread), .Forgejo | .Gitea => .Ok(thread.clone()) }
+}
+
+/// Gives a sign or takes it back. `note` is empty for the text of the pull request.
+pub fn forge_react(p: ForgePlace, x: Pull, note: Option<PullNote>, what: str, on: bool) -> Result<(), ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_react(p, x, note, what, on), .Forgejo | .Gitea => forgejo_react(p, x, note, what, on) }
+}
+
+pub fn forge_change(p: ForgePlace, x: Pull, change: PullChange) -> Result<(), ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_change(p, x, change), .Forgejo | .Gitea => forgejo_change(p, x, change) }
+}
+
+/// The labels of a repository.
+pub fn forge_labels(p: ForgePlace, repo: str) -> Result<Vec<ForgeLabel>, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_labels(p, repo), .Forgejo | .Gitea => forgejo_labels(p, repo) }
+}
+
+/// Puts labels on or takes them off, at most 25 at once.
+pub fn forge_set_labels(p: ForgePlace, x: Pull, labels: Vec<ForgeLabel>, on: bool) -> Result<(), ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_set_labels(p, x, labels, on), .Forgejo | .Gitea => forgejo_set_labels(p, x, labels, on) }
+}
+
+/// People and teams who can be asked for a review.
+pub fn forge_reviewers(p: ForgePlace, x: Pull, term: str) -> Result<Vec<PullReviewer>, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_reviewers(p, x, term), .Forgejo | .Gitea => forgejo_reviewers(p, x) }
+}
+
+pub fn forge_ask_reviewers(p: ForgePlace, x: Pull, who: Vec<PullReviewer>, on: bool) -> Result<(), ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_ask_reviewers(p, x, who, on), .Forgejo | .Gitea => forgejo_ask_reviewers(p, x, who, on) }
+}
+
+/// What fits behind an `@` or a `#`.
+pub fn forge_matches(p: ForgePlace, repo: str, sign: str, term: str) -> Result<Vec<ForgeMatch>, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_matches(p, repo, sign, term), .Forgejo | .Gitea => forgejo_matches(p, repo, sign, term) }
+}
+
+/// The files that the viewer has marked at the forge, with whether they changed since.
+pub fn forge_viewed(p: ForgePlace, x: Pull) -> Result<Vec<(str, bool)>, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_viewed(p, x), .Forgejo | .Gitea => .Ok([]) }
+}
+
+pub fn forge_mark_viewed(p: ForgePlace, x: Pull, paths: Vec<str>, on: bool) -> Result<(), ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_mark_viewed(p, x, paths, on), .Forgejo | .Gitea => .Ok(()) }
+}
+
+pub fn forge_artifacts(p: ForgePlace, x: Pull) -> Result<Vec<PullArtifact>, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_artifacts(p, x), .Forgejo | .Gitea => .Ok([]) }
+}
+
+/// Repositories that the viewer can reach and whose name has `term` in it.
+pub fn forge_repos(p: ForgePlace, term: str) -> Result<Vec<ForgeRepo>, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_repos(p, term), .Forgejo | .Gitea => forgejo_repos(p, term) }
+}
+
+/// Makes an empty repository. `owner` is empty for the viewer, or an organization.
+pub fn forge_make_repo(p: ForgePlace, owner: str, name: str, private: bool) -> Result<ForgeRepo, ForgeFault> needs { Outside } {
+    match p.kind { .GitHub => github_make_repo(p, owner, name, private), .Forgejo | .Gitea => forgejo_make_repo(p, owner, name, private) }
+}
+
+// --- Asking ---
+
+/// One request to the interface of a forge. `path` begins with `/`, or is a whole address on the same machine.
+pub struct ForgeAsk { pub method: str = "GET", pub path: str, pub body: str = "", pub accept: str = "application/json" }
+
+priv const FORGE_MS: u64 = 25_000
+/// Who asks too often waits at least this long when the forge names no time.
+priv const FORGE_PAUSE_MS: u64 = 60_000
+
+/// Asks and gives back the whole answer, also when it is a refusal. Only a forge that does not answer is a fault.
+pub fn forge_send(p: ForgePlace, ask: ForgeAsk) -> Result<CurlAnswer, ForgeFault> needs { Outside } {
+    let headers: Vec<(str, str)> = [("Accept", ask.accept.clone())]
+    if !p.token.is_empty() { headers.push(("Authorization", match p.kind { .GitHub => "Bearer ${p.token}", .Forgejo | .Gitea => "token ${p.token}" })) }
+    if p.kind == .GitHub { headers.push(("X-GitHub-Api-Version", "2022-11-28")) }
+    if !ask.body.is_empty() { headers.push(("Content-Type", "application/json")) }
+    let url = if ask.path.starts_with("https://") || ask.path.starts_with("http://") { ask.path.clone() } else { "${p.api}${ask.path}" }
+    // The token goes nowhere else.
+    if origin_of(url) != origin_of(p.api) { return .Err(.Broken("${p.host} names another place for its answer.")) }
+    for _ in 0..3 {
+        let got = match curl(CurlAsk { url: url.clone(), method: ask.method.clone(), post: false, headers: headers.clone(), body: ask.body.clone(), limit_ms: FORGE_MS }) {
+            .Ok(x) => x.clone()
+            .Err(why) => return .Err(.Broken("${p.host}: $why"))
+        }
+        // A repository with a new name.
+        let to = header_in(got.headers, "location")
+        if ask.method == "GET" && got.status >= 301 && got.status <= 308 && !to.is_empty() {
+            let next = joined_url(url, to)
+            if origin_of(next) != origin_of(url) { return .Err(.Broken("${p.host} sends this to another place, ${host_of_url(next)}.")) }
+            url = next
+            continue
+        }
+        return .Ok(got)
+    }
+    .Err(.Broken("${p.host} sends this in a circle."))
+}
+
+/// Asks, and turns a refusal into a fault.
+pub fn forge_text_of(p: ForgePlace, ask: ForgeAsk) -> Result<str, ForgeFault> needs { Outside } {
+    let got = forge_send(p, ask)?
+    if got.status >= 200 && got.status < 300 { return .Ok(got.body) }
+    .Err(forge_refusal(p, got, now()))
+}
+
+pub fn forge_json(p: ForgePlace, ask: ForgeAsk) -> Result<std.json.Value, ForgeFault> needs { Outside } {
+    let text = forge_text_of(p, ask)?
+    if text.trim().is_empty() { return .Ok(.Null) }
+    let v = std.json.Value.parse(text) catch { _ => return .Err(.Broken("The answer of ${p.host} cannot be read.")) }
+    .Ok(v)
+}
+
+pub fn forge_get(p: ForgePlace, path: str) -> Result<std.json.Value, ForgeFault> needs { Outside } { forge_json(p, ForgeAsk { path: path.clone() }) }
+
+/// Sends something and needs no answer.
+pub fn forge_do(p: ForgePlace, method: str, path: str, body: str) -> Result<(), ForgeFault> needs { Outside } {
+    let _ = forge_text_of(p, ForgeAsk { method: method.clone(), path: path.clone(), body: body.clone() })?
+    .Ok(())
+}
+
+/// What a refusal means.
+priv fn forge_refusal(p: ForgePlace, got: CurlAnswer, at: u64) -> ForgeFault {
+    let v = std.json.Value.parse(got.body) ?? .Null
+    let said = short(one_line(jtext(v, "message")), 300)
+    if v.get_view("errors") is .Some(list) {
+        for i in 0..list.len() {
+            let .Some(e) = list.at_view(i) else { continue }
+            let more = if e.is_str() { e.as_str() ?? "" } else { jtext(e, "message") }
+            if !more.is_empty() { said.push(" ${short(one_line(more), 200)}") }
+        }
+    }
+    let wait = std.num.parse_u64(header_in(got.headers, "retry-after")) ?? 0
+    let left = header_in(got.headers, "x-ratelimit-remaining")
+    if got.status == 429 || (got.status == 403 && (left == "0" || wait > 0 || std.text.lower(said).contains("rate limit"))) {
+        let until = at + FORGE_PAUSE_MS
+        if wait > 0 { until = at + wait * 1000 }
+        else if left == "0" { until = std.num.max((std.num.parse_u64(header_in(got.headers, "x-ratelimit-reset")) ?? 0) * 1000, until) }
+        return .Limited { until, why: "${p.host} was asked too often.${if p.token.is_empty() { " A sign-in gives a higher limit." } else { "" }}" }
+    }
+    match got.status {
+        401 => .Locked(if p.token.is_empty() { "${p.host} wants a sign-in for this." } else { "${p.host} does not accept the sign-in any more." })
+        403 => .Refused("${p.host} refuses this.${if said.is_empty() { "" } else { " $said" }}")
+        404 => .Missing(if p.token.is_empty() { "${p.host} does not know this, or it is private and needs a sign-in." } else { "${p.host} does not know this, or the sign-in may not see it." })
+        409 => .Moved("${p.host} refuses this.${if said.is_empty() { "" } else { " $said" }}")
+        _ => .Broken("${p.host} answered with the status ${got.status}.${if said.is_empty() { "" } else { " $said" }}")
+    }
+}
+
+// --- Reading JSON ---
+// Forges leave out fields and send null for them, so every reader here takes that as empty.
+
+pub fn jtext(v: std.json.Value, key: str) -> str { match v.get_view(key) { .Some(x) => x.as_str() ?? "", .None => "" } }
+pub fn jnumber(v: std.json.Value, key: str) -> u64 { match v.get_view(key) { .Some(x) => x.as_u64() ?? 0, .None => 0 } }
+pub fn jflag(v: std.json.Value, key: str) -> bool { match v.get_view(key) { .Some(x) => x.as_bool() ?? false, .None => false } }
+/// A field that is itself an object or a list, or null.
+pub fn jpart(v: std.json.Value, key: str) -> std.json.Value { match v.get_view(key) { .Some(x) => x.to_owned(), .None => .Null } }
+/// The same through several objects: `data.repository.pullRequest`.
+pub fn jdeep(v: std.json.Value, path: str) -> std.json.Value {
+    let out = v.clone()
+    for key in path.split(".") { out = jpart(out, key) }
+    out
+}
+/// A time as in `2026-12-23T21:59:10Z`, in milliseconds. 0 when there is none.
+pub fn jtime(v: std.json.Value, key: str) -> u64 {
+    let ns = (std.time.parse_rfc3339(jtext(v, key)) catch { _ => return 0 }).ns
+    // Forgejo writes the year 1 for "never".
+    if ns <= 0 { 0 } else { (ns / 1_000_000).to_u64() }
+}
+/// A part of an address.
+pub fn url_part(text: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, text)
+    out
+}
+/// A path in an address: the `/` stay.
+pub fn url_path(text: str) -> str {
+    let out: Vec<str> = []
+    for p in text.split("/") { out.push(url_part(p)) }
+    std.text.join(out, "/")
+}
+/// `["a","b"]`
+pub fn json_list(list: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for x in list { out.push(std.json.encode(x)) }
+    "[${std.text.join(out, ",")}]"
+}
+
+/// The changes of `git diff` as files. Forges that give one text for everything need this.
+pub fn files_of_diff(diff: str) -> Vec<PullFile> {
+    let out: Vec<PullFile> = []
+    let f = PullFile {}
+    let open = false
+    let body = std.bytes.Bytes.new()
+    let hunks = false
+    for line in diff.split("\n") {
+        if line.starts_with("diff --git ") {
+            if open { out.push(ended_file(mut f, mut body)) }
+            f = PullFile {}
+            open = true
+            hunks = false
+            let rest = line[11..line.len()].clone()
+            let mid = rest.find(" b/") ?? rest.len()
+            if mid < rest.len() {
+                f.old = if rest.starts_with("a/") { rest[2..mid].clone() } else { rest[0..mid].clone() }
+                f.path = rest[mid + 3..rest.len()].clone()
+            }
+            continue
+        }
+        if !open { continue }
+        if !hunks && !line.starts_with("@@ ") {
+            if line.starts_with("new file mode") { f.status = "added" }
+            else if line.starts_with("deleted file mode") { f.status = "removed" }
+            else if line.starts_with("rename from ") {
+                f.status = "renamed"
+                f.old = line[12..line.len()].clone()
+            }
+            else if line.starts_with("rename to ") { f.path = line[10..line.len()].clone() }
+            else if line.starts_with("+++ b/") { f.path = unquoted(line[6..line.len()]) }
+            else if line.starts_with("index ") { f.mark = line[6..line.len()].clone() }
+            else if line.starts_with("Binary files ") || line.starts_with("GIT binary patch") { f.binary = true }
+            continue
+        }
+        hunks = true
+        if line.starts_with("+") { f.added += 1 }
+        if line.starts_with("-") { f.removed += 1 }
+        body.push_str(line)
+        body.push_byte('\n')
+    }
+    if open { out.push(ended_file(mut f, mut body)) }
+    out
+}
+
+priv fn unquoted(name: str) -> str {
+    let tab = name.find("\t") ?? name.len()
+    name[0..tab].clone()
+}
+
+priv fn ended_file(mut f: PullFile, mut body: std.bytes.Bytes) -> PullFile {
+    let out = std.mem.replace(mut f, PullFile {})
+    out.patch = body.to_str() ?? ""
+    body.clear()
+    if out.old == out.path && out.status != "renamed" { out.old = "" }
+    // The blob after the change is a good mark. Without one the text itself is.
+    let dots = out.mark.find("..") ?? out.mark.len()
+    if dots < out.mark.len() {
+        let rest: str = out.mark[dots + 2..out.mark.len()].clone()
+        out.mark = rest.split(" ")[0].clone()
+    } else { out.mark = sha256(out.patch)[0..16].clone() }
+    out
+}
+
+// --- What most forges write in the same way ---
+
+pub fn person_of(v: std.json.Value) -> ForgePerson {
+    let login = jtext(v, "login")
+    let name = jtext(v, "full_name")
+    if name.is_empty() { name = jtext(v, "name") }
+    ForgePerson {
+        name, picture: jtext(v, "avatar_url"), id: "${jnumber(v, "id")}",
+        bot: jtext(v, "type") == "Bot" || login.ends_with("[bot]"), login,
+    }
+}
+
+pub fn label_of(v: std.json.Value) -> ForgeLabel {
+    ForgeLabel { name: jtext(v, "name"), color: jtext(v, "color").replace("#", ""), about: jtext(v, "description"), id: "${jnumber(v, "id")}" }
+}
+
+/// Every element of a list, read with `read`.
+pub fn jeach<T>(v: std.json.Value, read: |std.json.Value| -> T) -> Vec<T> {
+    let out: Vec<T> = []
+    for i in 0..v.len() { if v.at_view(i) is .Some(x) { out.push(read(x)) } }
+    out
+}
+
+/// A pull request as GitHub's REST interface and those after its example write it.
+pub fn pull_of_rest(p: ForgePlace, repo: str, v: std.json.Value) -> Pull {
+    let head = jpart(v, "head")
+    let base = jpart(v, "base")
+    let base_repo = jpart(base, "repo")
+    let from = jtext(jpart(head, "repo"), "full_name")
+    let x = Pull {
+        host: p.host.clone(), repo: repo.clone(), number: jnumber(v, "number"), title: jtext(v, "title"), url: jtext(v, "html_url"), text: jtext(v, "body"),
+        author: person_of(jpart(v, "user")), draft: jflag(v, "draft"), private: jflag(base_repo, "private"),
+        head: jtext(head, "ref"), head_repo: if std.text.lower(from) == std.text.lower(repo) { "" } else { from }, head_sha: jtext(head, "sha"),
+        base: jtext(base, "ref"), base_sha: jtext(base, "sha"),
+        created: jtime(v, "created_at"), updated: jtime(v, "updated_at"), merged: jtime(v, "merged_at"), closed: jtime(v, "closed_at"),
+        merged_by: jtext(jpart(v, "merged_by"), "login"), merge_commit: jtext(v, "merge_commit_sha"),
+        labels: jeach(jpart(v, "labels"), { l => label_of(l) }), node: jtext(v, "node_id"),
+        maintainer_edits: jflag(v, "maintainer_can_modify") || jflag(v, "allow_maintainer_edit"),
+    }
+    x.state = if x.merged > 0 { .Merged } else if jtext(v, "state") == "closed" { .Closed } else { .Open }
+    // A list of GitHub leaves these out.
+    if v.get_view("additions") is .Some(n) { x.counted = n.is_number() }
+    x.added = jnumber(v, "additions")
+    x.removed = jnumber(v, "deletions")
+    x.files = jnumber(v, "changed_files")
+    if v.get_view("mergeable") is .Some(m) { if m.is_bool() && x.state == .Open { x.fit = if m.as_bool() ?? false { .Fits } else { .Conflicts } } }
+    for who in jeach(jpart(v, "requested_reviewers"), { r => person_of(r) }) {
+        if !p.viewer.is_empty() && who.login == p.viewer { x.wants_me = true }
+        x.reviewers.push(PullReviewer { who: who.clone(), asked: true })
+    }
+    for key in ["requested_teams", "requested_reviewers_teams"] {
+        for t in jeach(jpart(v, key), { r => ForgePerson { login: if jtext(r, "slug").is_empty() { jtext(r, "name") } else { jtext(r, "slug") }, name: jtext(r, "name"), id: "${jnumber(r, "id")}" } }) {
+            x.reviewers.push(PullReviewer { who: t.clone(), team: true, asked: true })
+        }
+    }
+    x
+}
+
+/// Puts what people said into the list of reviewers, and finds the decision. `said` goes from old to new. Only the
+/// words of people who count matter for the decision.
+pub fn judge(mut x: Pull, said: Vec<(ForgePerson, str, bool)>) {
+    let last: Vec<(ForgePerson, str, bool)> = []
+    for s in said {
+        if s.0.login == x.author.login || s.0.login.is_empty() { continue }
+        let known = false
+        for l in mut last {
+            if l.0.login != s.0.login { continue }
+            known = true
+            // A comment does not take an approval back.
+            if s.1 != "commented" || l.1 == "commented" {
+                l.1 = s.1.clone()
+                l.2 = s.2
+            }
+        }
+        if !known { last.push((s.0.clone(), s.1.clone(), s.2)) }
+    }
+    let approved = false
+    let changes = false
+    for l in last {
+        let word = if l.1 == "dismissed" { "commented" } else { l.1.clone() }
+        let known = false
+        for r in mut x.reviewers {
+            if r.team || r.who.login != l.0.login { continue }
+            known = true
+            // Who was asked again has not said anything about it yet.
+            if !r.asked { r.said = word.clone() }
+        }
+        if !known { x.reviewers.push(PullReviewer { who: l.0.clone(), said: word.clone() }) }
+        if l.2 && word == "approved" { approved = true }
+        if l.2 && word == "changes" { changes = true }
+    }
+    let waits = x.reviewers.any({ r => r.asked })
+    x.decision = if changes { .Changes } else if approved { .Approved } else if waits { .Required } else { .None }
+}

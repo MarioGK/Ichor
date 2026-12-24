@@ -1,0 +1,47 @@
+/// What one person keeps about one pull request in Noe: comments on lines that are not sent yet, and the files that they
+/// have looked at when the forge does not remember that.
+namespace brain
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "pull_desks")
+pub struct PullDesk {
+    /// Made of the person, the workspace and the pull request.
+    pub id: str,
+    pub user: str = "",
+    pub workspace: str = "",
+    pub at: PullRef = PullRef {},
+    pub notes: Vec<LineNote> = [],
+    pub viewed: Vec<ViewedFile> = [],
+    pub updated: u64 = 0,
+}
+
+/// `mark` is the version of the file that was seen.
+@derive(std.Json, std.Eq)
+pub struct ViewedFile { pub path: str = "", pub mark: str = "" }
+
+priv fn desk_id(user: str, workspace: str, at: PullRef) -> str { "pd_${sha256("$user $workspace ${std.text.lower(at.path())}")[0..24]}" }
+
+pub fn World.desk(w: World, user: str, workspace: str, at: PullRef) -> PullDesk {
+    let id = desk_id(user, workspace, at)
+    w.pull_desks.rows.get_cloned(id) ?? PullDesk { id, user: user.clone(), workspace: workspace.clone(), at: at.clone() }
+}
+
+/// Keeps a desk, or forgets it when nothing is on it.
+pub fn World.keep_desk(mut w: World, move d: PullDesk) needs { store.Db, std.sys.Clock } {
+    if d.notes.is_empty() && d.viewed.is_empty() {
+        if w.pull_desks.has(d.id) { w.pull_desks.drop(d.id) }
+    } else {
+        let x = d.clone()
+        x.updated = now()
+        w.pull_desks.put(move x)
+    }
+    w.touch_pull(d.workspace, d.at)
+}
+
+/// The review with these comments was sent.
+pub fn World.clear_notes(mut w: World, user: str, workspace: str, at: PullRef) needs { store.Db, std.sys.Clock } {
+    let d = w.desk(user, workspace, at)
+    if d.notes.is_empty() { return }
+    d.notes = []
+    w.keep_desk(move d)
+}

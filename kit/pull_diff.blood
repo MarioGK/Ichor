@@ -1,0 +1,142 @@
+/// The changes of a pull request: one file after the other, with a place for conversations below each line.
+namespace kit
+
+/// More changed lines than this are shown as one large change.
+priv const MOST_STEPS: u64 = 1500
+priv const AROUND: u64 = 3
+
+/// Two versions of a file as hunks, from the first `@@` on. Empty when they are the same. The way is that of Myers: the
+/// fewest lines that have to go and come.
+pub fn patch_of(before: str, after: str) -> str {
+    let a = file_lines(before)
+    let b = file_lines(after)
+    let same = kept_lines(a, b)
+    // ' ', '-' and '+', with the number of the line before it on both sides.
+    let ops: Vec<(u8, u64, u64)> = []
+    let i: u64 = 0
+    let j: u64 = 0
+    for k in same {
+        while i < k.0 { ops.push(('-', i, j)); i += 1 }
+        while j < k.1 { ops.push(('+', i, j)); j += 1 }
+        ops.push((' ', i, j))
+        i += 1
+        j += 1
+    }
+    while i < a.len() { ops.push(('-', i, j)); i += 1 }
+    while j < b.len() { ops.push(('+', i, j)); j += 1 }
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < ops.len() {
+        while at < ops.len() && ops[at].0 == ' ' { at += 1 }
+        if at == ops.len() { break }
+        let from = if at > AROUND { at - AROUND } else { 0 }
+        let to = at
+        let quiet: u64 = 0
+        while to < ops.len() && quiet <= AROUND * 2 {
+            if ops[to].0 == ' ' { quiet += 1 } else { quiet = 0 }
+            to += 1
+        }
+        // The hunk ends a few lines after the last change.
+        to -= if quiet > AROUND { quiet - AROUND } else { 0 }
+        let olds: u64 = 0
+        let news: u64 = 0
+        for k in from..to {
+            if ops[k].0 != '+' { olds += 1 }
+            if ops[k].0 != '-' { news += 1 }
+        }
+        let first = ops[from]
+        out.push_str("@@ -${if olds == 0 { first.1 } else { first.1 + 1 }},$olds +${if news == 0 { first.2 } else { first.2 + 1 }},$news @@\n")
+        for k in from..to {
+            out.push_byte(ops[k].0)
+            out.push_str(if ops[k].0 == '+' { b[ops[k].2] } else { a[ops[k].1] })
+            out.push_byte('\n')
+        }
+        at = to
+    }
+    out.to_str() ?? ""
+}
+
+priv fn file_lines(text: str) -> Vec<str> {
+    let out = text.split("\n")
+    if out.len() > 0 && out[out.len() - 1].is_empty() { let _ = try out.pop() }
+    out
+}
+
+/// Pairs of lines that stay, from the first to the last.
+priv fn kept_lines(a: Vec<str>, b: Vec<str>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let head: u64 = 0
+    while head < a.len() && head < b.len() && a[head] == b[head] {
+        out.push((head, head))
+        head += 1
+    }
+    let tail: u64 = 0
+    while tail < a.len() - head && tail < b.len() - head && a[a.len() - 1 - tail] == b[b.len() - 1 - tail] { tail += 1 }
+    let n = a.len() - head - tail
+    let m = b.len() - head - tail
+    let middle: Vec<(u64, u64)> = []
+    let most = std.num.min(n + m, MOST_STEPS)
+    // `far[k]` is how far the line `x - y = k - most - 1` was followed. Each step keeps a copy for the way back.
+    let far: Vec<u64> = []
+    for _ in 0..most * 2 + 3 { far.push(0) }
+    let steps: Vec<Vec<u64>> = []
+    let mid = most + 1
+    let found = n == 0 || m == 0
+    let d: u64 = 0
+    while !found && d <= most {
+        steps.push(far.clone())
+        let k = mid - d
+        while k <= mid + d {
+            let down = k == mid - d || (k != mid + d && far[k - 1] < far[k + 1])
+            let x = if down { far[k + 1] } else { far[k - 1] + 1 }
+            // y = x - (k - mid)
+            if x + mid >= k {
+                let y = x + mid - k
+                while x < n && y < m && a[head + x] == b[head + y] { x += 1; y += 1 }
+                if x >= n && y >= m { found = true }
+            }
+            far[k] = x
+            if found { break }
+            k += 2
+        }
+        if found { middle = way_back(steps, mid, n, m, d) }
+        d += 1
+    }
+    for p in middle { out.push((head + p.0, head + p.1)) }
+    let i = tail
+    while i > 0 {
+        out.push((a.len() - i, b.len() - i))
+        i -= 1
+    }
+    out
+}
+
+priv fn way_back(steps: Vec<Vec<u64>>, mid: u64, n: u64, m: u64, last: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let x = n
+    let y = m
+    let d = last
+    loop {
+        let k = x + mid - y
+        let far = steps[d].clone()
+        let down = k == mid - d || (k != mid + d && far[k - 1] < far[k + 1])
+        let from = if d == 0 { 0 } else if down { far[k + 1] } else { far[k - 1] }
+        let before = if down { k + 1 } else { k - 1 }
+        let start = if d == 0 { 0 } else { from + mid - before }
+        // The step itself is one line, and after it equal lines follow.
+        let x0 = if d == 0 || down { from } else { from + 1 }
+        let y0 = if d > 0 && down { start + 1 } else { start }
+        while x > x0 && y > y0 {
+            x -= 1
+            y -= 1
+            out.push((x, y))
+        }
+        if d == 0 { break }
+        x = from
+        y = start
+        d -= 1
+        continue
+    }
+    out.reverse()
+    out
+}

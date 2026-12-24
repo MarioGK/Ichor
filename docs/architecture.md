@@ -223,6 +223,39 @@ events that belong together become one message.
   `GITHUB_TOKEN` the brain also asks GitHub: every minute without a webhook, every ten minutes with one.
 - A routine can have a check, a command on a worker. When it prints nothing, no model starts.
 
+## Forges
+
+A forge keeps repositories, pull requests and issues. The brain asks it with a sign-in of the workspace. No worker gets that
+sign-in, and nothing that a forge said is stored: it is in memory while somebody looks at it.
+
+| File | What is in it |
+|---|---|
+| `brain/forge.blood` | The types that all forges share (`Pull`, `PullTimeline`, `PullThread`, `PullFile`, `PullCheck`, `PullVerdict`), one function for each thing that a forge can do (`forge_me`, `forge_pulls`, `forge_pull`, `forge_timeline`, `forge_files`, `forge_checks`, `forge_review` and more), what each one can do (`forge_traits`), and the requests with their faults (`forge_json`, `forge_do`, `ForgeFault`) |
+| `brain/forge_github.blood`, `brain/forge_forgejo.blood` | How one forge does it. The second one also speaks for Gitea |
+| `brain/forge_logins.blood` | The sign-ins, whose token counts for a repository (`World.forge_place`), and which repository belongs to a project (`World.repo_at`) |
+| `brain/forge_work.blood` | The tasks that wait for the network, and what they brought |
+
+**Asking.** A function `forge_...` waits for the network, so it never runs while the world is locked. A feature puts a `ForgeJob` into
+the world with `World.forge_want`. One of six tasks does the work, and `World.forge_heard` keeps the answer and draws the pages
+that show it. The same job is never on its way twice. A new kind of work is one name in `ForgeWork` with an arm in `do_forge_job`
+and in `forge_heard`, a new change of a pull request one in `PullAct` or `PullChange`.
+
+**A new forge** is a name in `ForgeKind`, a line in `forge_traits`, its address in `forge_api`, its way to show the token in
+`forge_send`, and a file with its functions. What it cannot do is false in its traits, and the pages leave it out.
+`pull_of_rest`, `person_of`, `label_of` and `judge` read what most forges write in the same way. The readers `jtext`, `jnumber`,
+`jpart` and `jdeep` take a missing field and `null` as empty.
+
+**Whose token counts.** The choice for the repository, then for its owner, then for the host, then the first sign-in for the host, then
+`GITHUB_TOKEN` of the vault. Without any only public things are read. GitHub allows 60 requests in an hour for that, so then a page
+asks again only after 15 minutes or when somebody presses the button. A token is sent to the address of its own forge and nowhere else, also
+when an answer points to another place.
+
+**Faults.** `Locked` wants a sign-in, `Refused` may not, `Moved` means new commits, and `Limited` says until when nobody may ask. A
+limited host is left alone until then.
+
+**New commits.** `PullSeen.shown` is the commit that a reader sees. When the branch moves on, the page only says so. Reviews
+and merges name the commit that was read and are refused when it is not the newest one.
+
 ## Pages from models
 
 A model can put an HTML page into a thread with the tool `show_page`. It runs in a frame without `allow-same-origin` and with its own strict policy, so it cannot read Noe's page, session or data.
@@ -291,9 +324,10 @@ noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── GitHub
 own server ── HTTP inside Tailscale's encryption ── noe-brain
 sandbox or machine outside of Tailscale ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── noe-brain
 noe-brain ── curl ── HTTPS ── MCP servers with an address
+noe-brain ── curl ── HTTPS ── forges: GitHub, Forgejo and others
 ```
 
-Blood programs never open a TLS connection themselves. The brain calls MCP servers with the program `curl`.
+Blood programs never open a TLS connection themselves. The brain calls MCP servers and forges with the program `curl`.
 
 Secrets of the vault, and the tokens of MCP servers, are encrypted with [`age`](https://github.com/FiloSottile/age) before they reach TerraScale. The key is only on beta, in the folder of the brain.
 

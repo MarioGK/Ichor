@@ -36,7 +36,8 @@ priv const TOOL_MS: u64 = 540_000
 priv const ANSWER_BYTES: u64 = 20_000_000
 
 /// One request.
-pub struct CurlAsk { pub url: str, pub post: bool = true, pub headers: Vec<(str, str)> = [], pub body: str = "", pub limit_ms: u64 = 30_000 }
+/// `method` goes before `post` when it is not empty.
+pub struct CurlAsk { pub url: str, pub method: str = "", pub post: bool = true, pub headers: Vec<(str, str)> = [], pub body: str = "", pub limit_ms: u64 = 30_000 }
 
 /// A request that runs. The head arrives first, then the body in pieces.
 priv struct Curl {
@@ -70,7 +71,11 @@ priv fn curl_start(ask: CurlAsk) -> Result<Curl, str> needs { Outside } {
     let child = std.sys.spawn_io(cmd, options) catch { _ => return .Err("The program curl is not installed beside the brain.") }
     let set = "url = \"${curl_text(ask.url)}\"\ngloboff\nsilent\nno-buffer\ninclude\nproto = \"=http,https\"\nconnect-timeout = ${CONNECT_MS / 1000}\nmax-time = ${ask.limit_ms / 1000 + 1}\nuser-agent = \"Noe\"\nheader = \"Expect:\"\n"
     for h in ask.headers { set.push("header = \"${curl_text("${h.0}: ${h.1}")}\"\n") }
-    if ask.post { set.push("request = \"POST\"\ndata-binary = \"${curl_text(ask.body)}\"\n") }
+    if !ask.method.is_empty() {
+        set.push("request = \"${curl_text(ask.method)}\"\n")
+        // Curl takes a text with `@` in front for a file, so that sign never comes first here.
+        if !ask.body.is_empty() { set.push("data-binary = \"${curl_text(ask.body)}\"\n") }
+    } else if ask.post { set.push("request = \"POST\"\ndata-binary = \"${curl_text(ask.body)}\"\n") }
     let wrote = try child.write_all(std.bytes.of_str(set).view_of())
     child.close_stdin()
     let c = Curl { child, came: std.bytes.Bytes.new(), end: std.sys.Clock.now() + ask.limit_ms * 1_000_000 }
