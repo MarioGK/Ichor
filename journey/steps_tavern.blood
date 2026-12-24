@@ -97,6 +97,7 @@ pub fn tavern_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
             found = true
         }
         if !found { fail Fault.Wrong("Missing Quest record for $key.") }
+        check_quest_cost(mut b, w, key, model)?
     }
     b.proves("ichor.tavern.cost")
 }

@@ -328,15 +328,29 @@ pub fn World.cost_sum(w: World, bot: str, agent: str, project: str) -> CostSum {
     sum
 }
 
-/// The lead, the work and the checks of a mission, or only one of its tasks.
+/// Whether `t` belongs to `mission` (and to `task`, when non-empty), including any child/subagent threads it spawned.
+priv fn World.thread_in_mission(w: World, t: Thread, mission: str, task: str, lead: str, partner: str) -> bool {
+    let cur = t.clone()
+    for _ in 0..16 {
+        if !task.is_empty() {
+            if cur.task == task { return true }
+        } else {
+            if cur.id == lead || cur.id == partner { return true }
+            if !cur.task.is_empty() && (match w.tasks.find(cur.task) { .Some(k) => k.mission == mission, .None => false }) { return true }
+        }
+        if cur.parent.is_empty() { return false }
+        let .Some(parent) = w.threads.rows.get_cloned(cur.parent) else { return false }
+        cur = parent
+    }
+    false
+}
+
+/// The lead, the work, the checks and any subagents of a mission, or only one of its tasks.
 pub fn World.mission_cost(w: World, mission: str, task: str) -> CostSum {
     let sum = CostSum {}
-    let (lead,partner) = match w.missions.find(mission) { .Some(m) => (m.thread.clone(), m.partner_thread.clone()), .None => ("", "") }
+    let (lead, partner) = match w.missions.find(mission) { .Some(m) => (m.thread.clone(), m.partner_thread.clone()), .None => ("", "") }
     w.threads.rows.for_each({ id, t =>
-        let mine = if !task.is_empty() { t.task == task } else if id == lead || id == partner { true } else {
-            !t.task.is_empty() && (match w.tasks.find(t.task) { .Some(k) => k.mission == mission, .None => false })
-        }
-        if mine { sum.add(w.thread_cost(id)) }
+        if w.thread_in_mission(t, mission, task, lead, partner) { sum.add(w.thread_cost(id)) }
     })
     sum
 }

@@ -486,3 +486,62 @@ fn usage_trend_proof(mut b: Browser, w: World, real: str, text: str, home: str, 
     b.see("−$down% against the 24 hours before", "#usage .tile")?
     b.proves("old.usage.trend")
 }
+
+/// Checks that a Quest page displays the exact token and dollar sum of every finished turn across all its threads.
+pub fn check_quest_cost(mut b: Browser, w: World, quest_id: str, expected_model: str = "") needs { Drive } fails { Fault } {
+    let found: Option<brain.Mission> = .None
+    for row in w.documents("missions")? {
+        let m = std.json.decode<brain.Mission>(row) ?? continue
+        if m.id == quest_id { found = .Some(m); break }
+    }
+    let .Some(m) = found else { fail Fault.Wrong("Missing Quest $quest_id") }
+    let task_ids: Set<str> = Set.new()
+    for row in w.documents("tasks")? {
+        let k = std.json.decode<brain.Task>(row) ?? continue
+        if k.mission == quest_id { let _ = task_ids.insert(k.id.clone()) }
+    }
+    let threads: Map<str, brain.Thread> = Map.new()
+    for row in w.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(row) ?? continue
+        threads.insert(t.id.clone(), t)
+    }
+    let quest_threads: Set<str> = Set.new()
+    threads.for_each({ id, t =>
+        let cur = t.clone()
+        for _ in 0..16 {
+            if cur.id == m.thread || cur.id == m.partner_thread || (!cur.task.is_empty() && task_ids.contains(cur.task)) {
+                let _ = quest_threads.insert(id.clone())
+                break
+            }
+            if cur.parent.is_empty() { break }
+            let .Some(parent) = threads.get_cloned(cur.parent) else { break }
+            cur = parent
+        }
+    })
+    let prices = published_rates(w)?
+    let total = brain.CostSum {}
+    let counted: u64 = 0
+    for row in w.documents("turns")? {
+        let turn = std.json.decode<brain.Turn>(row) ?? continue
+        if turn.ended == 0 || !quest_threads.contains(turn.thread) { continue }
+        if !expected_model.is_empty() && brain.model_key(turn.provider, turn.model) != expected_model {
+            fail Fault.Wrong("Quest $quest_id turn ${turn.id} ran on ${brain.model_key(turn.provider, turn.model)}, expected $expected_model")
+        }
+        for u in brain.used_in(turn) {
+            let rate = usage_rate(prices, u.model)?
+            total.input += u.input
+            total.cached += u.cached
+            total.output += u.output
+            total.thinking += u.thinking
+            total.micros += expected_charge(u, rate)
+        }
+        counted += 1
+    }
+    if counted == 0 || total.tokens() == 0 { fail Fault.Wrong("Quest $quest_id recorded no finished turns with tokens") }
+    if total.tokens() <= total.output { fail Fault.Wrong("Quest $quest_id total tokens (${total.tokens()}) did not include input/cached beyond output (${total.output})") }
+    b.open("${w.origin}/m/$quest_id")?
+    let want_tokens = "${kit.tokens(total.tokens())} tokens"
+    let want_cost = brain.money(total.micros)
+    let want_kinds = "${total.input} input, ${total.cached} from the cache, ${total.output} output"
+    b.wait_for("quest head matches exact turn sum", "((h) => { if (!h) return false; const tok = h.querySelector('.mission-tokens'); const cost = h.querySelector('.mission-cost'); return tok?.textContent.trim() === ${quoted(want_tokens)} && (tok?.title || '').startsWith(${quoted(want_kinds)}) && (${if total.micros > 0 { "cost?.textContent.trim() === ${quoted(want_cost)}" } else { "true" }}); })(document.querySelector('#mission-head'))")?
+}

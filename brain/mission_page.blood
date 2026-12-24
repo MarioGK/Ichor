@@ -349,13 +349,14 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     kit.elem(mut h, "span", [], kit.duration((if m.ended > 0 { m.ended } else { now() }) - std.num.min(m.created, if m.ended > 0 { m.ended } else { now() })))
     let share = w.budget_used(m)
     let cost = w.mission_cost(id, "")
-    if m.spent > 0 || m.budget > 0 {
-        let text = "${kit.tokens(m.spent)} tokens"
-        if m.budget > 0 { text = "${kit.tokens(m.spent)} of ${kit.tokens(m.budget)} tokens" }
-        kit.elem(mut h, "span", [("class", if m.budget > 0 && share >= 80 { "over" } else { "" })], text)
+    if cost.tokens() > 0 {
+        kit.elem(mut h, "span", [("class", "mission-tokens"), ("title", kinds_of(cost))], "${kit.tokens(cost.tokens())} tokens")
+    }
+    if m.budget > 0 {
+        kit.elem(mut h, "span", [("class", if share >= 80 { "over" } else { "" }), ("title", "Output token budget: ${m.spent} of ${m.budget} output tokens")], "${kit.tokens(m.spent)} of ${kit.tokens(m.budget)} tokens")
     }
     if cost.micros > 0 || m.budget_micros > 0 {
-        kit.elem(mut h, "span", [("class", if m.budget_micros > 0 && share >= 80 { "over" } else { "" }), ("title", SUBSCRIPTION)], if m.budget_micros > 0 { "${money(cost.micros)} of ${money(m.budget_micros)}" } else { money(cost.micros) })
+        kit.elem(mut h, "span", [("class", if m.budget_micros > 0 && share >= 80 { "mission-cost over" } else { "mission-cost" }), ("title", SUBSCRIPTION)], if m.budget_micros > 0 { "${money(cost.micros)} of ${money(m.budget_micros)}" } else { money(cost.micros) })
     }
     kit.end(mut h)
     if share >= 80 && m.state == .Running {
