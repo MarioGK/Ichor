@@ -525,7 +525,7 @@
       cam.onchange = e => {
         const files = e.target.files
         if (files?.length) {
-          if (typeof form.attach === 'function') form.attach(files)
+          if (typeof form.attachFiles === 'function') form.attachFiles(files)
           else {
             const pick = form.querySelector('#attach')
             if (pick?.onchange) pick.onchange({ target: { files, value: '' } })

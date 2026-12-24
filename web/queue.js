@@ -169,6 +169,8 @@
   document.addEventListener('input', e => { if (e.target.matches?.(FIELDS)) count(e.target) })
   // An editor is drawn when its file has arrived.
   const watch = (root, later) => {
+    // A guest has a page without this part.
+    if (!root) return
     const all = () => { for (const area of root.querySelectorAll(FIELDS)) if (!area.counted) { area.counted = true; count(area) } }
     const changes = new MutationObserver(all)
     changes.observe(root, { childList: true, subtree: true })

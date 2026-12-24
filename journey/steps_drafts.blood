@@ -2,10 +2,43 @@
 namespace journey
 
 pub fn drafts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    let _ = composer_ground(mut b, w)?
+    let thread = composer_ground(mut b, w)?
     composer_section(mut b, "Drafts", try composer_drafts(mut b, w))
     composer_section(mut b, "Drafts put aside", try composer_aside(mut b, w))
     composer_section(mut b, "Links with a prompt", try composer_links(mut b, w))
+    composer_section(mut b, "Earlier messages", try composer_recall(mut b, w, thread))
+}
+
+priv fn composer_recall(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("The arrow keys bring back every message of a long thread, and an edited one is a draft")?
+    let path = thread.replace(w.origin, "").split("?")[0].clone()
+    let _ = w.direct(by_cookie(w.cookie), .Post, "$path/stop", "")?
+    for n in 2..33 {
+        let said = w.direct(by_cookie(w.cookie), .Post, "$path/say", "text=Lamp+number+$n")?
+        if said.status != 200 { fail Fault.Wrong("The message $n was answered with ${said.status}") }
+        let _ = w.direct(by_cookie(w.cookie), .Post, "$path/stop", "")?
+    }
+    b.open(thread)?
+    composer_clear(mut b)?
+    b.press("ArrowUp")?
+    composer_is(mut b, "Lamp number 32")?
+    // Older messages load on the way: the first page ends before the first message.
+    for n in 1..31 {
+        b.press("ArrowUp")?
+        composer_is(mut b, "Lamp number ${32 - n}")?
+    }
+    b.press("ArrowUp")?
+    composer_is(mut b, "Paint the lighthouse")?
+    b.press("ArrowDown")?
+    composer_is(mut b, "Lamp number 2")?
+    b.type_text("!")?
+    composer_is(mut b, "Lamp number 2!")?
+    b.press("ArrowUp")?
+    composer_is(mut b, "Lamp number 2!")?
+    b.open(thread)?
+    composer_is(mut b, "Lamp number 2!")?
+    composer_clear(mut b)?
+    b.proves("t3.history.recall")
 }
 
 priv fn composer_drafts(mut b: Browser, w: World) needs { Drive } fails { Fault } {

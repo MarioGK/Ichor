@@ -112,7 +112,7 @@ old.composer.effort	proven	Reasoning effort	Low, medium, high or extra high, sto
 old.composer.enter	open	What Enter does	Enter sends, or steers while a turn runs. Ctrl or Cmd+Enter queues. Shift+Enter makes a new line.
 old.composer.images	open	Paste, drop and attach images	Up to 8 files; images reach the model as pictures, up to 20 MB, with a preview that can be removed.
 old.composer.mention-file	open	Mention a file with @	@ and part of a name lists up to 12 files of the project and inserts the path. Files that can hold secrets are left out.
-old.composer.mention-repo	open	Mention a repository	@alias names one of the repositories of the project.
+old.composer.mention-repo	proven	Mention a repository	@alias names one of the repositories of the project.
 old.composer.model	open	Choose the model for a conversation	Menu with a column of providers, search, favorites and marks for audio. The choice is stored for the bot.
 old.composer.model-filter	open	Filter models by provider in the menu	A column of provider icons limits the list to one provider or to favorites.
 old.composer.model-gone	open	Say when the saved model is gone	The menu says that the saved model is unavailable and asks for another.
