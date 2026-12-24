@@ -58,10 +58,12 @@ pub fn undo_cut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     tools_model(mut b, model)?
     b.fill("composer.text", "Reply with the word maple in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
-    b.see("The folder could not be prepared.", "#turns")?
+    b.see("There is no repository at this address", "#turns")?
+    b.see("This turn failed.", "#turns")?
     undo_ground(w)?
-    b.click_for("turn.retry", .Gone("The folder could not be prepared."))?
+    b.click_for("turn.retry", .Gone("This turn failed."))?
     undo_said(mut b, "maple")?
+    b.wait_for("the first message was reused", "document.querySelectorAll('#turns .mine').length === 1")?
     b.proves("t3.threads.rewind.retry")
     b.open(thread)?
 
@@ -155,7 +157,9 @@ priv fn undo_seed(mut b: Browser, mut w: World, id: str, title: str) -> str need
     w.write_threads([brain.Thread { id: id.clone(), title: title.clone(), named: true, project, host: "ho_workers", branch: "noe/$id", provider: .Claude, model: "haiku", created: brain.now(), updated: brain.now() }])?
     w.start_brain()?
     undo_ready(mut b, w)?
-    let _ = undo_view(mut b, w, id, "working")?
+    // Reading a diff deliberately leaves absent worktrees alone. Open Files to prepare this one.
+    b.open("${w.origin}/t/$id?panel=files")?
+    b.see("plan.md", "files.open")?
     undo_tree(w, id)?
 }
 

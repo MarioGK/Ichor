@@ -7,14 +7,13 @@
 .find-bar .num { min-width: 44px; text-align: right; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .find-page { outline: 2px solid var(--ask); outline-offset: 4px; border-radius: 6px; }
 #main { position: relative; }
-.to-end { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); margin-bottom: 6px; z-index: 3; height: 32px; padding: 0 14px 0 10px; border-radius: 99px; background: var(--card); border-color: var(--line-strong); box-shadow: 0 6px 20px var(--shade-soft); font-size: 13px; }
+/* A row above the composer keeps the button clear of file links in the conversation. */
+.to-end { justify-self: center; height: 32px; padding: 0 14px 0 10px; border-radius: 99px; background: var(--card); border-color: var(--line-strong); box-shadow: 0 6px 20px var(--shade-soft); font-size: 13px; }
 .to-end.needs { color: var(--ask); border-color: color-mix(in srgb, var(--ask) 40%, var(--bg)); }
 .thread-foot { position: relative; }
 .scroll.anchored > .turns:last-of-type > .turn:last-child { min-height: var(--view); align-content: start; }
 /* Whole lines, with a sign that there is more. */
 .mine.long:not([data-whole]) > .md { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; max-height: 176px; overflow: hidden; mask-image: linear-gradient(to top, #0004, #000 60px); }
-/* On a phone the way to the end has a row of its own, so that it never lies on the buttons of a message. */
-@media (max-width: 860px) { .to-end { position: static; transform: none; justify-self: center; margin: 0; } }
 .message-full { margin-top: 6px; }
 .home-ideas { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 12px; }
 .home-ideas .btn { border: 1px solid var(--line); height: 32px; font-size: 13px; }
