@@ -355,7 +355,7 @@ priv fn going_panel(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("and then the one before it", panel_tab_is("changes"))?
     b.proves("t3.keys.reopen")
     b.press("Control+t")?
-    b.see("Missions", "palette.panel")?
+    b.see("Quests", "palette.panel")?
     b.pick("palette.panel", "Browser", .Page("panel=browser"))?
     b.press("Control+d")?
     b.wait_for("the changes once more", panel_tab_is("changes"))?

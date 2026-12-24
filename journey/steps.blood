@@ -5,6 +5,7 @@ namespace journey
 /// One line each, so that two people who add a part do not collide.
 pub fn all_parts() -> Vec<str> {
     ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify", "navigation", "browser", "events", "rewind", "search", "files", "connections", "promises", "workspaces", "elastic",
+        "quests",
         "move", "refusals", "moving", "lost", "handover", "homes", "recall",
         "undo", "undocut", "undodiff", "undolook", "undothreads", "undonotes", "undofork", "undorepos",
         "sidebar", "sidebarlive", "sidebarlook",
@@ -96,6 +97,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "bots" => {
             b.feature("Bots")
             let done = try bots_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "quests" => {
+            b.feature("Quests")
+            let done = try quests_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "missions" => {

@@ -761,7 +761,8 @@ priv fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         b.open("$mission/list")?
         if title == "Port" { b.see("after 1, 2", "#mission-list .planned")? }
     }
-    b.wait_for("the dependent task starts by itself", "document.querySelector('#mission-list .running, #mission-list .needs-you')?.innerText.includes('Signal')")?
+    wait_long(mut b,"the dependent task starts by itself after both checks", "document.querySelectorAll('#mission-list .done').length===2 && document.querySelector('#mission-list .running, #mission-list .needs-you')?.innerText.includes('Signal')")?
+    b.proves("noe.quest.dependencies")
     b.proves("old.mission.tool-plan")
     b.pick("mission.row","Signal",.Text("Raise flag?"))?
     b.see("Raising", "#task-panel")?

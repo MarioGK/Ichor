@@ -44,7 +44,7 @@ priv fn shortcut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.keys.page")
 
     b.step("Press other keys for a command, hear about a clash, add a second one, remove, unassign and reset")?
-    edit_keys(mut b, "go.missions", "Missions")?
+    edit_keys(mut b, "go.missions", "Quests")?
     b.look("shortcut-dialog")?
     b.wait_for("the field with the keys", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"keys.key\"]'))")?
     b.press("Control+k")?
@@ -68,7 +68,7 @@ priv fn shortcut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.press("Control+Shift+y")?
     b.wait_for("the other new keys work", "location.pathname === '/m'")?
     open_settings(mut b, "shortcuts", "/settings/keys")?
-    edit_keys(mut b, "go.missions", "Missions")?
+    edit_keys(mut b, "go.missions", "Quests")?
     b.click_for("keys.remove", .Sends("/settings/keys/remove"))?
     b.gone("Ctrl+Shift+Y", "#keys-list")?
     b.see("Alt+Y", "#keys-list")?

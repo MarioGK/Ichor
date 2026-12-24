@@ -120,6 +120,7 @@ priv fn World.notify_time(w: World, p: NotifyPrefs) -> u64 needs { std.sys.Clock
 
 /// Puts an entry of the feed on the list of every browser whose person wants it.
 pub fn World.tell_people(mut w: World, a: Activity) needs { Change } {
+    if a.kind == .Answer || a.kind == .Review { return }
     let allowed = w.setting().allowed
     for u in w.users.rows.values() {
         if (!u.owner && !allowed.contains(u.email)) || !w.alert_for(a, u.id) { continue }

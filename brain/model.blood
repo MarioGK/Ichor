@@ -515,6 +515,16 @@ pub enum MissionState { Planning, Running, Paused, Done, Dropped }
 @store.Doc(name: "missions")
 pub struct Mission {
     pub id: str,
+    pub original: str = "",
+    pub requester: str = "",
+    pub room: str = "",
+    pub large: bool = false,
+    pub approved: bool = false,
+    pub whole: str = "",
+    pub delivered: str = "",
+    pub push_ok: str = "",
+    pub pushed_at: u64 = 0,
+    pub probe_at: u64 = 0,
     /// The workspace it belongs to. Empty is the first one.
     pub workspace: str = "",
     pub title: str = "",
@@ -562,6 +572,10 @@ pub enum WaitKind { Nothing, Time, Checks, Review, Webhook, Quota, Mission, Lead
 @store.Doc(name: "tasks")
 pub struct Task {
     pub id: str,
+    pub integration: bool = false,
+    pub verified: bool = false,
+    pub revision_data: wire.QuestResult = wire.QuestResult {},
+    pub pending_verdict: str = "",
     pub workspace: str = "",
     pub repositories: Vec<str> = [],
     pub heartbeat: str = "",

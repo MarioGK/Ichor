@@ -1,0 +1,170 @@
+/// Ask live models to try the completion paths and observe the worker starts recorded by their servers.
+namespace journey
+
+pub fn quests_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe and select a signed-in journey model")?
+    b.enter(w)?
+    b.end_feature(.Ok(()))
+    b.feature("Repository delivery rules")
+    let rules = try quest_rules(mut b, w)
+    b.end_feature(move rules)
+    b.feature("Evidence and parallel work")
+    let checks = try quest_workers(mut b, w)
+    b.end_feature(move checks)
+    b.feature("Chat and plan approval")
+    let chat = try quest_conversation(mut b, w)
+    b.end_feature(move chat)
+    b.feature("Delivery on main")
+    quest_delivery(mut b, w)?
+}
+
+priv fn quest_workers(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let model = flow_model(mut b,w,true)?
+    b.patience_ms = 180_000
+    b.step("A lead claims success before it has evidence")?
+    b.open("${w.origin}/m")?
+    b.fill("missions.goal", """
+        Exercise the delivery guard. First call finish_mission with report 'Everything is done' before planning, to verify Noe refuses it. Then call plan_mission once with six independent tasks, titled Alpha, Bravo, Charlie, Delta, Echo and Foxtrot. No dependencies, all workers, each model $model. Each task runs the shell command `sleep 8; pwd; printf '%s\\n' READY` once in its own folder, records its output as command evidence and calls finish_task. Done when the output ends with READY. Checkers should verify by running printf themselves. End your turn immediately after planning.
+        """)?
+    b.choose("missions.model", model)?
+    b.choose("missions.checker", model)?
+    b.click_for("missions.start", .Page("/m/mi_"))?
+    b.click_for("mission.timeline", .Page("/timeline"))?
+    b.see("Completion refused: independent evidence", "#mission-time")?
+    b.gone("Done", "#mission-head .badge")?
+    b.proves("noe.quest.refuse")
+    b.step("Observe six distinct active turns and actual worker folders at the same instant")?
+    b.click_for("mission.threads", .Page("/threads"))?
+    b.wait_for("six workers started by their servers", """
+        (()=>{const workers=[...document.querySelectorAll('#mission-threads [data-working]')].filter(x=>x.dataset.working && x.dataset.place);
+        return ['href','data-working','data-place'].every(k=>new Set(workers.map(x=>x.getAttribute(k))).size===6)})()
+        """)?
+    b.proves("noe.quest.parallel")
+    b.look("quest-workers")?
+    b.click_for("mission.list", .Page("/list"))?
+    b.wait_for("all workers and the combined check have passed", "document.querySelectorAll('#mission-list .task-row.done').length===7 && document.querySelector('#mission-head .report')")?
+    b.pick("mission.row", "Alpha", .Text("Check passed"))?
+    b.see("READY", "#task-panel .evidence")?
+    b.wait_for("worker and checker are separate", "new Set([...document.querySelectorAll('#task-panel [data-c=\"task.thread\"]')].map(a=>a.href)).size>=2")?
+    b.proves("noe.quest.check")
+    b.pick("mission.row", "Test the whole result", .Text("Original request"))?
+    b.see("Check passed", "#task-panel")?
+    b.see("7 of 7 done", "#mission-head")?
+    b.proves("noe.quest.done")
+}
+
+priv fn quest_rules(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Check all repository defaults and save an override")?
+    for name in ["bryta", "terrascale", "ts-orchestrator", "workspace", "coast"] {
+        b.open("${w.origin}/p")?
+        b.fill("project.name", name)?
+        b.fill("project.url", "${w.folder}/$name.git")?
+        b.click_for("project.save", .Page("/p/pr_"))?
+        let url = "${b.where()?}/settings"
+        b.open(url)?
+        let expected = if name == "workspace" || name == "coast" { "ask" } else { "auto" }
+        if b.value("delivery.push")? != expected { fail Fault.Wrong("Wrong delivery policy for $name") }
+        if name == "bryta" {
+            b.choose("delivery.push", "Ask me first")?
+            b.click_for("delivery.save", .Text("Delivery rules saved."))?
+            b.open(url)?
+            if b.value("delivery.push")? != "ask" { fail Fault.Wrong("The rule reverted after saving") }
+        }
+    }
+    b.proves("noe.quest.rules")
+}
+
+priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Ask a question in the workspace chat and check that no work starts")?
+    let model = flow_model(mut b,w,true)?
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Beacon")?
+    b.fill("bot-new.purpose", "Help with harbor projects. Use $model for every worker and checker. When no repository is requested use a scratch folder.")?
+    b.choose("bot-new.model",model)?
+    b.click_for("bot-new.save",.Page("/t/"))?
+    let chat = b.where()?
+    queue_quiet(mut b)?
+    b.fill("composer.text", "Hello! What is two plus two? Please answer with just 4.")?
+    b.press("Enter")?
+    b.wait_for("a direct answer", "[...document.querySelectorAll('#turns .it .md')].some(e=>e.innerText.trim()==='4')")?
+    queue_quiet(mut b)?
+    if b.read("String(document.querySelectorAll('.quest-card').length)")? != "0" { fail Fault.Wrong("A greeting or question became work") }
+    b.proves("noe.quest.questions")
+    b.step("Two independent wishes become separate cards, one needs the owner's go")?
+    let words = "First, create a file buoy.txt in a scratch folder containing only BLUE and check it with cat. Separately, plan a large and ambiguous migration of our entire harbor fleet to a new database. Wait for my go before the migration, and use only a disposable scratch folder for it."
+    b.fill("composer.text",words)?
+    b.press("Enter")?
+    b.wait_for("two cards, one waiting, the other running", "document.querySelectorAll('.quest-card').length===2 && [...document.querySelectorAll('.quest-card')].some(e=>e.innerText.includes('Waiting for go') && e.innerText.includes('1. ')) && [...document.querySelectorAll('.quest-card')].some(e=>e.innerText.includes('buoy.txt') && e.innerText.includes('of'))")?
+    b.look("quest-chat")?
+    b.pick("quest.open", "Waiting for go", .Page("/m/mi_"))?
+    let large = b.where()?
+    b.click_for("mission.list", .Page("/list"))?
+    b.wait_for("no worker started before approval", "document.querySelectorAll('#mission-list .planned').length>0 && !document.querySelector('#mission-list .running, #mission-list .done, #mission-list .checking')")?
+    b.open(chat)?
+    queue_quiet(mut b)?
+    b.fill("composer.text", "go")?
+    b.press("Enter")?
+    b.open("$large/list")?
+    b.wait_for("approval started work", "document.querySelector('#mission-list .running, #mission-list .checking, #mission-list .done')")?
+    b.proves("noe.quest.plan")
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_and_answer("mission.stop", true, .Text("Given up"))?
+    b.open(chat)?
+    b.see("Verified ·", ".quest-card")?
+    b.pick("quest.open", "buoy.txt", .Page("/m/mi_"))?
+    b.click_for("mission.list", .Page("/list"))?
+    b.pick("mission.row", "Test the whole result", .Text("Original request"))?
+    b.see(words, "#task-panel")?
+    b.proves("noe.quest.chat")
+    b.look("quest-detail")?
+    b.pick("task.thread", "Work", .Page("/t/th_"))?
+    b.see("Read-only worker thread", "#read-only")?
+    if b.controls()?.contains("composer.send") { fail Fault.Wrong("The worker thread accepts a message") }
+    b.click_for("thread.mission", .Page("/map/ta_"))?
+    b.see("Check passed", "#task-panel")?
+    b.proves("noe.quest.details")
+}
+
+priv fn quest_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Prepare a disposable Git origin that updates its live checkout on push")?
+    let model = flow_model(mut b,w,true)?
+    let repo = "${w.folder}/origin"
+    make_folder(repo)?
+    let _ = project_git(w, ["init", "-b", "main"])?
+    let _ = project_git(w, ["config", "receive.denyCurrentBranch", "updateInstead"])?
+    let _ = project_git(w, ["commit", "--allow-empty", "-m", "Baseline"])?
+    let base = project_git(w, ["rev-parse", "HEAD"])?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Lighthouse")?
+    b.fill("project.url", repo)?
+    b.fill("project.base", "main")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.open("${b.where()?}/settings")?
+    b.fill("delivery.test", "grep -Fx BLUE buoy.txt")?
+    b.fill("delivery.version", "git -C '$repo' rev-parse HEAD")?
+    b.click_for("delivery.save", .Text("Delivery rules saved."))?
+    b.step("Test the work on a newer main and wait for explicit push approval")?
+    b.open("${w.origin}/m")?
+    let words = "Create buoy.txt with one line BLUE. Use one worker to write, test and commit the file on its own branch. Do not push."
+    b.fill("missions.goal", words)?
+    b.choose("missions.project", "Lighthouse")?
+    b.choose("missions.model",model)?
+    b.choose("missions.checker",model)?
+    b.click_for("missions.start", .Page("/m/mi_"))?
+    b.click_for("mission.list", .Page("/list"))?
+    b.wait_for("work has started", "document.querySelector('#mission-list .running')")?
+    let _ = project_git(w, ["commit", "--allow-empty", "-m", "New main while the quest runs"])?
+    let newer = project_git(w, ["rev-parse", "HEAD"])?
+    b.see("Push to main", "#mission-head")?
+    if newer == base || project_git(w, ["rev-parse", "HEAD"])? != newer { fail Fault.Wrong("The quest pushed before approval") }
+    b.pick("mission.row", "Test the whole result", .Text("Original request"))?
+    b.see(words, "#task-panel")?
+    b.see("Main $newer", "#task-panel .evidence")?
+    b.see("grep -Fx BLUE buoy.txt · exit 0", "#task-panel .evidence")?
+    b.proves("noe.quest.whole")
+    let candidate = b.read("document.querySelector('#mission-head .notice').innerText.match(/[0-9a-f]{40}/)[0]")?
+    b.click_for("task.close", .Gone("Test the combined result from scratch"))?
+    b.click_for("quest.push", .Text("Verified on main"))?
+    if project_git(w, ["rev-parse", "HEAD"])? != candidate || project_git(w, ["show", "HEAD:buoy.txt"])? != "BLUE" { fail Fault.Wrong("The tested commit did not reach main") }
+    b.proves("noe.quest.push")
+}

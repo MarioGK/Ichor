@@ -173,6 +173,7 @@ pub fn World.parent_line(w: World, mut h: http.HtmlBuf, t: Thread) {
 
 /// Why nobody can write here, or nothing. An archived thread says it with a line of its own.
 pub fn World.closed_words(w: World, q: Req, t: Thread) -> str {
+    if !t.task.is_empty() { return "Read-only worker thread. Write to the bot to change this quest." }
     if w.is_helper(t.id) { return "${t.provider.title()} started this subagent and leads it, so it takes no messages. Write to the thread that it works for." }
     if !q.rights.contains(EVERYTHING) && !q.rights.contains("threads.write") { return "You are a viewer here, so you can read this and not write. An owner of ${w.workspace_name(t.workspace)} can change that." }
     ""

@@ -1,0 +1,104 @@
+/// A chat item points at the live quest. The snapshot shown in a room never links to private workspace threads.
+namespace brain
+
+priv fn World.quest_request(w: World, by: Caller) -> Option<Item> {
+    if !by.thread.room.is_empty() {
+        let seat = w.seat_of(by.thread.room, by.thread.bot)?
+        return w.items.rows.get_cloned(seat.answers)
+    }
+    let turn = w.turns.find(by.turn)?
+    w.items.rows.get_cloned(turn.prompt)
+}
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "steer_quest", about: "Pass the owner's change, pause, resume or stop to an existing quest. Never use for a new wish.")
+pub struct SteerQuest {
+    @kit.Args(required: true) pub quest: str = "",
+    @kit.Args(choices: "change|pause|resume|stop", required: true) pub action: str = "",
+}
+
+priv fn World.steer_quest(mut w: World, by: Caller, a: SteerQuest) -> Result<str,str> needs { Change } {
+    let .Some(m) = w.missions.rows.get_cloned(a.quest) else { return .Err("Unknown quest.") }
+    let .Some(i) = w.quest_request(by) else { return .Err("The request is missing.") }
+    if m.bot != by.thread.bot || m.asked_in != by.thread.id || i.author != .Person || w.rank_in(i.from, m.workspace) != .Some(Rank.Owner) { return .Err("Only the workspace owner can steer this quest in its chat.") }
+    if m.state == .Done || m.state == .Dropped { return .Err("This quest is closed.") }
+    match a.action {
+        "pause" => w.pause_mission(m.id, i.from)
+        "resume" => w.resume_mission(m.id, i.from)
+        "stop" => w.give_up_mission(m, i.from)
+        "change" => {
+            w.revise(m.id, "", i.from, "Changed the request: ${i.text}")
+            let _ = w.missions.edit(m.id, { mut x => x.original.push("\n\nOwner update: ${i.text}"); x.goal.push("\n${i.text}") })
+            w.tell_lead(m.id, "The owner changed the request. Update the plan and its checks: ${i.text}")
+            w.touch_mission(m.id)
+        }
+        _ => return .Err("Choose change, pause, resume or stop.")
+    }
+    .Ok("Quest updated.")
+}
+
+/// Consent is taken from the authenticated message, never from a tool argument or guest transcript.
+priv fn World.quest_go(mut w: World, t: Thread, user: str, text: str) -> bool needs { Change } {
+    let words = std.text.lower(text.trim())
+    if words != "go" && !words.starts_with("go ") { return false }
+    if t.bot.is_empty() || !t.room.is_empty() || w.rank_in(user, t.workspace) != .Some(Rank.Owner) { return false }
+    let waiting: Vec<Mission> = []
+    w.missions.rows.for_each({ _, m =>
+        if m.asked_in == t.id && m.bot == t.bot && m.large && !m.approved && m.state == .Running && m.revision > 0 &&
+           (words == "go" || words == "go ${std.text.lower(m.title)}" || words == "go ${m.id}") { waiting.push(m.clone()) }
+    })
+    if waiting.is_empty() { return false }
+    w.add_item(Item { id: new_id("it"), thread: t.id.clone(), turn: new_id("note"), n: w.next_n(t.id), author: .Person, from: user.clone(), text: text.clone(), at: now() })
+    if waiting.len() != 1 { w.tell_thread(t.id, "Several plans are waiting. Write go followed by the quest title."); return true }
+    let id = waiting[0].id.clone()
+    let _ = w.missions.edit(id, { mut m => m.approved = true })
+    w.note(id, "", "plan", user, "Approved the plan.")
+    true
+}
+
+priv fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) {
+    let .Some(m) = w.missions.rows.get_cloned(i.from) else { return }
+    let room = i.thread == m.room
+    if !room && i.thread != m.asked_in { return }
+    let tasks = w.tasks_of(m.id)
+    let c = tally(tasks)
+    let state = w.mission_state(m, c)
+    let waiting = m.large && !m.approved && m.state == .Running
+    if room { kit.open(mut h, "article", [("class", "quest-card"), ("id", "i-${i.id}")]) }
+    else { kit.open(mut h, "a", [("class", "quest-card"), ("id", "i-${i.id}"), ("data-c", "quest.open"), ("href", "/m/${m.id}")]) }
+    kit.div(mut h, "line small num")
+    kit.dot(mut h, state.0, state.1)
+    kit.elem(mut h, "span", [("class", "grow muted")], "Quest · ${state.1}")
+    if c.all > 0 { kit.elem(mut h, "span", [], "${c.done} of ${c.all} done") }
+    kit.end(mut h)
+    kit.elem(mut h, "strong", [], short(m.goal, 240))
+    if !m.requester.is_empty() { kit.say(mut h, "muted small", "Asked by ${m.requester}") }
+    if c.all > 0 { draw_steps(mut h, tasks) }
+    let active: Vec<str> = []
+    for task in tasks {
+        if task.state == .Dropped { continue }
+        if waiting { kit.elem(mut h, "span", [], "${task.n}. ${task.title}") }
+        if task.state != .Running && task.state != .Checking { continue }
+        let checking = task.state == .Checking
+        if w.threads.find(if checking { task.check_thread } else { task.thread }) is .Some(th) && th.state == .Running {
+            active.push("${if checking { "Checking" } else { w.owner_of(task) }} · ${task.title}")
+        }
+    }
+    if waiting { kit.say(mut h, "quest-ask", if room { "Waiting for the workspace owner" } else { "Write “go” to approve ${m.title}." }) }
+    if !active.is_empty() { kit.say(mut h, "muted small", std.text.join(active, " · ")) }
+    if !room && !m.problem.is_empty() { kit.say(mut h, "quest-ask", m.problem) }
+    if m.state == .Done {
+        kit.elem(mut h, "span", [], short(m.report, 320))
+        if !room && w.tasks.find(m.whole) is .Some(k) {
+            if k.evidence.get_view(0) is .Some(e) { kit.elem(mut h, "small", [("class", "quest-proof")], "Verified · ${short(e.text, 180)}") }
+        }
+    }
+    kit.close(mut h, if room { "article" } else { "a" })
+}
+
+priv fn draw_bot_line(mut h: http.HtmlBuf, i: Item) {
+    kit.open(mut h, "details", [("class", "bot-line"), ("id", "i-${i.id}")])
+    kit.elem(mut h, "summary", [], i.purpose)
+    kit.elem(mut h, "p", [], i.text)
+    kit.close(mut h, "details")
+}

@@ -26,6 +26,7 @@ pub fn World.mission_state(w: World, m: Mission, c: Tally) -> (kit.Tone, str) {
         .Planning | .Running => {
             if c.asks > 0 || !m.problem.is_empty() || !w.open_ask_of(m).is_empty() { return (.Ask, "Needs you") }
             if m.state == .Planning { return (.Busy, "Planning") }
+            if m.large && !m.approved { return (.Ask, "Waiting for go") }
             if c.busy == 0 && w.budget_used(m) >= 100 { return (.Ask, "Budget used up") }
             if c.busy > 0 { (.Busy, "Running") } else { (.Wait, "Waiting") }
         }
@@ -70,7 +71,7 @@ pub fn World.draw_mission_part(w: World, kind: str, id: str) -> Option<Drawn> ne
 
 priv fn World.missions_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(32_768)
-    bar(mut h, "Missions")
+    bar(mut h, "Quests")
     kit.button(mut h, "missions.playbooks", "Playbooks", "file", .Plain, .Go("/m/playbooks"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
@@ -105,7 +106,7 @@ priv fn World.missions_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     h.safe(w.draw_missions(q.workspace))
     kit.end(mut h)
     kit.end(mut h)
-    Page { title: "Missions", on: ["missions"], main: h.finish() }
+    Page { title: "Quests", on: ["missions"], main: h.finish() }
 }
 
 pub fn World.draw_missions(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
@@ -128,7 +129,7 @@ pub fn World.draw_missions(w: World, workspace: str) -> http.SafeHtml needs { st
         if s.0 == .Ask { you.push(m) } else { running.push(m) }
     }
     if you.is_empty() && running.is_empty() && over.is_empty() {
-        kit.empty(mut h, "No missions yet", "A mission plans itself, does the work in several threads and checks every result with a second agent.")
+        kit.empty(mut h, "No quests yet", "Ask your bot for work. Each quest shows its plan, progress and checks here.")
     }
     w.draw_mission_group(mut h, "Waiting for you", you)
     w.draw_mission_group(mut h, "Running", running)
@@ -184,7 +185,7 @@ pub fn World.draw_missions_of(w: World, mut h: http.HtmlBuf, bot: str) {
     let some = false
     w.missions.rows.for_each({ _, m =>
         if m.bot == bot && m.state != .Done && m.state != .Dropped {
-            if !some { h.raw("<h3>Missions</h3><div class=\"list\">") }
+            if !some { h.raw("<h3>Quests</h3><div class=\"list\">") }
             some = true
             w.mission_line(mut h, "bot.mission", "mission-row", m)
         }
@@ -207,7 +208,7 @@ pub fn World.draw_mission_link(w: World, mut h: http.HtmlBuf, t: Thread) {
     let .Some(m) = w.mission_of(t) else { return }
     if w.tasks.find(t.task) is .Some(k) {
         kit.button(mut h, "thread.mission", "Task ${k.n}", "map", .Ghost, .Go("/m/${m.id}/map/${k.id}"))
-    } else { kit.button(mut h, "thread.mission", "Mission", "map", .Ghost, .Go("/m/${m.id}")) }
+    } else { kit.button(mut h, "thread.mission", "Quest", "map", .Ghost, .Go("/m/${m.id}")) }
 }
 
 // One mission
@@ -278,7 +279,7 @@ priv fn World.one_mission_page(w: World, q: Req) -> Option<Page> needs { std.sys
     kit.dialog(mut h, "add-task", "Add task")
     w.task_form(mut h, m, "newtask", "/m/$id/add", EditTask {}, "", "", "Add task")
     kit.end(mut h)
-    kit.dialog(mut h, "edit-mission", "Edit mission")
+    kit.dialog(mut h, "edit-mission", "Edit quest")
     kit.form(mut h, "mission.edit", "/m/$id/edit", EditMission { title: m.title.clone(), outcome: if m.outcome.is_empty() { m.goal.clone() } else { m.outcome.clone() } }, "Save")
     kit.end(mut h)
     kit.dialog(mut h, "edit-budget", "Budget")
@@ -308,7 +309,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     let c = tally(tasks)
     let s = w.mission_state(m, c)
     kit.open(mut h, "header", [("id", "mission-head")])
-    bar(mut h, m.title, "Missions")
+    bar(mut h, m.title, "Quests")
     kit.badge(mut h, s.0, s.1)
     kit.button(mut h, "mission.lead", "Lead", "chat", .Plain, .Go("/t/${m.thread}"))
     match m.state {
@@ -323,10 +324,18 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     kit.button(mut h, "mission.open-edit", "Edit", "edit", .Item, .Show("edit-mission"))
     kit.button(mut h, "mission.open-budget", "Budget", "gear", .Item, .Show("edit-budget"))
     if m.state != .Done && m.state != .Dropped { kit.button(mut h, "mission.open-move", "Give to another bot", "bot", .Item, .Show("move-mission")) }
-    if m.state != .Done && m.state != .Dropped { kit.button(mut h, "mission.stop", "Give up", "stop", .Item, .Sure { url: "/m/$id/stop", question: "Give up this mission? Everything that runs for it stops." }) }
+    if m.state != .Done && m.state != .Dropped { kit.button(mut h, "mission.stop", "Give up", "stop", .Item, .Sure { url: "/m/$id/stop", question: "Give up this quest? Everything that runs for it stops." }) }
     kit.end(mut h)
     kit.div(mut h, "mission-about")
+    if !m.requester.is_empty() { kit.say(mut h, "muted small", "Asked by ${m.requester}") }
+    if m.large && !m.approved && m.state == .Running { kit.say(mut h, "quest-ask", "Write “go” in the workspace chat to approve the plan.") }
     if !m.outcome.is_empty() || m.goal != m.title { kit.elem(mut h, "p", [("class", "outcome")], if m.outcome.is_empty() { m.goal } else { m.outcome }) }
+    if !m.original.is_empty() && m.original != m.outcome {
+        kit.open(mut h, "details", [("class", "quest-request small")])
+        kit.elem(mut h, "summary", [], "Original request")
+        kit.elem(mut h, "p", [], m.original)
+        kit.close(mut h, "details")
+    }
     kit.div(mut h, "line small muted num")
     draw_steps(mut h, tasks)
     if c.all > 0 { kit.elem(mut h, "span", [], "${c.done} of ${c.all} done") }
@@ -348,10 +357,13 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
         kit.button(mut h, "mission.raise", "Change the budget", "", .Plain, .Show("edit-budget"))
         kit.end(mut h)
     }
+    if m.pushed_at > 0 && m.state == .Running && m.problem.is_empty() { kit.say(mut h, "muted small", "On main · checking the deployed version") }
     if !m.problem.is_empty() {
         kit.div(mut h, "notice")
         kit.elem(mut h, "span", [("class", "grow")], m.problem)
-        kit.button(mut h, "mission.ask-lead", "Ask the lead again", "", .Plain, .Post("/m/$id/resume"))
+        if m.problem.starts_with("Push ") && w.tasks.find(m.whole) is .Some(whole) {
+            kit.button(mut h, "quest.push", "Push to main", "check", .Main, .Post("/m/$id/push/${m.whole}/${whole.revision_data.commit}"))
+        } else { kit.button(mut h, "mission.ask-lead", "Ask the lead again", "", .Plain, .Post("/m/$id/resume")) }
         kit.end(mut h)
     } else if !w.open_ask_of(m).is_empty() && m.state != .Done && m.state != .Dropped {
         kit.div(mut h, "notice")
@@ -481,7 +493,9 @@ priv fn World.draw_mission_threads(w: World, m: Mission) -> http.SafeHtml needs 
     w.threads.rows.for_each({ id, t => if id == m.thread || tasks.any({ k => k.id == t.task }) { found.push(t.clone()) } })
     kit.div(mut h, "list")
     for t in found {
-        kit.open(mut h, "a", [("class", "task-row"), ("href", "/t/${t.id}"), ("data-c", "mission.thread")])
+        let active = match w.turns.find(t.turn) { .Some(x) => x.state == .Running, .None => false }
+        let folder = w.pref(.Thread(t.id.clone()), "folder")
+        kit.open(mut h, "a", [("class", "task-row"), ("href", "/t/${t.id}"), ("data-c", "mission.thread"), ("data-working", if active && !t.checks && !t.task.is_empty() { t.task.clone() } else { "" }), ("data-place", if folder.is_empty() { "" } else { sha256("${t.host}:$folder") })])
         kit.dot(mut h, tone_of(t), word_of(t))
         kit.div(mut h, "grow")
         kit.elem(mut h, "b", [("translate", "no")], t.title)
@@ -565,6 +579,16 @@ priv fn World.draw_task(w: World, t: Task) -> http.SafeHtml needs { std.sys.Cloc
         section(mut h, if t.state == .Done { "Check passed" } else { "Last check" })
         kit.markdown(mut h, t.verdict)
     }
+    if w.threads.find(t.thread) is .Some(work) && !work.project.is_empty() {
+        let changes: Vec<str> = []
+        for id in w.turn_ids(work.id) {
+            if w.turns.find(id) is .Some(turn) { for file in turn.files { if !changes.contains(file) { changes.push(file.clone()) } } }
+        }
+        if !changes.is_empty() {
+            section(mut h, "Changes")
+            for file in changes { kit.elem(mut h, "div", [("class", "path")], file) }
+        }
+    }
     let threads: Vec<Thread> = []
     w.threads.rows.for_each({ _, x => if x.task == t.id { threads.push(x.clone()) } })
     if !threads.is_empty() {
@@ -577,6 +601,7 @@ priv fn World.draw_task(w: World, t: Task) -> http.SafeHtml needs { std.sys.Cloc
             kit.close(mut h, "a")
         }
     }
+    if t.integration { kit.end(mut h); return h.finish() }
     kit.div(mut h, "line task-actions")
     let over = t.state == .Done || t.state == .Dropped
     if !over { kit.button(mut h, "task.open-edit", "Edit", "edit", .Plain, .Show("edit-task")) }
@@ -610,7 +635,7 @@ priv fn World.draw_need(w: World, mut h: http.HtmlBuf, t: Task, url: str) {
     }
     kit.elem(mut h, "p", [], t.wait_note)
     kit.div(mut h, "line")
-    kit.button(mut h, "task.open-done", if t.person { "Mark as done" } else { "Accept as done" }, "check", .Main, .Show("task-done"))
+    if t.person { kit.button(mut h, "task.open-done", "Submit evidence", "check", .Main, .Show("task-done")) }
     if !t.person && !t.evidence.is_empty() && !t.summary.is_empty() { kit.button(mut h, "task.check", "Check again", "", .Plain, .Post("$url/check")) }
     kit.end(mut h)
     kit.end(mut h)
@@ -644,8 +669,8 @@ priv fn World.task_dialogs(w: World, mut h: http.HtmlBuf, m: Mission, t: Task) {
     kit.dialog(mut h, "drop-task", "Drop task ${t.n}")
     kit.form(mut h, "droptask", "$url/drop", Reason {}, "Drop")
     kit.end(mut h)
-    kit.dialog(mut h, "task-done", "Mark as done")
-    kit.form(mut h, "donetask", "$url/done", DoneNote {}, "Done")
+    kit.dialog(mut h, "task-done", "Submit evidence")
+    kit.form(mut h, "donetask", "$url/done", DoneNote {}, "Send for checking")
     kit.end(mut h)
 }
 
@@ -659,7 +684,7 @@ priv fn World.take_dialog(w: World, mut h: http.HtmlBuf, m: Mission) {
     free.reverse()
     free.truncate(100)
     if free.is_empty() {
-        kit.empty(mut h, "No free threads", "Threads that do not belong to a mission appear here.")
+        kit.empty(mut h, "No free threads", "Threads that do not belong to a quest appear here.")
         kit.end(mut h)
         return
     }
@@ -699,6 +724,13 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
     if id == "work" { return w.work_act(q) }
     let .Some(m) = w.missions.rows.get_cloned(id) else { return .Missing }
     match q.at(2) {
+        "push" => {
+            if w.rank_in(q.user, m.workspace) != .Some(Rank.Owner) || q.workspace != m.workspace || m.state != .Running || q.at(3) != m.whole || !m.problem.starts_with("Push ") { return .Missing }
+            let .Some(whole) = w.tasks.rows.get_cloned(m.whole) else { return .Missing }
+            if !w.checked_task(whole) || q.at(4).is_empty() || q.at(4) != whole.revision_data.commit { return .Missing }
+            let _ = w.missions.edit(id, { mut x => x.push_ok = q.at(4); x.problem = "" })
+            w.note(id, m.whole, "check", q.user, "Approved ${q.at(4)} for main.")
+        }
         "ask-plan" if m.state == .Planning && w.tasks_of(id).is_empty() => {
             w.tell_lead(id, "Please make the plan now. Use plan_mission to list the steps, who will do them and what each step needs first.")
             return .Say("Asked the lead for a plan.")
@@ -783,6 +815,8 @@ priv fn World.save_task(mut w: World, m: Mission, old: Option<Task>, q: Req) -> 
 priv fn World.task_act(mut w: World, m: Mission, q: Req) -> Reply needs { Change } {
     let .Some(t) = w.tasks.rows.get_cloned(q.at(3)) else { return .Missing }
     if t.mission != m.id { return .Missing }
+    if t.integration && q.at(4) != "answer" && q.at(4) != "check" { return .Say("Noe manages the final check.") }
+    if t.state == .Done && q.at(4) != "again" { return .Missing }
     match q.at(4) {
         "edit" => return w.save_task(m, .Some(t.clone()), q)
         "drop" => {
@@ -800,7 +834,9 @@ priv fn World.task_act(mut w: World, m: Mission, q: Req) -> Reply needs { Change
             w.start_again(t)
         }
         "done" => {
+            if !t.person || t.state != .NeedsYou { return .Missing }
             let form = try { DoneNote.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "donetask", message } }
+            if form.note.trim().is_empty() { return .Wrong { form: "donetask", message: "Include your evidence." } }
             w.accept_task(t, q.user, form.note)
             return .Go("/m/${m.id}/map/${t.id}")
         }
@@ -857,10 +893,10 @@ pub struct EditStep {
 priv fn World.playbooks_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     bar(mut h, "Playbooks")
-    kit.button(mut h, "playbooks.back", "Missions", "map", .Plain, .Go("/m"))
+    kit.button(mut h, "playbooks.back", "Quests", "map", .Plain, .Go("/m"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
-    if !w.playbooks.rows.values().any({ p => p.workspace == q.workspace }) { kit.empty(mut h, "No playbooks yet", "Open a mission that is done and save it as a playbook. The next one like it starts with a plan that worked.") }
+    if !w.playbooks.rows.values().any({ p => p.workspace == q.workspace }) { kit.empty(mut h, "No playbooks yet", "Save a completed quest as a playbook to reuse its plan.") }
     let ids = w.playbooks.rows.keys()
     ids.reverse()
     for id in ids {
@@ -890,7 +926,7 @@ priv fn World.playbook_page(w: World, id: str) -> Option<Page> {
     kit.button(mut h, "playbook.start", "Start", "play", .Main, .Go("/m?playbook=$id"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap\">")
-    kit.card(mut h, "About", "The lead of a new mission reads all of this and fits it to the new goal.")
+    kit.card(mut h, "About", "The lead of a new quest reads all of this and fits it to the new goal.")
     kit.form(mut h, "playbook", "/m/playbooks/$id/save", EditPlaybook { name: p.name.clone(), goal: p.goal.clone() }, "Save")
     kit.end(mut h)
     for i in 0..p.tasks.len() {

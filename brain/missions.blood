@@ -6,8 +6,6 @@
 /// takes the next step, so a restart in the middle of anything loses nothing.
 namespace brain
 
-/// Tasks of one mission that run or are checked at the same time.
-priv const AT_ONCE: u64 = 4
 /// Failed checks before the lead must change the plan.
 priv const ROUNDS: u64 = 2
 /// How long a task waits when a provider does not say when its quota comes back.
@@ -15,6 +13,10 @@ priv const QUOTA_MS: u64 = 1_800_000
 
 pub struct NewMission {
     pub goal: str,
+    pub original: str = "",
+    pub requester: str = "",
+    pub room: str = "",
+    pub large: bool = false,
     /// Only for a mission without a bot and project. Otherwise it is theirs.
     pub workspace: str = "",
     pub bot: str = "",
@@ -42,11 +44,15 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
     let thread = w.create_thread(lead)
     let workspace = match w.threads.find(thread) { .Some(t) => t.workspace.clone(), .None => "" }
     w.missions.put(Mission {
+        original: if n.original.is_empty() { n.goal.clone() } else { n.original.clone() }, requester: n.requester.clone(), room: n.room.clone(), large: n.large,
         id: id.clone(), workspace, title, goal: n.goal.clone(), bot: n.bot.clone(), project: n.project.clone(), thread: thread.clone(),
         playbook: n.playbook.clone(), checker: n.checker.clone(), asked_in: n.asked_in.clone(), created: now(),
     })
     if w.playbooks.has(n.playbook) { let _ = w.playbooks.edit(n.playbook, { mut p => p.used += 1 }) }
-    w.note(id, "", "state", user, "The mission started.")
+    for chat in [n.asked_in.clone(), n.room.clone()] {
+        if w.threads.has(chat) { w.add_item(Item { id: new_id("it"), thread: chat.clone(), turn: "quest-$id", n: w.next_n(chat), author: .Noe, kind: .Notice, tool: "quest-card", from: id.clone(), text: n.goal.clone(), at: now() }) }
+    }
+    w.note(id, "", "state", user, "The quest started.")
     w.mission_milestone(id, "mission.started", "started", n.goal)
     w.milestone_mission(id, "workflow.run_started", [])
     w.say(thread, if n.asked_in.is_empty() { .Person } else { .Bot }, user, n.goal, [])
@@ -86,6 +92,9 @@ pub fn World.touch_mission(mut w: World, mission: str) {
     for part in ["mhead", "mmap", "mlist", "mtime", "mthreads"] { w.touch("$part:$mission") }
     for t in w.tasks_of(mission) { w.touch("mtask:${t.id}") }
     w.touch("missions")
+    if w.missions.rows.get_cloned(mission) is .Some(q) {
+        for chat in [q.asked_in.clone(), q.room.clone()] { if !chat.is_empty() { w.touch("turns:$chat") } }
+    }
     w.touch("side")
     w.touch_around(mission)
     if w.missions.find(mission) is .Some(m) { let lead = m.thread.clone(); w.touch("opening:$lead") }
@@ -328,9 +337,8 @@ priv fn is_ready(t: Task, all: Vec<Task>) -> bool {
 
 /// Starts what can start. A task that goes on is first, because its worker already knows the work.
 priv fn World.start_ready(mut w: World, m: Mission) needs { Change } {
-    if m.state != .Running { return }
+    if m.state != .Running || (m.large && !m.approved) { return }
     let all = w.tasks_of(m.id)
-    let active = all.count({ t => t.state == .Running || t.state == .Checking })
     let full = w.budget_used(m) >= 100
     for goes_on in [true, false] {
         for t in all {
@@ -339,8 +347,7 @@ priv fn World.start_ready(mut w: World, m: Mission) needs { Change } {
                 w.needs_person(t, "This is yours to do.")
                 continue
             }
-            if active >= AT_ONCE || (full && t.thread.is_empty()) { continue }
-            active += 1
+            if full && t.thread.is_empty() { continue }
             w.start_task(m, t)
         }
     }
@@ -352,9 +359,10 @@ priv fn World.start_task(mut w: World, m: Mission, t: Task) needs { Change } {
     if !same {
         let n = NewThread {
             title: "${t.n}. ${t.title}", workspace: m.workspace.clone(), bot: t.bot.clone(), agent: t.agent.clone(), project: m.project.clone(), task: t.id.clone(),
-            parent: m.thread.clone(), folder: if m.project.is_empty() { m.id.clone() } else { "" },
+            parent: m.thread.clone(),
         }
         if w.agents.find(t.agent) is .Some(a) { n.bot = a.bot.clone() }
+        else { n.bot = "" }
         if n.bot.is_empty() {
             if w.threads.find(m.thread) is .Some(lead) {
                 n.provider = .Some(lead.provider.clone())
@@ -392,14 +400,12 @@ priv fn World.task_text(w: World, t: Task) -> str {
     if !t.detail.is_empty() { s.push("\n\n${t.detail}") }
     s.push("\n\n**Done when:** ${t.done_when}")
     let .Some(m) = w.missions.find(t.mission) else { return s }
-    s.push("\n\n**The mission:** ${if m.outcome.is_empty() { m.goal } else { m.outcome }}")
+    s.push("\n\n**The quest:** ${if m.outcome.is_empty() { m.goal } else { m.outcome }}")
     let before = ""
     for o in w.tasks_of(t.mission) {
         if o.state != .Done || !t.after.contains(o.id) { continue }
         before.push("\n- Task ${o.n}, ${o.title}: ${o.summary}")
-        if !m.project.is_empty() {
-            if w.threads.find(o.thread) is .Some(x) { if !x.branch.is_empty() && !is_at_home(x) { before.push(" Its work is on the branch `${x.branch}` of this repository. Merge that branch before you start.") } }
-        }
+        if !o.revision_data.commit.is_empty() { before.push(" Noe integrated its checked commit `${o.revision_data.commit}` before your turn.") }
         for e in o.evidence { if !e.link.is_empty() { before.push(" ${e.link}") } }
     }
     if !before.is_empty() { s.push("\n\n**Done before this:**$before") }
@@ -448,7 +454,7 @@ priv fn World.start_check(mut w: World, t: Task, plain: bool) needs { Change } {
 priv fn World.check_ended(mut w: World, t: Task) needs { Change } {
     let last: TurnState = match w.last_turn(t.check_thread) { .Some(x) => x.state, .None => .Failed }
     if last == .Stopped || t.reminded {
-        w.needs_person(t, "The check ended without a verdict. Accept the work or start the check again.")
+        w.needs_person(t, "The check ended without a verdict. Start the check again.")
         return
     }
     if last == .Failed || last == .Quota {
@@ -464,8 +470,10 @@ priv fn World.check_ended(mut w: World, t: Task) needs { Change } {
 pub fn World.take_verdict(mut w: World, t: Task, passed: bool, findings: str) needs { Change } {
     let at = now()
     if passed {
+        if t.state != .Checking || t.check_thread == t.thread || t.thread.is_empty() || t.check_thread.is_empty() || t.evidence.is_empty() || findings.trim().is_empty() { return }
         let _ = w.tasks.edit(t.id, { mut x =>
             x.state = .Done
+            x.verified = true
             x.verdict = findings.clone()
             x.ended = at
         })
@@ -476,6 +484,8 @@ pub fn World.take_verdict(mut w: World, t: Task, passed: bool, findings: str) ne
     let rounds = t.rounds + 1
     let _ = w.tasks.edit(t.id, { mut x =>
         x.rounds = rounds
+        x.pending_verdict = ""
+        x.revision_data = wire.QuestResult {}
         x.verdict = findings.clone()
         x.check_thread = ""
         x.evidence = []
@@ -545,11 +555,7 @@ priv fn World.watch_lead(mut w: World, m: Mission) needs { Change } {
     }
     let all = w.tasks_of(m.id)
     if all.all({ t => t.state == .Done || t.state == .Dropped }) {
-        match m.nudges {
-            0 => w.nudge(m, "Every task is done or dropped. These are the results:\n${results_of(all)}\n\nIf the mission is reached, call `finish_mission` with a short report for the person. If something is missing, add a task.")
-            1 => w.nudge(m, "${failed}The mission is still open. Call `finish_mission` with a short report, or add a task.")
-            _ => w.end_mission(m.id, "noe", "All tasks are done.${results_of(all)}")
-        }
+        w.check_quest(m, all)
         return
     }
     let stuck: Vec<Task> = []
@@ -586,7 +592,9 @@ pub fn results_of(all: Vec<Task>) -> str {
     s
 }
 
-pub fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Change } {
+priv fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Change } {
+    let .Some(current) = w.missions.rows.get_cloned(id) else { return }
+    if !w.quest_proven(current, w.tasks_of(id)) { return }
     let at = now()
     let _ = w.missions.edit(id, { mut m =>
         m.state = .Done
@@ -594,25 +602,16 @@ pub fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Ch
         m.problem = ""
         m.ended = at
     })
-    w.note(id, "", "state", by, "The mission is done.")
+    w.note(id, "", "state", by, "The quest is done.")
     w.note_mission(id)
     w.activity_mission(id, "", .Done, report)
     w.milestone_mission(id, "workflow.run_ended", [("outcome", "completed")])
-    let .Some(m) = w.missions.rows.get_cloned(id) else { return }
-    if w.threads.has(m.asked_in) { w.say(m.asked_in, .Noe, "", "The mission [${m.title}](/m/$id) is done.\n\n${quoted(short(report, 6000))}", []) }
 }
 
-/// All work of a mission stays on one worker, so that a task finds the files and branches of the tasks before it.
+/// Checkers have an explicit host. Independent work goes through normal capacity-based placement.
 pub fn World.mission_host(w: World, t: Thread) -> Option<str> {
-    if is_at_home(t) { return .None }
-    let m = w.mission_of(t)?
-    let threads: Vec<str> = [m.thread.clone()]
-    for k in w.tasks_of(m.id) { threads.push(k.thread.clone()) }
-    for id in threads {
-        let .Some(x) = w.threads.find(id) else { continue }
-        let .Some(h) = w.hosts.find(x.host) else { continue }
-        if h.role != .Workers { continue }
-        if w.offers_provider(h, t.workspace, t.provider) { return .Some(h.id.clone()) }
-    }
-    .None
+    if !t.checks { return .None }
+    let task = w.tasks.find(t.task)?
+    let worker = w.threads.find(task.thread)?
+    if worker.host.is_empty() { .None } else { .Some(worker.host.clone()) }
 }

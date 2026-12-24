@@ -289,7 +289,7 @@ priv fn rule_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fai
     b.click_for("events.add-rule", .Page("/settings/events/rule/new"))?
     b.fill("rule.name", "Broken deploy")?
     b.choose("rule.action", "mission")?
-    b.click_for("rule.save", .Text("Say what the mission should reach."))?
+    b.click_for("rule.save", .Text("Say what the quest should achieve."))?
     b.look("events-rule")?
     b.choose("rule.event", "workflow.finished")?
     b.choose("rule.hook", "Harbor")?
@@ -304,7 +304,7 @@ priv fn rule_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fai
     b.choose("rule.project", "Harbor yard")?
     b.fill("rule.instructions", "Find out why the deployment is red.")?
     b.fill("rule.limit", "5")?
-    b.click_for("rule.save", .Text("Starts a mission in Harbor yard"))?
+    b.click_for("rule.save", .Text("Starts a quest in Harbor yard"))?
 
     b.step("Two events that arrive together become one mission")?
     expect_status(github.send("workflow_run", "d-5", workflow_body(41))?, 202, "a failed workflow")?

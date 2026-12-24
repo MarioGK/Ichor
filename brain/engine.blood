@@ -158,6 +158,7 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { continue }
         if w.bots.find(t.bot) is .Some(b) { if b.paused && t.agent.is_empty() { continue } }
         if !w.is_open(t.workspace) { continue }
+        if !t.task.is_empty() && w.mission_of(t) is .Some(m) && (m.state != .Running || (m.large && !m.approved)) { continue }
         if !t.project.is_empty() && w.is_cloning(t.project) { continue }
         // A thread or a routine from before can have a provider that is gone. The default model goes on when it may.
         if t.provider is .Other { .. } { w.end_turn(id, wire.End { result: .Failed, error: t.provider.gone() }); continue }
@@ -207,6 +208,10 @@ pub fn World.pick_host(w: World, t: Thread, profile: str = "") -> Option<str> ne
         if !w.profile_available(h, t, profile) { continue }
         let room = w.fleet_room(h, w.host_weight(h.id))
         if room == 0 || w.drains(h.id) { continue }
+        if !t.task.is_empty() {
+            let reported = match w.loads.get_view(h.id) { .Some(l) => l.turns, .None => 0 }
+            room = std.num.max(1, room * (1 + reported) / (1 + w.quest_load(h.id)))
+        }
         // A machine that was recently offline comes last.
         let offline_at = std.num.parse_u64(w.pref(.Workspace(""), "fleet.offline.${h.id}")) ?? 0
         if offline_at > 0 && ts < offline_at + 86_400_000 { room = std.num.max(1, room / 4) }
@@ -245,6 +250,7 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
         prompt = "[Note ${message.board_note}] $prompt"
     }
     let _ = w.order(host, .Turn { turn: wire.Turn {
+        quest: w.quest_work(t),
         publish_to: w.publish_to(t, turn, host),
         id: turn.id.clone(), thread: t.id.clone(), place, board, provider: t.provider.clone(), model: t.model.clone(), effort, options: options.clone(),
         account: t.workspace.clone(), gate, sign_in, launch: w.policy.launch(t.provider, w.profile_launch(t)),
@@ -371,6 +377,9 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
             // For the whole paths of files. A thread that moves to another server gets another one.
             if folder.starts_with("/") && w.pref(.Thread(t.thread.clone()), "folder") != folder { w.set_pref(.Thread(t.thread.clone()), "folder", folder) }
             w.touch("head:${t.thread}")
+            if w.threads.rows.get_cloned(t.thread) is .Some(th) && !th.task.is_empty() {
+                if w.mission_of(th) is .Some(m) { w.touch_mission(m.id) }
+            }
         }
         .Partial { turn, item, kind, text, cut, helper } => {
             let .Some(t) = w.own_turn(host, turn) else { return true }
@@ -462,6 +471,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
         x.token = ""
     })
     let waiting_for_person = end.cut_off && !w.open_asks(turn.thread).is_empty()
+    w.quest_turn_ended(turn, end)
     w.request_gone(id, "", "The turn ended before anybody answered.")
     if end.cut_off { w.mcp_interrupted(turn) }
     else if state == .Finished && !w.pref(.Thread(turn.thread.clone()), "mcp.unfinished").is_empty() { w.set_pref(.Thread(turn.thread.clone()), "mcp.unfinished", "") }
@@ -494,11 +504,11 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     w.steers_unsure(turn.thread, id)
     w.find_plan(turn)
     if end.missing { w.folder_gone(turn.thread, id) } else if turn.started > 0 { w.note_branch(turn.thread, end.branch) }
-    let retry = state == .Quota && end.retry_at > 0
     let hold = w.move_holds(turn.thread)
     let taken = !w.taken_by(turn.thread).is_empty()
     w.finish_handoff(turn, state == .Finished && !hold && !taken)
     let falls = if hold || taken { Option<(wire.Provider, str)>.None } else { w.falls_to(turn, end) }
+    let retry = falls.is_none() && state == .Quota && end.retry_at > 0
     let next: Option<Waiting> = .None
     let _ = w.threads.edit(turn.thread, { mut x =>
         x.turn = ""

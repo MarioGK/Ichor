@@ -42,7 +42,7 @@ priv fn World.mission_opening(w: World, mut h: http.HtmlBuf, m: Mission) {
     kit.open(mut h, "details", [("class", "opening"), ("open", ""), ("data-preserve-attr", "open")])
     kit.open(mut h, "summary", [("data-c", "opening.mission")])
     kit.icon(mut h, "flag/orange")
-    kit.elem(mut h, "span", [("class", "muted")], "Leads the mission")
+    kit.elem(mut h, "span", [("class", "muted")], "Leads the quest")
     kit.elem(mut h, "span", [("class", "name grow")], m.title)
     if !tasks.is_empty() { kit.elem(mut h, "span", [("class", "muted small num")], "$done of ${tasks.len()} done") }
     kit.close(mut h, "summary")
@@ -61,7 +61,7 @@ priv fn World.mission_opening(w: World, mut h: http.HtmlBuf, m: Mission) {
     kit.close(mut h, "summary")
     kit.markdown(mut h, if m.outcome.is_empty() { m.goal } else { "${m.goal}\n\n${m.outcome}" })
     kit.close(mut h, "details")
-    kit.button(mut h, "opening.open", "Open the mission", "", .Plain, .Go("/m/${m.id}"))
+    kit.button(mut h, "opening.open", "Open the quest", "", .Plain, .Go("/m/${m.id}"))
     kit.end(mut h)
     kit.close(mut h, "details")
 }

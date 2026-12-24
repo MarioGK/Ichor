@@ -57,6 +57,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         there
     } else { folder_of(setup, place)? }
     match what {
+        .Deliver { url, base, commit, version, pushed } => std.json.encode(deliver_quest(setup, stopping, f.path, url, base, commit, version, pushed)?)
         .List { path } => list(inside(f.path, path)?)?
         .Read { path } => read_text(inside(f.path, path)?)?
         .Write { path, text, was } => {

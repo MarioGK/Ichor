@@ -113,6 +113,15 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     if !turn.expects { forget_place(crew.setup, turn.place) }
     let folder = folder_of(crew.setup, turn.place)?
     note_used(crew.setup, turn.place)
+    if !turn.quest.url.is_empty() || turn.quest.scratch {
+        if !(turn.place is .Project { .. }) && !(turn.quest.scratch && turn.place is .Scratch { .. }) { fail Refused { text: "A quest needs a worker folder." } }
+        prepare_quest(crew.setup, folder.path, turn)?
+        let end = run_in(crew, me, turn, folder)?
+        if end.result == .Finished {
+            end.quest = quest_result(crew.setup, crew.stopping, folder.path, turn) catch { Refused { text } => wire.QuestResult { error: text } }
+        }
+        return end
+    }
     if !(turn.place is .Bot { .. }) { return run_in(crew, me, turn, folder)? }
     // Noe writes its own files only while no turn holds this.
     let working = hold_work(crew.setup, folder)?

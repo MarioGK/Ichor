@@ -35,8 +35,9 @@ pub struct StartThread {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "start_mission", about: "Starts a mission for a goal that needs several steps. You lead it in a new conversation: a plan, tasks that run beside each other, evidence, and a check by a second agent. The report arrives here at the end.")
+@kit.Args(tool: "start_quest", about: "Start one requested outcome. Call once for EACH independent wish, even a small one. Questions and greetings need no quest.")
 pub struct StartMission {
+    @kit.Args(about: "True for extensive, expensive, ambiguous or hard-to-reverse work. Shows a plan and waits for the owner's go.") pub large: bool = false,
     @kit.Args(about: "The whole goal: context, limits, and how to tell that it is reached. The new conversation sees nothing else of this one.", required: true) pub goal: str = "",
     @kit.Args(about: "Id or name of the project to work in") pub project: str = "",
     @kit.Args(about: "provider/model that checks the results. Leave it out unless somebody asked for one.") pub checker: str = "",
@@ -91,7 +92,7 @@ pub fn World.bot_tools(w: World, by: Caller) -> Vec<str> {
     if by.thread.bot.is_empty() { return [] }
     if !is_bot(by) { return [MessageBot.entry()] }
     [
-        CreateAgent.entry(), ChangeAgent.entry(), ListAgents.entry(), StartThread.entry(), StartMission.entry(), MessageThread.entry(),
+        CreateAgent.entry(), ChangeAgent.entry(), ListAgents.entry(), StartThread.entry(), StartMission.entry(), SteerQuest.entry(), MessageThread.entry(),
         ReadThread.entry(), StopThread.entry(), SettleThread.entry(), SearchThreads.entry(), ChangeYourself.entry(), SuggestBot.entry(),
         McpWorkspace.entry(), McpModel.entry(), McpReadSkill.entry(), McpSaveSkill.entry(), McpBotRule.entry(),
     ]
@@ -110,7 +111,8 @@ pub fn World.use_bot_tool(mut w: World, by: Caller, name: str, args: str) -> Res
         "change_agent" => w.change_agent(by, read_args<ChangeAgent>(args)?)
         "list_agents" => .Ok(w.agents_as_text(by.thread.bot, 20))
         "start_thread" => w.start_thread(by, read_args<StartThread>(args)?)
-        "start_mission" => w.begin_mission(by, read_args<StartMission>(args)?)
+        "start_quest" | "start_mission" => w.begin_mission(by, read_args<StartMission>(args)?)
+        "steer_quest" => w.steer_quest(by, read_args<SteerQuest>(args)?)
         "message_thread" => w.message_thread(by, read_args<MessageThread>(args)?)
         "read_thread" => w.read_thread(by, read_args<ReadThread>(args)?)
         "stop_thread" => w.stop_thread(by, read_args<StopThread>(args)?)
@@ -184,8 +186,11 @@ priv fn World.begin_mission(mut w: World, by: Caller, a: StartMission) -> Result
     if w.mission_of(by.thread) is .Some(m) { return .Err(if by.thread.task.is_empty() { "This conversation already leads the mission ${m.title}. Add tasks to it instead." } else { "This conversation works on a task of the mission ${m.title}. Finish the task here." }) }
     let project = w.project_or_error(bot, a.project)?
     if !a.checker.trim().is_empty() { let _ = w.model_named(by.thread.workspace, a.checker)? }
-    let id = w.start_mission(bot, NewMission { goal: a.goal.trim().clone(), bot: bot.clone(), project, checker: a.checker.trim(), asked_in: by.thread.id.clone() })
-    .Ok("The mission runs: [open it](/m/$id). Its report arrives here as a message. End your turn, or go on with something else.")
+    let .Some(message) = w.quest_request(by) else { return .Err("No request found.") }
+    let chat = if !by.thread.room.is_empty() || message.author == .Bot { w.main_thread(bot) } else { by.thread.id.clone() }
+    let model = model_key(by.thread.provider, by.thread.model)
+    let id = w.start_mission(bot, NewMission { goal: a.goal.trim(), original: message.text.clone(), requester: w.name_from(message.from), room: by.thread.room.clone(), large: a.large, bot: bot.clone(), project, model, checker: a.checker.trim(), asked_in: chat })
+    .Ok("Quest $id has a live card. Start any other independent wishes now. Do not wait or repeat the card.")
 }
 
 priv fn World.message_thread(mut w: World, by: Caller, a: MessageThread) -> Result<str, str> needs { Change } {

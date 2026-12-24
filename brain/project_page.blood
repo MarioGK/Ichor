@@ -35,6 +35,7 @@ pub fn World.project_settings(w: World, q: Req) -> Option<Page> needs { std.sys.
     kit.end(mut h)
 
     w.project_work_card(mut h, p)
+    if w.rank_in(q.user, p.workspace) == .Some(Rank.Owner) { w.draw_quest_rules(mut h, p) }
     kit.card(mut h, "In the lists", "")
     if !p.folder.is_empty() {
         kit.form_open(mut h, "grouping", "$base/grouping")
@@ -188,6 +189,7 @@ pub fn World.project_more(mut w: World, q: Req) -> Option<Reply> needs { Change 
         "grouping" => { w.ops_group_choice(own, q); w.touch("side"); .Go(to) }
         "icon" => w.icon_act(q, p)
         "publishing" => w.publishing_act(p, q)
+        "quest" => w.save_quest_rules(p, q)
         "attach" | "detach" => w.collection_act(p, q)
         "publish" => w.publish_act(q, p)
         "clone" => w.clone_change(q, p)

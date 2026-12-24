@@ -14,7 +14,7 @@ pub fn World.missions_panel(w: World, mut h: http.HtmlBuf, a: About, q: Req, mut
         project = t.project.clone()
     }
     kit.open(mut h, "form", [("class", "composer"), ("id", "panel-start"), ("data-on:submit__prevent", "@post('/m', {contentType: 'form'})")])
-    let hint = "What should a mission get done?"
+    let hint = "What should this quest accomplish?"
     kit.elem(mut h, "textarea", [
         ("name", "goal"), ("data-c", "panel-missions.goal"), ("rows", "2"), ("placeholder", hint.clone()), ("aria-label", hint), ("required", ""),
         ("data-on:keydown", "evt.key === 'Enter' && !evt.shiftKey && !evt.isComposing && matchMedia('(pointer: fine)').matches && (evt.preventDefault(), evt.target.form.requestSubmit())"),
@@ -23,7 +23,7 @@ pub fn World.missions_panel(w: World, mut h: http.HtmlBuf, a: About, q: Req, mut
     hidden(mut h, "project", project)
     hidden(mut h, "back", "/${std.text.join(q.path, "/")}")
     kit.div(mut h, "composer-foot")
-    kit.button(mut h, "panel-missions.all", "All missions", "", .Ghost, .Go("/m"))
+    kit.button(mut h, "panel-missions.all", "All quests", "", .Ghost, .Go("/m"))
     h.raw("<span class=\"grow\"></span>")
     kit.button(mut h, "panel-missions.start", "Start", "send", .Main, .Submit)
     kit.end(mut h)
@@ -90,7 +90,7 @@ pub fn World.draw_around(w: World, scope: str) -> http.SafeHtml needs { std.sys.
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "around"), ("class", "stack")])
     if kind == "thread" { w.schedule_panel(mut h, id) }
-    if open.is_empty() && over.is_empty() { kit.say(mut h, "muted small", "No mission here so far. It plans itself, does the work in several threads and checks every result.") }
+    if open.is_empty() && over.is_empty() { kit.say(mut h, "muted small", "No quests yet. Ask your bot for work to see the plan and progress here.") }
     else {
         kit.div(mut h, "list")
         for m in open { w.around_row(mut h, m) }

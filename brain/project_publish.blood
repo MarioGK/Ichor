@@ -101,6 +101,7 @@ pub fn World.publishing_answer(mut w: World, part: str, answer: Answer) needs { 
 }
 
 pub fn World.publish_to(w: World, t: Thread, turn: Turn, host: str) -> str needs { std.sys.Clock } {
+    if w.mission_of(t).is_some() { return "" }
     if t.project.is_empty() || !t.bot.is_empty() || !t.folder.is_empty() || w.plans(t) || turn.plan { return "" }
     let own = Whose.Project(t.project.clone())
     let chosen = w.pref(own, "publish.remote")

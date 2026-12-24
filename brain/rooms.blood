@@ -167,6 +167,7 @@ priv fn room_name_ends(rest: str, at: u64) -> bool {
 pub fn World.speak(mut w: World, thread: str, user: str, text: str, files: Vec<str>) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     w.peer_reset(thread)
+    if files.is_empty() && w.quest_go(t, user, text) { return }
     if !t.room.is_empty() || w.is_room(thread) {
         w.say(thread, .Person, user, text, files)
         return

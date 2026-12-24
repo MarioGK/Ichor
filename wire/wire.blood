@@ -77,6 +77,7 @@ pub enum Place {
 
 @derive(std.Json)
 pub struct Turn {
+    pub quest: QuestWork = QuestWork {},
     pub local_documents: bool = false,
     pub id: str,
     pub thread: str,
@@ -223,6 +224,7 @@ pub enum ProgramTask {
 /// group such as `AgentTask`.
 @derive(std.Json)
 pub enum Question {
+    Deliver { url: str, base: str, commit: str, version: str = "", pushed: bool = false },
     Agent(AgentTask),
     /// The programs of the providers.
     Program(ProgramTask),
@@ -578,6 +580,7 @@ pub struct Aside { pub id: str, pub kind: str = "", pub title: str = "", pub sin
 
 @derive(std.Json, std.Eq)
 pub struct End {
+    pub quest: QuestResult = QuestResult {},
     pub result: Outcome,
     /// Slash commands advertised by this provider for the current folder.
     pub commands: Vec<str> = [],

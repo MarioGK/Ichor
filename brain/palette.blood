@@ -118,7 +118,7 @@ priv fn World.palette_places(w: World, mut found: Vec<PaletteRow>, q: Req, scope
     }
     if scope.is_empty() {
         for b in w.bots.rows.values() { if !b.archived && b.workspace == q.workspace { all.push(PaletteRow { control: "palette.bot", name: b.name.clone(), sign: "bot/violet", note: "Bot", url: "/b/${b.id}", under: "Recent" }) } }
-        for m in w.missions.rows.values() { if m.workspace == q.workspace { all.push(PaletteRow { control: "palette.mission", name: m.title.clone(), sign: "flag/orange", note: "Mission", url: "/m/${m.id}", under: "Recent" }) } }
+        for m in w.missions.rows.values() { if m.workspace == q.workspace { all.push(PaletteRow { control: "palette.mission", name: m.title.clone(), sign: "flag/orange", note: "Quest", url: "/m/${m.id}", under: "Recent" }) } }
     }
     if !term.is_empty() || scope == "@" {
         found.append_move(move all)

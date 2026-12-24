@@ -50,7 +50,7 @@ pub fn World.draw_overview(w: World, workspace: str) -> http.SafeHtml needs { st
     let missions: Vec<Mission> = []
     for m in w.missions.rows.values() { if m.workspace == workspace && (m.state == .Planning || m.state == .Running || m.state == .Paused) { missions.push(m.clone()) } }
     if !missions.is_empty() {
-        kit.elem(mut h, "h3", [("class", "overview-title")], "Missions that go on")
+        kit.elem(mut h, "h3", [("class", "overview-title")], "Active quests")
         kit.div(mut h, "list")
         for m in missions {
             let done: u64 = 0

@@ -38,7 +38,7 @@ pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
 
     b.step("The report arrives where the bot asked for it")?
     b.open(asked)?
-    await_text(mut b, "plum", ".note")?
+    await_text(mut b, "plum", ".quest-card")?
     await_model(mut b, "the bot to read the report", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.look("mission-report")?
     b.open(fruit)?
@@ -86,11 +86,11 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
 
     b.step("Look at missions and playbooks before there are any")?
     open_missions(mut b)?
-    b.see("No missions yet")?
+    b.see("No quests yet")?
     b.look("missions-empty")?
     b.click_for("missions.playbooks", .Text("No playbooks yet"))?
     b.look("playbooks-empty")?
-    b.click_for("playbooks.back", .Text("No missions yet"))?
+    b.click_for("playbooks.back", .Text("No quests yet"))?
 
     b.step("Take a project to-do from Up next to Working now without a mission")?
     b.fill("work.title", "Count the lanterns")?
@@ -128,15 +128,15 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.step("Rename it, limit its budget and pause it")?
     b.click_for("mission.menu", .Text("Give up"))?
     b.look("mission-menu")?
-    b.click_for("mission.open-edit", .Text("Edit mission"))?
+    b.click_for("mission.open-edit", .Text("Edit quest"))?
     b.look("mission-edit")?
-    b.click_for("edit-mission.close", .Gone("Edit mission"))?
+    b.click_for("edit-mission.close", .Gone("Edit quest"))?
     if b.sees("Give up")? { fail Fault.Wrong("The menu is still open after its dialog was closed") }
     b.click_for("mission.menu", .Text("Give up"))?
-    b.click_for("mission.open-edit", .Text("Edit mission"))?
+    b.click_for("mission.open-edit", .Text("Edit quest"))?
     b.fill("mission.edit.title", "Harbor opening")?
     b.fill("mission.edit.outcome", "The harbor is open and clean.")?
-    b.click_for("mission.edit.save", .Gone("Edit mission"))?
+    b.click_for("mission.edit.save", .Gone("Edit quest"))?
     b.see("Harbor opening", "#mission-head .title")?
     b.see("The harbor is open and clean.", "#mission-head .outcome")?
     b.click_for("mission.menu", .Text("Give up"))?
@@ -174,7 +174,7 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.look("mission-list")?
     b.pick("mission.row", "2. Paint the boats", .Text("Task 2 ·"))?
 
-    b.step("Move a task and finish it")?
+    b.step("Submit evidence with servers paused and verify that nobody can accept the task by hand")?
     b.click_for("task.down", .Sends("/down"))?
     b.wait_for("task 2 to be the third row", row_is(2, 2))?
     b.click_for("task.up", .Sends("/up"))?
@@ -186,8 +186,9 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.fill("donetask.note", "Both sides are blue.")?
     b.click_for("donetask.save", .Gone(DONE_TASK.clone()))?
     b.see("Both sides are blue.", "#task-panel .evidence")?
-    b.see("1 of 4 done", "#mission-head")?
-    b.wait_for("one of four completed in both displays", "document.querySelector('#mission-head [role=progressbar][aria-valuenow=\"1\"][aria-valuemax=\"4\"]') && document.querySelectorAll('#mission-head .steps i').length===4 && document.querySelectorAll('#mission-head .steps i.done').length===1")?
+    b.see("0 of 4 done", "#mission-head")?
+    b.wait_for("the answer is pending independent verification", "document.querySelector('#mission-head [role=progressbar][aria-valuenow=\"0\"][aria-valuemax=\"4\"]') && document.querySelectorAll('#mission-head .steps i').length===4 && !document.querySelector('#mission-head .steps i.done')")?
+    b.proves("noe.quest.manual")
 
     b.step("Change a task and give it to a worker")?
     b.pick("mission.node", "Sweep the pier", .Text("Task 1 ·"))?
@@ -230,7 +231,7 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.proves("old.mission.quiet-worker")
     b.pick("task.thread", "Work", .Page("/t/th_"))?
     b.see("Done when: No leaf is left", "#turns")?
-    b.see("The mission: The harbor is open and clean.", "#turns")?
+    b.see("The quest: The harbor is open and clean.", "#turns")?
     b.see("Repositories: Harbor, Shipyard", "#turns")?
     b.proves("old.mission.repos")
     b.proves("old.mission.open-worker")
@@ -269,7 +270,7 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click_for("mission.threads", .Page("/threads"))?
     b.look("mission-threads")?
     b.pick("mission.thread", "Lead", .Page("/t/th_"))?
-    b.see("Go on with the mission.", "#turns")?
+    b.see("Go on with the quest.", "#turns")?
     open_missions(mut b)?
     b.pick("missions.open", "Harbor opening", .Page("/m/mi_"))?
 
@@ -286,7 +287,7 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
 
     b.step("Give the mission up")?
     open_missions(mut b)?
-    b.see("Running, 1 of 4 done", "missions.open")?
+    b.see("Running, 0 of 4 done", "missions.open")?
     b.look("missions")?
     b.pick("missions.open", "Harbor opening", .Page("/m/mi_"))?
     b.click_for("mission.menu", .Text("Give up"))?
@@ -357,7 +358,7 @@ priv fn bot_starts_mission(mut b: Browser, claude: str, codex: str) -> (str, str
     b.pick("side.bot", "Fern", .Page("/b/bo_"))?
     b.choose("bot.where", "New conversation")?
     b.fill("bot.text", """
-        Call the tool start_mission once, now. Use the checker codex/$codex and exactly this goal:
+        Call the tool start_quest once, now. Use the checker codex/$codex and exactly this goal:
 
         Write one word into a file. Plan exactly one task for a worker, with this detail: "First call task_blocked with the question 'Which fruit?' and the options plum and fig, and end your turn. After the answer write only that word into the file fruit.txt, add the output of cat fruit.txt as evidence, and call finish_task." It is done when fruit.txt contains only the chosen word. The report at the end is one sentence that names the fruit.
 

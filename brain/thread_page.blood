@@ -151,6 +151,11 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     kit.end(mut h)
     kit.div(mut h, "thread-foot")
     to_end_button(mut h)
+    if !t.task.is_empty() {
+        w.read_only(mut h, t, w.closed_words(q, t))
+        kit.end(mut h)
+        return .Some(Page { title: t.title.clone(), on: ["thread:$id"], main: h.finish() })
+    }
     h.safe(w.draw_room(id))
     h.safe(w.draw_asks(id))
     if !t.project.is_empty() && t.turn.is_empty() { kit.elem(mut h, "i", [("hidden", ""), ("data-init", "@post('/t/$id/card/look')")], "") }
@@ -240,6 +245,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     w.title_said(mut h, t.id)
     w.draw_mission_link(mut h, t)
     if t.state != .Idle { kit.badge(mut h, tone_of(t), word_of(t)) }
+    if !t.task.is_empty() { kit.end(mut h); kit.close(mut h, "header"); return h.finish() }
     w.pull_mark(mut h, t.id)
     w.head_cost(mut h, t)
     let room = w.is_room(t.id)
@@ -386,6 +392,9 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) needs { std.sys.C
 
 /// `mark` says what is wrong with an answer, such as "Stopped".
 pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) needs { std.sys.Clock } {
+    if i.kind == .Notice && i.author == .Noe && i.tool == "quest-card" { w.quest_card(mut h, i); return }
+    if i.kind == .Notice && i.author == .Noe && i.tool == "bot-line" { draw_bot_line(mut h, i); return }
+    if i.author == .Bot && w.threads.find(i.thread) is .Some(chat) && chat.bot != i.from && w.bots.has(i.from) && w.bots.find(chat.bot) is .Some(b) && b.main == chat.id && i.text.starts_with("**${w.name_from(i.from)}** answers") { return }
     if !i.shows.is_empty() {
         w.draw_guest(mut h, i.from, i.shows)
         return
@@ -480,6 +489,7 @@ pub fn World.name_from(w: World, id: str) -> str {
 }
 
 pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if w.threads.find(q.at(1)) is .Some(worker) && !worker.task.is_empty() { return .Say("Read-only worker thread. Write to the bot to change this quest.") }
     let text = q.field("text")
     if q.at(2) == "say" && text.trim() == "/logout" && w.threads.find(q.at(1)) is .Some(current) && current.provider == .Antigravity {
         if !q.can("accounts.manage") { return .Say("An account manager can sign out in Settings, Accounts.") }

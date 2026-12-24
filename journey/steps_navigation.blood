@@ -7,7 +7,7 @@ pub fn navigation_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     // Without the choice that `enter` makes, as when somebody opens Noe for the first time.
     b.cookie(w.origin, "noe_session", w.cookie)?
     b.open(w.origin)?
-    b.see("No mission here so far.", "#panel")?
+    b.see("No quests yet.", "#panel")?
     b.look("navigation-home")?
 
     b.step("The menu has questions, bots, rooms, projects, threads and settings, and nothing else")?
@@ -99,7 +99,7 @@ priv fn panel_steps(mut b: Browser, project: str) needs { Drive } fails { Fault 
     b.click_for("panel.files", .Text("Files of a thread"))?
     b.click_for("panel.changes", .Text("Changes of a thread"))?
     b.click_for("panel.terminal", .Text("Terminal of a thread"))?
-    b.click_for("panel.missions", .Text("No mission here so far."))?
+    b.click_for("panel.missions", .Text("No quests yet."))?
     b.wait_for("the main part is the same", "document.querySelector('#main').mine === true")?
     if b.value("composer.text")? != "Half a sentence" { fail Fault.Wrong("The draft is gone after a tab of the panel") }
 
@@ -191,8 +191,8 @@ pub fn open_settings(mut b: Browser, page: str, address: str) needs { Drive } fa
 /// Opens the page with all missions.
 pub fn open_missions(mut b: Browser) needs { Drive } fails { Fault } {
     b.click_for("palette.open", .Text("Find or open"))?
-    b.pick("palette.command", "Missions", .Page("/m"))?
-    b.see("Missions", ".bar .title")?
+    b.pick("palette.command", "Quests", .Page("/m"))?
+    b.see("Quests", ".bar .title")?
 }
 
 /// Shows a tab of the right panel, also when the panel is closed.

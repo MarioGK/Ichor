@@ -56,7 +56,7 @@ pub struct DropTask {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "finish_mission", about: "Ends your mission. Use it when every task is done or dropped and the outcome is reached.")
+@kit.Args(tool: "finish_mission", about: "Checks delivery status. Only Noe can close a quest after independent checks and delivery.")
 pub struct FinishMission { @kit.Args(about: "A short report for the person in Markdown: the result, where it is, and what is left open", required: true) pub report: str = "" }
 
 @derive(std.Json, kit.Args)
@@ -117,6 +117,12 @@ pub fn World.use_mission_tool(mut w: World, by: Caller, name: str, args: str) ->
         if name == "create_work" { return .Some(match read_args<CreateWork>(args) { .Ok(a) => w.create_work(by,a), .Err(e) => .Err(e.clone()) }) }
     }
     let m = w.mission_of(by.thread)?
+    if name == "finish_mission" {
+        if m.state == .Done { return .Some(.Ok(m.report.clone())) }
+        w.note(m.id, "", "check", "noe", "Completion refused: independent evidence and delivery are required.")
+        return .Some(.Err("Completion refused: Noe needs independent evidence for every task, the whole result and delivery. A report cannot finish a quest."))
+    }
+    if m.state == .Done || m.state == .Dropped { return .None }
     if by.thread.checks {
         if name != "verdict" { return .None }
         return .Some(match read_args<Verdict>(args) { .Ok(a) => w.tool_verdict(by, a), .Err(e) => .Err(e.clone()) })
@@ -141,7 +147,6 @@ pub fn World.use_mission_tool(mut w: World, by: Caller, name: str, args: str) ->
         "change_task" => .Some(match read_args<ChangeTask>(args) { .Ok(a) => w.tool_change(m, a), .Err(e) => .Err(e.clone()) })
         "drop_task" => .Some(match read_args<DropTask>(args) { .Ok(a) => w.tool_drop(m, a), .Err(e) => .Err(e.clone()) })
         "wait_for" => .Some(match read_args<WaitFor>(args) { .Ok(a) => w.tool_wait(m, .None, "lead", a), .Err(e) => .Err(e.clone()) })
-        "finish_mission" => .Some(match read_args<FinishMission>(args) { .Ok(a) => w.tool_finish(m, a), .Err(e) => .Err(e.clone()) })
         "read_mission" => .Some(.Ok(w.mission_text(m)))
         _ => .None
     }
@@ -188,6 +193,10 @@ priv fn World.tool_plan(mut w: World, m: Mission, a: PlanMission) -> Result<str,
     if !title.is_empty() { let _ = w.threads.edit(m.thread, { mut x => x.title = title.clone() }) }
     w.touch("head:${m.thread}")
     w.touch_mission(m.id)
+    if m.large {
+        w.activity_mission(m.id, "", .Question, "Approve the plan for ${m.title}? Write go in the workspace chat.")
+        return .Ok("The plan is on the card. Wait for the owner's go. End your turn.")
+    }
     .Ok("The plan is made and Noe starts the first tasks now. Tell the person the plan in one or two sentences and end your turn. Noe writes to you when you are needed.")
 }
 
@@ -215,6 +224,7 @@ priv fn World.tool_add(mut w: World, m: Mission, a: AddTask) -> Result<str, str>
 
 priv fn World.tool_change(mut w: World, m: Mission, a: ChangeTask) -> Result<str, str> needs { Change } {
     let .Some(t) = w.find_task(m.id, a.task) else { return .Err("There is no task ${a.task}. Call read_mission to see the plan.") }
+    if t.integration { return .Err("Noe owns the final check. Correct the work in a new task.") }
     if t.state == .Done || t.state == .Dropped { return .Err("Task ${t.n} is over. Add a new task instead.") }
     let row = row_of(t)
     if !a.title.trim().is_empty() { row.title = short(a.title.trim(), 120) }
@@ -237,21 +247,12 @@ priv fn World.tool_change(mut w: World, m: Mission, a: ChangeTask) -> Result<str
 
 priv fn World.tool_drop(mut w: World, m: Mission, a: DropTask) -> Result<str, str> needs { Change } {
     let .Some(t) = w.find_task(m.id, a.task) else { return .Err("There is no task ${a.task}. Call read_mission to see the plan.") }
+    if t.integration { return .Err("The final check cannot be dropped.") }
     if t.state == .Done || t.state == .Dropped { return .Err("Task ${t.n} is over already.") }
     if a.reason.trim().is_empty() { return .Err("Say why the task is not needed.") }
     w.revise(m.id, t.id, "lead", "Dropped task ${t.n}, \"${t.title}\". ${a.reason.trim()}")
     w.drop_task(t, a.reason.trim())
     .Ok("Task ${t.n} is dropped.")
-}
-
-priv fn World.tool_finish(mut w: World, m: Mission, a: FinishMission) -> Result<str, str> needs { Change } {
-    if m.state == .Planning { return .Err("There is no plan yet. Call plan_mission first, even for one task.") }
-    let open: Vec<str> = []
-    for t in w.tasks_of(m.id) { if t.state != .Done && t.state != .Dropped { open.push("${t.n}") } }
-    if !open.is_empty() { return .Err("These tasks are still open: ${std.text.join(open, ", ")}. Wait for them, or drop them with a reason.") }
-    if a.report.trim().is_empty() { return .Err("The report is empty.") }
-    w.end_mission(m.id, "lead", a.report.trim())
-    .Ok("The mission is done and the person sees your report. End your turn.")
 }
 
 priv fn World.tool_wait(mut w: World, m: Mission, own: Option<Task>, by: str, a: WaitFor) -> Result<str, str> needs { Change } {
@@ -333,7 +334,10 @@ priv fn let_go(by: Caller, t: Task) -> Option<str> {
 
 pub fn World.tool_finish_task(mut w: World, by: Caller, t: Task, a: FinishTask) -> Result<str, str> needs { Change } {
     if let_go(by, t) is .Some(why) { return .Err(why) }
-    if t.evidence.is_empty() { return .Err("There is no evidence yet. Call add_evidence with what shows that this is true: ${t.done_when}") }
+    if t.state != .Running || !t.evidence.any({ e => e.kind != "answer" && !e.text.trim().is_empty() }) {
+        w.note(t.mission, t.id, "check", "noe", "Completion refused: the worker supplied no evidence.")
+        return .Err("There is no evidence yet. Call add_evidence with what shows that this is true: ${t.done_when}")
+    }
     if a.summary.trim().is_empty() { return .Err("The summary is empty.") }
     let _ = w.tasks.edit(t.id, { mut x =>
         x.state = .Checking
@@ -366,7 +370,10 @@ priv fn World.tool_verdict(mut w: World, by: Caller, a: Verdict) -> Result<str, 
     let .Some(t) = w.tasks.rows.get_cloned(by.thread.task) else { return .Err("The task is gone. End your turn.") }
     if t.state != .Checking || t.check_thread != by.thread.id { return .Err("This check is no longer needed. End your turn.") }
     if a.findings.trim().is_empty() { return .Err("Say what you checked and what you found.") }
-    w.take_verdict(t, a.passed, a.findings.trim())
+    if !t.pending_verdict.is_empty() { return .Err("A verdict has already been submitted.") }
+    if a.passed {
+        let _ = w.tasks.edit(t.id, { mut x => x.pending_verdict = a.findings.trim() })
+    } else { w.take_verdict(t, false, a.findings.trim()) }
     .Ok("The verdict is kept. End your turn.")
 }
 
@@ -396,16 +403,18 @@ pub fn World.mission_system(w: World, t: Thread) -> str {
     if t.checks { return CHECKER.clone() }
     if !t.task.is_empty() {
         let place = if is_at_home(t) { "You work in your own repository. The other tasks do not see its files, so put what they need into the evidence and the summary." }
-            else if m.project.is_empty() { "The folder is shared with the other tasks of this mission. Their files are there. Change only what your task is about." }
-            else { "You work on your own branch. Commit your work there. Do not push and do not open a pull request unless the task says so." }
+            else if m.project.is_empty() { "You have a private folder. Include the actual output in your evidence." }
+            else { "Commit your work on your own branch. Never push. Noe handles delivery." }
         return "$WORKER\n$place${if t.agent.is_empty() { "" } else { "\nFor this task `task_blocked` takes the place of `message_bot` with `wait`, and `finish_task` the place of a last message with the result." }}"
     }
     let s = LEAD.clone()
+    let available: Vec<str> = []
+    for x in w.menu_models(m.workspace) { available.push(x.key.clone()) }
+    if !available.is_empty() { s.push("\nEnabled models: ${std.text.join(available, ", ")}. Prefer your current model unless another is explicitly requested or better suited.") }
     s.push("\n\nWho can do a task:\n- worker: leave `who` empty. ${if m.bot.is_empty() { "It has the same tools and model as you." } else { "It has the same model as you." }}\n- you: the person. Only for what no model can do, such as a decision about money or a password.")
     w.agents.rows.for_each({ _, a => if !a.archived && !m.bot.is_empty() && a.bot == m.bot { s.push("\n- ${a.name}: ${short(a.instructions, 160)}") } })
-    w.bots.rows.for_each({ id, b => if !b.archived && b.workspace == m.workspace && id != m.bot { s.push("\n- ${b.name}, another bot: ${short(b.purpose, 160)}") } })
     if !m.bot.is_empty() {
-        s.push("\n\nBecause you are a bot, this is also true here:\n- Workers run on another machine. They see neither your folder nor your memory, and you do not see their files. `read_mission` shows their results.\n- Every piece of work is a task of the mission. Do not use `start_thread` or `start_mission` for it, because Noe checks only tasks.")
+        s.push("\nWorkers run on another machine and cannot see your memory. Use only quest tasks for work. `read_mission` shows their results.")
         if !m.asked_in.is_empty() { s.push("\n- You asked for this mission yourself, in another conversation. Your report goes back there.") }
     }
     if m.state == .Planning { if w.playbooks.find(m.playbook) is .Some(p) { s.push("\n\n${playbook_text(p)}") } }
@@ -417,13 +426,13 @@ priv const LEAD: str = """
 
     How it works:
     - Call `plan_mission` in your first turn. Do not ask first, unless the person wants that. Write down what you assume in the outcome. The person can change everything while it runs.
-    - Noe starts each task by itself in a new conversation as soon as the tasks in `after` are done, four at the same time. A worker sees the outcome, its own task and the results of the tasks in `after`, and nothing else. Put everything it needs into `detail`.
+    - All independent tasks start together in separate worktrees. Use `after` only for real dependencies. Put the context, test command and expected output in `detail`. Choose an enabled model per task.
     - `done_when` must be something that another model can check by looking at a file or running a command.
     - Make as few tasks as the work needs. One is enough for a small thing. Let tasks run beside each other when they do not need each other.
     - A worker must show evidence, and a second agent tries to prove it wrong. After two failed checks Noe asks you to change the plan.
     - To tell the person when something happens, or to look at something later, use `wait_for`.
     - After planning, end your turn. Do not wait or look again and again. Noe writes to you when a task is stuck, when the budget runs out and when everything is done.
-    - At the end call `finish_mission` with a short report in plain words.
+    - Noe checks the combined result against the original request and handles delivery. You cannot mark a quest done.
     """
 
 priv const WORKER: str = """

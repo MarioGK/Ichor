@@ -14,7 +14,7 @@ pub fn World.tool_sentence(w: World, i: Item) -> (str, str) {
         let found: Option<str> = try { std.json.Cursor.new(i.input).opt_str(key)? } catch { _ => .None }
         if found is .Some(x) { if !x.trim().is_empty() { word = short(one_line(x.trim().clone()), 60); break } }
     }
-    let few = match name { "start_thread" | "start_mission" | "read_thread" | "read_mission" | "message_thread" | "stop_thread" | "settle_thread" | "finish_mission" => "a ", _ => "" }
+    let few = match name { "start_thread" | "start_quest" | "start_mission" | "read_thread" | "read_mission" | "message_thread" | "stop_thread" | "settle_thread" => "a ", _ => "" }
     let rest = if about.is_empty() { "" } else { " $few$about" }
     (if word.is_empty() { "$verb$rest" } else { "$verb$rest “$word”" }, page)
 }
@@ -25,8 +25,8 @@ priv fn tool_verbs(name: str) -> (str, str, str) {
         "t3_tool_search" | "ToolSearch" => ("Look for the tool", "Looked for the tool", "")
         "read_thread" => ("Read", "Read", "thread"), "search_threads" => ("Search", "Searched threads for", ""), "start_thread" => ("Start", "Started", "thread"), "message_thread" => ("Write to", "Wrote to", "thread")
         "stop_thread" => ("Stop", "Stopped", "thread"), "settle_thread" => ("Settle", "Settled", "thread"), "rename_thread" => ("Name this thread", "Named this thread", "")
-        "start_mission" => ("Start", "Started", "mission"), "read_mission" => ("Read", "Read", "mission"), "finish_mission" => ("Finish", "Finished", "mission")
-        "plan_mission" => ("Plan the mission", "Planned the mission", ""), "add_task" => ("Add the task", "Added the task", ""), "change_task" => ("Change the task", "Changed the task", ""), "drop_task" => ("Drop the task", "Dropped the task", ""), "finish_task" => ("Finish the task", "Finished the task", "")
+        "start_quest" | "start_mission" => ("Start", "Started", "quest"), "read_mission" => ("Read", "Read", "quest"), "finish_mission" => ("Check delivery", "Checked delivery", "")
+        "plan_mission" => ("Plan the quest", "Planned the quest", ""), "add_task" => ("Add the task", "Added the task", ""), "change_task" => ("Change the task", "Changed the task", ""), "drop_task" => ("Drop the task", "Dropped the task", ""), "finish_task" => ("Request a check", "Requested a check", "")
         "create_agent" => ("Create the agent", "Created the agent", ""), "change_agent" => ("Change the agent", "Changed the agent", ""), "list_agents" => ("List the agents", "Listed the agents", ""), "message_bot" => ("Write to the bot", "Wrote to the bot", "")
         "list_projects" => ("List the projects", "Listed the projects", ""), "read_conversation" => ("Read the earlier conversation", "Read the earlier conversation", ""), "read_room" => ("Read the room", "Read the room", ""), "show_page" | "html_render" => ("Show the page", "Showed the page", ""), "send_to_user" => ("Send a message", "Sent a message", "")
         _ => ("", "", "")

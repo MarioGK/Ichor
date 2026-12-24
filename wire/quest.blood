@@ -1,0 +1,22 @@
+namespace wire
+
+/// A bundle contains only committed Git objects missing from main. No task has to publish a branch.
+@derive(std.Json, std.Eq)
+pub struct QuestResult {
+    pub commit: str = "",
+    pub base: str = "",
+    pub bundle: str = "",
+    pub output: str = "",
+    pub error: str = "",
+}
+
+@derive(std.Json)
+pub struct QuestWork {
+    pub scratch: bool = false,
+    pub url: str = "",
+    pub whole: bool = false,
+    pub checking: bool = false,
+    pub expected: str = "",
+    pub test: str = "",
+    pub inputs: Vec<QuestResult> = [],
+}
