@@ -49,13 +49,14 @@ fn cli_run(command: str, what: str, env: Vec<str> = []) needs { Drive } fails { 
 priv fn cli_ground(mut w: World) needs { Drive } fails { Fault } {
     w.stop_agents()?
     let bin = "${w.folder}/plain-bin"
+    // A folder with none but programs of providers makes grep fail, and that is fine.
     cli_run("""
         mkdir -p '$bin'; tools='${here("out/journey/tools")?}'
         for n in node npm npx; do ln -s "$$(readlink -f "$$tools/$$n")" '$bin'/$$n; done
         own='claude|codex|agy|opencode|pi|fx|bun|kiro-cli|muse|cursor-agent|agent'; IFS=:
         for d in $$PATH; do
             case "$$d" in */shims|*/tools|*/.local/bin) continue;; esac; [ -d "$$d" ] || continue
-            find "$$d" -maxdepth 1 \\( -type f -o -type l \\) -perm -u+x | grep -vE "/($$own)$$" | while read -r f; do [ -e '$bin'/"$${f##*/}" ] || ln -s "$$f" '$bin'; done
+            find "$$d" -maxdepth 1 \\( -type f -o -type l \\) -perm -u+x | grep -vE "/($$own)$$" | while read -r f; do [ -e '$bin'/"$${f##*/}" ] || ln -s "$$f" '$bin'; done || true
         done
         """, "the folder of plain programs cannot be made")?
     cli_run("""
