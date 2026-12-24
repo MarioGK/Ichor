@@ -13,7 +13,7 @@ pub fn tool_right(name: str) -> Option<str> {
         "project_read" | "project_list" | "repo_status" | "worktree_status" | "list_worktrees" => .Some("files.read")
         "repo_publish" => .Some("git.write")
         "list_servers" | "list_tools_and_skills" | "read_server" | "list_rules" | "read_events" | "workspace_info" => .Some("diagnostics.read")
-        "fleet_status" => .Some("diagnostics.read")
+        "fleet_status" | "list_machines" => .Some("diagnostics.read")
         "manage_server" | "set_server" | "add_server" | "remove_server" => .Some("servers.manage")
         "forget_link" | "ask_for_link" => .Some("access.write")
         "list_linked_noes" => .Some("access.read")

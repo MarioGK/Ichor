@@ -410,7 +410,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         if first == "port" { return .Reply(port_door(world, config, q, req.header("sec-fetch-site") ?? "")) }
         if first == "export" && second == "threads" {
             let list = ""
-            world.with_mutex { mut w => list = w.threads_csv(q.user) }
+            world.with_mutex { mut w => list = w.threads_csv(q) }
             return .Reply(http.Response.text(200, list).with_content_type("text/csv; charset=utf-8").with_header("Content-Disposition", "attachment; filename=\"noe-threads.csv\""))
         }
         if first == "export" && second == "machines" {

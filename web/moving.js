@@ -396,8 +396,8 @@
     const answer = await fetch('/settings/workspaces/menu', { method: 'POST' })
     if (!answer.ok) return
     const page = new DOMParser().parseFromString(await answer.text(), 'text/html')
-    const to = page.querySelectorAll('[data-c="workspace.open"]')[n - 1]?.getAttribute('data-on:click')?.match(/@post\("([^"]+)"\)/)?.[1]
-    if (to) noe.act('post:' + to)
+    const key = page.querySelectorAll('[data-c="workspace.open"]')[n - 1]?.dataset.workspaceKey
+    if (key) noe.act('post:/settings/workspaces/' + encodeURIComponent(key) + '/open')
   }
 
   // --- Swiping ---

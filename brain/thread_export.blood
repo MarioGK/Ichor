@@ -1,11 +1,12 @@
 /// The list of all threads as a file. `docs/recovery.md` says how to use it.
 namespace brain
 
-/// `/export/threads`: every thread that this person may see, as CSV, newest first.
-pub fn World.threads_csv(w: World, user: str) -> str {
+/// `/export/threads`: every thread that this session may see, as CSV, newest first.
+pub fn World.threads_csv(w: World, q: Req) -> str needs { std.sys.Clock } {
+    let allowed = w.workspace_ids().filter { id => w.session_enters(q.session, q.user, id) && w.rights_in(q.session, id).contains("threads.read") }
     let list: Vec<(u64, str)> = []
     w.threads.rows.for_each({ id, t =>
-        if t.room.is_empty() && w.may_enter(user, t.workspace) {
+        if t.room.is_empty() && allowed.contains(t.workspace) {
             let project = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" }
             let count = match w.by_thread.get_view(id) { .Some(all) => all.len(), .None => 0 }
             list.push((t.updated, "$id,${csv_field(t.title)},${csv_field(w.workspace_name(t.workspace))},${csv_field(project)},${csv_field(w.server_name(t.host))},$count,${audit_time(t.created)},${audit_time(t.updated)}"))

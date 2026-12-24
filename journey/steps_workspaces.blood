@@ -111,6 +111,15 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     let there = new[w.origin.len()..new.len()].clone()
     let here = old[w.origin.len()..old.len()].clone()
     if w.direct(by_token(word), .Get, there)?.status != 200 || w.direct(by_token(word), .Get, here)?.status != 404 { fail Fault.Wrong("The token does not keep to its workspace") }
+    // The same person can use both workspaces. The script may only see the second one in a download.
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    let made = w.direct(by_cookie(w.cookie), .Post, "/t", "text=Harbor+log")?
+    let start = made.text.find("/t/th_") ?? fail Fault.Wrong("A queued thread was not created for the export")
+    let own = w.direct(by_cookie(w.cookie), .Get, "/export/threads")?
+    let limited = w.direct(by_token(word), .Get, "/export/threads")?
+    let prefix = made.text[start + 3..start + 14].clone()
+    if own.status != 200 || !own.text.contains(prefix) || limited.status != 200 || limited.text.contains(prefix) { fail Fault.Wrong("The thread export did not follow the token's workspace limit") }
     b.open("${w.origin}/settings/devices")?
     b.click_for("devices.link", .Text("Name of the device"))?
     b.choose("link.within", "Lighthouse")?
