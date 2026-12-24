@@ -34,7 +34,6 @@
 
   const rowOf = key => rows().find(r => r.value === key)
   const chosen = () => rowOf(field('model').value)
-<<<<<<< HEAD
   function bars(at, all) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     svg.setAttribute('viewBox', `0 0 ${all * 5 - 1} 14`)
@@ -49,9 +48,7 @@
     return svg
   }
   addEventListener('ichor-look', () => { if (box()) show() })
-=======
   const accentCss = c => !c ? '' : c.startsWith('#') ? c : `var(--${c})`
->>>>>>> 580bd3a54 (Keep named accounts on their chosen provider, support custom accents and expand account and policy proofs)
   function show() {
     const row = chosen(), button = part('.picker-model')
     if (!row) return
