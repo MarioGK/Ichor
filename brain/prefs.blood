@@ -11,13 +11,14 @@ pub struct Prefs { pub id: str, pub values: Vec<wire.Pair> = [] }
 
 pub enum Whose { Person(str), Workspace(str), Project(str), Thread(str), Host(str) }
 
+/// TerraScale refuses an id with a colon, and then the choice is gone after a restart.
 pub fn Whose.id(o: Whose) -> str {
     match o {
-        .Person(id) => "person:$id"
-        .Workspace(id) => "workspace:$id"
-        .Project(id) => "project:$id"
-        .Thread(id) => "thread:$id"
-        .Host(id) => "host:$id"
+        .Person(id) => "person-$id"
+        .Workspace(id) => "workspace-$id"
+        .Project(id) => "project-$id"
+        .Thread(id) => "thread-$id"
+        .Host(id) => "host-$id"
     }
 }
 
