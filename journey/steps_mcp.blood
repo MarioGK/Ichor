@@ -61,11 +61,12 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     let found = try mcp_found(mut b, w, base)
     b.end_feature(move found)
     b.feature("Tools in a project")
-    let project = try mcp_project(mut b, mut w, base)
+    let basket = ""
+    let project = try mcp_project(mut b, w, base, mut basket)
     let server_proven = project.is_ok()
     b.end_feature(move project)
     b.feature("Project and machine skills")
-    let inventory = try mcp_project_inventory(mut b, w, base)
+    let inventory = try mcp_project_inventory(mut b, w, base, basket)
     if server_proven && inventory.is_ok() { b.proves("t3.project-settings.per-project-mcp-skills") }
     b.end_feature(move inventory)
     b.feature("Interrupted tools")
@@ -455,7 +456,7 @@ priv fn mcp_registry(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("install-skill.close", .Gone("Git address"))?
 }
 
-priv fn mcp_project(mut b: Browser, mut w: World, base: str) needs { Drive } fails { Fault } {
+priv fn mcp_project(mut b: Browser, w: World, base: str, mut basket: str) needs { Drive } fails { Fault } {
     b.step("A project can replace the workspace server with the same name")?
     let repo = "${w.folder}/Basket"
     make_folder(repo)?
@@ -472,11 +473,11 @@ priv fn mcp_project(mut b: Browser, mut w: World, base: str) needs { Drive } fai
     b.fill("project.url", "${w.folder}/Basket")?
     b.click_for("project.save", .Page("/p/pr_"))?
     let project = b.read("location.pathname.split('/')[2]")?
-    b.open("about:blank")?
-    w.stop_brain()?
-    let at = brain.now()
-    w.write_threads([brain.Thread { id: "th_basket", title: "Basket tools", named: true, project: project.clone(), host: "ho_workers", created: at, updated: at }])?
-    w.start_brain()?
+    // Let the worker check out the project before looking for project-local tools and skills.
+    px_say(mut b, mcp_live_model(w)?, "Do not use tools. Reply only BASKETREADY.", "BASKETREADY")?
+    basket = b.read("location.pathname.split('/')[2]")?
+    let named = w.direct(by_cookie(w.cookie), .Post, "/t/$basket/rename", "title=Basket+tools")?
+    if named.status >= 300 { fail Fault.Wrong("Could not name the Basket thread") }
     b.open("${w.origin}/settings/tools")?
     b.click_for("connections.add", .Text("How it is reached"))?
     b.choose("connection-add.project", project)?
@@ -493,15 +494,16 @@ priv fn mcp_project(mut b: Browser, mut w: World, base: str) needs { Drive } fai
     b.click_for("thread.tools", .Text("Server · Workspace"))?
     b.gone("Server · Project Basket", "#thread-tools")?
     b.click_for("thread-tools.close", .Gone("Server · Workspace"))?
-    b.open("${w.origin}/t/th_basket")?
+    b.open("${w.origin}/t/$basket")?
     b.click_for("thread.menu", .Text("Tools and skills"))?
     b.click_for("thread.tools", .Text("Server · Project Basket"))?
     b.wait_for("only the project definition remains", "[...document.querySelectorAll('#thread-tools .tool-row')].filter(el=>el.querySelector('strong')?.textContent==='counter').length===1")?
     b.proves("t3.mcp.project-scope")
 }
 
-priv fn mcp_project_inventory(mut b: Browser, w: World, base: str) needs { Drive } fails { Fault } {
+priv fn mcp_project_inventory(mut b: Browser, w: World, base: str, basket: str) needs { Drive } fails { Fault } {
     b.step("Find project tools and skills, Claude plugin skills and the MCP files of other providers")?
+    if basket.is_empty() { fail Fault.Missing("The project needs a checked-out Basket thread on the worker.") }
     let plugin = "workers/.claude/plugins/cache/orchard/citrus/1/skills/zest"
     make_folder("${w.folder}/$plugin")?
     w.write("$plugin/SKILL.md", "---\nname: zest\ndescription: Grate the peel\n---\nGrate finely.")?
@@ -515,7 +517,7 @@ priv fn mcp_project_inventory(mut b: Browser, w: World, base: str) needs { Drive
     b.wait_for("both servers have reconnected", "document.querySelectorAll('#fleet [title=Connected]').length===2")?
     b.open("${w.origin}/settings/tools")?
     b.click_for("mcp.discover", .Text("Find in agents"))?
-    b.choose("mcp.location", "th_basket")?
+    b.choose("mcp.location", basket)?
     b.click_for("mcp.scan", .Text("treeview"))?
     for name in ["grocery", "quantity", "yield", "season", "weights", "SSE import unsupported", "Basket tools"] { b.see(name, "#connectionlist")? }
     b.wait_for("icon of the known server and no import for SSE", "[...document.querySelectorAll('.tool-row')].some(r=>r.innerText.includes('treeview') && r.querySelector('img')?.naturalWidth===1) && [...document.querySelectorAll('.tool-row')].some(r=>r.innerText.includes('oldstream') && !r.querySelector('[data-c=\"mcp.import\"]'))")?
@@ -533,7 +535,7 @@ priv fn mcp_project_inventory(mut b: Browser, w: World, base: str) needs { Drive
     b.fill("composer.text", "$$orange")?
     b.see("oranges", "#suggest")?
     b.fill("composer.text", "")?
-    b.open("${w.origin}/t/th_basket")?
+    b.open("${w.origin}/t/$basket")?
     b.fill("composer.text", "$$")?
     b.see("citrus:zest", "#suggest")?
     b.gone("oranges", "#suggest")?

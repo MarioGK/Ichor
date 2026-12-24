@@ -39,12 +39,13 @@ pub fn projectx_more(mut b: Browser, mut w: World, name: str) needs { Drive } fa
         "Recover a project" => px_recover(mut b, w)?
         "Agent access in projects" => px_access(mut b, w)?
         "Project checks" => px_checks(mut b, w)?
+        "Imported projects" => import_project_sessions(mut b, w)?
         "Projects on two servers" => px_servers(mut b, mut w)?
         _ => px_many(mut b, w)?
     }
 }
 pub fn projectx_features() -> Vec<str> {
-    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns", "Clone protocols", "Project commands", "Named repositories", "Git addresses", "Recover a project", "Agent access in projects", "Project checks", "Projects on two servers"]
+    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns", "Clone protocols", "Project commands", "Named repositories", "Git addresses", "Recover a project", "Agent access in projects", "Project checks", "Imported projects", "Projects on two servers"]
 }
 
 pub fn px_sh(w: World, script: str) -> str needs { Drive } fails { Fault } {

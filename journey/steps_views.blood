@@ -1282,6 +1282,11 @@ priv fn views_import_and_cli_steps(mut b: Browser, mut w: World) needs { Drive }
     }
     b.proves("t3.threads.welcome.from-chat")
 
+    import_project_sessions(mut b, w)?
+    views_cli_steps(mut b, w, model)?
+}
+
+pub fn import_project_sessions(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Scan and import Claude Code and Codex CLI projects and conversations from a worker")?
     let cli_home = "${w.folder}/cli-home"
     let repos_dir = "${w.folder}/cli-repos"
@@ -1385,7 +1390,9 @@ priv fn views_import_and_cli_steps(mut b: Browser, mut w: World) needs { Drive }
     b.pick("project.open", "alpha-app", .Page("/p/pr_"))?
     for title in ["Fix login cookies", "Refactor router", "Add health check"] { b.see(title, "#main")? }
     b.proves("t3.projects.import-sessions")
+}
 
+priv fn views_cli_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Manage threads from the command line (list, start, show, set-model, send --fresh --wait --json --output-schema)")?
     // Unauthenticated API request must be rejected with 401.
     let _ = views_status(w, .Nobody, .Get, "/api/threads", "", 401)?
