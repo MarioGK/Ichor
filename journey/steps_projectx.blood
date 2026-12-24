@@ -4,6 +4,7 @@ namespace journey
 
 pub fn projectx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
+    projectx_ground(w)?
     b.enter(w)?
     b.see("What should we work on?", ".home-first")?
     b.click("home.no-project")?
@@ -14,7 +15,6 @@ pub fn projectx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.proves("t3.projects.empty-state")
     b.open("${w.origin}/fleet")?
     b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
-    projectx_ground(w)?
     px_folder(mut b, w)?
 }
 
@@ -456,7 +456,8 @@ priv fn px_new(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Keep the repository and explain a refused first commit")?
     let _ = px_sh(w, "test ! -e workers/.gitconfig")?
     defer { let _ = try std.sys.Fs.remove("${w.folder}/workers/.gitconfig") }
-    w.write("workers/.gitconfig", "[user]\n\temail = journey@example.com\n\tname = \"\"\n")?
+    let _ = px_sh(w, "mkdir code/reject; printf '#!/bin/sh\\nexit 1\\n' > code/reject/pre-commit; chmod +x code/reject/pre-commit")?
+    w.write("workers/.gitconfig", "[core]\n\thooksPath = ${w.folder}/code/reject\n")?
     b.fill("newproject.name", "Estuary")?
     b.click_for("newproject.save", .Page("/p/pr_"))?
     b.click_for("project.settings", .Page("/settings"))?
