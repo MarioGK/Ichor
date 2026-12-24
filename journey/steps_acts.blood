@@ -280,10 +280,14 @@ priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault 
         b.pick("palette.command", go.0, .Any)?
         at_page(mut b, go.1)?
     }
+    take_action(mut b, "Triage a problem with Noe")?
+    b.wait_for("a new thread for it", "location.pathname === '/' && !!document.querySelector('#composer [name=triage][value=\"1\"]')")?
     take_action(mut b, "Choose a theme")?
     b.see("Ocean", "#matches")?
     b.press("Escape")?
     b.press("Escape")?
+    // The links, a linked pull request, files and new threads of a project are in the steps before and in the part `going`.
+    b.proves("t3.keys.palette-actions")
 }
 
 priv fn acts_themes(mut b: Browser, w: World) needs { Drive } fails { Fault } {
