@@ -371,7 +371,7 @@ priv fn mcp_crash(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
         if ticks() > limit { fail Fault.Wrong("The worker never wrote the first line") }
         nap(100)
     }
-    w.stop_workers()?
+    w.crash_workers()?
     w.start_workers()?
     b.see("The result of these interrupted actions is unknown:", "#turns")?
     b.see("run_command", "#turns .note")?
