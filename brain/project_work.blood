@@ -17,17 +17,20 @@ pub fn World.provider_on(w: World, project: str, workspace: str, provider: wire.
 }
 
 /// Whether everything of a plan is used up on every server that has the provider.
-priv fn World.is_used_up(w: World, workspace: str, provider: wire.Provider, host: str) -> bool needs { std.sys.Clock } {
-    let (some, free) = (false, false)
-    let at = now() / 1000
+priv fn World.is_used_up(w: World, workspace: str, provider: wire.Provider, model: str, host: str) -> bool needs { std.sys.Clock } {
+    // Use the same model-specific limits as the picker. A bot server or another
+    // worker with a different checkout cannot take this project's place.
+    let sources: Vec<LimitSource> = []
+    let pooled = false
     for h in w.hosts.rows.values() {
         if h.role != .Workers || h.paused || !w.reachable(h.id) || (!host.is_empty() && h.id != host) || !w.offers_provider(h, workspace, provider) { continue }
-        some = true
-        let full = false
-        if w.loads.get_view(h.id) is .Some(l) { for q in l.quotas { if q.provider == provider && q.used >= 100 && (q.until == 0 || q.until > at) { full = true } } }
-        if !full { free = true }
+        if w.goes_through(h.id, workspace, provider) { pooled = true; continue }
+        let source = LimitSource { id: h.id.clone(), name: h.name.clone(), provider: provider.clone() }
+        if w.loads.get_view(h.id) is .Some(l) { source.limits = l.quotas.filter { q => q.provider == provider } }
+        sources.push(source)
     }
-    some && !free
+    for s in w.limit_sources(workspace) { if s.over_all || (pooled && s.host.is_empty()) { sources.push(s.clone()) } }
+    spent_in(sources, provider, model, now()).is_some()
 }
 
 /// The model of a project for a new thread, with its effort. Nothing when the project has none.
@@ -38,10 +41,14 @@ pub fn World.project_model(w: World, project: str, workspace: str) -> Option<(wi
     let first = split_model(w.pref(own, PROJECT_MODEL))
     let spare = split_model(w.pref(own, PROJECT_SPARE))
     if first is .Some(m) {
-        if w.provider_on(project, workspace, m.0) && !(spare.is_some() && w.is_used_up(workspace, m.0, host)) { return .Some((m.0.clone(), m.1.clone(), w.pref(own, PROJECT_EFFORT))) }
-    } else if !w.is_used_up(workspace, w.default_model(workspace).0, host) { return .None }
+        if w.provider_on(project, workspace, m.0) && !(spare.is_some() && w.is_used_up(workspace, m.0, m.1, host)) { return .Some((m.0.clone(), m.1.clone(), w.pref(own, PROJECT_EFFORT))) }
+    } else {
+        if spare.is_none() { return .None }
+        let usual = w.default_model(workspace)
+        if !w.is_used_up(workspace, usual.0, usual.1, host) { return .None }
+    }
     let s = spare?
-    if w.provider_on(project, workspace, s.0) && !w.is_used_up(workspace, s.0, host) { .Some((s.0.clone(), s.1.clone(), "")) } else { .None }
+    if w.provider_on(project, workspace, s.0) && !w.is_used_up(workspace, s.0, s.1, host) { .Some((s.0.clone(), s.1.clone(), "")) } else { .None }
 }
 
 /// The card with the models and providers of a project.
