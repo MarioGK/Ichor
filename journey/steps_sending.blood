@@ -107,22 +107,21 @@ priv fn composer_ways(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 
     b.step("Keep the effort with the model, and go back to the default model")?
     b.open(w.origin)?
-    let models = b.words_of("[...document.querySelector('[data-c=\"composer.model\"]').options].map(o => o.value).filter(v => v.startsWith('claude/') && v.length > 7).join('|')")?.split("|")
-    if models[0].is_empty() { fail Fault.Missing("this needs a model of Claude in the menu") }
-    b.choose("composer.model", models[0].clone())?
-    let efforts = b.words_of("[...document.querySelector('[data-c=\"composer.effort\"]').options].map(o => o.value).join(' ')")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.choose("composer.model", model)?
+    let efforts = b.words_of("[...document.querySelectorAll('#effort-picker [data-c=\"picker.effort\"]')].map(o => o.value).join(' ')")?
     for level in ["low", "medium", "high"] { if !efforts.contains(level) { fail Fault.Wrong("There is no effort $level: $efforts") } }
     b.choose("composer.effort", "high")?
     b.fill("composer.text", "With care")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.open(b.where()?)?
-    if b.value("composer.effort")? != "high" || b.value("composer.model")? != models[0] { fail Fault.Wrong("The thread forgot its model or its effort") }
+    if b.value("composer.effort")? != "high" || b.value("composer.model")? != model { fail Fault.Wrong("The thread forgot its model or its effort") }
     b.proves("old.composer.effort")
     b.choose("composer.model", "")?
     b.fill("composer.text", "As usual")?
     b.click_for("composer.send", .Sends("/say"))?
     b.open(b.where()?)?
-    b.wait_for("the thread follows the default again", "document.querySelector('[data-c=\"composer.model\"]').selectedIndex === 0")?
+    b.wait_for("the thread follows the default again", "document.querySelector('[data-c=\"composer.model\"]').value === ''")?
     b.proves("old.composer.workspace-default")
 }
 

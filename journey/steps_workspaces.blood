@@ -105,7 +105,7 @@ priv fn accounts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.step("The servers' own sign-ins belong to the first workspace")?
     b.see("This workspace uses only the accounts above.")?
     // Both servers are signed in to Claude, and this workspace sees nothing of it until somebody allows it.
-    let claude = "document.querySelector('[data-c=\"composer.model\"] optgroup:not([label=\"Not signed in\"]) option[value^=\"claude/\"]')"
+    let claude = "document.querySelector('[data-c=\"picker.row\"][value^=\"claude/\"]:not([value=\"claude/\"])')"
     let signed_in = (try w.model(.Claude)).is_ok()
     let accounts = b.where()?
     b.open(w.origin)?

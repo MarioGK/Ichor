@@ -17,7 +17,7 @@ priv fn render_models(mut b: Browser, w: World) needs { Drive } fails { Fault } 
         let missing = ""
         for (_, model) in w.models {
             let ends = std.json.encode("/$model")
-            if b.read("String([...document.querySelector('[data-c=\"composer.model\"]').options].some(o => o.value.endsWith($ends)))")? != "true" { missing = model.clone() }
+            if b.read("String([...document.querySelectorAll('[data-c=\"picker.row\"]')].some(o => o.value.endsWith($ends)))")? != "true" { missing = model.clone() }
         }
         if missing.is_empty() { return }
         if brain.now() > end { fail Fault.Wrong("no server offers $missing after two minutes") }

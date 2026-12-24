@@ -6,7 +6,7 @@ namespace journey
 pub fn live_thread(mut b: Browser, w: World, prompt: str) -> str needs { Drive } fails { Fault } {
     let model = w.model(.Claude)?
     b.open("${w.origin}/?new=1")?
-    b.wait_for("the model is in the list", "[...document.querySelector('[data-c=\"composer.model\"]').options].some(o => o.value === 'claude/$model')")?
+    b.wait_for("the model is in the list", "document.querySelector('[data-c=\"picker.row\"][value=\"claude/$model\"]')")?
     if b.value("composer.model")? != "claude/$model" { b.choose("composer.model", "claude/$model")? }
     b.fill("composer.text", prompt)?
     b.click_for("composer.send", .Page("/t/th_"))?

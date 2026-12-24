@@ -4,8 +4,8 @@ new MutationObserver(changes => {
   for (const c of changes) {
     const now = c.target.dataset.model
     if (c.target.id !== 'head' || !now || now === c.oldValue) continue
-    const menu = document.querySelector('#composer [data-c="composer.model"]')
-    if (!menu || menu.value === now || ![...menu.options].some(o => o.value === now)) continue
+    const menu = document.querySelector('#composer [name=model]')
+    if (!menu || menu.value === now || ![...menu.options ?? []].some(o => o.value === now && !o.disabled)) continue
     menu.value = now
     menu.dispatchEvent(new Event('change', { bubbles: true }))
   }

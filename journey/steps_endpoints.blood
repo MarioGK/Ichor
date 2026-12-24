@@ -79,8 +79,9 @@ priv fn endpoint_own(mut b: Browser, w: World, url: str, key: str) needs { Drive
 /// Chooses the cheap model of an endpoint for a new thread.
 priv fn endpoint_choose(mut b: Browser, w: World, name: str) -> str needs { Drive } fails { Fault } {
     b.open(w.origin)?
-    provider_wait(mut b, "the model in the menu", "[...document.querySelectorAll('[data-c=\"composer.model\"] option')].some(o => o.value.startsWith('opencode/own-') && o.value.endsWith('/$ENDPOINT_MODEL') && o.text.includes('$name'))", 60)?
-    let model = b.read("[...document.querySelectorAll('[data-c=\"composer.model\"] option')].find(o => o.value.startsWith('opencode/own-') && o.value.endsWith('/$ENDPOINT_MODEL') && o.text.includes('$name')).value")?
+    let row = "[...document.querySelectorAll('[data-c=\"picker.row\"]')].find(o => o.value.startsWith('opencode/own-') && o.value.endsWith('/$ENDPOINT_MODEL') && o.dataset.name.includes('$name'))"
+    provider_wait(mut b, "the model in the menu", row, 60)?
+    let model = b.read("$row.value")?
     b.choose("composer.model", model)?
     model
 }

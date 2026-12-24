@@ -61,7 +61,8 @@ priv fn use_fallback(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("endpoint.models", "silent")?
     b.click_for("endpoint.save", .Page("/settings/providers/endpoints"))?
     b.open(w.origin)?
-    let silent = b.read("[...document.querySelectorAll('[data-c=\"composer.model\"] option')].find(o => o.value.endsWith('/silent'))?.value ?? ''")?
+    let silent = b.read("[...document.querySelectorAll('[data-c=\"picker.row\"]')].find(o => o.value.endsWith('/silent'))?.value ?? ''")?
+    if silent.is_empty() { fail Fault.Wrong("The endpoint model is missing from the picker.") }
     b.choose("composer.model", silent)?
     b.fill("composer.text", "Reply with only the word Umber.")?
     b.click_for("composer.send", .Page("/t/th_"))?
