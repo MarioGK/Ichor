@@ -21,7 +21,7 @@ priv fn mcp_paths(root: str, path: str, recursive: bool, mut paths: Vec<str>) ne
     }
 }
 
-pub fn mcp_file_work(root: str, name: str, args: str) -> str needs { std.sys.Fs } fails { Refused } {
+pub fn mcp_file_work(root: str, name: str, args: str, protected: Vec<str>) -> str needs { std.sys.Fs } fails { Refused } {
     let a = std.json.Value.parse(args) ?? fail Refused { text: "Give a JSON object." }
     let path = (a.get("path") ?? .Null).as_str() ?? ""
     if path.starts_with("/") || path.contains("\\") || path.contains("\0") { fail Refused { text: "Give a relative path." } }
@@ -57,6 +57,8 @@ pub fn mcp_file_work(root: str, name: str, args: str) -> str needs { std.sys.Fs 
         let count = std.num.min(5000, (a.get("limit") ?? .Null).as_u64() ?? 2000)
         return wire.cut_text(std.text.join(lines.slice(start, std.num.min(start + count, lines.len())), "\n"), wire.RESULT_TEXT)
     }
+    let relative = std.path.normalize(path)
+    if protected.any({ p => fits_path(p, relative) }) { fail Refused { text: "This project protects that file." } }
     if name == "delete_file" {
         let stat = std.sys.Fs.lstat(full) catch { e => fail refused(e) }
         if stat.kind != .File { fail Refused { text: "Choose one file." } }
@@ -69,7 +71,7 @@ pub fn mcp_file_work(root: str, name: str, args: str) -> str needs { std.sys.Fs 
         make_folder(std.path.parent(full) ?? root)?
     } else if name == "edit_file" {
         let wrong = Refused { text: "Give 1 to 50 edits, each with old_text and new_text." }
-        let edits = if a.get("edits") is .Some(list) { std.json.decode<Vec<McpEdit>>(list.encode()) ?? fail wrong } else { [std.json.decode<McpEdit>(args) ?? fail wrong] }
+        let edits = if (try a.get("edits")).ok() is .Some(list) { std.json.decode<Vec<McpEdit>>(list.encode()) ?? fail wrong } else { [std.json.decode<McpEdit>(args) ?? fail wrong] }
         if edits.is_empty() || edits.len() > 50 { fail wrong }
         let original = mcp_read(full)?
         text = original.clone()

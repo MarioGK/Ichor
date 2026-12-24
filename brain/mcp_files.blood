@@ -29,7 +29,7 @@ pub fn World.mcp_files(mut w: World, by: Caller, name: str, args: str) -> Result
     if args.len() > 1_000_000 { return .Err("Give at most 1 MB of arguments.") }
     let id = new_id("filecall")
     let part = "mcp-file:$id"
-    w.look(by.thread.host, w.place_of(by.thread, by.thread.branch), .ModelFile { name: name.clone(), args: args.clone() }, part)
+    w.look(by.thread.host, w.place_of(by.thread, by.thread.branch), .ModelFile { name: name.clone(), args: args.clone(), protected: w.protected_paths(by.thread.project) }, part)
     if w.seen.remove(part) is .Some(a) { return .Err(a.error.clone()) }
     w.connecting.open.insert(id.clone(), by.turn.clone())
     w.tool_wait = id

@@ -196,7 +196,8 @@ priv fn secret_refs(text: str) -> Result<Vec<str>, str> {
     let at: u64 = 0
     while (try text.find_from("$${", at)).ok() is .Some(from) {
         let end = text.find_from("}", from) ?? return .Err("A $${ has no end.")
-        let ref = text[from + 2..end].clone().replace("env:", "")
+        let ref = text[from + 2..end].clone()
+        if ref.starts_with("env:") { ref = ref[4..ref.len()].clone() }
         out.push(secret_name(ref[0..ref.find(":-") ?? ref.len()].clone())?)
         at = end + 1
     }
@@ -218,7 +219,7 @@ pub fn World.fill(w: World, text: str, t: Thread, owner: str) -> Result<str, str
         let value = ""
         w.secrets.rows.for_each({ id, s =>
             if s.name == name {
-                let rank: u64 = if s.bot == owner { 3 } else if s.workspace != t.workspace { 0 } else if s.bot.is_empty() { 1 } else if s.bot == t.bot { 2 } else { 0 }
+                let rank: u64 = if s.workspace != t.workspace { 0 } else if !owner.is_empty() && s.bot == owner { 3 } else if s.bot.is_empty() { 1 } else if s.bot == t.bot { 2 } else { 0 }
                 if rank > best && w.values.contains(id) {
                     best = rank
                     value = w.values.get_cloned(id) ?? ""
@@ -357,7 +358,8 @@ priv fn is_variable(name: str) -> bool {
 priv fn hide_value(server: str, name: str, given: str, secret: bool, mut vault: Vec<ConnectionVault>) -> Result<str, str> {
     let value = given.trim().replace("$${env:", "$${")
     if value == "ENTER_VALUE" { return .Err("Enter the value of $name again, or remove it.") }
-    if !secret_refs(value)?.is_empty() || value.is_empty() || !secret { return .Ok(value) }
+    let refs = secret_refs(value)?
+    if value.is_empty() || !secret { return .Ok(value) }
     let front = ""
     for word in ["Bearer ", "bearer ", "Basic ", "token "] {
         if value.starts_with(word) {
@@ -365,6 +367,10 @@ priv fn hide_value(server: str, name: str, given: str, secret: bool, mut vault: 
             value = value[word.len()..value.len()].trim()
             break
         }
+    }
+    if !refs.is_empty() {
+        if refs.len() == 1 && value == "$${${refs[0]}}" { return .Ok("$front$value") }
+        return .Err("Use a single vault reference for the secret $name. Keep literal values and defaults out of it.")
     }
     if value.len() < 4 { return .Err("The value of $name needs at least 4 characters.") }
     let key = std.text.ascii_upper_str(name).replace("-", "_")

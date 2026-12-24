@@ -178,10 +178,13 @@ priv fn mcp_program_steps(mut b: Browser, w: World, model: str) needs { Drive } 
     let orchard = b.where()?
     b.see("The secret AREA is not in the vault")?
     b.click_for("connection.edit", .Text("Arguments"))?
-    b.fill("connection-edit.env", "AREA=Nantes\nREGION=$${env:AREA}\nCITY=$${AREA}\nFRUIT=$${ABSENT:-plums}")?
-    b.click("connection-edit.private_env")?
+    b.fill("connection-edit.env", "AREA_TOKEN=Nantes\nREGION=$${env:AREA_TOKEN}\nCITY=$${AREA_TOKEN}\nFRUIT=$${ABSENT:-plums}")?
     b.click_for("connection-edit.save", .Sends("/save"))?
     b.see("Select a basket", "#connection")?
+    b.click_for("connection.edit", .Text("Arguments"))?
+    b.click("connection-edit.private_env")?
+    b.click_for("connection-edit.save", .Text("Use a single vault reference"))?
+    b.open(orchard)?
     b.see("Start with every session")?
     b.open(w.origin)?
     b.choose("composer.model", model)?
@@ -228,7 +231,7 @@ for line in sys.stdin:
     elif msg.get('method')=='tools/call':
         say('size',method='elicitation/create',params=dict(message='Which size of basket?',requestedSchema=dict(type='object',properties=dict(size=dict(type='string')),required=['size'])))
         choice=json.loads(next(sys.stdin))['result'].get('content',{}).get('size','no')
-        match='Both regions match' if os.getenv('REGION')==os.getenv('CITY')==os.getenv('AREA') and os.getenv('AREA') else 'Missing region'
+        match='Both regions match' if os.getenv('REGION')==os.getenv('CITY')==os.getenv('AREA_TOKEN') and os.getenv('AREA_TOKEN') else 'Missing region'
         text='{}: {} basket {} of {}'.format(match,choice,msg['params']['arguments']['basket_id'],os.getenv('FRUIT'))
         say(i,result=dict(content=[dict(type='text',text=text)]))
 "#
