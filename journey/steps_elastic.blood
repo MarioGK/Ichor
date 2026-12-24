@@ -92,7 +92,6 @@ priv fn cloud_day(mut b: Browser, mut w: World, key: str) needs { Drive } fails 
     let usual = b.patience_ms
     b.patience_ms = 90_000
     let _ = b.call_god(w, "Harbor master", "Answers short questions. Runs nothing.", model)?
-    b.wait_for("the first turn of the bot is over", "document.querySelector('#turns .it .md') && !document.querySelector('[data-c=\"thread.stop\"]')")?
     move_say(mut b, "Find the tool list_machines with t3_tool_search of ichor and run it once with tool_call. Then answer with the number of machines and the name of the first one.")?
     if !b.read(MOVE_ANSWER)?.contains("Agent 37") { fail Fault.Wrong("the bot did not read the machines: ${b.read(MOVE_ANSWER)?}") }
     b.patience_ms = usual
@@ -123,6 +122,20 @@ priv fn cloud_day(mut b: Browser, mut w: World, key: str) needs { Drive } fails 
     b.see("· Waking up", "#elastic")?
     let _ = w.ichor_ends(0, ["sandbox", "sleep", machine.clone()])?
     b.see("· Asleep", "#elastic")?
+
+    b.step("A machine with work that is nowhere else is not deleted")?
+    cloud_unsaved(mut b, mut w, ["Harbor talk: two commits are nowhere else."])?
+    b.see("Not saved: Harbor talk: two commits are nowhere else.", "#elastic")?
+    let _ = w.ichor_ends(0, ["sandbox", "delete", machine.clone()])?
+    b.see("It was not deleted, because it has work that is nowhere else.", "#elastic")?
+    b.see("· Asleep", "#elastic")?
+    // Only a person who says so loses the work.
+    b.gone("Delete Agent 37", "machine.delete")?
+    b.click_and_answer("machine.force", false, .Any)?
+    b.look("elastic-unsaved")?
+    if own_instances(w, key)?.len() != 1 { fail Fault.Wrong("The machine with work is gone at Agent 37") }
+    cloud_unsaved(mut b, mut w, [])?
+    b.gone("Not saved:", "#elastic")?
     let _ = w.ichor_ends(0, ["sandbox", "delete", machine.clone()])?
     b.gone("· Asleep", "#elastic")?
     b.gone("· Being deleted", "#elastic")?
@@ -135,14 +148,21 @@ priv fn cloud_day(mut b: Browser, mut w: World, key: str) needs { Drive } fails 
     let page = b.where()?
     b.open("about:blank")?
     w.stop_brain()?
-    cloud_spent(w, 17)?
+    cloud_spent(w, 158)?
     w.start_brain()?
     b.open(page)?
-    b.see("85% of a limit is used", "#elastic")?
+    b.see("Small machines", "#elastic")?
+    b.gone("of a limit is used", "#elastic")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    cloud_spent(w, 160)?
+    w.start_brain()?
+    b.open(page)?
+    b.see("80% of a limit is used", "#elastic")?
     b.look("elastic-warning")?
     b.open("about:blank")?
     w.stop_brain()?
-    cloud_spent(w, 20)?
+    cloud_spent(w, 200)?
     w.start_brain()?
     b.open(page)?
     b.see("Limit reached", "#elastic")?
@@ -230,13 +250,29 @@ priv fn clear_cloud(w: World, key: str) needs { Drive } fails { Fault } {
     if !left.is_empty() { fail Fault.Wrong("Delete by hand at Agent 37: ${std.text.join(left, ", ")}") }
 }
 
-/// So many cents are spent in this month already, on another day.
-priv fn cloud_spent(w: World, cents: u64) needs { Drive } fails { Fault } {
+/// What the agent on the only machine said when it saved its work. Agent 37 cannot reach the brain of a test, so no agent is there.
+priv fn cloud_unsaved(mut b: Browser, mut w: World, lines: Vec<str>) needs { Drive } fails { Fault } {
+    let page = b.where()?
+    b.open("about:blank")?
+    w.stop_brain()?
+    for text in w.documents("machines")? {
+        let m = std.json.decode<brain.Machine>(text) catch { _ => fail Fault.Wrong("the machine cannot be read") }
+        m.unsaved = lines.clone()
+        m.clean = true
+        w.seed(Seeds { machines: [m] })?
+    }
+    w.start_brain()?
+    b.open(page)?
+    b.see("· Asleep", "#elastic")?
+}
+
+/// What the machines cost in this month already, on another day, in tenths of a cent.
+priv fn cloud_spent(w: World, tenths: u64) needs { Drive } fails { Fault } {
     for text in w.documents("machine_pools")? {
         let p = std.json.decode<brain.MachinePool>(text) catch { _ => fail Fault.Wrong("the machines cannot be read") }
         let today = brain.audit_time(brain.now())
         let day = today[8..10].clone()
-        p.spent = [brain.MachineCost { day: "${today[0..8]}${if day == "01" { "02" } else { "01" }}", micros: cents * 10_000 }]
+        p.spent = [brain.MachineCost { day: "${today[0..8]}${if day == "01" { "02" } else { "01" }}", micros: tenths * 1_000 }]
         w.seed(Seeds { pools: [p] })?
     }
 }

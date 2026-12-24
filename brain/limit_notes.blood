@@ -26,6 +26,8 @@ priv const TRIES: str = "limits.tries"
 /// When the limit of a provider ends, in milliseconds. A refusal without a time is tried again after a while that grows.
 pub fn World.limit_ends(mut w: World, thread: str, end: wire.End) -> u64 needs { store.Db, std.sys.Clock } {
     if !end.guessed { w.limit_over(thread); return end.retry_at * 1000 }
+    // The plan of the account can say more than the refusal.
+    if w.threads.find(thread) is .Some(t) && w.all_used_up(t.workspace, t.provider, t.model) is .Some(q) && q.until * 1000 > now() { w.limit_over(thread); return q.until * 1000 }
     let of: Whose = .Thread(thread.clone())
     let tries = std.num.parse_u64(w.pref(of, TRIES)) ?? 0
     w.set_pref(of, TRIES, "${tries + 1}")

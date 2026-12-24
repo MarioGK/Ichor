@@ -76,7 +76,7 @@ pub fn World.entry_of(w: World, t: Thread, i: Item) -> Option<Entry> {
         .Command => {
             let end = i.output.len()
             let from = i.output.floor_char_boundary(end - std.num.min(end, OUTPUT_BYTES))
-            "Ran: ${i.input}\nIt ended ${if !i.done { "never" } else if i.failed { "with an error" } else { "well" }}.${if end == 0 { "" } else { "\n${if from > 0 { "[the start is left out]\n" } else { "" }}${i.output[from..end]}" }}"
+            "Ran: ${i.input}\nIt ended ${if !i.done { "never" } else if i.exit is .Some(code) { "with exit code $code" } else if i.failed { "with an error" } else { "well" }}.${if end == 0 { "" } else { "\n${if from > 0 { "[the start is left out]\n" } else { "" }}${i.output[from..end]}" }}"
         }
         .Edit => "Changed: ${paths_of(i)}"
         .Tool => "Used the tool ${short(i.text, 100)}. What went in and came out is not here."
