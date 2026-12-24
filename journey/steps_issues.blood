@@ -337,6 +337,9 @@ priv fn issue_thread_steps(mut b: Browser, w: World, fj: ForgeServer) needs { Dr
     b.see("Ask about plums", ".iss-links")?
     b.see("Open", ".linked-items-pane .linked-row")?
     b.look("thread-issues")?
+    b.open("${w.origin}/t/th_pruning?panel=details")?
+    b.see("#3 Ask about plums", "[data-detail=branch]")?
+    b.click_for("details.issue", .Page("/bob/orchard/3?thread=th_pruning"))?
     b.open("${w.origin}/t/th_pruning?panel=off")?
 
     b.step("From the issue: to the thread beside it, and to another one")?

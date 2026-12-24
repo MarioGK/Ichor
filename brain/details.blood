@@ -4,7 +4,7 @@ namespace brain
 
 /// Every item: its name in the choice, its words, and whether it shows before anybody chose.
 priv const DETAILS: [(str, str, bool); 16] = [
-    ("environment", "Server", true), ("workspace", "Folder", true), ("openIn", "Open the files", true), ("scripts", "Actions", true), ("branch", "Branch and pull request", true),
+    ("environment", "Server", true), ("workspace", "Folder", true), ("openIn", "Open the files", true), ("scripts", "Actions", true), ("branch", "Branch, pull requests and issues", true),
     ("gitActions", "Git", false), ("repositories", "Repositories", true), ("changes", "Changes", true), ("servers", "Programs with a port", true), ("automations", "Routines", true),
     ("lineage", "Related threads", true), ("sideChats", "Side chats", true), ("tasks", "To-do list", false), ("usage", "Limits of the plan", false), ("context", "Memory of the model", false), ("machineLoad", "Load of the server", false),
 ]
@@ -170,6 +170,7 @@ priv fn World.draw_detail(w: World, mut h: http.HtmlBuf, id: str, t: Thread) nee
                 kit.close(mut h, "button")
             }
             for l in w.links_of(t.id) { detail_link(mut h, "details.pull", l.url, "fork/green", "#${l.at.number} ${l.title}", std.text.lower("${l.state}")) }
+            for l in w.issues_of(t.id) { detail_link(mut h, "details.issue", "${l.page()}?thread=${t.id}", issue_sign(l.closed, ""), "${l.shown()} ${l.title}", std.text.lower(l.word())) }
         }
         "gitActions" => if tree { detail_link(mut h, "details.git", "?panel=changes", "diff/green", "Commit, push and compare") }
         "repositories" => if w.projects.find(t.project) is .Some(p) { detail_line(mut h, "folder/teal", p.url, "from ${p.base}") }
