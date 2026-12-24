@@ -109,8 +109,7 @@ priv fn guild_proof(e: Evidence) -> Option<kit.GuildProof> {
     .Some(kit.GuildProof { kind: e.kind.clone(), text: short(plain(e.text), 180), link, picture })
 }
 
-/// For a row of the board `parts` is 0, for the card in the chat 1, and for the page 2. In a room nobody sees who works
-/// behind it.
+/// For a row of the board `parts` is 0, for the card in the chat 1, and for the page 2.
 pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -> kit.GuildQuest needs { std.sys.Clock } {
     let at = now()
     let tasks = w.tasks_of(m.id)
@@ -143,10 +142,7 @@ pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -
         q.report = if room { "Done, and checked by a judge who did not build it." } else if parts == 2 { m.report.clone() } else { card_result(m.report, "The Judge verified the result.", 320) }
         if parts == 0 { q.news = short(q.report, 120) }
     }
-    if room {
-        for t in tasks { q.steps.push(kit.GuildStep { title: "", state: step_state(t) }) }
-        return q
-    }
+    if room && look == .Given && m.thread.is_empty() { return w.room_quest(m, q) }
 
     // An open notice has no leader yet, only those who look at it.
     if look == .Given && m.thread.is_empty() {
@@ -237,6 +233,7 @@ pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -
         if private_quest_text(q.news) { q.news = look.words() }
     }
     q.leader = .Some(move lead)
+    if room { return w.room_quest(m, q) }
     if parts == 0 { return q }
 
     let everybody = q.party.clone()

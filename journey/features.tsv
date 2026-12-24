@@ -41,17 +41,19 @@ noe.quest.room	proven	Room request	A room request keeps its author and appears i
 noe.room.link	proven	Join by link	A single-use invitation signs a second person into a real room without replacing the owner.
 noe.room.email	proven	Join by email	An invitation grants access only to the addressed verified account. The recipient can chat without workspace access.
 noe.room.oauth	open	First email sign-in	A new participant signs in through TerraScale with the invited email and joins the room.
-noe.room.attachments	open	Shared composer	An invited person attaches an image and a file, the other browser sees the files and the sender can open both in the room.
+noe.room.attachments	proven	Shared composer	An invited person attaches an image and a file, the other browser sees the files and the sender can open both in the room.
 noe.room.media	open	Sound and film	A room participant can send audio and video and play both inline.
 noe.room.running	open	Running Quest	The workspace owner approves the plan and the invited person sees a worker running on the live Quest card.
+noe.room.alignment	open	Message sides	The owner sees the guest and their picture on the left and the owner’s reply on the right. The other browser reverses the sides.
+noe.room.public	open	Public Quest updates	The complete guest page and live stream show the Party’s progress without private paths, thread identifiers or server names.
 noe.room.identity	proven	Room identity	Each participant has a distinct name and can set a picture that appears beside their messages in both browsers.
 noe.room.access	proven	Room boundaries	A room invitation grants no access to other conversations, live topics, files, settings or invitation management.
 noe.room.presence	proven	Live presence	Both participants see who is present, see typing without draft contents and see it clear after sending.
 noe.room.mentions	proven	Mention a person	An @name message reaches the other person with a targeted notification in each direction.
 noe.room.remove	proven	Remove a person	Removal cuts off live updates and denies further reading and writing in that room.
-noe.room.gods	open	Gods from different workspaces	An owner brings Gods from two workspaces into one room and both people see the addressed God working.
-noe.room.quest	open	A guest requests work	A wish addressed to a God becomes a Quest credited to its author in the room and the correct workspace chat.
-noe.room.owner	open	Owner control	A guest cannot open the workspace behind the God, approve a plan or push. The plan still awaits its owner.
+noe.room.gods	proven	Gods from different workspaces	An owner brings Gods from two workspaces into one room and both people see the addressed God working.
+noe.room.quest	proven	A guest requests work	A wish addressed to a God becomes a Quest credited to its author in the room and the correct workspace chat.
+noe.room.owner	proven	Owner control	A guest cannot open the workspace behind the God, approve a plan or push. The plan still awaits its owner.
 noe.quest.notify	proven	Quiet progress	Only completed quests, questions and failures notify the owner.
 old.access.accept-invite	proven	Accept an invitation	/auth/invite takes the token, a handle and a new password, creates the account and opens a session.
 old.access.bootstrap-link	proven	One-time sign-in link	The host prints a link with a code behind #c=. Opening it once signs the owner in on this browser. Used or old codes show a message.

@@ -17,7 +17,7 @@
     setTimeout(() => toast.remove(), 8500)
   }
 
-  let typing = false, last = 0, stop, previous, observer, roster
+  let typing = false, last = 0, stop, previous, observer, roster, size
   async function pulse(away = document.hidden) {
     const id = room()
     if (!id) return
@@ -48,6 +48,7 @@
     pulse()
     observer?.disconnect()
     roster?.disconnect()
+    size?.disconnect()
     const feed = document.querySelector('.room-chat :is(.shared-scroll, #scroll)')
     if (!feed) return
     const me = feed.closest('.room-layout').dataset.person
@@ -62,7 +63,12 @@
     roster.observe(aside, { childList: true, subtree: true })
     showTyping()
     let following = feed.matches('.shared-scroll')
-    if (following) feed.addEventListener('scroll', () => { following = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 48 })
+    if (following) {
+      feed.addEventListener('scroll', () => { following = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 48 })
+      size = new ResizeObserver(() => { if (following) feed.scrollTop = feed.scrollHeight })
+      size.observe(feed)
+      size.observe(feed.querySelector('#shared-messages'))
+    }
     const format = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' })
     const dates = new Intl.DateTimeFormat([], { weekday: 'long', month: 'short', day: 'numeric' })
     function update() {

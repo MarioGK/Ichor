@@ -17,6 +17,8 @@
 
   let plan = null, asking = null, rec = null, starting = null, lastLatencyMs = 0
   const readPlan = again => {
+    // Sign-in and pairing pages share the scripts, but have no signed-in workspace.
+    if (!byId('voice-bar')) return Promise.resolve(null)
     if (plan && !again) return Promise.resolve(plan)
     asking ??= post('/voice/plan').then(a => a.ok ? a.json() : null).catch(() => null).then(p => {
       asking = null

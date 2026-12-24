@@ -23,7 +23,13 @@
 .room-name { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; }
 .room-writing { color: var(--muted); font-style: italic; }
 .room-alert { display: block; flex: none; background: color-mix(in srgb, var(--accent) 12%, var(--card)); color: var(--text); font-size: 13px; padding: 8px 16px; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
-.mine[data-author]:not(.room-own) { justify-self: start; border-radius: 14px 14px 14px 4px; border-color: var(--line); background: var(--card); color: var(--text); }
+.room-chat .mine[data-author] { position: relative; max-width: min(calc(100% - 48px), 35rem); }
+.room-chat .mine[data-author]:not(.room-own) { justify-self: start; margin-left: 45px; border-radius: 4px 16px 16px; border-color: var(--line); background: var(--card); color: var(--text); }
+.room-chat .mine.room-own { justify-self: end; margin-right: 45px; border-radius: 16px 4px 16px 16px; }
+.room-chat .mine[data-author] > .from { font-size: 14px; font-weight: 600; color: inherit; margin-bottom: 4px; }
+.room-chat .mine.room-own > .from { justify-content: flex-end; }
+.room-chat .mine[data-author] > .from .room-face { position: absolute; width: 34px; height: 34px; top: 0; left: -46px; }
+.room-chat .mine.room-own > .from .room-face { left: auto; right: -46px; }
 .turn.room-next { margin-top: -21px; }
 .turn.room-next > .mine .from { display: none; }
 .from .g-god { width: 24px; height: 24px; margin: 3px; }
@@ -75,6 +81,13 @@
 .room-quest { overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
 .room-quest small { display: block; margin-top: 4px; color: var(--muted); }
 .room-aside .room-god { padding: 4px; }
+.room-layout .g-god > .room-picture { width: 100%; height: 100%; object-fit: cover; font-size: 12px; }
+.room-layout .g-god > .letters { font-weight: 600; }
+.room-layout .quest-card { margin-block: 0; }
+.room-layout .quest-card .g-foot { flex-wrap: wrap; gap: 9px 16px; }
+.room-layout .quest-card .quest-request summary { width: fit-content; color: var(--soft); }
+.room-layout .quest-card .quest-request summary:hover { color: var(--accent); }
+.room-layout .quest-card .quest-request p { padding: 5px 0 8px; line-height: 1.5; }
 .room-typing { display: none; }
 @media (max-width: 990px) {
   .room-layout { display: flex; position: relative; }

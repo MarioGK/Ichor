@@ -163,7 +163,10 @@ priv fn way_nodes(q: GuildQuest) -> Vec<str> {
 }
 
 /// The state in words, with its own small sign. The words also say it without the color.
-priv fn guild_state(mut h: http.HtmlBuf, q: GuildQuest, id: str) { elem(mut h, "span", [("class", "g-state"), ("id", id.clone()), ("data-look", q.look.key())], q.look.words()) }
+priv fn guild_state(mut h: http.HtmlBuf, q: GuildQuest, id: str) {
+    let state = if q.page.is_empty() && q.look == .Asks { "Waiting for approval" } else { q.look.words() }
+    elem(mut h, "span", [("class", "g-state"), ("id", id.clone()), ("data-look", q.look.key())], state)
+}
 
 /// Faces in a row, the leader first. More than `most` become a number.
 pub fn guild_party(mut h: http.HtmlBuf, q: GuildQuest, most: u64) {
@@ -196,7 +199,7 @@ pub fn guild_card(mut h: http.HtmlBuf, id: str, q: GuildQuest) {
         // The name of the card is short. Everything in it can still be read one by one.
         ("aria-labelledby", "$id-title $id-state"),
     ]
-    if q.leader is .Some(l) { attrs.push(("data-leader", l.id.clone())) }
+    if link && q.leader is .Some(l) { attrs.push(("data-leader", l.id.clone())) }
     if link { attrs.push(("href", q.page.clone())); attrs.push(("data-c", "quest.open")) }
     open(mut h, tag, attrs)
     div(mut h, "g-line")
@@ -205,7 +208,12 @@ pub fn guild_card(mut h: http.HtmlBuf, id: str, q: GuildQuest) {
     if !q.age.is_empty() { elem(mut h, "span", [("class", "g-age num")], q.age) }
     end(mut h)
     elem(mut h, "strong", [("class", "g-title"), ("id", "$id-title")], q.title)
-    if !q.asker.is_empty() { elem(mut h, "span", [("class", "g-asker")], "Asked by ${q.asker}") }
+    if !link && !q.words.is_empty() {
+        open(mut h, "details", [("class", "quest-request small"), ("data-preserve-attr", "open")])
+        elem(mut h, "summary", [("class", "g-asker"), ("data-c", "room.request")], if q.asker.is_empty() { "Original request" } else { "Asked by ${q.asker}" })
+        elem(mut h, "p", [], q.words[0].0)
+        close(mut h, "details")
+    } else if !q.asker.is_empty() { elem(mut h, "span", [("class", "g-asker")], "Asked by ${q.asker}") }
     if !q.goal.is_empty() { elem(mut h, "p", [("class", "g-goal")], q.goal) }
     guild_way(mut h, way_nodes(q), q.fill, q.look, way_words(q))
     if q.look == .Delivered {

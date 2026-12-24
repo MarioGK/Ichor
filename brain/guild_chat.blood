@@ -1,7 +1,7 @@
 /// The live card of a quest in the chat, and what is drawn again while a party works.
 namespace brain
 
-/// The card of a quest. In a room it shows how far it is, and not who works on it or where.
+/// A room sees the public request and the Party's progress, without links to the workspace.
 pub fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) needs { std.sys.Clock } {
     let .Some(m) = w.missions.rows.get_cloned(i.from) else { return }
     let room = i.thread == m.room
@@ -29,6 +29,10 @@ pub fn World.guild_moved(mut w: World, thread: str) {
         else if !t.agent.is_empty() { w.missions.rows.for_each({ id, m => if m.thread == thread || m.partner_thread == thread { quest = id.clone() } }) }
     }
     if quest.is_empty() { return }
+    if w.missions.find(quest) is .Some(m) && !m.room.is_empty() {
+        let room = m.room.clone()
+        w.touch("turns:$room")
+    }
     w.touch("gcard:$quest")
     w.touch("mquest:$quest")
 }

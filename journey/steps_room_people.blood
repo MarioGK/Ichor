@@ -77,6 +77,27 @@ priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } f
     guest.see("is typing", "#room-here")?
     b.click_for("composer.send", .Sends("/say"))?
     guest.see("I’ll bring the tide chart.", "#shared-messages")?
+    b.wait_for("Mira is on the left with her photo and only my reply is on the right", """
+        (() => {
+            const rows = [...document.querySelectorAll('#turns .mine[data-author]')]
+            const mira = rows.find(x => x.innerText.includes('The pier opens'))
+            const mine = rows.find(x => x.innerText.includes('bring the tide chart'))
+            if (!mira || !mine || !mira.querySelector('.from img.room-face')?.naturalWidth) return false
+            const box = mira.closest('.turn').getBoundingClientRect()
+            const left = mira.getBoundingClientRect(), right = mine.getBoundingClientRect()
+            const face = mira.querySelector('.from img.room-face').getBoundingClientRect()
+            return face.width > 0 && face.right <= left.left && left.left < box.left + 54 && right.right > box.right - 54 &&
+              left.left < right.left && left.right < right.right
+        })()
+        """)?
+    guest.wait_for("Mira sees her own message on the right", """
+        (() => {
+            const own = document.querySelector('.room-own .shared-body'), other = document.querySelector('.shared-message:not(.room-own) .shared-body')
+            return own?.innerText.includes('The pier opens') && other?.innerText.includes('tide chart') &&
+              own.getBoundingClientRect().left > other.getBoundingClientRect().right
+        })()
+        """)?
+    b.proves("noe.room.alignment")
     guest.gone("is typing", "#room-here")?
     b.proves("noe.room.presence")
     guest.see("Journey mentioned you", ".room-alert")?
@@ -184,6 +205,46 @@ priv fn room_email(mut b: Browser, mut w: World) needs { Drive, http.HostLookup 
     fail Fault.Missing("Verified email acceptance needs a second real TerraScale OAuth account and its approval.")
 }
 
+/// Read the same event stream as the guest page, starting before the first request.
+/// Keep the unrendered bytes too: even a field that never reaches the screen must be public.
+priv fn room_watch(mut guest: Browser) needs { Drive } fails { Fault } {
+    ask_page(mut guest, "a second reader follows the guest's live topics", """
+        const response = await fetch(document.getElementById('live').dataset.live, {headers:{Accept:'text/event-stream'}, cache:'no-store'})
+        if (!response.ok || !response.headers.get('content-type')?.includes('text/event-stream')) return false
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+        window.roomStream = {reader, text:'', error:''}
+        ;(async () => {
+            for (;;) {
+                const {value,done} = await reader.read()
+                if (done) break
+                roomStream.text += value
+            }
+        })().catch(e => { roomStream.error = String(e) })
+        return true
+        """)?
+}
+
+priv fn room_check_public(mut guest: Browser, w: World, room: str, running: bool) needs { Drive } fails { Fault } {
+    let marker = if running { "Under way" } else { "Waiting for approval" }
+    guest.wait_for("the captured stream includes the roster and the live Quest", "roomStream.text.includes('room-here') && roomStream.text.includes('quest-card') && roomStream.text.includes('$marker')")?
+    let result = guest.read("""
+        (async () => {
+            if (roomStream.error) return roomStream.error
+            const page = await fetch(location.pathname, {cache:'no-store'})
+            if (!page.ok) return 'No guest page'
+            const html = await page.text()
+            if (!html.includes('quest-card')) return 'Missing Quest in fresh guest page'
+            for (const [where, text] of [['guest page', html], ['guest DOM', document.documentElement.outerHTML], ['guest stream', roomStream.text]]) {
+                if (text.includes(${std.json.encode(w.folder)}) || /[/](?:tmp|home|Users|var|srv|root|opt|scratch|workspaces)[/]|[A-Za-z]:\\\\/i.test(text)) return where + ': server path'
+                if ((text.match(/th_[A-Za-z0-9_-]+/g) || []).some(id => id !== '$room')) return where + ': private thread id'
+                if (/Bot server|Work server|ho_bots|ho_workers/i.test(text)) return where + ': server name or id'
+            }
+            return 'public'
+        })()
+        """)?
+    if result != "public" { fail Fault.Wrong(result) }
+}
+
 priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Two workspaces each lend a God to a room")?
     b.patience_ms = 60_000
@@ -218,13 +279,15 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     guest.click_for("room-profile.close", .Gone("Your picture"))?
     b.wait_for("Rae's portrait reaches the owner", "document.querySelector('[data-call=Rae] img')?.naturalWidth===80")?
     for home in homes { room_denied(mut guest, home)?; room_denied(mut guest, "$home/say", true)? }
+    room_watch(mut guest)?
     b.fill("composer.text", "@Rae We can move the records once the harbor closes.")?
     b.click_for("composer.send", .Sends("/say"))?
     guest.see("harbor closes", "#shared-messages")?
     guest.fill("composer.text", "@Journey I’ll check the tide tables.")?
     guest.click_for("composer.send", .Sends("/message"))?
     guest.see("tide tables", "#shared-messages")?
-    guest.fill("composer.text", "@Mariner Plan LOWTIDE, a large migration of our harbor records. Wait for the owner’s go. Then write a migration checklist in a scratch folder only. Never touch live data.")?
+    let request = "@Mariner Plan LOWTIDE, a large migration of our harbor records. Wait for the owner’s go. Then write a migration checklist in a scratch folder only. Never touch live data."
+    guest.fill("composer.text", request)?
     guest.click_for("composer.send", .Sends("/message"))?
     for target in ["Beacon", "Mariner"] { guest.see(target, "#room-here")? }
     guest.see("Answers", "#room-here [data-call=Mariner]")?
@@ -232,21 +295,31 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     b.proves("noe.room.gods")
     b.step("The same attributed Quest appears in the room and Mariner’s workspace")?
     guest.patience_ms = 180_000
-    guest.see("Waiting for the owner of the workspace", "#shared-messages article.quest-card")?
+    guest.see("Waiting for the workspace owner", "#shared-messages article.quest-card")?
     guest.see("Asked by Rae", "#shared-messages article.quest-card")?
     guest.see("LOWTIDE", "#shared-messages article.quest-card .g-title")?
     guest.gone("scratch folder", "#shared-messages article.quest-card")?
+    guest.see("Waiting for approval", "#shared-messages article.quest-card")?
+    guest.see("People 2", "#room-here h2")?
+    let title = guest.read("document.querySelector('#shared-messages .quest-card strong').textContent")?
+    if !brain.check_quest_title(title).is_ok() || title == "Quest" { fail Fault.Wrong("Expected the short Quest title") }
+    guest.gone("Never touch live data", ".quest-card")?
+    guest.click_for("room.request", .Any)?
+    guest.see(request, ".quest-card .quest-request p")?
+    guest.click_for("room.request", .Any)?
+    guest.gone("Never touch live data", ".quest-card")?
+    room_check_public(mut guest, w, room, false)?
     guest.look("room-quest")?
     guest.size(390, 844)?
     guest.click_for("room.people", .Text("Active Quests"))?
-    guest.see("LOWTIDE", ".room-quest")?
+    guest.see(title, ".room-quest")?
     guest.see("Journey", "#room-aside")?
     let _ = guest.shot("room-people-390")?
     guest.click_for("room.people", .Gone("Active Quests"))?
     guest.size(1280, 800)?
     b.see("Asked by Rae", "#turns article.quest-card")?
     b.open("${w.origin}${homes[1]}")?
-    b.see("LOWTIDE", "#turns a.quest-card")?
+    b.see(title, "#turns a.quest-card .g-title")?
     b.see("Asked by Rae", "#turns a.quest-card")?
     b.proves("noe.room.quest")
     b.step("Rae cannot approve work or a push from the room")?
@@ -258,13 +331,26 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     guest.wait_for("Rae's go was sent in the room", "[...document.querySelectorAll('.room-own p')].some(p=>p.innerText==='go')")?
     b.open("${w.origin}${homes[1]}")?
     b.see("Read the plan and write", "#turns a.quest-card")?
+    b.see("Waits for you", "#turns a.quest-card")?
     b.proves("noe.room.owner")
     b.step("Only the owner’s go starts the approved plan in the disposable scratch folder")?
     b.fill("composer.text", "go")?
     b.click_for("composer.send", .Sends("/say"))?
     guest.wait_for("the live card shows work under way", "document.querySelector('#shared-messages .quest-card[data-look=running] .g-count') && document.querySelector('.room-quest')?.innerText.includes('Running')")?
+    guest.wait_for("the live card shows an active worker", "Number(document.querySelector('#shared-messages .quest-card')?.dataset.busy)>0 && document.querySelector('.room-quest')?.innerText.includes('Running')")?
+    guest.wait_for("the Party has a portrait and an active member", "document.querySelector('.quest-card .g-party img')?.naturalWidth && document.querySelector('.quest-card .g-party .g-person:not(.leader):is([data-does=thinks],[data-does=reads],[data-does=builds],[data-does=runs],[data-does=judges])')")?
     guest.look("room-running")?
+    guest.size(390, 844)?
+    guest.click_for("room.people", .Text("Active Quests"))?
+    guest.see("Running", ".room-quest")?
+    let _ = guest.shot("room-running-people-390")?
+    guest.click_for("room.people", .Gone("Active Quests"))?
+    guest.size(1280, 800)?
     b.proves("noe.room.running")
+    b.step("The guest page and the whole live stream contain no private paths, thread IDs or server names")?
+    room_check_public(mut guest, w, room, true)?
+    let _ = guest.read("roomStream.reader.cancel().then(()=>'closed')")?
+    b.proves("noe.room.public")
     b.include_device(mut guest)?
     b.open("${w.origin}${homes[0]}")?
     b.patience_ms = 15_000

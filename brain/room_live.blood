@@ -67,7 +67,7 @@ pub fn World.room_here(w: World, id: str) -> http.SafeHtml {
     let count = match w.rooms.find(id) { .Some(r) => r.people.len(), .None => 0 }
     kit.open(mut h, "div", [("id", "room-here"), ("data-room", id.clone()), ("data-members", "$count"), ("class", "room-here"), ("aria-label", "People and Gods")])
     let people = w.room_people(id)
-    kit.elem(mut h, "h2", [], "People · ${people.len()}")
+    kit.elem(mut h, "h2", [], "People ${people.len()}")
     for user in people {
         let online = false
         let typing = false
@@ -101,7 +101,7 @@ pub fn World.room_here(w: World, id: str) -> http.SafeHtml {
             if m.room != id || m.state == .Done || m.state == .Dropped { continue }
             any = true
             kit.div(mut h, "room-quest")
-            kit.elem(mut h, "strong", [], m.card_title())
+            kit.elem(mut h, "strong", [], w.room_quest_title(m))
             kit.elem(mut h, "small", [], "${w.name_from(m.bot)} · ${w.mission_state(m, tally(w.tasks_of(m.id))).1}")
             kit.end(mut h)
         }
@@ -137,6 +137,54 @@ priv fn World.room_attachments(w: World, mut h: http.HtmlBuf, i: Item) {
     kit.end(mut h)
 }
 
+/// Later owner updates belong to the private conversation. Use the source note the
+/// room actually sent, or the initial request for older quests without board notes.
+priv fn World.room_request(w: World, m: Mission) -> str {
+    for key in m.notes {
+        if w.board.find(key) is .Some(note) && note.thread == m.room { return note.words.clone() }
+    }
+    m.original.split("\n\nOwner update:")[0].trim()
+}
+
+priv fn World.room_quest_title(w: World, m: Mission) -> str {
+    let title = m.card_title()
+    if w.room_private_text(title) { "Quest" } else { title }
+}
+
+/// Only portraits and activity signs cross into the room. In particular, the tooltip
+/// must never use the raw text of a command, a task title or the name of a server.
+priv fn World.room_member(w: World, p: kit.GuildMember) -> kit.GuildMember {
+    let role = if p.leader { "Leader" } else if p.role == "Judge" { "Judge" } else { "Party member" }
+    let name = if w.room_private_text(p.name) { role.clone() } else { p.name.clone() }
+    kit.GuildMember { name, role, picture: p.picture.clone(), doing: p.doing, leader: p.leader, level: p.level }
+}
+
+pub fn World.room_quest(w: World, m: Mission, q: kit.GuildQuest) -> kit.GuildQuest {
+    let out = kit.GuildQuest { id: "", title: w.room_quest_title(m), asker: m.requester.clone(), look: q.look, age: q.age.clone(), fill: q.fill, done: q.done, total: q.total }
+    let words = w.room_request(m)
+    if !words.is_empty() { out.words.push((words, m.requester.clone())) }
+    if q.look == .Asks { out.ask = "Waiting for the workspace owner" }
+    if q.look == .Delivered { out.report = "Completed and independently checked." }
+    if q.leader is .Some(p) { out.leader = .Some(w.room_member(p)) }
+    if q.partner is .Some(p) { out.partner = .Some(w.room_member(p)) }
+    for p in q.party { out.party.push(w.room_member(p)) }
+    for step in q.steps { out.steps.push(kit.GuildStep { title: "", state: step.state.clone() }) }
+    out
+}
+
+/// A God may describe its own execution environment in an answer. Keep workspace
+/// identifiers, machine names and local paths out of both forms of the public feed.
+priv fn World.room_private_text(w: World, text: str) -> bool {
+    let lower = std.text.lower(text)
+    for part in ["th_", "ho_", "/tmp/", "/home/", "/users/", "/var/", "/srv/", "/opt/", "/root/", "/scratch/", "/workspaces/", ":\\"] {
+        if lower.contains(part) { return true }
+    }
+    for host in w.hosts.rows.values() {
+        if !host.name.is_empty() && lower.contains(std.text.lower(host.name)) { return true }
+    }
+    false
+}
+
 /// Never reuse the workspace turn renderer. In particular a God entry points to a
 /// private turn containing tool output. Only its public answer belongs in this feed.
 pub fn World.shared_messages(w: World, room: str) -> http.SafeHtml needs { std.sys.Clock } {
@@ -157,7 +205,10 @@ pub fn World.shared_messages(w: World, room: str) -> http.SafeHtml needs { std.s
         kit.end(mut h)
         kit.div(mut h, "shared-body")
         if i.author == .Person { w.room_attachments(mut h, i) }
-        if !i.text.is_empty() { kit.elem(mut h, "p", [], i.text.clone()) }
+        if !i.text.is_empty() {
+            let private = i.author == .Bot && w.room_private_text(i.text)
+            kit.elem(mut h, "p", [], if private { "This reply contains private workspace details." } else { i.text.clone() })
+        }
         kit.end(mut h)
         kit.close(mut h, "article")
     }
