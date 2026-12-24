@@ -1,81 +1,45 @@
-/// Organizing threads: the tools of models for the lists, the tab Details, rules about what happens inside of Noe, what
-/// settling frees, overloaded servers, old tool calls and the triage of Noe itself.
+/// Older threads: the tools of models, the tab Details, rules about what happens inside, what settling frees, overloaded
+/// servers and the triage of a problem.
 namespace journey
 
 pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("A model organizes other threads and its own")?
+    b.step("A model puts other threads and its own away")?
     living_begin(mut b, w)?
-    let prompt = "Find the tools that you do not see with t3_tool_search of the server noe. Call the tool organize_thread of the server noe five times, one after the other: action pin with thread th_card_b; action snooze with thread th_harbor_9 and until 4070941200000; action archive with thread th_orchard_2; action settle with thread th_harbor_6; then the tool message_thread of the server noe with thread th_orchard_2 and the text HELLOTHERE, which is refused; and at last organize_thread with action settle without a thread. Then reply only with the word ORDERLY."
-    let own = live_thread(mut b, w, prompt)?
+    let find = "Find the tools that you do not see with t3_tool_search of the server noe."
+    let own = live_thread(mut b, w, "$find Call the tool organize_thread of the server noe two times, one after the other: action archive with thread th_orchard_2; action settle with thread th_harbor_6; then the tool message_thread of the server noe with thread th_orchard_2 and the text HELLOTHERE, which is refused; and at last organize_thread with action settle without a thread. Then reply only with the word ORDERLY.")?
     b.patience_ms = 150_000
     b.see("ORDERLY", "#turns .it .md")?
     live_end(mut b)?
     b.wait_for("its own conversation settles at the end of the turn", "document.querySelector('#head').dataset.part === 'settled'")?
-    b.wait_for("the other one is pinned", "document.querySelector('#side-th_card_b')?.dataset.part === 'pinned'")?
-    outlook_state(mut b, "harbor_9", "snoozed")?
-    outlook_state(mut b, "harbor_6", "settled")?
+    thread_stands(mut b, "th_harbor_6", "settled")?
     b.open("${w.origin}/settings/archive")?
     b.see("Orchard work 2", "archive.open")?
-    b.open("${w.origin}/t/$own")?
-    b.see("failed", "turn.work")?
     if w.documents("items")?.any({ d => d.contains("HELLOTHERE") && d.contains("\"thread\":\"th_orchard_2\"") }) { fail Fault.Wrong("A model wrote into an archived thread") }
     b.open("${w.origin}/t/$own")?
-    b.fill("composer.text", "Find the tools that you do not see with t3_tool_search of the server noe. Call the tool organize_thread of the server noe five times: action unpin with thread th_card_b; action wake with thread th_harbor_9; action restore with thread th_orchard_2; action reopen with thread th_harbor_6; action unread with thread th_card_b, which is refused. Then call the tool update_thread of the server noe two times: with thread th_card_b and title \"Card of the model\"; and with regenerate_title true and without a thread. Then reply only with the word UNDONE.")?
+    b.see("failed", "turn.work")?
+    b.fill("composer.text", "$find Call the tool organize_thread of the server noe three times: action restore with thread th_orchard_2; action reopen with thread th_harbor_6; action unread with thread th_card_b, which is refused. Then call the tool update_thread of the server noe two times: with thread th_card_b and title \"Card of the model\"; and with regenerate_title true and without a thread. Then reply only with the word UNDONE.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("UNDONE", "#turns .it .md")?
     b.patience_ms = 60_000
-    b.see("Card of the model", "side.thread")?
-    // Some of them are behind "Show more" in the list, so their own pages are asked.
-    for id in ["card_b", "harbor_9", "orchard_2", "harbor_6"] { outlook_state(mut b, id, "active")? }
+    for id in ["th_orchard_2", "th_harbor_6"] { thread_stands(mut b, id, "active")? }
     b.wait_for("its own title was looked for", "document.querySelector('.title-said')")?
+    b.open("${w.origin}/t/th_card_b")?
+    b.see("Card of the model", "#head .title")?
     b.patience_ms = 15_000
     b.proves("t3.threads.settle.agent-tool")
     b.proves("t3.threads.title.agent-tool")
-    let _ = b.read("fetch('/t/th_card_b/rename', { method: 'POST', body: new URLSearchParams({ title: 'Card B' }) }).then(r => r.text())")?
-
-    b.step("A model arranges the rows of the list")?
-    b.fill("composer.text", "Find the tools that you do not see with t3_tool_search of the server noe. Call the tool arrange_rows of the server noe with middle \"title,spacer,time\" and bottom \"agents,environment\". Then reply only with the word ARRANGED.")?
-    b.click_for("composer.send", .Sends("/say"))?
-    b.patience_ms = 90_000
-    b.see("ARRANGED", "#turns .it .md")?
-    b.see("Work server", "#side-$own .row-bottom")?
-    live_end(mut b)?
-    b.open("${w.origin}/settings/list")?
-    b.click_for("row.reset", .Gone("Back to the usual row"))?
-    b.wait_for("the usual row again", "!document.querySelector('#side-$own .row-bottom')")?
-    b.proves("t3.threads.sidebar.row-content")
-
-    b.step("A model puts threads into a group")?
-    b.open("${w.origin}/t/$own")?
-    b.fill("composer.text", "Find the tools that you do not see with t3_tool_search of the server noe. Call the tool group_thread of the server noe four times: action group with thread th_card_b, group \"Lanterns\" and icon star/orange; action group with thread th_card_c and group Lanterns; action rename with group Lanterns and name \"Bright lanterns\"; action ungroup with thread th_card_c. Then call it with the action list, and reply only with the name of the group that you see.")?
-    b.click_for("composer.send", .Sends("/say"))?
-    b.patience_ms = 150_000
-    b.see("Bright lanterns", "side.group")?
-    b.see("Bright lanterns", "#turns .it .md")?
-    b.wait_for("one thread, with the picture and the color", "document.querySelector('.side-heading svg.h-orange') && document.querySelectorAll('.side-group .side-line[data-thread]').length === 1")?
-    live_end(mut b)?
-    b.proves("t3.threads.group.agent-tool")
-    b.fill("composer.text", "Find the tools that you do not see with t3_tool_search of the server noe. Call the tool launch_threads of the server noe with one thread: the title \"Second lantern\" and the task \"Reply with only the word lit.\". Then reply only with the word STARTED.")?
-    b.click_for("composer.send", .Sends("/say"))?
-    b.patience_ms = 150_000
-    b.see("Second lantern", "side.thread")?
-    b.wait_for("both are in a new group", "(g => g && g.querySelectorAll('.side-line[data-thread]').length === 2)(document.querySelector('#side-$own')?.closest('.side-group'))")?
-    live_end(mut b)?
-    b.proves("t3.threads.group.automatic")
 }
 
 pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("The details of a thread in the right panel")?
     living_begin(mut b, w)?
-    b.open("${w.origin}/p")?
     let repo = "${w.folder}/boatyard"
     keeping_repo(w, repo)?
-    b.fill("project.name", "Boatyard")?
-    b.fill("project.url", repo)?
-    b.click_for("project.save", .Page("/p/pr_"))?
-    let boat = keeping_project(w, "Boatyard")?
+    let boat = "pr_boatyard"
     b.open("about:blank")?
     w.stop_brain()?
+    let yard: Vec<brain.Project> = [brain.Project { id: boat.clone(), name: "Boatyard", url: repo, base: "", created: brain.now() }]
+    w.write_rows(yard)?
     let t = old_thread("sail", "Sail plan", boat, 60_000)
     t.host = "ho_workers"
     t.branch = "noe/th_sail"
@@ -83,12 +47,9 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     t.context_limit = 200_000
     let child = old_thread("sail_fork", "Sail plan of the bot", boat, 50_000)
     child.parent = "th_sail"
-    let beside = old_thread("sail_side", "Which cloth is best", boat, 40_000)
     let wreck = old_thread("wreck", "Wreck", "", 30_000)
     wreck.state = .Failed
-    w.write_threads([t, child, beside, wreck])?
-    let of: Vec<brain.Prefs> = [brain.Prefs { id: "thread-th_sail_side", values: [wire.Pair { name: "side.of", value: "th_sail" }] }]
-    w.write_rows(of)?
+    w.write_threads([t, child, wreck])?
     let broke: Vec<brain.Item> = [brain.Item { id: "it_wreck", thread: "th_wreck", turn: "tu_wreck", n: 1, author: .Noe, kind: .Failure, text: "The mast broke.", at: brain.now() }]
     w.write_rows(broke)?
     // The usual name can be a wrapper that needs the real home folder.
@@ -105,7 +66,7 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open("${w.origin}/t/th_sail")?
     b.press("Control+Shift+b")?
     b.see("Work server", "#details")?
-    let wanted: [(str, str); 10] = [("sideChats", "Which cloth is best"), ("changes", "Look at the changes"), ("openIn", "Browse the files"), ("environment", "connected"), ("workspace", "trees/th_sail"), ("branch", "noe/th_sail"), ("repositories", "boatyard"), ("automations", "Look at the sail"), ("lineage", "Sail plan of the bot"), ("scripts", "Dev")]
+    let wanted: [(str, str); 9] = [("changes", "Look at the changes"), ("openIn", "Browse the files"), ("environment", "connected"), ("workspace", "trees/th_sail"), ("branch", "noe/th_sail"), ("repositories", "boatyard"), ("automations", "Look at the sail"), ("lineage", "Sail plan of the bot"), ("scripts", "Dev")]
     for (item, words) in wanted { b.see(words, "[data-detail=$item]")? }
     b.gone("Memory of the model", "#details")?
     b.look("sidebar-details")?
@@ -155,9 +116,9 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("Commit, push and compare", "[data-detail=gitActions]")?
     b.pick("details.item", "Server", .Any)?
     b.wait_for("the server is hidden", "!document.querySelector('[data-detail=environment]')")?
-    b.click_for("details.order", .Page("/settings/list"))?
+    b.click_for("details.order", .Page("/settings/threads"))?
     b.drag_to(("#details-editor [data-line=top] .row-token", "Related threads"), ("#details-editor [data-line=top] .row-token", "Folder"), 0.5)?
-    b.wait_for("sixteen items on two shelves", "document.querySelectorAll('#details-editor .row-token').length === 16")?
+    b.wait_for("fourteen items on two shelves", "document.querySelectorAll('#details-editor .row-token').length === 14")?
     b.wait_for("move one to the top with the keys", "([...document.querySelectorAll('#details-editor .row-token')].find(e => e.textContent === 'Related threads').focus(), true)")?
     for _ in 0..15 { b.press("ArrowLeft")? }
     b.open("${w.origin}/t/th_sail?panel=details")?
@@ -175,9 +136,9 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     open_terminal(mut b)?
     shell_run(mut b, "echo idle-now")?
     shell_says(mut b, "idle-now")?
-    from_menu(mut b, "Sail plan of the bot", "thread.settle", .Text("Settled."))?
+    from_menu(mut b, w, "th_sail_fork", "thread.settle", .Text("Settled."))?
     b.open("${w.origin}/t/th_sail?panel=terminal")?
-    from_menu(mut b, "Sail plan", "thread.settle", .Text("Settled."))?
+    from_menu(mut b, w, "th_sail", "thread.settle", .Text("Settled."))?
     b.open("${w.origin}/t/th_sail?panel=terminal")?
     b.patience_ms = 60_000
     b.wait_for("its terminals are closed, also the one that ran something", "!document.querySelector('#panel .console')")?
@@ -202,13 +163,11 @@ pub fn outlook_activity(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.see("The mast broke.", "#turns")?
     let thread = live_thread(mut b, w, "First run the shell command echo cabin; sleep 8. Then use the tool ask of the server noe to ask me which lamp is out, with the options north and south. After my answer reply with only the word Finale.")?
     b.patience_ms = 90_000
-    row_word(mut b, thread, "Working")?
-    let clock = "document.querySelector('#side-$thread .row-time.busy')?.dataset.at"
-    b.wait_for("the row knows since when it works", "Date.now() - Number($clock) < 120000 && Number($clock) > 0")?
+    thread_word(mut b, thread, "Working")?
     let shown = "[...document.querySelectorAll('#turns .step-row')].filter(e => e.checkVisibility()).length"
     b.wait_for("a question shows", "[...document.querySelectorAll('[data-c=\"asks.option\"]')].some(e => e.checkVisibility())")?
     b.wait_for("its steps do not", "$shown === 0")?
-    row_word(mut b, thread, "Needs you")?
+    thread_word(mut b, thread, "Needs you")?
     b.pick("asks.option", "north", .Sends("/pick/"))?
     b.see("Finale", "#turns .it .md")?
     live_end(mut b)?
@@ -221,11 +180,10 @@ pub fn outlook_activity(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.open("${w.origin}/settings/threads")?
     b.choose("chat.activity", "all")?
     b.proves("t3.threads.activity.visibility")
-    b.proves("t3.threads.sidebar.status")
 }
 
 pub fn outlook_family(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("The family of a thread, and the list of what its model wants to do")?
+    b.step("The family of a thread")?
     living_begin(mut b, w)?
     let model = w.model(.Claude)?
     let own = live_thread(mut b, w, "Find the tools that you do not see with t3_tool_search of the server noe. Call the tool delegate_task of the server noe once, with the title \"Pick a green\", the model claude/$model and the task \"Reply with only the word moss.\". Then reply only with the word PLANNED.")?
@@ -243,22 +201,6 @@ pub fn outlook_family(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("thread.fork", .Text("(fork)"))?
     b.see("forked from", "[data-detail=lineage]")?
     b.proves("t3.threads.details.lineage")
-
-    b.step("What a model wants to do, folded to the one that it does now")?
-    let lists = render_ask(mut b, "opencode/${w.model(.OpenCode)?}", "Write a to-do list with your tool todowrite: three entries, \"Wash the brushes\" with the status completed, \"Mix the green\" with the status in_progress and \"Paint the door\" with the status pending. Do nothing of it. Then reply only with the word PLANNED.")?
-    b.patience_ms = 150_000
-    b.see("PLANNED", "#turns .it .md")?
-    b.patience_ms = 15_000
-    b.open("$lists?panel=details")?
-    b.click_for("details.choose", .Text("Details of a thread"))?
-    b.pick("details.item", "To-do list", .Any)?
-    b.press("Escape")?
-    b.see("Mix the green", "details.todo")?
-    b.see("of 3 done", "details.todo")?
-    b.click("details.todo")?
-    b.see("Paint the door", "[data-detail=tasks] .todo-open")?
-    b.look("sidebar-details-todo")?
-    b.proves("t3.threads.details.tasks")
 }
 
 pub fn outlook_rules(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -329,12 +271,7 @@ pub fn outlook_pressure(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.step("A server without strength names the threads that use it, and one can be moved or stopped")?
     living_begin(mut b, w)?
     let model = w.model(.Claude)?
-    b.open("${w.origin}/?new=1")?
-    if b.value("composer.model")? != "claude/$model" { b.choose("composer.model", "claude/$model")? }
-    b.choose("composer.host", "Work server")?
-    b.fill("composer.text", "Run exactly this shell command once, in the foreground, and wait for it: timeout 100 sh -c 'while :; do :; done'")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let busy = b.read("location.pathname.split('/').pop()")?
+    let busy = b.start_thread(w, "-", "Run exactly this shell command once, in the foreground, and wait for it: timeout 100 sh -c 'while :; do :; done'", "claude/$model")?
     b.patience_ms = 90_000
     b.see("timeout 100", "#turns")?
     b.open("${w.origin}/fleet/ho_workers")?
@@ -364,18 +301,6 @@ pub fn outlook_pressure(mut b: Browser, mut w: World) needs { Drive } fails { Fa
 }
 
 pub fn outlook_places(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Drop a file from the computer on a row")?
-    living_begin(mut b, w)?
-    b.open("${w.origin}/asks")?
-    all_rows(mut b, "th_ferry")?
-    let file = "${w.folder}/tide-table.txt"
-    std.sys.write_text(file, "High water at six\n") catch { e => fail Fault.Wrong("cannot write: $e") }
-    b.drop_files(side_row("Ferry log"), [file])?
-    b.wait_for("the thread opens", "location.pathname === '/t/th_ferry'")?
-    b.see("tide-table.txt", "#composer")?
-    b.look("sidebar-dropped")?
-    b.proves("t3.threads.sidebar.drop-files")
-
     b.step("Where a thread opens")?
     b.open("about:blank")?
     w.stop_brain()?
@@ -396,8 +321,8 @@ pub fn outlook_places(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.wait_for("at the end", end)?
     let top = "[...document.querySelectorAll('#scroll article[id^=\"i-\"]')].find(e => e.getBoundingClientRect().bottom > document.querySelector('#scroll').getBoundingClientRect().top + 2)?.id"
     b.wait_for("scroll up to read", "(async () => { document.querySelector('#i-it_long_20a').scrollIntoView(); await new Promise(r => setTimeout(r, 400)); return $top === 'i-it_long_20a' })()")?
-    b.click_for("side.asks", .Page("/asks"))?
-    b.pick("side.thread", "Long talk", .Page("/t/th_long"))?
+    b.open("${w.origin}/asks")?
+    b.open("${w.origin}/t/th_long")?
     b.wait_for("where it was left", "$top === 'i-it_long_20a'")?
     b.open("${w.origin}/settings/threads")?
     b.choose("chat.begin", "mine")?
@@ -413,14 +338,14 @@ pub fn outlook_triage(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.step("Look into a problem of Noe with a model")?
     living_begin(mut b, w)?
     let model = w.model(.Claude)?
+    quest_model_only(mut b, w, "claude/$model")?
     b.click_for("palette.open", .Text("Find or open"))?
     b.fill("palette.search", "triage")?
-    b.pick("palette.command", "Triage a problem", .Page("/?triage=1"))?
-    b.see("The model gets a playbook", "#composer")?
-    b.look("sidebar-triage")?
-    if b.value("composer.model")? != "claude/$model" { b.choose("composer.model", "claude/$model")? }
-    b.fill("composer.text", "My threads are slow. Do only this now: read noe-triage/PLAYBOOK.md and noe-triage/FACTS.md, then ask me one question about the problem that the playbook wants you to ask, and end with the word WAITING.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.pick("palette.command", "Triage a problem", .Page("/triage"))?
+    b.see("The model gets a playbook")?
+    b.look("triage")?
+    b.fill("triage.text", "My threads are slow. Do only this now: read noe-triage/PLAYBOOK.md and noe-triage/FACTS.md, then ask me one question about the problem that the playbook wants you to ask, and end with the word WAITING.")?
+    b.click_for("triage.send", .Page("/t/th_"))?
     b.patience_ms = 150_000
     b.see("WAITING", "#turns .it .md")?
     live_end(mut b)?
@@ -454,8 +379,4 @@ pub fn outlook_triage(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.press("Control+c")?
     b.patience_ms = 15_000
     b.proves("t3.threads.triage.terminal")
-}
-
-priv fn outlook_state(mut b: Browser, thread: str, part: str) needs { Drive } fails { Fault } {
-    b.wait_for("$thread is $part", "fetch('/t/th_$thread').then(r => r.text()).then(t => new DOMParser().parseFromString(t, 'text/html').querySelector('#head').dataset.part === '$part')")?
 }

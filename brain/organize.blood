@@ -1,11 +1,11 @@
-/// Where threads stand in the lists: pinned, snoozed, settled, archived, unread, and their place by hand. Everything here
-/// works for one thread and for many, and the last change of a browser can be undone for a minute.
+/// Where threads stand: open, settled or archived, and unread. The last change of a browser can be undone for a minute.
 ///
-/// `POST /threads/<verb>` with a field `thread` for each one. The menu, the keys, the swipes and dragging all send this.
+/// `POST /threads/<verb>` with a field `thread`. The menu and the keys send this.
 namespace brain
 
 @derive(std.Json, std.Eq)
 pub struct Stand {
+    // Pins, places, snoozing, groups and tags are gone. Their fields stay, so that older threads can be read.
     /// Since when it is pinned. 0 is not pinned.
     pub pinned: u64 = 0,
     /// Its place by hand: the list is sorted by this number, or by the time of the thread while it is 0.
@@ -32,7 +32,7 @@ pub struct Stand {
 }
 
 /// What can be done to a thread.
-pub enum Step { Pin, Unpin, Settle, Reopen, Snooze(u64), Wake, Archive, Unarchive, Unread, Read }
+pub enum Step { Settle, Reopen, Archive, Unarchive, Unread, Read }
 
 /// How threads were before a change, for a browser that wants it back.
 pub struct Undone { pub at: u64, pub threads: Vec<Before> = [] }
@@ -40,8 +40,6 @@ pub struct Before { pub id: str, pub settled: bool, pub unread: bool, pub stand:
 
 priv const UNDO_MS: u64 = 60_000
 
-pub fn Thread.is_pinned(t: Thread) -> bool { t.stand.pinned > 0 }
-pub fn Thread.is_asleep(t: Thread) -> bool { t.stand.asleep > 0 }
 pub fn Thread.is_archived(t: Thread) -> bool { t.stand.archived > 0 }
 
 /// Whether lists show it as a conversation of its own. Work for a task, checks and the hidden side of a room are shown elsewhere.
@@ -55,10 +53,9 @@ pub fn World.is_listed(w: World, t: Thread) -> bool {
 pub fn World.no_step(w: World, t: Thread, step: Step) -> str {
     if (step is .Settle || step is .Archive) && w.busy_children(t.id) > 0 { return "Subagents still work for this thread. Stop them or wait for them first." }
     match step {
-        .Snooze(_) => if t.state == .Asking || !w.open_asks(t.id).is_empty() { "It waits for you. Answer it first." } else if t.is_archived() { "It is archived." } else { "" }
         .Archive => if !t.turn.is_empty() { "It works right now. Stop it first." } else { "" }
         .Unread => if !t.turn.is_empty() || w.ended_turn(t.id).is_none() { "Only a finished answer can be new again." } else { "" }
-        .Pin | .Settle | .Reopen => if t.is_archived() { "It is archived." } else { "" }
+        .Settle | .Reopen => if t.is_archived() { "It is archived." } else { "" }
         _ => ""
     }
 }
@@ -83,47 +80,18 @@ pub fn World.take_step(mut w: World, id: str, step: Step) -> str needs { Change 
     let at = now()
     let _ = w.threads.edit(id, { mut x =>
         match step {
-            .Pin => {
-                x.stand.pinned = at
-                x.stand.place = 0
-                x.stand.asleep = 0
-                if x.settled { x.settled = false }
-            }
-            .Unpin => {
-                x.stand.pinned = 0
-                x.stand.place = 0
-            }
             .Settle => {
                 x.settled = true
                 x.unread = false
                 x.stand.settled = at
-                x.stand.pinned = 0
-                x.stand.asleep = 0
-                x.stand.place = 0
                 x.stand.open = false
-                x.stand.fresh = false
             }
             .Reopen => {
                 x.settled = false
                 x.stand.open = true
-                x.stand.place = 0
-            }
-            .Snooze(until) => {
-                x.stand.asleep = at
-                x.stand.until = until
-                x.stand.fresh = false
-                x.stand.pinned = 0
-                x.settled = false
-            }
-            .Wake => if x.stand.asleep > 0 {
-                x.stand.asleep = 0
-                x.stand.woke = at
-                x.stand.place = 0
             }
             .Archive => {
                 x.stand.archived = at
-                x.stand.pinned = 0
-                x.stand.asleep = 0
                 x.unread = false
             }
             .Unarchive => x.stand.archived = 0
@@ -134,7 +102,6 @@ pub fn World.take_step(mut w: World, id: str, step: Step) -> str needs { Change 
             .Read => {
                 x.unread = false
                 x.stand.held = false
-                x.stand.fresh = false
             }
         }
     })
@@ -156,43 +123,17 @@ pub fn World.after_settling(mut w: World, thread: str) needs { Change } {
     }
 }
 
-/// It wakes because of a message, a question, a failure or its time. Somebody who looks at it needs no mark.
-pub fn World.wake_thread(mut w: World, id: str, mark: bool) needs { Change } {
-    let asleep = match w.threads.find(id) { .Some(t) => t.is_asleep(), .None => false }
-    if !asleep { return }
-    let at = now()
-    let show = mark && !w.is_watched("/t/$id")
-    let _ = w.threads.edit(id, { mut x =>
-        x.stand.asleep = 0
-        x.stand.until = 0
-        x.stand.woke = at
-        x.stand.fresh = show
-        x.stand.place = 0
-    })
-    w.touch("head:$id")
-    w.touch("side")
-}
-
-/// Before a turn starts. A message of a person or of somebody else opens and wakes a thread. What it does by itself does not.
-pub fn stand_at_work(mut t: Thread, author: Author) {
+/// Before a turn starts: work opens a thread again.
+pub fn stand_at_work(mut t: Thread) {
     t.settled = false
     t.stand.open = false
     t.stand.later = ""
-    // Work ends on top of the open ones, also when it is stopped before it began. The order among the pinned and in a group stays.
-    if t.stand.pinned == 0 && t.stand.group.is_empty() { t.stand.place = 0 }
-    if author != .Noe && t.stand.asleep > 0 {
-        t.stand.asleep = 0
-        t.stand.until = 0
-    }
 }
 
-/// After each turn: a failure wakes a snoozed thread, and what the agent wanted for the end happens now.
+/// After each turn: what the agent wanted for the end happens now.
 pub fn World.stand_after_turn(mut w: World, thread: str, turn: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     let state = match w.turns.find(turn) { .Some(x) => x.state, .None => return }
-    if state == .Failed { w.wake_thread(thread, true) }
-    // It comes back to the top of the open ones. In a group and among the pinned it stays where it is.
-    if t.stand.place > 0 && !t.is_pinned() && t.stand.group.is_empty() { let _ = w.threads.edit(thread, { mut x => x.stand.place = 0 }) }
     if t.stand.later.is_empty() { return }
     let _ = w.threads.edit(thread, { mut x => x.stand.later = "" })
     // A message that waits goes on with the work.
@@ -200,21 +141,9 @@ pub fn World.stand_after_turn(mut w: World, thread: str, turn: str) needs { Chan
     let _ = w.take_step(thread, if t.stand.later == "archive" { .Archive } else { .Settle })
 }
 
-/// Every second: threads whose time has come.
-pub fn World.tick_snoozed(mut w: World) needs { Change } {
-    let at = now()
-    let up: Vec<str> = []
-    w.threads.rows.for_each({ id, t => if t.stand.asleep > 0 && t.stand.until > 0 && t.stand.until <= at { up.push(id.clone()) } })
-    for id in up { w.wake_thread(id, true) }
-    // Work moves to its own section only after it lasts, and nothing else draws the list then.
-    let lasts = false
-    w.threads.rows.for_each({ _, t => if !t.turn.is_empty() { if w.turns.find(t.turn) is .Some(x) { if x.queued + SIDE_GRACE_MS <= at && at < x.queued + SIDE_GRACE_MS + 2_500 { lasts = true } } } })
-    if lasts { w.touch("side") }
-}
-
 /// Whether a quiet thread may settle by itself, whatever its age is.
 pub fn World.may_settle(w: World, t: Thread) -> bool {
-    if t.settled || t.is_archived() || t.is_pinned() || t.is_asleep() || t.stand.open || t.stand.never { return false }
+    if t.settled || t.is_archived() || t.stand.open || t.stand.never { return false }
     // An answer that nobody has read is not quiet.
     if t.unread || t.state != .Idle || !t.turn.is_empty() || !t.queue.is_empty() || !t.task.is_empty() { return false }
     if !w.open_asks(t.id).is_empty() || w.waits_for_event(t.id) { return false }
@@ -227,22 +156,21 @@ pub fn World.quiet_days_of(w: World, workspace: str, project: str) -> u64 {
     if own.is_empty() { std.num.min(w.setting_in(workspace).quiet_days, 3650) } else { std.num.parse_u64(own) ?? 0 }
 }
 
-pub fn quiet_since(t: Thread) -> u64 { std.num.max(t.updated, t.stand.woke) }
+pub fn quiet_since(t: Thread) -> u64 { t.updated }
 
 // --- Requests ---
 
-pub fn step_named(verb: str, until: u64) -> Option<Step> {
+pub fn step_named(verb: str) -> Option<Step> {
     match verb {
-        "pin" => .Some(.Pin), "unpin" => .Some(.Unpin), "settle" => .Some(.Settle), "open" => .Some(.Reopen), "snooze" => .Some(.Snooze(until)), "wake" => .Some(.Wake)
+        "settle" => .Some(.Settle), "open" => .Some(.Reopen)
         "archive" => .Some(.Archive), "unarchive" => .Some(.Unarchive), "unread" => .Some(.Unread), "read" => .Some(.Read), _ => .None
     }
 }
 
 priv fn past_word(verb: str) -> str {
     match verb {
-        "pin" => "Pinned", "unpin" => "Unpinned", "settle" => "Settled", "open" => "Open again", "snooze" => "Snoozed", "wake" => "Awake"
-        "archive" => "Archived", "unarchive" => "Back from the archive", "unread" => "Marked as new", "read" => "Marked as read"
-        "group" => "Grouped", "ungroup" => "Out of the group", _ => "Done"
+        "settle" => "Settled", "open" => "Open again"
+        "archive" => "Archived", "unarchive" => "Back from the archive", "unread" => "Marked as new", "read" => "Marked as read", _ => "Done"
     }
 }
 
@@ -268,9 +196,7 @@ pub fn World.threads_act(mut w: World, q: Req) -> Reply needs { Change } {
     if verb == "undo" { return w.undo_threads(q) }
     let (ids, changed) = w.still_the_same(q, w.chosen_threads(q))
     if ids.is_empty() { return .Say(if changed.is_empty() { "Select at least one thread." } else { changed }) }
-    let until: u64 = 0
-    if verb == "snooze" { match w.snooze_until(q) { .Ok(at) => { until = at }, .Err(why) => return .Say(why.clone()) } }
-    let .Some(step) = step_named(verb, until) else { return .Missing }
+    let .Some(step) = step_named(verb) else { return .Missing }
     w.keep_undo(q, ids)
     let done: u64 = 0
     let problem = ""
@@ -286,11 +212,10 @@ pub fn World.threads_act(mut w: World, q: Req) -> Reply needs { Change } {
     if !q.field("page").is_empty() && done > 0 { return .Go(if verb == "open" { "/t?state=settled" } else { "/t" }) }
     if verb == "read" && left == 0 { return .Done }
     let text = if done == 0 { problem.clone() } else { "${past_word(verb)}${if ids.len() > 1 { ": $done ${if done == 1 { "thread" } else { "threads" }}" } else { "" }}." }
-    if verb == "snooze" && done > 0 { text = "Snoozed ${w.sleep_words(until, w.own_zone(q.workspace))}." }
     if done > 0 && left > 0 { text.push(" $left could not be: $problem") }
     if done == 0 { return .Say(text) }
     // Whoever puts away what they look at goes on with the next one.
-    let go = if (verb == "settle" || verb == "archive" || verb == "snooze") && ids.contains(q.field("here")) { next_page(q.field("next")) } else { "" }
+    let go = if (verb == "settle" || verb == "archive") && ids.contains(q.field("here")) { next_page(q.field("next")) } else { "" }
     .Offer { text, control: "toast.undo", label: "Undo", url: "/threads/undo", go }
 }
 
@@ -313,87 +238,7 @@ priv fn World.undo_threads(mut w: World, q: Req) -> Reply needs { Change } {
     .Say("Undone.")
 }
 
-/// Puts one thread or several at a place of a list: `part` is the section, `before` the thread that comes after them, and
-/// `group` the group there. Dropping does what the section means.
-pub fn World.place_threads(mut w: World, q: Req) -> Reply needs { Change } {
-    let ids = w.chosen_threads(q)
-    if ids.is_empty() { return .Missing }
-    let part = q.field("part")
-    w.keep_undo(q, ids)
-    let changed = ""
-    for id in ids {
-        let .Some(t) = w.threads.rows.get_cloned(id) else { continue }
-        let why = match part {
-            "pinned" => if t.is_pinned() { "" } else { w.take_step(id, .Pin) }
-            "settled" => if t.settled { "" } else { w.take_step(id, .Settle) }
-            "snoozed" => if t.is_asleep() { "" } else { w.take_step(id, .Snooze(0)) }
-            "active" | "working" => {
-                if t.is_pinned() { let _ = w.take_step(id, .Unpin) }
-                if t.is_asleep() { let _ = w.take_step(id, .Wake) }
-                if t.settled { w.take_step(id, .Reopen) } else { "" }
-            }
-            _ => return .Missing
-        }
-        if !why.is_empty() { return .Say(why) }
-        if was_part(t) != part { changed = part.clone() }
-    }
-    if part == "pinned" || part == "active" {
-        let group = q.field("group")
-        if !group.is_empty() && !w.groups_in(q.workspace).any({ g => g.id == group }) { return .Missing }
-        for id in ids {
-            if w.threads.find(id) is .Some(t) { if t.stand.group == group { continue } }
-            w.set_group(id, group)
-        }
-        w.order_threads(q, part, group, ids)
-    }
-    w.touch("side")
-    match changed {
-        "settled" | "snoozed" => .Offer { text: if changed == "settled" { "Settled." } else { "Snoozed until you wake it." }, control: "toast.undo", label: "Undo", url: "/threads/undo", go: "" }
-        _ => .Done
-    }
-}
-
-pub fn was_part(t: Thread) -> str { if t.settled { "settled" } else if t.is_asleep() { "snoozed" } else if t.is_pinned() { "pinned" } else { "active" } }
-
-/// The number that a list of open threads is sorted by, the highest first.
-pub fn place_of_thread(t: Thread, created: bool) -> u64 {
-    if t.stand.place > 0 { return t.stand.place }
-    if t.is_pinned() { return t.stand.pinned }
-    if created { t.created } else { std.num.max(t.updated, t.stand.woke) }
-}
-
-/// Gives the moved threads numbers between their new neighbors. When there is no room, the whole list gets new ones.
-priv fn World.order_threads(mut w: World, q: Req, part: str, group: str, ids: Vec<str>) needs { store.Db } {
-    let created = w.pref(.Device(q.session.clone()), "side.threads") == "created"
-    let list: Vec<(str, u64)> = []
-    w.threads.rows.for_each({ id, t =>
-        if t.workspace == q.workspace && was_part(t) == part && t.stand.group == group && w.is_listed(t) && !ids.contains(id) { list.push((id.clone(), place_of_thread(t, created))) }
-    })
-    list.sort_by({ a, b => b.1.cmp(a.1) })
-    let before = q.field("before")
-    let at = list.find_index({ x => x.0 == before }) ?? list.len()
-    let above: u64 = if at == 0 { if list.is_empty() { 4_000_000_000_000 } else { list[0].1 + 2_000_000 } } else { list[at - 1].1 }
-    let below: u64 = if at < list.len() { list[at].1 } else if above > 2_000_000 { above - 2_000_000 } else { 0 }
-    let room = if above > below { (above - below) / (ids.len() + 1) } else { 0 }
-    if room > 0 {
-        for i in 0..ids.len() {
-            let place = above - room * (i + 1)
-            let _ = w.threads.edit(ids[i], { mut x => x.stand.place = place })
-        }
-        return
-    }
-    let all: Vec<str> = []
-    for i in 0..list.len() {
-        if i == at { all.append_cloned(ids) }
-        all.push(list[i].0.clone())
-    }
-    if at == list.len() { all.append_cloned(ids) }
-    let top: u64 = if list.is_empty() { 4_000_000_000_000 } else { list[0].1 + 1000 }
-    for i in 0..all.len() {
-        let place = top + (all.len() - i) * 1000
-        let _ = w.threads.edit(all[i], { mut x => x.stand.place = place })
-    }
-}
+pub fn was_part(t: Thread) -> str { if t.settled { "settled" } else { "active" } }
 
 /// Whether somebody marked it as new by hand.
 pub fn World.is_held(w: World, thread: str) -> bool { match w.threads.find(thread) { .Some(t) => t.stand.held, .None => false } }

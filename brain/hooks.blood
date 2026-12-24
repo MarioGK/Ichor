@@ -70,7 +70,6 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.tick_outside()
     w.watch_threads()
     w.tick_compact()
-    w.tick_snoozed()
     w.watch_stops()
     w.tick_agents()
     w.watch_queues()

@@ -19,7 +19,7 @@ pub fn World.god_controls(w: World, mut h: http.HtmlBuf, q: Req, thread: str) ne
     let .Some(b) = w.bots.find(t.bot) else { return }
     if b.archived || !b.fork_of.is_empty() { return }
     kit.open(mut h, "span", [("class", "god-controls"), ("data-workspace", q.workspace.clone()), ("data-thread", thread.clone())])
-    kit.open(mut h, "a", [("class", "btn ghost icon god-settings"), ("data-c", "god.settings"), ("href", "/settings/workspaces"), ("aria-label", "God settings"), ("title", "${w.workspace_name(q.workspace)} · God settings")])
+    kit.open(mut h, "a", [("class", "btn ghost icon god-settings"), ("data-c", "god.settings"), ("href", "/settings/workspaces/${workspace_key(q.workspace)}"), ("aria-label", "God settings"), ("title", "${w.workspace_name(q.workspace)} · God settings")])
     w.picture(mut h, .Workspace(q.workspace.clone()))
     kit.close(mut h, "a")
     w.draw_picker(mut h, q, q.workspace, w.god_pick(q.workspace), thread)

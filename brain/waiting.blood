@@ -371,6 +371,7 @@ pub fn World.thread_settings(w: World, q: Req) -> Page {
     kit.form_end(mut h, "thread-settings", "Save")
     kit.end(mut h)
     w.quiet_projects(mut h, q)
+    w.asking_settings(mut h, q)
     w.context_settings(mut h, q.workspace)
     w.move_settings(mut h, q.workspace)
     w.compact_settings(mut h, q.workspace)

@@ -263,8 +263,7 @@
   // --- Lists: the menu, and the pages of Settings ---
 
   const LISTS = '#side, #main .settings-nav'
-  const rowsOf = list => [...list.querySelectorAll('.side-list :is(a.row, button.row, .side-title a, .side-fold, summary), .side-top .item, .side-foot .item, .tabs a')].filter(seen)
-  // This comes before `side.js`, which knows only the threads.
+  const rowsOf = list => [...list.querySelectorAll('.side-list :is(a.row, .side-title a, summary), .side-foot .item, .tabs a')].filter(seen)
   addEventListener('keydown', e => {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
     const list = e.target.closest?.(LISTS)
@@ -279,7 +278,7 @@
     else done = false
     if (done) { e.preventDefault(); e.stopImmediatePropagation() }
   })
-  // Opens or closes the group that a row begins. In a group, Left goes to its beginning.
+  // Opens or closes what a row begins.
   function group(row, open) {
     const toggle = row.matches('[aria-expanded], summary') ? row : row.parentElement.querySelector(':scope > [aria-expanded]')
     const is = toggle && (toggle.localName === 'summary' ? toggle.parentElement.open : toggle.getAttribute('aria-expanded') === 'true')
@@ -292,19 +291,12 @@
       setTimeout(() => { if (document.activeElement === document.body) document.querySelectorAll(again)[at]?.focus() }, 200)
       return true
     }
-    if (open) return false
-    const head = row.closest('.side-group, .side-folder')?.querySelector('.side-heading > .row, .side-place > .row')
-    if (!head || head === row) return false
-    head.focus()
-    return true
+    return false
   }
 
   // --- Choices ---
 
   // The ways to send and changing a waiting message are in `queue.js`, quoting is in `quotes.js`.
-  const project = () => byId('main')?.dataset.project || ''
-  run.pinProject = () => { noe.post(`/side/project/${project()}/pin`) }
-  run.pinProject.can = () => !!project()
   run.effort = by => {
     const menu = document.querySelector('#composer select[name=effort]')
     const to = menu && menu.selectedIndex + +by
@@ -392,13 +384,6 @@
   run.panelFull = size('panel-over')
   run.linkPull = () => noe.palette('', 'link-pull')
   run.linkPull.can = () => location.pathname.startsWith('/t/')
-  run.workspace = async n => {
-    const answer = await fetch('/settings/workspaces/menu', { method: 'POST' })
-    if (!answer.ok) return
-    const page = new DOMParser().parseFromString(await answer.text(), 'text/html')
-    const key = page.querySelectorAll('[data-c="workspace.open"]')[n - 1]?.dataset.workspaceKey
-    if (key) noe.act('post:/settings/workspaces/' + encodeURIComponent(key) + '/open')
-  }
 
   // --- Swiping ---
 
@@ -407,8 +392,6 @@
   const narrow = matchMedia('(max-width: 860px)')
   addEventListener('touchstart', e => {
     const t = e.touches[0], open = document.querySelector('.app.side-open')
-    // A swipe over a row does something with its thread.
-    if (e.target.closest?.('.side-line')) { touch = null; return }
     touch = narrow.matches && e.touches.length === 1 && (open || t.clientX < 28) ? { x: t.clientX, y: t.clientY, open: !!open } : null
   }, { passive: true })
   addEventListener('touchend', e => {

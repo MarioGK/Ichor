@@ -67,7 +67,6 @@ priv fn World.look_page(w: World, q: Req) -> Page {
         if part == "Window" { h.raw("<div class=\"look-panels\" aria-hidden=\"true\"><i></i><b></b></div>") }
         kit.end(mut h)
     }
-    w.arrange_cards(mut h, q)
     w.own_styles_card(mut h, q)
     kit.end(mut h)
     kit.end(mut h)
@@ -281,12 +280,6 @@ pub fn World.look_acts(mut w: World, q: Req) -> Option<Reply> needs { Change } {
         "usual" => {
             let of = w.look_owner(q)
             for c in look_choices() { if c.of != "workspace" { w.set_pref(if c.of == "person" { .Person(q.user.clone()) } else { of.clone() }, c.name, "") } }
-            w.look_changed(q.user)
-            .Some(.Go("/settings/look"))
-        }
-        "arrange" => {
-            let of = w.look_owner(q)
-            for name in ["look.menu.off", "look.menu.order"] { w.set_pref(of, name, "") }
             w.look_changed(q.user)
             .Some(.Go("/settings/look"))
         }
@@ -509,42 +502,4 @@ pub fn World.palette_themes(w: World, q: Req, words: str) -> http.SafeHtml {
     }
     kit.end(mut h)
     h.finish()
-}
-
-/// A list whose pieces can be hidden and moved: by dragging, and with two buttons and the arrow keys.
-priv fn arrange_list(mut h: http.HtmlBuf, name: str, title: str, hint: str, items: Vec<(str, str)>, off: str) {
-    kit.open(mut h, "div", [("class", "arrange"), ("data-arrange", name.clone())])
-    kit.elem(mut h, "span", [("class", "label")], title)
-    if !hint.is_empty() { kit.elem(mut h, "small", [], hint) }
-    kit.open(mut h, "ul", [("data-line", "all")])
-    for i in items { arrange_item(mut h, name, i, !off.split(",").contains(i.0), true) }
-    kit.close(mut h, "ul")
-    kit.end(mut h)
-}
-
-priv fn arrange_item(mut h: http.HtmlBuf, list: str, item: (str, str), on: bool, switch: bool) {
-    let short_name = list.replace("look.", "")
-    kit.open(mut h, "li", [("data-name", item.0.clone()), ("class", "line"), ("data-c", "arrange.$short_name")])
-    if switch {
-        let attrs: Vec<(str, str)> = [("type", "checkbox"), ("class", "look-switch"), ("aria-label", item.1.clone()), ("data-c", "arrange.$short_name-show")]
-        if on { attrs.push(("checked", "")) }
-        kit.open(mut h, "input", attrs)
-    }
-    kit.elem(mut h, "span", [("class", "grow")], item.1)
-    for b in [("up", "Move up", "left"), ("down", "Move down", "left")] {
-        kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon move-${b.0}"), ("title", b.1.clone()), ("aria-label", b.1.clone()), ("data-c", "arrange.${b.0}"), ("data-move", b.0.clone())])
-        kit.icon(mut h, b.2)
-        kit.close(mut h, "button")
-    }
-    kit.close(mut h, "li")
-}
-
-priv fn World.arrange_cards(w: World, mut h: http.HtmlBuf, q: Req) {
-    kit.card(mut h, "Arrange", "Drag the pieces, or use the arrows.")
-    arrange_list(mut h, "look.menu", "Menu", "What you hide stays in the palette", in_order(w.look_value(q, "look.menu.order"), menu_entries()), w.look_value(q, "look.menu.off"))
-    kit.button(mut h, "arrange.rows", "Rows and details of threads", "list/violet", .Plain, .Go("/settings/list"))
-    kit.div(mut h, "line")
-    kit.button(mut h, "arrange.usual", "Back to the usual", "undo", .Plain, .Post("/settings/look/arrange"))
-    kit.end(mut h)
-    kit.end(mut h)
 }

@@ -75,8 +75,6 @@ pub fn look_choices() -> Vec<LookChoice> {
         LookChoice { name: "look.panel.ms", label: "Speed of the panels", hint: "0 opens and closes them at once", kind: .Slide, usual: "0", low: 0.0, high: 400.0, step: 20.0, unit: "ms", part: "Window" },
         LookChoice { name: "look.panel.shared", label: "One width for the right panel", hint: "Otherwise each thread keeps its own", mark: "data-panel-shared", part: "Window" },
         LookChoice { name: "look.stage", label: "Mark of a test version", kind: .Pick, options: [("", "Colors"), ("pill", "A word"), ("none", "Nothing")], mark: "data-stage-mark", part: "Window" },
-        LookChoice { name: "look.menu.off", kind: .Hidden },
-        LookChoice { name: "look.menu.order", kind: .Hidden },
         LookChoice { name: "look.clock", label: "Clock", kind: .Pick, options: [("", "As usual"), ("12", "12 hours"), ("24", "24 hours")], mark: "data-clock", part: "Region" },
         LookChoice { name: "look.region", label: "Region", hint: "For times, dates and numbers", kind: .Pick, options: region_options(), mark: "data-region", part: "Region" },
         LookChoice { name: "look.private", label: "Hide private data", hint: "Covers email addresses, IP addresses, keys, passwords and amounts of money. What you copy and send stays the same", mark: "data-private", part: "Privacy" },
@@ -138,7 +136,6 @@ pub fn World.look_now(w: World, q: Req) -> LookNow {
     out.style = w.look.style_of(light.light, dark.dark, look_number(values, "look.contrast", 100.0))
     out.theme = theme_rules(light, dark, look_get(values, "look.mode"))
     out.style.push(look_sizes(values))
-    out.style.push(look_places(values))
     out
 }
 

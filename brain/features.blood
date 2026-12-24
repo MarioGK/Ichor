@@ -77,7 +77,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if w.look_pages(q) is .Some(p) { return .Some(p) }
     if q.at(0) == "settings" && q.at(1) == "account" { return .Some(w.account_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return .Some(w.accounts_page(q)) }
-    if q.at(0) == "settings" && q.at(1) == "workspaces" { return .Some(w.workspaces_page(q)) }
+    if q.at(0) == "settings" && q.at(1) == "workspaces" { return if q.at(2).is_empty() { .Some(w.workspaces_page(q)) } else { w.workspace_page(q) } }
     if q.at(0) == "settings" && q.at(1) == "texts" { return .Some(w.texts_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "voice" { return .Some(w.voice_page(q)) }
     if w.list_page(q) is .Some(p) { return .Some(p) }
@@ -92,6 +92,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
             .None => .Some(w.home_page(q))
         }
         "welcome" => .Some(w.welcome_page(q))
+        "triage" => .Some(w.triage_page(q))
         "new" => .Some(w.prompt_link_page(q))
         "share-into" => .Some(w.share_into_page(q))
         "e" => if !q.at(2).is_empty() { w.thread_page(Req { path: ["t", q.at(2)], ..q.clone() }) } else { .None }
@@ -171,7 +172,6 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "suite" => w.suite_act(q)
         "settings" if q.at(1) == "projects" => w.projects_settings_act(q)
         "threads" => w.threads_more(q)
-        "groups" => w.groups_act(q)
         "side" => w.side_act(q)
         "details" => w.details_act(q)
         "card" => w.card_act(q)

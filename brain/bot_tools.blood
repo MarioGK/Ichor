@@ -99,7 +99,7 @@ pub fn World.bot_tools(w: World, by: Caller) -> Vec<str> {
     if !is_bot(by) { return [MessageBot.entry()] }
     [
         CreateAgent.entry(), ChangeAgent.entry(), ListAgents.entry(), StartThread.entry(), StartMission.entry(), SteerQuest.entry(), MessageThread.entry(),
-        ReadThread.entry(), StopThread.entry(), SettleThread.entry(), SearchThreads.entry(), ChangeYourself.entry(), SuggestBot.entry(),
+        ReadThread.entry(), StopThread.entry(), SettleThread.entry(), SearchThreads.entry(), ChangeYourself.entry(),
         McpWorkspace.entry(), ModelRules.entry(), McpReadSkill.entry(), McpSaveSkill.entry(), McpBotRule.entry(),
     ]
 }
@@ -125,7 +125,6 @@ pub fn World.use_bot_tool(mut w: World, by: Caller, name: str, args: str) -> Res
         "settle_thread" => w.settle_thread(by, read_args<SettleThread>(args)?)
         "search_threads" => w.search_threads(by, read_args<SearchThreads>(args)?)
         "change_yourself" => w.change_yourself(by, read_args<ChangeYourself>(args)?)
-        "suggest_bot" => w.suggest_bot(by, read_args<SuggestBot>(args)?)
         _ => .Err("There is no tool named $name.")
     }
 }

@@ -1,4 +1,4 @@
-/* Selection toolbar, prompt links, and sidebar search */
+/* Selection toolbar and prompt links */
 .sel-toolbar {
   position: fixed;
   z-index: 60;
@@ -20,37 +20,4 @@
 .prompt-link-wrap {
   display: inline-flex;
   align-items: center;
-}
-.side-search-wrap {
-  position: relative;
-  margin-top: 6px;
-}
-.side-search {
-  width: 100%;
-  min-height: 30px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
-  background: var(--bg);
-  color: var(--ink);
-  font-size: 13px;
-}
-.side-search-recent {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
-  z-index: 20;
-  margin-top: 4px;
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--card);
-  box-shadow: var(--shadow, 0 4px 16px rgba(0, 0, 0, 0.3));
-}
-.side-searching > :not(#side-search-results) {
-  display: none;
-}
-.side-search-hit.active-hit {
-  background: var(--hover, var(--line));
 }

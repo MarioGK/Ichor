@@ -70,7 +70,7 @@ pub fn World.tavern_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
 
 /// The head of the board and of the tavern.
 pub fn World.guild_top(w: World, mut h: http.HtmlBuf, q: Req, tab: str) needs { std.sys.Clock } {
-    let bot = w.god_of(q.workspace)
+    let bot = match w.god_of(q.workspace) { .Some(b) => b.id.clone(), .None => "" }
     bar(mut h, tab, "Quests")
     if w.bots.find(bot) is .Some(b) { if !b.main.is_empty() { kit.button(mut h, "board.chat", "Write to ${b.name}", "chat", .Plain, .Go("/t/${b.main}")) } }
     kit.end(mut h)

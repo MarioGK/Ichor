@@ -278,7 +278,7 @@ pub fn World.reports_act(mut w: World, q: Req) -> Reply needs { Change } {
 pub fn World.reports_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")
-    kit.button(mut h, "triage.open", "Look into a problem", "search", .Plain, .Go("/?triage=1"))
+    kit.button(mut h, "triage.open", "Look into a problem", "search", .Plain, .Go("/triage"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Reports")

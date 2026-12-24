@@ -17,13 +17,6 @@ window.fetch = (to, options = {}) => {
   return send(to, { ...options, headers })
 }
 
-// The menu with the workspaces is the one of the person who opens it.
-document.addEventListener('toggle', async e => {
-  if (e.target.id !== 'workspace-menu' || e.newState !== 'open') return
-  const answer = await fetch('/settings/workspaces/menu', { method: 'POST' })
-  if (answer.ok) document.querySelector('#workspace-list').outerHTML = await answer.text()
-}, true)
-
 // The width of the list on the left counts before anything is painted. `side.js` changes it.
 {
   const kept = JSON.parse(localStorage.getItem('noe-side-width') || 'null')

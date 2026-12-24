@@ -11,7 +11,7 @@ priv const PEER_WAIT: u64 = 120
 pub struct ListThreads {
     @kit.Args(about: "A part of the title") pub search: str = "",
     @kit.Args(about: "Id or name of a project") pub project: str = "",
-    @kit.Args(choices: "open|settled|snoozed|archived|working|asks|failed|all") pub state: str = "",
+    @kit.Args(choices: "open|settled|archived|working|asks|failed|all") pub state: str = "",
     pub subagents: bool = false,
     @kit.Args(about: "Start of the next page") pub cursor: u64 = 0,
     @kit.Args(about: "1 to 100, normally 50") pub limit: u64 = 50,
@@ -143,7 +143,7 @@ priv fn World.list_threads(w: World, by: Caller, a: ListThreads) -> Result<str, 
     let project = if a.project.trim().is_empty() { "" } else { w.project_named(by.thread, a.project)? }
     let found: Vec<Thread> = []
     w.threads.rows.for_each({ _, t =>
-        let fits = match a.state { "archived" => t.is_archived(), "snoozed" => t.is_asleep(), "all" => true, "" | "open" => !t.settled && !t.is_archived() && !t.is_asleep(), _ => !t.is_archived() && fits_state(t, a.state) }
+        let fits = match a.state { "archived" => t.is_archived(), "all" => true, "" | "open" => !t.settled && !t.is_archived(), _ => !t.is_archived() && fits_state(t, a.state) }
         if fits && t.workspace == by.thread.workspace && t.room.is_empty() && (a.subagents || !w.is_child(t.id)) && !is_tidy(t) && (project.is_empty() || t.project == project) && std.text.lower(t.title).contains(want) { found.push(t.clone()) }
     })
     found.sort_by({ x, y => if y.updated > x.updated { .Greater } else if y.updated < x.updated { .Less } else { .Equal } })

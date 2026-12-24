@@ -72,7 +72,6 @@ pub struct World {
     pub reranked: Vec<str> = [],
     pub moves: store.Table<Move>,
     pub safe_copies: store.Table<SafeCopy>,
-    pub thread_groups: store.Table<ThreadGroup>,
     /// The terminals of the threads, and what their servers said about them last. See `shells.blood`.
     pub shells: store.Table<Shell>,
     pub shell_states: Map<str, wire.ShellState> = Map.new(),
@@ -343,7 +342,6 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         forge_logins: store.Table.load()?,
         members: store.Table.load()?, audit: store.Table.load()?,
         moves: store.Table.load()?, safe_copies: store.Table.load()?,
-        thread_groups: store.Table.load()?,
         reports: store.Table.load()?,
         shells: store.Table.load()?, actions: store.Table.load()?, port_shares: store.Table.load()?,
         pairings: store.Table.load()?,
@@ -470,11 +468,10 @@ pub fn World.missed(w: World, topic: str, mark: str) -> bool {
 
 /// Somebody has a thread open, so its answer is no longer new.
 pub fn World.mark_read(mut w: World, id: str) needs { store.Db } {
-    let unread = match w.threads.find(id) { .Some(t) => t.unread || t.stand.fresh, .None => false }
+    let unread = match w.threads.find(id) { .Some(t) => t.unread, .None => false }
     if !unread { return }
     let _ = w.threads.edit(id, { mut t =>
         t.unread = false
-        t.stand.fresh = false
         t.stand.held = false
     })
     w.touch("side")

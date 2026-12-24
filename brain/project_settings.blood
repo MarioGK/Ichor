@@ -183,7 +183,7 @@ pub fn World.projects_settings(w: World, q: Req) -> Option<Page> needs { std.sys
     if scope is .OneHost(x) { kit.card(mut h, "Folders", ""); w.projects_home_form(mut h, x); kit.end(mut h) }
     kit.card(mut h, "Projects", "")
     let (open, gone): (Vec<Project>, Vec<Project>) = ([], [])
-    for id in w.project_order(w.side_view(q.workspace, q.session), Map.new()) { if w.projects.rows.get_cloned(id) is .Some(p) { open.push(p.clone()) } }
+    for id in w.projects_by_use(q.workspace) { if w.projects.rows.get_cloned(id) is .Some(p) { open.push(p.clone()) } }
     for p in w.projects.rows.values() { if p.workspace == q.workspace && p.archived { gone.push(p.clone()) } }
     if open.is_empty() && gone.is_empty() { kit.say(mut h, "muted", "No projects yet.") }
     for p in open { w.project_line(mut h, p) }

@@ -503,7 +503,7 @@
 
   // Dropping a folder on the sidebar opens /p?new=<folder>
   addEventListener('drop', e => {
-    if (!e.target.closest?.('#side') || e.target.closest?.('.side-line[data-thread]')) return
+    if (!e.target.closest?.('#side')) return
     const items = [...e.dataTransfer?.items ?? []]
     const dir = items.map(i => i.webkitGetAsEntry?.()).find(en => en?.isDirectory)
     if (!dir) return

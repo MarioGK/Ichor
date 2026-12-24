@@ -59,7 +59,7 @@ pub fn World.alert_for(w: World, a: Activity, user: str) -> bool {
 /// Structured decisions and secrets must use their own forms inside Noe.
 pub fn World.reply_ask(w: World, a: Activity) -> str {
     let .Some(ask) = w.asks.find(a.ask) else { return "" }
-    if ask.answered != 0 || !ask.secret.is_empty() || !ask.fields.is_empty() || ask.request.is_some() || ask.gate || !ask.bot_name.is_empty() || !ask.from.is_empty() { return "" }
+    if ask.answered != 0 || !ask.secret.is_empty() || !ask.fields.is_empty() || ask.request.is_some() || ask.gate || !ask.from.is_empty() { return "" }
     ask.id.clone()
 }
 
@@ -227,7 +227,7 @@ pub fn World.tick_pending_activity(mut w: World) needs { Change } {
     for tid in due {
         let .Some(pair) = w.pending_activity.remove(tid) else { continue }
         let busy = match w.threads.find(tid) {
-            .Some(t) => !t.turn.is_empty() || t.state == .Running || t.state == .Queued || t.is_archived() || t.is_asleep()
+            .Some(t) => !t.turn.is_empty() || t.state == .Running || t.state == .Queued || t.is_archived()
             .None => true
         }
         if !busy { w.happened(pair.1) }

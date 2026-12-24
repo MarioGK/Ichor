@@ -1,15 +1,12 @@
 /* Phone and installed app styles */
-.phone-workspaces { display: none; }
 @media (max-width: 860px) {
   .app { height: calc(var(--phone-height, 100dvh) / var(--zoom)); overscroll-behavior-x: none; }
   .app > .main, .app > .side { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   .app:has(> #main[data-view="/"]):has(> #side):not(.panel-open) > :is(#main, #panel-toggle) { display: none; }
   .app:has(> #main[data-view="/"]):not(.panel-open) > #side { position: relative; width: 100%; transform: none; box-shadow: none; z-index: auto; border: 0; min-height: 0; }
-  #side:has(.phone-workspaces) :is(.side-top, .side-list > :not(.phone-workspaces, [data-entry=rooms]), [data-c="side.view"]) { display: none; }
-  #side .phone-workspaces { display: grid; gap: 4px; padding: 8px 0 18px; }
-  #side .phone-workspaces h2 { margin: 4px 10px 10px; font-size: 22px; }
-  #side .phone-workspaces .row, #side [data-c="side.room"] { min-height: 60px; gap: 14px; padding: 8px 12px; font-size: 16px; font-weight: 550; }
-  #side .phone-workspaces .workspace-picture { width: 42px; height: 42px; border-radius: 50%; }
+  .app:has(> #main[data-view="/"]) #side .side-head b { font-size: 22px; }
+  #side .row.place { min-height: 60px; gap: 14px; padding: 8px 12px; font-size: 16px; }
+  #side .place :is(.g-god, .place-picture) { width: 42px; height: 42px; font-size: 15px; }
   #side .side-list { overscroll-behavior: contain; }
   #side .side-foot .item, #side .side-head .btn, .bar .open-side .btn, #context-menu .item { min-height: 44px; min-width: 44px; }
   .bar .open-side .btn svg { display: none; }

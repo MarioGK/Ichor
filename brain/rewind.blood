@@ -266,7 +266,6 @@ pub fn World.fork_at(mut w: World, t: Thread, n: u64, draft: Option<Item>, same:
     })
     if files && !reachable { w.tell_thread(id, "The files of the old thread could not be taken along, because its server is not connected. This thread starts with a new folder.") }
     if files && reachable { w.fetch_files(id) }
-    w.group_with(t.id, id)
     w.note_fork(t.id, id, n, count)
     id
 }

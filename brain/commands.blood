@@ -73,22 +73,17 @@ pub fn commands() -> Vec<Command> {
         Command { id: "workspace.focusPrevious", group: "Navigation", name: "Focus the area before", keys: [("shift+f6", ""), ("mod+shift+f6", "")], act: "run:area:-1", words: "accessibility region", sign: "frame/slate" },
         Command { id: "views.open", group: "Navigation", name: "Saved views", act: "menu:views", words: "bookmark favorite", sign: "star/blue" },
         Command { id: "sidebar.toggle", group: "Navigation", name: "Show or hide the menu", keys: [("mod+b", FREE), ("mod+\\", FREE)], act: "run:sidebar", words: "sidebar list", sign: "panel/slate" },
-        Command { id: "project.next", group: "Navigation", name: "Next project", keys: [("alt+arrowdown", "!terminalFocus && !editableFocus")], act: "run:project:1", sign: "folder/teal" },
-        Command { id: "project.previous", group: "Navigation", name: "Project before", keys: [("alt+arrowup", "!terminalFocus && !editableFocus")], act: "run:project:-1", sign: "folder/teal" },
+        Command { id: "workspace.next", group: "Workspaces", name: "Next workspace", keys: [("alt+arrowdown", "!terminalFocus && !editableFocus")], act: "run:place:1", sign: "down/teal" },
+        Command { id: "workspace.previous", group: "Workspaces", name: "Workspace before", keys: [("alt+arrowup", "!terminalFocus && !editableFocus")], act: "run:place:-1", sign: "up/teal" },
         Command { id: "project.new", group: "Navigation", name: "New project", act: "go:/p", words: "add repository", sign: "plus/teal" },
         Command { id: "project.clone", group: "Navigation", name: "Clone a repository as a project", act: "go:/p?add=clone", words: "git add new", sign: "fork/teal" },
-        Command { id: "project.pin", group: "Navigation", name: "Pin or unpin this project", act: "run:pinProject", words: "top menu", sign: "pin/teal" },
 
-        Command { id: "triage.start", group: "Threads", name: "Triage a problem with Noe", act: "go:/?triage=1", words: "bug help support broken report", sign: "pulse/orange" },
+        Command { id: "triage.start", group: "Threads", name: "Triage a problem with Ichor", act: "go:/triage", words: "bug help support broken report", sign: "pulse/orange" },
         Command { id: "chat.find", group: "Threads", name: "Find in this thread", keys: [("mod+f", "!terminalFocus && !previewFocus")], act: "run:findInDiff or run:find", words: "search messages changes diff", sign: "search/blue" },
         Command { id: "chat.citeSelection", group: "Threads", name: "Cite the marked text", act: "run:cite", words: "quote selection", sign: "chat/slate" },
         Command { id: "thread.stop", group: "Threads", name: "Stop the model", keys: [("escape", "!terminalFocus && !previewFocus && (!editableFocus || (composerFocus && composerEmpty))")], act: "click:thread.stop", words: "interrupt cancel", sign: "stop/slate" },
         Command { id: "thread.settle", group: "Threads", name: "Settle or open again", keys: [("mod+shift+s", FREE)], act: "run:settleThread or click:thread.settle", words: "done finish close", sign: "check/green" },
-        Command { id: "thread.pin", group: "Threads", name: "Pin or unpin", keys: [("mod+shift+p", FREE)], act: "run:pinThread", words: "top favorite", sign: "pin/blue" },
-        Command { id: "thread.snooze", group: "Threads", name: "Snooze", act: "run:threadMenu:snooze", words: "later remind", sign: "moon/violet" },
-        Command { id: "thread.group", group: "Threads", name: "Put into a group", act: "run:threadMenu:group", words: "folder category", sign: "layers/teal" },
-        Command { id: "thread.toggleRead", group: "Threads", name: "Mark read or unread", keys: [("mod+shift+u", FREE)], act: "run:toggleRead", words: "new seen", sign: "mail/slate" },
-        Command { id: "thread.rename", group: "Threads", name: "Rename", act: "run:renameThread or click:thread.rename", words: "title", sign: "edit/slate" },
+        Command { id: "thread.rename", group: "Threads", name: "Rename", act: "click:thread.rename", words: "title", sign: "edit/slate" },
         Command { id: "thread.regenerateTitle", group: "Threads", name: "Find a new title", act: "click:thread.retitle", words: "rename regenerate", sign: "spark/violet" },
         Command { id: "thread.fork", group: "Threads", name: "Fork from here", act: "click:thread.fork", words: "copy branch", sign: "fork/slate" },
         Command { id: "thread.toProject", group: "Threads", name: "Move to project…", act: "click:thread.move-project", words: "change folder repository", sign: "folder/teal" },
@@ -104,9 +99,9 @@ pub fn commands() -> Vec<Command> {
         Command { id: "thread.share", group: "Threads", name: "Share a frozen copy", act: "click:thread.share", words: "link public publish", sign: "out/green" },
         Command { id: "thread.menu", group: "Threads", name: "Menu of the thread", act: "click:thread.menu", words: "more actions", sign: "list/slate" },
         Command { id: "thread.copyReference", group: "Threads", name: "Copy the link", keys: [("mod+shift+c", FREE)], act: "run:copyLink", words: "url address reference share", sign: "out/slate" },
-        Command { id: "thread.undo", group: "Threads", name: "Undo the last action on threads", keys: [("mod+z", "!terminalFocus && !editableFocus")], act: "click:toast.undo", words: "settle archive snooze", sign: "undo/slate" },
-        Command { id: "thread.next", group: "Threads", name: "Next thread", keys: [("mod+shift+]", ""), ("ctrl+tab", "isDesktop"), ("alt+j", FREE)], act: "run:thread:1", words: "down", sign: "down/blue" },
-        Command { id: "thread.previous", group: "Threads", name: "Thread before", keys: [("mod+shift+[", ""), ("ctrl+shift+tab", "isDesktop"), ("alt+k", FREE)], act: "run:thread:-1", words: "up previous", sign: "send/blue" },
+        Command { id: "thread.undo", group: "Threads", name: "Undo the last action on threads", keys: [("mod+z", "!terminalFocus && !editableFocus")], act: "click:toast.undo", words: "settle archive", sign: "undo/slate" },
+        Command { id: "thread.next", group: "Threads", name: "Next chat", keys: [("mod+shift+]", ""), ("ctrl+tab", "isDesktop"), ("alt+j", FREE)], act: "run:thread:1", words: "down", sign: "down/blue" },
+        Command { id: "thread.previous", group: "Threads", name: "Chat before", keys: [("mod+shift+[", ""), ("ctrl+shift+tab", "isDesktop"), ("alt+k", FREE)], act: "run:thread:-1", words: "up previous", sign: "send/blue" },
         Command { id: "thread.recent.next", group: "Threads", name: "Switch to a recent thread", act: "run:recent:1", words: "last used", sign: "clock/blue", quiet: true },
         Command { id: "thread.recent.previous", group: "Threads", name: "Switch to a recent thread, backwards", act: "run:recent:-1", quiet: true },
         Command { id: "thread.last", group: "Threads", name: "Thread that was open before", act: "run:lastThread", words: "last closed reopen recent back", sign: "clock/blue" },
@@ -173,10 +168,9 @@ pub fn commands() -> Vec<Command> {
         Command { id: "workspace.new", group: "Workspaces", name: "New workspace", keys: [("g c", "")], act: "go:/settings/workspaces?new=1", words: "add create", sign: "plus/teal" },
     ]
     for i in 1..=9 {
-        all.push(Command { id: "thread.jump.$i", group: "Threads", name: "Thread $i of the menu", keys: [("mod+$i", "isDesktop && !modelPickerOpen"), ("alt+shift+$i", FREE)], act: "run:jump:$i", quiet: true })
+        all.push(Command { id: "thread.jump.$i", group: "Threads", name: "Chat $i of the menu", keys: [("mod+$i", "isDesktop && !modelPickerOpen"), ("alt+shift+$i", FREE)], act: "run:jump:$i", quiet: true })
         all.push(Command { id: "modelPicker.jump.$i", group: "Composer", name: "Model $i of the open list", keys: [("mod+$i", "modelPickerOpen")], act: "run:pickModel:$i", quiet: true })
-        all.push(Command { id: "project.jump.$i", group: "Navigation", name: "Project $i of the menu", keys: [("alt+$i", "!terminalFocus && !questionOpen")], act: "run:projectJump:$i", quiet: true })
-        all.push(Command { id: "workspace.jump.$i", group: "Workspaces", name: "Workspace $i", keys: [("g $i", "")], act: "run:workspace:$i", quiet: true })
+        all.push(Command { id: "workspace.jump.$i", group: "Workspaces", name: "Workspace $i of the menu", keys: [("g $i", ""), ("alt+$i", "!terminalFocus && !questionOpen")], act: "run:workspace:$i", quiet: true })
     }
     // The pages of Settings are commands by themselves.
     for page in settings_pages() {

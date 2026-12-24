@@ -40,7 +40,7 @@ pub fn World.home_welcome_banner(w: World, mut h: http.HtmlBuf) {
     kit.div(mut h, "card welcome-banner")
     kit.div(mut h, "line")
     kit.div(mut h, "grow")
-    kit.elem(mut h, "b", [], "Welcome to Noe")
+    kit.elem(mut h, "b", [], "Welcome to Ichor")
     kit.say(mut h, "muted small", "Set up your agents, create your first workspace with its repositories, and import old conversations.")
     kit.end(mut h)
     kit.button(mut h, "home.welcome", "Open welcome guide", "spark/blue", .Main, .Go("/welcome"))
@@ -87,7 +87,7 @@ pub fn World.welcome_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let focus = std.text.lower(q.asked("agent").trim())
     let ws = workspace_key(q.workspace)
     let h = http.HtmlBuf.new()
-    bar(mut h, "Welcome to Noe")
+    bar(mut h, "Welcome to Ichor")
     kit.button(mut h, "welcome.home", "Home", "", .Ghost, .Go("/"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work stack\">")
@@ -98,7 +98,7 @@ pub fn World.welcome_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     w.draw_welcome_phone(mut h)
     h.safe(w.draw_welcome_footer(q.workspace))
     h.raw("</div></div>")
-    Page { title: "Welcome to Noe", on: ["providers", "fleet", "welcome:$ws", "import:$ws"], main: h.finish() }
+    Page { title: "Welcome to Ichor", on: ["providers", "fleet", "welcome:$ws", "import:$ws"], main: h.finish() }
 }
 
 /// Step 1: Set up agents step by step (Claude, Codex, Antigravity first).
@@ -391,7 +391,7 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.set_pref(.Host("noe"), WELCOME_QUEUE, "")
             match w.workspace_chat(q.workspace) { .Some(tid) => .Go("/t/$tid"), .None => .Go("/") }
         }
-        "workspace" => w.welcome_create_workspace(q)
+        "workspace" => w.new_workspace_act(q)
         "pair" => {
             if !w.policy.connect_enabled() { return .Say("${w.policy.organization} has disabled pairing.") }
             let code = w.add_pairing(Pairing {
@@ -465,51 +465,6 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
         "import" => w.import_act(q)
         _ => .Missing
     }
-}
-
-priv fn World.welcome_create_workspace(mut w: World, q: Req) -> Reply needs { Change } {
-    let name = short(one_line(q.field("name").trim()), 60)
-    if name.is_empty() { return .Say("Enter a name for the workspace.") }
-    let base = q.field("base").trim()
-    if base.is_empty() { base = "main" }
-    // Replace the default unnamed "Main" workspace when it is empty, otherwise create a new workspace.
-    let target_ws = q.workspace.clone()
-    let has_repos = w.projects.rows.values().any({ p => p.workspace == target_ws && !p.archived })
-    let has_bots = w.bots.rows.values().any({ b => b.workspace == target_ws && !b.archived })
-    if target_ws.is_empty() && w.workspace_doc("").name.is_empty() && !has_repos && !has_bots {
-        w.edit_workspace("", { mut doc => doc.name = name.clone() })
-    } else {
-        target_ws = new_id("ws")
-        w.workspaces.put(Workspace { id: target_ws.clone(), name: name.clone(), created: now() })
-        w.give_pools()
-        let _ = w.sessions.edit(q.session, { mut s => s.workspace = target_ws.clone() })
-    }
-    let added_repos: u64 = 0
-    for raw_line in q.field("repos").lines() {
-        let url = raw_line.trim()
-        if url.is_empty() { continue }
-        let repo_name = short(one_line(repo_short_name(url)), 60)
-        let pid = new_id("pr")
-        w.projects.put(Project { id: pid, workspace: target_ws.clone(), name: repo_name, url: url.clone(), base: base.clone(), created: now() })
-        added_repos += 1
-    }
-    // Create the workspace's single bot and its one endless chat thread.
-    if w.workspace_chat(target_ws).is_none() {
-        let (provider, model) = w.default_model(target_ws)
-        let bot_id = new_id("bo")
-        let bot_host = w.host_for_bot(bot_id, target_ws, provider, "") ?? ""
-        let bot = Bot {
-            id: bot_id.clone(), workspace: target_ws.clone(), name: name.clone(),
-            purpose: "Workspace God for $name", provider, model, host: bot_host, created: now(),
-        }
-        w.bots.put(bot.clone())
-        let chat_id = w.create_thread(NewThread { title: name.clone(), workspace: target_ws.clone(), bot: bot_id.clone() })
-        let _ = w.bots.edit(bot_id, { mut b => b.main = chat_id.clone() })
-        w.touch("bots")
-    }
-    w.touch("side")
-    w.touch("welcome:${workspace_key(target_ws)}")
-    .Leave("/welcome")
 }
 
 priv fn World.import_act(mut w: World, q: Req) -> Reply needs { Change } {

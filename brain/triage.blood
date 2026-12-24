@@ -1,5 +1,5 @@
-/// Looking into a problem of Noe with a model: the palette opens a new thread without a project, whose model gets a playbook
-/// and the facts of the machine. The agent writes both into the folder of the thread, see `agent/triage.blood`.
+/// Looking into a problem of Noe with a model: the palette opens a page for it, and a model gets a playbook and
+/// the facts of the machine. The agent writes both into the folder of the thread, see `agent/triage.blood`.
 namespace brain
 
 pub fn World.is_triage(w: World, thread: str) -> bool { w.pref(.Thread(thread.clone()), "triage") == "on" }
@@ -24,12 +24,21 @@ pub fn World.triage_system(w: World, t: Thread) -> str {
     "The person has a problem with Noe itself. Your folder has `noe-triage/PLAYBOOK.md` and `noe-triage/FACTS.md`. Read both first and follow the playbook. Repair nothing and write nothing to the outside before the person said yes."
 }
 
-/// What the page of a new thread says when it is about a problem.
-pub fn World.triage_note(w: World, mut h: http.HtmlBuf, q: Req) {
-    if q.asked("triage") != "1" { return }
-    hidden(mut h, "triage", "1")
-    kit.div(mut h, "line small muted")
-    kit.icon(mut h, "pulse/orange")
-    kit.elem(mut h, "span", [], "The model gets a playbook, and a file with the versions, folders and logs of its server. It asks before it repairs or posts anything.")
+/// `/triage`: somebody says what is wrong, and a model looks into it.
+pub fn World.triage_page(w: World, q: Req) -> Page {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Look into a problem")
     kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap\">")
+    kit.card(mut h, "What is wrong with Ichor?", "The model gets a playbook, and a file with the versions, folders and logs of its server. It asks before it repairs or posts anything.")
+    post_form(mut h, "/t")
+    hidden(mut h, "triage", "1")
+    kit.elem(mut h, "textarea", [("name", "text"), ("data-c", "triage.text"), ("rows", "5"), ("required", ""), ("autofocus", ""), ("aria-label", "What is wrong"), ("placeholder", "What did you do, and what happened then?")], "")
+    kit.div(mut h, "form-foot")
+    kit.button(mut h, "triage.send", "Look into it", "search", .Main, .Submit)
+    kit.end(mut h)
+    h.raw("</form>")
+    kit.end(mut h)
+    h.raw("</div></div>")
+    Page { title: "Look into a problem", main: h.finish() }
 }

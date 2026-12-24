@@ -1,0 +1,229 @@
+/// The menu and the workspaces in it: the first screen, making a workspace with its repositories and its God, its settings,
+/// what the dots say, and all of that on a phone.
+namespace journey
+
+/// Makes a workspace through the pages and leaves the browser in its chat. Returns the id of the chat.
+pub fn Browser.new_workspace(mut b: Browser, w: World, name: str, repos: str = "") -> str needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/workspaces?new=1")?
+    b.fill("workspace-new.name", name)?
+    if !repos.is_empty() { b.fill("workspace-new.repos", repos)? }
+    b.click_for("workspace-new.save", .Page("/t/th_"))?
+    b.see(name, "side.workspace")?
+    b.read("location.pathname.split('/').pop()")?
+}
+
+/// The names in the menu, from the top.
+priv fn places_are(mut b: Browser, what: str, names: Vec<str>) needs { Drive } fails { Fault } {
+    b.wait_for(what, "[...document.querySelectorAll('#side [data-c=\"side.workspace\"] .name')].map(e => e.textContent).join('|') === ${std.json.encode(std.text.join(names, "|"))}")?
+}
+
+/// Whether the line of a workspace shows this dot, by the word that it says to a screen reader.
+priv fn place_says(mut b: Browser, name: str, word: str) needs { Drive } fails { Fault } {
+    b.wait_for("$name says $word", "[...document.querySelectorAll('#side [data-c=\"side.workspace\"]')].some(e => e.querySelector('.name').textContent === ${std.json.encode(name)} && (e.querySelector('.dot')?.getAttribute('aria-label') ?? e.querySelector('.dot')?.title ?? '') === ${std.json.encode(word)})")?
+}
+
+/// Every feature stands on what the one before made, as a person would do it on the first day.
+pub fn menu_steps(name: str, mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    match name {
+        "The first screen" => menu_first(mut b, w)?
+        "A workspace and its God" => menu_make(mut b, w)?
+        "What the menu says" => menu_says(mut b, mut w)?
+        "The settings of a workspace" => menu_settings(mut b, w)?
+        "The menu on a phone" => menu_phone(mut b, w)?
+        _ => menu_older(mut b, mut w)?
+    }
+}
+
+priv fn menu_first(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Without a workspace the first screen offers to make one")?
+    b.enter(w)?
+    b.open(w.origin)?
+    b.see("Make your first workspace.", "#side")?
+    places_are(mut b, "no empty Main stands in the menu", [])?
+    b.see("Rooms", "#side")?
+    b.look("menu-empty")?
+    b.click_for("side.first-workspace", .Page("/settings/workspaces?new=1"))?
+    b.wait_for("the form is open", "!!document.querySelector('#new-workspace:popover-open')")?
+    b.click_for("new-workspace.close", .Any)?
+    b.wait_for("the form is closed", "!document.querySelector('#new-workspace:popover-open')")?
+
+    b.step("Search and Settings are always there")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.click_for("palette.close", .Gone("Find or open"))?
+    b.click_for("side.settings", .Page("/settings"))?
+    b.proves("noe.menu.empty")
+}
+
+priv fn menu_make(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A name and correct addresses are needed")?
+    b.open(w.origin)?
+    b.click_for("side.new-workspace", .Page("/settings/workspaces?new=1"))?
+    b.look("menu-new-workspace")?
+    b.fill("workspace-new.name", " ")?
+    b.click_for("workspace-new.save", .Text("Give the workspace a name."))?
+    b.fill("workspace-new.name", "Lighthouse")?
+    b.fill("workspace-new.repos", "not an address")?
+    b.click_for("workspace-new.save", .Text("is no address of a repository."))?
+    b.fill("workspace-new.repos", "${w.folder}/lamp\n${w.folder}/harbor\n${w.folder}/lamp")?
+    b.click_for("workspace-new.save", .Page("/t/th_"))?
+
+    b.step("It has its God and their one chat")?
+    places_are(mut b, "the workspace stands in the menu", ["Lighthouse"])?
+    b.wait_for("its line is the open one", "document.querySelector('#side [data-c=\"side.workspace\"]').getAttribute('aria-current') === 'page'")?
+    b.wait_for("the chat can be written in", "!!document.querySelector('#composer [name=text]')")?
+    b.look("menu-first-chat")?
+    let gods = w.documents("bots")?.filter { row => row.contains("\"name\":\"Lighthouse\"") }
+    if gods.len() != 1 { fail Fault.Wrong("There are ${gods.len()} Gods for one workspace") }
+    let repos = w.documents("projects")?
+    if repos.len() != 2 { fail Fault.Wrong("There are ${repos.len()} repositories instead of two") }
+
+    b.step("A second one, and no two with the same name")?
+    b.open("${w.origin}/settings/workspaces?new=1")?
+    b.fill("workspace-new.name", "lighthouse")?
+    b.click_for("workspace-new.save", .Text("There is a workspace with this name already."))?
+    let _ = b.new_workspace(w, "Garden")?
+    places_are(mut b, "the one that was used last is on top", ["Garden", "Lighthouse"])?
+    b.pick("side.workspace", "Lighthouse", .Page("/t/th_"))?
+    b.wait_for("the other chat is open", "document.querySelector('#side [aria-current=page] .name')?.textContent === 'Lighthouse'")?
+    b.look("menu-two")?
+    b.proves("noe.workspace.create")
+    b.proves("noe.menu.workspaces")
+
+    b.step("No page makes a God or a thread by hand")?
+    for path in ["/b", "/t", "/p", "/settings/workspaces"] {
+        b.open("${w.origin}$path")?
+        let left = b.read("[...document.querySelectorAll('[data-c]')].map(e => e.dataset.c).filter(c => /^(bots?\\.new|bot-new|side\\.new$$|thread\\.new|project\\.new-thread)/.test(c)).join(', ')")?
+        if !left.is_empty() { fail Fault.Wrong("$path still has $left") }
+    }
+    if w.direct(by_cookie(w.cookie), .Post, "/b/new", "name=Second&purpose=None")?.status < 400 { fail Fault.Wrong("A second God can be made by hand") }
+    if w.documents("bots")?.len() != 2 { fail Fault.Wrong("There is more than one God for each workspace") }
+    b.proves("noe.workspace.one-god")
+}
+
+priv fn menu_says(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Work, a question and a new message show in the menu")?
+    let chat = ""
+    for row in w.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(row) ?? continue
+        if t.title == "Garden" { chat = t.id }
+    }
+    if chat.is_empty() { fail Fault.Wrong("The chat of Garden is not kept") }
+    b.open("about:blank")?
+    w.stop_brain()?
+    let rows: Vec<brain.Ask> = [brain.Ask { id: "as_garden", thread: chat.clone(), question: "Tulips or roses?", options: ["Tulips", "Roses"], at: brain.now() }]
+    w.write_rows(rows)?
+    w.start_brain()?
+    b.open(w.origin)?
+    place_says(mut b, "Garden", "Asks you something")?
+    b.look("menu-amber")?
+    b.open("${w.origin}/t/$chat")?
+    b.pick("asks.option", "Tulips", .Sends("/asks/as_garden/pick/0"))?
+    b.wait_for("the amber dot is gone", "![...document.querySelectorAll('#side .place .dot')].some(e => (e.getAttribute('aria-label') ?? e.title) === 'Asks you something')")?
+    b.proves("noe.menu.dots")
+}
+
+priv fn menu_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The menu of a workspace leads to its settings")?
+    b.open(w.origin)?
+    b.right_click("side.workspace", "Lighthouse")?
+    b.see("Lighthouse", ".context-title")?
+    b.look("menu-context")?
+    b.click_for("place.settings", .Page("/settings/workspaces/ws_"))?
+    b.look("workspace-settings")?
+    let home = b.where()?
+
+    b.step("A new name is also the one of the God and of the chat")?
+    b.fill("workspaces.name", "Beacon")?
+    b.click_for("workspaces.rename", .Text("Beacon"))?
+    b.see("Beacon", "side.workspace")?
+    let end = ticks() + b.patience_ms
+    // The database gets it a moment later.
+    while !w.documents("bots")?.any({ row => row.contains("\"name\":\"Beacon\"") }) { if ticks() > end { fail Fault.Wrong("The God kept its old name") }; nap(200) }
+
+    b.step("Repositories come and go")?
+    b.click_for("workspace-tab.repositories", .Page("/repositories"))?
+    b.see("lamp", "#main")?
+    b.see("harbor", "#main")?
+    b.look("workspace-repositories")?
+    b.fill("repository-add.repos", "${w.folder}/pier")?
+    b.click_for("repository-add.save", .Text("pier"))?
+    b.click_and_answer("workspace.repository-remove", true, .Text("Taken out"), "harbor")?
+    b.click_for("workspace.repository-back", .Gone("Taken out"))?
+    b.click_for("workspace.repository", .Page("/p/pr_"))?
+    b.proves("noe.workspace.repositories")
+
+    b.step("Every tab opens, and the chat is one click away")?
+    b.open(home)?
+    for tab in ["Leaders", "Rules", "Files", "History", "Routines", "Workspace"] {
+        b.click("workspace-tab.${std.text.lower(tab)}")?
+        b.wait_for("the tab $tab is open", "document.querySelector('.bot-tabs [aria-current=page]')?.textContent.trim() === '$tab'")?
+    }
+    b.click_for("workspace.people", .Page("/settings/people"))?
+    b.open(home)?
+    b.click_for("workspace.chat", .Page("/t/th_"))?
+
+    b.step("The list of all workspaces")?
+    b.open(w.origin)?
+    b.right_click("side.workspace", "Garden")?
+    b.click_for("place.repositories", .Page("/repositories"))?
+    b.right_click("side.workspace", "Garden")?
+    b.click_for("place.leaders", .Page("/agents"))?
+    b.open("${w.origin}/settings/workspaces")?
+    b.look("workspaces-list")?
+    b.pick("workspaces.settings", "Garden", .Page("/settings/workspaces/ws_"))?
+    b.proves("noe.workspace.settings")
+
+    b.step("Put a workspace away and use it again")?
+    b.click_and_answer("workspaces.archive", true, .Text("Use again"))?
+    places_are(mut b, "it left the menu", ["Beacon"])?
+    b.click_for("workspaces.restore", .Gone("Use again"))?
+    b.see("Garden", "side.workspace")?
+}
+
+priv fn menu_phone(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("On a phone the menu is the first screen")?
+    b.size(390, 844)?
+    b.open(w.origin)?
+    b.wait_for("the menu fills the phone", "(r => r.left === 0 && r.width === innerWidth)(document.querySelector('#side').getBoundingClientRect())")?
+    b.wait_for("the chat waits behind it", "document.querySelector('#main').getClientRects().length === 0")?
+    b.wait_for("each line is as large as a finger", "[...document.querySelectorAll('#side :is([data-c=\"side.workspace\"], .side-foot .item)')].every(e => e.getBoundingClientRect().height >= 44)")?
+    b.wait_for("nothing is wider than the phone", "document.documentElement.scrollWidth <= innerWidth")?
+    b.look("menu-phone")?
+    b.pick("side.workspace", "Beacon", .Page("/t/th_"))?
+    b.wait_for("the chat fills the phone", "(r => r.left === 0 && r.width === innerWidth)(document.querySelector('#main').getBoundingClientRect())")?
+    b.look("menu-phone-chat")?
+    b.click("side.open")?
+    b.wait_for("the way back shows the menu", "document.querySelector('#side').getBoundingClientRect().left === 0")?
+    b.long_press("side.workspace", "Garden")?
+    b.see("Garden", ".context-title")?
+    b.press("Escape")?
+    b.size(1280, 800)?
+    b.proves("noe.menu.phone")
+}
+
+priv fn menu_older(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("What is older than workspaces comes back into the menu, and stays readable")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let at = brain.now() - 40 * 86_400_000
+    let rows: Vec<brain.Bot> = [brain.Bot { id: "bo_rosemary", name: "Rosemary", purpose: "Kept the herbs", archived: true, created: at }]
+    w.write_rows(rows)?
+    w.write_talk([
+        brain.Thread { id: "th_rosemary", title: "Herbs of last year", named: true, bot: "bo_rosemary", created: at, updated: at }
+    ], [brain.Item { id: "it_rosemary", thread: "th_rosemary", text: "The thyme needs less water.", at }])?
+    w.start_brain()?
+    b.open(w.origin)?
+    b.pick("side.workspace", "Main", .Page("/settings/workspaces/first"))?
+    b.see("From before")?
+    b.look("workspace-older")?
+    b.click_for("workspace.older", .Page("/b/bo_rosemary"))?
+    b.open("${w.origin}/t/th_rosemary")?
+    b.see("The thyme needs less water.", "#turns")?
+    b.proves("noe.workspace.older")
+
+    b.step("Such a workspace can call its God, too")?
+    b.open("${w.origin}/settings/workspaces/first")?
+    b.click_for("workspace.call-god", .Page("/t/th_"))?
+    b.wait_for("its chat is open", "document.querySelector('#side [aria-current=page] .name')?.textContent === 'Main'")?
+    b.proves("noe.workspace.call-god")
+}

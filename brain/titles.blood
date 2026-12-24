@@ -18,10 +18,9 @@ pub fn World.title_said(w: World, mut h: http.HtmlBuf, thread: str) needs { std.
     if a.at + TITLE_SAID_MS > now() { kit.elem(mut h, "span", [("class", "muted small title-said over"), ("role", "status")], a.text) }
 }
 
-/// The project that a new thread begins with: the one of its group, or on a freshly opened Home the last one of this person.
-pub fn World.first_project(w: World, q: Req, group: str) -> str {
-    let of_group = w.project_of_group(group)
-    if !of_group.is_empty() || !group.is_empty() || q.part || !q.path.is_empty() || !q.query.is_empty() { return of_group }
+/// The project that a new thread begins with: on a freshly opened Home the last one of this person.
+pub fn World.first_project(w: World, q: Req) -> str {
+    if q.part || !q.path.is_empty() || !q.query.is_empty() { return "" }
     let last = w.pref(.Person(q.user.clone()), "home.project.${workspace_key(q.workspace)}")
     match w.projects.find(last) { .Some(p) => if p.archived || p.workspace != q.workspace { "" } else { last }, .None => "" }
 }

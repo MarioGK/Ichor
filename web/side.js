@@ -1,15 +1,12 @@
-// The list on the left: choosing several threads, dragging, swiping, keys, renaming in place, the card beside a row,
-// the filter by project, and the width of the list. The brain draws the list again at any time, so nothing here keeps an
-// element for long, and everything listens on the document.
+// The menu on the left and what belongs to the whole window: short messages, the menu of the open thread, the card beside a
+// link, and the width of the menu. The brain draws the menu again at any time, so everything listens on the document.
 //
-// What a key can do with threads is in `noe.commands`, see `brain/commands.blood`. `noe.post(address, fields)` sends something
-// and does with the answer what Datastar would do.
+// What a key can do is in `noe.commands`, see `brain/commands.blood`. `noe.post(address, fields)` sends something and does
+// with the answer what Datastar would do.
 (() => {
-  const side = () => document.getElementById('side')
-  if (!side()) return
+  if (!document.getElementById('side')) return
   const $ = (css, root = document) => root.querySelector(css)
   const $$ = (css, root = document) => [...root.querySelectorAll(css)]
-  const fine = () => matchMedia('(pointer: fine)').matches
   const store = {
     get(key, usual) { try { return JSON.parse(localStorage.getItem(key)) ?? usual } catch { return usual } },
     set(key, value) { localStorage.setItem(key, JSON.stringify(value)) },
@@ -53,381 +50,19 @@
   document.addEventListener('animationend', e => { if (e.animationName === 'leave' && e.target.matches?.('.toast')) e.target.remove() })
   document.addEventListener('click', e => { const note = e.target.closest?.('#toasts .offer'); if (note && e.target.closest('button')) setTimeout(() => note.remove()) })
 
-  // --- Rows ---
+  // --- The open thread ---
 
-  const rows = () => $$('#side-list .side-line[data-thread]').filter(r => r.getClientRects().length)
-  const rowOf = id => document.getElementById('side-' + id)
   const openThread = () => location.pathname.match(/^\/t\/([\w-]+)$/)?.[1] ?? ''
-  const picked = new Set()
-  let anchor = ''
-
-  // The brain does not know what this window has chosen, so it is marked again after each drawing.
-  function paint() {
-    news()
-    for (const r of $$('#side-list .side-line[data-thread]')) {
-      const on = picked.has(r.dataset.thread)
-      if (r.classList.contains('picked') !== on) r.classList.toggle('picked', on)
-      const draft = !!localStorage.getItem(`draft:${r.dataset.thread}:`)?.trim()
-      if (r.hasAttribute('data-draft') !== draft) r.toggleAttribute('data-draft', draft)
-    }
-    filter()
-  }
-  function select(ids) {
-    picked.clear()
-    if (!ids.length) anchor = ''
-    for (const id of ids) picked.add(id)
-    paint()
-  }
-  const between = (a, b) => {
-    const list = rows().map(r => r.dataset.thread), i = list.indexOf(a), j = list.indexOf(b)
-    return i < 0 || j < 0 ? [b] : list.slice(Math.min(i, j), Math.max(i, j) + 1)
-  }
-  addEventListener('click', e => {
-    const row = e.target.closest?.('#side-list .side-line[data-thread]')
-    if (!row || e.button || e.target.closest('.side-do, input')) return
-    const id = row.dataset.thread
-    if (e.ctrlKey || e.metaKey) {
-      // The open thread is the first of a selection.
-      if (!picked.size && openThread() && openThread() !== id && rowOf(openThread())) picked.add(openThread())
-      picked.has(id) ? picked.delete(id) : picked.add(id)
-      anchor = id
-    } else if (e.shiftKey) {
-      for (const x of between(anchor || openThread() || id, id)) picked.add(x)
-    } else {
-      anchor = id
-      if (picked.size) select([])
-      return
-    }
-    e.preventDefault()
-    e.stopPropagation()
-    paint()
-  }, true)
-
-  // What the menu, a key or a swipe is about, with the page to open when the open thread goes away.
-  function fieldsFor(ids) {
-    const fields = new URLSearchParams()
-    for (const id of ids) fields.append('thread', id)
-    const open = openThread()
-    if (open && ids.includes(open)) {
-      const list = rows(), at = list.findIndex(r => r.dataset.thread === open)
-      const free = r => !ids.includes(r.dataset.thread) && r.dataset.part !== 'settled' && r.dataset.part !== 'snoozed'
-      const next = list.slice(at + 1).find(free) ?? list.slice(0, Math.max(at, 0)).findLast(free)
-      fields.set('here', open)
-      fields.set('next', next ? '/t/' + next.dataset.thread : '/')
-    }
-    return fields
-  }
+  // What a menu or a key is about, and where to go when that is the open page and goes away.
+  const fieldsFor = id => new URLSearchParams(openThread() === id ? { thread: id, here: id, next: '/' } : { thread: id })
   document.addEventListener('noe-menu', e => {
     const fields = e.detail.fields
     fields.set('zone', Intl.DateTimeFormat().resolvedOptions().timeZone)
-    fields.set('projects', shownProjects().join(','))
-    const id = e.target.closest('[data-thread]')?.dataset.thread ?? e.target.closest('[data-menu]')?.dataset.menu.match(/^\/menu\/t\/([\w-]+)/)?.[1]
-    if (!id) return
-    const ids = picked.has(id) ? [...picked] : [id]
-    for (const [name, value] of fieldsFor(ids)) fields.append(name, value)
+    const id = e.target.closest('[data-menu]')?.dataset.menu.match(/^\/menu\/t\/([\w-]+)/)?.[1]
+    if (id) for (const [name, value] of fieldsFor(id)) fields.append(name, value)
   })
-
-  const ask = (what, text) => side().dataset['ask' + what] !== 'on' || confirm(text)
-  async function act(verb, ids, more = {}) {
-    if (!ids.length) return
-    if (verb === 'unpin' && !ask('Unpin', ids.length > 1 ? `Unpin ${ids.length} threads?` : 'Unpin this thread?')) return
-    if (verb === 'archive' && !ask('Archive', ids.length > 1 ? `Archive ${ids.length} threads?` : 'Archive this thread? It leaves the lists and takes no messages.')) return
-    const fields = fieldsFor(ids)
-    for (const [name, value] of Object.entries(more)) fields.set(name, value)
-    const answer = await noe.post('/threads/' + verb, fields)
-    if (answer?.ok) select([])
-  }
-
-  // A line of the menu did its work with the selection, so that is over. A line that opens a dialog keeps it until that is sent.
-  document.addEventListener('click', e => {
-    const line = picked.size && e.target.closest?.('#context-menu [data-c]')
-    if (line && line.getAttribute('aria-disabled') !== 'true' && /@post\(.\/threads\/(?!delete|custom|grouping|tags)/.test(line.getAttribute('data-on:click') ?? '')) setTimeout(() => select([]))
-  }, true)
-  document.addEventListener('submit', e => { if (picked.size && e.target.closest?.('#ask-dialog')) setTimeout(() => select([])) }, true)
-
-  // --- Buttons on a row, also over several rows ---
-
-  let sweep = null
-  const swept = () => {
-    const list = rows().filter(r => $(`[data-c="${sweep.control}"]`, r)?.dataset.do === sweep.verb).map(r => r.dataset.thread)
-    const i = list.indexOf(sweep.from), j = list.indexOf(sweep.to)
-    return i < 0 || j < 0 ? [sweep.from] : list.slice(Math.min(i, j), Math.max(i, j) + 1)
-  }
-  const drawSweep = () => { for (const r of rows()) r.classList.toggle('swept', !!sweep && swept().includes(r.dataset.thread)) }
-  addEventListener('pointerdown', e => {
-    const button = e.target.closest?.('#side-list [data-do]')
-    if (!button || e.button) return
-    const id = button.closest('.side-line').dataset.thread
-    sweep = { control: button.dataset.c, verb: button.dataset.do, from: id, to: id }
-    e.preventDefault()
-    drawSweep()
-  }, true)
-  addEventListener('pointermove', e => {
-    if (!sweep) return
-    const row = document.elementFromPoint(e.clientX, e.clientY)?.closest('#side-list .side-line[data-thread]')
-    if (!row || $(`[data-c="${sweep.control}"]`, row)?.dataset.do !== sweep.verb) return
-    sweep.to = row.dataset.thread
-    drawSweep()
-  })
-  addEventListener('pointerup', () => {
-    if (!sweep) return
-    const { verb } = sweep, ids = swept()
-    sweep = null
-    drawSweep()
-    act(verb, ids)
-  })
-  addEventListener('click', e => {
-    const button = e.target.closest?.('#side-list [data-do]')
-    if (!button) return
-    e.preventDefault()
-    e.stopPropagation()
-    // The mouse is done already. This is the Enter key.
-    if (e.detail === 0) act(button.dataset.do, [button.closest('.side-line').dataset.thread])
-  }, true)
-
-  // --- Dragging ---
-
-  let drag = null, held = null, justDragged = false
-  const ZONES = { pinned: 'Drop here to pin', snoozed: 'Drop here to snooze', settled: 'Drop here to settle' }
-  function zones(on) {
-    for (const z of $$('#side-list .drop-zone')) if (!on) z.remove()
-    if (!on) return
-    for (const [part, words] of Object.entries(ZONES)) {
-      if ($(`#side-list [data-part="${part}"]`)) continue
-      const z = document.createElement('div')
-      z.className = 'drop-zone'
-      z.dataset.part = part
-      z.textContent = words
-      const list = $('#side-list'), settled = $('#side-list .side-part[data-part="settled"]')
-      if (part === 'pinned') list.prepend(z)
-      else if (part === 'snoozed' && settled) settled.before(z)
-      else list.append(z)
-    }
-  }
-  function clearDrop() {
-    for (const el of $$('.drop-before, .drop-after, .drop-in')) el.classList.remove('drop-before', 'drop-after', 'drop-in')
-  }
-  // Where the dragged thing would land: the section, the row after it and its group.
-  function targetAt(x, y) {
-    const el = document.elementFromPoint(x, y)
-    if (!el) return null
-    if (drag.kind === 'thread' && el.closest('#composer')) return { el: el.closest('#composer'), how: 'drop-in', composer: true }
-    const list = el.closest('#side-list')
-    if (!list) return null
-    if (drag.kind === 'project') {
-      const folder = el.closest('.side-folder')
-      if (!folder || folder.dataset.project === drag.id) return null
-      const box = folder.getBoundingClientRect(), after = y > box.top + box.height / 2
-      const next = after ? folder.nextElementSibling : folder
-      return { el: folder, how: after ? 'drop-after' : 'drop-before', before: next?.classList.contains('side-folder') ? next.dataset.project : '' }
-    }
-    if (drag.kind === 'group') {
-      const group = el.closest('.side-group')
-      if (group && group.dataset.group !== drag.id) {
-        const box = group.getBoundingClientRect(), after = y > box.top + box.height / 2
-        const next = after ? group.nextElementSibling : group
-        return { el: group, how: after ? 'drop-after' : 'drop-before', part: group.dataset.part, before: next?.classList.contains('side-group') ? next.dataset.group : '' }
-      }
-      const part = el.closest('[data-part]')
-      return part && part.dataset.part !== drag.part && part.dataset.part !== 'bot' ? { el: part, how: 'drop-in', part: part.dataset.part } : null
-    }
-    const heading = el.closest('.side-heading')
-    if (heading) {
-      const part = heading.parentElement.dataset.part
-      return part === 'pinned' || part === 'active' ? { el: heading, how: 'drop-in', part, group: heading.dataset.heading, before: '' } : { el: heading, how: 'drop-in', part }
-    }
-    const row = el.closest('.side-line[data-thread]')
-    if (row && !drag.ids.includes(row.dataset.thread) && row.dataset.part !== 'bot') {
-      const part = row.dataset.part
-      if (part === 'settled' || part === 'snoozed' || part === 'working') return { el: row.closest('.side-part') ?? row, how: 'drop-in', part }
-      const box = row.getBoundingClientRect(), after = y > box.top + box.height / 2
-      const group = row.dataset.group
-      const all = rows().filter(r => r.dataset.part === part && r.dataset.group === group && !drag.ids.includes(r.dataset.thread))
-      const next = after ? all[all.indexOf(row) + 1] : row
-      return { el: row, how: after ? 'drop-after' : 'drop-before', part, group, before: next?.dataset.thread ?? '' }
-    }
-    const part = el.closest('.side-part, .drop-zone')
-    if (!part) return row ? null : (el.closest('.side-folder') ? { el: el.closest('.side-folder'), how: 'drop-in', part: 'active', group: '', keep: true, project: el.closest('.side-folder').dataset.project } : null)
-    const first = rows().find(r => r.dataset.part === part.dataset.part && !r.dataset.group)
-    return { el: part, how: 'drop-in', part: part.dataset.part, group: '', before: first && !drag.ids.includes(first.dataset.thread) ? first.dataset.thread : '' }
-  }
-  addEventListener('pointerdown', e => {
-    justDragged = false
-    if (e.button || e.pointerType !== 'mouse' || e.ctrlKey || e.metaKey || e.shiftKey || e.target.closest?.('input, [data-do], .folder-fold')) return
-    const line = e.target.closest?.('#side-list .side-line')
-    if (!line) return
-    const at = { x: e.clientX, y: e.clientY, line }
-    if (line.dataset.thread) held = { ...at, kind: 'thread', ids: picked.has(line.dataset.thread) ? [...picked] : [line.dataset.thread], text: picked.has(line.dataset.thread) && picked.size > 1 ? `${picked.size} threads` : $('.name', line)?.textContent }
-    else if (line.dataset.heading) held = { ...at, kind: 'group', id: line.dataset.heading, part: line.parentElement.dataset.part, text: $('.name', line).textContent, ids: $$('.side-line[data-thread]', line.parentElement).map(r => r.dataset.thread) }
-    else if (line.dataset.folder) held = { ...at, kind: 'project', id: line.dataset.folder, ids: [], text: $('.name', line).textContent }
-  })
-  addEventListener('pointermove', e => {
-    if (!held && !drag) return
-    if (!drag) {
-      if (Math.hypot(e.clientX - held.x, e.clientY - held.y) < 6) return
-      drag = held
-      hideCard()
-      drag.ghost = document.createElement('div')
-      drag.ghost.className = 'drag-ghost'
-      drag.ghost.textContent = drag.text
-      document.body.append(drag.ghost)
-      document.documentElement.dataset.dragging = drag.kind
-      for (const id of drag.ids) rowOf(id)?.classList.add('dragged')
-      if (drag.kind !== 'project') zones(true)
-    }
-    e.preventDefault()
-    drag.ghost.style.translate = `${e.clientX + 12}px ${e.clientY + 8}px`
-    const list = $('#side-list'), box = list.getBoundingClientRect()
-    if (e.clientX < box.right) {
-      if (e.clientY < box.top + 28) list.scrollTop -= 12
-      if (e.clientY > box.bottom - 28) list.scrollTop += 12
-    }
-    clearDrop()
-    drag.to = targetAt(e.clientX, e.clientY)
-    drag.to?.el.classList.add(drag.to.how)
-  })
-  function endDrag() {
-    if (!drag) { held = null; return }
-    for (const id of drag.ids) rowOf(id)?.classList.remove('dragged')
-    drag.ghost.remove()
-    clearDrop()
-    zones(false)
-    delete document.documentElement.dataset.dragging
-    justDragged = true
-    held = drag = null
-  }
-  addEventListener('pointerup', async () => {
-    const d = drag, to = drag?.to
-    endDrag()
-    if (!to) return
-    if (d.kind === 'project') return void noe.post(`/side/project/${d.id}/move`, { before: to.before })
-    if (d.kind === 'group' && to.part === d.part) return void noe.post(`/side/group/${d.id}/move`, { before: to.before ?? '' })
-    if (to.composer) return void d.ids.every(id => noe.chip({ kind: 'thread', label: $('.name', rowOf(id))?.textContent ?? 'Thread', value: id }))
-    // On the folder of another project: the thread works there from now on.
-    if (d.kind === 'thread' && to.project && d.ids.length === 1 && d.line.closest('.side-folder')?.dataset.project !== to.project) return void noe.post(`/t/${d.ids[0]}/place/to-project/${to.project}`)
-    const fields = new URLSearchParams()
-    for (const id of d.ids) fields.append('thread', id)
-    fields.set('part', to.part)
-    fields.set('group', d.kind === 'group' ? d.id : to.group ?? '')
-    fields.set('before', to.before ?? '')
-    if ((await noe.post('/threads/place', fields))?.ok) select([])
-  })
-  addEventListener('pointercancel', endDrag)
-  addEventListener('click', e => { if (justDragged && e.target.closest?.('#side-list')) { justDragged = false; e.preventDefault(); e.stopPropagation() } }, true)
-
-  // --- Swiping, on a touch screen: to the left does what the button of the row does, to the right snoozes ---
-
-  let swipe = null
-  addEventListener('pointerdown', e => {
-    if (window.noePhone?.swipe) return
-    const row = e.pointerType === 'touch' && e.target.closest?.('#side-list .side-line[data-thread]')
-    swipe = row ? { row, x: e.clientX, y: e.clientY, on: false } : null
-  }, { passive: true })
-  addEventListener('pointermove', e => {
-    if (!swipe || e.pointerType !== 'touch') return
-    const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y
-    if (!swipe.on) {
-      if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return }
-      if (Math.abs(dx) < 14) return
-      swipe.on = true
-      swipe.row.setPointerCapture?.(e.pointerId)
-    }
-    swipe.dx = Math.max(-140, Math.min(140, dx))
-    swipe.row.dataset.swipe = dx < 0 ? 'left' : 'right'
-    swipe.row.toggleAttribute('data-far', Math.abs(swipe.dx) > 72)
-    $('a.row', swipe.row).style.translate = `${swipe.dx}px`
-  }, { passive: true })
-  const swiped = e => {
-    if (!swipe) return
-    const { row, dx = 0, on } = swipe
-    swipe = null
-    if (!on) return
-    justDragged = true
-    $('a.row', row).style.translate = ''
-    delete row.dataset.swipe
-    row.removeAttribute('data-far')
-    if (e.type !== 'pointerup' || Math.abs(dx) <= 72) return
-    const id = row.dataset.thread
-    if (dx < 0) act($('[data-c="side.settle"]', row).dataset.do, [id])
-    else {
-      const fields = fieldsFor([id])
-      fields.set('zone', Intl.DateTimeFormat().resolvedOptions().timeZone)
-      noe.menu(`/menu/t/${id}/snooze`, row, fields)
-    }
-  }
-  addEventListener('pointerup', swiped)
-  addEventListener('pointercancel', swiped)
-
-  // --- Renaming in place ---
-
-  function rename(id) {
-    const row = rowOf(id), name = row && $('.name', row), old = name?.textContent
-    const url = `/t/${id}/rename`
-    if (!name || !row.getClientRects().length) { document.getElementById('rename')?.showPopover?.(); return }
-    const field = document.createElement('input')
-    field.className = 'row-rename'
-    field.value = old
-    field.maxLength = 512
-    field.name = 'title'
-    field.dataset.c = 'side.rename'
-    field.setAttribute('aria-label', 'Title of the thread')
-    row.toggleAttribute('data-ignore-morph', true)
-    row.classList.add('renaming')
-    row.append(field)
-    field.focus()
-    field.select()
-    let over = false
-    const end = save => {
-      if (over) return
-      const title = field.value.trim()
-      if (save && !title) { toast('The title cannot be empty.'); field.focus(); return }
-      over = true
-      field.remove()
-      row.classList.remove('renaming')
-      row.removeAttribute('data-ignore-morph')
-      if (save && title !== old) { name.textContent = title; noe.post(url, { title }) }
-      $('a.row', row)?.focus({ preventScroll: true })
-    }
-    field.onkeydown = e => {
-      e.stopPropagation()
-      if (e.key === 'Enter') { e.preventDefault(); end(true) }
-      if (e.key === 'Escape') { e.preventDefault(); end(false) }
-    }
-    field.onblur = () => end(!!field.value.trim())
-  }
-
-  // --- The filter by project, for this tab ---
-
-  const shownProjects = () => (sessionStorage.getItem('noe-projects') || '').split(',').filter(Boolean)
-  function showProjects(list) {
-    sessionStorage.setItem('noe-projects', list.join(','))
-    paint()
-  }
-  function filter() {
-    const only = shownProjects(), list = $('#side-list')
-    if (!list) return
-    list.toggleAttribute('data-only', only.length > 0)
-    for (const el of $$('.side-folder, .side-line[data-thread]', list)) {
-      const away = only.length > 0 && !only.includes(el.dataset.project ?? '')
-      if (el.hasAttribute('data-away') !== away) el.toggleAttribute('data-away', away)
-    }
-    const view = $('#side [data-c="side.view"]')
-    view?.classList.toggle('on', only.length > 0)
-  }
-  addEventListener('input', e => {
-    if (!e.target.matches?.('.side-find')) return
-    const words = e.target.value.trim().toLowerCase()
-    for (let r = e.target.nextElementSibling; r?.dataset.thread; r = r.nextElementSibling) r.toggleAttribute('data-unfound', !!words && !$('.name', r).textContent.toLowerCase().includes(words))
-  })
-
-  noe.side = { rename, selectNone: () => select([]), select, showProjects, toggleProject(id) {
-    const list = shownProjects()
-    showProjects(list.includes(id) ? list.filter(x => x !== id) : [...list, id])
-  }, act, fieldsFor, picked: () => [...picked], togglePicked(id) {
-    picked.has(id) ? picked.delete(id) : picked.add(id)
-    paint()
-    return [...picked]
-  } }
+  // A command that has nothing to act on leaves its key to the browser.
+  const onThread = f => Object.assign(() => f(openThread()), { can: () => !!openThread() })
 
   // A dialog of a menu opens with its `data-init`, and that runs again only when it is new on the element.
   document.addEventListener('toggle', e => {
@@ -437,36 +72,7 @@
     for (const form of $$('form', e.target)) form.reset()
   }, true)
 
-  // --- News of other threads ---
-
-  // The first look only learns what is there. Whoever looks at the page of the news needs no note.
-  let lastNews = null
-  function news() {
-    if (document.getElementById('notify-state')) return
-    const mark = document.getElementById('activity-mark')
-    if (!mark) return
-    const { last, lastText, lastUrl } = mark.dataset
-    if (last === lastNews) return
-    const first = lastNews === null
-    lastNews = last
-    if (first || !last || document.visibilityState !== 'visible' || location.pathname === lastUrl || location.pathname === '/activity') return
-    if (JSON.parse(localStorage.getItem('noe.reading') || '{}').nonotes) return
-    toast(lastText, 'Open', () => noe.visit(lastUrl), 'toast.open')
-  }
-
-  // --- Times ---
-
-  function times() {
-    const now = Date.now()
-    for (const el of $$('.row-time[data-at]')) {
-      const s = Math.max(0, (now - el.dataset.at) / 1000)
-      const text = s < 60 ? 'now' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`
-      if (el.textContent !== text) el.textContent = text
-    }
-  }
-  setInterval(times, 15_000)
-
-  // --- The card beside a row ---
+  // --- The card beside a link to a thread ---
 
   const card = document.getElementById('side-card')
   let resting = 0, cardFor = null
@@ -477,14 +83,14 @@
   }
   addEventListener('pointerover', e => {
     if (e.pointerType !== 'mouse') return
-    const el = e.target.closest?.('[data-card], #main a[href^="/t/th_"], #panel a[href^="/t/th_"]')
+    const el = e.target.closest?.('#main a[href^="/t/th_"], #panel a[href^="/t/th_"]')
     if (el === cardFor) return
     if (card.contains(e.target)) return
     hideCard()
-    if (!el || drag || e.buttons) return
+    if (!el || e.buttons) return
     cardFor = el
     resting = setTimeout(async () => {
-      const url = el.dataset.card ?? '/card' + new URL(el.href).pathname
+      const url = '/card' + new URL(el.href).pathname
       const answer = await fetch(url, { method: 'POST', body: new URLSearchParams() }).catch(() => null)
       // An answer that nobody reads would keep its connection.
       const html = await answer?.text()
@@ -558,77 +164,21 @@
 
   // --- Keys ---
 
-  const mine = () => (picked.size ? [...picked] : document.activeElement?.closest?.('#side-list .side-line[data-thread]') ? [document.activeElement.closest('.side-line').dataset.thread] : openThread() ? [openThread()] : [])
-  // A thread that no list shows, such as one of an agent, still says in its head how it stands.
-  const partOf = id => rowOf(id)?.dataset.part ?? $('#head')?.dataset.part ?? 'active'
   function focusNext(back) {
     const parts = [$('#side'), $('#main'), $('#panel')].filter(p => p?.getClientRects().length)
     const at = parts.findIndex(p => p.contains(document.activeElement)), next = parts[(at + (back ? -1 : 1) + parts.length) % parts.length]
     const first = next.id === 'main' ? $('#composer textarea', next) ?? next : next.id === 'side' ? $('[aria-current="page"]', next) ?? $('a, button', next) : $('a, button, textarea, input', next)
     first?.focus({ preventScroll: true })
   }
-  const isNew = id => { const row = rowOf(id); return !!row && ['New answer', 'Woke from snooze'].includes($('.dot', row).title) }
-  // A command that has nothing to act on leaves its key to the browser.
-  const onThreads = f => Object.assign(() => { f(mine()) }, { can: () => mine().length > 0 })
   Object.assign(noe.commands, {
-    pinThread: onThreads(ids => act(ids.every(id => partOf(id) === 'pinned') ? 'unpin' : 'pin', ids)),
-    settleThread: onThreads(ids => act(ids.every(id => partOf(id) === 'settled') ? 'open' : 'settle', ids)),
-    toggleRead: onThreads(ids => act(ids.some(isNew) ? 'read' : 'unread', ids)),
-    archiveThread: onThreads(ids => act('archive', ids)),
-    deleteThread: onThreads(ids => noe.post('/threads/delete', fieldsFor(ids))),
-    renameThread: Object.assign(() => rename(mine()[0]), { can: () => !!rowOf(mine()[0])?.getClientRects().length }),
-    threadMenu: Object.assign(what => {
-      const ids = mine(), fields = fieldsFor(ids)
-      fields.set('zone', Intl.DateTimeFormat().resolvedOptions().timeZone)
-      noe.menu(`/menu/t/${ids[0]}${what ? '/' + what : ''}`, rowOf(ids[0]) ?? $('#head'), fields)
-    }, { can: () => mine().length > 0 }),
+    settleThread: onThread(id => noe.post('/threads/' + ($('#head')?.dataset.part === 'settled' ? 'open' : 'settle'), fieldsFor(id))),
+    archiveThread: onThread(id => noe.post('/threads/archive', fieldsFor(id))),
+    deleteThread: onThread(id => noe.post('/threads/delete', fieldsFor(id))),
     sidebar: toggleSide,
   })
   noe.commands.area ??= by => focusNext(by < 0)
-  addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return
-    if (sweep) { sweep = null; drawSweep() }
-    else if (drag) endDrag()
-    else if (picked.size && !document.querySelector(':popover-open')) select([])
-    else return
-    e.preventDefault()
-    e.stopImmediatePropagation()
-  }, true)
-  addEventListener('keydown', e => {
-    const row = e.target.closest?.('#side-list .side-line[data-thread]')
-    if (!row || e.target.matches('input') || e.ctrlKey || e.metaKey || e.altKey) return
-    const list = $$('#side-list a.row, #side-list button.row').filter(r => r.getClientRects().length), at = list.indexOf(e.target)
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') list[at + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
-    else if (e.key === 'F2') rename(row.dataset.thread)
-    else if (e.key === 'Delete') noe.post('/threads/delete', fieldsFor(picked.has(row.dataset.thread) ? [...picked] : [row.dataset.thread]))
-    else return
-    e.preventDefault()
-  })
 
-  // --- Files for a thread ---
-
-  // Files that somebody drops on a row open that thread and go into its composer.
-  const files = e => [...e.dataTransfer?.types ?? []].includes('Files')
-  addEventListener('dragover', e => {
-    clearDrop()
-    const row = files(e) && e.target.closest?.('#side-list .side-line[data-thread]')
-    if (!row) return
-    e.preventDefault()
-    e.stopPropagation()
-    row.classList.add('drop-in')
-  }, true)
-  addEventListener('drop', async e => {
-    clearDrop()
-    const row = files(e) && e.target.closest?.('#side-list .side-line[data-thread]')
-    if (!row) return
-    e.preventDefault()
-    e.stopPropagation()
-    const list = [...e.dataTransfer.files]
-    if (openThread() !== row.dataset.thread) await noe.visit('/t/' + row.dataset.thread)
-    document.querySelector('#composer')?.attachFiles?.(list)
-  }, true)
-
-  // --- The items of a row, in Settings ---
+  // --- Items that somebody puts into an order, in Settings ---
 
   let token = null
   // The item that the keys move. Its line is drawn again after each step, and then another button can be in its place.
@@ -683,55 +233,4 @@
     t.focus()
     savePlan(t)
   })
-
-  // --- Touch swipe actions on a thread row (2 configurable actions per side) ---
-
-  let rowTouch = null
-  const runSwipeVerb = (verb, id) => {
-    if (!verb || !id) return
-    if (verb === 'snooze') return act('snooze', [id], { minutes: '60' })
-    return act(verb, [id])
-  }
-  addEventListener('touchstart', e => {
-    if (window.noePhone?.swipe) return
-    if (e.touches.length !== 1) return
-    const row = e.target.closest?.('#side-list .side-line[data-thread]')
-    if (!row) return
-    rowTouch = { row, id: row.dataset.thread, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, locked: false }
-  }, { passive: true })
-  addEventListener('touchmove', e => {
-    if (!rowTouch || e.touches.length !== 1) return
-    const dx = e.touches[0].clientX - rowTouch.x
-    const dy = e.touches[0].clientY - rowTouch.y
-    if (!rowTouch.locked) {
-      if (Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx)) { rowTouch = null; return }
-      if (Math.abs(dx) > 12) rowTouch.locked = true
-    }
-    if (rowTouch.locked) {
-      rowTouch.dx = dx
-      rowTouch.row.style.transform = `translateX(${Math.max(-140, Math.min(140, dx))}px)`
-    }
-  }, { passive: true })
-  addEventListener('touchend', () => {
-    if (!rowTouch) return
-    const { row, id, dx } = rowTouch
-    row.style.transform = ''
-    rowTouch = null
-    if (Math.abs(dx) < 50) return
-    const nav = side()
-    const leftActs = (nav?.dataset?.swipeLeft || 'settle,archive').split(',')
-    const rightActs = (nav?.dataset?.swipeRight || 'snooze,wake').split(',')
-    const deep = Math.abs(dx) >= 110
-    const verb = dx < 0 ? (deep ? leftActs[1] : leftActs[0]) : (deep ? rightActs[1] : rightActs[0])
-    runSwipeVerb(verb, id)
-  }, { passive: true })
-
-  // --- Start ---
-
-  new MutationObserver(paint).observe(side(), { childList: true, subtree: true, attributeFilter: ['class', 'data-thread', 'data-project', 'data-last'] })
-  addEventListener('input', e => { if (e.target.closest?.('#composer')) setTimeout(paint) })
-  document.addEventListener('sent', () => setTimeout(paint), true)
-  addEventListener('noe-page', paint)
-  addEventListener('storage', paint)
-  paint()
 })()

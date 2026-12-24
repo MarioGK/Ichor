@@ -2,29 +2,6 @@
 /// long-press menus for messages & files, and local/remote external editor URI builder.
 namespace brain
 
-/// Workspace links for the compact layout of the existing live sidebar.
-pub fn World.phone_workspaces(w: World, mut h: http.HtmlBuf, session: str) needs { std.sys.Clock } {
-    kit.div(mut h, "phone-workspaces")
-    kit.elem(mut h, "h2", [], "Workspaces")
-    let empty = true
-    for ws in w.workspace_ids() {
-        if !w.rights_in(session, ws).contains("threads.read") { continue }
-        let chat = w.phone_chat(ws)
-        let .Some(t) = w.threads.find(chat) else { continue }
-        empty = false
-        kit.open(mut h, "a", [("class", "row"), ("href", "/t/$chat"), ("data-c", "phone.workspace")])
-        w.picture(mut h, .Workspace(ws.clone()), "large")
-        kit.elem(mut h, "span", [("class", "grow")], w.workspace_name(ws))
-        let tone = w.bot_tone(t.bot)
-        if tone != .Idle { kit.dot(mut h, tone, if tone == .Ask { "Needs you" } else { "Working" }) }
-        kit.close(mut h, "a")
-    }
-    if empty {
-        kit.say(mut h, "muted", "Connect your first workspace to start a chat.")
-        kit.button(mut h, "phone.setup", "Open welcome guide", "spark", .Plain, .Go("/welcome"))
-    }
-    kit.end(mut h)
-}
 
 /// Attaches phone & desktop preference attributes to `<body>`.
 pub fn World.phone_body_attrs(w: World, q: Req, mut body: Vec<(str, str)>) {

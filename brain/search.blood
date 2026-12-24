@@ -326,7 +326,7 @@ pub fn World.search_for(w: World, s: Search) -> Found {
     let hits: Vec<SearchHit> = []
     w.threads.rows.for_each({ id, t =>
         if s.for_tool && (!t.room.is_empty() || is_tidy(t)) { return }
-        let here = match s.workspace { .Some(x) => t.workspace == x, .None => true } && w.is_findable(s.session, t)
+        let here = match s.workspace { .Some(x) => t.workspace == x, .None => true } && !t.is_archived()
         if here && (s.bot.is_empty() || t.bot == s.bot) && (s.project.is_empty() || t.project == s.project) && fits_state(t, s.state)
             && (branch.is_empty() || plain_text(t.branch).contains(branch)) {
             let _ = threads.insert(id.clone())
@@ -729,7 +729,7 @@ pub fn World.t3_thread_search(w: World, by: Caller, a: SearchThreadsTool) -> Res
     let out: Vec<(u64, u64, str)> = []
     let seen: Set<str> = Set.new()
     w.threads.rows.for_each({ id, t =>
-        if t.workspace != by.thread.workspace || !w.is_findable("", t) || !t.room.is_empty() || is_tidy(t) || (!bot.is_empty() && bot != t.bot) { return }
+        if t.workspace != by.thread.workspace || t.is_archived() || !t.room.is_empty() || is_tidy(t) || (!bot.is_empty() && bot != t.bot) { return }
         if !scope_project.is_empty() && t.project != scope_project { return }
         let m = w.thread_meta_match(t, q_plain)
         if m.0 > 0 {
@@ -750,50 +750,4 @@ pub fn World.t3_thread_search(w: World, by: Caller, a: SearchThreadsTool) -> Res
     let lines: Vec<str> = []
     for i in 0..std.num.min(limit, out.len()) { lines.push(out[i].2.clone()) }
     .Ok(std.text.join(lines, "\n"))
-}
-
-/// `POST /side/search`: searches threads from the sidebar by title, branch, project, server and message text.
-pub fn World.side_search(w: World, q: Req) -> Reply needs { std.sys.Clock } {
-    let query = q.field("q").trim()
-    let h = http.HtmlBuf.new()
-    if query.is_empty() { return .Draw("<div id=\"side-search-results\" hidden></div>") }
-    let q_plain = plain_text(query)
-    let matched: Vec<(u64, u64, str, str)> = []
-    let seen: Set<str> = Set.new()
-    w.threads.rows.for_each({ id, t =>
-        if t.workspace != q.workspace || !w.is_findable(q.session, t) { return }
-        let m = w.thread_meta_match(t, q_plain)
-        if m.0 > 0 {
-            let _ = seen.insert(id.clone())
-            matched.push((m.0, t.updated, id.clone(), m.1))
-        }
-    })
-    let msg_hits = w.search_for(Search { text: query.clone(), session: q.session.clone(), workspace: .Some(q.workspace.clone()), best: true, limit: 30 })
-    for x in msg_hits.hits {
-        if seen.contains(x.thread) { continue }
-        let .Some(t) = w.threads.find(x.thread) else { continue }
-        let _ = seen.insert(x.thread.clone())
-        let snip = if w.items.find(x.item) is .Some(i) { short(one_line(text_of(i)), 64) } else { "message" }
-        matched.push((40 + x.score, x.at, x.thread.clone(), snip))
-    }
-    matched.sort_by({ a, b => if a.0 != b.0 { newer_first(a.0, b.0) } else { newer_first(a.1, b.1) } })
-    kit.open(mut h, "div", [("id", "side-search-results"), ("class", "side-search-results"), ("role", "listbox"), ("aria-label", "Matching threads")])
-    if matched.is_empty() {
-        kit.say(mut h, "side-none", "No threads match \"$query\".")
-    } else {
-        let show: u64 = std.num.min(30, matched.len())
-        for idx in 0..show {
-            let m = matched[idx].clone()
-            let .Some(t) = w.threads.find(m.2) else { continue }
-            kit.open(mut h, "a", [("class", "row side-search-hit"), ("href", "/t/${t.id}?find=${url_encode(query.replace("\"", ""))}"), ("data-c", "side.search-hit"), ("role", "option")])
-            kit.dot(mut h, tone_of(t), word_of(t))
-            kit.open(mut h, "span", [("class", "grow")])
-            kit.elem(mut h, "span", [("class", "name")], t.title)
-            kit.elem(mut h, "small", [("class", "muted")], " · ${m.3}")
-            kit.close(mut h, "span")
-            kit.close(mut h, "a")
-        }
-    }
-    kit.end(mut h)
-    .Draw(h.finish().into_str())
 }

@@ -105,7 +105,7 @@ priv fn World.palette_places(w: World, mut found: Vec<PaletteRow>, q: Req, scope
     let all: Vec<PaletteRow> = []
     if scope != "@" {
         let threads: Vec<Thread> = []
-        w.threads.rows.for_each({ _, t => if t.workspace == q.workspace && w.is_findable(q.session, t) && t.room.is_empty() && "/t/${t.id}" != here { threads.push(t.clone()) } })
+        w.threads.rows.for_each({ _, t => if t.workspace == q.workspace && !t.is_archived() && t.room.is_empty() && "/t/${t.id}" != here { threads.push(t.clone()) } })
         threads.sort_by({ a, b => b.updated.cmp(a.updated) })
         for t in threads {
             let room = w.is_room(t.id)
@@ -114,7 +114,7 @@ priv fn World.palette_places(w: World, mut found: Vec<PaletteRow>, q: Req, scope
         }
     }
     if scope != "#" {
-        for id in w.project_order(w.side_view(q.workspace, q.session), Map.new()) { if w.projects.find(id) is .Some(p) { all.push(PaletteRow { control: "palette.project", name: p.name.clone(), project: p.id.clone(), also: if p.folder.is_empty() { p.url.clone() } else { p.folder.clone() }, note: "Project", url: "/p/${p.id}", under: "Projects" }) } }
+        for id in w.projects_by_use(q.workspace) { if w.projects.find(id) is .Some(p) { all.push(PaletteRow { control: "palette.project", name: p.name.clone(), project: p.id.clone(), also: if p.folder.is_empty() { p.url.clone() } else { p.folder.clone() }, note: "Project", url: "/p/${p.id}", under: "Projects" }) } }
     }
     if scope.is_empty() {
         for b in w.bots.rows.values() { if !b.archived && b.workspace == q.workspace { all.push(PaletteRow { control: "palette.bot", name: b.name.clone(), sign: "god/ichor", note: "Bot", url: "/b/${b.id}", under: "Recent" }) } }
@@ -158,7 +158,7 @@ priv fn World.palette_list(w: World, q: Req, name: str) -> Vec<PaletteRow> {
     let out: Vec<PaletteRow> = []
     match name {
         "workspaces" => {
-            for id in w.workspace_ids() { if w.may_enter(q.user, id) { out.push(PaletteRow { control: "palette.workspace", name: w.workspace_name(id), sign: if id == q.workspace { "check" } else { "layers/teal" }, act: "post:/settings/workspaces/${workspace_key(id)}/open", under: "Workspaces" }) } }
+            for id in w.workspace_ids() { if w.may_enter(q.user, id) && !w.is_bare(id) { out.push(PaletteRow { control: "palette.workspace", name: w.workspace_name(id), sign: if id == q.workspace { "check" } else { "layers/teal" }, act: "post:/settings/workspaces/${workspace_key(id)}/open", under: "Workspaces" }) } }
         }
         "views" => w.saved_views(mut out, q)
         "panel" => {

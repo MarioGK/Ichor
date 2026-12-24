@@ -434,47 +434,33 @@ priv fn ops_doctor_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
 }
 
 priv fn ops_confirmations(mut b: Browser) needs { Drive } fails { Fault } {
-    b.step("Check the three defaults before changing which actions ask first")?
+    b.step("Check the defaults before changing which actions ask first")?
     let note = "Notes on the forecast"
-    open_settings(mut b, "side-list", "/settings/list")?
-    b.wait_for("delete asks; archive and unpin do not", "['delete','archive','unpin'].map(k=>document.querySelector('[data-c=\"list-ask.'+k+'\"]')?.checked).join() === 'true,false,false'")?
-    b.right_click("side.thread", note)?
+    let origin = b.read("location.origin")?
+    b.open("$origin/t")?
+    b.pick("threads.open", note, .Page("/t/th_"))?
+    let page = b.where()?
+    b.open("$origin/settings/threads")?
+    b.wait_for("delete asks and archive does not", "['delete','archive'].map(k=>document.querySelector('[data-c=\"list-ask.'+k+'\"]')?.checked).join() === 'true,false'")?
+    b.open(page)?
+    b.right_click("thread.menu")?
     b.click_for("thread.delete", .Text("permanently clears conversation history"))?
     b.click_for("delete.cancel", .Gone("permanently clears conversation history"))?
-    b.see(note, "#side")?
-    b.right_click("side.thread", note)?
-    b.click_for("thread.pin", .Text("Pinned."))?
-    b.see(note, "#side [data-part=pinned]")?
-    b.right_click("side.thread", note)?
-    b.click_for("thread.unpin", .Text("Unpinned."))?
-    b.gone(note, "#side [data-part=pinned]")?
-    b.right_click("side.thread", note)?
+    b.right_click("thread.menu")?
     b.click_for("thread.archive", .Text("Archived."))?
-    b.gone(note, "#side")?
     b.click_for("toast.undo", .Text("Undone."))?
-    b.see(note, "#side")?
-    for c in ["delete", "archive", "unpin"] { b.click("list-ask.$c")? }
+    b.open("$origin/settings/threads")?
+    for c in ["delete", "archive"] { b.click("list-ask.$c")? }
     b.click_for("list-ask.save", .Text("Settings saved."))?
-    b.step("Cancel an unpin, confirm it, archive, undo and delete without another prompt")?
-    b.right_click("side.thread", note)?
-    b.click_for("thread.pin", .Text("Pinned."))?
-    b.see(note, "#side [data-part=pinned]")?
-    b.right_click("side.thread", note)?
-    b.click_and_answer("thread.unpin", false, .Any)?
-    b.see(note, "#side [data-part=pinned]")?
-    b.right_click("side.thread", note)?
-    b.click_and_answer("thread.unpin", true, .Sends("/threads/unpin"))?
-    b.gone(note, "#side [data-part=pinned]")?
-    b.proves("t3.settings.confirm-unpin")
-    b.right_click("side.thread", note)?
+    b.step("Archive with a question, undo and delete without another prompt")?
+    b.open(page)?
+    b.right_click("thread.menu")?
     b.click_and_answer("thread.archive", true, .Sends("/threads/archive"))?
-    b.gone(note, "#side")?
     b.click_for("toast.undo", .Text("Undone."))?
-    b.see(note, "#side")?
     b.proves("t3.settings.confirm-archive")
-    b.right_click("side.thread", note)?
+    b.open(page)?
+    b.right_click("thread.menu")?
     b.click_for("thread.delete", .Text("Deleted."))?
-    b.gone(note, "#side")?
     b.proves("t3.settings.confirm-delete")
 }
 
@@ -629,7 +615,7 @@ priv fn ops_about(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Find the install link on About and Welcome, and see what remains to set up")?
     b.click_for("settings.about", .Text("Noe on your phone"))?
     for i in 0..2 {
-        if i == 1 { b.click_for("about.welcome", .Text("Welcome to Noe"))? }
+        if i == 1 { b.click_for("about.welcome", .Text("Welcome to Ichor"))? }
         b.wait_for("picture links to the installation page", "document.querySelector('[data-qr]')?.dataset.qr === location.origin + '/settings/notifications' && document.querySelector('[data-qr] path')?.getAttribute('d').length > 1000")?
     }
     b.look("welcome-to-noe")?

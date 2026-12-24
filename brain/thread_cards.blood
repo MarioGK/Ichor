@@ -75,10 +75,6 @@ pub fn World.thread_card_act(mut w: World, q: Req, t: Thread) -> Reply needs { C
             let until = w.limit_until(id)
             if w.newest_turn(id) is .Some(x) && t.turn.is_empty() && until > now() { w.retry_later(id, x.id, until) }
         }
-        "limit-snooze" => {
-            let why = w.take_step(id, .Snooze(w.limit_until(id)))
-            if !why.is_empty() { return .Say(why) }
-        }
         _ => return .Missing
     }
     w.touch("cards:$id")
@@ -198,7 +194,6 @@ priv fn World.limit_card(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.s
     kit.button(mut h, "limit.now", "Go on now", "play", .Plain, .Post("/t/${t.id}/card/limit-now"))
     if waits { kit.button(mut h, "limit.off", "Do not go on by itself", "", .Ghost, .Post("/t/${t.id}/card/limit-off")) }
     else { kit.button(mut h, "limit.on", "Go on $when", "clock", .Plain, .Post("/t/${t.id}/card/limit-on")) }
-    kit.button(mut h, "limit.snooze", "Snooze until then", "moon", .Ghost, .Post("/t/${t.id}/card/limit-snooze"))
     kit.end(mut h)
     kit.close(mut h, "section")
 }

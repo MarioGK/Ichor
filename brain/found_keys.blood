@@ -265,28 +265,16 @@ pub fn World.open_found(mut w: World, key_file: str) needs { std.sys.Process } {
 
 /// Draws a question that offers something. Returns false when it is another kind of question.
 pub fn World.draw_offer(w: World, mut h: http.HtmlBuf, a: Ask) -> bool {
-    if !a.found.is_empty() {
-        kit.say(mut h, "plain", a.question)
-        kit.div(mut h, "line")
-        kit.button(mut h, "asks.keep", "Keep in the vault", "key", .Main, .Post("/asks/${a.id}/keep"))
-        kit.end(mut h)
-        return true
-    }
-    if a.bot_name.is_empty() { return false }
+    if a.found.is_empty() { return false }
     kit.say(mut h, "plain", a.question)
-    kit.div(mut h, "suggested")
-    kit.elem(mut h, "b", [], a.bot_name)
-    kit.say(mut h, "muted", a.bot_purpose)
-    kit.end(mut h)
     kit.div(mut h, "line")
-    kit.button(mut h, "asks.create", "Create ${short(a.bot_name, 40)}", "bot", .Main, .Post("/asks/${a.id}/create"))
+    kit.button(mut h, "asks.keep", "Keep in the vault", "key", .Main, .Post("/asks/${a.id}/keep"))
     kit.end(mut h)
     true
 }
 
 /// Accepts an offer. `.None` means that this is another kind of answer.
 pub fn World.offer_act(mut w: World, q: Req, move a: Ask) -> Option<Reply> needs { Change } {
-    if q.at(2) == "create" && !a.bot_name.is_empty() { return .Some(w.create_suggested(a)) }
     if q.at(2) != "keep" || a.found.is_empty() { return .None }
     let .Some(value) = w.found_keys.get_cloned(a.id) else { return .Some(.Say("Noe restarted and cannot read this key any more. Add it to the vault yourself.")) }
     if a.found.len() < 2 { return .Some(.Say("Secrets need a key. Set NOE_AGE_KEY_FILE to a key made with age-keygen, then restart Noe.")) }

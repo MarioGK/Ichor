@@ -5,50 +5,28 @@
 namespace journey
 
 pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("The first workspace has a project")?
+    b.step("Two workspaces, each with a repository of its own")?
     b.enter(w)?
-    b.open("${w.origin}/p")?
-    b.fill("project.name", "Old harbor")?
-    b.fill("project.url", w.folder)?
-    b.click_for("project.save", .Page("/p/pr_"))?
-    let old = b.where()?
-
-    b.step("Rename the first workspace and make a second one")?
-    b.click_for("side.workspace", .Text("Manage workspaces"))?
-    b.look("workspace-menu")?
-    b.click_for("workspace.manage", .Page("/settings/workspaces"))?
-    b.fill("workspaces.name", "Home port")?
-    b.click_for("workspaces.rename", .Text("Home port"))?
-    b.see("Home port", "side.workspace")?
-    b.see("1 person, 0 Gods, 1 project")?
+    let _ = b.new_workspace(w, "Home port", "${w.folder}/harbor")?
+    let old = first_repository(mut b)?
+    b.open("${w.origin}/settings/workspaces")?
+    b.pick("workspaces.settings", "Home port", .Page("/settings/workspaces/ws_"))?
+    b.see("1 person may come in.")?
     b.see("You are an owner")?
     b.proves("old.workspace.cards")
-    b.click_for("workspaces.new", .Text("Create workspace"))?
-    b.look("workspace-new")?
-    b.click_for("new-workspace.close", .Gone("Create workspace"))?
-    b.click_for("workspaces.new", .Text("Create workspace"))?
-    b.fill("workspace-new.name", " ")?
-    b.click_for("workspace-new.save", .Text("Name is needed."))?
-    b.fill("workspace-new.name", "Lighthouse")?
-    b.click_for("workspace-new.save", .Page("/settings/accounts"))?
-    b.see("Lighthouse", "side.workspace")?
-
+    let _ = b.new_workspace(w, "Lighthouse", "${w.folder}/lamp")?
+    let new = first_repository(mut b)?
     b.proves("old.workspace.rename")
 
-    b.step("The new workspace is empty")?
-    b.gone("Old harbor")?
+    b.step("Nothing of one workspace is in the other")?
     b.open("${w.origin}/p")?
-    b.gone("Old harbor")?
+    b.see("lamp", "#main")?
+    b.gone("harbor", "#main")?
     b.click_for("palette.open", .Text("Find or open"))?
     b.fill("palette.search", "harbor")?
     b.see("Search all messages", "#matches")?
-    b.gone("Old harbor", "#matches")?
+    b.gone("harbor", "#matches a")?
     b.click_for("palette.close", .Gone("Find or open"))?
-    b.fill("project.name", "Lamp room")?
-    b.fill("project.url", w.folder)?
-    b.click_for("project.save", .Page("/p/pr_"))?
-    b.see("Lamp room", "side.project")?
-    let new = b.where()?
 
     b.step("Preferences are separate")?
     b.open("${w.origin}/settings")?
@@ -56,33 +34,34 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.click_for("settings.save", .Text("Settings saved."))?
 
     b.step("Switch, and follow a link into the other workspace")?
-    b.click_for("side.workspace", .Text("Manage workspaces"))?
-    b.pick("workspace.open", "Home port", .Text("What should happen?"))?
-    b.see("Home port", "side.workspace")?
-    b.see("Old harbor", "side.project")?
-    b.gone("Lamp room")?
+    b.pick("side.workspace", "Home port", .Page("/t/th_"))?
+    here_is(mut b, "Home port")?
+    b.open("${w.origin}/p")?
+    b.see("harbor", "#main")?
+    b.gone("lamp", "#main")?
     b.open("${w.origin}/settings")?
     if b.value("settings.hour")? == "5" { fail Fault.Wrong("The tidy hour of one workspace is also the one of the other") }
     b.open(new)?
-    b.see("Lighthouse", "side.workspace")?
+    here_is(mut b, "Lighthouse")?
     b.open(old)?
-    b.see("Home port", "side.workspace")?
+    here_is(mut b, "Home port")?
 
     b.step("Keys open a workspace and the form for a new one, and the next sign-in starts in the last one")?
     unfocus(mut b)?
     b.press("g")?
-    b.press("2")?
-    b.see("Lighthouse", "side.workspace")?
+    b.press("1")?
+    here_is(mut b, "Lighthouse")?
     unfocus(mut b)?
     b.press("g")?
     b.press("c")?
     b.wait_for("the page of workspaces", "location.pathname === '/settings/workspaces'")?
     b.see("Create workspace")?
+    b.pick("side.workspace", "Lighthouse", .Page("/t/th_"))?
     let printed = w.start_link()?
     b.open("about:blank")?
     b.cookie(w.origin, "noe_session", "")?
     b.open(printed[printed.find("http://") ?? 0..].trim())?
-    b.wait_for("a new sign-in starts in the last workspace", "document.querySelector('[data-c=\"side.workspace\"]')?.innerText.includes('Lighthouse')")?
+    b.wait_for("a new sign-in starts in the last workspace", "document.querySelector('#side [data-here] .name')?.textContent === 'Lighthouse'")?
     b.proves("old.access.choose-workspace")
     b.proves("old.workspace.create")
     b.cookie(w.origin, "noe_session", w.cookie)?
@@ -134,19 +113,18 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
 
     b.step("Archive the second workspace and use it again")?
     b.open("${w.origin}/settings/workspaces")?
+    b.pick("workspaces.settings", "Lighthouse", .Page("/settings/workspaces/ws_"))?
     b.click_and_answer("workspaces.archive", true, .Text("Use again"))?
-    b.click_for("side.workspace", .Text("Manage workspaces"))?
-    b.gone("Lighthouse", "#workspace-list")?
-    b.press("Escape")?
+    b.gone("Lighthouse", "#side")?
     b.allow_status(404)
     b.open(new)?
     b.see("in a workspace that you may not enter")?
-    b.step("Restore it and open it from its page")?
+    b.step("Restore it and open it from the menu")?
     b.open("${w.origin}/settings/workspaces")?
     b.click_for("workspaces.restore", .Gone("Use again"))?
     b.look("workspaces")?
-    b.click_for("workspaces.open", .Text("What should happen?"))?
-    b.see("Lighthouse", "side.workspace")?
+    b.pick("side.workspace", "Lighthouse", .Page("/t/th_"))?
+    here_is(mut b, "Lighthouse")?
 
     b.step("Without a provider the first page says so and leads to the setup")?
     b.see("No provider is signed in here, so no model can work yet.", "#composer")?
@@ -155,6 +133,21 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.proves("old.nav.setup-hint")
 
     accounts_steps(mut b, mut w)?
+}
+
+/// The page of the first repository of the open workspace.
+priv fn first_repository(mut b: Browser) -> str needs { Drive } fails { Fault } {
+    let key = b.read("document.querySelector('#side [data-here]').dataset.workspaceKey")?
+    let home = b.read("location.origin")?
+    b.open("$home/settings/workspaces/$key/repositories")?
+    b.click_for("workspace.repository", .Page("/p/pr_"))?
+    let at = b.where()?
+    at.replace("/settings", "")
+}
+
+/// Whether the menu shows this workspace as the one of the open page.
+pub fn here_is(mut b: Browser, name: str) needs { Drive } fails { Fault } {
+    b.wait_for("the open workspace is $name", "document.querySelector('#side [data-here] .name')?.textContent === ${std.json.encode(name)}")?
 }
 
 priv fn accounts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {

@@ -59,7 +59,7 @@ pub fn World.restart_default(w: World, workspace: str, host: str) -> bool {
 }
 
 priv fn World.can_continue(w: World, t: Thread, host: str) -> bool {
-    if t.is_archived() || t.is_asleep() || t.settled || t.state == .Asking || !t.turn.is_empty() || t.hush == .Stopped || !w.open_asks(t.id).is_empty() { return false }
+    if t.is_archived() || t.settled || t.state == .Asking || !t.turn.is_empty() || t.hush == .Stopped || !w.open_asks(t.id).is_empty() { return false }
     if !t.project.is_empty() {
         let .Some(p) = w.projects.find(t.project) else { return false }
         if p.archived { return false }

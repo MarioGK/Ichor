@@ -51,7 +51,7 @@
     }, 12)
   }
 
-  // --- Settling and snoozing without a connection ---
+  // --- Settling without a connection ---
 
   // Each entry is one request that Noe did not get: its address, its fields, and the threads with the mark that they had.
   const KEY = 'noe-outbox'
@@ -64,21 +64,19 @@
     list.length ? localStorage.setItem(KEY, JSON.stringify(list)) : localStorage.removeItem(KEY)
     paint()
   }
-  const rowOf = id => document.getElementById('side-' + id)
-  const markOf = id => rowOf(id)?.dataset.mark ?? ''
-  const WORDS = { settle: 'Settled', snooze: 'Snoozed', open: 'Open again' }
+  // Only the open thread can be put away, and its head has the mark.
+  const headOf = id => location.pathname === '/t/' + id ? byId('head') : null
+  const markOf = id => headOf(id)?.dataset.mark ?? ''
+  const WORDS = { settle: 'Settled', open: 'Open again' }
 
   // Which of these a request is, or nothing. The button of the open thread has an address of its own.
   function waiting(to, options) {
     if ((options?.method ?? '').toUpperCase() !== 'POST') return null
     const url = new URL(to, location.href), fields = new URLSearchParams(options.body?.toString() ?? '')
-    const verb = url.pathname.match(/^\/threads\/(settle|snooze)$/)?.[1], one = url.pathname.match(/^\/t\/([\w-]+)\/settle$/)?.[1]
-    if (one) return rowOf(one)?.dataset.part === 'settled' ? null : { url: '/threads/settle', verb: 'settle', ids: [one], fields: [['thread', one]] }
+    const verb = url.pathname.match(/^\/threads\/(settle)$/)?.[1], one = url.pathname.match(/^\/t\/([\w-]+)\/settle$/)?.[1]
+    if (one) return headOf(one)?.dataset.part === 'settled' ? null : { url: '/threads/settle', verb: 'settle', ids: [one], fields: [['thread', one]] }
     const ids = fields.getAll('thread')
     if (!verb || !ids.length) return null
-    // "In an hour" was meant from now on, and not from the moment when Noe is back.
-    const minutes = +url.searchParams.get('minutes')
-    if (minutes) { url.searchParams.delete('minutes'); url.searchParams.set('until', Date.now() + minutes * 60000) }
     return { url: url.pathname + url.search, verb, ids, fields: [...fields].filter(f => f[0] !== 'here' && f[0] !== 'next') }
   }
   const ask = window.fetch
@@ -102,11 +100,9 @@
     return new Response(note.innerHTML, { headers: { 'content-type': 'text/html', 'datastar-selector': '#toasts', 'datastar-mode': 'append' } })
   }
 
-  // Shows on the rows and in the open thread what still waits.
+  // Shows in the open thread what still waits.
   function paint() {
     const all = new Map(box().flatMap(x => x.ids.map(id => [id, x.verb])))
-    for (const row of document.querySelectorAll('#side-list .side-line[data-pending]')) if (!all.has(row.dataset.thread)) delete row.dataset.pending
-    for (const [id, verb] of all) { const row = rowOf(id); if (row && row.dataset.pending !== verb) row.dataset.pending = verb }
     const open = location.pathname.match(/^\/t\/([\w-]+)$/)?.[1], verb = all.get(open)
     if (verb) noe.note?.({ id: 'outbox', text: `${WORDS[verb]}, and waiting to sync with Noe.`, dismiss: false })
     else noe.unnote?.('outbox')

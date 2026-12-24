@@ -211,8 +211,7 @@ noe.onMain((root, ending) => {
   const defaults = new Map([
     ['settings.hour', '3'], ['settings.zone', 'UTC'], ['settings.model', ''],
     ['reading.announce', ''], ['reading.title', false], ['reading.modifier', false], ['reading.quietTab', false], ['reading.nonotes', false],
-    ['list-ask.delete', true], ['list-ask.unpin', false], ['list-ask.archive', false],
-    ['list-groups.tint', false], ['list-tags.on', false], ['list-tags.tags', ''],
+    ['list-ask.delete', true], ['list-ask.archive', false],
     ['thread-settings.enter', 'wait'], ['thread-settings.days', '7'], ['thread-settings.mode', ''],
     ['thread-settings.gate', ''],
     ['file-settings.autosave', false],

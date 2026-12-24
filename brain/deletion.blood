@@ -117,7 +117,6 @@ pub fn World.delete_thread(mut w: World, id: str, tree: bool) needs { Change } {
     }
     // What it cost stays in the sums of its bot and project until the next start.
     w.threads.drop(id)
-    w.tidy_group(t.stand.group)
     if !t.bot.is_empty() {
         w.touch("bot:${t.bot}")
         w.touch("bot-agents:${t.bot}")

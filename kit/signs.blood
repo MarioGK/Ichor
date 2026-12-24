@@ -9,6 +9,10 @@ namespace kit
 pub fn sign_of(name: str) -> str {
     match name {
         "New thread" | "Threads" | "Conversations" | "Beside" => "chat/blue"
+        "God" => "spark/pink"
+        "Leaders" | "Leader" => "users/violet"
+        "Workspace" => "layers/teal"
+        "Repositories" => "folder/teal"
         "Side list" | "What a row shows" => "list/blue"
         "Archive" | "Nothing is archived" => "archive/slate"
         "Groups" => "layers/teal"

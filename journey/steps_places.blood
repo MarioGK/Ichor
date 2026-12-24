@@ -133,23 +133,21 @@ priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails 
         b.press(go.0)?
         at_page(mut b, go.1)?
     }
-    b.fill("workspace-new.name", "Dry dock")?
-    b.click_for("workspace-new.save", .Page("/settings/accounts"))?
-    b.see("Dry dock", "side.workspace")?
+    let _ = b.new_workspace(w, "Dry dock")?
     b.open("${w.origin}/t")?
     b.press("g")?
-    b.press("1")?
-    b.see("Main", "side.workspace")?
+    b.press("2")?
+    here_is(mut b, "Main")?
     unfocus(mut b)?
     b.press("g")?
-    b.press("2")?
-    b.see("Dry dock", "side.workspace")?
+    b.press("1")?
+    here_is(mut b, "Dry dock")?
     unfocus(mut b)?
     b.press("Control+k")?
     b.fill("palette.search", "switch the workspace")?
     b.press("Enter")?
     b.pick("palette.workspace", "Main", .Any)?
-    b.see("Main", "side.workspace")?
+    here_is(mut b, "Main")?
     b.proves("old.nav.chords")
 
     b.step("The shortcuts for places and work")?
@@ -217,7 +215,7 @@ priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails 
     at_page(mut b, "/settings/workspaces")?
     take_action(mut b, "Switch the workspace")?
     b.pick("palette.workspace", "Dry dock", .Any)?
-    b.see("Dry dock", "side.workspace")?
+    here_is(mut b, "Dry dock")?
     b.proves("old.nav.palette-actions")
     b.proves("old.nav.palette")
 }

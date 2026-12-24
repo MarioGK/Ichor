@@ -69,7 +69,7 @@ priv fn World.ops_welcome(w: World, mut h: http.HtmlBuf, workspace: str) needs {
     ]
     let ready: u64 = 0
     for check in checks { if check.1 { ready += 1 } }
-    kit.card(mut h, "Welcome to Noe", "$ready of 6 ready. GitHub and Agent 37 are optional.")
+    kit.card(mut h, "Welcome to Ichor", "$ready of 6 ready. GitHub and Agent 37 are optional.")
     kit.elem(mut h, "progress", [("max", "6"), ("value", "$ready"), ("aria-label", "Setup progress")], "")
     for c in checks {
         kit.div(mut h, "line")

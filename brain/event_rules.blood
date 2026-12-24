@@ -360,7 +360,7 @@ pub fn World.rule_then(w: World, r: Rule) -> str {
 @kit.Args(tool: "create_rule", about: "Makes a rule: when an event such as a GitHub issue, a failed check or a webhook arrives, Noe writes to you, starts one of your routines or starts a mission. Nothing runs until then. Only people of the repository can start it.")
 pub struct CreateRule {
     @kit.Args(about: "A short name", required: true) pub name: str = "",
-    @kit.Args(about: "What has to happen", choices: "issue.opened|issue.labeled|issue.closed|comment.written|pull_request.opened|pull_request.updated|pull_request.labeled|pull_request.merged|pull_request.closed|review.given|push|workflow.finished|check.finished|webhook|thread.done|thread.asks|thread.answered|thread.pull|mission.started|mission.asks|mission.ended", required: true) pub event: str = "",
+    @kit.Args(about: "What has to happen", choices: "issue.opened|issue.labeled|issue.closed|comment.written|pull_request.opened|pull_request.updated|pull_request.labeled|pull_request.merged|pull_request.closed|review.given|push|workflow.finished|check.finished|webhook|thread.done|thread.asks|thread.answered|mission.started|mission.asks|mission.ended", required: true) pub event: str = "",
     @kit.Args(about: "What to do with the event. You do not remember this conversation then, so say all of it.") pub instructions: str = "",
     @kit.Args(about: "What it starts: a message to you, a mission that you lead, one of your routines, or only wake what waits for the rule", choices: "message|mission|routine|wake") pub start: str = "",
     @kit.Args(about: "Id of the routine, when it starts one") pub routine: str = "",

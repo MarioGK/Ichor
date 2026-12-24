@@ -558,7 +558,7 @@ pub fn make_hook_secret(mut sent: Vec<(str, str)>) needs { std.sys.Random } {
 // --- In words ---
 
 /// What a rule can start on, with its words.
-pub const EVENT_NAMES: [(str, str); 21] = [
+pub const EVENT_NAMES: [(str, str); 20] = [
     ("issue.opened", "Issue opened"), ("issue.labeled", "Issue labeled"), ("issue.closed", "Issue closed"),
     ("comment.written", "Comment written"), ("pull_request.opened", "Pull request opened"),
     ("pull_request.updated", "Pull request updated"), ("pull_request.labeled", "Pull request labeled"),
@@ -567,7 +567,6 @@ pub const EVENT_NAMES: [(str, str); 21] = [
     ("check.finished", "Check finished"), ("webhook", "Any other webhook"),
     // These happen inside of Noe.
     ("thread.done", "A thread is done"), ("thread.asks", "A thread asks somebody"), ("thread.answered", "A question of a thread was answered"),
-    ("thread.pull", "A watched pull request has news for its thread"),
     ("mission.started", "A mission begins"), ("mission.asks", "A mission needs somebody"), ("mission.ended", "A mission ended or was paused"),
 ]
 

@@ -140,3 +140,27 @@ pub fn World.schedule_idle(mut w: World, at: u64) needs { Change } {
         let _ = w.start_routine(id, "idle", "")
     }
 }
+
+/// Milliseconds for a day (counted from 1970) and a minute of that day on a clock in this zone.
+pub fn World.at_clock(w: World, zone: str, day: i64, minute: u64) -> u64 {
+    let local = day * 86_400 + (minute * 60).to_i64()
+    let offset: i32 = match w.zones.get_view(zone) {
+        .Some(tz) => match tz.resolve_local(local) {
+            .Unique(z) => z.offset_secs
+            .Ambiguous { earlier, .. } => earlier.offset_secs
+            .Gap { before, .. } => before.offset_secs
+        }
+        .None => 0
+    }
+    let at = local - offset.to_i64()
+    if at < 0 { 0 } else { at.to_u64() * 1000 }
+}
+
+/// "18:30" as minutes of the day.
+pub fn clock_minutes(text: str) -> Option<u64> {
+    let parts = text.split(":")
+    if parts.len() < 2 { return .None }
+    let hour = (try std.num.parse_u64(parts[0])).ok()?
+    let minute = (try std.num.parse_u64(parts[1])).ok()?
+    if hour > 23 || minute > 59 { .None } else { .Some(hour * 60 + minute) }
+}

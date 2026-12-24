@@ -100,18 +100,6 @@ html[data-motion="less"] * { animation: none !important; transition: none !impor
 .palette-theme { display: flex; align-items: center; gap: 6px; }
 .theme-circle { width: 26px; height: 26px; flex: none; padding: 0; border-radius: 50%; cursor: pointer; border: 1px solid var(--p-line-strong); background: radial-gradient(circle, var(--p-accent) 0 34%, var(--p-bg) 38%); }
 
-/* Lists that somebody arranges */
-.arrange { display: grid; gap: 4px; }
-.arrange + .arrange, .arrange + details { margin-top: 8px; }
-.arrange > small { color: var(--muted); font-size: 12.5px; }
-.arrange h4 { margin: 8px 0 0; font-size: 12px; font-weight: 500; color: var(--muted); }
-.arrange ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; min-height: 12px; }
-.arrange ul:empty { border: 1px dashed var(--line-strong); border-radius: 8px; min-height: 38px; }
-.arrange li { flex-wrap: nowrap; border: 1px solid var(--line); border-radius: 8px; padding: 2px 4px 2px 12px; background: var(--bg); cursor: grab; font-size: 13.5px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-.arrange li[data-dragged] { opacity: .5; }
-.move-up svg { transform: rotate(90deg); }
-.move-down svg { transform: rotate(-90deg); }
-
 .side-list { display: flex; flex-direction: column; }
 .side-list > * { flex: none; }
 

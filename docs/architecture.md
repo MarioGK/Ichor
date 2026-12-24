@@ -317,15 +317,17 @@ on disk contain no token. SSH uses the worker’s own key.
 
 ## Organizing threads
 
-`Thread.stand` (`brain/organize.blood`) says where a thread is in the lists: pinned, asleep, settled, archived, its group and its tags.
+`Thread.stand` (`brain/organize.blood`) says whether a thread is settled or archived, and since when. Fields for pins, places, snoozing, groups and tags stay there for older threads, and nothing reads them.
 `World.take_step` is the only way to change that. Menus, keys, swipes, tools of models and the clock all use it, so the same rules hold
 everywhere, and the last change can be undone for a minute.
 
 | File | What is in it |
 |---|---|
-| `brain/side.blood`, `brain/side_row.blood`, `web/side.js` | The list on the left, one for each browser: sections, folders, groups, and what a row shows |
-| `brain/organize_menu.blood` | The menu of a thread and of several chosen ones |
-| `brain/snooze.blood`, `brain/groups.blood`, `brain/deletion.blood` | Snoozing with own times, groups, and deleting for good with the worktree |
+| `brain/front.blood`, `brain/side.blood`, `web/side.js` | The menu, one for each browser: the workspaces, the rooms, search and Settings |
+| `brain/workspace_page.blood` | Making a workspace with its repositories and its God, and its settings |
+| `brain/thread_card.blood`, `brain/thread_settings.blood` | The card beside a link to a thread; what asks first, and the archive |
+| `brain/organize_menu.blood` | The menu of a thread |
+| `brain/deletion.blood` | Deleting for good with the worktree |
 | `brain/details.blood` | The tab Details. Each person chooses its parts and their order |
 | `brain/milestones.blood` | What happens in threads and missions, as events for rules |
 | `brain/pressure.blood`, `agent/pressure.blood` | The sign of a server without strength, and which threads use it. `NOE_PRESSURE` is the percentage from which it shows, 90 as usual |

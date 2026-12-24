@@ -9,7 +9,7 @@ pub fn World.tool_can_steer(w: World, by: Caller, other: Turn, t: Thread) -> boo
 }
 
 pub fn World.tool_question(w: World, a: Ask) -> bool {
-    if !a.kind.is_empty() || !a.secret.is_empty() || !a.bot_name.is_empty() || !a.found.is_empty() || !a.fields.is_empty() { return false }
+    if !a.kind.is_empty() || !a.secret.is_empty() || !a.found.is_empty() || !a.fields.is_empty() { return false }
     if a.request is .Some(r) { return r.kind == .Question }
     for c in w.connections.rows.values() { if c.ask == a.id { return false } }
     for s in w.skills.rows.values() { if s.ask == a.id { return false } }
@@ -37,16 +37,13 @@ pub fn World.thread_tool_summary(w: World, t: Thread) -> str {
     let s = "${link_to(t)}: ${state_as_text(t)}, ${model_key(t.provider, t.model)}, effort ${if t.effort.is_empty() { "default" } else { t.effort.clone() }}"
     if w.selected_profile(t) is .Some(a) { s.push(", account ${a.label()} (${t.provider.name()}@${a.id}/${t.model})") }
     if !t.turn.is_empty() { s.push(", turn ${t.turn}") }
-    if t.is_pinned() { s.push(", pinned") }
     if t.unread { s.push(", unread") }
     if t.settled { s.push(", settled") }
     if t.is_archived() { s.push(", archived") }
-    if t.is_asleep() { s.push(", snoozed until ${t.stand.until}") }
     if !t.queue.is_empty() { s.push(", ${t.queue.len()} messages wait") }
     if !w.open_asks(t.id).is_empty() { s.push(", waits for input") }
     if w.is_child(t.id) { s.push(", subagent of ${t.parent}") }
     if w.is_helper(t.id) { s.push(" (read only)") }
-    if w.thread_groups.find(t.stand.group) is .Some(g) { s.push(", group ${g.name} (${g.id}, ${g.sign})") }
     if w.projects.find(t.project) is .Some(p) { s.push(", ${p.name} ${t.branch}") }
     s
 }
@@ -56,18 +53,16 @@ pub fn World.thread_tool_summary(w: World, t: Thread) -> str {
 pub struct SendToUser { @kit.Args(required: true, about: "Up to 4000 characters") pub message: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "organize_thread", about: "Change where a conversation appears. This thread settles or archives after a successful turn with no messages waiting.")
+@kit.Args(tool: "organize_thread", about: "Settle, archive or mark a conversation. This thread settles or archives after a successful turn with no messages waiting.")
 pub struct OrganizeThread {
     @kit.Args(about: "Defaults to this thread") pub thread: str = "",
-    @kit.Args(required: true, choices: "pin|unpin|snooze|wake|settle|reopen|archive|restore|unread|read") pub action: str = "",
-    @kit.Args(about: "Wake at this Unix time in milliseconds. Omit to snooze indefinitely.") pub until: u64 = 0,
+    @kit.Args(required: true, choices: "settle|reopen|archive|restore|unread|read") pub action: str = "",
 }
 
 pub fn World.thread_tool_entries(w: World, by: Caller) -> Vec<str> {
     let out: Vec<str> = [SendToUser.entry()]
     if !by.thread.room.is_empty() { return out }
     out.push(OrganizeThread.entry())
-    if w.groups_on(by.thread.workspace) { out.push(GroupThread.entry()) }
     if by.thread.bot.is_empty() || !by.thread.agent.is_empty() { out.push(SearchThreads.entry()) }
     out
 }
@@ -76,7 +71,6 @@ pub fn World.thread_tool(mut w: World, by: Caller, name: str, args: str) -> Opti
     .Some(match name {
         "send_to_user" => match read_args<SendToUser>(args) { .Ok(a) => w.send_to_user(by, a), .Err(e) => .Err(e.clone()) }
         "organize_thread" => match read_args<OrganizeThread>(args) { .Ok(a) => w.organize_thread(by, a), .Err(e) => .Err(e.clone()) }
-        "group_thread" => match read_args<GroupThread>(args) { .Ok(a) => w.use_group_thread(by, a), .Err(e) => .Err(e.clone()) }
         "search_threads" if by.thread.bot.is_empty() || !by.thread.agent.is_empty() => match read_args<SearchThreads>(args) { .Ok(a) => w.search_workspace_threads(by, a), .Err(e) => .Err(e.clone()) }
         _ => return .None
     })
@@ -101,8 +95,7 @@ pub fn too_many_chars(text: str, maximum: u64) -> bool {
 priv fn World.organize_thread(mut w: World, by: Caller, a: OrganizeThread) -> Result<str, str> needs { Change } {
     let t = if a.thread.is_empty() { by.thread.clone() } else { w.peer(by, a.thread)? }
     let verb = match a.action { "reopen" => "open", "restore" => "unarchive", _ => a.action.clone() }
-    let .Some(step) = step_named(verb, a.until) else { return .Err("Unknown action.") }
-    if verb == "snooze" && a.until != 0 && a.until <= now() { return .Err("The wake time must be in the future.") }
+    let .Some(step) = step_named(verb) else { return .Err("Unknown action.") }
     if t.id == by.thread.id && (verb == "settle" || verb == "archive") {
         if w.busy_children(t.id) > 0 || !w.open_asks(t.id).is_empty() { return .Err("Finish the subagents and questions first.") }
         let _ = w.threads.edit(t.id, { mut x => x.stand.later = verb.clone() })
@@ -124,7 +117,7 @@ priv fn World.search_workspace_threads(w: World, by: Caller, a: SearchThreads) -
     let out = ""
     if a.author.is_empty() {
         for t in w.threads.rows.values() {
-            if t.workspace != by.thread.workspace || !w.is_findable("", t) || !w.is_listed(t) || t.updated < since || (!s.project.is_empty() && s.project != t.project) || !fits_state(t, s.state) || !plain_text(t.branch).contains(plain_text(a.branch)) { continue }
+            if t.workspace != by.thread.workspace || t.is_archived() || !w.is_listed(t) || t.updated < since || (!s.project.is_empty() && s.project != t.project) || !fits_state(t, s.state) || !plain_text(t.branch).contains(plain_text(a.branch)) { continue }
             let hit = w.thread_meta_match(t, want)
             if hit.0 > 0 && hit.1 != "title" { out.push("- ${link_to(t)} ${hit.1}\n") }
             if out.len() > 6000 { break }

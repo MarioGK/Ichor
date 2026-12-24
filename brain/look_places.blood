@@ -1,35 +1,5 @@
-/// What the menu shows, and in which order. Rows of threads are in `side_row.blood`. The brain draws all of it
-/// for everybody, with a name on each piece, and the style of a person leaves out what they do not want.
-///
-/// Whoever draws a piece gives it its name: `data-entry` for a part of the menu. A new piece needs a line here.
+/// The branch of a thread below its composer.
 namespace brain
-
-/// Parts of the menu. All stay reachable with the palette.
-pub fn menu_entries() -> Vec<(str, str)> {
-    [("questions", "Questions"), ("activity", "Activity"), ("bots", "Bots"), ("rooms", "Rooms"), ("projects", "Projects"), ("threads", "Threads")]
-}
-
-/// The names in `chosen` that exist, and then all that it does not name, in their usual order.
-pub fn in_order(chosen: str, all: Vec<(str, str)>) -> Vec<(str, str)> {
-    let out: Vec<(str, str)> = []
-    for name in chosen.split(",") { for a in all { if a.0 == name && !out.any({ o => o.0 == name }) { out.push(a.clone()) } } }
-    for a in all { if !out.any({ o => o.0 == a.0 }) { out.push(a.clone()) } }
-    out
-}
-
-priv fn look_places(values: Map<str, str>) -> str {
-    let out = ""
-    for name in look_get(values, "look.menu.off").split(",") { if menu_entries().any({ e => e.0 == name }) { out.push(".side [data-entry=\"$name\"]{display:none}") } }
-    let order = look_get(values, "look.menu.order")
-    if !order.is_empty() {
-        let n: u64 = 1
-        for e in in_order(order, menu_entries()) {
-            out.push(".side [data-entry=\"${e.0}\"]{order:$n}")
-            n += 1
-        }
-    }
-    out
-}
 
 /// Where a thread works, below its composer: the mode and the branch, which leads to everything about it. Only people who
 /// want that see it after the first message, see `look.branch`. Before the first message the composer asks for them.

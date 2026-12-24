@@ -216,7 +216,7 @@ pub struct Thread {
     pub turn: str = "",
     pub queue: Vec<Waiting> = [],
     pub settled: bool = false,
-    /// Where it stands in the lists: pinned, snoozed, archived, its group and its place. See `organize.blood`.
+    /// Whether it is settled or archived, and since when. See `organize.blood`.
     pub stand: Stand = Stand {},
     pub unread: bool = false,
     /// The waiting message that starts as soon as the running turn has stopped.

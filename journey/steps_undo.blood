@@ -605,7 +605,7 @@ pub fn undo_look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 
 // --- Threads ---
 
-/// Undo for settling, snoozing, unpinning, archiving and discarding, and both of the first without a connection. No model.
+/// Undo for settling and archiving, and settling without a connection. No model.
 pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Six threads")?
     let at = brain.now()
@@ -618,7 +618,8 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     w.write_threads(list)?
     w.start_brain()?
     b.enter(w)?
-    b.see("Box tree", "side.thread")?
+    b.open("${w.origin}/t")?
+    b.see("Box tree", "threads.open")?
 
     let toast = try undo_toast_steps(mut b, w)
     b.end_feature(move toast)
@@ -628,112 +629,53 @@ pub fn undo_threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
 
 priv fn undo_toast_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Settle, and undo it with the button for five seconds")?
-    b.pick("side.thread", "Oak tree", .Page("/t/th_tree_oak"))?
+    b.open("${w.origin}/t/th_tree_oak")?
     b.click_for("thread.menu", .Text("Settle"))?
     undo_settle(mut b)?
     undo_same("how long Undo stays", b.read("getComputedStyle(document.querySelector('.toast.offer')).animationDelay")?, "5s")?
     b.wait_for("Undo stays while focused", "(e => { e.focus(); return getComputedStyle(e.closest('.toast')).animationPlayState === 'paused' })(document.querySelector('[data-c=\"toast.undo\"]'))")?
     b.look("undo-toast")?
     undo_undo(mut b)?
-    undo_place(mut b, "Oak", "active")?
+    thread_stands(mut b, "th_tree_oak", "active")?
 
-    b.step("Pins come back to their places, and a snoozed thread to its time")?
-    for name in ["Oak", "Elm", "Ash"] {
-        row_button(mut b, "$name tree", "side.pin", .Sends("/threads/pin"))?
-        undo_place(mut b, name, "pinned")?
-    }
-    b.wait_for("three pinned threads, the newest first", "$UNDO_PINNED === 'Ash tree|Elm tree|Oak tree'")?
-    row_button(mut b, "Elm tree", "side.pin", .Text("Unpinned."))?
-    b.wait_for("one pin less", "$UNDO_PINNED === 'Ash tree|Oak tree'")?
-    // The key does the same as the button.
+    b.step("Archive a thread, and undo it with the key")?
+    from_menu(mut b, w, "th_tree_yew", "thread.archive", .Text("Archived."))?
     b.wait_for("nothing has the focus", "(document.activeElement.blur(), true)")?
     b.press("Control+z")?
-    b.wait_for("the pin is back between the others", "$UNDO_PINNED === 'Ash tree|Elm tree|Oak tree'")?
-    b.right_click("side.thread", "Fir tree")?
-    b.click_for("thread.snooze", .Text("Until you wake it"))?
-    b.pick("snooze.at", "In 1 hour", .Text("Snoozed until"))?
-    b.gone("Fir tree", "side.thread")?
-    undo_undo(mut b)?
-    b.see("Fir tree", "side.thread")?
-    // Snoozed for three hours, then settled: undo brings the three hours back.
-    b.right_click("side.thread", "Fir tree")?
-    b.click_for("thread.snooze", .Text("Until you wake it"))?
-    b.pick("snooze.at", "In 3 hours", .Text("Snoozed until"))?
-    let until = "0"
-    let end = ticks() + b.patience_ms
-    // The database gets it a moment later.
-    while until == "0" { if ticks() > end { fail Fault.Wrong("the time to wake was not kept") }; nap(200); until = undo_stand(w, "fir", "until")? }
-    b.open("${w.origin}/t/th_tree_fir")?
-    b.click_for("thread.menu", .Text("Settle"))?
-    undo_settle(mut b)?
-    undo_undo(mut b)?
-    end = ticks() + b.patience_ms
-    while undo_stand(w, "fir", "until")? != until { if ticks() > end { fail Fault.Wrong("the time to wake is not $until again") }; nap(200) }
-
-    b.step("Archive several at once, discard a draft, and undo both")?
-    b.open("${w.origin}/t/th_tree_oak")?
-    b.read("(document.querySelectorAll('#side-list .side-line[data-part=active] a.row').forEach(a => a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }))), '')")?
-    b.right_click("side.thread", "Yew tree")?
-    b.click_for("threads.archive", .Text("Archived: "))?
-    b.gone("Yew tree", "side.thread")?
-    b.gone("Box tree", "side.thread")?
-    undo_undo(mut b)?
-    b.see("Yew tree", "side.thread")?
-    b.see("Box tree", "side.thread")?
-    b.open(w.origin)?
-    b.fill("composer.text", "A plan for the hedge")?
+    b.see("Undone.")?
+    thread_stands(mut b, "th_tree_yew", "active")?
     b.open("${w.origin}/t/th_tree_yew")?
-    b.see("A plan for the hedge", "side.draft")?
-    b.wait_for("there is one draft and nothing else", "document.querySelectorAll('[data-c=\"side.draft\"]').length === 1")?
-    // The button shows when the row has the pointer or the focus.
-    b.wait_for("the row has the focus", "(document.querySelector('[data-c=\"side.draft\"]').focus(), document.querySelector('[data-c=\"side.drop-draft\"]').checkVisibility())")?
-    b.click_for("side.drop-draft", .Text("Draft discarded."))?
-    b.click_for("toast.undo", .Gone("Draft discarded."))?
-    b.see("A plan for the hedge", "side.draft")?
+    b.gone("It takes no messages.", "#stand")?
     b.proves("t3.threads.undo.toast")
 }
 
 priv fn undo_offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Without a connection both wait in the browser, and Noe gets them when it is back")?
+    b.step("Without a connection it waits in the browser, and the brain gets it when it is back")?
     let at = brain.now()
-    b.open("about:blank")?
-    w.stop_brain()?
-    w.write_threads([brain.Thread { id: "th_tree_yew", title: "Yew tree", named: true, created: at, updated: at },
-        brain.Thread { id: "th_tree_box", title: "Box tree", named: true, created: at, updated: at },
-        brain.Thread { id: "th_tree_ash", title: "Ash tree", named: true, created: at, updated: at }])?
-    w.start_brain()?
-    b.open("${w.origin}/t/th_tree_yew")?
-    b.right_click("side.thread", "Box tree")?
-    b.click_for("thread.snooze", .Text("Until you wake it"))?
+    b.open("${w.origin}/t/th_tree_box")?
     b.expect_offline(true)
     w.stop_brain()?
-    b.pick("snooze.at", "In 1 hour", .Text("Snoozed. Waiting to sync with Noe."))?
     b.click_for("thread.menu", .Text("Settle"))?
-    b.click_for("thread.settle", .Text("Settled. Waiting to sync with Noe."))?
-    b.see("Settled, and waiting to sync with Noe.", "#composer-notes")?
-    b.wait_for("both rows say so", "[...document.querySelectorAll('#side-list [data-pending]')].map(e => e.id).sort().join() === 'side-th_tree_box,side-th_tree_yew'")?
-    b.wait_for("the Pending label stays outside the truncated title", "[...document.querySelectorAll('#side-list [data-pending] > .row')].filter(e => getComputedStyle(e, '::after').content.includes('Pending')).length === 2")?
+    b.click_for("thread.settle", .Text("Settled. Waiting to sync with"))?
+    b.see("Settled, and waiting to sync with", "#composer-notes")?
     b.look("undo-offline")?
-    b.wait_for("the device keeps it", "JSON.parse(localStorage.getItem('noe-outbox')).length === 2")?
+    b.wait_for("the device keeps it", "JSON.parse(localStorage.getItem('noe-outbox')).length === 1")?
     w.start_brain()?
-    b.wait_for("nothing waits any more", "!document.querySelector('#side-list [data-pending]') && !localStorage.getItem('noe-outbox')")?
+    b.wait_for("nothing waits any more", "!localStorage.getItem('noe-outbox')")?
     b.expect_offline(false)
-    b.pick("side.fold", "Settled", .Text("Yew tree"))?
-    undo_place(mut b, "Yew", "settled")?
-    let end = ticks() + b.patience_ms
-    while undo_stand(w, "box", "asleep")? == "0" { if ticks() > end { fail Fault.Wrong("The snoozed thread is not asleep") }; nap(200) }
+    thread_stands(mut b, "th_tree_box", "settled")?
 
     b.step("What changed meanwhile wins over what waited")?
     b.open("${w.origin}/t/th_tree_ash")?
     b.expect_offline(true)
     w.stop_brain()?
     b.click_for("thread.menu", .Text("Settle"))?
-    b.click_for("thread.settle", .Text("Waiting to sync with Noe."))?
-    w.write_threads([brain.Thread { id: "th_tree_ash", title: "Ash tree", named: true, created: at, updated: brain.now(), stand: brain.Stand { pinned: at } }])?
+    b.click_for("thread.settle", .Text("Waiting to sync with"))?
+    w.write_threads([brain.Thread { id: "th_tree_ash", title: "Ash tree", named: true, created: at, updated: brain.now() }])?
     w.start_brain()?
     b.see("\"Ash tree\" changed meanwhile, so it stays as it is now.")?
     b.expect_offline(false)
-    undo_place(mut b, "Ash", "pinned")?
+    thread_stands(mut b, "th_tree_ash", "active")?
     b.proves("t3.threads.undo.offline")
 }
 
@@ -746,25 +688,6 @@ priv fn undo_undo(mut b: Browser) needs { Drive } fails { Fault } {
 priv fn undo_settle(mut b: Browser) needs { Drive } fails { Fault } {
     b.wait_for("no old message is there", "(document.querySelector('#toasts').replaceChildren(), true)")?
     b.click_for("thread.settle", .Text("Settled."))?
-}
-
-priv const UNDO_PINNED: str = "[...document.querySelectorAll('#side [data-part=pinned] .side-line[data-thread]')].map(e => e.querySelector('.name').textContent).join('|')"
-
-priv fn undo_place(mut b: Browser, name: str, part: str) needs { Drive } fails { Fault } {
-    b.wait_for("$name is $part", "document.querySelector('#side-th_tree_${std.text.lower(name)}')?.dataset.part === '$part'")?
-}
-
-/// A number of `Thread.stand` as the database has it.
-priv fn undo_stand(w: World, name: str, field: str) -> str needs { Drive } fails { Fault } {
-    for d in w.documents("threads")? {
-        if !d.contains("\"th_tree_$name\"") { continue }
-        let at = d.find("\"$field\":") ?? return "0"
-        let rest = d[at + field.len() + 3..d.len()].clone()
-        let end: u64 = 0
-        while end < rest.len() && rest.byte(end) >= '0' && rest.byte(end) <= '9' { end += 1 }
-        return rest[0..end].clone()
-    }
-    "0"
 }
 
 // --- Comments ---

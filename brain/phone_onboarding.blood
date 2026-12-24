@@ -9,7 +9,7 @@ pub fn World.draw_empty_machine(w: World) -> http.SafeHtml needs { std.sys.Clock
     let any_online = w.hosts.rows.values().any({ x => w.online(x.id) })
     if !any_online {
         let cmd = w.install_command("--for 'your@email.example'")
-        kit.card(mut h, "Your agents run on your computer", "Replace your@email.example with your Noe email and run this on the computer you want to connect. Compare the code in Settings, Servers.")
+        kit.card(mut h, "Your agents run on your computer", "Replace your@email.example with your email and run this on the computer you want to connect. Compare the code in Settings, Servers.")
         kit.div(mut h, "line small")
         kit.dot(mut h, .Wait, "Waiting")
         kit.elem(mut h, "span", [("class", "muted grow")], "Waiting for a computer to connect…")

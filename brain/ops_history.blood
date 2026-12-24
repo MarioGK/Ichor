@@ -55,7 +55,6 @@ pub fn World.import_history(mut w: World, q: Req) -> Reply needs { Change } {
         let _ = w.threads.edit(id, { mut row =>
             row.created = std.num.min(old.created, at)
             row.updated = std.num.min(old.updated, at)
-            row.stand.woke = at
         })
         w.touch("side")
     }

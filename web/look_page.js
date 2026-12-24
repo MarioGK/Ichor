@@ -1,5 +1,5 @@
 // What the look needs in the page besides colors: times in the zone of the browser, the width of the
-// right panel, and lists that somebody arranges.
+// right panel.
 {
 const root = document.documentElement
 const byId = id => document.getElementById(id)
@@ -67,72 +67,4 @@ function panelNow() {
 }
 addEventListener('noe-page', panelNow)
 if (before) slide.last = byId('panel').offsetWidth || 400
-
-// --- Lists that somebody arranges ---
-
-const post = (name, value) => noe.look.ask('set', { name, value }).then(noe.look.apply)
-function save(box) {
-  const name = box.dataset.arrange
-  if (box.classList.contains('lines')) {
-    const lines = [...box.querySelectorAll('ul')].slice(0, 3).map(ul => [...ul.children].map(li => li.dataset.name).join(','))
-    return post(name, lines.join('|'))
-  }
-  const items = [...box.querySelectorAll('li')]
-  const off = items.filter(li => !li.querySelector('input').checked).map(li => li.dataset.name)
-  // Nothing hidden is a choice too, where some are hidden usually.
-  post(name + '.off', off.join(',') || 'none').then(() => post(name + '.order', items.map(li => li.dataset.name).join(',')))
-}
-document.addEventListener('change', e => { const box = e.target.closest?.('[data-arrange]'); if (box) save(box) })
-document.addEventListener('click', e => {
-  const button = e.target.closest?.('[data-arrange] li [data-move]')
-  if (!button) return
-  const li = button.closest('li')
-  // The arrows of other lists are not for this one.
-  if (!li?.closest('[data-arrange]')) return
-  const up = button.dataset.move === 'up', lists = [...li.closest('[data-arrange]').querySelectorAll('ul')], at = lists.indexOf(li.parentElement)
-  const beside = up ? li.previousElementSibling : li.nextElementSibling
-  if (beside) beside[up ? 'before' : 'after'](li)
-  else if (up && at > 0) lists[at - 1].append(li)
-  else if (!up && at < lists.length - 1) lists[at + 1].prepend(li)
-  else return
-  button.focus()
-  save(li.closest('[data-arrange]'))
-})
-// A mouse takes a piece along at once. A finger rests on it for a moment first, because it can also want to scroll.
-let held
-document.addEventListener('pointerdown', e => {
-  const li = e.target.closest?.('[data-arrange] li')
-  if (!li || e.button || e.target.closest('button, input')) return
-  held = { li, id: e.pointerId, y: e.clientY, on: false }
-  if (e.pointerType === 'mouse') e.preventDefault()
-  else held.timer = setTimeout(take, 350)
-})
-function take() {
-  held.on = true
-  held.li.dataset.dragged = ''
-}
-function letGo(e) {
-  if (!held || e.pointerId !== held.id) return
-  clearTimeout(held.timer)
-  delete held.li.dataset.dragged
-  if (held.on && e.type === 'pointerup') save(held.li.closest('[data-arrange]'))
-  held = null
-}
-document.addEventListener('pointermove', e => {
-  if (!held || e.pointerId !== held.id) return
-  if (!held.on) {
-    if (Math.abs(e.clientY - held.y) < 5) return
-    if (e.pointerType !== 'mouse') return letGo(e)
-    take()
-  }
-  for (const list of held.li.closest('[data-arrange]').querySelectorAll('ul')) {
-    const box = list.getBoundingClientRect()
-    if (e.clientY < box.top || e.clientY > box.bottom) continue
-    const after = [...list.children].filter(li => li !== held.li).find(li => { const r = li.getBoundingClientRect(); return e.clientY < r.top + r.height / 2 })
-    if (after ? held.li.nextElementSibling !== after || held.li.parentElement !== list : list.lastElementChild !== held.li) after ? after.before(held.li) : list.append(held.li)
-  }
-})
-for (const name of ['pointerup', 'pointercancel']) document.addEventListener(name, letGo)
-document.addEventListener('touchmove', e => { if (held?.on) e.preventDefault() }, { passive: false })
-document.addEventListener('contextmenu', e => { if (held && e.target.closest?.('[data-arrange]')) e.preventDefault() })
 }

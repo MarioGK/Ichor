@@ -183,15 +183,6 @@ pub fn World.host_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock }
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Servers")
     h.safe(w.draw_host(x.id))
-    kit.card(mut h, "On this device", "")
-    kit.open(mut h, "label", [("class", "field switch")])
-    kit.elem(mut h, "span", [("class", "label")], "Show its threads here")
-    let lever: Vec<(str, str)> = [("type", "checkbox"), ("data-c", "host.here"), ("data-on:change", "@post('/side/host/${x.id}')")]
-    if !w.side_view(q.workspace, q.session).hosts.contains(x.id) { lever.push(("checked", "")) }
-    kit.open(mut h, "input", lever)
-    kit.elem(mut h, "small", [], "Off hides them in this browser only. The server goes on working.")
-    kit.close(mut h, "label")
-    kit.end(mut h)
     if q.can("diagnostics.read") && w.in_all(q.user) {
         kit.card(mut h, "Manage this server", "Check a provider, update it or review how this installation is shared.")
         kit.div(mut h, "line")

@@ -181,10 +181,6 @@ pub fn split_part(text: str) -> (str, str) {
 }
 
 pub fn World.bot_act(mut w: World, q: Req) -> Reply needs { Change } {
-    if q.at(1) == "new" {
-        let form = try { BotForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "bot-new", message } }
-        return match w.create_bot(q.workspace, form) { .Ok(thread) => .Go("/t/$thread"), .Err(message) => .Wrong { form: "bot-new", message: message.clone() } }
-    }
     let id = q.at(1)
     let .Some(b) = w.bots.rows.get_cloned(id) else { return .Missing }
     match q.at(2) {

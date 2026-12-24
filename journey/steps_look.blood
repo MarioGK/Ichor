@@ -51,9 +51,6 @@ pub fn look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let done9 = try look_agent_steps(mut b, w)
     b.end_feature(move done9)
     look_again(mut b, w)?
-    b.feature("The list on the left")
-    let done10 = try look_side_steps(mut b, mut w)
-    b.end_feature(move done10)
     look_again(mut b, w)?
     b.feature("Other people and other browsers")
     let done11 = try look_people_steps(mut b, mut w)
@@ -451,24 +448,6 @@ priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.choose("look.density", "Comfortable")?
     look_kept(mut b)?
 
-    b.step("What the menu shows, and in which order")?
-    b.wait_for("Rooms are in the menu", "document.querySelector('.side [data-entry=rooms]').checkVisibility()")?
-    b.pick("arrange.menu-show", "Rooms", .Any)?
-    b.wait_for("Rooms are gone from the menu", "!document.querySelector('.side [data-entry=rooms]').checkVisibility()")?
-    b.click_for("palette.open", .Text("Find or open"))?
-    b.fill("palette.search", "rooms")?
-    b.see("Rooms", "#matches")?
-    b.press("Escape")?
-    b.drag_to((".arrange li", "Threads"), (".arrange li", "Bots"), 0.2)?
-    b.wait_for("Threads come before Bots", "document.querySelector('.side [data-entry=threads]').getBoundingClientRect().top < document.querySelector('.side [data-entry=bots]').getBoundingClientRect().top")?
-    b.pick("arrange.down", "Bots", .Any)?
-    b.pick("arrange.up", "Bots", .Any)?
-    b.look("look-arrange")?
-    b.click_for("arrange.usual", .Any)?
-    b.wait_for("Rooms are back", "document.querySelector('.side [data-entry=rooms]').checkVisibility()")?
-    b.click_for("arrange.rows", .Page("/settings/list"))?
-    b.proves("t3.appearance.navigation-entries")
-
     b.step("Everything back to the usual")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.width", "Wide")?
@@ -820,62 +799,6 @@ priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     tidy_is(mut b, w, false)?
 }
 
-/// Whether the rows with these names stand in the menu in this order.
-priv fn menu_order(mut b: Browser, what: str, names: Vec<str>) needs { Drive } fails { Fault } {
-    b.wait_for(what, "(all => ${std.json.encode(names)}.every((n, i, list) => all.includes(n) && (i === 0 || all.indexOf(list[i - 1]) < all.indexOf(n))))([...document.querySelectorAll('#side .side-fold span, #side .name')].filter(e => e.checkVisibility()).map(e => e.textContent))")?
-}
-
-priv fn side_thread_of(project: str, now: u64, id: str, title: str, stand: brain.Stand, settled: bool) -> brain.Thread {
-    brain.Thread { id: "th_0190dddddddd000000000$id", title: title.clone(), named: true, project: project.clone(), host: "ho_workers", branch: "lamp", settled, stand: stand.clone(), created: now, updated: now }
-}
-
-priv fn look_side_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Threads stand in folders by project, pinned ones above, snoozed and settled ones below")?
-    b.open("${w.origin}/p")?
-    b.fill("project.name", "Lighthouse")?
-    b.fill("project.url", "${w.folder}/lighthouse")?
-    b.click_for("project.save", .Page("/p/pr_"))?
-    let project = b.read("location.pathname.split('/').pop()")?
-    b.open("about:blank")?
-    w.stop_brain()?
-    let now = brain.now()
-    w.write_threads([
-        side_thread_of(project, now, "1", "Paint the door", brain.Stand {}, false), side_thread_of(project, now, "2", "Clean the lamp", brain.Stand { pinned: now }, false),
-        side_thread_of(project, now, "3", "Count the ships", brain.Stand { asleep: now, until: now + 86_400_000 }, false), side_thread_of(project, now, "4", "Mend the stairs", brain.Stand { settled: now }, true),
-    ])?
-    w.start_brain()?
-    b.open("${w.origin}/")?
-    menu_order(mut b, "pinned, then the folder, then snoozed and settled", ["Pinned", "Clean the lamp", "Lighthouse", "Paint the door", "Snoozed", "Settled"])?
-    b.wait_for("what is put away is folded", "![...document.querySelectorAll('#side .name')].some(e => e.checkVisibility() && ['Count the ships', 'Mend the stairs'].includes(e.textContent))")?
-    b.click_for("side.folder", .Any)?
-    b.wait_for("the folder is shut", "![...document.querySelectorAll('#side .name')].some(e => e.checkVisibility() && e.textContent === 'Paint the door')")?
-    b.click_for("side.folder", .Any)?
-    b.see("Paint the door", "#side")?
-    b.click_for("side.view", .Text("Two lines for each thread"))?
-    b.click_for("side.two-lines", .Any)?
-    b.press("Escape")?
-    b.wait_for("a row with two lines", "document.querySelector('#side .row.tall .row-bottom')")?
-    b.click_for("side.view", .Text("Two lines for each thread"))?
-    b.click_for("side.two-lines", .Any)?
-    b.press("Escape")?
-    b.wait_for("one line again", "!document.querySelector('#side .row.tall')")?
-    b.click_for("palette.open", .Text("Find or open"))?
-    b.fill("palette.search", "side list")?
-    b.see("Side list", "#matches")?
-    b.press("Escape")?
-    b.proves("t3.labs.boring-sidebar")
-
-    b.step("What a row shows, by dragging")?
-    open_settings(mut b, "side-list", "/settings/list")?
-    b.drag_to(("#row-editor .row-token", "Project"), ("#row-editor .row-token", "Title"), 0.5)?
-    b.wait_for("the project stands on the line of the title", "document.querySelector('[data-line=middle] [data-item=projectName]')")?
-    b.wait_for("and in the menu", "[...document.querySelectorAll('#side .side-thread small, #side .row small')].some(e => e.textContent === 'Lighthouse' && e.checkVisibility())")?
-    b.look("side-row")?
-    b.click_for("row.reset", .Any)?
-    b.wait_for("back to the usual", "!document.querySelector('[data-line=middle] [data-item=projectName]')")?
-    b.proves("t3.appearance.sidebar-row-layout")
-}
-
 priv fn look_people_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("What a person chose is there in another browser, and what they chose for one browser is not")?
     b.open("about:blank")?
@@ -888,14 +811,10 @@ priv fn look_people_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.open("${w.origin}/settings/look")?
     b.choose("look.width", "Wide")?
     look_kept(mut b)?
-    b.right_click("side.thread", "Paint the door")?
-    b.click_for("thread.pin", .Any)?
-    let pinned = b.words_of("document.querySelector('#side [data-part=pinned] .name').textContent")?
     b.open("about:blank")?
     b.cookie(w.origin, "noe_session", phone)?
     b.open("${w.origin}/")?
     mark_is(mut b, "data-width", "wide")?
-    b.wait_for("the pin is there too", "document.querySelector('#side [data-part=pinned] .name')?.textContent === ${std.json.encode(pinned)}")?
     b.open("about:blank")?
     b.cookie(w.origin, "noe_session", w.cookie)?
     b.open("${w.origin}/settings/look")?

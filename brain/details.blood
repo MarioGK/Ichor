@@ -1,12 +1,12 @@
 /// The tab Details of the right panel: where a thread works, what belongs to it, and what is left. Each person chooses the
-/// items and their order, with a right click on the list or in Settings, Side list.
+/// items and their order, with a right click on the list or in Settings, Threads.
 namespace brain
 
 /// Every item: its name in the choice, its words, and whether it shows before anybody chose.
-priv const DETAILS: [(str, str, bool); 15] = [
+priv const DETAILS: [(str, str, bool); 14] = [
     ("environment", "Server", true), ("workspace", "Folder", true), ("openIn", "Open the files", true), ("scripts", "Actions", true), ("branch", "Branch", true),
     ("gitActions", "Git", false), ("repositories", "Repositories", true), ("changes", "Changes", true), ("servers", "Programs with a port", true), ("automations", "Routines", true),
-    ("lineage", "Related threads", true), ("tasks", "To-do list", false), ("usage", "Limits of the plan", false), ("context", "Memory of the model", false), ("machineLoad", "Load of the server", false),
+    ("lineage", "Related threads", true), ("usage", "Limits of the plan", false), ("context", "Memory of the model", false), ("machineLoad", "Load of the server", false),
 ]
 
 /// The items in the order of a person, each with whether it shows. "a,b,-c" says that `c` is hidden. New items keep their
@@ -34,7 +34,7 @@ pub fn World.keep_details(mut w: World, user: str, plan: Vec<(str, bool)>) needs
 pub fn World.details_menu(mut w: World, q: Req) -> Option<http.SafeHtml> needs { Change } {
     let list: Vec<kit.Choice> = []
     for x in w.details_plan(q.user) { list.push(kit.Choice { control: "details.item", label: details_name(x.0), act: .Post("/details/${x.0}/toggle"), ticked: x.1, stay: true }) }
-    list.push(kit.Choice { control: "details.order", label: "Order", sign: "list", act: .Go("/settings/list"), apart: true })
+    list.push(kit.Choice { control: "details.order", label: "Order", sign: "list", act: .Go("/settings/threads"), apart: true })
     list.push(kit.Choice { control: "details.reset", label: "Back to the usual ones", sign: "undo", act: .Post("/details/reset") })
     .Some(kit.choices("Details of a thread", "", list, []))
 }

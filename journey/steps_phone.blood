@@ -51,7 +51,7 @@ priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fai
     b.enter(w)?
     b.wait_for("session cookie is HttpOnly", "!document.cookie.includes('noe_session')")?
     b.proves("t3.mobile.secure-storage")
-    b.see("Welcome to Noe")?
+    b.see("Welcome to Ichor")?
 
     // Stop both agents and restart brain so zero servers are online -> empty-machine state appears on Home and Welcome!
     w.stop_agents()?
@@ -106,7 +106,7 @@ priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fai
 
     b.step("Dismiss the first-run guide, reopen it from About, and try both start choices")?
     b.click_for("welcome.home", .Page("/"))?
-    b.see("Welcome to Noe")?
+    b.see("Welcome to Ichor")?
     b.click_for("home.welcome-dismiss", .Gone("Open welcome guide"))?
     b.open("${w.origin}/settings/about")?
     b.click_for("about.onboarding", .Page("/welcome"))?

@@ -68,7 +68,7 @@ pub fn World.settings_found(w: World, mut found: Vec<PaletteRow>, q: Req) {
         for u in w.users.rows.values() { settings_row(mut found, u.email, "Person", "/settings/people") }
         for email in w.setting().allowed { if !w.users.rows.values().any({ u => u.email == email }) { settings_row(mut found, email, "Person", "/settings/people") } }
     }
-    for id in w.workspace_ids() { if w.may_enter(q.user, id) { settings_row(mut found, w.workspace_name(id), "Workspace", "/settings/workspaces") } }
+    for id in w.workspace_ids() { if w.may_enter(q.user, id) && !w.is_bare(id) { settings_row(mut found, w.workspace_name(id), "Workspace", "/settings/workspaces/${workspace_key(id)}") } }
     if !q.can("diagnostics.read") { return }
     for m in w.all_models(q.workspace) { settings_row(mut found, m.name, "Model", "/settings/models") }
     for p in ["Claude", "Codex", "Antigravity", "OpenCode"] { settings_row(mut found, p, "Accounts", "/settings/accounts") }

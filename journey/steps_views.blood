@@ -535,22 +535,10 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
     b.click_for("find.close", .Any)?
     b.proves("t3.threads.search.messages")
 
-    b.step("Search threads from the sidebar with arrows, Enter, and recent search history")?
-    b.fill("side.search", "Nebula Archive")?
-    b.wait_for("side search results", "document.getElementById('side-search-results').innerText.includes('Nebula Archive Thread')")?
-    b.fill("side.search", "Copy Alpha")?
-    b.wait_for("side search matched the title", "document.getElementById('side-search-results').innerText.includes('Copy Alpha Thread')")?
-    b.press("ArrowDown")?
-    b.press("Enter")?
-    b.wait_for("opened thread from sidebar search", "document.getElementById('head').innerText.includes('Copy Alpha Thread')")?
-    // Focus empty side.search -> shows recent search "Copy Alpha", click it, click hit, then clear recent searches.
-    let _ = b.ask("document.querySelector('[data-c=\"side.search\"]').focus()")?
-    b.wait_for("recent search shown", "document.getElementById('side-search-recent').innerText.includes('Copy Alpha')")?
-    b.click_for("side.search-recent", .Text("Copy Alpha Thread"))?
-    b.click_for("side.search-hit", .Page("/t/"))?
-    let _ = b.ask("const i = document.querySelector('[data-c=\"side.search\"]'); i.value = ''; i.focus(); i.dispatchEvent(new Event('input', { bubbles: true }))")?
-    b.wait_for("recent clear visible", "document.querySelector('[data-c=\"side.search-clear\"]')?.offsetParent !== null")?
-    b.click_for("side.search-clear", .Gone("Recent searches"))?
+    b.step("Search finds a thread by its title")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "Copy Alpha")?
+    b.pick("palette.thread", "Copy Alpha Thread", .Page("/t/"))?
     b.proves("t3.threads.search.threads")
 
     b.step("Draft text persists across reload and syncs between tabs in the workspace chat")?
@@ -670,67 +658,11 @@ priv fn run_git_init(dir: str) -> str needs { Drive } fails { Fault } {
 }
 
 priv fn views_mobile_and_links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Arrange threads without dragging using the Arrange threads sheet and Move up/down")?
+    b.step("Share a text into a thread")?
     b.enter(w)?
-    // Create two clean threads to arrange and swipe.
-    let m1_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=Mobile+arrange+one", 200)?
-    let th_m1 = extract_thread_id(m1_res.text)
-    let m2_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=Mobile+arrange+two", 200)?
-    let th_m2 = extract_thread_id(m2_res.text)
+    let made = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=Shared+things", 200)?
+    let th_m1 = extract_thread_id(made.text)
     let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_m1/stop", "", 204)?
-    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_m2/stop", "", 204)?
-    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_m1/rename", "title=Arrange+One", 204)?
-    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_m2/rename", "title=Arrange+Two", 204)?
-
-    b.open("${w.origin}/t/$th_m1")?
-    // Open Arrange threads sheet from sidebar view menu.
-    b.click_for("side.view", .Text("Arrange threads"))?
-    b.click_for("side.arrange", .Text("Arrange threads"))?
-    b.wait_for("arrange sheet open", "!!document.querySelector('[data-c=\"arrange.down\"]')")?
-    b.click_for("arrange.down", .Any)?
-    b.wait_for("arrange up available", "!!document.querySelector('[data-c=\"arrange.up\"]')")?
-    b.click_for("arrange.up", .Any)?
-    b.click_for("arrange.close", .Gone("Arrange threads"))?
-    // Also exercise Move up and Move down in thread context menu.
-    let _ = b.ask("document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
-    b.wait_for("move-down menu item", "!!document.querySelector('[data-c=\"thread.move-down\"]')")?
-    b.click_for("thread.move-down", .Any)?
-    let _ = b.ask("document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
-    b.wait_for("move-up menu item", "!!document.querySelector('[data-c=\"thread.move-up\"]')")?
-    b.click_for("thread.move-up", .Any)?
-    b.proves("t3.threads.mobile.arrange")
-
-    b.step("Configure swipe actions on a phone and swipe a thread row")?
-    b.open("${w.origin}/settings/list")?
-    b.see("Swipe actions on a phone")?
-    b.choose("list-swipe.left1", "archive")?
-    b.choose("list-swipe.left2", "settle")?
-    b.choose("list-swipe.right1", "open")?
-    b.choose("list-swipe.right2", "snooze")?
-    b.click_for("list-swipe.save", .Text("Settings saved."))?
-    b.choose("list-swipe.left1", "settle")?
-    b.click_for("list-swipe.save", .Text("Settings saved."))?
-    b.open("${w.origin}/t/$th_m1")?
-    let swipe_attr = decoded<str>(b.ask("document.getElementById('side').dataset.swipeRight || ''")?)?
-    if swipe_attr != "open,snooze" { fail Fault.Wrong("swipe prefs not reflected on #side: '$swipe_attr'") }
-    // Dispatch touch swipe left (-80px) on Arrange Two -> triggers short left action (settle)!
-    let _ = b.ask("""
-      (() => {
-        const row = document.getElementById('side-$th_m2');
-        const mk = (type, x) => {
-          const ev = new Event(type, { bubbles: true, cancelable: true });
-          const pt = { clientX: x, clientY: 200 };
-          Object.defineProperty(ev, 'touches', { value: type === 'touchend' ? [] : [pt] });
-          return ev;
-        };
-        row.dispatchEvent(mk('touchstart', 200));
-        row.dispatchEvent(mk('touchmove', 110));
-        row.dispatchEvent(mk('touchend', 110));
-      })()
-    """)?
-    b.wait_for("swiped thread settled", "document.getElementById('side-$th_m2')?.dataset.part === 'settled' || !document.getElementById('side-$th_m2')")?
-    b.proves("t3.threads.mobile.swipe")
-
     // Verify Web Share Target (/share-into) puts shared text/URL into a chosen thread (native feature, web form).
     b.open("${w.origin}/share-into?title=Bug+report&text=Shared+from+phone&url=https://example.com/1")?
     b.see("Share into a thread")?
@@ -777,7 +709,7 @@ priv fn views_post_json_auth(w: World, cookie: str, path: str, body: str) -> Ans
 
 priv fn views_welcome_early_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Fresh installation shows Welcome guide leading to creating the first workspace with its repositories")?
-    b.see("Welcome to Noe")?
+    b.see("Welcome to Ichor")?
     b.click_for("home.welcome", .Page("/welcome"))?
     b.see("1. Set up agents")?
     b.see("2. Create your first workspace")?
@@ -812,7 +744,7 @@ priv fn views_welcome_early_steps(mut b: Browser, mut w: World) needs { Drive } 
 
     // Home link returns before finishing onboarding, so fresh banner is still shown; dismiss it.
     b.click_for("welcome.home", .Page("/"))?
-    b.see("Welcome to Noe")?
+    b.see("Welcome to Ichor")?
     b.click_for("home.welcome-dismiss", .Gone("Open welcome guide"))?
     // Before a workspace exists, the home page leads to creating one or adding repositories.
     b.click_for("home.projects", .Page("/p"))?

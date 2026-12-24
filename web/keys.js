@@ -308,19 +308,18 @@
     byId('toasts')?.append(note)
   }
 
-  // The threads and projects of the menu, in its order.
-  const places = start => [...new Map([...document.querySelectorAll(`#side a[href^="${start}"]`)].filter(a => a.getAttribute('href').length > start.length).map(a => [a.getAttribute('href'), a])).keys()]
-  function step(start, by) {
-    const all = places(start), at = all.findIndex(to => location.pathname === to)
+  // The lines of the menu, in its order: the chats, and the workspaces alone.
+  const CHATS = '#side .place[href^="/t/"]', PLACES = '#side [data-c="side.workspace"]'
+  const step = css => by => {
+    const all = [...document.querySelectorAll(css)].map(a => a.getAttribute('href')), at = all.indexOf(location.pathname)
     if (!all.length) return false
-    noe.visit(all[at < 0 ? (by > 0 ? 0 : all.length - 1) : (at + by + all.length) % all.length])
+    noe.visit(all[at < 0 ? (+by > 0 ? 0 : all.length - 1) : (at + +by + all.length) % all.length])
   }
-  function jump(start, n) {
-    const to = places(start)[n - 1]
+  functions.thread = step(CHATS)
+  functions.place = step(PLACES)
+  functions.workspace = n => {
+    const to = document.querySelectorAll(PLACES)[n - 1]?.getAttribute('href')
     if (!to) return false
     noe.visit(to)
   }
-  functions.thread = by => step('/t/', +by)
-  functions.project = by => step('/p/', +by)
-  functions.projectJump = n => jump('/p/', +n)
 }

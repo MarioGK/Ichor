@@ -86,17 +86,11 @@ pub fn World.board_button(w: World, mut h: http.HtmlBuf, bot: str) {
 
 pub fn World.board_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(16_384)
-    let bot = w.god_of(q.workspace)
+    let bot = match w.god_of(q.workspace) { .Some(b) => b.id.clone(), .None => "" }
     w.guild_top(mut h, q, "Quest board")
     h.raw("<div class=\"scroll\"><div class=\"wrap g-wide\">")
     if bot.is_empty() { kit.empty(mut h, "No board yet", "It appears with the god of this workspace.") } else { h.safe(w.draw_board_of(bot)) }
     kit.end(mut h)
     kit.end(mut h)
     Page { title: "Quest board", on: if bot.is_empty() { [] } else { ["board:$bot"] }, main: h.finish() }
-}
-
-/// The god of a workspace.
-pub fn World.god_of(w: World, workspace: str) -> str {
-    for b in w.bots.rows.values() { if b.workspace == workspace && !b.archived { return b.id.clone() } }
-    ""
 }

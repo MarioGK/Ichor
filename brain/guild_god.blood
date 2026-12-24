@@ -36,7 +36,7 @@ pub fn World.draw_god(w: World, mut h: http.HtmlBuf, bot: str, size: str = "") n
 
 /// The god of a workspace, for the list of workspaces. Without a god it is only the picture.
 pub fn World.draw_god_of(w: World, mut h: http.HtmlBuf, workspace: str, size: str = "") needs { std.sys.Clock } {
-    for b in w.bots.rows.values() { if b.workspace == workspace && !b.archived { w.draw_god(mut h, b.id, size); return } }
+    if w.god_of(workspace) is .Some(b) { w.draw_god(mut h, b.id, size); return }
     kit.guild_god_open(mut h, w.workspace_name(workspace), "rests", size)
     w.picture(mut h, .Workspace(workspace.clone()))
     kit.guild_god_close(mut h)

@@ -32,7 +32,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
         bar(mut h, "Projects")
         kit.end(mut h)
         h.raw("<div class=\"scroll\"><div class=\"wrap work stack\">")
-        for pid in w.project_order(w.side_view(q.workspace, q.session), Map.new()) { if w.projects.rows.get_cloned(pid) is .Some(p) { w.project_row(mut h, p) } }
+        for pid in w.projects_by_use(q.workspace) { if w.projects.rows.get_cloned(pid) is .Some(p) { w.project_row(mut h, p) } }
         kit.card(mut h, "Add project", "")
         let way = q.asked("add")
         let (links, name): (Vec<(str, str)>, str) = ([], "Git address")
@@ -77,7 +77,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     if !p.archived { w.project_instructions(mut h, id, q.asked("words") == "template") }
     for settled in [false, true] {
         kit.elem(mut h, "h2", [], if settled { "Settled" } else { "Open" })
-        let _ = w.thread_rows(mut h, id, "", "", settled, false, p.workspace, q.session)
+        let _ = w.thread_rows(mut h, id, "", "", settled, p.workspace)
     }
     h.raw("</div></div>")
     if !p.folder.is_empty() { return .Some(Page { title: p.name.clone(), on: ["clone:$id", "strip:$id", "project-heading-icon:$id"], main: h.finish() }) }
@@ -101,7 +101,7 @@ priv fn World.project_row(w: World, mut h: http.HtmlBuf, p: Project) {
     let asks = w.asks_of_project(p.id)
     let state = Status { tone: .Idle, word: "" }
     w.threads.rows.for_each({ _, t => if t.project == p.id && !t.settled && !t.is_archived() { project_status(mut state, t) } })
-    kit.open(mut h, "a", [("class", "item project-item"), ("href", "/p/${p.id}"), ("data-c", "project.open"), ("data-menu", "/menu/p/${p.id}")])
+    kit.open(mut h, "a", [("class", "item project-item"), ("href", "/p/${p.id}"), ("data-c", "project.open")])
     w.draw_icon(mut h, p)
     kit.open(mut h, "span", [("class", "grow")])
     kit.elem(mut h, "b", [], p.name)
@@ -181,9 +181,8 @@ pub fn World.threads_page(w: World, q: Req) -> Page {
     for b in w.bots.rows.values() { if b.workspace == q.workspace { bots.push((b.id.clone(), b.name.clone())) } }
     let projects: Vec<(str, str)> = [("", "All projects")]
     for p in w.projects.rows.values() { if p.workspace == q.workspace && !p.archived { projects.push((p.id.clone(), p.name.clone())) } }
-    let v = w.side_view(q.workspace, q.session)
     let servers: Vec<(str, str)> = [("", "All servers")]
-    for x in w.hosts_in_order() { if !v.hosts.contains(x.id) { servers.push((x.id.clone(), x.name.clone())) } }
+    for x in w.hosts_in_order() { servers.push((x.id.clone(), x.name.clone())) }
     let settled = q.asked("state") == "settled"
     select(mut h, "threads.state", "state", "State", [("open", "Open"), ("settled", "Settled")], q.asked("state"))
     if servers.len() > 1 { select(mut h, "threads.server", "server", "Server", servers, q.asked("server")) }
@@ -193,12 +192,8 @@ pub fn World.threads_page(w: World, q: Req) -> Page {
     kit.button(mut h, "threads.filter", "Filter", "search", .Plain, .Submit)
     kit.button(mut h, "threads.everywhere", "More filters", "", .Ghost, .Go("/search"))
     h.raw("</form>")
-    post_form(mut h, if settled { "/threads/open" } else { "/threads/settle" })
-    hidden(mut h, "page", "1")
-    if w.thread_rows(mut h, q.asked("project"), q.asked("bot"), q.asked("q"), settled, true, q.workspace, q.session, q.asked("server")) {
-        kit.button(mut h, "threads.apply", if settled { "Open again" } else { "Settle selected" }, "check", .Plain, .Submit)
-    }
-    h.raw("</form></div></div>")
+    let _ = w.thread_rows(mut h, q.asked("project"), q.asked("bot"), q.asked("q"), settled, q.workspace, q.asked("server"))
+    h.raw("</div></div>")
     Page { title: "Threads", main: h.finish() }
 }
 
@@ -206,18 +201,16 @@ pub fn post_form(mut h: http.HtmlBuf, url: str) {
     kit.open(mut h, "form", [("class", "form"), ("data-on:submit__prevent", "@post(${std.json.encode(url)}, {contentType: 'form'})")])
 }
 
-priv fn World.thread_rows(w: World, mut h: http.HtmlBuf, project: str, bot: str, search: str, settled: bool, bulk: bool, workspace: str, session: str, host: str = "") -> bool {
-    let view = w.side_view(workspace, session)
+priv fn World.thread_rows(w: World, mut h: http.HtmlBuf, project: str, bot: str, search: str, settled: bool, workspace: str, host: str = "") -> bool {
     let rows: Vec<Thread> = []
     let found = w.threads_with(search)
     w.threads.rows.for_each({ _, t =>
-        if view.hides(t) || (!host.is_empty() && t.host != host) { return }
+        if !host.is_empty() && t.host != host { return }
         if t.workspace == workspace && t.settled == settled && !t.is_archived() && t.room.is_empty() && !w.is_child(t.id) && (project.is_empty() || project == t.project) && (bot.is_empty() || bot == t.bot) && (search.trim().is_empty() || found.contains(t.id)) { rows.push(t.clone()) }
     })
     rows.sort_by({ a, b => if a.updated > b.updated { .Less } else if a.updated < b.updated { .Greater } else { .Equal } })
     for t in rows {
         kit.open(mut h, "div", [("class", "line work-row"), ("data-menu", "/menu/t/${t.id}")])
-        if bulk { kit.open(mut h, "input", [("type", "checkbox"), ("name", "thread"), ("value", t.id.clone()), ("aria-label", t.title.clone()), ("data-c", "threads.select")]) }
         kit.dot(mut h, tone_of(t), word_of(t))
         kit.elem(mut h, "a", [("class", "grow"), ("data-c", "threads.open"), ("href", "/t/${t.id}"), ("translate", "no")], t.title)
         kit.end(mut h)
