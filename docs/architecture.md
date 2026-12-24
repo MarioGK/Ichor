@@ -315,6 +315,26 @@ does not find it again.
 **Pushing** uses the sign-in to Git of the server. The sign-in to the forge stays in the brain. Only when a workspace switches it on in
 Settings, Threads, agents get it as `GH_TOKEN`, and only for github.com and ghe.com.
 
+## Organizing threads
+
+`Thread.stand` (`brain/organize.blood`) says where a thread is in the lists: pinned, asleep, settled, archived, its group and its tags.
+`World.take_step` is the only way to change that. Menus, keys, swipes, tools of models and the clock all use it, so the same rules hold
+everywhere, and the last change can be undone for a minute.
+
+| File | What is in it |
+|---|---|
+| `brain/side.blood`, `brain/side_row.blood`, `web/side.js` | The list on the left, one for each browser: sections, folders, groups, and what a row shows |
+| `brain/organize_menu.blood` | The menu of a thread and of several chosen ones |
+| `brain/snooze.blood`, `brain/groups.blood`, `brain/deletion.blood` | Snoozing with own times, groups, and deleting for good with the worktree |
+| `brain/details.blood` | The tab Details. Each person chooses its parts and their order |
+| `brain/milestones.blood` | What happens in threads and missions, as events for rules |
+| `brain/pressure.blood`, `agent/pressure.blood` | The sign of a server without strength, and which threads use it. `NOE_PRESSURE` is the percentage from which it shows, 90 as usual |
+| `brain/triage.blood`, `agent/triage.blood` | A thread that looks into a problem of Noe, also from a terminal with `noe-agent triage` |
+
+Quiet threads settle after seven days, unless somebody opened them again by hand, pinned them or said never. A thread also settles when
+all of its pull requests are over. The one that ended last decides: closed always counts, merged unless that is switched off, and only
+when nobody wrote after it.
+
 ## Pages from models
 
 A model can put an HTML page into a thread with the tool `show_page`. It runs in a frame without `allow-same-origin` and with its own strict policy, so it cannot read Noe's page, session or data.
