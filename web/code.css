@@ -28,12 +28,12 @@
 .cm-editor .cm-foldPlaceholder { background: var(--active); color: var(--muted); border-color: var(--line-strong); }
 .cm-editor .cm-panels { background: var(--raised) !important; color: var(--text) !important; border-color: var(--line) !important; }
 .t-link { text-decoration: underline; } .t-strong { font-weight: 700; } .t-em { font-style: italic; }
-.find-bar { display: grid; gap: 4px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); position: sticky; top: 0; z-index: 4; }
-.cm-panels .find-bar { border: 0; border-radius: 0; }
-.find-line { display: flex; align-items: center; gap: 3px; }
+.file-find-bar { display: grid; gap: 4px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); position: sticky; top: 0; z-index: 4; }
+.cm-panels .file-find-bar { border: 0; border-radius: 0; }
+.find-line { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; }
 .find-line input { flex: 1; min-width: 60px; min-height: 28px; padding: 3px 8px; font: 12.5px var(--sans); }
 .find-line input.none { border-color: var(--bad); }
-.find-line .btn { height: 28px; font-size: 12.5px; } .find-line .btn.icon { width: 28px; }
+.find-line .btn { height: 28px; font-size: 12.5px; } .find-line .btn.icon { width: 28px; padding: 0; flex: none; }
 ::highlight(noe-found) { background: color-mix(in srgb, var(--ask) 34%, transparent); }
 ::highlight(noe-found-now) { background: var(--ask); color: var(--bg); }
 @media (max-width: 860px) { .editor-status .btn, .editor-status select { height: 34px; font-size: 13px; } .editor-status .btn.icon { width: 36px; } .cm-editor { font-size: var(--editor-size, 13px); } }

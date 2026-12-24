@@ -647,7 +647,7 @@
     const button = (c, sign, words, run) => el('button', { c, class: 'btn ghost', title: words, 'aria-label': words, onclick: run }, sign)
     const root = el('div', { class: 'pdf' })
     root.findIn = () => {
-      root.querySelector('.find-bar')?.remove()
+      root.querySelector('.file-find-bar')?.remove()
       let turn = 0
       const bar = noeEdit.findBar({
         find: text => { search(text, ++turn); return [found.length ? at + 1 : 0, found.length] },

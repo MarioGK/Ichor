@@ -1,6 +1,7 @@
 .picture-notes:popover-open { display: flex; flex-direction: column; width: min(1120px, 96vw); height: 94dvh; max-height: none; gap: 10px; }
 .picture-notes .line { margin: 0; gap: 6px; flex-wrap: wrap; }
-.chip .btn.mark-thumbnail { padding: 0; min-width: 26px; height: 26px; }
+.chip .btn.mark-thumbnail { padding: 0; min-width: 26px; height: auto; }
+#images .chip .mark-thumbnail img { height: 38px; max-width: 68px; margin: 0; }
 .picture-notes [hidden] { display: none; }
 .picture-notes [aria-pressed=true] { color: var(--text); background: var(--active); border-color: var(--line-hover); }
 .picture-notes [data-c="mark.color"] { padding: 6px; min-width: 32px; }

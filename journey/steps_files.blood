@@ -246,8 +246,7 @@ priv fn work_in_folder(mut b: Browser, w: World, thread: str) needs { Drive } fa
     for name in ["tide.txt", "tide.json", "page.html", "drawing.svg", "harbour.png"] { b.see(name, "files.open")? }
     b.look("files-list")?
     put_sample(w, "tide.txt", "low\nhigh at one\nlow again\n")?
-    b.reply = .Some(true)
-    b.attach("shelf.upload", sample_paths(w, ["tide.txt"]))?
+    b.attach("shelf.upload", sample_paths(w, ["tide.txt"]), .Some(true))?
     // This also answers the question of the page.
     b.wait_for("the upload is over", "!document.querySelector('#uploads').childElementCount")?
     on_disk(w, thread, "tide.txt", "low\nhigh at one\nlow again\n")?

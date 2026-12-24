@@ -406,30 +406,30 @@ priv fn editor_code(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
 
     b.step("Find with a count, and replace")?
     b.press("Control+f")?
-    b.fill("find.text", "TOTAL")?
-    b.see("1 of 3", ".find-bar")?
-    b.click_for("find.next", .Text("2 of 3"))?
-    b.click_for("find.before", .Text("1 of 3"))?
-    b.click_for("find.case", .Text("Nothing found"))?
-    b.click_for("find.case", .Text(" of 3"))?
-    b.fill("find.text", "boat")?
-    b.see(" of 3", ".find-bar")?
-    b.click_for("find.word", .Text(" of 1"))?
-    b.click_for("find.word", .Text(" of 3"))?
-    b.click("find.regex")?
-    b.fill("find.text", "boats?\\b")?
-    b.see(" of 3", ".find-bar")?
+    b.fill("file-find.text", "TOTAL")?
+    b.see("1 of 3", ".file-find-bar")?
+    b.click_for("file-find.next", .Text("2 of 3"))?
+    b.click_for("file-find.before", .Text("1 of 3"))?
+    b.click_for("file-find.case", .Text("Nothing found"))?
+    b.click_for("file-find.case", .Text(" of 3"))?
+    b.fill("file-find.text", "boat")?
+    b.see(" of 3", ".file-find-bar")?
+    b.click_for("file-find.word", .Text(" of 1"))?
+    b.click_for("file-find.word", .Text(" of 3"))?
+    b.click("file-find.regex")?
+    b.fill("file-find.text", "boats?\\b")?
+    b.see(" of 3", ".file-find-bar")?
     b.look("editor-find")?
-    b.fill("find.other", "ship")?
-    b.click_for("find.replace-all", .Text("Nothing found"))?
+    b.fill("file-find.other", "ship")?
+    b.click_for("file-find.replace-all", .Text("Nothing found"))?
     editor_text(mut b, COUNT.replace("boats", "ship").replace("boat ", "ship "))?
-    b.click_for("find.close", .Gone("Nothing found"))?
+    b.click_for("file-find.close", .Gone("Nothing found"))?
     b.press("Control+z")?
     editor_text(mut b, COUNT)?
     b.press("Control+f")?
-    b.fill("find.text", "blue")?
-    b.fill("find.other", "green")?
-    b.click("find.replace")?
+    b.fill("file-find.text", "blue")?
+    b.fill("file-find.other", "green")?
+    b.click("file-find.replace")?
     editor_text(mut b, COUNT.replace("blue", "green"))?
     b.press("Escape")?
 
@@ -485,7 +485,7 @@ priv fn editor_code(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.proves("old.editor.copy")
     b.click_for("editor.more", .Text("Find and replace"))?
     b.click("editor.find")?
-    b.click("find.close")?
+    b.click("file-find.close")?
     b.click_for("editor.more", .Text("All commands"))?
     b.click("editor.commands")?
     b.press("Escape")?
@@ -669,6 +669,11 @@ priv fn editor_menus(mut b: Browser, w: World, d: Desk) needs { Drive } fails { 
     b.step("Open a file in an editor on this computer, over SSH")?
     b.press_on("right", "files.open", "README.md", .Text("Open in an editor…"))?
     b.click_for("file.set-up", .Page("/settings/files"))?
+    for id in ["vscode", "vscode-insiders", "vscodium", "trae", "kiro", "devin", "antigravity", "idea", "pycharm", "goland", "rustrover", "clion", "phpstorm", "rider", "rubymine", "datagrip", "dataspell", "aqua"] {
+        b.click("editors.$id")?
+        b.wait_for("$id is selected", "document.querySelector('[data-c=\"editors.$id\"]').checked")?
+        b.click("editors.$id")?
+    }
     b.click("editors.cursor")?
     b.click("editors.zed")?
     b.click("editors.webstorm")?
@@ -773,7 +778,7 @@ pub fn filelinks_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("no window opened", "!document.querySelector('#over')")?
     b.proves("t3.files.dialog")
     b.step("A model checks a page privately, then shows it in the thread")?
-    let model = "codex/${w.model(.Codex)?}"
+    let model = "claude/${w.model(.Claude)?}"
     b.click_for("thread.stop", .Sends("/stop"))?
     open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?

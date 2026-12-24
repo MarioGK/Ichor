@@ -50,20 +50,20 @@
     const count = el('span', { class: 'muted small num', role: 'status' })
     const tell = ([n, all]) => { count.textContent = !field.value ? '' : all ? `${n} of ${all}` : 'Nothing found'; field.classList.toggle('none', !!field.value && !all) }
     const find = () => tell(target.find(field.value, ways))
-    const field = el('input', { c: 'find.text', 'aria-label': 'Find in this file', placeholder: 'Find', autocomplete: 'off', spellcheck: 'false', value: start })
+    const field = el('input', { c: 'file-find.text', 'aria-label': 'Find in this file', placeholder: 'Find', autocomplete: 'off', spellcheck: 'false', value: start })
     field.addEventListener('input', find)
-    const way = (key, words, title) => target.ways && el('button', { c: 'find.' + key, class: 'btn ghost icon', 'aria-pressed': 'false', title, 'aria-label': title, onclick: e => { ways[key] = !ways[key]; e.currentTarget.setAttribute('aria-pressed', ways[key]); find() } }, words)
+    const way = (key, words, title) => target.ways && el('button', { c: 'file-find.' + key, class: 'btn ghost icon', 'aria-pressed': 'false', title, 'aria-label': title, onclick: e => { ways[key] = !ways[key]; e.currentTarget.setAttribute('aria-pressed', ways[key]); find() } }, words)
     const step = n => tell(target.go(n))
-    const bar = el('div', { class: 'find-bar', role: 'search' },
+    const bar = el('div', { class: 'file-find-bar', role: 'search' },
       el('div', { class: 'find-line' }, field, count, way('case', 'Aa', 'Same capital letters'), way('word', 'ab', 'Whole words'), way('regex', '.*', 'Regular expression'),
-        el('button', { c: 'find.before', class: 'btn ghost icon', title: 'Match before (Shift+Enter)', 'aria-label': 'Match before', onclick: () => step(-1) }, '↑'),
-        el('button', { c: 'find.next', class: 'btn ghost icon', title: 'Next match (Enter)', 'aria-label': 'Next match', onclick: () => step(1) }, '↓'),
-        el('button', { c: 'find.close', class: 'btn ghost icon', title: 'Close (Escape)', 'aria-label': 'Close the search', onclick: () => target.stop() }, icon('x'))))
+        el('button', { c: 'file-find.before', class: 'btn ghost icon', title: 'Match before (Shift+Enter)', 'aria-label': 'Match before', onclick: () => step(-1) }, '↑'),
+        el('button', { c: 'file-find.next', class: 'btn ghost icon', title: 'Next match (Enter)', 'aria-label': 'Next match', onclick: () => step(1) }, '↓'),
+        el('button', { c: 'file-find.close', class: 'btn ghost icon', title: 'Close (Escape)', 'aria-label': 'Close the search', onclick: () => target.stop() }, icon('x'))))
     if (target.replace) {
-      const other = el('input', { c: 'find.other', name: 'find-other', 'aria-label': 'Replace with', placeholder: 'Replace with', autocomplete: 'off', spellcheck: 'false' })
+      const other = el('input', { c: 'file-find.other', name: 'find-other', 'aria-label': 'Replace with', placeholder: 'Replace with', autocomplete: 'off', spellcheck: 'false' })
       const swap = all => { target.replace(other.value, all); find() }
       other.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); swap(false) } })
-      bar.append(el('div', { class: 'find-line' }, other, el('button', { c: 'find.replace', class: 'btn', onclick: () => swap(false) }, 'Replace'), el('button', { c: 'find.replace-all', class: 'btn', onclick: () => swap(true) }, 'All')))
+      bar.append(el('div', { class: 'find-line' }, other, el('button', { c: 'file-find.replace', class: 'btn', onclick: () => swap(false) }, 'Replace'), el('button', { c: 'file-find.replace-all', class: 'btn', onclick: () => swap(true) }, 'All')))
     }
     bar.addEventListener('keydown', e => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); target.stop() }
@@ -406,7 +406,7 @@
   // Whole lines of the open file, for a comment or a quote (`diffs.js`).
   noeEdit.picked = () => {
     const view = now?.view, box = view?.dom.closest('#panel form[data-edit]')
-    if (!box || !view.hasFocus || view.state.selection.ranges.length > 1) return null
+    if (!box || !view.hasFocus || view.state.selection.ranges.length > 1 || box.querySelector('.file-find-bar')) return null
     const { from, to, empty } = view.state.selection.main
     if (empty) return null
     const first = view.state.doc.lineAt(from), last = view.state.doc.lineAt(to > from && view.state.doc.lineAt(to).from === to ? to - 1 : to), at = view.coordsAtPos(to) ?? view.dom.getBoundingClientRect()
@@ -434,7 +434,7 @@
     if (pages?.findIn) return pages.findIn()
     const root = view?.querySelector('.md, .book-page, .document, .notebook')
     if (!root) return false
-    view.querySelector('.find-bar')?.remove()
+    view.querySelector('.file-find-bar')?.remove()
     const bar = findBar(pageTarget(root, () => bar.remove()), String(getSelection()).slice(0, 100))
     view.prepend(bar)
     bar.start()
