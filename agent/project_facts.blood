@@ -12,10 +12,11 @@ pub struct ProjectTree { pub folder: str = "", pub repo: str = "", pub at: str =
 
 pub fn project_tree(setup: Setup, at: wire.ProjectAt) -> Option<ProjectTree> needs { std.sys.Process, std.sys.Fs } {
     if !at.folder.is_empty() {
-        let path = project_path(setup, at.folder) catch { _ => return .None }
+        let path = registered_folder(setup, at.folder) catch { _ => return .None }
         return if is_folder(path) { .Some(ProjectTree { folder: path }) } else { .None }
     }
-    let repo = "${setup.data}/projects/${url_key(at.url)}/repo.git"
+    let home = clone_home(setup, at.url) catch { _ => return .None }
+    let repo = "${setup.data}/$home/repo.git"
     if !has(repo) { return .None }
     let base = if at.base.is_empty() { git(setup, repo, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]) ?? "origin/main" } else { "origin/${at.base}" }
     let commit = (git(setup, repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", "${base.trim()}^{commit}"]) ?? "").trim()
@@ -37,6 +38,18 @@ pub fn project_path(setup: Setup, path: str) -> str needs { std.sys.Fs } fails {
 }
 
 pub fn is_folder(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.kind == .Dir } catch { _ => false } }
+
+/// A scratch folder can only become a project through its own thread. Browsing, cloning
+/// and adding arbitrary folders still use project_path, which excludes all agent data.
+pub fn registered_folder(setup: Setup, path: str) -> str needs { std.sys.Fs } fails { Refused } {
+    let data = std.sys.Fs.resolve(setup.data) ?? setup.data
+    let prefix = "$data/scratch/"
+    if !path.starts_with(prefix) { return project_path(setup, path)? }
+    let id = path[prefix.len()..path.len()].clone()
+    check_id(id)?
+    if !has("$data/project-scratch/$id") || (std.sys.Fs.resolve(path) ?? "") != path { fail Refused { text: "This is not a project folder." } }
+    path.clone()
+}
 
 /// A file of the project, or nothing when it is missing or larger than `most`. Links that lead outside are not followed.
 pub fn tree_file(setup: Setup, t: ProjectTree, path: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Process, std.sys.Fs } {
@@ -215,7 +228,7 @@ pub fn project_repos(setup: Setup, folder: str, more: Vec<str>, ignore: Vec<str>
     found.sort()
     for path in found { out.push(repo_facts(setup, "$folder/$path", path)) }
     for path in more {
-        let full = project_path(setup, path) ?? path
+        let full = project_path(setup, path) catch { _ => out.push(wire.ProjectRepo { path: path.clone(), state: "missing", added: true }); continue }
         let r = if !is_folder(full) { wire.ProjectRepo { state: "missing" } } else if has("$full/.git") { repo_facts(setup, full, "") } else { wire.ProjectRepo { state: "plain" } }
         r.path = path.clone()
         r.added = true
@@ -287,9 +300,19 @@ pub fn project_work(setup: Setup, place: wire.Place, work: wire.ProjectWork) -> 
         .Ignored { folder } => std.json.encode(ignored_files(setup, folder)?)
         .ReadIgnored { folder, paths } => std.json.encode(read_ignored(setup, folder, paths)?)
         .WriteIgnored { folder, files } => "${write_ignored(setup, folder, files)?}"
-        .Here => std.json.encode(browse_folder(setup, folder_of(setup, place)?.path)?)
+        .Here => {
+            let .Scratch { thread } = place else { fail Refused { text: "This thread has no scratch folder." } }
+            let path = folder_of(setup, place)?.path
+            let data = std.sys.Fs.resolve(setup.data) catch { e => fail refused(e) }
+            let root = "$data/scratch/$thread"
+            if (std.sys.Fs.resolve(path) ?? "") != root { fail Refused { text: "The scratch folder moved." } }
+            let b = browse_folder(setup, root)?
+            make_folder("$data/project-scratch")?
+            write_file("$data/project-scratch/$thread", root)?
+            std.json.encode(b)
+        }
         .Init { folder } => {
-            let path = project_path(setup, folder)?
+            let path = registered_folder(setup, folder)?
             if has("$path/.git") { fail Refused { text: "There is a repository already." } }
             let _ = git(setup, path, ["init", "--quiet", "--initial-branch=main"])?
             ""

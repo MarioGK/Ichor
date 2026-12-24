@@ -11,7 +11,7 @@ pub fn World.home_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     h.raw("<div class=\"scroll\"><div class=\"wrap home\">")
     kit.open(mut h, "img", [("class", "greet-mark"), ("src", file_address("icon.svg", w.web_files)), ("alt", "")])
     kit.elem(mut h, "h2", [("class", "greet"), ("id", "greet")], "What should happen?")
-    w.project_picker(mut h, q.workspace)
+    w.project_picker(mut h, q.workspace, q.session)
     w.home_welcome_banner(mut h)
     w.composer(mut h, q, "", "/t")
     home_ideas(mut h)
@@ -98,8 +98,8 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         let model = if !prefill_model.is_empty() { prefill_model.clone() } else if thread.is_empty() { q.asked("model") } else { "" }
         let effort = ""
         if thread.is_empty() && model.is_empty() {
-            let proj_model = if !project.is_empty() { w.pref(.Project(project.clone()), "project.model") } else { "" }
-            if !proj_model.is_empty() { model = proj_model }
+            if w.project_model(project, workspace) is .Some(m) { model = model_key(m.0, m.1) }
+            else if !project.is_empty() && !w.pref(.Project(project.clone()), "project.model").is_empty() { model = w.pref(.Project(project.clone()), "project.model") }
             else { model = w.pref(.Person(q.user.clone()), "composer.last-model") }
         }
         if thread.is_empty() {

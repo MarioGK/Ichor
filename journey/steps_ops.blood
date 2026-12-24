@@ -170,6 +170,7 @@ priv fn ops_projects(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("side.projects-activity", .Sends("/side/set/projects/activity"))?
     b.press("Escape")?
     b.proves("t3.settings.project-order")
+    b.proves("t3.projects.order")
 }
 
 priv fn ops_defaults(mut b: Browser, w: World) needs { Drive } fails { Fault } {

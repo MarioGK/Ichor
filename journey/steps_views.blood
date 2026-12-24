@@ -1310,8 +1310,8 @@ priv fn views_import_and_cli_steps(mut b: Browser, mut w: World) needs { Drive }
     std.sys.Fs.write("$cli_home/.codex/sessions/2026/codex-beta.jsonl", std.bytes.of_str(xb)) catch { _ => fail Fault.Wrong("write xb failed") }
     std.sys.Fs.write("$cli_home/.codex/sessions/2026/codex-dl.jsonl", std.bytes.of_str(xd)) catch { _ => fail Fault.Wrong("write xd failed") }
 
-    // Open Projects page (/p), scan our temporary CLI home folder on the worker.
-    b.open("${w.origin}/p")?
+    // Scan the temporary CLI home on the worker from Settings, Projects.
+    b.open("${w.origin}/settings/projects")?
     b.fill("import.root", cli_home)?
     b.click_for("import.scan", .Text("Found 2 project(s)"))?
     b.see("alpha-app")?
@@ -1343,6 +1343,10 @@ priv fn views_import_and_cli_steps(mut b: Browser, mut w: World) needs { Drive }
     // Pass 2: already-imported sessions are skipped and broken file is still counted.
     b.click_for("import.run", .Text("Imported 0 conversation(s) (3 skipped, 1 broken)"))?
     b.proves("t3.threads.import.conversations")
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "alpha-app", .Page("/p/pr_"))?
+    for title in ["Fix login cookies", "Refactor router", "Add health check"] { b.see(title, "#main")? }
+    b.proves("t3.projects.import-sessions")
 
     b.step("Manage threads from the command line (list, start, show, set-model, send --fresh --wait --json --output-schema)")?
     // Unauthenticated API request must be rejected with 401.

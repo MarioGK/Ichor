@@ -35,7 +35,7 @@ priv fn suite_place(setup: Setup, place: wire.Place) -> SuitePlace needs { std.s
     check_id(thread)?
     if !branch.is_empty() { check_branch(branch)? }
     if !base.is_empty() { check_branch(base)? }
-    let folder = project_path(setup, suite.folder) catch { _ => fail Refused { text: "The folder of the project is gone: ${suite.folder}" } }
+    let folder = registered_folder(setup, suite.folder) catch { _ => fail Refused { text: "The folder of the project is gone: ${suite.folder}" } }
     if !is_folder(folder) { fail Refused { text: "The folder of the project is gone: ${suite.folder}" } }
     let key = url_key(folder)
     SuitePlace { thread: thread.clone(), base: base.clone(), branch: branch.clone(), suite: suite.clone(), root: "${setup.data}/suites/$key/$thread", folder, lock: "folder-$key" }
@@ -114,7 +114,7 @@ priv fn project_json(folder: str) -> std.json.Value needs { std.sys.Fs } {
     }
     .Null
 }
-priv fn file_ignores(folder: str) -> Vec<str> needs { std.sys.Fs } {
+pub fn file_ignores(folder: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     if project_json(folder).get_view("ignoreRepositories") is .Some(list) { for i in 0..list.len() { if list.at_view(i) is .Some(x) { out.push(ignored_path(x.as_str() ?? "")) } } }
     out

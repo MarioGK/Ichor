@@ -3,9 +3,9 @@
 namespace agent
 
 pub fn fetch_project(setup: Setup, at: wire.ProjectAt, pull: bool) -> wire.Fetched needs { std.sys.Process, std.sys.Fs } fails { Refused } {
-    let root = project_path(setup, at.folder)?
+    let root = registered_folder(setup, at.folder)?
     let out = wire.Fetched {}
-    for r in project_repos(setup, root, at.more, []) {
+    for r in project_repos(setup, root, at.more, file_ignores(root)) {
         if r.state != "git" || r.remote.is_empty() || r.module { continue }
         let path = if r.added { r.path.clone() } else if r.path.is_empty() { root.clone() } else { "$root/${r.path}" }
         let before = remote_refs(setup, path)

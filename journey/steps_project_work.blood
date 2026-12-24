@@ -55,7 +55,7 @@ priv fn px_forge_day(mut b: Browser, w: World, s: ForgeServer) needs { Drive } f
     b.choose("newproject.forge", host)?
     b.click_for("newproject.save", .Page("/p/pr_"))?
     b.click_for("project.settings", .Page("/settings"))?
-    b.see("the remote is added", "#project-facts")?
+    b.see("The repository and remote are ready, but the push failed.", "#project-facts")?
     s.wait_for("ann", "/repos/ann/orchard", "\"private\":true")?
     let _ = px_sh(w, "test \"$$(git -C code/cloned/orchard remote get-url origin)\" = '${s.web}/ann/orchard.git'")?
     b.step("Publish a local project and keep its remote on a refused push")?
@@ -70,7 +70,7 @@ priv fn px_forge_day(mut b: Browser, w: World, s: ForgeServer) needs { Drive } f
     b.click("publish.private")?
     b.fill("publish.remote", "upstream")?
     b.click_for("publish.save", .Sends("/publish"))?
-    b.see("the remote is added", "#project-facts")?
+    b.see("The repository and remote are ready, but the push failed.", "#project-facts")?
     s.wait_for("ann", "/repos/ann/meadow", "\"private\":false")?
     let _ = px_sh(w, "test \"$$(git -C code/cloned/meadow remote get-url upstream)\" = '${s.web}/ann/meadow.git'")?
 }

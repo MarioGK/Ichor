@@ -68,7 +68,7 @@ pub fn World.project_work_card(w: World, mut h: http.HtmlBuf, p: Project) {
         hidden(mut h, "provider", x.name())
         kit.icon(mut h, kit.sign_of(title_of(x)))
         kit.elem(mut h, "span", [("class", "grow")], title_of(x))
-        select(mut h, "project.provider", "value", title_of(x), [("", "Inherit: ${if above == "off" { "Off" } else { "On" }}"), ("on", "On"), ("off", "Off")], here)
+        select(mut h, "project.provider-${std.text.lower(x.name())}", "value", title_of(x), [("", "Inherit: ${if above == "off" { "Off" } else { "On" }}"), ("on", "On"), ("off", "Off")], here)
         kit.close(mut h, "form")
     }
     kit.end(mut h)

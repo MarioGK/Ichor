@@ -6,7 +6,12 @@ pub fn projectx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.step("Open Noe")?
     b.enter(w)?
     b.see("Write a message to start without a project", ".first-project")?
+    b.click_for("home.project", .Text("Start without a project"))?
+    b.click_for("home.no-project", .Gone("Start without a project"))?
+    if !b.value("composer.project")?.is_empty() { fail Fault.Wrong("A project was chosen on the first screen") }
     b.click_for("home.add-project", .Page("/p"))?
+    b.see("Add project", "#main")?
+    b.proves("t3.projects.empty-state")
     b.open("${w.origin}/fleet")?
     b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     projectx_ground(w)?
@@ -144,6 +149,12 @@ priv fn px_folder(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("project.settings", .Page("/settings"))?
     b.wait_for("the folder of the workspace file", "$rows === 'Boat $code/lib'")?
     b.proves("t3.multi-repo.code-workspace")
+    b.click_for("project.near", .Page("near=pr_"))?
+    b.wait_for("the active project", "document.querySelector('#browse [data-path]')?.dataset.path === ${quoted("$code/boat")}")?
+    b.fill("browse.path", "../lib")?
+    b.click_for("browse.go", .Text("$code/lib"))?
+    b.wait_for("the folder relative to Boat", "document.querySelector('#browse [data-path]')?.dataset.path === ${quoted("$code/lib")}")?
+    px_settings(mut b, w, "Boat")?
 
     b.step("Archive a folder, and bring it back by adding it again")?
     b.click_and_answer("about.archive", true, .Page("/p"))?
@@ -243,25 +254,29 @@ priv fn px_inherits(mut b: Browser, setting: str) -> str needs { Drive } fails {
     b.words_of("document.querySelector('[data-setting=\"$setting\"] option[value=\"\"]')?.textContent ?? ''")?
 }
 
+/// The selection changes locally before the form is submitted. Wait for the saved page.
+priv fn px_set(mut b: Browser, setting: str, text: str, saved: str) needs { Drive } fails { Fault } {
+    b.choose("setting.${setting.replace(".", "-")}", text)?
+    b.wait_for("the saved value of $setting", "document.querySelector('[data-setting=\"$setting\"]')?.dataset.saved === ${quoted(saved)}")?
+}
+
 priv fn px_layers(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Give one project another setting than everything else")?
     px_settings(mut b, w, "Boat")?
     let boat = b.where()?
     if px_inherits(mut b, "project.pull")? != "Inherit: No" { fail Fault.Wrong("The built-in value is not shown") }
-    b.choose("setting.project-pull", "Yes")?
-    b.wait_for("the choice to be saved", "document.querySelector('[data-setting=\"project.pull\"] select').value === 'on'")?
+    px_set(mut b, "project.pull", "Yes", "on")?
     b.open("${w.origin}/settings/projects")?
     b.look("projects-settings")?
     if b.value("setting.project-pull")? != "" { fail Fault.Wrong("The choice of a project changed the default") }
-    b.choose("setting.project-fetch", "Every minute")?
+    px_set(mut b, "project.fetch", "Every minute", "60")?
     b.open(boat)?
     if px_inherits(mut b, "project.fetch")? != "Inherit: Every minute" { fail Fault.Wrong("The project does not inherit the value of the workspace") }
 
     b.step("Give one server another setting")?
     b.choose("setting.scope", "Server Work server")?
     b.wait_for("the settings of the server", "location.search.startsWith('?for=ho_')")?
-    b.choose("setting.project-fetch", "Every 5 minutes")?
-    b.wait_for("the choice of the server", "document.querySelector('[data-setting=\"project.fetch\"] select').value === '300'")?
+    px_set(mut b, "project.fetch", "Every 5 minutes", "300")?
     b.open("${w.origin}/settings/projects")?
     b.see("Mixed", "[data-setting=\"project.fetch\"]")?
     b.open(boat)?
@@ -285,6 +300,10 @@ priv fn px_layers(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_and_answer("setting.reset-all", true, .Page("/settings/projects"))?
     b.open(boat)?
     if b.value("setting.project-pull")? != "" { fail Fault.Wrong("Reset all left the choice of the project") }
+    b.open("${w.origin}/settings/projects?for=ho_workers")?
+    px_set(mut b, "project.fetch", "Inherit: Every minute", "")?
+    b.open("${w.origin}/settings/projects")?
+    px_set(mut b, "project.fetch", "Built in: Every 30 seconds", "")?
     b.proves("t3.project-settings.override-scope")
     b.proves("t3.project-settings.inheritance-view")
 }
@@ -437,8 +456,7 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("project.back", .Page("/p/pr_"))?
     b.see("No other repository", "composer.repositories")?
     px_settings(mut b, w, "Shop")?
-    b.choose("setting.project-place", "A new worktree")?
-    b.wait_for("the choice to be saved", "document.querySelector('[data-setting=\"project.place\"] select').value === 'tree'")?
+    px_set(mut b, "project.place", "A new worktree", "tree")?
     b.click_for("project.back", .Page("/p/pr_"))?
     let shop = b.where()?
     if b.value("composer.place")? != "tree" { fail Fault.Wrong("The choice of the project is not the one of a new thread") }
@@ -583,7 +601,6 @@ priv fn px_layout(mut b: Browser, w: World, model: str, shop: str) needs { Drive
 // --- What a project says about its work ---
 
 priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    let model = "claude/${w.model(.Claude)?}"
     b.step("Look for new commits, and move the main branch forward")?
     let _ = px_sh(w, """
         git init -q --bare -b main code/tide.git
@@ -603,38 +620,40 @@ priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     px_until(b, w, "Fetching by itself", "test \"$$(git -C code/tide log -1 --format=%s origin/main)\" = High")?
     let _ = px_sh(w, "test \"$$(git -C code/tide log -1 --format=%s)\" = Low")?
     b.patience_ms = usual
-    b.choose("setting.project-pull", "Yes")?
+    px_set(mut b, "project.pull", "Yes", "on")?
     b.see("Moved forward: .", "#project-facts")?
     let _ = px_sh(w, "test \"$$(cat code/tide/tide.txt)\" = high")?
-    for (name, make, why) in [("an own commit", "git commit -q --allow-empty -m Mine", "It has commits of its own."), ("a new file", "git reset -q --hard HEAD~1; echo x > new.txt", "It has changes or new files."), ("another branch", "rm new.txt; git switch -qc side", "It is not on its main branch.")] {
+    for (name, make, why) in [("an own commit", "git commit -q --allow-empty -m Mine", "It has commits of its own."), ("a new file", "git reset -q --hard HEAD~1; echo x > new.txt", "It has changes or new files."), ("another branch", "rm new.txt; git switch -qc side", "It is not on its main branch."), ("an edit", "git switch -q main; echo x >> tide.txt", "It has changes or new files."), ("no upstream", "git restore tide.txt; git branch --unset-upstream", "The branch has no upstream.")] {
         let _ = px_sh(w, "cd code/tide-other; echo $name > tide.txt; git commit -qam 'Next'; git push -q; cd ../tide; $make")?
-        b.choose("setting.project-pull", "No")?
-        b.wait_for("the choice to be saved", "document.querySelector('[data-setting=\"project.pull\"] select').value === 'off'")?
-        b.choose("setting.project-pull", "Yes")?
+        let before = px_sh(w, "git -C code/tide rev-parse HEAD")?
+        px_set(mut b, "project.pull", "No", "off")?
+        px_set(mut b, "project.pull", "Yes", "on")?
         b.see(why, "#project-facts")?
+        let _ = px_sh(w, "test $before = $$(git -C code/tide rev-parse HEAD)")?
     }
     b.proves("t3.project-settings.auto-pull")
 
     b.step("Give a project its own model, and switch a provider off")?
+    let model = px_live_model(w)?
     b.open("$tide/settings")?
-    b.choose("pwork.model", model)?
-    b.choose("pwork.spare", model)?
+    if b.value("pwork.model")? != model { b.choose("pwork.model", model)? }
+    if b.value("pwork.spare")? != model { b.choose("pwork.spare", model)? }
     b.click_for("pwork.save", .Text("Settings saved."))?
     b.look("project-work")?
-    b.choose("setting.permission-mode", "Accept edits")?
-    b.wait_for("the choice to be saved", "document.querySelector('[data-setting=\"permission.mode\"] select').value === 'edits'")?
-    b.choose("project.provider", "Off")?
+    px_set(mut b, "permission.mode", "Accept edits", "edits")?
+    let provider = "project.provider-${model.split("/")[0]}"
+    b.choose(provider, "Off")?
     b.see("is off in tide")?
-    b.wait_for("Claude to be off here", "document.querySelector('[data-provider=\"Claude\"] select, [data-provider=\"claude\"] select').value === 'off'")?
     b.open(tide)?
+    if b.value("composer.model")? != model { fail Fault.Missing("The approved project model is not selected.") }
     b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("is switched off for this project", "#turns")?
     b.open("$tide/settings")?
-    b.choose("project.provider", "On")?
+    b.choose(provider, "On")?
     b.see("is on in tide")?
-    b.wait_for("Claude to be on here", "document.querySelector('[data-provider=\"Claude\"] select, [data-provider=\"claude\"] select').value === 'on'")?
     b.open(tide)?
+    if b.value("composer.model")? != model { fail Fault.Missing("The approved project model is not selected.") }
     // Nobody chooses a model or a permission here, so both come from the project.
     b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
     b.click_for("composer.send", .Page("/t/th_"))?

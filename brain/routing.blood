@@ -23,17 +23,17 @@ pub fn World.why_waiting(w: World, t: Thread) -> str needs { std.sys.Clock } {
 
 /// Under the heading of a new thread: which project it is for. `sending.js` keeps it, the heading and the menu of the
 /// composer the same.
-pub fn World.project_picker(w: World, mut h: http.HtmlBuf, workspace: str) {
+pub fn World.project_picker(w: World, mut h: http.HtmlBuf, workspace: str, session: str) {
     kit.div(mut h, "greet-where")
     kit.button(mut h, "home.project", "Without a project", "folder/teal", .Ghost, .Show("project-pick"))
     kit.end(mut h)
     kit.open(mut h, "div", [("id", "project-pick"), ("class", "menu project-pick"), ("popover", "auto"), ("role", "dialog"), ("aria-label", "Choose a project")])
     kit.open(mut h, "input", [("type", "search"), ("data-c", "home.search"), ("placeholder", "Search projects"), ("aria-label", "Search projects"), ("autocomplete", "off")])
     kit.div(mut h, "project-list")
-    for p in w.projects.rows.values() {
-        if p.archived || p.workspace != workspace { continue }
+    for id in w.project_order(w.side_view(workspace, session), Map.new()) {
+        let .Some(p) = w.projects.rows.get_cloned(id) else { continue }
         kit.open(mut h, "button", [("type", "button"), ("class", "item"), ("data-c", "home.pick"), ("data-project", p.id.clone())])
-        kit.icon(mut h, "folder/teal")
+        w.draw_icon(mut h, p)
         kit.elem(mut h, "span", [("class", "name")], p.name)
         kit.close(mut h, "button")
     }

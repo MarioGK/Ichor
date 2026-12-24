@@ -69,7 +69,7 @@ priv fn new_icon(name: str) -> str {
 }
 
 pub fn send_project(setup: Setup, folder: str, remote: str, url: str) -> wire.Sent needs { std.sys.Process, std.sys.Fs } fails { Refused } {
-    let path = project_path(setup, folder)?
+    let path = registered_folder(setup, folder)?
     check_url(url)?
     check_branch(remote)?
     if remote.contains("/") { fail Refused { text: "The name of the remote has a / in it." } }

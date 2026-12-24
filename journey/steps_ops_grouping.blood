@@ -37,4 +37,5 @@ pub fn ops_project_groups(mut b: Browser, w: World) needs { Drive } fails { Faul
     }
     b.wait_for("archived aliases disappear", "$count === 0")?
     b.proves("t3.settings.project-grouping")
+    b.proves("t3.projects.grouping")
 }

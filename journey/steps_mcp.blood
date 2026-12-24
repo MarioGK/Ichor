@@ -62,9 +62,11 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     b.end_feature(move found)
     b.feature("Tools in a project")
     let project = try mcp_project(mut b, mut w, base)
+    let server_proven = project.is_ok()
     b.end_feature(move project)
     b.feature("Project and machine skills")
     let inventory = try mcp_project_inventory(mut b, w, base)
+    if server_proven && inventory.is_ok() { b.proves("t3.project-settings.per-project-mcp-skills") }
     b.end_feature(move inventory)
     b.feature("Interrupted tools")
     let interrupted = try mcp_crash(mut b, mut w)

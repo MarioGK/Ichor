@@ -89,7 +89,7 @@ pub fn World.layered_rows(w: World, mut h: http.HtmlBuf, workspace: str, scope: 
             .OneHost(_) => w.layer_value("", "", workspace, l.name, l.usual)
             .All => FromLayer { value: l.usual.clone(), layer: "usual" }
         }
-        kit.open(mut h, "div", [("class", "line setting-row"), ("data-setting", l.name.clone())])
+        kit.open(mut h, "div", [("class", "line setting-row"), ("data-setting", l.name.clone()), ("data-saved", own.clone())])
         kit.div(mut h, "grow")
         kit.elem(mut h, "b", [], l.label)
         kit.elem(mut h, "small", [], l.hint)
@@ -157,7 +157,7 @@ pub fn World.setting_menu(w: World, q: Req) -> Option<http.SafeHtml> {
 }
 
 /// Settings, Projects: every project, also the archived ones, and what counts for all of them.
-pub fn World.projects_settings(w: World, q: Req) -> Option<Page> {
+pub fn World.projects_settings(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     let scope = w.scope_of(q.workspace, q.asked("for"))?
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")
@@ -170,14 +170,16 @@ pub fn World.projects_settings(w: World, q: Req) -> Option<Page> {
     if scope is .OneHost(x) { kit.card(mut h, "Folders", ""); w.projects_home_form(mut h, x); kit.end(mut h) }
     kit.card(mut h, "Projects", "")
     let (open, gone): (Vec<Project>, Vec<Project>) = ([], [])
-    for p in w.projects.rows.values() { if p.workspace == q.workspace { if p.archived { gone.push(p.clone()) } else { open.push(p.clone()) } } }
+    for id in w.project_order(w.side_view(q.workspace, q.session), Map.new()) { if w.projects.rows.get_cloned(id) is .Some(p) { open.push(p.clone()) } }
+    for p in w.projects.rows.values() { if p.workspace == q.workspace && p.archived { gone.push(p.clone()) } }
     if open.is_empty() && gone.is_empty() { kit.say(mut h, "muted", "No projects yet.") }
     for p in open { w.project_line(mut h, p) }
     if !gone.is_empty() { kit.elem(mut h, "h3", [], "Archived") }
     for p in gone { w.project_line(mut h, p) }
     kit.end(mut h)
+    if scope is .All { w.draw_import_card(mut h, q.workspace) }
     h.raw("</div></div>")
-    .Some(Page { title: "Projects", main: h.finish() })
+    .Some(Page { title: "Projects", on: ["import:${workspace_key(q.workspace)}"], main: h.finish() })
 }
 
 priv fn World.project_line(w: World, mut h: http.HtmlBuf, p: Project) {
