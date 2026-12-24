@@ -891,9 +891,9 @@ t3.forges.offer	proven	Choose which hosts are offered	A switch for each host whe
 t3.forges.rate-limit	open	Wait when a host limits requests	Requests are bundled and cached, and pause until the time the host names; failures wait longer each time up to 15 minutes.
 t3.forges.settings-page	proven	Page for source control	Lists Git and every host with version, account, sign-in state and how to install; Rescan looks again.
 t3.forges.tokens	proven	Tokens for each host	Tokens for several host names, kept in the secret store or read from a secret provider; never shown again.
-t3.frontend.custom	open	Use an own build of the interface	Choose a folder with a build or the address of a development server after a warning; the window loads it with the same connections and sign-in; remembered on this device.
-t3.frontend.live-edits	proven	See an agent's interface changes live	With a Vite server edits appear without reload; a build folder reloads the window; identity of the server is checked by a fingerprint.
-t3.frontend.restore	proven	Return to the bundled interface	Menu, palette, error page and crash page offer Use bundled frontend; also used when the source is gone at start.
+t3.frontend.custom	open	Use an own stylesheet for the interface	A file, or the address of a server in a thread, after a warning. The brain makes the pages, so there is no separate build to load. Connections and sign-in stay, and this device remembers it.
+t3.frontend.live-edits	open	See changes of the own stylesheet live	With a server in a thread an edit appears without loading the page again. Another process on the same port is not trusted.
+t3.frontend.restore	open	Return to the bundled interface	Palette, Settings, a key and the notice of a source that is gone offer the bundled frontend.
 t3.generate.branch	proven	Branch names	A worktree gets a branch named after the task, with fixed, meaningful or own rules.
 t3.generate.commit	open	Commit messages	The message of a commit is written from the changes, by the rules of the repository or own instructions.
 t3.generate.model	proven	Choose the model for small texts	One setting for titles, branch names and other generated text; source control and voice can have their own.
