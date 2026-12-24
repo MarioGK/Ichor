@@ -149,7 +149,7 @@ priv fn ops_about(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Local build · no automatic release")?
     b.see("install/agent.sh")?
     b.click_for("updates.check", .Text("No published release is visible to this brain."))?
-    b.click_and_answer("updates.all", true, .Text("No idle agent needs a release update."))?
+    b.click_and_answer("updates.idle", true, .Text("No idle agent needs a release update."))?
     b.click_for("updates.refresh", .Sends("GET /settings/updates"))?
     b.look("updates")?
     b.click_for("settings.about", .Text("Open source licenses"))?

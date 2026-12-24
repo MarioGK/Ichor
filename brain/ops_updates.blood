@@ -49,7 +49,7 @@ pub fn World.ops_updates(w: World) -> Page needs { std.sys.Clock } {
     kit.div(mut h, "ops-list")
     kit.div(mut h, "ops-actions")
     kit.button(mut h, "updates.refresh", "Refresh", "", .Plain, .Here("noe.visit('/settings/updates')"))
-    kit.button(mut h, "updates.all", "Update idle agents", "", .Plain, .Sure { question: "Ask connected idle agents with a different release to update? Local builds stay unchanged.", url: "/settings/updates/all" })
+    kit.button(mut h, "updates.idle", "Update idle agents", "", .Plain, .Sure { question: "Ask connected idle agents with a different release to update? Local builds stay unchanged.", url: "/settings/updates/all" })
     kit.end(mut h)
     for server in w.hosts.rows.values() {
         h.raw("<article>")
