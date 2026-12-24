@@ -17,6 +17,7 @@ pub fn all_parts() -> Vec<str> {
         "agents",
         "peers",
         "far",
+        "botwork",
         "media",
         "render",
         "voice",
@@ -272,6 +273,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "peers" => {
             b.feature("Threads that reach each other")
             let done = try peers_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "botwork" => {
+            b.feature("Rules of bots, and bots that ask each other")
+            let done = try botwork_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "far" => {

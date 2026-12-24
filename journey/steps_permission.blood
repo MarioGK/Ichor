@@ -508,6 +508,11 @@ priv fn permission_helpers(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.click_for("approval.allow", .Sends("/allow"))?
     asked_long(mut b, "the model is done", model_says("/finished/i"))?
     b.proves("t3.approval.subagent")
+    b.pick("about.open", "Folder maker", .Page("/t/th_he"))?
+    b.see("mkdir helper_folder", "item.command")?
+    b.see("takes no messages", "#read-only")?
+    b.click_for("read-only.parent", .Page("/t/th_"))?
+    b.proves("t3.threads.delegate.native")
     b.proves("t3.permissions.subagent-approvals")
 
     b.step("Decline without words")?

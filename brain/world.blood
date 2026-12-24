@@ -184,6 +184,8 @@ pub struct World {
     pub safe_work: Map<str, SafeWork> = Map.new(),
     pub safe_looked: u64 = 0,
     pub lost_looked: u64 = 0,
+    /// Messages between bots that may follow from one message of a person. See `peers.blood`.
+    pub peer_chain: u64 = PEER_CHAIN,
     /// Threads that did something since the lists of agents were drawn last. See `agents_page.blood`.
     pub agents_moved: Set<str> = Set.new(),
     /// Calls of tools that wait, and the one that the call in hand has just made. See `delegate.blood`.

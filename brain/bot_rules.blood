@@ -169,7 +169,8 @@ pub fn World.rules_change(mut w: World, q: Req, b: Bot) -> Reply needs { Change 
         "switch" => { let _ = w.bot_rules.edit(id, { mut x => x.off = !x.off }) }
         "pin" => { let _ = w.bot_rules.edit(id, { mut x => x.pinned = !x.pinned }) }
         "undo" => { let _ = w.bot_rules.edit(id, { mut x => x.undone = true }) }
-        "delete" => w.bot_rules.drop(id)
+        // The same words of a person must not bring back what somebody deleted.
+        "delete" => if r.origin == "hand" { w.bot_rules.drop(id) } else { let _ = w.bot_rules.edit(id, { mut x => x.undone = true }) }
         _ => return .Missing
     }
     w.touch("bot-rules:${b.id}")

@@ -79,6 +79,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         store.Db.open(names)?
         let loaded = World.load()?
         loaded.version = config.version.clone()
+        loaded.peer_chain = (try std.num.parse_u64(setting("NOE_BOT_MESSAGES", ""))).ok() ?? PEER_CHAIN
         loaded.least_disk = std.num.min((try std.num.parse_u64(setting("NOE_LEAST_DISK_GB", ""))).ok() ?? 5, 1_000_000_000) * 1_073_741_824
         // The journey cannot wait for a day.
         if (try std.num.parse_u64(setting("NOE_RELEASE_REST_SECONDS", ""))).ok() is .Some(s) { loaded.release_rest = std.num.min(s, 10_000_000) * 1000 }

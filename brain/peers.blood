@@ -3,7 +3,7 @@
 namespace brain
 
 /// Messages between bots that may follow from one message of a person.
-priv const PEER_CHAIN: u64 = 50
+pub const PEER_CHAIN: u64 = 50
 priv const PEER_WAIT: u64 = 120
 
 @derive(std.Json, kit.Args)
@@ -294,7 +294,12 @@ priv fn World.other_bot(w: World, by: Caller, name: str) -> Result<Bot, str> {
 priv fn World.peer_talk(w: World, bot: str, with: str) -> str { w.pref(.Thread("bot-${bot}"), "peer.$with") }
 
 /// How many messages between bots may still follow from what a person said last.
-priv fn World.peer_left(w: World, thread: str) -> u64 { std.num.parse_u64(w.pref_or(.Thread(thread.clone()), "peer.left", "$PEER_CHAIN")) ?? 0 }
+priv fn World.peer_left(w: World, thread: str) -> u64 { std.num.parse_u64(w.pref_or(.Thread(thread.clone()), "peer.left", "${w.peer_chain}")) ?? 0 }
+
+/// A person wrote, so the count begins again.
+pub fn World.peer_reset(mut w: World, thread: str) needs { store.Db } {
+    if !w.pref(.Thread(thread.clone()), "peer.left").is_empty() { w.set_pref(.Thread(thread.clone()), "peer.left", "") }
+}
 
 priv fn World.ask_bot(mut w: World, by: Caller, a: AskBot) -> Result<str, str> needs { Change } {
     let b = w.other_bot(by, a.bot)?
@@ -302,7 +307,7 @@ priv fn World.ask_bot(mut w: World, by: Caller, a: AskBot) -> Result<str, str> n
     if w.mode_of(by.thread) != .Full || w.plans(by.thread) { return .Err("This conversation may not do everything by itself, and bots may. Tell the person what you would ask the bot.") }
     if a.text.trim().is_empty() { return .Err("The message is empty.") }
     let left = w.peer_left(by.thread.id)
-    if left == 0 { return .Err("$PEER_CHAIN messages between bots followed from the last message of a person. Go on when a person has written again.") }
+    if left == 0 { return .Err("${w.peer_chain} messages between bots followed from the last message of a person. Go on when a person has written again.") }
     let talk = w.peer_talk(b.id, by.thread.bot)
     if !w.threads.has(talk) {
         talk = w.create_thread(NewThread { title: "With ${w.name_from(by.thread.bot)}", bot: b.id.clone() })

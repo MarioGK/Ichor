@@ -293,6 +293,7 @@ priv fn rewind_steer(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.see("the word aspen", "#turns .mine")?
     b.see("ASPEN", "#turns .it .md")?
     rewind_done(mut b)?
+    b.proves("t3.threads.queue.interrupt")
 }
 
 priv fn rewind_move(mut b: Browser, mut w: World, thread: str) needs { Drive } fails { Fault } {

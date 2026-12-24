@@ -217,6 +217,8 @@ priv fn agents_folder(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.fill("composer.text", "Reply only with the word ORCHARD.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?.split("/t/")[1].clone()
+    b.see("Reply only with the word ORCHARD.", "#head .title")?
+    b.proves("old.agents.start")
     queue_later(mut b, "Prepares the folder", "#cards")?
     queue_later(mut b, "watering-the-trees", "#cards .aside-output")?
     for word in ["Orchard", "Work server", "noe/$thread", "main", "trees/$thread", "sleep 947"] { b.see(word, "#cards .card-facts")? }
@@ -262,6 +264,10 @@ priv fn agents_folder(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.see("1 work", "#agentlist")?
     b.see("1", "side.agents .badge")?
     b.proves("old.agents.page")
+    b.fill("agents.search", "orchard")?
+    b.press("Enter")?
+    b.wait_for("only threads of the project are left", "(l => l.length > 0 && l.every(e => e.innerText.toLowerCase().includes('orchard')))([...document.querySelectorAll('a.agent-line')])")?
+    b.proves("old.agents.filter")
     b.proves("old.agents.working-count")
     b.open(second)?
     queue_later(mut b, "ORCHARD", "#turns .it .md")?

@@ -208,6 +208,11 @@ priv fn queue_waiting(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.press("Control+Enter")?
     b.see("fourth quince", "#turns .mine")?
     queue_is(mut b, "")?
+    queue_wait(mut b, "fifth grape")?
+    b.click_for("composer.stop", .Gone("Waiting for a server"))?
+    b.click_for("queue.start", .Sends("/interrupt"))?
+    b.see("fifth grape", "#turns .mine")?
+    b.proves("t3.queue.manage")
     b.proves("t3.threads.queue.remove")
     b.proves("t3.queue.shortcuts")
     b.click_for("composer.stop", .Gone("Waiting for a server"))?
@@ -292,9 +297,9 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     b.choose("thread-settings.enter", "steer")?
     b.click_for("thread-settings.save", .Text("Settings saved."))?
     b.open(thread)?
-    b.fill("composer.text", "Run the shell command `sleep 45` in the foreground. Then reply with the word MAPLE. If I ask you to go on, run nothing and reply only with the word BIRCH.")?
+    b.fill("composer.text", "Run the shell command `sleep 945` in the foreground. Then reply with the word MAPLE. If I ask you to go on, run nothing and reply only with the word BIRCH.")?
     b.press("Enter")?
-    queue_later(mut b, "sleep 45", "item.command")?
+    queue_later(mut b, "sleep 945", "item.command")?
     b.fill("composer.text", "Say please too.")?
     b.see("Send into turn", "composer.send")?
     b.press("Enter")?
@@ -305,6 +310,7 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     queue_is(mut b, "This one waits.")?
     b.click_for("queue.drop", .Sends("/unqueue/"))?
     b.proves("t3.queue.steer")
+    b.proves("old.agents.message")
     b.proves("t3.threads.queue.wait")
 
     b.step("Escape stops the turn, and says that a message was not read")?
@@ -317,6 +323,8 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     b.press("Escape")?
     queue_until(mut b, "the turn has stopped", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.see("Not read. It goes along with your next message", "#turns .steer-state")?
+    if runs_sleep(945)? { fail Fault.Wrong("the command still runs after Stop") }
+    b.proves("old.agents.stop")
     b.proves("t3.queue.delivery")
     b.proves("t3.threads.queue.steer-state")
 
@@ -628,6 +636,8 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     queue_send(mut b, "Run the shell command `sleep 25` in the foreground. Then reply only with the word SLEPT.")?
     queue_later(mut b, "sleep 25", "item.command")?
     for text in ["alpha note", "beta note", "Reply only with the word GAMMA."] { queue_wait(mut b, text)? }
+    b.drag("queue.grip", "alpha note", "beta note")?
+    queue_is(mut b, "beta note|alpha note|Reply only with the word GAMMA.")?
     b.open(reader)?
     queue_send(mut b, "The thread $side has three waiting messages. Do exactly this, always with the tool manage_queue and the thread $side. First the action list. Then the action read for the message that says beta note. Then the action edit for the message that says alpha note, with the text \"A word for you: ALPHA.\" Then the action cancel for the message that says beta note. Then the action move for the edited message, without before, so that it goes to the end. Then the action list again. Then the action send_now for the edited message. Then reply only with the word SORTED.")?
     queue_says(mut b, "SORTED")?
@@ -637,6 +647,7 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     queue_says(mut b, "GAMMA")?
     b.gone("beta note", "#turns")?
     b.proves("t3.threads.queue.agent-tool")
+    b.proves("t3.threads.queue.reorder")
 }
 
 /// A second server for work, and a subagent of another provider.
