@@ -121,4 +121,37 @@ priv fn mergeci_all(mut b: Browser, w: World, gt: ForgeServer, g: MergeGround) n
     merge_refresh(mut b, w, g, "Checks: 2 passed")?
     b.gone("waits for approval", row)?
     b.proves("t3.pr-merge.approve-workflows")
+
+    b.step("Every state of a check has its word: running, stopped, left out, neutral and passed")?
+    let mill = "name: mill\non: [pull_request]\njobs:\n  mow:\n    runs-on: journey\n    steps:\n      - run: sleep 600\n  snow:\n    if: false\n    runs-on: journey\n    steps:\n      - run: echo never\n"
+    let _ = merge_call(gt, "bob", "POST", "/repos/bob/garden/branch_protections", "{\"rule_name\":\"main\",\"enable_push\":true,\"enable_status_check\":true,\"status_check_contexts\":[\"mill / mow (pull_request)\"]}")?
+    let _ = merge_call(gt, "bob", "POST", "/repos/bob/garden/branches", "{\"new_branch_name\":\"mill\",\"old_branch_name\":\"main\"}")?
+    let _ = merge_call(gt, "bob", "POST", "/repos/bob/garden/contents/.gitea/workflows/mill.yml", "{\"branch\":\"mill\",\"message\":\"Build a mill\",\"content\":\"${std.enc.base64_str(mill, .Standard)}\"}")?
+    let _ = merge_call(gt, "bob", "POST", "/repos/bob/garden/pulls", "{\"head\":\"mill\",\"base\":\"main\",\"title\":\"Build a mill\"}")?
+    let k = merge_number(gt, "mill")?
+    let last = merge_row(gt, k)
+    merge_status(gt, mergemore_part(gt, k, "head", "sha")?, "weather", "warning", "Rain is near")?
+    b.click_for("pull.link", .Text("Link a pull request"))?
+    b.fill("pull-link.pull", k)?
+    b.click_for("pull-link.save", .Sends("/link"))?
+    merge_refresh(mut b, w, g, "1 skipped, 1 neutral")?
+    b.see("running", last)?
+    let run = mergeci_run(gt, "mill.yml")?
+    let _ = merge_call(gt, "bob", "POST", "/repos/bob/garden/actions/runs/$run/cancel", "")?
+    merge_refresh(mut b, w, g, "Checks: 1 cancelled, 2 passed, 1 skipped, 1 neutral")?
+    let _ = b.read("(document.querySelector('$last [data-c=\"prs.checks\"]').click(), 'ok')")?
+    for (name, text) in [("mill / mow (pull_request)", "Cancelled, required"), ("mill / snow (pull_request)", "Skipped"), ("weather", "Neutral · Rain is near"), ("garden / water (pull_request)", "Passed")] {
+        b.wait_for("$name says $text", "document.querySelector('$last [data-check=\"$name\"]')?.innerText.includes('$text')")?
+    }
+    b.wait_for("a check leads to its page", "document.querySelector('$last [data-check=\"mill / mow (pull_request)\"] a')?.href.includes('/actions/runs/$run/')")?
+    b.look("prs-check-states")?
+    b.proves("t3.ci.checks")
+}
+
+/// The id of the run of a workflow that began last.
+priv fn mergeci_run(gt: ForgeServer, file: str) -> str needs { Drive } fails { Fault } {
+    let all = std.json.Value.parse(gt.says("bob", "/repos/bob/garden/actions/runs?limit=50")?) catch { _ => fail Fault.Wrong("the forge sent no runs") }
+    let list = brain.jpart(all, "workflow_runs")
+    for i in 0..list.len() { if list.at_view(i) is .Some(r) { if brain.jtext(r, "path").starts_with(file) { return "${brain.jnumber(r, "id")}" } } }
+    fail Fault.Wrong("no run of $file has begun")
 }

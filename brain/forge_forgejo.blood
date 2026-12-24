@@ -139,9 +139,12 @@ pub fn forgejo_checks(p: ForgePlace, repo: str, sha: str) -> Result<Vec<PullChec
     let v = forge_get(p, "${fj_repo(repo)}/commits/$sha/status?limit=$FJ_PAGE")?
     .Ok(jeach(jpart(v, "statuses"), { s =>
         let to = jtext(s, "target_url")
+        let about = jtext(s, "description")
+        // A job that somebody stopped is a "failure" there, and only its text says it: "Canceled after 10s" or "Has been cancelled".
+        let stopped = to.contains("/actions/runs/") && (about.starts_with("Cancel") || about == "Has been cancelled") && !about.starts_with("Canceling")
         PullCheck {
-            name: jtext(s, "context"), about: jtext(s, "description"), url: if to.starts_with("/") { "${p.web}$to" } else { to },
-            status: match jtext(s, "status") { "success" => "success", "pending" => "pending", "warning" => "neutral", "skipped" => "skipped", _ => "failure" },
+            name: jtext(s, "context"), about, url: if to.starts_with("/") { "${p.web}$to" } else { to },
+            status: match jtext(s, "status") { "success" => "success", "pending" => "pending", "warning" => "neutral", "skipped" => "skipped", _ => if stopped { "cancelled" } else { "failure" } },
         }
     }))
 }
