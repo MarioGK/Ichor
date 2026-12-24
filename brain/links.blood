@@ -668,12 +668,12 @@ pub fn World.linked_act(mut w: World, q: Req) -> Reply needs { Change } {
 }
 
 /// Below a tool call that started a thread on another Noe: the way to it.
-pub fn linked_button(mut h: http.HtmlBuf, output: str) {
+pub fn linked_button(mut h: http.HtmlBuf, thread: str, output: str) {
     let at = (try output.find("?panel=linked&file=")).ok() ?? return
     let rest = output[at..output.len()].clone()
     let end: u64 = 19
     while end < rest.len() && ((rest.byte(end) >= 'a' && rest.byte(end) <= 'z') || (rest.byte(end) >= '0' && rest.byte(end) <= '9') || rest.byte(end) == '_' || rest.byte(end) == '/') { end += 1 }
-    kit.button(mut h, "linked.open", "Follow the thread there", "globe/sky", .Plain, .Go(rest[0..end].clone()))
+    kit.button(mut h, "linked.open", "Follow the thread there", "globe/sky", .Plain, .Go("/t/$thread${rest[0..end]}"))
 }
 
 pub fn forge_kind_word(k: ForgeKind) -> str { forge_traits(k).key }

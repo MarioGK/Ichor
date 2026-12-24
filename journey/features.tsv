@@ -1796,11 +1796,11 @@ t3.tools-settings.mcp-eager	proven	Start a server with every session	A command s
 t3.tools-settings.mcp-found	proven	Servers found in the agents' own files	MCP servers in the configuration of Claude, Codex, Grok, Cursor, Kiro and Antigravity are listed as Found in your agents and can be imported or skipped.
 t3.tools-settings.mcp-servers	open	MCP servers for all agents	Settings, Tools: add, edit, switch off and remove servers by command or address, sign in with OAuth, for everybody or one project; secrets are never shown.
 t3.tools-settings.skills-hidden	open	Hide skills from agents	Names of skills that no agent on the machine, or in one project, gets.
-t3.tools.analytics	open	Counts of tool use and errors	Each tool call is counted with name, result and error code when usage data is on.
+t3.tools.analytics	proven	Counts of tool use and errors	Each tool call is counted with name, result and error code when usage data is on.
 t3.tools.background-wait	open	Tool: keep the thread working	t3_background_wait marks up to 20 background shells or monitors that the agent waits for; the thread stays Working and wakes when they end. needsUserAction says that a person must finish it.
 t3.tools.capabilities	open	Tool: list providers and models	orchestrator_capabilities gives accounts, models with their options and defaults, favorites, usable modes and features; search finds models outside of the short list, refresh asks the providers again.
 t3.tools.ci	open	Tool: logs and reruns of checks	ci_logs gives the last 1 to 2000 lines (200) of the failed or a named check; ci_rerun starts them again.
-t3.tools.create-threads	open	Tool: start several threads at once	create_threads makes 1 to 20 threads in the same checkout, each with prompt, title, model and mode.
+t3.tools.create-threads	proven	Tool: start several threads at once	create_threads makes 1 to 20 threads in the same checkout, each with prompt, title, model and mode.
 t3.tools.delegate	open	Tool: delegate a task to a child	delegate_task with only the task text: other account, model and options, title, role (implementation, research, review, design, test, general), async or wait up to 45 seconds. The result wakes the parent once.
 t3.tools.delegate-remote	open	Tool: child on another machine	target.environmentId runs the child on a linked machine in the project with the same repository.
 t3.tools.delegate-worktree	open	Tool: child with its own checkout	isolation worktree gives the child a new prepared checkout from the commit of the parent; shared works in the same folder.
@@ -1809,11 +1809,11 @@ t3.tools.environment-links	open	Tool: linked machines	t3_environment_links lists
 t3.tools.environment-read	open	Tool: machine and its load	t3_environment_read gives name, version, system, preferences and pressure of memory, CPU, disk and IO; t3_environment_preferences_update changes some.
 t3.tools.feedback	open	Tool: report a problem of T3	t3_feedback with kind, subject, expected, actual, workaround and the number of turns to offer.
 t3.tools.home-widgets	native	Tool: phone widgets	t3_widget_set, t3_widget_list and t3_widget_delete make widgets for the home screen of a phone with text, gauges, lists, counters and buttons that open a page, write to the thread or run a task.
-t3.tools.html-preview	open	Tool: check an HTML page first	html_preview renders it unseen and gives a picture, the height and console messages for a width of 240 to 1600 and light or dark; names missing images.
-t3.tools.html-render	open	Tool: show an HTML page in the thread	html_render with a file or text up to 512,000 characters, title up to 200, height 80 to 2000 (grows to 20,000), light and dark colors of the viewer, local images put inline.
+t3.tools.html-preview	proven	Tool: check an HTML page first	html_preview renders it unseen and gives a picture, the height and console messages for a width of 240 to 1600 and light or dark; names missing images.
+t3.tools.html-render	proven	Tool: show an HTML page in the thread	html_render with a file or text up to 512,000 characters, title up to 200, height 80 to 2000 (grows to 20,000), light and dark colors of the viewer, local images put inline.
 t3.tools.issue-links	open	Tool: link issues to a thread	link_issue, unlink_issue and list_thread_issues; the issue shows beside the thread.
 t3.tools.issues	open	Tool: read and write issues	list_issues, read_issue, create_issue, comment_on_issue (internal or public for Jira Service Management) and set_issue_state in the tracker of the project.
-t3.tools.launch-thread	open	Tool: start a new top-level thread	t3_thread_launch with title, message, project or an empty folder, model, mode, up to 8 attachments, workspace: root, existing worktree or new worktree from a base (also fresh from the remote). notifyOnCompletion wakes the caller once; clientRequestId makes a retry safe.
+t3.tools.launch-thread	proven	Tool: start a new top-level thread	t3_thread_launch with title, message, project or an empty folder, model, mode, up to 8 attachments, workspace: root, existing worktree or new worktree from a base (also fresh from the remote). notifyOnCompletion wakes the caller once; clientRequestId makes a retry safe.
 t3.tools.mcp-servers	open	Tool: read and change MCP servers	t3_mcp_servers_read and t3_mcp_server_update add, replace, remove or switch a server for the machine or a project, secrets only by reference.
 t3.tools.pending-request	open	Tool: answer questions of a thread	t3_pending_request lists, reads and answers open questions of another thread when the answer follows from the person's words; never approvals.
 t3.tools.pr-create	open	Tool: open and edit a pull request	pull_request_create pushes the branch and opens or returns the request (base, draft, labels, private, stack) and links it; pull_request_update changes title, text, labels, reviewers, ready, open or closed.
@@ -1823,13 +1823,13 @@ t3.tools.pr-merge	open	Tool: merge a pull request	pull_request_merge with the ex
 t3.tools.pr-read	open	Tool: read pull requests	pull_request_read gives state, checks, mergeability and on request text, threads, comments, diff and artifacts; pull_request_list filters by state, involvement and words.
 t3.tools.pr-review	open	Tool: review and answer	pull_request_review approves, requests changes or comments with up to 50 line comments and refuses when the head moved; pull_request_respond replies to, resolves or reopens a thread.
 t3.tools.pr-watch	open	Tool: watch a pull request	watch_pull_request wakes the thread for failed checks, passed required checks, new comments and reviews, conflicts, merge and close, until checks end or it is merged; unwatch_pull_request ends it.
-t3.tools.presentation	open	Own look for calls of T3 tools	Calls of delegation, browser, secrets and others show with a title, icon and link to the thread, page or file instead of raw JSON.
+t3.tools.presentation	proven	Own look for calls of T3 tools	Calls of delegation, browser, secrets and others show with a title, icon and link to the thread, page or file instead of raw JSON.
 t3.tools.preview-act	open	Tool: act in a page	preview_act: click (button, 1 to 3 times), type, hover, select, drag, upload, press with modifiers, scroll.
 t3.tools.preview-close	open	Tool: close a tab	t3_preview_close closes a tab that the thread opened.
 t3.tools.preview-dialog	proven	Tool: answer dialogs of a page	preview_dialog accepts or dismisses alert, confirm and prompt with a text; an HTTP sign-in is only for the person.
 t3.tools.preview-evaluate-wait	open	Tool: run JavaScript and wait	preview_evaluate returns up to 64 KB; preview_wait_for waits for an element, selector, text and address together.
 t3.tools.preview-open	open	Tool: open a page in the browser	preview_open and preview_navigate with a web address or a port of the machine, in the shown tab, a background tab or a new one; preview_status and t3_preview_list say what is open.
-t3.tools.preview-read	open	Tool: read a page	preview_snapshot gives address, title, elements with references also in frames, console and network errors, and a picture when asked; can save it as a file.
+t3.tools.preview-read	proven	Tool: read a page	preview_snapshot gives address, title, elements with references also in frames, console and network errors, and a picture when asked; can save it as a file.
 t3.tools.preview-recording	proven	Tool: record the browser	preview_recording_start and preview_recording_stop make a video file of a tab, up to 50 MB.
 t3.tools.preview-size-look	open	Tool: size and dark mode of a page	preview_resize fills, sets a size or a device preset with orientation; preview_set_appearance sets dark, light or system.
 t3.tools.projects	open	Tool: manage projects	t3_project_list, t3_project_read, t3_project_create (a folder, or a new repository from a title), t3_project_update, t3_project_delete (force when not empty; files stay) and t3_project_clone.
@@ -1852,7 +1852,7 @@ t3.tools.thread-read	open	Tool: read any thread	t3_thread_read gives messages or
 t3.tools.thread-rename	open	Tool: rename a thread	t3_thread_update renames this or another thread or asks for a new title.
 t3.tools.thread-search	open	Tool: search threads	t3_thread_search over title, branch, pull request, project and messages, for a project or all.
 t3.tools.thread-send	open	Tool: write to a thread	t3_thread_send with mode auto, queue, steer or restart, or with a fresh context. Says whether it started, waits or was read. Refused while the thread waits for an answer.
-t3.tools.thread-send-files	open	Tool: send files to a thread	t3_attachment_prepare_upload gives an upload address, t3_thread_send_attachments sends up to 8 files, t3_attachment_discard drops one.
+t3.tools.thread-send-files	proven	Tool: send files to a thread	t3_attachment_prepare_upload gives an upload address, t3_thread_send_attachments sends up to 8 files, t3_attachment_discard drops one.
 t3.tools.thread-transfer	open	Tool: fork a thread and merge it back	t3_thread_transfer forks from a point into a new thread, or brings what a related thread found back into another one; status lists transfers.
 t3.tools.thread-wait	open	Tool: wait for a thread	t3_thread_wait up to 45 seconds for a run, for its helpers too, or for its structured result.
 t3.tools.wake-later	open	Wake a thread for later work	A one-time or repeated task bound to the own thread brings the agent back at a time.

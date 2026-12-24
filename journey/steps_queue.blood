@@ -505,11 +505,14 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.proves("t3.threads.delegate.result")
 
     b.step("A subagent can have a copy of the folder and an effort of its own")?
-    queue_send(mut b, "Do exactly this. Run the shell command: echo KIWI > fruit.txt. Then call the tool delegate_task once, with the title \"Change the fruit\", folder own, the model $model, the effort low, wait 45 and the task \"Run the shell command: cat fruit.txt && echo MELON > fruit.txt. Then reply only with what cat printed.\" Then run the shell command: cat fruit.txt. Then reply only with FRUIT= and what cat printed, without a space.")?
+    let effort = if model.starts_with("antigravity/") { "omit effort because this model has a fixed level" } else { "the effort low" }
+    queue_send(mut b, "Do exactly this. Run the shell command: echo KIWI > fruit.txt. Then call the tool delegate_task once, with the title \"Change the fruit\", folder own, the model $model, $effort, wait 45 and the task \"Run the shell command: cat fruit.txt && echo MELON > fruit.txt. Then reply only with what cat printed.\" Then run the shell command: cat fruit.txt. Then reply only with FRUIT= and what cat printed, without a space.")?
     queue_says(mut b, "FRUIT=KIWI")?
     b.pick("about.open", "Change the fruit", .Page("/t/th_"))?
     b.see("KIWI", "#turns .it .md")?
-    b.wait_for("it has the effort", "document.querySelector('[data-c=\"composer.effort\"]').value === 'low'")?
+    if model.starts_with("antigravity/") {
+        b.wait_for("the low-effort model is selected and has no other level", "document.querySelector('[data-c=\"composer.model\"]').value==='$model' && !document.querySelector('[data-c=\"composer.effort\"] option[value=low]')")?
+    } else { b.wait_for("it has the effort", "document.querySelector('[data-c=\"composer.effort\"]').value === 'low'")? }
     b.click_for("thread.parent", .Page("/t/th_"))?
     queue_send(mut b, "Do exactly this. Call the tool delegate_task once, with the title \"Eat the fruit\", folder shared, the model $model, wait 45 and the task \"Run the shell command: echo PEEL > fruit.txt. Then reply only with the word EATEN.\" Then run the shell command: cat fruit.txt. Then reply only with REST= and what cat printed, without a space.")?
     queue_says(mut b, "REST=PEEL")?
@@ -631,14 +634,26 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.open(starter)?
     b.pick("about.open", "Side thread", .Page("/t/th_"))?
     let side = b.where()?.split("/t/")[1].split("?")[0].clone()
-    let _ = queue_start(mut b, w, model, "Do exactly this. Call the tool list_threads with the search \"Side thread\". Call the tool read_thread for the thread $side with activity true. Call the tool configure_thread for it with the effort low. Then call the tool message_thread for it with the text \"Reply only with the word EIGHT.\" and wake true. Then reply only with the word WRITTEN and end your turn. When the answer arrives, reply only with the word NINE.")?
+    b.end_feature(.Ok(()))
+    b.feature("Project checkouts")
+    let checkout = try tool_checkout_steps(mut b, model)
+    b.end_feature(move checkout)
+    b.feature("Messages and the queue")
+    b.step("Read a conversation with its tool calls and configure its next turn")?
+    let config = if model.starts_with("antigravity/") { "First try effort low. It will be refused. Then set model $model without effort." } else { "Set model $model with effort low." }
+    let _ = queue_start(mut b, w, model, "Do exactly this. Call the tool list_threads with the search \"Side thread\". Call the tool read_thread for the thread $side with activity true. Call the tool configure_thread for it. $config Call configure_thread again to read the settings. Then call the tool message_thread for it with the text \"Reply only with the word EIGHT.\" and wake true. Then reply only with the word WRITTEN and end your turn. When the answer arrives, reply only with the word NINE.")?
     let reader = b.where()?
     queue_says(mut b, "NINE")?
     queue_tool(mut b, "list threads", "Side thread")?
     queue_tool(mut b, "read thread", "cat side.txt")?
+    queue_tool(mut b, "configure thread", "The next turn uses it.")?
+    queue_tool(mut b, "configure thread", "$model, effort ")?
+    if model.starts_with("antigravity/") { queue_tool(mut b, "configure thread", "does not take the effort")? }
     b.see("EIGHT", "#turns .note")?
     b.open("${w.origin}/t/$side")?
-    b.wait_for("the effort has changed", "document.querySelector('[data-c=\"composer.effort\"]').value === 'low'")?
+    b.wait_for("the selected model", "document.querySelector('[data-c=\"composer.model\"]').value === '$model'")?
+    if !model.starts_with("antigravity/") { b.wait_for("the effort has changed", "document.querySelector('[data-c=\"composer.effort\"]').value === 'low'")? }
+    b.proves("t3.tools.thread-configure")
 
     b.step("A message can wait, go into the turn, take its place, or begin afresh, and its answer can be data")?
     queue_send(mut b, "Run the shell command `sleep 941` in the foreground.")?
@@ -698,23 +713,25 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.proves("t3.threads.queue.agent-tool")
     b.proves("t3.threads.queue.reorder")
     b.proves("t3.tools.queue")
-    tool_checkout_steps(mut b, model)?
 }
 
 /// A second server for work, and a subagent of another provider.
 pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    let model = queue_open(mut b, w)?
+    let model = tools_open(mut b, w)?
     b.step("A subagent works on another server, and people see it live")?
     let thread = queue_start(mut b, w, model, "Reply only with the word NEAR.")?
     queue_says(mut b, "NEAR")?
     move_second_server(mut b, mut w)?
     b.open("${w.origin}/fleet")?
-    queue_until(mut b, "the second server offers Claude", "[...document.querySelectorAll('#fleet .card')].some(c => c.innerText.includes('Spare server') && [...c.querySelectorAll('.offer')].some(x => x.innerText.includes('Claude') && x.querySelector('.dot.good')))")?
+    let provider = if model.starts_with("antigravity/") { "Antigravity" } else { "Claude" }
+    let query = model.split("/")[1].clone()
+    queue_until(mut b, "the second server offers $provider", "[...document.querySelectorAll('#fleet .card')].some(c => c.innerText.includes('Spare server') && [...c.querySelectorAll('.offer')].some(x => x.innerText.includes('$provider') && x.querySelector('.dot.good')))")?
     b.open(thread)?
-    queue_send(mut b, "Do exactly this. Call the tool list_models with the search haiku and the server \"Spare server\". Then call the tool delegate_task once, with the title \"Far away\", the server \"Spare server\", the model $model and the task \"Run the shell command: sleep 10. Then reply only with the word FAR.\" Then reply only with the word GONE and end your turn. When the result arrives, reply only with the word BACK.")?
+    queue_send(mut b, "Do exactly this. Call the tool list_models with the search $query and the server \"Spare server\". Then call the tool delegate_task once, with the title \"Far away\", the server \"Spare server\", the model $model and the task \"Run the shell command: sleep 10. Then reply only with the word FAR.\" Then reply only with the word GONE and end your turn. When the result arrives, reply only with the word BACK.")?
     queue_later(mut b, "GONE", "#turns .it .md")?
     queue_tool(mut b, "list models", model)?
-    queue_tool(mut b, "list models", "effort: ")?
+    if provider == "Claude" { queue_tool(mut b, "list models", "effort: ")? }
+    queue_tool(mut b, "list models", "$provider on Spare server")?
     queue_tool(mut b, "list models", "Permission of what you start: ask (Ask first), edits (Accept edits), auto (Automatic), full (Full permission)")?
     b.proves("t3.threads.delegate.capabilities")
     b.pick("about.open", "Far away", .Page("/t/th_"))?
@@ -725,8 +742,10 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.open(thread)?
     queue_says(mut b, "BACK")?
     b.proves("t3.threads.delegate.other-machine")
+    b.proves("t3.tools.delegate-remote")
 
     b.step("A named model goes to the subagent, and the thread keeps its own")?
+    if provider != "Claude" { fail Fault.Missing("The cross-provider step needs an available Claude Haiku account as the parent.") }
     let other = "antigravity/${w.model(.Antigravity)?}"
     let name = w.model(.Antigravity)?
     b.fill("composer.text", "Ask one subagent on ")?
@@ -736,7 +755,7 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.press("Enter")?
     b.wait_for("the model is a chip", "document.querySelector('#composer .chp[data-kind=model]')?.dataset.value.includes('helium')")?
     let chosen = b.read("document.querySelector('#composer .chp[data-kind=model]').dataset.value")?
-    if !chosen.starts_with("antigravity/") { fail Fault.Wrong("the chip names $chosen and not a model of Antigravity") }
+    if chosen != other { fail Fault.Wrong("The chip did not select the approved Antigravity model.") }
     let _ = b.read("(e => (e.setRangeText(' to reply only with the word ROBIN. End your turn, and when the result arrives reply only with the word TWEET.', e.value.length, e.value.length, 'end'), ''))(document.querySelector('#composer [name=text]'))")?
     b.look("queue-model-chip")?
     b.press("Enter")?

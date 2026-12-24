@@ -79,7 +79,7 @@ priv fn tool_schedules(mut b: Browser, w: World, model: str) needs { Drive } fai
     tool_heard(mut b, "Started /t/th_")?
     b.see("HARVESTED", "#turns .it .md")?
     tool_heard(mut b, "Deleted Lemon tally")?
-    let run = b.read("document.querySelector('#turns').textContent.match(/Started \\/t\\/(th_\\w+)/)[1]")?
+    let run = b.read("[...document.querySelectorAll('#turns .step-body pre:last-child')].map(e=>e.textContent.match(/Started \\/t\\/(th_[a-z0-9]+)/)?.[1]).find(Boolean)")?
     b.open("${w.origin}/t/$run")?
     b.see("YUZU47", "#turns .it .md")?
     b.proves("t3.tools.run-scheduled")
@@ -383,9 +383,11 @@ pub fn preview_tool_steps(mut b: Browser, w: World, model: str, port: u16) needs
     b.proves("t3.tools.preview-read")
 
     b.step("Resize, rotate and change appearance, then close only the new tab")?
-    b.fill("composer.text", "Use Noe browser tools only. Open http://127.0.0.1:$port/ in a new tab. Call browser_window size preset phone orientation landscape appearance dark. Use browser_run code [innerWidth,innerHeight,matchMedia('(prefers-color-scheme: dark)').matches]. Then browser_window size width 640 height 480 appearance light. Repeat browser_run. Then browser_window size preset fill appearance system. List tabs and close just the new tab with close_tab. List tabs again. Reply only CLOSED.")?
+    b.fill("composer.text", "Use Noe browser tools only, one at a time. Open http://127.0.0.1:$port/ in a new tab. Call browser_window size preset phone orientation landscape appearance dark. Use browser_run code [innerWidth,innerHeight,matchMedia('(prefers-color-scheme: dark)').matches]. Then browser_window with exactly {\"action\":\"size\",\"width\":640,\"height\":480,\"appearance\":\"light\"}. Call browser_run with [window.innerWidth,window.innerHeight,matchMedia('(prefers-color-scheme: dark)').matches]. Then browser_window size preset fill appearance system. List tabs and close just the new tab with close_tab. List tabs again. Reply only CLOSED.")?
     b.press("Enter")?
     b.see("CLOSED", "#turns .it .md")?
+    let sizes = b.read("[...document.querySelectorAll('#turns details')].filter(e=>e.querySelector('.what')?.textContent==='Browser run').map(e=>e.querySelector('pre:last-child')?.textContent.slice(0,120)).join('; ')")?
+    if !sizes.contains("[844,390,true]") || !sizes.contains("[640,480,false]") { fail Fault.Wrong("Unexpected viewports: $sizes") }
     tool_heard(mut b, "[844,390,true]")?
     tool_heard(mut b, "[640,480,false]")?
     b.proves("t3.tools.preview-size-look")

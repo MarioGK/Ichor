@@ -145,7 +145,7 @@ priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fail
     b.cookie(other.origin, "noe_session", "nobody")?
     b.click_for("linked.enter", .Page("/t/$there"))?
     b.wait_for("signed in on the other Noe, at the thread", "location.origin === '${other.origin}' && !!document.querySelector('[data-c=\"composer.send\"]')")?
-    b.choose("composer.effort", "low")?
+    if !model.starts_with("antigravity/") { b.choose("composer.effort", "low")? }
     b.fill("composer.text", "Reply only with the word harbor.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.open(mine)?

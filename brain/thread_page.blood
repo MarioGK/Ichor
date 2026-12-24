@@ -359,7 +359,7 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
         }
     }
     draw_steer(mut h, i)
-    if i.kind == .Tool { linked_button(mut h, i.output) }
+    if i.kind == .Tool { linked_button(mut h, i.thread, i.output) }
     w.message_buttons(mut h, i)
     kit.close(mut h, "article")
 }
