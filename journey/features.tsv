@@ -461,24 +461,24 @@ t3.appearance.font-interface	proven	Font and size of the interface	Any installed
 t3.appearance.font-prompt	proven	Font and size of the composer	Own font and size 12 to 20, default 14, for the box where prompts are written.
 t3.appearance.font-separate	proven	Separate fonts switch	Off: one font for text and one monospace font. On: prompt, code and terminal are set one by one.
 t3.appearance.font-smoothing	proven	Thinner text on macOS	Switch for grayscale smoothing, default on, only shown on macOS.
-t3.appearance.font-terminal	open	Font and size of the terminal	Own font and size 8 to 20, default 12. The terminal computes its columns again.
+t3.appearance.font-terminal	proven	Font and size of the terminal	Own font and size 8 to 20, default 12. The terminal computes its columns again.
 t3.appearance.glass	proven	Opacity of menus and dialogs	Slider from 40 to 100, default 80: how solid menus, dialogs and the composer are.
 t3.appearance.html-width	proven	Width of HTML previews	Match chat (default), Wide or Full: pages from agents may be wider than the messages, which stay centered.
-t3.appearance.math-setting	open	Switch for math rendering	Render math per device, default off, for replies and Markdown previews; the composer never typesets.
+t3.appearance.math-setting	proven	Switch for math rendering	Render math per device, default off, for replies and Markdown previews; the composer never typesets.
 t3.appearance.navigation-entries	open	Hide entries of the navigation	Pull requests, Issues, Usage and similar entries can be hidden from the sidebar; they stay in the palette. On phones the first four enabled tabs show and the order can be changed.
 t3.appearance.panel-animations	proven	Speed of panel animations	0 to 400 ms, default 0, with a small preview.
 t3.appearance.shared-panel-width	proven	One width for the right panel	Off by default: each thread keeps its own panel width. On: one width everywhere. The panel is resized by dragging its edge and can be maximized.
-t3.appearance.sidebar-row-layout	open	Choose what thread rows show	Drag items (project, branch, environment, pull request, issues, terminals, agents, time, spacer) between top line, title line, bottom line and hidden. Mobile has its own layout, icon or icon with name, and equal or fitted height.
+t3.appearance.sidebar-row-layout	proven	Choose what thread rows show	Drag items (project, branch, environment, pull request, issues, terminals, agents, time, spacer) between top line, title line, bottom line and hidden. Mobile has its own layout, icon or icon with name, and equal or fitted height.
 t3.appearance.theme-agent	proven	Agent changes the look	Tools t3_theme_read and t3_theme_set let an agent publish a theme, set light, dark or system, a background image and the layout of thread rows, for example 'give T3 Code a solarized theme'. Only with full access.
 t3.appearance.theme-background	proven	Background image	A JPEG, PNG or WebP up to 16 MB beside a published theme becomes var(--theme-background-image) for its CSS; deleting the file removes it.
 t3.appearance.theme-css	proven	Custom CSS in a theme	A theme can carry up to 100,000 characters of CSS, edited with Tab and Shift+Tab. @import, image-set and url() other than data: and #id are ignored. Recovery by switching the theme with a shortcut or on the server.
 t3.appearance.theme-editor	proven	Theme editor	Create, edit or duplicate a theme in a floating panel over the live app: name, light or dark palette, two colors from which the rest is derived, or Advanced with every color (background, surfaces, text, border, accent, messages, code, search, context, sidebar, terminal, status), a filter for colors, minimize, save as active.
-t3.appearance.theme-environment	open	Themes published by the server	JSON files in the themes folder of the server appear in the picker of web clients and follow changes of the file. Minimal form: name, appearance, canvas, accent and single colors. Duplicate makes an own copy.
+t3.appearance.theme-environment	proven	Themes published by the server	JSON files in the themes folder of the server appear in the picker of web clients and follow changes of the file. Minimal form: name, appearance, canvas, accent and single colors. Duplicate makes an own copy.
 t3.appearance.theme-export	proven	Export a theme as JSON	A theme with its CSS is saved as a file that can be imported elsewhere.
 t3.appearance.theme-import	proven	Import a theme file	Drop, choose or paste T3 Code or VS Code theme JSON, also several files. Names that exist offer Update existing or Keep both. Errors per file. VS Code syntax colors are used for code.
 t3.appearance.theme-inspect	proven	Pick a color from the app	Inspect lets the person point at an element and jumps to the colors that paint it. Escape ends it.
 t3.appearance.theme-pair	proven	Different themes for light and dark	Pick the light half of one theme and the dark half of another; both are kept when the mode changes.
-t3.appearance.theme-picker	open	Pick a theme from the palette	mod+alt+a or Change theme in the palette lists themes with preview circles, applies one, and offers it for light or dark only.
+t3.appearance.theme-picker	proven	Pick a theme from the palette	mod+alt+a or Change theme in the palette lists themes with preview circles, applies one, and offers it for light or dark only.
 t3.appearance.theme-remove	proven	Remove installed themes	Remove a theme, or chosen variants of a collection, after a question; the active theme falls back to the standard.
 t3.appearance.theme-search	open	Install community themes from Open VSX	Search open-source color themes, sort by relevance, downloads, rating or date, preview, install, update (replaces local edits after a question) and open the source.
 t3.appearance.theme-server-default	proven	Default theme for all clients	t3 theme set <id> sets the default and switches connected and returning clients once; later choices of a person win. clear removes the default, show lists.
@@ -929,11 +929,11 @@ t3.keys.usage	open	Usage page by key	usage.open mod+u; on the page c, t, l for c
 t3.labs.background-compaction	open	Compact context beside the turn	Default off: providers shorten the context while the turn goes on.
 t3.labs.boring-sidebar	proven	Sidebar with project folders	Threads in folders by project, pinned on top, snoozed and settled below, rows with one or two lines; also from the palette.
 t3.labs.delete-old-tool-calls	open	Delete old tool calls	Default off: above 1 GiB of database, tool calls and reasoning of subagents go after 2 idle days and of other threads after 30, long tool output from before a compaction after 2 days. Messages, answers, plans and failures stay.
-t3.labs.guest-links	open	Switch for guest links	Default off per machine; off refuses new links and pauses all existing ones.
-t3.labs.thread-groups	open	Switch for thread groups	Default off; and tint the background of a group in its color.
+t3.labs.guest-links	proven	Switch for guest links	Default off per machine; off refuses new links and pauses all existing ones.
+t3.labs.thread-groups	proven	Switch for thread groups	Default off; and tint the background of a group in its color.
 t3.labs.workflows	open	Switch for workflows	Default off: durable workflows from the folder of the server run only while it is on; number of skipped runs kept, 0 to 10,000, default 500.
 t3.language.formats	open	Dates and numbers of the region	Times, numbers, plurals and lists follow language and region, also English of another region.
-t3.language.interface	open	Interface in 11 languages	English, German, Spanish, French, Japanese, Korean, Polish, Brazilian Portuguese, Russian, Swedish and Chinese, or the language of the system; changes at once, per device; missing texts show English.
+t3.language.interface	proven	Interface in 11 languages	English, German, Spanish, French, Japanese, Korean, Polish, Brazilian Portuguese, Russian, Swedish and Chinese, or the language of the system; changes at once, per device; missing texts show English.
 t3.language.push-language	open	Notifications in own language	Texts of toasts and notifications use the chosen language.
 t3.licenses.page	proven	Open source licenses in the app	Searchable list by name, version, license and component; each opens its full notice and a link to the project.
 t3.licenses.privacy	proven	Privacy policy and terms	Links under About, Legal.
