@@ -57,3 +57,100 @@ fn usage_tile_check(mut b: Browser, title: str, expected: str) needs { Drive } f
     let actual = b.read("[...document.querySelectorAll('#usage .tile')].find(e=>e.firstElementChild.textContent === ${quoted(title)})?.querySelector('b')?.textContent ?? ''")?
     if actual != expected { fail Fault.Wrong("$title: expected $expected, saw $actual") }
 }
+
+priv fn expected_usage(rows: Vec<wire.Used>, prices: brain.PublicPrices) -> brain.CostSum fails { Fault } {
+    let result = brain.CostSum {}
+    for u in rows {
+        let rate = usage_rate(prices, u.model)?
+        result.input += u.input
+        result.output += u.output
+        result.cached += u.cached
+        result.thinking += u.thinking
+        result.micros += expected_charge(u, rate)
+        if rate.cached > 0 && rate.input > rate.cached { result.saved += u.cached * (rate.input - rate.cached) / 1_000_000 }
+    }
+    result
+}
+
+priv fn check_bar(mut b: Browser, name: str, amount: brain.CostSum, total: brain.CostSum, cost: bool) needs { Drive } fails { Fault } {
+    let fraction = if cost { amount.micros * 1000 / total.micros } else { amount.tokens() * 1000 / total.tokens() }
+    let words = "${brain.money(amount.micros)} · ${kit.tokens(amount.tokens())} tokens · ${fraction / 10}.${fraction % 10}%"
+    let bar = "[...document.querySelectorAll('#usage .cost-bar')].find(e => e.querySelector('.grow').textContent === ${quoted(name)})?.querySelector('.num')"
+    let actual = b.read("($bar)?.textContent ?? ''")?
+    if actual != words { fail Fault.Wrong("$name: expected $words, got $actual") }
+    let kinds = "${amount.input} input, ${amount.cached} from the cache, ${amount.output} output"
+    if !b.read("($bar).title")?.starts_with(kinds) { fail Fault.Wrong("Wrong token split for $name, expected $kinds") }
+}
+
+priv fn check_model_table(mut b: Browser, amount: brain.CostSum, rate: wire.ListPrice) needs { Drive } fails { Fault } {
+    for (name, tokens, price) in [("Input", amount.input, rate.input), ("Input from the cache", amount.cached, if rate.cached == 0 { rate.input } else { rate.cached }), ("Output", amount.output, rate.output)] {
+        let expected = "$name|${brain.money(price)}|${kit.tokens(tokens)}|${brain.money(tokens * price / 1_000_000)}"
+        let actual = b.read("[...document.querySelectorAll('#usage .day-table tbody tr')].find(r=>r.cells[0].textContent === ${quoted(name)})?.innerText.split('\\t').join('|') ?? ''")?
+        if actual != expected { fail Fault.Wrong("Expected $expected, got $actual") }
+    }
+    check_bar(mut b, "Standard", amount, amount, true)?
+}
+
+/// Group two real conversations, including a provider whose CLI does not calculate the bill itself.
+fn usage_comparison(mut b: Browser, w: World, claude: Vec<wire.Used>) needs { Drive } fails { Fault } {
+    b.step("Reconcile model and provider shares against both conversations")?
+    let key = "codex/${w.model(.Codex)?}"
+    workspace_model(mut b, w, key)?
+    let id = b.start_thread(w, "-", "Reply only with the word Comet. Use no tool.", key)?
+    modelx_over(mut b)?
+    let codex = recorded_usage(mut b, w, id, 1)?
+    let prices = published_rates(w)?
+    let a = expected_usage(claude, prices)?
+    let c = expected_usage(codex, prices)?
+    let total = a
+    total.add(c)
+    let first = claude[0].model.clone()
+    let second = codex[0].model.clone()
+    if first == second || a.micros == 0 || c.micros == 0 { fail Fault.Wrong("Expected two different models with positive charges") }
+    for (view, days) in [("cost", 1u64), ("tokens", 7u64)] {
+        b.open("${w.origin}/settings/usage?view=$view&days=$days")?
+        for (name, amount) in [(first.clone(), a), (second.clone(), c), ("Claude", a), ("Codex", c)] { check_bar(mut b, name, amount, total, view == "cost")? }
+        usage_tile_check(mut b, "Sessions", "2")?
+        if view == "tokens" {
+            for (label, count) in [("Processed", total.tokens()), ("Read anew", total.input), ("From the cache", total.cached), ("Output", total.output)] { usage_tile_check(mut b, label, kit.tokens(count))? }
+        } else { usage_tile_check(mut b, "Cost", brain.money(total.micros))? }
+    }
+    for (name, amount) in [(first.clone(), a), (second.clone(), c)] {
+        b.open("${w.origin}/settings/usage?view=cost&days=1")?
+        b.pick("usage.model", name, .Page("model="))?
+        check_model_table(mut b, amount, usage_rate(prices, name)?)?
+    }
+    b.proves("t3.usage.breakdown")
+
+    b.step("Join the two active models and check that every token still counts once")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", first)?
+    b.fill("usage-rule.to", second)?
+    b.click_for("usage-rule.save", .Text("Count $first as $second"))?
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    b.wait_for("only the combined target model", "document.querySelectorAll('[data-c=\"usage.model\"]').length === 1 && document.querySelector('[data-c=\"usage.model\"]').textContent === ${quoted(second)}")?
+    check_bar(mut b, second, total, total, false)?
+    usage_tile_check(mut b, "Processed", kit.tokens(total.tokens()))?
+    usage_tile_check(mut b, "Sessions", "2")?
+    b.look("usage-joined")?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click_for("usage-rule.remove", .Gone("Count $first"))?
+    b.proves("t3.usage.map-model")
+    b.open("${w.origin}/settings/usage?view=cost&days=1")?
+    usage_tile_check(mut b, "Saved by the cache", brain.money(total.saved))?
+    if c.saved == 0 { fail Fault.Missing("No priced Codex cache hits to check partial savings") }
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", first)?
+    b.fill("usage-rule.to", "harbor-9")?
+    b.click_for("usage-rule.save", .Text("Count $first as harbor-9"))?
+    b.click_for("usage.cost", .Page("view=cost"))?
+    usage_tile_check(mut b, "Saved by the cache", brain.money(c.saved))?
+    b.see("Without ${kit.tokens(a.cached)} tokens that have no price", "#usage .tile")?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click_for("usage-rule.remove", .Gone("Count $first"))?
+    b.proves("t3.usage.cache-savings")
+}

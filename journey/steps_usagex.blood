@@ -210,6 +210,7 @@ priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
         b.open(b.where()?)?
     }
     b.look("usage-prices")?
+    usage_comparison(mut b, w, turns)?
 }
 
 /// Work outside of Ichor: Claude Code runs on the server like in a terminal, and Ichor counts it after a person allowed that.
