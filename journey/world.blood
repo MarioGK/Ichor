@@ -1004,7 +1004,9 @@ priv fn World.sign_in(mut w: World, bot_tools: bool, live_catalog: bool) needs {
         if only_agy && provider != .Antigravity { continue }
         if provider == .Claude && !w.claude_env.is_empty() { continue }
         let text = std.sys.Fs.read_text(from) catch { _ => continue }
-        if !lasts(text, brain.now() + 30 * 60 * 1000) { continue }
+        // A sign-in of Antigravity has only an hour in all, and its program renews it at the end of that.
+        let minutes: u64 = if provider == .Antigravity { 15 } else { 30 }
+        if !lasts(text, brain.now() + minutes * 60 * 1000) { continue }
         // Only the worker gets a copy of the others. The steps that start a sign-in use the bot server, and Codex ends the old sign-in for
         // every copy of it when a new one starts.
         // The two MCP parts exercise the same tools on both servers. Neither starts a provider sign-in.
