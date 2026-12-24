@@ -50,6 +50,10 @@ pub fn acts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let palette = try acts_palette(mut b, w)
     b.end_feature(move palette)
 
+    b.feature("Everything from the palette")
+    let everything = try acts_everything(mut b, w)
+    b.end_feature(move everything)
+
     b.feature("Themes by key")
     let themes = try acts_themes(mut b, w)
     b.end_feature(move themes)
@@ -224,6 +228,54 @@ priv fn acts_palette(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     take_action(mut b, "Archive")?
     b.wait_for("it left the menu", "!document.querySelector('#side-th_act_02')")?
     b.proves("t3.threads.palette.thread-actions")
+}
+
+priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Actions of every part of Noe are in the palette, with their shortcuts, and do what they say")?
+    let names = "[...document.querySelectorAll('#matches .name')].map(e => e.textContent)"
+    b.wait_for("a second project", "fetch('/p', { method: 'POST', body: new URLSearchParams({ name: 'Small dock', url: '${w.folder}/harbor', base: 'main' }) }).then(r => r.text()).then(() => true)")?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "Small dock", .Page("/p/pr_"))?
+    let dock = b.words_of("location.pathname")?
+    b.open("${w.origin}/t/th_act_work")?
+    b.press("Control+k")?
+    b.fill("palette.search", ">")?
+    b.wait_for("actions only", "(a => a.length > 40 && !a.includes('Home') && !a.includes('Small dock') && !a.includes('Lamp 1'))($names)")?
+    b.wait_for("with their shortcuts", "[...document.querySelectorAll('#matches .item')].some(e => e.querySelector('.name').textContent === 'Settle or open again' && e.querySelector('kbd'))")?
+    b.press("Escape")?
+    take_action(mut b, "Find in this thread")?
+    b.wait_for("the field to find has the focus", "document.activeElement.dataset.c === 'find.text'")?
+    b.press("Escape")?
+    take_action(mut b, "Share a frozen copy")?
+    b.wait_for("the window to share", "document.querySelector('#share-frozen').open")?
+    b.press("Escape")?
+    take_action(mut b, "Menu of the thread")?
+    b.wait_for("the menu", "document.querySelector('#thread-menu').matches(':popover-open')")?
+    b.press("Escape")?
+    take_action(mut b, "Start with a fresh memory")?
+    b.see("fresh memory", "#turns")?
+    take_action(mut b, "Search in the files")?
+    b.wait_for("the field to search has the focus", "document.activeElement.dataset.c === 'files.search'")?
+    let first = "document.querySelector('#side a[href^=\"/p/pr_\"]').getAttribute('href')"
+    b.open("${w.origin}$dock")?
+    b.wait_for("another project is first", "$first !== '$dock'")?
+    take_action(mut b, "Pin or unpin this project")?
+    b.wait_for("this one is first", "$first === '$dock'")?
+    take_action(mut b, "Clone a repository as a project")?
+    at_page(mut b, "/p")?
+    b.wait_for("the field for its address has the focus", "document.activeElement.dataset.c === 'project.url'")?
+    unfocus(mut b)?
+    for go in [("Pull requests", "/pulls"), ("Issues", "/issues"), ("Forwarded ports", "/ports"), ("Usage", "/settings/usage"), ("Settings · Workflows", "/settings/flows"), ("Settings", "/settings")] {
+        b.press("Control+k")?
+        b.fill("palette.search", go.0.clone())?
+        b.wait_for("${go.0} is in the palette", "$names.includes(${std.json.encode(go.0)})")?
+        b.pick("palette.command", go.0, .Any)?
+        at_page(mut b, go.1)?
+    }
+    take_action(mut b, "Choose a theme")?
+    b.see("Ocean", "#matches")?
+    b.press("Escape")?
+    b.press("Escape")?
 }
 
 priv fn acts_themes(mut b: Browser, w: World) needs { Drive } fails { Fault } {
