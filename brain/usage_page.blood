@@ -409,7 +409,7 @@ priv fn World.draw_limits_view(w: World, mut h: http.HtmlBuf, q: Req) needs { st
     kit.close(mut h, "form")
     kit.open(mut h, "form", [("data-on:change", "@post('/settings/usage/every', {contentType: 'form'})")])
     let every = "${w.limits_every()}"
-    select(mut h, "limits.every", "every", "How often Ichor asks", [("5", "Ask every 5 minutes"), ("10", "Ask every 10 minutes"), ("30", "Ask every 30 minutes"), ("60", "Ask every hour"), ("0", "Ask only by hand")], every)
+    select(mut h, "limits.every", "every", "How often Ichor asks", [("1", "Ask every minute"), ("5", "Ask every 5 minutes"), ("10", "Ask every 10 minutes"), ("30", "Ask every 30 minutes"), ("60", "Ask every hour"), ("0", "Ask only by hand")], every)
     kit.close(mut h, "form")
     kit.open(mut h, "form", [("data-on:change", "@post('/settings/usage/resume', {contentType: 'form'})")])
     select(mut h, "limits.resume", "resume", "When a limit starts again", [("auto", "Threads go on by themselves"), ("ask", "Threads wait for me")], if w.goes_on_after_limit(q.workspace) { "auto" } else { "ask" })

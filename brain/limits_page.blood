@@ -396,7 +396,7 @@ pub fn World.limits_act(mut w: World, q: Req) -> Option<Reply> needs { Change } 
             .Some(.Done)
         }
         "every" => {
-            w.set_pref(.Workspace(""), "limits.every", match q.field("every") { "0" | "5" | "30" | "60" => q.field("every"), _ => "" })
+            w.set_pref(.Workspace(""), "limits.every", match q.field("every") { "0" | "1" | "5" | "30" | "60" => q.field("every"), _ => "" })
             .Some(.Go("/settings/usage?view=limits"))
         }
         "reset" => .Some(w.use_saved_reset(q))

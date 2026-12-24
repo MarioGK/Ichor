@@ -37,7 +37,7 @@ pub struct LimitAddress {
     pub error: str = "",
 }
 @derive(std.Json, std.Eq)
-pub struct AddressAccount { pub id: str = "", pub name: str = "", pub provider: str = "", pub limits: Vec<wire.Quota> = [], pub credits: Vec<wire.Credit> = [], pub off: bool = false }
+pub struct AddressAccount { pub id: str = "", pub name: str = "", pub provider: str = "", pub target: str = "", pub limits: Vec<wire.Quota> = [], pub credits: Vec<wire.Credit> = [], pub off: bool = false }
 
 pub const LIMIT_KEY: str = "limits:"
 priv const ADDRESS: str = "limits.address."
@@ -71,7 +71,15 @@ pub fn World.limit_sources(w: World, workspace: str) -> Vec<LimitSource> needs {
     }
     for a in w.limit_addresses(workspace) {
         for x in a.accounts {
-            let provider = provider_of(if a.counts_for.is_empty() { x.provider.clone() } else { a.counts_for.clone() }) ?? wire.Provider.Other { id: a.name.clone() }
+            let bound: Option<wire.Provider> = if !a.counts_for.is_empty() { provider_of(a.counts_for) } else if !x.target.is_empty() {
+                let direct = provider_of(x.target)
+                if direct is .Some(p) { .Some(p) } else {
+                    let matched: Option<wire.Provider> = .None
+                    for existing in out { if existing.id == x.target || existing.name == x.target { matched = .Some(existing.provider.clone()); break } }
+                    matched
+                }
+            } else { .None }
+            let provider = bound ?? provider_of(x.provider) ?? wire.Provider.Other { id: a.name.clone() }
             out.push(LimitSource { id: "address:${a.id}:${x.id}", name: if x.name.is_empty() { a.name.clone() } else { x.name.clone() }, provider, hub: a.kind == "hub", limits: x.limits.clone(), credits: x.credits.clone(), closed: if x.off { "Switched off" } else { "" }, over_all: !a.counts_for.is_empty() })
         }
     }
@@ -312,7 +320,7 @@ priv fn read_address(v: std.json.Value) -> Result<Vec<AddressAccount>, str> {
     let out: Vec<AddressAccount> = []
     for i in 0..std.num.min(list.len(), 50) {
         let a = list.at(i) ?? .Null
-        let x = AddressAccount { id: short(limit_text(a, "id"), 80), name: short(limit_text(a, "label"), 80), provider: limit_text(a, "provider") }
+        let x = AddressAccount { id: short(limit_text(a, "id"), 80), name: short(limit_text(a, "label"), 80), provider: limit_text(a, "provider"), target: short(limit_text(a, "providerInstanceId"), 80) }
         if x.id.is_empty() { return .Err("An account in the answer has no id.") }
         let provider = provider_of(x.provider) ?? wire.Provider.Other { id: "address" }
         let windows = a.get("windows") ?? .Null

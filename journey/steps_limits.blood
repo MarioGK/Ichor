@@ -16,6 +16,7 @@ pub fn limits_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let folder = "${w.folder}/limits"
     make_folder(folder)?
     limits_file(folder, 90, 70, 10, 20)?
+    studio_file(folder)?
     let rules = "{\n admin off\n auto_https off\n}\nhttp://127.0.0.1:$port {\n @known header Authorization \"Bearer journey-limits-token\"\n handle @known {\n  root * $folder\n  file_server\n }\n handle {\n  respond 401\n }\n}\n"
     std.sys.write_text("$folder.caddy", rules) catch { e => fail Fault.Wrong("cannot write the rules of Caddy: $e") }
     let home = std.sys.Env.var("HOME") ?? ""
@@ -41,33 +42,59 @@ priv fn limits_at(mut b: Browser, mut w: World, mut place: Program, port: u16, f
     b.fill("address.value", "journey-limits-token")?
     b.click_for("address.save", .Sends("/settings/usage/address"))?
     limits_wait(mut b, "2 accounts, asked")?
+
+    b.step("Add a second HTTP source with a bound account, an on-pace plan, and monthly and model windows")?
+    b.click_for("address.add", .Text("What is there"))?
+    b.fill("address.name", "Studio plans")?
+    b.fill("address.url", "http://127.0.0.1:$port/studio.json")?
+    b.fill("address.value", "journey-limits-token")?
+    b.click_for("address.save", .Sends("/settings/usage/address"))?
+    limits_wait(mut b, "4 accounts, asked")?
+    b.wait_for("bound account appears under Claude and unbound stays separate", "((cl, st) => !!cl && !!st && cl.innerText.includes('Bound plan') && cl.innerText.includes('65% left') && !cl.innerText.includes('Unbound plan') && st.innerText.includes('Unbound plan') && st.innerText.includes('20% left'))(document.querySelector('#limits [data-provider=\"claude\"]'), document.querySelector('#limits [data-provider=\"Studio plans\"]'))")?
     b.proves("t3.usage.http-source")
 
-    b.step("Each window has its rest, its reset and its pace")?
+    b.step("Each window has its rest, its reset and its pace, including on-pace, monthly and model windows")?
     b.see("Work plan", "#limits .limit-source")?
     let work = "[...document.querySelectorAll('#limits .limit-source')].find(e => e.innerText.includes('Work plan'))"
     let home = "[...document.querySelectorAll('#limits .limit-source')].find(e => e.innerText.includes('Home plan'))"
     b.wait_for("the numbers of the work plan", "((t => t.includes('Critical') && t.includes('10% left') && t.includes('starts again in') && t.includes('Over pace') && t.includes('early'))($work.innerText))")?
     b.wait_for("the numbers of the home plan", "((t => t.includes('Ready') && t.includes('90% left') && t.includes('Under pace') && t.includes('stays unused') && t.includes('% an hour is safe'))($home.innerText))")?
-    b.wait_for("the mark for the time", "[...document.querySelectorAll('.limit-meter b')].some(e => e.checkVisibility())")?
+    let my_addr = stored_limit_address(w, "My plans")?
+    let studio_addr = stored_limit_address(w, "Studio plans")?
+    let check_at = brain.now() / 1000
+    for addr in [my_addr.clone(), studio_addr.clone()] {
+        for acc in addr.accounts {
+            for q in acc.limits { check_window_pace(mut b, acc.name, q, check_at)? }
+        }
+    }
+    b.wait_for("Steady plan shows on-pace, monthly and model windows", "((e) => !!e && e.innerText.includes('On pace') && e.innerText.includes('30 days') && e.innerText.includes('7 days, Opus'))([...document.querySelectorAll('#limits .limit-source')].find(x => x.innerText.includes('Steady plan')))")?
     b.proves("old.limits.pace")
 
-    b.step("Both accounts together, what to use next, and where to move work")?
+    b.step("Both accounts together, what to use next across providers, and where to move work")?
     b.see("All 2 accounts · 7 days", "#limits .pooled")?
     b.wait_for("a part for each account", "[...document.querySelectorAll('#limits .pool')].some(p => p.querySelectorAll('.pool-part').length === 2 && p.querySelector('[title=\"Home plan: 80% left\"]') && p.querySelector('[title=\"Work plan: 30% left\"]'))")?
     b.see("Refills: ", "#limits .pooled")?
     b.wait_for("both accounts give their share back on the day of refill", "[...document.querySelectorAll('#limits .pooled')].some(e => /Home plan in [^:]+: \\+10%/.test(e.innerText) && /Work plan in [^:]+: \\+35%/.test(e.innerText))")?
-    b.see("Use next: Home plan", "#limits")?
-    b.see("Work plan runs out in", "#limits .limit-move")?
+    b.wait_for("recommendations compare across two providers", "document.querySelector('#limits [data-provider=\"My plans\"] .limit-next')?.innerText.includes('Use next: Home plan') && document.querySelector('#limits [data-provider=\"opencode\"] .limit-next')?.innerText.includes('Use next: Spare plan')")?
+    b.wait_for("move advice names both source and destination", "[...document.querySelectorAll('#limits .limit-move')].some(e => e.innerText.includes('Work plan runs out in') && e.innerText.includes('Home plan has room for'))")?
     b.look("limits")?
     b.proves("old.limits.use-next")
+    b.click_and_answer("address.remove", true, .Gone("Studio plans"), "Studio plans")?
 
-    b.step("Show what is used, and choose how often Ichor asks")?
+    b.step("Show what is used, choose how often Ichor asks, and observe automatic refresh")?
     b.choose("limits.shows", "used")?
     b.wait_for("the bars show what is used", "document.querySelector('#usage.shows-used') && $work.innerText.includes('90% used') && !$work.innerText.includes('% left')")?
+    b.choose("limits.every", "1")?
+    b.open("${w.origin}/settings/usage")?
+    b.wait_for("the limits view and settings persisted", "document.querySelector('#usage[data-view=limits]') && document.querySelector('#usage.shows-used')")?
+    if b.value("limits.every")? != "1" || b.value("limits.shows")? != "used" { fail Fault.Wrong("The choices about limits were not kept") }
+    limits_file(folder, 88, 70, 10, 20)?
+    let auto_end = ticks() + 80_000
+    while !b.read("String(!!($work?.innerText.includes('88% used')))")?.contains("true") {
+        if ticks() > auto_end { fail Fault.Wrong("Automatic refresh did not pick up the changed limits without pressing Ask now") }
+        nap(2000)
+    }
     b.choose("limits.every", "5")?
-    b.open("${w.origin}/settings/usage?view=limits")?
-    if b.value("limits.every")? != "5" || b.value("limits.shows")? != "used" { fail Fault.Wrong("The choices about limits were not kept") }
     b.choose("limits.shows", "left")?
 
     b.step("Ask now, and see new numbers without loading the page")?
@@ -79,7 +106,7 @@ priv fn limits_at(mut b: Browser, mut w: World, mut place: Program, port: u16, f
 
     b.end_feature(.Ok(()))
     b.feature("The calendar of resets")
-    b.end_feature(try limits_calendar(mut b))
+    b.end_feature(try limits_calendar(mut b, w))
     b.feature("Refresh errors")
     b.end_feature(try limits_forget(mut b, w, folder))
     b.feature("When a provider is used up")
@@ -113,12 +140,15 @@ priv fn limits_at(mut b: Browser, mut w: World, mut place: Program, port: u16, f
     b.proves("old.limits.no-data")
 }
 
-priv fn limits_calendar(mut b: Browser) needs { Drive } fails { Fault } {
-    b.step("The calendar of resets")?
+priv fn limits_calendar(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The calendar of resets matches every supplied window timestamp")?
     b.wait_for("two weeks with bars and now", "document.querySelectorAll('.calendar-head span').length === 14 && document.querySelectorAll('.calendar-lane').length >= 2 && document.querySelectorAll('.calendar-bar.live').length >= 2 && document.querySelector('.calendar-now')")?
     b.wait_for("the time when it will be empty", "document.querySelector('.calendar-empty')")?
+    let addr = stored_limit_address(w, "My plans")?
+    check_calendar_bars(mut b, addr, false)?
     b.click_for("calendar.three-days", .Page("calendar=sessions"))?
     b.wait_for("three days", "document.querySelectorAll('.calendar-head span').length === 3 && document.querySelectorAll('.calendar-bar').length > 10")?
+    check_calendar_bars(mut b, addr, true)?
     b.click_for("calendar.next", .Page("at=1"))?
     b.wait_for("a later day", "!document.querySelector('.calendar-now')")?
     b.click_for("calendar.back", .Page("at=0"))?
@@ -149,7 +179,7 @@ priv fn pooled_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click_for("limits.refresh", .Sends("/settings/usage/refresh"))?
     let usual = b.patience_ms
     b.patience_ms = 60_000
-    let there = try b.wait_for("the limits of Antigravity", "((e => e && e.innerText.includes('5 hours') && e.innerText.includes('7 days') && e.innerText.includes('% left') && e.innerText.includes('starts again in'))(document.querySelector('#limits [data-provider=antigravity]')))")
+    let there = try b.wait_for("the limits of Antigravity", "((e => e && e.innerText.includes('5 hours') && e.innerText.includes('7 days') && e.innerText.includes('% left') && e.innerText.includes('starts again in') && [...e.querySelectorAll('.limit-window')].every(w => { const b = w.querySelector('.limit-meter b.as-left'); return !b || /^left:\\d+%$/.test(b.getAttribute('style') || ''); }))(document.querySelector('#limits [data-provider=antigravity]')))")
     b.patience_ms = usual
     there?
     b.proves("t3.usage.limits")
@@ -293,6 +323,8 @@ priv fn spent_steps(mut b: Browser, w: World, port: u16, folder: str) needs { Dr
     limits_wait(mut b, "2 accounts, asked")?
     b.open(child)?
     b.step("A list without a model question shows what is left")?
+    let turns_before = w.documents("turns")?.len()
+    let dom_before = b.read("String(document.querySelectorAll('#turns .turn').length)")?
     b.fill("composer.text", "/usage-limits")?
     b.press("Enter")?
     b.see("5 hours", "#limit-snapshot")?
@@ -300,6 +332,10 @@ priv fn spent_steps(mut b: Browser, w: World, port: u16, folder: str) needs { Dr
     b.look("limit-snapshot")?
     b.click_for("limit.dismiss", .Any)?
     b.wait_for("the list is gone", "!document.querySelector('#limit-snapshot')")?
+    nap(1000)
+    if w.documents("turns")?.len() != turns_before || b.read("String(document.querySelectorAll('#turns .turn').length)")? != dom_before || b.read("String(!!document.querySelector('[data-c=\"thread.stop\"]'))")? == "true" {
+        fail Fault.Wrong("/usage-limits started a model turn")
+    }
     b.proves("t3.usage.limits-command")
 
     b.step("The picker says which provider has reached its limit")?
@@ -329,9 +365,16 @@ priv fn spent_steps(mut b: Browser, w: World, port: u16, folder: str) needs { Dr
 
     b.step("The details of a thread have its limits, in the order that a person wants")?
     b.open(thread)?
+    let thread_id = thread.split("/t/")[1].split("?")[0].clone()
     b.click_for("thread.menu", .Text("Rename"))?
     b.click_for("thread.usage", .Text("Tokens and cost"))?
     b.see("Work plan", "#thread-usage [data-part=limits]")?
+    b.wait_for("exact account chips and windows in thread details", "((el) => { const chips = [...el.querySelectorAll('.limit-chip')].map(c => c.textContent.trim()); const unique = new Set(chips).size === chips.length; const t = el.innerText; return unique && chips.includes('Work plan') && chips.includes('Home plan') && t.includes('0% left') && t.includes('60% left') && t.includes('79% left'); })(document.querySelector('#thread-usage [data-part=limits]'))")?
+    for row in w.documents("threads")? {
+        let th = std.json.decode<brain.Thread>(row) ?? continue
+        if th.id != thread_id || th.context == 0 { continue }
+        b.see("${kit.tokens(th.context)}", "#thread-usage [data-part=memory]")?
+    }
     b.look("thread-limits")?
     b.pick("usage.part-up", "Limits", .Sends("/settings/usage/parts"))?
     b.wait_for("the limits come first", "document.querySelector('#thread-usage .limit-part').dataset.part === 'limits'")?
@@ -401,4 +444,91 @@ priv fn limits_account(id: str, name: str, session: u64, session_end: u64, week:
     let a = std.time.format_rfc3339(std.time.Timestamp { ns: session_end.to_i64() * 1_000_000 })
     let b = std.time.format_rfc3339(std.time.Timestamp { ns: week_end.to_i64() * 1_000_000 })
     "{\"id\":\"$id\",\"label\":\"$name\",\"provider\":\"house\",\"windows\":[{\"id\":\"s\",\"kind\":\"session\",\"label\":\"5 hours\",\"usedPercent\":$session,\"resetsAt\":\"$a\"},{\"id\":\"w\",\"kind\":\"weekly\",\"label\":\"7 days\",\"usedPercent\":$week,\"resetsAt\":\"$b\"}]}"
+}
+
+priv fn studio_file(folder: str) needs { Drive } fails { Fault } {
+    let at = brain.now()
+    let half_session = std.time.format_rfc3339(std.time.Timestamp { ns: (at + 9_000_000).to_i64() * 1_000_000 })
+    let half_month = std.time.format_rfc3339(std.time.Timestamp { ns: (at + 1_296_000_000).to_i64() * 1_000_000 })
+    let half_week = std.time.format_rfc3339(std.time.Timestamp { ns: (at + 302_400_000).to_i64() * 1_000_000 })
+    let text = "{\"version\":1,\"accounts\":["
+    text.push("{\"id\":\"steady\",\"label\":\"Steady plan\",\"provider\":\"opencode\",\"windows\":[{\"id\":\"s\",\"kind\":\"session\",\"label\":\"5 hours\",\"usedPercent\":50,\"resetsAt\":\"$half_session\"},{\"id\":\"m\",\"kind\":\"monthly\",\"label\":\"30 days\",\"usedPercent\":50,\"resetsAt\":\"$half_month\"},{\"id\":\"o\",\"kind\":\"weekly\",\"label\":\"7 days, Opus\",\"usedPercent\":40,\"resetsAt\":\"$half_week\"}]},")
+    text.push("{\"id\":\"spare\",\"label\":\"Spare plan\",\"provider\":\"opencode\",\"windows\":[{\"id\":\"w\",\"kind\":\"weekly\",\"label\":\"7 days\",\"usedPercent\":10,\"resetsAt\":\"$half_week\"}]},")
+    text.push("{\"id\":\"bound\",\"label\":\"Bound plan\",\"providerInstanceId\":\"claude\",\"windows\":[{\"id\":\"s\",\"kind\":\"session\",\"label\":\"5 hours\",\"usedPercent\":35,\"resetsAt\":\"$half_session\"}]},")
+    text.push("{\"id\":\"unbound\",\"label\":\"Unbound plan\",\"provider\":\"house\",\"windows\":[{\"id\":\"s\",\"kind\":\"session\",\"label\":\"5 hours\",\"usedPercent\":80,\"resetsAt\":\"$half_session\"}]}")
+    text.push("]}")
+    std.sys.write_text("$folder/studio.json", text) catch { e => fail Fault.Wrong("cannot write studio limits: $e") }
+}
+
+priv fn stored_limit_address(w: World, name: str) -> brain.LimitAddress needs { Drive } fails { Fault } {
+    for row in w.documents("prefs")? {
+        let p = std.json.decode<brain.Prefs>(row) ?? continue
+        if p.id != "workspace-" { continue }
+        for entry in p.values {
+            if !entry.name.starts_with("limits.address.") { continue }
+            let a = std.json.decode<brain.LimitAddress>(entry.value) ?? continue
+            if a.name == name { return a }
+        }
+    }
+    fail Fault.Wrong("Missing stored limit address $name")
+}
+
+priv fn check_window_pace(mut b: Browser, source_name: str, q: wire.Quota, at: u64) needs { Drive } fails { Fault } {
+    let p = brain.pace_of(q, at)
+    if p.state == .Unknown { return }
+    let expected_mark = 100 - p.elapsed
+    let info = b.read("((s) => { const w = s && [...s.querySelectorAll('.limit-window')].find(x => x.querySelector('.grow')?.textContent === ${quoted(q.name)}); if (!w) return ''; const m = w.querySelector('.limit-meter b.as-left'); const left = m ? (m.style.left || '') : ''; return left + '|' + (w.querySelector('.limit-pace')?.innerText || ''); })([...document.querySelectorAll('#limits .limit-source')].find(x => x.querySelector('h4')?.textContent === ${quoted(source_name)}))")?
+    let parts = info.split("|")
+    if parts.len() < 2 { fail Fault.Wrong("Missing window ${q.name} for $source_name") }
+    let mark = std.num.parse_u64(parts[0].replace("%", "").trim()) ?? 999
+    let diff = if mark > expected_mark { mark - expected_mark } else { expected_mark - mark }
+    if diff > 1 { fail Fault.Wrong("$source_name ${q.name}: meter mark left=${parts[0]}, expected ~$expected_mark%") }
+    let pace_text = parts[1].clone()
+    if !pace_text.contains(p.state.word()) || !pace_text.contains("${p.safe} is safe") {
+        fail Fault.Wrong("$source_name ${q.name}: pace text '$pace_text' missing '${p.state.word()}' or '${p.safe} is safe'")
+    }
+    if p.out_at > 0 {
+        let early = q.until - p.out_at
+        let ok = [early, early + 60, if early > 60 { early - 60 } else { 0 }].any({ s => pace_text.contains("${kit.duration(s * 1000)} early") })
+        if !ok { fail Fault.Wrong("$source_name ${q.name}: expected ~${kit.duration(early * 1000)} early in '$pace_text'") }
+    }
+}
+
+priv fn check_calendar_bars(mut b: Browser, addr: brain.LimitAddress, sessions: bool) needs { Drive } fails { Fault } {
+    let at = brain.now() / 1000
+    let days: u64 = if sessions { 3 } else { 14 }
+    let today = at - (at % 86_400)
+    let back: u64 = if sessions { 0 } else { (at / 86_400 + 4) % 7 }
+    let from = today - back * 86_400
+    let span = days * 86_400
+    let to = from + span
+    for acc in addr.accounts {
+        for q in acc.limits {
+            let period = brain.period_of_quota(q)
+            let want = if sessions { period > 0 && period < 86_400 } else { period >= 86_400 && period <= 14 * 86_400 }
+            if !want || q.until <= at { continue }
+            let start = q.until - period
+            let a = std.num.max(start, from)
+            let e = std.num.min(q.until, to)
+            let exp_left = (a - from).to_f64() * 100.0 / span.to_f64()
+            let exp_width = (e - a).to_f64() * 100.0 / span.to_f64()
+            let lane_label = "${acc.name} · ${q.name}"
+            let raw = b.read("((l) => { if (!l) return ''; const bar = l.querySelector('.calendar-bar.live'); const emp = l.querySelector('.calendar-empty'); return [bar?.style.left || '', bar?.style.width || '', emp?.style.left || ''].join('|'); })([...document.querySelectorAll('.calendar-lane')].find(x => x.querySelector('.calendar-name')?.innerText.includes(${quoted(lane_label)})))")?
+            let parts = raw.split("|")
+            if parts.len() < 3 { fail Fault.Wrong("Missing calendar lane for $lane_label") }
+            let got_left = std.num.parse_f64(parts[0].replace("%", "")) catch { _ => -1.0 }
+            let got_width = std.num.parse_f64(parts[1].replace("%", "")) catch { _ => -1.0 }
+            if std.f64.abs(got_left - exp_left) > 0.8 || std.f64.abs(got_width - exp_width) > 0.8 {
+                fail Fault.Wrong("Calendar bar $lane_label: got left=${parts[0]} width=${parts[1]}, expected left=$exp_left width=$exp_width")
+            }
+            let p = brain.pace_of(q, at)
+            if p.out_at >= from && p.out_at < to && p.out_at > 0 {
+                let exp_emp = (p.out_at - from).to_f64() * 100.0 / span.to_f64()
+                let got_emp = std.num.parse_f64(parts[2].replace("%", "")) catch { _ => -1.0 }
+                if std.f64.abs(got_emp - exp_emp) > 0.8 {
+                    fail Fault.Wrong("Calendar exhaustion marker $lane_label: got left=${parts[2]}, expected $exp_emp")
+                }
+            }
+        }
+    }
 }
