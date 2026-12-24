@@ -449,15 +449,14 @@ priv fn ops_monitor(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Observe a real terminal job, its parent, memory and CPU samples on the worker")?
     b.open(thread_address(w, "terminal"))?
     open_terminal(mut b)?
-    shell_run(mut b, "sleep 180")?
+    shell_run(mut b, "sleep 600")?
     open_settings(mut b, "diagnostics", "/settings/diagnostics")?
     b.pick("diagnostics.machine", "Work server", .Page("/settings/diagnostics/ho_workers"))?
     b.see("sleep · PID", "#ops-tree")?
     b.wait_for("a protected agent, a terminal and the job with its parent", "[...document.querySelectorAll('#ops-tree article')].some(r => r.innerText.includes('Server') && !r.querySelector('button')) && [...document.querySelectorAll('#ops-tree article')].some(r => /sleep · PID [0-9]+ · Terminal[^]*parent [0-9]+[^]*[0-9]+s · [0-9.]+% CPU · [0-9.]+ [KM]iB/.test(r.innerText))")?
     b.see("Terminal (", "#ops-totals")?
     b.wait_for("monitor timing, status and per-category bytes", "/Collecting.*Monitor [0-9]+ µs/.test(document.querySelector('#ops-monitor [role=status]').innerText) && [...document.querySelectorAll('#ops-totals p')].every(p=>/CPU.*Read .*B · Wrote .*B/.test(p.innerText))")?
-    b.wait_for("available power measurements and explicit unknowns", "/Power: .+Low power: .+Idle: .+Locked: .+Sleep: .+Temperature: .+CPU limit: .+/.test(document.querySelector('#ops-power').innerText)")?
-    b.proves("t3.diagnostics.host-state")
+    ops_host_state(mut b)?
     b.click_for("diagnostics.refresh", .Sends("/sample"))?
     b.wait_for("three measurements of CPU, memory and disk", "document.querySelectorAll('.ops-bars i').length >= 9")?
     b.look("worker-resources")?
@@ -467,8 +466,10 @@ priv fn ops_monitor(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.choose("diagnostics.process", process)?
     b.wait_for("average, peak and CPU time for this process and sample time on bars", "/Average.*Peak.*CPU time.*Peak memory/.test(document.querySelector('#ops-chart').innerText) && document.querySelector('.ops-bars i').title.includes(':')")?
     b.click_for("diagnostics.export", .Text("samples."))?
-    b.proves("t3.diagnostics.resource-history")
     b.proves("t3.diagnostics.resource-monitor")
+    ops_history(mut b, w, process)?
+    b.open("${w.origin}/settings/diagnostics/ho_workers")?
+    b.see("sleep · PID", "#ops-tree")?
     b.step("Send SIGINT and SIGKILL to terminal children while keeping the server alive")?
     b.pick("diagnostics.int", "sleep · PID", .Sends("/signal"))?
     b.see("Sent SIGINT", "#ops-result")?
@@ -519,8 +520,7 @@ priv fn ops_log_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     let file = b.read("fetch('/api/diagnostics/files/'+document.querySelector('#ops-files button').textContent.split(' ')[0]).then(r=>r.text()).then(t=>String(t.split('\\n').some(l=>l.includes(${quoted(trace)}) && l.includes('Verification failed.'))))")?
     if file != "true" { fail Fault.Wrong("The downloaded log did not contain the failed operation and trace") }
     b.proves("t3.diagnostics.trace-logs")
-    b.wait_for("the slowest operations sorted by duration and the busiest with their mean and peak", "(() => { const headings=[...document.querySelectorAll('#ops-logs h3')]; const slow=headings.find(h=>h.innerText.startsWith('Slowest operations')); const top=headings.find(h=>h.innerText==='Busiest operations'); const rows=h=>{const result=[]; for(let r=h.nextElementSibling;r?.tagName==='ARTICLE';r=r.nextElementSibling)result.push(r.innerText);return result};const times=rows(slow).map(s=>Number(s.match(/(\\d+) ms/)[1])); return times.length===10 && times[0]>=1000 && times.every((t,i)=>!i||times[i-1]>=t) && rows(top).length===10 && rows(top).every(s=>/×.*Average.*Maximum/s.test(s)) })()")?
-    b.proves("t3.diagnostics.trace-slow")
+    ops_slowest(mut b)?
     b.step("Summarize real local trace files over the last half hour and limit the number of operations")?
     let cmd = std.sys.command("out/journey/bin/ichor-brain")
     cmd.env = .Some(["ICHOR_DATA=${w.folder}/brain/data"])

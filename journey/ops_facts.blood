@@ -1,0 +1,148 @@
+/// The numbers on the page Diagnostics, compared with a second measurement or with the raw records.
+namespace journey
+
+/// Asks the machine the same questions with a shell. Six words, one in each line, and the highest temperature last.
+priv const HOST_FACTS: str = r#"
+p=unknown
+for s in /sys/class/power_supply/*; do
+  if [ "$(cat "$s/online" 2>/dev/null)" = 1 ]; then p='Plugged in'; break; fi
+  if [ "$(cat "$s/status" 2>/dev/null)" = Discharging ]; then p=Battery; fi
+done
+echo "$p"
+case "$(cat /sys/firmware/acpi/platform_profile 2>/dev/null)" in low-power|quiet) echo yes;; balanced|performance|balanced-performance) echo no;; *) echo unknown;; esac
+for k in IdleHint LockedHint; do v=$(timeout 2 loginctl show-session auto -p "$k" --value 2>/dev/null); echo "${v:-unknown}"; done
+case "$(timeout 2 busctl --system get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager PreparingForSleep 2>/dev/null)" in 'b true') echo suspending;; 'b false') echo awake;; *) echo unknown;; esac
+c=/sys/devices/system/cpu/cpu0/cpufreq; m=$(cat $c/cpuinfo_max_freq 2>/dev/null || echo 0); l=$(cat $c/scaling_max_freq 2>/dev/null || echo 0)
+if [ "$m" -gt 0 ] && [ "$l" -gt 0 ] && [ "$l" -lt 100000000 ]; then echo "$((100 * l / m))%"; else echo unknown; fi
+cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | awk '$1 < 200000 && $1 > h {h = $1} END {if (h > 0) print int(h / 1000); else print "unknown"}'
+"#
+
+priv fn ops_host_state(mut b: Browser) needs { Drive } fails { Fault } {
+    b.step("The page says the same about power, sleep, lock, heat and CPU limit as the machine itself")?
+    b.wait_for("the state of the machine", "document.querySelector('#ops-power').innerText.includes('CPU limit:')")?
+    let names = ["Power", "Low power", "Idle", "Locked", "Sleep", "CPU limit"]
+    let facts = run_here(HOST_FACTS)?.lines()
+    if facts.len() != 7 { fail Fault.Wrong("The machine did not answer seven questions: ${std.text.join(facts, " | ")}") }
+    let known = 0
+    for i in 0..names.len() {
+        let said = ops_said(mut b, names[i])?
+        if said != facts[i] { fail Fault.Wrong("${names[i]}: the page says $said and the machine says ${facts[i]}") }
+        if said != "unknown" { known += 1 }
+    }
+    let heat = ops_said(mut b, "Temperature")?
+    if facts[6] == "unknown" { must_be("The temperature", heat, "unknown")? } else {
+        // A few seconds lie between the two measurements.
+        let page = std.num.parse_u64(heat.split(" ")[0]) ?? fail Fault.Wrong("No temperature on the page: $heat")
+        let here = std.num.parse_u64(facts[6]) ?? fail Fault.Wrong("No temperature from the machine: ${facts[6]}")
+        if std.num.max(page, here) - std.num.min(page, here) > 25 { fail Fault.Wrong("The page says $page °C and the machine $here °C") }
+        known += 1
+    }
+    if known == 0 { fail Fault.Missing("This machine tells nothing about its power, sleep or heat") }
+    b.proves("t3.diagnostics.host-state")
+}
+
+priv fn ops_said(mut b: Browser, name: str) -> str needs { Drive } fails { Fault } {
+    b.read("document.querySelector('#ops-power').innerText.split(' · ').find(s => s.startsWith(${quoted("$name: ")}))?.split(': ')[1].trim() ?? ''")
+}
+
+/// Works out the line above the chart from the exported samples and compares it with the page, for one process and for all.
+priv fn ops_history(mut b: Browser, w: World, process: str) needs { Drive } fails { Fault } {
+    b.step("Average, peak and CPU time are those of the samples in the chosen period")?
+    let folder = "${w.folder}/samples-of-monitor"
+    make_folder(folder)?
+    let _ = b.call("Browser.setDownloadBehavior", "{\"behavior\":\"allow\",\"downloadPath\":${quoted(folder)}}")?
+    // The shortest period is a minute, so the oldest samples have to be older.
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    b.choose("diagnostics.period", "900")?
+    b.choose("diagnostics.process", "")?
+    let old = try b.wait_for("more than a minute of samples", "document.querySelectorAll('.ops-bars')[0].children.length >= 34")
+    b.patience_ms = usual
+    old?
+    let shown: Vec<str> = []
+    for (period, wanted) in [("60", ""), ("900", ""), ("60", process.clone()), ("900", process.clone())] {
+        b.choose("diagnostics.period", period)?
+        b.choose("diagnostics.process", wanted)?
+        shown.push(ops_compare_history(mut b, "$folder/ichor-resources.json", period, wanted)?)
+    }
+    if shown[0].split(" samples")[0] == shown[1].split(" samples")[0] { fail Fault.Wrong("One minute shows as many samples as fifteen: ${shown[0]}") }
+    if shown[1] == shown[3] { fail Fault.Wrong("One process shows the numbers of all: ${shown[1]}") }
+
+    b.step("Nothing is sampled while the page is closed")?
+    b.open("${w.origin}/asks")?
+    let newest = "fetch('/api/diagnostics/logs?all=true').then(r => r.json()).then(rows => String(Math.max(0, ...rows.filter(s => s.operation.endsWith('/sample')).map(s => s.at))))"
+    nap(1500)
+    let before = b.read(newest)?
+    nap(6000)
+    if before == "0" { fail Fault.Wrong("The log has no sample at all") }
+    if b.read(newest)? != before { fail Fault.Wrong("The monitor goes on after its page is closed") }
+    b.proves("t3.diagnostics.resource-history")
+}
+
+/// The export and the line are taken in the same moment, so that no sample comes between them.
+priv fn ops_compare_history(mut b: Browser, file: str, period: str, process: str) -> str needs { Drive } fails { Fault } {
+    std.sys.Fs.remove(file) catch { _ => () }
+    let line = b.read("(() => { const text = document.querySelector('#ops-chart p').textContent; ichor.exportMonitor(); return text })()")?
+    let end = ticks() + 15_000
+    let samples = ""
+    while (std.json.decode<Vec<wire.Diagnosis>>(samples) ?? []).is_empty() {
+        if ticks() > end { fail Fault.Wrong("The exported samples did not arrive") }
+        nap(50)
+        samples = std.sys.Fs.read_text(file) ?? ""
+    }
+    let worked_out = b.read("""
+        (() => {
+          const all = JSON.parse(${quoted(samples)}), wanted = ${quoted(process)}, last = all.at(-1).at
+          const points = all.map((d, i) => {
+            const before = new Map((all[i - 1]?.processes ?? []).map(p => [p.pid + ':' + p.started, p.cpu_ms]))
+            const own = d.processes.filter(p => !wanted || p.pid + ':' + p.started === wanted)
+            const ms = own.reduce((n, p) => n + Math.max(0, p.cpu_ms - (before.get(p.pid + ':' + p.started) ?? p.cpu_ms)), 0)
+            return {at: d.at, ms, cpu: i ? 100 * ms / (d.at - all[i - 1].at) : 0, memory: own.reduce((n, p) => n + p.memory, 0)}
+          }).filter(p => p.at >= last - $period * 1000)
+          const size = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : (n / 1048576).toFixed(1) + ' MiB'
+          const cpu = points.map(p => p.cpu), time = points.reduce((n, p) => n + p.ms, 0)
+          return points.length + ' samples · Average ' + (cpu.reduce((a, c) => a + c, 0) / cpu.length).toFixed(1) + '% CPU · Peak ' + Math.max(...cpu).toFixed(1)
+            + '% CPU · ' + time + ' ms CPU time · Peak memory ' + size(Math.max(...points.map(p => p.memory)))
+        })()
+        """)?
+    if worked_out != line { fail Fault.Wrong("The page says '$line' and its samples say '$worked_out'") }
+    line
+}
+
+/// The three lists of the log page, worked out again from the raw records of the same moment.
+priv fn ops_slowest(mut b: Browser) needs { Drive } fails { Fault } {
+    let differs = b.read("""
+        (async () => {
+          const plain = ichor.exportLogs, make = URL.createObjectURL
+          let blob
+          URL.createObjectURL = b => { blob = b; return make.call(URL, b) }
+          try { plain() } finally { URL.createObjectURL = make }
+          const spans = JSON.parse(await blob.text())
+          const heads = [...document.querySelectorAll('#ops-logs h3')]
+          const rows = h => { const out = []; for (let r = h.nextElementSibling; r?.tagName === 'ARTICLE'; r = r.nextElementSibling) out.push([...r.children].slice(0, 2).map(e => e.textContent)); return out }
+          const slow = heads.find(h => h.textContent.startsWith('Slowest operations')), busy = heads.find(h => h.textContent === 'Busiest operations')
+          const over = spans.filter(s => s.ms >= 1000).length
+          if (!over) return 'no operation took a second'
+          if (slow.textContent !== 'Slowest operations · ' + over + ' at least one second') return slow.textContent + ' instead of ' + over
+          const times = spans.map(s => s.ms).sort((a, b) => b - a).slice(0, 10), shown = rows(slow)
+          if (shown.length !== times.length) return shown.length + ' slow rows'
+          for (const [i, [name, facts]] of shown.entries()) {
+            const ms = Number(facts.match(/ · (\\d+) ms/)[1])
+            if (ms !== times[i] || !spans.some(s => s.ms === ms && name === s.operation + ' · ' + s.level)) return name + ' ' + facts + ' is not number ' + (i + 1)
+          }
+          const names = new Map()
+          for (const s of spans) names.set(s.operation, [...(names.get(s.operation) ?? []), s.ms])
+          const counts = [...names.values()].map(v => v.length).sort((a, b) => b - a).slice(0, 10), top = rows(busy)
+          if (top.length !== counts.length) return top.length + ' busy rows'
+          for (const [i, [name, facts]] of top.entries()) {
+            const cut = name.lastIndexOf(' · '), own = names.get(name.slice(0, cut))
+            if (!own || own.length !== counts[i] || name.slice(cut + 3) !== own.length + '×') return name + ' is not number ' + (i + 1)
+            const want = 'Average ' + (own.reduce((a, c) => a + c, 0) / own.length).toFixed(1) + ' ms · Maximum ' + Math.max(...own) + ' ms'
+            if (facts !== want) return name + ': ' + facts + ' instead of ' + want
+          }
+          return ''
+        })()
+        """)?
+    if !differs.is_empty() { fail Fault.Wrong("The lists differ from the log: $differs") }
+    b.proves("t3.diagnostics.trace-slow")
+}
