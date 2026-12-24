@@ -13,7 +13,7 @@ fn muse_windows(v: std.json.Value) -> Vec<wire.Quota> {
 }
 
 fn claude_address(key: str) -> str needs { std.sys.Process } fails { Refused } {
-    let v = service_call("claude-plan", "https://api.anthropic.com/api/oauth/usage", key, "", 25)?
+    let v = service_call("claude-plan", "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1", key, "", 25)?
     let p = wire.Plans { credits: claude_grants(v) }
     for k in ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"] {
         let w = field(v, k)
@@ -39,28 +39,40 @@ fn claude_grants(v: std.json.Value) -> Vec<wire.Credit> {
         let g = grants.at(i) ?? .Null
         let id = word(g, "id")
         let left = count(g, "resets_left")
-        if left == 0 || id == "" || id.len() > 200 || (field(g, "paused").as_bool() ?? false) { continue }
+        if left == 0 || !valid_grant(id) || (field(g, "paused").as_bool() ?? false) { continue }
+        let until = moment(field(g, "ends_at"))
+        if until == 0 && !field(g, "ends_at").is_null() { continue }
         let clears = field(g, "clears")
         let session = false
         let weekly = false
         for j in 0..clears.len() { if (clears.at(j) ?? .Null).as_str() == .Some("five_hour") { session = true } else { weekly = true } }
         let text = if field(g, "gives_back_weekly").as_bool() ?? false { "Fable reset" } else if session && weekly { "Full reset" } else if weekly { "Weekly reset" } else { "5-hour reset" }
-        let ready = field(g, "usable_now").as_bool() ?? (word(group, "next_grant_id") == id)
-        out.push(wire.Credit { provider: .Claude, kind: if ready { "reset" } else { "saved" }, text, count: left, id, until: moment(field(g, "ends_at")) })
+        let ready = (field(g, "usable_now").as_bool() ?? false) && word(group, "next_grant_id") == id
+        out.push(wire.Credit { provider: .Claude, kind: if ready { "reset" } else { "saved" }, text, count: left, id, until })
     }
     out
 }
 
+priv fn valid_grant(id: str) -> bool {
+    if id.is_empty() || id.len() > 40 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !(c >= 'a' && c <= 'z') && !is_digit(c) && c != '-' && c != '_' { return false }
+    }
+    true
+}
+
 /// The destination is fixed. Only the organization ID from the settings page can vary.
 fn claude_claim(org: str, key: str, grant: str, request: str) -> str needs { std.sys.Process } fails { Refused } {
-    if org.is_empty() || org.len() > 80 || grant.is_empty() || request.is_empty() { fail Refused { text: "Choose a saved reset and an organization." } }
+    if org.is_empty() || org.len() > 80 || !valid_grant(grant) || request.is_empty() { fail Refused { text: "Choose a saved reset and an organization." } }
     for i in 0..org.len() { let c = org.byte(i); if !is_letter(c) && !is_digit(c) && c != '-' { fail Refused { text: "Check the organization ID." } } }
-    let result = service_call("claude-plan", "https://api.anthropic.com/api/organizations/$org/reset_rate_limits", key, "{\"grant_id\":${quoted(grant)},\"request_id\":${quoted(request)}}", 25)?
+    let result = service_call("claude-plan", "https://api.anthropic.com/api/organizations/$org/reset_rate_limits", key, "{\"program\":\"cedar_ember\",\"grant_id\":${quoted(grant)},\"request_id\":${quoted(request)}}", 25)?
     match word(result, "result") {
         "reset" => "The limits have started again."
         "already_used" => "This reset was used already."
         "not_limited" => "There was nothing to reset."
         "cooldown" => fail Refused { text: "Claude asks you to wait before using another reset." }
+        "ineligible" => fail Refused { text: "This plan cannot use this reset." }
         _ => fail Refused { text: "Claude could not confirm a reset. Check the plan again." }
     }
 }
@@ -78,7 +90,11 @@ priv fn hub_usage(base: str, key: str, f: std.json.Value) -> Vec<wire.Quota> nee
     }
     let headers = "\"Authorization\":\"Bearer $$TOKEN$$\""
     if kind == "claude" { headers.push(",\"anthropic-beta\":\"oauth-2025-04-20\"") }
-    if kind == "codex" && word(f, "id_token.chatgpt_account_id") != "" { headers.push(",\"ChatGPT-Account-Id\":${quoted(word(f, "id_token.chatgpt_account_id"))}") }
+    if kind == "codex" {
+        headers.push(",\"OpenAI-Beta\":\"codex-1\",\"Originator\":\"Codex Desktop\"")
+        if word(f, "id_token.chatgpt_account_id") != "" { headers.push(",\"ChatGPT-Account-Id\":${quoted(word(f, "id_token.chatgpt_account_id"))}") }
+    }
+    if kind == "xai" || kind == "grok" || kind == "cursor" { headers.push(",\"x-xai-token-auth\":\"xai-grok-cli\",\"x-grok-client-version\":\"1.0.77\",\"User-Agent\":\"grok-cli/1.0.77\"") }
     let body = "{\"method\":\"GET\",\"url\":${quoted(url)},\"auth_index\":${quoted(index)},\"header\":{$headers}}"
     let r = service_call("hub", "$base/api-call", key, body, 6) catch { _ => return [] }
     if count(r, "status_code") != 200 { return [] }

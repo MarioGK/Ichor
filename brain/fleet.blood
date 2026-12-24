@@ -200,13 +200,20 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
         match w.mask_said(e.body.clone()) {
             .Hello { hello } => w.on_hello(host, hello)
             .Load { load } => {
+                let quotas = bounded_quotas(load.quotas)
+                let credits = bounded_credits(load.credits)
+                let changed = match w.loads.get_view(host) {
+                    .Some(old) => old.quotas != quotas || old.credits != credits
+                    .None => !quotas.is_empty() || !credits.is_empty()
+                }
                 w.loads.insert(host.clone(), wire.Load {
                     cpu: bounded(load.cpu), memory: bounded(load.memory), memory_total: bounded(load.memory_total),
-                    disk_free: bounded(load.disk_free), turns: bounded(load.turns), quotas: bounded_quotas(load.quotas), credits: bounded_credits(load.credits), strain: bounded_strain(load.strain),
+                    disk_free: bounded(load.disk_free), turns: bounded(load.turns), quotas, credits, strain: bounded_strain(load.strain),
                     cpu_pressure: short(load.cpu_pressure, 12), memory_pressure: short(load.memory_pressure, 12), io_pressure: short(load.io_pressure, 12),
                 })
                 w.judge_strain(host)
                 w.touch_machines(host)
+                if changed { for id in w.workspace_ids() { if w.may_use_servers(id) { w.touch("limits:$id") } } }
                 w.touch("fleet")
             }
             .Charges { file, lines } => w.take_charges(host, file, lines)

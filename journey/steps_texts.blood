@@ -27,6 +27,7 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.patience_ms = usual
     b.look("texts")?
     b.choose("texts.model-small", "claude/$model")?
+    b.choose("texts.model-git", "claude/$model")?
     b.choose("texts.model-voice", "claude/$model")?
     b.choose("texts.branch", "prefix")?
     b.fill("texts.prefix", "harbor")?
@@ -34,11 +35,19 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("texts.save", .Sends("/settings/texts/save"))?
     b.open("${w.origin}/settings/texts")?
     if b.value("texts.model-small")? != "claude/$model" || !b.value("texts.rules.title")?.contains("Walnut") { fail Fault.Wrong("The choices for texts were not kept") }
+    for kind in ["small", "git", "voice"] {
+        if b.value("texts.model-$kind")? != "claude/$model" { fail Fault.Wrong("The model of $kind was lost") }
+        b.choose("texts.effort-$kind", "low")?
+    }
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    b.open("${w.origin}/settings/texts")?
+    for kind in ["small", "git", "voice"] { if b.value("texts.effort-$kind")? != "low" { fail Fault.Wrong("The effort of $kind was lost") } }
 
     b.step("One project has its own rules")?
     b.choose("texts.place", "Only Meadow")?
     b.wait_for("the page of the project", "location.search.includes('project=pr_') && document.querySelector('[data-c=\"texts.style\"]').value === ''")?
     b.look("texts-project")?
+    b.choose("texts.model-git", "claude/$model")?
     b.choose("texts.branch", "own")?
     b.fill("texts.rules.branch", "The name is always garden/ followed by the word tree and one word about the task, separated by a hyphen.")?
     b.fill("texts.rules.title", "Every title is exactly two words, and the first one is Copper.")?
@@ -120,12 +129,14 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("text-service.list", .Any)?
     b.see("haiku", ".text-models")?
     b.click_for("text-service.models", .Sends("/settings/texts/models/"))?
+    b.see("The list is up to date.", "#text-services")?
+    let tested = texts_test_model(mut b, w)?
     b.click_for("text-service.test", .Text("It works."))?
     b.look("texts-service-works")?
 
     b.step("The service writes a title, and the usual model when the service is off")?
     b.open("${w.origin}/settings/texts")?
-    let small = b.read("[...document.querySelectorAll('[data-c=\"texts.model-small\"] option')].map(o => o.value).filter(v => v.startsWith('service:') && v.includes('haiku')).pop() || ''")?
+    let small = b.read("[...document.querySelectorAll('[data-c=\"texts.model-small\"] option')].map(o => o.value).find(v => v.startsWith('service:') && v.endsWith('/$tested')) || ''")?
     if small.is_empty() { fail Fault.Wrong("The menu does not offer the models of the service") }
     b.choose("texts.model-small", small)?
     b.click_for("texts.save", .Sends("/settings/texts/save"))?
@@ -161,6 +172,7 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     texts_key(mut b, key)?
     b.click_for("text-service.save", .Sends("/settings/texts/service"))?
     b.see("The list is up to date.", "#text-services")?
+    let anthropic = texts_test_model(mut b, w)?
     b.click_for("text-service.test", .Text("It works."))?
     b.proves("t3.generate.providers")
 
@@ -181,7 +193,8 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("text-service.save", .Sends("/settings/texts/service"))?
     b.see("The list is up to date.", "#text-services")?
     b.open("${w.origin}/settings/texts")?
-    let own = b.read("[...document.querySelectorAll('[data-c=\"texts.model-git\"] option')].map(o => o.value).filter(v => v.startsWith('service:') && v.includes('haiku')).pop() || ''")?
+    let own = b.read("[...document.querySelectorAll('[data-c=\"texts.model-git\"] option')].map(o => o.value).find(v => v.startsWith('service:') && v.endsWith('/$anthropic')) || ''")?
+    if own.is_empty() { fail Fault.Missing("The service does not offer the approved model.") }
     b.choose("texts.model-small", "claude/$model")?
     b.choose("texts.model-git", own)?
     b.choose("texts.style", "conventional")?
@@ -233,6 +246,19 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.see("Sundays", "#diff")?
     texts_commit(mut b)?
     b.wait_for("the message follows the rules", "/^Dock:/.test(document.querySelector('[data-c=\"changes.message\"]').value)")?
+    b.step("Complete the sign-in at OpenRouter")?
+    fail Fault.Missing("Finishing the OpenRouter callback requires a disposable account and consent at OpenRouter.")
+}
+
+priv fn texts_test_model(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
+    let title = b.read("document.querySelector('[data-c=\"text-service.test\"]').innerText.trim()")?
+    let model = w.model(.Claude)?
+    if title == "Test $model" { return model }
+    let c = std.sys.command("scripts/live-test-model.sh")
+    c.args = ["claude", "claude-haiku-5-5"]
+    let out = std.sys.Process.run(c) catch { _ => fail Fault.Missing("Cannot check the Haiku name for this service.") }
+    if out.stdout.trim().is_empty() || title != "Test ${out.stdout.trim()}" { fail Fault.Missing("This service did not offer an approved Haiku model for Test.") }
+    out.stdout.trim()
 }
 
 /// Lets a model write the message of the commit, and waits for it.

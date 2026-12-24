@@ -183,7 +183,8 @@ pub fn World.draw_text_services(w: World, workspace: str) -> http.SafeHtml needs
         kit.elem(mut h, "div", [("class", "strong"), ("translate", "no")], s.name)
         kit.say(mut h, "muted small", s.url)
         kit.end(mut h)
-        kit.button(mut h, "text-service.test", "Test", "", .Plain, .Post("/settings/texts/test/${s.id}"))
+        let test_model = service_test_model(s)
+        kit.button(mut h, "text-service.test", if test_model.is_empty() { "Test" } else { "Test $test_model" }, "", .Plain, .Post("/settings/texts/test/${s.id}"))
         kit.button(mut h, "text-service.models", "Show models", "", .Ghost, .Post("/settings/texts/models/${s.id}"))
         kit.button(mut h, "text-service.edit", "Edit", "edit", .Icon, .Here(service_opener(s)))
         kit.button(mut h, "text-service.remove", "Remove", "trash", .Icon, .Sure { url: "/settings/texts/remove/${s.id}", question: "Remove ${s.name} and its key? The usual model writes the texts then." })
@@ -212,18 +213,24 @@ pub fn World.draw_text_services(w: World, workspace: str) -> http.SafeHtml needs
     h.finish()
 }
 
+/// Show the same model that Test will ask, preferring the small models of the service.
+priv fn service_test_model(s: TextService) -> str {
+    for id in ["haiku", "claude-haiku-5-5", "gpt-6-luna", "gemini-helium-low"] { if s.models.any({ m => m.id == id }) { return id.clone() } }
+    for word in SMALL_MODELS {
+        let model = ""
+        for m in s.models { if m.id.contains(word) { model = m.id.clone() } }
+        if !model.is_empty() { return model }
+    }
+    if s.models.is_empty() { "" } else { s.models[0].id.clone() }
+}
+
 /// `text-service:<test|models>:<workspace>:<id>`
 priv fn World.ask_text_service(mut w: World, workspace: str, s: TextService, try_it: bool) -> Reply needs { Change } {
     let hosts = w.text_hosts("")
     if hosts.is_empty() { return .Say("No server is connected that could ask ${s.name}.") }
     let part = "text-service:${if try_it { "test" } else { "models" }}:$workspace:${s.id}"
     w.seen.insert(part.clone(), Answer {})
-    let model = ""
-    if try_it {
-        // The list is sorted by name, so the last one of a family is its newest.
-        for word in SMALL_MODELS { if model.is_empty() { for m in s.models { if m.id.contains(word) { model = m.id.clone() } } } }
-        if model.is_empty() && !s.models.is_empty() { model = s.models[0].id.clone() }
-    }
+    let model = if try_it { service_test_model(s) } else { "" }
     // A test needs the name of a model, so the list comes first.
     if try_it && model.is_empty() {
         w.look(hosts[0].id, .Packs, w.service_question(s, "", ""), "text-service:first:$workspace:${s.id}")

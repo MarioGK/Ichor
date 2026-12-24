@@ -22,7 +22,7 @@ priv fn read_plan(crew: Crew, provider: wire.Provider) needs { std.sys.Process, 
         _ => wire.Plans { quotas: agy_quotas() }
     } }
     // A program that was too slow has not lost its plan. What was heard before stays until its windows are over.
-    if ready && found.quotas.is_empty() {
+    if ready && found.quotas.is_empty() && found.credits.is_empty() {
         let at = wall_ms() / 1000
         crew.plans.with { mut p => p.quotas.retain({ q => q.provider != provider || q.until == 0 || q.until > at }) }
         return
@@ -116,7 +116,10 @@ priv fn claude_plan(setup: Setup) -> wire.Plans needs { std.sys.Process, std.sys
     let v = ask_program(cmd, "{\"type\":\"control_request\",\"request_id\":\"noe-quota\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n", "\"noe-quota\"")
     let limits = field(v, "response.response.rate_limits")
     let plan = capital(word(v, "response.response.subscription_type"))
-    let credits: Vec<wire.Credit> = []
+    let credits = claude_grants(limits)
+    for c in mut credits { c.kind = "saved" }
+    let renewal = moment(field(v, "response.response.renews_at"))
+    if renewal > 0 { credits.push(wire.Credit { provider: .Claude, kind: "renews", text: "Plan renewal", until: renewal }) }
     let extra = field(limits, "extra_usage")
     if field(extra, "is_enabled").as_bool() ?? false {
         // Both are cents.
@@ -182,8 +185,8 @@ priv fn codex_plan(setup: Setup) -> wire.Plans needs { std.sys.Process, std.sys.
     let rows = field(saved, "credits")
     for i in 0..rows.len() {
         let r = rows.at(i) ?? .Null
-        if word(r, "status") != "available" || left == 0 { continue }
-        credits.push(wire.Credit { provider: .Codex, kind: "reset", text: if word(r, "title") == "" { "Saved reset" } else { word(r, "title") }, id: word(r, "id"), count: 1, until: count(r, "expiresAt") })
+        if word(r, "status") != "available" || credits.len() >= left || word(r, "id").is_empty() { continue }
+        credits.push(wire.Credit { provider: .Codex, kind: "reset", text: if word(r, "title") == "" { "Saved reset" } else { word(r, "title") }, id: word(r, "id"), count: 1, until: moment(field(r, "expiresAt")) })
     }
     if credits.is_empty() && left > 0 { credits.push(wire.Credit { provider: .Codex, kind: "reset", text: "Saved reset", count: left }) }
     let money = field(v, "result.rateLimits.credits")
@@ -208,7 +211,7 @@ priv fn codex_reset(setup: Setup, credit: str, key: str) -> str needs { std.sys.
         "nothingToReset" => "There was nothing to start again. The reset is still saved."
         "noCredit" => "There is no saved reset any more."
         "alreadyRedeemed" => "This reset was used already."
-        other => if other == "" { "Codex took the reset." } else { "Codex says: $other." }
+        _ => fail Refused { text: "Codex could not confirm a reset. Check the plan again." }
     }
 }
 

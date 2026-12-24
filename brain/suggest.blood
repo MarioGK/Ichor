@@ -237,7 +237,7 @@ priv fn World.offer_models(w: World, who: Asking, term: str) -> OfferGroup {
             let fit = fits_word(plain_text(id), name)
             if fit == 0 && cut == term.len() { fit = std.num.max(fits_word(account, name), fits_word(label, name)) }
             if fit == 0 || !w.profile_problem(who.workspace, "", project, key).is_empty() { continue }
-            found.push((fit, Offered { sign: "spark/violet", name: "$id · ${a.label()}", about: provider, chip: .Some(("model", key)) }))
+            found.push((fit, Offered { sign: "spark/violet", name: "$id · ${a.label()}", about: provider.clone(), chip: .Some(("model", key)) }))
         }
     }
     out.list = best_offers(move found, 8)

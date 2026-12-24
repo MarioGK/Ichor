@@ -24,8 +24,9 @@ pub struct LimitSource {
 pub struct LimitAddress {
     pub id: str = "",
     pub name: str = "",
-    /// `hub`, `glm` or `http`.
+    /// The format chosen in Settings, Usage, Limits. See `source_label`.
     pub kind: str = "http",
+    pub revision: str = "",
     pub org: str = "",
     pub url: str = "",
     /// The provider whose turns these limits count for. Empty only shows them.
@@ -277,6 +278,7 @@ pub fn World.keep_address(mut w: World, workspace: str, a: LimitAddress) needs {
 }
 
 pub fn World.drop_address(mut w: World, workspace: str, id: str) needs { store.Db } {
+    if !w.limit_addresses(workspace).any({ a => a.id == id }) { return }
     if w.address_key(id) is .Some(x) {
         w.secrets.drop(x.id)
         let _ = w.values.remove(x.id)
@@ -387,7 +389,7 @@ pub fn World.refresh_limits(mut w: World, workspace: str) needs { Change } {
         let key = match w.address_key(a.id) { .Some(x) => w.values.get_cloned(x.id) ?? "", .None => "" }
         let url = source_url(a.kind, a.url)
         let kind = match a.kind { "hub" | "cursor" | "claude" => a.kind.clone(), _ => "json" }
-        w.look(hosts[0].id, .Packs, .Compose { kind, url, key }, "limits-address:$workspace:${a.id}")
+        w.look(hosts[0].id, .Packs, .Compose { kind, url, key }, "limits-address:$workspace:${a.id}:${a.revision}")
     }
     w.touch("limits:$workspace")
 }
@@ -405,9 +407,10 @@ pub fn World.limits_answered(mut w: World, part: str, answer: Answer) needs { Ch
         for id in w.workspace_ids() { w.touch("limits:$id") }
         return
     }
-    let (workspace, id) = split_part(rest)
+    let (workspace, target) = split_part(rest)
+    let (id, revision) = split_part(target)
     for old in w.limit_addresses(workspace) {
-        if old.id != id { continue }
+        if old.id != id || old.revision != revision { continue }
         let a = old.clone()
         a.at = now()
         a.error = answer.error.clone()

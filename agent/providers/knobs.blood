@@ -112,7 +112,9 @@ fn codex_options(t: wire.Turn) -> str {
 priv fn acp_own(option: std.json.Value) -> bool {
     for name in ["model", "thought_level"] { if word(option, "category") == name || word(option, "id") == name { return true } }
     if word(option, "category") != "mode" && word(option, "id") != "mode" { return false }
-    for v in acp_values(option) { for free in ACP_FREE { if v.0 == free { return true } } }
+    let modes = acp_mode_names(.Full)
+    modes.append_move(acp_mode_names(.Edits))
+    for v in acp_values(option) { if modes.contains(v.0) { return true } }
     false
 }
 

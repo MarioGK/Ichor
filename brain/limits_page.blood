@@ -26,11 +26,11 @@ pub fn World.draw_limits_part(w: World, workspace: str) -> http.SafeHtml needs {
         kit.end(mut h)
     }
     let order: Vec<wire.Provider> = []
-    for s in sources { if !s.limits.is_empty() && !order.contains(s.provider) { order.push(s.provider.clone()) } }
+    for s in sources { if (!s.limits.is_empty() || !s.credits.is_empty() || w.seen.contains("limits-reset:${s.id}")) && !order.contains(s.provider) { order.push(s.provider.clone()) } }
     if order.is_empty() { kit.empty(mut h, "No limits yet", "Nobody has told what is left of a plan. Ask now, or look below at what is missing.") }
     for p in order {
         let own: Vec<LimitSource> = []
-        for s in sources { if s.provider == p && !s.limits.is_empty() { own.push(s.clone()) } }
+        for s in sources { if s.provider == p && (!s.limits.is_empty() || !s.credits.is_empty() || w.seen.contains("limits-reset:${s.id}")) { own.push(s.clone()) } }
         kit.open(mut h, "section", [("class", "card limit-card"), ("data-provider", name_of(p))])
         kit.div(mut h, "line")
         kit.chip(mut h, kit.sign_of(title_of(p)))
@@ -134,16 +134,17 @@ priv fn World.draw_limit_source(w: World, mut h: http.HtmlBuf, workspace: str, s
     for q in s.limits { if plan.is_empty() { plan = q.plan.clone() } }
     if !plan.is_empty() { kit.badge(mut h, .Idle, plan) }
     let (tone, word) = plan_state(s.limits, at)
-    if s.closed.is_empty() { kit.badge(mut h, tone, word) } else { kit.badge(mut h, .Idle, s.closed) }
+    if !s.closed.is_empty() { kit.badge(mut h, .Idle, s.closed) } else if !s.limits.is_empty() { kit.badge(mut h, tone, word) }
     kit.end(mut h)
     for q in s.limits { w.draw_window(mut h, workspace, q, at) }
     for i in 0..s.credits.len() {
         let c = s.credits[i].clone()
+        if c.until > 0 && c.until <= at { continue }
         kit.div(mut h, "line small limit-credit")
         kit.icon(mut h, if c.kind == "reset" { "reload/green" } else { "coin/green" })
         let end = if c.until <= at { "" } else if c.kind == "renews" { ", ${w.when(w.own_zone(workspace), c.until * 1000, now())}" } else { ", until ${w.when(w.own_zone(workspace), c.until * 1000, now())}" }
-        kit.elem(mut h, "span", [("class", "grow")], "${if c.count > 1 { "${c.count} × " } else { "" }}${c.text}$end")
-        if c.kind == "reset" && (c.until == 0 || c.until > at) && s.closed.is_empty() {
+        kit.elem(mut h, "span", [("class", "grow")], "${if c.count > 0 { "${c.count} × " } else { "" }}${c.text}$end")
+        if c.kind == "reset" && c.count > 0 && s.closed.is_empty() {
             let url = "/settings/usage/reset?version=${reset_version(c)}&source="
             std.url.encode_component(mut url, s.id)
             kit.button(mut h, "limits.reset", "Use reset", "", .Plain, .Sure { url, question: "Use one saved reset of ${s.name}? The limits start again now, and the reset is gone." })
@@ -336,16 +337,17 @@ priv fn World.save_address(mut w: World, q: Req) -> Reply needs { Change } {
     let a = LimitAddress { id: new_id("la") }
     for x in w.limit_addresses(q.workspace) { if x.id == f.id { a = x.clone() } }
     // A key only goes to the address that it was written for.
-    if a.url != url || a.kind != kind {
+    if a.url != url || a.kind != kind || !value.is_empty() || a.org != f.org.trim() {
         a.accounts = []
         a.at = 0
-        if value.is_empty() { if w.address_key(a.id) is .Some(x) {
+        if value.is_empty() && (a.url != url || a.kind != kind) { if w.address_key(a.id) is .Some(x) {
             w.secrets.drop(x.id)
             let _ = w.values.remove(x.id)
         } }
     }
     a.name = short(f.name, 60)
     a.kind = kind
+    a.revision = random_hex(8)
     a.org = if a.kind == "claude" { short(f.org.trim(), 80) } else { "" }
     a.url = url
     a.counts_for = f.counts_for.clone()
@@ -391,9 +393,11 @@ pub fn World.limits_act(mut w: World, q: Req) -> Option<Reply> needs { Change } 
 }
 
 /// The provider has answered about a saved reset.
-pub fn World.reset_answered(mut w: World, part: str, answer: Answer) needs { Change } {
+pub fn World.reset_answered(mut w: World, part: str) needs { Change } {
     // Keep the request ID for this balance. Another page may still have the old button.
+    let source = split_part(part).1
     for id in w.workspace_ids() {
+        if !w.limit_sources(id).any({ s => s.id == source }) { continue }
         w.refresh_limits(id)
         w.touch("limits:$id")
     }

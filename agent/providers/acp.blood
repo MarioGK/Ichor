@@ -234,8 +234,6 @@ fn acp_mode_names(mode: wire.Mode) -> Vec<str> {
 
 /// The modes that an agent can keep. One without a choice asks about what it thinks is risky, and Noe answers.
 fn acp_modes(o: wire.Offer) -> Vec<wire.Mode> { [.Ask, .Edits, .Full] }
-/// Modes in which an agent works without asking, by the names that agents give them.
-const ACP_FREE: [str; 9] = ["bypassPermissions", "full-access", "fullAccess", "agent-full-access", "yolo", "full", "autopilot", "auto-approve", "dangerously-skip-permissions"]
 
 fn Live.acp_command(mut l: Live, job: Job) -> std.sys.Command {
     let cmd = std.sys.command(job.launch[0])

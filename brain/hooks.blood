@@ -68,6 +68,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.keep_bots()
     w.tick_accounts()
     w.tick_limits()
+    if now() / 1000 % 60 == 0 { w.forget_dictation() }
     w.tick_prices()
     w.tick_outside()
     w.watch_threads()
@@ -133,7 +134,7 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     w.rewind_answer(part, answer)
     if part.starts_with("outside:") { w.outside_said(part, answer) }
     if part == "usage-prices" { w.prices_answered(answer) }
-    if part.starts_with("limits-reset:") { w.reset_answered(part, answer) }
+    if part.starts_with("limits-reset:") { w.reset_answered(part) }
     if part.starts_with("limits-host:") || part.starts_with("limits-address:") { w.limits_answered(part, answer) }
     if part.starts_with("commit-diff:") || part.starts_with("commit-log:") { w.commit_facts(part, answer) }
     if part.starts_with("openrouter:") { w.openrouter_said(part, answer) }

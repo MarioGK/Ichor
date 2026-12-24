@@ -4,6 +4,14 @@ namespace brain
 @derive(std.Json)
 priv struct DictationResult { ticket: str = "", text: str = "", error: str = "" }
 
+/// A tab can close before it collects the reply. Never keep its draft indefinitely.
+pub fn World.forget_dictation(mut w: World) needs { std.sys.Clock } {
+    let old: Vec<str> = []
+    let at = now()
+    w.seen.for_each({ id, a => if id.starts_with("voice:") && a.at > 0 && a.at + 120_000 < at { old.push(id.clone()) } })
+    for id in old { let _ = w.seen.remove(id) }
+}
+
 pub fn World.clean_dictation(mut w: World, q: Req) -> Reply needs { Change } {
     let owner: Vec<str> = [q.workspace.clone(), q.session.clone(), q.user.clone()]
     let prefix = "voice:${sha256(std.json.encode(owner))}:"
