@@ -14,7 +14,7 @@
 .room-seat .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #room-bots .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #room-bots select { flex: 1; width: auto; min-width: 120px; }
-.room-here, .shared-head, .room-person, .shared-compose, .room-photo { display: flex; align-items: center; min-width: 0; }
+.room-here, .shared-head, .room-person, .room-photo { display: flex; align-items: center; min-width: 0; }
 .room-here { flex: none; gap: 16px; padding: 9px 18px; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
 .room-here:has(.room-god) ~ .thread-foot .room-seat { display: none; }
 .room-here:has(.room-god) ~ .thread-foot .room-bar:not(:has(button)) { display: none; }
@@ -24,33 +24,68 @@
 .room-writing { color: var(--muted); font-style: italic; }
 .room-alert { display: block; flex: none; background: color-mix(in srgb, var(--accent) 12%, var(--card)); color: var(--text); font-size: 13px; padding: 8px 16px; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
 .mine.room-incoming { justify-self: start; border-radius: 14px 14px 14px 4px; border-color: var(--line); background: var(--card); color: var(--text); }
-img.room-face { border: 1px solid var(--line); }
-.room-face { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; color: #f8efff; background: #613c77; font-size: 12px; font-weight: 600; border-radius: 50%; object-fit: cover; }
+.room-face { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; color: var(--text); background: color-mix(in srgb, var(--accent) 23%, var(--raised)); font-size: 12px; font-weight: 600; border-radius: 50%; object-fit: cover; border: 1px solid color-mix(in srgb, var(--text) 32%, var(--line)); }
 .room-photo { font-size: 13px; gap: 12px; padding-block: 10px; }
 .room-photo input, .room-invite input, #room-link { min-width: 0; flex: 1; }
 #room-link { overflow-wrap: anywhere; }
-.shared-head { flex: none; gap: 10px; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+.guest-shell #main:has(.room-layout) { max-width: none; }
+.room-layout { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) clamp(260px,25vw,330px); min-height: 0; height: 100%; }
+.room-chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.room-chat .thread-foot { margin: 0 auto; width: min(100%,840px); }
+.shared-head { flex: none; gap: 10px; padding: 12px 22px; border-bottom: 1px solid var(--line); }
 .shared-head h1, .shared-head button { min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .shared-head h1 { font-size: 17px; margin: 0; }
 .shared-head button { max-width: 44%; }
-.shared-scroll { flex: 1; min-height: 0; }
-#shared-messages, .shared-compose { width: min(100%, 780px); margin-inline: auto; padding: 18px; }
-#shared-messages { display: grid; gap: 20px; overflow-wrap: anywhere; }
+.shared-head [data-c="room.people"] { display: none; }
+.shared-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+#shared-messages { width: min(100%,840px); margin-inline: auto; padding: 20px; display: grid; gap: 18px; overflow-wrap: anywhere; }
 #shared-messages:empty::before { content: 'Start the conversation. Everyone in this room can read your message.'; color: var(--muted); font-size: 14px; }
-.shared-message { display: grid; grid-template-columns: 32px minmax(0, auto) 1fr; gap: 3px 10px; align-items: center; }
-.shared-message > :first-child { width: 32px; height: 32px; grid-row: span 2; align-self: start; }
-.shared-message strong { font-size: 14px; }
+.shared-message { display: grid; grid-auto-flow: dense; grid-template-columns: 34px minmax(0, 1fr); gap: 5px 11px; align-items: center; }
+.shared-message.room-own { grid-template-columns: minmax(0,1fr) 34px; justify-items: end; }
+.room-day:not([hidden]) { grid-column: 1/-1; width: 100%; display: flex; align-items: center; gap: 14px; font-size: 12px; color: var(--muted); margin: 0 0 16px; }
+.room-day::before, .room-day::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.shared-message > :is(.room-face,.g-god) { width: 34px; height: 34px; grid-row: span 2; align-self: start; }
+.room-own > .room-face { grid-column: 2; }
+.shared-by { display: flex; align-items: baseline; gap: 10px; font-size: 14px; }
+.room-own .shared-by { flex-direction: row-reverse; }
 .shared-message time { font-size: 12px; color: var(--muted); white-space: nowrap; }
-.shared-message p { grid-column: 2 / -1; margin: 0; line-height: 1.55; white-space: pre-wrap; }
-.shared-compose { position: relative; flex: none; gap: 10px; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
-.room-picks:not(:empty) { position: absolute; bottom: calc(100% - 12px); left: 16px; display: grid; gap: 4px; padding: 6px; max-height: 32vh; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px #0003; }
-.room-picks button { justify-content: start; max-width: 74vw; overflow-wrap: anywhere; }
-.shared-compose textarea { flex: 1; min-width: 0; min-height: 64px; max-height: 24vh; resize: vertical; font-size: 16px; }
-.shared-compose button { min-height: 44px; }
+.shared-body { grid-column: 2; width: fit-content; max-width: min(100%, 35rem); padding: 10px 14px; border: 1px solid var(--line); border-radius: 4px 16px 16px; background: var(--card); }
+.room-own .shared-body { grid-column: 1; border-color: var(--mine-line); background: var(--mine); color: var(--mine-text); border-radius: 16px 4px 16px 16px; }
+.shared-message p { margin: 0; line-height: 1.55; white-space: pre-wrap; }
+.shared-message.room-next { margin-top: -14px; }
+.room-next > :is(.room-face,.g-god,.shared-by) { display: none; }
+.shared-body :is(audio,video,img) { max-width: 100%; max-height: 280px; }
+.shared-body .sent-files { flex-wrap: wrap; }
+.shared-body .sent-files + p { margin-top: 6px; }
+.room-aside { background: var(--card); border-left: 1px solid var(--line); overflow: auto; }
+.room-aside .room-here { display: flex; flex-direction: column; align-items: stretch; gap: 14px; padding: 22px; border: 0; }
+.room-aside .room-person { gap: 12px; }
+.room-aside .room-face { width: 32px; height: 32px; }
+.room-aside .room-person .dot { left: 23px; }
+.room-aside .room-name { font-size: 14px; font-weight: 550; }
+.room-aside .room-person .muted, .room-aside .room-writing { margin-left: auto; font-size: 12px; }
+.room-here > :is(h2,.room-quest,.room-empty), .room-person .room-status { display: none; }
+.room-aside .room-here > :is(h2,.room-quest,.room-empty), .room-aside .room-status { display: block; }
+.room-aside h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0; }
+.room-aside h2:not(:first-child) { border-top: 1px solid var(--line); padding-top: 19px; margin-top: 6px; }
+.room-quest { overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
+.room-quest small { display: block; margin-top: 4px; color: var(--muted); }
+.room-aside .room-god { padding: 4px; }
+.room-typing { display: none; }
+@media (max-width: 800px) {
+  .room-layout { display: flex; position: relative; }
+  .room-chat { flex: 1; }
+  .shared-head [data-c="room.people"] { display: inline-flex; }
+  .room-aside { display: none; position: absolute; z-index: 3; inset: 64px 0 auto; max-height: 56%; border-block: 1px solid var(--line); }
+  .show-people .room-aside { display: block; }
+  .room-typing:not(:empty) { display: flex; gap: 7px; padding: 4px 16px; align-items: center; color: var(--muted); font-size: 13px; }
+}
 @media (max-width: 520px) {
-  .room-here, .shared-head, #shared-messages, .shared-compose { padding-inline: 12px; }
+  .room-here, .shared-head, #shared-messages { padding-inline: 12px; }
   .room-here { gap: 12px; }
-  .shared-compose { gap: 6px; }
-  .shared-compose button { padding-inline: 10px; }
+  .shared-head { gap: 6px; padding-block: 10px; }
+  .shared-head button { max-width: 31%; }
+  .shared-head button span { overflow: hidden; text-overflow: ellipsis; }
+  .shared-body { padding: 9px 11px; }
   .room-photo { flex-wrap: wrap; }
 }

@@ -661,6 +661,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /rooms/*/exclude|cancel/*", "threads.write", "Withdrew room access")
         rule("POST /rooms/*/message", "threads.write", "Wrote in a room")
         rule("POST /rooms/*/pulse", "threads.read")
+        rule("POST /rooms/*/suggest", "threads.read")
         rule("POST /rooms/*/members", "threads.read")
         rule("POST /rooms/*/stop|on|add|limit", "threads.write", "Changed a room")
         rule("POST /rooms/*/remove|host/*", "threads.write", "Changed a room")
@@ -959,7 +960,8 @@ pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sy
     // These belong to the session itself. heard_by checks each requested topic separately.
     if q.path == ["auth", "logout"] || q.path == ["live"] { return .None }
     if s.kind == "guest" { return w.guest_refusal(s, q.path, post) }
-    if (q.at(0) == "t" || q.at(0) == "rooms") && w.shared_room_request(s, q.path, post) { return .None }
+    if q.at(0) == "put" && q.at(1) == "f" && w.files.find(q.at(2)) is .Some(file) && !file.uploader.is_empty() && file.uploader != q.session { return .Some("Only the uploader can finish this attachment.") }
+    if w.shared_room_request(s, q, post).is_some() { return .None }
     if s.kind == "room" { return .Some("This invitation only opens the rooms you joined.") }
     if q.at(0) == "rooms" && among(["invite", "exclude", "cancel"], q.at(2)) && w.rank_in(q.user, q.workspace) != .Some(Rank.Owner) { return .Some("Only the workspace owner can invite or remove people.") }
     if !w.session_enters(q.session, q.user, q.workspace) { return .Some("This device cannot enter that workspace.") }

@@ -40,13 +40,15 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     let group = if thread.is_empty() && w.workspace_of_group(q.asked("group")) == .Some(q.workspace.clone()) { q.asked("group") } else { "" }
     let slot = if !prefill_text.is_empty() { "link" } else if group.is_empty() { project.clone() } else { group.clone() }
     let scope_id = match w.threads.find(thread) { .Some(t) => t.project.clone(), .None => project.clone() }
-    let form: Vec<(str, str)> = [("data-dictionary", w.pref(.Project(scope_id), "dictionary")), ("class", "composer"), ("data-draft", "draft:$thread:$slot"), ("id", "composer"), ("aria-label", "Message"), ("data-thread", thread.clone()), ("data-post", url.clone())]
-    form.append_move(w.composer_marks(q, "draft:$thread:$slot"))
+    let draft = if q.is_guest { "draft:$thread:${person_key(q.user)}" } else { "draft:$thread:$slot" }
+    let form: Vec<(str, str)> = [("data-dictionary", if q.is_guest { "" } else { w.pref(.Project(scope_id), "dictionary") }), ("class", "composer"), ("data-draft", draft.clone()), ("id", "composer"), ("aria-label", "Message"), ("data-thread", thread.clone()), ("data-post", url.clone())]
+    if q.is_guest { form.append_move([("data-room-suggest", "/rooms/$thread/suggest"), ("data-suggest", "off"), ("method", "post"), ("action", url.clone())]) }
+    else { form.append_move(w.composer_marks(q, draft)) }
     kit.open(mut h, "form", form)
     h.raw("<div id=\"composer-notes\"></div>")
     if !thread.is_empty() { changing_bar(mut h) }
     let hint = if thread.is_empty() { "Describe the work, or ask something" } else { "Write a message" }
-    let initial = if !prefill_text.is_empty() { prefill_text.clone() } else { w.draft_of(thread) }
+    let initial = if q.is_guest { "" } else if !prefill_text.is_empty() { prefill_text.clone() } else { w.draft_of(thread) }
     kit.elem(mut h, "textarea", [
         ("name", "text"), ("data-c", "composer.text"), ("rows", "2"), ("placeholder", hint.clone()), ("aria-label", hint), ("autofocus", ""),
     ], initial)
@@ -54,7 +56,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     chip_signs(mut h)
     hidden(mut h, "way", "")
     for name in ["chips", "fresh", "aside"] { hidden(mut h, name, "") }
-    if !thread.is_empty() { h.safe(w.draw_next(thread)) }
+    if !thread.is_empty() && !q.is_guest { h.safe(w.draw_next(thread)) }
     if w.thread_groups.find(group) is .Some(g) {
         hidden(mut h, "group", group)
         kit.div(mut h, "line small muted composer-group")
@@ -68,7 +70,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     let shared = if thread.is_empty() { q.asked("folder") } else { "" }
     let shares = !shared.is_empty() && w.shared_folder(shared, q.workspace).is_some()
     if shares { w.draw_shared_folder(mut h, shared, q.workspace) }
-    w.draw_draft_files(mut h, thread)
+    if !q.is_guest { w.draw_draft_files(mut h, thread) }
     // A project and a thread belong to a workspace, whatever the browser looked at before.
     let workspace = q.workspace.clone()
     if w.projects.find(project) is .Some(p) { workspace = p.workspace.clone() }
@@ -103,7 +105,8 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         w.plan_switch(mut h, thread)
     }
     h.raw("<span id=\"composer-extra\"></span><span class=\"grow\"></span>")
-    w.composer_more(mut h, thread, project, room)
+    if !q.is_guest { w.composer_more(mut h, thread, project, room) }
+    else { kit.button(mut h, "composer.expand", "Large composer", "frame", .Icon, .Here("noe.expand()")) }
     if !thread.is_empty() && !room { stop_buttons(mut h, thread) }
     send_button(mut h)
     kit.end(mut h)

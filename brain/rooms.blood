@@ -359,7 +359,7 @@ priv fn World.seat_start(mut w: World, room: str, bot: str) needs { Change } {
     s.call = s.waiting.remove(0) ?? ""
     let thread = s.thread.clone()
     w.put_seat(room, s)
-    if r.shared { w.start_turn(thread, .Noe, "", text, [], .Some("")) }
+    if r.shared { w.start_turn(thread, .Noe, "", text, files, .Some("")) }
     else { w.start_turn(thread, .Noe, "", text, files) }
 }
 
@@ -479,7 +479,7 @@ pub fn World.new_room(mut w: World, name: str, bots: Vec<str>, workspace: str) -
 /// Brings a bot into a room, with a note. `by` is the person or bot that did it.
 pub fn World.room_join(mut w: World, room: str, bot: str, by: str) -> Result<str, str> needs { Change } {
     let .Some(r) = w.rooms.rows.get_cloned(room) else { return .Err("This is not a room.") }
-    let .Some(b) = w.bots.rows.get_cloned(bot) else { return .Err("There is no bot like that.") }
+    let .Some(b) = w.bots.rows.get_cloned(bot) else { return .Err("There is no God with that name.") }
     if !r.group { return .Err("This is not a room.") }
     if b.archived || (b.workspace != r.workspace && (w.rank_in(by, r.workspace) != .Some(Rank.Owner) || w.rank_in(by, b.workspace) != .Some(Rank.Owner))) { return .Err("${b.name} cannot be used here.") }
     if w.room_bots(room).contains(bot) { return .Err("${b.name} is already in the room.") }
@@ -533,13 +533,13 @@ pub fn World.room_go_on(mut w: World, room: str) needs { Change } {
 // What bots read.
 
 /// Whether an entry is something that somebody said. Answers that are still being written are empty.
-priv fn room_said(i: Item) -> bool { i.kind == .Text && !i.text.is_empty() }
+priv fn room_said(i: Item) -> bool { i.kind == .Text && (!i.text.is_empty() || !i.files.is_empty()) }
 
 /// The text of another bot is quoted, so that it cannot pass itself off as a person.
 priv fn World.room_line(w: World, i: Item, max: u64) -> str {
     let who = one_line(w.name_from(i.from))
     match i.author {
-        .Bot => "### $who (bot)\n${quoted(short(i.text, max))}"
+        .Bot => "### $who (God)\n${quoted(short(i.text, max))}"
         .Person => "### $who\n${short(match w.threads.rows.get_cloned(i.thread) { .Some(t) => if w.may_enter(i.from, t.workspace) { w.spell(t, i.text) } else { i.text.clone() }, .None => i.text.clone() }, max)}"
         _ => "### Noe\n${short(i.text, max)}"
     }
@@ -615,7 +615,7 @@ pub fn World.room_system(w: World, t: Thread) -> str {
 // Tools.
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "read_room", about: "Reads the whole conversation that people see here: messages of people, bots and the agent, newest last.")
+@kit.Args(tool: "read_room", about: "Reads the whole conversation that people see here: messages of people, Gods and the Leader, newest last.")
 pub struct ReadRoom {
     @kit.Args(about: "How many messages, 20 when left out, at most 100") pub count: u64 = 20,
     @kit.Args(about: "Number of a message. Shows what came before it. Leave it out for the newest.") pub before: u64 = 0,
@@ -623,8 +623,8 @@ pub struct ReadRoom {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "invite_bot", about: "Brings another bot of your workspace into this room. People see a note. It only answers when somebody names it with @.")
-pub struct InviteBot { @kit.Args(about: "Name or id of the bot", required: true) pub bot: str = "" }
+@kit.Args(tool: "invite_bot", about: "Brings another God of your workspace into this room. People see a note. It only answers when somebody names it with @.")
+pub struct InviteBot { @kit.Args(about: "Name or id of the God", required: true) pub bot: str = "" }
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "write_to_thread", about: "Writes a message to the agent of the conversation you were called into. It starts to work on it. Use this only when the person asked you to.")
@@ -671,7 +671,7 @@ priv fn World.read_room(w: World, room: str, a: ReadRoom) -> Result<str, str> {
         else if a.work && i.kind == .Edit { text = "(edited) ${short(one_line(i.text), 400)}" }
         if text.trim().is_empty() { continue }
         let who = match i.author {
-            .Person => w.name_from(i.from), .Bot => "${w.name_from(i.from)} (bot)", .Noe => "Noe"
+            .Person => w.name_from(i.from), .Bot => "${w.name_from(i.from)} (God)", .Noe => "Noe"
             .Model => if t.bot.is_empty() { "The agent" } else { w.voice_of(t) }
         }
         size += text.len()
@@ -685,7 +685,7 @@ priv fn World.read_room(w: World, room: str, a: ReadRoom) -> Result<str, str> {
 
 priv fn World.invite_bot(mut w: World, by: Caller, a: InviteBot) -> Result<str, str> needs { Change } {
     let room = by.thread.room.clone()
-    if !w.is_room(room) { return .Err("This is a conversation of a person. Only a person can call another bot into it.") }
+    if !w.is_room(room) { return .Err("Only a person can call another God into this conversation.") }
     let here = w.room_bots(room)
     if !here.contains(by.thread.bot) { return .Err("You are not in this room any more.") }
     let want = std.text.lower(a.bot.trim().replace("@", ""))
@@ -698,13 +698,13 @@ priv fn World.invite_bot(mut w: World, by: Caller, a: InviteBot) -> Result<str, 
         }
         if !here.contains(id) { others.push("- ${b.name}: ${short(one_line(b.purpose), 160)}") }
     }
-    .Err(if others.is_empty() { "There is no bot \"${a.bot}\", and every bot of this workspace is already here." } else { "There is no bot \"${a.bot}\". These are not here yet:\n${std.text.join(others, "\n")}" })
+    .Err(if others.is_empty() { "Every God of this workspace is already here." } else { "There is no God named \"${a.bot}\". These are not here yet:\n${std.text.join(others, "\n")}" })
 }
 
 /// Only words of a person open this way: the message that called the bot has to contain what it quotes.
 priv fn World.write_to_thread(mut w: World, by: Caller, a: WriteToThread) -> Result<str, str> needs { Change } {
     let room = by.thread.room.clone()
-    if w.is_room(room) { return .Err("A room has no agent. Write @ and the name of a bot instead.") }
+    if w.is_room(room) { return .Err("Write @ and the name of a God in the room.") }
     if a.text.trim().is_empty() { return .Err("The message is empty.") }
     let s = w.seat_of(room, by.thread.bot) ?? Seat {}
     let call = w.items.rows.get_cloned(s.answers) ?? Item { id: "" }

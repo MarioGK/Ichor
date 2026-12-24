@@ -372,6 +372,8 @@ pub enum SteerState { No, Waits, Read, Missed, Unsure }
 @derive(std.Json, store.Doc)
 @store.Doc(name: "files")
 pub struct File {
+    /// Only this browser can finish or send a pending room attachment.
+    pub uploader: str = "",
     /// Turn that staged a file, so a tool cannot discard an upload of the person.
     pub staged_by: str = "",
     pub id: str,

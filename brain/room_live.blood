@@ -66,7 +66,9 @@ pub fn World.room_here(w: World, id: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     let count = match w.rooms.find(id) { .Some(r) => r.people.len(), .None => 0 }
     kit.open(mut h, "div", [("id", "room-here"), ("data-room", id.clone()), ("data-members", "$count"), ("class", "room-here"), ("aria-label", "People and Gods")])
-    for user in w.room_people(id) {
+    let people = w.room_people(id)
+    kit.elem(mut h, "h2", [], "People · ${people.len()}")
+    for user in people {
         let online = false
         let typing = false
         w.room_visits.for_each({ _, v => if v.room == id && v.user == user { online = true; if v.typing > 0 { typing = true } } })
@@ -76,24 +78,63 @@ pub fn World.room_here(w: World, id: str) -> http.SafeHtml {
         kit.dot(mut h, if online { .Good } else { .Idle }, if online { "Here" } else { "Away" })
         kit.elem(mut h, "span", [("class", "room-name")], name)
         if typing { kit.elem(mut h, "span", [("class", "room-writing")], "is typing…") }
+        else { kit.elem(mut h, "span", [("class", "room-status muted")], if online { "Here" } else { "Away" }) }
         kit.close(mut h, "span")
     }
     if w.rooms.find(id) is .Some(r) && r.shared {
+        if !w.room_bots(id).is_empty() { kit.elem(mut h, "h2", [], "Gods") }
         for s in r.seats {
             if s.gone { continue }
             let state = match w.threads.find(s.thread) { .Some(t) => t.state, .None => ThreadState.Idle }
-            let (tone, word) = room_seat_look(state, s)
+            let word = room_seat_look(state, s).1
             let name = w.name_from(s.bot)
             kit.open(mut h, "span", [("class", "room-person room-god"), ("data-call", name.clone())])
-            kit.dot(mut h, tone, word)
+            w.room_god(mut h, s.bot, state)
             kit.elem(mut h, "span", [("class", "room-name")], name)
             if r.host == s.bot { kit.elem(mut h, "span", [("class", "small")], "Host") }
             kit.elem(mut h, "span", [("class", "muted")], word)
             kit.close(mut h, "span")
         }
+        kit.elem(mut h, "h2", [], "Active Quests")
+        let any = false
+        for m in w.missions.rows.values() {
+            if m.room != id || m.state == .Done || m.state == .Dropped { continue }
+            any = true
+            kit.div(mut h, "room-quest")
+            kit.elem(mut h, "strong", [], short(m.goal, 80))
+            kit.elem(mut h, "small", [], "${w.name_from(m.bot)} · ${w.mission_state(m, tally(w.tasks_of(m.id))).1}")
+            kit.end(mut h)
+        }
+        if !any { kit.say(mut h, "room-empty small muted", "No active Quests") }
     }
     kit.end(mut h)
     h.finish()
+}
+
+priv fn World.room_god(w: World, mut h: http.HtmlBuf, bot: str, state: ThreadState) {
+    let mood = match state { .Running | .Queued => "thinks", .Asking => "waits", .Failed => "rests", _ => "listens" }
+    kit.guild_god_open(mut h, w.name_from(bot), mood, "small")
+    w.picture(mut h, .Bot(bot.clone()), "room-picture")
+    kit.guild_god_close(mut h)
+}
+
+priv fn World.room_attachments(w: World, mut h: http.HtmlBuf, i: Item) {
+    if i.files.is_empty() { return }
+    kit.div(mut h, "line sent-files")
+    for id in i.files {
+        let .Some(f) = w.files.find(id) else { continue }
+        if f.thread != i.thread || !f.sent || !f.ready { continue }
+        let raw = "/raw/f/$id?size=${f.size}"
+        let kind = kind_of_file(f.name)
+        if kind == .Sound || kind == .Film {
+            kit.elem(mut h, if kind == .Sound { "audio" } else { "video" }, [("src", raw.clone()), ("controls", ""), ("preload", "metadata"), ("aria-label", f.name.clone()), ("data-c", "room.play")], "")
+        }
+        kit.open(mut h, "a", [("href", "$raw&download=1"), ("download", f.name.clone()), ("data-c", "room.download"), ("class", "file-chip"), ("title", f.name.clone())])
+        if kind == .Image { kit.open(mut h, "img", [("src", raw), ("class", "attachment"), ("alt", f.name.clone())]) }
+        else { kit.icon(mut h, kit.file_sign(f.name)); h.text(f.name) }
+        kit.close(mut h, "a")
+    }
+    kit.end(mut h)
 }
 
 /// Never reuse the workspace turn renderer. In particular a God entry points to a
@@ -101,41 +142,54 @@ pub fn World.room_here(w: World, id: str) -> http.SafeHtml {
 pub fn World.shared_messages(w: World, room: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "shared-messages"), ("class", "turns"), ("role", "log"), ("aria-label", "Conversation")])
-    let ids = w.by_thread.get_cloned(room) ?? []
+    let ids = w.shown_items(room)
     for key in ids {
         let .Some(i) = w.items.find(key) else { continue }
         if i.thread != room { continue }
         if i.kind == .Notice && i.author == .Noe && i.tool == "quest-card" { w.quest_card(mut h, i); continue }
-        if i.kind != .Text || i.text.is_empty() || (i.author != .Person && i.author != .Bot) { continue }
-        kit.open(mut h, "article", [("id", "shared-${i.id}"), ("class", "shared-message")])
-        if i.author == .Person { w.room_face(mut h, i.from) } else { kit.icon(mut h, "bot/violet") }
+        if i.kind != .Text || (i.text.is_empty() && i.files.is_empty()) || (i.author != .Person && i.author != .Bot) { continue }
+        kit.open(mut h, "article", [("id", "shared-${i.id}"), ("class", "shared-message"), ("data-author", person_key(i.from)), ("data-at", "${i.at}")])
+        kit.elem(mut h, "div", [("class", "room-day")], "")
+        if i.author == .Person { w.room_face(mut h, i.from) } else { w.room_god(mut h, i.from, .Idle) }
+        kit.div(mut h, "shared-by")
         kit.elem(mut h, "strong", [], w.name_from(i.from))
         kit.elem(mut h, "time", [("data-at", "${i.at}")], "")
-        kit.elem(mut h, "p", [], i.text.clone())
+        kit.end(mut h)
+        kit.div(mut h, "shared-body")
+        if i.author == .Person { w.room_attachments(mut h, i) }
+        if !i.text.is_empty() { kit.elem(mut h, "p", [], i.text.clone()) }
+        kit.end(mut h)
         kit.close(mut h, "article")
     }
     kit.end(mut h)
     h.finish()
 }
 
-pub fn World.shared_chat(w: World, t: Thread, q: Req) -> Page {
+pub fn World.shared_chat(w: World, t: Thread, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     let id = t.id.clone()
+    kit.open(mut h, "div", [("class", "room-layout"), ("data-person", person_key(q.user))])
+    kit.div(mut h, "room-chat")
     kit.div(mut h, "shared-head")
-    kit.icon(mut h, "chat/pink")
+    kit.icon(mut h, "chat")
     kit.elem(mut h, "h1", [("class", "grow")], t.title.clone())
+    kit.open(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "room.people"), ("aria-label", "People and Quests"), ("aria-controls", "room-aside"), ("aria-expanded", "false")])
+    kit.icon(mut h, "users")
+    kit.close(mut h, "button")
     kit.button(mut h, "room.profile", w.name_from(q.user), "users", .Plain, .Show("room-profile"))
     kit.end(mut h)
-    h.safe(w.room_here(id))
     kit.open(mut h, "div", [("class", "scroll shared-scroll")])
     h.safe(w.shared_messages(id))
     kit.end(mut h)
-    kit.open(mut h, "form", [("id", "shared-compose"), ("class", "shared-compose"), ("method", "post"), ("action", "/rooms/$id/message")])
-    kit.elem(mut h, "div", [("class", "room-picks"), ("aria-label", "Mention someone")], "")
-    kit.open(mut h, "textarea", [("name", "text"), ("rows", "2"), ("maxlength", "16000"), ("data-c", "room.text"), ("aria-label", "Message"), ("placeholder", "Message the room or @mention someone")])
-    kit.close(mut h, "textarea")
-    kit.button(mut h, "room.send", "Send", "send", .Main, .Submit)
-    kit.close(mut h, "form")
+    kit.elem(mut h, "div", [("class", "room-typing"), ("role", "status")], "")
+    kit.div(mut h, "thread-foot")
+    w.composer(mut h, q, id, "/rooms/$id/message")
+    kit.end(mut h)
+    kit.end(mut h)
+    kit.open(mut h, "aside", [("id", "room-aside"), ("class", "room-aside"), ("aria-label", "People and Quests")])
+    h.safe(w.room_here(id))
+    kit.close(mut h, "aside")
+    kit.end(mut h)
     kit.dialog(mut h, "room-profile", w.name_from(q.user))
     room_photo(mut h)
     for other in w.joined_rooms(q.user) {

@@ -12,11 +12,12 @@
     if (link) { toast.href = url; toast.dataset.c = 'room.notice' }
     toast.textContent = text
     document.querySelector('.room-alert')?.remove()
-    document.getElementById('room-here')?.after(toast)
+    const head = document.querySelector('.room-chat .shared-head') || document.getElementById('room-here')
+    head?.after(toast)
     setTimeout(() => toast.remove(), 8500)
   }
 
-  let typing = false, last = 0, stop, previous, observer
+  let typing = false, last = 0, stop, previous, observer, roster
   async function pulse(away = document.hidden) {
     const id = room()
     if (!id) return
@@ -25,7 +26,7 @@
       const response = await post(id, 'pulse', { typing: typing ? 'yes' : '', away: away ? 'yes' : '' })
       if (id !== room() || away) return
       if (!response.ok) {
-        if (document.getElementById('shared-compose') && [401,403,404].includes(response.status)) location.reload()
+        if (document.querySelector('.room-chat') && [401,403,404].includes(response.status)) location.reload()
         return
       }
       const [key, text, url] = await response.json()
@@ -39,30 +40,6 @@
     clearTimeout(stop)
     if (typing) { typing = false; pulse() }
   }
-  function picks(area) {
-    const menu = area.form.querySelector('.room-picks')
-    if (!menu) return
-    const match = /(?:^|\s)@([^\s@]*)$/u.exec(area.value.slice(0, area.selectionStart))
-    menu.replaceChildren()
-    if (!match) return
-    const term = match[1].toLowerCase()
-    const start = area.selectionStart - term.length - 1
-    for (const person of document.querySelectorAll('#room-here [data-call]')) {
-      const name = person.dataset.call
-      if (!name.toLowerCase().startsWith(term)) continue
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.className = 'btn'
-      button.dataset.c = 'room.mention'
-      button.textContent = `@${name}`
-      button.onclick = () => {
-        area.setRangeText(`@${name} `, start, area.selectionStart, 'end')
-        area.focus()
-        area.dispatchEvent(new Event('input', { bubbles: true }))
-      }
-      menu.append(button)
-    }
-  }
   function enter() {
     clearTimeout(stop)
     typing = false
@@ -70,16 +47,38 @@
     previous = room()
     pulse()
     observer?.disconnect()
+    roster?.disconnect()
     const feed = document.querySelector('.shared-scroll')
     if (!feed) return
+    const aside = document.getElementById('room-aside'), indicator = document.querySelector('.room-typing')
+    function showTyping() {
+      const writing = [...aside.querySelectorAll('.room-writing')].map(label => label.closest('.room-person'))
+      indicator.replaceChildren()
+      for (const row of writing.slice(0, 3)) indicator.append(row.querySelector('.room-face').cloneNode(true))
+      if (writing.length) indicator.append(writing.length === 1 ? `${writing[0].dataset.call} is typing…` : `${writing.length} people are typing…`)
+    }
+    roster = new MutationObserver(showTyping)
+    roster.observe(aside, { childList: true, subtree: true })
+    showTyping()
     let following = true
     feed.addEventListener('scroll', () => { following = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 48 })
     const format = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' })
+    const dates = new Intl.DateTimeFormat([], { weekday: 'long', month: 'short', day: 'numeric' })
+    const me = feed.closest('.room-layout').dataset.person
     function update() {
-      for (const time of feed.querySelectorAll('time:empty')) {
-        const at = new Date(Number(time.dataset.at))
-        time.textContent = format.format(at)
-        time.title = at.toLocaleString()
+      let prev, day
+      const today = new Date().toDateString()
+      for (const message of feed.querySelectorAll('.shared-message')) {
+        const at = new Date(Number(message.dataset.at)), time = message.querySelector('time')
+        const date = at.toDateString(), newDay = date !== day
+        if (!time.textContent) { time.textContent = format.format(at); time.title = at.toLocaleString() }
+        const label = message.querySelector('.room-day')
+        if (newDay && !label.textContent) label.textContent = date === today ? 'Today' : dates.format(at)
+        label.hidden = !newDay
+        message.classList.toggle('room-own', message.dataset.author === me)
+        message.classList.toggle('room-next', !newDay && message.previousElementSibling === prev && message.dataset.author === prev.dataset.author && at - Number(prev.dataset.at) < 300000)
+        prev = message
+        day = date
       }
       if (following) feed.scrollTop = feed.scrollHeight
     }
@@ -103,8 +102,7 @@
   document.addEventListener('visibilitychange', () => pulse())
   setInterval(() => { if (!document.hidden && room()) pulse() }, 4500)
   addEventListener('input', e => {
-    if (!room() || !e.target.closest('#shared-compose textarea, #composer [data-c="composer.text"]')) return
-    if (e.target.matches('#shared-compose textarea')) picks(e.target)
+    if (!room() || !e.target.closest('#composer [data-c="composer.text"]')) return
     if (!e.target.value?.trim()) return quiet()
     const send = !typing || Date.now() - last > 1800
     typing = true
@@ -112,33 +110,15 @@
     clearTimeout(stop)
     stop = setTimeout(quiet, 3000)
   })
-  addEventListener('keydown', e => {
-    if (!e.target.matches('#shared-compose textarea') || e.isComposing) return
-    const menu = e.target.form.querySelector('.room-picks')
-    if (e.key === 'Escape') { menu?.replaceChildren(); return }
-    if (menu?.firstChild && ['Tab','Enter','ArrowDown'].includes(e.key) && !e.shiftKey) {
-      e.preventDefault()
-      if (e.key === 'ArrowDown') menu.firstChild.focus()
-      else menu.firstChild.click()
-      return
+  addEventListener('click', e => {
+    const toggle = e.target.closest('[data-c="room.people"]')
+    if (toggle) {
+      const open = toggle.closest('.room-layout').classList.toggle('show-people')
+      toggle.setAttribute('aria-expanded', String(open))
     }
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.target.form.requestSubmit() }
   })
-  addEventListener('submit', async e => {
-    if (e.target.id !== 'shared-compose') return
-    e.preventDefault()
-    const area = e.target.elements.text, button = e.target.querySelector('button'), text = area.value
-    if (!text.trim() || button.disabled) return
-    button.disabled = true
-    try {
-      const response = await post(room(), 'message', { text })
-      if (!response.ok) throw Error()
-      if (area.value === text) { area.value = ''; picks(area); quiet() }
-      area.focus()
-      const feed = document.querySelector('.shared-scroll')
-      if (feed) feed.scrollTop = feed.scrollHeight
-    } catch { banner('Message not sent. Your draft is still here.') }
-    finally { button.disabled = false }
+  addEventListener('keydown', e => {
+    if (e.key === 'Escape') document.querySelector('.show-people [data-c="room.people"]')?.click()
   })
   addEventListener('change', async e => {
     if (!e.target.matches('[data-c="room.picture"]') || !e.target.files.length) return

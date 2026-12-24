@@ -44,7 +44,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str, look: LookNow = Lo
     h.raw("</head>")
 }
 
-priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str) {
+priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str, room: bool = false) {
     h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"color-scheme\" content=\"dark\"><meta name=\"theme-color\" content=\"#000\"><title>")
     h.text(title)
     h.raw("</title>")
@@ -54,6 +54,9 @@ priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str) {
     kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("noe.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("chat.js", files))], "")
+    if room {
+        for name in ["editor.js", "composer.js", "phone.js", "sending.js", "mark_picture.js", "pasted.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    }
     for name in ["blocks.js", "files.js", "guest.js", "room_people.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     h.raw("</head>")
 }
@@ -62,7 +65,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     let h = http.HtmlBuf.with_capacity(65_536)
     let title = if p.title.is_empty() { "Noe" } else { "${p.title} · Noe" }
     if q.is_guest {
-        guest_head(mut h, title, w.web_files)
+        guest_head(mut h, title, w.web_files, w.is_room(q.only))
         let on: Vec<str> = []
         for t in p.on { on.push(topic_in(t, q.workspace)) }
         kit.open(mut h, "body", [("data-workspace", workspace_key(q.workspace)), ("data-files", w.web_files.clone())])

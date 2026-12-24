@@ -131,7 +131,7 @@ priv fn rooms_answers(mut b: Browser) needs { Drive } fails { Fault } {
 priv fn rooms_relay(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("A bot wakes another one by its name, until the limit")?
     // Code names nobody, so only Ping gets this message.
-    b.fill("composer.text", "@Ping This is a game of catch with the other bot in this room. Your whole answer is this line, starting with the at sign: `@Pong your turn, answer me with a line that starts with @Ping`")?
+    b.fill("composer.text", "@Ping New round of our word game. Both players must ask the other player a question, starting with the other player's @name. Ping, say exactly: `@Pong what question would you like to ask @Ping? Start your reply with @Ping.`")?
     b.click_for("composer.send", .Sends("/say"))?
     rooms_later(mut b, "the limit is reached", "document.querySelector('[data-c=\"room.on\"]')")?
     b.see("The Gods have answered each other once, so they stop here. Ping would be next.", "#turns")?
@@ -148,10 +148,9 @@ priv fn rooms_relay(mut b: Browser) needs { Drive } fails { Fault } {
 
 priv fn rooms_stop(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("A message without a name goes to the host, and a person stops the room")?
-    b.fill("composer.text", "Run the command sleep 60 now. Do nothing else.")?
+    b.fill("composer.text", "What are the names of the first 100 elements in the periodic table? Answer in chat, one per line.")?
     b.click_for("composer.send", .Sends("/say"))?
-    rooms_later(mut b, "the host runs the command", "[...document.querySelectorAll('.turn:last-child .guest')].some(g => g.querySelector('.from > :last-child').innerText === 'Ping' && g.innerText.includes('sleep 60'))")?
-    b.look("rooms-working")?
+    rooms_later(mut b, "the host starts the answer", "[...document.querySelectorAll('.turn:last-child .guest')].some(g => g.querySelector('.from > :last-child').innerText === 'Ping' && g.querySelector('.working'))")?
     b.click_for("room.stop", .Sends("/stop"))?
     b.see("Journey stopped the Gods.", "#turns")?
     rooms_rest(mut b)?

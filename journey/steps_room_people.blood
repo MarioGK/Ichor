@@ -21,7 +21,7 @@ priv fn room_invited(mut b: Browser, mut guest: Browser, room: str, name: str) n
     guest.see(name, "room.profile")?
     guest.see("Journey", "#room-here")?
     b.see(name, "#room-here")?
-    if guest.read("String(!!document.querySelector('#side,#composer,[data-c=\"room.open\"]'))")? != "false" { fail Fault.Wrong("A guest received workspace navigation") }
+    if guest.read("String(!!document.querySelector('#side,#picker,[data-c=\"room.open\"]'))")? != "false" { fail Fault.Wrong("A guest received workspace navigation") }
     let used = b.read("fetch('/pair/look',{method:'POST',body:JSON.stringify({code:${std.json.encode(link)}.split('#c=')[1]})}).then(r=>r.json()).then(x=>x.error)")?
     if !used.contains("used already") { fail Fault.Wrong("A room invitation should only work once") }
 }
@@ -55,13 +55,13 @@ pub fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } fa
     guest.click_for("room-profile.close", .Gone("Your picture"))?
     b.wait_for("both people are present with Mira’s picture", "document.querySelectorAll('#room-here [title=Here]').length===2 && document.querySelector('[data-call=Mira] img')?.naturalWidth===80")?
     guest.wait_for("both browsers are here", "document.querySelectorAll('#room-here [title=Here]').length===2")?
-    guest.fill("room.text", "@Jou")?
-    guest.pick("room.mention", "Journey", .Any)?
-    if guest.value("room.text")? != "@Journey " { fail Fault.Wrong("Guest could not mention the owner") }
-    guest.fill("room.text", "@Journey The pier opens at eight.")?
+    guest.fill("composer.text", "@Jou")?
+    guest.pick("composer.mention", "Journey", .Any)?
+    if guest.value("composer.text")? != "@Journey " { fail Fault.Wrong("Guest could not mention the owner") }
+    guest.fill("composer.text", "@Journey The pier opens at eight.")?
     b.see("is typing", "#room-here")?
     b.gone("The pier opens", "#turns")?
-    guest.click_for("room.send", .Sends("/message"))?
+    guest.click_for("composer.send", .Sends("/message"))?
     if guest.read("location.search")? != "" { fail Fault.Wrong("A message changed the room address") }
     b.see("The pier opens at eight.", "#turns")?
     b.gone("is typing", "#room-here")?
@@ -81,6 +81,16 @@ pub fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } fa
     b.proves("noe.room.presence")
     guest.see("Journey mentioned you", ".room-alert")?
     b.proves("noe.room.mentions")
+    b.step("Send a picture and a document from the same composer as the owner")?
+    let document = "${w.folder}/tide.txt"
+    std.sys.write_text(document, "High water at noon.") catch { _ => fail Fault.Wrong("Cannot prepare attachment") }
+    guest.attach("composer.attach", [std.sys.Fs.resolve(picture) catch { _ => fail Fault.Wrong("Missing picture") }, document])?
+    guest.fill("composer.text", "Here’s the schedule.")?
+    guest.click_for("composer.send", .Sends("/message"))?
+    b.see("tide.txt", "#turns .sent-files")?
+    guest.wait_for("shared image rendered", "document.querySelector('#shared-messages .sent-files img')?.naturalWidth===192")?
+    if guest.read("fetch(document.querySelector('a[title=\"tide.txt\"]').href).then(r=>r.text())")? != "High water at noon." { fail Fault.Wrong("Wrong file received") }
+    b.proves("noe.room.attachments")
     guest.look("shared-room")?
     b.look("owner-room")?
     b.step("Remove Mira while her room is still open")?
@@ -121,8 +131,8 @@ pub fn room_email(mut b: Browser, mut w: World) needs { Drive, http.HostLookup }
     b.click_for("room-set.close", .Gone("Invite someone"))?
     guest.open(link)?
     guest.see("Dara", "room.profile")?
-    guest.fill("room.text", "Evening shift confirmed.")?
-    guest.click_for("room.send", .Sends("/message"))?
+    guest.fill("composer.text", "Evening shift confirmed.")?
+    guest.click_for("composer.send", .Sends("/message"))?
     b.see("Evening shift confirmed.", "#turns")?
     b.see("Dara", "#turns .from")?
     room_denied(mut guest, "/settings/accounts")?
@@ -190,17 +200,30 @@ pub fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fail
     b.allow_status(401)
     room_invited(mut b, mut guest, room, "Rae")?
     for home in homes { room_denied(mut guest, home)?; room_denied(mut guest, "$home/say", true)? }
-    guest.fill("room.text", "@Mariner Plan a large and expensive migration of all harbor records called LOWTIDE. Use scratch folders only. Show the plan and wait for the owner's go.")?
-    guest.click_for("room.send", .Sends("/message"))?
+    b.fill("composer.text", "@Rae We can move the records once the harbor closes.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    guest.see("harbor closes", "#shared-messages")?
+    guest.fill("composer.text", "@Journey I’ll check the tide tables.")?
+    guest.click_for("composer.send", .Sends("/message"))?
+    guest.see("tide tables", "#shared-messages")?
+    guest.fill("composer.text", "@Mariner Plan a large and expensive migration of all harbor records called LOWTIDE. Use scratch folders only. Show the plan and wait for the owner's go.")?
+    guest.click_for("composer.send", .Sends("/message"))?
     for target in ["Beacon", "Mariner"] { guest.see(target, "#room-here")? }
     guest.see("Answers", "#room-here [data-call=Mariner]")?
     b.see("Answers", "#room-here [data-call=Mariner]")?
     b.proves("noe.room.gods")
     guest.patience_ms = 180_000
-    guest.see("Waiting for go", "article.quest-card")?
-    guest.see("Asked by Rae", "article.quest-card")?
-    guest.see("LOWTIDE", "article.quest-card")?
+    guest.see("Waiting for go", "#shared-messages article.quest-card")?
+    guest.see("Asked by Rae", "#shared-messages article.quest-card")?
+    guest.see("LOWTIDE", "#shared-messages article.quest-card")?
     guest.look("room-quest")?
+    guest.size(390, 844)?
+    guest.click_for("room.people", .Text("Active Quests"))?
+    guest.see("LOWTIDE", ".room-quest")?
+    guest.see("Journey", "#room-aside")?
+    let _ = guest.shot("room-people-390")?
+    guest.click_for("room.people", .Gone("Active Quests"))?
+    guest.size(1280, 800)?
     b.see("Asked by Rae", "#turns article.quest-card")?
     b.open("${w.origin}${homes[1]}")?
     b.see("LOWTIDE", "#turns a.quest-card")?
@@ -209,8 +232,8 @@ pub fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fail
     let quest = b.read("document.querySelector('#turns a.quest-card').pathname")?
     room_denied(mut guest, quest)?
     room_denied(mut guest, "$quest/push/1/1", true)?
-    guest.fill("room.text", "go")?
-    guest.click_for("room.send", .Sends("/message"))?
+    guest.fill("composer.text", "go")?
+    guest.click_for("composer.send", .Sends("/message"))?
     guest.see("go", ".shared-message:last-child p")?
     b.open("${w.origin}${homes[1]}")?
     b.see("Waiting for go", "#turns a.quest-card")?

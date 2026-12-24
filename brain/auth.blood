@@ -172,7 +172,7 @@ pub fn login_page(config: Config, message: str, home: str = "", to: str = "") ->
     h.raw("<body><main class=\"login\">")
     brand_mark(mut h, config.files, 64, true)
     kit.elem(mut h, "h1", [], "Noe")
-    kit.elem(mut h, "p", [("class", "muted")], "Your bots, their work and their memory.")
+    kit.elem(mut h, "p", [("class", "muted")], "Your Gods, rooms and Quests.")
     if !message.is_empty() { kit.elem(mut h, "p", [("class", "wrong"), ("role", "alert")], message) }
     if home.is_empty() { kit.button(mut h, "login.start", "Sign in with TerraScale", "", .Main, .Go(with_page("/auth/login", to)))
         kit.button(mut h, "login.link", "I have a link or a code", "", .Ghost, .Go(with_page("/pair", to)))

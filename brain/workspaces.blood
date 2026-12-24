@@ -199,10 +199,10 @@ pub fn World.settle_workspace(mut w: World, mut q: Req, shown: str, page: bool, 
             let .Some(id) = w.joined_rooms(s.user).get_cloned(0) else { return false }
             q.path = ["t", id]
         }
-        if w.shared_room_request(s, q.path, !page) {
-            q.workspace = w.workspace_of_thread(q.at(1)) ?? ""
+        if w.shared_room_request(s, q, !page) is .Some(room) {
+            q.workspace = w.workspace_of_thread(room) ?? ""
             q.is_guest = true
-            q.only = q.at(1)
+            q.only = room.clone()
             return true
         }
         if s.kind == "room" { return false }

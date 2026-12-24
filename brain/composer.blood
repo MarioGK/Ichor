@@ -45,7 +45,8 @@ priv fn World.welcome(mut w: World, q: Req) -> Result<Welcome, str> needs { Chan
     let out = Welcome { thread: thread.clone() }
     for f in list {
         let id = new_id("fi")
-        w.files.put(File { id: id.clone(), workspace: q.workspace.clone(), name: clean_name(f.name), mime: short(f.mime, 100), at: now(), thread: thread.clone(), host: host.clone(), size: f.size })
+        let uploader = if w.is_room(thread) { q.session.clone() } else { "" }
+        w.files.put(File { id: id.clone(), workspace: q.workspace.clone(), uploader, name: clean_name(f.name), mime: short(f.mime, 100), at: now(), thread: thread.clone(), host: host.clone(), size: f.size })
         out.ids.push(id)
     }
     .Ok(out)
@@ -104,6 +105,7 @@ pub fn World.take_files(w: World, q: Req, thread: str) -> Result<Vec<File>, str>
     for p in q.sent {
         if p.0 != "file" { continue }
         let .Some(f) = w.files.rows.get_cloned(p.1) else { return .Err("An attached file is gone. Attach it again.") }
+        if (!f.uploader.is_empty() || q.is_guest) && f.uploader != q.session { return .Err("Attach your own file before sending.") }
         if f.workspace != q.workspace || !f.ready || f.sent || (!thread.is_empty() && f.thread != thread) || (!out.is_empty() && f.thread != out[0].thread) { return .Err("${f.name} did not arrive. Attach it again.") }
         out.push(f)
     }
