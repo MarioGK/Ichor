@@ -402,8 +402,8 @@ pub fn World.draw_mission_list(w: World, m: Mission) -> http.SafeHtml needs { st
     kit.open(mut h, "div", [("id", "mission-list"), ("class", "mission-body")])
     let tasks = w.tasks_of(m.id)
     if tasks.is_empty() {
-        kit.empty(mut h, "No tasks yet", "They appear here as soon as the lead has a plan.")
-        if m.state == .Planning { kit.button(mut h, "mission.ask-plan", "Ask for a plan", "chat", .Plain, .Post("/m/${m.id}/ask-plan")) }
+        kit.empty(mut h, "No tasks yet", "They appear here as soon as the Leader has a plan.")
+        if m.state == .Planning && !m.thread.is_empty() { kit.button(mut h, "mission.ask-plan", "Ask for a plan", "chat", .Plain, .Post("/m/${m.id}/ask-plan")) }
     }
     if !tasks.is_empty() { kit.div(mut h, "list") }
     for t in tasks {
@@ -729,6 +729,7 @@ pub fn World.mission_act(mut w: World, q: Req) -> Reply needs { Change } {
     if id == "playbooks" { return w.playbook_act(q) }
     if id == "work" { return w.work_act(q) }
     let .Some(m) = w.missions.rows.get_cloned(id) else { return .Missing }
+    if m.assignment == "open" && !among(["pause", "resume", "stop"], q.at(2)) { return .Say("This Quest is waiting for a Leader.") }
     match q.at(2) {
         "push" => {
             if w.rank_in(q.user, m.workspace) != .Some(Rank.Owner) || q.workspace != m.workspace || m.state != .Running || q.at(3) != m.whole || q.at(4) != m.push_request { return .Missing }

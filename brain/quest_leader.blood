@@ -164,7 +164,9 @@ pub fn World.watch_quest(mut w: World, id: str) needs { Change } {
         for thread in [t.thread.clone(), t.check_thread.clone()] { if w.threads.find(thread) is .Some(th) { last = std.num.max(last, th.updated) } }
     }
     if tasks.any({ t => t.state == .NeedsYou || t.state == .Waiting }) && !tasks.any({ t => t.state == .Running || t.state == .Checking || (t.state == .Waiting && (t.wait == .Lead || t.wait == .Quota)) }) { return }
-    if w.threads.find(m.thread) is .Some(lead) { last = std.num.max(last, lead.updated) }
+    for thread in [m.thread.clone(), m.partner_thread.clone()] {
+        if w.threads.find(thread) is .Some(lead) { last = std.num.max(last, lead.updated) }
+    }
     if at < last + 300_000 { return }
     let why = if !m.offer.is_empty() { "The God has not reviewed the delivery." } else if !m.handoff.is_empty() { "The Leader has not sent the verified report." } else if w.budget_used(m) >= 100 { "The Quest budget is exhausted." } else { "No Party progress for five minutes. Check server availability and account limits." }
     if m.alerts > 0 {

@@ -22,7 +22,8 @@ pub fn World.draw_map(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clo
     let tasks: Vec<Task> = []
     for t in w.tasks_of(m.id) { if t.state != .Dropped { tasks.push(t.clone()) } }
     if tasks.is_empty() {
-        if !m.problem.is_empty() { kit.empty(mut h, "No plan yet", "Ask the Leader again, or add the first task yourself.") } else {
+        if m.assignment == "open" && m.state == .Planning { kit.empty(mut h, "Posted", "Free Leaders are considering this Quest.") }
+        else if !m.problem.is_empty() { kit.empty(mut h, "No plan yet", "Ask the Leader again, or add the first task yourself.") } else {
             kit.empty(mut h, if m.state == .Planning { "The Leader is making the plan" } else { "No tasks" }, if m.state == .Planning { "The map appears here as soon as it is ready." } else { "Add a task, or write to your God." })
         }
         kit.end(mut h)

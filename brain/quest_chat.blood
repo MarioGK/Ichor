@@ -39,7 +39,7 @@ pub fn World.steer_quest(mut w: World, by: Caller, a: SteerQuest) -> Result<str,
 }
 
 pub fn World.quest_waits_for_go(w: World, m: Mission) -> bool {
-    !m.asked_in.is_empty() && m.large && !m.approved && m.state == .Running && m.revision > 0 && m.problem.is_empty() &&
+    !m.asked_in.is_empty() && m.large && !m.approved && m.state == .Running && m.revision > 0 && m.problem.is_empty() && w.shared_plan_ready(m) &&
         w.tasks_of(m.id).any({ task => !task.integration && task.state != .Dropped })
 }
 
