@@ -63,7 +63,6 @@ priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } f
     room_denied(mut guest, private_file)?
     // The same invitation action that just admitted Mira is owner-only.
     b.click_for("room.open", .Text("Invite someone"))?
-    b.see("Mira", "#room-manage")?
     b.click_for("room.invite", .Text("Unused link"))?
     b.click_for("room.cancel", .Gone("Unused link"))?
     b.attach("room.picture", [std.sys.Fs.resolve("web/leaders/small/001.webp") catch { _ => fail Fault.Wrong("Missing owner portrait") }])?

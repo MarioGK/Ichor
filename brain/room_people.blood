@@ -101,17 +101,22 @@ pub fn World.room_mentions(w: World, room: str, text: str) -> Vec<str> {
     room_named_in(text, names)
 }
 
-/// Invitations are never included in a broadcast to everyone listening to the thread.
-pub fn World.room_manage(w: World, room: str, code: str = "", email: str = "") -> http.SafeHtml needs { std.sys.Clock } {
-    let h = http.HtmlBuf.new()
-    let count = match w.rooms.find(room) { .Some(r) => r.people.len(), .None => 0 }
-    kit.open(mut h, "div", [("id", "room-manage"), ("class", "stack"), ("data-members", "$count")])
+/// The invitation form stays mounted while `#room-manage` refreshes open links and members.
+pub fn World.room_invite_panel(w: World, mut h: http.HtmlBuf, room: str) needs { std.sys.Clock } {
     kit.say(mut h, "label", "Invite someone")
     kit.say(mut h, "muted small", "They can read the room history and write here. Workspaces stay private. Invitations expire in 24 hours.")
     kit.open(mut h, "form", [("class", "line room-invite"), ("data-on:submit__prevent", "@post('/rooms/$room/invite', {contentType: 'form'})")])
     kit.open(mut h, "input", [("type", "email"), ("name", "email"), ("class", "grow"), ("placeholder", "Email (optional)"), ("aria-label", "Email address"), ("data-c", "room.email")])
     kit.button(mut h, "room.invite", "Invite", "plus", .Main, .Submit)
     kit.close(mut h, "form")
+    h.safe(w.room_manage(room))
+}
+
+/// Invitations are never included in a broadcast to everyone listening to the thread.
+pub fn World.room_manage(w: World, room: str, code: str = "", email: str = "") -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let count = match w.rooms.find(room) { .Some(r) => r.people.len(), .None => 0 }
+    kit.open(mut h, "div", [("id", "room-manage"), ("class", "stack"), ("data-members", "$count")])
     if !code.is_empty() {
         let link = if email.is_empty() { pair_link(w.usual_address(), code) } else { "${w.usual_address()}/t/$room" }
         kit.div(mut h, "line")

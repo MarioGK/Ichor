@@ -177,7 +177,7 @@ priv fn World.room_can_add(w: World, q: Req, ws: str) -> bool {
 pub fn World.room_dialog(w: World, mut h: http.HtmlBuf, thread: str, q: Req) needs { std.sys.Clock } {
     if !w.is_room(thread) { return }
     kit.dialog(mut h, "room-set", "People and Gods")
-    if w.rank_in(q.user, q.workspace) == .Some(Rank.Owner) && q.can("threads.write") { h.safe(w.room_manage(thread)) }
+    if w.rank_in(q.user, q.workspace) == .Some(Rank.Owner) && q.can("threads.write") { w.room_invite_panel(mut h, thread) }
     room_photo(mut h)
     kit.say(mut h, "label", "Gods")
     h.safe(w.draw_room_set(thread))

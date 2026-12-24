@@ -17,7 +17,7 @@
     setTimeout(() => toast.remove(), 8500)
   }
 
-  let typing = false, last = 0, stop, previous, observer, roster, size
+  let typing = false, last = 0, stop, previous, observer, roster, size, manageGen = 0
   async function pulse(away = document.hidden) {
     const id = room()
     if (!id) return
@@ -43,6 +43,7 @@
   function enter() {
     clearTimeout(stop)
     typing = false
+    manageGen++
     if (previous && previous !== room()) post(previous, 'pulse', { away: 'yes' }).catch(() => {})
     previous = room()
     pulse()
@@ -104,19 +105,26 @@
   }
   addEventListener('ichor-page', enter)
   // Refresh the owner-only list on open. An invitation can be used while the dialog is closed.
+  document.addEventListener('submit', e => {
+    if (e.target.matches('.room-invite')) manageGen++
+  }, true)
+  document.addEventListener('click', e => {
+    if (e.target.closest('[data-c="room.cancel"], [data-c="room.exclude"]')) manageGen++
+  }, true)
   document.addEventListener('toggle', async e => {
     if (e.target.id !== 'room-set' || e.newState !== 'open') return
     const list = document.getElementById('room-manage')
-    if (!list || list.inert || list.dataset.members === document.getElementById('room-here')?.dataset.members) return
-    // A late roster response must not replace a newly created invitation.
-    list.inert = true
-    list.setAttribute('aria-busy', 'true')
+    const id = room()
+    if (!id || !list || list.dataset.members === document.getElementById('room-here')?.dataset.members) return
+    const gen = ++manageGen
     try {
-      const response = await post(room(), 'members', {})
+      const response = await post(id, 'members', {})
       if (!response.ok) throw Error()
-      list.outerHTML = await response.text()
-    } catch { banner('Could not refresh the people in this room.') }
-    finally { list.inert = false; list.removeAttribute('aria-busy') }
+      const html = await response.text()
+      const current = document.getElementById('room-manage')
+      if (gen !== manageGen || id !== room() || !current) return
+      current.outerHTML = html
+    } catch { if (gen === manageGen && id === room()) banner('Could not refresh the people in this room.') }
   }, true)
   addEventListener('pagehide', () => pulse(true))
   addEventListener('ichor-sent', quiet)
