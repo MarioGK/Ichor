@@ -214,6 +214,12 @@
     disconnectedCallback() { this.stop?.() }
   }
   customElements.define('noe-mcp', App)
+  noe.registry = el => {
+    const dialog = document.getElementById('install-skill'), form = dialog.querySelector('form')
+    form.reset()
+    form.elements.url.value = `https://github.com/${el.dataset.repo}`
+    dialog.showPopover()
+  }
   noe.mcpImport = el => {
     const data = JSON.parse(el.dataset.found)
     const dialog = document.getElementById('add-connection'), form = dialog.querySelector('form')

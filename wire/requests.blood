@@ -37,6 +37,7 @@ pub struct Request {
     /// What "always" would allow, as `Turn.allowed` names it. Empty when it can only be allowed once.
     pub rule: str = "",
     pub questions: Vec<Query> = [],
+    pub link: str = "",
 }
 
 /// One question of a request.

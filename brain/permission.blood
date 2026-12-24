@@ -226,6 +226,11 @@ fn World.reply_to(mut w: World, a: Ask, reply: wire.Reply) needs { Change } {
         w.hooks_decided(a.thread, reply.yes, reply.text)
         return
     }
+    if r.id.starts_with("el_") && w.connecting.open.get_cloned(r.id) == .Some(a.turn.clone()) {
+        let _ = w.connecting.open.remove(r.id)
+        w.connecting.results.insert(r.id.clone(), ConnectionResult { turn: a.turn.clone(), at: now(), called: wire.Called { text: std.json.encode(reply) } })
+        return
+    }
     let host = match w.turns.find(a.turn) { .Some(t) => t.host.clone(), .None => "" }
     if host.is_empty() { return }
     let order = w.order(host, .Reply { turn: a.turn.clone(), request: r.id.clone(), reply: reply.clone() })
@@ -284,6 +289,10 @@ pub fn World.say_to_request(mut w: World, thread: str, user: str, seen: str, tex
 
 /// A request above the composer or on the page with all questions.
 pub fn World.draw_request(w: World, mut h: http.HtmlBuf, a: Ask, r: wire.Request) {
+    if r.despite == "mcp-elicitation" {
+        kit.say(mut h, "small muted", "${r.by} asks for input. Never enter a password or key here.")
+        if r.link.starts_with("https://") && check_address(r.link).is_ok() { kit.elem(mut h, "a", [("href", r.link.clone()), ("target", "_blank"), ("rel", "noopener noreferrer"), ("class", "link"), ("data-c", "mcp.question-link")], "Open ${host_of_url(r.link)}") }
+    }
     if !r.by.is_empty() {
         kit.div(mut h, "line")
         kit.icon(mut h, "bot/violet")

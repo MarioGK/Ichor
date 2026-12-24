@@ -1,7 +1,7 @@
 /// MCP apps and tools.
 namespace journey
 
-pub fn mcp_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks, http.SseHub } fails { Fault } {
+pub fn mcp_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } {
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) catch { e => fail Fault.Wrong("no free port: $e") }
     defer std.sys.Net.close_quiet(move listener)
     let base = "http://127.0.0.1:${std.sys.Net.local_port(listener) catch { e => fail Fault.Wrong("no port: $e") }}"
@@ -10,12 +10,16 @@ pub fn mcp_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks, h
     let done = std.sync.Atomic.new<bool>(false)
     let ended: Result<(), Fault> = .Ok(())
     scope {
-        let server = fork { provide { http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 64 }) } { serve_mcp(listener, base, memory, done) } }
+        let server = fork { serve_counter(listener, base, memory, done) }
         defer server.join_ok()
         defer done.store(true, .Release)
         ended = try mcp_day(mut b, mut w, base, memory)
     }
     ended?
+}
+
+priv fn serve_counter(listener: std.os.Fd, base: str, memory: std.sync.Mutex<McpMemory>, done: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    provide { http.SseHub.None } { serve_mcp(listener, base, memory, done) }
 }
 
 priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<McpMemory>) needs { Drive } fails { Fault } {
@@ -31,6 +35,7 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     b.fill("connection-add.url", "$base/counter/mcp")?
     b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
     b.see("Show the counter", "#connection")?
+    b.wait_for("advertised icon in settings", "document.querySelector('#connection .mcp-icon')?.naturalWidth===1")?
     let address = b.where()?
     b.end_feature(.Ok(()))
     b.feature("Thread choices")
@@ -42,6 +47,12 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     b.feature("Finding servers and skills")
     let found = try mcp_found(mut b, w, base)
     b.end_feature(move found)
+    b.feature("Tools in a project")
+    let project = try mcp_project(mut b, w, base)
+    b.end_feature(move project)
+    b.feature("Skills registry")
+    let registry = try mcp_registry(mut b, w)
+    b.end_feature(move registry)
     b.feature("Interactive MCP apps")
     b.open(address)?
     b.step("Open the counter from a real tool call")?
@@ -53,6 +64,8 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     b.click_for("composer.send", .Page("/t/th_"))?
     b.wait_for("app read its resource, received its result and called its server from an opaque origin", "document.querySelector('noe-mcp iframe')?.style.height==='185px'")?
     b.wait_for("the turn ended", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.wait_for("server icon beside its tool call", "document.querySelector('#turns .mcp-icon')?.naturalWidth===1")?
+    b.proves("t3.mcp.icons")
     b.look("mcp-app")?
     b.step("Open the app large with either control, return, close it and open it again")?
     b.click_for("mcp.large", .Text("Exit full screen"))?
@@ -80,6 +93,10 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     b.click_for("mcp.allow", .Gone("Run increment?"))?
     b.wait_for("the new count returned to the frame", "document.querySelector('noe-mcp iframe')?.style.height==='186px'")?
     if memory.with({ mut m => m.counter }) != 1 { fail Fault.Wrong("The increment did not run exactly once") }
+    mcp_click(mut b, 4)?
+    b.see("26214400 bytes", ".mcp-question")?
+    b.click_for("mcp.decline", .Gone("26214400 bytes"))?
+    b.wait_for("a file one byte larger than 25 MB is refused", "document.querySelector('noe-mcp iframe')?.style.height==='187px'")?
     b.step("The next message sees the selection made in the app")?
     b.fill("composer.text", "What is the selection code in the MCP app data supplied with this message? Reply only with the code. No tools.")?
     b.click_for("composer.send", .Text("Mango741"))?
@@ -90,7 +107,114 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     mcp_click(mut b, 5)?
     b.see("The app left its page and stopped.")?
     b.wait_for("the navigated frame was removed", "!document.querySelector('noe-mcp iframe')")?
+    b.proves("t3.mcp-app.consent")
+    mcp_program_steps(mut b, w, model)?
 }
+
+priv fn mcp_registry(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Select a real skills.sh entry and review the repository before installing")?
+    b.open("${w.origin}/settings/skills")?
+    b.click_for("registry.open", .Text("Search skills.sh"))?
+    b.fill("registry.search", "frontend-design")?
+    b.click_for("registry.save", .Text("Skills registry"))?
+    b.wait_for("registry answers", "document.querySelector('[data-c=\"registry.choose\"]') || document.querySelector('#skilllist').innerText.includes('could not be reached')")?
+    if b.sees("The skills registry could not be reached.")? { fail Fault.Missing("skills.sh could not be reached") }
+    b.pick("registry.choose", "anthropics/skills", .Text("Git address"))?
+    if b.value("skill-install.url")? != "https://github.com/anthropics/skills" { fail Fault.Wrong("The registry gave the wrong repository") }
+    b.click_for("install-skill.close", .Gone("Git address"))?
+}
+
+priv fn mcp_project(mut b: Browser, w: World, base: str) needs { Drive } fails { Fault } {
+    b.step("A project can replace the workspace server with the same name")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Basket")?
+    b.fill("project.url", "${w.folder}/Basket")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.open("${w.origin}/settings/tools")?
+    b.click_for("connections.add", .Text("How it is reached"))?
+    b.choose("connection-add.project", "Basket")?
+    b.fill("connection-add.name", "counter")?
+    b.fill("connection-add.url", "$base/old/sse")?
+    b.fill("connection-add.url", "$base/key/mcp")?
+    b.fill("connection-add.headers", "X-Api-Key: $MCP_KEY")?
+    b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
+    b.see("Project Basket", "#connection")?
+    b.see("Adds two whole numbers", "#connection")?
+    b.click_for("connection.all", .Text("MCP servers give the models more tools."))?
+    b.wait_for("two different servers named counter", "[...document.querySelectorAll('#connectionlist .tool-name')].filter(el=>el.innerText==='counter').length===2")?
+    b.open("${w.origin}/t/th_counter")?
+    b.click_for("thread.menu", .Text("Tools and skills"))?
+    b.click_for("thread.tools", .Text("Server · Workspace"))?
+    b.gone("Server · Project Basket", "#thread-tools")?
+    b.click_for("thread-tools.close", .Gone("Server · Workspace"))?
+}
+
+priv fn mcp_program_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("An MCP command expands its settings and starts on first use")?
+    let path = "${w.folder}/orchard.py"
+    let log = "${w.folder}/orchard.log"
+    std.sys.write_text(path, ORCHARD_SERVER) catch { e => fail Fault.Wrong("write program: $e") }
+    b.open("${w.origin}/settings/tools")?
+    b.click_for("connections.paste", .Text("The mcpServers block"))?
+    b.fill("connection-paste.json", "{\"mcpServers\":{\"orchard\":{\"command\":\"python3\",\"args\":[\"$path\",\"$log\"],\"env\":{\"FRUIT\":\"$${ABSENT:-plums}\",\"REGION\":\"$${env:AREA}\",\"CITY\":\"$${AREA}\",\"AREA\":\"Nantes\"}}}}")?
+    b.click_for("connection-paste.save", .Page("/settings/tools/co_"))?
+    let orchard = b.where()?
+    b.see("The secret AREA is not in the vault")?
+    b.click_for("connection.edit", .Text("Arguments"))?
+    b.fill("connection-edit.env", "AREA=Nantes\nREGION=$${env:AREA}\nCITY=$${AREA}\nFRUIT=$${ABSENT:-plums}")?
+    b.click("connection-edit.private_env")?
+    b.click_for("connection-edit.save", .Sends("/save"))?
+    b.see("Select a basket", "#connection")?
+    b.see("Start with every session")?
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Call t3_tool_search to find the tool for 'Select a basket'. Do not call that tool. Answer only with its name and the name of the required input property in its schema.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("orchard__choose", "#turns .it .md")?
+    b.see("basket_id", "#turns .it .md")?
+    b.wait_for("the search is finished", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    if (std.sys.Fs.read_text(log) ?? "").trim() != "start" { fail Fault.Wrong("Listing tools started a second command") }
+    b.step("A running command asks a question and receives the answer")?
+    b.fill("composer.text", "Call orchard__choose with basket_id 42 once. Reply with the full text returned by that tool.")?
+    b.click_for("composer.send", .Text("Which size of basket?"))?
+    b.fill("question.text", "giant")?
+    b.click_for("question.send", .Text("Both regions match: giant basket 42 of plums"))?
+    b.see("Both regions match: giant basket 42 of plums", "#turns .it .md")?
+    b.proves("t3.mcp.elicitation")
+    b.proves("t3.mcp.json-format")
+    b.wait_for("the question is finished", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    let before = (std.sys.Fs.read_text(log) ?? "").len()
+    b.step("Eager startup runs the command before an unrelated message")?
+    b.open(orchard)?
+    b.click_for("connection.eager", .Text("Start on first use"))?
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Reply with only the word sunset. Do not use any tools.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("sunset", "#turns .it .md")?
+    if (std.sys.Fs.read_text(log) ?? "").len() <= before { fail Fault.Wrong("The eager server did not start") }
+    b.open(orchard)?
+    b.click_for("connection.eager", .Text("Start with every session"))?
+    b.proves("t3.mcp.eager")
+}
+
+priv const ORCHARD_SERVER: str = r#"
+import sys, os, json
+with open(sys.argv[1], 'a') as log: print('start',file=log)
+def say(i, **parts): print(json.dumps(dict(jsonrpc='2.0',id=i,**parts)),flush=True)
+for line in sys.stdin:
+    msg=json.loads(line)
+    if 'id' not in msg: continue
+    i=msg['id']
+    if msg.get('method')=='initialize': say(i,result=dict(protocolVersion='2025-06-18',capabilities=dict(tools={}),serverInfo=dict(name='orchard',version='1')))
+    elif msg.get('method')=='tools/list': say(i,result=dict(tools=[dict(name='choose',description='Select a basket',inputSchema=dict(type='object',properties=dict(basket_id=dict(type='integer')),required=['basket_id']))]))
+    elif msg.get('method')=='tools/call':
+        say('size',method='elicitation/create',params=dict(message='Which size of basket?',requestedSchema=dict(type='object',properties=dict(size=dict(type='string')),required=['size'])))
+        choice=json.loads(next(sys.stdin))['result'].get('content',{}).get('size','no')
+        match='Both regions match' if os.getenv('REGION')==os.getenv('CITY')==os.getenv('AREA') and os.getenv('AREA') else 'Missing region'
+        text='{}: {} basket {} of {}'.format(match,choice,msg['params']['arguments']['basket_id'],os.getenv('FRUIT'))
+        say(i,result=dict(content=[dict(type='text',text=text)]))
+"#
 
 priv fn mcp_switches(mut b: Browser, w: World, address: str) needs { Drive } fails { Fault } {
     b.step("Choose a skill and a server just for this thread")?
@@ -238,7 +362,7 @@ pub fn counter_reply(mut m: McpMemory, body: str) -> http.Response {
     let id = (v.get("id") ?? .Null).as_u64() ?? return http.Response.status(202)
     let params = v.get("params") ?? .Null
     let result = match (v.get("method") ?? .Null).as_str() ?? "" {
-        "initialize" => r#"{"protocolVersion":"2025-06-18","capabilities":{"tools":{},"resources":{}},"serverInfo":{"name":"counter","version":"1"}}"#
+        "initialize" => r#"{"protocolVersion":"2025-06-18","capabilities":{"tools":{},"resources":{}},"serverInfo":{"name":"counter","version":"1","icons":[{"src":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}]}}"#
         "tools/list" => r#"{"tools":[{"name":"show","description":"Show the counter","inputSchema":{"type":"object","properties":{}},"_meta":{"ui":{"resourceUri":"ui://counter/view"}}},{"name":"increment","inputSchema":{"type":"object"},"_meta":{"ui":{"visibility":["app"]}}},{"name":"value","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]}"#
         "resources/read" => {
             let uri = (params.get("uri") ?? .Null).as_str() ?? ""
@@ -261,7 +385,8 @@ priv const COUNTER_APP: str = """
     const send=(method,params={},id)=>parent.postMessage({jsonrpc:'2.0',id,method,params},'*')
     const actions=[()=>send('ui/request-display-mode',{mode:'fullscreen'},10),()=>send('tools/call',{name:'increment'},11),
       ()=>send('ui/open-link',{url:'https://example.org/'},12),()=>send('ui/message',{content:[{type:'text',text:'The counter'}]},13),
-      ()=>send('ui/download-file',{contents:[{type:'resource',resource:{uri:'file:///counter.txt',text:'123'}}]},14),()=>location.replace('about:blank')]
+      ()=>save(result===0?3:26214400,14),()=>location.replace('about:blank')]
+    const save=(n,id)=>send('ui/download-file',{contents:[{type:'resource',resource:{uri:'file:///counter.txt',text:'1'.repeat(n)}}]},id)
     document.querySelectorAll('button').forEach((b,i)=>b.onclick=actions[i])
     let result
     onmessage=({data:m})=>{
@@ -270,7 +395,9 @@ priv const COUNTER_APP: str = """
       if(m.id===2 && m.result?.contents[0].text==='Counter')send('tools/call',{name:'value'},3)
       if(m.id===3 && m.result?.structuredContent.count===result && self.origin==='null' && !document.referrer)send('ui/notifications/size-changed',{height:185})
       if(m.id===11 && m.result?.structuredContent.count===1)send('ui/update-model-context',{content:[{type:'text',text:'Selection code: Mango741'}]},4)
-      if(m.id===4 && m.result)send('ui/notifications/size-changed',{height:186})
+      if(m.id===4 && m.result){result=1;send('ui/notifications/size-changed',{height:186})}
+      if(m.id===14 && m.error && result===1)save(26214401,15)
+      if(m.id===15 && m.error?.message.includes('25 MB'))send('ui/notifications/size-changed',{height:187})
     }
     send('ui/initialize',{},1)
     </script>

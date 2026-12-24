@@ -19,6 +19,8 @@ pub struct Shell {
     pub action: str = "",
     /// What the action is run for: `setup`, `wait` when the first turn waits for it, or `settle`.
     pub why: str = "",
+    pub output: str = "",
+    pub finished: u64 = 0,
     pub at: u64 = 0,
     pub ended: bool = false,
     pub code: i64 = 0,
@@ -349,7 +351,12 @@ pub fn World.shell_seen(mut w: World, host: str, view: wire.ShellView, mut frame
     let _ = w.shells.edit(s.id, { mut e =>
         e.ended = true
         e.code = x.code
+        e.finished = now()
     })
+    if s.why == "model" {
+        let text = w.mask(view.tail)
+        let _ = w.shells.edit(s.id, { mut e => e.output = text.clone() })
+    }
     s.ended = true
     s.code = x.code
     w.shell_done(s, w.mask(view.tail))

@@ -32,7 +32,7 @@ pub fn mcp_short_list(list: Vec<str>) -> Vec<str> {
     out
 }
 
-pub fn World.mcp_search(w: World, by: Caller, query: str) -> Result<str, str> {
+pub fn World.mcp_search(w: World, by: Caller, query: str) -> Result<str, str> needs { std.sys.Clock } {
     if query.len() > 500 { return .Err("Use at most 500 bytes for a search.") }
     let term = plain_text(query.trim())
     let names: Vec<str> = []

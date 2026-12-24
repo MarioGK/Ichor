@@ -1,5 +1,17 @@
 namespace brain
 
+pub fn mcp_badge(mut h: http.HtmlBuf, c: Connection) {
+    if c.icon.starts_with("data:image/") { kit.open(mut h, "img", [("class", "mcp-icon"), ("width", "20"), ("height", "20"), ("src", c.icon.clone()), ("alt", "${c.name} icon")]) }
+}
+
+pub fn World.mcp_tool_badge(w: World, mut h: http.HtmlBuf, i: Item) {
+    if !i.tool.contains("__") { return }
+    let .Some(t) = w.threads.find(i.thread) else { return }
+    for c in w.connections.rows.values() {
+        if i.tool.contains("${c.name}__") && w.mcp_in_scope(t, c) { mcp_badge(mut h, c); return }
+    }
+}
+
 pub fn mcp_name(name: str) -> bool {
     if name.is_empty() || name.len() > 48 || name.byte(0) < 'a' || name.byte(0) > 'z' { return false }
     for i in 0..name.len() {

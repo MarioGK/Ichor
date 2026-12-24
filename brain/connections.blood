@@ -46,6 +46,7 @@ pub struct Connection {
     pub ask: str = "",
     pub created: u64 = 0,
     pub revision: str = "",
+    pub icon: str = "",
     pub project: str = "",
     pub issuer: str = "",
     pub endpoint: str = "",
@@ -93,6 +94,7 @@ pub struct ConnectionState {
     /// Conversations with servers, one for each thread.
     pub sessions: Map<str, McpPlace> = Map.new(),
     pub context: Map<str, str> = Map.new(),
+    pub registry: Map<str, McpRegistry> = Map.new(),
 }
 
 pub struct ConnectionResult { pub called: wire.Called, pub turn: str, pub at: u64 }
@@ -100,6 +102,7 @@ pub struct ConnectionResult { pub called: wire.Called, pub turn: str, pub at: u6
 pub struct ConnectionJob { pub connection: str, pub work: ConnectionWork }
 pub enum ConnectionWork {
     Test,
+    Registry { workspace: str, term: str },
     Call { call: str, turn: str, thread: str, tool: str, input: str, revision: str },
     App { call: str, thread: str, item: str, method: str, params: str, approved: bool },
     Catalog { call: str, turn: str, thread: str, method: str, params: str },
@@ -557,14 +560,16 @@ priv fn World.drop_connection_secret(mut w: World, id: str) needs { Change } {
 pub fn World.keep_connection(mut w: World, old: Connection, d: ConnectionDraft, vault: Vec<ConnectionVault>) needs { Change } {
     let c = old.clone()
     // Another place is another account.
-    if c.url != d.url || c.client != d.client || c.issuer != d.issuer || c.endpoint != d.endpoint || c.client_secret != d.client_secret {
+    if c.url != d.url || c.client != d.client || c.issuer != d.issuer || c.endpoint != d.endpoint || c.client_secret != d.client_secret || vault.any({ v => v.server == d.name && v.name == "CLIENT_SECRET" }) {
         c.auth = ConnectionAuth {}
         c.sse = false
         c.locked = false
         w.forget_tokens(c.id)
     }
     c.name = d.name.clone()
+    let _ = w.connecting.links.remove(c.id)
     c.revision = new_id("rev")
+    c.icon = ""
     c.project = d.project.clone()
     c.issuer = d.issuer.clone()
     c.endpoint = d.endpoint.clone()
@@ -781,6 +786,7 @@ pub fn World.connections_act(mut w: World, q: Req) -> Reply needs { Change } {
             let _ = w.connections.edit(id, { mut x =>
                 x.auth.sealed = ""
                 x.auth.since = 0
+                x.revision = new_id("rev")
                 x.locked = true
             })
             w.mcp_notice_changed(c.workspace)

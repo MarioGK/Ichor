@@ -240,10 +240,11 @@ fn Live.codex_request(mut l: Live, job: Job, v: std.json.Value) -> bool needs { 
             request.detail = field(p, "permissions").encode()
         }
         "mcpServer/elicitation/request" => {
-            request.kind = .App
-            request.detail = word(p, "message")
-            let tool = word(p, "_meta.tool_name")
-            if tool != "" { request.rule = "tool:$tool" }
+            let .Some(form) = wire.mcp_question(request.id, word(p, "serverName"), p) else {
+                l.send("{\"id\":${id.encode()},\"result\":{\"action\":\"decline\"}}")
+                return true
+            }
+            request = form
         }
         "item/tool/requestUserInput" => {
             request.kind = .Question
@@ -291,7 +292,7 @@ fn Live.codex_answer(mut l: Live, a: Asked, reply: wire.Reply) {
             for q in a.request.questions { parts.push("${quoted(q.id)}:{\"answers\":${std.json.encode(said_words(Reply_for(q, reply)))}}") }
             "{\"answers\":{${std.text.join(parts, ",")}}}"
         }
-        "mcpServer/elicitation/request" => if reply.yes { "{\"action\":\"accept\",\"content\":{}}" } else { "{\"action\":\"${if reply.cancel { "cancel" } else { "decline" }}\"}" }
+        "mcpServer/elicitation/request" => wire.mcp_response(field(a.native, "params"), reply)
         "item/permissions/requestApproval" => "{\"permissions\":${if reply.yes { field(a.native, "params.permissions").encode() } else { "{}" }},\"scope\":\"${if reply.keep { "session" } else { "turn" }}\"}"
         _ => "{\"decision\":\"${if reply.yes { "accept" } else if reply.cancel { "cancel" } else { "decline" }}\"}"
     }

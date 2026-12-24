@@ -323,7 +323,10 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
         .Edit => if i.output.starts_with("diff ") || i.output.starts_with("--- ") || i.output.starts_with("@@") { kit.patch(mut h, "item.patch", i.output) } else { kit.tool(mut h, "item", i.text, i.tool, i.input, i.output, i.done, i.failed) }
         .Page if !i.mcp.server.is_empty() => draw_mcp_app(mut h, i)
         .Page => kit.frame(mut h, "item.page", "page-${dom_id(i.id)}", i.text, "/page/${i.id}", std.num.parse_u64(i.input) ?? 240)
-        .Tool => w.draw_agent_tool(mut h, i)
+        .Tool => {
+            w.mcp_tool_badge(mut h, i)
+            w.draw_agent_tool(mut h, i)
+        }
     }
     draw_steer(mut h, i)
     if i.kind == .Tool { linked_button(mut h, i.output) }
@@ -372,6 +375,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         let id = w.create_thread(n)
         if w.workspace_of_group(q.field("group")) == .Some(q.workspace.clone()) { w.set_group(id, q.field("group")) }
         w.speak(id, q.user, text, w.keep_files(files))
+        w.mcp_authorize(q, id)
         if q.field("way") == "background" { return w.started_behind(id) }
         return accepted("/t/$id")
     }
@@ -416,6 +420,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             })
             w.keep_here(id)
             w.speak(id, q.user, text, all)
+            if t.turn.is_empty() { w.mcp_authorize(q, id) }
             if !t.turn.is_empty() { w.steer_if_wanted(id, q.field("way") == "other") }
             return accepted("")
         }

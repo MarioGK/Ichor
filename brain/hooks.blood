@@ -58,6 +58,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.tick_agents()
     w.watch_queues()
     w.tick_connections()
+    w.mcp_expire_commands()
     w.end_secret_requests("")
     w.tick_links()
     w.tick_go_on()

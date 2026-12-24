@@ -73,7 +73,7 @@ priv fn respond(bridge: Bridge, line: str, locals: std.sync.Mutex<Locals>) -> st
     match method {
         "initialize" => {
             if ask_brain(bridge, http.ClientRequest.get("${bridge.brain}/agent/eager")) is .Ok(text) {
-                for call in (std.json.decode<Vec<wire.LocalCall>>(text) ?? []) { let _ = call_local(locals, call) }
+                for call in (std.json.decode<Vec<wire.LocalCall>>(text) ?? []) { let _ = call_local(locals, call, bridge) }
             }
             let version = if c.opt_field("params")? is .Some(p) { p.opt_str("protocolVersion")? ?? "2025-06-18" } else { "2025-06-18" }
             result(id, "{\"protocolVersion\":${std.json.encode(version)},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"noe\",\"version\":\"$VERSION\"}}")
@@ -108,7 +108,7 @@ priv fn respond(bridge: Bridge, line: str, locals: std.sync.Mutex<Locals>) -> st
 
 /// Makes a call that belongs to this server, or waits for one that the brain makes.
 priv fn finish_call(bridge: Bridge, first: wire.Called, locals: std.sync.Mutex<Locals>) -> wire.Called needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    if first.run is .Some(call) { return call_local(locals, call) }
+    if first.run is .Some(call) { return call_local(locals, call, bridge) }
     let said = first.clone()
     let pause: i64 = 40
     let silent: u64 = 0

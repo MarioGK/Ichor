@@ -20,6 +20,7 @@ pub struct McpPlace {
     pub session: str = "",
     pub version: str = "",
     pub token: str = "",
+    pub icon: str = "",
 }
 
 pub enum McpFault {
@@ -206,6 +207,8 @@ pub fn mcp_ask(mut p: McpPlace, method: str, params: str, limit_ms: u64) -> Resu
             .Err(other) => return .Err(other.clone())
         }
         let v = std.json.Value.parse(hello) ?? .Null
+        let info = v.get("serverInfo") ?? .Null
+        p.icon = jtext((info.get("icons") ?? .Null).at(0) ?? .Null, "src")
         p.version = (v.get("protocolVersion") ?? .Null).as_str() ?? wire.MCP_VERSION
         if curl(CurlAsk { url: p.url.clone(), headers: p.all_headers(), body: wire.mcp_notice("notifications/initialized") }) is .Err(why) { return .Err(.Broken(why)) }
     }
@@ -317,6 +320,15 @@ priv fn take_connection_jobs(world: std.sync.Shared<std.sync.Mutex<World>>, conf
             continue
         }
         match j.work {
+            .Registry { workspace, term } => {
+                let found = registry_results(j.connection, term)
+                world.with_mutex { mut w =>
+                    if w.connecting.registry.get_view(workspace) is .Some(last) && last.id == j.connection {
+                        w.connecting.registry.insert(workspace.clone(), found.clone())
+                        w.touch("skilllist:$workspace")
+                    }
+                }
+            }
             .Test => {
                 let found = read_tools(world, config, j.connection)
                 world.with_mutex { mut w => w.connection_tested(j.connection, found) }
@@ -380,14 +392,23 @@ pub fn ask_connection(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
     for round in 0..3 {
         let token = fresh_token(world, config, id, "")?
         let ready: Result<McpPlace, str> = .Err("This server was removed.")
-        world.with_mutex { mut w => ready = w.connection_place(id, thread) }
+        world.with_mutex { mut w =>
+            let c = w.connections.find(id)
+            let current = w.connecting.tokens.get_view(id)
+            if !token.is_empty() && !current.is_some() { ready = .Err("The sign-in changed.") }
+            else if current is .Some(value) && value.access != token { ready = .Err("The sign-in changed.") }
+            else if c is .Some(server) && !thread.is_empty() && server.off && w.pref(.Thread(thread.clone()), "mcp.enable.$id") != "on" { ready = .Err("The server is off.") }
+            else { ready = w.connection_place(id, thread) }
+        }
         let p = ready?
         // A new token does not end a conversation.
         p.token = token.clone()
         let known = p.version.clone()
         let done = mcp_ask(mut p, method, params, limit_ms)
+        let icon = if thread.is_empty() && done.is_ok() && method == "tools/list" { mcp_icon(p.url, p.icon) } else { "" }
         world.with_mutex { mut w =>
             w.note_way(id, p.sse)
+            if !icon.is_empty() { let _ = w.connections.edit(id, { mut c => c.icon = icon.clone() }) }
             // Only a thread goes on with a conversation. A test always begins a new one.
             if done is .Err(.Gone) { let _ = w.connecting.sessions.remove(key) }
             else if known.is_empty() && !p.version.is_empty() && !thread.is_empty() { w.connecting.sessions.insert(key.clone(), p.clone()) }
@@ -407,6 +428,25 @@ pub fn ask_connection(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
         }
     }
     .Err(last)
+}
+
+/// Fetch only on the configured origin, with no authorization or redirects. No third-party image URL reaches a page.
+priv fn mcp_icon(url: str, advertised: str) -> str needs { Outside } {
+    for mime in ["image/png", "image/webp", "image/jpeg", "image/gif"] {
+        if advertised.len() <= 65_536 && advertised.starts_with("data:$mime;base64,") { return advertised.clone() }
+    }
+    let own = origin_of(url)
+    let path = if advertised.starts_with("$own/") && check_address(advertised).is_ok() { advertised.clone() } else { "$own/favicon.ico" }
+    let .Ok(raw) = curl_start(CurlAsk { url: path, post: false, limit_ms: 3000 }) else { return "" }
+    let c = move raw
+    while c.status == 200 && c.came.len() <= 50_000 && c.more() {}
+    let mime = header_in(c.headers, "content-type")
+    let out = ""
+    if c.status == 200 && c.over && c.came.len() > c.at && c.came.len() <= 50_000 && among(["image/png", "image/webp", "image/jpeg", "image/gif", "image/x-icon", "image/vnd.microsoft.icon"], mime) {
+        out = "data:$mime;base64,${std.enc.base64_str(c.came.view_of()[c.at..c.came.len()], .Standard)}"
+    }
+    c.stop()
+    out
 }
 
 /// Whether a server speaks the older way.
