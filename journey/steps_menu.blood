@@ -187,34 +187,35 @@ priv fn menu_says(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.proves("ichor.menu.dots")
 
     b.step("One line says what happens in each workspace now")?
-    let gods: Map<str, (str, str)> = Map.new()
+    let (god, home) = ("", "")
     for row in w.documents("bots")? {
-        let god = std.json.decode<brain.Bot>(row) ?? continue
-        gods.insert(god.name.clone(), (god.id.clone(), god.workspace.clone()))
+        let x = std.json.decode<brain.Bot>(row) ?? continue
+        if x.name == "Lighthouse" { god = x.id.clone(); home = x.workspace.clone() }
     }
-    let (busy, home) = gods.get_cloned("Lighthouse") ?? fail Fault.Wrong("Lighthouse has no God")
-    let (calm, bed) = gods.get_cloned("Garden") ?? fail Fault.Wrong("Garden has no God")
-    b.open("about:blank")?
-    w.stop_brain()?
+    if god.is_empty() { fail Fault.Wrong("Lighthouse has no God") }
     let at = brain.now()
     let quests: Vec<brain.Mission> = [
-        brain.Mission { id: "mi_lamp", workspace: home.clone(), bot: busy.clone(), title: "Clean the lamp", state: .Running, created: at }
-        brain.Mission { id: "mi_stairs", workspace: home.clone(), bot: busy.clone(), title: "Mend the stairs", state: .Running, created: at }
-        brain.Mission { id: "mi_beds", workspace: bed.clone(), bot: calm.clone(), title: "Weed the beds", state: .Done, created: at - 900_000, ended: at - 300_000 }
+        brain.Mission { id: "mi_lamp", workspace: home.clone(), bot: god.clone(), title: "Clean the lamp", state: .Running, created: at }
+        brain.Mission { id: "mi_stairs", workspace: home.clone(), bot: god.clone(), title: "Mend the stairs", state: .Running, created: at }
     ]
+    b.open("about:blank")?
+    w.stop_brain()?
     w.write_rows(quests)?
     w.start_brain()?
     b.open(w.origin)?
     b.see("2 quests are under way", "side.workspace")?
-    b.wait_for("the other one delivered", "/Delivered a quest [5-7] min ago/.test(document.querySelector('#side .side-places').innerText)")?
     b.look("menu-quests")?
-    b.proves("ichor.menu.line")
-    // The rest of the day has no quests.
+    // The answer that somebody gave to Garden is a note on its board until its God has dealt with it.
+    b.see("1 note is on the board", "side.workspace")?
     b.open("about:blank")?
     w.stop_brain()?
-    let over: Vec<brain.Mission> = quests.map { q => brain.Mission { state: .Dropped, ended: 1, ..q.clone() } }
+    let over: Vec<brain.Mission> = quests.map { q => brain.Mission { state: .Done, ended: brain.now() - 300_000, ..q.clone() } }
     w.write_rows(over)?
     w.start_brain()?
+    b.open(w.origin)?
+    b.wait_for("what it delivered, and when", "/Delivered a quest [5-7] min ago/.test(document.querySelector('#side .side-places').innerText)")?
+    b.look("menu-delivered")?
+    b.proves("ichor.menu.line")
 }
 
 priv fn menu_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } {
