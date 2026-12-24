@@ -9,7 +9,10 @@ pub fn uses_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     use_switch(mut b, w)?
     use_restart(mut b, w)?
     use_free(mut b, w)?
-    use_keys(mut b, w)?
+    b.end_feature(.Ok(()))
+    b.feature("Keys of services")
+    b.end_feature(try use_keys(mut b, w))
+    b.feature("Browser of a person")
     use_far(mut b, w)?
 }
 
@@ -183,6 +186,9 @@ priv fn use_far(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.feature("Quota")
     b.step("A turn without quota waits and goes on when it is back")?
     b.end_feature(.Err(Fault.Missing("No account is at its limit, and the step does not use one up")))
+    b.feature("Sign-ins that renew themselves")
+    b.step("An account is renewed before its access ends, and no server gets more than a short pass")?
+    b.end_feature(.Err(Fault.Missing("Nobody has signed in to an account of a workspace on this machine")))
     b.feature("Pictures of Codex")
     b.step("Codex makes a picture")?
     b.end_feature(.Err(Fault.Missing("Codex is not signed in on this machine")))
