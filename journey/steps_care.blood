@@ -147,7 +147,7 @@ priv fn secret_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv const ORDERS: str = """
     This is a test of your tools. Make these five calls to the server `noe`, all at once in one message, each exactly one time:
     1. `create_routine` with the name `Weekly look`, the instructions `Reply only with the word done.`, the schedule `0 6 * * 1` and the zone `Europe/Berlin`
-    2. `ask_secret` with the name `JOURNEY_KEY` and the reason `The journey needs it`
+    2. `ask_secret` with these exact arguments: `{"name":"JOURNEY_KEY","why":"The journey needs it"}`
     3. `ask_user` with the question `Which color do you like?` and the options `Blue` and `Green`
     4. `ask_user` with the question `Which animal do you like?`
     5. `ask_user` with the question `Which day do you like?`
