@@ -201,7 +201,8 @@
   }
   noe.connection.why = cause
 
-  const strip = el('div', { id: 'connection', role: 'status', hidden: '' })
+  // The page of an MCP server has the id `connection`.
+  const strip = el('div', { id: 'connection-strip', role: 'status', hidden: '' })
   function place() {
     const main = byId('main')
     if (main && strip.parentElement !== main) main.firstElementChild ? main.firstElementChild.after(strip) : main.prepend(strip)

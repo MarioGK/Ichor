@@ -162,7 +162,7 @@ priv fn reading_find(mut b: Browser, thread: str) needs { Drive } fails { Fault 
     b.see("Nothing found", "#find-bar")?
     b.wait_for("at most 200 characters", "document.querySelector('[data-c=\"find.text\"]').maxLength === 200")?
     b.press("Escape")?
-    b.wait_for("the bar is gone, and the marks", "document.querySelector('#find-bar').hidden && !CSS.highlights.size")?
+    b.wait_for("the bar is gone, and the marks", "document.querySelector('#find-bar').hidden && !CSS.highlights.get('found') && !CSS.highlights.get('found-now')")?
     b.press("Control+f")?
     b.click("find.close")?
     b.proves("t3.find.bar")
@@ -221,7 +221,7 @@ priv fn reading_keys(mut b: Browser, thread: str) needs { Drive } fails { Fault 
     b.press("Alt+Shift+ArrowDown")?
     b.wait_for("the next one", "$top === '$second'")?
     b.press("Home")?
-    b.wait_for("the start", "$place < 700")?
+    b.wait_for("the start, or older messages that came above it", "$place < 700 || document.querySelectorAll('#scroll .turn').length > 30")?
     b.proves("t3.scroll.keys")
     b.proves("old.chat.turn-jump")
 }

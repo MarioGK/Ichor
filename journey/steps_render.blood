@@ -221,6 +221,7 @@ priv fn render_look(mut b: Browser, w: World, name: str, option: str) needs { Dr
     b.open("${w.origin}/settings/${if name == "look.clock" { "language" } else { "look" }}")?
     if option.is_empty() { b.click_for(name, .Sends("/settings/look/set"))? } else { b.choose(name, option)? }
     look_kept(mut b)?
+    if name == "look.clock" { b.wait_for("the clock is the chosen one", "(document.documentElement.dataset.clock ?? '') === ${std.json.encode(if option.starts_with("12") { "12" } else if option.starts_with("24") { "24" } else { "" })}")? }
 }
 
 /// Lets a real model repeat a text, so that it goes the whole way of an answer. The text is in a file, so only the answer has it.

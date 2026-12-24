@@ -46,8 +46,8 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.open(second)?
     b.wait_for("the page is connected", "noe.connection.lost === 0 && noe.connection.heard > 0")?
     b.cut(true)?
-    b.see("This device has no network.", "#connection")?
-    b.wait_for("when it tries again", "/Next try in|Trying/.test(document.querySelector('#connection').innerText)")?
+    b.see("This device has no network.", "#connection-strip")?
+    b.wait_for("when it tries again", "/Next try in|Trying/.test(document.querySelector('#connection-strip').innerText)")?
     b.click_for("connection.retry", .Sends("/live"))?
     b.click_for("connection.why", .Text("The connection"))?
     b.see("Turn on Wi-Fi or mobile data", "#connection-dialog")?
@@ -60,13 +60,13 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.step("Read another thread and write without a connection")?
     b.pick("side.thread", "Paint the harbor blue", .Page(first.split("/t/")[1].clone()))?
     b.see("Paint the harbor blue", "#turns")?
-    b.see("You see a copy from", "#connection")?
+    b.see("You see a copy from", "#connection-strip")?
     b.proves("t3.connection.offline-cache")
     offline_say(mut b, "First the pier")?
     b.see("Not sent yet", "#outbox")?
     offline_say(mut b, "Then the lamp")?
     offline_say(mut b, "And nothing else")?
-    b.see("3 messages wait here", "#connection")?
+    b.see("3 messages wait here", "#connection-strip")?
     b.pick("outbox.delete", "And nothing else", .Gone("And nothing else"))?
     b.pick("outbox.edit", "Then the lamp", .Any)?
     b.fill("outbox.text", "Then the old lamp")?
@@ -89,7 +89,7 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.cut(false)?
     b.patience_ms = usual
     b.see("Count the terns", "#head")?
-    b.wait_for("the notice is gone and nothing was loaded again", "document.querySelector('#connection').hidden && document.body.mine === true")?
+    b.wait_for("the notice is gone and nothing was loaded again", "document.querySelector('#connection-strip').hidden && document.body.mine === true")?
     b.proves("t3.connection.live-reconnect")
 
     b.step("What was written goes out in its order")?
@@ -108,14 +108,14 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.wait_for("the copy has the newest messages", "caches.open('noe-copies').then(c => c.match(${quoted(first)})).then(r => r?.text()).then(t => !!t?.includes('First the pier'))")?
     b.away = true
     w.stop_brain()?
-    b.see("Noe cannot be reached.", "#connection")?
-    b.wait_for("the page can be tried again", "!!document.querySelector('#connection [data-c=\"connection.retry\"]')")?
+    b.see("Noe cannot be reached.", "#connection-strip")?
+    b.wait_for("the page can be tried again", "!!document.querySelector('#connection-strip [data-c=\"connection.retry\"]')")?
     b.click_for("connection.why", .Text("nothing answers there"))?
     b.wait_for("the second step is the one that fails", "document.querySelector('.way-step[data-first]') === document.querySelectorAll('.way-step')[1]")?
     b.look("connection-gone")?
     b.click_for("connection.again", .Sends("/live"))?
     b.click_for("connection.reload", .Any)?
-    b.see("You see a copy from", "#connection")?
+    b.see("You see a copy from", "#connection-strip")?
     b.see("First the pier", "#main")?
     b.allow_status(503)
     b.open("${w.origin}/m")?
@@ -127,7 +127,7 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.proves("t3.connection.app-offline-banner")
     w.start_brain()?
     b.heard_again()?
-    b.wait_for("the messages are still there and the note is gone", "document.querySelector('#connection').hidden && document.querySelector('#main').innerText.includes('First the pier')")?
+    b.wait_for("the messages are still there and the note is gone", "document.querySelector('#connection-strip').hidden && document.querySelector('#main').innerText.includes('First the pier')")?
     b.proves("old.chat.cached")
 
     offline_versions(mut b, mut w, first)?
@@ -160,7 +160,7 @@ priv fn offline_versions(mut b: Browser, mut w: World, thread: str) needs { Driv
     w.brain_env.push("NOE_WEB=${w.folder}/web2")
     b.away = true
     w.stop_brain()?
-    b.see("Noe cannot be reached.", "#connection")?
+    b.see("Noe cannot be reached.", "#connection-strip")?
     w.start_brain()?
     b.heard_again()?
     b.see("This page is the older side", "#version-note")?
@@ -174,7 +174,7 @@ priv fn offline_versions(mut b: Browser, mut w: World, thread: str) needs { Driv
     b.away = true
     w.stop_brain()?
     w.brain_env = before
-    b.see("Noe cannot be reached.", "#connection")?
+    b.see("Noe cannot be reached.", "#connection-strip")?
     w.start_brain()?
     b.heard_again()?
     b.click_for("version.reload", .Any)?
