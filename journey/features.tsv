@@ -2101,10 +2101,10 @@ ichor.fast.deletes	proven	Writes and deletes together	They share one request. A 
 ichor.fast.collections	proven	Make collections at once	One request makes up to 100 missing collections. Those that are there cause no request.
 ichor.fast.connections	proven	Keep the database connection	Caddy reuses a TerraScale connection after more than two quiet minutes.
 ichor.fast.signin	proven	Recover a sign-in	Retry invalid_grant or a missing response after 300 and 900 ms, with one five-second deadline. The log has the error code and the words of the server, and no secrets.
-ichor.fast.menu	open	Open the menu	The server needs under 100 ms of processor time for a page including the workspace menu.
-ichor.fast.chat	open	Open the workspace chat	The server needs under 100 ms of processor time for a chat with 500 items.
-ichor.fast.board	open	Open the Quest board	The server needs under 100 ms of processor time for a board with 50 Quests.
-ichor.fast.switch	open	Go from chat to chat	The picture after a click shows it in the menu. Another workspace opens without a new document, and a chat of 3 or 300 messages needs little processor time in the browser at 1280 and 390 pixels, measured against a fixed piece of work. All turns are there, in order.
+ichor.fast.menu	proven	Open the menu	The server needs under 100 ms of processor time for a page including the workspace menu.
+ichor.fast.chat	proven	Open the workspace chat	The server needs under 100 ms of processor time for a chat with 500 items.
+ichor.fast.board	proven	Open the Quest board	The server needs under 100 ms of processor time for a board with 50 Quests.
+ichor.fast.switch	proven	Go from chat to chat	The picture after a click shows it in the menu. Another workspace opens without a new document, and a chat of 3 or 300 messages needs little processor time in the browser at 1280 and 390 pixels, measured against a fixed piece of work. All turns are there, in order.
 ichor.board.prompt	proven	Short God prompt	The fixed prompt fits 1,200 characters and tells the God to give work to Leaders immediately.
 ichor.board.fast	proven	Quick Quest	A small fix becomes a Quest in seconds with the owner's exact words and the board link.
 ichor.board.burst	proven	Ten requests in a minute	Ten loose messages sent during work each leave exactly one durable note with a disposition. Related wishes reach one Leader, a question gets an answer and a retraction has a reason.
