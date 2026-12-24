@@ -3,52 +3,39 @@ namespace journey
 
 pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let model = w.model(.Claude)?
-    b.step("How much is said, and the title, are choices of this device")?
     b.enter(w)?
-    open_settings(mut b, "accessibility", "/settings/accessibility")?
-    b.look("spoken-settings")?
-    b.wait_for("status only, and the usual title", "document.querySelector('#heard-level').value === 'status' && !document.querySelector('#title-status').checked")?
-    b.choose("access.heard", "all")?
-    b.see("Saved on this device.", "#access-said")?
-    b.click("access.title")?
-    b.open("${w.origin}/settings/accessibility")?
-    b.wait_for("both are kept", "document.querySelector('#heard-level').value === 'all' && document.querySelector('#title-status').checked")?
-
-    b.step("The open thread: every step is said, and the title begins with the status")?
+    b.step("The open thread says its status only, until somebody wants more, and the title can begin with the status")?
+    open_settings(mut b, "reading", "/settings/reading")?
+    b.wait_for("status only, and the usual title", "document.querySelector('[data-c=\"reading.announce\"]').value === '' && !document.querySelector('[data-c=\"reading.title\"]').checked")?
+    b.see("goes to the next area", ".key-help")?
+    b.look("spoken-reading")?
     record(mut b)?
-    spoken_start(mut b, model, "Write the sentence 'I look first.' Then run the shell command echo lantern. After that reply only with the word beacon.")?
+    spoken_start(mut b, model, SAY_AND_RUN)?
     b.see("beacon", "#turns .it .md")?
-    said(mut b, "The model works")?
+    said(mut b, "Working")?
+    said(mut b, "Done")?
+    b.wait_for("nothing but the status", "!window.heard.some(t => t.includes('I look first') || t.includes('echo lantern'))")?
+    b.wait_for("the usual title", "!/^(Working|Needs)/.test(document.title)")?
+    open_settings(mut b, "reading", "/settings/reading")?
+    b.choose("reading.announce", "messages")?
+    b.click("reading.title")?
+    record(mut b)?
+    spoken_start(mut b, model, SAY_AND_RUN)?
+    b.wait_for("the title begins with it", "document.title.startsWith('Working · ')")?
+    b.see("beacon", "#turns .it .md")?
+    said(mut b, "I look first")?
+    said(mut b, "Done")?
+    b.wait_for("no step was said", "!window.heard.some(t => t.includes('echo lantern'))")?
+    open_settings(mut b, "reading", "/settings/reading")?
+    b.choose("reading.announce", "all")?
+    record(mut b)?
+    spoken_start(mut b, model, "Run the shell command sleep 4 && echo lantern. Then use the tool ask of Noe to ask me which lamp is out, with the options north and south.")?
     said(mut b, "echo lantern")?
-    said(mut b, "The model finished")?
-    b.wait_for("the last message itself is not read out", "!window.heard.some(t => t.trim() === 'beacon')")?
-    b.wait_for("the status is in front", "/^(Idle|New answer) - /.test(document.title)")?
-    b.fill("composer.text", "Use the tool ask of Noe to ask me which lamp is out, with the options north and south.")?
-    b.click_for("composer.send", .Sends("/say"))?
-    b.wait_for("the title while it works", "document.title.startsWith('Working - ')")?
-    said(mut b, "The model needs you")?
-    b.wait_for("the title says it", "document.title.startsWith('Needs you - ')")?
-    b.click_for("thread.stop", .Sends("/stop"))?
+    said(mut b, "Needs your input")?
+    b.wait_for("the title says it", "document.title.startsWith('Needs your input · ')")?
+    b.click_for("asks.option", .Sends("/pick/"))?
+    said(mut b, "Done")?
     b.proves("t3.a11y.window-title-status")
-
-    b.step("Status only, and status with messages")?
-    b.open("${w.origin}/settings/accessibility")?
-    b.choose("access.heard", "messages")?
-    record(mut b)?
-    spoken_start(mut b, model, "Write the sentence 'I look first.' Then run the shell command echo lantern. After that reply only with the word beacon.")?
-    b.see("beacon", "#turns .it .md")?
-    said(mut b, "I look first.")?
-    said(mut b, "The model finished")?
-    b.wait_for("no command was said", "!window.heard.some(t => t.includes('echo lantern') && !t.includes('sentence'))")?
-    b.open("${w.origin}/settings/accessibility")?
-    b.choose("access.heard", "status")?
-    b.click("access.title")?
-    record(mut b)?
-    spoken_start(mut b, model, "Write the sentence 'I look first.' Then run the shell command echo lantern. After that reply only with the word beacon.")?
-    b.see("beacon", "#turns .it .md")?
-    said(mut b, "The model finished")?
-    b.wait_for("only the status was said", "window.heard.some(t => t.includes('The model works')) && !window.heard.some(t => t.includes('I look first') || t.includes('echo lantern'))")?
-    b.wait_for("the usual title again", "!/^(Idle|New answer|Working) - /.test(document.title)")?
     b.proves("t3.a11y.announce-open-thread")
 
     b.step("Other threads say when they finish, need somebody or fail")?
@@ -67,6 +54,9 @@ pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.end_feature(move sending)
 }
 
+/// Two messages with a command between them.
+priv const SAY_AND_RUN: str = "Write the sentence 'I look first.' Then run the shell command echo lantern. After that reply only with the word beacon."
+
 priv fn spoken_start(mut b: Browser, model: str, text: str) needs { Drive } fails { Fault } {
     b.click_for("side.new", .Text("What should happen?"))?
     b.choose("composer.model", "claude/$model")?
@@ -76,7 +66,7 @@ priv fn spoken_start(mut b: Browser, model: str, text: str) needs { Drive } fail
 
 /// Keeps everything that is said from now on, until the document is loaded again.
 priv fn record(mut b: Browser) needs { Drive } fails { Fault } {
-    b.wait_for("listen", "(window.heard = [], new MutationObserver(l => l.forEach(m => m.target.textContent && heard.push(m.target.textContent))).observe(document.querySelector('#spoken'), { childList: true, subtree: true }), true)")?
+    b.wait_for("listen", "(window.heard = [], new MutationObserver(l => l.forEach(m => m.target.textContent && heard.push(m.target.textContent))).observe(document.querySelector('#spoken'), { childList: true, subtree: true }), new MutationObserver(l => l.forEach(m => m.addedNodes.forEach(n => heard.push(n.textContent)))).observe(document.querySelector('#heard'), { childList: true }), true)")?
 }
 
 priv fn said(mut b: Browser, words: str) needs { Drive } fails { Fault } {

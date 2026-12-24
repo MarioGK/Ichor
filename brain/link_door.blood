@@ -28,6 +28,17 @@ priv fn link_rights(level: str) -> Vec<str> {
     ["threads.read", "threads.write", "files.read"]
 }
 
+/// The permission of threads that a link starts, see `permission.blood`.
+priv fn level_mode(level: str) -> str { match level { "full" => "full", "auto" => "auto", "edits" => "edits", _ => "ask" } }
+
+/// The lower one of the level of a link and the permission of the thread that uses it. What only plans only reads.
+priv fn least_level(level: str, mode: str) -> str {
+    let order = ["read", "supervised", "edits", "auto", "full"]
+    let other = match mode { "full" => "full", "auto" => "auto", "edits" => "edits", "ask" => "supervised", _ => "read" }
+    for l in order { if l == level || l == other { return l.clone() } }
+    "read"
+}
+
 /// Kept beside the session, because only a link has them.
 pub fn World.link_level(w: World, session: str) -> str { w.pref_or(.Host("link-$session"), "level", "read") }
 pub fn World.link_pulls(w: World, session: str) -> str { w.pref_or(.Host("link-$session"), "pulls", "off") }
@@ -132,13 +143,13 @@ pub struct DoorItem { pub who: str = "", pub text: str = "" }
 pub struct DoorThread { pub id: str = "", pub title: str = "", pub state: str = "", pub working: bool = false, pub items: Vec<DoorItem> = [], pub earlier: u64 = 0 }
 
 /// What a link asks with its token: MCP, a way in for a person, or its end.
-pub fn World.link_post(mut w: World, mut q: Req, body: str) -> Option<str> needs { Change } {
+pub fn World.link_post(mut w: World, mut q: Req, body: str, mode: str) -> Option<str> needs { Change } {
     let .Some(s) = w.sessions.rows.get_cloned(q.session) else { return .Some("") }
     if s.kind != "link" { return .Some("") }
     // It has one workspace, whatever its person looked at.
     q.workspace = workspace_id(s.within.get_cloned(0) ?? FIRST)
     match q.at(1) {
-        "mcp" => w.link_mcp(q, body)
+        "mcp" => w.link_mcp(q, body, least_level(w.link_level(q.session), mode))
         "door" => {
             // Only a full link signs a person in. The others get the address and sign in there themselves.
             let thread = try { std.json.Cursor.new(body).str_or("thread", "")? } catch { std.json.Bad { .. } => "" }
@@ -186,7 +197,7 @@ priv fn World.run_errand(mut w: World, q: Req, body: str) -> ForgeErrand needs {
 }
 
 /// `POST /link/mcp`: one message of MCP. Nothing means that it wants no answer.
-priv fn World.link_mcp(mut w: World, q: Req, body: str) -> Option<str> needs { Change } {
+priv fn World.link_mcp(mut w: World, q: Req, body: str, level: str) -> Option<str> needs { Change } {
     let (id, method, params) = try {
         let c = std.json.Cursor.new(body)
         let id = match c.opt_field("id")? { .Some(x) => std.bytes.to_str(x.raw()?) ?? "", .None => "" }
@@ -197,13 +208,13 @@ priv fn World.link_mcp(mut w: World, q: Req, body: str) -> Option<str> needs { C
     let result = match method {
         "initialize" => "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"noe\",\"version\":${std.json.encode(w.version)}}}"
         "ping" => "{}"
-        "tools/list" => "{\"tools\":[${std.text.join(w.door_tools(q), ",")}]}"
+        "tools/list" => "{\"tools\":[${std.text.join(door_tools(level), ",")}]}"
         "tools/call" => {
             let (name, args) = try {
                 let c = std.json.Cursor.new(params)
                 (c.str_or("name", "")?, match c.opt_field("arguments")? { .Some(x) => std.bytes.to_str(x.raw()?) ?? "{}", .None => "{}" })
             } catch { std.json.Bad { .. } => ("", "{}") }
-            let done = w.door_call(q, name, args)
+            let done = w.door_call(q, level, name, args)
             let text = match done { .Ok(t) => t.clone(), .Err(t) => t.clone() }
             "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}],\"isError\":${done.is_err()}}"
         }
@@ -212,14 +223,13 @@ priv fn World.link_mcp(mut w: World, q: Req, body: str) -> Option<str> needs { C
     .Some("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}")
 }
 
-priv fn World.door_tools(w: World, q: Req) -> Vec<str> {
+priv fn door_tools(level: str) -> Vec<str> {
     let list: Vec<str> = [DoorAbout.entry(), DoorList.entry(), DoorRead.entry(), DoorWait.entry()]
-    if w.link_level(q.session) != "read" { for x in [DoorStart.entry(), DoorSay.entry(), DoorStop.entry()] { list.push(x.clone()) } }
+    if level != "read" { for x in [DoorStart.entry(), DoorSay.entry(), DoorStop.entry()] { list.push(x.clone()) } }
     list
 }
 
-priv fn World.door_call(mut w: World, q: Req, name: str, args: str) -> Result<str, str> needs { Change } {
-    let level = w.link_level(q.session)
+priv fn World.door_call(mut w: World, q: Req, level: str, name: str, args: str) -> Result<str, str> needs { Change } {
     if (name == "start_thread" || name == "send_message" || name == "stop_thread") && level == "read" { return .Err("This link may only read.") }
     match name {
         "about" => .Ok(w.door_about(q, level))
@@ -245,8 +255,8 @@ priv fn World.door_call(mut w: World, q: Req, name: str, args: str) -> Result<st
             }
             let id = w.create_thread(n)
             w.set_pref(.Thread(id.clone()), "link.from", q.session)
-            // What the model may do by itself there. Full is what every thread has.
-            if level != "full" { w.set_pref(.Thread(id.clone()), "link.level", level) }
+            // What the model may do there without asking: at most what the link and the asking thread may.
+            w.set_mode(id, level_mode(level), "")
             w.speak(id, q.user, a.text, [])
             .Ok("Started. Thread: $id\nThe person can follow it: noe-link:$id")
         }
@@ -254,6 +264,7 @@ priv fn World.door_call(mut w: World, q: Req, name: str, args: str) -> Result<st
             let a = read_args<DoorSay>(args)?
             if a.text.trim().is_empty() { return .Err("The text is empty.") }
             let t = w.door_thread(q, a.thread, level != "full")?
+            if w.mode_of(t).rank() > (mode_of_key(level_mode(level)) ?? .Ask).rank() { return .Err("That thread may do more than this link, so you cannot write to it.") }
             w.speak(t.id, q.user, a.text, [])
             .Ok(if t.turn.is_empty() { "Sent. It works on it now." } else { "Sent. It waits until the running turn ends." })
         }

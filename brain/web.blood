@@ -178,7 +178,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             if carries_connections(q.path) { seal_connections(config.age_key, mut q.sent) }
             if first == "link" {
                 let said: Option<str> = .None
-                world.with_mutex { mut w => said = w.link_post(mut q, std.bytes.to_str(req.body_bytes()) ?? "") }
+                world.with_mutex { mut w => said = w.link_post(mut q, std.bytes.to_str(req.body_bytes()) ?? "", req.header("noe-mode") ?? "full") }
                 if second == "leave" { cut_off(world, lives) }
                 return .Reply(match said { .Some(text) => http.Response.text(200, text).with_content_type(if second == "mcp" { "application/json" } else { "text/plain" }), .None => http.Response.status(202) })
             }

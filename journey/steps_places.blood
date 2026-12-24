@@ -163,15 +163,15 @@ priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails 
     b.press("Control+,")?
     b.wait_for("settings", "document.querySelector('[data-c=\"palette.search\"]').value === ':'")?
     b.press("Escape")?
-    let projects = "[...document.querySelectorAll('#side a[href^=\"/p/pr_\"]')].map(a => a.getAttribute('href'))"
+    let title = "document.querySelector('.bar .title').textContent"
     b.press("Alt+2")?
-    b.wait_for("the second project", "location.pathname === $projects[1]")?
+    b.wait_for("the second project", "$title === 'South pier'")?
     unfocus(mut b)?
     b.press("Alt+ArrowUp")?
-    b.wait_for("the project before", "location.pathname === $projects[0]")?
+    b.wait_for("the project before", "$title === 'North pier'")?
     unfocus(mut b)?
     b.press("Alt+ArrowDown")?
-    b.wait_for("the next project", "location.pathname === $projects[1]")?
+    b.wait_for("the next project", "$title === 'South pier'")?
     b.press("Alt+Shift+1")?
     b.wait_for("the first thread", "location.pathname === document.querySelector('#side a[href^=\"/t/th_\"]').getAttribute('href')")?
     b.press("Alt+j")?

@@ -248,10 +248,12 @@ priv fn World.forget_link(mut w: World, l: Link, tell: bool) needs { Change } {
 }
 
 /// The address and the token of a link, for the connection that it is.
-pub fn World.link_place(w: World, link: str, session: str, version: str) -> Result<McpPlace, str> {
+pub fn World.link_place(w: World, link: str, thread: str, session: str, version: str) -> Result<McpPlace, str> {
     let .Some(l) = w.links.find(link) else { return .Err("This link is gone.") }
     let .Some(word) = w.linking.words.get_cloned(link) else { return .Err("The token of this link cannot be read. Link it again.") }
-    .Ok(McpPlace { url: "${l.url}/link/mcp", headers: [("Authorization", "Bearer $word")], session: session.clone(), version: version.clone() })
+    // A thread cannot do over there what it may not do here.
+    let mode = match w.threads.rows.get_cloned(thread) { .Some(t) => if w.plans(t) { "plan" } else { mode_key(w.mode_of(t)) }, .None => "full" }
+    .Ok(McpPlace { url: "${l.url}/link/mcp", headers: [("Authorization", "Bearer $word"), ("Noe-Mode", mode)], session: session.clone(), version: version.clone() })
 }
 
 /// What `about` said of the forges over there.
@@ -669,5 +671,8 @@ pub fn linked_button(mut h: http.HtmlBuf, output: str) {
     kit.button(mut h, "linked.open", "Follow the thread there", "globe/sky", .Plain, .Go(rest[0..end].clone()))
 }
 
-pub fn forge_kind_word(k: ForgeKind) -> str { match k { .GitHub => "github", .Forgejo => "forgejo", .Gitea => "gitea" } }
-priv fn kind_named(word: str) -> Option<ForgeKind> { match word { "github" => .Some(ForgeKind.GitHub), "forgejo" => .Some(ForgeKind.Forgejo), "gitea" => .Some(ForgeKind.Gitea), _ => .None } }
+pub fn forge_kind_word(k: ForgeKind) -> str { forge_traits(k).key }
+priv fn kind_named(word: str) -> Option<ForgeKind> {
+    for k in FORGE_KINDS { if forge_traits(k).key == word { return .Some(k) } }
+    .None
+}

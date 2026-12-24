@@ -197,7 +197,7 @@ priv fn going_older(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let count = "document.querySelectorAll('#scroll .turn').length"
     b.wait_for("thirty of them", "$count === 30 && document.querySelector('#i-it_1_70_a') && !document.querySelector('#i-it_1_40_a')")?
     b.see("Show 30 of 40 older", "thread.older")?
-    b.wait_for("the first one is in view", "(e => (e.scrollIntoView({ block: 'start' }), window.was = e.getBoundingClientRect().top, true))(document.querySelector('#i-it_1_41_a'))")?
+    b.wait_for("remember where the first one is when the button is pressed", "(addEventListener('pointerdown', () => { window.was = document.querySelector('#i-it_1_41_a').getBoundingClientRect().top }, { capture: true }), true)")?
     b.click_for("thread.older", .Text("Show 10 older"))?
     b.wait_for("sixty, and the message is where it was", "$count === 60 && Math.abs(document.querySelector('#i-it_1_41_a').getBoundingClientRect().top - window.was) < 60")?
     b.click_for("thread.older", .Gone("Show 10 older"))?
@@ -352,10 +352,13 @@ priv fn going_panel(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the changes", panel_tab_is("changes"))?
     b.press("Control+Shift+j")?
     b.wait_for("the browser", panel_tab_is("browser"))?
-    b.press("Control+j")?
-    b.wait_for("the terminal", panel_tab_is("terminal"))?
-    b.press("Control+j")?
+    b.press("Control+Shift+j")?
     b.wait_for("the same keys close it", "!($open)")?
+    // The terminals are below the chat.
+    b.press("Control+j")?
+    b.wait_for("the terminal", "!!document.querySelector('#drawer')")?
+    b.press("Control+j")?
+    b.wait_for("and closed", "!document.querySelector('#drawer')")?
     b.proves("t3.keys.panels-by-key")
     b.press("Control+d")?
     b.wait_for("the changes again", panel_tab_is("changes"))?

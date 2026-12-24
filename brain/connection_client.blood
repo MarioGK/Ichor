@@ -411,7 +411,7 @@ pub fn World.connection_place(w: World, id: str, thread: str) -> Result<McpPlace
     let .Some(c) = w.connections.rows.get_cloned(id) else { return .Err("This server was removed.") }
     if !c.link.is_empty() {
         let old = w.connecting.sessions.get_cloned("$id/$thread")
-        return w.link_place(c.link, match old { .Some(p) => p.session.clone(), .None => "" }, match old { .Some(p) => p.version.clone(), .None => "" })
+        return w.link_place(c.link, thread, match old { .Some(p) => p.session.clone(), .None => "" }, match old { .Some(p) => p.version.clone(), .None => "" })
     }
     let t = w.threads.rows.get_cloned(thread) ?? Thread { id: "", workspace: c.workspace.clone() }
     let headers: Vec<(str, str)> = []
