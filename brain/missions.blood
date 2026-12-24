@@ -442,18 +442,32 @@ priv fn World.task_text(w: World, t: Task) -> str {
     s
 }
 
-/// Who tries to prove the work wrong: the model that a person chose, or one of another provider, or another model. It
-/// must run on the server that has the files.
-priv fn World.checker_for(w: World, m: Mission, work: Thread, plain: bool) -> (wire.Provider, str) {
-    let same = (work.provider.clone(), work.model.clone())
-    if plain { return same }
+priv struct JudgeChoice {
+    pub provider: wire.Provider,
+    pub model: str,
+    pub profile: str = "",
+    pub reason: str = "",
+}
+
+/// A separate Judge thread runs on the server holding the worktree. Never transfer a requested
+/// account to a different provider when the selected Judge cannot run there.
+priv fn World.checker_for(w: World, m: Mission, work: Thread, plain: bool) -> JudgeChoice needs { std.sys.Clock } {
+    let same = JudgeChoice { provider: work.provider.clone(), model: work.model.clone(), profile: w.inherit_account(work.id, "") }
+    if plain { same.reason = "The first Judge could not run. Retrying in a fresh thread."; return same }
     let .Some(host) = w.hosts.find(work.host) else { return same }
     let offers = w.offers_on(host, m.workspace)
-    if split_model(m.checker) is .Some(c) {
-        if !profile_choice(m.checker).0.is_empty() { return c }
-        for o in offers { if o.provider == c.0 && o.signed_in { return (c.0, c.1.clone()) } }
+    if !m.checker.is_empty() && w.model_named(m.workspace, m.checker, m.project) is .Ok(c) && w.all_used_up(m.workspace, c.0, c.1).is_none() {
+        let profile = profile_choice(m.checker).0
+        if !profile.is_empty() || offers.any({ o => o.provider == c.0 && o.signed_in && !o.broken && o.models.contains(c.1) }) {
+            return JudgeChoice { provider: c.0.clone(), model: c.1.clone(), profile }
+        }
     }
-    w.other_model(m.workspace, host, work.provider, work.model) ?? same
+    let why = if m.checker.is_empty() { "" } else { "${short(one_line(m.checker), 100)} is unavailable on the work server." }
+    if w.other_model(m.workspace, host, work.provider, work.model) is .Some(other) && w.all_used_up(m.workspace, other.0, other.1).is_none() {
+        return JudgeChoice { provider: other.0.clone(), model: other.1.clone(), reason: why }
+    }
+    same.reason = why
+    same
 }
 
 /// Starts the second agent. `plain` uses the model of the worker, after another one did not work.
@@ -466,14 +480,15 @@ priv fn World.start_check(mut w: World, t: Task, plain: bool) needs { Change } {
     let who = w.checker_for(m, work, plain)
     let thread = w.create_thread(NewThread {
         title: "Check ${t.n}. ${t.title}", workspace: m.workspace.clone(), task: t.id.clone(), checks: true, project: m.project.clone(), folder: work.id.clone(),
-        host: work.host.clone(), provider: .Some(who.0.clone()), model: who.1.clone(), profile: if plain || (m.checker.is_empty() && who.0 == work.provider && who.1 == work.model) { w.inherit_account(work.id, "") } else { profile_choice(m.checker).0 },
+        host: work.host.clone(), provider: .Some(who.provider.clone()), model: who.model.clone(), profile: who.profile.clone(),
     })
+    if !who.reason.is_empty() { w.set_pref(.Thread(thread.clone()), "quest.model.reason", who.reason) }
     let _ = w.threads.edit(thread, { mut x => x.branch = work.branch.clone() })
     let _ = w.tasks.edit(t.id, { mut x =>
         x.check_thread = thread.clone()
         x.reminded = plain
     })
-    w.note(m.id, t.id, "check", "noe", "${name_of(who.0)} ${who.1} tries to prove it wrong.")
+    w.note(m.id, t.id, "check", "noe", "${name_of(who.provider)} ${who.model} tries to prove it wrong.")
     let s = "**Check task ${t.n}: ${t.title}**\n\n${t.detail}\n\n**Done when:** ${t.done_when}\n\n**The Party member says:** ${t.summary}\n\n**Evidence:**"
     for e in t.evidence { s.push("\n- ${e.kind}: ${e.text} ${e.link}") }
     if !t.verdict.is_empty() { s.push("\n\n**An earlier check found this. Look whether it is really fixed:** ${t.verdict}") }

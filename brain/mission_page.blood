@@ -499,6 +499,8 @@ priv fn World.draw_mission_threads(w: World, m: Mission) -> http.SafeHtml needs 
         kit.elem(mut h, "b", [("translate", "no")], t.title)
         let server = match w.hosts.find(t.host) { .Some(host) => " · ${host.name}", .None => "" }
         kit.say(mut h, "muted small", "${if t.id == m.thread { "Leader" } else if t.checks { "Judge" } else { "Work" }} · ${name_of(t.provider)} ${t.model} · ${word_of(t)}$server")
+        let reason = w.pref(.Thread(t.id.clone()), "quest.model.reason")
+        if !reason.is_empty() { kit.say(mut h, "muted small", reason) }
         if !t.branch.is_empty() && !t.project.is_empty() { kit.elem(mut h, "small", [("class", "path")], t.branch) }
         kit.end(mut h)
         kit.elem(mut h, "span", [("class", "muted small num")], kit.ago(t.updated, now()))

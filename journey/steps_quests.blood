@@ -198,6 +198,7 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.open(chat)?
     b.see("Verified ·", ".quest-card")?
     b.see(model, ".quest-card .quest-models")?
+    b.wait_for("the delivered card identifies the Judge’s actual model", "[...document.querySelectorAll('.quest-card')].some(e=>e.querySelector('.quest-proof') && /Judge: [^/ ]+\\/[^ ]+/.test(e.querySelector('.quest-models')?.innerText))")?
     b.wait_for("one updated card shows the result, proof and completed count", "[...document.querySelectorAll('.quest-card')].filter(e=>e.innerText.includes('buoy.txt') && e.innerText.includes('Quest · Done') && e.querySelector('.quest-proof') && e.innerText.includes('BLUE') && !e.querySelector('.quest-agents')).length===1")?
     b.proves("noe.quest.card")
     b.pick("quest.open", "Quest · Done", .Page("/m/mi_"))?
