@@ -309,12 +309,12 @@ old.ops.mesh	dead	Several nodes share the state	Nodes copy data to each other, t
 old.ops.onboarding	proven	List of what is left to set up	Six checks with state and a link to each place, and progress.
 old.ops.orca-plugin	open	Page for servers and quota in Orca	A plugin for the program Orca shows load and quota and starts threads on the server with most room.
 old.ops.recoverability	open	Page with recovery checks	Rows for settings, database, vault, chat provider, connection of the workers and of the bots, Agent 37, GitHub and effects that nobody confirmed, each with a remedy.
-old.ops.restart-turns	proven	Turns go on after a restart	Running turns continue after a planned or sudden restart of the server, up to 8 crashes; a tool with effects is never repeated.
+old.ops.restart-turns	open	Turns go on after a restart	Running turns continue after a planned or sudden restart of the server, up to 8 crashes; a tool with effects is never repeated.
 old.ops.restart-worker	open	Turns go on when a worker dies	The turn continues on another server or after the worker is back.
 old.ops.restore	proven	Restore and rehearse a restore	ichor restore into an empty folder in quarantine; ichor drill tries it without effects.
 old.ops.stuck-work	open	Lost work starts again by itself	A message whose turn never started, because its server or Ichor went away, starts by itself as soon as both are back. The results of workers that nobody read come back in the same way.
 old.ops.two-listeners	proven	Separate door for webhooks	Webhooks and shared pages have their own port, the rest only the private one.
-old.ops.vpn	open	NetBird network for nodes	Lists peers of NetBird and makes keys for sandboxes.
+old.ops.vpn	dropped	NetBird network for nodes	Lists peers of NetBird and makes keys for sandboxes.
 old.policy.auto-merge	dropped	Merge pull requests with evidence	Checks, QA and review give evidence for one commit; when all pass Ichor merges, one at a time per branch.
 old.policy.freeze	dropped	Freeze automatic merges	An owner stops all automatic merges at once; unfreezing needs the password.
 old.policy.pow	dropped	Proof for the pull request in the title	The page of the bot shows the pull request, commit and checks passed.
@@ -1523,7 +1523,7 @@ t3.secrets.slash-secret	open	Add a secret from the composer	/secret opens a dial
 t3.service.background-profile	proven	How much runs in the background	Balanced, Performance or Battery saver: Git fetch every 30, 15 or 0 s, provider check every 5, 1 or 15 minutes, pause when locked, on low power or battery; or each value by hand; pauses when no client is active.
 t3.service.env	proven	Settings of the service in a file	service.env with KEY=VALUE survives installs and updates; T3CODE_PORT, T3CODE_HOST, proxies, keys.
 t3.service.install	proven	Run in the background	t3 service install makes a user service that starts at boot (Linux, macOS login, Windows task) and starts again by itself; also repairs.
-t3.service.keep-awake	proven	Keep the machine awake while agents work	Default on: no sleep while a turn runs or a pull request watch waits for checks; a closed lid still sleeps.
+t3.service.keep-awake	open	Keep the machine awake while agents work	Default on: no sleep while a turn runs or a pull request watch waits for checks; a closed lid still sleeps.
 t3.service.protect	proven	Protect the server from lack of memory	t3 service protect previews and applies changes so the kernel ends agents before the server, optionally protects Tailscale and SSH, --undo. Agents run with lower priority.
 t3.service.restart	proven	Restart the service	t3 service restart, says what runs before it.
 t3.service.single-owner	proven	One server per data folder	A second server for the same data says so and tells how to connect to the running one or use another folder.
@@ -1536,15 +1536,15 @@ t3.settings.confirm-archive	open	Ask before archiving	Switch, default off: a que
 t3.settings.confirm-delete	proven	Ask before deleting a thread	Switch, default on: asks before the thread and its history go.
 t3.settings.confirm-terminal	open	Ask before closing a terminal	Switch, default on: closing stops running programs, so it asks first.
 t3.settings.confirm-unpin	dropped	Ask before unpinning	Switch, default off.
-t3.settings.device-settings	proven	Settings that belong to a device	Appearance, shortcuts of sending, notifications and confirmations are kept per browser or device, separate from the settings of the server.
-t3.settings.feature-flags	proven	Preview features by start option	T3CODE_FEATURE_FLAGS switches previews such as home_widgets and secret providers on for a server.
+t3.settings.device-settings	open	Settings that belong to a device	Appearance, shortcuts of sending, notifications and confirmations are kept per browser or device, separate from the settings of the server.
+t3.settings.feature-flags	open	Preview features by start option	T3CODE_FEATURE_FLAGS switches previews such as home_widgets and secret providers on for a server.
 t3.settings.inheritance	proven	Show where a value comes from	A layers icon lists project, environment, t3.json and built-in value, names overriding projects with a link, and offers Reset it and Reset all.
 t3.settings.labs	dropped	Page for experiments	Labs collects switches for unfinished features with a warning that they may change or vanish, accepted once.
 t3.settings.project-grouping	dropped	Group the same repository across machines	By repository (default), by repository and path, or separate, with an exception per project.
 t3.settings.project-order	dropped	Order of projects	By last message (default), by creation or by hand with dragging.
 t3.settings.reset	proven	Reset settings to defaults	Each changed setting has a small reset button; a page has Restore defaults that lists what will change and asks.
 t3.settings.scope-environment	proven	Edit settings for one or all machines	'Applying settings for' chooses one machine or all connected; a change goes to all of them; Mixed where they differ; offline machines are named as unchanged.
-t3.settings.scope-project	proven	Override settings for one project	With a project chosen a change becomes an override of that project only. 29 settings can be overridden: model, permissions, worktrees, auto-pull, scripts, browser and device access, text models, titles, writing style, branch names, merge method, auto-settle, continue after restart, streaming, dictionary, MCP servers, skills, and providers on or off.
+t3.settings.scope-project	open	Override settings for one project	With a project chosen a change becomes an override of that project only. 29 settings can be overridden: model, permissions, worktrees, auto-pull, scripts, browser and device access, text models, titles, writing style, branch names, merge method, auto-settle, continue after restart, streaming, dictionary, MCP servers, skills, and providers on or off.
 t3.settings.search	proven	Search in settings	A field finds settings by title, section and hidden words in English and the own language, ranks the title first, jumps to the row and marks it. The palette finds single settings too.
 t3.settings.sections	proven	Settings pages with groups	General, Appearance, Chat, Diffs, Keybindings, Voice, SnapShots; Agents; Code; Connections; Maintenance, Labs, About, Archive in a sidebar, each with its own address and anchors for single settings. Old addresses lead to the new place.
 t3.settings.settings-file	open	Settings in one JSON file	The settings of a workspace are one JSON text that is edited, imported and exported in Settings; changes apply live, only values other than defaults are written, unknown keys stay, and an unreadable text is named and changes nothing.
@@ -1577,8 +1577,8 @@ t3.t3json.json-schema	proven	Published schema for editors	A JSON schema gives co
 t3.t3json.read	proven	Settings file in the repository	t3.json in the root (schema at t3.codes/schema/t3.json) holds iconPath, defaultThreadEnvMode, worktreeSubmodules, worktreeSparsePatternsPath, ignoreRepositories, worktreeLayout and up to 50 scripts. Values count after project and environment settings.
 t3.telemetry.client-errors	proven	Automatic error reports	At Full only: class of the error, up to 8 file names with lines, a fingerprint and a count; never messages or content.
 t3.telemetry.level	proven	Level of usage data	Off, Minimal (default) or Full, with a page that explains each. Lowering applies to all connected machines at once, raising asks. Fields that identify somebody are hashed.
-t3.telemetry.levels	proven	Usage data: off, minimal, full	Three levels, for this device and connected machines, with what each sends; lowering counts at once everywhere, raising asks. DO_NOT_TRACK and variables lock it.
-t3.telemetry.locks	proven	Telemetry fixed by environment or policy	DO_NOT_TRACK, T3CODE_TELEMETRY_* or a policy fix the level; Settings names what fixes it.
+t3.telemetry.levels	open	Usage data: off, minimal, full	Three levels, for this device and connected machines, with what each sends; lowering counts at once everywhere, raising asks. DO_NOT_TRACK and variables lock it.
+t3.telemetry.locks	open	Telemetry fixed by environment or policy	DO_NOT_TRACK, T3CODE_TELEMETRY_* or a policy fix the level; Settings names what fixes it.
 t3.telemetry.otlp	proven	Export traces, metrics and logs	Addresses for OTLP over HTTP per machine with a Test button; the standard OTEL variables go first.
 t3.telemetry.own-id	open	Random ID of an installation	A random install id in a file, shown and copied in Settings. Records stay on the installation and can be deleted there.
 t3.terminal.add-to-chat	proven	Send output to the chat	'Add to chat' puts the selection as a chip with name of the terminal and lines into the message; expired ones are named.
@@ -1921,7 +1921,7 @@ t3.turn.streaming-mode	open	Choose when text appears	Setting Response streaming:
 t3.turn.summary	proven	Duration and tokens of a turn	A completed turn shows how long it worked; tokens and cost are in the details.
 t3.turn.working	open	See that the agent works	A line shows 'Working for 1m 5s' with a running clock and the current step.
 t3.update.check	proven	Check for updates	Button Check for updates with Up to date, version found, or why it could not check.
-t3.update.continue-threads	proven	Continue threads after a restart	Default on, per project: after an update, crash or reboot running threads go on by themselves and waiting ones are told that background work stopped. Not those that wait for the person, or are archived, snoozed or settled. After 3 crashes of the same turn it waits.
+t3.update.continue-threads	open	Continue threads after a restart	Default on, per project: after an update, crash or reboot running threads go on by themselves and waiting ones are told that background work stopped. Not those that wait for the person, or are archived, snoozed or settled. After 3 crashes of the same turn it waits.
 t3.update.database-progress	open	Show a long database upgrade	During an upgrade of the database the window shows step n of m; an update that would take too long is refused with the command to run by hand.
 t3.update.everything	proven	Update everything with one button	A button in the sidebar updates outdated providers, machines and the app in one step. Hover previews, a dialog lists what is updated and skipped with the reason and how many threads pause, progress per machine, retry of failed ones, the own app restarts last after a countdown with Later.
 t3.update.notes	proven	Release notes of an update	What's changed for the waiting version with its age and a link to the release.

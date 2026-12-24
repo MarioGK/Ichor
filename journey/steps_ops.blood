@@ -641,6 +641,9 @@ priv fn ops_reload(mut b: Browser, mut w: World, second: str) needs { Drive, htt
     b.click_for("about.welcome", .Text("3 of 6 ready"))?
     b.wait_for("vault is ready", "[...document.querySelectorAll('.line')].some(r => r.innerText.includes('Vault entry') && r.innerText.includes('Ready'))")?
     b.proves("old.ops.onboarding")
+    b.open("${w.origin}/settings/widgets")?
+    b.see("Enable widget tools", "widgets.enable")?
+    b.gone("Enabled by the server", "#main")?
     b.step("An open tab picks up a new brain version within one minute and keeps the draft")?
     b.open(thread_address(w, "off"))?
     b.fill("composer.text", "An unfinished message for later")?
@@ -671,13 +674,22 @@ priv fn ops_reload(mut b: Browser, mut w: World, second: str) needs { Drive, htt
     b.see("This browser: off")?
     b.see("Work server: off")?
     b.wait_for("locked level has no raise control", "!document.querySelector('[data-c=\"usage.full\"]') && document.body.dataset.localUsage === 'off'")?
-    b.proves("t3.telemetry.locks")
-    b.proves("t3.telemetry.levels")
     b.step("A server flag switches a preview on")?
     b.open("${w.origin}/settings/widgets")?
     b.see("Enabled by the server (home_widgets).", "#main")?
     b.wait_for("nobody can switch it off here", "!document.querySelector('[data-c=\"widgets.enable\"]')")?
     b.proves("t3.settings.feature-flags")
+    b.step("The variable for the level locks it alone, and without the flag the preview is off again")?
+    b.open("about:blank")?
+    w.brain_env = ["ICHOR_VERSION=journey-restart", "T3CODE_TELEMETRY_TIER=minimal"]
+    w.restart_brain()?
+    b.open("${w.origin}/settings/telemetry")?
+    b.see("Locked by T3CODE_TELEMETRY_TIER")?
+    b.wait_for("minimal, and nobody can raise it", "document.body.dataset.localUsage === 'minimal' && !document.querySelector('[data-c=\"usage.full\"]')")?
+    b.proves("t3.telemetry.locks")
+    b.proves("t3.telemetry.levels")
+    b.open("${w.origin}/settings/widgets")?
+    b.see("Enable widget tools", "widgets.enable")?
     open_settings(mut b, "backups", "/settings/backups")?
     b.see("documents ·")?
 }

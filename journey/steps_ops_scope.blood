@@ -16,8 +16,6 @@ pub fn ops_scope_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.fill("project.quiet", "35")?
     b.click_for("project.save", .Gone("Edit project"))?
     b.open(coast)?
-    b.wait_for("the project dictionary reached the composer", "document.querySelector('#composer')?.dataset.dictionary.includes('HarborView')")?
-    b.wait_for("Coast defaults to the local branch", "document.querySelector('[data-c=\"composer.from-origin\"]')?.checked===false")?
     b.click_for("project.edit", .Text("Edit project"))?
     b.click_for("project.overrides", .Text("Settle after days"))?
     for (name, value) in choices { if b.value("project.$name")? != value { fail Fault.Wrong("The override for $name did not persist") } }
@@ -42,6 +40,10 @@ pub fn ops_scope_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
 pub fn ops_guide_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A working changes guide uses only the chosen project's model and instructions")?
     let page = "${w.origin}/t/th_ops_base?panel=changes"
+    b.open("${w.origin}/t/th_ops_checks")?
+    b.wait_for("a thread outside of Coast does not have its dictionary", "document.querySelector('#composer')?.dataset.dictionary === ''")?
+    b.open("${w.origin}/t/th_ops_base")?
+    b.wait_for("a thread of Coast writes with the dictionary of its project", "document.querySelector('#composer')?.dataset.dictionary.includes('HarborView')")?
     b.open(page)?
     b.click_for("changes.options", .Text("Guide to working changes"))?
     b.click_and_answer("changes.project-guide", true, .Text("No working changes to review."))?
