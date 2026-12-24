@@ -23,7 +23,8 @@
 .g-person.huge::before { padding: 2px; }
 .g-person.none { border: 1.5px dashed var(--line-strong); border-radius: 26%; width: 32px; height: 32px; }
 .g-person > i { position: absolute; z-index: 2; right: -4px; bottom: -4px; width: 16px; height: 16px; border-radius: 50%; background: light-dark(color-mix(in oklab, var(--accent) 18%, #fff), color-mix(in oklab, var(--accent) 52%, #000)); color: light-dark(var(--accent), color-mix(in oklab, var(--accent) 30%, #fff)); box-shadow: 0 0 0 2px var(--paper-here, var(--bg)); display: grid; place-items: center; }
-.g-person > i svg { width: 11px; height: 11px; stroke-width: 2; }
+.g-person > i svg { width: 11px; height: 11px; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.g-person:not(.leader, .none)::before { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: var(--round); box-shadow: inset 0 0 0 1px light-dark(#0003, #ffffff2e); pointer-events: none; }
 .g-person.large > i { width: 18px; height: 18px; } .g-person.large > i svg { width: 12px; height: 12px; }
 .g-person.huge > i { width: 26px; height: 26px; right: -6px; bottom: -6px; } .g-person.huge > i svg { width: 17px; height: 17px; }
 .g-person[data-does="waits"] > i { background: var(--raised); color: var(--muted); }
