@@ -67,7 +67,9 @@
       show()
       clearTimeout(moved)
       moved = setTimeout(() => { if (box.isConnected) keep() }, 200)
-      if (box.scrollTop < 600) older()
+      if (box.scrollTop >= 600) return
+      // The turns above are here already, they only come into the page a little later.
+      if (rest?.nodes.length) { if (!end) ichor.wholeThread() } else older()
     }, { passive: true })
 
     // Once for each picture, however many scripts change something.

@@ -62,6 +62,10 @@ A page can only replace what it already shows. A new message therefore draws its
 
 A link does not load a new document. `web/ichor.js` asks for the page with the header `Ichor-Part` and puts the main part, the right panel and the stream of the main part in place, all between two pictures of the screen. The menu stays the same element, with its scroll position and its stream. The address, the back button, the scroll position and the focus work as with whole pages, and every address also opens by itself. When the pointer rests on a link, its page is asked for early, with `Ichor-Early`, and that marks nothing as read.
 
+- The menu marks the chosen line in the next picture, before the page is there.
+- A page of another workspace comes with its menu and the same way (`enter` in `web/ichor.js`). Only when the other workspace has a theme of its own, or the person has other rights there, the browser loads a new document.
+- A script that asks for a size or a place, or moves the focus, does it in `ichor.laidOut(…)`. So the page is laid out once, after all scripts have made their changes. No rule in the styles may have any element behind a `:has()`, such as `:has(…) > *`: the browser would then style the whole page again with every element that is added.
+- The first picture of a long chat has only the turns that can be seen. The others come into the page right after it (`ichor.trim` and `fillLater` in `web/follow.js`), or at once when an update, the search or scrolling up needs them.
 - When the address names a panel and the main part would show the same as before, only the panel changes. A draft in the main part stays.
 - Code of the brain opens a page with `Reply.Go` or `visit_code`, never with `location`.
 - A script that needs an element of the page adds a function to `ichor.features.main` or `ichor.features.panel`.
