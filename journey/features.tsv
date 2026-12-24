@@ -1811,7 +1811,7 @@ t3.tools.feedback	open	Tool: report a problem of T3	t3_feedback with kind, subje
 t3.tools.home-widgets	native	Tool: phone widgets	t3_widget_set, t3_widget_list and t3_widget_delete make widgets for the home screen of a phone with text, gauges, lists, counters and buttons that open a page, write to the thread or run a task.
 t3.tools.html-preview	proven	Tool: check an HTML page first	html_preview renders it unseen and gives a picture, the height and console messages for a width of 240 to 1600 and light or dark; names missing images.
 t3.tools.html-render	proven	Tool: show an HTML page in the thread	html_render with a file or text up to 512,000 characters, title up to 200, height 80 to 2000 (grows to 20,000), light and dark colors of the viewer, local images put inline.
-t3.tools.issue-links	open	Tool: link issues to a thread	link_issue, unlink_issue and list_thread_issues; the issue shows beside the thread.
+t3.tools.issue-links	proven	Tool: link issues to a thread	link_issue, unlink_issue and list_thread_issues; the issue shows beside the thread.
 t3.tools.issues	open	Tool: read and write issues	list_issues, read_issue, create_issue, comment_on_issue (internal or public for Jira Service Management) and set_issue_state in the tracker of the project.
 t3.tools.launch-thread	proven	Tool: start a new top-level thread	t3_thread_launch with title, message, project or an empty folder, model, mode, up to 8 attachments, workspace: root, existing worktree or new worktree from a base (also fresh from the remote). notifyOnCompletion wakes the caller once; clientRequestId makes a retry safe.
 t3.tools.mcp-servers	proven	Tool: read and change MCP servers	t3_mcp_servers_read and t3_mcp_server_update add, replace, remove or switch a server for the machine or a project, secrets only by reference.
@@ -1822,7 +1822,7 @@ t3.tools.pr-link	proven	Tool: link pull requests to a thread	link_pull_request, 
 t3.tools.pr-merge	proven	Tool: merge a pull request	pull_request_merge with the expected commit, method, auto-merge and a whole stack.
 t3.tools.pr-read	proven	Tool: read pull requests	pull_request_read gives state, checks, mergeability and on request text, threads, comments, diff and artifacts; pull_request_list filters by state, involvement and words.
 t3.tools.pr-review	proven	Tool: review and answer	pull_request_review approves, requests changes or comments with up to 50 line comments and refuses when the head moved; pull_request_respond replies to, resolves or reopens a thread.
-t3.tools.pr-watch	open	Tool: watch a pull request	watch_pull_request wakes the thread for failed checks, passed required checks, new comments and reviews, conflicts, merge and close, until checks end or it is merged; unwatch_pull_request ends it.
+t3.tools.pr-watch	proven	Tool: watch a pull request	watch_pull_request wakes the thread for failed checks, passed required checks, new comments and reviews, conflicts, merge and close, until checks end or it is merged; unwatch_pull_request ends it.
 t3.tools.presentation	proven	Own look for calls of T3 tools	Calls of delegation, browser, secrets and others show with a title, icon and link to the thread, page or file instead of raw JSON.
 t3.tools.preview-act	proven	Tool: act in a page	preview_act: click (button, 1 to 3 times), type, hover, select, drag, upload, press with modifiers, scroll.
 t3.tools.preview-close	proven	Tool: close a tab	t3_preview_close closes a tab that the thread opened.

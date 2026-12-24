@@ -577,8 +577,12 @@ priv fn tool_workflows(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.proves("t3.tools.workflow-tool")
 }
 
+pub fn tools_use_antigravity(w: World) -> bool needs { std.sys.Env } {
+    std.sys.Env.var("NOE_TOOLS_PROVIDER") == .Some("antigravity") || ((try w.model(.Claude)).is_err() && (try w.model(.Antigravity)).is_ok())
+}
+
 pub fn tools_open(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
-    if std.sys.Env.var("NOE_TOOLS_PROVIDER") != .Some("antigravity") { return queue_open(mut b, w)? }
+    if !tools_use_antigravity(w) { return queue_open(mut b, w)? }
     b.step("Open Noe and wait for the worker to offer Antigravity")?
     b.enter(w)?
     let model = "antigravity/${w.model(.Antigravity)?}"

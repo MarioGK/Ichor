@@ -122,7 +122,7 @@ priv fn noes_ask(mut b: Browser, w: World, model: str, text: str) needs { Drive 
 }
 
 priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fails { Fault } {
-    let model = if std.sys.Env.var("NOE_TOOLS_PROVIDER") == .Some("antigravity") { "antigravity/${w.model(.Antigravity)?}" } else { "claude/${w.model(.Claude)?}" }
+    let model = if tools_use_antigravity(w) { "antigravity/${w.model(.Antigravity)?}" } else { "claude/${w.model(.Claude)?}" }
     let was = b.patience_ms
     b.patience_ms = 150_000
     b.step("A model starts a thread on the linked Noe, waits for it, and writes into it")?
