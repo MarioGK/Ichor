@@ -104,8 +104,9 @@ priv fn World.pull_checkout(mut w: World, q: Req, x: Pull, p: Project, thread: s
     if fresh { w.set_pref(.Thread(id.clone()), "move.setup", "1") }
     w.set_pref(.Thread(id.clone()), "pulls.at", x.at().path())
     let now_t = w.threads.rows.get_cloned(id) ?? t
+    let _ = w.link_pull(id, x.at(), "person", x.url)
     w.say_notice(id, "Checking out pull request #${x.number}, `${x.head}`.")
-    w.look(host, w.place_of(now_t, branch), .Run { command: checkout_script(x, fresh), seconds: 300 }, "pull-checkout:$id")
+    w.look(host, w.place_of(now_t, branch), .Run { command: "${checkout_script(x, fresh)}${fork_upstream(x, p.url)}", seconds: 300 }, "pull-checkout:$id")
     .Go("/t/$id")
 }
 
@@ -130,6 +131,24 @@ priv fn checkout_script(x: Pull, fresh: bool) -> str {
     else git switch --quiet --detach "$$to"; echo "DETACHED"; fi
     echo "AT $$(git rev-parse HEAD) $$(git symbolic-ref --quiet --short HEAD || true)"
     """
+}
+
+/// Tells Git where the branch of a fork belongs, so that a push goes there and not into the repository of the project.
+priv fn fork_upstream(x: Pull, url: str) -> str {
+    if x.head_repo.is_empty() || !url.contains(x.repo) || !is_plain_repo(x.head_repo) || !git_takes(x.head) { return "" }
+    let name = "branch.pull-${x.number}"
+    "\nif git show-ref --verify --quiet refs/heads/pull-${x.number}; then git config $name.remote ${quoted_word(url.replace(x.repo, x.head_repo))}; git config $name.merge ${quoted_word("refs/heads/${x.head}")}; fi\n"
+}
+
+/// `owner/name` with nothing in it that could lead somewhere else.
+priv fn is_plain_repo(repo: str) -> bool {
+    if repo.contains("..") || repo.starts_with("-") || repo.starts_with("/") || !repo.contains("/") { return false }
+    for i in 0..repo.len() {
+        let c = repo.byte(i)
+        let good = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == '/'
+        if !good { return false }
+    }
+    true
 }
 
 /// A word for a shell. Names of branches come from strangers.

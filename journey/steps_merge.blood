@@ -87,8 +87,9 @@ pub fn merge_state(mut b: Browser, row: str, state: str) needs { Drive } fails {
 
 // --- The ground ---
 
-pub fn merge_ground(mut b: Browser, w: World, fj: ForgeServer, model: str) -> MergeGround needs { Drive } fails { Fault } {
-    b.step("Sign in to a forge, and make a thread with a branch")?
+/// Signs in as Bob, for Noe and for the Git of the worker, and makes the project. It ends on the page of the project.
+pub fn merge_sign_in(mut b: Browser, w: World, fj: ForgeServer) needs { Drive } fails { Fault } {
+    b.step("Sign in to a forge")?
     // The worker pushes with a sign-in of its own, as on every machine. Noe never gives its token to a server.
     std.sys.write_text("${w.folder}/workers/.gitconfig", "[credential]\n\thelper = store\n") catch { e => fail Fault.Wrong("cannot write the settings of Git: $e") }
     let token = fj.token("bob")?
@@ -99,6 +100,11 @@ pub fn merge_ground(mut b: Browser, w: World, fj: ForgeServer, model: str) -> Me
     b.fill("project.name", "Garden")?
     b.fill("project.url", "${fj.web}/bob/garden.git")?
     b.click_for("project.save", .Page("/p/pr_"))?
+}
+
+pub fn merge_ground(mut b: Browser, w: World, fj: ForgeServer, model: str) -> MergeGround needs { Drive } fails { Fault } {
+    merge_sign_in(mut b, w, fj)?
+    b.step("Make a thread with a branch")?
     b.choose("composer.model", model)?
     b.fill("composer.text", "We plant tulips in this garden soon. Do not read or run anything. Reply with the word maple in capital letters only.")?
     let usual = b.patience_ms

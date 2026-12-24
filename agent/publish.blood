@@ -46,10 +46,14 @@ pub fn publish(setup: Setup, f: Folder, ask: wire.Publish) -> wire.Published nee
         out.hooks = push_hooks(setup, f.path)
         if !out.hooks.is_empty() { return out }
     }
-    let _ = git(setup, f.path, ["push", "--quiet", "origin", "refs/heads/$branch:refs/heads/$branch"]) catch {
+    // A branch that was checked out from a fork goes back there, under the name that it has there.
+    let fork = publish_fork(setup, f.path, branch)?
+    let to = if fork is .Some(x) { x.0.clone() } else { "origin" }
+    let there = if fork is .Some(x) { x.1.clone() } else { branch.clone() }
+    let _ = git(setup, f.path, ["push", "--quiet", to, "refs/heads/$branch:refs/heads/$there"]) catch {
         Refused { text } => fail Refused { text: if text.contains("non-fast-forward") || text.contains("fetch first") { "The branch $branch has commits at the server that are not here. Bring them in with git pull, then try again." } else { text } }
     }
-    let _ = git_ok(setup, f.path, ["branch", "--quiet", "--set-upstream-to=origin/$branch", branch.clone()])
+    if fork is .Some(x) { out.fork_head = "${fork_owner(x.0)}:${x.1}" } else { let _ = git_ok(setup, f.path, ["branch", "--quiet", "--set-upstream-to=origin/$branch", branch.clone()]) }
     out.sha = git(setup, f.path, ["rev-parse", "refs/heads/$branch"])?.trim()
 
     let range = "refs/remotes/origin/$base...refs/heads/$branch"
@@ -71,4 +75,20 @@ priv fn publish_titles(setup: Setup, folder: str, range: str, most: u64) -> Vec<
     let out: Vec<str> = []
     for line in (git(setup, folder, ["log", "--no-merges", "--format=%s", "--max-count=$most", range.clone()]) ?? "").lines() { if !line.trim().is_empty() { out.push(line.trim()) } }
     out
+}
+
+/// The address of the fork that a branch came from, and its name there. A branch of the repository itself has none.
+priv fn publish_fork(setup: Setup, folder: str, branch: str) -> Option<(str, str)> needs { std.sys.Process } fails { Refused } {
+    let remote = (git(setup, folder, ["config", "branch.$branch.remote"]) ?? "").trim()
+    if !remote.contains("/") { return .None }
+    check_url(remote)?
+    let name = (git(setup, folder, ["config", "branch.$branch.merge"]) ?? "").trim().replace("refs/heads/", "")
+    check_branch(name)?
+    .Some((remote, name))
+}
+
+/// `cid` of `https://git.example.com/cid/garden.git` and of `git@example.com:cid/garden.git`.
+priv fn fork_owner(url: str) -> str {
+    let parts = url.replace(":", "/").split("/")
+    if parts.len() < 2 { "" } else { parts[parts.len() - 2].clone() }
 }

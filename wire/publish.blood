@@ -20,6 +20,8 @@ pub struct Publish {
 pub struct Published {
     pub branch: str = "",
     pub base: str = "",
+    /// Where the branch is when it is in a fork: `owner:branch`, as forges write it.
+    pub fork_head: str = "",
     /// The commit that is at the server now.
     pub sha: str = "",
     /// Somebody has to write a message for the commit first. `changes` is what is not committed.

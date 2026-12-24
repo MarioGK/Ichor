@@ -167,7 +167,7 @@ priv fn World.open_made(mut w: World, thread: str) needs { Change } {
     let .Some(p) = w.projects.rows.get_cloned(t.project) else { return }
     let .Some(at) = w.repo_at(p.workspace, match m.repo { .Some(r) => r.1.clone(), .None => p.url.clone() }) else { return }
     w.making_step(thread, "Opening the pull request…")
-    let pull = NewPull { head: m.made.branch.clone(), base: m.made.base.clone(), title: m.title.clone(), text: m.text.clone(), draft: m.draft, labels: m.labels.clone() }
+    let pull = NewPull { head: if m.made.fork_head.is_empty() { m.made.branch.clone() } else { m.made.fork_head.clone() }, base: m.made.base.clone(), title: m.title.clone(), text: m.text.clone(), draft: m.draft, labels: m.labels.clone() }
     let _ = w.forge_want(ForgeJob { workspace: t.workspace.clone(), user: m.user.clone(), work: .Open { host: at.0.clone(), repo: at.1.clone(), thread: thread.clone(), pull } })
 }
 
