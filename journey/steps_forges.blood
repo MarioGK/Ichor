@@ -117,15 +117,15 @@ priv fn forge_offer_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
 
 /// Signs a program in on the work server, as a person does there in a shell. The token goes to its input.
 priv fn server_signs_in(w: World, program: str, args: Vec<str>, token: str) needs { Drive } fails { Fault } {
-    let tool = std.sys.Fs.resolve("out/journey/tools/$program") catch { _ => "" }
+    let tool = std.sys.Fs.resolve("out/journey/tools/$program") catch { _ => fail Fault.Missing("$program is unavailable in the journey tools.") }
     if tool.is_empty() || !(std.sys.Fs.exists(tool) ?? false) { fail Fault.Missing("$program is not in out/journey/tools. journey/run.sh puts it there on Linux.") }
     let c = std.sys.command(tool)
     c.args = args.clone()
     c.env = .Some(bare_env("${w.folder}/workers"))
     let child = std.sys.spawn_stdin(c) catch { e => fail Fault.Wrong("$program does not start: $e") }
-    let _ = try child.write_all(std.bytes.of_str("$token\n").view_of())
+    let wrote = try child.write_all(std.bytes.of_str("$token\n").view_of())
     let out = child.close() catch { e => fail Fault.Wrong("$program did not end: $e") }
-    if !(out.status is .Code(0)) { fail Fault.Wrong("$program could not sign in.") }
+    if wrote.is_err() || !(out.status is .Code(0)) { fail Fault.Wrong("$program could not sign in.") }
 }
 
 priv fn forge_program_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {

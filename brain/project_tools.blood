@@ -58,10 +58,10 @@ priv fn World.clone_for_model(mut w: World, by: Caller, a: ProjectClone) -> wire
     if !(w.hosts.find(host) is .Some(h) && h.role == .Workers && h.machine.is_empty() && w.reachable(host)) { return wire.Called { text: "Use a connected worker.", failed: true } }
     let text = a.repository.trim()
     if text.is_empty() || a.destination.trim().is_empty() || project_has_login(text) { return wire.Called { text: "Give a destination and a repository address without a sign-in.", failed: true } }
-    let address = if text.contains(":") || text.starts_with("/") { text.clone() } else { "https://${a.host}/$text" }
+    let address = if text.contains(":") || text.starts_with("/") { text.clone() } else { w.forge_short_url(workspace, a.host, text) ?? return wire.Called { text: "Choose an offered host and a full repository name.", failed: true } }
     let .Some(f) = w.clone_from(workspace, address) else { return wire.Called { text: "This is no repository.", failed: true } }
     if !f.host.is_empty() && w.forge_off(workspace, f.host) { return wire.Called { text: "This host is disabled.", failed: true } }
-    let (url, other) = clone_order(f, a.protocol, text)
+    let (url, other) = clone_order(f, a.protocol, text, w.forge_ssh_first(workspace, f.host))
     let call = w.open_call(by)
     w.look(host, .Packs, .Agent(.Projects(.ToolClone { id: call.clone(), url, other, to: a.destination.trim() })), "tool-clone:$call")
     if w.seen.get_view("tool-clone:$call") is .Some(x) { let why = x.error.clone(); let _ = w.connecting.open.remove(call); return wire.Called { text: why, failed: true } }
