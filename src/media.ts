@@ -50,8 +50,22 @@ function bucket() {
   return made.then(() => terrascale!.files().bucket(BUCKET))
 }
 
+type Meta = { name: string; by: string; project?: string; room?: string }
+
+async function store(id: string, part: string, size: number, said: string, x: Meta): Promise<Media> {
+  if (!size) throw new Error("That file is empty.")
+  const type = sniff(await Bun.file(part).slice(0, 4096).bytes(), said)
+  if (!type) throw new Error("Ichor takes pictures, sound, video, plain text and PDF files.")
+  if (terrascale) {
+    const put = await (await bucket()).put(id, Bun.file(part), { contentType: type })
+    if (!put.ok) { console.error("TerraScale Files took no file:", put.error.code); throw new Error("The file could not be stored. Try again.") }
+  } else await rename(part, `${dir}/${id}`)
+  const name = x.name.replace(/^.*[/\\]/, "").replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200).toWellFormed() || "file"
+  return save("media", { id, name, type, size, by: x.by, at: Date.now(), project: x.project, room: x.room }) as Media
+}
+
 /** Takes the body of a request. It goes to a file first, so the size holds and the type is known before anything keeps it. */
-export async function upload(r: Request, x: { name: string; by: string; project?: string; room?: string }): Promise<Media> {
+export async function upload(r: Request, x: Meta): Promise<Media> {
   if (Number(r.headers.get("content-length") ?? 0) > MOST) throw new TooBig()
   const id = newId(), part = `${dir}/${id}.part`
   let size = 0
@@ -63,15 +77,20 @@ export async function upload(r: Request, x: { name: string; by: string; project?
         await file.write(chunk)
       }
     } finally { await file.close() }
-    if (!size) throw new Error("That file is empty.")
-    const type = sniff(await Bun.file(part).slice(0, 4096).bytes(), r.headers.get("content-type") ?? "")
-    if (!type) throw new Error("Ichor takes pictures, sound, video, plain text and PDF files.")
-    if (terrascale) {
-      const put = await (await bucket()).put(id, Bun.file(part), { contentType: type })
-      if (!put.ok) { console.error("TerraScale Files took no file:", put.error.code); throw new Error("The file could not be stored. Try again.") }
-    } else await rename(part, `${dir}/${id}`)
-    const name = x.name.replace(/^.*[/\\]/, "").replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200).toWellFormed() || "file"
-    return save("media", { id, name, type, size, by: x.by, at: Date.now(), project: x.project, room: x.room }) as Media
+    return await store(id, part, size, r.headers.get("content-type") ?? "", x)
+  } finally { await rm(part, { force: true }) }
+}
+
+/** Keeps bytes that Ichor already has, with the same checks and storage as an upload. */
+export async function keep(data: Uint8Array, x: Meta & { type?: string }): Promise<Media> {
+  if (data.byteLength > MOST) throw new TooBig()
+  const id = newId(), part = `${dir}/${id}.part`
+  try {
+    const file = await open(part, "w", 0o600)
+    try {
+      for (let at = 0; at < data.byteLength;) at += (await file.write(data, at)).bytesWritten
+    } finally { await file.close() }
+    return await store(id, part, data.byteLength, x.type ?? "", x)
   } finally { await rm(part, { force: true }) }
 }
 
