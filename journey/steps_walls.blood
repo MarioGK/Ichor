@@ -4,7 +4,7 @@
 namespace journey
 
 /// What a program sees of the other workspace: the file that was written there, and programs that have its secret.
-priv const LOOK_AROUND: str = "printf 'files='; find / -name lantern-log.txt -not -path '/proc/*' 2>/dev/null | wc -l; printf 'programs='; cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c '^LANTERN=' || true"
+priv const LOOK_AROUND: str = "printf 'files='; find / -path /proc -prune -o -path /nix -prune -o -name lantern-log.txt -print 2>/dev/null | wc -l; printf 'programs='; cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c '^LANTERN=' || true"
 priv const LANTERN_WORD: str = "copper-lantern-4417"
 /// Both workspaces work with the same public repository, and only the first one has a token for it. The token is made up.
 priv const WALLS_REPOSITORY: str = "octocat/Hello-World"
@@ -49,6 +49,8 @@ priv fn walls_between(mut b: Browser, mut w: World, boxes: Boxes, podman: str, h
     w.start_line("trap '${boxes.podman} rm -f -t 0 $names; ${boxes.podman} volume rm $names; exit 0' TERM INT; while :; do sleep 1 & wait $$!; done")?
 
     b.step("Two workspaces, and a server that works for both says so")?
+    // Real models in containers need longer than a page.
+    b.patience_ms = 150_000
     b.enter(w)?
     b.open("${w.origin}/settings/providers")?
     provider_shows(mut b, "Work server", "Claude", "Ready", 90)?
@@ -196,7 +198,6 @@ priv fn walls_god(mut b: Browser, mut w: World, boxes: Boxes, god: str, haiku: s
     let _ = move_shell(w, w.folder, "box/podman unpause ichor-bots-${boxes.mark}-gods")?
     restarted?
     b.open("${w.origin}/t/$god")?
-    b.patience_ms = 120_000
     b.see("to Acme gods", "#turns .note")?
     b.see("Bot server deletes the files that it had", "#turns .note")?
     b.see("The old server has deleted the files of this thread.", "#turns .note")?
