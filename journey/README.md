@@ -17,7 +17,7 @@ clean up: the database stays until a later run deletes it.
 | Chromium or Chrome | `CHROME`, then the Playwright folder, then the usual places |
 | Caddy, `blood`, `git` | `PATH` |
 | `age` and `age-keygen` | `PATH`. Without them the steps with secrets are reported as missing |
-| TerraScale | A local server, the container image `terrascale-local`, which `run.sh` starts by itself. Without the image it uses the cloud with the key in `~/.config/ichor/terrascale.header`. `ICHOR_TERRASCALE_URL` and `ICHOR_TERRASCALE_KEY_FILE` name another one |
+| TerraScale | A local server, the container image `terrascale-local:799abd697`, which `run.sh` starts by itself. `ICHOR_JOURNEY_CLOUD=1` uses the cloud with the key in `~/.config/ichor/terrascale.header`. `ICHOR_TERRASCALE_URL` and `ICHOR_TERRASCALE_KEY_FILE` name another one |
 | The key of Agent 37, for one machine that costs less than a cent | `~/.config/ichor/agent37.header`. Without it that step is reported as missing |
 | CLIProxyAPI | `run.sh` fetches the pinned version on Linux. Without it the steps with accounts are reported as missing |
 | Sign-ins of the providers | Your home folder. They are only read, and the copy has no refresh token |

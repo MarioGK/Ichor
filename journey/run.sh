@@ -9,19 +9,22 @@ export BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-$limit}"
 # NixOS keeps the headers of C outside the usual folders.
 if [[ -z ${BLOOD_CC:-} && -e /etc/NIXOS ]]; then BLOOD_CC=$(scripts/nix-cc.sh); export BLOOD_CC; fi
 # A real TerraScale server on this machine is faster than the one in the cloud, and the hundreds of databases of the tests
-# are no load for production. `terrascale-local` is built with `make local-image` in the repository of TerraScale.
+# are no load for production. The image is built in the repository of TerraScale:
+# `docker build --target local --tag terrascale-local:799abd697 .`
 if [[ -z ${ICHOR_TERRASCALE_URL:-} && -z ${ICHOR_TERRASCALE_KEY_FILE:-} ]]; then
-    local_key=ts_key_noe_tests
-    answers() { curl -fsS -m 2 -o /dev/null http://127.0.0.1:18090/ready 2>/dev/null; }
-    if ! answers && docker image inspect terrascale-local >/dev/null 2>&1; then
-        docker start terrascale-tests >/dev/null 2>&1 || docker run -d --name terrascale-tests --restart unless-stopped --memory 2g \
-            -p 127.0.0.1:18090:8080 -e "TS_LOCAL_KEY=$local_key" terrascale-local >/dev/null 2>&1 || true
+    image=terrascale-local:799abd697 container=terrascale-tests-2 at=127.0.0.1:18091 local_key=ts_key_local_tests
+    answers() { curl -fsS -m 2 -o /dev/null "http://$at/ready" 2>/dev/null; }
+    if ! answers && docker image inspect $image >/dev/null 2>&1; then
+        docker start $container >/dev/null 2>&1 || docker run -d --name $container --restart unless-stopped --memory 3g \
+            -p "$at:8080" -e "TS_LOCAL_KEY=$local_key" $image >/dev/null 2>&1 || true
         for _ in {1..30}; do if answers; then break; fi; sleep 1; done
     fi
     if answers; then
         mkdir -p out/journey
         printf 'Authorization: Bearer %s\n' "$local_key" > out/journey/terrascale.header
-        export ICHOR_TERRASCALE_URL=http://127.0.0.1:18090 ICHOR_TERRASCALE_KEY_FILE="$PWD/out/journey/terrascale.header"
+        export ICHOR_TERRASCALE_URL="http://$at" ICHOR_TERRASCALE_KEY_FILE="$PWD/out/journey/terrascale.header"
+    elif [[ -z ${ICHOR_JOURNEY_CLOUD:-} ]]; then
+        echo "There is no local TerraScale server. ICHOR_JOURNEY_CLOUD=1 uses the one in the cloud." >&2; exit 1
     fi
 fi
 # Some machines reach Claude Code through a gateway with a key of their own.

@@ -61,6 +61,7 @@ jobs:
         env:
           TERRASCALE_KEY: ${{ secrets.TERRASCALE_KEY }}
           ICHOR_SKIP_MODELS: "1"
+          ICHOR_JOURNEY_CLOUD: "1"
         run: journey/run.sh
 
   agent:
