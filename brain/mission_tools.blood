@@ -18,15 +18,15 @@ pub struct PlanMission { pub title: str = "", pub outcome: str = "", pub tasks: 
 
 /// Written by hand, because `kit.Args` has no lists of objects.
 priv fn plan_entry() -> str {
-    kit.tool_entry("plan_mission", "Makes the plan of your mission. Noe starts the tasks by itself.", [
-        kit.arg<str>("title", "A name for the mission, at most six words", "", true),
+    kit.tool_entry("plan_mission", "Plan the quest. Noe dispatches ready tasks after any required owner approval.", [
+        kit.arg<str>("title", "A name for the quest, at most six words", "", true),
         kit.arg<str>("outcome", "The result that everyone works for, in one to three sentences", "", true),
         ("tasks", "{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\",\"description\":\"At most eight words\"},\"detail\":{\"type\":\"string\",\"description\":\"Everything the worker must know. It does not see this conversation.\"},\"done_when\":{\"type\":\"string\",\"description\":\"What must be true, so that somebody else can check it by looking or by running a command\"},\"after\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Numbers of the tasks in this list that must be done first, such as [\\\"1\\\"]\"},\"who\":{\"type\":\"string\",\"description\":\"Empty for a worker, the name of an agent or bot, or you for the person\"},\"model\":{\"type\":\"string\",\"description\":\"Another model as provider/model. Usually empty.\"}},\"required\":[\"title\",\"detail\",\"done_when\"]}}", true),
     ])
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "add_task", about: "Adds one task to the plan of your mission.")
+@kit.Args(tool: "add_task", about: "Adds a task to the quest plan.")
 pub struct AddTask {
     @kit.Args(required: true) pub title: str = "",
     @kit.Args(about: "Everything the worker must know. It does not see this conversation.", required: true) pub detail: str = "",
@@ -164,7 +164,7 @@ priv fn World.row_from(w: World, m: Mission, title: str, detail: str, done_when:
 
 priv fn World.tool_plan(mut w: World, m: Mission, a: PlanMission) -> Result<str, str> needs { Change } {
     if !w.tasks_of(m.id).is_empty() { return .Err("There is a plan already. Change it with add_task, change_task and drop_task.") }
-    if a.tasks.is_empty() { return .Err("The plan has no tasks. A mission needs at least one.") }
+    if a.tasks.is_empty() { return .Err("The plan has no tasks. A quest needs at least one.") }
     // Everything is checked before anything is written.
     let rows: Vec<PlanRow> = []
     for i in 0..a.tasks.len() {
@@ -416,7 +416,7 @@ pub fn World.mission_system(w: World, t: Thread) -> str {
     w.agents.rows.for_each({ _, a => if !a.archived && !m.bot.is_empty() && a.bot == m.bot { s.push("\n- ${a.name}: ${short(a.instructions, 160)}") } })
     if !m.bot.is_empty() {
         s.push("\nWorkers run on another machine and cannot see your memory. Use only quest tasks for work. `read_mission` shows their results.")
-        if !m.asked_in.is_empty() { s.push("\n- You asked for this mission yourself, in another conversation. Your report goes back there.") }
+        if !m.asked_in.is_empty() { s.push("\nThe workspace chat shows progress and proof automatically.") }
     }
     if m.state == .Planning { if w.playbooks.find(m.playbook) is .Some(p) { s.push("\n\n${playbook_text(p)}") } }
     s
