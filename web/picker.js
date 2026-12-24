@@ -139,6 +139,18 @@
     if (e.target === part('.picker-find')) filter()
   })
   document.addEventListener('click', e => {
+    const edit = e.target.closest?.('[data-c="models.edit"], [data-c="models.add"]')
+    if (edit) {
+      const dialog = document.getElementById('own-model'), form = dialog.querySelector('form')
+      const key = edit.dataset.key || '', slash = key.indexOf('/')
+      form.reset()
+      form.elements.was.value = key
+      if (key) form.elements.provider.value = key.slice(0, slash)
+      form.elements.namedItem('id').value = key.slice(slash + 1)
+      form.elements.namedItem('name').value = edit.dataset.name || ''
+      dialog.ariaLabel = dialog.querySelector('h2').textContent = key ? `Change ${key.slice(slash + 1)}` : 'Add a model'
+      form.querySelector('.wrong').textContent = ''
+    }
     if (e.target.closest?.('[data-c="limit.dismiss"]')) document.getElementById('limit-snapshot')?.remove()
     const b = e.target.closest?.('button[data-c^="picker."]')
     if (!b || !box()?.contains(b)) return

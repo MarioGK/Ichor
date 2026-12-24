@@ -96,22 +96,18 @@ pub fn World.draw_model_settings(w: World, mut h: http.HtmlBuf, q: Req) needs { 
     kit.button(mut h, "models.refresh", "Look now", "reload", .Plain, .Post("/settings/models/refresh"))
     kit.button(mut h, "models.add", "Add a model", "plus", .Plain, .Show("own-model"))
     kit.end(mut h)
-    w.draw_own_form(mut h, q.workspace, OwnModel {}, "own-model")
-}
-
-/// The form for an own model, new or old. Its options can come from a model that is known.
-pub fn World.draw_own_form(w: World, mut h: http.HtmlBuf, workspace: str, m: OwnModel, id: str) {
-    kit.dialog(mut h, id, if m.id.is_empty() { "Add a model" } else { "Change ${m.id}" })
+    // Keep one editor outside the live list so a provider refresh cannot close it.
+    kit.dialog(mut h, "own-model", "Add a model")
     kit.form_open(mut h, "own-model", "/settings/models/own")
-    hidden(mut h, "was", if m.id.is_empty() { "" } else { "${m.provider}/${m.id}" })
+    hidden(mut h, "was", "")
     menu_field(mut h, "Provider")
     let providers: Vec<(str, str)> = []
     // Antigravity only takes what its account lists.
-    for p in w.shown_providers(workspace) { if p != .Antigravity { providers.push((name_of(p), title_of(p))) } }
-    select(mut h, "own-model.provider", "provider", "Provider", providers, m.provider)
+    for p in w.shown_providers(q.workspace) { if p != .Antigravity { providers.push((name_of(p), title_of(p))) } }
+    select(mut h, "own-model.provider", "provider", "Provider", providers, "")
     kit.close(mut h, "label")
-    kit.input(mut h, "own-model", kit.Field { name: "id", label: "Id", value: m.id.clone(), required: true, hint: "Exactly as the provider names it, at most $MODEL_ID_MAX characters" })
-    kit.input(mut h, "own-model", kit.Field { name: "name", label: "Name", value: m.name.clone(), hint: "Empty shows the id" })
+    kit.input(mut h, "own-model", kit.Field { name: "id", label: "Id", value: "", required: true, hint: "Exactly as the provider names it, at most $MODEL_ID_MAX characters" })
+    kit.input(mut h, "own-model", kit.Field { name: "name", label: "Name", value: "", hint: "Empty shows the id" })
     kit.form_end(mut h, "own-model", "Save model")
     kit.end(mut h)
 }

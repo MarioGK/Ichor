@@ -118,7 +118,7 @@ priv fn texts_voice(mut b: Browser, w: World, first: str) needs { Drive } fails 
     b.see("/clean-dictation", "#suggest")?
     b.press("Enter")?
     b.patience_ms = 90_000
-    let cleaned = try b.wait_for("the draft has punctuation", "/^The ship is ready to sail[.!]$/.test(document.querySelector('#composer [name=text]').value.trim()) && location.pathname === '/'")
+    let cleaned = try b.wait_for("the draft has punctuation", "/^The ship is ready to sail[.!]$/.test(document.querySelector('#composer [name=text]').value.trim()) && location.href === ${quoted(first)} && !document.querySelector('#turns').innerText.includes('ready to sail')")
     b.patience_ms = usual
     cleaned?
     b.fill("composer.text", "")?

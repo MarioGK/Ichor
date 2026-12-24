@@ -435,7 +435,6 @@ priv fn World.draw_models_of(w: World, workspace: str, p: wire.Provider) -> http
         kit.button(mut h, "models.only", if p == first.0 && !first.1.is_empty() { "Only the god’s model" } else { "Only the first" }, "", .Ghost, .Post(model_url("only", word)))
         kit.end(mut h)
         for m in rows { draw_model(mut h, m, m.provider == first.0 && m.id == first.1) }
-        for m in w.own_models(workspace) { if m.provider == word { w.draw_own_form(mut h, workspace, m, "own-${sha256("${m.provider}/${m.id}")[0..12]}") } }
         kit.end(mut h)
     }
     kit.close(mut h, "section")
@@ -472,7 +471,10 @@ priv fn draw_model(mut h: http.HtmlBuf, m: ModelRow, is_default: bool) {
     kit.button(mut h, "models.down", "Move down", "down", .Icon, .Post(model_url("down", m.key)))
     kit.close(mut h, "span")
     if m.own {
-        kit.button(mut h, "models.edit", "Change ${m.name}", "edit", .Icon, .Show("own-${sha256(m.key)[0..12]}"))
+        let label = "Change ${m.name}"
+        kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon"), ("data-c", "models.edit"), ("title", label.clone()), ("aria-label", label), ("popovertarget", "own-model"), ("data-key", m.key.clone()), ("data-name", if m.name == m.id { "" } else { m.name.clone() })])
+        kit.icon(mut h, "edit")
+        kit.close(mut h, "button")
         kit.button(mut h, "models.remove", "Remove ${m.name}", "trash", .Icon, .Sure { url: model_url("disown", m.key), question: "Remove ${m.name}?" })
     }
     if is_default { kit.badge(mut h, .Good, "Workspace god") }
