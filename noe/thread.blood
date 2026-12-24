@@ -102,7 +102,7 @@ priv fn git(folder: str, args: Vec<str>) -> str needs { std.sys.Process } {
     c.args = ["-C", folder.clone()]
     for a in args { c.args.push(a.clone()) }
     c.stderr = .Null
-    let out = std.sys.run_bytes(c, 100_000) catch { _ => return "" }
+    let out = std.sys.run_bytes(c, 100_000) catch { std.sys.IoError { .. } => return "" }
     if out.status is .Code(0) { std.text.from_utf8_lossy(out.stdout.view_of()).trim().clone() } else { "" }
 }
 

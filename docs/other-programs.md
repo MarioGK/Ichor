@@ -20,7 +20,7 @@ Settings, Other apps shows the address and the steps for each app. A sign-in las
 
 An app below full access changes things through the named operations. `/mcp?tools=short` offers `search_tool`, `explain_tool` and `execute_tool`. Each search page contains up to 15 tools. Forge operations require the Noe `thread` id for the project. Use `review_thread` to identify a conversation on the pull request itself.
 
-**Events** use the extension `io.modelcontextprotocol/events`: `events/list`, `events/poll`, `events/stream` and `events/subscribe`. A webhook needs a public address with https, gets signed messages (Standard Webhooks), and has a lease of an hour at most. The last 1000 events are kept in memory. A feature tells one with `World.milestone`.
+**Events** use the extension `io.modelcontextprotocol/events`: `events/list`, `events/poll`, `events/stream` and `events/subscribe`. A webhook needs a public address with HTTPS, receives signed messages (Standard Webhooks), and has a lease of at most one hour. The last 1,000 events are kept in memory. Features publish these events with `World.outside_milestone`.
 
 ## JSON
 

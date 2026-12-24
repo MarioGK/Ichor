@@ -44,7 +44,7 @@ pub fn keep_login(l: Login) needs { std.sys.Env, std.sys.Fs, std.sys.Process } f
         std.sys.Fs.make_dir_all(std.path.parent(folder) ?? ".")?
         if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir_mode(folder, 448)? }
         let part = "$folder/login.part"
-        let _ = try std.sys.Fs.remove(part)
+        if std.sys.Fs.exists(part)? { std.sys.Fs.remove(part)? }
         std.sys.write_text(part, "")?
         private_file(part)?
         std.sys.write_text(part, std.json.encode(l))?
@@ -55,7 +55,9 @@ pub fn keep_login(l: Login) needs { std.sys.Env, std.sys.Fs, std.sys.Process } f
     }
 }
 
-pub fn forget_login() needs { std.sys.Env, std.sys.Fs } { let _ = try std.sys.Fs.remove(login_file()) }
+pub fn forget_login() needs { std.sys.Env, std.sys.Fs } fails { Trouble } {
+    std.sys.Fs.remove(login_file()) catch { std.sys.IoError { kind, .. } => if !(kind is .NotFound) { fail trouble("Cannot remove the saved sign-in: $kind") } }
+}
 
 priv fn private_file(path: str) needs { std.sys.Process } fails { Trouble } {
     let c = std.sys.command("chmod")
@@ -98,12 +100,13 @@ pub fn send(l: Login, method: str, path: str, body: str, seconds: u64 = 60, kind
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .Null
     let child = std.sys.spawn_io(c, options) catch { _ => fail trouble("The program curl is missing. noe needs it to reach ${l.address}.") }
-    let _ = try child.write_all(std.bytes.of_str(set).view_of())
+    let sent = try child.write_all(std.bytes.of_str(set).view_of())
     child.close_stdin()
+    if sent.is_err() { std.sys.IoChild.abort(move child); fail trouble("Could not send the request to curl.") }
     let came = std.bytes.Bytes.new()
     loop {
         // Curl ends by itself after `max-time`, so this only bridges the quiet.
-        let got = child.read_stdout_within(mut came, 1_000_000_000) catch { std.sys.IoError { kind, .. } => if kind is .TimedOut { continue } else { 0 } }
+        let got = child.read_stdout_within(mut came, 1_000_000_000) catch { std.sys.IoError { kind: problem, .. } => if problem is .TimedOut { continue } else { 0 } }
         if got == 0 { break }
         continue
     }

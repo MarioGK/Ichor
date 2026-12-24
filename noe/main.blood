@@ -173,7 +173,7 @@ pub fn say(text: str) -> u8 needs { std.sys.Stdio } fails { Trouble } {
 pub fn read_input() -> str needs { std.sys.Stdio } fails { Trouble } {
     let b = std.bytes.Bytes.new()
     loop {
-        let got = std.sys.Stdio.read_in(mut b) catch { _ => 0 }
+        let got = std.sys.Stdio.read_in(mut b) catch { _ => fail trouble("Could not read the complete input.") }
         if got == 0 { break }
         continue
     }
@@ -233,8 +233,11 @@ priv fn ask_browser(l: Login) -> str needs { std.sys.Host } fails { Trouble } {
 priv fn logout(json: bool) -> u8 needs { std.sys.Host } fails { Trouble } {
     let l = known_login()
     // The token must not live on when nobody has it any more.
-    if !l.token.is_empty() { let _ = try send(l, "POST", "/auth/logout", "") }
-    forget_login()
+    if !l.token.is_empty() {
+        let answer = send(l, "POST", "/auth/logout", "")?
+        if answer.status != 200 && answer.status != 401 { fail trouble("Could not end this session. Revoke it in Settings, Devices.") }
+    }
+    forget_login()?
     say(if json { "{\"signed_out\":true}" } else { "Signed out." })?
 }
 

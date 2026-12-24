@@ -155,8 +155,9 @@ priv fn done(body: str, json: bool, text: str) -> u8 needs { std.sys.Stdio } fai
 /// The id of a thing by its name or its id, from a list.
 priv fn find(l: Login, op: str, name: str, what: str) -> std.json.Value needs { std.sys.Process } fails { Trouble } {
     let body = run(l, op, "")?
+    let wanted = std.text.ascii_lower_str(name)
     match std.json.Value.parse(body) ?? .Null {
-        .List { items } => { for i in 0..items.len() { if text_of(items[i], "id") == name || std.text.ascii_lower_str(text_of(items[i], "name")) == std.text.ascii_lower_str(name.clone()) { return items[i].clone() } } }
+        .List { items } => { for i in 0..items.len() { if text_of(items[i], "id") == name || std.text.ascii_lower_str(text_of(items[i], "name")) == wanted { return items[i].clone() } } }
         _ => {}
     }
     fail trouble("There is no $what $name.")

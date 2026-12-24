@@ -66,7 +66,7 @@ priv fn choose(list: Vec<(str, str, str, str)>) -> (str, str, str, str) needs { 
     for i in 0..list.len() { lines.push("  [${i + 1}] ${list[i].2}") }
     std.sys.Stdio.eprintln("Look into it with:\n${std.text.join(lines, "\n")}\nNumber:")
     let b = std.bytes.Bytes.new()
-    let _ = std.sys.Stdio.read_in(mut b) catch { _ => 0 }
+    let _ = std.sys.Stdio.read_in(mut b) catch { _ => fail trouble("Could not read the agent choice.") }
     let text = std.text.from_utf8_lossy(b.view_of()).trim()
     for i in 0..list.len() { if text == "${i + 1}" || text == list[i].0 { return list[i].clone() } }
     fail trouble("Choose one with --agent claude, codex or antigravity.")
