@@ -36,7 +36,7 @@
 .widget-text.style-metric { font-size: 28px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 
 .widget-card .tone-secondary { color: var(--muted); }
-.widget-card .tone-accent { color: var(--blue); }
+.widget-card .tone-accent { color: var(--accent); }
 .widget-card .tone-success { color: var(--good); }
 .widget-card .tone-warning { color: var(--ask); }
 .widget-card .tone-danger { color: var(--bad); }
@@ -53,7 +53,7 @@
 .widget-gauge-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--accent, var(--blue));
+  background: var(--accent);
   transition: width 160ms ease;
 }
 .widget-gauge.tone-success .widget-gauge-fill { background: var(--good); }
@@ -161,7 +161,7 @@ body.widget-page {
   align-items: center;
   overflow-y: auto;
   height: 100dvh;
-  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   background: var(--bg);
 }
 .widget-stage {
@@ -199,7 +199,7 @@ details.welcome-agent {
   background: var(--raised);
 }
 details.welcome-agent.focused {
-  border-color: var(--accent, var(--blue));
+  border-color: var(--accent);
 }
 details.welcome-agent > summary {
   list-style: none;

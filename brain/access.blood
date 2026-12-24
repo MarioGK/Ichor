@@ -491,6 +491,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         // Reading.
         rule("GET /", "threads.read")
         rule("GET /welcome", "threads.read")
+        rule("POST /welcome/workspace", "people.write", "Made a workspace")
         rule("POST /welcome/setup/*", "servers.manage", "Set up an agent from Welcome")
         rule("POST /welcome/setup-all", "servers.manage", "Queued setup for agents")
         rule("POST /welcome/cancel/*", "servers.manage", "Cancelled agent setup")
@@ -887,8 +888,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /guest/*/attach", "threads.read")
         // Phone, sharing and deep links.
         rule("GET /settings/phone", OWN)
-        rule("POST /settings/phone/desktop|feel|nav|swipes|tab-reset", OWN)
-        rule("POST /settings/phone/tab-down|tab-up|tab-toggle/*", OWN)
+        rule("POST /settings/phone/desktop|feel", OWN)
         rule("GET /settings/widgets", "threads.read")
         rule("POST /settings/widgets/toggle", "settings.write", "Changed widget tools")
         rule("POST /settings/widgets/*/delete", "threads.write", "Deleted a widget")
@@ -901,7 +901,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /share/*", "threads.write")
         rule("GET /share/*/file/*", "threads.write")
         rule("POST /share", "threads.write")
-        rule("POST /share/send|cancel", "threads.write")
+        rule("POST /share/draft|cancel", "threads.write")
+        rule("POST /share/used|cancel/*", "threads.write")
         rule("POST /phone/refresh", OWN)
 
         rule("POST /settings/source/token", "accounts.manage", "Signed in to GitHub")

@@ -26,6 +26,27 @@ pub struct SharedDraft {
     pub created: u64 = 0,
 }
 
+/// A cancelled share target may never return. Drop its files even if nobody shares again.
+pub fn World.forget_shares(mut w: World) needs { std.sys.Clock } {
+    let at = now()
+    let old: Vec<str> = []
+    w.shared_drafts.for_each({ k, v => if v.created + SHARE_TTL_MS <= at { old.push(k.clone()) } })
+    for k in old { let _ = w.shared_drafts.remove(k) }
+}
+
+priv fn World.remember_share(mut w: World, move draft: SharedDraft) needs { std.sys.Clock } {
+    if w.shared_drafts.len() >= 50 {
+        w.forget_shares()
+        if w.shared_drafts.len() >= 50 {
+            let oldest = ""
+            let at = std.u64.MAX
+            w.shared_drafts.for_each({ k, v => if v.created < at { at = v.created; oldest = k.clone() } })
+            let _ = w.shared_drafts.remove(oldest)
+        }
+    }
+    w.shared_drafts.insert(draft.id.clone(), move draft)
+}
+
 /// Parses a `POST /share` (multipart/form-data or application/x-www-form-urlencoded), stores the draft in memory,
 /// and redirects (303) to `/share/<id>`.
 pub fn share_post(world: std.sync.Shared<std.sync.Mutex<World>>, req: http.Request, q: Req) -> http.Response needs { Change } {
@@ -41,12 +62,7 @@ pub fn share_post(world: std.sync.Shared<std.sync.Mutex<World>>, req: http.Reque
     }
     let id = draft.id.clone()
     world.with_mutex { mut w =>
-        let cutoff = if now() > SHARE_TTL_MS { now() - SHARE_TTL_MS } else { 0 }
-        let old: Vec<str> = []
-        w.shared_drafts.for_each({ k, v => if v.created < cutoff { old.push(k.clone()) } })
-        for k in old { let _ = w.shared_drafts.remove(k) }
-        if w.shared_drafts.len() >= 50 { w.shared_drafts.clear() }
-        w.shared_drafts.insert(id.clone(), move draft)
+        w.remember_share(move draft)
     }
     http.Response.empty(303).with_header("Location", "/share/$id")
 }
@@ -66,6 +82,7 @@ pub fn share_file_response(world: std.sync.Shared<std.sync.Mutex<World>>, q: Req
         .with_content_type(if f.mime.is_empty() { "application/octet-stream" } else { f.mime })
         .with_header("Content-Disposition", "attachment; filename=\"${clean_share_name(f.name)}\"")
         .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Cache-Control", "private, no-store")
 }
 
 priv fn clean_share_url(raw: str) -> str {
@@ -315,7 +332,7 @@ pub fn World.share_act(mut w: World, q: Req) -> Reply needs { Change } {
             draft.target = target.clone()
             draft.workspace = ws
             let id = draft.id.clone()
-            w.shared_drafts.insert(id.clone(), move draft)
+            w.remember_share(move draft)
             .Go("/t/$target?shared=$id")
         }
         _ => .Missing

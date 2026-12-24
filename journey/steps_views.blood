@@ -905,8 +905,18 @@ pub fn import_project_sessions(mut b: Browser, w: World) needs { Drive } fails {
     }
     // Pass 2: already-imported sessions are skipped and broken file is still counted.
     b.click_for("import.run", .Text("Imported 0 conversation(s) (3 skipped, 1 broken)"))?
-    b.proves("t3.onboarding.import-projects")
     b.proves("t3.threads.import.conversations")
+    b.step("Import at most 100 new conversations per repository and continue from the next one")?
+    for n in 1..=101 {
+        let meta = "{\"type\":\"session_meta\",\"payload\":{\"id\":\"notes-$n\",\"cwd\":\"$alpha_repo\",\"title\":\"Note $n\"}}"
+        let note = "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Check entry $n.\"}]}}"
+        w.write("cli-home/.codex/sessions/2026/note-$n.jsonl", "$meta\n$note\n")?
+    }
+    b.click_for("import.run", .Text("Imported 100 conversation(s) (3 skipped, 1 broken). 1 remaining"))?
+    b.click_for("import.run", .Text("Imported 1 conversation(s) (103 skipped, 1 broken)"))?
+    b.click_for("import.run", .Text("Imported 0 conversation(s) (104 skipped, 1 broken)"))?
+    b.proves("t3.onboarding.import-projects")
+    b.step("Open the imported repository and find its conversations")?
     b.open("${w.origin}/p")?
     b.pick("project.open", "alpha-app", .Page("/p/pr_"))?
     for title in ["Fix login cookies", "Refactor router", "Add health check"] { b.see(title, "#main")? }

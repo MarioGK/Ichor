@@ -13,11 +13,8 @@ pub fn notify_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 
     // What is left without a model of its own takes this one, once the servers go on.
     b.step("Choose the cheap model before anything runs")?
-    let cheap = try w.model(.Claude)
-    if cheap is .Ok(model) {
-        wait_long(mut b, "both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")?
-        workspace_model(mut b, w, "claude/$model")?
-    }
+    let model = phone_pick_model(w)
+    if !model.is_empty() { quest_model_only(mut b, w, model)? }
     b.end_feature(.Ok(()))
 
     b.feature("Choices for notifications")
@@ -55,7 +52,6 @@ priv fn choice_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/notifications")?
     for (control, value) in wanted { has_value(mut b, control, value)? }
     b.proves("t3.notify.only-when-needed")
-    b.proves("old.notify.live-title")
 
     b.step("Choose something else for work without a bot")?
     b.pick("notify.bot", "Other work", .Page("for=none"))?
@@ -182,7 +178,8 @@ priv fn push_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 /// An answer and a question arrive while the person is on another page.
 priv fn answer_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Two threads work while nobody looks at them")?
-    let model = "claude/${w.model(.Claude)?}"
+    let model = phone_pick_model(w)
+    if model.is_empty() { fail Fault.Missing("No approved model is signed in for notification checks") }
     b.open("${w.origin}/m")?
     if b.sees("Clean the lighthouse", "missions.open")? && !b.sees("Given up", "missions.open")? { fail Fault.Wrong("The mission by hand still goes on, so the servers stay paused") }
     release_servers(mut b)?
@@ -190,39 +187,37 @@ priv fn answer_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         "Reply only with the word lantern. Use no tools."
         "Call the tool ask_user of the server ichor once, with the question `Which lamp is out?`. Then end your turn.",
     ]
-    for text in threads {
-        let _ = w.start_thread("-", text, model)?
-    }
+    for text in threads { let _ = w.start_thread("-", text, model)? }
     b.open("${w.origin}/activity")?
     wait_long(mut b, "the answer and the question", "['lantern', 'Which lamp is out?'].every(t => [...document.querySelectorAll('.activity-row.fresh .activity-text')].some(e => e.innerText.includes(t)))")?
 
     b.step("The mark, the title and the icon of the tab say so")?
     b.see("2 new", "#activity")?
-    b.wait_for("the title counts the finished thread", "document.title.startsWith('(1) ')")?
+    b.wait_for("the title counts only the pending question", "document.title.startsWith('(1) ')")?
     b.wait_for("the icon has a dot", "document.querySelector('link[rel=\"icon\"]').href.startsWith('data:image/svg+xml')")?
     b.look("activity-new")?
-    b.proves("t3.notify.badge")
-    b.proves("old.notify.badge")
+    b.proves("old.notify.live-title")
 
     b.step("What somebody opened is no longer new")?
-    b.pick("activity.open", "Reply only with the word", .Page("/t/th_"))?
-    b.wait_for("the title counts nothing", "!/^\\(\\d/.test(document.title)")?
+    b.pick("activity.open", "Which lamp is out?", .Page("/t/th_"))?
+    b.wait_for("reading a question leaves it on the badge", "document.title.startsWith('(1) ')")?
+    b.fill("asks.text", "The north lamp. Reply only with OK.")?
+    b.click_for("asks.send", .Sends("/answer"))?
+    b.wait_for("the title clears after the answer", "!/^\\(\\d/.test(document.title)")?
     b.wait_for("the icon is the usual one", "document.querySelector('link[rel=\"icon\"]').href.endsWith('/web/icon.svg')")?
-    b.proves("t3.notify.foreground")
-    b.go("/activity")?
+    b.open("${w.origin}/activity")?
     b.see("1 new", "#activity")?
     b.click_for("activity.read", .Gone("1 new"))?
     b.wait_for("nothing is new", "!document.querySelector('.activity-row.fresh, #activity-mark .num')")?
 
-    b.step("A bot has its own choices and its own link in the feed")?
-    let _ = b.call_god(w, "Keeper", "Looks after the lighthouse.", model)?
-    let keeper = w.god_page("Keeper")?
+    b.step("Workspace questions have their own notification settings")?
+    let keeper = b.call_god(w, "Keeper", "Looks after the lighthouse.", model)?
     b.fill("composer.text", "Ask me one question using ask_user: Which beacon? Offer north and south. End your turn after the question.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.open("${w.origin}/settings/notifications")?
     b.pick("notify.bot", "Keeper", .Page("for=bo_"))?
     b.choose("notify.question", "off")?
     b.open("${w.origin}/activity")?
-    wait_long(mut b, "the question of the bot", "[...document.querySelectorAll('.activity-text')].some(e => e.innerText.includes('Which beacon?'))")?
-    b.pick("activity.bot", "Keeper", .Page(keeper))?
+    wait_long(mut b, "the workspace question", "[...document.querySelectorAll('.activity-text')].some(e => e.innerText.includes('Which beacon?'))")?
+    b.pick("activity.open", "Which beacon?", .Page(keeper))?
 }

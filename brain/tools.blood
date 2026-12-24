@@ -207,6 +207,8 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
                 board.push(ModelRules.entry())
                 board.push(LibraryTool.entry())
                 if w.quest_request(by) is .Some(i) && i.author == .Bot && i.way == "bot-command" { board.push(StartMission.entry()) }
+                board.push(AskUser.entry())
+                board.append_move(w.widget_tools(by))
                 mcp_short_list(w.allowed_tools(by, board))
             }
         } else if w.wants_few(by.thread.workspace) { few_tools() } else { mcp_short_list(w.tools_for(by)) }

@@ -377,7 +377,7 @@ priv fn choices_form(mut h: http.HtmlBuf, p: NotifyPrefs, bot: str) {
     kit.close(mut h, "form")
 }
 
-priv fn when_label(n: NotifyWhen) -> str { match n { .On => "On", .Off => "Off", .Away => "Only while Ichor is not open" } }
+priv fn when_label(n: NotifyWhen) -> str { match n { .On => "On", .Off => "Off", .Away => "When away" } }
 
 priv fn choice_row(mut h: http.HtmlBuf, name: str, label: str, options: Vec<(str, str)>, chosen: str) {
     kit.open(mut h, "label", [("class", "line")])

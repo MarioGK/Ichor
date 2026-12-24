@@ -54,8 +54,22 @@ priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fai
     b.see("Welcome to Ichor")?
 
     // Stop both agents and restart brain so zero servers are online -> empty-machine state appears on Home and Welcome!
+    b.open("about:blank")?
     w.stop_agents()?
     w.restart_brain()?
+    let empty = try phone_empty_steps(mut b, w)
+    w.start_agents_again()?
+    if empty is .Err(f) { fail f.clone() }
+    open_settings(mut b, "servers", "/settings/servers")?
+    wait_long(mut b, "both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    wait_long(mut b, "agents reported offers", "document.querySelectorAll('#fleet .offer').length > 0")?
+    b.open("${w.origin}/welcome")?
+    b.wait_for("empty-machine card gone once connected", "!(document.getElementById('empty-machine')?.innerText || '').trim()")?
+    b.proves("t3.onboarding.add-machine-empty")
+    phone_welcome_steps(mut b, w)?
+}
+
+priv fn phone_empty_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/")?
     b.see("Your agents run on your computer", "#empty-machine")?
     b.see("Waiting for a computer to connect", "#empty-machine")?
@@ -68,15 +82,9 @@ priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fai
     b.see("Your agents run on your computer", "#empty-machine")?
     b.wait_for("Start disabled with no ready agent", "document.querySelector('[data-c=\"welcome.start\"]')?.disabled === true")?
 
-    // Start agents again and wait for both to connect and report offers -> empty-machine card disappears!
-    w.start_agents_again()?
-    open_settings(mut b, "servers", "/settings/servers")?
-    b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
-    wait_long(mut b, "agents reported offers", "document.querySelectorAll('#fleet .offer').length > 0")?
-    b.open("${w.origin}/welcome")?
-    b.wait_for("empty-machine card gone once connected", "!(document.getElementById('empty-machine')?.innerText || '').trim()")?
-    b.proves("t3.onboarding.add-machine-empty")
+}
 
+priv fn phone_welcome_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Show one provider at a time and pair the phone")?
     b.see("Installer: @anthropic-ai/claude-code")?
     b.click("welcome.agent-toggle")?
@@ -138,21 +146,20 @@ priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fai
 }
 
 priv fn phone_workspace(mut b: Browser, mut w: World) -> str needs { Drive } fails { Fault } {
-    b.step("Open the welcome guide on an empty phone, then start a workspace chat")?
+    b.step("Start a workspace chat from the phone menu")?
     b.size(390, 844)?
     b.open("${w.origin}/")?
-    b.click_for("phone.setup", .Page("/welcome"))?
+    b.click_for("side.new-workspace", .Page("/settings/workspaces?new=1"))?
+    b.fill("workspace-new.name", "Harbour")?
+    b.click_for("workspace-new.save", .Page("/t/th_"))?
+    let first_thread = b.read("location.pathname")?
     b.size(1280, 800)?
     b.open("${w.origin}/settings/servers")?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     let model = phone_pick_model(w)
     if model.is_empty() { fail Fault.Missing("No approved bot model is signed in") }
     quest_model_only(mut b, w, model)?
-    b.open("${w.origin}/welcome")?
-    b.fill("welcome.ws-name", "Harbour")?
-    b.click_for("welcome.ws-create", .Text("Open workspace chat"))?
-    b.click_for("welcome.open-chat", .Page("/t/th_"))?
-    let first_thread = b.read("location.pathname")?
+    b.open("${w.origin}$first_thread")?
     fleet_model(mut b, model)?
     hold_servers(mut b)?
     first_thread
@@ -187,11 +194,11 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
     let _ = b.call("Emulation.setTouchEmulationEnabled", "{\"enabled\":true,\"maxTouchPoints\":5}")?
     b.wait_for("workspace list fills the phone", "document.querySelector('#side').getBoundingClientRect().width >= 389 && !document.querySelector('#main').checkVisibility()")?
     b.look("phone-workspaces")?
-    b.click_for("phone.workspace", .Page(first_thread.clone()))?
+    b.pick("side.workspace", "Harbour", .Page(first_thread.clone()))?
     b.wait_for("one chat, no tab bar", "!!document.querySelector('#composer') && !document.getElementById('phone-tabs')")?
     b.look("phone-chat")?
     b.click_for("side.open", .Page("/"))?
-    b.click_for("phone.workspace", .Page(first_thread.clone()))?
+    b.pick("side.workspace", "Harbour", .Page(first_thread.clone()))?
     touch_swipe(mut b, "document.querySelector('#scroll')", 155, 0)?
     b.wait_for("edge swipe returns to workspaces", "location.pathname === '/' && document.querySelector('#side').getBoundingClientRect().left === 0")?
     b.proves("t3.mobile.app")
@@ -224,7 +231,9 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
     b.look("phone-share")?
     b.click("share.retry")?
     b.see("8 files ready.", "#toasts")?
-    b.choose("share.workspace", "first")?
+    let workspace = b.read("[...document.querySelectorAll('[data-c=\"share.workspace\"] option')].find(o => o.textContent === 'Harbour')?.value || ''")?
+    if workspace.is_empty() { fail Fault.Wrong("The new workspace is missing from the sharing destinations") }
+    b.choose("share.workspace", workspace)?
     b.click_for("share.draft", .Page(first_thread.clone()))?
     b.wait_for("shared picture, files, text and URL remain unsent in this workspace", "document.querySelectorAll('#images .chip').length === 8 && document.querySelector('#composer [name=text]').value.includes('Check this lighthouse report') && document.querySelector('#composer [name=text]').value.includes('https://example.com/lighthouse') && !document.querySelector('#turns').innerText.includes('lighthouse report')")?
     b.look("phone-draft")?
@@ -520,6 +529,8 @@ priv fn phone_settings(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) needs { Drive } fails { Fault } {
     b.step("Attach a picture to the workspace chat and open menus at 390 pixels")?
     let shot = b.shot("camera-sample")?
+    b.size(1280, 800)?
+    workspace_model(mut b, w, phone_pick_model(w))?
     b.size(390, 844)?
     b.open("${w.origin}$chat")?
     b.wait_for("camera input uses rear capture", "document.querySelector('#camera-attach')?.getAttribute('capture') === 'environment' && document.querySelector('#camera-attach')?.getAttribute('accept') === 'image/*'")?
@@ -528,7 +539,6 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
     b.proves("t3.mobile.camera")
 
     b.fill("composer.text", "See the [harbour guide](https://example.com/harbour) for mooring rules")?
-    fleet_model(mut b, phone_pick_model(w))?
     b.click_for("composer.send", .Sends("/say"))?
     let second_thread = b.read("location.pathname")?
 
@@ -704,7 +714,8 @@ priv fn phone_widgets_steps(mut b: Browser, mut w: World, chat: str) needs { Dri
     // Open Settings -> Widgets and enable the preview feature.
     open_settings(mut b, "widgets", "/settings/widgets")?
     b.see("No custom widgets yet")?
-    b.click_for("widget.running", .Page("/w/running-first"))?
+    let workspace = b.read("document.body.dataset.workspace")?
+    b.click_for("widget.running", .Page("/w/running-$workspace"))?
     b.see("0 running", ".widget-card")?
     b.wait_for("home screen address opens with its own manifest", "fetch(document.querySelector('link[rel=manifest]').href).then(r => r.json()).then(m => m.id === location.pathname && m.start_url === location.pathname)")?
     b.look("phone-running")?
@@ -721,8 +732,6 @@ priv fn phone_widgets_steps(mut b: Browser, mut w: World, chat: str) needs { Dri
     b.fill("routines.instructions", "Call t3_widget_list to find the widget titled Morning Brief, then call t3_widget_set with its exact id, title 'Morning Brief', and one text element with type 'text', text 'Refreshed at 08:00', style 'body'. Reply done.")?
     if b.value("routines.repeat")? != "custom" { b.choose("routines.repeat", "custom")? }
     b.fill("routines.schedule", "0 8 * * *")?
-    if b.value("routines.model")? != model { b.choose("routines.model", model)? }
-    has_value(mut b, "routines.model", model)?
     b.click_for("routines.save", .Page("/routines/ro_"))?
     let routine_id = b.read("location.pathname.split('/')[2]")?
 

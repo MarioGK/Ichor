@@ -233,7 +233,7 @@ priv fn World.touch_activity(mut w: World, a: Activity) {
 }
 
 pub fn World.activity_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
-    let bots: Vec<(str, str)> = [("", "All Gods"), ("none", "No God")]
+    let bots: Vec<(str, str)> = [("", "All Gods"), ("none", "Other work")]
     for b in w.bots.rows.values() { if b.workspace == q.workspace { bots.push((b.id.clone(), b.name.clone())) } }
     let kinds: Vec<(str, str)> = [("", "Everything")]
     for k in ACTIVITY_KINDS { kinds.push((k.word(), k.label())) }

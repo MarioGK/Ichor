@@ -69,7 +69,7 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.keep_bots()
     w.tick_accounts()
     w.tick_limits()
-    if now() / 1000 % 60 == 0 { w.forget_dictation(); w.forget_openrouter(); w.tick_menu() }
+    if now() / 1000 % 60 == 0 { w.forget_dictation(); w.forget_openrouter(); w.tick_menu(); w.forget_shares() }
     w.tick_prices()
     w.tick_outside()
     w.watch_threads()
