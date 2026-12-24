@@ -166,6 +166,12 @@ For everybody else there is one text in the settings of the workspace, "Which mo
 code. Opus for orchestration." The god and the leaders follow it, and the card says which model works. The owner can also just tell the god, and the god
 changes the text itself and says what it changed. An empty text means the god decides.
 
+**Allowed models per tier.** For each tier (god, leaders, party members, judges, helpers) the owner chooses which models are allowed and up to which level, "all" at the
+start. The text above chooses only among them. What is not allowed is refused with a sentence that says where to change it, never replaced silently.
+
+**When a model fails** there is one switch: "Ask me" (the start) or "Automatic". Automatic goes on with the next allowed model of that tier that is signed in and has room,
+and says so in the message and on the card. "Ask me" shows a button for each allowed model and one to wait until the first one is back. The god can never widen either.
+
 ## Sending anything to the god
 
 Pictures, sound, video and files go into the chat as easily as in a good messenger, on a computer and on a phone:
