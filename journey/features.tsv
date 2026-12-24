@@ -838,7 +838,7 @@ t3.forges.tokens	proven	Tokens for each host	Tokens for several host names, kept
 t3.frontend.custom	proven	Use an own build of the interface	Choose a folder with a build or the address of a development server after a warning; the window loads it with the same connections and sign-in; remembered on this device.
 t3.frontend.live-edits	proven	See an agent's interface changes live	With a Vite server edits appear without reload; a build folder reloads the window; identity of the server is checked by a fingerprint.
 t3.frontend.restore	proven	Return to the bundled interface	Menu, palette, error page and crash page offer Use bundled frontend; also used when the source is gone at start.
-t3.generate.branch	open	Branch names	A worktree gets a branch named after the task, with fixed, meaningful or own rules.
+t3.generate.branch	proven	Branch names	A worktree gets a branch named after the task, with fixed, meaningful or own rules.
 t3.generate.commit	proven	Commit messages	The message of a commit is written from the changes, by the rules of the repository or own instructions.
 t3.generate.model	proven	Choose the model for small texts	One setting for titles, branch names and other generated text; source control and voice can have their own.
 t3.generate.providers	proven	Text generators by API	OpenAI, Anthropic, OpenRouter or any compatible address with a key, with Test and Show models. When one is removed the default takes over.
@@ -1546,7 +1546,7 @@ t3.terminal.shell	proven	Choose the shell	T3CODE_TERMINAL_SHELL names another pr
 t3.terminal.split	proven	Split terminals	Side by side (mod+d) or below each other (mod+shift+d).
 t3.terminal.tool-env	proven	Agent output in the same place	Commands of the agent can be opened with their live output.
 t3.textgen.generators	open	Text generators with an own key	OpenAI, Anthropic, OpenRouter (also by sign-in) or any OpenAI-compatible address, with name, key and on/off; fast small texts without a coding agent. Test asks a tiny question, Show models lists and refreshes.
-t3.textgen.model	open	Choose the model for titles and texts	Text generation model with options for titles and small texts; another one for commit messages, pull requests and branch names, and one for cleaning up dictation. Can differ per project.
+t3.textgen.model	proven	Choose the model for titles and texts	Text generation model with options for titles and small texts; another one for commit messages, pull requests and branch names, and one for cleaning up dictation. Can differ per project.
 t3.textgen.style	proven	Own style for generated texts	Style of commits and pull requests: like the repository, a preset or own instructions, templates of the repository, branch names with a prefix or by instructions.
 t3.textgen.titles	proven	Titles made by a model	After the first message a model writes the title; Regenerate title does it again, with own instructions from Settings.
 t3.threads.activity.background-announce	proven	News of other threads in the app	While another thread is open, a note says when a thread finished or needs something, also for screen readers
