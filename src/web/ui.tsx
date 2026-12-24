@@ -20,9 +20,9 @@ const paths = {
 export const Icon = ({ name, size = 18 }: { name: keyof typeof paths; size?: number }) =>
   <svg className="icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name]} /></svg>
 
-export const words: Record<Quest["state"], string> = { posted: "Open for all", planning: "Party forms", asking: "Waits for your Go", working: "Under way", judging: "Trial by the Judge", pushing: "Going to main", "push?": "Ready, waits for your push", delivered: "Delivered", stopped: "Stopped", stuck: "Stuck", paused: "Paused" }
+export const words: Record<Quest["state"], string> = { posted: "Open for all", planning: "Party forms", asking: "Waits for your Go", working: "Under way", judging: "Trial by the Judge", pushing: "Going to main", "push?": "Ready, waits for your push", going: "Going live", delivered: "Delivered", stopped: "Stopped", stuck: "Stuck", paused: "Paused" }
 export const needs = (q: Quest) => q.state === "asking" || q.state === "push?" || q.state === "stuck"
-export const busy = (q: Quest) => q.state === "planning" || q.state === "working" || q.state === "judging" || q.state === "pushing"
+export const busy = (q: Quest) => q.state === "planning" || q.state === "working" || q.state === "judging" || q.state === "pushing" || q.state === "going"
 export const over = (q: Quest) => q.state === "delivered" || q.state === "stopped"
 
 /** A state has a shape as well as a color. A guest waits for the owner, not for themself. */

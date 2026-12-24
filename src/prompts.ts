@@ -1,4 +1,5 @@
 /** What the agents are told. Short on purpose: they are good models. */
+import { allowedFor } from "./models.ts"
 import type { Project, Quest, Task } from "./types.ts"
 
 const json = (shape: string) => `End your last message with one JSON block in \`\`\`json fences, exactly this shape, and nothing after it:\n${shape}`
@@ -36,20 +37,26 @@ Workspace "${x.name}" (${x.url}, main branch ${x.branch}).${part("The chat so fa
 export const godOn = (x: GodState) => `New notes, and the state now. Same rules and the same JSON block as before.
 ${state(x)}`
 
-export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string }) => `You are the Leader of quest ${q.n} of the project "${p.name}" (main branch ${p.branch}). Plan it, do not build it. Read the repository first. You yourself change and push nothing; your builders commit and push.
+export const leader = (p: Project, q: Quest, x: { brief: string; tavern: string; files: string }) => {
+  const partyModels = allowedFor(p, "party"), judgeModels = allowedFor(p, "judge")
+  const modelsText = p.routing?.trim() || partyModels.length > 1 || judgeModels.length > 1
+    ? `Party (scout, builder, tester): ${partyModels.join(", ") || "none"}\nJudge: ${judgeModels.join(", ") || "none"}\nThe owner's text about models decides which to name. Leave "model" or "judge" empty to use the usual model of that tier.`
+    : undefined
+  return `You are the Leader of quest ${q.n} of the project "${p.name}" (main branch ${p.branch}). Plan it, do not build it. Read the repository first. You yourself change and push nothing; your builders commit and push.
 
 ${x.brief}
 
 Quest: ${q.title}
 ${q.goal}
-${part("The person's own words:", bullets(q.words))}${part("New in the tavern, where the Leaders talk:", x.tavern)}${part("The owner about which model does what:", p.routing)}${part("Files sent with it:", x.files)}
+${part("The person's own words:", bullets(q.words))}${part("New in the tavern, where the Leaders talk:", x.tavern)}${part("The owner about which model does what:", p.routing)}${part("Allowed models:", modelsText)}${part("Files sent with it:", x.files)}
 Cut the quest into as few tasks as make sense, and let them run side by side where they touch different files. A small quest is one task. Each task goes to one agent on some server, in a fresh checkout: its brief must say everything it needs.
 "role": "scout" looks and reports and changes nothing, "builder" changes code, "tester" tests what others built. You need no judge: an independent one checks the whole at the end.
 "done_means": how a check shows that the task is done. "after": the numbers of the tasks whose result it needs. "files": what it will change. "hard": 1 (trivial) to 5.
 "ask": true only when a person should see the plan first: it deletes data or a feature that was not named, costs a lot, or you had to guess something important.
 "tavern": only what another Leader needs to know, usually nothing. "helped": the (tag) of each note or skill above that helped you.
 
-${json(`{"summary":"the plan in one or two sentences","hard":1,"tasks":[{"n":1,"title":"short","brief":"complete","role":"builder","done_means":"","files":[],"after":[]}],"tests":["how it is tested"],"risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`)}`
+${json(`{"summary":"the plan in one or two sentences","hard":1,"tasks":[{"n":1,"title":"short","brief":"complete","role":"builder","model":"","done_means":"","files":[],"after":[]}],"tests":["how it is tested"],"judge":"","risks":[],"assumed":[],"ask":false,"tavern":[],"helped":[]}`)}`
+}
 
 export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; before: string[]; files: string }) => `Do task ${t.n} of quest ${q.n} in the project "${p.name}" as its ${t.role ?? "builder"}. You are on the branch ${x.branch}, made from ${x.base}.
 

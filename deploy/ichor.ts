@@ -64,7 +64,7 @@ if (what === "state") {
     }
     await Bun.sleep(3_000)
   }
-} else if (["go", "push", "stop", "pause", "resume", "again", "change", "add"].includes(what)) {
+} else if (["go", "push", "stop", "pause", "resume", "again", "change", "add", "model"].includes(what)) {
   const [id, ...words] = rest
   console.log(line(await api<Quest>(`/api/quest/${id?.replace(/^q/i, "")}`, { what: what === "add" ? "say" : what, text: words.join(" ") })))
 } else if (what === "live") {
@@ -83,6 +83,7 @@ ichor quest Q                    everything about a quest, as JSON
 ichor go|push|stop|pause|resume|again Q
 ichor change Q TEXT              ask for another plan
 ichor add Q TEXT                 add something to a running quest
+ichor model Q MODEL              choose another model for a waiting quest
 ichor live COMMIT                wait until this commit runs on beta`)
   process.exit(what === "help" ? 0 : 2)
 }

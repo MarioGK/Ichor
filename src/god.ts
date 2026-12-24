@@ -3,8 +3,9 @@
  * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
  */
 import { looksSecret } from "./leaders.ts"
+import { limitHit, pick, spent } from "./models.ts"
 import * as prompts from "./prompts.ts"
-import { act, add, bring, clean, limitHit, list, patient, pick, post, spent, tellChat, tellRun, type KeptRun } from "./quests.ts"
+import { act, add, bring, clean, list, patient, post, tellChat, tellRun, type KeptRun } from "./quests.ts"
 import { allowed, place } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
