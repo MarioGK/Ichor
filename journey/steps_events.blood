@@ -556,7 +556,8 @@ priv fn event_bot_triggers(mut b: Browser,w: World) needs { Drive } fails { Faul
         b.fill("routines.instructions","Use no tools, reply only with CHECKED.")?
         b.choose("routines.repeat","never")?
         b.choose("routines.trigger",trigger)?
-        b.fill("routines.check","true")?
+        // The one for finished work starts a model, so that its run can be followed to the work.
+        if trigger != "worker" { b.fill("routines.check","true")? }
         if trigger == "idle" {
             for bad in ["0","10081"] {
                 b.fill("routines.idle",bad)?
@@ -567,29 +568,49 @@ priv fn event_bot_triggers(mut b: Browser,w: World) needs { Drive } fails { Faul
         b.click_for("routines.save",.Text("Past runs"))?
         pages.push(b.where()?)
     }
-    b.tell_god(w.god_page("Pilot")?, "Use Ichor delegate_task once with model $model, role test, wait 45, title Lighthouse and task 'Do not use tools, answer only LANTERN.' After the worker finishes reply only PIERCLEAR.")?
-    wait_long(mut b,"the bot has answered", "[...document.querySelectorAll('#turns .it .md')].some(x=>x.innerText.includes('PIERCLEAR'))")?
+    b.tell_god(w.god_page("Pilot")?, "Use no tools and reply only with the word PIERCLEAR.")?
+    wait_long(mut b,"the God has answered", "[...document.querySelectorAll('#turns .it .md')].some(x=>x.innerText.includes('PIERCLEAR'))")?
     b.open(pages[0])?
     b.see("After each answer of the God", "#routine")?
     b.see("Nothing to do, so no model started", "#routine")?
     b.proves("old.routines.after-reply")
     b.open(pages[1])?
     b.see("After delegated work", "#routine")?
-    b.see("Nothing to do, so no model started", "#routine")?
-    b.proves("old.routines.after-worker")
+    b.see("No runs yet", "#routine")?
     b.open(pages[2])?
     b.see("No runs yet", "#routine")?
     wait_long(mut b,"idle check completed", "document.querySelector('#routine').innerText.includes('Nothing to do, so no model started')")?
     b.see("1 run ·", "#routine")?
     b.see("Waiting for new activity", "#routine")?
     b.proves("old.routines.idle")
+
+    b.step("A Leader finishes work for the God, and the routine gets exactly that work")?
+    let wish = "Assign this Quest directly to a new Leader named Keeper. Use create_agent if needed and post_quest with leader Keeper. It needs no repository and no files. The result is only the word LANTERN."
+    b.tell_god(w.god_page("Pilot")?, wish)?
+    wait_long(mut b, "the Quest has its Leader", "document.querySelector('.quest-card[data-leader]:not([data-leader=\"\"])')")?
+    let quest = guild_post(w, wish)?
+    b.open(pages[1])?
+    let runs = "[...document.querySelectorAll('#routine [data-c=\"routines.thread\"]')].map(e => e.getAttribute('href'))"
+    wait_long(mut b, "a run about the thread of this Leader", "Promise.all($runs.map(url => fetch(url).then(r => r.text()).then(t => t.includes('From /t/${quest.thread}') || t.includes('/t/${quest.thread}\"') ? url : ''))).then(list => !!(window.leaderRun = list.find(Boolean)))")?
+    let run = b.read("window.leaderRun")?
+    b.open("${w.origin}$run")?
+    wait_long(mut b, "the routine looked at it", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('CHECKED'))")?
+    b.look("events-after-leader")?
+    b.proves("old.routines.after-worker")
+    b.open("${w.origin}/m/${quest.id}")?
+    b.click("mission.menu")?
+    // A fast party is done by now, and then there is nothing to give up.
+    if b.controls()?.contains("mission.stop") { b.click_and_answer("mission.stop", true, .Text("Given up"))? }
+
     b.step("Pilot can start its own routine by id")?
     let id = pages[1].replace("${w.origin}/routines/", "")
     b.tell_god(w.god_page("Pilot")?, "Use Ichor run_routine exactly once with id $id, then answer only CALLED.")?
     wait_long(mut b,"the bot started a run", "[...document.querySelectorAll('#turns .step-body pre')].some(e=>e.textContent.includes('Started /t/th_'))")?
+    let started = b.read("[...document.querySelectorAll('#turns .step-body pre')].map(e => e.textContent.match(/Started (\\/t\\/th_[0-9a-f]+)/)?.[1]).find(Boolean)")?
     b.open(pages[1])?
-    b.click_for("routines.thread", .Page("/t/th_"))?
-    b.see("CHECKED", "#turns .it .md")?
+    b.wait_for("the run that the God started is in the list", "$runs.includes(${quoted(started)})")?
+    b.open("${w.origin}$started")?
+    wait_long(mut b, "it ran", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('CHECKED'))")?
     b.proves("old.routines.run-now")
 }
 

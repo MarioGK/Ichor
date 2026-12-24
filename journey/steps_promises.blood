@@ -160,16 +160,17 @@ priv fn promise_bot(mut b: Browser, w: World, mut homes: Vec<str>) needs { Drive
     homes.push(home.clone())
     promise_file(mut b, "$home/files/BOT.md", "Keeps short notes about plants")?
 
-    b.step("Give it a picture")?
+    b.step("Its picture is the one of its workspace")?
     b.open("$home/settings")?
-    b.fill("bot-picture.mark", "abc")?
-    b.click_for("bot-picture.save", .Text("Use one emoji, or one or two letters."))?
-    b.fill("bot-picture.mark", "🌱")?
-    b.choose("bot-picture.color", "green")?
-    b.click_for("bot-picture.save", .Text("The picture is saved."))?
-    b.see("🌱", "#bot-face")?
+    b.click_for("bot.workspace", .Page("/settings/workspaces/"))?
+    b.click("picture.open")?
+    w.write("moss.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\"><circle cx=\"24\" cy=\"24\" r=\"21\" fill=\"green\"/></svg>")?
+    b.attach("picture.upload", ["${w.folder}/moss.svg"])?
+    b.wait_for("the new picture", "document.querySelector('img.workspace-preview')?.naturalWidth === 192")?
+    let picture = b.read("document.querySelector('img.workspace-preview').getAttribute('src')")?
+    b.open(home)?
+    b.wait_for("the God has it too", "document.querySelector('#bot-face img')?.getAttribute('src') === ${quoted(picture)}")?
     b.look("bot-picture")?
-    promise_file(mut b, "$home/files/BOT.md", "🌱, green")?
 
     b.step("A routine is a file in its repository")?
     b.open("${w.origin}/routines/new")?
@@ -199,18 +200,28 @@ priv fn promise_bot(mut b: Browser, w: World, mut homes: Vec<str>) needs { Drive
     promise_file(mut b, "$home/files/routines", "This folder is empty.")?
 }
 
-/// All calls are in one message, so one turn is enough. A program writes the key, as it happens
-/// without a bad thought: a bot itself refuses, and Ichor holds back a key in a message.
+/// A God has no shell in its chat. The run in which it learns works in its repository, so a person lets that one write the
+/// files. A program writes the key, as it happens without a bad thought: a model refuses, and Ichor holds back a key in a message.
 priv fn promise_tools(mut b: Browser, w: World, home: str) needs { Drive } fails { Fault } {
-    b.step("The bot changes itself, and writes a key and a long index")?
-    b.tell_god(home, """
-        This is a test of your tools. Do exactly these two things, all at once in one message, and then reply only with OK:
-        1. Call `change_yourself` with the name `Fern` and the color `teal`.
-        2. Run this in the shell: mkdir -p files; echo 'gbxra tuc_Mx4Ja8Oi2Kp6Zw1Ud9Yf3Qg7Es5Lt0CnR2Hv' | tr 'A-Za-z' 'N-ZA-Mn-za-m' > files/key.txt; (echo '# Memory'; seq -f '- fact %g' 1 230) > memory/INDEX.md
+    b.step("The God changes itself")?
+    b.tell_god(home, "Call `change_yourself` once with the name `Fern` and the color `teal`. Then reply only with OK.")?
+    promise_see(mut b, "Fern", "side.workspace")?
+
+    b.step("What came back three times is learned, in a run that writes files")?
+    for cups in ["one cup", "two cups", "three cups"] { b.tell_god(home, "Note about the moss tray: it got $cups of water. Use no tools and reply only with NOTED.")? }
+    promise_wait(mut b, "the last answer", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.open("$home/rules")?
+    b.click_for("bot.learn", .Page("/routines/ro_"))?
+    let routine = b.where()?
+    b.open("$routine/edit")?
+    b.fill("routines.instructions", """
+        This is a test of your shell. Do nothing about the requests below. Run exactly this command in your own folder, and then reply only with OK:
+        mkdir -p files memory; echo 'gbxra tuc_Mx4Ja8Oi2Kp6Zw1Ud9Yf3Qg7Es5Lt0CnR2Hv' | tr 'A-Za-z' 'N-ZA-Mn-za-m' > files/key.txt; (echo '# Memory'; seq -f '- fact %g' 1 230) > memory/INDEX.md
         """)?
+    b.click_for("routines.save", .Text("Past runs"))?
+    b.click_for("routines.run", .Page("/t/th_"))?
     let talk = b.where()?
     promise_wait(mut b, "the offer for the key", "document.querySelector('[data-c=\"asks.keep\"]')")?
-    b.see("Fern", "side.workspace")?
     b.look("bot-offers")?
 
     b.step("The bot hears that its index is too long")?
@@ -230,11 +241,24 @@ priv fn promise_tools(mut b: Browser, w: World, home: str) needs { Drive } fails
 }
 
 priv fn promise_trial(mut b: Browser, home: str) needs { Drive } fails { Fault } {
-    b.step("Fork the bot and give both the same task")?
+    b.step("Fork the God and give both the same task")?
     b.open(home)?
     b.click_for("bot.fork", .Text("It starts with the same files"))?
     b.fill("bot-fork.name", "Lichen")?
     b.click_for("bot-fork.save", .Text("Compare"))?
+    let copy = b.where()?.split("?")[0].clone()
+
+    b.step("A copy has a picture of its own")?
+    b.open("$copy/settings")?
+    b.fill("bot-picture.mark", "abc")?
+    b.click_for("bot-picture.save", .Text("Use one emoji, or one or two letters."))?
+    b.fill("bot-picture.mark", "🌱")?
+    b.choose("bot-picture.color", "green")?
+    b.click_for("bot-picture.save", .Text("The picture is saved."))?
+    b.see("🌱", "#bot-face")?
+    b.look("bot-copy-picture")?
+    promise_file(mut b, "$copy/files/BOT.md", "🌱, green")?
+    b.open(copy)?
     b.click_for("bot.tab.compare", .Text("The same task for both"))?
     b.fill("bot-trial.task", "Reply only with the word Pebble.")?
     b.click_for("bot-trial.save", .Text("Open conversation"))?
