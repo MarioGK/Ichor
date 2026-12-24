@@ -103,7 +103,8 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 
     b.step("Noe itself is gone: open a page from its copy, and an address without one")?
     b.open(first)?
-    b.see("First the pier", "#turns")?
+    // It waits in the queue, because no server takes work.
+    b.see("First the pier", "#main")?
     b.wait_for("the copy has the newest messages", "caches.open('noe-copies').then(c => c.match(${quoted(first)})).then(r => r?.text()).then(t => !!t?.includes('First the pier'))")?
     b.away = true
     w.stop_brain()?
