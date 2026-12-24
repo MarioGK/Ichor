@@ -671,7 +671,7 @@ t3.context.idle-compact-return	open	Offer to compact after a pause	For an idle C
 t3.context.provider-switch-context	open	Carry the conversation to another provider	Changing the provider in a thread gives the new one the conversation as text, within a token budget that fits its context.
 t3.context.review-comment	proven	Comments on lines as chips	A comment on lines of a diff or file goes into the draft as a chip with the excerpt, up to 16,000 characters of text and 32,000 of diff, and is sent with the message.
 t3.context.sent-view	open	Context stays readable after sending	A sent message shows the same chips. A click shows the terminal text, the comment with its diff, the annotation with its picture or the file.
-t3.context.terminal	open	Terminal text to the composer	Selected terminal output becomes a chip with the terminal name and line numbers, up to 64,000 characters. An expired one says so and is left out.
+t3.context.terminal	proven	Terminal text to the composer	Selected terminal output becomes a chip with the terminal name and line numbers, up to 64,000 characters. An expired one says so and is left out.
 t3.context.unknown	open	Unknown context is not fatal	A record that this version does not know shows as 'This context is no longer available' and the rest of the message stays.
 t3.desktop.app	proven	Desktop app	Installable app for macOS, Windows and Linux with its own window, icon and dock entry; remembers size and position.
 t3.desktop.apple-speech	native	Dictation of the operating system	macOS 26 transcribes on the device.
