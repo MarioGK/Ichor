@@ -86,7 +86,7 @@ pub fn phone_manifest(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
         icons: [
             ManifestIcon { src: "/web/app-192.png", sizes: "192x192", r#type: "image/png", purpose: "any" },
             ManifestIcon { src: "/web/app-512.png", sizes: "512x512", r#type: "image/png", purpose: "any" },
-            ManifestIcon { src: "/web/app-512.png", sizes: "512x512", r#type: "image/png", purpose: "maskable" },
+            ManifestIcon { src: "/web/app-maskable-512.png", sizes: "512x512", r#type: "image/png", purpose: "maskable" },
         ],
     }
     if !picture.is_empty() { m.icons = [ManifestIcon { src: picture, sizes: "any", r#type: "image/svg+xml", purpose: "any" }] }

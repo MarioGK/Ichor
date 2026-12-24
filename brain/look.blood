@@ -65,7 +65,7 @@ pub fn look_choices() -> Vec<LookChoice> {
         LookChoice { name: "look.width", label: "Width of messages", hint: "On a large screen", kind: .Pick, options: [("", "Comfortable"), ("wide", "Wide"), ("full", "Full")], mark: "data-width", part: "Threads" },
         LookChoice { name: "look.page.width", label: "Width of pages from agents", hint: "The messages stay in the middle", kind: .Pick, options: [("", "Like messages"), ("wide", "Wide"), ("full", "Full")], mark: "data-page-width", part: "Threads" },
         LookChoice { name: "look.times", label: "Time of each message", usual: "on", mark: "data-times", part: "Threads" },
-        LookChoice { name: "look.states", label: "States in the menu", hint: "The dots beside threads and projects", usual: "on", mark: "data-states", part: "Threads" },
+        LookChoice { name: "look.states", label: "States in the menu", hint: "The dots beside workspaces and rooms", usual: "on", mark: "data-states", part: "Threads" },
         LookChoice { name: "look.wrap", label: "Wrap long lines", hint: "In code, changes and files. Each block has its own button too", usual: "on", mark: "data-wrap", part: "Threads" },
         LookChoice { name: "look.math", label: "Draw formulas", hint: "In answers and in previews of Markdown", mark: "data-math", part: "Threads" },
         LookChoice { name: "look.effort", label: "Effort of the model", kind: .Pick, options: [("", "As a word"), ("bars", "As bars")], mark: "data-effort", part: "Threads" },

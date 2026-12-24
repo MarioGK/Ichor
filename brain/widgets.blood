@@ -581,7 +581,7 @@ pub fn widget_manifest_response(world: std.sync.Shared<std.sync.Mutex<World>>, i
         icons: [
             ManifestIcon { src: "/web/app-192.png", sizes: "192x192", r#type: "image/png", purpose: "any" },
             ManifestIcon { src: "/web/app-512.png", sizes: "512x512", r#type: "image/png", purpose: "any" },
-            ManifestIcon { src: "/web/app-512.png", sizes: "512x512", r#type: "image/png", purpose: "maskable" },
+            ManifestIcon { src: "/web/app-maskable-512.png", sizes: "512x512", r#type: "image/png", purpose: "maskable" },
         ],
     }
     http.Response.text(200, std.json.encode(m)).with_content_type("application/manifest+json").with_header("Cache-Control", "no-cache")

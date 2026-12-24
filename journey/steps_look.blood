@@ -97,7 +97,8 @@ priv fn look_brand_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.step("Crimson everywhere, on black and on white, and what went wrong has a sign of its own")?
     look_brand_pages(mut b, w)?
     b.open("${w.origin}/settings/look")?
-    token_is(mut b, "accent", "#ff4a60")?
+    b.wait_for("what failed is a triangle in the menu too", "getComputedStyle(document.querySelector('#side .dot.bad')).clipPath.startsWith('polygon')")?
+    token_is(mut b, "accent", "#ff4d5e")?
     for mode in ["Dark", "Light"] {
         if b.value("look.mode")? != std.text.lower(mode) { b.choose("look.mode", mode)? }
         look_kept(mut b)?
@@ -499,7 +500,13 @@ priv fn look_ground(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.open("about:blank")?
     w.stop_brain()?
     let now = brain.now()
-    w.write_threads([brain.Thread { id: LOOK_THREAD, title: "Settings", named: true, host: "ho_workers", created: now, updated: now }])?
+    // A room that failed has its state in the menu.
+    w.write_threads([
+        brain.Thread { id: LOOK_THREAD, title: "Settings", named: true, host: "ho_workers", created: now, updated: now }
+        brain.Thread { id: "th_0190eeeeeeee0000000001", title: "Harbour watch", named: true, host: "ho_workers", state: .Failed, unread: true, created: now, updated: now }
+    ])?
+    let rooms: Vec<brain.Room> = [brain.Room { id: "th_0190eeeeeeee0000000001", group: true }]
+    w.write_rows(rooms)?
     let at = now - 3 * 86_400_000
     w.write_items([
         brain.Item { id: "it_0190bbbbbbbb0000000001", thread: LOOK_THREAD, turn: "tu_look1", n: 1, author: .Person, from: "nobody", text: "Threads", at },
@@ -824,6 +831,15 @@ priv fn look_people_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.proves("old.prefs.synced")
 
     b.step("The branch stays below the composer when somebody wants that")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Lighthouse")?
+    b.fill("project.url", "${w.folder}/lighthouse")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let project = b.read("location.pathname.split('/').pop()")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_threads([brain.Thread { id: "th_0190dddddddd0000000001", title: "Paint the door", named: true, project, host: "ho_workers", branch: "lamp", created: brain.now(), updated: brain.now() }])?
+    w.start_brain()?
     b.open("${w.origin}/t/th_0190dddddddd0000000001")?
     b.wait_for("usually it is not there after the start", "!document.querySelector('.kept-branch')?.checkVisibility()")?
     b.open("${w.origin}/settings/look")?

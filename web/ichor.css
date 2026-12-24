@@ -12,17 +12,17 @@
   --wire: light-dark(#b3b5bd, #44464f); --wire-done: light-dark(#92949e, #5b5d68);
   /* Words */
   --text: light-dark(#17171a, #f6f6f8); --soft: light-dark(#3a3b41, #d5d6da); --muted: light-dark(#54555d, #a8a9b0); --faint: light-dark(#5d5e67, #8f9098);
-  --link: light-dark(#a80f29, #ff7d8c); --link-line: light-dark(#dfa6af, #7d303b);
+  --link: light-dark(#a80d20, #ff808d); --link-line: light-dark(#dfa6af, #7d303b);
   /* Crimson, the color of the brand: `--accent` for words, lines and dots, `--accent-deep` for a filled surface with
      `--accent-ink` on it. `--glow` is its light, and only something that lives has it */
-  --accent: light-dark(#b3122c, #ff4a60); --accent-ink: light-dark(#ffffff, #ffffff); --accent-deep: light-dark(#b3122c, #c8102e); --accent-hover: light-dark(#8f0d22, #dd1d3b);
-  --on: light-dark(#b3122c, #c8102e); --off: light-dark(#b7b9c1, #3a3b43); --knob: #fff; --quiet: light-dark(#9a9ca6, #565862); --shade: light-dark(rgb(24 20 22 / .38), rgb(0 0 0 / .7)); --shade-soft: light-dark(rgb(24 20 22 / .32), rgb(0 0 0 / .6)); --shade-strong: light-dark(rgb(24 20 22 / .45), rgb(0 0 0 / .75));
+  --accent: light-dark(#b80f24, #ff4d5e); --accent-ink: light-dark(#ffffff, #ffffff); --accent-deep: light-dark(#b80f24, #d41328); --accent-hover: light-dark(#9e0b1d, #b80f24);
+  --on: light-dark(#b80f24, #d41328); --off: light-dark(#b7b9c1, #3a3b43); --knob: #fff; --quiet: light-dark(#9a9ca6, #565862); --shade: light-dark(rgb(24 20 22 / .38), rgb(0 0 0 / .7)); --shade-soft: light-dark(rgb(24 20 22 / .32), rgb(0 0 0 / .6)); --shade-strong: light-dark(rgb(24 20 22 / .45), rgb(0 0 0 / .75));
   --glow: color-mix(in srgb, var(--accent) 55%, transparent);
   /* The upper edge of a surface catches a little silver light */
   --rim: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
   /* States. Amber only means that something needs a person. What went wrong is ember and never crimson, and always has
      its triangle, `--sign-wrong`, so that nobody has to see the color */
-  --ask: light-dark(#7a5600, #f2bb3a); --good: light-dark(#0a7044, #46cd90); --bad: light-dark(#ad4300, #ff8b4d); --busy: light-dark(#b8203a, #ff5c70); --bad-line: light-dark(#dcae8f, #6e3a1c);
+  --ask: light-dark(#7a5600, #f2bb3a); --good: light-dark(#0a7044, #46cd90); --bad: light-dark(#ad4300, #ff8b4d); --busy: light-dark(#b80f24, #ff6675); --bad-line: light-dark(#dcae8f, #6e3a1c);
   --sign-wrong: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 .8 15.8 15H.2zM7.1 5.6h1.8l-.3 4.8H7.4zM7.1 11.6h1.8v1.8H7.1z'/%3E%3C/svg%3E");
   /* Kinds of things: stones and metals, quiet beside the crimson */
   --blue: light-dark(#2f5f92, #8fb4dc); --violet: light-dark(#6547b8, #b8a0e8); --pink: light-dark(#97336f, #df9cc8); --teal: light-dark(#0a625a, #6cc7bb); --orange: light-dark(#7d5420, #cfa472); --green: light-dark(#1d6b40, #79c994); --sky: light-dark(#1a6680, #86c4da); --slate: light-dark(#565b67, #b0b4be); --clay: light-dark(#8f4a2c, #d39a7d);
@@ -127,6 +127,9 @@ main.main { outline: none; min-width: 0; min-height: 0; display: flex; flex-dire
 .glyph { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 8px; background: color-mix(in srgb, currentColor 16%, var(--bg)); }
 /* The mark of the brand. On the start page and at the sign-in it has its light around it */
 .brand-mark { display: block; flex: none; }
+.brand-mark.on-light { display: none; }
+html[data-mode="light"] .brand-mark.on-light { display: block; } html[data-mode="light"] .brand-mark.on-dark { display: none; }
+@media (prefers-color-scheme: light) { html[data-mode="system"] .brand-mark.on-light { display: block; } html[data-mode="system"] .brand-mark.on-dark { display: none; } }
 .brand-mark.lit { filter: drop-shadow(0 0 22px color-mix(in srgb, var(--glow) 70%, transparent)); }
 .signed { display: flex; align-items: center; gap: 10px; }
 .bar > .glyph { margin-right: 2px; }

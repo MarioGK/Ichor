@@ -373,7 +373,7 @@
     const link = document.querySelector('link[rel="icon"]')
     if (!link) return
     const touch = document.querySelector('link[rel="apple-touch-icon"]')
-    if (touch) touch.href = picture || '/web/app-192.png'
+    if (touch) touch.href = picture || '/web/app-touch-180.png'
     const src = picture || '/web/icon.svg'
     if (!color) { link.href = src; return }
     const icon = await fetch(src).then(r => r.ok && r.text()).catch(() => undefined)

@@ -462,4 +462,4 @@ priv fn install_card(mut h: http.HtmlBuf) {
 }
 
 /// What the head of every page needs for the app and its notifications.
-pub const NOTIFY_HEAD: str = "<link rel=\"manifest\" crossorigin=\"use-credentials\" href=\"/web/app.webmanifest\"><link rel=\"apple-touch-icon\" href=\"/web/app-192.png\">"
+pub const NOTIFY_HEAD: str = "<link rel=\"manifest\" crossorigin=\"use-credentials\" href=\"/web/app.webmanifest\"><link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/web/app-touch-180.png\">"
