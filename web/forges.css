@@ -10,3 +10,5 @@
 #form-forge [hidden] { display: none; }
 #form-forge [data-c="forge.make"] { display: inline-flex; align-items: center; min-height: 28px; }
 .forge-account span, .forge-program code { overflow-wrap: anywhere; }
+.forge-program > .line { flex-wrap: wrap; }
+.forge-program > .line .grow { flex-basis: 9rem; }

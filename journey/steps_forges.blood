@@ -38,6 +38,7 @@ priv fn forges_day(mut b: Browser, mut w: World, fj: ForgeServer, gt: ForgeServe
 
     b.feature("Programs for forges on the servers")
     let programs = try forge_program_steps(mut b, w, fj, gt)
+    let imported = programs.is_ok()
     b.end_feature(move programs)
 
     b.feature("A Gitea sign-in for Git on a worker")
@@ -49,8 +50,12 @@ priv fn forges_day(mut b: Browser, mut w: World, fj: ForgeServer, gt: ForgeServe
     b.end_feature(move projects)
 
     b.feature("Sign in to several forges and a forge that limits requests")
-    let limits = try forge_limit_steps(mut b, mut w, fj)
+    let limits = try forge_limit_steps(mut b, mut w, fj, imported)
     b.end_feature(move limits)
+
+    b.feature("Review and merge on Forgejo and Gitea")
+    let pulls = try forge_pull_steps(mut b, w, fj, gt)
+    b.end_feature(move pulls)
 
     // Reading what everybody may read. Each one is a feature of its own, so that a forge that is down hides no other.
     for f in [
@@ -254,9 +259,9 @@ priv fn ForgeGate.lists(g: ForgeGate) -> u64 needs { std.sys.Fs } {
     n
 }
 
-priv fn forge_limit_steps(mut b: Browser, mut w: World, fj: ForgeServer) needs { Drive } fails { Fault } {
+priv fn forge_limit_steps(mut b: Browser, mut w: World, fj: ForgeServer, imported: bool) needs { Drive } fails { Fault } {
     let g = ForgeGate.start(w, fj)?
-    let done = try forge_gate_steps(mut b, mut w, fj, g)
+    let done = try forge_gate_steps(mut b, mut w, fj, g, imported)
     g.stop()
     done?
 }
@@ -264,7 +269,7 @@ priv fn forge_limit_steps(mut b: Browser, mut w: World, fj: ForgeServer) needs {
 /// Milliseconds until Noe asks the forge again, as the page says it.
 priv const FORGE_RESTS: str = "Number(document.querySelector('.forge-rests')?.dataset.until || 0) - Date.now()"
 
-priv fn forge_gate_steps(mut b: Browser, mut w: World, fj: ForgeServer, g: ForgeGate) needs { Drive } fails { Fault } {
+priv fn forge_gate_steps(mut b: Browser, mut w: World, fj: ForgeServer, g: ForgeGate, imported: bool) needs { Drive } fails { Fault } {
     let host = g.web["http://".len()..g.web.len()].clone()
     b.step("Sign in to a forge that lies below a path")?
     b.open("${w.origin}/settings/source")?
@@ -282,20 +287,20 @@ priv fn forge_gate_steps(mut b: Browser, mut w: World, fj: ForgeServer, g: Forge
     b.click_for("project.save", .Page("/p/pr_"))?
     b.open("${w.origin}/pulls")?
     b.see("Plant roses", "[data-pull^=\"$host/\"]")?
-    b.open("${w.origin}/pulls/$host/bob/garden/1")?
-    b.wait_for("the mounted forge answers with the same pull request", "document.querySelector('#pull-head .pr-state') && document.querySelector('#pull-head').textContent.includes('Plant roses')")?
-    b.open("${w.origin}/settings/source")?
-    b.wait_for("both programs and the sign-in below a path", "document.querySelectorAll('#forge-list .forge-login').length === 4 && document.querySelectorAll('#forge-hosts .forge-account').length >= 3")?
-    b.proves("t3.forge-forgejo.sign-in")
-
-    b.step("Repeated visits share the cached list")?
+    // Opening the detail also asks for the stack. Count only the requests made by the list.
     for _ in 0..2 {
         b.open("${w.origin}/pulls")?
         b.see("Plant roses", "[data-pull^=\"$host/\"]")?
     }
     if g.lists() != 1 { fail Fault.Wrong("The forge saw ${g.lists()} list requests instead of one.") }
+    b.open("${w.origin}/pulls/$host/bob/garden/1")?
+    b.wait_for("the mounted forge answers with the same pull request", "document.querySelector('#pull-head .pr-state') && document.querySelector('#pull-head').textContent.includes('Plant roses')")?
+    b.open("${w.origin}/settings/source")?
+    b.wait_for("both programs and the sign-in below a path", "document.querySelectorAll('#forge-list .forge-login').length === 4 && document.querySelectorAll('#forge-hosts .forge-account').length >= 3")?
+    if imported { b.proves("t3.forge-forgejo.sign-in") }
 
     b.step("The forge refuses everybody and says for how long, so nobody asks before that")?
+    b.open("${w.origin}/pulls")?
     g.shut("named", true)?
     b.click_for("pulls.refresh", .Any)?
     b.open("${w.origin}/settings/source")?
@@ -333,13 +338,16 @@ priv fn public_forge_steps(mut b: Browser, w: World, name: str, host: str, url: 
     b.fill("project.url", url)?
     b.click_for("project.save", .Page("/p/pr_"))?
     b.open("${w.origin}/pulls?state=all")?
-    let rows = "[...document.querySelectorAll('[data-pull^=\"$host/\"]')]"
-    b.wait_for("rows of $name with a title, a person and two branches", "$rows.length > 5 && $rows.every(r => r.querySelector('.pl-title a')?.textContent.trim() && r.textContent.includes('→'))")?
+    let rows = "[...document.querySelectorAll('.pl-row[data-pull^=\"$host/\"]')].filter(r => r.querySelector('.pl-title a')?.textContent.trim() && r.querySelector('.pl-branch')?.textContent.includes(' → ') && r.querySelector('.pl-branch').previousElementSibling?.textContent.trim())"
+    b.wait_for("rows of $name with a title, a person and two branches", "$rows.length > 5")?
 
     b.step("Read one with its changes")?
     let link = decoded<str>(b.ask("$rows[0].querySelector('.pl-title a').href")?)?
+    let title = decoded<str>(b.ask("$rows[0].querySelector('.pl-title a').textContent")?)?
     b.open(link)?
-    b.wait_for("its page has the title", "document.querySelector('h1, h2')?.textContent.trim().length > 3")?
+    b.wait_for("the pull request has the same title and a state", "document.querySelector('#pull-head .pr-state') && document.querySelector('#pull-head h2')?.textContent === ${std.json.encode(title)}")?
+    b.click_for("pull.tab.code", .Page("tab=code"))?
+    b.wait_for("a changed file at $name", "document.querySelector('.pr-file[data-path]')?.dataset.path")?
 }
 
 /// Select a login in the host row. Sending through Git and creating through the API must use the same test account.
@@ -389,4 +397,84 @@ priv fn forge_project_steps(mut b: Browser, w: World, fj: ForgeServer) needs { D
     let config = std.sys.Fs.read_text("$folder/.git/config") ?? ""
     if !config.contains("${fj.web}/bob/winter.git") || !(std.sys.Fs.exists("$folder/README.md") ?? false) { fail Fault.Wrong("The worker did not clone the published branch over the forge's web transport.") }
     b.proves("t3.forge-forgejo.projects")
+}
+
+/// Ann reviews Bob's changes on Gitea. Bob then uses the menu on the pull request itself on Forgejo.
+priv fn forge_pull_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+    b.patience_ms = 45_000
+    let base = "/repos/bob/garden"
+    let first = "$base/pulls/1"
+    b.step("Label a Gitea change, ask Cid for review and react to the description")?
+    open_pull(mut b, w, gt, "garden/1")?
+    b.click_for("pull.labels", .Text("Something is broken"))?
+    b.pick("pull-labels.label", "bug", .Any)?
+    b.click_for("pull-labels.save", .Text("Labels changed."))?
+    gt.wait_for("bob", first, "\"name\":\"bug\"")?
+    b.click_for("pull.people", .Text("cid"))?
+    b.pick("pull-people.who", "cid", .Any)?
+    b.click_for("pull-people.save", .Text("Asked for a review."))?
+    gt.wait_for("bob", first, "\"login\":\"cid\"")?
+    b.click_for("pull.signs", .Any)?
+    b.pick("pull.react", "🚀", .Text("🚀 1"))?
+    gt.wait_for("bob", "$base/issues/1/reactions", "rocket")?
+
+    b.step("Send a comment on a line with a verdict, then approve")?
+    b.click_for("pull.tab.code", .Page("tab=code"))?
+    click_line(mut b, "src/garden.txt", "new:40", .Text("Line 40"))?
+    b.fill("pull.line-text", "Keep the row count here.")?
+    b.click_for("pull.line-save", .Text("Keep the row count here."))?
+    b.click_for("pull.review", .Any)?
+    b.click("pull-review.changes")?
+    b.fill("pull-review.text", "Check the number of rows.")?
+    b.click_for("pull-review.save", .Text("Changes requested."))?
+    gt.wait_for("bob", "$first/reviews", "REQUEST_CHANGES")?
+    b.see("Keep the row count here.", ".pr-thread")?
+    b.click_for("pull.review", .Text("No comments on lines."))?
+    b.click("pull-review.approve")?
+    b.click_for("pull-review.save", .Text("Approved."))?
+    gt.wait_for("bob", "$first/reviews", "APPROVED")?
+
+    b.step("Change a Forgejo pull request to a draft and back")?
+    let n = mergemore_pull(fj, "stream", "main", "Water the flowers.")?
+    open_pull(mut b, w, fj, "garden/$n")?
+    for (control, state, draft) in [("to-draft", "Draft", true), ("to-ready", "Open", false)] {
+        b.click_for("pull.merging", .Text("Close"))?
+        b.click_for("prs.$control", .Any)?
+        b.see(state, "#pull-head .pr-state")?
+        fj.wait_for("bob", "$base/pulls/$n", "\"draft\":$draft")?
+    }
+
+    b.step("Update the branch once by merge and once by rebase")?
+    for control in ["update", "update-rebase"] {
+        let before = mergemore_part(fj, n, "head", "sha")?
+        let _ = merge_call(fj, "bob", "POST", "$base/contents/$control.txt", "{\"branch\":\"main\",\"message\":\"Change the base\",\"content\":\"eAo=\"}")?
+        b.click_for("pull.refresh", .Text("1 commit behind main"))?
+        b.click_for("pull.merging", .Text("Rebase onto main"))?
+        b.click_for("prs.$control", .Any)?
+        b.gone("behind main", ".pr-merging")?
+        if mergemore_part(fj, n, "head", "sha")? == before { fail Fault.Wrong("$control did not change the branch.") }
+    }
+
+    for how in ["merge", "squash", "rebase", "fast-forward"] {
+        b.step("Merge with $how and verify it at Forgejo")?
+        let number = mergemore_pull(fj, "by-$how", "main", "")?
+        open_pull(mut b, w, fj, "garden/$number")?
+        b.click_for("pull.merging", .Text("Close"))?
+        b.click_and_answer("prs.merge-$how", true, .Any)?
+        fj.wait_for("bob", "$base/pulls/$number", "\"merged\":true")?
+    }
+
+    b.step("Auto-merge waits for the required check and lands after it passes")?
+    let _ = merge_call(fj, "bob", "POST", "$base/branch_protections", "{\"rule_name\":\"main\",\"enable_push\":true,\"enable_status_check\":true,\"status_check_contexts\":[\"build\"]}")?
+    let auto = mergemore_pull(fj, "bridge", "main", "")?
+    let sha = mergemore_part(fj, auto, "head", "sha")?
+    merge_status(fj, sha, "build", "pending", "Waiting")?
+    open_pull(mut b, w, fj, "garden/$auto")?
+    b.click_for("pull.merging", .Text("Merge when the checks pass"))?
+    b.click_for("prs.auto-on", .Any)?
+    b.see("Merges by itself when the checks pass", ".pr-merging")?
+    if mergemore_part(fj, auto, "", "state")? != "open" { fail Fault.Wrong("Forgejo merged while the check was pending.") }
+    merge_status(fj, sha, "build", "success", "Ready")?
+    fj.wait_for("bob", "$base/pulls/$auto", "\"merged\":true")?
+    b.proves("t3.forge-forgejo.pull-requests")
 }
