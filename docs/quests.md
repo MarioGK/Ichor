@@ -129,6 +129,28 @@ The owner likes the rooms and wants them for working together with other people 
 
 Rule for pushing at the start: `bryta`, `terrascale` and `ts-orchestrator` push alone. New repositories ask first.
 
+## Leaders grow
+
+Decided by the owner on 2026-12-24: "I really like the level system, it's really fun to have. We can keep leveling up the leaders, because they know more and
+they have more memory."
+
+1. **A level means that a leader knows more**, never only that time went by. It comes from three things that Noe can check: quests delivered (a hard one counts more,
+   one that came back counts less), skills learned and tried on real work, and memory that helped: something it knew was used in a quest and was right.
+2. **Each leader has an own memory**: what it learned about the repositories, the habits of the owner, mistakes and their cures. Short notes with the place where
+   they come from. It gets the ones that fit when it takes a quest, and writes new ones when it delivers. The nightly tidy-up keeps them small and true.
+3. **A higher level does something**: such a leader is asked first for hard quests in its field, gets more room for its memory, may lead a bigger party, and
+   explains things to new ones in the tavern. It never gets fewer checks: the judge stays as strict.
+4. **You see it grow**: a bar to the next level with what is missing ("one more quest about billing, or a skill"), what it knows, its best quests, titles for
+   its field ("Billing, level 9"), and the small feast when it goes up. Members of a party who do well can become leaders themselves.
+5. A leader that is put away keeps everything. Nothing about levels is ever sent to the model as praise; only what it knows is.
+
+## Effects and sound
+
+The owner wants to be productive and to have fun: strong effects with particles, and a deep sound with bass and boom, at the good moments. "The bloom" is chosen for
+a delivered quest. The owner sees every new effect before it is built. They play one at a time, never cover a field in which somebody writes, stop when
+the page is not visible, and stand still with reduced motion. Strength (off, calm, strong, wild) and sound (off, on, how loud) are in the settings and one tap
+away; sound is off until the owner turns it on, and then stays on for this device.
+
 ## Models, and control over the god
 
 The owner has the god in hand, right in the chat and at any time, also while it works: its **model**, its **level** (how hard it thinks), and pause. The
@@ -158,7 +180,8 @@ Pictures, sound, video and files go into the chat as easily as in a good messeng
   and a shape, never only a color. Delivered is not red, needs you is amber.
 - **One style for all icons**, that of the brand icon (the "winged bloom": blades of forged silver around a crimson bloom, on black): sharp, symmetrical,
   metal and glowing crimson. Small signs of the interface are drawn as clean lines in the same shapes.
-- **Portraits of leaders** are painted in that style, hundreds of them, so that no two leaders of an owner look the same. A leader gets one that fits
+- **Portraits of leaders** are painted like characters of a very good animated film or cartoon: clear lines, big readable shapes, strong expressions, warm and
+  funny, in the colors of the brand. The realistic ones of the first round are only there until then. Hundreds of them, so that no two leaders of an owner look the same. A leader gets one that fits
   its role when it joins and keeps it; the owner can choose another one.
 
 ## The god takes care of itself
