@@ -187,6 +187,9 @@ pub fn World.env(w: World, name: str) -> Vec<str> needs { std.sys.Env, std.sys.F
     let env = bare_env(home)
     // Claude Code takes its most expensive model when nobody names one. No test may ever do that, whatever a step forgets.
     env.push("ANTHROPIC_MODEL=haiku")
+    // The last wall: an agent of a test starts nothing else, whatever the brain asks for. The addresses that steps
+    // add themselves are called `own-...`.
+    env.push("ICHOR_RUN_MODELS=claude/haiku,claude/-,codex/luna,antigravity/helium-low,opencode/haiku,opencode/luna,opencode/own-,opencode/free")
     env
 }
 

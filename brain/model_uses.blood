@@ -31,9 +31,19 @@ pub fn World.falls_to(w: World, turn: Turn, end: wire.End) -> Option<(wire.Provi
         return .None
     }
     let first = w.default_model(t.workspace)
-    let to: Option<(wire.Provider, str)> = if first.0 != turn.provider && w.offers_provider(host, t.workspace, first.0) { .Some((first.0.clone(), first.1.clone())) } else { w.other_model(t.workspace, host, turn.provider, turn.model) }
+    let to: Option<(wire.Provider, str)> = if first.0 != turn.provider && w.offers_provider(host, t.workspace, first.0) { .Some((first.0.clone(), first.1.clone())) } else { w.favorite_model(t.workspace, host, turn.provider) }
     let next = to?
     if next.0 == turn.provider { .None } else { .Some((next.0.clone(), next.1.clone())) }
+}
+
+/// A favorite of the workspace from another provider that this server can run. Nobody else takes over: a model that no person
+/// chose could cost a hundred times as much.
+priv fn World.favorite_model(w: World, workspace: str, host: Host, provider: wire.Provider) -> Option<(wire.Provider, str)> {
+    for m in w.menu_models(workspace) {
+        if !m.star || m.provider == provider { continue }
+        for o in w.offers_on(host, workspace) { if o.provider == m.provider && o.signed_in && o.models.contains(m.id) { return .Some((m.provider.clone(), m.id.clone())) } }
+    }
+    .None
 }
 
 /// Hands the message to another provider.

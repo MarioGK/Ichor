@@ -131,6 +131,7 @@ pub fn think(crew: Crew, order: str, what: wire.Question) -> str
     let setup: view Setup = crew.setup
     let .Think { provider, model, effort, options, account, prompt, gate, token, sign_in, endpoints } = what else { fail Refused { text: "This is not a question for a model." } }
     if model.starts_with("-") { fail Refused { text: "$model is not a model." } }
+    if !may_run(provider, model) { fail Refused { text: "This server may not run ${provider.name()}/$model. ICHOR_RUN_MODELS says what it may." } }
     check_id(order)?
     let folder = "${setup.data}/tmp/think-$order"
     make_folder(folder)?

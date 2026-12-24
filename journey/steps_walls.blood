@@ -180,6 +180,7 @@ priv fn walls_god(mut b: Browser, mut w: World, boxes: Boxes, god: str, haiku: s
     move_done(mut b)?
     // A God has no shell. What it is stands in files of its own, which people write on its page.
     let bot = walls_bot(w, god)?
+    walls_connected(mut b, w, ["Bot server"])?
     b.open("${w.origin}/b/$bot/edit/SOUL.md")?
     b.fill("files.text", "I guard the harbor. The tide word is anchor.\n")?
     b.click_for("files.save", .Page("/files/SOUL.md"))?
@@ -316,7 +317,7 @@ priv fn walls_box(mut b: Browser, w: World, x: Boxes, name: str, title: str, rol
     make_folder("${w.folder}/$folder")?
     w.write("$folder/bots-token", "$token\n")?
     let env = w.claude_env.clone()
-    env.append_move(["ANTHROPIC_MODEL=haiku", "ICHOR_ALLOWED_MODELS=claude/${w.model(.Claude)?}", "ICHOR_RELEASES=$mirror", "ICHOR_AGENT_VERSION=$NEW_VERSION"])
+    env.append_move(["ANTHROPIC_MODEL=haiku", "ICHOR_ALLOWED_MODELS=claude/${w.model(.Claude)?}", "ICHOR_RUN_MODELS=claude/haiku,claude/-", "ICHOR_RELEASES=$mirror", "ICHOR_AGENT_VERSION=$NEW_VERSION"])
     w.write("$folder/env", "${std.text.join(env, "\n")}\n")?
     w.write("box/home/ichor/settings", "ICHOR_CONTAINER='${x.podman}'\nICHOR_BRAIN='${w.origin}'\nICHOR_BOTS='bots:${x.mark}-acme bots:${x.mark}-zoo'\nICHOR_BOTS_CPUS=2\nICHOR_BOTS_MEMORY=2G\n")?
 }

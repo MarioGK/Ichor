@@ -198,3 +198,15 @@ priv fn program_says(words: Vec<str>, env: Vec<str>, folder: str = "") -> str ne
     if !(out.status is .Code { code: 0 }) { fail Refused { text: "${words[0]} could not list its models." } }
     out.stdout.clone()
 }
+
+/// Whether this server may start a model. `ICHOR_RUN_MODELS` is a list such as `claude/haiku,codex/luna,opencode/*`: the name of
+/// the model has the word in it, `*` allows all of a provider, and `-` a turn without a name. Without the list everything may run.
+/// The tests use it, so that no mistake anywhere else can start an expensive model.
+pub fn may_run(provider: wire.Provider, model: str) -> bool needs { std.sys.Env } {
+    let .Some(list) = std.sys.Env.var("ICHOR_RUN_MODELS") else { return true }
+    let own = "${provider.name()}/"
+    list.split(",").any({ x =>
+        let word = if x.starts_with(own) { x[own.len()..x.len()].clone() } else { "" }
+        word == "*" || (word == "-" && model.is_empty()) || (!word.is_empty() && word != "-" && model.contains(word))
+    })
+}

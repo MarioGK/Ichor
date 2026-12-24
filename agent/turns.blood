@@ -109,6 +109,7 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     if std.sys.Env.var("ICHOR_ALLOWED_MODELS") is .Some(keys) && !keys.split(",").contains("${turn.provider.name()}/${turn.model}") {
         return wire.End { result: .Failed, error: "This server does not allow ${turn.provider.name()}/${turn.model}." }
     }
+    if !may_run(turn.provider, turn.model) { return wire.End { result: .Failed, error: "This server may not run ${turn.provider.name()}/${turn.model}. ICHOR_RUN_MODELS says what it may." } }
     // These become arguments of the provider.
     for word in [turn.model.clone(), turn.effort.clone(), turn.session.clone(), turn.fork.clone(), turn.mark.clone()] { if word.starts_with("-") { fail Refused { text: "$word is not a model, effort or conversation." } } }
     crew.turns.start(turn.id, me)
