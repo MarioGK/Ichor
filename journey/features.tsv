@@ -1932,7 +1932,7 @@ t3.usage.keys	proven	Shortcuts of the usage page	mod+u opens it, C, T, L change 
 t3.usage.limits	proven	What is left of the plans	Windows of 5 hours, week, month and model with percent, reset time and a mark for the elapsed time; words ahead of, on or under pace. Setting: show used or left.
 t3.usage.limits-command	proven	/usage-limits	Shows a snapshot of the limits of the chosen model above the composer without asking the model; can be dismissed.
 t3.usage.limits-in-thread	proven	Limits beside the thread	The details of a thread show the windows of its account and context; items can be hidden and moved; a chip per signed-in account.
-t3.usage.limits-pooled	open	Limits of all accounts together	Accounts of a provider are one bar with a segment for each; the same account on two machines counts once; when each one refills and by how much.
+t3.usage.limits-pooled	proven	Limits of all accounts together	Accounts of a provider are one bar with a segment for each; the same account on two machines counts once; when each one refills and by how much.
 t3.usage.map-model	proven	Count one model as another	Map to puts a preview or alias id into the sums of another model.
 t3.usage.opencode-grok-limits	open	Limits of OpenCode, Grok Build and Muse	Go allowances and Console budgets of OpenCode, monthly quotas of Grok Build, session and week of Muse.
 t3.usage.outside-usage	proven	Usage of the CLIs outside of T3	Reads the local history of Claude, Codex, Grok Build, OpenCode, Antigravity, Pi and Muse on every machine, so work in a terminal counts too; the same folder counts once.

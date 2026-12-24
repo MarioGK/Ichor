@@ -47,6 +47,8 @@
     for (const s of part('.picker-state', true)) s.hidden = s.dataset.side !== side || terms.length > 0
     for (const s of part('[data-c="picker.side"]', true)) s.setAttribute('aria-selected', String(s.value === side))
     const shown = found.map(f => f[0])
+    const count = `${shown.length} ${shown.length === 1 ? 'model' : 'models'}`
+    document.getElementById('model-picker').ariaLabel = terms.length ? `Choose a model: ${count} matching ${terms.join(' ')}` : 'Choose a model'
     shown.forEach((row, i) => { if (i < 9) row.dataset.number = i + 1; else delete row.dataset.number })
     point(terms.length ? shown[0] : shown.includes(chosen()) ? chosen() : shown[0])
   }
