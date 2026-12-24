@@ -202,7 +202,7 @@ pub fn reports_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Task
 pub fn cli_token(w: World, label: str, preset: str) -> str needs { Drive } fails { Fault } {
     let made = w.direct(by_cookie(w.cookie), .Post, "/settings/devices/token", "label=$label&days=5&preset=$preset")?
     let at = made.text.find("noe_") catch { _ => fail Fault.Wrong("There is no token in the answer: ${made.text}") }
-    made.text[at..at + 68].clone()
+    made.text[at..at + "noe_".len() + 64].clone()
 }
 
 priv fn cli_line_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {

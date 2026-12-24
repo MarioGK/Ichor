@@ -53,7 +53,7 @@ pub fn look_for_better_route(crew: Crew) needs { std.sys.Process, std.sys.Stdio 
     c.timeout_ns = 12_000_000_000
     let out = std.sys.run_bytes(c, 20_000) catch { e => { std.sys.Stdio.eprintln("Cannot check the preferred route: $e"); return } }
     for line in std.text.from_utf8_lossy(out.stdout.view_of()).lines() {
-        if std.text.ascii_lower_str(line).starts_with("noe-route:") { if line[10..line.len()].trim() != now { crew.again.store(true, .Release) } }
+        if std.text.ascii_lower_str(line).starts_with("noe-route:") { if line["noe-route:".len()..line.len()].trim() != now { crew.again.store(true, .Release) } }
     }
 }
 

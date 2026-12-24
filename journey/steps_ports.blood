@@ -163,7 +163,7 @@ priv fn refuse_others(mut b: Browser, w: World, own: str, name: str, port: u64) 
     let ticket = door[at..door.find_from("\n", at) ?? door.len()].clone()
     let entered = curl_port(w, own, "'$ticket'")?
     answer_is("The ticket", entered, "302")?
-    let from = (entered.find("noe_port=") ?? fail Fault.Wrong("There is no cookie")) + 9
+    let from = (entered.find("noe_port=") ?? fail Fault.Wrong("There is no cookie")) + "noe_port=".len()
     if entered.len() < from + 64 { fail Fault.Wrong("The port cookie is incomplete") }
     let key = entered[from..from + 64].clone()
     let set = entered[from..entered.find_from("\n", from) ?? entered.len()].clone()

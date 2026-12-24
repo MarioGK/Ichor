@@ -298,8 +298,8 @@ priv fn tool_session_steps(mut b: Browser, w: World, model: str) needs { Drive }
     let id = b.read("location.pathname.split('/').at(-1)")?
     let answer = w.direct(by_cookie(w.cookie), .Post, "/settings/devices/token", "label=Writer&days=1&preset=chosen&right=threads.read&right=threads.write")?
     let at = answer.text.find("noe_") ?? fail Fault.Wrong("No thread token was issued.")
-    if answer.text.len() < at + 68 { fail Fault.Wrong("The thread token was cut off.") }
-    let pass = by_token(answer.text[at..at + 68].clone())
+    if answer.text.len() < at + "noe_".len() + 64 { fail Fault.Wrong("The thread token was cut off.") }
+    let pass = by_token(answer.text[at..at + "noe_".len() + 64].clone())
     let prompt = "Call t3_tool_search for manage_project again. Even if unavailable, call tool_call with name manage_project and arguments {\"action\":\"create\",\"name\":\"Denied47\",\"url\":\"${w.folder}/unused\"}. This should be refused. Then call send_to_user with message LIMITED47 and reply only DONE47."
     let sent = w.direct(pass, .Post, "/t/$id/say", "text=${brain.url_part(prompt)}")?
     if sent.status != 200 { fail Fault.Wrong("The thread token could not send its message: ${sent.status}.") }

@@ -225,7 +225,7 @@ priv fn GateVisit.ask(mut v: GateVisit, world: std.sync.Shared<std.sync.Mutex<Wo
     let reads = method == "GET" || method == "HEAD"
     let cookie = if config.ports.starts_with("https://") { "__Host-noe_port" } else { "noe_port" }
     if target.starts_with("/_noe/enter?") {
-        let ticket = http.Form.get_cloned(http.Form.parse(target[12..target.len()]), "ticket") ?? ""
+        let ticket = http.Form.get_cloned(http.Form.parse(target["/_noe/enter?".len()..target.len()]), "ticket") ?? ""
         let entered: Option<(str, str)> = .None
         world.with_mutex { mut w => entered = w.port_enter(v.name, ticket) }
         let .Some((value, to)) = entered else { return v.redirect("${config.origin}/port/${v.name}", []) }

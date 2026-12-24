@@ -60,7 +60,7 @@ pub fn cli_auth_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 
     b.step("Tokens with chosen rights")?
     let token = w.noe_ends(0, ["auth", "session", "issue", "--label", "Report script", "--scope", "threads.read", "--scope", "diagnostics.read"])?
-    if !token.starts_with("noe_") || token.len() != 68 { fail Fault.Wrong("It printed: $token") }
+    if !token.starts_with("noe_") || token.len() != "noe_".len() + 64 { fail Fault.Wrong("It printed: $token") }
     let env: Vec<str> = ["NOE_URL=${w.origin}", "NOE_API_TOKEN=$token"]
     let _ = w.noe_ends(0, ["thread", "list"], "", "", env)?
     let no = w.noe_ends(1, ["project", "add", "https://example.com/x.git"], "", "", env)?

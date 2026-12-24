@@ -49,8 +49,9 @@ priv fn linux_thread_ports(thread: str, folder: str) -> Vec<ThreadPort> needs { 
             let .Some(port) = ports.get_cloned(to) else { continue }
             if port == 0 || out.any({ a => a.app.port == port }) { continue }
             let terminal = ""
-            let from = around.find("\0NOE_TERMINAL=") ?? around.len()
-            if from < around.len() { terminal = around[from + 14..around.find_from("\0", from + 14) ?? around.len()].clone() }
+            let mark = "\0NOE_TERMINAL="
+            let from = around.find(mark) ?? around.len()
+            if from < around.len() { terminal = around[from + mark.len()..around.find_from("\0", from + mark.len()) ?? around.len()].clone() }
             out.push(ThreadPort { app: wire.PortApp { port, name: app_name(name, read_proc("$home/cmdline")), terminal }, pid: std.num.parse_u64(e.name) ?? 0 })
         }
     }

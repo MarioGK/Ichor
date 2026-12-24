@@ -72,7 +72,7 @@ priv fn StrainWatch.heaviest(mut s: StrainWatch) -> Vec<wire.Heavy> needs { std.
     for p in all {
         if p.parent != own { continue }
         for line in read_proc("/proc/${p.pid}/environ").split("\0") {
-            if line.starts_with("NOE_THREAD=") { owner.insert(p.pid.clone(), line[11..line.len()].clone()) }
+            if line.starts_with("NOE_THREAD=") { owner.insert(p.pid.clone(), line["NOE_THREAD=".len()..line.len()].clone()) }
         }
     }
     let grew = !owner.is_empty()

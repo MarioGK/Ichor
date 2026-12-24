@@ -98,7 +98,7 @@ pub fn resolve_deep_link(raw: str, origin: str) -> str {
     let s = raw.trim()
     if s.is_empty() { return "/" }
     let rest = ""
-    if s.starts_with("web+noe://") { rest = "/${s[10..s.len()]}" }
+    if s.starts_with("web+noe://") { rest = "/${s["web+noe://".len()..s.len()]}" }
     else if s.starts_with("t3code://") { rest = "/${s[9..s.len()]}" }
     else if !origin.is_empty() && s.starts_with(origin) { rest = s[origin.len()..s.len()].clone() }
     else if s.starts_with("/") && !s.starts_with("//") { rest = s.clone() }

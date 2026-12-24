@@ -121,7 +121,7 @@ priv struct AppClient { n: str = "", r: Vec<str> = [] }
 priv fn client_word(c: AppClient) -> str { "noe-${std.enc.base64_str(std.json.encode(c), .UrlNoPad)}" }
 priv fn read_client(id: str) -> Option<AppClient> {
     if !id.starts_with("noe-") || id.len() > 6000 { return .None }
-    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(id[4..id.len()]), .UrlNoPad) catch { _ => return .None }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(id["noe-".len()..id.len()]), .UrlNoPad) catch { _ => return .None }
     let text = std.text.from_utf8(bytes) catch { _ => return .None }
     let c = std.json.decode<AppClient>(text) catch { _ => return .None }
     .Some(c)

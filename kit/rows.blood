@@ -74,7 +74,7 @@ pub fn tool(mut h: http.HtmlBuf, control: str, t: ToolRow) {
 
 /// The name of a tool in words. The tools of Noe come to a model with the name of their server in front.
 pub fn tool_words(name: str) -> str { as_words(own_name(name)) }
-priv fn own_name(name: str) -> str { if name.starts_with("mcp__noe__") { name[10..name.len()].clone() } else { name.clone() } }
+priv fn own_name(name: str) -> str { if name.starts_with("mcp__noe__") { name["mcp__noe__".len()..name.len()].clone() } else { name.clone() } }
 
 /// "search_threads" as "Search threads".
 priv fn as_words(name: str) -> str {

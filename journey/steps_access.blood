@@ -394,7 +394,7 @@ priv fn link_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     let from = again.find("#c=") ?? fail Fault.Wrong("There is no link in the answer")
     let used = w.direct(.Nobody, .Post, "/pair/use", "{\"code\":\"${again[from + 3..from + 15]}\"}")?
     if used.status != 200 || !used.cookie.contains("HttpOnly") || !used.cookie.contains("SameSite=") { fail Fault.Wrong("The cookie of a sign-in is ${used.status} ${used.cookie.replace("=", " ")[0..12]}") }
-    let rest = used.cookie[(used.cookie.find("noe_session=") ?? 0) + 12..used.cookie.len()].clone()
+    let rest = used.cookie[(used.cookie.find("noe_session=") ?? 0) + "noe_session=".len()..used.cookie.len()].clone()
     let word = rest[0..rest.find(";") ?? rest.len()].clone()
     let _ = access_status(w, by_cookie(word), .Get, "/t", "", 200)?
     let _ = access_status(w, by_cookie(word), .Post, "/auth/logout", "", 200)?
@@ -598,8 +598,8 @@ priv fn role_steps(mut b: Browser, mut w: World, vera: str) needs { Drive } fail
     // A token of a viewer that asks for more is a token of a viewer.
     let token = access_status(w, by_cookie(vera), .Post, "/settings/devices/token", "label=More&days=5&preset=usual", 200)?
     let from = token.find("noe_") ?? fail Fault.Wrong("There is no token in the answer")
-    let _ = access_status(w, by_token(token[from..from + 68].clone()), .Post, "/t/$thread/rename", "title=Changed", 403)?
-    let _ = access_status(w, by_token(token[from..from + 68].clone()), .Get, page, "", 200)?
+    let _ = access_status(w, by_token(token[from..from + "noe_".len() + 64].clone()), .Post, "/t/$thread/rename", "title=Changed", 403)?
+    let _ = access_status(w, by_token(token[from..from + "noe_".len() + 64].clone()), .Get, page, "", 200)?
 
     b.step("A new role counts at once, also on an open page")?
     b.open("${w.origin}$page")?
