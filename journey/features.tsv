@@ -1960,7 +1960,7 @@ t3.workflows.wait-signal	proven	Wait for a signal or time	wait() and sleep() for
 t3.worktree-cleanup.artifacts-logs	proven	Remove old captures and logs	Browser captures and rotated logs have their own number of days.
 t3.worktree-cleanup.inactive	proven	Remove worktrees after days without activity	Worktrees go when their threads were inactive for N days. Off by default; runs at start, on change and hourly. Branch and history stay.
 t3.worktree-cleanup.keep-rule	proven	What counts as work to keep	Keep worktrees with uncommitted changes (default: tracked edits and untracked files), any local files (also ignored ones except node_modules) or only edited tracked files. Active and shared ones are never removed.
-t3.worktree-cleanup.low-disk	open	Warning when the disk is full	A notice says that agents fail soon and points to removing worktrees.
+t3.worktree-cleanup.low-disk	proven	Warning when the disk is full	A notice says that agents fail soon and points to removing worktrees.
 t3.worktree-cleanup.merged	proven	Remove merged worktrees	When the pull request is merged and its commits are in the default branch, squash and rebase merges on GitHub included.
 t3.worktree-cleanup.on-delete	open	Remove with the last deleted thread	When the last thread of a worktree is deleted, a safe worktree goes too; without the rule the app asks 'Delete the worktree too?'.
 t3.worktree-cleanup.per-project	proven	Own cleanup rules for a project	Inherit, off or custom rules for each project.

@@ -229,6 +229,8 @@ priv fn World.error_card(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.s
 
 /// Asks the server on which branch the folder is: `now` while somebody looks, and `after` a turn.
 pub fn World.look_at_branch(mut w: World, t: Thread, when: str) needs { Change } {
+    if !w.pref(.Thread(t.id.clone()), "git.gone").is_empty() || w.is_preparing(t.id) || w.is_swept_now(t.id) { return }
+    if t.branch.is_empty() && w.has_own_tree(t) { return }
     if t.host.is_empty() || t.project.is_empty() || !w.online(t.host) || !(w.place_of(t, t.branch) is .Project { .. }) { return }
     w.look(t.host, w.place_of(t, t.branch), .Run { command: "git symbolic-ref --short -q HEAD || true", seconds: 20 }, "branch-$when:${t.id}")
 }

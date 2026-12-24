@@ -260,7 +260,7 @@ pub fn end_middle(setup: Setup, f: Folder, how: str) needs { std.sys.Process, st
 /// The usual failures in plain words, with what to do next. The words of Git follow, because they name the details.
 pub fn explained(e: Refused) -> Refused {
     let low = std.text.lower(e.text)
-    let known: [(str, str); 19] = [
+    let known: [(str, str); 20] = [
         ("host key verification failed", "The server does not know the key of this Git host. Check the host address in the project settings or use its HTTPS address.")
         ("permission denied (publickey", "The Git host does not accept the SSH key of the server. Add the key there, or use an HTTPS address.")
         ("authentication failed", "The Git host does not accept the sign-in of the server. Check the account in Settings, Source control.")
@@ -269,6 +269,7 @@ pub fn explained(e: Refused) -> Refused {
         ("invalid username or", "The Git host does not accept the sign-in of the server. Check the account in Settings, Source control.")
         ("could not resolve host", "The Git host cannot be found. Check the address and the network of the server.")
         ("connection refused", "The Git host does not answer. Try again later.")
+        ("could not connect to server", "The Git host does not answer. Try again later.")
         ("connection timed out", "The Git host does not answer. Try again later.")
         ("does not appear to be a git repository", "There is no repository at this address, or the server may not see it. Check the address of the project.")
         ("repository not found", "There is no repository at this address, or the server may not see it. Check the address of the project.")

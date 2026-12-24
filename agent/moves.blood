@@ -57,10 +57,15 @@ priv fn home_of(setup: Setup, place: wire.Place, pin: bool = false) -> Home need
 }
 
 /// Whether the folder of a thread is gone, although a turn worked in it and nobody cleaned it up.
-pub fn is_gone(setup: Setup, place: wire.Place) -> bool needs { std.sys.Fs } {
+pub fn is_gone(setup: Setup, place: wire.Place) -> bool needs { std.sys.Fs, std.sys.Process } {
     let home = home_of(setup, place) catch { Refused { .. } => return false }
     // Threads that share the checkout of their project have one name in every project.
-    read_note(setup, "used", home.thread).path == home.path && !has(home.path)
+    if has(home.path) || read_note(setup, "used", home.thread).path != home.path { return false }
+    // Git unregisters a worktree on deliberate removal. A folder that was moved away still has a
+    // registration, so let the owner reconnect it before making another checkout at the old path.
+    if home.repo.is_empty() || !git_ok(setup, home.repo, ["show-ref", "--verify", "--quiet", "refs/heads/${home.branch}"]) { return true }
+    let trees = git(setup, home.repo, ["worktree", "list", "--porcelain", "-z"]) catch { _ => return true }
+    zero_list(trees).contains("worktree ${home.path}")
 }
 
 /// Remembers that work happened in a folder.

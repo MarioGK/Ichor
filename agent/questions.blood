@@ -27,7 +27,10 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     if what is .Agent(.ScanSessions { root }) { return std.json.encode(scan_sessions(setup, root)) }
     if what is .Agent(.ImportSessions { root, projects, already }) { return std.json.encode(import_sessions(setup, root, projects, already)) }
     if what is .Skill { url, branch, folder } && !url.is_empty() { return fetch_skill(setup, url, branch, folder)? }
-    if what is .Models { .. } && place is .Project { .. } { return std.json.encode(folder_models(setup, folder_of(setup, place)?.path)?) }
+    if what is .Models { .. } && place is .Project { .. } {
+        let .Some(project) = standing_folder(setup, place)? else { return "[]" }
+        return std.json.encode(folder_models(setup, project.path)?)
+    }
     if what is .Models { keys, sign_in } && place is .Login { provider, .. } { return std.json.encode(account_models(setup, provider, keys, sign_in)?) }
     if what is .Agent(.Projects(work)) { return project_work(setup, place, work)? }
     if what is .Copy { from, committed } {
@@ -49,8 +52,10 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     if what is .Agent(.SpeechHealth { origin, seconds }) { return speech_health(origin, seconds) }
     wait_for_copy(setup, place)
     // Looking at changes makes no folder and brings none back that was tidied away.
-    if what is .Compare { .. } && standing_folder(setup, place)? is .None { fail Refused { text: "There is no folder now. The next message makes it." } }
-    let f = folder_of(setup, place)?
+    let f = if what is .Compare { .. } || what is .Agent(.Paths) || what is .Agent(.DiscoverMcp) {
+        let .Some(there) = standing_folder(setup, place)? else { fail Refused { text: "There is no folder now. The next message makes it." } }
+        there
+    } else { folder_of(setup, place)? }
     match what {
         .List { path } => list(inside(f.path, path)?)?
         .Read { path } => read_text(inside(f.path, path)?)?
