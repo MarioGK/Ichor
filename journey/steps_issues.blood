@@ -137,7 +137,7 @@ priv fn issue_seeds(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 }
 
 priv fn issue_right_steps(mut b: Browser, w: World, fj: ForgeServer) needs { Drive } fails { Fault } {
-    b.step("Changing an issue needs the right for it")?
+    b.step("Changing an issue or a pull request needs the right for it")?
     let word = brain.topic_word("127.0.0.1:${fj.port}/bob/orchard/1")
     if w.direct(by_cookie(READER), .Get, "/issues")?.status != 200 { fail Fault.Wrong("a session that may read cannot open the issues") }
     for what in ["say", "save", "move/x", "label/x", "person/x", "sign/-/x/on"] {
@@ -145,6 +145,12 @@ priv fn issue_right_steps(mut b: Browser, w: World, fj: ForgeServer) needs { Dri
         if got.status != 403 { fail Fault.Wrong("a session without the right got ${got.status} for $what") }
     }
     if w.direct(by_cookie(READER), .Post, "/issues/new", "title=Hello")?.status != 403 { fail Fault.Wrong("a session without the right can file an issue") }
+    let pull = brain.topic_word("127.0.0.1:${fj.port}/bob/orchard/5")
+    for what in ["say", "close", "merge", "review"] {
+        let got = w.direct(by_cookie(READER), .Post, "/pulls/do/$pull/$what", "text=Hello")?
+        if got.status != 403 { fail Fault.Wrong("a session without the right got ${got.status} for $what of a pull request") }
+    }
+    if !fj.says("bob", "/repos/bob/orchard/pulls/5")?.contains("\"state\":\"open\"") { fail Fault.Wrong("the pull request changed without the right") }
     if fj.says("bob", "/repos/bob/orchard/issues/1/comments")?.contains("Hello") { fail Fault.Wrong("the comment arrived without the right") }
     b.proves("t3.issues.scope")
 }
