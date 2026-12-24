@@ -136,12 +136,12 @@ old.cli.worker-mac	dropped	Worker on a Mac	The worker and its report also run on
 old.cli.workspace	proven	Workspaces and members	noe workspace list, create, members, invite, revoke-member.
 old.composer.aside	proven	Write to people without waking the bot	A message marked aside is shown muted and never reaches the bot; it could be promoted later. HTTP and saved in the chat, no button in the last version.
 old.composer.attach-contents	open	Attach the contents of a project file	In the @ menu, Tab or a button adds the text of the file to the message, up to 256 KiB, not when it looks like a secret.
-old.composer.compact	open	Summarize the memory by hand	Compact makes a summary of the conversation, keeps recent turns and goes on with less.
+old.composer.compact	proven	Summarize the memory by hand	Compact makes a summary of the conversation, keeps recent turns and goes on with less.
 old.composer.decision-reply	proven	Answer a question in the composer slot	The question takes the place of the composer and the draft stays. Esc cancels.
 old.composer.draft	proven	Draft survives a reload	The text of each conversation is kept in the browser and on the server, without texts that look like secrets.
 old.composer.effort	proven	Reasoning effort	Low, medium, high or extra high, stored with the model.
 old.composer.enter	open	What Enter does	Enter sends, or steers while a turn runs. Ctrl or Cmd+Enter queues. Shift+Enter makes a new line.
-old.composer.images	open	Paste, drop and attach images	Up to 8 files; images reach the model as pictures, up to 20 MB, with a preview that can be removed.
+old.composer.images	proven	Paste, drop and attach images	Up to 8 files; images reach the model as pictures, up to 20 MB, with a preview that can be removed.
 old.composer.mention-file	proven	Mention a file with @	@ and part of a name lists up to 12 files of the project and inserts the path. Files that can hold secrets are left out.
 old.composer.mention-repo	proven	Mention a repository	@alias names one of the repositories of the project.
 old.composer.model	open	Choose the model for a conversation	Menu with a column of providers, search, favorites and marks for audio. The choice is stored for the bot.
@@ -634,17 +634,17 @@ t3.cli.trace	proven	t3 trace summary	Counts, rates and latency per span from the
 t3.cli.triage	proven	t3 triage	Starts Claude Code, Codex or Antigravity in the terminal with a playbook that diagnoses a T3 problem; --agent, --model.
 t3.cli.usage	proven	t3 usage limits, tokens, cost	Prints one JSON object from cached data: limits with remaining percent, reset times and notices; tokens and cost per day and model with --since and --until (UTC days, inclusive, default today), unpriced records and cache savings. Never refreshes or spends anything.
 t3.cli.workflow	proven	t3 workflow commands	start (--input JSON, --key), list (--status, --tag, --subject, --limit, --before), show, resume, cancel --reason, questions --kind, signal (--run with --wait, or --workflow with --channel, --id), withdraw, hooks, store list, set, delete.
-t3.command.clear	open	/clear starts a fresh session	The next message starts a fresh provider session in the same thread, with a notice and 'Keep the current session' before sending. Older messages stay above a 'New session' divider.
+t3.command.clear	proven	/clear starts a fresh session	The next message starts a fresh provider session in the same thread, with a notice and 'Keep the current session' before sending. Older messages stay above a 'New session' divider.
 t3.command.feedback	open	Send a thread to Codex as feedback	/feedback uploads the session to OpenAI and shows its id with Copy ID.
 t3.command.fork	proven	/fork	Opens a new thread with the conversation up to the last completed reply.
 t3.command.goal	proven	/goal keeps the agent working	/goal <criteria> lets the agent go on across turns until it is met; /goal shows it, clear removes it, pause and resume work on Codex and OpenCode. The goal shows at the end of the thread with Resume and Clear.
 t3.command.menu	proven	Slash commands of the provider	/ at the start lists built-in and provider commands of this thread with descriptions, ranked by name first and description second. Within a message only skills, /model and /secret show.
 t3.command.model	proven	/model	Opens the model picker from any line.
-t3.command.restart-session	open	Restart the agent session	A palette command ends the provider session, so that the next message loads new skills, plugins and MCP servers.
+t3.command.restart-session	proven	Restart the agent session	A palette command ends the provider session, so that the next message loads new skills, plugins and MCP servers.
 t3.command.side	dropped	Side chat with /side or /btw	Opens a side chat in the right panel with the context, folder, model and permissions of the thread, and sends the question there. The main thread goes on. One can be added to the main thread, deleted or opened large.
 t3.composer.banners	proven	Notices stacked on the composer	Notices about provider, limits, connection and branch share one stack at the composer, with title, details, actions and Dismiss.
 t3.composer.code-block	proven	Code block inside the composer	Three backticks and Enter open a block with syntax colors. Enter keeps the indent, Tab and Shift+Tab indent the selected lines, and closing backticks plus Enter or two blank lines leave it.
-t3.composer.code-language	open	Choose the language of a code block	A picker on the block with search ('Search languages', 'No matching languages.') changes the language of the fence.
+t3.composer.code-language	proven	Choose the language of a code block	A picker on the block with search ('Search languages', 'No matching languages.') changes the language of the fence.
 t3.composer.collapse	open	Composer folds while reading	On a small screen or while reading the composer rests as one row with a preview of the draft and its chips. A tap opens it; Stop stays reachable.
 t3.composer.copy-prompt-link	proven	Copy a prompt link of the draft	The command palette has 'Copy prompt link' and 'Copy prompt link with repo and model'. The prompt may have up to 8,000 characters.
 t3.composer.draft-kept	proven	Unsent draft survives leaving and reload	Text, chips, attachments, model and options of each thread and each new thread are kept on this device and come back.
@@ -689,12 +689,12 @@ t3.connection.thread-server-offline	open	Banner when the thread's machine is off
 t3.connection.version-mismatch	open	Notice when app and server differ	A notice above the composer names which side to update and offers Update; it can be dismissed for that pair of versions. A client that is too old says Client not supported.
 t3.context.auto-compact-limit	proven	Set when Claude compacts by itself	Auto-compact after 100000 to 1000000 tokens, per Claude instance. Empty keeps Claude's default. The context meter says at how many tokens it compacts.
 t3.context.background-compact	open	Prepare the summary beside the turn	Labs switch: Claude, Codex and OpenCode prepare the summary on a copy before the context is full, so the turn does not stop. Uses tokens even when never needed.
-t3.context.chips	open	Context as chips in the text	Files, terminal text, review comments, page annotations, threads and pull requests are chips at the caret, up to 200 per message. A click shows or opens the source. Undoing, moving and deleting them works like text.
+t3.context.chips	proven	Context as chips in the text	Files, terminal text, review comments, page annotations, threads and pull requests are chips at the caret, up to 200 per message. A click shows or opens the source. Undoing, moving and deleting them works like text.
 t3.context.clear	proven	Fresh session in the same thread	/clear: the next message starts a session without the earlier messages, which stay visible. The composer says so before sending and offers to keep the session.
 t3.context.compact	open	Compact a conversation by hand	/compact alone in the composer asks the provider to summarize the conversation in place (Claude, Codex, OpenCode, Antigravity, Kiro). A divider shows it with the tokens before and after.
 t3.context.context-meter	proven	Show how full the context is	Used and largest number of tokens and percent, with input, cached and output in the tooltip.
-t3.context.copied-files	open	Pasting a copied message attaches its files	Copying a sent message with attachments and pasting it attaches the same files again.
-t3.context.copy-paste	open	Copy and paste keeps the chips	Copied text with chips keeps its context through its own clipboard type, also from sent messages and into another thread. Files are fetched again and a failure names its reason.
+t3.context.copied-files	proven	Pasting a copied message attaches its files	Copying a sent message with attachments and pasting it attaches the same files again.
+t3.context.copy-paste	proven	Copy and paste keeps the chips	Copied text with chips keeps its context through its own clipboard type, also from sent messages and into another thread. Files are fetched again and a failure names its reason.
 t3.context.element	open	Page elements and annotations as chips	A picked element carries selector, HTML, styles, component and source file; an annotation carries comment, marks, style changes and a picture crop.
 t3.context.goal	open	Native goals of a provider	/goal <objective> keeps the agent at work toward a goal over several turns (Codex, Claude, Antigravity). A banner shows objective and usage with Resume and Clear.
 t3.context.idle-compact-before	proven	Compact just before the cache expires	Setting 'Before the cache expires': the server sends /compact shortly before the end of the cache while it is cheap; missed ones fall back to the offer. Modes: when you return (default), before, never; with an override per account. Scheduled tasks that continue a thread compact after a run when the next one comes later than the cache.
@@ -1037,7 +1037,7 @@ t3.media.large	open	Open a picture large	A click opens the picture over the page
 t3.media.video	open	Videos and sound in answers	![](clip.mp4) plays inside the answer with controls and first frame; sound files get a player.
 t3.media.viewed-images	open	Pictures that the agent looked at	Images opened or made by tools show as a row of small pictures below the tool group, also when it is folded.
 t3.media.zoom	open	Zoom and move a picture	Click, plus and minus, 0, pinch and Ctrl+scroll zoom; dragging moves.
-t3.mention.drag-files	open	Drag a file from the file tree	A file or folder dragged from the files panel becomes a mention at the drop point.
+t3.mention.drag-files	proven	Drag a file from the file tree	A file or folder dragged from the files panel becomes a mention at the drop point.
 t3.mention.drag-threads	proven	Drag a thread onto the composer	A thread dragged from the side list becomes a thread chip. A thread of an unlinked installation is attached as a transcript file.
 t3.mention.files	proven	Mention files and folders with @	@ and any part of a name searches files and folders of the whole workspace. A pick inserts a chip that shows the file icon and the path on hover.
 t3.mention.machines	proven	Mention a machine	@ offers your machines, so that the agent links or uses one.
@@ -1046,7 +1046,7 @@ t3.mention.models	proven	Mention a model	@opus or @opus:opencode offers models t
 t3.mention.paste-thread-link	open	A pasted thread link becomes a chip	A copied thread link pasted into any composer turns into a thread chip.
 t3.mention.projects	proven	Mention a project	@ and part of a project name inserts the full path of its folder on the machine of the thread.
 t3.mention.pull-requests	dropped	Mention a pull request with #	# lists up to 12 of the recent pull requests, linked ones first; digits match by number and words by text after 180 ms. The chip shows state, branches and title.
-t3.mention.threads	open	Mention another thread	@ and part of a title offers threads here and on linked machines, newest first and settled ones too. The chip carries a reference that the agent reads when it wants.
+t3.mention.threads	proven	Mention another thread	@ and part of a title offers threads here and on linked machines, newest first and settled ones too. The chip carries a reference that the agent reads when it wants.
 t3.message.copy	proven	Copy a message	A button under each message and answer copies its Markdown. An answer can be copied once it is complete.
 t3.message.copy-prompt-link	proven	Copy a sent message as a prompt link	A button copies a link that opens a new draft with this text.
 t3.message.copy-selection	proven	Copied selection keeps its Markdown	Selecting part of an answer and copying gives Markdown as text and HTML for documents, with formulas as TeX.
