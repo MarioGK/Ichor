@@ -318,7 +318,16 @@ priv fn walls_connected(mut b: Browser, w: World, names: Vec<str>) needs { Drive
 
 priv fn walls_inside(w: World, x: Boxes, name: str, user: str, script: str) -> str needs { Drive } fails { Fault } {
     w.write("box/look.sh", script)?
-    move_shell(w, w.folder, "box/podman exec -i -u $user ichor-bots-${x.mark}-$name bash -s < box/look.sh")?
+    // On a machine with much work Podman sometimes loses the end of a command that is over. Then it is asked again.
+    for _ in 0..3 {
+        let said = try move_shell(w, w.folder, "box/podman exec -i -u $user ichor-bots-${x.mark}-$name bash -s < box/look.sh")
+        match said {
+            .Ok(text) => return text.clone()
+            .Err(.Wrong(why)) if why.contains("timed out waiting for file") => nap(2000)
+            .Err(why) => fail why.clone()
+        }
+    }
+    fail Fault.Wrong("Podman loses the end of every command in the container $name")
 }
 
 priv fn walls_host(w: World, thread: str) -> str needs { Drive } fails { Fault } {
