@@ -15,9 +15,10 @@ pub fn picture_size(mime: str, bytes: Vec<u8>) -> Option<(u64, u64)> {
         let end = text.find_from(">", start) catch { _ => return .None }
         if !text.contains("</svg>") && !text[0..end].ends_with("/") { return .None }
         for bad in ["<!doctype", "<!entity", "<script", "<foreignobject", "javascript:", "onload=", "onerror=", "<?xml-stylesheet", "@import", "<iframe", "<animate", "<set "] { if text.contains(bad) { return .None } }
-        let tag = text[start..end].replace("'", "\"").replace(",", " ")
+        let tag = text[start..end].clone().replace("'", "\"").replace(",", " ")
         if (try tag.find("viewbox=\"")) is .Ok(i) {
-            let parts = tag[i + 9..tag.len()].split("\"")[0].split(" ").filter { v => !v.is_empty() }
+            let box = tag[i + 9..tag.len()].clone().split("\"")[0].clone()
+            let parts = box.split(" ").filter { v => !v.is_empty() }
             if parts.len() == 4 { x = std.num.parse_u64(parts[2].split(".")[0]) ?? 0; y = std.num.parse_u64(parts[3].split(".")[0]) ?? 0 }
         }
         if x == 0 || y == 0 { return .Some((128, 128)) }

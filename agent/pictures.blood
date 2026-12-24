@@ -39,7 +39,8 @@ priv fn picture_readme(mut refs: Map<str, u64>, base: str, text: str) {
         let low = std.text.lower(line)
         if low.contains("<img") { picture_reference(mut refs, base, quoted_after(line, "src"), if low.contains("logo") { 590 } else { 320 }) }
         if (try line.find("![")) is .Ok(start) && (try line.find_from("](", start)) is .Ok(i) && (try line.find_from(")", i + 2)) is .Ok(end) {
-            picture_reference(mut refs, base, line[i+2..end].split(" ")[0], if low.contains("logo") { 590 } else { 320 })
+            let link = line[i + 2..end].clone()
+            picture_reference(mut refs, base, link.split(" ")[0], if low.contains("logo") { 590 } else { 320 })
         }
     }
 }
@@ -180,7 +181,7 @@ pub fn organization_picture(owner: str) -> wire.ProjectIcon needs { http.Client 
 pub fn picture_org(url: str) -> str {
     for prefix in ["https://github.com/", "git@github.com:", "ssh://github.com/", "ssh://git@github.com/"] {
         if url.starts_with(prefix) {
-            let parts = url[prefix.len()..url.len()].split("/")
+            let parts = url[prefix.len()..url.len()].clone().split("/")
             if parts.len() == 2 { return parts[0].clone() }
         }
     }
