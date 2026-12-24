@@ -14,6 +14,8 @@ pub fn Doing.words(d: Doing) -> str {
         .Waits => "Waits", .Done => "Is done", .Stuck => "Needs help"
     }
 }
+/// Whether somebody is at it this second.
+pub fn Doing.works(d: Doing) -> bool { d == .Thinks || d == .Reads || d == .Builds || d == .Runs || d == .Judges }
 priv fn Doing.key(d: Doing) -> str {
     match d {
         .Rests => "rests", .Thinks => "thinks", .Reads => "reads", .Builds => "builds", .Runs => "runs", .Judges => "judges", .Waits => "waits",

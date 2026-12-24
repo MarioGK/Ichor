@@ -1,0 +1,43 @@
+/// The god of a workspace as a sign: its picture with a glow that shows whether it listens, thinks, waits for the owner or
+/// is away. Every place that shows a god uses `World.draw_god`.
+namespace brain
+
+/// `listens`, `thinks`, `waits` or `rests`. It answers first, then it says what it needs.
+pub fn World.god_mood(w: World, bot: str) -> str needs { std.sys.Clock } {
+    let .Some(b) = w.bots.find(bot) else { return "rests" }
+    if b.archived || b.paused { return "rests" }
+    if w.is_busy(b.main) { return "thinks" }
+    if w.god_needs(bot) > 0 { return "waits" }
+    if w.hosts.rows.len() > 0 && !w.hosts.rows.keys().any({ id => w.reachable(id) }) { return "rests" }
+    "listens"
+}
+
+/// How many things wait for a person: questions, plans, pushes, and quests that are stuck.
+pub fn World.god_needs(w: World, bot: str) -> u64 {
+    let n: u64 = 0
+    w.threads.rows.for_each({ _, t => if t.bot == bot && !t.settled && t.state == .Asking { n += 1 } })
+    w.missions.rows.for_each({ _, m =>
+        if m.bot != bot || (m.state != .Planning && m.state != .Running) { return }
+        if !m.problem.is_empty() || w.quest_waits_for_go(m) { n += 1; return }
+        let asks = false
+        w.tasks.rows.for_each({ _, t => if t.mission == m.id && t.state == .NeedsYou { asks = true } })
+        if asks { n += 1 }
+    })
+    n
+}
+
+/// `size` is "", or `small` for rows of a list.
+pub fn World.draw_god(w: World, mut h: http.HtmlBuf, bot: str, size: str = "") needs { std.sys.Clock } {
+    let .Some(b) = w.bots.find(bot) else { return }
+    kit.guild_god_open(mut h, b.name, w.god_mood(bot), size)
+    w.picture(mut h, .Bot(bot.clone()))
+    kit.guild_god_close(mut h)
+}
+
+/// The god of a workspace, for the list of workspaces. Without a god it is only the picture.
+pub fn World.draw_god_of(w: World, mut h: http.HtmlBuf, workspace: str, size: str = "") needs { std.sys.Clock } {
+    for b in w.bots.rows.values() { if b.workspace == workspace && !b.archived { w.draw_god(mut h, b.id, size); return } }
+    kit.guild_god_open(mut h, w.workspace_name(workspace), "rests", size)
+    w.picture(mut h, .Workspace(workspace.clone()))
+    kit.guild_god_close(mut h)
+}
