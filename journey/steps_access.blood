@@ -424,9 +424,10 @@ priv fn link_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.open("${w.origin}/settings/people")?
     b.see("journey@example.com", ".person")?
     b.see("Owner", ".person")?
-    b.open("${w.origin}/settings/workspaces")?
-    b.see("1 person, 0 bots, 0 projects")?
+    b.open("${w.origin}/settings/workspaces/${b.read("document.body.dataset.workspace")?}")?
+    b.see("1 person may come in.")?
     b.see("You are an owner")?
+    for kind in ["bots", "projects"] { if !w.documents(kind)?.is_empty() { fail Fault.Wrong("The new Ichor has $kind already") } }
     open_start_again(mut b, w, first)?
     b.proves("old.access.first-owner")
     b.open("about:blank")?

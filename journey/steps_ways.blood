@@ -48,6 +48,7 @@ priv fn ways_map(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("fleet.view.map", .Page("view=map"))?
     b.wait_for("a node and a line for each", "document.querySelectorAll('#fleet-map a.map-node').length === 2 && document.querySelectorAll('#fleet-map .map-wire.good').length === 2")?
     b.look("ways-map")?
+    b.wait_for("the legend names every state", "['Connected', 'On its way', 'Away or broken', 'Switched off'].every((word, i) => { const legend = document.querySelector('.map-legend'); return legend.innerText.includes(word) && legend.querySelectorAll('.dot')[i]?.checkVisibility() })")?
     b.wait_for("remember the size", "(window.size = +document.querySelector('#map-window').style.getPropertyValue('--zoom')) > 0")?
     b.click("map.in")?
     b.wait_for("it is larger", "+document.querySelector('#map-window').style.getPropertyValue('--zoom') > window.size")?
@@ -208,6 +209,7 @@ priv fn ways_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("composer.send", .Sends("/say"))?
     let thread = b.where()?
     move_word(mut b, "lantern")?
+    queue_tool(mut b, "set server", "Done.")?
     b.wait_for("what the tools said", "(t => ['Servers online:', 'Spent today:', 'In 30 days:', 'CPU', 'free', 'processors', 'Pressure', 'Linux', 'Version:', 'Background:', 'Workspace defaults:'].every(word => t.includes(word)))(document.querySelector('#turns').textContent)")?
     b.open("${w.origin}/fleet")?
     b.see("Old quay", "#fleet")?

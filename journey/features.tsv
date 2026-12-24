@@ -1461,7 +1461,7 @@ t3.read-aloud.system	open	Voices of the device	The voices of the browser or syst
 t3.recording.agent	open	Agent records a check	preview_recording_start and preview_recording_stop give a file of up to 50 MB, which can be shown in the answer.
 t3.recording.overlay	open	Show keys and clicks in videos	Two settings; password fields are left out.
 t3.recording.record	open	Record the browser	Button in the toolbar starts and stops a video of the tab; it is offered for the message. 30 or 60 frames a second.
-t3.relay.account-environments	open	All machines appear after sign-in	Every environment of the account is added by itself on each signed-in device; a removed one stays removed there.
+t3.relay.account-environments	proven	All machines appear after sign-in	Every environment of the account is added by itself on each signed-in device; a removed one stays removed there.
 t3.relay.account-page	open	Account page	Profile, sign-in methods, environments of the account with date and Deregister, mobile clients with their alerts, plan.
 t3.relay.deregister	open	Remove a machine from the account	Deregister in the account menu revokes access and frees a place; also t3 connect unlink and logout.
 t3.relay.device-approval	open	Approve each new device	Require approval for new devices, default off: a new device shows a code valid for 10 minutes; somebody already connected compares and approves or denies in a toast, in Settings or by command. Approved devices are listed and can be revoked.

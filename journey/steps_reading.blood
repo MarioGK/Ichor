@@ -316,6 +316,9 @@ priv fn reading_folds(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.open(thread)?
     b.press("Control+f")?
     b.fill("find.text", "Zephyrine")?
+    // The newest place is the call of the tool, and the page that it made is the one before.
+    b.wait_for("the call and the page", "document.querySelector('#find-bar [role=status]').textContent === '2 of 2'")?
+    b.click("find.previous")?
     b.wait_for("the page has an outline", "document.querySelector('.find-page iframe') && getComputedStyle(document.querySelector('.find-page')).outlineStyle === 'solid'")?
     b.look("find-page")?
     b.proves("t3.find.visuals")
