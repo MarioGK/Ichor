@@ -62,10 +62,10 @@ pub fn import_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The imported thread goes on and remembers")?
     let other = ""
     if (std.json.Value.parse(threads) ?? .Null) is .List { items } {
-        for entry in items {
-            if brain.jtext(entry, "title").contains("GRANITE") {
+        for i in 0..items.len() {
+            if brain.jtext(items[i], "title").contains("GRANITE") {
                 if !other.is_empty() { fail Fault.Wrong("The plain folder was imported twice") }
-                other = brain.jtext(entry, "id")
+                other = brain.jtext(items[i], "id")
             }
         }
     }
