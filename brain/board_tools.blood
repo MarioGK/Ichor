@@ -144,7 +144,8 @@ pub fn World.post_quest(mut w: World, by: Caller, a: PostQuest) -> Result<str, s
     let entries = w.board_entries(bot, a.ids)?
     if a.goal.trim().is_empty() { return .Err("Give the outcome and check.") }
     for e in entries {
-        if e.state != "open" && e.state != "ready" && e.state != "posted" && !(e.state == "joined" && e.sources.is_empty()) { return .Err("${e.id} is ${e.state}. Check read_board.") }
+        // A God can note an answer while its Quest is refused, for example for the title. The wish must not be lost then.
+        if e.state != "open" && e.state != "ready" && e.state != "posted" && e.state != "answered" && !(e.state == "joined" && e.sources.is_empty()) { return .Err("${e.id} is ${e.state}. Check read_board.") }
         if w.board_blocked(bot, e.after, [])? { return .Err("A prerequisite of ${e.id} is unfinished.") }
     }
     let keys = sources_of(entries)
