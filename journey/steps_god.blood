@@ -5,6 +5,13 @@ pub fn god_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Choose the God and its thinking level in the workspace")?
     b.enter(w)?
     let key = "claude/${w.model(.Claude)?}"
+    // The workspace picker can see a worker before the God server has reported its own sign-in.
+    b.open("${w.origin}/fleet")?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    let ready = try b.wait_for("both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e=>e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")
+    b.patience_ms = usual
+    ready?
     workspace_model(mut b, w, key)?
     b.click_for("workspace-model.model", .Text("All models"))?
     b.pick("god.level", "low", .Any)?

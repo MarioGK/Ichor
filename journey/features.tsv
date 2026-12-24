@@ -4,8 +4,8 @@ ichor.quest.title	open	Public Quest title	A short result names the Quest in the 
 ichor.quest.take	proven	Claim a Quest	Free Leaders consider open work by skills and history. Only one takes each Quest.
 ichor.quest.assign	proven	Assign a Quest	The God assigns a named Leader or supplies one within seconds when nobody is free.
 ichor.quest.join	proven	Share a Quest	Two Leaders plan separate parts of one Quest, checked together before a single delivery.
-ichor.models.chat	open	Change model instructions in chat	The god calls model_rules for an owner, reports the previous and new instructions in chat and persists the change in this workspace.
-ichor.models.handover	open	Continue a task at a provider limit	A real task hits a workspace budget, continues on another provider in the same thread and recalls what it said before the handover.
+ichor.models.chat	proven	Change model instructions in chat	The god calls model_rules for an owner, reports the previous and new instructions in chat and persists the change in this workspace.
+ichor.models.handover	proven	Continue a task at a provider limit	A real task hits a workspace budget, continues on another provider in the same thread and recalls what it said before the handover.
 ichor.models.workspace	proven	Choose the workspace God’s model	The searchable keyboard picker and Which model for what survive reopening workspace settings. Ordinary threads have no model, effort or comparison choices.
 ichor.god.level	proven	Change how hard the God thinks	Chat and workspace settings share one model and level. Keyboard selection keeps an unsent draft.
 ichor.god.handover	open	Change the God during a reply	The current turn finishes on its original provider. The next answer in the same chat uses the selected provider and recalls earlier messages.
@@ -1949,7 +1949,7 @@ t3.usage.outside-usage	proven	Usage of the CLIs outside of T3	Reads the local hi
 t3.usage.own-prices	proven	Set own prices	Price for input, output, cache read and cache write per model and for chosen machines, reset to automatic, discard, retry failed ones.
 t3.usage.page	proven	Usage page with cost and tokens	Cost, Tokens and Limits as three views, periods 24 hours, 7, 30 and 90 days, chart by provider, sums for processed, cached, uncached and output tokens, number of sessions.
 t3.usage.phone-widget	native	Limits on the home screen	Subscription usage widget for iOS and Android.
-t3.usage.premium	proven	Extra cost of fast speeds	Premium lists the surcharge for Fast and Ultrafast apart.
+t3.usage.premium	open	Extra cost of fast speeds	Premium lists the surcharge for Fast and Ultrafast apart.
 t3.usage.prices	proven	Prices from a list that updates	Prices per model come from the net and can be refreshed; state fresh, cached or unavailable. Cost reported by the provider goes first.
 t3.usage.reset-credits	open	Use a banked reset	Codex and Claude accounts with saved resets show number, kind and end; Use reset asks, applies one and says the result. Never happens twice for the same credit.
 t3.usage.resume-at-reset	proven	Go on when the limit is over	A banner says which window is used up and when it resets: Resume at reset, Resume now, Snooze until reset, cancel. Settings do it by themselves for all threads.
