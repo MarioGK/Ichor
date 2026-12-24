@@ -102,6 +102,9 @@ pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.Tl
     let push = free_port()?
     let ports = free_port()?
     w.ports_at = free_port()?
+    // The TerraScale of this run: a local server when `run.sh` found one, else the one in the cloud.
+    let terrascale = std.sys.Env.var_non_empty("NOE_TERRASCALE_URL") ?? "https://terrascale.tech"
+    let terrascale_host = terrascale.replace("https://", "").replace("http://", "")
     let gate = here("deploy/ports.caddy")?
     w.write("Caddyfile", """
         {
@@ -110,8 +113,8 @@ pub fn World.lay_ground(mut w: World) needs { Drive, http.HostLookup, std.sys.Tl
             persist_config off
         }
         http://127.0.0.1:$port {
-            reverse_proxy https://terrascale.tech {
-                header_up Host terrascale.tech
+            reverse_proxy $terrascale {
+                header_up Host $terrascale_host
                 flush_interval -1
             }
         }

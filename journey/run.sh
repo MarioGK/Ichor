@@ -9,6 +9,22 @@ if [[ " $* " == *" tools "* || $# == 0 ]]; then limit=1800000; fi
 export BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-$limit}"
 # NixOS keeps the headers of C outside the usual folders.
 if [[ -z ${BLOOD_CC:-} && -e /etc/NIXOS ]]; then BLOOD_CC=$(scripts/nix-cc.sh); export BLOOD_CC; fi
+# A real TerraScale server on this machine is faster than the one in the cloud, and the hundreds of databases of the tests
+# are no load for production. `terrascale-local` is built with `make local-image` in the repository of TerraScale.
+if [[ -z ${NOE_TERRASCALE_URL:-} && -z ${NOE_TERRASCALE_KEY_FILE:-} ]]; then
+    local_key=ts_key_noe_tests
+    answers() { curl -fsS -m 2 -o /dev/null http://127.0.0.1:18090/ready 2>/dev/null; }
+    if ! answers && docker image inspect terrascale-local >/dev/null 2>&1; then
+        docker start terrascale-tests >/dev/null 2>&1 || docker run -d --name terrascale-tests --restart unless-stopped --memory 2g \
+            -p 127.0.0.1:18090:8080 -e "TS_LOCAL_KEY=$local_key" terrascale-local >/dev/null 2>&1 || true
+        for _ in {1..30}; do if answers; then break; fi; sleep 1; done
+    fi
+    if answers; then
+        mkdir -p out/journey
+        printf 'Authorization: Bearer %s\n' "$local_key" > out/journey/terrascale.header
+        export NOE_TERRASCALE_URL=http://127.0.0.1:18090 NOE_TERRASCALE_KEY_FILE="$PWD/out/journey/terrascale.header"
+    fi
+fi
 # Some machines reach Claude Code through a gateway with a key of their own.
 keys="$HOME/.config/homelab/agents.env"
 if [[ -z ${NOE_SKIP_MODELS:-} && -z ${ANTHROPIC_AUTH_TOKEN:-} && -r $keys ]]; then
