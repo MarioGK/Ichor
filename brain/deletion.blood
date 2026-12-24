@@ -94,7 +94,11 @@ pub fn World.delete_thread(mut w: World, id: str, tree: bool) needs { Change } {
     let waits: Vec<str> = []
     w.watches.rows.for_each({ key, x => if x.thread == id && x.task.is_empty() { waits.push(key.clone()) } })
     for x in waits { w.watches.drop(x) }
-    for r in w.routines.rows.values() { if r.thread == id { let _ = w.routines.edit(r.id, { mut x => x.thread = "" }) } }
+    for r in w.routines.rows.values() { if r.same_thread && r.thread == id {
+        w.routines.drop(r.id)
+        w.note_bot(r.bot)
+        w.touch_routine(r.id)
+    } }
     if w.rooms.has(id) { w.rooms.drop(id) }
     for key in w.partial.keys() { if w.partial.get_view(key) is .Some(p) { if p.thread == id { let _ = w.partial.remove(key) } } }
     let _ = w.browsers.remove(id)

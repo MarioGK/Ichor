@@ -48,6 +48,9 @@ pub fn events_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.feature("The end of a webhook")
     let ends = try hook_end_steps(mut b, w, github)
     b.end_feature(move ends)
+    b.feature("Signed fields")
+    let signed = try event_field_steps(mut b, w)
+    b.end_feature(move signed)
 }
 
 // --- Requests ---
@@ -152,6 +155,8 @@ priv fn hook_steps(mut b: Browser, w: World, mut github: Sender, mut plain: Send
     b.wait_for("one event in the log", "document.querySelectorAll('#eventlog .event').length === 1")?
     b.see("No rule takes it.", "#eventlog")?
     b.click_for("events.details", .Text("The lamp at the pier is broken."))?
+    b.click_for("events.try", .Text("Dry run: No matching rules."))?
+    b.wait_for("a preview leaves the count alone", "document.querySelector('#eventlog').innerText.includes('2 times')")?
     b.look("events")?
 
     b.step("A webhook with a token")?
@@ -166,6 +171,9 @@ priv fn hook_steps(mut b: Browser, w: World, mut github: Sender, mut plain: Send
     expect_status(deliver(plain.url, "{\"status\":\"Late\"}", [("Authorization", "Bearer $HOOK_TOKEN")])?, 202, "the right token")?
     b.open("${w.origin}/settings/events")?
     b.see("Any other webhook: Ferry", "#eventlog")?
+    expect_status(deliver(plain.url, "{\"type\":\"custom.ferry\",\"pier\":6}", [("Authorization", "Bearer $HOOK_TOKEN")])?, 202, "a custom event")?
+    b.click_for("events.details", .Text("custom.ferry"))?
+    b.proves("old.events.emit")
 
     b.step("Noe makes a new secret, and the old one ends at once")?
     // The list has the oldest webhook first, so this is the one of GitHub.
@@ -173,7 +181,7 @@ priv fn hook_steps(mut b: Browser, w: World, mut github: Sender, mut plain: Send
     b.click_and_answer("events.new-secret", true, .Text("Noe does not show the secret again."))?
     b.wait_for("the whole address", "document.querySelector('#hook-secret .address')?.textContent.startsWith('${w.origin}/hook/hk_')")?
     let fresh = Sender { url: event_words(mut b, "#hook-secret .address")?, secret: event_words(mut b, "#hook-secret .secret")? }
-    if fresh.url != github.url || fresh.secret.len() != 64 { fail Fault.Wrong("the new secret is \"${fresh.secret}\" for ${fresh.url}") }
+    if fresh.url != github.url || fresh.secret.len() != 64 { fail Fault.Wrong("The new secret or webhook address is wrong") }
     expect_status(github.send("ping", "d-ping-1", "{\"zen\":\"Calm.\"}")?, 401, "the old secret")?
     expect_status(fresh.send("ping", "d-ping-2", "{\"zen\":\"Calm.\"}")?, 202, "the new secret")?
     let places = w.places_with(fresh.secret)?
@@ -285,6 +293,8 @@ priv fn rule_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fai
     b.wait_for("both rules are paused", "document.querySelectorAll('#rulelist .badge.wait').length === 2")?
     b.click_for("events.again", .Text("Sent to the rules again."))?
     b.see("No rule takes it.", "#eventlog .event")?
+    b.see("2 times", "#eventlog .event")?
+    b.proves("old.events.replay")
     b.click_and_answer("events.delete-rule", false, .Any)?
     b.click_and_answer("events.delete-rule", true, .Gone("Look at bugs"))?
     b.click_and_answer("events.delete-rule", true, .Text("No rules yet"))?
@@ -352,6 +362,7 @@ priv fn event_bot_steps(mut b: Browser, w: World, github: Sender) needs { Drive 
     b.open(talk)?
     wait_long(mut b, "the news in the conversation", "document.querySelector('#turns').innerText.includes('Checks failed.')")?
     b.see("Your note: Say how the checks ended.", "#turns")?
+    b.proves("old.events.wait")
 
     b.step("A rule writes to the bot, with one conversation for each issue")?
     b.open("${w.origin}/settings/events/rule/new")?
@@ -369,6 +380,7 @@ priv fn event_bot_steps(mut b: Browser, w: World, github: Sender) needs { Drive 
     b.step("A quiet routine with news from its check says nothing when nothing changed")?
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name", "Quiet look")?
+    b.choose("routines.model", model)?
     b.fill("routines.instructions", "This is a test of a run without news. Use no tool. Whatever stands below, answer with exactly: NOTHING NEW")?
     b.fill("routines.check", "echo the tide is the same")?
     b.click("routines.quiet")?
@@ -386,6 +398,9 @@ priv fn event_bot_steps(mut b: Browser, w: World, github: Sender) needs { Drive 
     wait_long(mut b, "a quiet end", "document.querySelector('#routine').innerText.includes('Nothing new, so nobody got a message')")?
     b.click_for("routines.thread", .Page("/t/th_"))?
     b.see("the tide is the same", "#turns")?
+    b.open("${w.origin}/activity")?
+    b.gone("NOTHING NEW", "#activity")?
+    b.gone("Quiet look", "#activity")?
 }
 
 priv fn hook_end_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fails { Fault } {
@@ -398,4 +413,66 @@ priv fn hook_end_steps(mut b: Browser, w: World, github: Sender) needs { Drive }
     b.click_and_answer("events.delete-hook", true, .Sends("/delete"))?
     b.wait_for("one webhook is left", "document.querySelectorAll('#hooklist .card').length === 1")?
     expect_status(github.send("ping", "d-12", "{\"zen\":\"Calm.\"}")?, 404, "a deleted webhook")?
+}
+
+priv fn event_field_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Accept a custom Base64 signature only for the exact body")?
+    b.open("${w.origin}/settings/events")?
+    b.click_for("events.add-hook", .Text("Where it comes from"))?
+    b.fill("hook.name", "Buoy")?
+    b.choose("hook.kind", "signed")?
+    b.fill("hook.header", "X-Buoy")?
+    b.fill("hook.prefix", "v1=")?
+    b.click("hook.base64")?
+    b.fill("hook.value", HOOK_SECRET)?
+    b.click_for("hook.save", .Text("Copy both now"))?
+    let url = "${hook_address(mut b, w)?}?site=east"
+    let body = "{\"id\":42,\"items\":[{\"name\":\"oak\"},{\"name\":\"elm\"}]}"
+    let tag = std.enc.base64_str(std.crypto.hmac_sha256(std.bytes.of_str(HOOK_SECRET), std.bytes.of_str(body)), .Standard)
+    let headers: Vec<(str, str)> = [("X-Buoy", "v1=$tag"), ("X-Team", "port")]
+    expect_status(deliver(url, "$body ", headers)?, 401, "a changed body")?
+    expect_status(deliver(url, body, headers)?, 202, "the original body")?
+    b.click_for("add-hook.close", .Gone("Copy both now"))?
+    b.see("Any other webhook: Buoy", "#eventlog")?
+    b.proves("t3.schedules.webhook-signature")
+
+    b.step("Filter by request fields and preview a recorded delivery without running it")?
+    b.click_for("events.add-rule", .Page("/settings/events/rule/new"))?
+    b.fill("rule.name", "Track buoys")?
+    b.choose("rule.event", "webhook")?
+    b.choose("rule.hook", "Buoy")?
+    b.choose("rule.action", "wake")?
+    let conditions = "body.items[].name = elm\nheaders.x-team starts po\nquery.site in west,east\nbody.id != 18\nbody.id exists"
+    b.fill("rule.filters", "$conditions\n$conditions\n$conditions\n$conditions")?
+    b.click_for("rule.save", .Text("Use at most 16 conditions"))?
+    b.fill("rule.filters", conditions)?
+    b.fill("rule.dedupe", "{{body.id}}")?
+    b.fill("rule.join", "{{query.site}}")?
+    has_value(mut b, "rule.seconds", "120")?
+    b.fill("rule.seconds", "10")?
+    b.fill("rule.age", "1")?
+    b.click_for("rule.save", .Text("Last events"))?
+    b.click_for("events.details", .Text("Header x-team: port"))?
+    b.see("Query site: east", "#eventlog")?
+    b.click_for("events.try", .Text("Dry run: Track buoys"))?
+    b.see("No rule takes it.", "#eventlog .event")?
+    b.proves("old.events.dry-run")
+    let next = headers.clone()
+    next.push(("X-Delivery-Id", "west-1"))
+    expect_status(deliver(url.replace("east", "south"), body, next)?, 202, "a site outside the list")?
+    b.see("Filtered by query.site", "#eventlog")?
+    b.proves("t3.schedules.webhook-filters")
+    let late = headers.clone()
+    late.push(("X-Delivery-Id", "east-1"))
+    late.push(("X-Noe-Sent-At", "1"))
+    expect_status(deliver(url, body, late)?, 202, "a delayed delivery")?
+    b.see("Too old", "#eventlog")?
+    b.proves("t3.schedules.webhook-age")
+    for id in ["east-2", "east-3"] {
+        let fields = headers.clone()
+        fields.push(("X-Delivery-Id", id.clone()))
+        expect_status(deliver(url, body, fields)?, 202, "the same key")?
+    }
+    b.see("Duplicate key", "#eventlog")?
+    b.see("Nobody waits for this rule now", "#eventlog")?
 }

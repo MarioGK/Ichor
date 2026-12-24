@@ -14,7 +14,7 @@ pub fn World.secrets_for(w: World, t: Thread) -> Vec<wire.Pair> { w.secret_pairs
 /// Runs after each turn, whatever its result.
 pub fn World.after_turn(mut w: World, thread: str, turn: str) needs { Change } {
     w.note_work(thread, turn)
-    w.care_after_turn(thread, turn)
+    let quiet = w.care_after_turn(thread, turn)
     w.trial_after_turn(thread)
     w.files_changed(thread)
     w.child_after_turn(thread, turn)
@@ -25,7 +25,7 @@ pub fn World.after_turn(mut w: World, thread: str, turn: str) needs { Change } {
     w.bot_after_turn(thread, turn)
     w.room_after_turn(thread, turn)
     w.count_turn(thread, turn)
-    w.activity_after_turn(thread, turn)
+    if !quiet { w.activity_after_turn(thread, turn) }
     w.stand_after_turn(thread, turn)
     w.ask_title(thread)
     w.forge_after_turn(thread)

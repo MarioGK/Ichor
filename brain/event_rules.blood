@@ -4,13 +4,15 @@ namespace brain
 
 /// A rule waits this long after the last event for more of them, and this long at most.
 priv const TOGETHER_MS: u64 = 5_000
-priv const TOGETHER_MOST_MS: u64 = 30_000
 /// Events that one message shows.
 priv const TOGETHER_MOST: u64 = 20
 
 @derive(std.Json, store.Doc)
 @store.Doc(name: "rules")
 pub struct Rule {
+    pub filters: str = "", pub dedupe: str = "", pub group_by: str = "",
+    pub age: u64 = 0, pub seconds: u64 = 120,
+    pub recent: Vec<EventKey> = [],
     pub id: str,
     pub workspace: str = "",
     pub name: str = "",
@@ -45,6 +47,8 @@ pub struct Rule {
     pub bunches: Vec<Bunch> = [],
     pub created: u64 = 0,
 }
+@derive(std.Json, std.Eq)
+pub struct EventKey { pub digest: str = "", pub at: u64 = 0 }
 @derive(std.Json, std.Eq)
 pub struct RuleThread { pub subject: str = "", pub thread: str = "" }
 @derive(std.Json, std.Eq)
@@ -89,25 +93,50 @@ priv fn rule_allows(r: Rule, e: HookEvent) -> bool {
 }
 
 /// Gives a delivery to every rule. A rule that takes it waits a moment for more.
+pub fn World.event_preview(w: World, id: str) -> str needs { std.sys.Clock } {
+    let .Some(d) = w.deliveries.find(id) else { return "The event is gone." }
+    let .Some(k) = w.hooks.find(d.hook) else { return "The webhook is gone." }
+    let out: Vec<str> = []
+    for r in w.rules.rows.values() {
+        if !rule_fits(r, k, d.event) || !rule_allows(r, d.event) || event_too_old(r, d, now()) { continue }
+        if event_conditions(r.filters, d.event.request, k.kind == .GitHub, false).is_empty() { out.push("${r.name}: ${w.rule_then(r)}") }
+    }
+    "Dry run: ${if out.is_empty() { "No matching rules." } else { std.text.join(out, "; ") }}"
+}
+
 pub fn World.apply_rules(mut w: World, k: Hook, d: Delivery) needs { Change } {
     if !w.is_open(k.workspace) { return }
     let at = now()
-    let subject = event_subject(k, d.event)
     for r in w.rules.rows.values() {
         if !rule_fits(r, k, d.event) { continue }
         if !rule_allows(r, d.event) {
             w.rule_said(d.id, r.id, "${if d.event.author.is_empty() { "The author" } else { d.event.author }} may not start this rule", "", false)
             continue
         }
+        let request = d.event.request.clone()
+        let problem = event_conditions(r.filters, request, k.kind == .GitHub, false)
+        if !problem.is_empty() { w.rule_said(d.id, r.id, problem, "", false); continue }
+        if event_too_old(r, d, at) { w.rule_said(d.id, r.id, "Too old", "", false); continue }
+        let key = event_fill(r.dedupe, request, true)
+        let digest = if key.0.is_empty() || !key.1.is_empty() { "" } else { sha256(key.0) }
+        let recent = r.recent.filter({ x => x.at + 604_800_000 > at })
+        if !digest.is_empty() && recent.any({ x => x.digest == digest }) { w.rule_said(d.id, r.id, "Duplicate key", "", false); continue }
+        if !digest.is_empty() { recent.push(EventKey { digest, at }) }
+        let grouped = event_fill(r.group_by, request, true)
+        let custom = !grouped.0.is_empty() && grouped.1.is_empty()
+        let subject = if custom { sha256(grouped.0) } else if d.event.name == "webhook" { d.id.clone() } else { event_subject(k, d.event) }
+        let terminal = d.event.name.ends_with(".closed") || d.event.name.ends_with(".merged")
+        let delay = if terminal { 0 } else if custom { r.seconds * 1000 } else if d.event.name == "webhook" { 0 } else { TOGETHER_MS }
         let _ = w.rules.edit(r.id, { mut x =>
+            x.recent = recent.clone()
             let joined = false
             for b in mut x.bunches {
                 if b.subject != subject { continue }
                 joined = true
                 if !b.deliveries.contains(d.id) { b.deliveries.push(d.id.clone()) }
-                b.due = std.num.min(at + TOGETHER_MS, b.first + TOGETHER_MOST_MS)
+                b.due = if custom { b.first + delay } else { std.num.min(at + delay, b.first + 120_000) }
             }
-            if !joined { x.bunches.push(Bunch { subject: subject.clone(), deliveries: [d.id.clone()], first: at, due: at + TOGETHER_MS }) }
+            if !joined { x.bunches.push(Bunch { subject: subject.clone(), deliveries: [d.id.clone()], first: at, due: at + delay }) }
         })
         w.rule_said(d.id, r.id, "Starts in a moment", "", true)
     }
@@ -142,9 +171,17 @@ pub fn World.fire_rules(mut w: World) needs { Change } {
             for d in x.1.deliveries { w.rule_said(d, r.id, "Not started: the limit of ${r.limit} in an hour is reached", "", false) }
             continue
         }
+        let ids: Vec<str> = []
+        for id in x.1.deliveries {
+            let .Some(d) = w.deliveries.rows.get_cloned(id) else { continue }
+            if event_too_old(r, d, at) { w.rule_said(id, r.id, "Too old", "", false) } else { ids.push(id.clone()) }
+        }
+        if ids.is_empty() { continue }
         let _ = w.rules.edit(r.id, { mut y => y.fired.push(at) })
-        let done = w.fire_rule(r, x.1)
-        for d in x.1.deliveries { w.rule_said(d, r.id, done.text, done.link, done.good) }
+        let bunch = x.1.clone()
+        bunch.deliveries = ids.clone()
+        let done = w.fire_rule(r, bunch)
+        for d in ids { w.rule_said(d, r.id, done.text, done.link, done.good) }
     }
 }
 
@@ -161,7 +198,13 @@ priv fn World.bunch_text(w: World, b: Bunch) -> str {
 
 priv fn not_started(text: str) -> HookOutcome { HookOutcome { text: text.clone() } }
 
-priv fn World.fire_rule(mut w: World, r: Rule, b: Bunch) -> HookOutcome needs { Change } {
+priv fn World.fire_rule(mut w: World, rule: Rule, b: Bunch) -> HookOutcome needs { Change } {
+    let r = rule.clone()
+    if w.deliveries.rows.get_cloned(b.deliveries[b.deliveries.len() - 1]) is .Some(last) {
+        let filled = event_fill(r.instructions, last.event.request, false)
+        r.instructions = filled.0.clone()
+        for id in b.deliveries { let _ = w.deliveries.edit(id, { mut d => d.prompt = r.instructions.clone(); d.missing = filled.1.clone() }) }
+    }
     let info = w.bunch_text(b)
     // The name of a branch comes from outside, so it stays out of the title.
     let about = b.subject.split("@").get_cloned(0) ?? ""

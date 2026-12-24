@@ -26,6 +26,9 @@ pub struct Hook {
     pub workspace: str = "",
     pub name: str = "",
     pub kind: HookKind = HookKind.GitHub,
+    pub header: str = "x-hub-signature-256",
+    pub prefix: str = "sha256=",
+    pub base64: bool = false,
     pub sealed: str = "",
     pub paused: bool = false,
     pub last: u64 = 0,
@@ -37,6 +40,7 @@ pub struct Hook {
 /// What happened, in the same form for every sender. Everything in it was written outside.
 @derive(std.Json, std.Eq)
 pub struct HookEvent {
+    pub request: EventRequest = EventRequest {},
     /// One of `EVENT_NAMES`, or another word that no rule takes.
     pub name: str = "",
     pub repo: str = "",
@@ -74,6 +78,7 @@ pub struct HookOutcome { pub rule: str = "", pub text: str = "", pub link: str =
 @derive(std.Json, store.Doc)
 @store.Doc(name: "deliveries")
 pub struct Delivery {
+    pub prompt: str = "", pub missing: str = "",
     pub id: str,
     pub hook: str = "",
     /// The id that the sender gave it, and the SHA-256 of its body. Both find repeats.
@@ -114,7 +119,7 @@ pub fn World.hook_door(mut w: World, path: str, req: http.Request) -> Option<(u1
     if secret.is_empty() { return .Some(w.hook_refused(k, 503, "Noe cannot read the secret of this webhook. Make a new one.")) }
     if k.kind == .Token {
         if !std.crypto.ct_eq(std.bytes.of_str(hook_token(req)), std.bytes.of_str(secret)) { return .Some(w.hook_refused(k, 401, "The token is wrong.")) }
-    } else if req.header("x-hub-signature-256").is_none() {
+    } else if req.header(k.header).is_none() {
         return .Some(w.hook_refused(k, 401, "The request has no signature. Set the secret where it is sent from."))
     }
     if k.kind == .GitHub && !(req.header("content-type") ?? "").starts_with("application/json") {
@@ -157,7 +162,7 @@ pub fn hook_call(world: std.sync.Shared<std.sync.Mutex<World>>, id: str, req: ht
         refuse = "The request is larger than 1 MB."
     } else if k.kind == .Token {
         if !std.crypto.ct_eq(std.bytes.of_str(hook_token(req)), std.bytes.of_str(secret)) { refuse = "The token is wrong." }
-    } else if !is_signed(secret, body, req.header("x-hub-signature-256") ?? "") {
+    } else if !is_signed(k, secret, body, req.header(k.header) ?? "") {
         refuse = "The signature is wrong. The secret is not the same on both sides."
     }
     let digest = std.enc.hex_str(std.crypto.sha256(body))
@@ -179,9 +184,12 @@ pub fn hook_call(world: std.sync.Shared<std.sync.Mutex<World>>, id: str, req: ht
             for name in ["x-delivery-id", "webhook-id", "idempotency-key"] { if key.is_empty() { key = req.header(name) ?? "" } }
             event = read_plain(k.name, text)
         }
+        event.request = event_request(req, k, text)
     }
     let fresh = false
     world.with_mutex { mut w =>
+        let current = match w.hooks.find(id) { .Some(x) => !x.paused && x.sealed == k.sealed, .None => false }
+        if !current { refuse = "The webhook changed."; status = 403 }
         if refuse.is_empty() { fresh = w.take_event(k, short(key, 200), digest, event) } else { let _ = w.hook_refused(k, status, refuse) }
     }
     if !refuse.is_empty() { return http.Response.text(status, refuse) }
@@ -189,9 +197,11 @@ pub fn hook_call(world: std.sync.Shared<std.sync.Mutex<World>>, id: str, req: ht
 }
 
 /// `header` is `sha256=` and the HMAC of the body in hexadecimal digits, as GitHub sends it.
-priv fn is_signed(secret: str, body: [u8], header: str) -> bool {
-    if !header.starts_with("sha256=") || header.len() != 71 { return false }
-    let tag = std.enc.hex_decode_vec(header[7..header.len()].clone()) catch { _ => return false }
+priv fn is_signed(k: Hook, secret: str, body: [u8], header: str) -> bool {
+    if !header.starts_with(k.prefix) { return false }
+    let data = header[k.prefix.len()..header.len()].clone()
+    let tag = if k.base64 { std.enc.base64_decode_vec(data, .Standard) ?? [] } else { std.enc.hex_decode_vec(data) ?? [] }
+    if tag.len() != 32 { return false }
     std.crypto.hmac_sha256_verify(std.bytes.of_str(secret), body, tag)
 }
 

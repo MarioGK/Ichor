@@ -89,6 +89,7 @@ pub fn World.draw_around(w: World, scope: str) -> http.SafeHtml needs { std.sys.
     over.truncate(if open.len() < PANEL_MISSIONS { PANEL_MISSIONS - open.len() } else { 0 })
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "around"), ("class", "stack")])
+    if kind == "thread" { w.schedule_panel(mut h, id) }
     if open.is_empty() && over.is_empty() { kit.say(mut h, "muted small", "No mission here so far. It plans itself, does the work in several threads and checks every result.") }
     else {
         kit.div(mut h, "list")

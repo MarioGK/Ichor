@@ -1,0 +1,116 @@
+namespace brain
+
+pub fn schedule_examples(mut h: http.HtmlBuf) {
+    kit.div(mut h, "line")
+    for (key, title) in [("morning", "Morning summary"), ("dependencies", "Dependency check"), ("review", "Review finished work")] {
+        kit.button(mut h, "routines.example", title, "", .Plain, .Go("/routines/new?example=$key"))
+    }
+    kit.end(mut h)
+}
+
+pub fn World.schedule_example(w: World, q: Req) -> Routine {
+    let r = Routine { id: "", workspace: q.workspace.clone(), schedule: "0 9 * * 1-5", zone: w.own_zone(q.workspace) }
+    match q.asked("example") {
+        "morning" => { r.name = "Morning summary"; r.instructions = "Summarize yesterday's work, open questions and the next three priorities. Include links." }
+        "dependencies" => { r.name = "Dependency check"; r.instructions = "Read the project's manifests and lock files. List outdated dependencies and suggest upgrades. Leave the files unchanged."; r.schedule = "0 10 * * 1" }
+        "review" => { r.name = "Review finished work"; r.instructions = "Review the delegated result against the original request. Report gaps and missing evidence."; r.options.trigger = "worker"; r.schedule = "" }
+        _ => ()
+    }
+    if w.threads.find(q.asked("thread")) is .Some(t) { if w.can_schedule(t, q.workspace) {
+        r.thread = t.id.clone()
+        r.bot = t.bot.clone()
+        r.agent = t.agent.clone()
+        r.project = t.project.clone()
+        r.model = model_key(t.provider, t.model)
+        r.same_thread = true
+    } }
+    r
+}
+
+priv fn World.can_schedule(w: World, t: Thread, workspace: str) -> bool {
+    t.workspace == workspace && !t.is_archived() && !is_tidy(t) && t.room.is_empty() && !w.rooms.has(t.id)
+}
+
+pub fn schedule_dates(mut h: http.HtmlBuf, r: Routine) {
+    let s = simple_of(r.schedule)
+    let value = r.schedule.split(" ").get_cloned(1) ?? ""
+    for (name, label, kind, text) in [("date", "Date", "date", if s.repeat == "once" { value.clone() } else { "" }), ("minutes", "Minutes between runs", "number", if s.repeat == "every" { value.clone() } else { "5" }), ("monthday", "Day of month", "number", if s.repeat == "monthly" { s.day.clone() } else { "1" })] {
+        kit.open(mut h, "label", [("class", "field schedule-$name")])
+        kit.elem(mut h, "span", [("class", "label")], label)
+        kit.open(mut h, "input", [("type", kind.clone()), ("name", name.clone()), ("data-c", "routines.$name"), ("value", text.clone())])
+        kit.close(mut h, "label")
+    }
+    kit.div(mut h, "line schedule-days")
+    for day in ["1", "2", "3", "4", "5", "6", "0"] {
+        let label = WEEKDAY_NAMES[std.num.parse_u64(day) ?? 0].clone()
+        kit.open(mut h, "label", [("title", label.clone())])
+        let attrs: Vec<(str, str)> = [("type", "checkbox"), ("name", "day$day"), ("aria-label", label.clone()), ("data-c", "routines.weekday"), ("value", day.clone())]
+        if s.day.split(",").contains(day) { attrs.push(("checked", "")) }
+        kit.open(mut h, "input", attrs)
+        kit.elem(mut h, "span", [], label[0..3].clone())
+        kit.close(mut h, "label")
+    }
+    kit.end(mut h)
+}
+
+pub fn World.schedule_fields(w: World, mut h: http.HtmlBuf, r: Routine) {
+    kit.div(mut h, "stack schedule-bound")
+    kit.input(mut h, "routines", kit.Field { name: "search", label: "Find a thread", value: "" })
+    menu_field(mut h, "Thread")
+    let choices: Vec<(str, str)> = [("", "Create one on the first run")]
+    w.threads.rows.for_each({ id, t => if w.can_schedule(t, r.workspace) { choices.push((id.clone(), "${short(t.title, 60)} · $id")) } })
+    select(mut h, "routines.thread-choice", "thread", "Thread", choices, r.thread)
+    kit.close(mut h, "label")
+    kit.input(mut h, "routines", kit.Field { name: "fresh", label: "Start with empty memory each run", kind: "switch", value: if r.options.fresh { "on" } else { "" } })
+    menu_field(mut h, "While the thread is busy")
+    select(mut h, "routines.send", "send", "Delivery", [("queue", "Wait in the queue"), ("steer", "Send into the running turn")], if r.options.steer { "steer" } else { "queue" })
+    kit.close(mut h, "label")
+    kit.end(mut h)
+    menu_field(mut h, "Effort")
+    w.effort_menu(mut h, "routines.effort", r.workspace, r.model, r.options.effort, "Default")
+    kit.close(mut h, "label")
+    menu_field(mut h, "Permission for new threads")
+    select(mut h, "routines.mode", "mode", "Permission", [("", "Project or workspace default"), ("ask", "Ask first"), ("edits", "Accept edits"), ("auto", "Automatic"), ("full", "Full permission")], r.options.mode)
+    kit.close(mut h, "label")
+    kit.input(mut h, "routines", kit.Field { name: "base", label: "Base branch for new worktrees", value: r.options.base.clone(), hint: "Leave empty for the project's base branch." })
+    menu_field(mut h, "Also run for a bot")
+    select(mut h, "routines.trigger", "trigger", "Bot trigger", [("", "No extra trigger"), ("reply", "After each reply"), ("worker", "After delegated work"), ("idle", "After a quiet time")], r.options.trigger)
+    kit.close(mut h, "label")
+    kit.input(mut h, "routines", kit.Field { name: "idle", label: "Quiet minutes (1 to 10,080)", value: "${r.options.idle}" })
+    kit.input(mut h, "routines", kit.Field { name: "paused", label: "Paused", kind: "switch", value: if r.paused { "on" } else { "" } })
+    kit.input(mut h, "routines", kit.Field { name: "gate", label: "Use exit code instead of output", kind: "switch", hint: "Run only on exit 0, even with empty output.", value: if r.options.gate { "on" } else { "" } })
+}
+
+pub fn World.schedule_options(w: World, q: Req, mut r: Routine) -> str needs { std.sys.Clock } {
+    r.paused = q.field("paused") == "on"
+    if r.paused { r.checking = 0; r.checking_with = "" }
+    r.thread = if r.same_thread { q.field("thread") } else { "" }
+    if !r.thread.is_empty() {
+        let .Some(t) = w.threads.find(r.thread) else { return "Choose an existing thread." }
+        if !w.can_schedule(t, r.workspace) { return "Choose an available thread." }
+        r.bot = t.bot.clone()
+        r.agent = t.agent.clone()
+        r.project = t.project.clone()
+    }
+    let idle = std.num.parse_u64(q.field("idle")) ?? 0
+    let trigger = q.field("trigger")
+    if !trigger.is_empty() && r.bot.is_empty() { return "Choose a bot for this trigger." }
+    if trigger == "idle" && (idle == 0 || idle > 10_080) { return "Choose 1 to 10,080 quiet minutes." }
+    if trigger == "idle" && r.options.trigger != "idle" { r.idle_since = now() }
+    r.options = ScheduleOptions { owner: r.options.owner.clone(), trigger, idle, steer: q.field("send") == "steer", fresh: r.same_thread && q.field("fresh") == "on", gate: q.field("gate") == "on", effort: w.fit_effort(r.workspace, r.model, q.field("effort")), base: q.field("base").trim() }
+    r.options.mode = q.field("mode")
+    ""
+}
+
+pub fn World.schedule_panel(w: World, mut h: http.HtmlBuf, thread: str) {
+    kit.div(mut h, "stack")
+    kit.button(mut h, "routines.schedule", "Schedule a task", "plus", .Ghost, .Go("/routines/new?thread=$thread"))
+    for r in w.routines.rows.values() {
+        if r.thread != thread && r.options.owner != thread { continue }
+        kit.div(mut h, "line")
+        kit.elem(mut h, "a", [("class", "link grow cut"), ("href", "/routines/${r.id}"), ("data-c", "routines.open")], r.name)
+        routine_buttons(mut h, r)
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+}

@@ -238,6 +238,9 @@ pub fn World.can_fork(w: World, host: str) -> bool {
 
 pub fn World.recall_for(w: World, t: Thread, turn: Turn, host: str, message: Item) -> Recall {
     let out = Recall {}
+    if message.author == .Noe && message.from.starts_with("ro_") {
+        if w.routines.find(message.from) is .Some(r) { if r.options.fresh { return out } }
+    }
     let note = if t.aside.is_empty() { "" } else { "<note_from_noe>\n${t.aside}\n</note_from_noe>\n\n" }
     if !t.session.is_empty() {
         out.session = t.session.clone()

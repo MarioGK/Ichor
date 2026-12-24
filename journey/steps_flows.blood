@@ -4,4 +4,105 @@ namespace journey
 pub fn flows_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
+    b.end_feature(.Ok(()))
+    b.feature("Schedules")
+    let schedules = try schedule_steps(mut b, w)
+    b.end_feature(move schedules)
+    b.feature("Scheduled messages")
+    let messages = try schedule_messages(mut b, w)
+    b.end_feature(move messages)
+}
+
+priv fn schedule_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Start from each ready routine")?
+    for (name, words) in [("Dependency check", "manifests"), ("Review finished work", "delegated result"), ("Morning summary", "priorities")] {
+        b.open("${w.origin}/routines")?
+        b.see("At the chosen time Noe sends your instructions")?
+        b.pick("routines.example", name, .Page("/routines/new?example="))?
+        has_value(mut b, "routines.name", name)?
+        if !b.value("routines.instructions")?.contains(words) { fail Fault.Wrong("The $name example has no instructions") }
+    }
+    b.proves("old.routines.examples")
+    b.proves("t3.schedules.examples")
+
+    b.step("Keep a draft between visits and save Markdown from the tall editor")?
+    let editor = b.where()?
+    b.click_for("routines.expand", .Text("Done editing"))?
+    let draft = "# Harbor\n\n- Read the log\n- Summarize the tides"
+    b.fill("routines.instructions", draft)?
+    b.wait_for("a tall editor", "document.querySelector('[name=instructions]').clientHeight > innerHeight * .65")?
+    b.look("schedule-editor")?
+    b.click_for("routines.expand", .Text("Edit Markdown"))?
+    b.click_for("routines.cancel", .Text("No routines yet"))?
+    b.pick("routines.example", "Morning summary", .Page(editor.replace(w.origin, "")))?
+    has_value(mut b, "routines.instructions", draft)?
+    b.proves("old.routines.instructions")
+
+    b.step("Choose a monthly time, then several weekdays and an interval")?
+    b.choose("routines.repeat", "monthly")?
+    b.fill("routines.monthday", "17")?
+    b.set_time("routines.time", "15:41")?
+    has_value(mut b, "routines.schedule", "41 15 17 * *")?
+    b.choose("routines.repeat", "days")?
+    b.mouse_at("document.querySelector('[name=day3]')")?
+    b.click("routines.weekday")?
+    b.click("routines.weekday")?
+    has_value(mut b, "routines.schedule", "41 15 * * 1,3")?
+    b.fill("routines.zone", "UTC")?
+    b.click("routines.paused")?
+    b.click_for("routines.save", .Text("Monday, Wednesday at 15:41 (UTC)"))?
+    b.click_for("routines.edit", .Page("/edit"))?
+    b.wait_for("both days kept", "document.querySelectorAll('.schedule-days input:checked').length===2")?
+    b.proves("t3.schedules.fixed-time")
+    b.choose("routines.repeat", "every")?
+    b.fill("routines.minutes", "1")?
+    has_value(mut b, "routines.schedule", "every 1")?
+    b.choose("routines.repeat", "once")?
+    b.set_time("routines.date", "2020-01-01")?
+    b.click_for("routines.save", .Text("Choose a date and time in the future."))?
+    b.set_time("routines.date", "2099-01-01")?
+    b.click_for("routines.save", .Text("Once 2099-01-01 15:41"))?
+    b.look("schedule-once")?
+}
+
+priv fn schedule_messages(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Run a paused task and keep the schedule")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.open("${w.origin}/routines/new")?
+    b.fill("routines.name", "Amber watch")?
+    b.fill("routines.instructions", "Answer with just amber. Do not use tools.")?
+    b.choose("routines.model", model)?
+    b.click("routines.paused")?
+    b.click_for("routines.save", .Text("Paused"))?
+    let here = b.where()?
+    b.click_for("routines.run", .Page("/t/th_"))?
+    wait_long(mut b, "answer", "document.querySelector('#turns .md')?.innerText.toLowerCase().includes('amber')")?
+    let talk = b.where()?
+    b.open(here)?
+    b.see("1 run ·", "#routine")?
+    b.see("Paused", "#routine")?
+    b.see("Weekdays at 09:00", "#routine")?
+    b.see("Finished", "#routine")?
+    b.proves("t3.schedules.run-now")
+
+    b.step("Schedule a message beside a thread, pause it, edit it and run it there")?
+    b.open("$talk?panel=missions")?
+    b.click_for("routines.schedule", .Page("/routines/new?thread="))?
+    b.fill("routines.name", "Blue watch")?
+    b.fill("routines.instructions", "Reply only with blue. Do not use tools.")?
+    b.fill("routines.search", "Amber")?
+    b.choose("routines.send", "steer")?
+    b.click("routines.fresh")?
+    b.click_for("routines.save", .Text("Past runs"))?
+    b.open("$talk?panel=missions")?
+    b.see("Blue watch", "#around")?
+    b.click_for("routines.pause", .Text("Resume"))?
+    b.click_for("routines.edit", .Page("/edit"))?
+    b.fill("routines.name", "Indigo watch")?
+    b.click_for("routines.save", .Text("Indigo watch"))?
+    b.open("$talk?panel=missions")?
+    b.see("Indigo watch", "#around")?
+    b.click_for("routines.run", .Text("Reply only with blue"))?
+    wait_long(mut b, "blue in the same thread", "document.querySelectorAll('#turns .it .md').length >= 2 && document.querySelector('#turns').innerText.includes('blue')")?
+    b.proves("t3.schedules.thread-panel")
 }

@@ -33,6 +33,7 @@ pub fn World.start_waiting(mut w: World, thread: str, q: Waiting) needs { Change
         let _ = w.threads.edit(thread, { mut x => x.effort = q.effort.clone() })
     }
     w.start_turn(thread, q.author, q.from, q.text, q.files)
+    w.schedule_started(thread, q)
 }
 
 /// Starts what waits when nothing runs.

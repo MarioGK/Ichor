@@ -417,6 +417,9 @@ pub struct Routine {
     /// Every run goes on in the same thread when set.
     pub thread: str = "",
     pub same_thread: bool = false,
+    pub options: ScheduleOptions = ScheduleOptions {},
+    pub total: u64 = 0,
+    pub idle_since: u64 = 0,
     pub paused: bool = false,
     pub last: u64 = 0,
     pub next: u64 = 0,
@@ -447,6 +450,7 @@ pub struct Routine {
 /// One run of a routine. `turn` is empty when the message waited behind another one.
 @derive(std.Json, std.Eq)
 pub struct Run {
+    pub waiting: str = "",
     pub at: u64 = 0,
     pub thread: str = "",
     pub turn: str = "",

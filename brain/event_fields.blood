@@ -1,0 +1,130 @@
+/// Request fields are untrusted. Never keep the signing header, cookies or other credentials.
+namespace brain
+
+@derive(std.Json, std.Eq)
+pub struct EventRequest { pub headers: Vec<wire.Pair> = [], pub query: Vec<wire.Pair> = [], pub body: str = "" }
+
+pub fn event_too_old(r: Rule, d: Delivery, at: u64) -> bool {
+    if r.age == 0 { return false }
+    let sent = d.at
+    for h in d.event.request.headers { if h.name == "x-noe-sent-at" { sent = std.num.min(sent, std.num.parse_u64(h.value) ?? sent) } }
+    at > sent && at - sent > r.age * 60_000
+}
+
+priv fn event_sensitive(key: str) -> bool {
+    for word in ["auth", "cookie", "secret", "token", "signature", "password", "key", "credential", "hmac", "jwt", "assertion"] {
+        if std.text.lower(key).contains(word) { return true }
+    }
+    false
+}
+
+pub fn event_request(req: http.Request, k: Hook, text: str) -> EventRequest {
+    let fields = EventRequest { body: text.clone() }
+    let from = req.head.headers.off.to_u64()
+    let lines = std.bytes.to_str(req.rx.view_range(from, from + req.head.headers.len.to_u64())) ?? ""
+    for line in lines.lines() {
+        let pos = line.find(":") catch { _ => continue }
+        let name = std.text.lower(line[0..pos].trim())
+        if name == k.header || event_sensitive(name) { continue }
+        fields.headers.push(wire.Pair { name, value: line[pos + 1..line.len()].trim() })
+    }
+    for (name, value) in http.Form.parse(std.bytes.to_str(req.query()) ?? "") {
+        if !event_sensitive(name) { fields.query.push(wire.Pair { name: name.clone(), value: value.clone() }) }
+    }
+    fields
+}
+
+priv fn event_descend(v: std.json.Value, path: Vec<str>, i: u64, mut out: Vec<str>) {
+    if out.len() >= 1024 || i > 32 { return }
+    if i == path.len() {
+        out.push(if v.is_str() { v.as_str() ?? "" } else { std.json.Value.encode(v) })
+        return
+    }
+    let key = path[i].clone()
+    if key.ends_with("[]") {
+        let .Some(list) = v.get_view(key[0..key.len() - 2].clone()) else { return }
+        if !list.is_array() { return }
+        for n in 0..list.len() { if list.at_view(n) is .Some(x) { event_descend(x, path, i + 1, mut out) } }
+    } else if v.get_view(key) is .Some(x) { event_descend(x, path, i + 1, mut out) }
+}
+
+priv fn event_values(e: EventRequest, body: std.json.Value, path: str) -> Vec<str> {
+    if path == "request" { return [std.json.encode(e)] }
+    if path == "body" { return [e.body.clone()] }
+    let keys = path.split(".")
+    let out: Vec<str> = []
+    if keys[0] == "body" { event_descend(body, keys, 1, mut out) }
+    if path.starts_with("headers.") { for p in e.headers { if p.name == std.text.lower(path[8..path.len()].clone()) { out.push(p.value.clone()) } } }
+    if path.starts_with("query.") { for p in e.query { if p.name == path[6..path.len()] { out.push(p.value.clone()) } } }
+    out
+}
+
+/// One line per field. GitHub handlers accept up to 128; ordinary webhooks accept 16.
+pub fn event_conditions(filters: str, e: EventRequest, github: bool, validate: bool) -> str {
+    if filters.trim().is_empty() { return "" }
+    let body = std.json.Value.parse(e.body) ?? .Null
+    let limit: u64 = if github { 128 } else { 16 }
+    let count: u64 = 0
+    for line in filters.lines() {
+        if line.trim().is_empty() { continue }
+        count += 1
+        if count > limit { return "Use at most $limit conditions." }
+        let pieces = line.trim().split(" ")
+        let path = pieces[0].clone()
+        let op = pieces.get_cloned(1) ?? ""
+        if !(path.starts_with("body.") || path.starts_with("headers.") || path.starts_with("query.")) || path.len() > 256 { return "Start condition $count with body., headers. or query." }
+        if !(op == "exists" || ((op == "=" || op == "!=" || op == "starts" || op == "in") && pieces.len() > 2)) { return "Use =, !=, starts, in or exists in condition $count." }
+        if validate { continue }
+        let want = std.text.join(pieces.slice(2, pieces.len()), " ").trim()
+        let values = event_values(e, body, path)
+        let fits = values.any({ v => match op {
+            "exists" => true, "=" => v == want, "!=" => v != want, "starts" => v.starts_with(want)
+            _ => want.split(",").any({ x => x.trim() == v })
+        } })
+        if !fits { return "Filtered by $path" }
+    }
+    ""
+}
+
+/// Expand once, never interpreting a value as another placeholder. Only comparison keys use raw values.
+pub fn event_fill(template: str, e: EventRequest, raw: bool) -> (str, str) {
+    if !template.contains("{{") { return (template.clone(), "") }
+    let body = std.json.Value.parse(e.body) ?? .Null
+    let out = ""
+    let missing: Vec<str> = []
+    let pos: u64 = 0
+    while pos < template.len() && out.len() < 24_000 {
+        let start = template.find_from("{{", pos) catch { _ => break }
+        let end = template.find_from("}}", start + 2) catch { _ => break }
+        let path = template[start + 2..end].trim()
+        out.push(template[pos..start].clone())
+        let values = event_values(e, body, path)
+        if values.is_empty() { missing.push(path.clone()) } else {
+            let value = short(std.text.join(values, ", "), 12_000)
+            out.push(if raw { value } else { "\n\n${outside(value)}\n\n" })
+        }
+        pos = end + 2
+    }
+    out.push(template[pos..template.len()].clone())
+    (short(out, 24_000), std.text.join(missing, ", "))
+}
+
+pub fn event_options(mut h: http.HtmlBuf, r: Rule) {
+    kit.input(mut h, "rule", kit.Field { name: "filters", label: "Request conditions", kind: "area", value: r.filters.clone(), hint: "One per line, e.g. body.items[].state in ready,done or headers.x-team starts ops. Use =, !=, starts, in or exists." })
+    kit.input(mut h, "rule", kit.Field { name: "dedupe", label: "Ignore repeated keys for seven days", value: r.dedupe.clone(), hint: "For example {{body.id}}. Leave blank for delivery IDs." })
+    kit.input(mut h, "rule", kit.Field { name: "join", label: "Group requests by", value: r.group_by.clone(), hint: "For example {{query.project}}" })
+    kit.input(mut h, "rule", kit.Field { name: "seconds", label: "Group for 10 to 3,600 seconds", value: "${r.seconds}" })
+    kit.input(mut h, "rule", kit.Field { name: "age", label: "Maximum age in minutes (1 to 1,440)", value: if r.age == 0 { "" } else { "${r.age}" }, hint: "Checks X-Noe-Sent-At (Unix milliseconds) and how long the request waited in Noe." })
+}
+
+pub fn event_settings(q: Req, mut r: Rule) -> str {
+    r.filters = q.field("filters").trim()
+    r.dedupe = q.field("dedupe").trim()
+    r.group_by = q.field("join").trim()
+    r.seconds = std.num.parse_u64(q.field("seconds")) ?? 0
+    r.age = std.num.parse_u64(q.field("age")) ?? 0
+    if !q.field("age").is_empty() && (r.age == 0 || r.age > 1440) { return "Choose 1 to 1,440 minutes." }
+    if r.seconds < 10 || r.seconds > 3600 { return "Choose 10 to 3,600 seconds." }
+    if r.dedupe.len() > 300 || r.group_by.len() > 300 || r.filters.len() > 20_000 { return "Shorten the request conditions or keys." }
+    event_conditions(r.filters, EventRequest {}, r.event != "webhook", true)
+}
