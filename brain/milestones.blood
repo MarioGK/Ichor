@@ -83,11 +83,11 @@ pub fn World.rule_inside(w: World, mut h: http.HtmlBuf, r: Rule) {
     open.sort_by({ a, b => b.updated.cmp(a.updated) })
     open.truncate(100)
     for t in open { threads.push((t.id.clone(), t.title.clone())) }
-    let missions: Vec<(str, str)> = [("", "Every mission")]
+    let missions: Vec<(str, str)> = [("", "Every quest")]
     for m in w.missions.rows.values() { if m.workspace == r.workspace && (m.state == .Planning || m.state == .Running || m.state == .Paused || m.id == r.of_mission) { missions.push((m.id.clone(), m.title.clone())) } }
     inside_select(mut h, "of_project", "Only this project", projects, r.of_project)
     inside_select(mut h, "of_thread", "Only this thread", threads, r.of_thread)
-    inside_select(mut h, "of_mission", "Only this mission", missions, r.of_mission)
+    inside_select(mut h, "of_mission", "Only this quest", missions, r.of_mission)
     kit.input(mut h, "rule", kit.field(r.agents, "agents", "Subagents and agents too", "Their work belongs to somebody who hears of it anyway.", "", "", false))
     kit.end(mut h)
 }

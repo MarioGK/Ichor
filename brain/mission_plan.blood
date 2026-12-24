@@ -229,13 +229,13 @@ pub fn World.take_over(mut w: World, mission: str, thread: str, done_when: str, 
     if w.missions.find(mission) is .Some(m) {
         if m.workspace != th.workspace || is_at_home(th) || (!th.project.is_empty() && th.project != m.project) { return .Err("Choose a worker thread in this workspace and repository.") }
     }
-    if w.mission_of(th).is_some() { return .Err("This thread already belongs to a mission.") }
+    if w.mission_of(th).is_some() { return .Err("This thread already belongs to a quest.") }
     w.revise(mission, "", by, "Took over the thread \"${th.title}\".")
     let id = w.put_task(mission, PlanRow { id: "", title: th.title.clone(), done_when: done_when.clone(), bot: if th.agent.is_empty() { th.bot.clone() } else { "" }, agent: th.agent.clone() })
     let _ = w.threads.edit(thread, { mut x => x.task = id.clone() })
     let _ = w.tasks.edit(id, { mut x =>
         x.thread = thread.clone()
-        x.next = "This conversation is now a task of a mission. Finish the work that you began here."
+        x.next = "This conversation is now a task of a quest. Finish the work that you began here."
     })
     .Ok(id)
 }
@@ -277,8 +277,12 @@ pub fn World.give_up_mission(mut w: World, m: Mission, by: str) needs { Change }
         // If somebody starts the mission again, the task goes on where it was.
         let _ = w.tasks.edit(t.id, { mut x =>
             x.state = .Planned
-            x.check_thread = ""
-            x.next = "The mission goes on. Look at what is there and finish the task."
+            x.pending_verdict = ""
+            x.revision_data = wire.QuestResult {}
+            x.evidence = []
+            x.summary = ""
+            x.verified = false
+            x.next = "The quest goes on. Look at what is there and finish the task. Collect fresh evidence."
         })
     }
     let at = now()

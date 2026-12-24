@@ -44,7 +44,8 @@ priv fn World.quest_go(mut w: World, t: Thread, user: str, text: str) -> bool ne
     if t.bot.is_empty() || !t.room.is_empty() || w.rank_in(user, t.workspace) != .Some(Rank.Owner) { return false }
     let waiting: Vec<Mission> = []
     w.missions.rows.for_each({ _, m =>
-        if m.asked_in == t.id && m.bot == t.bot && m.large && !m.approved && m.state == .Running && m.revision > 0 &&
+        if m.asked_in == t.id && m.bot == t.bot && m.large && !m.approved && m.state == .Running && m.revision > 0 && m.problem.is_empty() &&
+           w.tasks_of(m.id).any({ task => !task.integration && task.state != .Dropped }) &&
            (words == "go" || words == "go ${std.text.lower(m.title)}" || words == "go ${m.id}") { waiting.push(m.clone()) }
     })
     if waiting.is_empty() { return false }
@@ -80,7 +81,7 @@ priv fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) {
         if waiting { kit.elem(mut h, "span", [], "${task.n}. ${task.title}") }
         if task.state != .Running && task.state != .Checking { continue }
         let checking = task.state == .Checking
-        if w.threads.find(if checking { task.check_thread } else { task.thread }) is .Some(th) && th.state == .Running {
+        if w.threads.find(if checking { task.check_thread } else { task.thread }) is .Some(th) && w.turns.find(th.turn) is .Some(turn) && turn.state == .Running {
             active.push("${if checking { "Checking" } else { w.owner_of(task) }} · ${task.title}")
         }
     }

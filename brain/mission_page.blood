@@ -324,7 +324,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     kit.open(mut h, "div", [("id", "mission-menu"), ("popover", "auto"), ("class", "menu"), ("role", "menu"), ("data-on:click", "el.hidePopover()")])
     kit.button(mut h, "mission.open-edit", "Edit", "edit", .Item, .Show("edit-mission"))
     kit.button(mut h, "mission.open-budget", "Budget", "gear", .Item, .Show("edit-budget"))
-    if m.state != .Done && m.state != .Dropped { kit.button(mut h, "mission.open-move", "Give to another bot", "bot", .Item, .Show("move-mission")) }
+    if m.asked_in.is_empty() && m.state != .Done && m.state != .Dropped { kit.button(mut h, "mission.open-move", "Give to another bot", "bot", .Item, .Show("move-mission")) }
     if m.state != .Done && m.state != .Dropped { kit.button(mut h, "mission.stop", "Give up", "stop", .Item, .Sure { url: "/m/$id/stop", question: "Give up this quest? Everything that runs for it stops." }) }
     kit.end(mut h)
     kit.div(mut h, "mission-about")
@@ -494,9 +494,9 @@ priv fn World.draw_mission_threads(w: World, m: Mission) -> http.SafeHtml needs 
     w.threads.rows.for_each({ id, t => if id == m.thread || tasks.any({ k => k.id == t.task }) { found.push(t.clone()) } })
     kit.div(mut h, "list")
     for t in found {
-        let active = match w.turns.find(t.turn) { .Some(x) => x.state == .Running, .None => false }
+        let active = match w.turns.find(t.turn) { .Some(x) => x.state == .Running && x.started > 0, .None => false }
         let folder = w.pref(.Thread(t.id.clone()), "folder")
-        kit.open(mut h, "a", [("class", "task-row"), ("href", "/t/${t.id}"), ("data-c", "mission.thread"), ("data-working", if active && !t.checks && !t.task.is_empty() { t.task.clone() } else { "" }), ("data-place", if folder.is_empty() { "" } else { sha256("${t.host}:$folder") })])
+        kit.open(mut h, "a", [("class", "task-row"), ("href", "/t/${t.id}"), ("data-c", "mission.thread"), ("data-working", if active && !t.checks && !t.task.is_empty() { t.turn.clone() } else { "" }), ("data-place", if folder.is_empty() { "" } else { sha256("${t.host}:$folder") })])
         kit.dot(mut h, tone_of(t), word_of(t))
         kit.div(mut h, "grow")
         kit.elem(mut h, "b", [("translate", "no")], t.title)
@@ -639,7 +639,7 @@ priv fn World.draw_need(w: World, mut h: http.HtmlBuf, t: Task, url: str) {
     kit.elem(mut h, "p", [], t.wait_note)
     kit.div(mut h, "line")
     if t.person { kit.button(mut h, "task.open-done", "Submit evidence", "check", .Main, .Show("task-done")) }
-    if !t.person && !t.evidence.is_empty() && !t.summary.is_empty() { kit.button(mut h, "task.check", "Check again", "", .Plain, .Post("$url/check")) }
+    if !t.person && !t.evidence.is_empty() && !t.summary.is_empty() && !t.revision_data.commit.is_empty() { kit.button(mut h, "task.check", "Check again", "", .Plain, .Post("$url/check")) }
     kit.end(mut h)
     kit.end(mut h)
 }

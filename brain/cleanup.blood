@@ -47,7 +47,7 @@ priv fn World.tree_in_use(w: World, t: Thread) -> str {
     if w.threads.rows.values().any({ x => x.folder == t.id }) { return "Another thread works in this folder." }
     // A shell keeps its folder, also while nobody looks. A command that ended does not.
     for x in w.shells_of(t.id) { if !x.ended { return "A terminal is open in it." } }
-    if w.mission_of(t) is .Some(m) { if m.state != .Done && m.state != .Dropped { return "Its mission is not finished." } }
+    if w.mission_of(t) is .Some(m) { if m.state != .Done && m.state != .Dropped { return "Its quest is still open." } }
     if w.routines.rows.values().any({ r => r.thread == t.id && !r.paused }) { return "A routine works in it." }
     ""
 }

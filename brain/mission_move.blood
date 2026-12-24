@@ -9,8 +9,10 @@ pub fn World.move_act(mut w: World, m: Mission, q: Req) -> Reply needs { Change 
 pub fn World.move_mission(mut w: World, m: Mission, bot: str, by: str) -> Result<str, str> needs { Change } {
     let .Some(b) = w.bots.rows.get_cloned(bot) else { return .Err("Choose a bot.") }
     if b.archived { return .Err("${b.name} is archived.") }
-    if b.id == m.bot { return .Err("${b.name} leads this mission already.") }
-    if m.state == .Done || m.state == .Dropped { return .Err("This mission is over.") }
+    if b.workspace != m.workspace { return .Err("Choose a bot in this workspace.") }
+    if b.id == m.bot { return .Err("${b.name} leads this quest already.") }
+    if m.state == .Done || m.state == .Dropped { return .Err("This quest is over.") }
+    if !m.asked_in.is_empty() { return .Err("A chat quest stays with the bot that received it.") }
     if w.projects.find(m.project) is .Some(p) { if !may_use(b, p) { return .Err("${b.name} may not use the project ${p.name}. Its settings say which ones it may use.") } }
     let old = if m.bot.is_empty() { "nobody" } else { w.name_from(m.bot) }
     let had = w.agents.rows.values()
@@ -38,16 +40,16 @@ pub fn World.move_mission(mut w: World, m: Mission, bot: str, by: str) -> Result
             x.queue = []
             x.settled = true
         })
-        w.add_item(Item { id: new_id("it"), thread: lead.id.clone(), turn: "moved-${now()}", n: w.next_n(lead.id), author: .Noe, kind: .Notice, text: "${b.name} leads this mission now, in [another conversation](/t/$thread).", at: now() })
+        w.add_item(Item { id: new_id("it"), thread: lead.id.clone(), turn: "moved-${now()}", n: w.next_n(lead.id), author: .Noe, kind: .Notice, text: "${b.name} leads this quest now, in [another conversation](/t/$thread).", at: now() })
         w.touch("turns:${lead.id}")
         w.touch("queue:${lead.id}")
         w.touch("head:${lead.id}")
     }
-    w.note(m.id, "", "state", by, "${b.name} leads the mission now. Before, it was $old.")
+    w.note(m.id, "", "state", by, "${b.name} leads the quest now. Before, it was $old.")
     // The repository of the old bot loses the file about it.
     w.note_bot(m.bot)
-    let .Some(now_m) = w.missions.rows.get_cloned(m.id) else { return .Err("The mission is gone.") }
-    let text = "You take this mission over${if m.bot.is_empty() { "" } else { " from $old" }}. This is where it is now:\n\n${w.mission_text(now_m)}"
+    let .Some(now_m) = w.missions.rows.get_cloned(m.id) else { return .Err("The quest is gone.") }
+    let text = "You take this quest over${if m.bot.is_empty() { "" } else { " from $old" }}. This is where it is now:\n\n${w.mission_text(now_m)}"
     if w.tasks_of(m.id).is_empty() { text.push("\n\nThere is no plan yet. Call `plan_mission` now.") } else {
         text.push("\n\nWhat runs goes on by itself. ")
         if !moved.is_empty() { text.push("These tasks had an agent of $old and have a worker without a name now: ${std.text.join(moved, ", ")}. ") }
@@ -63,7 +65,7 @@ pub fn World.move_dialog(w: World, mut h: http.HtmlBuf, m: Mission) {
     let who: Vec<(str, str)> = []
     w.bots.rows.for_each({ id, b => if !b.archived && id != m.bot && b.workspace == m.workspace { who.push((id.clone(), b.name.clone())) } })
     if who.is_empty() {
-        kit.empty(mut h, "No other bot", "Create a bot first. Then it can take this mission over.")
+        kit.empty(mut h, "No other bot", "There is no other bot in this workspace to take over the quest.")
         kit.end(mut h)
         return
     }
@@ -71,7 +73,7 @@ pub fn World.move_dialog(w: World, mut h: http.HtmlBuf, m: Mission) {
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Bot")
     select(mut h, "mission.move.bot", "bot", "Bot", who, "")
-    kit.elem(mut h, "small", [], "It leads the mission in a new conversation. Running tasks go on, and what is done stays done.")
+    kit.elem(mut h, "small", [], "It leads the quest in a new conversation. Running tasks go on, and what is done stays done.")
     kit.close(mut h, "label")
     kit.form_end(mut h, "mission.move", "Give it over")
     kit.end(mut h)

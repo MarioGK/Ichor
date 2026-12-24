@@ -3,12 +3,12 @@
 namespace brain
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "list_missions", about: "Lists missions, newest first, with their state.")
+@kit.Args(tool: "list_missions", about: "Lists quests, newest first, with their state.")
 pub struct ApiListMissions { @kit.Args(about: "Id or name of the workspace") pub workspace: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "show_mission", about: "Shows a mission with its goal, its tasks and its report.")
-pub struct ApiShowMission { @kit.Args(about: "Id of the mission", required: true) pub mission: str = "" }
+@kit.Args(tool: "show_mission", about: "Shows a quest with its goal, its tasks and its report.")
+pub struct ApiShowMission { @kit.Args(about: "Id of the quest", required: true) pub mission: str = "" }
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "list_routines", about: "Lists routines with their schedule and their next run.")
@@ -154,7 +154,7 @@ priv fn World.api_list_missions(w: World, q: Req) -> Told {
         lines.push("${m.id}  ${mission_word(m.state)}  ${one_line(m.title)}")
         list.push(w.api_mission(m))
     }
-    told(list, lines, "No missions.")
+    told(list, lines, "No quests.")
 }
 
 @derive(std.Json)
@@ -164,7 +164,7 @@ priv struct ApiMissionFull { mission: ApiMission, goal: str, outcome: str, repor
 
 priv fn World.api_show_mission(w: World, args: str) -> Result<Told, str> {
     let a = read_args<ApiShowMission>(args)?
-    let .Some(m) = w.missions.rows.get_cloned(id_of_link(a.mission.trim())) else { return .Err("There is no mission ${a.mission}.") }
+    let .Some(m) = w.missions.rows.get_cloned(id_of_link(a.mission.trim())) else { return .Err("There is no quest ${a.mission}.") }
     let tasks: Vec<ApiTask> = []
     let text = "${m.title}\n${mission_word(m.state)}, ${w.origin}/m/${m.id}\n${m.goal}"
     for t in w.tasks_of(m.id) {

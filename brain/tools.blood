@@ -214,6 +214,8 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
         if call.name.is_empty() || !parsed.is_object() { return http.Response.json(200, wire.Called { text: "Give name and arguments, e.g. {\"name\":\"list_projects\",\"arguments\":\"{}\"}.", failed: true }) }
         call.args = parsed.encode()
     }
+    // Old conversations can still have the former name in their tool catalog.
+    if call.name == "start_mission" { call.name = "start_quest" }
     // Check the actual tool after unwrapping a search result, including stale lists and guessed names.
     let available = if call.name == "t3_tool_search" {
         !w.tools_for(by).is_empty() && !w.allowed_tools(by, [McpSearch.entry()]).is_empty()

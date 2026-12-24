@@ -280,15 +280,15 @@ priv fn promise_move(mut b: Browser, home: str) needs { Drive } fails { Fault } 
     b.step("Give it to another bot")?
     b.open(mission)?
     b.click_for("mission.menu", .Text("Give up"))?
-    b.click_for("mission.open-move", .Text("It leads the mission in a new conversation."))?
+    b.click_for("mission.open-move", .Text("It leads the quest in a new conversation."))?
     b.look("mission-move")?
-    b.click_for("move-mission.close", .Gone("It leads the mission in a new conversation."))?
+    b.click_for("move-mission.close", .Gone("It leads the quest in a new conversation."))?
     b.click_for("mission.menu", .Text("Give up"))?
-    b.click_for("mission.open-move", .Text("It leads the mission in a new conversation."))?
+    b.click_for("mission.open-move", .Text("It leads the quest in a new conversation."))?
     b.choose("mission.move.bot", "Lichen")?
-    b.click_for("mission.move.save", .Gone("It leads the mission in a new conversation."))?
+    b.click_for("mission.move.save", .Gone("It leads the quest in a new conversation."))?
     b.click_for("mission.lead", .Page("/t/th_"))?
-    b.see("You take this mission over from Fern.", "#turns")?
+    b.see("You take this quest over from Fern.", "#turns")?
     promise_file(mut b, "$home/files/missions", "This folder is empty.")?
 
     b.step("Give it up, so that nothing starts later")?

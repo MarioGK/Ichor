@@ -15,12 +15,12 @@ pub const MILESTONES: [(str, str); 12] = [
     ("thread.guest_request", "A guest on a shared thread asked for something.")
     ("thread.guest_request_resolved", "A guest's request was sent, dismissed, or its link closed.")
     ("pr.watch_wake", "A watched pull request changed and woke its thread.")
-    ("workflow.run_started", "A workflow or mission started.")
-    ("workflow.needs_input", "A workflow or mission asks a person a question.")
+    ("workflow.run_started", "A workflow or quest started.")
+    ("workflow.needs_input", "A workflow or quest asks a person a question.")
     ("workflow.input_resolved", "A question was answered or withdrawn.")
-    ("workflow.run_paused", "A workflow or mission paused.")
-    ("workflow.run_resumed", "A workflow or mission resumed.")
-    ("workflow.run_ended", "A workflow or mission ended.")
+    ("workflow.run_paused", "A workflow or quest paused.")
+    ("workflow.run_resumed", "A workflow or quest resumed.")
+    ("workflow.run_ended", "A workflow or quest ended.")
 ]
 
 priv const MILESTONES_KEPT: u64 = 1000

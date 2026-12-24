@@ -37,8 +37,10 @@ pub fn quests_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 
 priv fn quest_model_only(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/models")?
-    b.choose("default.model",model)?
-    b.click_for("default.save", .Sends("/settings/models/start"))?
+    if b.value("default.model")? != model {
+        b.choose("default.model",model)?
+        b.click_for("default.save", .Sends("/settings/models/start"))?
+    }
     b.pick("models.only", "Only the default", .Sends("/settings/models/only"))?
     b.wait_for("only the selected model remains enabled for this provider", "document.querySelector('#models-${model.split("/")[0]} .line .num')?.innerText.startsWith('1 of ')")?
 }
@@ -89,6 +91,8 @@ priv fn quest_workers(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.step("Connect a second real worker and make an isolated repository")?
     let model = flow_model(mut b,w,true)?
     connect_spare(mut b,mut w)?
+    let provider = model.split("/")[0].clone()
+    b.wait_for("all three servers offer the approved provider", "[...document.querySelectorAll('#fleet .offer')].filter(e=>e.innerText.toLowerCase().includes('$provider') && e.querySelector('.dot.good')).length===3")?
     let folder = "${w.folder}/parallel"
     make_folder(folder)?
     let _ = move_shell(w,folder,"git init -q -b main\ngit commit --allow-empty -qm Initial\ngit clone -q --bare . ../fleet.git")?
@@ -117,11 +121,9 @@ priv fn quest_workers(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("mission.threads", .Page("/threads"))?
     b.wait_for("six workers started by their servers", """
         (()=>{const workers=[...document.querySelectorAll('#mission-threads [data-working]')].filter(x=>x.dataset.working && x.dataset.place);
-        return ['href','data-working','data-place'].every(k=>new Set(workers.map(x=>x.getAttribute(k))).size===6) && new Set(workers.map(x=>x.querySelector('.path')?.textContent).filter(Boolean)).size===6})()
+        return workers.length===6 && ['href','data-working','data-place'].every(k=>new Set(workers.map(x=>x.getAttribute(k))).size===6) && new Set(workers.map(x=>x.querySelector('.path')?.textContent).filter(Boolean)).size===6 && ['Spare server','Work server'].every(name=>workers.some(x=>x.innerText.includes(name)))})()
         """)?
     b.proves("noe.quest.parallel")
-    b.see("Spare server", "#mission-threads [data-working]:not([data-working=''])")?
-    b.see("Work server", "#mission-threads [data-working]:not([data-working=''])")?
     b.proves("noe.quest.distribute")
     b.look("quest-workers")?
     b.click_for("mission.list", .Page("/list"))?

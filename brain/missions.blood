@@ -35,7 +35,7 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
     let id = new_id("mi")
     let title = short_title(n.goal)
     let lead = NewThread { title: title.clone(), workspace: n.workspace.clone(), bot: n.bot.clone(), project: n.project.clone() }
-    // Without a project the lead and its workers share one folder.
+    // The lead has a separate folder. Workers receive only checked dependencies.
     if n.bot.is_empty() { lead.folder = id.clone() }
     if split_model(n.model) is .Some(m) {
         lead.profile = profile_choice(n.model).0
@@ -203,7 +203,7 @@ priv fn World.look_at_wait(mut w: World, t: Task) needs { Change } {
         .Mission => {
             let ended = true
             if w.missions.find(t.wait_for) is .Some(m) { ended = m.state == .Done || m.state == .Dropped }
-            if ended { w.wake(t, "noe", "The other mission has ended.") }
+            if ended { w.wake(t, "noe", "The other quest has ended.") }
         }
         .Quota => {
             if w.threads.rows.get_cloned(t.thread) is .Some(th) {
@@ -343,7 +343,7 @@ priv fn World.start_ready(mut w: World, m: Mission) needs { Change } {
     let full = w.budget_used(m) >= 100
     for goes_on in [true, false] {
         for t in all {
-            if t.state != .Planned || !is_ready(t, all) || t.next.is_empty() == goes_on || w.is_busy(t.thread) { continue }
+            if t.state != .Planned || !is_ready(t, all) || t.next.is_empty() == goes_on || w.is_busy(t.thread) || w.is_busy(t.check_thread) { continue }
             if t.person {
                 w.needs_person(t, "This is yours to do.")
                 continue
@@ -382,6 +382,8 @@ priv fn World.start_task(mut w: World, m: Mission, t: Task) needs { Change } {
     let _ = w.tasks.edit(t.id, { mut x =>
         x.state = .Running
         x.thread = thread.clone()
+        x.check_thread = ""
+        x.pending_verdict = ""
         x.next = ""
         x.reminded = false
         if x.started == 0 { x.started = at }
@@ -488,8 +490,10 @@ pub fn World.take_verdict(mut w: World, t: Task, passed: bool, findings: str) ne
         x.pending_verdict = ""
         x.revision_data = wire.QuestResult {}
         x.verdict = findings.clone()
-        x.check_thread = ""
+        // Keep the old checker until it releases the worker's folder.
         x.evidence = []
+        x.verified = false
+        x.summary = ""
         x.state = .Planned
         x.next = "A second agent checked your work and found this:\n\n$findings\n\nFix it, collect new evidence and call `finish_task` again. If a finding is wrong, show why with evidence."
     })
@@ -529,7 +533,7 @@ priv fn World.watch_lead(mut w: World, m: Mission) needs { Change } {
     if !m.warned && w.budget_used(m) >= 80 {
         let _ = w.missions.edit(m.id, { mut x => x.warned = true })
         w.note(m.id, "", "note", "noe", "80% of the budget is used.")
-        w.tell_lead(m.id, "The mission has used ${w.budget_words(m)}. At the limit Noe starts no new task. Drop what is not needed, or leave the plan as it is.")
+        w.tell_lead(m.id, "The quest has used ${w.budget_words(m)}. At the limit Noe starts no new task. Drop what is not needed, or leave the plan as it is.")
         return
     }
     if !w.open_ask(m.thread).is_empty() || !m.problem.is_empty() { return }

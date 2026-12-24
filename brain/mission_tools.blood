@@ -60,11 +60,11 @@ pub struct DropTask {
 pub struct FinishMission { @kit.Args(about: "A short report for the person in Markdown: the result, where it is, and what is left open", required: true) pub report: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "wait_for", about: "Lets a task sleep and wakes it by itself: after a time, when another mission ends, when the checks of a commit end, when a pull request gets a review, or when a webhook arrives.")
+@kit.Args(tool: "wait_for", about: "Wake a task after a time, when another quest ends, a commit's checks finish, a pull request gets a review or a webhook arrives.")
 pub struct WaitFor {
     @kit.Args(about: "Number of the task. Only the lead needs it. Without it the lead makes a new task that waits.") pub task: str = "",
     @kit.Args(about: "Minutes to wait") pub minutes: u64 = 0,
-    @kit.Args(about: "Title or id of another mission to wait for, instead of minutes") pub mission: str = "",
+    @kit.Args(about: "Title or id of another quest to wait for, instead of minutes") pub mission: str = "",
     @kit.Args(about: "Something outside to wait for, instead of minutes", choices: "checks|review|webhook") pub event: str = "",
     @kit.Args(about: "For checks and review: owner/name#12 for a pull request, or owner/name@branch for the checks of a branch") pub target: str = "",
     @kit.Args(about: "For webhook: the name of the webhook, or of a rule that starts with wake") pub webhook: str = "",
@@ -281,7 +281,7 @@ priv fn World.tool_wait(mut w: World, m: Mission, own: Option<Task>, by: str, a:
         if found.is_empty() { return .Err("No open mission is called ${a.mission}. Open missions: ${std.text.join(names, "; ")}.") }
         kind = .Mission
         until = found
-    } else if a.minutes == 0 { return .Err("Say how many minutes to wait, which mission to wait for, or which event.") }
+    } else if a.minutes == 0 { return .Err("Say how many minutes to wait, which quest to wait for, or which event.") }
     let task = own.clone()
     if task.is_none() && !a.task.is_empty() {
         let .Some(t) = w.find_task(m.id, a.task) else { return .Err("There is no task ${a.task}.") }

@@ -183,10 +183,11 @@ priv fn World.start_thread(mut w: World, by: Caller, a: StartThread) -> Result<s
 priv fn World.begin_mission(mut w: World, by: Caller, a: StartMission) -> Result<str, str> needs { Change } {
     let bot = by.thread.bot.clone()
     if a.goal.trim().is_empty() { return .Err("The goal is empty.") }
-    if w.mission_of(by.thread) is .Some(m) { return .Err(if by.thread.task.is_empty() { "This conversation already leads the mission ${m.title}. Add tasks to it instead." } else { "This conversation works on a task of the mission ${m.title}. Finish the task here." }) }
+    if w.mission_of(by.thread) is .Some(m) { return .Err(if by.thread.task.is_empty() { "This conversation already leads the quest ${m.title}. Add tasks to it instead." } else { "This conversation works on a task of the quest ${m.title}. Finish the task here." }) }
     let project = w.project_or_error(bot, a.project)?
     if !a.checker.trim().is_empty() { let _ = w.model_named(by.thread.workspace, a.checker)? }
     let .Some(message) = w.quest_request(by) else { return .Err("No request found.") }
+    if message.author == .Bot && message.text.ends_with("_This is a question. Look, but change nothing. Your last message goes back as the answer._") { return .Err("The other bot asked a question. Reply without starting work.") }
     for old in w.missions.rows.values() {
         if old.requested_by_turn == by.turn && old.project == project && old.goal == a.goal.trim() { return .Ok("That wish already has quest ${old.id}.") }
     }
@@ -350,6 +351,7 @@ priv fn World.own_thread(w: World, by: Caller, id: str) -> Result<Thread, str> {
 
 priv fn World.agent_thread(w: World, by: Caller, id: str) -> Result<Thread, str> {
     let t = w.own_thread(by, id)?
+    if !t.task.is_empty() { return .Err("Only the quest can direct this worker.") }
     if t.agent.is_empty() { return .Err("This is a conversation of yours with a person, not work of an agent.") }
     .Ok(t)
 }
