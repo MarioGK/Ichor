@@ -355,7 +355,7 @@ old.tools.delegate	proven	Bot starts workers	delegate_task with title and task u
 old.tools.files	proven	File tools for models	read_file, list_files, search, write_file, edit_file (up to 50 replacements, all or none), delete_file, inside of the folder only.
 old.tools.model-set	proven	Bot changes its own model	model.get, model.set with provider, model and effort; models.refresh.
 old.tools.project	proven	Bot reads project and threads	project.get, threads.list, chat.recent.
-old.tools.repeat-guard	open	No repeated tool with effects after a crash	A call that had started is not run again; the model hears that the result is unknown.
+old.tools.repeat-guard	proven	No repeated tool with effects after a crash	A call that had started is not run again; the model hears that the result is unknown.
 old.tools.settings	proven	Bot reads settings, usage, events and audit	settings.get, analytics.get, events.list, audit.list (owner), models.list.
 old.tools.shell	proven	Shell for models	run_command with bash, no time limit, answers after 2 minutes and goes on; command_status, command_stop; output kept 3 days.
 old.tools.shell-owner	proven	Shell only for owners	Turns of other people have no shell; checked before each command.
