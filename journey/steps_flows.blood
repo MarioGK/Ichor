@@ -754,6 +754,10 @@ pub fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         if title == "Port" { b.see("after 1, 2", "#mission-list .planned")? }
     }
     wait_long(mut b,"the dependent task starts by itself after both checks", "document.querySelectorAll('#mission-list .done').length===2 && document.querySelector('#mission-list .running, #mission-list .needs-you')?.innerText.includes('Signal')")?
+    // The live list can update a few milliseconds before the database receives the start.
+    // Wait for the actual worker's question before comparing the three persisted timestamps.
+    b.pick("mission.row","Signal",.Text("Raise flag?"))?
+    b.see("Raising", "#task-panel")?
     let predecessors: Vec<brain.Task> = []
     let signal: Option<brain.Task> = .None
     for raw in w.documents("tasks")? {
@@ -763,7 +767,7 @@ pub fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         if t.title == "Port" || t.title == "Starboard" { predecessors.push(t.clone()) }
     }
     let .Some(last) = signal else { fail Fault.Wrong("Missing Signal task") }
-    if predecessors.len() != 2 || last.after.len() != 2 || last.started == 0 { fail Fault.Wrong("Signal did not start with two dependencies") }
+    if predecessors.len() != 2 || last.after.len() != 2 || last.started == 0 { fail Fault.Wrong("Signal: ${predecessors.len()} predecessors, ${last.after.len()} dependencies, started ${last.started}.") }
     for t in predecessors {
         if !last.after.contains(t.id) || !t.verified || t.ended == 0 || last.started < t.ended || t.check_thread.is_empty() || t.check_thread == t.thread || t.revision_data.commit.is_empty() {
             fail Fault.Wrong("Signal started without independent verification of ${t.title}")
@@ -773,8 +777,6 @@ pub fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("noe.quest.dependencies")
     b.proves("old.mission.tool-plan")
     b.step("Signal asks for approval and records its evidence")?
-    b.pick("mission.row","Signal",.Text("Raise flag?"))?
-    b.see("Raising", "#task-panel")?
     b.pick("task.option","Yes",.Sends("/answer/"))?
     wait_long(mut b,"the approval led to evidence", "document.querySelector('#task-panel .evidence')?.innerText.includes('RAISED')")?
     b.proves("old.mission.approve")

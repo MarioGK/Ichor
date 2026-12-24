@@ -73,15 +73,15 @@ pub struct ConfigureThread {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "list_bots", about: "Lists other bots, including bots in other workspaces you may contact.")
+@kit.Args(tool: "list_bots", about: "Lists the Gods you may contact in other workspaces.")
 pub struct ListBots {}
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "ask_bot", about: "Writes to another bot. Its answer arrives here as a message, so end your turn.")
+@kit.Args(tool: "ask_bot", about: "As God, send another God a question or a work request directly. Only the receiving God posts the Quest. Its answer arrives here.")
 pub struct AskBot {
-    @kit.Args(about: "Id or name of the bot", required: true) pub bot: str = "",
+    @kit.Args(about: "ID or name of the God", required: true) pub bot: str = "",
     @kit.Args(required: true) pub text: str = "",
-    @kit.Args(about: "question changes nothing there and is the default. command asks the bot to do something.", choices: "question|command") pub kind: str = "",
+    @kit.Args(about: "question changes nothing there and is the default. command asks the God to post work.", choices: "question|command") pub kind: str = "",
 }
 
 @derive(std.Json, kit.Args)
