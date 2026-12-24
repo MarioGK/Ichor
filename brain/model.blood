@@ -269,6 +269,8 @@ pub enum TurnState { Queued, Sent, Running, Finished, Stopped, Failed, Quota }
 @store.Doc(name: "turns")
 pub struct Turn {
     pub tavern_seen: u64 = 0,
+    /// Exact bytes of new Tavern context supplied with this turn and its tool replies.
+    pub tavern_bytes: u64 = 0,
     /// Id of the Noe session that asked for this work, never its cookie.
     pub tool_session: str = "",
     pub id: str,

@@ -40,7 +40,6 @@ pub fn World.keep_tavern(mut w: World, move p: TavernPost) needs { Change } {
         let _ = w.missions.edit(mission, { mut m => m.sequence += 1; sequence = m.sequence })
         w.touch("mtime:$mission")
     }
-    w.touch("missions")
     w.touch("tavern:${workspace_key(p.workspace)}")
     w.task_events.put(TaskEvent { id: p.id.clone(), mission, sequence, at: p.at, kind: "tavern", by: p.by.clone(), text: p.text.clone(), tavern: .Some(move p) })
 }
@@ -56,9 +55,9 @@ pub fn tavern_paths(paths: Vec<str>) -> Result<Vec<str>,str> {
     .Ok(out)
 }
 
-pub fn World.tavern_digest(w: World, m: Mission, after: u64) -> str {
+priv fn World.tavern_digest(w: World, m: Mission, feed: Vec<TavernPost>) -> str {
     let lines: Vec<str> = []
-    for p in w.tavern_feed(m.workspace, after) {
+    for p in feed {
         if p.by == m.leader { continue }
         if p.to != m.id && p.quest != m.id {
             if !p.to.is_empty() { continue }
@@ -67,7 +66,8 @@ pub fn World.tavern_digest(w: World, m: Mission, after: u64) -> str {
                 if m.project.is_empty() || other.project != m.project || !other.in_tavern() { continue }
             } else if p.at + 86_400_000 < m.created { continue }
         }
-        lines.push("${p.id} ${p.name} ${p.quest} ${p.kind}: ${short(one_line(p.text), 200)}")
+        let reply = if p.reply.is_empty() { "" } else { " re ${p.reply}" }
+        lines.push("${p.id} ${p.name} ${p.quest} ${p.kind}$reply: ${short(one_line(p.text), 240)}")
     }
     if lines.is_empty() { return "" }
     let start = lines.len() - std.num.min(6, lines.len())
@@ -84,6 +84,7 @@ pub fn World.tavern_new(mut w: World, t: Thread, turn: str) -> str needs { Chang
     let feed = w.tavern_feed(t.workspace, cursor)
     if feed.is_empty() { return "" }
     let last = feed[feed.len() - 1].seq
-    let _ = w.turns.edit(turn, { mut row => row.tavern_seen = last })
-    w.tavern_digest(m, cursor)
+    let digest = w.tavern_digest(m, feed)
+    let _ = w.turns.edit(turn, { mut row => row.tavern_seen = last; row.tavern_bytes += digest.len() })
+    digest
 }

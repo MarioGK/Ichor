@@ -37,7 +37,7 @@ pub fn tavern_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.click_for("missions.tavern", .Page("/m/tavern"))?
     let note = "The next Quest adding SOUTH must put the word SPRING after SOUTH on the same line, separated by one space. Keep NORTH unchanged."
     b.fill("tavern.text", note)?
-    b.click_for("tavern.save", .Text(note))?
+    b.click_for("tavern.save", .Text(note.clone()))?
     b.see(note, "#tavern-feed")?
     b.click_for("tavern.quests", .Page("/m"))?
     b.step("The second Leader asks who goes first. The first Leader answers once.")?
@@ -80,8 +80,8 @@ pub fn tavern_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
                 if t.thread == m.thread && (initial.id.is_empty() || t.queued < initial.queued) { initial = t.clone() }
             }
             if initial.input_tokens == 0 { fail Fault.Missing("Provider did not report Leader input tokens.") }
-            if (initial.tavern_seen > 0) != (key == second) { fail Fault.Wrong("Wrong Tavern context on the first Leader turn.") }
-            b.say("$model first Leader turn ${if key == first { "without" } else { "with" }} Tavern messages: ${initial.input_tokens} input tokens (${initial.cached_tokens} cached)")
+            if (initial.tavern_bytes > 0) != (key == second) { fail Fault.Wrong("Wrong Tavern context on the first Leader turn.") }
+            b.say("$model first Leader turn ${if key == first { "without" } else { "with" }} Tavern messages: ${initial.input_tokens} input tokens (${initial.cached_tokens} cached), ${initial.tavern_bytes} Tavern bytes")
             found = true
         }
         if !found { fail Fault.Wrong("Missing Quest record for $key.") }
