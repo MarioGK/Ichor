@@ -244,6 +244,7 @@
     form.reset()
     for (const key of ['name', 'command', 'url']) form.elements.namedItem(key).value = data[key]
     form.elements.kind.value = data.command ? 'command' : 'address'
+    if (form.elements.project) form.elements.project.value = el.dataset.project || ''
     form.elements.namedItem(data.command ? 'env' : 'headers').value = data.values
     dialog.showPopover()
     noe.say('Enter literal values and command arguments again. Provider sign-ins stay with the provider.')

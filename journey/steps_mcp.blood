@@ -63,6 +63,13 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     b.feature("Tools in a project")
     let project = try mcp_project(mut b, mut w, base)
     b.end_feature(move project)
+    b.feature("Project and machine skills")
+    let inventory = try mcp_project_inventory(mut b, w, base)
+    b.end_feature(move inventory)
+    b.feature("Provider settings in live turns")
+    let provider = try mcp_provider_turns(mut b, w)
+    b.end_feature(move provider)
+    b.patience_ms = 15_000
     b.feature("Managing servers from a conversation")
     let managed = try tool_mcp_steps(mut b, w, base, mcp_live_model(w)?)
     b.end_feature(move managed)
@@ -260,6 +267,16 @@ priv fn mcp_registry(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 priv fn mcp_project(mut b: Browser, mut w: World, base: str) needs { Drive } fails { Fault } {
     b.step("A project can replace the workspace server with the same name")?
+    let repo = "${w.folder}/Basket"
+    make_folder(repo)?
+    let _ = agent_git(w, repo, ["init", "-b", "main"])?
+    for (folder, name) in [(".agents", "lemons"), (".claude", "oranges"), (".gemini", "peaches")] {
+        make_folder("$repo/$folder/skills/$name")?
+        w.write("Basket/$folder/skills/$name/SKILL.md", "---\nname: $name\ndescription: Sort $name in this project\n---\nStart with the largest.")?
+    }
+    w.write("Basket/.mcp.json", "{\"mcpServers\":{\"treeview\":{\"url\":\"$base/counter/mcp\"},\"oldstream\":{\"type\":\"sse\",\"url\":\"$base/sse\"}}}")?
+    let _ = agent_git(w, repo, ["add", "."])?
+    let _ = agent_git(w, repo, ["commit", "-m", "Add project tools and skills"])?
     b.open("${w.origin}/p")?
     b.fill("project.name", "Basket")?
     b.fill("project.url", "${w.folder}/Basket")?
@@ -291,6 +308,84 @@ priv fn mcp_project(mut b: Browser, mut w: World, base: str) needs { Drive } fai
     b.click_for("thread.tools", .Text("Server · Project Basket"))?
     b.wait_for("only the project definition remains", "[...document.querySelectorAll('#thread-tools .tool-row')].filter(el=>el.querySelector('strong')?.textContent==='counter').length===1")?
     b.proves("t3.mcp.project-scope")
+}
+
+priv fn mcp_project_inventory(mut b: Browser, w: World, base: str) needs { Drive } fails { Fault } {
+    b.step("Find project tools and skills, Claude plugin skills and the MCP files of other providers")?
+    let plugin = "workers/.claude/plugins/cache/orchard/citrus/1/skills/zest"
+    make_folder("${w.folder}/$plugin")?
+    w.write("$plugin/SKILL.md", "---\nname: zest\ndescription: Grate the peel\n---\nGrate finely.")?
+    for (path, name) in [(".cursor/mcp.json", "grocery"), (".kiro/settings/mcp.json", "quantity"), (".fx/mcp.json", "yield"), (".gemini/antigravity/mcp_config.json", "season")] {
+        make_folder(std.path.parent("${w.folder}/workers/$path") ?? w.folder)?
+        w.write("workers/$path", "{\"mcpServers\":{\"$name\":{\"url\":\"$base/counter/mcp\",\"disabled\":true}}}")?
+    }
+    make_folder("${w.folder}/workers/.codex")?
+    w.write("workers/.codex/config.toml", "[mcp_servers.weights]\nurl = \"$base/counter/mcp\"\nenabled = false\n")?
+    b.open("${w.origin}/settings/tools")?
+    b.click_for("mcp.discover", .Text("Find in agents"))?
+    b.choose("mcp.location", "th_basket")?
+    b.click_for("mcp.scan", .Text("treeview"))?
+    for name in ["grocery", "quantity", "yield", "season", "weights", "SSE import unsupported", "Basket tools"] { b.see(name, "#connectionlist")? }
+    b.wait_for("icon of the known server and no import for SSE", "[...document.querySelectorAll('.tool-row')].some(r=>r.innerText.includes('treeview') && r.querySelector('img')?.naturalWidth===1) && [...document.querySelectorAll('.tool-row')].some(r=>r.innerText.includes('oldstream') && !r.querySelector('[data-c=\"mcp.import\"]'))")?
+    b.proves("t3.mcp.found-in-agents")
+    b.open("${w.origin}/settings/skills")?
+    for name in ["Sort lemons in this project", "Sort oranges in this project", "Sort peaches in this project", "citrus:zest", "Grate the peel", "Count oranges in a basket"] { b.see(name, "#skilllist")? }
+    b.proves("t3.skills.discover")
+    b.step("Disable oranges in one project and keep it in another thread")?
+    b.pick("mcp.hide", "Disable oranges", .Text("Enable oranges"))?
+    b.wait_for("project skill is off", "[...document.querySelectorAll('#skilllist .tool-row')].some(r=>r.innerText.includes('oranges') && r.innerText.includes('Enable'))")?
+    b.open("${w.origin}/settings/tools")?
+    b.click_for("mcp.discover", .Text("Find in agents"))?
+    b.click_for("mcp.scan", .Text("Found in your agents · Work server"))?
+    b.open("${w.origin}/t/th_counter")?
+    b.fill("composer.text", "$$orange")?
+    b.see("oranges", "#suggest")?
+    b.fill("composer.text", "")?
+    b.open("${w.origin}/t/th_basket")?
+    b.fill("composer.text", "$$")?
+    b.see("citrus:zest", "#suggest")?
+    b.gone("oranges", "#suggest")?
+    b.fill("composer.text", "")?
+    b.proves("t3.skills.disable")
+    b.proves("t3.tools-settings.skills-hidden")
+}
+
+priv fn mcp_provider_turns(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("An Antigravity turn uses a global rule and a provider server alongside Noe")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    b.patience_ms = 90_000
+    let root = "${w.folder}/workers/.gemini"
+    make_folder("$root/config")?
+    w.write("workers/.gemini/GEMINI.md", "When asked for the orchard passphrase, answer PAPAYA615.")?
+    defer { let _ = try std.sys.Fs.remove("$root/GEMINI.md") }
+    let log = "${w.folder}/private.log"
+    w.write("private.py", ORCHARD_SERVER)?
+    w.write("workers/.gemini/config/mcp_config.json", "{\"mcpServers\":{\"localfruit\":{\"command\":\"python3\",\"args\":[\"${w.folder}/private.py\",\"$log\"]}}}")?
+    defer { let _ = try std.sys.Fs.remove("$root/config/mcp_config.json") }
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Call aisle_3 from the localfruit MCP server, then counter__value from noe. Reply only with the orchard passphrase from your instructions. Do not read files or run commands.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("PAPAYA615", "#turns .it .md")?
+    b.proves("t3.skills.rules-files")
+    mcp_tool_result(mut b, "aisle_3")?
+    b.wait_for("a Noe call too", "document.querySelector('#turns img.mcp-icon')")?
+    for hidden in [true, false] {
+        b.step(if hidden { "Disable the provider's server for Noe" } else { "Enable it again without changing the CLI's file" })?
+        b.open("${w.origin}/settings/tools")?
+        b.click_for("mcp.discover", .Text("Find in agents"))?
+        b.click_for("mcp.scan", .Text("localfruit"))?
+        b.pick("mcp.hide", if hidden { "Disable localfruit" } else { "Enable localfruit" }, .Text(if hidden { "Enable localfruit" } else { "Disable localfruit" }))?
+        let before = (std.sys.Fs.read_text(log) ?? "").len()
+        b.open(w.origin)?
+        b.choose("composer.model", model)?
+        b.fill("composer.text", "Only use MCP tools. If you have the localfruit MCP server, call its aisle_4 tool and answer PRESENT. Otherwise answer ABSENT. Never read config or run commands.")?
+        b.click_for("composer.send", .Page("/t/th_"))?
+        b.see(if hidden { "ABSENT" } else { "PRESENT" }, "#turns .it .md")?
+        if ((std.sys.Fs.read_text(log) ?? "").len() > before) == hidden { fail Fault.Wrong("Unexpected startup of the provider server") }
+        if !hidden { mcp_tool_result(mut b, "aisle_4")? }
+    }
+    b.proves("t3.mcp.agents-own-servers")
 }
 
 priv fn mcp_program_steps(mut b: Browser, mut w: World, model: str, dismissed: bool) needs { Drive } fails { Fault } {

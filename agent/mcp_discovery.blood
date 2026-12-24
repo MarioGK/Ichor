@@ -2,6 +2,66 @@
 /// configuration or start a discovered program. Only the bounded public inventory crosses the agent connection.
 namespace agent
 
+/// Keep the CLI's normal state and settings. Only its configuration view is per turn. Nothing from
+/// a provider's private configuration is sent to the coordinator or written back into the profile.
+pub fn mcp_google_view(data: str, turn: wire.Turn, profile: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    if turn.provider != .Antigravity || !profile.is_empty() || (turn.own_servers && turn.hidden_servers.is_empty() && turn.hidden_skills.is_empty()) { return "" }
+    let root = "$data/provider-views/${turn.id}"
+    make_folder("$data/provider-views")?
+    let cmd = std.sys.command("python3")
+    cmd.args = ["-I", "-c", MCP_GOOGLE, root.clone(), std.json.encode(turn.hidden_servers), std.json.encode(turn.hidden_skills), if turn.own_servers { "yes" } else { "no" }]
+    let answer = std.sys.Process.run_status(cmd) catch { _ => fail Refused { text: "This worker needs Python 3 to filter Antigravity settings." } }
+    if !(answer.status is .Code(0)) {
+        let _ = try std.sys.Fs.remove_tree(root)
+        fail Refused { text: "Could not prepare the selected Antigravity tools and skills." }
+    }
+    root
+}
+
+pub fn mcp_google_rules(mut turn: wire.Turn) needs { std.sys.Fs, std.sys.Env } {
+    if turn.provider != .Antigravity || !turn.own_servers { return }
+    let home = std.sys.Env.var_non_empty("HOME") ?? return
+    for name in ["AGENTS.md", "GEMINI.md"] {
+        let path = "$home/.gemini/$name"
+        let st = std.sys.Fs.lstat(path) catch { _ => continue }
+        if st.kind != .File || st.len > 64_000 { continue }
+        let text = std.sys.Fs.read_text(path) catch { _ => continue }
+        turn.system.push("\n\nGlobal Antigravity instructions ($name):\n$text\n")
+    }
+}
+
+priv const MCP_GOOGLE: str = r#"
+import os,sys,json,pathlib,re
+P=pathlib.Path
+home=P.home()/'.gemini'
+view=P(sys.argv[1])
+hidden,skills=map(json.loads,sys.argv[2:4])
+os.umask(0o077)
+view.mkdir()
+def link(p,to): to.symlink_to(p,target_is_directory=p.is_dir())
+def copy_view(src,dst):
+    for p in src.iterdir():
+        to=dst/p.name
+        if p.name=='mcp_config.json':
+            config=json.loads(p.read_text().strip() or '{}')
+            entries=config.get('mcpServers',config)
+            for name in list(entries):
+                if sys.argv[4]!='yes' or name in hidden: del entries[name]
+            to.write_text(json.dumps(config))
+        elif p.name=='skills' and p.is_dir():
+            to.mkdir()
+            for skill in p.iterdir():
+                doc=skill/'SKILL.md'
+                text=doc.read_text()[:4000] if doc.is_file() else ''
+                name=re.search(r'^name:\s*([^\r\n]+)',text,re.M)
+                if skill.name not in skills and (not name or name.group(1).strip(' "\x27') not in skills): link(skill,to/skill.name)
+        elif p.name in ('config','antigravity','antigravity-cli') and p.is_dir() and src==home:
+            to.mkdir()
+            copy_view(p,to)
+        else: link(p,to)
+if home.is_dir(): copy_view(home,view)
+"#
+
 pub fn discover_mcp(folder: str) -> str needs { std.sys.Process } fails { Refused } {
     let cmd = std.sys.command("python3")
     cmd.cwd = folder.clone()
@@ -64,7 +124,7 @@ def skills(provider,root,project='',prefix=''):
             m=re.search('^'+key+r':\s*([^\r\n]+)',head,re.M)
             return m.group(1).strip(' "\x27') if m else ''
         add('skill',provider,p,prefix+(field('name') or p.parent.name),project=project,about=field('description')[:300])
-for provider,root in [('Claude',claude),('Codex',codex),('OpenCode',home/'.config/opencode'),('Antigravity',home/'.gemini/config'),('Antigravity',home/'.gemini/antigravity-cli'),('Codex / OpenCode',home/'.agents')]: skills(provider,root/'skills')
+for provider,root in [('Claude',claude),('Codex',codex),('OpenCode',home/'.config/opencode'),('Antigravity',home/'.gemini/config'),('Antigravity',home/'.gemini/antigravity-cli'),('Antigravity',home/'.gemini'),('Codex / OpenCode',home/'.agents')]: skills(provider,root/'skills')
 for provider,folder in [('Claude','.claude'),('Codex / OpenCode / Antigravity','.agents'),('Antigravity','.gemini'),('OpenCode','.opencode')]: skills(provider,work/folder/'skills',str(work))
 for root in (claude/'plugins/cache').glob('*/*/*/skills'): skills('Claude',root,prefix=root.parent.parent.name+':')
 for provider,p in [('Claude',claude/'CLAUDE.md'),('Codex',codex/'AGENTS.md'),('Antigravity',home/'.gemini/AGENTS.md'),('Antigravity',home/'.gemini/GEMINI.md'),('OpenCode',home/'.config/opencode/AGENTS.md')]:

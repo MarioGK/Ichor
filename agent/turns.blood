@@ -112,6 +112,9 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     let told = turn.clone()
     let google = gate_google(crew.setup, turn)?
     defer end_google(google)
+    let view = mcp_google_view(crew.setup.data, turn, google)?
+    defer { if !view.is_empty() { let _ = try std.sys.Fs.remove_tree(view) } }
+    mcp_google_rules(mut told)
     let env = crew.setup.env.clone()
     for s in turn.secrets {
         if is_env_name(s.name) && !s.value.contains("\0") { env = with_env(env, s.name, s.value) }
@@ -134,7 +137,7 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     let before = files_before(crew.setup, folder, turn)
     let skills = lay_out_skills(crew.setup, turn)
     let end = run(Job {
-        skills, turn: told, folder: folder.path.clone(), env, images, google: google.clone(), data: crew.setup.data.clone(), models: if turn.gate { models_address(crew.setup) } else { "" }, tools: [crew.setup.program.clone(), "tools"], launch, services,
+        skills, turn: told, folder: folder.path.clone(), env, images, google: if view.is_empty() { google.clone() } else { view.clone() }, data: crew.setup.data.clone(), models: if turn.gate { models_address(crew.setup) } else { "" }, tools: [crew.setup.program.clone(), "tools"], launch, services,
     }, crew.turns.line(me))
     crew.browsers.unseat(turn.id)
     drop_skills(crew.setup, turn)

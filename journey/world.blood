@@ -145,7 +145,7 @@ priv fn World.key(w: World) -> str needs { std.sys.Fs } fails { Fault } {
     words[words.len() - 1].clone()
 }
 
-priv fn World.write(w: World, name: str, text: str) needs { std.sys.Fs } fails { Fault } {
+pub fn World.write(w: World, name: str, text: str) needs { std.sys.Fs } fails { Fault } {
     std.sys.write_text("${w.folder}/$name", text) catch { e => fail Fault.Wrong("cannot write $name: $e") }
 }
 
