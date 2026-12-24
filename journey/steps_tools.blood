@@ -267,11 +267,11 @@ priv fn tool_conversations(mut b: Browser, w: World, model: str) needs { Drive }
     b.press("Enter")?
     tool_response(mut b, "SETTLED47")?
     tool_heard(mut b, "Next cursor: 1 of 2.")?
-    b.wait_for("two disjoint pages with the titles, links, model and effort", "(() => {const pages=[...document.querySelectorAll('#turns details .step-body')].map(e=>[e.querySelector('pre')?.textContent,e.querySelector('pre:last-child')?.textContent]).filter(([i,o])=>i?.includes('Copper') && o?.startsWith('- [Copper')); const only=(o,link)=>o?.includes(link) && o.includes('$model, effort ') && o.match(/\\]\\(\\/t\\//g)?.length===1; return only(pages[0]?.[1],'[Copper grove](/t/$second)') && pages[0][1].includes('Next cursor: 1 of 2.') && /cursor[\"']?\\s*[:=]\\s*1/.test(pages[1]?.[0]) && only(pages[1]?.[1],'[Copper orchard](/t/$id)') && !pages[1][1].includes('Next cursor') && only(pages[2]?.[1],'[Copper orchard](/t/$id)') && pages[2][1].includes(', settled')})()")?
+    tool_wait(mut b, "two disjoint pages with the titles, links, model and effort", "(() => {const pages=[...document.querySelectorAll('#turns details .step-body')].map(e=>[e.querySelector('pre')?.textContent,e.querySelector('pre:last-child')?.textContent]).filter(([i,o])=>i?.includes('Copper') && o?.startsWith('- [Copper')); const only=(o,link)=>o?.includes(link) && o.includes('$model, effort ') && o.match(/\\]\\(\\/t\\//g)?.length===1; return only(pages[0]?.[1],'[Copper grove](/t/$second)') && pages[0][1].includes('Next cursor: 1 of 2.') && /cursor[\"']?\\s*[:=]\\s*1/.test(pages[1]?.[0]) && only(pages[1]?.[1],'[Copper orchard](/t/$id)') && !pages[1][1].includes('Next cursor') && only(pages[2]?.[1],'[Copper orchard](/t/$id)') && pages[2][1].includes(', settled')})()")?
     b.fill("composer.text", "Use Ichor organize_thread on $id to reopen, then archive. Use list_threads state archived. Restore $id, mark unread and use list_threads state open search Copper. Finally organize_thread settle your own conversation and reply only FINISHED47.")?
     b.press("Enter")?
     tool_response(mut b, "FINISHED47")?
-    for state in ["archived", "unread"] { b.wait_for("the list shows $state", "[...document.querySelectorAll('#turns details pre:last-child')].some(e=>e.textContent.split('\\n').some(t=>t.includes('/t/$id') && t.includes(', $state')))")? }
+    for state in ["archived", "unread"] { tool_wait(mut b, "the list shows $state", "[...document.querySelectorAll('#turns details pre:last-child')].some(e=>e.textContent.split('\\n').some(t=>t.includes('/t/$id') && t.includes(', $state')))")? }
     for verb in ["reopen", "restore"] { tool_heard(mut b, ": $verb applied.")? }
     tool_heard(mut b, "This thread will settle")?
     queue_quiet(mut b)?
@@ -345,7 +345,7 @@ priv fn tool_transfers(mut b: Browser, w: World, model: str) needs { Drive } fai
     queue_send(mut b, "The variety code is MARIGOLD93. Reply only OBSERVED47.")?
     queue_says(mut b, "OBSERVED47")?
     b.open(source)?
-    queue_send(mut b, "Call thread_transfer with action merge_back and thread $copy. Check with thread_transfer action status. Reply only MERGED47.")?
+    queue_send(mut b, "Call thread_transfer with action merge_back and thread $copy. Then call thread_transfer with only the action status and no thread, so that it is about this conversation. Reply only MERGED47.")?
     queue_says(mut b, "MERGED47")?
     tool_heard(mut b, "Fruit copy\" after message 1, merged back")?
     queue_send(mut b, "Without tools, reply with just the variety code the fork was given.")?
