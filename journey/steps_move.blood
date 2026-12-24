@@ -62,6 +62,12 @@ pub fn move_way(w: World, thread: str) -> MoveWay needs { std.sys.Fs } {
 pub fn move_id(mut b: Browser) -> str needs { Drive } fails { Fault } { b.where()?.split("/t/")[1].split("?")[0].clone() }
 
 pub fn move_second_server(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    connect_spare(mut b, mut w)?
+    b.wait_for("three servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 3")?
+}
+
+/// Folder operations need a connected worker even when no provider is signed in.
+pub fn connect_spare(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/fleet")?
     b.click_for("fleet.add", .Text("Create token"))?
     b.fill("host.name", "Spare server")?
@@ -69,7 +75,7 @@ pub fn move_second_server(mut b: Browser, mut w: World) needs { Drive } fails { 
     let token = b.read("document.querySelector('#new-token pre').textContent")?
     b.click_for("add-host.close", .Gone("Create token"))?
     w.start_spare(token)?
-    b.wait_for("three servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 3")?
+    b.wait_for("the spare server to connect", "document.querySelectorAll('#fleet [title=Connected]').length === 3")?
 }
 
 /// A project whose server nobody may write to: everything has to go through Noe.
