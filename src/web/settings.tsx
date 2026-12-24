@@ -3,6 +3,7 @@ import { useState, useSyncExternalStore, type FormEvent } from "react"
 import type { Project, Room, Routine, Tier } from "../types.ts"
 import { bloom, play, prefs, savePrefs, subscribePrefs } from "./effects.tsx"
 import { forgetInvite, order, useLive } from "./live.ts"
+import { Notifications } from "./notify.tsx"
 import { Field, go, Icon, Person, short, span, Sure } from "./ui.tsx"
 
 const tiers: [Tier, string, string][] = [["god", "God", "Listens and posts quests"], ["leader", "Leader", "Plans and leads"], ["party", "Party", "Builds and tests"], ["judge", "Judge", "Tries to break it"], ["helper", "Helpers", "Small jobs on the side"]]
@@ -109,6 +110,7 @@ export function Device() {
   return <>
     <Top title="Settings" back="menu" label="Back to the menu" />
     <div className="page"><div className="column form">
+      <Notifications />
       <section><h2>When a quest is delivered</h2>
         <label className="switch"><input type="checkbox" role="switch" checked={p.bloom} onChange={e => savePrefs({ bloom: e.target.checked })} />Show the bloom</label>
         <label className="switch"><input type="checkbox" role="switch" checked={p.sound} onChange={e => { savePrefs({ sound: e.target.checked }); if (e.target.checked) play() }} />Play a soft sound on this device</label>

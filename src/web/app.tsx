@@ -5,6 +5,7 @@ import { Board } from "./board.tsx"
 import { Chat } from "./chat.tsx"
 import { Feast } from "./effects.tsx"
 import { order, useLive, type State } from "./live.ts"
+import { useNotify } from "./notify.tsx"
 import { Rail } from "./rail.tsx"
 import { Servers } from "./servers.tsx"
 import { Device, RoomSettings, Workspace } from "./settings.tsx"
@@ -30,7 +31,11 @@ function App() {
   const { project, room } = chosen(live, route)
   const id = room?.id ?? project?.id
   const asks = guest ? 0 : live.quest.filter(needs).length
+  const page = route.at === "servers" && !guest ? "servers" : route.at === "settings" ? "settings" : route.view === "setup" && id ? "setup" : "chat"
+  // A phone shows one thing at a time.
+  const view = route.at === "menu" ? "menu" : page !== "chat" ? "page" : ["board", "leaders", "tavern"].includes(route.view) ? "board" : "chat"
 
+  useNotify({ live, route, page, view, project, room, asks })
   useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
   useEffect(() => { if ((route.at === "w" || route.at === "r") && route.id === id) localStorage.setItem("last", `${route.at}/${id}`) }, [route, id])
   useEffect(() => {
@@ -49,10 +54,6 @@ function App() {
   }, [live.project, route])
 
   if (!live.seen) return <Gate live={live} />
-
-  const page = route.at === "servers" && !guest ? "servers" : route.at === "settings" ? "settings" : route.view === "setup" && id ? "setup" : "chat"
-  // A phone shows one thing at a time.
-  const view = route.at === "menu" ? "menu" : page !== "chat" ? "page" : ["board", "leaders", "tavern"].includes(route.view) ? "board" : "chat"
 
   return <div className="app" data-page={page} data-view={view}>
     <Rail route={route} current={page === "chat" || page === "setup" ? id : undefined} />
