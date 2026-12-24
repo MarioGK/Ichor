@@ -279,6 +279,7 @@ priv fn World.answer_question(mut w: World, by: Caller, a: AnswerQuestion) -> Re
 priv fn World.configure_thread(mut w: World, by: Caller, a: ConfigureThread) -> Result<str, str> needs { Change } {
     let t = if a.thread.is_empty() { by.thread.clone() } else { w.peer(by, a.thread)? }
     if a.model.trim().is_empty() && a.effort.trim().is_empty() { return .Ok(w.thread_tool_summary(t)) }
+    if !t.task.is_empty() { return .Err("Only the quest can direct this worker.") }
     if w.is_helper(t.id) { return .Err("The provider leads this subagent.") }
     if w.works_beyond(by.thread, t) is .Some(why) { return .Err(why) }
     let (provider, model) = (t.provider.clone(), t.model.clone())
@@ -366,6 +367,7 @@ priv fn World.ask_bot(mut w: World, by: Caller, a: AskBot) -> Result<str, str> n
     w.set_pref(.Thread(talk.clone()), "peer.home", by.thread.id)
     let rule = if a.kind == "command" { "This is a work request from ${w.name_from(by.thread.bot)}. Start a quest with start_quest. Do not do the work yourself." } else { "This is a question. Look, but change nothing. Your last message goes back as the answer." }
     w.say(talk, .Bot, by.thread.bot, "${a.text.trim()}\n\n_${rule}_", [])
+    w.mark_way(talk, if a.kind == "command" { "bot-command" } else { "bot-question" })
     .Ok("${b.name} has it. The answer arrives here as a message. End your turn, or go on with something else.")
 }
 
@@ -386,11 +388,17 @@ pub fn World.peer_after_turn(mut w: World, thread: str, turn: str) needs { Chang
     if x.state == .Quota { return }
     let how = match x.state { .Finished => "answers", .Stopped => "was stopped", _ => "could not answer" }
     let answer = w.last_answer(thread, turn)
-    if w.threads.find(home) is .Some(parent) { let other = parent.bot.clone(); w.peer_line(t.bot, other, answer) }
+    let .Some(parent) = w.threads.rows.get_cloned(home) else { return }
+    w.peer_line(t.bot, parent.bot, if answer.is_empty() { how.clone() } else { answer.clone() })
     w.set_pref(.Thread(thread.clone()), "peer.home", "")
     let left = std.num.min(w.peer_left(home), w.peer_left(thread))
     w.set_pref(.Thread(home.clone()), "peer.left", "$left")
-    if w.threads.has(home) && left > 0 { w.say(home, .Bot, t.bot, "**${w.name_from(t.bot)}** $how${if answer.is_empty() { "." } else { "\n\n${quoted(short(answer, 6000))}" }}", []) }
+    if left == 0 {
+        w.peer_line(t.bot, parent.bot, "${w.peer_chain} messages between bots followed from the last message of a person. Stopped until the owner replies.")
+        return
+    }
+    w.say(home, .Bot, t.bot, "**${w.name_from(t.bot)}** $how${if answer.is_empty() { "." } else { "\n\n${quoted(short(answer, 6000))}" }}", [])
+    w.mark_way(home, "bot-answer")
 }
 
 priv fn World.bot_messages(mut w: World, by: Caller, a: BotMessages) -> Result<str, str> needs { Change } {

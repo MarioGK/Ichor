@@ -187,7 +187,7 @@ priv fn World.begin_mission(mut w: World, by: Caller, a: StartMission) -> Result
     let project = w.project_or_error(bot, a.project)?
     if !a.checker.trim().is_empty() { let _ = w.model_named(by.thread.workspace, a.checker)? }
     let .Some(message) = w.quest_request(by) else { return .Err("No request found.") }
-    if message.author == .Bot && message.text.ends_with("_This is a question. Look, but change nothing. Your last message goes back as the answer._") { return .Err("The other bot asked a question. Reply without starting work.") }
+    if message.author == .Bot && message.way != "bot-command" { return .Err("Only a work request can start a quest. Reply to questions directly.") }
     for old in w.missions.rows.values() {
         if old.requested_by_turn == by.turn && old.project == project && old.goal == a.goal.trim() { return .Ok("That wish already has quest ${old.id}.") }
     }

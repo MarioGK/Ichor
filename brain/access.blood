@@ -945,6 +945,12 @@ pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sy
     let .Some(s) = w.sessions.rows.get_cloned(q.session) else { return .Some("You are not signed in.") }
     if s.kind == "maintenance" && rule.right != "maintenance" { return .Some("This token can only run maintenance commands.") }
     if w.person_of(q.session) != .Some(q.user.clone()) { return .Some("You are not signed in.") }
+    if post && q.at(0) != "asks" && !rule.right.ends_with(".read") {
+        let target = w.thread_at(q.path)
+        if !target.is_empty() && w.threads.find(target) is .Some(t) && !t.task.is_empty() {
+            return .Some("Read-only worker thread. Write to the bot to change this quest.")
+        }
+    }
     if s.kind == "agent" && app_level_named(w.app_level(q.session)).is_none() { return .Some("This app has no approved level. Connect it again.") }
     // These belong to the session itself. heard_by checks each requested topic separately.
     if q.path == ["auth", "logout"] || q.path == ["live"] { return .None }

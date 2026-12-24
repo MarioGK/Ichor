@@ -14,7 +14,11 @@ pub fn World.about(w: World, q: Req) -> Option<About> {
         "" => .Some(About { kind: "home" })
         "b" => if w.bots.has(id) { .Some(About { kind: "bot", id }) } else { .None }
         "p" => if w.projects.has(id) { .Some(About { kind: "project", id }) } else { .None }
-        "t" => .Some(About { kind: "thread", id: id.clone(), thread: .Some(w.threads.rows.get_cloned(id)?) })
+        "t" => {
+            let t = w.threads.rows.get_cloned(id)?
+            if !t.task.is_empty() { return .None }
+            .Some(About { kind: "thread", id: id.clone(), thread: .Some(t) })
+        }
         _ => .None
     }
 }

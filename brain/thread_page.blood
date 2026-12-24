@@ -229,7 +229,7 @@ pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> nee
 priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "header", [
-        ("id", "head"), ("data-menu", "/menu/t/${t.id}"), ("data-part", was_part(t)),
+        ("id", "head"), ("data-menu", if t.task.is_empty() { "/menu/t/${t.id}" } else { "" }), ("data-part", was_part(t)),
         // `web/model_now.js` moves the menu of the composer along.
         ("data-model", if w.selected_profile(t) is .Some(a) { "${t.provider.name()}@${a.id}/${t.model}" } else { model_key(t.provider, t.model) }),
     ])
@@ -394,7 +394,7 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) needs { std.sys.C
 pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) needs { std.sys.Clock } {
     if i.kind == .Notice && i.author == .Noe && i.tool == "quest-card" { w.quest_card(mut h, i); return }
     if i.kind == .Notice && i.author == .Noe && i.tool == "bot-line" { draw_bot_line(mut h, i); return }
-    if i.author == .Bot && w.threads.find(i.thread) is .Some(chat) && chat.bot != i.from && w.bots.has(i.from) && w.bots.find(chat.bot) is .Some(b) && b.main == chat.id && i.text.starts_with("**${w.name_from(i.from)}** answers") { return }
+    if i.author == .Bot && i.way == "bot-answer" && w.threads.find(i.thread) is .Some(chat) && w.bots.find(chat.bot) is .Some(b) && b.main == chat.id { return }
     if !i.shows.is_empty() {
         w.draw_guest(mut h, i.from, i.shows)
         return
@@ -489,7 +489,6 @@ pub fn World.name_from(w: World, id: str) -> str {
 }
 
 pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
-    if w.threads.find(q.at(1)) is .Some(worker) && !worker.task.is_empty() { return .Say("Read-only worker thread. Write to the bot to change this quest.") }
     let text = q.field("text")
     if q.at(2) == "say" && text.trim() == "/logout" && w.threads.find(q.at(1)) is .Some(current) && current.provider == .Antigravity {
         if !q.can("accounts.manage") { return .Say("An account manager can sign out in Settings, Accounts.") }

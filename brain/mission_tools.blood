@@ -278,7 +278,7 @@ priv fn World.tool_wait(mut w: World, m: Mission, own: Option<Task>, by: str, a:
                 if id == key || std.text.lower(x.title) == key { found = id.clone() }
             }
         })
-        if found.is_empty() { return .Err("No open mission is called ${a.mission}. Open missions: ${std.text.join(names, "; ")}.") }
+        if found.is_empty() { return .Err("No open quest is called ${a.mission}. Open quests: ${std.text.join(names, "; ")}.") }
         kind = .Mission
         until = found
     } else if a.minutes == 0 { return .Err("Say how many minutes to wait, which quest to wait for, or which event.") }

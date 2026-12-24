@@ -206,9 +206,15 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.see(words, "#task-panel")?
     b.proves("noe.quest.chat")
     b.look("quest-detail")?
+    b.pick("task.before", "1.", .Page("/map/ta_"))?
+    b.see("buoy.txt", "#task-panel .path")?
+    b.see("Check passed", "#task-panel")?
+    b.look("quest-changes")?
     b.pick("task.thread", "Work", .Page("/t/th_"))?
     b.see("Read-only worker thread", "#read-only")?
-    if b.controls()?.contains("composer.send") { fail Fault.Wrong("The worker thread accepts a message") }
+    let controls = b.controls()?
+    for control in ["composer.send", "thread.stop", "panel.toggle"] { if controls.contains(control) { fail Fault.Wrong("A worker thread allows $control") } }
+    b.look("quest-read-only")?
     b.click_for("thread.mission", .Page("/map/ta_"))?
     b.see("Check passed", "#task-panel")?
     b.proves("noe.quest.details")

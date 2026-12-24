@@ -582,7 +582,7 @@ priv fn World.draw_task(w: World, t: Task) -> http.SafeHtml needs { std.sys.Cloc
         section(mut h, if t.state == .Done { "Check passed" } else { "Last check" })
         kit.markdown(mut h, t.verdict)
     }
-    if w.threads.find(t.thread) is .Some(work) && !work.project.is_empty() {
+    if w.threads.find(t.thread) is .Some(work) {
         let changes: Vec<str> = []
         for id in w.turn_ids(work.id) {
             if w.turns.find(id) is .Some(turn) { for file in turn.files { if !changes.contains(file) { changes.push(file.clone()) } } }

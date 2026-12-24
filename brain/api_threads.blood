@@ -160,6 +160,12 @@ priv fn World.api_find_thread(w: World, id: str) -> Result<Thread, str> {
     match w.threads.rows.get_cloned(id_of_link(id.trim())) { .Some(t) => .Ok(t.clone()), .None => .Err("There is no thread $id.") }
 }
 
+priv fn World.api_writable_thread(w: World, id: str) -> Result<Thread, str> {
+    let t = w.api_find_thread(id)?
+    if !t.task.is_empty() { return .Err("Read-only worker thread. Write to the bot to change this quest.") }
+    .Ok(t)
+}
+
 /// Settings of a model as `id=value`. Returns the effort, the only one that every program has.
 priv fn World.api_effort(w: World, workspace: str, key: str, options: Vec<str>) -> Result<Option<str>, str> {
     let effort: Option<str> = .None
@@ -225,7 +231,7 @@ priv struct ApiSent { thread: str, state: str, queued: bool, answered: bool }
 
 priv fn World.api_send_message(mut w: World, q: Req, args: str, way: str) -> Result<Told, str> needs { Change } {
     let a = read_args<ApiSendMessage>(args)?
-    let t = w.api_find_thread(a.thread)?
+    let t = w.api_writable_thread(a.thread)?
     if a.message.trim().is_empty() { return .Err("The message is empty.") }
     if t.is_archived() { return .Err("This thread is archived and takes no messages. Unarchive it first.") }
     let stop = w.app_stops_at(q.session, t)
@@ -398,7 +404,7 @@ priv fn World.api_list_threads(w: World, q: Req, args: str) -> Result<Told, str>
 }
 
 priv fn World.api_stop_thread(mut w: World, args: str) -> Result<Told, str> needs { Change } {
-    let t = w.api_find_thread(read_args<ApiStopThread>(args)?.thread)?
+    let t = w.api_writable_thread(read_args<ApiStopThread>(args)?.thread)?
     if t.turn.is_empty() { return .Ok(Told { text: "It does not work at the moment.", data: "{\"stopping\":false}" }) }
     w.stop(t.id)
     .Ok(Told { text: "It stops now.", data: "{\"stopping\":true}" })
@@ -406,7 +412,7 @@ priv fn World.api_stop_thread(mut w: World, args: str) -> Result<Told, str> need
 
 priv fn World.api_configure_thread(mut w: World, args: str) -> Result<Told, str> needs { Change } {
     let a = read_args<ApiConfigureThread>(args)?
-    let t = w.api_find_thread(a.thread)?
+    let t = w.api_writable_thread(a.thread)?
     let next = (t.provider.clone(), t.model.clone())
     if !a.model.trim().is_empty() { next = w.model_or_same(t.workspace, a.model.trim(), t.provider, t.model, t.project)? }
     let effort = w.api_effort(t.workspace, model_key(next.0, next.1), a.options)?
@@ -426,7 +432,7 @@ priv fn World.api_configure_thread(mut w: World, args: str) -> Result<Told, str>
 }
 
 priv fn World.api_settle_thread(mut w: World, args: str, step: Step) -> Result<Told, str> needs { Change } {
-    let t = w.api_find_thread(read_args<ApiSettleThread>(args)?.thread)?
+    let t = w.api_writable_thread(read_args<ApiSettleThread>(args)?.thread)?
     if step is .Settle && !t.turn.is_empty() { return .Err("It still works. Stop it first, or wait for its end.") }
     let no = w.take_step(t.id, step)
     if !no.is_empty() { return .Err(no) }
@@ -435,7 +441,7 @@ priv fn World.api_settle_thread(mut w: World, args: str, step: Step) -> Result<T
 
 priv fn World.api_rename_thread(mut w: World, args: str) -> Result<Told, str> needs { Change } {
     let a = read_args<ApiRenameThread>(args)?
-    let t = w.api_find_thread(a.thread)?
+    let t = w.api_writable_thread(a.thread)?
     let title = short(one_line(a.title.trim()), 512)
     if title.is_empty() { return .Err("The title is empty.") }
     let _ = w.threads.edit(t.id, { mut x =>

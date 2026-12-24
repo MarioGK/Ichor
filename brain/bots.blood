@@ -11,13 +11,13 @@ pub fn World.create_bot(mut w: World, workspace: str, form: BotForm) -> Result<s
     let provider = if model.1.is_empty() { w.default_model(workspace).0 } else { model.0 }
     let id = new_id("bo")
     // Servers need some seconds to connect again after an update of Noe. The bot waits for its own then.
-    let profile = if form.model.is_empty() { w.pref(.Workspace(workspace.clone()), "account.for.default") } else { profile_choice(form.model).0 }
+    let profile = if chosen.is_empty() { w.pref(.Workspace(workspace.clone()), "account.for.default") } else { profile_choice(chosen).0 }
     let .Some(host) = w.host_for_bot(id, workspace, provider, profile) else {
         return .Err(if w.lacks_room(.Bots) { "The server for bots has too little free disk space for new work. Look at Servers." } else { "No server for bots can use ${title_of(provider)} in this workspace. Sign in under Settings, Accounts, or look at Servers." })
     }
     let bot = Bot {
         id: id.clone(), workspace: workspace.clone(), name: form.name.clone(), purpose: form.purpose.clone(), provider: model.0.clone(), model: model.1.clone(),
-        effort: w.fit_effort(workspace, form.model, form.effort), host, created: now(),
+        effort: w.fit_effort(workspace, chosen, form.effort), host, created: now(),
     }
     w.bots.put(bot.clone())
     if !form.model.is_empty() && !profile.is_empty() { w.set_pref(.Workspace(workspace.clone()), "account.for.$id", profile) }
