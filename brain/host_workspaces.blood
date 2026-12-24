@@ -169,3 +169,31 @@ pub fn World.workspace_servers_card(w: World, mut h: http.HtmlBuf, workspace: st
     if shared { kit.say(mut h, "muted small", "On a shared server, work of the workspaces is not separated: it can read the files and running programs of the others.") }
     kit.end(mut h)
 }
+
+/// A God that was called before any server was ready gets a server as soon as there is one. Its files, its memory and its page
+/// need one, also when nobody has signed in to a provider yet. Once a second.
+pub fn World.give_homes(mut w: World) needs { Change } {
+    let waiting: Vec<Bot> = []
+    w.bots.rows.for_each({ _, b => if b.host.is_empty() && !b.archived && b.fork_of.is_empty() { waiting.push(b.clone()) } })
+    for b in waiting {
+        // Its chat may work somewhere already, and then its files are there.
+        let host = match w.threads.find(b.main) { .Some(t) => t.host.clone(), .None => "" }
+        let chats: Vec<str> = []
+        w.threads.rows.for_each({ id, t => if t.bot == b.id && w.god_folder(id).is_some() {
+            if t.host.is_empty() { chats.push(id.clone()) } else if host.is_empty() { host = t.host.clone() }
+        } })
+        if host.is_empty() { host = w.host_for_bot(b.id, b.workspace, b.provider, w.pref(.Workspace(b.workspace.clone()), "account.for.${b.id}")) ?? "" }
+        if host.is_empty() {
+            // Without an account nobody can say which server suits it. With only one there is nothing to choose.
+            let list = w.hosts_for(b.workspace).filter { h => h.role == .Bots && !h.paused }
+            if list.len() == 1 { host = list[0].id.clone() }
+        }
+        if host.is_empty() || !w.hosts.has(host) { continue }
+        let _ = w.bots.edit(b.id, { mut x => x.host = host.clone() })
+        for id in chats { let _ = w.threads.edit(id, { mut x => x.host = host.clone() }) }
+        if w.bots.rows.get_cloned(b.id) is .Some(now_home) { w.keep_bot(now_home) }
+        w.touch("bots")
+        w.touch("side")
+        w.dispatch()
+    }
+}

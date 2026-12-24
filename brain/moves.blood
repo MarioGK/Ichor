@@ -70,7 +70,7 @@ pub fn World.is_moving(w: World, thread: str) -> bool {
 }
 
 /// The God in whose own folder a thread works.
-priv fn World.god_folder(w: World, thread: str) -> Option<str> {
+pub fn World.god_folder(w: World, thread: str) -> Option<str> {
     let t = w.threads.find(thread)?
     if t.agent.is_empty() && !t.bot.is_empty() && !w.shared_seat(t) { .Some(t.bot.clone()) } else { .None }
 }

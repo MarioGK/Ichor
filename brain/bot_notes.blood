@@ -25,6 +25,7 @@ pub fn World.note_bot(mut w: World, bot: str) {
 
 /// Runs every second.
 pub fn World.keep_bots(mut w: World) needs { Change } {
+    w.give_homes()
     let at = now()
     for id in w.bot_due.keys() {
         let due = w.bot_due.get_cloned(id) ?? 0

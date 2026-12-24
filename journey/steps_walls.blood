@@ -60,6 +60,11 @@ priv fn walls_between(mut b: Browser, mut w: World, boxes: Boxes, podman: str, h
     // This one may not use the sign-ins of the servers. Its own server still lends it what it has.
     let _ = b.new_workspace(w, "Zoo", WALLS_REPOSITORY, false)?
     let zoo = b.read("document.body.dataset.workspace")?
+    // Nobody has signed in to anything here, and the God has a home for its files all the same.
+    let lone = walls_bot(w, b.read("location.pathname.split('/').pop()")?)?
+    nap(3000)
+    b.open("${w.origin}/b/$lone/files/SOUL.md")?
+    b.see("Who I am", "#main")?
     b.open("${w.origin}/settings/workspaces/$acme")?
     b.see("Shared with 2 others", "#main")?
     b.see("work of the workspaces is not separated", "#main")?
