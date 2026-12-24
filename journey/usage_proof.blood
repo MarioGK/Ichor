@@ -92,7 +92,7 @@ priv fn check_model_table(mut b: Browser, amount: brain.CostSum, rate: wire.List
 }
 
 /// Group two real conversations, including a provider whose CLI does not calculate the bill itself.
-fn usage_comparison(mut b: Browser, w: World, claude: Vec<wire.Used>) needs { Drive } fails { Fault } {
+fn usage_comparison(mut b: Browser, mut w: World, claude: Vec<wire.Used>) needs { Drive } fails { Fault } {
     b.step("Reconcile model and provider shares against both conversations")?
     let key = "codex/${w.model(.Codex)?}"
     workspace_model(mut b, w, key)?
@@ -115,12 +115,50 @@ fn usage_comparison(mut b: Browser, w: World, claude: Vec<wire.Used>) needs { Dr
             for (label, count) in [("Processed", total.tokens()), ("Read anew", total.input), ("From the cache", total.cached), ("Output", total.output)] { usage_tile_check(mut b, label, kit.tokens(count))? }
         } else { usage_tile_check(mut b, "Cost", brain.money(total.micros))? }
     }
+    b.open("${w.origin}/settings/usage?view=cost&days=7")?
+    b.click("usage.days")?
+    let expected_day = "Today|${kit.tokens(total.input)}|${kit.tokens(total.cached)}|${kit.tokens(total.output)}|${brain.money(total.micros)}"
+    let actual_day = b.read("[...document.querySelectorAll('#usage .day-table tbody tr')].find(r=>r.cells[0].textContent === 'Today')?.innerText.split('\\t').join('|') ?? ''")?
+    if actual_day != expected_day { fail Fault.Wrong("Daily table: expected $expected_day, got $actual_day") }
+    b.proves("t3.usage.page")
+    b.proves("old.usage.page")
+    usage_export_proof(mut b, claude, codex, prices)?
     for (name, amount) in [(first.clone(), a), (second.clone(), c)] {
         b.open("${w.origin}/settings/usage?view=cost&days=1")?
         b.pick("usage.model", name, .Page("model="))?
         check_model_table(mut b, amount, usage_rate(prices, name)?)?
     }
     b.proves("t3.usage.breakdown")
+
+    b.step("Combine filter and mapping rules to verify evaluation order")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Leave out")?
+    b.fill("usage-rule.model", first)?
+    b.click_for("usage-rule.save", .Text("Leave out $first"))?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", first)?
+    b.fill("usage-rule.to", second)?
+    b.click_for("usage-rule.save", .Text("Count $first as $second"))?
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    b.wait_for("exclusion runs before mapping", "document.querySelectorAll('[data-c=\"usage.model\"]').length === 1 && document.querySelector('[data-c=\"usage.model\"]').textContent === ${quoted(second)}")?
+    check_bar(mut b, second, c, c, false)?
+    usage_tile_check(mut b, "Processed", kit.tokens(c.tokens()))?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.remove", .Gone("Leave out $first"))?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count only")?
+    b.fill("usage-rule.model", "claude-*")?
+    b.click_for("usage-rule.save", .Text("Count only claude-*"))?
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    b.wait_for("inclusion runs before mapping", "document.querySelectorAll('[data-c=\"usage.model\"]').length === 1 && document.querySelector('[data-c=\"usage.model\"]').textContent === ${quoted(second)}")?
+    check_bar(mut b, second, a, a, false)?
+    usage_tile_check(mut b, "Processed", kit.tokens(a.tokens()))?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.remove", .Gone("Count $first"))?
+    b.click_for("usage-rule.remove", .Gone("Count only claude-*"))?
+    b.proves("t3.usage.filter-models")
 
     b.step("Join the two active models and check that every token still counts once")?
     b.open("${w.origin}/settings/usage?view=prices")?
@@ -153,4 +191,204 @@ fn usage_comparison(mut b: Browser, w: World, claude: Vec<wire.Used>) needs { Dr
     b.click_for("usage.prices", .Page("view=prices"))?
     b.click_for("usage-rule.remove", .Gone("Count $first"))?
     b.proves("t3.usage.cache-savings")
+    usage_prices_proof(mut b, mut w, claude, codex, prices, a, c)?
+}
+
+priv fn cost_decimal(micros: u64) -> str {
+    let frac = "${1_000_000 + micros % 1_000_000}"
+    "${micros / 1_000_000}.${frac[1..7]}"
+}
+
+priv fn usage_export_proof(mut b: Browser, claude: Vec<wire.Used>, codex: Vec<wire.Used>, prices: brain.PublicPrices) needs { Drive } fails { Fault } {
+    b.step("Compare CSV and JSON lines exports against every recorded turn")?
+    let expected: Vec<str> = []
+    for (prov, list) in [("claude", claude.clone()), ("codex", codex.clone())] {
+        for u in list {
+            let charge = expected_charge(u, usage_rate(prices, u.model)?)
+            expected.push("$prov|${u.model}|${u.input}|${u.cached}|${u.output}|${cost_decimal(charge)}")
+        }
+    }
+    expected.sort()
+    let csv_rows = b.read("fetch(document.querySelector('[data-c=\"usage.export-csv\"]').href).then(r => r.text()).then(t => { const ls = t.trim().split('\\n'); if (!ls[0].startsWith('ended,thread,title')) return 'BAD_HEAD'; return ls.slice(1).map(l => { const c = l.split(','); const n = c.length; return [c[n-8], c[n-7], c[n-5], c[n-4], c[n-3], c[n-1]].join('|'); }).sort().join('\\n'); })")?
+    let want = std.text.join(expected, "\n")
+    if csv_rows != want { fail Fault.Wrong("CSV export mismatch:\nexpected:\n$want\ngot:\n$csv_rows") }
+    let json_rows = b.read("fetch(document.querySelector('[data-c=\"usage.export-jsonl\"]').href).then(r => r.text()).then(t => t.trim().split('\\n').map(l => { const x = JSON.parse(l); return [x.provider, x.model, x.input, x.cached, x.output, Number(x.cost_usd).toFixed(6)].join('|'); }).sort().join('\\n'))")?
+    if json_rows != want { fail Fault.Wrong("JSONL export mismatch:\nexpected:\n$want\ngot:\n$json_rows") }
+    b.click("usage.export-csv")?
+    b.click("usage.export-jsonl")?
+    b.proves("old.usage.export")
+}
+
+/// Verifies fetched public rates change charges, provider-reported costs win over conflicting list rates,
+/// and unavailable upstream fetches fall back to the cached public list before recovering.
+priv fn usage_prices_proof(mut b: Browser, mut w: World, claude: Vec<wire.Used>, codex: Vec<wire.Used>, prices: brain.PublicPrices, a: brain.CostSum, c: brain.CostSum) needs { Drive } fails { Fault } {
+    b.step("Verify fetched public rates, provider-cost precedence, and unavailable cached fallback")?
+    let first = claude[0].model.clone()
+    let second = codex[0].model.clone()
+    let reported: u64 = 0
+    for u in claude {
+        if u.micros == 0 { fail Fault.Missing("Claude did not report a provider cost to compare against list rates") }
+        reported += u.micros
+    }
+    let conflict: Option<wire.ListPrice> = .None
+    let fetched_only: Option<wire.ListPrice> = .None
+    for p in prices.list {
+        if p.input == 0 || p.output == 0 { continue }
+        if conflict is .None && p.model != first && p.input >= 4_000_000 {
+            let list_total: u64 = 0
+            for u in claude { list_total += expected_charge(wire.Used { micros: 0, ..u.clone() }, p) }
+            if list_total != reported { conflict = .Some(p.clone()) }
+        }
+        if fetched_only is .None && !brain.LIST.any({ x => x.0 == p.model }) && p.model != second {
+            let alt_charge = expected_charge(codex[0], p)
+            if alt_charge > 0 && alt_charge != c.micros { fetched_only = .Some(p.clone()) }
+        }
+    }
+    let .Some(high) = conflict else { fail Fault.Wrong("No conflicting public model rate found") }
+    let .Some(pub_only) = fetched_only else { fail Fault.Wrong("No fetched-only public model rate found") }
+
+    // 1. Conflicting provider-reported cost wins over list rate.
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", first)?
+    b.fill("usage-rule.to", high.model)?
+    b.click_for("usage-rule.save", .Text("Count $first as ${high.model}"))?
+    b.open("${w.origin}/settings/usage?view=cost&days=1")?
+    let total = a
+    total.add(c)
+    check_bar(mut b, high.model, a, total, true)?
+    usage_tile_check(mut b, "Cost", brain.money(total.micros))?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("usage-rule.remove", .Gone("Count $first"))?
+
+    // 2. A fetched public-only rate prices a turn that has no built-in LIST entry or provider cost.
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", second)?
+    b.fill("usage-rule.to", pub_only.model)?
+    b.click_for("usage-rule.save", .Text("Count $second as ${pub_only.model}"))?
+    let alt = brain.CostSum { input: codex[0].input, cached: codex[0].cached, output: codex[0].output, thinking: codex[0].thinking, micros: expected_charge(codex[0], pub_only) }
+    let alt_total = a
+    alt_total.add(alt)
+    b.open("${w.origin}/settings/usage?view=cost&days=1")?
+    check_bar(mut b, pub_only.model, alt, alt_total, true)?
+    usage_tile_check(mut b, "Cost", brain.money(alt_total.micros))?
+
+    // 3. Unavailable upstream reports the error while keeping cached fetched rates active, then recovers to fresh.
+    let caddy = caddy_here()
+    if caddy.is_empty() { fail Fault.Missing("Caddy is not installed.") }
+    let port = free_port()?
+    let folder = "${w.folder}/prices-down"
+    make_folder(folder)?
+    std.sys.write_text("$folder/Caddyfile", "{\n admin off\n auto_https off\n}\nhttp://127.0.0.1:$port {\n respond 503\n}\n") catch { e => fail Fault.Wrong("cannot write Caddyfile: $e") }
+    let down = Program.start("Unavailable price list", caddy, ["run", "--adapter", "caddyfile", "--config", "$folder/Caddyfile"], bare_env(w.folder), w.folder, "$folder/caddy.log")?
+    let prev_env = w.agent_env.clone()
+    let checked = try {
+        down.wait_for_port(port, 15_000)?
+        w.stop_agents()?
+        w.agent_env.push("ICHOR_PRICE_LIST_URL=http://127.0.0.1:$port/prices.json")
+        w.start_agents_again()?
+        b.open("${w.origin}/fleet")?
+        b.wait_for("a server is back online", "document.querySelector('#fleet .dot.good')")?
+        b.open("${w.origin}/settings/usage?view=prices")?
+        b.click_for("price.fetch", .Text("A server reads the public list of prices."))?
+        let end = ticks() + 30_000
+        while !b.sees("The public list cannot be read:")? {
+            if ticks() > end { fail Fault.Wrong("Price list error never appeared: ${b.read("document.querySelector('#price-state')?.innerText ?? ''")?}") }
+            nap(500)
+            b.open(b.where()?)?
+        }
+        b.see("Ichor uses the cached list from", "#price-state")?
+        b.open("${w.origin}/settings/usage?view=cost&days=1")?
+        check_bar(mut b, pub_only.model, alt, alt_total, true)?
+        usage_tile_check(mut b, "Cost", brain.money(alt_total.micros))?
+    }
+    w.agent_env = prev_env
+    Program.stop(move down)
+    w.stop_agents()?
+    w.start_agents_again()?
+    checked?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("a server is back online after recovery", "document.querySelector('#fleet .dot.good')")?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("price.fetch", .Text("A server reads the public list of prices."))?
+    let end2 = ticks() + 60_000
+    while !b.sees("prices of the public list, fresh, read just now")? {
+        if ticks() > end2 { fail Fault.Wrong("Price list did not recover to fresh: ${b.read("document.querySelector('#price-state')?.innerText ?? ''")?}") }
+        nap(1000)
+        b.open(b.where()?)?
+    }
+    b.click_for("usage-rule.remove", .Gone("Count $second"))?
+    b.proves("t3.usage.prices")
+}
+
+/// Computes exact current and prior 24-hour token totals from recorded turns and outside history.
+priv fn trend_totals(w: World) -> (u64, u64) needs { Drive } fails { Fault } {
+    let at = brain.now()
+    let from = at / 3_600_000 * 3_600_000 - 23 * 3_600_000
+    let long: u64 = 24 * 3_600_000
+    let current: u64 = 0
+    let prior: u64 = 0
+    for row in w.documents("turns")? {
+        let t = std.json.decode<brain.Turn>(row) ?? continue
+        if t.ended == 0 || t.ended + long < from { continue }
+        let tokens: u64 = 0
+        for u in brain.used_in(t) { tokens += u.input + u.cached + u.output }
+        if t.ended < from { prior += tokens } else { current += tokens }
+    }
+    let seen: Set<str> = Set.new()
+    for row in w.documents("prefs")? {
+        let p = std.json.decode<brain.Prefs>(row) ?? continue
+        if !p.id.starts_with("host-") { continue }
+        for entry in p.values {
+            if entry.name != "usage.outside-found" || entry.value.is_empty() { continue }
+            let found = std.json.decode<brain.OutsideUse>(entry.value) ?? continue
+            let own: Vec<str> = []
+            for r in found.rows {
+                let key = "${r.provider}|${r.session}|${r.used.model}|${r.day}|${r.speed}"
+                if seen.contains(key) { continue }
+                own.push(key)
+                if r.last + long < from { continue }
+                let tokens = r.used.input + r.used.cached + r.used.output
+                if r.last < from { prior += tokens } else { current += tokens }
+            }
+            for k in own { let _ = seen.insert(k.clone()) }
+        }
+    }
+    (current, prior)
+}
+
+/// Verifies exact computed positive and negative percentage trends against the prior 24-hour window.
+fn usage_trend_proof(mut b: Browser, w: World, real: str, text: str, home: str, today: str, yesterday: str) needs { Drive } fails { Fault } {
+    b.step("Compute exact increase and decrease percentages against the prior 24 hours")?
+    let (now1, before1) = trend_totals(w)?
+    if before1 == 0 || now1 <= before1 { fail Fault.Wrong("Expected positive trend totals, got now=$now1 before=$before1") }
+    let up = ((now1 - before1) * 100 + before1 / 2) / before1
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    b.see("+$up% against the 24 hours before", "#usage .tile")?
+
+    let copies = std.num.clamp(now1 / before1 + 2, 2u64, 20u64)
+    let session = real[real.len() - 42..real.len() - 6].clone()
+    for i in 0..copies {
+        let tag = "prev$i"
+        let old = text.replace(today, yesterday)
+        for w0 in ["req_", "msg_"] { old = old.replace(w0, "$w0$tag") }
+        old = old.replace(session, "$tag${session[tag.len()..session.len()]}")
+        std.sys.write_text("$home/.claude/projects/closed/$tag.jsonl", old) catch { e => fail Fault.Wrong("cannot write prior conversation $tag: $e") }
+    }
+    b.open("${w.origin}/settings/usage?view=prices")?
+    b.click_for("outside.read", .Sends("/settings/usage/outside-read"))?
+    let end = ticks() + 60_000
+    let pair = trend_totals(w)?
+    while pair.1 <= pair.0 {
+        if ticks() > end { fail Fault.Wrong("Prior 24-hour totals did not exceed current totals: now=${pair.0} before=${pair.1}") }
+        nap(1000)
+        pair = trend_totals(w)?
+    }
+    let (now2, before2) = pair
+    let down = ((before2 - now2) * 100 + before2 / 2) / before2
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    b.see("−$down% against the 24 hours before", "#usage .tile")?
+    b.proves("old.usage.trend")
 }

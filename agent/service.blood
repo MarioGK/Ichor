@@ -50,7 +50,7 @@ priv fn service_call(kind: str, url: str, key: str, body: str, seconds: u64) -> 
     fail Refused { text: if more == "" { "$why." } else { "$why: ${clip(more, 300)}" } }
 }
 
-pub fn ask_service(kind: str, url: str, key: str, model: str, prompt: str) -> str needs { std.sys.Process } fails { Refused } {
+pub fn ask_service(kind: str, url: str, key: str, model: str, prompt: str) -> str needs { std.sys.Process, std.sys.Env } fails { Refused } {
     let base = url.clone()
     while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
     if kind == "prices" { return std.json.encode(public_prices(url)?) }
@@ -135,9 +135,9 @@ priv fn faster(m: std.json.Value, end: str) -> u64 {
 }
 
 /// The public list of LiteLLM, without everything that Ichor does not use.
-priv fn public_prices(url: str) -> Vec<wire.ListPrice> needs { std.sys.Process } fails { Refused } {
+priv fn public_prices(url: str) -> Vec<wire.ListPrice> needs { std.sys.Process, std.sys.Env } fails { Refused } {
     let out: Vec<wire.ListPrice> = []
-    let all = service_call("json", url, "", "", 60)?
+    let all = service_call("json", std.sys.Env.var_non_empty("ICHOR_PRICE_LIST_URL") ?? url, "", "", 60)?
     let std.json.Value.Object { keys, values } = all else { fail Refused { text: "The list of prices cannot be read." } }
     for i in 0..keys.len() {
         let m = values[i]

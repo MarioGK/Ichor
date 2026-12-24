@@ -428,7 +428,7 @@ priv fn World.draw_prices_view(w: World, mut h: http.HtmlBuf, q: Req) needs { st
     let list = w.public_prices()
     kit.card(mut h, "Prices", "US dollars per million tokens: input, cache reads, output and optional cache writes. Server prices take priority over prices for all servers. Without your own price, Ichor uses the reported cost or the public list, then the list from $PRICES_READ.")
     kit.div(mut h, "line")
-    let state = if w.seen.contains("usage-prices") { "A server reads the public list…" } else if !list.error.is_empty() { "The public list cannot be read: ${list.error}${if list.at > 0 { " Ichor uses the one of ${ago(list.at, now())}." } else { "" }}" }
+    let state = if w.seen.contains("usage-prices") { "A server reads the public list…" } else if !list.error.is_empty() { "The public list cannot be read: ${list.error}${if list.at > 0 { " Ichor uses the cached list from ${ago(list.at, now())}." } else { "" }}" }
         else if list.at == 0 { "The public list was not read yet." } else { "${list.list.len()} prices of the public list, ${if now() - std.num.min(list.at, now()) < 172_800_000 { "fresh" } else { "from the cache" }}, read ${ago(list.at, now())}." }
     kit.elem(mut h, "span", [("class", "grow muted small"), ("id", "price-state")], state)
     kit.button(mut h, "price.fetch", "Read again", "reload", .Ghost, .Post("/settings/usage/fetch"))

@@ -8,7 +8,7 @@ pub fn usagex_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.feature("Prices for a single server")
     b.end_feature(try price_steps(mut b, w))
     b.feature("Counting turns")
-    b.end_feature(try usage_turn_steps(mut b, w))
+    b.end_feature(try usage_turn_steps(mut b, mut w))
     b.feature("Speed premium")
     b.end_feature(try premium_steps(mut b, w))
     b.feature("Work outside Ichor")
@@ -45,7 +45,7 @@ priv fn price_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.usage.own-prices")
 }
 
-priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn usage_turn_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("One turn to count")?
     b.open(w.origin)?
     let model = w.model(.Claude)?
@@ -106,8 +106,6 @@ priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click_for("usage.tokens", .Page("view=tokens"))?
     b.look("usage-tokens")?
     b.open("${w.origin}/settings/usage")?
-    b.proves("t3.usage.page")
-    b.proves("old.usage.page")
     b.wait_for("the page remembers what was open", "document.querySelector('#usage[data-view=tokens]') && document.querySelector('[data-c=\"usage.month\"]').getAttribute('aria-pressed') === 'true'")?
 
     b.step("One model with its price by kind, and the share of each")?
@@ -135,7 +133,6 @@ priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     if json != "true" { fail Fault.Wrong("The JSON lines have not the turn") }
     b.click("usage.export-csv")?
     b.click("usage.export-jsonl")?
-    b.proves("old.usage.export")
     b.click("usage.days")?
     b.see("Today", ".day-table")?
 
@@ -160,7 +157,6 @@ priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.see(ran, ".cost-bar")?
     b.click_for("usage.prices", .Page("view=prices"))?
     b.click_for("usage-rule.remove", .Gone("Count only claude-*"))?
-    b.proves("t3.usage.filter-models")
     b.click_for("usage-rule.open", .Text("Save rule"))?
     b.choose("usage-rule.what", "Count as")?
     b.fill("usage-rule.model", ran)?
@@ -210,7 +206,7 @@ priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
         b.open(b.where()?)?
     }
     b.look("usage-prices")?
-    usage_comparison(mut b, w, turns)?
+    usage_comparison(mut b, mut w, turns)?
 }
 
 /// Work outside of Ichor: Claude Code runs on the server like in a terminal, and Ichor counts it after a person allowed that.
@@ -265,8 +261,10 @@ priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails
     let text = std.sys.Fs.read_text(real) ?? ""
     if text.is_empty() { fail Fault.Wrong("the conversation in the terminal has no file") }
     let today = std.time.format_rfc3339(std.time.Timestamp { ns: brain.now().to_i64() * 1_000_000 })[0..10].clone()
-    for (days, name) in [(1u64, "yesterday"), (200u64, "winter")] {
-        let then = std.time.format_rfc3339(std.time.Timestamp { ns: (brain.now() - days * 86_400_000).to_i64() * 1_000_000 })[0..10].clone()
+    let yesterday = std.time.format_rfc3339(std.time.Timestamp { ns: (brain.now() - 86_400_000).to_i64() * 1_000_000 })[0..10].clone()
+    let winter = std.time.format_rfc3339(std.time.Timestamp { ns: (brain.now() - 200 * 86_400_000).to_i64() * 1_000_000 })[0..10].clone()
+    let ancient = std.time.format_rfc3339(std.time.Timestamp { ns: (brain.now() - 400 * 86_400_000).to_i64() * 1_000_000 })[0..10].clone()
+    for (then, name) in [(yesterday.clone(), "yesterday"), (winter.clone(), "winter"), (ancient.clone(), "ancient")] {
         let old = text.replace(today, then)
         for w0 in ["req_", "msg_"] { old = old.replace(w0, "$w0$name") }
         let session = real[real.len() - 42..real.len() - 6].clone()
@@ -277,20 +275,27 @@ priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails
     b.see("The oldest day is $today.")?
     b.choose("outside.keep", "365")?
     b.click_for("outside.save", .Sends("/settings/usage/outside"))?
-    let winter = std.time.format_rfc3339(std.time.Timestamp { ns: (brain.now() - 200 * 86_400_000).to_i64() * 1_000_000 })[0..10].clone()
     limits_wait(mut b, "The oldest day is $winter.") catch { _ => {
         b.open("${w.origin}/settings/usage?view=prices")?
         limits_wait(mut b, "The oldest day is $winter.")?
     } }
+    b.gone("The oldest day is $ancient.")?
+    b.choose("outside.keep", "36500")?
+    b.click_for("outside.save", .Sends("/settings/usage/outside"))?
+    limits_wait(mut b, "The oldest day is $ancient.") catch { _ => {
+        b.open("${w.origin}/settings/usage?view=prices")?
+        limits_wait(mut b, "The oldest day is $ancient.")?
+    } }
     b.choose("outside.keep", "92")?
     b.click_for("outside.save", .Sends("/settings/usage/outside"))?
     b.open("${w.origin}/settings/usage?view=prices")?
-    limits_wait(mut b, "The oldest day is 20")?
+    limits_wait(mut b, "The oldest day is $yesterday.")?
     b.gone("The oldest day is $winter.")?
+    b.gone("The oldest day is $ancient.")?
     b.see("What turns in Ichor used is kept for good.")?
+    if outside_sessions(mut b, w)? < before + 1 { fail Fault.Wrong("Changing outside retention dropped internal or current sessions") }
     b.proves("t3.usage.retention")
-    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
-    b.wait_for("more in percent than before", "/^\\+\\d+% against the 24 hours before$/m.test([...document.querySelectorAll('#usage .tile')][0].innerText)")?
+    usage_trend_proof(mut b, w, real, text, home, today, yesterday)?
 
     b.step("Without the permission it is gone")?
     b.click_for("usage.prices", .Page("view=prices"))?
