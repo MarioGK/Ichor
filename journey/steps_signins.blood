@@ -293,9 +293,16 @@ priv fn signin_install(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_and_answer("profile.update", true, .Sends("/update"), "Work server")?
     provider_wait(mut b, "resolved managed version after updating", "[...document.querySelectorAll('[data-program] output')].some(o=>o.textContent.includes('$link · '))", 240)?
     if (std.sys.Fs.resolve(link) ?? "") != installed { fail Fault.Wrong("Update did not switch the selected executable to the official release") }
+    b.proves("t3.accounts.binary-path")
     b.step("Open the real Codex device link in a private home with shared configuration")?
     b.click_and_answer("profile.shadow-login", true, .Page("/login/pty_"), "Work server")?
-    b.see("Type this code there.", ".signin")?
+    b.wait_for("device code or a finished login", "!!document.querySelector('.signin pre.token,.signin.over')")?
+    if !b.sees("Type this code there.", ".signin")? {
+        let file = "${w.folder}/workers/.private-codex/sessions"
+        if !(std.sys.Fs.exists(file) ?? false) { fail Fault.Wrong("The agent could not set up Codex's shadow folder") }
+        b.click("login.screen")?
+        fail Fault.Wrong("Codex ended the device login before issuing a code")
+    }
     b.wait_for("the provider's device page and a nonempty code", "document.querySelector('[data-c=\"login.open\"]')?.href.startsWith('https://auth.openai.com/') && document.querySelector('.signin pre.token')?.textContent.trim().length>3")?
     cli_run("""
         cd '${w.folder}/workers'
@@ -303,7 +310,6 @@ priv fn signin_install(mut b: Browser, mut w: World) needs { Drive } fails { Fau
         test "$$(readlink -f .private-codex/sessions)" = "$$PWD/.codex/sessions"
         test "$$(readlink .private-codex/config.toml)" = "$$PWD/.codex/config.toml"
         """, "Verify that only settings and sessions are shared")?
-    b.proves("t3.accounts.binary-path")
     b.open("${w.origin}/welcome")?
     b.pick("welcome.setup", "Codex", .Page("/login/pty_"))?
     b.see("Type this code there.", ".signin")?

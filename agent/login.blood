@@ -30,7 +30,7 @@ pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str
     let base = crew.setup.env.clone()
     if provider == .Codex && !shadow.is_empty() {
         base = codex_shadow(base, config, shadow, false)?
-        start.words.append_cloned(["-c", "cli_auth_credentials_store=\"file\""])
+        start.words = ["codex", "-c", "cli_auth_credentials_store=\"file\"", "login", "--device-auth"]
         if !binary.is_empty() { start.words[0] = provider_path(binary, base) }
     }
     let program = cli(base, start.words[0])
@@ -108,7 +108,7 @@ pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str
     let _ = p.kill_and_close()
     if provider == .Codex && !shadow.is_empty() {
         let status = std.sys.command(program)
-        status.args = ["login", "status", "-c", "cli_auth_credentials_store=\"file\""]
+        status.args = ["-c", "cli_auth_credentials_store=\"file\"", "login", "status"]
         status.env = .Some(base)
         status.timeout_ns = 10_000_000_000
         let checked = std.sys.Process.run_status(status) catch { e => fail refused(e) }
