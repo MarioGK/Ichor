@@ -15,17 +15,17 @@ old.access.sessions	proven	Revoke one session of a device	A person ends one of t
 old.access.show-password	open	Show or hide the password	A button in the password field toggles its text.
 old.access.step-up	open	Ask for the password again	Sensitive actions such as unfreeze, key rotation, approving an event handler and resolving effects need a password entered in the last 10 minutes. /auth/step-up asks for it.
 old.agents.children	proven	Links to the sub-agents	An agent page links to each of its sub-agents with their state.
-old.agents.filter	open	Filter agents by text	From 7 agents on a field filters by title, project and activity.
+old.agents.filter	proven	Filter agents by text	From 7 agents on a field filters by title, project and activity.
 old.agents.finished-short	proven	Show only the last finished agents	The group Finished shows 12; a button shows all.
 old.agents.message	proven	Write to a running or idle agent	A box below the conversation sends to the agent: while it works the message steers it, otherwise it continues.
-old.agents.page	open	One page with every agent	/agents shows all workers of all projects in the groups Needs you, Working now, Ready and Finished, with title, project, parent, repositories, last activity in words and time. Counts of working and waiting at the top.
+old.agents.page	proven	One page with every agent	/agents shows all workers of all projects in the groups Needs you, Working now, Ready and Finished, with title, project, parent, repositories, last activity in words and time. Counts of working and waiting at the top.
 old.agents.side-by-side	proven	List and conversation side by side	On a wide window the chosen agent opens beside the list, on a narrow one it takes its place.
 old.agents.start	proven	Start an agent yourself	New agent asks for a task, an optional name (else the first line, up to 60 characters) and a project. It starts at once and opens.
 old.agents.start-child	proven	Start a sub-agent under an agent	A button in an agent starts another one that works under it and shows its parent.
 old.agents.stop	proven	Stop an agent	Stop ends the running turn and the commands that it started.
-old.agents.strip	open	Working agents above the composer	Up to 8 active agents of the open project stand above the composer with what each does now. A click opens one.
+old.agents.strip	proven	Working agents above the composer	Up to 8 active agents of the open project stand above the composer with what each does now. A click opens one.
 old.agents.task-banner	proven	Show the task above the conversation	The goal that the agent got stays above its conversation and folds.
-old.agents.working-count	open	Number of working agents in the menu	The menu entry Agents shows how many work right now.
+old.agents.working-count	proven	Number of working agents in the menu	The menu entry Agents shows how many work right now.
 old.api.health	proven	Health and version addresses	/_noe/livez, /_noe/readyz and /_noe/version answer without a session.
 old.api.http-commands	proven	HTTP commands for scripts	Every change of the web was also a POST to /cmd/... with the session cookie and the header X-Noe-Csrf, with a clientCommandId so that a repeat does nothing.
 old.api.mcp-endpoint	proven	Noe as an MCP server for others	POST /api/threads/{id}/mcp speaks MCP JSON-RPC (initialize, tools/list, tools/call) with a signed-in session, 64 KiB per request, and offers search_tool, explain_tool and execute_tool for that thread.
@@ -568,7 +568,7 @@ t3.browser.unreachable	open	Page cannot be reached	Plain text for DNS, refused, 
 t3.browser.viewport	open	Sizes of phones and tablets	Fill, free size (240 to 3840) or 17 devices, portrait or landscape, drag at the edges, lock the ratio.
 t3.browser.zoom	open	Zoom	17 steps from 25% to 500%, mod with +, - and 0; default in Settings.
 t3.card.automation-result	proven	Runs of automations in the thread	A message of a scheduled task names the automation, folds and links to it; its tasks can be run, paused and changed beside the thread.
-t3.card.branch-changed	open	Notice when the branch changed	When the folder is on another branch than at the last turn, a notice offers Restore branch or Dismiss.
+t3.card.branch-changed	proven	Notice when the branch changed	When the folder is on another branch than at the last turn, a notice offers Restore branch or Dismiss.
 t3.card.error	proven	Error of the thread above the composer	The last error stays visible with Dismiss; a workspace limit of ChatGPT offers a request text for the admin to copy.
 t3.card.feedback	proven	Agent proposes a report to the makers	A card shows the whole report before it leaves, with 'Include the conversation', Send and Don't send. Setting: off, when asked, or automatic.
 t3.card.guest-messages	proven	Messages of guests wait for you	With a guest link a guest sees the thread live; each message shows with its name above the composer until Send or Dismiss, and sent ones are marked as from the guest.
@@ -1372,7 +1372,7 @@ t3.question.several	proven	Several questions in one request	Questions are answer
 t3.queue.delivery	proven	See whether a steer was read	The message shows 'Steer · waiting to be read', then 'Steered the active turn', or that it may not have arrived.
 t3.queue.edit-files	proven	Edit the files of a waiting message	Edit opens text and attachments in the composer without losing the draft there; it can also move to the stash.
 t3.queue.force-stop	proven	Force stop	When the agent does not react to Stop, 'Force stop' ends its processes.
-t3.queue.limit-recovery	open	Go on after a usage limit	A banner shows the reset time with Resume now, Resume at reset, Cancel auto-resume and Snooze until reset.
+t3.queue.limit-recovery	proven	Go on after a usage limit	A banner shows the reset time with Resume now, Resume at reset, Cancel auto-resume and Snooze until reset.
 t3.queue.manage	proven	Edit, send now or remove a waiting message	Each waiting message has Send now, Edit and Remove.
 t3.queue.paused	proven	The queue pauses after Stop	After Stop or a restart waiting messages stay in order. Resume in an empty composer goes on, without a new prompt when the provider can.
 t3.queue.shortcuts	proven	Shortcuts for the queue	Ctrl+Enter or Ctrl/Cmd+Shift+Enter sends the first waiting message, Alt+ArrowUp edits the last one.
@@ -1590,7 +1590,7 @@ t3.threads.delegate.native	proven	Subagents of the provider itself	Subagents tha
 t3.threads.delegate.other-machine	proven	Subagent on another machine	With target.environmentId the child runs as a normal thread on a linked machine; the parent wakes when it is done and the person can watch it live, read-only
 t3.threads.delegate.panel	open	Panel with all subagents	Tab Subagents in the right panel and rows in the conversation: name, model, state, time; "Show more" in place; open one beside or in the main view; stop one or a whole workflow; "Needs approval" and "Needs input" marks; the parent shows a bar while they run
 t3.threads.delegate.questions	open	Questions of subagents reach the person	Approvals and questions of a child show in the child and in the parent with its name, and can be answered there
-t3.threads.delegate.read-send	open	Agent reads, writes to and waits for threads	t3_thread_list, t3_thread_read (messages or all activity, in pages, single long items), t3_thread_send (auto, queue, steer, restart, fresh session, files, result as data), t3_thread_wait (45 seconds), t3_thread_interrupt, t3_pending_request (read and answer questions), t3_thread_configure (model)
+t3.threads.delegate.read-send	proven	Agent reads, writes to and waits for threads	t3_thread_list, t3_thread_read (messages or all activity, in pages, single long items), t3_thread_send (auto, queue, steer, restart, fresh session, files, result as data), t3_thread_wait (45 seconds), t3_thread_interrupt, t3_pending_request (read and answer questions), t3_thread_configure (model)
 t3.threads.delegate.result	proven	Results wake the parent	When subagents finish, fail or ask, the parent gets one message for those that end together, or keeps waiting until all are done. Results already read are not sent again
 t3.threads.delegate.sender	proven	Show who sent a message	Messages of another agent, a schedule or T3 Code itself carry a sender line for the model and a visible author with a link to that thread
 t3.threads.delegate.start	proven	Agent starts a subagent in T3 Code	delegate_task: task text, title, any provider and model with options, own worktree or the shared folder, async (wakes the parent) or waiting up to 45 seconds, permission mode at most that of the parent. The child gets only the task, not the history. It is a thread with its own composer, hidden from the sidebar
@@ -1684,7 +1684,7 @@ t3.threads.prompt-link.create	proven	Copy a prompt link	From the composer: "Copy
 t3.threads.prompt-link.open	proven	Open a prompt link	Opens a filled draft and never sends or changes mode or branch. repo: the last project with it, else "Clone" or "Use without project". Unknown provider or model: default with a notice. Invisible characters are taken out with a warning
 t3.threads.prompt-link.pull-request	proven	Link that opens a pull request	pr=owner/name/123 opens the thread linked to it, or after "Check out" makes a worktree draft on its branch with the setup script
 t3.threads.prompt-link.thread	proven	Prompt link for one thread	/<environment>/<thread>?prompt=… fills the composer of that thread and asks before replacing a draft
-t3.threads.queue.agent-tool	open	Agent manages waiting messages	t3_queue: list in send order, read, edit text, cancel, reorder, promote to the running turn, for its own or another thread
+t3.threads.queue.agent-tool	proven	Agent manages waiting messages	t3_queue: list in send order, read, edit text, cancel, reorder, promote to the running turn, for its own or another thread
 t3.threads.queue.background-send	proven	Send in the background	In a new thread Ctrl/Cmd+Enter sends and at once opens another draft with the same workspace choice; in an idle thread it sends and opens the next thread of the list
 t3.threads.queue.edit	proven	Edit a waiting message	"Edit in the composer" loads text, attachments, context and model of the waiting message into the composer; it is held meanwhile and keeps its place; Cancel leaves it. Key Alt+Up edits the last one
 t3.threads.queue.hold-after-stop	proven	Stop holds the queue	Stopping a turn keeps waiting messages back until the person resumes the queue or sends one
@@ -1692,7 +1692,7 @@ t3.threads.queue.interrupt	proven	Stop the turn and send this message	Delivery "
 t3.threads.queue.multi-line-shortcut	proven	Choose what sends a message	Setting: Enter, Ctrl/Cmd+Enter only for several lines, or always Ctrl/Cmd+Enter
 t3.threads.queue.offline-outbox	proven	Messages written offline are sent later	On mobile a message or new thread written without a connection is kept on the device, listed as pending, and sent when the machine is back, retried with growing pauses up to 16 seconds
 t3.threads.queue.remove	proven	Remove a waiting message	"Remove from queue"
-t3.threads.queue.reorder	open	Put waiting messages in another order	Drag a message, or tools of agents: before another one or to the end. Notifications of finished subagents keep their own order between them
+t3.threads.queue.reorder	proven	Put waiting messages in another order	Drag a message, or tools of agents: before another one or to the end. Notifications of finished subagents keep their own order between them
 t3.threads.queue.resume	proven	Resume an interrupted turn	After Stop or a restart the empty composer shows "Resume": it continues the waiting messages, and where the provider can, the interrupted turn itself without a new prompt
 t3.threads.queue.send-now	proven	Send a waiting message into the running turn	"Send now" (Ctrl/Cmd+Shift+Enter) gives it to the running turn; on an idle thread it starts a turn; during a compaction it skips that; a slash command goes to the front of the queue
 t3.threads.queue.steer-files	proven	Steer with attachments	A steer can carry files where the provider takes them; otherwise the turn is interrupted and restarted with them

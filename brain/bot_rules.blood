@@ -38,7 +38,7 @@ priv fn rule_sentence(r: BotRule) -> str { if r.when.is_empty() { r.text.clone()
 pub fn World.standing_rules(w: World, bot: str) -> str {
     let list = w.rules_of(bot).filter { r => !r.off }
     if list.is_empty() { return "" }
-    let s = "## Standing rules\nThe person set these. Follow them in every turn, and pass on to an agent what matters for its task. When two do not fit together, a pinned one wins, and otherwise the one further down."
+    let s = "## Standing rules\nThe person set these. Every answer follows all of them, also a very short one, so check it before you send it. Pass on to an agent what matters for its task. When two do not fit together, a pinned one wins, and otherwise the one further down."
     for r in list { s.push("\n- ${if r.pinned { "(pinned) " } else { "" }}${rule_sentence(r)}") }
     s
 }

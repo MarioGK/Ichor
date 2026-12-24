@@ -223,12 +223,14 @@ pub fn World.status_as_text(mut w: World, child: str) -> str needs { Change } {
         for q in questions { s.push(if w.tool_question(q) { "\nQuestion ${q.id}: ${short(one_line(q.question), 500)}" } else { "\nOnly a person can answer this request: ${short(one_line(q.question), 200)}" }) }
         return s
     }
-    if t.turn.is_empty() && busy > 0 { return "$child \"${t.title}\": waits for $busy subagents of its own." }
-    if w.is_at_work(child) { return "$child \"${t.title}\": ${state_as_text(t)}${if busy > 0 { ", with $busy subagents of its own" } else { "" }}. There is no result yet. It arrives here as a message." }
+    if t.turn.is_empty() && busy > 0 { return "$child \"${t.title}\": waits for ${own_subagents(busy)}." }
+    if w.is_at_work(child) { return "$child \"${t.title}\": ${state_as_text(t)}${if busy > 0 { ", with ${own_subagents(busy)}" } else { "" }}. There is no result yet. It arrives here as a message." }
     let news = w.child_news(c)
     w.child_was_read(child)
     "The result is available.\n\n$news"
 }
+
+priv fn own_subagents(n: u64) -> str { if n == 1 { "1 subagent of its own" } else { "$n subagents of its own" } }
 
 priv fn World.task_status(mut w: World, by: Caller, a: TaskStatus) -> Result<str, str> needs { Change } {
     if !a.task.trim().is_empty() {
@@ -239,7 +241,7 @@ priv fn World.task_status(mut w: World, by: Caller, a: TaskStatus) -> Result<str
     for c in w.children_of(by.thread.id) {
         let .Some(t) = w.threads.find(c.id) else { continue }
         let own = w.busy_children(c.id)
-        let word = if !w.open_asks(c.id).is_empty() { "waits for the person" } else if t.turn.is_empty() && own > 0 { "waits for $own ${if own == 1 { "subagent" } else { "subagents" }} of its own" } else if w.is_at_work(c.id) { "working" } else if c.told == w.last_ended(c.id) { "done, you know the result" } else { "done, the result is available" }
+        let word = if !w.open_asks(c.id).is_empty() { "waits for the person" } else if t.turn.is_empty() && own > 0 { "waits for ${own_subagents(own)}" } else if w.is_at_work(c.id) { "working" } else if c.told == w.last_ended(c.id) { "done, you know the result" } else { "done, the result is available" }
         s.push("- ${c.id} \"${t.title}\": $word\n")
     }
     .Ok(if s.is_empty() { "You have no subagents." } else { s })
