@@ -68,9 +68,23 @@ Everything else is in tools that the god asks when it needs them. A test keeps t
 7. A leader that is stuck tells the god what it tried and what it needs. The god decides, changes the party or asks the owner.
 8. What a party learned goes to the routine "Improve", so the team gets better: a lasting leader keeps its skills and a short history of its quests.
 
+## The quest board and the tavern
+
+Decided by the owner on 2026-12-24: "a message board that the team leaders can talk with each other, and they can collaborate as well. And the missions to be
+kind of like an adventurers' board: the leaders can take the quests, and the gods can assign the quest as well."
+
+1. **The quest board** shows every quest of the workspace like notices on the board of a guild. The god posts a quest open for all, or gives it to one leader.
+2. **Leaders take open quests themselves.** A free leader looks at the board and takes the one that fits its skills and history best. Two leaders never get
+   the same quest: Noe gives it to the first. The god steps in when nobody takes a quest within seconds, so taking never makes anything slower.
+3. **The tavern** is the one message board of the leaders of a workspace. They write there what others should know (what they are changing, what they found,
+   who needs what), answer each other, ask for help, hand over a part, and join for a quest that needs two leaders. The god reads it too.
+4. It has to help and not to chatter: a leader reads what is new when it starts and between tasks, writes only what another one needs, and pays for every
+   message with tokens. Noe itself puts a note there when two quests touch the same files. No endless rounds; a hard limit per quest.
+5. The owner can read the tavern at any time and write into it. It never sends notifications.
+
 **How it looks.** Like a good game, but calm and quick to read: the board with quests as cards, the state of each (posted, party forms, under way, trial by
 the judge, delivered, stuck), the faces of the party with name, role and what each one does this second, a way that fills up from the start to the
-delivery, and a small moment of joy when a quest is delivered. Leaders have a face, a name and a level that comes from delivered quests and
+delivery, and a small moment of joy when a quest is delivered. Leaders have a portrait, a name and a level that comes from delivered quests and
 learned skills. No points that mean nothing, no noise, and with reduced motion it stands still.
 
 ## What the owner sees
@@ -115,12 +129,37 @@ The owner likes the rooms and wants them for working together with other people 
 
 Rule for pushing at the start: `bryta`, `terrascale` and `ts-orchestrator` push alone. New repositories ask first.
 
-## Models
+## Models, and control over the god
 
-The owner chooses only one model: that of the god. For everything else there is one text in the settings of the workspace, "Which model for what", in own
-words, for example: "Neon for benchmarks. Astra for code. Opus for orchestration." The god follows it when it gives work to agents, and says in the card
-which model works. The owner can also just tell the god, and the god changes the text itself and says what it changed. An empty text means the god
-decides. No other page, card, agent or task has a choice of a model.
+The owner has the god in hand, right in the chat and at any time, also while it works: its **model**, its **level** (how hard it thinks), and pause. The
+choice stands at the field for writing, one click away, shows what is on now, and counts from the next answer on. The same choice is in the settings of the
+workspace, with the rest of the god: name, picture, purpose, own instructions.
+
+For everybody else there is one text in the settings of the workspace, "Which model for what", in own words, for example: "Neon for benchmarks. Astra for
+code. Opus for orchestration." The god and the leaders follow it, and the card says which model works. The owner can also just tell the god, and the god
+changes the text itself and says what it changed. An empty text means the god decides.
+
+## Sending anything to the god
+
+Pictures, sound, video and files go into the chat as easily as in a good messenger, on a computer and on a phone:
+
+- **Ctrl+V pastes** a picture, a screenshot, several files, sound or video from the clipboard, wherever the cursor stands in the chat. Dropping them
+  anywhere on the page and choosing them with a button does the same.
+- Each one shows at once as a small preview with its progress, can be opened, played and removed before sending, and sending does not have to wait: the
+  message goes when the upload is through.
+- **Recording** a voice message or taking a photo or video with the phone is one tap.
+- **The god really gets it.** Pictures go to the model as pictures. Sound becomes text through the own speech server and keeps its recording. Video becomes
+  a few pictures and the text of its sound, unless the model takes video itself. When something cannot be read, the chat says so before sending.
+- What was sent stays in the quest: leaders and party get the same files.
+
+## The look
+
+- **Red is the color of Ichor**: the crimson of the brand is the accent everywhere, no blue. What went wrong must look different from that: an own sign, words
+  and a shape, never only a color. Delivered is not red, needs you is amber.
+- **One style for all icons**, that of the brand icon (the "winged bloom": blades of forged silver around a crimson bloom, on black): sharp, symmetrical,
+  metal and glowing crimson. Small signs of the interface are drawn as clean lines in the same shapes.
+- **Portraits of leaders** are painted in that style, hundreds of them, so that no two leaders of an owner look the same. A leader gets one that fits
+  its role when it joins and keeps it; the owner can choose another one.
 
 ## The god takes care of itself
 
