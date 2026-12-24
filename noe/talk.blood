@@ -156,10 +156,10 @@ pub fn hide_tokens(text: str) -> str {
     let out = text.clone()
     let from: u64 = 0
     while (try out.find_from("noe_", from)).ok() is .Some(at) {
-        let end = at + 4
+        let end = at + "noe_".len()
         while end < out.len() && ((out.byte(end) >= '0' && out.byte(end) <= '9') || (out.byte(end) >= 'a' && out.byte(end) <= 'f')) { end += 1 }
         if end - at > 24 { out = "${out[0..at]}[hidden]${out[end..out.len()]}" }
-        from = at + 4
+        from = at + "noe_".len()
     }
     out
 }

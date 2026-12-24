@@ -92,15 +92,10 @@ priv fn project_git(w: World, args: Vec<str>) -> str needs { Drive } fails { Fau
 
 priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Choose Claude and start a project thread")?
-    b.click_for("side.settings", .Text("Tidy hour"))?
     let key = "claude/$model"
-    b.choose("settings.model", key)?
-    b.click_for("settings.save", .Text("Settings saved."))?
-    b.click_for("settings.people", .Text("Who may sign in"))?
-    b.click_for("settings.general", .Text("Tidy hour"))?
-    if b.value("settings.model")? != key { fail Fault.Wrong("The default model was not saved") }
+    workspace_model(mut b, w, key)?
     b.pick("side.project", "Waterways", .Page("/p/pr_"))?
-    let thread = b.start_thread(w, "Waterways", "Reply only with ready. Do not change files or use tools.")?
+    let thread = b.start_thread(w, "Waterways", "Reply only with ready. Do not change files or use tools.", key)?
     let usual = b.patience_ms
     b.patience_ms = 60_000
     b.wait_for("Claude to finish", "document.querySelector('article.it') && !document.querySelector('[data-c=\"thread.stop\"]')")?

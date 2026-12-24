@@ -208,11 +208,7 @@ priv fn real_turns(mut b: Browser, w: World, model: str) needs { Drive } fails {
     b.patience_ms = 120_000
     b.step("A turn shows its tokens and what they would have cost")?
     pause_worker(mut b, w, "Pause")?
-    b.open(w.origin)?
-    if b.value("composer.project")? != "" { b.choose("composer.project", "No project")? }
-    tools_model(mut b, "claude/$model")?
-    b.fill("composer.text", "Run the command: echo zanzibar-lamp. Then reply only with the word Lantern.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Run the command: echo zanzibar-lamp. Then reply only with the word Lantern.", "claude/$model")?
     let thread = b.where()?
     b.wait_for("Haiku answers or reports its quota", "[...document.querySelectorAll('#turns .it .md')].some(e=>e.innerText.includes('Lantern')) || document.body.innerText.includes('Claude has reached its limit')")?
     if b.sees("Claude has reached its limit")? { fail Fault.Missing("Claude Haiku has reached its quota for live search and usage checks.") }
