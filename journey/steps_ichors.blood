@@ -17,6 +17,7 @@ priv fn with_other(mut b: Browser, mut w: World, mut other: World) needs { Drive
     other.lay_ground()?
     other.origin = "http://localhost:${free_port()?}"
     other.start_brain()?
+    other.restrict_models = true
     other.start_agents()?
     b.enter(other)?
     b.fill_project("Pier lamps", "${other.folder}/lamps")?
@@ -143,6 +144,7 @@ priv fn ichors_agents(mut b: Browser, w: World, other: World) needs { Drive } fa
     b.cookie(other.origin, "ichor_session", "nobody")?
     b.click_for("linked.enter", .Page("/t/$there"))?
     b.wait_for("signed in on the other Ichor, at the thread", "location.origin === '${other.origin}' && !!document.querySelector('[data-c=\"composer.send\"]')")?
+    b.wait_for("the linked thread kept its approved model", "document.querySelector('#head')?.dataset.model === ${quoted(model)}")?
     b.fill("composer.text", "Reply only with the word harbor.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.open(mine)?
@@ -276,7 +278,8 @@ priv fn ichors_over(mut b: Browser, w: World, other: World) needs { Drive } fail
     b.drag_from_to(link, "document.querySelector('#main')", 1_000)?
     let given = b.read("window.dropped ?? ''")?
     if !given.contains("\"text\":\"# ") { fail Fault.Wrong("The thread gave \"$given\" along, after ${b.read("window.dragged.join(', ')")?}") }
-    b.open(w.origin)?
+    let _ = b.start_thread(w, "-", "Reply only READY.", "claude/${w.model(.Claude)?}")?
+    render_wait_end(mut b)?
     b.wait_for("the drop", """
         (() => {
           const what = new DataTransfer(), at = document.querySelector('#composer [name=text]')

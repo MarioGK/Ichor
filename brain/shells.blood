@@ -46,7 +46,7 @@ pub fn World.shell_busy(w: World, thread: str) -> str {
     out
 }
 
-/// The mark in the side list while a program runs in a terminal of a thread.
+/// The mark beside the thread title while a program runs in its terminal.
 pub fn World.shell_mark(w: World, mut h: http.HtmlBuf, thread: str) {
     let runs = w.shell_busy(thread)
     if runs.is_empty() { return }
@@ -242,7 +242,7 @@ priv fn World.drop_shell(mut w: World, s: Shell) needs { store.Db } {
     w.shells.drop(s.id)
     let busy = match w.shell_states.remove(s.id) { .Some(x) => x.busy, .None => false }
     w.touch("shells:${s.thread}")
-    if busy { w.touch("side") }
+    if busy { w.touch("head:${s.thread}") }
 }
 
 /// A server is gone, and its terminals with it.
@@ -341,7 +341,7 @@ pub fn World.shell_seen(mut w: World, host: str, view: wire.ShellView, mut frame
     if x != before {
         w.shell_states.insert(s.id.clone(), x.clone())
         w.touch("shells:${s.thread}")
-        if x.busy != before.busy { w.touch("side") }
+        if x.busy != before.busy || (x.busy && x.program != before.program) { w.touch("head:${s.thread}") }
     }
     if s.why == "model" && !s.ended && !view.tail.is_empty() {
         let text = w.mask(view.tail)

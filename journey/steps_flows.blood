@@ -256,7 +256,7 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("flows.edit", .Page("/settings/flows/edit/"))?
     b.fill("flows.source", "workflow('broken', {version: 2}, () => {\n  const x = ;\n})")?
     b.click_for("flows.save", .Text("Active: harbor v1"))?
-    b.wait_for("a worker syntax diagnostic", "document.querySelector('#flows .wrong')?.textContent.includes('const x')")?
+    b.wait_for("a worker syntax diagnostic for line 2", "(t => t.includes('const x') && /:2(?:[:\\s]|$$)|line 2/i.test(t))(document.querySelector('#flows .wrong')?.textContent ?? '')")?
     b.click_for("flows.edit", .Page("/settings/flows/edit/"))?
     b.fill("flows.source", code.replace("version:1", "version:2").replace("n+1", "n+10"))?
     b.click_for("flows.save", .Text("Active: harbor v2"))?
@@ -320,11 +320,12 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open(list)?
     b.see("total: 21", "#flows")?
     b.see("ends: 2", "#flows")?
-    b.proves("t3.workflows.store")
     b.click_and_answer("flows.delete", true, .Gone("Active: harbor v2"))?
     b.look("workflow-list")?
+    flow_store_steps(mut b, w)?
 
     b.step("Hide skipped runs and trim the oldest, including after a refresh")?
+    b.open(list)?
     b.click_for("flows.new", .Page("/settings/flows/edit/new"))?
     b.fill("flows.file", "tides.ts")?
     b.fill("flows.source", "workflow('tides',{version:1},async name=>{progress(name,['tide']);return skip('No storm')})")?
@@ -344,6 +345,32 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.workflows.keep-skipped")
     b.click_for("flows.back", .Text("Active: tides v1"))?
     b.click_and_answer("flows.delete", true, .Gone("Active: tides v1"))?
+}
+
+priv fn flow_store_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Concurrent updates keep both increments, and a failed transaction changes neither value")?
+    let env = ["XDG_CONFIG_HOME=${w.starter()?}"]
+    let list = ["workflow", "store", "list", "total", "--json"]
+    let saved = w.ichor_ends(0, list, "", "", env)?
+    if !saved.contains("\"value\":\"21\"") { fail Fault.Wrong("The command did not see the saved total: $saved") }
+    let _ = w.ichor_ends(0, ["workflow", "store", "set", "total", "40"], "", "", env)?
+    flow_file(mut b, w, "ledger", """
+        {version:1},async()=>{
+          await Promise.all(['left','right'].map(k=>store.update(k,'total',n=>n+1)))
+          await transaction('abort',db=>{db.total=0;db.totalLeak=7;throw Error('Undo this transfer')})
+        }
+        """)?
+    b.see("total: 40", "#flows")?
+    start_named_flow(mut b, "ledger")?
+    b.see("Undo this transfer", "#flow-run")?
+    for key in ["left", "right"] { b.see("$key · done", "#flow-run")? }
+    let after = w.ichor_ends(0, list, "", "", env)?
+    if !after.contains("\"value\":\"42\"") || after.contains("totalLeak") { fail Fault.Wrong("A concurrent write was lost or a failed transaction leaked: $after") }
+    b.fill("flows.reason", "End the rollback check")?
+    b.click_for("flows.cancel", .Text("v1 · cancelled"))?
+    b.click_for("flows.back", .Text("total: 42"))?
+    b.click_and_answer("flows.delete", true, .Gone("Active: ledger v1"))?
+    b.proves("t3.workflows.store")
 }
 
 priv fn workflow_family(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -488,6 +515,7 @@ priv fn flow_decisions(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.open(first)?
     b.see("Try cleanup again", "#flow-run")?
     b.see("Calm weather; On", "#flow-run")?
+    b.wait_for("both choices record the responder and timestamp", "['Off','On'].every(choice => [...document.querySelectorAll('#flow-run pre')].some(el=>{try{const a=JSON.parse(el.textContent);return !!a.who && a.at>0 && a.choice===choice && (choice==='On' || a.reason==='Calm weather')}catch{return false}}))")?
     b.see("Cleanup attempts: 2", "#flow-run")?
     b.see("v1 · stopped", "#flow-run")?
     b.proves("t3.workflows.inbox")
@@ -587,7 +615,14 @@ priv fn flow_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.see("\"lamps\":7", "#flow-run")?
     b.see("Pier closed", "#flow-run")?
     b.see("Retry in 5 minutes", "#flow-run")?
-    b.click_for("flows.resume", .Text("Retry in 20 minutes"))?
+    let usual = b.patience_ms
+    b.patience_ms = 330_000
+    let began = ticks()
+    let automatic = try b.see("Retry in 20 minutes", "#flow-run")
+    b.patience_ms = usual
+    automatic?
+    if ticks() - began < 295_000 { fail Fault.Wrong("The workflow retried before its five-minute deadline") }
+    b.see("Attempts: 2", "#flow-run")?
     b.click_for("flows.resume", .Text("Retry in 80 minutes"))?
     b.click_for("flows.resume", .Text("inspect · failed"))?
     b.see("Attempts: 4", "#flow-run")?
@@ -657,7 +692,8 @@ priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault 
     b.open("${w.origin}/routines")?
     b.click_for("routines.new", .Page("/routines/new"))?
     b.fill("routines.name", "Read the chart")?
-    b.fill("routines.instructions", "Reply only CHART. Use no tools.")?
+    let word = "MIZZEN${brain.random_hex(4)}"
+    b.fill("routines.instructions", "Remember the code word $word for my next question. Reply only CHART. Use no tools.")?
     b.choose("routines.where", "Project: Moorings")?
     if b.controls()?.contains("routines.model") || b.controls()?.contains("routines.effort") { fail Fault.Wrong("The routine overrides the workspace model controls.") }
     b.click("routines.plan")?
@@ -677,6 +713,8 @@ priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault 
     b.click_for("routines.run", .Page("/t/th_"))?
     let first = b.where()?
     wait_long(mut b,"chart from a real checkout", "document.querySelector('#turns .it .md')?.innerText.includes('CHART')")?
+    render_wait_end(mut b)?
+    let session = signin_session(w, first)?
     b.open("$routine/edit")?
     has_value(mut b,"routines.checkout","project")?
     let checkout = first.replace("${w.origin}/t/", "")
@@ -694,10 +732,29 @@ priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault 
     b.fill("routines.search", "Read the chart")?
     b.wait_for("only chart threads match the search", "[...document.querySelector('[name=thread]').options].filter(o=>o.value&&!o.hidden).length===2")?
     b.choose("routines.thread-choice",checkout)?
+    b.fill("routines.instructions", "Reply only with the code word I previously asked you to remember. If you have no earlier message with a code word reply only UNKNOWN. Do not use tools.")?
     b.click_for("routines.save", .Text("Past runs"))?
     b.click_for("routines.run", .Page("/t/$checkout"))?
     wait_long(mut b,"two answers in the existing thread", "document.querySelectorAll('#turns .it .md').length===2")?
     b.gone("starts with empty memory", "#turns")?
+    render_wait_end(mut b)?
+    let latest = "[...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText.trim()"
+    b.wait_for("the same session remembers the code word", "$latest === '$word'")?
+    if signin_session(w, first)? != session { fail Fault.Wrong("The continuing routine started a new provider session") }
+    b.open("$routine/edit")?
+    b.click("routines.fresh")?
+    b.click_for("routines.save", .Text("Past runs"))?
+    let previous = session.clone()
+    for count in [3, 4] {
+        b.open(routine)?
+        b.click_for("routines.run", .Page("/t/$checkout"))?
+        b.see("This routine starts with empty memory", "#turns")?
+        wait_long(mut b, "a fresh session has no earlier code word", "document.querySelectorAll('#turns .it .md').length === $count && $latest === 'UNKNOWN'")?
+        render_wait_end(mut b)?
+        let now = signin_session(w, first)?
+        if now == session || now == previous { fail Fault.Wrong("Fresh mode reused a provider session") }
+        previous = now.clone()
+    }
     b.proves("t3.schedules.thread-modes")
 }
 
@@ -718,6 +775,9 @@ priv fn flow_tools(mut b: Browser,w: World) needs { Drive } fails { Fault } {
     let run = b.read("[...document.querySelectorAll('#turns .step-body pre')].map(e=>e.textContent.match(/Started \\/t\\/(th_[a-z0-9]+)/)?.[1]).find(Boolean)")?
     b.open("${w.origin}/t/$run")?
     b.see("SEAWARD", "#turns .it .md")?
+    b.open("${w.origin}/routines")?
+    b.gone("Winds", "#routinelist")?
+    b.gone("Drift", "#routinelist")?
     b.proves("t3.schedules.no-bot-agents")
 }
 
@@ -761,11 +821,17 @@ pub fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         if t.title == "Port" || t.title == "Starboard" { predecessors.push(t.clone()) }
     }
     let .Some(last) = signal else { fail Fault.Wrong("Missing Signal task") }
-    if !last.done_when.contains("flag.txt") || !last.done_when.contains("RAISED") { fail Fault.Wrong("Missing Signal acceptance test: ${last.done_when}") }
+    if last.person || !last.done_when.contains("flag.txt") || !last.done_when.contains("RAISED") { fail Fault.Wrong("Signal lacks the requested worker or acceptance test") }
+    let goal = false
+    for raw in w.documents("missions")? {
+        let m = std.json.decode<brain.Mission>(raw) ?? continue
+        if m.id == last.mission && m.outcome == "Two harbor checks and a signal" { goal = true }
+    }
+    if !goal { fail Fault.Wrong("The saved quest has a different outcome") }
     if predecessors.len() != 2 || last.after.len() != 2 || last.started == 0 { fail Fault.Wrong("Signal: ${predecessors.len()} predecessors, ${last.after.len()} dependencies, started ${last.started}.") }
     for t in predecessors {
+        if !t.person || !t.done_when.contains("${std.text.lower(t.title)}.txt") || !t.done_when.contains("Confirmed ${t.title}") { fail Fault.Wrong("${t.title} lacks the requested owner or acceptance test") }
         let answer = "Confirmed ${t.title}"
-        if !t.done_when.contains(answer) || !t.done_when.contains("${std.text.lower(t.title)}.txt") { fail Fault.Wrong("Missing ${t.title} acceptance test: ${t.done_when}") }
         if !t.evidence.any({ e => e.kind == "answer" && e.text == answer }) || !t.evidence.any({ e => e.kind != "answer" && e.text.contains(answer) }) || t.verdict.trim().is_empty() || t.state != .Done { fail Fault.Wrong("${t.title} lacks the owner's answer, worker evidence or Judge findings.") }
         if !last.after.contains(t.id) || !t.verified || t.ended == 0 || last.started < t.ended || t.check_thread.is_empty() || t.check_thread == t.thread || t.revision_data.commit.is_empty() {
             fail Fault.Wrong("Signal started without independent verification of ${t.title}")

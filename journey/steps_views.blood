@@ -34,17 +34,7 @@ priv fn cookie_val(header: str) -> str {
     first[cut + 1..first.len()].clone()
 }
 
-priv fn extract_thread_id(html: str) -> str {
-    let rest = html.split("/t/").get_cloned(1) ?? ""
-    let out = ""
-    for i in 0..rest.len() {
-        let b = rest.byte(i)
-        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '-' { out.push(rest[i..i + 1].clone()) } else { break }
-    }
-    out
-}
-
-pub fn views_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+pub fn views_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Pause servers and prepare two threads")?
     b.enter(w)?
     views_welcome_early_steps(mut b, mut w)?
@@ -53,12 +43,8 @@ pub fn views_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.pick("fleet.pause", "Pause", .Gone("Pause"))?
 
     // Create two threads: one to share, one that must stay strictly private.
-    let res1 = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=Hello+from+shared+thread+alpha", 200)?
-    let th1 = extract_thread_id(res1.text)
-    if !th1.starts_with("th_") { fail Fault.Wrong("could not read first thread id from ${res1.text}") }
-    let res2 = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=PRIVATE_OTHER_THREAD_SECRET_CONTENT", 200)?
-    let th2 = extract_thread_id(res2.text)
-    if !th2.starts_with("th_") { fail Fault.Wrong("could not read second thread id from ${res2.text}") }
+    let th1 = w.start_thread("-", "Hello from shared thread alpha", views_model(w))?
+    let th2 = w.start_thread("-", "PRIVATE_OTHER_THREAD_SECRET_CONTENT", views_model(w))?
     // Stop queued turns so threads are idle and ready.
     let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/stop", "", 204)?
     let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th2/stop", "", 204)?
@@ -102,7 +88,7 @@ priv fn views_model_in_composer(mut b: Browser, w: World) -> str needs { Drive }
     candidates[0].clone()
 }
 
-priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str) needs { Drive } fails { Fault } {
+priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Create a frozen share copy and read it without signing in")?
     b.open("${w.origin}/t/$th1")?
     b.see("Hello from shared thread alpha")?
@@ -226,7 +212,11 @@ priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str
     let fourth = views_status(w, by_cookie(guest_cookie), .Post, "/guest/$th1/propose", "text=Fourth+too+many", 200)?
     if !fourth.text.contains("At most 3") { fail Fault.Wrong("guest 3-pending limit not enforced: ${fourth.text}") }
 
-    // Switch back to owner: sidebar shows Request, owner dismisses the file proposal and approves the text proposal.
+    let guest = Browser.start("${w.folder}/guest-watch", "${b.shots}/guest-watch")?
+    defer Browser.stop(move guest)
+    guest.cookie(w.origin, "ichor_session", guest_cookie)?
+    guest.open("${w.origin}/t/$th1")?
+    guest.wait_for("all three proposals still pending", "document.querySelector('#guest-proposals').innerText.split('Waiting for approval').length === 4")?
     b.enter(w)?
     b.open("${w.origin}/t/$th1")?
     b.see("Alex Guest (guest)", "#guest-requests")?
@@ -238,9 +228,11 @@ priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str
     b.see("Alex Guest (guest)", "#turns")?
     // Stop the queued turn created by approval so thread stays clean.
     let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/stop", "", 204)?
-    // Guest sees Sent and Dismissed outcomes on their view.
-    let guest_view = views_status(w, by_cookie(guest_cookie), .Get, "/t/$th1", "", 200)?
-    if !guest_view.text.contains("Sent") || !guest_view.text.contains("Dismissed") { fail Fault.Wrong("guest did not see proposal outcomes") }
+    guest.wait_for("live outcomes match the individual requests", "[...document.querySelector('#guest-proposals').children].some(e=>e.innerText.includes('attached guest note') && e.innerText.includes('Dismissed')) && [...document.querySelector('#guest-proposals').children].some(e=>e.innerText.includes('build logs') && e.innerText.includes('Sent'))")?
+    guest.see("Please check the build logs", "#turns")?
+    guest.see("Alex Guest", "#turns .from-guest")?
+    b.include_device(mut guest)?
+    guest.open("about:blank")?
     b.proves("t3.threads.guest.write")
     b.proves("t3.card.guest-messages")
 
@@ -286,9 +278,7 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
     let res1 = w.command(by_cookie(w.cookie), "/api/start_thread", "{\"project\":\"$proj_id\",\"branch\":\"copy-alpha\",\"base\":\"main\",\"message\":\"Please review **bold** and `code` here.\"}", "")?
     let th1 = json_at(res1.text, "id")?
     if !th1.starts_with("th_") { fail Fault.Wrong("missing th1: ${res1.text}") }
-    let res2 = views_status(w, by_cookie(w.cookie), .Post, "/t", "project=$proj_id&text=Mention+target+beta+thread", 200)?
-    let th2 = extract_thread_id(res2.text)
-    if !th2.starts_with("th_") { fail Fault.Wrong("missing th2: ${res2.text}") }
+    let th2 = w.start_thread(proj_id, "Mention target beta thread", views_model(w))?
     let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/stop", "", 204)?
     let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th2/stop", "", 204)?
     let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/rename", "title=Copy+Alpha+Thread", 204)?
@@ -495,9 +485,7 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
     b.step("Search in a long thread across unloaded turns, and search messages with quotes, accents and typos")?
     b.enter(w)?
     // Create a thread with 32 turns so turn #1 is outside the initial 30-turn window.
-    let long_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=ANCIENT_TURN_ONE_MARKER+and+caf%C3%A9+nebula+lantern+exact+phrase", 200)?
-    let th_long = extract_thread_id(long_res.text)
-    if !th_long.starts_with("th_") { fail Fault.Wrong("missing th_long") }
+    let th_long = w.start_thread("-", "ANCIENT_TURN_ONE_MARKER and café nebula lantern exact phrase", views_model(w))?
     let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_long/stop", "", 204)?
     let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_long/rename", "title=Nebula+Archive+Thread", 204)?
     for n in 2..33 {
@@ -605,6 +593,7 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
         // Live /goal test + pause/resume/clear controls.
         let _ = views_post_json_auth(w, w.cookie, "/api/threads/$th_long/model", "{\"model\":\"$model\"}")?
         b.open("${w.origin}/t/$th_long")?
+        b.wait_for("the approved model is still selected", "document.querySelector('#head')?.dataset.model === ${quoted(model)}")?
         b.fill("composer.text", "/goal Say exactly GOAL_REACHED and [GOAL_MET]")?
         b.press("Enter")?
         b.wait_for("goal card or met notice", "document.getElementById('turns').innerText.includes('Goal set:')")?
@@ -635,9 +624,7 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
         open_settings(mut b, "servers", "/settings/servers")?
         b.pick("fleet.pause", "Resume", .Text("Pause"))?
         b.pick("fleet.pause", "Resume", .Gone("Resume"))?
-        let search_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "model=${brain.url_encode(model)}&text=Call+the+t3_thread_search+tool+with+query+%22ANCIENT_TURN_ONE_MARKER%22+and+all_projects+true%2C+then+reply+with+the+matching+thread+id+only.", 200)?
-        let th_tool = extract_thread_id(search_res.text)
-        b.open("${w.origin}/t/$th_tool")?
+        let _ = b.start_thread(w, "-", "Call the t3_thread_search tool with query \"ANCIENT_TURN_ONE_MARKER\" and all_projects true, then reply with the matching thread id only.", model)?
         b.wait_for("model found thread via t3_thread_search", "[...document.querySelectorAll('#main article.it:not(.live)')].some(e => e.innerText.includes('$th_long'))")?
         b.proves("t3.threads.search.agent-tool")
         b.patience_ms = saved_patience
@@ -660,8 +647,7 @@ priv fn run_git_init(dir: str) -> str needs { Drive } fails { Fault } {
 priv fn views_mobile_and_links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Share a text into a thread")?
     b.enter(w)?
-    let made = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=Shared+things", 200)?
-    let th_m1 = extract_thread_id(made.text)
+    let th_m1 = w.start_thread("-", "Shared things", views_model(w))?
     let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th_m1/stop", "", 204)?
     // Verify Web Share Target (/share-into) puts shared text/URL into a chosen thread (native feature, web form).
     b.open("${w.origin}/share-into?title=Bug+report&text=Shared+from+phone&url=https://example.com/1")?

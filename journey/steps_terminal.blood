@@ -12,7 +12,7 @@ pub fn terminal_day(mut b: Browser, mut w: World) needs { Drive } {
     let fine = ready.is_ok()
     b.end_feature(move ready)
     if !fine { return }
-    for part in ["shell", "copy", "scroll", "links", "tabs", "restarts", "drawer", "look", "phone", "watch", "ports", "actions", "model"] {
+    for part in ["shell", "copy", "scroll", "links", "tabs", "cleanup", "restarts", "drawer", "look", "phone", "watch", "ports", "actions", "model"] {
         // For work on one of them: ICHOR_TERMINAL_PARTS=tabs,links
         let only = std.sys.Env.var("ICHOR_TERMINAL_PARTS") ?? ""
         if !only.is_empty() && !only.split(",").contains(part) { continue }
@@ -27,6 +27,7 @@ pub fn terminal_day(mut b: Browser, mut w: World) needs { Drive } {
 
 priv fn terminal_part(mut b: Browser, mut w: World, part: str) needs { Drive } fails { Fault } {
     if part == "model" { return model_terminal(mut b, w)? }
+    if part == "cleanup" { return terminal_cleanup(mut b, w)? }
     if part != "actions" { fresh_terminal(mut b, w)? }
     match part {
         "shell" => {
@@ -42,7 +43,7 @@ priv fn terminal_part(mut b: Browser, mut w: World, part: str) needs { Drive } f
         }
         "restarts" => outlive_restarts(mut b, mut w)?
         "drawer" => drawer_below(mut b, w)?
-        "look" => look_of_terminals(mut b, w)?
+        "look" => look_of_terminals(mut b, mut w)?
         "phone" => phone_keys(mut b, w)?
         "watch" => watch_somebody(mut b, w)?
         "ports" => port_steps(mut b, w)?
@@ -453,7 +454,7 @@ priv fn close_terminals(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("A mark shows that something runs")?
     b.mouse_at("$FRONT_PAGE.querySelector('.screen')", "click")?
     shell_run(mut b, "sleep 400")?
-    b.wait_for("a mark at the tab and at the thread", "document.querySelector('.terms-tab[aria-selected=true] .dot.busy') && document.querySelector('.side [data-c=\"side.thread\"] .side-runs')?.title === 'sleep runs in a terminal'")?
+    b.wait_for("a mark at the tab and at the thread", "document.querySelector('.terms-tab[aria-selected=true] .dot.busy') && document.querySelector('#head .side-runs')?.title === 'sleep runs in a terminal'")?
     b.look("terminal-runs")?
 
     b.step("Closing asks while something runs")?
@@ -461,7 +462,6 @@ priv fn close_terminals(mut b: Browser) needs { Drive } fails { Fault } {
     b.wait_for("the terminal is still there", "$FRONT_PAGE.querySelector('.console').dataset.busy")?
     b.click_and_answer("terminal.close-tab", true, .Sends("/close"))?
     b.wait_for("one tab, and no mark", "document.querySelectorAll('.terms-tab').length === 1 && !document.querySelector('.side-runs')")?
-    b.proves("t3.terminal.running-mark")
     // The question can be switched off.
     let here = b.where()?
     open_settings(mut b, "terminal", "/settings/terminal")?
@@ -479,6 +479,41 @@ priv fn close_terminals(mut b: Browser) needs { Drive } fails { Fault } {
 }
 
 // --- Restarts ---
+
+priv fn terminal_cleanup(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A terminal protects an unchanged, settled checkout until its program exits")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.fill_project("Harbour cleanup", render_repo(w, "harbour-cleanup")?)?
+    let id = b.start_thread(w, "Harbour cleanup", "Reply only READY. Do not change files.", model, ["--worktree", "main", "--title", "Harbour cleanup check"])?
+    render_wait_end(mut b)?
+    let tree = git_tree(w, id)?
+    b.open("${w.origin}/t/$id?panel=terminal")?
+    open_terminal(mut b)?
+    shell_run(mut b, "sleep 120")?
+    b.wait_for("busy marks in the tab and the thread", "document.querySelector('.terms-tab[aria-selected=true] .dot.busy') && document.querySelector('#head .side-runs')?.title === 'sleep runs in a terminal'")?
+    b.click_for("thread.menu", .Text("Settle"))?
+    b.click_for("thread.settle", .Sends("/t/$id/settle"))?
+    b.open("${w.origin}/settings/worktrees")?
+    b.click("clean.unchanged")?
+    b.click_for("clean.save", .Text("Settings saved."))?
+    b.click_for("clean.now", .Sends("/settings/worktrees/now"))?
+    git_report(mut b, "Harbour cleanup check", "Kept", "A terminal is open in it.")?
+    if !(std.sys.Fs.exists("$tree/README.md") ?? false) { fail Fault.Wrong("Cleanup removed the busy checkout") }
+    b.open("${w.origin}/t/$id?panel=terminal")?
+    b.wait_for("the program survived cleanup", "document.querySelector('#head .side-runs') && document.querySelector('.terms-tab .dot.busy')")?
+    b.mouse_at("document.querySelector('.terms .screen')")?
+    b.press("Control+c")?
+    b.wait_for("the program ended and both marks cleared", "!document.querySelector('#head .side-runs, .terms-tab .dot.busy')")?
+    shell_run(mut b, "exit")?
+    b.wait_for("the terminal ended", "document.querySelector('.console.ended') || !document.querySelector('.console')")?
+    b.open("${w.origin}/settings/worktrees")?
+    b.click_for("clean.now", .Sends("/settings/worktrees/now"))?
+    git_report(mut b, "Harbour cleanup check", "Removed", "It has no commits of its own.")?
+    if std.sys.Fs.exists(tree) ?? true { fail Fault.Wrong("Cleanup kept the checkout after the program ended") }
+    b.click("clean.unchanged")?
+    b.click_for("clean.save", .Text("Settings saved."))?
+    b.proves("t3.terminal.running-mark")
+}
 
 priv fn outlive_restarts(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A shell goes on without a page, the brain and the agent")?
@@ -604,7 +639,7 @@ priv fn drawer_below(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.terminal.drawer")
 }
 
-priv fn look_of_terminals(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn look_of_terminals(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("The size and font of the letters")?
     open_settings(mut b, "terminal", "/settings/terminal")?
     b.look("terminal-settings")?
@@ -628,10 +663,29 @@ priv fn look_of_terminals(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.click_for("terminal-look.save", .Text("Saved."))?
     let fish = find_program("", ["fish"], ["/usr/bin/fish", "/opt/homebrew/bin/fish"])
     let shell = fish.clone() ?? "bash"
-    // The servers are in the order in which they were made: bots, then workers.
-    b.read("(document.querySelectorAll('[data-c=\"terminal-shell.name\"]')[0].closest('form').hidden = true, '')")?
-    b.fill("terminal-shell.name", shell)?
-    b.click_for("terminal-shell.save", .Text("Saved. New terminals use it."))?
+    let field = "document.querySelector('[data-c=\"terminal-shell.name\"][aria-label=\"Shell of Work server\"]')"
+    b.wait_for("the worker shell field", "($field.scrollIntoView({block:'center'}), $field.value === '')")?
+    b.mouse_at(field)?
+    b.type_text("bash")?
+    b.pick("terminal-shell.save", "Work server", .Text("Saved. New terminals use it."))?
+    b.open(thread_address(w, "terminal"))?
+    open_terminal(mut b)?
+    shell_run(mut b, "echo shell:$${BASH_VERSION:+bash}")?
+    shell_says(mut b, "shell:bash")?
+    b.click_for("terminal.close-tab", .Sends("/close"))?
+    open_settings(mut b, "terminal", "/settings/terminal")?
+    b.wait_for("the worker saved its shell", "($field.scrollIntoView({block:'center'}), $field.value === 'bash')")?
+    b.mouse_at(field)?
+    b.press("Control+a")?
+    b.press("Backspace")?
+    b.pick("terminal-shell.save", "Work server", .Text("Saved. New terminals use it."))?
+    let env = w.worker_env.clone()
+    w.stop_workers()?
+    w.worker_env.push("T3CODE_TERMINAL_SHELL=$shell")
+    w.start_workers()?
+    w.worker_env = env
+    b.open("${w.origin}/fleet")?
+    b.wait_for("the worker with a shell override connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.open(thread_address(w, "terminal"))?
     shell_ready(mut b)?
     open_terminal(mut b)?
@@ -645,10 +699,8 @@ priv fn look_of_terminals(mut b: Browser, w: World) needs { Drive } fails { Faul
     }
     b.click_for("terminal.close-tab", .Sends("/close"))?
     b.wait_for("one tab", "document.querySelectorAll('.terms-tab').length === 1")?
-    open_settings(mut b, "terminal", "/settings/terminal")?
-    b.read("(document.querySelectorAll('[data-c=\"terminal-shell.name\"]')[0].closest('form').hidden = true, '')")?
-    b.fill("terminal-shell.name", "")?
-    b.click_for("terminal-shell.save", .Text("Saved. New terminals use it."))?
+    w.stop_workers()?
+    w.start_workers()?
     if fish.is_none() { fail Fault.Missing("fish is not installed on this machine, so its own setting was not tried") }
     b.proves("t3.terminal.shell")
 }
@@ -742,11 +794,8 @@ pub fn terminal_model(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 priv fn model_terminal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Open the agent's command and read its output while it runs")?
     let release = "${w.folder}/release-tide"
-    b.open(w.origin)?
-    if !b.value("composer.project")?.is_empty() { b.choose("composer.project", "No project")? }
-    terminal_model(mut b, w)?
-    b.fill("composer.text", "Use only the Ichor MCP tool run_command via tool_call, exactly once. The command is `echo tide-in; until test -f $release; do sleep 1; done; echo tide-out`. Wait for the result. The test creates that file. Reply only FINISHED.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let model = flow_model(mut b, w)?
+    let _ = b.start_thread(w, "-", "Use only the Ichor MCP tool run_command via tool_call, exactly once. The command is `echo tide-in; until test -f $release; do sleep 1; done; echo tide-out`. Wait for the result. The test creates that file. Reply only FINISHED.", model)?
     let url = b.where()?
     b.open("${url.split("?")[0]}?panel=terminal")?
     queue_until(mut b, "a terminal for the model's command", action_tab("Model command"))?

@@ -161,25 +161,6 @@ priv fn ops_projects(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("project.edit", .Text("Use the server setting"))?
     if b.value("project.resume")? != "off" { fail Fault.Wrong("The project lost its restart choice") }
     b.press("Escape")?
-    b.step("Order projects by activity by default, then by age, then by dragging")?
-    let order = "[...document.querySelectorAll('#side .side-folder > .side-line .name')].map(e=>e.textContent).join()"
-    b.wait_for("recent project first", "$order === 'Inland,Coast'")?
-    b.click_for("side.view", .Text("In sections by state"))?
-    b.click_for("side.order", .Text("Projects by last activity"))?
-    b.wait_for("activity is the default", "document.querySelector('[data-c=\"side.projects-activity\"]')?.getAttribute('aria-checked')==='true'")?
-    b.click_for("side.projects-created", .Sends("/side/set/projects/created"))?
-    b.wait_for("older project first", "$order === 'Coast,Inland'")?
-    b.press("Escape")?
-    b.sweep("side.project", "Inland", "Coast")?
-    b.wait_for("dragged above Coast", "$order === 'Inland,Coast'")?
-    b.open("${w.origin}/settings")?
-    b.click_for("side.view", .Text("In sections by state"))?
-    b.click_for("side.order", .Text("Projects by hand"))?
-    b.wait_for("saved manual order", "document.querySelector('[data-c=\"side.projects-hand\"]')?.getAttribute('aria-checked')==='true' && $order === 'Inland,Coast'")?
-    b.click_for("side.projects-activity", .Sends("/side/set/projects/activity"))?
-    b.press("Escape")?
-    b.proves("t3.settings.project-order")
-    b.proves("t3.projects.order")
 }
 
 priv fn ops_defaults(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -637,8 +618,7 @@ priv fn ops_reload(mut b: Browser, mut w: World, second: str) needs { Drive, htt
     b.wait_for("vault is ready", "[...document.querySelectorAll('.line')].some(r => r.innerText.includes('Vault entry') && r.innerText.includes('Ready'))")?
     b.proves("old.ops.onboarding")
     b.step("An open tab picks up a new brain version within one minute and keeps the draft")?
-    b.click_for("side.new", .Text("No project"))?
-    b.click_for("new.pick-none", .Text("What should happen?"))?
+    b.open(thread_address(w, "off"))?
     b.fill("composer.text", "An unfinished message for later")?
     let other = Browser.start("${w.folder}/postpone", "${b.shots}/postpone")?
     defer Browser.stop(move other)

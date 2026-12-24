@@ -1371,7 +1371,7 @@ t3.projects.new-from-name	proven	Create a new project from a name	'New project' 
 t3.projects.new-with-remote	proven	Create private repository with the project	While creating a project from a name, a host can be chosen where a private repository is created and pushed.
 t3.projects.no-project	proven	Thread without a project	A thread can start in an empty folder of its own instead of a project. Git controls are hidden there.
 t3.projects.open-from-cli	proven	Open a folder from the shell	't3 [path]' starts the server with that folder as project; 't3 app [path]' opens it in the running app.
-t3.projects.order	proven	Order of projects	Sort projects by last update, creation or by hand with drag and drop.
+t3.projects.order	dropped	Order of projects	Sort projects by last update, creation or by hand with drag and drop.
 t3.projects.pin	proven	Pin projects	Pinned projects come first in pickers, palette and side list; mod+shift+p on a highlighted row or a switch in Settings.
 t3.projects.publish	proven	Publish a local repository	For a repository without a remote: choose provider, owner/name, private or public, remote name (default origin) and SSH or HTTPS; creates the repository, adds the remote and pushes the current branch. Result is pushed or remote added; when the push fails the remote stays and the text says how to go on.
 t3.projects.search-palette	proven	Find a project in the palette	Projects are found by name or path in the command palette; opens it or starts a new thread in it.
@@ -1541,7 +1541,7 @@ t3.settings.feature-flags	proven	Preview features by start option	T3CODE_FEATURE
 t3.settings.inheritance	proven	Show where a value comes from	A layers icon lists project, environment, t3.json and built-in value, names overriding projects with a link, and offers Reset it and Reset all.
 t3.settings.labs	dropped	Page for experiments	Labs collects switches for unfinished features with a warning that they may change or vanish, accepted once.
 t3.settings.project-grouping	proven	Group the same repository across machines	By repository (default), by repository and path, or separate, with an exception per project.
-t3.settings.project-order	proven	Order of projects	By last message (default), by creation or by hand with dragging.
+t3.settings.project-order	dropped	Order of projects	By last message (default), by creation or by hand with dragging.
 t3.settings.reset	proven	Reset settings to defaults	Each changed setting has a small reset button; a page has Restore defaults that lists what will change and asks.
 t3.settings.scope-environment	proven	Edit settings for one or all machines	'Applying settings for' chooses one machine or all connected; a change goes to all of them; Mixed where they differ; offline machines are named as unchanged.
 t3.settings.scope-project	proven	Override settings for one project	With a project chosen a change becomes an override of that project only. 29 settings can be overridden: model, permissions, worktrees, auto-pull, scripts, browser and device access, text models, titles, writing style, branch names, merge method, auto-settle, continue after restart, streaming, dictionary, MCP servers, skills, and providers on or off.
@@ -1549,7 +1549,7 @@ t3.settings.search	proven	Search in settings	A field finds settings by title, se
 t3.settings.sections	proven	Settings pages with groups	General, Appearance, Chat, Diffs, Keybindings, Voice, SnapShots; Agents; Code; Connections; Maintenance, Labs, About, Archive in a sidebar, each with its own address and anchors for single settings. Old addresses lead to the new place.
 t3.settings.settings-file	proven	Settings in one JSON file	Server settings are a JSON file that can be edited by hand; changes apply live, only values other than defaults are written, unknown keys survive a downgrade, an unreadable file is named and does not reset everything.
 t3.settings.usage-direction	proven	Show usage as used or left	Show usage consumed, default off: bars and percent of limits show what is used instead of what is left.
-t3.settings.working-section	proven	Section for working threads	Switch, default on: running threads are gathered in a Working section of the list.
+t3.settings.working-section	dropped	Section for working threads	Switch, default on: running threads are gathered in a Working section of the list.
 t3.skill.expand	proven	Insert the text of a skill with :	':name' puts the instructions of a local skill, without its YAML header, into the draft for editing. An unreadable or cut file changes nothing and says so.
 t3.skill.invoke	proven	Call a skill with $	$ lists the skills of provider, project and person with scope and description. A pick inserts a chip with a card that shows the description and 'View instructions'.
 t3.skill.slash	proven	Skills in the slash menu	Skills show as /skill:name too. A setting takes them out (default on).

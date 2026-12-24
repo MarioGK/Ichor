@@ -71,7 +71,7 @@ pub fn hold_shell(folder: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Unix, 
     let start = std.json.decode<wire.ShellStart>(text) catch { _ => fail Refused { text: "The start of the terminal is not readable." } }
     let root = (std.sys.Fs.read_text("$folder/root") ?? "").trim()
     let env: Vec<(str, str)> = []
-    let shell = if start.program.is_empty() { std.sys.Env.var_non_empty("SHELL") ?? "sh" } else { start.program.clone() }
+    let shell = if start.program.is_empty() { std.sys.Env.var_non_empty("T3CODE_TERMINAL_SHELL") ?? std.sys.Env.var_non_empty("SHELL") ?? "sh" } else { start.program.clone() }
     for e in std.sys.Env.vars_bytes() {
         let name = e.key.to_str() catch { _ => continue }
         let value = e.value.to_str() catch { _ => continue }

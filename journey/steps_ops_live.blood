@@ -1,7 +1,7 @@
 namespace journey
 
 pub fn ops_choose_approved(mut b: Browser, control: str, model: str) needs { Drive } fails { Fault } {
-    let options = if control == "composer.model" { "#model-picker [data-c=\"picker.row\"]" } else { "[data-c=\"$control\"] option" }
+    let options = "[data-c=\"$control\"] option"
     if b.read("String([...document.querySelectorAll(${quoted(options)})].some(o=>!o.disabled && o.value===${quoted(model)}))")? != "true" { fail Fault.Missing("Ichor has no signed-in $model option in $control") }
     if b.value(control)? != model { b.choose(control, model)? }
     if b.value(control)? != model { fail Fault.Wrong("The selected model does not match the approved one") }
@@ -17,10 +17,7 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     defer { b.patience_ms = normal }
     b.open("${w.origin}/settings/servers")?
     b.pick("fleet.pause", "Work server", .Text("Resume"))?
-    b.open(w.origin)?
-    ops_choose_approved(mut b, "composer.model", model)?
-    b.fill("composer.text", "Reply with only the word lighthouse.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Reply with only the word lighthouse.", model)?
     let address = b.where()?
     b.see("Waiting for a server", "#head")?
     b.open("about:blank")?
@@ -33,7 +30,7 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.gone("Stop", "#head")?
     b.proves("old.ops.stuck-work")
 
-    b.step("A running command moves into Working, leaves when disabled and survives a brain restart exactly once")?
+    b.step("A running command survives repeated brain restarts exactly once")?
     b.fill("composer.text", "Run this exact command once: printf x >> marker.txt && sleep 65. When it finishes, reply only with the word coral.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("sleep 65", "item.command")?
@@ -42,16 +39,7 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     let end = ticks() + 12_000
     while (std.sys.Fs.read_text(marker) ?? "") != "x" { if ticks() > end { fail Fault.Wrong("The worker did not start the command") }; nap(100) }
     b.open(address)?
-    let selector = "document.querySelector('#side [data-part=working][data-thread=\"$id\"]')"
-    b.wait_for("working by default", selector)?
-    b.click_for("side.view", .Text("Working in a section of its own"))?
-    b.click_for("side.working", .Sends("/side/set/working/off"))?
-    b.wait_for("the running thread returns to the list", "!$selector && document.querySelector('#side [data-thread=\"$id\"]')")?
-    b.press("Escape")?
-    b.click_for("side.view", .Text("Working in a section of its own"))?
-    b.click_for("side.working", .Sends("/side/set/working/"))?
-    b.wait_for("the same thread is working", selector)?
-    b.proves("t3.settings.working-section")
+    b.wait_for("the running turn is still visible", "document.querySelector('#turns .working') && document.querySelector('#head [data-c=\"thread.stop\"]')")?
     let sleep_lock = ops_sleep_lock(w)?
     b.open("about:blank")?
     for _ in 0..8 {
@@ -89,10 +77,8 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("project.edit", .Text("Use the server setting"))?
     b.choose("project.resume", "off")?
     b.click_for("project.save", .Gone("Edit project"))?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    if b.value("composer.model")? != model { fail Fault.Wrong("The project composer changed model") }
-    b.fill("composer.text", "Run sleep 18 in the shell, then say done.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "Inland", "Run sleep 18 in the shell, then say done.", model)?
+    b.wait_for("the project thread kept the approved model", "document.querySelector('#head')?.dataset.model === ${quoted(model)}")?
     b.wait_for("the project command or a missing provider sign-in", "[...document.querySelectorAll('[data-c=\"item.command\"]')].some(el=>el.innerText.includes('sleep 18')) || document.querySelector('#turns').innerText.includes('token expired')")?
     if b.sees("token expired", "#turns")? { fail Fault.Missing("The provider sign-in expired during project recovery") }
     b.see("sleep 18", "item.command")?

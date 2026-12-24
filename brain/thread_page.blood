@@ -246,6 +246,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         kit.elem(mut h, "h1", [("class", "title"), ("translate", "no")], w.chat_name(t))
     } else { bar(mut h, t.title, if w.is_room(t.id) { "Rooms" } else { "Threads" }) }
     w.title_said(mut h, t.id)
+    w.shell_mark(mut h, t.id)
     w.draw_mission_link(mut h, t)
     if t.state != .Idle { kit.badge(mut h, tone_of(t), word_of(t)) }
     if w.quest_read_only(t) { kit.end(mut h); kit.close(mut h, "header"); return h.finish() }

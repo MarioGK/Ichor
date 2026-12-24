@@ -4,7 +4,7 @@ namespace journey
 priv const LINKS_TEXT: str = """
 Look at `src/kettle.ts:2` and at src/cup.ts first.
 
-Then [the plan](notes.md#L6) and :codex-file-citation{path="src/cup.ts" line_range_start="1"}.
+Then [the plan](notes.md#L6) and :codex-file-citation{path="src/cup.ts" line_range_start="1" line_range_end="2"}.
 
 See https://github.com/ and THREAD for more. Node.js and e.g. this are no files.
 
@@ -23,9 +23,7 @@ pub fn links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.fill("project.name", "Tea paths")?
     b.fill("project.url", render_repo(w, "teahouse")?)?
     b.click_for("project.save", .Page("/p/pr_"))?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Call the Bash tool once with exactly this command: mkdir -p src && printf 'const a = 1\\nconst kettle = 2\\n' > src/kettle.ts && printf 'const cup = 3\\n' > src/cup.ts && printf -- '---\\ntitle: Plan\\ntags: tea\\n---\\n# Tasks\\n\\n- [ ] boil water\\n- [x] pour it\\n' > notes.md   Then reply with only the word Ready.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "Tea paths", "Call the Bash tool once with exactly this command: mkdir -p src && printf 'const a = 1\\nconst kettle = 2\\n' > src/kettle.ts && printf 'const cup = 3\\nconst tea = 2\\n' > src/cup.ts && printf -- '---\\ntitle: Plan\\ntags: tea\\n---\\n# Tasks\\n\\n- [ ] boil water\\n- [x] pour it\\n' > notes.md   Then reply with only the word Ready.", model)?
     render_wait_end(mut b)?
     let thread = b.where()?.split("?")[0].clone()
     let file = "${w.folder}/links.txt"
@@ -66,7 +64,7 @@ priv fn links_files(mut b: Browser, w: World, thread: str) needs { Drive } fails
     let links = "[...$md.querySelectorAll('a.file-link')]"
     b.wait_for("four links with the icon of the file", "$links.length === 4 && $links.every(a => a.querySelector('svg'))")?
     b.wait_for("each one leads to its file and line", "$links.map(a => decodeURIComponent(a.getAttribute('href').split('path=')[1])).join(' ') === 'src/kettle.ts&line=2 src/cup.ts notes.md&line=6 src/cup.ts&line=1'")?
-    b.wait_for("the mark of Codex is a link and no raw text", "$links[3].innerText === 'cup.ts:1' && !$md.innerText.includes('codex-file-citation')")?
+    b.wait_for("the mark of Codex is a link and no raw text", "$links[3].innerText === 'cup.ts:1-2' && !$md.innerText.includes('codex-file-citation')")?
     b.proves("t3.markdown.file-citations")
     b.look("answer-links")?
     b.wait_for("a click opens the file in the panel", "($links[0].click(), true)")?
@@ -118,8 +116,14 @@ priv fn links_menu(mut b: Browser, thread: str) needs { Drive } fails { Fault } 
     b.click_for("file-menu.diff", .Page("panel=changes"))?
     b.wait_for("the menu", "($menu, true)")?
     b.click_for("file-menu.open", .Page("mode=view"))?
-    b.wait_for("the browser would open the file by itself", "(() => { const was = open; let to = ''; window.open = url => { to = url }; $menu; return new Promise(done => setTimeout(() => { document.querySelector('[data-c=\"file-menu.browser\"]')?.click(); window.open = was; done(to.startsWith('/raw/t/')) }, 700)) })()")?
+    b.wait_for("the menu", "($menu, true)")?
+    b.opened_url = ""
+    b.click("file-menu.browser")?
+    let url = b.opened_url.clone()
+    if !url.contains("/raw/t/") { fail Fault.Wrong("The browser did not open the raw file") }
     close_panel(mut b)?
+    b.open(url)?
+    b.see("const kettle = 2", "body")?
     b.proves("t3.markdown.link-menu")
 }
 
@@ -129,6 +133,10 @@ priv fn links_web(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     let md = "[...document.querySelectorAll('#turns .it .md')].at(-1)"
     let web = "$md.querySelector('a[href=\"https://github.com/\"]')"
     b.wait_for("the icon and a new tab", "$web.querySelector('.site-icon, svg') && $web.target === '_blank'")?
+    b.opened_url = ""
+    b.wait_for("open the web link", "($web.click(), true)")?
+    b.drain()?
+    if b.opened_url != "https://github.com/" { fail Fault.Wrong("The browser did not open the GitHub link") }
     let more = "$web.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 500, clientY: 200}))"
     b.wait_for("the menu", "($more, true)")?
     b.see("Open in the browser of the thread", "#context-menu")?
@@ -139,6 +147,7 @@ priv fn links_web(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.click_for("link-menu.browser", .Page("panel=browser"))?
     b.wait_for("the browser of the thread goes there", "document.querySelector('#panel [data-c=\"browser.url\"]')?.value.includes('github.com')")?
     close_panel(mut b)?
+    b.proves("t3.markdown.link-external")
 }
 
 priv fn links_threads(mut b: Browser, thread: str, other: str) needs { Drive } fails { Fault } {
@@ -152,7 +161,6 @@ priv fn links_threads(mut b: Browser, thread: str, other: str) needs { Drive } f
     b.see("Harbour", "#turns .it .md")?
     b.wait_for("it is that thread", "location.origin + location.pathname === ${std.json.encode(other.split("?")[0])}")?
     b.proves("t3.markdown.link-threads")
-    b.proves("t3.markdown.link-external")
 }
 
 priv fn links_template(mut b: Browser, thread: str) needs { Drive } fails { Fault } {

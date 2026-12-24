@@ -354,6 +354,10 @@ pub fn World.draw_working(w: World, mut h: http.HtmlBuf, t: Turn, items: Vec<Ite
     let age = if t.started > 0 && now() > t.started { now() - t.started } else { 0 }
     let step = ""
     let word = "Working"
+    if !items.any({ i => i.author == .Model }) {
+        word = "Thinking"
+        for id in w.partial.keys() { if w.partial.get_view(id) is .Some(p) && p.turn == t.id { word = "Working"; break } }
+    }
     for i in items { if i.kind == .Notice && i.tool == "compact" && !i.done { word = "Compacting" } }
     for i in items { if i.author == .Model { step = if !i.done { step_name(i) } else { "" } } }
     kit.open(mut h, "div", [("class", "working"), ("data-age", "$age"), ("data-word", word.clone())])

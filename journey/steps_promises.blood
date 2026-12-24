@@ -61,7 +61,8 @@ pub fn promises_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
 priv fn promise_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let key = pasted_key()
     b.step("A key in a message waits for a decision")?
-    b.open(w.origin)?
+    let thread = render_ask(mut b, w, "claude/${w.model(.Claude)?}", "Reply only Ready.")?
+    b.click_for("thread.stop", .Gone("Waiting for a server"))?
     b.fill("composer.text", "Look at my repositories with $key and tell me the newest one.")?
     b.click_for("composer.send", .Text("There is a key in your text"))?
     b.see("GITHUB_TOKEN", ".dialog")?
@@ -70,16 +71,16 @@ priv fn promise_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
     b.step("Send it without the key")?
     b.click_for("composer.send", .Text("There is a key in your text"))?
-    b.click_for("keys.drop", .Page("/t/th_"))?
+    b.click_for("keys.drop", .Text("with [removed key]"))?
     b.see("with [removed key] and tell me", "#turns")?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
 
     b.step("Keep the key in the vault with one click")?
     w.vault()?
-    b.open(w.origin)?
+    b.open(thread)?
     b.fill("composer.text", "Look at my repositories with $key and tell me the newest one.")?
     b.click_for("composer.send", .Text("There is a key in your text"))?
-    b.click_for("keys.keep", .Page("/t/th_"))?
+    b.click_for("keys.keep", .Text("with [GITHUB_TOKEN]"))?
     b.see("with [GITHUB_TOKEN] and tell me", "#turns")?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
     b.open("${w.origin}/settings/secrets")?
@@ -87,9 +88,9 @@ priv fn promise_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("From a message", "#secretlist")?
 
     b.step("The vault knows it now, so nobody is asked again")?
-    b.open(w.origin)?
+    b.open(thread)?
     b.fill("composer.text", "Once more with $key please.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     b.see("Once more with [GITHUB_TOKEN] please.", "#turns")?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
     let places = w.places_with(key)?
@@ -115,10 +116,7 @@ priv fn promise_disk(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 
     b.step("New work waits, and starts when there is room again")?
     let model = "claude/${w.model(.Claude)?}"
-    b.open(w.origin)?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", "Reply only with the word Ready.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Reply only with the word Ready.", model)?
     let thread = b.where()?
     b.see("Waiting for a server", "#head")?
     b.open("about:blank")?
@@ -137,10 +135,7 @@ priv fn promise_disk(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 priv fn promise_steer(mut b: Browser, w: World, provider: wire.Provider) needs { Drive } fails { Fault } {
     b.step("Send a word while a command runs")?
     let model = "${brain.name_of(provider)}/${w.model(provider)?}"
-    b.open(w.origin)?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", "Run the shell command `sleep 20` and wait for its end. Meanwhile I send you a word. Afterwards reply with only that word, in capital letters.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Run the shell command `sleep 20` and wait for its end. Meanwhile I send you a word. Afterwards reply with only that word, in capital letters.", model)?
     promise_see(mut b, "sleep 20", "item.command")?
     b.fill("composer.text", "The word is cobalt.")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -155,10 +150,10 @@ priv fn promise_steer(mut b: Browser, w: World, provider: wire.Provider) needs {
 
 /// Makes the bot Moss. `homes` gets the address of its page.
 priv fn promise_bot(mut b: Browser, w: World, mut homes: Vec<str>) needs { Drive } fails { Fault } {
-    b.step("Its first conversation asks for a real task")?
+    b.step("A new God waits for the first message")?
     let model = "claude/${w.model(.Claude)?}"
     let _ = b.call_god(w, "Moss", "Keeps short notes about plants for a test. Every answer is one sentence.", model, "low")?
-    b.see("ask for one real task", "#turns")?
+    b.wait_for("the chat is ready without an unsolicited turn", "document.querySelector('#composer') && !document.querySelector('#turns .turn')")?
     promise_wait(mut b, "the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.open(w.god_page("Moss")?)?
     let home = b.where()?
@@ -180,7 +175,7 @@ priv fn promise_bot(mut b: Browser, w: World, mut homes: Vec<str>) needs { Drive
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name", "Water the moss")?
     b.fill("routines.instructions", "Reply only with the word watered.")?
-    b.choose("routines.where", "Bot: Moss")?
+    b.choose("routines.where", "God: Moss")?
     b.fill("routines.schedule", "0 6 1 1 *")?
     b.click_for("routines.save", .Page("/routines/ro_"))?
     let routine = b.where()?

@@ -27,8 +27,8 @@ priv fn render_models(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 
 /// Sends a first message to a cheap model in a new thread, and does not wait for the answer.
 priv fn render_ask(mut b: Browser, w: World, model: str, text: str) -> str needs { Drive } fails { Fault } {
-    let _ = b.start_thread(w, "-", text, model)?
-    b.where()?
+    let id = b.start_thread(w, "-", text, model)?
+    "${w.origin}/t/$id"
 }
 
 pub fn render_wait_end(mut b: Browser) needs { Drive } fails { Fault } {
@@ -56,7 +56,10 @@ pub fn open_work(mut b: Browser) needs { Drive } fails { Fault } {
 priv fn render_exit_codes(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A running turn says for how long it works and what it does now")?
     let model = "claude/${w.model(.Claude)?}"
-    let claude = render_ask(mut b, w, model, "Make exactly three calls of the Bash tool, one after the other and never two at once. First the command: echo alpha   with the description: Say alpha. Then the command: sleep 6; echo beta   with the description: Wait a little. Last the command: bash -lc 'echo first; sleep 2; echo second; exit 7'   with the description: Count to two. After them reply with only the word Done, whatever the commands returned.")?
+    let prompt = "Make exactly three calls of the Bash tool, one after the other and never two at once. First the command: echo alpha   with the description: Say alpha. Then the command: sleep 6; echo beta   with the description: Wait a little. Last the command: bash -lc 'echo first; sleep 2; echo second; exit 7'   with the description: Count to two. After them reply with only the word Done, whatever the commands returned."
+    let claude = render_ask(mut b, w, model, prompt)?
+    b.wait_for("Thinking before the first output", "document.querySelector('.working .clock')?.innerText.startsWith('Thinking') && !document.querySelector('#turns .it .md, #turns .step-row')")?
+    b.proves("old.chat.thinking")
     let usual = b.patience_ms
     b.patience_ms = 60_000
     b.wait_for("the current step beside the clock", "document.querySelector('.working .now')?.innerText === 'Wait a little'")?
@@ -65,7 +68,6 @@ priv fn render_exit_codes(mut b: Browser, w: World) needs { Drive } fails { Faul
     if !first.starts_with("Working for ") { fail Fault.Wrong("the clock says $first") }
     b.wait_for("the clock runs", "document.querySelector('.working .clock')?.innerText !== ${std.json.encode(first)}")?
     b.proves("t3.turn.working")
-    b.proves("old.chat.thinking")
 
     b.step("A finished turn folds to one line and its answer stays")?
     render_wait_end(mut b)?
@@ -75,9 +77,10 @@ priv fn render_exit_codes(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.see("1 failed", "turn.work")?
     b.wait_for("the steps are not on the page before somebody opens them", "!document.querySelector('[data-c=\"item.command\"]')")?
     b.look("turn-folded")?
-    b.wait_for("the menu of the thread", "(window.opened = '', window.open = to => { window.opened = to }, document.querySelector('#head').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 500, clientY: 30})), true)")?
+    b.mouse_at("document.querySelector('#head')", "right")?
+    b.opened_url = ""
     b.click("thread.new-tab")?
-    b.wait_for("the conversation opens in another tab", "location.origin + window.opened === ${std.json.encode(claude)}")?
+    if b.opened_url != claude { fail Fault.Wrong("The browser opened ${b.opened_url} instead of $claude") }
     b.proves("old.chat.new-tab")
 
     b.step("The fold opens to one line for steps that belong together")?
@@ -96,7 +99,7 @@ priv fn render_exit_codes(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.see("exit 7", ".step .badge")?
     b.see("Count to two", "item.command")?
     // The shell around the command is not what people want to read.
-    b.wait_for("the command without its shell", "[...document.querySelectorAll('[data-c=\"item.command\"] code')].some(e => e.innerText.startsWith('echo first'))")?
+    b.wait_for("the description above the command without its shell", "[...document.querySelectorAll('[data-c=\"item.command\"]')].some(e => e.innerText.includes('Count to two') && e.querySelector('code')?.innerText.startsWith('echo first') && e.innerText.indexOf('Count to two') < e.innerText.indexOf('echo first'))")?
     b.pick("item.command", "echo first", .Text("Exit code 7"))?
     b.wait_for("the time that it ran", "/Exit code 7 · ran [2-9] s/.test(document.querySelector('.step[open] .step-foot').innerText)")?
     let said = b.read("document.querySelector('.step[open] .out').textContent.trim()")?
@@ -108,7 +111,7 @@ priv fn render_exit_codes(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.proves("t3.tool.description")
     b.proves("t3.tool.exit-code")
 
-    render_activity(mut b, w, claude)?
+    render_activity(mut b, w, claude, prompt)?
 
     b.feature("Exit codes of the other programs")
     b.step("A failed command of Antigravity shows its own exit code")?
@@ -127,7 +130,7 @@ priv fn render_exit_codes(mut b: Browser, w: World) needs { Drive } fails { Faul
 }
 
 /// How much of the steps a device shows, and what stands under a message.
-priv fn render_activity(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+priv fn render_activity(mut b: Browser, w: World, thread: str, prompt: str) needs { Drive } fails { Fault } {
     b.end_feature(.Ok(()))
     b.feature("How much of the work shows")
     let render_levels_done = try render_levels(mut b, w, thread)
@@ -136,7 +139,7 @@ priv fn render_activity(mut b: Browser, w: World, thread: str) needs { Drive } f
     let render_times_done = try render_times(mut b, w, thread)
     b.end_feature(move render_times_done)
     b.feature("Copying a message")
-    let render_copy_done = try render_copy(mut b, thread)
+    let render_copy_done = try render_copy(mut b, thread, prompt)
     b.end_feature(move render_copy_done)
 }
 
@@ -177,19 +180,21 @@ priv fn render_times(mut b: Browser, w: World, thread: str) needs { Drive } fail
     b.wait_for("the whole date is in the title", "[...document.querySelectorAll('.msg-acts time')].every(e => e.title.includes(String(new Date().getFullYear())) && e.title.length > 20)")?
     render_look(mut b, w, "look.clock", "24 hours")?
     b.open(thread)?
-    b.wait_for("the same time in 24 hours", "$times.every(t => /^[0-9]{2}:[0-9]{2}$/.test(t))")?
+    b.wait_for("the same time in 24 hours", "$times.length === 2 && $times.every(t => /^[0-9]{2}:[0-9]{2}$/.test(t))")?
     b.wait_for("a day that is not today is there too", "(() => { const e = document.querySelector('.msg-acts time'), was = e.dataset.at; e.dataset.at = String(Number(was) - 3 * 86400000); document.querySelector('#scroll').append(document.createElement('i')); return new Promise(r => setTimeout(() => r(/[A-Z][a-z]{2}/.test(e.innerText)), 200)) })()")?
     render_look(mut b, w, "look.clock", "As usual in the language")?
     b.proves("t3.message.time")
 }
 
-priv fn render_copy(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
+priv fn render_copy(mut b: Browser, thread: str, prompt: str) needs { Drive } fails { Fault } {
     b.step("Copy a message, a link to it and a link that starts a new draft with it")?
     b.open(thread)?
     b.click("message.copy")?
-    b.wait_for("the Markdown of the message is on the clipboard", "(async () => (await navigator.clipboard.readText()).startsWith('Make exactly three calls'))()")?
+    b.wait_for("the Markdown of the message is on the clipboard", "(async () => (await navigator.clipboard.readText()) === ${quoted(prompt)})()")?
     b.wait_for("the button says that it copied", "document.querySelector('.msg-acts .did')")?
     b.wait_for("and stops saying it", "!document.querySelector('.msg-acts .did')")?
+    b.tap("#turns .it [data-c=\"message.copy\"]")?
+    b.wait_for("the whole completed answer is copied", "(async () => (await navigator.clipboard.readText()).trim() === 'Done')()")?
     b.proves("t3.message.copy")
     b.proves("old.chat.copy-message")
     b.click_for("message.more", .Text("Read aloud"))?
@@ -203,7 +208,7 @@ priv fn render_copy(mut b: Browser, thread: str) needs { Drive } fails { Fault }
     b.click_for("message.more", .Text("Read aloud"))?
     b.click_for("message.prompt-link", .Text("Copied."))?
     b.open(b.read("navigator.clipboard.readText()")?)?
-    if !b.value("composer.text")?.starts_with("Make exactly three calls") { fail Fault.Wrong("the draft has not the text of the link") }
+    if b.value("composer.text")? != prompt { fail Fault.Wrong("the draft has not the text of the link") }
     b.fill("composer.text", "")?
     b.proves("t3.message.copy-prompt-link")
 }
@@ -227,12 +232,12 @@ priv fn render_repeat(mut b: Browser, w: World, name: str, text: str) -> str nee
     let model = "claude/${w.model(.Claude)?}"
     let file = "${w.folder}/$name.txt"
     std.sys.write_text(file, text) catch { _ => fail Fault.Wrong("$file cannot be written") }
-    b.click_for("side.new", .Text("What should happen?"))?
-    tools_model(mut b, model)?
+    let at = render_ask(mut b, w, model, "Reply only Ready. I will attach a text next.")?
+    render_wait_end(mut b)?
     b.attach("composer.attach", [std.sys.Fs.resolve(file) catch { _ => fail Fault.Wrong("$file is not there") }])?
     b.fill("composer.text", "Read the attached file. Then your whole answer is its text exactly, character by character: add nothing, leave nothing out, and do not put it into a code block.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let at = b.where()?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the request with its file", "document.querySelectorAll('#turns .mine').length === 2")?
     render_wait_end(mut b)?
     at
 }
@@ -247,11 +252,23 @@ See [the end](#last-part) and a note[^1].
 > [!WARNING]
 > Take care of the *kettle*.
 
+> [!NOTE]
+> Use water.
+
+> [!TIP]
+> Heat the pot.
+
+> [!IMPORTANT]
+> Make tea.
+
+> [!CAUTION]
+> Hot tea.
+
 ★ Insight ─────────────────────────────────────
 Kettles are heavy.
 ─────────────────────────────────────────────────
 
-Press <kbd>Ctrl</kbd>, drink H<sub>2</sub>O<br>and rest. <script>window.hurt = 1</script>
+Press <kbd>Ctrl</kbd>, drink H<sub>2</sub>O<br>and rest<sup>3</sup>. <script>window.hurt = 1</script>
 
 <details><summary>More about tea</summary>
 
@@ -275,7 +292,7 @@ export const kettle = 1 // this remark goes on and on and on, so that the line i
 ```
 
 ```bash
-echo from-the-block
+printf '%s-%s\\n' from-the block
 ```
 
 ```mermaid
@@ -291,10 +308,10 @@ nonsense LR
 **Inside** a block
 ```
 
-| Name | Price | Remark |
-|---|---|---|
-| Pot, large | 12 | round |
-| Cup | 3 | a\\|b |
+| Name | Price | Remark | Colour | Height | Diameter | Capacity | Material |
+|---|---|---|---|---|---|---|---|
+| Pot, large | 12 | round | green | 18 cm | 14 cm | 1200 ml | porcelain |
+| Cup | 3 | a\\|b | white | 6 cm | 9 cm | 150 ml | stoneware |
 """
 
 priv fn render_markdown(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -326,8 +343,9 @@ priv fn render_markdown(mut b: Browser, w: World) needs { Drive } fails { Fault 
 
 priv fn render_notes(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("An answer shows notes, footnotes, insights, a little HTML and links to its headings")?
-    let md = "#turns .it .md"
+    let md = "#turns .turn:last-of-type .it .md"
     let _ = render_repeat(mut b, w, "tea", RENDER_TEXT)?
+    b.wait_for("all five alert titles with icons", "['Note','Tip','Important','Warning','Caution'].every(name => [...document.querySelectorAll('$md .alert-title')].some(e => e.innerText.trim() === name && e.querySelector('svg')))")?
     b.wait_for("a note with its title and sign", "document.querySelector('$md .alert.warning .alert-title svg') && document.querySelector('$md .alert.warning .alert-title').innerText === 'Warning' && document.querySelector('$md .alert.warning em').innerText === 'kettle'")?
     b.proves("t3.markdown.alerts")
     b.wait_for("an insight with its title", "document.querySelector('$md .alert.insight .alert-title')?.innerText === 'Insight' && document.querySelector('$md .alert.insight').innerText.includes('Kettles are heavy.')")?
@@ -335,6 +353,7 @@ priv fn render_notes(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.markdown.insight")
     b.wait_for("the allowed HTML is drawn and the rest is gone", "document.querySelector('$md kbd')?.innerText === 'Ctrl' && document.querySelector('$md sub')?.innerText === '2' && document.querySelector('$md br') && !window.hurt && !document.querySelector('$md script') && !document.querySelector('$md').innerText.includes('window.hurt')")?
     b.gone("Hidden leaves.", md)?
+    b.wait_for("the superscript", "document.querySelector('$md sup:not(.fnref)')?.innerText === '3'")?
     b.wait_for("the fold opens", "(document.querySelector('$md details > summary').click(), document.querySelector('$md details').innerText.includes('Hidden leaves.'))")?
     b.proves("t3.markdown.html")
     b.wait_for("headings, a list with ticks, and struck words", "document.querySelectorAll('$md h2').length === 2 && document.querySelectorAll('$md li input[type=checkbox]').length === 2 && document.querySelector('$md del')?.innerText === 'cold'")?
@@ -354,7 +373,8 @@ priv fn render_code(mut b: Browser, w: World, blocks: str) needs { Drive } fails
     b.wait_for("the colors of the language", "document.querySelector('$md .code-source .t-kw')?.innerText === 'export'")?
     b.proves("t3.markdown.code-colors")
     b.click_for("code.copy", .Text("Copied"))?
-    b.wait_for("the code is on the clipboard", "(async () => (await navigator.clipboard.readText()).startsWith('export const kettle = 1'))()")?
+    b.wait_for("the full code is on the clipboard", "(async () => (await navigator.clipboard.readText()).trim() === ${quoted(RENDER_BLOCKS.split("\n")[5])})()")?
+    b.wait_for("every block has its own copy action", "[...document.querySelectorAll('$md .code')].length >= 5 && [...document.querySelectorAll('$md .code')].every(e => e.querySelector('[data-c=\"code.copy\"]'))")?
     b.proves("t3.markdown.code-copy")
     b.proves("old.chat.copy-code")
     let long = "document.querySelector('$md .code-source')"
@@ -390,7 +410,8 @@ priv fn render_large(mut b: Browser, blocks: str) needs { Drive } fails { Fault 
     b.press("ArrowRight")?
     b.click("large.fit")?
     b.wait_for("as large as the window again", "$where === ${std.json.encode(fitted)}")?
-    b.wait_for("the pointer moves it", "(f => { const r = f.getBoundingClientRect(), at = (t, x) => f.dispatchEvent(new PointerEvent(t, {pointerId: 1, clientX: r.x + x, clientY: r.y + 50})); f.setPointerCapture = () => {}; at('pointerdown', 50); at('pointermove', 90); at('pointerup', 90); return $where !== ${std.json.encode(fitted)} })(document.querySelector('.large-floor'))")?
+    b.drag_from_to("document.querySelector('.large-floor')", "document.querySelector('[data-c=\"large.close\"]')")?
+    b.wait_for("the pointer moves it", "$where !== ${quoted(fitted)}")?
     b.click_for("large.close", .Gone("Fit"))?
     b.proves("t3.markdown.mermaid-large")
 }
@@ -400,7 +421,7 @@ priv fn render_tables(mut b: Browser, blocks: str) needs { Drive } fails { Fault
     let md = "#turns .it .md"
     b.open(blocks)?
     b.size(390, 844)?
-    b.wait_for("a wide table scrolls by itself", "(e => { e.querySelector('table').style.width = '900px'; return e.scrollWidth > e.clientWidth && e.dataset.more === 'right' && getComputedStyle(e).maskImage !== 'none' && document.documentElement.scrollWidth <= innerWidth })(document.querySelector('$md .md-scroll'))")?
+    b.wait_for("a wide table keeps all eight columns and scrolls by itself", "(e => e.querySelectorAll('tr').length === 3 && [...e.querySelectorAll('tr')].every(r => r.cells.length === 8) && e.scrollWidth > e.clientWidth && e.dataset.more === 'right' && getComputedStyle(e).maskImage !== 'none' && document.documentElement.scrollWidth <= innerWidth)(document.querySelector('$md .md-scroll'))")?
     b.proves("t3.markdown.tables")
     b.proves("t3.markdown.github")
     b.proves("old.chat.markdown")
@@ -412,7 +433,7 @@ priv fn render_tables(mut b: Browser, blocks: str) needs { Drive } fails { Fault
     b.click_for("table.copy", .Text("Copy as picture"))?
     b.look("table-menu")?
     b.click_for("table.png", .Text("Table copied"))?
-    b.wait_for("a picture is on the clipboard", "(async () => (await navigator.clipboard.read())[0].types.includes('image/png'))()")?
+    b.wait_for("a readable picture is on the clipboard", "(async () => { const png = await (await navigator.clipboard.read())[0].getType('image/png'), image = await createImageBitmap(png); return image.width > 100 && image.height > 30 })()")?
     b.proves("t3.markdown.table-copy")
 }
 
