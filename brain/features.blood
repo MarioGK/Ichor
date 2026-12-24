@@ -241,6 +241,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "project" => .Some(Drawn { topic: part.clone(), html: w.draw_project(id) })
         "project-location" => .Some(Drawn { topic: "project:$id", html: w.project_location(w.projects.rows.get_cloned(id)?) })
         "icon-now" => .Some(Drawn { topic: "project:$id", html: w.icon_now(w.projects.rows.get_cloned(id)?) })
+        "project-heading-icon" => .Some(Drawn { topic: part.clone(), html: w.project_heading_icon(w.projects.rows.get_cloned(id)?) })
         "new-suite" => .Some(Drawn { topic: part.clone(), html: w.new_suite(w.projects.rows.get_cloned(id)?) })
         "clone" => .Some(Drawn { topic: part.clone(), html: w.draw_clone(id) })
         "images" => .Some(Drawn { topic: "project:$id", html: w.draw_images(id) })

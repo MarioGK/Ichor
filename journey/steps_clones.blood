@@ -119,9 +119,10 @@ pub fn px_protocol(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     // real client an empty configuration and no keys for this sign-in rejection.
     w.stop_workers()?
     let kept = w.worker_env.clone()
-    w.worker_env.push("GIT_SSH_COMMAND=ssh -F /dev/null -o IdentityAgent=none -o IdentityFile=none -o BatchMode=yes -o UserKnownHostsFile=${w.folder}/workers/known_hosts -o StrictHostKeyChecking=accept-new")
+    w.worker_env.push("GIT_SSH_COMMAND=ssh -F /dev/null -o IdentityAgent=none -o IdentityFile=none -o ConnectTimeout=10 -o BatchMode=yes -o UserKnownHostsFile=${w.folder}/workers/known_hosts -o StrictHostKeyChecking=accept-new")
     w.start_workers()?
     let result = try px_protocol_isolated(mut b, w)
+    if result.is_err() { let _ = try b.look("clone-protocol-result") }
     w.stop_workers()?
     w.worker_env = kept
     w.start_workers()?
@@ -132,6 +133,9 @@ pub fn px_protocol(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 
 priv fn px_protocol_isolated(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let code = "${w.folder}/code"
+    let usual = b.patience_ms
+    b.patience_ms = 45_000
+    defer { b.patience_ms = usual }
     b.step("Choose the connection of a clone")?
     b.open("${w.origin}/fleet")?
     b.wait_for("the worker using its isolated SSH configuration", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
@@ -139,9 +143,14 @@ priv fn px_protocol_isolated(mut b: Browser, w: World) needs { Drive } fails { F
     b.fill("clone.address", "https://github.com/octocat/Hello-World.git")?
     b.choose("clone.way", "SSH")?
     b.fill("clone.to", "$code/by-ssh")?
+    if b.value("clone.way")? != "ssh" { fail Fault.Wrong("The form lost the SSH choice") }
     b.click_for("clone.save", .Page("/p/pr_"))?
     // The home of this server has no key for GitHub, and an explicit choice never tries the other way.
-    b.see("The clone did not work", ".clone-card")?
+    b.wait_for("the end of the SSH clone", "document.querySelector('.clone-card[data-stage=failed], .clone-done')")?
+    if b.sees("Cloned into", ".clone-done")? {
+        let protocol = px_sh(w, "git -C code/by-ssh config --get remote.origin.url | cut -d: -f1")?
+        fail Fault.Wrong("The explicit SSH clone succeeded using $protocol with no keys.")
+    }
     b.see("Permission denied", ".clone-card")?
     let _ = px_sh(w, "test ! -e code/by-ssh")?
     b.click_for("clone.remove", .Page("/p"))?

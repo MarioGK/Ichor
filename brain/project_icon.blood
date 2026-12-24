@@ -94,8 +94,16 @@ pub fn World.project_bar(w: World, mut h: http.HtmlBuf, p: Project) {
     h.raw("<span class=\"open-side\">")
     kit.button(mut h, "side.open", "Show the list", "menu", .Icon, .Here("$$side = true; evt.stopPropagation()"))
     h.raw("</span>")
-    w.draw_icon(mut h, p, "large")
+    h.safe(w.project_heading_icon(p))
     kit.elem(mut h, "h1", [("class", "title")], p.name)
+}
+
+pub fn World.project_heading_icon(w: World, p: Project) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.open(mut h, "span", [("id", "project-heading-icon"), ("class", "line")])
+    w.draw_icon(mut h, p, "large")
+    kit.close(mut h, "span")
+    h.finish()
 }
 
 // --- Choosing ---

@@ -80,7 +80,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
         let _ = w.thread_rows(mut h, id, "", "", settled, false, p.workspace, q.session)
     }
     h.raw("</div></div>")
-    if !p.folder.is_empty() { return .Some(Page { title: p.name.clone(), on: ["clone:$id", "strip:$id", "new-suite:$id"], main: h.finish() }) }
+    if !p.folder.is_empty() { return .Some(Page { title: p.name.clone(), on: ["clone:$id", "strip:$id", "new-suite:$id", "project-heading-icon:$id"], main: h.finish() }) }
     kit.dialog(mut h, "project", "Edit project")
     kit.form_open(mut h, "project", "/p/$id")
     for f in ProjectFields.fields(ProjectFields { name: p.name.clone(), url: p.url.clone(), base: p.base.clone(), setup: p.setup.clone() }) { kit.input(mut h, "project", f) }
@@ -96,7 +96,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     if !p.archived && q.can("settings.write") { w.repo_settings(mut h, p) }
     if !p.archived { kit.button(mut h, "project.archive", "Archive", "", .Danger, .Sure { url: "/p/$id/archive", question: "Archive this project? Its threads stay available." }) }
     kit.end(mut h)
-    .Some(Page { title: p.name.clone(), on: ["strip:$id", "bases:$id"], main: h.finish() })
+    .Some(Page { title: p.name.clone(), on: ["strip:$id", "bases:$id", "project-heading-icon:$id"], main: h.finish() })
 }
 
 /// A project in the list, with what its threads do now.

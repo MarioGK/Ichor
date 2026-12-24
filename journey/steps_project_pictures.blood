@@ -93,7 +93,7 @@ pub fn px_brands(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         px_browse(mut b, w, "$root/$name")?
         b.click_for("folder.save", .Page("/p/pr_"))?
         b.click_for("project.settings", .Page("/settings"))?
-        b.wait_for("the selected $name image", "document.querySelector('.repo-row img[data-file=\"$image\"]')?.naturalWidth === 192")?
+        b.wait_for("the selected $name image in the heading and repository row", "['.repo-row','#project-heading-icon'].every(s=>document.querySelector(s+' img[data-file=\"$image\"]')?.naturalWidth === 192)")?
         b.look("project-brand-$name")?
     }
 }

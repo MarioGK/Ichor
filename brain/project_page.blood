@@ -54,7 +54,7 @@ pub fn World.project_settings(w: World, q: Req) -> Option<Page> needs { std.sys.
     kit.end(mut h)
     kit.end(mut h)
     h.raw("</div></div>")
-    .Some(Page { title: "${p.name}, settings", on: ["project:${p.id}"], main: h.finish() })
+    .Some(Page { title: "${p.name}, settings", on: ["project:${p.id}", "project-heading-icon:${p.id}"], main: h.finish() })
 }
 
 @derive(kit.Form)

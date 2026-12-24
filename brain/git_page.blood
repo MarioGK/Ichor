@@ -297,6 +297,7 @@ pub fn World.git_answered(mut w: World, part: str, answer: Answer) needs { Chang
         }
         "git-name" => {
             let _ = w.seen.remove(part)
+            if !w.pref(.Project(t.project.clone()), "publish.remote").is_empty() { return }
             let name = w.branch_name(t.workspace, t.project, answer.text)
             if !name.is_empty() && name != t.branch && t.branch == "noe/$id" { w.ask_git(t, .Rename { from: t.branch.clone(), to: name }, "branch-rename:$id") }
         }
@@ -331,6 +332,8 @@ priv fn World.note_moved(mut w: World, t: Thread) needs { Change } {
 pub fn World.name_branch(mut w: World, id: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(id) else { return }
     if t.branch != "noe/$id" || !w.has_git(t) || !t.task.is_empty() || w.seen.contains("git-name:$id") { return }
+    // Automatic publication verifies the thread-specific branch before each push and rebase.
+    if !w.pref(.Project(t.project.clone()), "publish.remote").is_empty() { return }
     if !w.text_choice(t.workspace, t.project, "branch", "").is_empty() { return }
     let task = t.title.clone()
     if !t.named { if w.turns.find(t.turn) is .Some(x) { if w.items.find(x.prompt) is .Some(i) { task = i.text.clone() } } }

@@ -185,7 +185,7 @@ priv fn World.is_own_suite(w: World, id: str) -> bool { match w.threads.find(id)
 
 /// One changed repository: its state in the first line, and what can be done with it below.
 priv fn World.suite_row(w: World, mut h: http.HtmlBuf, id: str, r: wire.SuiteRepo, i: u64) {
-    kit.open(mut h, "details", [("class", "suite-row"), ("data-repo", r.path.clone())])
+    kit.open(mut h, "details", [("id", "suite-row-$id-${sha256(r.path)[0..16]}"), ("class", "suite-row"), ("data-repo", r.path.clone()), ("data-preserve-attr", "open")])
     kit.open(mut h, "summary", [("data-c", "suite.open")])
     kit.icon(mut h, "fork/teal")
     kit.elem(mut h, "b", [("class", "grow")], repo_title(r))

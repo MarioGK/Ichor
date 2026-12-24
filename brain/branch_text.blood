@@ -3,6 +3,7 @@ namespace brain
 
 pub fn World.naming_worktree(mut w: World, turn: Turn, t: Thread, host: str) -> bool needs { Change } {
     if t.project.is_empty() || !t.branch.is_empty() || !t.folder.is_empty() || !t.copy_from.is_empty() || !t.bot.is_empty() || !t.task.is_empty() { return false }
+    if !w.pref(.Project(t.project.clone()), "publish.remote").is_empty() { return false }
     let of = Whose.Thread(t.id.clone())
     if w.pref(of, "start.mode") == "local" || !w.pref(of, "start.branch").is_empty() { return false }
     // Keep the traditional name until somebody chooses a naming rule in Texts.

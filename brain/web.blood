@@ -605,7 +605,7 @@ priv fn cut_off(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.M
                 // A project can be gone before its delete response reaches the browser.
                 let removed = x.topics.any({ topic =>
                     let (kind, id) = split_part(topic)
-                    (kind == "project" || kind == "clone" || kind == "new-suite") && !w.projects.has(id)
+                    (kind == "project" || kind == "project-heading-icon" || kind == "clone" || kind == "new-suite") && !w.projects.has(id)
                 })
                 told.push((x.conn, removed))
             }

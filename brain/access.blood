@@ -988,7 +988,7 @@ priv fn topic_right(kind: str) -> str {
         "mine" | "devices" | "look" | "notice" | "keys" | "keylist" => OWN
         "browse" => "settings.write"
         "ignored" => "files.read"
-        "project" | "clone" | "new-suite" => "threads.read"
+        "project" | "project-heading-icon" | "clone" | "new-suite" => "threads.read"
         "sessions" | "apps" => "access.read"
         "chat-import" | "reports" => "servers.manage"
         "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "limits" | "cleaned" | "connectionlist" | "skilllist" | "connection" | "skill" => "diagnostics.read"

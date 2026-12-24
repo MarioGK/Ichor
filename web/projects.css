@@ -56,6 +56,8 @@ dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; overflow-wrap: any
 .suite-row { border: 1px solid var(--line); border-radius: 8px; background: var(--card); min-width: 0; }
 .suite-row summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; min-height: 40px; padding: 6px 12px; cursor: pointer; list-style: none; }
 .suite-row summary::-webkit-details-marker { display: none; }
+.suite-row summary b { min-width: min(100%, 7em); overflow-wrap: anywhere; }
+.suite-row summary small:first-of-type { max-width: 45%; }
 .suite-row summary small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .suite-row > .stack { padding: 2px 12px 10px; }
 .layout-text { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--code-bg); color: var(--code-text); font: var(--code-size)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
