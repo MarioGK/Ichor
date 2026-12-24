@@ -14,7 +14,7 @@ pub struct ApiCheckNoe {}
 @kit.Args(tool: "repair_noe", about: "Removes what check_noe found left over: sign-ins that are over, used links, and entries of threads that do not exist any more. Nothing that somebody can still see is touched.")
 pub struct ApiRepairNoe {}
 
-pub fn api_check_ops() -> Vec<ApiOp> { [api_op("check_noe", ApiCheckNoe.entry(), "diagnostics.read"), api_op("repair_noe", ApiRepairNoe.entry(), "servers.manage", "Removed leftovers")] }
+pub fn api_check_ops() -> Vec<ApiOp> { [api_op("check_noe", ApiCheckNoe.entry(), "servers.manage"), api_op("repair_noe", ApiRepairNoe.entry(), "servers.manage", "Removed leftovers")] }
 
 /// Mistakes in the settings of the brain, in words. They come before anything starts, and `noe doctor` repeats them.
 pub fn wrong_settings() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
@@ -26,7 +26,7 @@ pub fn wrong_settings() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     }
     for name in ["NOE_ORIGIN", "NOE_TERRASCALE_URL", "NOE_AGENT37_URL", "NOE_PUSH_URL", "NOE_GITHUB_URL"] {
         let .Some(value) = std.sys.Env.var_non_empty(name) else { continue }
-        if !value.starts_with("http://") && !value.starts_with("https://") { out.push("$name is \"$value\" and has to begin with http:// or https://.") }
+        if !value.starts_with("http://") && !value.starts_with("https://") { out.push("$name has to begin with http:// or https://.") }
         if value.ends_with("/") { out.push("$name ends with a slash. Take it away.") }
     }
     if std.sys.Env.var("NOE_OWNER") is .Some(value) { if !value.trim().is_empty() && !value.contains("@") { out.push("NOE_OWNER is \"$value\" and has to be an email address. This Noe has no owner.") } }
@@ -53,7 +53,8 @@ pub fn World.leftovers(w: World) -> Leftovers needs { std.sys.Clock } {
     w.turns.rows.for_each({ id, t => if !w.threads.has(t.thread) { out.turns.push(id.clone()) } })
     w.asks.rows.for_each({ id, a => if !a.thread.is_empty() && !w.threads.has(a.thread) { out.asks.push(id.clone()) } })
     w.prefs.rows.for_each({ id, _ =>
-        let gone = if id.starts_with("thread-") { !w.threads.has(id[7..id.len()].clone()) } else if id.starts_with("device-") { !w.sessions.has(id[7..id.len()].clone()) } else if id.starts_with("project-") { !w.projects.has(id[8..id.len()].clone()) } else { false }
+        // Device choices can be keyed by a person and browser, independent of any session.
+        let gone = if id.starts_with("thread-") { !w.threads.has(id[7..id.len()].clone()) } else if id.starts_with("project-") { !w.projects.has(id[8..id.len()].clone()) } else { false }
         if gone { out.prefs.push(id.clone()) }
     })
     out
@@ -62,7 +63,7 @@ pub fn World.leftovers(w: World) -> Leftovers needs { std.sys.Clock } {
 pub fn World.checkup(w: World) -> Vec<Finding> needs { std.sys.Clock } {
     let out: Vec<Finding> = []
     if w.setting_problems.is_empty() { out.push(Finding { check: "settings", state: "ok", text: "The settings and their files can be read." }) }
-    for p in w.setting_problems { out.push(Finding { check: "settings", state: "bad", text: p.clone(), hint: "Change it in the settings of the brain and restart it. See docs/deploy.md." }) }
+    for p in w.setting_problems { out.push(Finding { check: "settings", state: "bad", text: p.clone(), hint: "Review the deployment settings with the installation administrator." }) }
     let size = w.items.len() + w.turns.len() + w.threads.len() + w.activity.len() + w.audit.len() + w.deliveries.len()
     out.push(if w.stored { Finding { check: "storage", state: "ok", text: "TerraScale answers. ${w.threads.len()} threads, ${w.turns.len()} turns, ${w.items.len()} entries, $size documents in all." } } else { Finding { check: "storage", state: "bad", text: "TerraScale does not answer. ${w.waiting_writes} changes wait in the journal on this machine.", hint: "Noe goes on and catches up by itself." } })
     let sealed: u64 = 0
@@ -82,6 +83,17 @@ pub fn World.checkup(w: World) -> Vec<Finding> needs { std.sys.Clock } {
         fix: "Removes these ${left.len()} documents."
     } })
     out
+}
+
+pub fn World.checkup_card(w: World, mut h: http.HtmlBuf) needs { std.sys.Clock } {
+    kit.card(mut h, "Storage and cleanup", "Noe checks again before removing expired sign-ins, old links and records left behind by deleted threads and projects.")
+    for finding in w.checkup() {
+        if finding.check == "storage" || finding.check == "leftovers" || (finding.check == "settings" && finding.state == "bad") { kit.say(mut h, "ops-wrap", finding.text) }
+        if !finding.fix.is_empty() {
+            kit.button(mut h, "checks.cleanup", "Clean up", "", .Plain, .Sure { question: "${finding.fix} Continue?", url: "/settings/checks/cleanup" })
+        }
+    }
+    kit.end(mut h)
 }
 
 pub fn World.remove_leftovers(mut w: World) -> u64 needs { Change } {

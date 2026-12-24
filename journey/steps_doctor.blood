@@ -19,6 +19,9 @@ pub fn doctor_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
         if !found.out.contains(part) { fail Fault.Wrong("The check does not say \"$part\": ${found.out}") }
     }
     b.proves("old.cli.config-file")
+    b.open("${w.origin}/settings/checks")?
+    b.see("3 sign-ins")?
+    b.click_and_answer("checks.cleanup", false, .Any)?
 
     b.step("A look changes nothing, a no neither, and --fix repairs without a question")?
     let still = w.noe(["doctor", "--dry-run", "--fix"])?
@@ -29,6 +32,13 @@ pub fn doctor_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     if !fixed.out.contains("Repaired: 3 documents") { fail Fault.Wrong("Nothing was repaired: ${fixed.out}") }
     let clean = w.noe(["doctor", "--json"])?
     if !clean.out.contains("Nothing is left over.") { fail Fault.Wrong("Something is still left: ${clean.out}") }
+    w.stop_brain()?
+    w.write_people([], [(brain.random_hex(32), brain.Session { id: "", user: PERSON, until: at - 86_400_000, seen: at - 2_000_000_000 })])?
+    w.start_brain()?
+    b.enter(w)?
+    b.open("${w.origin}/settings/checks")?
+    b.click_and_answer("checks.cleanup", true, .Text("Nothing is left over."))?
+    if !w.noe(["doctor", "--json"])?.out.contains("Nothing is left over.") { fail Fault.Wrong("Browser cleanup did not reach storage") }
     b.proves("t3.cli.doctor")
 
     b.step("Requests by kind, with their rate and time")?
