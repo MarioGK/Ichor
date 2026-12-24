@@ -6,11 +6,11 @@ pub fn ops_device_steps(mut b: Browser, w: World, second: str) needs { Drive, ht
     defer Browser.stop(move other)
     other.cookie(w.origin, "noe_session", second)?
     b.open("${w.origin}/settings/reading")?
-    b.choose("reading.width", "wide")?
+    b.choose("reading.announce", "all")?
     b.click("reading.modifier")?
     b.click("reading.quietTab")?
     b.open(w.origin)?
-    b.wait_for("this browser keeps its reading options", "((d)=>d.chat==='wide' && d.sendModifier==='yes' && d.quietTab==='yes')(document.documentElement.dataset)")?
+    b.wait_for("this browser keeps its reading options", "((d)=>d.sendModifier==='yes' && d.quietTab==='yes')(document.documentElement.dataset)")?
     b.fill("composer.text", "First line")?
     b.press("Enter")?
     b.write("Second line")?
@@ -20,7 +20,7 @@ pub fn ops_device_steps(mut b: Browser, w: World, second: str) needs { Drive, ht
     let choices = "['delete','archive','unpin'].map(k=>document.querySelector('[data-c=\"list-ask.'+k+'\"]').checked).join()"
     b.wait_for("saved confirmations on the original device", "$choices === 'false,true,true'")?
     other.open("${w.origin}/settings/list")?
-    other.wait_for("another device starts with the defaults", "$choices === 'true,false,false' && !document.documentElement.dataset.chat && !document.documentElement.dataset.sendModifier && !document.documentElement.dataset.quietTab")?
+    other.wait_for("another device starts with the defaults", "$choices === 'true,false,false' && !document.documentElement.dataset.sendModifier && !document.documentElement.dataset.quietTab")?
     b.open("${w.origin}/settings")?
     b.fill("settings.hour", "10")?
     b.click_for("settings.save", .Text("Settings saved."))?
@@ -30,8 +30,11 @@ pub fn ops_device_steps(mut b: Browser, w: World, second: str) needs { Drive, ht
     b.click_and_answer("settings.restore", true, .Gone("Restore defaults"))?
     b.proves("t3.settings.device-settings")
     b.step("Recover older browser drafts, layout and theme once while keeping current work and excluding session data")?
+    other.open("${w.origin}/settings/look")?
+    other.click_for("look.own", .Any)?
+    other.choose("look.width", "Full")?
+    other.wait_for("only this browser is as wide as the window", "document.documentElement.dataset.width === 'full'")?
     other.open("${w.origin}/settings/reading")?
-    other.choose("reading.width", "full")?
     let file = "${w.folder}/browser-export.json"
     let data = """
         {"localStorage":{"t3code:composer-drafts:v1":{"state":{"draftsByThreadKey":{"first":{"prompt":"Unsent harbor update"}}}},"t3code:theme-appearance-mode":"light","chat_thread_sidebar_width":"319","t3.backgroundActivity.clientId":"old-browser"},"sessionStorage":{"noe-draft:/":"Kept for later"}}
@@ -39,14 +42,16 @@ pub fn ops_device_steps(mut b: Browser, w: World, second: str) needs { Drive, ht
     std.sys.write_text(file, data) catch { _ => fail Fault.Wrong("Cannot save device data") }
     other.attach("legacy.device", [file], .Some(true))?
     other.see("2 recovered drafts.")?
-    other.wait_for("existing width plus the recovered theme and layout, without the old identity", "document.documentElement.dataset.chat==='full' && getComputedStyle(document.documentElement).colorScheme==='light' && document.documentElement.style.getPropertyValue('--side')==='319px' && !localStorage.getItem('t3.backgroundActivity.clientId')")?
+    other.wait_for("existing width plus the recovered theme and layout, without the old identity", "document.documentElement.dataset.width==='full' && getComputedStyle(document.documentElement).colorScheme==='light' && document.documentElement.style.getPropertyValue('--side')==='319px' && !localStorage.getItem('t3.backgroundActivity.clientId')")?
     other.pick("legacy.use", "Unsent harbor update", .Text("What should happen?"))?
     if other.value("composer.text")? != "Unsent harbor update" { fail Fault.Wrong("Recovered draft was changed") }
     other.open("${w.origin}/settings/reading")?
     other.pick("legacy.use", "Kept for later", .Text("Keep or discard the current new thread draft first."))?
     other.click_and_answer("legacy.remove", true, .Text("1 recovered draft."))?
-    other.choose("reading.appearance", "")?
     other.click_for("legacy.device", .Text("Already imported"))?
+    other.open("${w.origin}/settings/look")?
+    other.choose("look.mode", "Dark")?
+    other.wait_for("the page is black again", "getComputedStyle(document.documentElement).colorScheme === 'dark'")?
     other.open(w.origin)?
     if other.value("composer.text")? != "Unsent harbor update" { fail Fault.Wrong("A repeated import replaced the current draft") }
     other.wait_for("the user's later appearance choice stayed", "getComputedStyle(document.documentElement).colorScheme==='dark'")?

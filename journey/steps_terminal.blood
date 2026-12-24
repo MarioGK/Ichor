@@ -603,6 +603,7 @@ priv fn look_of_terminals(mut b: Browser, w: World) needs { Drive } fails { Faul
     shell_run(mut b, "echo \"columns $$(tput cols)\"")?
     b.wait_for("fewer columns for the program", "$SHELL_LINES.some(l => /^columns \\d+$$/.test(l) && Number(l.slice(8)) < 45)")?
     b.proves("t3.terminal.font")
+    b.proves("t3.appearance.font-terminal")
 
     b.step("The shell of a server")?
     open_settings(mut b, "terminal", "/settings/terminal")?

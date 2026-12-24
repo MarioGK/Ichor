@@ -272,22 +272,23 @@ priv fn ops_settings_steps(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.wait_for("marked time zone field", "document.activeElement?.dataset.c==='settings.zone' && document.activeElement.closest('.ops-mark')")?
     b.press("Control+k")?
     b.fill("palette.search", "typeface")?
-    b.pick("palette.setting", "Font of the composer", .Page("/settings/reading?setting=reading.font"))?
-    b.wait_for("marked composer font", "document.activeElement?.dataset.c==='reading.font' && document.activeElement.closest('.ops-mark')")?
+    b.pick("palette.setting", "Font of the composer", .Page("/settings/look?setting=look.font.prompt"))?
+    b.wait_for("marked composer font", "document.activeElement?.dataset.c==='look.font.prompt' && document.activeElement.closest('.ops-mark')")?
     b.proves("t3.settings.search")
     b.step("Reset one browser preference, cancel restoring the rest and then confirm it")?
-    b.fill("reading.font", "Georgia")?
-    b.press("Tab")?
-    b.choose("reading.width", "wide")?
+    b.open("${w.origin}/settings/reading")?
+    b.choose("reading.announce", "all")?
+    b.click("reading.title")?
     b.wait_for("two changes", "document.querySelectorAll('[data-c=\"settings.reset\"]:not([hidden])').length===2")?
-    b.pick("settings.reset", "Font of the composer", .Any)?
-    if !b.value("reading.font")?.is_empty() || b.value("reading.width")? != "wide" { fail Fault.Wrong("A single reset changed the wrong field") }
+    b.pick("settings.reset", "What a screen reader hears", .Any)?
+    let titled = "String(document.querySelector('[data-c=\"reading.title\"]').checked)"
+    if !b.value("reading.announce")?.is_empty() || b.read(titled)? != "true" { fail Fault.Wrong("A single reset changed the wrong field") }
     b.click_and_answer("settings.restore", false, .Any)?
-    if !b.asked.any({ text => text.contains("Restore defaults") && text.contains("Width of the chat") && !text.contains("Font of the composer") }) { fail Fault.Wrong("The reset dialog did not name only changed fields") }
-    if b.value("reading.width")? != "wide" { fail Fault.Wrong("Cancelled reset changed the width") }
+    if !b.asked.any({ text => text.contains("Restore defaults") && text.contains("Status in the title of the window") && !text.contains("What a screen reader hears") }) { fail Fault.Wrong("The reset dialog did not name only changed fields") }
+    if b.read(titled)? != "true" { fail Fault.Wrong("Cancelled reset changed the title") }
     b.click_and_answer("settings.restore", true, .Gone("Restore defaults"))?
     b.open("${w.origin}/settings/reading")?
-    b.wait_for("browser back to its normal layout", "!document.documentElement.dataset.chat && !document.documentElement.style.getPropertyValue('--prompt-font')")?
+    b.wait_for("browser back to its normal reading", "!document.querySelector('[data-c=\"reading.title\"]').checked && document.querySelector('[data-c=\"reading.announce\"]').value === ''")?
     b.open("${w.origin}/settings")?
     b.fill("settings.hour", "14")?
     b.click_for("settings.save", .Text("Settings saved."))?

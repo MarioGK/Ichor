@@ -77,25 +77,37 @@ async function choose(name, value, usual) {
   try { apply(await ask(to, usual ? { name, usual: 'yes' } : { name, value })) }
   catch { say('This could not be saved. Try again in a moment.') }
 }
-let later
+// The name of this browser. It says nothing about the person and only leads to choices of the look.
+function nameBrowser() {
+  if (/noe_device=/.test(document.cookie)) return
+  const name = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('')
+  document.cookie = `noe_device=${name}; path=/; max-age=34560000; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}`
+}
+// A choice that holds only in this browser.
+async function here(name, value) {
+  nameBrowser()
+  await ask('own', { value: 'on' })
+  apply(await ask('set', { name, value }))
+}
+// Each choice waits a moment for the next step, so that arrow keys in a list or on a slider do not try everything between.
+const waits = new Map()
+function soon(el, time) {
+  const name = el.dataset.look
+  clearTimeout(waits.get(name))
+  waits.set(name, setTimeout(choose, time, name, valueOf(el)))
+}
 addEventListener('input', e => {
   if (!e.target.matches?.('input:is([type=range], [type=text])[data-look]')) return
   tell(e.target)
-  clearTimeout(later)
-  later = setTimeout(choose, e.target.type === 'text' ? 350 : 120, e.target.dataset.look, e.target.value)
+  soon(e.target, e.target.type === 'text' ? 350 : 120)
 })
 addEventListener('change', async e => {
   const el = e.target
   if (el.matches?.('[data-look]')) {
     tell(el)
-    clearTimeout(later)
-    choose(el.dataset.look, valueOf(el))
+    soon(el, el.tagName === 'SELECT' ? 250 : 0)
   } else if (el.matches?.('[data-look-own]')) {
-    // The name of this browser. It says nothing about the person and only leads to choices of the look.
-    if (el.checked && !/noe_device=/.test(document.cookie)) {
-      const name = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('')
-      document.cookie = `noe_device=${name}; path=/; max-age=34560000; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}`
-    }
+    if (el.checked) nameBrowser()
     apply(await ask('own', { value: valueOf(el) }))
     noe.visit(location.href)
   }
@@ -121,7 +133,9 @@ function nextMode() {
 }
 const useTheme = (id, mode = '') => ask(`theme/${id}/use?from=palette&mode=${mode}`).then(look => {
   apply(look)
-  if (location.pathname === '/settings/look') noe.visit(location.href)
+  // Drawing the page again would shut the palette, so the cards wait for that.
+  if (byId('palette')?.matches(':popover-open')) fresh = true
+  else if (location.pathname === '/settings/look') noe.visit(location.href)
 })
 document.addEventListener('click', e => {
   const circle = e.target.closest?.('[data-theme-use]')
@@ -463,7 +477,7 @@ function ready() {
 for (const name of ['input', 'change', 'toggle']) document.addEventListener(name, e => { if (e.target.closest?.('#theme-import, #theme-find')) ready() }, true)
 // The cards are drawn again when the dialog closes, so that it stays open with what it says.
 document.addEventListener('toggle', e => {
-  if (e.newState !== 'closed' || !/^theme-(import|find)$/.test(e.target.id) || !fresh) return
+  if (e.newState !== 'closed' || !/^(theme-(import|find)|palette)$/.test(e.target.id) || !fresh) return
   fresh = false
   if (location.pathname === '/settings/look') noe.visit(location.href)
 }, true)
@@ -545,5 +559,5 @@ async function update(source, version) {
   } catch (error) { say(error.message) }
 }
 noe.theme = { edit, read: () => readThemes(), update }
-noe.look = { apply, refresh, choose, ask }
+noe.look = { apply, refresh, choose, ask, here }
 }

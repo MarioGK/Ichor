@@ -15,13 +15,9 @@ pub fn World.ops_settings_found(w: World, mut found: Vec<PaletteRow>, q: Req) {
         ("General", "Continue interrupted turns", "/preferences", "scope.machine", "restart server override reiniciar servidor"),
         ("General", "Time zone", "", "settings.zone", "timezone clock local fuso horário"),
         ("General", "Tidy hour", "", "settings.hour", "memory schedule hora limpeza memória"),
-        ("Reading", "Width of the chat", "/reading", "reading.width", "appearance layout largura conversa"),
-        ("Reading", "Font of the composer", "/reading", "reading.font", "appearance typeface fonte"),
-        ("Reading", "Letters of the composer", "/reading", "reading.size", "font size pixels tamanho"),
         ("Reading", "Screen reader", "/reading", "reading.announce", "accessibility announce leitor de tela"),
         ("Reading", "Status in window title", "/reading", "reading.title", "tab título janela"),
         ("Reading", "Send with Ctrl or Command + Enter", "/reading", "reading.modifier", "keyboard shortcut newline enviar atalho"),
-        ("Reading", "Hide private details", "/reading", "reading.broadcast", "privacy sharing stream blur ocultar dados"),
         ("Notifications", "Be quiet at night", "/notifications", "notify.quiet", "silence mute do not disturb silencioso"),
         ("Side list", "Ask before deleting a thread", "/list", "list-ask.delete", "confirmation excluir conversa"),
         ("Side list", "Ask before archiving", "/list", "list-ask.archive", "confirmation arquivar"),
@@ -46,5 +42,20 @@ pub fn World.ops_settings_found(w: World, mut found: Vec<PaletteRow>, q: Req) {
         let path = url[1..].clone().split("/")
         if !q.can(w.rule_at(false, path).right) { continue }
         found.push(PaletteRow { control: "palette.setting", name: item.1.clone(), sign: "gear/slate", note: item.0.clone(), keywords: "${item.0} ${item.4}", url: "$url?setting=${item.3}", under: "In Settings" })
+    }
+    // Every choice of the look and of Labs finds itself, see `look.blood`.
+    for c in look_choices() {
+        if c.part.is_empty() { continue }
+        let page = if c.part == "Language" { "language" } else { "look" }
+        found.push(PaletteRow { control: "palette.setting", name: c.label.clone(), sign: "sun/pink", note: if c.part == "Language" { "Language" } else { "Appearance" }, keywords: "appearance ${c.part} ${c.hint} ${look_words(c.name)}", url: "/settings/$page?setting=${c.name}", under: "In Settings" })
+    }
+    if q.can("diagnostics.read") { for c in lab_choices() { found.push(PaletteRow { control: "palette.setting", name: c.label.clone(), sign: "flask/violet", note: "Labs", keywords: c.hint.clone(), url: "/settings/labs?setting=${c.name}", under: "In Settings" }) } }
+}
+
+/// More words that find a choice of the look.
+priv fn look_words(name: str) -> str {
+    match name {
+        "look.width" => "layout largura conversa chat", "look.font.prompt" => "typeface fonte composer", "look.size.prompt" => "letters pixels tamanho", "look.private" => "private details sharing stream blur ocultar dados", "look.mode" => "theme dark light tema escuro claro"
+        "look.font.text" | "look.font.code" | "terminal.font" => "typeface fonte", "look.language" => "idioma sprache langue", "look.clock" => "timezone hora 24", "look.motion" => "animation reduce", _ => ""
     }
 }

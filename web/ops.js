@@ -194,7 +194,7 @@ noe.onMain((root, ending) => {
   if (target) requestAnimationFrame(() => {
     const field = root.querySelector(`[data-c="${CSS.escape(target)}"]`)
     if (!field?.isConnected) return
-    const row = field.closest('label') || field
+    const row = field.closest('label, .look-row') || field
     row.classList.add('ops-mark')
     row.scrollIntoView({block: 'center'})
     field.focus({preventScroll: true})
@@ -202,8 +202,7 @@ noe.onMain((root, ending) => {
   // Use each form's normal saving path, including the local-only Reading page.
   const defaults = new Map([
     ['settings.hour', '3'], ['settings.zone', 'UTC'], ['settings.model', ''],
-    ['reading.width', ''], ['reading.appearance', ''], ['reading.font', ''], ['reading.size', ''], ['reading.announce', ''],
-    ['reading.broadcast', false], ['reading.title', false], ['reading.modifier', false], ['reading.quietTab', false],
+    ['reading.announce', ''], ['reading.title', false], ['reading.modifier', false], ['reading.quietTab', false],
     ['list-ask.delete', true], ['list-ask.unpin', false], ['list-ask.archive', false],
     ['list-groups.tint', false], ['list-tags.on', false], ['list-tags.tags', ''],
     ['thread-settings.enter', 'wait'], ['thread-settings.days', '7'], ['thread-settings.mode', ''],

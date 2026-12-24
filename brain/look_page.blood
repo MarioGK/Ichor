@@ -75,6 +75,9 @@ priv fn World.look_page(w: World, q: Req) -> Page {
     kit.open(mut h, "input", attrs)
     kit.elem(mut h, "small", [], "On: what you change here holds only in this browser. Off: it holds wherever you sign in, and this browser forgets its own choices.")
     kit.close(mut h, "label")
+    kit.div(mut h, "line")
+    kit.button(mut h, "look.all-usual", "Everything back to the usual", "undo", .Ghost, .Sure { url: "/settings/look/usual", question: "Take back every choice on this page? Your themes stay." })
+    kit.end(mut h)
     kit.end(mut h)
     w.theme_cards(mut h, q)
     for part in ["Colors", "Text", "Threads", "Window", "Privacy"] {
@@ -332,6 +335,12 @@ pub fn World.look_acts(mut w: World, q: Req) -> Option<Reply> needs { Change } {
             .Some(.Data(std.json.encode(ThemeDone { id: if is_own_theme(id) { "" } else { id } })))
         }
         "import" => .Some(.Data(std.json.encode(w.theme_import(q))))
+        "usual" => {
+            let of = w.look_owner(q)
+            for c in look_choices() { if c.part != "Language" { w.set_pref(if c.of == "person" { .Person(q.user.clone()) } else { of.clone() }, c.name, "") } }
+            w.look_changed(q.user)
+            .Some(.Go("/settings/look"))
+        }
         "arrange" => {
             let of = w.look_owner(q)
             for name in ["look.menu.off", "look.menu.order"] { w.set_pref(of, name, "") }

@@ -69,11 +69,8 @@
         if (!confirm(`Import ${texts.size} drafts and missing display preferences once on this browser?`)) return
         if (localStorage.getItem(key) != null) return show()
         if (layout && localStorage.getItem('noe-side-width') == null) localStorage.setItem('noe-side-width', JSON.stringify({width, hidden:false}))
-        const reading = decode(localStorage.getItem('noe.reading')) ?? {}
-        if (appearance && typeof reading === 'object' && reading.appearance == null) {
-          reading.appearance = theme === 'dark' ? '' : theme
-          localStorage.setItem('noe.reading', JSON.stringify(reading))
-        }
+        // The mode of the older browser is for this browser only, and a choice that is already here stays.
+        if (appearance && !document.documentElement.dataset.mode) await noe.look.here('look.mode', theme || 'dark')
         localStorage.setItem(key, JSON.stringify([...texts]))
         location.reload()
       } catch { status('Choose a browser storage JSON export up to 2 MiB and check the available space on this device.') }

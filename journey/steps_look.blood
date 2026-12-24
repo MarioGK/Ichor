@@ -438,7 +438,7 @@ priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.fill("palette.search", "rooms")?
     b.see("Rooms", "#matches")?
     b.press("Escape")?
-    b.drag_to(("arrange.menu", "Threads"), ("arrange.menu", "Bots"), 0.2)?
+    b.drag_to((".arrange li", "Threads"), (".arrange li", "Bots"), 0.2)?
     b.wait_for("Threads come before Bots", "document.querySelector('.side [data-entry=threads]').getBoundingClientRect().top < document.querySelector('.side [data-entry=bots]').getBoundingClientRect().top")?
     b.pick("arrange.down", "Bots", .Any)?
     b.pick("arrange.up", "Bots", .Any)?
@@ -447,6 +447,13 @@ priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.wait_for("Rooms are back", "document.querySelector('.side [data-entry=rooms]').checkVisibility()")?
     b.click_for("arrange.rows", .Page("/settings/list"))?
     b.proves("t3.appearance.navigation-entries")
+
+    b.step("Everything back to the usual")?
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.width", "Wide")?
+    mark_is(mut b, "data-width", "wide")?
+    b.click_and_answer("look.all-usual", true, .Any)?
+    mark_is(mut b, "data-width", "")?
 
     b.step("Labs, with everything off until somebody wants it")?
     open_settings(mut b, "labs", "/settings/labs")?
@@ -696,9 +703,9 @@ priv fn look_language_steps(mut b: Browser, w: World) needs { Drive } fails { Fa
         b.shot("language-${l.0}")?
     }
     b.languages("sv-SE,sv")?
-    b.choose("look.language", "system")?
+    b.set_time("look.language", "system")?
     b.wait_for("the language of the device", "document.documentElement?.lang === 'sv'")?
-    b.choose("look.language", "English")?
+    b.set_time("look.language", "en")?
     b.wait_for("English again", "document.documentElement?.lang === 'en'")?
     b.proves("t3.language.interface")
 
@@ -722,20 +729,26 @@ priv fn look_language_steps(mut b: Browser, w: World) needs { Drive } fails { Fa
     b.proves("t3.appearance.time-format")
     b.choose("look.clock", "As usual in the language")?
     b.choose("look.region", "As usual in the language")?
-    b.choose("look.language", "Русский")?
+    b.set_time("look.language", "ru")?
     b.see(words.say(brain.Voice { language: "ru" }, "1 thread"), "#main")?
     b.see(words.say(brain.Voice { language: "ru" }, "3 threads"), "#main")?
     if words.say(brain.Voice { language: "ru" }, "3 threads").replace("3", "1") == words.say(brain.Voice { language: "ru" }, "1 thread") { fail Fault.Wrong("one thread and three threads have the same word in Russian") }
-    b.choose("look.language", "English")?
+    b.set_time("look.language", "en")?
     b.wait_for("English again", "document.documentElement?.lang === 'en'")?
     b.proves("t3.language.formats")
+}
+
+/// The composer remembers the last model, so it is only chosen when it is another one.
+priv fn take_model(mut b: Browser, model: str) needs { Drive } fails { Fault } {
+    b.wait_for("the model is offered", "[...document.querySelector('[data-c=\"composer.model\"]').options].some(o => o.value === '$model')")?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
 }
 
 priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A model changes the look when a person asks for it")?
     let model = "claude/${w.model(.Claude)?}"
     b.open("${w.origin}/")?
-    b.choose("composer.model", model)?
+    take_model(mut b, model)?
     b.fill("composer.text", "Give Noe itself a new look. First call the tool read_look. Then call the tool set_look once with file set to this JSON and mode set to dark: {\"name\":\"Lagoon\",\"dark\":{\"page\":\"#002b36\",\"accent\":\"#2aa198\"}}. Then answer with the word done.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.patience_ms = 180_000
@@ -749,14 +762,14 @@ priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
 
     b.step("The effort of the model as bars")?
     b.open("${w.origin}/")?
-    b.choose("composer.model", model)?
-    b.choose("composer.effort", "High")?
+    take_model(mut b, model)?
+    if b.value("composer.effort")? != "high" { b.choose("composer.effort", "High")? }
     b.wait_for("a word usually", "document.querySelector('[data-c=\"composer.effort\"]').innerText.includes('High')")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.effort", "As bars")?
     b.open("${w.origin}/")?
-    b.choose("composer.model", model)?
-    b.choose("composer.effort", "High")?
+    take_model(mut b, model)?
+    if b.value("composer.effort")? != "high" { b.choose("composer.effort", "High")? }
     b.wait_for("as many bars as the effort has steps", "(m => m.querySelectorAll('rect').length === [...document.querySelectorAll('#effort-picker [data-c=\"picker.effort\"]')].filter(b=>!['none','ultra','persistent','max'].includes(b.value)).length && m.querySelector('rect[opacity=\"1\"]') && !m.innerText.includes('High'))(document.querySelector('[data-c=\"composer.effort\"]'))")?
     b.look("look-effort")?
     b.open("${w.origin}/settings/look")?
@@ -792,7 +805,8 @@ priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     w.start_brain()?
     b.open("${w.origin}/t/${threads[0].0}")?
     b.see("Four meters.", "#turns")?
-    b.wait_for("everything is there while it is off", "document.querySelector('#turns').textContent.includes('secretly four meters')")?
+    b.wait_for("nothing has expired while it is off", "!document.querySelector('#turns .expired')")?
+    if !w.documents("items")?.any({ d => d.contains("secretly four meters") && d.contains(threads[0].0) }) { fail Fault.Wrong("the output of an old call is gone although the switch is off") }
     b.open("${w.origin}/settings/labs")?
     lab_is(mut b, "labs.tidy", true)?
     // It looks again after a start, or an hour later.
@@ -804,11 +818,18 @@ priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fau
         b.open("${w.origin}/t/$id")?
         b.see("Four meters.", "#turns")?
         b.see("How high is the tide?", "#turns")?
-        b.wait_for("a failure stays", "document.querySelector('#turns').textContent.includes('no such file')")?
-        if gone {
-            b.see("output expired", "#turns")?
-            b.wait_for("the call and the thought are gone", "!document.querySelector('#turns').textContent.includes('secretly') && !document.querySelector('#turns').textContent.includes('The table of the harbour')")?
-        } else { b.wait_for("this one rests too short", "document.querySelector('#turns').textContent.includes('secretly four meters')")? }
+        // What the database keeps, because the page loads outputs only when somebody opens them.
+        let end = ticks() + 20_000
+        loop {
+            let kept = w.documents("items")?.filter { d => d.contains(id) }
+            if !kept.any({ d => d.contains("no such file") }) { fail Fault.Wrong("the failed call of ${threads[at].1} is gone") }
+            let left = kept.any({ d => d.contains("secretly four meters") }) || kept.any({ d => d.contains("The table of the harbour knows.") })
+            if left != gone { break }
+            if ticks() > end { fail Fault.Wrong("${threads[at].1}: the old call is ${if left { "still there" } else { "gone too early" }}") }
+            let _ = b.words_of("new Promise(r => setTimeout(r, 300, ''))")?
+        }
+        if gone { b.wait_for("the row says so", "document.querySelector('#turns .expired')?.textContent.includes('output expired')")? }
+        else { b.wait_for("no row says so", "!document.querySelector('#turns .expired')")? }
     }
     b.proves("t3.labs.delete-old-tool-calls")
     b.proves("t3.threads.storage.tool-calls")
@@ -863,7 +884,7 @@ priv fn look_side_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
 
     b.step("What a row shows, by dragging")?
     open_settings(mut b, "side-list", "/settings/list")?
-    b.drag_to(("row.item", "Project"), ("row.item", "Title"), 0.2)?
+    b.drag_to(("#row-editor .row-token", "Project"), ("#row-editor .row-token", "Title"), 0.5)?
     b.wait_for("the project stands on the line of the title", "document.querySelector('[data-line=middle] [data-item=projectName]')")?
     b.wait_for("and in the menu", "[...document.querySelectorAll('#side .side-thread small, #side .row small')].some(e => e.textContent === 'Lighthouse' && e.checkVisibility())")?
     b.look("side-row")?
@@ -905,12 +926,15 @@ priv fn send_theme(w: World, page: str, how: str) -> str needs { Drive } fails {
 
 priv fn look_people_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A theme for everybody in the workspace follows its changes on the pages of others")?
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", "look@example.com")?
+    b.click_for("settings.add", .Text("look@example.com"))?
     b.open("about:blank")?
     w.stop_brain()?
     let at = brain.now()
     let (guest, phone) = (brain.random_hex(24), brain.random_hex(24))
     // The same person with another browser, and somebody else.
-    w.write_people([brain.User { id: "us_look", email: "look@example.com", name: "Lina", owner: true, since: at }], [
+    w.write_people([brain.User { id: "us_look", email: "look@example.com", name: "Lina", since: at }], [
         (guest.clone(), brain.Session { id: "", user: "us_look", until: at + 86_400_000 }), (phone.clone(), brain.Session { id: "", user: PERSON, until: at + 86_400_000 }),
     ])?
     w.start_brain()?
