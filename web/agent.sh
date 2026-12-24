@@ -579,7 +579,7 @@ fi
 if [[ -n $program ]]; then
     # A local installation image already includes the program.
     version=${version:-local}
-    [[ $version == local || $version =~ ^[a-f0-9]{64}$ ]] || exit 1
+    [[ $version == local || $version =~ ^[a-f0-9]{64}$ ]] || { say 'The version has to be a commit of Ichor with 64 letters and digits.'; exit 1; }
     install -m 700 "$program" "$root/$version.new"
     mv "$root/$version.new" "$root/$version"
 else
