@@ -81,8 +81,11 @@ pub fn World.ops_updates(w: World) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     if !w.origin.contains("'") && !w.origin.contains("\n") {
         kit.card(mut h, "Install a Linux agent", "Only for a new machine. Create a server token under Servers, run this line on the machine and paste the token at the hidden prompt.")
-        let pin = if ops_commit(w.version) { " --version ${w.version}" } else { "" }
-        kit.elem(mut h, "code", [("class", "ops-wrap")], "(set -e; script=$$(mktemp); trap 'rm -f -- \"$$script\"' EXIT; curl -qfsSL --proto '=https' https://raw.githubusercontent.com/MarioGK/Noe/main/install/agent.sh -o \"$$script\"; read -rsp 'Server token: ' token; printf '%s\\n' \"$$token\" | bash \"$$script\" --brain '${w.origin}'$pin)")
+        let pin = if ops_commit(w.version) { "download/agent-${w.version}" } else { "latest/download" }
+        let source = "https://github.com/MarioGK/Noe/releases/$pin/agent.sh"
+        kit.elem(mut h, "code", [("class", "ops-wrap"), ("id", "install-line")], "(set -e; script=$$(mktemp); trap 'rm -f -- \"$$script\"' EXIT; args=(); if [[ -n $${NOE_AGENT_BUNDLE:-} ]]; then cp \"$$NOE_AGENT_BUNDLE/agent.sh\" \"$$script\"; args=(--offline --binary \"$$NOE_AGENT_BUNDLE/noe-agent\"); else curl -qfsSL --proto '=https' $source -o \"$$script\"; fi; read -rsp 'Server token: ' token; printf '%s\\n' \"$$token\" | NOE_AGENT_VERSION=\"$${NOE_AGENT_VERSION:-${if ops_commit(w.version) { w.version.clone() } else { "" }}}\" bash \"$$script\" \"$${args[@]}\" --brain '${w.origin}')")
+        kit.say(mut h, "hint", "Run in Bash. NOE_AGENT_VERSION pins a release. For offline provisioning, set it and point NOE_AGENT_BUNDLE at a trusted folder with install/agent.sh saved as agent.sh and the matching noe-agent binary. HTTPS also needs Caddy installed in the agent folder.")
+        kit.button(mut h, "updates.copy-install", "Copy install command", "", .Plain, .Here("noe.copyInstall()"))
         kit.end(mut h)
     }
     h.raw("</div></div>")

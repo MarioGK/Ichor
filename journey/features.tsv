@@ -246,17 +246,17 @@ old.notify.tab-alert	open	Notification while a tab is open	A new request shows a
 old.ops.auto-refresh	proven	Pages load a new version by themselves	Open tabs notice a new version within 60 seconds and reload without losing a draft.
 old.ops.backup	proven	Backup with check	noe backup create, list, verify: a consistent copy with hashes. The buttons in the web answered 503.
 old.ops.doctor	proven	Check the whole installation	noe doctor and /api/doctor check settings, storage, vault, certificates, GitHub, providers, sandboxes and more, with a hint for each; --strict and --json.
-old.ops.ledger	open	Effects with unknown result	After a crash an action with unknown result is not repeated; it is checked, or a person decides.
+old.ops.ledger	proven	Effects with unknown result	After a crash an action with unknown result is not repeated; it is checked, or a person decides.
 old.ops.logs	proven	Warnings and errors of the server	Settings, Logs lists them with details for the administrator; kept 14 days or 20 MB.
 old.ops.logs-api	proven	Read logs over HTTP	GET /api/diagnostics/logs?all=true.
 old.ops.mesh	dead	Several nodes share the state	Nodes copy data to each other, threads move between them and one node decides.
 old.ops.onboarding	proven	List of what is left to set up	Six checks with state and a link to each place, and progress.
 old.ops.orca-plugin	open	Page for servers and quota in Orca	A plugin for the program Orca shows load and quota and starts threads on the server with most room.
 old.ops.recoverability	proven	Page with recovery checks	Tiles for database, vault, chat provider, mesh, Agent 37, GitHub and uncertain effects.
-old.ops.restart-turns	open	Turns go on after a restart	Running turns continue after a planned or sudden restart of the server, up to 8 crashes; a tool with effects is never repeated.
-old.ops.restart-worker	open	Turns go on when a worker dies	The turn continues on another server or after the worker is back.
+old.ops.restart-turns	proven	Turns go on after a restart	Running turns continue after a planned or sudden restart of the server, up to 8 crashes; a tool with effects is never repeated.
+old.ops.restart-worker	proven	Turns go on when a worker dies	The turn continues on another server or after the worker is back.
 old.ops.restore	proven	Restore and rehearse a restore	noe restore into an empty folder in quarantine; noe drill tries it without effects.
-old.ops.stuck-work	open	Lost work starts again by itself	At the start and every 30 seconds Noe looks for messages whose turn never started and reports nobody read, and starts them.
+old.ops.stuck-work	proven	Lost work starts again by itself	At the start and every 30 seconds Noe looks for messages whose turn never started and reports nobody read, and starts them.
 old.ops.two-listeners	proven	Separate door for webhooks	Webhooks and shared pages have their own port, the rest only the private one.
 old.ops.vpn	open	NetBird network for nodes	Lists peers of NetBird and makes keys for sandboxes.
 old.policy.auto-merge	dead	Merge pull requests with evidence	Checks, QA and review give evidence for one commit; when all pass Noe merges, one at a time per branch.
@@ -510,7 +510,7 @@ t3.attach.thumbnails	open	Picture shelf with preview	Pictures show as thumbnails
 t3.attach.video	open	Videos as attachments	A video attachment shows its first frame and plays in the preview. The agent gets the path; Antigravity gets supported videos directly.
 t3.backup.copy	proven	Copy of all data	By hand: stop the server and copy ~/.t3/userdata. No whole export exists.
 t3.backup.import-old	open	Take over data of an older version	At the first start threads, messages, attachments and settings of the older version are copied, with progress in a toast; the old database stays.
-t3.backup.local-storage-merge	open	Drafts and layout move to new app	Drafts, layout and theme of an older desktop app are taken over once.
+t3.backup.local-storage-merge	proven	Drafts and layout move to new app	Drafts, layout and theme of an older desktop app are taken over once.
 t3.branches.create	open	Create a branch	Typing a new name in the list offers to create it and switch to it.
 t3.branches.moved-notice	open	Notice when the branch changed	When the branch of a thread changed outside, a notice says from which to which.
 t3.branches.show	open	Branch of the thread	The current branch is shown at the thread and can be copied; a removed checkout or detached HEAD is named.
@@ -1468,10 +1468,10 @@ t3.service.background-profile	proven	How much runs in the background	Balanced, P
 t3.service.env	proven	Settings of the service in a file	service.env with KEY=VALUE survives installs and updates; T3CODE_PORT, T3CODE_HOST, proxies, keys.
 t3.service.install	proven	Run in the background	t3 service install makes a user service that starts at boot (Linux, macOS login, Windows task) and starts again by itself; also repairs.
 t3.service.keep-awake	open	Keep the machine awake while agents work	Default on: no sleep while a turn runs or a pull request watch waits for checks; a closed lid still sleeps.
-t3.service.protect	open	Protect the server from lack of memory	t3 service protect previews and applies changes so the kernel ends agents before the server, optionally protects Tailscale and SSH, --undo. Agents run with lower priority.
+t3.service.protect	proven	Protect the server from lack of memory	t3 service protect previews and applies changes so the kernel ends agents before the server, optionally protects Tailscale and SSH, --undo. Agents run with lower priority.
 t3.service.restart	proven	Restart the service	t3 service restart, says what runs before it.
 t3.service.single-owner	proven	One server per data folder	A second server for the same data says so and tells how to connect to the running one or use another folder.
-t3.service.status	open	State and log of the service	t3 service status says installed, running, version and log path and names the problem and its fix: linger-disabled, user-manager-unavailable, service-stopped, restart-pending.
+t3.service.status	proven	State and log of the service	t3 service status says installed, running, version and log path and names the problem and its fix: linger-disabled, user-manager-unavailable, service-stopped, restart-pending.
 t3.service.uninstall	proven	Remove everything	t3 uninstall removes service, launcher and downloads, keeps the data; t3 service uninstall only the service.
 t3.settings.about	proven	About page	Version, organization that manages the app, update, command line, mobile app with QR code, welcome page, privacy policy and licenses in one place.
 t3.settings.base-directory	open	Folder where new projects begin	Add project starts in this folder (default home), and clones go there; option for github.com/owner/repo folders like ghq.
@@ -1493,7 +1493,7 @@ t3.settings.search	proven	Search in settings	A field finds settings by title, se
 t3.settings.sections	proven	Settings pages with groups	General, Appearance, Chat, Diffs, Keybindings, Voice, SnapShots; Agents; Code; Connections; Maintenance, Labs, About, Archive in a sidebar, each with its own address and anchors for single settings. Old addresses lead to the new place.
 t3.settings.settings-file	proven	Settings in one JSON file	Server settings are a JSON file that can be edited by hand; changes apply live, only values other than defaults are written, unknown keys survive a downgrade, an unreadable file is named and does not reset everything.
 t3.settings.usage-direction	open	Show usage as used or left	Show usage consumed, default off: bars and percent of limits show what is used instead of what is left.
-t3.settings.working-section	open	Section for working threads	Switch, default on: running threads are gathered in a Working section of the list.
+t3.settings.working-section	proven	Section for working threads	Switch, default on: running threads are gathered in a Working section of the list.
 t3.skill.expand	open	Insert the text of a skill with :	':name' puts the instructions of a local skill, without its YAML header, into the draft for editing. An unreadable or cut file changes nothing and says so.
 t3.skill.invoke	open	Call a skill with $	$ lists the skills of provider, project and person with scope and description. A pick inserts a chip with a card that shows the description and 'View instructions'.
 t3.skill.slash	open	Skills in the slash menu	Skills show as /skill:name too. A setting takes them out (default on).
@@ -1873,7 +1873,7 @@ t3.update.prepare	open	Download updates ahead	On machines that are always on the
 t3.update.provider-auto	open	Update provider programs alone	Default off: installs a release that is a day old while no agent works or waits, repeats a failure once after a day. Button Update now or Update all. Knows Homebrew, mise, npm, pnpm, Yarn, Bun, Volta and the own updater.
 t3.update.provider-checks	open	Check provider programs for updates	Default on: looks for newer CLIs and model lists; a notice names providers that are behind; dismissed until something changes.
 t3.update.recovery	proven	Recover when the new version fails	If the app cannot start after an update a window offers Update or Copy details; the background service goes back to the old version.
-t3.update.server	open	Update one machine now	Update server with stages Downloading and Installing, result and Retry update; the command to copy when it must be done by hand.
+t3.update.server	proven	Update one machine now	Update server with stages Downloading and Installing, result and Retry update; the command to copy when it must be done by hand.
 t3.update.track	open	Stable or nightly	Update track switches the app and every connected machine; blocked when the database has changes that the other track does not know; review of machines that stayed behind.
 t3.usage.access-consent	open	Ask before reading histories and logins	The first visit asks for which agents T3 may read local files and the sign-in; changeable per account.
 t3.usage.breakdown	open	Break usage down	By model, provider and time with shares; a dialog per model shows price per million, cost and tokens by type and by speed.

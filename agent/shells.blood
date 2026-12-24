@@ -91,7 +91,7 @@ pub fn Crew.shell_works_in(crew: Crew, folder: str) -> bool {
 pub fn Crew.forget_place(crew: Crew, place: wire.Place) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     let name = match place {
         .Scratch { thread } => "scratch/$thread", .Bot { bot, branch } => "bots/$bot/forks/${branch.replace("/", "~")}"
-        .Project { thread, url, .. } => "projects/${url_key(url)}/trees/$thread", _ => ""
+        .Project { thread, url, .. } => "${clone_home(crew.setup, url)?}/trees/$thread", _ => ""
     }
     if !name.is_empty() && crew.shell_works_in("${crew.setup.data}/$name") { fail Refused { text: "A program still runs in a terminal of this folder." } }
     forget(crew.setup, place)?

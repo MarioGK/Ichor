@@ -68,7 +68,7 @@ priv fn project_folder(setup: Setup, thread: str, url: str, base: str, branch: s
     if !base.is_empty() { check_branch(base)? }
     check_url(url)?
     let key = url_key(url)
-    let home = "${setup.data}/projects/$key"
+    let home = "${setup.data}/${clone_home(setup, url, true)?}"
     let repo = "$home/repo.git"
     let path = "$home/trees/$thread"
     if !has(path) {
@@ -198,7 +198,7 @@ pub fn forget(setup: Setup, place: wire.Place) needs { std.sys.Process, std.sys.
             check_branch(branch)?
             check_url(url)?
             let key = url_key(url)
-            let home = "${setup.data}/projects/$key"
+            let home = "${setup.data}/${clone_home(setup, url)?}"
             remove_tree(setup, key, "$home/repo.git", "$home/trees/$thread", branch, "--remotes=origin")?
         }
     }

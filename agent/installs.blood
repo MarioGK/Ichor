@@ -142,6 +142,15 @@ pub fn add_versions(crew: Crew, mut o: wire.Offer) needs { std.sys.Process, std.
     let id = o.provider.name()
     if cli_of(id).is_empty() || o.path.is_empty() { return }
     o.managed = is_managed(crew.setup, o.path)
+    // Some fx releases require a sign-in before their ACP handshake. The
+    // executable still reports its version without opening a session.
+    if id == "fx" && o.version.is_empty() {
+        let cmd = std.sys.command(o.path)
+        cmd.args = ["--version"]
+        cmd.env = .Some(crew.setup.env.clone())
+        cmd.timeout_ns = 4_000_000_000
+        if (try std.sys.Process.run_status(cmd)) is .Ok(out) && out.status is .Code(0) { o.version = bare_version(out.stdout.trim()) }
+    }
     o.newest = bare_version(newest_version(crew, id, false))
     let words = update_words(crew.setup, id, o.path)
     if !words.is_empty() {

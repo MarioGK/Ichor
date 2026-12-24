@@ -64,7 +64,7 @@ priv fn storage_tree(setup: Setup, base: str, tree: wire.StorageTree, mut row: w
     check_id(tree.thread)?
     check_branch(tree.branch)?
     let key = url_key(tree.url)
-    let home = "projects/$key"
+    let home = clone_home(setup, tree.url)?
     let path = "$base/$home/${row.path}"
     let repo = "$base/$home/repo.git"
     if !has(path) { return false }

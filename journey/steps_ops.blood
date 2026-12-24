@@ -84,12 +84,18 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     b.feature("Workspace defaults")
     let defaults = try ops_defaults(mut b, w)
     b.end_feature(move defaults)
+    b.feature("Earlier conversations")
+    let history = try ops_history_steps(mut b, w)
+    b.end_feature(move history)
     b.feature("Worktree retention")
     let trees = try ops_tree_steps(mut b, mut w)
     b.end_feature(move trees)
     b.feature("Background activity")
     let activity = try ops_activity_steps(mut b, w)
     b.end_feature(move activity)
+    b.feature("Clone locations")
+    let locations = try ops_clone_steps(mut b, mut w)
+    b.end_feature(move locations)
     b.feature("User service")
     let service = try ops_service_steps(mut b, mut w)
     b.end_feature(move service)
@@ -98,17 +104,33 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     b.end_feature(move labs)
     b.feature("Device settings and updates")
     b.open(w.origin)?
-    b.step("Change the plan display on this browser and restore its default")?
-    open_settings(mut b, "usage", "/settings/usage")?
-    b.see("What is left of the plans")?
-    b.click_for("usage.direction", .Text("What was used of the plans"))?
-    b.open("${w.origin}/settings/usage")?
-    b.see("Show remaining")?
-    b.click_for("usage.direction", .Text("What is left of the plans"))?
+    let quotas = try ops_quota_steps(mut b, w)
+    b.end_feature(move quotas)
+    b.feature("Release reload")
+    b.open(w.origin)?
     ops_reload(mut b, mut w)?
     b.end_feature(.Ok(()))
     b.feature("Interrupted work")
-    ops_live_steps(mut b, mut w)?
+    let live = try ops_live_steps(mut b, mut w)
+    b.end_feature(move live)
+    b.feature("Sleep during checks")
+    ops_sleep_steps(mut b, mut w)?
+}
+
+priv fn ops_quota_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Change the plan display on this browser and restore its default")?
+    open_settings(mut b, "usage", "/settings/usage")?
+    b.see("What is left of the plans")?
+    let read = "(direction => [...document.querySelectorAll('svg.meter')].filter(m=>m.getAttribute('aria-label').startsWith(direction+' of ')).map(m=>{const amount=Number(m.querySelector('.fill')?.getAttribute('width')||0)/10; return m.parentElement.innerText.toLowerCase().includes(amount+'% '+direction.toLowerCase())?amount:-1}))"
+    let left = b.read("JSON.stringify($read('Left'))")?
+    b.click_for("usage.direction", .Text("What was used of the plans"))?
+    b.open("${w.origin}/settings/usage")?
+    b.see("Show remaining")?
+    let used = b.read("JSON.stringify($read('Used'))")?
+    b.click_for("usage.direction", .Text("What is left of the plans"))?
+    if left == "[]" { fail Fault.Missing("No connected provider reported a plan quota to compare the percentages and bars") }
+    b.wait_for("the numbers and bars agree and add to 100 percent", "$read('Left').length === $used.length && $left.every((v,i)=>v>=0 && v+$used[i]===100 && v===$read('Left')[i])")?
+    b.proves("t3.settings.usage-direction")
 }
 
 priv fn ops_projects(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -601,7 +623,7 @@ priv fn ops_about(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 priv fn ops_reload(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Setup counts the vault entry after it has been added")?
-    b.click_for("settings.about", .Text("Noe on your phone"))?
+    open_settings(mut b, "about", "/settings/about")?
     b.click_for("about.welcome", .Text("3 of 6 ready"))?
     b.wait_for("vault is ready", "[...document.querySelectorAll('.line')].some(r => r.innerText.includes('Vault entry') && r.innerText.includes('Ready'))")?
     b.proves("old.ops.onboarding")

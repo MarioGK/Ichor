@@ -50,6 +50,7 @@
 .terms-keys { display: none; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .terms-keys .btn { padding: 0; min-width: 40px; flex: none; }
 .terms-keys .btn[aria-pressed="true"] { background: var(--active); border-color: var(--accent); }
+.terms-keys[data-ctrl] input { border-color: var(--accent); }
 .terms-keys input { flex: 1 0 110px; }
 @media (pointer: coarse), (max-width: 860px) { .terms-keys { display: flex; } }
 /* In the panel the terminals take the whole height. */

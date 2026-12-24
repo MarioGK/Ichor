@@ -142,6 +142,7 @@ pub enum AgentTask {
     Otlp { signal: str, endpoint: str, probe: bool = false },
     CleanStorage { captures: u64, logs: u64, manual: bool, trees: Vec<StorageTree> = [] },
     ArchiveFiles { id: str, recipient: str },
+    ReadHistory { thread: str, offset: u64 },
     Service { action: str, version: str = "", mirror: str = "" },
     Theme { thread: str, port: u64, fingerprint: str },
     Background { plan: ActivityPlan, active: bool, watching: bool, repos: Vec<str> },

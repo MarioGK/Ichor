@@ -45,7 +45,7 @@ pub fn backup_list(config: Config) -> Backups needs { std.sys.Fs } {
     b
 }
 
-pub fn World.backup_page(w: World) -> Page needs { std.sys.Clock } {
+pub fn World.backup_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")
     kit.end(mut h)
@@ -55,6 +55,7 @@ pub fn World.backup_page(w: World) -> Page needs { std.sys.Clock } {
     h.safe(w.draw_backups())
     kit.end(mut h)
     w.archive_choices(mut h)
+    w.history_choices(mut h, q)
     kit.card(mut h, "Command line", "For automation, issue a one-hour token for backup, restore, rehearsal and installation checks only. Revoke it under Devices.")
     kit.elem(mut h, "p", [("class", "hint ops-wrap")], "Set NOE_ORIGIN and NOE_TOKEN_FILE for noe-brain. Run backup list, backup create, backup verify ID, drill ID, restore ID or doctor --strict --json. Preview removal with doctor --remove-backup ID --dry-run. Use --fix to apply it.")
     kit.div(mut h, "form")
@@ -97,6 +98,7 @@ pub fn World.draw_backups(w: World) -> http.SafeHtml {
 }
 
 pub fn World.backup_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(0) == "settings" && q.at(2) == "history" { return w.import_history(q) }
     if q.at(0) == "settings" && q.at(2) == "files" { return w.archive_action(q.at(3)) }
     if q.at(0) == "settings" && q.at(2) == "upload" {
         if w.backups.job != "receive" || w.backups.receiving || w.backups.session != q.session || w.backups.id != q.at(3) { return .Missing }

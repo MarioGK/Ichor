@@ -52,6 +52,9 @@ pub fn World.background_page(w: World, q: Req) -> Option<Page> needs { std.sys.C
     }
     kit.end(mut h)
     kit.form_open(mut h, "background", "$url/save")
+    kit.input(mut h, "background", kit.field(plan.folder, "folder", "Folder for new clones", "Inside this agent’s projects folder. Leave blank for the default.", "text", "", false))
+    kit.input(mut h, "background", kit.field(plan.ghq, "ghq", "Group new clones by host, owner and repository", "", "", "", false))
+    kit.say(mut h, "hint", "Existing clones stay in place. Local addresses use localhost. Each repository keeps a separate address ID.")
     kit.input(mut h, "background", kit.field("${plan.git}", "git", "Fetch interval in seconds", "0 turns it off. Otherwise 15 to 3600.", "number", "", true))
     kit.input(mut h, "background", kit.field("${plan.providers}", "providers", "Provider checks in minutes", "1 to 60.", "number", "", true))
     for (key, label, value) in [("locked", "Pause when locked", plan.locked), ("low", "Pause on low power", plan.low), ("battery", "Pause on battery", plan.battery), ("awake", "Keep awake during turns and pull request checks", plan.awake), ("checks", "Look for provider updates", plan.checks)] {
@@ -74,8 +77,13 @@ pub fn World.background_act(mut w: World, q: Req) -> Reply needs { Change } {
     let plan = wire.activity_preset(name)
     plan.awake = old.awake
     plan.checks = old.checks
+    plan.folder = old.folder.clone()
+    plan.ghq = old.ghq
     if name == "save" {
         plan.profile = "custom"
+        plan.folder = q.field("folder").trim()
+        plan.ghq = q.field("ghq") == "on"
+        if !wire.clone_folder_ok(plan.folder) { return .Say("Choose a single folder name with letters, numbers, dashes or underscores.") }
         plan.git = std.num.parse_u64(q.field("git")) ?? 3601
         plan.providers = std.num.parse_u64(q.field("providers")) ?? 61
         if (plan.git != 0 && plan.git < 15) || plan.git > 3600 || plan.providers == 0 || plan.providers > 60 { return .Say("Use 0 or 15–3600 seconds for Git and 1–60 minutes for providers.") }
@@ -86,7 +94,10 @@ pub fn World.background_act(mut w: World, q: Req) -> Reply needs { Change } {
         plan.checks = q.field("checks") == "on"
     } else if plan.profile != name { return .Missing }
     w.set_pref(.Host(id.clone()), "activity.plan", std.json.encode(plan))
-    if w.activity_due.contains(id) && w.reachable(id) { w.background_send(id) }
+    if w.activity_due.contains(id) && w.reachable(id) {
+        w.background_send(id)
+        w.activity_due.insert(id.clone(), now() + 1_000)
+    }
     w.touch("updates")
     w.touch("side")
     .Go("/settings/background/$id")

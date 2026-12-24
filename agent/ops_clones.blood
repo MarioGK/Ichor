@@ -1,0 +1,59 @@
+/// Keep layout choices under projects so encrypted file backups include the
+/// address index. Changing a default must never split a repository in two.
+namespace agent
+
+pub fn save_clone_defaults(setup: Setup, plan: wire.ActivityPlan) -> Result<(), Refused> needs { std.sys.Fs } {
+    let file = "${setup.data}/clone-defaults"
+    if !wire.clone_folder_ok(plan.folder) { return .Err(Refused { text: "Invalid project folder" }) }
+    let value = if plan.ghq { "grouped:${plan.folder}" } else { plan.folder.clone() }
+    if (std.sys.Fs.read_text(file) ?? "") != value {
+        std.sys.Fs.write_atomic(file, value) catch { e => return .Err(refused(e)) }
+    }
+    .Ok(())
+}
+
+priv fn clone_group(url: str) -> str {
+    let local = url.starts_with("/") || url.starts_with("file:")
+    let addr = if url.contains("://") { url.split("://")[1].clone() } else if !local { url.replace(":", "/") } else { url.clone() }
+    let bits = addr.split("/")
+    if bits.len() < 2 { return "other" }
+    let names = bits[0].split("@")
+    let site = if local { "localhost" } else { names[names.len()-1].split(":")[0].clone() }
+    let owner = if bits.len() < 3 || (local && (try check_id(bits[bits.len()-2])).is_err()) { "local" } else { bits[bits.len()-2].clone() }
+    let name = bits[bits.len()-1].replace(".git", "")
+    for part in [site.clone(), owner.clone(), name.clone()] { if (try check_id(part)).is_err() { return "other" } }
+    "$site/$owner/$name"
+}
+
+/// Only pin a choice on the first request for a checkout or move. Neither a
+/// storage inspection nor a background fetch should create project folders.
+pub fn clone_home(setup: Setup, url: str, pin: bool = false) -> str needs { std.sys.Fs } fails { Refused } {
+    let key = url_key(url)
+    let base = "${setup.data}/projects"
+    let index = "$base/.layout/$key"
+    let defaults = "${setup.data}/clone-defaults"
+    if has("$base/$key") || (!pin && !has(index)) { return "projects/$key" }
+    let lock = hold(setup, "layout-$key")?
+    defer std.sys.Fs.close_quiet(move lock)
+    let saved = has(index)
+    if (try std.sys.Fs.read_link(base)).is_ok() || (try std.sys.Fs.read_link("$base/.layout")).is_ok() || (try std.sys.Fs.read_link(index)).is_ok() { fail Refused { text: "Linked project layout." } }
+    let value = if !saved && !has(defaults) { "" } else {
+        std.sys.Fs.read_text(if saved { index.clone() } else { defaults.clone() }) catch { _ => fail Refused { text: "Unable to read project layout." } }
+    }
+    let grouped = value.starts_with("grouped:")
+    let folder = if grouped { value[8..].clone() } else { value.clone() }
+    if !wire.clone_folder_ok(folder) { fail Refused { text: "Invalid project layout." } }
+    let root = if folder.is_empty() { "grouped" } else { "folders/$folder" }
+    let path = if grouped { "$root/${clone_group(url)}/$key" } else if value.is_empty() { key.clone() } else { "$root/$key" }
+    let current = base.clone()
+    for part in path.split("/") {
+        if (try std.sys.Fs.read_link(current)).is_ok() { fail Refused { text: "The project folder contains a symbolic link." } }
+        current.push("/$part")
+    }
+    if (try std.sys.Fs.read_link(current)).is_ok() { fail Refused { text: "The project folder contains a symbolic link." } }
+    if !saved {
+        make_folder("$base/.layout")?
+        std.sys.Fs.write_atomic(index, value) catch { e => fail refused(e) }
+    }
+    "projects/$path"
+}

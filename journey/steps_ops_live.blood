@@ -36,7 +36,7 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     let end = ticks() + 12_000
     while (std.sys.Fs.read_text(marker) ?? "") != "x" { if ticks() > end { fail Fault.Wrong("The worker did not start the command") }; nap(100) }
     b.open(address)?
-    let selector = "document.querySelector('#side [data-part=working] [data-thread=\"$id\"]')"
+    let selector = "document.querySelector('#side [data-part=working][data-thread=\"$id\"]')"
     b.wait_for("working by default", selector)?
     b.click_for("side.view", .Text("Working in a section of its own"))?
     b.click_for("side.working", .Sends("/side/set/working/off"))?
@@ -46,6 +46,7 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("side.working", .Sends("/side/set/working/"))?
     b.wait_for("the same thread is working", selector)?
     b.proves("t3.settings.working-section")
+    let sleep_lock = ops_sleep_lock(w)?
     b.open("about:blank")?
     for _ in 0..8 {
         w.restart_brain()?
@@ -56,6 +57,13 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.gone("Stop", "#head")?
     if (std.sys.Fs.read_text(marker) ?? "") != "x" { fail Fault.Wrong("The command ran twice") }
     b.proves("old.ops.restart-turns")
+    if !sleep_lock.is_empty() {
+        let stop_by = ticks() + 5000
+        while ops_sleep_lock(w)? == sleep_lock {
+            if ticks() > stop_by { fail Fault.Wrong("The sleep inhibitor survived the turn") }
+            nap(100)
+        }
+    }
 
     b.step("A worker interrupted during a command resumes the same conversation when it returns")?
     b.fill("composer.text", "Run the command sleep 15. When done, reply with only the word dune. If interrupted before answering, just answer on resumption.")?
@@ -66,4 +74,41 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.see("The model goes on where it stopped.", "#turns")?
     b.wait_for("answer after the worker returned", "[...document.querySelectorAll('#turns .it > .md')].some(e=>e.innerText.trim().toLowerCase().replace(/[^a-z]/g,'')==='dune')")?
     b.proves("old.ops.restart-worker")
+    if !sleep_lock.is_empty() { w.saw_turn_lock = true }
+    b.step("Respect a project restart exclusion even when this worker normally continues")?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "Inland", .Page("/p/pr_"))?
+    let project = b.where()?
+    b.click_for("project.edit", .Text("Use the server setting"))?
+    b.choose("project.resume", "off")?
+    b.click_for("project.save", .Gone("Edit project"))?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    if b.value("composer.model")? != model { fail Fault.Wrong("The project composer changed model") }
+    b.fill("composer.text", "Run sleep 18 in the shell, then say done.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("sleep 18", "item.command")?
+    w.stop_workers()?
+    w.start_workers()?
+    b.wait_for("the project turn ended", "document.querySelector('.turn-cut') && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    nap(5500)
+    b.gone("The model goes on where it stopped.", "#turns")?
+    b.see("Go on", "turn.go-on")?
+    b.open(project)?
+    b.click_for("project.edit", .Text("Use the server setting"))?
+    b.choose("project.resume", "")?
+    b.click_for("project.save", .Gone("Edit project"))?
+    b.step("Stop automatic recovery after three consecutive worker interruptions")?
+    b.open(address)?
+    b.fill("composer.text", "Run the shell command sleep 35 and reply done only when it finishes. If interrupted and asked to go on, run sleep 35 again each time; it is safe and has no side effects.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    for i in 1..=3 {
+        b.wait_for("the command began for attempt $i", "[...document.querySelectorAll('[data-c=\"item.command\"]')].filter(el=>el.innerText.includes('sleep 35')).length >= $i && document.querySelector('[data-c=\"thread.stop\"]')")?
+        w.stop_workers()?
+        w.start_workers()?
+    }
+    b.see("The server stopped 3 times while this ran", "#turns")?
+    nap(5500)
+    b.see("Go on", "turn.go-on")?
+    b.gone("Stop", "#head")?
+    b.proves("t3.update.continue-threads")
 }

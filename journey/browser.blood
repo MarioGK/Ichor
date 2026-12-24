@@ -591,6 +591,9 @@ pub fn Browser.attach(mut b: Browser, control: str, files: Vec<str>, confirm: Op
     b.reply = confirm
     defer { b.reply = .None }
     let _ = b.call("DOM.setFileInputFiles", "{\"files\":${std.json.encode(files)},\"backendNodeId\":${b.chooser}}")?
+    // The page can show progress before File.text() resolves. Only its
+    // actual confirmation can satisfy a request to answer that dialog.
+    while b.reply.is_some() && ticks() < end { let _ = b.listen(30)? }
     b.wait_effect(control, .Any)?
     if b.reply.is_some() { fail Fault.Wrong("The file chooser did not confirm the change") }
     let _ = b.used.insert(control.clone())

@@ -99,6 +99,11 @@ document.addEventListener('input', e => {
   document.getElementById('ops-empty').hidden = rows.some(r => !r.hidden)
 })
 
+noe.copyInstall = async () => {
+  const line = document.getElementById('install-line')
+  try { await navigator.clipboard.writeText(line.textContent); noe.say('Install command copied.') }
+  catch { getSelection()?.selectAllChildren(line); noe.say('Copy the selected command.') }
+}
 noe.copyService = async () => {
   const details = document.querySelector('#main .card .ops-wrap')
   if (!details) return

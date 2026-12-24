@@ -24,6 +24,7 @@ pub fn ops_service_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     open_terminal(mut b)?
     shell_run(mut b, "echo normal $$(cat /proc/$$$$/oom_score_adj) $$(ps -o ni= -p $$$$)")?
     b.wait_for("the normal process settings returned", "[...document.activeElement.querySelectorAll('.vt-line')].some(el => /^normal -?[0-9]+ -?[0-9]+$$/.test(el.textContent.trim()) && el.textContent.trim() !== 'normal 500 10')")?
+    b.proves("t3.service.protect")
     b.step("Provision a temporary Linux home and start the actual supervisor with its own new token")?
     b.open("${w.origin}/settings/servers")?
     b.click_for("fleet.add", .Text("Create token"))?
@@ -36,7 +37,7 @@ pub fn ops_service_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     make_folder("$home/tmp")?
     make_folder("$home/.config/noe")?
     let token = b.read("document.querySelector('#new-token pre').textContent")?
-    std.sys.write_text("$home/token", token) catch { _ => fail Fault.Wrong("Cannot write a service token") }
+    std.sys.write_text("$home/token", "$token\n") catch { _ => fail Fault.Wrong("Cannot write a service token") }
     b.click_for("add-host.close", .Gone("Create token"))?
     let line = "NOE_PORT=8765\nLANG=C.UTF-8\n"
     std.sys.write_text(envfile, line) catch { _ => fail Fault.Wrong("Cannot prepare the user environment") }
@@ -44,20 +45,34 @@ pub fn ops_service_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     cmd.args = ["rev-parse", "HEAD"]
     let revision = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("Cannot read local commit") }
     let version = revision.stdout.trim()
+    b.open("${w.origin}/settings/updates")?
+    b.click_for("updates.copy-install", .Text("Install command copied."))?
+    let line_to_run = b.read("navigator.clipboard.readText()")?
+    if !line_to_run.contains("https://github.com/MarioGK/Noe/releases/latest/download/agent.sh") || line_to_run.contains(token) || !line_to_run.contains("--brain '${w.origin}'") { fail Fault.Wrong("The install command lost the server or exposed the token") }
+    let _ = move_shell(w, home, "cp '${here("install/agent.sh")?}' agent.sh; ln -s '${here("out/journey/bin/noe-agent")?}' noe-agent")?
     let install = std.sys.command("bash")
-    install.env = .Some(bare_env(home))
-    install.args = [here("install/agent.sh")?, "--offline", "--brain", w.origin.clone(), "--binary", here("out/journey/bin/noe-agent")?, "--version", version.clone(), "--token-file", "$home/token"]
+    let env = bare_env(home)
+    env.push("NOE_AGENT_BUNDLE=$home")
+    env.push("NOE_AGENT_VERSION=$version")
+    install.env = .Some(move env)
+    install.cwd = home.clone()
+    install.args = ["-c", "$line_to_run < token"]
     let installed = std.sys.Process.run_status(install) catch { _ => fail Fault.Wrong("Cannot start the agent installer") }
     if !(installed.status is .Code(0)) { fail Fault.Wrong("The offline installation failed") }
     let text = std.sys.Fs.read_text(unit) ?? ""
     if !text.contains("Restart=always") || !text.contains("EnvironmentFile=-%h/.config/noe/service.env") || !(std.sys.Fs.exists("$home/.config/systemd/user/default.target.wants/noe-agent.service") ?? false) { fail Fault.Wrong("The service is missing its restart, environment or startup configuration") }
+    let stopped = move_shell(w, home, "HOME='$home' bash '$root/service' --offline --service status")?
+    if !stopped.contains("service-stopped: restart the service.") || !stopped.contains("Running: no") { fail Fault.Wrong("No remedy for the stopped user service") }
     let supervisor = Program.start("Installed agent", "bash", ["$root/service", "--offline", "--run"], bare_env(home), home, "$home/service.log")?
     defer Program.stop(move supervisor)
+    b.open("${w.origin}/settings/servers")?
     b.wait_for("installed agent connected", "[...document.querySelectorAll('#fleet .card')].some(e=>e.innerText.includes('Service test') && e.innerText.includes('$version') && e.querySelector('[title=Connected]'))")?
+    b.proves("t3.install.one-line")
     b.open("${w.origin}/settings/updates")?
     b.pick("updates.service", "Service test", .Page("/settings/service/"))?
     b.click_for("service.status", .Text("Installed: yes"))?
     b.see("Running $version")?
+    b.see("Running: yes · Version: $version")?
     b.see("Log: user journal / noe-agent.service")?
     b.look("user-service")?
     b.click_and_answer("service.restart", false, .Any)?
@@ -72,6 +87,8 @@ pub fn ops_service_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     if !(out.status is .Code(0)) { fail Fault.Wrong("Could not truncate the staged executable") }
     std.sys.write_text("$root/update", broken) catch { _ => fail Fault.Wrong("Cannot stage the damaged release") }
     b.click_for("service.status", .Text("restart-pending"))?
+    b.see("restart when no work is running.")?
+    b.proves("t3.service.status")
     b.see("0 turns · 0 terminals")?
     b.click_and_answer("service.restart", true, .Sends("/restart"))?
     let end = ticks() + 30_000
@@ -97,7 +114,6 @@ pub fn ops_service_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.open("about:blank")?
     w.brain_env.push("NOE_VERSION=$target")
     w.restart_brain()?
-    let _ = w.brain_env.pop() ?? ""
     b.open("${w.origin}/settings/servers")?
     b.wait_for("the user service reconnected", "[...document.querySelectorAll('#fleet .card')].some(e=>e.innerText.includes('Service test') && e.querySelector('[title=Connected]'))")?
     b.open("${w.origin}/settings/updates")?
@@ -108,6 +124,20 @@ pub fn ops_service_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.click_for("updates.prepare", .Sends("/updates/prepare/"))?
     b.see("Prepared $target")?
     if (std.sys.Fs.read_text("$root/current") ?? "").trim() != version || !(std.sys.Fs.exists("$root/$target.sum") ?? false) { fail Fault.Wrong("Preparing an update changed the running version or did not verify its digest") }
+    b.step("Reconnect with a damaged cache and check that the local inbox prepares a verified image without installing it")?
+    let _ = move_shell(w, root, "chmod 600 '$target'; echo corrupt > '$target'; chmod 700 '$target'")?
+    b.open("about:blank")?
+    w.restart_brain()?
+    let _ = w.brain_env.pop() ?? ""
+    let staged_by = ticks() + 45_000
+    while move_shell(w, root, "sha256sum < '$target' | cut -d' ' -f1")? != target {
+        if ticks() > staged_by { fail Fault.Wrong("No automatic preparation after reconnection") }
+        nap(250)
+    }
+    b.open("${w.origin}/settings/updates")?
+    b.see("Prepared $target")?
+    if (std.sys.Fs.read_text("$root/current") ?? "").trim() != version || (std.sys.Fs.exists("$root/update") ?? true) { fail Fault.Wrong("The agent attempted installation without permission") }
+    b.proves("t3.update.prepare")
     b.click_for("updates.agent", .Sends("/settings/updates/ho_"))?
     let installed_by = ticks() + 45_000
     while (std.sys.Fs.read_text("$root/current") ?? "").trim() != target {

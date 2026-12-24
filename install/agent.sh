@@ -69,11 +69,13 @@ prepare_release() {
         repo=${mirror%/}
     fi
     if prepared "$v"; then echo "Prepared $v"; return; fi
-    if [[ $auto == yes ]]; then
+    # The offline inbox is a local, preloaded directory. It never uses a
+    # network, even on a short-lived or metered machine.
+    if [[ $auto == yes ]] && ! $offline; then
         uptime=$(cut -d. -f1 /proc/uptime)
         if (( uptime < 172800 )); then echo 'Preparing on request: machine has been up less than two days.'; return; fi
         cost=$(LC_ALL=C nmcli -t -f GENERAL.METERED device show 2>/dev/null || true)
-        if [[ -z $cost || $cost == *:yes* || $cost == *:unknown* || $cost != *:no* ]]; then
+        if [[ -z $cost || $cost == *:yes* || $cost == *:unknown* || $cost != *:no* || $cost == *:guess-yes* ]]; then
             echo 'Preparing on request: metered or unknown network.'; return
         fi
     fi
@@ -160,6 +162,7 @@ run_agent() {
     export NOE_VERSION="$next"
     "$root/$next" run --brain "$NOE_BRAIN" --token-file "$root/token" --data "$root/data" &
     child=$!
+    if $offline; then echo "$child" > service.pid; fi
     trap 'kill -TERM "$child" 2>/dev/null || true; wait "$child" || true; exit 0' TERM INT
     if [[ $next != "$current" ]]; then
         for ((n=0; n<10; n++)); do
@@ -173,6 +176,7 @@ run_agent() {
             export NOE_VERSION="$current"
             "$root/$current" run --brain "$NOE_BRAIN" --token-file "$root/token" --data "$root/data" &
             child=$!
+            if $offline; then echo "$child" > service.pid; fi
         else
             activate "$next"
             echo 'Update installed.' > update-result
@@ -195,7 +199,12 @@ run_agent() {
             sleep 2
         done
     fi
-    if $offline && [[ -s update ]]; then exec bash "$root/service" --offline --run; fi
+    if $offline && [[ -s update || -f $unit ]] && [[ -x $root/service ]]; then
+        wait "$child" || true
+        if [[ -n ${proxy:-} ]]; then kill "$proxy" || true; wait "$proxy" || true; fi
+        if [[ ! -s update ]]; then sleep 5; fi
+        exec bash "$root/service" --offline --run
+    fi
     wait "$child"
 }
 
@@ -237,11 +246,13 @@ UNIT
 }
 
 service_status() {
-    local installed=no running=no version=unknown
+    local installed=no running=no version=unknown pid
     [[ ! -f $unit ]] || installed=yes
     [[ ! -f $root/current ]] || version=$(cat "$root/current")
     if $offline; then
-        running=unknown
+        pid=$(cat "$root/service.pid" 2>/dev/null || true)
+        if [[ $pid =~ ^[0-9]+$ && $(readlink "/proc/$pid/exe" 2>/dev/null) == "$root/$version" ]]; then running=yes
+        elif [[ $installed == yes ]]; then echo 'service-stopped: restart the service.'; fi
     elif ! systemctl --user show-environment >/dev/null 2>&1; then
         echo 'user-manager-unavailable: start the user session, then repair the service.'
     else
@@ -273,7 +284,7 @@ remove_service() {
             if [[ ${artifact##*/} =~ ^[a-f0-9]{64}(\.sum)?$ && -f $artifact ]]; then rm -- "$artifact"; fi
         done
         rm -f -- "$root/service" "$root/caddy" "$root/current" "$root/update" "$root/restart" "$root/update-result" "$root/Caddyfile" "$root/token" "$root/brain"
-        rm -f -- "$root/prepared"
+        rm -f -- "$root/prepared" "$root/service.pid"
     fi
     if ! $offline; then
         systemctl --user --no-block stop noe-agent.service

@@ -311,7 +311,10 @@
       if (on) input.setAttribute('aria-description', 'Ctrl is held for the next key')
       else input.removeAttribute('aria-description')
     }
-    for (const b of document.querySelectorAll('[data-key="Control"]')) b.setAttribute('aria-pressed', on)
+    for (const b of document.querySelectorAll('[data-key="Control"]')) {
+      b.setAttribute('aria-pressed', on)
+      b.closest('.terms-keys').toggleAttribute('data-ctrl', on)
+    }
   }
   const KEYS = /^(Enter|Tab|Backspace|Escape|Arrow(Up|Down|Left|Right)|Home|End|Insert|Delete|Page(Up|Down)|F\d+)$/
 
@@ -322,7 +325,9 @@
     const stop = () => { e.preventDefault(); e.stopPropagation() }
     if (e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === 'PageUp' || e.key === 'PageDown')) {
       stop()
-      return screen.scrollBy({ top: (e.key === 'PageUp' ? -1 : 1) * screen.clientHeight * .9 })
+      screen.scrollBy({ top: (e.key === 'PageUp' ? -1 : 1) * screen.clientHeight * .9, behavior: 'instant' })
+      t.stay = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 24
+      return
     }
     if ((mac ? e.metaKey : e.ctrlKey) && e.shiftKey && (e.key === 'Home' || e.key === 'End')) {
       stop()

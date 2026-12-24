@@ -1,0 +1,10 @@
+namespace wire
+
+@derive(std.Json)
+pub struct OlderThread {
+    pub total: u64, pub source: str = "", pub title: str = "", pub created: u64 = 0, pub updated: u64 = 0,
+    pub messages: Vec<OlderMessage> = [], pub resume: str = "",
+}
+
+@derive(std.Json)
+pub struct OlderMessage { pub role: str, pub text: str, pub at: u64, pub images: Vec<Attachment> = [] }

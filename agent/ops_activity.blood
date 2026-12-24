@@ -8,6 +8,7 @@ pub struct Background {
 
 pub fn background_report(crew: Crew, plan: wire.ActivityPlan, active: bool, watching: bool, repos: Vec<str>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let at = wall_ms()
+    if save_clone_defaults(crew.setup, plan).is_err() { return "Could not save the project folder. Check the agent data directory." }
     let state = crew.programs.with({ mut p =>
         p.background.plan = plan.clone()
         p.background.received = true
@@ -31,7 +32,8 @@ pub fn background_report(crew: Crew, plan: wire.ActivityPlan, active: bool, watc
         let failed: u64 = 0
         for url in repos {
             let key = url_key(url)
-            let repo = "${crew.setup.data}/projects/$key/repo.git"
+            let relative = clone_home(crew.setup, url) catch { _ => continue }
+            let repo = "${crew.setup.data}/$relative/repo.git"
             if (std.sys.Fs.resolve(repo) ?? "") != repo || (try check_url(url)).is_err() { continue }
             let held = open_lock(crew.setup, key, .ExclusiveNonBlocking, wire.AT_WORK) catch { _ => continue }
             defer std.sys.Fs.close_quiet(move held)
@@ -52,13 +54,14 @@ priv fn wants_awake(crew: Crew) -> bool needs { std.sys.Clock } {
 
 /// logind's sleep lock does not change the lid switch or the display. When
 /// the agent exits its pipe closes, so an orphan cannot hold the lock.
-pub fn hold_awake(crew: Crew) needs { std.sys.Process, std.sys.Clock } {
+pub fn hold_awake(crew: Crew) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
     let retry: u64 = 0
+    let pid = std.sys.Fs.read_link("/proc/self") ?? "agent"
     while !crew.is_stopping() {
         std.sys.Clock.sleep(ms(1000))
         if !wants_awake(crew) || wall_ms() < retry { continue }
         let cmd = std.sys.command("systemd-inhibit")
-        cmd.args = ["--what=sleep", "--mode=block", "--who=Noe", "--why=Turn or pull request checks in progress", "cat"]
+        cmd.args = ["--no-ask-password", "--what=sleep", "--mode=block", "--who=Noe $pid", "--why=Turn or pull request checks in progress", "cat"]
         let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { _ => {
             crew.programs.with { mut p => p.background.sleep = "Unavailable" }
             retry = wall_ms() + 60_000

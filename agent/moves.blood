@@ -37,14 +37,15 @@ priv fn move_ref(id: str, name: str) -> str { "refs/noe/move/$id/$name" }
 /// Where the folder of a thread is, without making it.
 priv struct Home { path: str, thread: str, lock: str = "", repo: str = "", url: str = "", branch: str = "" }
 
-priv fn home_of(setup: Setup, place: wire.Place) -> Home fails { Refused } {
+priv fn home_of(setup: Setup, place: wire.Place, pin: bool = false) -> Home needs { std.sys.Fs } fails { Refused } {
     match place {
         .Project { project: _, thread, url, base: _, branch } => {
             check_id(thread)?
             check_branch(branch)?
             check_url(url)?
             let key = url_key(url)
-            Home { path: "${setup.data}/projects/$key/trees/$thread", thread: thread.clone(), lock: key, repo: "${setup.data}/projects/$key/repo.git", url: url.clone(), branch: branch.clone() }
+            let root = "${setup.data}/${clone_home(setup, url, pin)?}"
+            Home { path: "$root/trees/$thread", thread: thread.clone(), lock: key, repo: "$root/repo.git", url: url.clone(), branch: branch.clone() }
         }
         .Scratch { thread } => {
             check_id(thread)?
@@ -387,7 +388,7 @@ priv fn print_now(setup: Setup, home: Home) -> str needs { std.sys.Process, std.
 
 pub fn arrive(setup: Setup, place: wire.Place, l: wire.Luggage, safe: bool) -> wire.Arrived needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     check_id(l.id)?
-    let home = home_of(setup, place)?
+    let home = home_of(setup, place, true)?
     let held = hold(setup, home.lock)?
     defer std.sys.Fs.close_quiet(move held)
     // The brain asks again when it did not hear the answer.

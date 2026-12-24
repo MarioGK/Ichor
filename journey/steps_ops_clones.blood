@@ -1,0 +1,79 @@
+namespace journey
+
+pub fn ops_clone_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Choose the folder for new clones and open a real worktree there")?
+    let page = "${w.origin}/settings/background/ho_workers"
+    b.open(page)?
+    let grouped = "document.querySelector('[data-c=\"background.ghq\"]').checked"
+    if !b.value("background.folder")?.is_empty() || b.read("String($grouped)")? != "false" { fail Fault.Wrong("The default clone location changed") }
+    b.fill("background.folder", "../outside")?
+    b.click_for("background.save", .Text("Choose a single folder name"))?
+    b.fill("background.folder", "Sources")?
+    b.click("background.ghq")?
+    b.click_for("background.save", .Sends("/save"))?
+    b.open("${w.origin}/settings/background/ho_bots")?
+    if !b.value("background.folder")?.is_empty() { fail Fault.Wrong("The choice reached another machine") }
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "Inland", .Page("/p/pr_"))?
+    let project = b.read("location.pathname.split('/')[2]")?
+    let repo = "${w.folder}/Inland"
+    make_folder(repo)?
+    let _ = move_shell(w, repo, "git init -b main; echo ridge > line; git add line; git commit -m ridge")?
+    let data = "${w.folder}/workers/data"
+    let path = "$data/projects/folders/Sources/localhost/local/Inland/${brain.sha256(repo)[0..20]}/trees/th_ops_location"
+    let by = ticks() + 20_000
+    while (std.sys.Fs.read_text("$data/clone-defaults") ?? "") != "grouped:Sources" { if ticks() > by { fail Fault.Wrong("No folder choice on the worker") }; nap(100) }
+    b.open("about:blank")?
+    w.stop_brain()?
+    let at = brain.now()
+    w.write_threads([brain.Thread { id: "th_ops_location", title: "Inland clone", named: true, host: "ho_workers", project, created: at, updated: at }])?
+    w.start_brain()?
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("worker online for project checkout", "document.querySelectorAll('#fleet [title=Connected]').length===2")?
+    for pass in 0..2 {
+        b.open("${w.origin}/t/th_ops_location?panel=terminal")?
+        open_terminal(mut b)?
+        shell_run(mut b, if pass == 0 { "echo local >> line; tail -1 line" } else { "tail -1 line" })?
+        shell_says(mut b, "local")?
+        if (std.sys.Fs.read_text("$path/line") ?? "") != "ridge\nlocal\n" { fail Fault.Wrong("The worktree is not in its selected folder") }
+        if pass == 0 {
+            b.open(page)?
+            b.wait_for("grouping persisted", grouped)?
+            b.fill("background.folder", "")?
+            b.click("background.ghq")?
+            b.click_for("background.save", .Sends("/save"))?
+            let end = ticks() + 20_000
+            while !(std.sys.Fs.read_text("$data/clone-defaults") ?? "missing").is_empty() { if ticks() > end { fail Fault.Wrong("The default folder was not restored") }; nap(100) }
+        }
+    }
+    b.proves("t3.settings.base-directory")
+}
+
+pub fn ops_sleep_lock(w: World) -> str needs { Drive } fails { Fault } {
+    move_shell(w, w.folder, "pid=$$(pgrep -f '^[^ ]*/noe-agent run .*--data ${w.folder}/workers/data$$' || true); [ -n \"$$pid\" ]; systemd-inhibit --list --no-pager --no-legend 2>/dev/null | grep -F \"Noe $$pid \" | grep -F sleep | grep -F block || true")?
+}
+
+pub fn ops_sleep_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("A check watch holds the worker sleep lock and releases it when unwatched")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let at = brain.now()
+    let id = "th_ops_checks"
+    let pr = brain.PullRef { host: "github.com", repo: "journey/shore", number: 27 }
+    // Resume a pending watch in the temporary database. Its next forge check
+    // is not due for two minutes; stop watching before it contacts a forge.
+    let key = brain.sha256("$id ${pr.path()}")
+    w.write_more([], [], [brain.PullLink { id: "pk_${key[0..24]}", thread: id, at: pr, url: "https://github.com/journey/shore/pull/27", title: "Shore", created: at, watch: brain.PullWatch { on: true, since: at, asked: at } }], [])?
+    w.start_brain()?
+    b.open("${w.origin}/t/th_ops_checks?panel=linked-items")?
+    b.see("Watching")?
+    let by = ticks() + 20_000
+    while ops_sleep_lock(w)?.is_empty() && ticks() < by { nap(250) }
+    let held = !ops_sleep_lock(w)?.is_empty()
+    b.click_for("pull.unwatch", .Gone("Watching"))?
+    if !held { fail Fault.Missing("No logind sleep lock observed for the worker during checks") }
+    let end = ticks() + 22_000
+    while !ops_sleep_lock(w)?.is_empty() { if ticks() > end { fail Fault.Wrong("The check watch kept the worker awake after unwatch") }; nap(250) }
+    if !w.saw_turn_lock { fail Fault.Missing("No sleep lock observed during a live turn") }
+    b.proves("t3.service.keep-awake")
+}

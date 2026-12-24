@@ -4,7 +4,7 @@ namespace agent
 pub fn tool_worktree(setup: Setup, place: wire.Place, f: Folder, thread: str, branch: str, base: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     let .Project { url, thread: owner, .. } = place else { fail Refused { text: "Choose a thread in a project." } }
     check_id(thread)?
-    let home = "${setup.data}/projects/${url_key(url)}"
+    let home = "${setup.data}/${clone_home(setup, url)?}"
     if branch.is_empty() {
         let name = git(setup, f.path, ["branch", "--show-current"])?
         return "${f.path} on ${name.trim()}, base ${f.base}, repository $home/repo.git. New worktrees fetch origin."

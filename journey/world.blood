@@ -15,6 +15,7 @@ pub struct World {
     pub database: str,
     /// Providers that can be used, with the exact model to use.
     pub models: Vec<(wire.Provider, str)> = [],
+    pub saw_turn_lock: bool = false,
 
     priv key_file: str,
     /// Caddy in front of Agent 37.
@@ -659,10 +660,14 @@ pub fn World.stop_spare(mut w: World) needs { Drive } fails { Fault } { stop(std
 /// Lets the server for work hang: its agent answers nobody and does nothing, and its programs go on. `wake_workers` ends that.
 pub fn World.hang_workers(mut w: World) needs { Drive } fails { Fault } { w.signal_workers("-STOP")? }
 pub fn World.wake_workers(mut w: World) needs { Drive } fails { Fault } { w.signal_workers("-CONT")? }
+pub fn World.crash_workers(mut w: World) needs { Drive } fails { Fault } {
+    w.signal_workers("-KILL")?
+    w.stop_workers()?
+}
 priv fn World.signal_workers(mut w: World, signal: str) needs { Drive } fails { Fault } {
     if on_stage() { fail Fault.Missing("the servers of a rehearsal are not stopped") }
     let c = std.sys.command("pkill")
-    c.args = [signal.clone(), "-f", "--", "noe-agent run .*${w.folder}/workers"]
+    c.args = [signal.clone(), "-f", "--", "^[^ ]*/noe-agent run .*--data ${w.folder}/workers/data$$"]
     let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("pkill cannot be started: $e") }
     if !(out.status is .Code(0)) { fail Fault.Wrong("the agent for work was not found") }
 }

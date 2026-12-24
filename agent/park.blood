@@ -32,7 +32,7 @@ pub fn park(setup: Setup, place: wire.Place) -> str needs { std.sys.Process, std
             check_branch(branch)?
             check_url(url)?
             let key = url_key(url)
-            let path = "${setup.data}/projects/$key/trees/$thread"
+            let path = "${setup.data}/${clone_home(setup, url)?}/trees/$thread"
             if !has(path) { return "" }
             let held = hold(setup, key)?
             defer std.sys.Fs.close_quiet(move held)

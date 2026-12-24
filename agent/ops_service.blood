@@ -2,7 +2,7 @@ namespace agent
 
 /// A standalone or container agent must never control a user service with
 /// the same name. Only the installed supervisor can enable these actions.
-pub fn ops_service(crew: Crew, action: str, version: str, mirror: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused } {
+pub fn ops_service(crew: Crew, action: str, version: str, mirror: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { Refused } {
     let home = std.sys.Env.var("HOME") ?? ""
     let root = "$home/.local/share/noe-agent"
     let mode = std.sys.Env.var("NOE_SERVICE_MODE") ?? ""
@@ -31,7 +31,9 @@ pub fn ops_service(crew: Crew, action: str, version: str, mirror: str) -> str ne
     let prepare = action == "prepare" || action == "prefetch"
     if action != "status" && !prepare {
         if action != "restart" && action != "repair" && action != "remove" && action != "uninstall" { fail Refused { text: "Unknown service command." } }
-        if turns > 0 || terminals > 0 || crew.browsers.is_held() || crew.asking.load(.Acquire) > 1 { fail Refused { text: "$details. Finish work and close terminals before changing this service." } }
+        // A concurrent status or background check may still be returning.
+        for _ in 0..30 { if crew.asking.load(.Acquire) <= 1 { break }; std.sys.Clock.sleep(ms(50)) }
+        if !crew.turns.names().is_empty() || !crew.terminals.names().is_empty() || crew.browsers.is_held() || crew.asking.load(.Acquire) > 1 { fail Refused { text: "$details. Finish work and close terminals before changing this service." } }
     }
     let cmd = std.sys.command("bash")
     cmd.args = ["$root/service"]
