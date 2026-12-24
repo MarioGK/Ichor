@@ -63,6 +63,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     b.feature("Local usage")
     let usage = try ops_usage_steps(mut b, w)
     b.end_feature(move usage)
+    b.feature("Unconfirmed operations")
+    let uncertain = try ops_unknown_steps(mut b, mut w)
+    b.end_feature(move uncertain)
     b.feature("Settings search and defaults")
     let settings = try ops_settings_steps(mut b, w)
     b.end_feature(move settings)
@@ -88,7 +91,7 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     let activity = try ops_activity_steps(mut b, w)
     b.end_feature(move activity)
     b.feature("User service")
-    let service = try ops_service_steps(mut b, w)
+    let service = try ops_service_steps(mut b, mut w)
     b.end_feature(move service)
     b.feature("Labs")
     let labs = try ops_lab_steps(mut b, w)
@@ -487,7 +490,7 @@ priv fn ops_log_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.see("backup.create", "#ops-logs")?
     b.click_for("logs.refresh", .Sends("/api/diagnostics/logs?all=true"))?
     b.look("operations-log")?
-    b.pick("logs.copy", "Verification failed.", .Text("Trace ID copied."))?
+    b.pick("logs.copy", "backup.verify · error", .Text("Trace ID copied."))?
     let trace = b.read("navigator.clipboard.readText()")?
     let ok = b.read("fetch('/api/diagnostics/logs?all=true').then(r=>r.json()).then(rows=>String(rows.some(s=>s.trace===${quoted(trace)} && s.level==='error' && s.operation==='backup.verify' && s.at>0 && s.cause.includes('Verification failed')) && rows.some(s=>s.operation==='backup.create' && s.ms>0 && s.level==='info')))")?
     if ok != "true" || trace.len() != 32 { fail Fault.Wrong("The API did not return the failed verification and its trace") }

@@ -154,6 +154,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
                 if w.looks.get_cloned(order) is .Some(look) && look.host == host {
                     let _ = w.looks.remove(order)
                     let part = look.part.clone()
+                    if error == wire.UNKNOWN_OUTCOME || error == "The server restarted. Try again." { w.record_unknown(host, order, part) }
                     let answer = Answer { text: text.clone(), error: error.clone(), at: now() }
                     w.seen.insert(part.clone(), answer.clone())
                     w.touch(part)
@@ -180,6 +181,10 @@ pub fn World.update_fleet(mut w: World) needs { Change } {
         behind.push(h.id.clone())
     }
     for id in behind {
+        if w.prepares.contains(id) {
+            if (w.asked_prepare.get_cloned(id) ?? 0) + 21_600_000 <= at { w.prepare_release(id, true) }
+            continue
+        }
         let busy = false
         w.threads.rows.for_each({ _, t => if t.host == id && !t.turn.is_empty() { busy = true } })
         if busy { continue }

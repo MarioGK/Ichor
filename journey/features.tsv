@@ -1466,7 +1466,7 @@ t3.secrets.request-in-turn	open	Use the secret in the same turn	The agent waits 
 t3.secrets.slash-secret	open	Add a secret from the composer	/secret opens a dialog with name and value; a chip in the message stands for it.
 t3.service.background-profile	proven	How much runs in the background	Balanced, Performance or Battery saver: Git fetch every 30, 15 or 0 s, provider check every 5, 1 or 15 minutes, pause when locked, on low power or battery; or each value by hand; pauses when no client is active.
 t3.service.env	proven	Settings of the service in a file	service.env with KEY=VALUE survives installs and updates; T3CODE_PORT, T3CODE_HOST, proxies, keys.
-t3.service.install	open	Run in the background	t3 service install makes a user service that starts at boot (Linux, macOS login, Windows task) and starts again by itself; also repairs.
+t3.service.install	proven	Run in the background	t3 service install makes a user service that starts at boot (Linux, macOS login, Windows task) and starts again by itself; also repairs.
 t3.service.keep-awake	open	Keep the machine awake while agents work	Default on: no sleep while a turn runs or a pull request watch waits for checks; a closed lid still sleeps.
 t3.service.protect	open	Protect the server from lack of memory	t3 service protect previews and applies changes so the kernel ends agents before the server, optionally protects Tailscale and SSH, --undo. Agents run with lower priority.
 t3.service.restart	proven	Restart the service	t3 service restart, says what runs before it.
@@ -1484,7 +1484,7 @@ t3.settings.device-settings	proven	Settings that belong to a device	Appearance, 
 t3.settings.feature-flags	proven	Preview features by start option	T3CODE_FEATURE_FLAGS switches previews such as home_widgets and secret providers on for a server.
 t3.settings.inheritance	proven	Show where a value comes from	A layers icon lists project, environment, t3.json and built-in value, names overriding projects with a link, and offers Reset it and Reset all.
 t3.settings.labs	proven	Page for experiments	Labs collects switches for unfinished features with a warning that they may change or vanish, accepted once.
-t3.settings.project-grouping	open	Group the same repository across machines	By repository (default), by repository and path, or separate, with an exception per project.
+t3.settings.project-grouping	proven	Group the same repository across machines	By repository (default), by repository and path, or separate, with an exception per project.
 t3.settings.project-order	proven	Order of projects	By last message (default), by creation or by hand with dragging.
 t3.settings.reset	proven	Reset settings to defaults	Each changed setting has a small reset button; a page has Restore defaults that lists what will change and asks.
 t3.settings.scope-environment	proven	Edit settings for one or all machines	'Applying settings for' chooses one machine or all connected; a change goes to all of them; Mixed where they differ; offline machines are named as unchanged.
@@ -1513,7 +1513,7 @@ t3.stash.save	open	Put a draft aside	Ctrl/Cmd+S stashes text, chips and files of
 t3.storage.cleanup-logs	proven	Delete old logs and captures	Browser captures and rotated logs go after 1 to 3650 days; both off by default.
 t3.storage.cleanup-now	proven	Clean up now and see the result	Delete now runs the rules on the chosen machines and shows a table of removed, kept and failed worktrees, logs and captures with reason, project, thread and size, and what was won.
 t3.storage.database-size	open	Size of the database and space to win	A card names machines with at least 1 GiB to reclaim, minutes it takes, and Restart and reclaim; the last failure is shown.
-t3.storage.doctor	open	Repair of the data on the machine	t3 doctor looks at size and settings files, offers to compact and to remove old backups; --dry-run, --fix; stops and starts the service.
+t3.storage.doctor	proven	Repair of the data on the machine	t3 doctor looks at size and settings files, offers to compact and to remove old backups; --dry-run, --fix; stops and starts the service.
 t3.suggest.next-prompt	open	Suggested next prompt	After a completed turn the empty composer shows a predicted message in grey. Tab or ArrowRight takes it, Escape dismisses it for that turn. One cached request without tools, setting on by default.
 t3.t3json.import-scripts	open	Import actions from the file	Actions of t3.json are listed under 'From t3.json' and added with one click, singly or all, without editing.
 t3.t3json.invalid	open	Warning for a broken file	A t3.json that cannot be read is named in the settings, with the hint that everything in it is ignored.

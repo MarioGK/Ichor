@@ -53,7 +53,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
                 }
             }
             .Ask { order, place, what } => {
-                let a = try { wire.Said.Answer { order: order.clone(), text: if what is .Agent(.Background { plan, active, watching, repos }) { background_report(crew, plan, active, watching, repos) } else if what is .Agent(.Service { action }) { ops_service(crew, action)? } else if what is .Think { .. } { think(crew, order, what)? } else if what is .Probe { probe_again(crew) } else if what is .Acp { provider, work } { acp_answer(crew, provider, work)? } else if what is .SetUp { provider, what: how, binary } { if how == "cancel" { "" } else { set_up(crew, provider, how, binary)? } } else { answer(crew.setup, crew.stopping, place, what)? } } } catch {
+                let a = try { wire.Said.Answer { order: order.clone(), text: if what is .Agent(.Background { plan, active, watching, repos }) { background_report(crew, plan, active, watching, repos) } else if what is .Agent(.Service { action, version, mirror }) { ops_service(crew, action, version, mirror)? } else if what is .Think { .. } { think(crew, order, what)? } else if what is .Probe { probe_again(crew) } else if what is .Acp { provider, work } { acp_answer(crew, provider, work)? } else if what is .SetUp { provider, what: how, binary } { if how == "cancel" { "" } else { set_up(crew, provider, how, binary)? } } else { answer(crew.setup, crew.stopping, place, what)? } } } catch {
                     Refused { text } => wire.Said.Answer { order: order.clone(), error: text }
                 }
                 if what is .Agent(.Diagnostics { .. }) || what is .Agent(.Background { .. }) { Report.show(a) } else { Report.say(a) }

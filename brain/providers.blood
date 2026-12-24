@@ -311,7 +311,11 @@ priv fn World.provider_setup(w: World, mut h: http.HtmlBuf, x: Host, s: Provider
             if !need.is_empty() { kit.say(mut h, "muted small", need.trim()) }
         } else if o.newest.is_empty() { kit.say(mut h, "muted small", "The newest version is not known yet.") }
         else { kit.say(mut h, if old { "" } else { "muted small" }, if old { "Version ${plain_version(o.newest)} is out. This server has ${plain_version(o.version)}." } else { "This is the newest version." }) }
-        if old && !o.updates { kit.say(mut h, "muted small", "Repair installs the current release for Noe and leaves the system copy in place.") }
+        if old && !o.updates {
+            kit.say(mut h, "muted small", "Noe cannot run its updater here.")
+            if !o.update.is_empty() { kit.elem(mut h, "code", [("class", "wraps")], o.update) }
+            if !pool_provider(s.provider).is_empty() { kit.say(mut h, "muted small", "Repair installs the current release for Noe and leaves the system copy in place.") }
+        }
         kit.div(mut h, "line")
         if o.path.is_empty() { kit.button(mut h, "provider.install", "Install", "plus", .Main, .Post("$url/install")) }
         else if old && o.updates { kit.button(mut h, "provider.update", "Update now", "reload", .Main, .Post("$url/update")) }

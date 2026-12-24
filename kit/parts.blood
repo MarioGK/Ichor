@@ -74,6 +74,7 @@ pub fn button(mut h: http.HtmlBuf, control: str, label: str, icon_name: str, loo
     h.raw(" class=\"$class\" data-c=\"")
     h.text(control)
     h.raw("\"")
+    if control == "palette.open" || control == "side.new" { h.raw(" data-preserve-attr=\"title data-keys aria-keyshortcuts\"") }
     if look == .Icon {
         h.raw(" title=\"")
         h.text(label)

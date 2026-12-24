@@ -75,7 +75,7 @@ pub fn World.note_cut(mut w: World, turn: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(x.thread) else { return }
     if !w.can_continue(t, x.host) { return }
     let times = std.num.parse_u64(w.pref(.Thread(t.id.clone()), "go-on.times")) ?? 0
-    if times >= GO_ON_TIMES {
+    if times >= GO_ON_TIMES - 1 {
         w.tell_thread(t.id, "The server stopped $GO_ON_TIMES times while this ran, so Noe does not go on by itself. Press Go on when it should try once more.")
         w.set_pref(.Thread(t.id.clone()), "go-on.times", "")
         return

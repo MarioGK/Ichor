@@ -2,7 +2,7 @@ namespace journey
 
 /// Install the real executable and supervisor into a private offline home.
 /// Do not connect to the machine's user service manager, even on Linux.
-pub fn ops_service_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+pub fn ops_service_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A standalone worker reports its version and activity without taking over a user service")?
     b.open("${w.origin}/settings/updates")?
     b.pick("updates.service", "Work server", .Page("/settings/service/ho_workers"))?
@@ -92,6 +92,32 @@ pub fn ops_service_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click_for("service.updates", .Page("/settings/updates"))?
     b.pick("updates.service", "Service test", .Page("/settings/service/"))?
     b.proves("t3.update.recovery")
+    b.step("Prepare the real Linux image offline, retry a missing download and install only when asked")?
+    let target = move_shell(w, root, "sha256sum < '$version' | cut -d' ' -f1")?
+    b.open("about:blank")?
+    w.brain_env.push("NOE_VERSION=$target")
+    w.restart_brain()?
+    let _ = w.brain_env.pop() ?? ""
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("the user service reconnected", "[...document.querySelectorAll('#fleet .card')].some(e=>e.innerText.includes('Service test') && e.querySelector('[title=Connected]'))")?
+    b.open("${w.origin}/settings/updates")?
+    b.wait_for("automatic preparation has finished checking the network", "!document.querySelector('[data-service-busy]') && document.querySelector('[data-c=\"updates.prepare\"]')")?
+    b.click_for("updates.prepare", .Sends("/updates/prepare/"))?
+    b.see("Download failed. Previous version kept.")?
+    let _ = move_shell(w, root, "mkdir -p inbox/$target; name=noe-agent-linux-x86_64; if [ $$(uname -m) = aarch64 ]; then name=noe-agent-linux-arm64; fi; cp '$version' inbox/$target/$$name; cd inbox/$target; sha256sum $$name > SHA256SUMS")?
+    b.click_for("updates.prepare", .Sends("/updates/prepare/"))?
+    b.see("Prepared $target")?
+    if (std.sys.Fs.read_text("$root/current") ?? "").trim() != version || !(std.sys.Fs.exists("$root/$target.sum") ?? false) { fail Fault.Wrong("Preparing an update changed the running version or did not verify its digest") }
+    b.click_for("updates.agent", .Sends("/settings/updates/ho_"))?
+    let installed_by = ticks() + 45_000
+    while (std.sys.Fs.read_text("$root/current") ?? "").trim() != target {
+        if ticks() > installed_by { fail Fault.Wrong("The requested service update did not activate") }
+        nap(100)
+    }
+    b.open(service_page)?
+    b.click_for("service.status", .Text("Update installed."))?
+    b.see("Running $target")?
+    b.proves("t3.update.server")
     b.step("Remove only the service, repair it and keep environment settings and agent data through uninstall")?
     b.click_and_answer("service.remove", true, .Text("Service operation accepted: remove"))?
     if (std.sys.Fs.exists(unit) ?? true) || !(std.sys.Fs.exists("$root/service") ?? false) { fail Fault.Wrong("Service removal did not keep the launcher") }
@@ -102,7 +128,7 @@ pub fn ops_service_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click_for("service.status", .Text("Installed: yes"))?
     b.proves("t3.service.install")
     b.click_and_answer("service.uninstall", true, .Text("Service operation accepted: uninstall"))?
-    for path in [unit.clone(), "$root/service", "$root/$version", "$root/token"] { if std.sys.Fs.exists(path) ?? true { fail Fault.Wrong("Uninstall left a program or token behind") } }
+    for path in [unit.clone(), "$root/service", "$root/$version", "$root/$target", "$root/token"] { if std.sys.Fs.exists(path) ?? true { fail Fault.Wrong("Uninstall left a program or token behind") } }
     if !(std.sys.Fs.exists("$root/data/lock") ?? false) || (std.sys.Fs.read_text(envfile) ?? "") != line { fail Fault.Wrong("Uninstall removed user data") }
     b.proves("t3.service.uninstall")
 }

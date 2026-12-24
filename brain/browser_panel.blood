@@ -8,7 +8,7 @@ priv const BROWSER_IMAGE: u64 = 4_000_000
 pub fn World.browser_panel(w: World, mut h: http.HtmlBuf, t: Thread) {
     let url = "/browser/${t.id}"
     kit.open(mut h, "section", [
-        ("class", "browser"), ("data-browser", url.clone()), ("data-init", "@post('$url/look')"),
+        ("class", "browser"), ("data-browser", url.clone()), ("data-init", "@post('$url/look?first=1')"),
         // The server sends pictures only while a page says that somebody looks.
         ("data-on-interval__duration.10s", "document.hidden || @post('$url/look')"),
     ])
@@ -172,6 +172,9 @@ pub fn World.browser_act(mut w: World, q: Req) -> Reply needs { Change } {
         _ => return .Missing
     }
     if looks { w.forget_looks(t.host, id) }
+    // A terminal link can finish between drawing the panel and subscribing
+    // to its frames. Send the cached state once for the new viewer.
+    if looks && q.asked("first") == "1" && w.browsers.contains(id) { w.touch("browser:$id") }
     let _ = w.order(t.host, .Browser { thread: id, place: w.place_of(t, t.branch), site: w.origin.clone(), what })
     .Done
 }

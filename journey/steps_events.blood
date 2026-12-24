@@ -194,7 +194,9 @@ priv fn hook_steps(mut b: Browser, w: World, mut github: Sender, mut plain: Send
     expect_status(deliver(plain.url, "{\"status\":\"Late\"}", [("Authorization", "Bearer $HOOK_TOKEN")])?, 202, "the right token")?
     b.open("${w.origin}/settings/events")?
     b.see("Any other webhook: Ferry", "#eventlog")?
+    let before = b.read("document.querySelector('#eventlog details').id")?
     expect_status(deliver(plain.url, "{\"type\":\"custom.ferry\",\"pier\":6}", [("Authorization", "Bearer $HOOK_TOKEN")])?, 202, "a custom event")?
+    b.wait_for("the new delivery before opening its details", "document.querySelector('#eventlog details')?.id !== '$before' && document.querySelector('#eventlog details')?.textContent.includes('custom.ferry')")?
     b.click_for("events.details", .Text("custom.ferry"))?
     b.proves("old.events.emit")
     b.click_and_answer("events.rotate", true, .Text("Address changed."))?

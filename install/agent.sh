@@ -28,9 +28,15 @@ download() (
     tmp=$(mktemp -d "$root/download.XXXXXX")
     trap 'rm -rf -- "$tmp"' EXIT
     cd "$tmp"
-    fetch "$url/SHA256SUMS" > sums
-    fetch "$url/$name" > "$name"
+    if $offline; then
+        cp "$root/inbox/$version/SHA256SUMS" sums
+        cp "$root/inbox/$version/$name" "$name"
+    else
+        fetch "$url/SHA256SUMS" > sums
+        fetch "$url/$name" > "$name"
+    fi
     awk -v name="$name" '$2 == name { print $1 "  " name }' sums > sum
+    [[ $(wc -l < sum) == 1 && $(cut -d' ' -f1 sum) =~ ^[a-f0-9]{64}$ ]] || exit 1
     if command -v sha256sum >/dev/null; then
         sha256sum -c sum
     else
@@ -38,7 +44,49 @@ download() (
     fi
     chmod 700 "$name"
     mv "$name" "$root/$version"
+    cut -d' ' -f1 sum > "$root/$version.sum.new"
+    mv "$root/$version.sum.new" "$root/$version.sum"
 )
+
+prepared() {
+    local v=$1 expected
+    [[ $v =~ ^[a-f0-9]{64}$ && -x $root/$v && ! -L $root/$v && -s $root/$v.sum ]] || return 1
+    expected=$(cat "$root/$v.sum")
+    [[ $expected =~ ^[a-f0-9]{64}$ ]] || return 1
+    if command -v sha256sum >/dev/null; then
+        [[ $(sha256sum < "$root/$v") == "$expected  -" ]]
+    else
+        [[ $(shasum -a 256 < "$root/$v") == "$expected  -" ]]
+    fi
+}
+
+prepare_release() {
+    local v=$1 mirror=${2:-} auto=${3:-no} cost uptime status
+    own_service
+    [[ $v =~ ^[a-f0-9]{64}$ && $v != "$(cat "$root/current")" ]] || exit 1
+    if [[ -n $mirror ]]; then
+        [[ $mirror =~ ^https://[a-zA-Z0-9.:-]+(/[a-zA-Z0-9._/-]+)?$ ]] || exit 1
+        repo=${mirror%/}
+    fi
+    if prepared "$v"; then echo "Prepared $v"; return; fi
+    if [[ $auto == yes ]]; then
+        uptime=$(cut -d. -f1 /proc/uptime)
+        if (( uptime < 172800 )); then echo 'Preparing on request: machine has been up less than two days.'; return; fi
+        cost=$(LC_ALL=C nmcli -t -f GENERAL.METERED device show 2>/dev/null || true)
+        if [[ -z $cost || $cost == *:yes* || $cost == *:unknown* || $cost != *:no* ]]; then
+            echo 'Preparing on request: metered or unknown network.'; return
+        fi
+    fi
+    set +e
+    download "$v"
+    status=$?
+    set -e
+    if (( status )) || ! prepared "$v"; then echo 'Download failed. Previous version kept.' > "$root/update-result"; exit 1; fi
+    printf '%s\n' "$v" > "$root/prepared.new"
+    mv "$root/prepared.new" "$root/prepared"
+    rm -f -- "$root/update-result"
+    echo "Prepared $v"
+}
 
 # Blood has no audited TLS, so Caddy makes the encrypted connection.
 download_caddy() (
@@ -69,6 +117,7 @@ run_agent() {
     export NOE_SERVICE_MODE=external
     if $offline; then export NOE_SERVICE_MODE=offline
     elif [[ -n ${INVOCATION_ID:-} && -f $unit ]]; then export NOE_SERVICE_MODE=systemd; fi
+    if [[ $NOE_SERVICE_MODE != external ]]; then export NOE_PREPARE_RELEASES=1; fi
     if [[ $NOE_BRAIN == https://* ]]; then
         "$root/caddy" run --config "$root/Caddyfile" &
         proxy=$!
@@ -90,9 +139,11 @@ run_agent() {
         if [[ $next != "$current" ]]; then
             # A subshell with its own errexit must fail closed on download errors.
             status=0
-            if $offline; then
+            if prepared "$next"; then
+                rm -f -- prepared
+            elif $offline; then
                 # The image builder can stage a local executable without a network.
-                [[ $next =~ ^[a-f0-9]{64}$ && -x $root/$next && ! -L $root/$next ]] || status=1
+                [[ $next =~ ^[a-f0-9]{64}$ && -x $root/$next && ! -L $root/$next && ! -e $root/$next.sum ]] || status=1
             else
                 set +e
                 download "$next"
@@ -125,7 +176,7 @@ run_agent() {
         else
             activate "$next"
             echo 'Update installed.' > update-result
-            rm -f -- "$root/$current"
+            rm -f -- "$root/$current" "$root/$current.sum"
         fi
     fi
     if $offline || [[ -n ${proxy:-} ]]; then
@@ -144,6 +195,7 @@ run_agent() {
             sleep 2
         done
     fi
+    if $offline && [[ -s update ]]; then exec bash "$root/service" --offline --run; fi
     wait "$child"
 }
 
@@ -200,6 +252,7 @@ service_status() {
         fi
     fi
     [[ ! -s $root/update ]] || echo 'restart-pending: restart when no work is running.'
+    if [[ -s $root/prepared ]] && prepared "$(cat "$root/prepared")"; then echo "Prepared $(cat "$root/prepared")"; fi
     if [[ -f $root/update-result ]]; then
         case $(head -c 80 "$root/update-result") in
             'Startup failed. Restored previous version.'|'Download failed. Previous version kept.'|'Update installed.') head -c 80 "$root/update-result" ;;
@@ -217,9 +270,10 @@ remove_service() {
     if [[ $1 == uninstall ]]; then
         local artifact
         for artifact in "$root"/*; do
-            if [[ ${artifact##*/} =~ ^[a-f0-9]{64}$ && -f $artifact ]]; then rm -- "$artifact"; fi
+            if [[ ${artifact##*/} =~ ^[a-f0-9]{64}(\.sum)?$ && -f $artifact ]]; then rm -- "$artifact"; fi
         done
         rm -f -- "$root/service" "$root/caddy" "$root/current" "$root/update" "$root/restart" "$root/update-result" "$root/Caddyfile" "$root/token" "$root/brain"
+        rm -f -- "$root/prepared"
     fi
     if ! $offline; then
         systemctl --user --no-block stop noe-agent.service
@@ -233,6 +287,7 @@ if [[ ${1:-} == --offline ]]; then offline=true; shift; fi
 if [[ ${1:-} == --service ]]; then
     case ${2:-} in
         status) service_status ;;
+        prepare) prepare_release "$3" "${4:-}" "${5:-no}" ;;
         repair) [[ -x $root/service && -s $root/current ]] || exit 1; install_unit ;;
         restart)
             own_service

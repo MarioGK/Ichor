@@ -101,8 +101,13 @@ pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(1) == "background" { return w.background_act(q) }
     if q.at(1) == "backups" { return w.backup_act(q) }
     if q.at(1) == "diagnostics" { return w.diagnostics_act(q) }
+    if q.at(1) == "updates" && q.at(2) == "prepare" {
+        w.prepare_release(q.at(3), false)
+        return .Go("/settings/updates")
+    }
     if q.at(1) == "updates" { return w.ops_update_request(q.at(2)) }
     if q.at(1) == "checks" && q.at(2) == "repair" { return w.ops_repair(q) }
+    if q.at(1) == "checks" && q.at(2) == "review" { return w.review_order(q) }
     if q.at(1) == "exports" { return w.ops_export_act(q) }
     if q.at(1) == "telemetry" { return w.usage_action(q) }
     if q.at(1) == "elastic" { return w.elastic_act(q) }

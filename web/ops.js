@@ -167,7 +167,7 @@ noe.onMain((root, ending) => {
   // Use each form's normal saving path, including the local-only Reading page.
   const defaults = new Map([
     ['settings.hour', '3'], ['settings.zone', 'UTC'], ['settings.model', ''],
-    ['reading.width', ''], ['reading.font', ''], ['reading.size', ''], ['reading.announce', ''],
+    ['reading.width', ''], ['reading.appearance', ''], ['reading.font', ''], ['reading.size', ''], ['reading.announce', ''],
     ['reading.broadcast', false], ['reading.title', false], ['reading.modifier', false], ['reading.quietTab', false],
     ['list-ask.delete', true], ['list-ask.unpin', false], ['list-ask.archive', false],
     ['list-groups.tint', false], ['list-tags.on', false], ['list-tags.tags', ''],

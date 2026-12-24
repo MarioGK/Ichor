@@ -1,0 +1,41 @@
+namespace journey
+
+pub fn ops_unknown_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Stop the worker after a real request arrived but before its result is known")?
+    // Start without the previous collector's environment lock.
+    w.stop_workers()?
+    w.start_workers()?
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("worker online", "document.querySelectorAll('#fleet [title=Connected]').length===2")?
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) catch { _ => fail Fault.Wrong("No listener for the interrupted request") }
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener) catch { _ => fail Fault.Wrong("No port for the interrupted request") }
+    std.sys.Net.set_nonblocking(listener, true) catch { _ => fail Fault.Wrong("Cannot set up nonblocking accept") }
+    b.open("${w.origin}/settings/exports/ho_workers")?
+    b.fill("otlp.traces", "http://127.0.0.1:$port/v1/traces")?
+    b.click_for("otlp.test", .Sends("/test"))?
+    let end = ticks() + 4500
+    loop {
+        if ticks() > end { fail Fault.Wrong("The first request did not arrive") }
+        let fd = std.sys.Net.accept_nonblocking(listener) catch { _ => { nap(20); continue } }
+        defer std.sys.Net.close_quiet(move fd)
+        while (std.sys.Net.readable(fd) ?? 0) == 0 { if ticks() > end { fail Fault.Wrong("The request was empty") }; nap(10) }
+        w.stop_workers()?
+        break
+    }
+    w.start_workers()?
+    b.see("Check the effect before trying again.")?
+    b.open("${w.origin}/settings/checks")?
+    b.see("Unconfirmed operations · Work server")?
+    b.see("OpenTelemetry request · or_")?
+    b.click_and_answer("checks.reviewed", false, .Any)?
+    b.open("about:blank")?
+    w.restart_brain()?
+    b.open("${w.origin}/settings/checks")?
+    b.see("OpenTelemetry request · or_")?
+    b.click_and_answer("checks.reviewed", true, .Gone("OpenTelemetry request · or_"))?
+    b.open("${w.origin}/settings/checks")?
+    b.gone("OpenTelemetry request · or_")?
+    if (try std.sys.Net.accept_nonblocking(listener)) is .Ok(fd) { std.sys.Net.close_quiet(move fd); fail Fault.Wrong("The interrupted HTTP request was sent twice") }
+    b.proves("old.ops.ledger")
+}

@@ -42,7 +42,7 @@ pub fn give_up_questions(setup: Setup) needs { Report, Outbox, std.sys.Fs } {
         if line.starts_with("-") { let _ = open.remove(line[1..line.len()].clone()) }
     }
     for order in open.items_view() {
-        if !Outbox.waits("order:$order") { Report.say(.Answer { order: order.clone(), error: "The server restarted. Try again." }) }
+        if !Outbox.waits("order:$order") { Report.say(.Answer { order: order.clone(), error: wire.UNKNOWN_OUTCOME.clone() }) }
     }
     std.sys.Fs.write_atomic(questions_file(setup), "") ?? ()
 }
@@ -98,7 +98,7 @@ pub fn greeting(crew: Crew) -> wire.Hello needs { Outbox, std.sys.Env } {
     for t in Outbox.ended_turns() { if !turns.contains(t) { turns.push(t.clone()) } }
     let kind = match std.os.target() { .MacOs => "macOS", .Linux => "Linux", _ => "other" }
     let name = std.sys.Env.hostname() ?? "server"
-    wire.Hello { background: true, usage_lock: wire.usage_lock(), version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.all_offers(), turns, gate: true, moves: true, programs: crew.programs.with({ mut p => p.mark.clone() }) }
+    wire.Hello { prepares: std.sys.Env.var("NOE_PREPARE_RELEASES") == .Some("1"), background: true, usage_lock: wire.usage_lock(), version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.all_offers(), turns, gate: true, moves: true, programs: crew.programs.with({ mut p => p.mark.clone() }) }
 }
 
 /// Bytes of the stream that are not a whole line yet, and the data of the event so far. The parser of `http` takes at
@@ -260,7 +260,7 @@ priv fn lost_order(crew: Crew, order: wire.Order) needs { Report, Outbox } {
         }
         .Ask { .. } | .Forget { .. } => {
             if Outbox.waits("order:${order.id}") { return }
-            Report.say(.Answer { order: order.id.clone(), error: "The server restarted. Try again." })
+            Report.say(.Answer { order: order.id.clone(), error: wire.UNKNOWN_OUTCOME.clone() })
         }
         _ => {}
     }

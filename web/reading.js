@@ -14,6 +14,7 @@
   let now = all()
 
   function apply() {
+    root.style.colorScheme = now.appearance === 'system' ? 'light dark' : now.appearance === 'light' ? 'light' : 'dark'
     root.dataset.chat = now.width ?? ''
     root.dataset.sendModifier = now.modifier ? 'yes' : ''
     root.dataset.quietTab = now.quietTab ? 'yes' : ''

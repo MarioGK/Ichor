@@ -734,7 +734,8 @@ priv fn World.sign_in(mut w: World, bot_tools: bool) needs { Drive } fails { Fau
     w.models = []
     // Machines of GitHub have no sign-in, and a run without models is quick.
     if std.sys.Env.var_non_empty("NOE_SKIP_MODELS").is_some() { return }
-    let gateway = std.sys.Env.var_non_empty("ANTHROPIC_BASE_URL")
+    let only_agy = std.sys.Env.var_non_empty("NOE_JOURNEY_ONLY_AGY").is_some()
+    let gateway: Option<str> = if only_agy { .None } else { std.sys.Env.var_non_empty("ANTHROPIC_BASE_URL") }
     let token = std.sys.Env.var_non_empty("ANTHROPIC_AUTH_TOKEN")
     if gateway is .Some(url) { if token is .Some(t) {
         w.claude_env = ["ANTHROPIC_BASE_URL=$url", "ANTHROPIC_AUTH_TOKEN=$t", "DISABLE_AUTOUPDATER=1"]
@@ -747,6 +748,7 @@ priv fn World.sign_in(mut w: World, bot_tools: bool) needs { Drive } fails { Fau
     } }
     if std.sys.Env.var_non_empty("NOE_JOURNEY_GATEWAY_ONLY").is_some() { return }
     for (provider, name, model, from, to) in known {
+        if only_agy && provider != .Antigravity { continue }
         if provider == .Claude && !w.claude_env.is_empty() { continue }
         let text = std.sys.Fs.read_text(from) catch { _ => continue }
         if !lasts(text, brain.now() + 30 * 60 * 1000) { continue }

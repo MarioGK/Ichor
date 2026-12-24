@@ -2,6 +2,8 @@
 /// It answers with `POST /agent/events`. Both sides ignore fields they do not know, so versions can differ for a while.
 namespace wire
 
+pub const UNKNOWN_OUTCOME: str = "The server restarted before confirming the result. Check the effect before trying again."
+
 /// What a server runs. The brain itself never runs anything.
 @derive(Copy, std.Json, std.Eq, std.Show)
 pub enum Role { Bots, Workers }
@@ -140,7 +142,7 @@ pub enum AgentTask {
     Otlp { signal: str, endpoint: str, probe: bool = false },
     CleanStorage { captures: u64, logs: u64, manual: bool, trees: Vec<StorageTree> = [] },
     ArchiveFiles { id: str, recipient: str },
-    Service { action: str },
+    Service { action: str, version: str = "", mirror: str = "" },
     Theme { thread: str, port: u64, fingerprint: str },
     Background { plan: ActivityPlan, active: bool, watching: bool, repos: Vec<str> },
     /// One decision of a workflow, with a single-use token for its calls.
@@ -313,6 +315,7 @@ pub enum Said {
 
 @derive(std.Json)
 pub struct Hello {
+    pub prepares: bool = false,
     pub background: bool = false,
     pub usage_lock: UsageLock = UsageLock {},
     pub version: str,

@@ -4,7 +4,7 @@ namespace journey
 /// scratch directory. The model never receives the test's filesystem path.
 pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Queue a real message while the worker is paused, restart the brain and resume dispatch")?
-    let model = "claude/${w.model(.Claude)?}"
+    let model = if std.sys.Env.var_non_empty("NOE_JOURNEY_ONLY_AGY").is_some() { "antigravity/${w.model(.Antigravity)?}" } else { "claude/${w.model(.Claude)?}" }
     let normal = b.patience_ms
     b.patience_ms = 120_000
     defer { b.patience_ms = normal }
@@ -23,14 +23,14 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
     b.open(address)?
     b.wait_for("queued message answered after restart", "document.querySelector('#turns').innerText.includes('reached its limit') || [...document.querySelectorAll('#turns .it > .md')].some(e=>e.innerText.trim().toLowerCase().replace(/[^a-z]/g,'')==='lighthouse')")?
-    if b.sees("reached its limit", "#turns")? { fail Fault.Missing("The approved Claude Haiku account is rate limited") }
+    if b.sees("reached its limit", "#turns")? { fail Fault.Missing("The approved $model account is rate limited") }
     b.gone("Stop", "#head")?
     b.proves("old.ops.stuck-work")
 
     b.step("A running command moves into Working, leaves when disabled and survives a brain restart exactly once")?
-    b.fill("composer.text", "Run this exact command once: printf x >> marker.txt && sleep 18. When it finishes, reply only with the word coral.")?
+    b.fill("composer.text", "Run this exact command once: printf x >> marker.txt && sleep 65. When it finishes, reply only with the word coral.")?
     b.click_for("composer.send", .Sends("/say"))?
-    b.see("sleep 18", "item.command")?
+    b.see("sleep 65", "item.command")?
     let id = b.read("location.pathname.split('/')[2]")?
     let marker = "${w.folder}/workers/data/scratch/$id/marker.txt"
     let end = ticks() + 12_000
@@ -47,11 +47,15 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.wait_for("the same thread is working", selector)?
     b.proves("t3.settings.working-section")
     b.open("about:blank")?
-    w.restart_brain()?
+    for _ in 0..8 {
+        w.restart_brain()?
+        if (std.sys.Fs.read_text(marker) ?? "") != "x" { fail Fault.Wrong("A restart repeated the original command") }
+    }
     b.open(address)?
     b.wait_for("answer from the original worker", "[...document.querySelectorAll('#turns .it > .md')].some(e=>e.innerText.trim().toLowerCase().replace(/[^a-z]/g,'')==='coral')")?
     b.gone("Stop", "#head")?
     if (std.sys.Fs.read_text(marker) ?? "") != "x" { fail Fault.Wrong("The command ran twice") }
+    b.proves("old.ops.restart-turns")
 
     b.step("A worker interrupted during a command resumes the same conversation when it returns")?
     b.fill("composer.text", "Run the command sleep 15. When done, reply with only the word dune. If interrupted before answering, just answer on resumption.")?
