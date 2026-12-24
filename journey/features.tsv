@@ -1191,7 +1191,7 @@ t3.notify.devices	open	List of devices that get push	Mobile clients with alert t
 t3.notify.foreground	proven	No push for the thread on screen	On the phone alerts show in the app except for the thread that is open.
 t3.notify.in-app	proven	Toast for another thread	Default off: while the app is in front, a toast says that another thread finished, failed or needs something, with Open thread; it closes when that thread is opened.
 t3.notify.modes	proven	Off, notifications, sound or both	Thread notifications: Off (default), Notifications, Sound, Notifications and sound, per device. A blocked permission is explained with what to do.
-t3.notify.only-when-needed	proven	Only when a thread needs you	Switch: approvals, questions and failures notify, finished turns stay quiet.
+t3.notify.only-when-needed	open	Only when a thread needs you	Switch: approvals, questions and failures notify, finished turns stay quiet.
 t3.notify.publish-switch	open	Decide what a machine publishes	Publish agent activity per machine: titles, model names and state go to the relay for push; off sends nothing.
 t3.notify.push	open	Push to the phone with app closed	Finished, failed, needs approval or input as push through T3 Connect; needs sign-in and Publish agent activity.
 t3.notify.quiet-rules	open	No notification for what nobody waits for	Archived, snoozed, stopped, quiet scheduled runs, subagents and side chats do not notify; a run that only answered a background event waits 5 s in case the next one starts; a request notifies once.

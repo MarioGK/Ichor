@@ -316,6 +316,7 @@ pub fn World.give_up_mission(mut w: World, m: Mission, by: str) needs { Change }
     })
     w.note(m.id, "", "state", by, "Given up.")
     w.mission_milestone(m.id, "mission.ended", "dropped", "")
+    for user in w.users.rows.keys() { w.touch_notice_user(user) }
     w.milestone_mission(m.id, "workflow.run_ended", [("outcome", "cancelled")])
 }
 

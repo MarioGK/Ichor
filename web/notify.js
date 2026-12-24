@@ -358,6 +358,7 @@
       badged = badgeCount
       if (badgeCount > 0) navigator.setAppBadge?.(badgeCount).catch(() => {})
       else navigator.clearAppBadge?.().catch(() => {})
+      navigator.serviceWorker?.getRegistration('/').then(r => r?.active?.postMessage({ type: 'badge', count: badgeCount })).catch(() => {})
     }
     const color = all ? '#f6b745' : ''
     const key = document.body?.dataset.workspace

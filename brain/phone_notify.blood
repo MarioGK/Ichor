@@ -53,6 +53,12 @@ pub fn World.alert_for(w: World, a: Activity, user: str) -> bool {
         let .Some(ask) = w.asks.find(a.ask) else { return false }
         if ask.answered != 0 { return false }
     }
+    if (a.kind == .Blocked || (a.kind == .Question && a.ask.is_empty())) && !a.mission.is_empty() {
+        if w.missions.find(a.mission) is .Some(m) {
+            if m.state == .Done || m.state == .Dropped { return false }
+            if a.kind == .Question && m.approved { return false }
+        }
+    }
     w.may_enter(user, a.workspace)
 }
 
@@ -74,22 +80,13 @@ pub fn notice_actions(a: Activity) -> Vec<PushAction> {
     [PushAction { action: "open", title: "Open" }, PushAction { action: "seen", title: "Mark seen" }]
 }
 
-/// Reading a question does not answer it. Count open asks and active requests for help.
+/// Counts unseen alerts for this person: waiting questions, blocked quest tasks, delivered quests, failures and room mentions.
+/// Clears automatically across every device as soon as what happened is seen, answered, or ended.
 pub fn World.unseen_badge(w: World, user: str) -> u64 {
     let count: u64 = 0
-    for ws in w.workspace_ids() {
-        if w.may_enter(user, ws) { count += w.asks_in(ws).len() }
-    }
-    for t in w.tasks.rows.values() {
-        // A Party member's pending question is already included in asks_in.
-        if t.state != .NeedsYou || !t.ask.is_empty() { continue }
-        if w.missions.find(t.mission) is .Some(m) {
-            if m.state != .Done && m.state != .Dropped && w.may_enter(user, m.workspace) { count += 1 }
-        }
-    }
-    for m in w.missions.rows.values() {
-        if w.quest_waits_for_go(m) && w.may_enter(user, m.workspace) && w.rank_in(user, m.workspace) == .Some(Rank.Owner) { count += 1 }
-    }
+    w.activity.rows.for_each({ _, a =>
+        if w.alert_for(a, user) { count += 1 }
+    })
     count
 }
 
