@@ -89,7 +89,6 @@ pub fn sign_of(name: str) -> str {
         "Privacy" => "eye/teal"
         "Arrange" => "list/violet"
         "Language" => "globe/teal"
-        "Labs" => "flask/violet"
         "Usage" | "Tokens in the last 30 days" => "chart/green"
         "Cost in the last 30 days" | "Prices" => "coin/green"
         "Limits" => "pulse/sky"

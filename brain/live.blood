@@ -24,19 +24,19 @@ pub fn paint(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop
                 }
             }
         }
-        send_frames(world, config, out)
+        send_frames(world, out)
     }
 }
 
-/// Sends frames to everybody who listens. Who reads another language gets the same frames in that one, see `words.blood`.
-pub fn send_frames(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, frames: Vec<(str, http.SseFrame)>) needs { http.SseHub } {
+/// Sends frames to everybody who listens. Who chose a region gets the same frames in its way, see `region.blood`.
+pub fn send_frames(world: std.sync.Shared<std.sync.Mutex<World>>, frames: Vec<(str, http.SseFrame)>) needs { http.SseHub } {
     if frames.is_empty() { return }
-    let voices: Vec<str> = []
-    world.with_mutex { mut w => voices = w.look.voices.items() }
+    let regions: Vec<str> = []
+    world.with_mutex { mut w => regions = w.look.regions.items() }
     for f in frames {
         let _ = http.SseHub.publish(f.0, f.1)
         if f.1.event != "datastar-patch-elements" { continue }
-        for v in voices { let _ = http.SseHub.publish(topic_for(f.0, v), http.SseFrame { event: f.1.event.clone(), data: config.words.html(voice_of(v), f.1.data) }) }
+        for r in regions { let _ = http.SseHub.publish(topic_for(f.0, r), http.SseFrame { event: f.1.event.clone(), data: region_of(r).html(f.1.data) }) }
     }
 }
 

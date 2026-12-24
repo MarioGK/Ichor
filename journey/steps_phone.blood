@@ -466,7 +466,7 @@ priv fn phone_settings_and_tabs(mut b: Browser, mut w: World) needs { Drive } fa
     """)?
     b.proves("t3.mobile.appearance")
 
-    // Configure external editor, Labs popout and low power mode.
+    // Configure external editor, popout and low power mode.
     b.choose("phone.editor", "cursor")?
     b.click("phone.popout")?
     b.click("phone.low_power")?
@@ -635,7 +635,7 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
     b.wait_for("external editor URI generated", "window.noePhone.lastExternal.startsWith('cursor://file/')")?
     b.proves("t3.desktop.external-editor")
 
-    // Labs popout thread window: main shows placeholder with Focus & Bring back here; ?popout=1 hides sidebar.
+    // popout thread window: main shows placeholder with Focus & Bring back here; ?popout=1 hides sidebar.
     b.click_for("thread.menu", .Text("Open in its own window"))?
     b.click("thread.popout")?
     b.wait_for("main shows popout placeholder", "document.getElementById('popout-placeholder') !== null")?

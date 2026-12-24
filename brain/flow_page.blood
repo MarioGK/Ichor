@@ -14,7 +14,7 @@ pub const FLOW_SKILL: str = """
     name: noe-workflows
     description: Write, test and debug Noe TypeScript workflows and interpret a run's saved steps.
     ---
-    In Settings, Workflows, enable Labs. Create a .ts file with one workflow(name, options, async (payload, runId) => {...}). Use a positive integer version. A worker checks the file; on error inspect the line and correct it. The last valid definition remains live.
+    In Settings, Workflows, create a .ts file with one workflow(name, options, async (payload, runId) => {...}). Use a positive integer version. A worker checks the file; on error inspect the line and correct it. The last valid definition remains live.
     Use deterministic control flow. Each operation needs a unique key, including the iteration number in loops. Await step(key, () => result) for computations and Promise.all for parallel calls. Return JSON only. No imports or machine APIs. Inspect each saved result on the run page before resuming. Bump the version before changing steps. Test with a small JSON payload and an ask before work with side effects.
     await agent(key,{brief,model:'provider/model',project,mode,base,plan,returns:{ok:'boolean'},timeout:60000,quiet:1000}) gives {thread,value}. A schema is a primitive type name, object of schemas or single element array. Time values are milliseconds. ask(key,{title,choices,reason:true,kind,links,data,timeout}) returns {choice,reason,who,at} or null on timeout.
     Use sleep(key,ms), wait(key,channel,ms), signal(key,channel,value,runId), signalAll(key,channel,value), invoke(key,name,payload), start(key,name,payload) or cancel(key,runId). store.get(key,item), store.set(key,item,value), store.update(key,item,v=>v+1) and transaction(key,db=>{db.a++;db.b--}) commit atomically. Use progress(title,tags,subject) and stop(reason). Options: concurrency, pool, places, schedule (cron or every N minutes as 'every 5'), trigger (event name), onEnd:async ({id,state,result})=>{...}. Use unique cleanup keys. After errors check worker connectivity and the run timeline, then Resume or Cancel.
@@ -59,7 +59,7 @@ pub fn World.flow_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock }
     } else {
         let enabled = w.flows_enabled(q.workspace)
         kit.div(mut h, "line")
-        kit.elem(mut h, "h2", [("class", "grow")], "Workflows · Labs")
+        kit.elem(mut h, "h2", [("class", "grow")], "Workflows")
         kit.button(mut h, "flows.enable", if enabled { "Disable" } else { "Enable workflows" }, "", .Plain, .Post("/settings/flows/toggle"))
         kit.end(mut h)
         kit.say(mut h, "muted", "TypeScript runs on a worker. Each named step saves its result. Disabling workflows pauses new steps.")
@@ -233,7 +233,7 @@ pub fn World.flow_act(mut w: World, q: Req) -> Reply needs { Change } {
     let ws = q.workspace.clone()
     let enabled = w.flows_enabled(ws)
     if action == "toggle" {
-        w.set_pref(.Workspace(ws.clone()), "flows.enabled", if enabled { "" } else { "on" })
+        w.set_pref(.Workspace(ws.clone()), "flows.enabled", if enabled { "off" } else { "" })
         return .Go("/settings/flows")
     }
     if !enabled { return .Say("Enable workflows first.") }

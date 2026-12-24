@@ -71,7 +71,7 @@ pub fn World.side_view(w: World, workspace: str, session: str) -> SideView {
     v.by_created = w.pref(.Device(session.clone()), "side.threads") == "created"
     v.projects = w.pref_or(.Device(session.clone()), "side.projects", "activity")
     v.working = w.pref(.Device(session.clone()), "side.working") != "off"
-    v.tint = w.pref(.Person(user.clone()), "side.tint") == "on"
+    v.tint = w.pref(.Person(user.clone()), "side.tint") != "off"
     for h in w.pref(.Device(session.clone()), "side.hosts").split(",") { if !h.is_empty() { v.hosts.push(h.clone()) } }
     v.row = row_plan(w.pref(.Person(user.clone()), "side.row"))
     v

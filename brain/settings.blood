@@ -4,14 +4,14 @@ namespace brain
 /// The pages of Settings: each one is a line here. A name without an address is the heading of the pages after it.
 pub fn settings_pages() -> Vec<(str, str)> {
     [
-        ("Noe", ""), ("General", "/settings"), ("Your account", "/settings/account"), ("Workspaces", "/settings/workspaces"), ("Appearance", "/settings/look"), ("Language", "/settings/language"), ("People", "/settings/people"), ("Devices", "/settings/devices"), ("Shared links", "/settings/shares"), ("Notifications", "/settings/notifications"), ("Phone", "/settings/phone"), ("Widgets", "/settings/widgets"), ("Reading", "/settings/reading"), ("Usage", "/settings/usage"), ("Audit log", "/settings/audit"), ("Shortcuts", "/settings/keys"),
+        ("Noe", ""), ("General", "/settings"), ("Your account", "/settings/account"), ("Workspaces", "/settings/workspaces"), ("Appearance", "/settings/look"), ("People", "/settings/people"), ("Devices", "/settings/devices"), ("Shared links", "/settings/shares"), ("Notifications", "/settings/notifications"), ("Phone", "/settings/phone"), ("Widgets", "/settings/widgets"), ("Reading", "/settings/reading"), ("Usage", "/settings/usage"), ("Audit log", "/settings/audit"), ("Shortcuts", "/settings/keys"),
         ("Models and machines", ""), ("Accounts", "/settings/accounts"), ("Providers", "/settings/providers"), ("Models", "/settings/models"), ("Servers", "/settings/servers"), ("Agent 37", "/settings/elastic"), ("Other Noes", "/settings/links"),
         ("Other programs", ""), ("Other apps", "/settings/apps"), ("Reports", "/settings/reports"), ("Import", "/settings/import"),
         ("What agents get", ""), ("Tools", "/settings/tools"), ("Skills", "/settings/skills"), ("Secrets", "/settings/secrets"), ("Memory reviews", "/settings/reviews"),
         ("Workflows", "/settings/flows"),
         ("Source control", "/settings/source"), ("Issues", "/settings/issues"),
         ("How work runs", ""), ("Projects", "/settings/projects"), ("Threads", "/settings/threads"), ("Composer", "/settings/composer"), ("Side list", "/settings/list"), ("Archive", "/settings/archive"), ("Worktrees", "/settings/worktrees"), ("Texts", "/settings/texts"), ("Terminal", "/settings/terminal"), ("Actions", "/settings/actions"), ("Files", "/settings/files"), ("Diffs", "/settings/diffs"), ("Routines", "/settings/routines"), ("Events", "/settings/events"),
-        ("Maintenance", ""), ("Diagnostics", "/settings/diagnostics"), ("Storage", "/settings/storage"), ("Backups", "/settings/backups"), ("Updates", "/settings/updates"), ("Labs", "/settings/labs"), ("About", "/settings/about"),
+        ("Maintenance", ""), ("Diagnostics", "/settings/diagnostics"), ("Storage", "/settings/storage"), ("Backups", "/settings/backups"), ("Updates", "/settings/updates"), ("About", "/settings/about"),
     ]
 }
 
@@ -40,7 +40,6 @@ pub fn in_settings(q: Req) -> bool {
 pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if q.at(1) == "preferences" { return .Some(w.ops_preferences(q)) }
     if q.at(1) == "storage" { return .Some(w.storage_page(q)) }
-    if q.at(1) == "labs" { return .Some(w.labs_page(q)) }
     if q.at(1) == "service" { return w.ops_service_page(q.at(2)) }
     if q.at(1) == "background" { return w.background_page(q) }
     if q.at(1) == "backups" { return .Some(w.backup_page(q)) }
@@ -98,7 +97,6 @@ pub fn World.owner_email(w: World, email: str) -> bool {
 pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(1) == "preferences" { return w.ops_preferences_act(q) }
     if q.at(1) == "storage" { return w.storage_act(q) }
-    if q.at(1) == "labs" { return w.labs_act(q) }
     if q.at(1) == "service" { return w.ops_service_act(q) }
     if q.at(1) == "background" { return w.background_act(q) }
     if q.at(1) == "backups" { return w.backup_act(q) }

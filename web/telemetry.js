@@ -28,11 +28,11 @@
   }
   // This link must work even when the main script has not finished loading.
   function recover() {
-    if (document.getElementById('frontend-recovery') || document.querySelector('#main')?.dataset.frontend !== 'yes') return
+    if (document.getElementById('frontend-recovery') || !document.documentElement.hasAttribute('data-own-styles')) return
     const link = document.createElement('a')
     link.id = 'frontend-recovery'
     link.dataset.c = 'frontend.recover'
-    link.href = '/settings/labs?frontend=bundled'
+    link.href = '/settings/look?frontend=bundled'
     link.textContent = 'Use bundled frontend'
     link.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); location.assign(link.href) })
     document.body.append(link)

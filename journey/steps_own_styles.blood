@@ -1,25 +1,19 @@
+/// An own stylesheet for one browser: from a file and from a development server in a thread.
 namespace journey
 
-pub fn ops_lab_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Read the warning once and enable the experimental resource summary")?
-    b.open("${w.origin}/settings")?
-    b.click_for("settings.labs", .Text("These features may change or disappear"))?
-    b.wait_for("no controls until acceptance", "!document.querySelector('[data-c=\"labs.resource_totals\"]')")?
-    b.click_for("labs.accept", .Text("Turn on Resource totals"))?
-    b.click_for("labs.resource_totals", .Text("Turn off Resource totals"))?
+priv fn open_own_styles(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/look")?
+    b.click("frontend.show")?
+    b.wait_for("the card is open", "document.querySelector('#own-styles').open")?
+}
+
+pub fn own_styles_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The sum of all processes")?
     b.open("${w.origin}/settings/diagnostics/ho_workers")?
     b.see("Combined:", "#ops-combined")?
-    b.open("${w.origin}/settings/labs")?
-    b.gone("These features may change or disappear")?
-    b.click_for("labs.resource_totals", .Text("Turn on Resource totals"))?
-    b.open("${w.origin}/settings/diagnostics/ho_workers")?
-    b.see("Collecting")?
-    b.wait_for("summary is off", "!document.querySelector('#ops-combined')")?
-    b.proves("t3.settings.labs")
     b.step("Keep a trusted stylesheet across reloads and recover the bundled frontend")?
-    b.open("${w.origin}/settings/labs")?
-    b.click_for("labs.custom_frontend", .Text("Choose stylesheet"))?
-    b.look("labs")?
+    open_own_styles(mut b, w)?
+    b.look("own-stylesheet")?
     let path = "${w.folder}/harbor.css"
     std.sys.write_text(path, ":root { --accent: #4ca0aa; } .card { border-radius: 14px; }") catch { _ => fail Fault.Wrong("Could not prepare the stylesheet") }
     b.attach("frontend.file", [path.clone()], .Some(true))?
@@ -29,8 +23,9 @@ pub fn ops_lab_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Control+k")?
     b.fill("palette.search", "Use bundled frontend")?
     b.pick("palette.setting", "Use bundled frontend", .Page("?setting=frontend.restore"))?
+    b.wait_for("its card is open", "document.querySelector('#own-styles').open")?
     b.click_for("frontend.restore", .Text("Using the bundled frontend."))?
-    b.open("${w.origin}/settings/labs")?
+    open_own_styles(mut b, w)?
     b.wait_for("restored bundled styles", "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()!=='#4ca0aa'")?
     b.attach("frontend.file", [path.clone()], .Some(true))?
     b.see("Using harbor.css")?
@@ -49,7 +44,7 @@ pub fn ops_lab_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let serve = "'$python' -m http.server $port --bind 127.0.0.1 --directory theme"
     shell_run(mut b, serve)?
     b.see("Serving HTTP", ".terms .screen")?
-    b.open("${w.origin}/settings/labs")?
+    open_own_styles(mut b, w)?
     b.choose("frontend.thread", SHELL_THREAD)?
     b.fill("frontend.address", "http://localhost:$port")?
     b.click_and_answer("frontend.live", true, .Text("Using http://localhost:$port"))?
@@ -70,8 +65,7 @@ pub fn ops_lab_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Control+c")?
     b.proves("t3.frontend.live-edits")
     b.click_for("frontend.recover", .Page("frontend=bundled"))?
-    b.open("${w.origin}/settings/labs")?
+    open_own_styles(mut b, w)?
     b.wait_for("the unrelated process cannot restore the saved style on launch", "$accent !== '#33ccaa'")?
     b.proves("t3.frontend.restore")
-    b.click_for("labs.custom_frontend", .Gone("Choose stylesheet"))?
 }

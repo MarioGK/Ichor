@@ -333,6 +333,8 @@ priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str
 
     b.step("Turn on guest links and create a single-use guest link")?
     let guest_events = watch_outside(w, "thread.guest_request")?
+    open_settings(mut b, "shared-links", "/settings/shares")?
+    b.click_for("shares.guest-toggle", .Text("Paused"))?
     b.open("${w.origin}/t/$th1")?
     b.click_for("thread.menu", .Text("Share with guest"))?
     b.click_for("thread.guest", .Text("Guest links are turned off"))?
@@ -436,9 +438,6 @@ priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str
     // Turning it back on resumes access.
     b.click_for("shares.guest-toggle", .Text("Enabled"))?
     let _ = views_status(w, by_cookie(guest_cookie), .Get, "/t/$th1", "", 200)?
-    // It was off at first, without a way to make a link. The same switch is in Settings, Labs.
-    b.wait_for("Labs shows the same switch", "fetch('/settings/labs').then(r => r.text()).then(t => new DOMParser().parseFromString(t, 'text/html').getElementById('in-guest.enabled').hasAttribute('checked'))")?
-    b.proves("t3.labs.guest-links")
     // Click guest link from settings to open thread, make a new link (which ends old session), then stop from settings & dialog.
     b.click_for("shares.guest-open", .Page("/t/$th1"))?
     b.click_for("thread.menu", .Text("Share with guest"))?
@@ -1046,8 +1045,7 @@ priv fn views_mobile_and_links_steps(mut b: Browser, mut w: World) needs { Drive
     b.click_for("share-into.open", .Page("/t/$th_m1"))?
 
     b.step("Switch MCP servers and skills per thread via API")?
-    // Enable workflows and install noe-workflows skill so there is a real skill to toggle per thread.
-    let _ = views_status(w, by_cookie(w.cookie), .Post, "/settings/flows/toggle", "", 200)?
+    // The skill of workflows is a real one to switch per thread.
     let _ = views_status(w, by_cookie(w.cookie), .Post, "/settings/flows/skill", "", 200)?
     let tools_before = views_status(w, by_cookie(w.cookie), .Get, "/api/threads/$th_m1/tools", "", 200)?
     if !tools_before.text.contains("noe-workflows") || !tools_before.text.contains("\"enabled\":true") {

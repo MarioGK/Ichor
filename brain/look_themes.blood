@@ -1,4 +1,4 @@
-/// Themes: the ones that Noe brings, the ones that people make, import or share, and which one holds for whom.
+/// Themes: the ones that Noe brings, the ones that people make or import, and which one holds for whom.
 namespace brain
 
 /// One mode of a theme: the page, the accent, and single colors by their names in `web/noe.css`.
@@ -16,7 +16,7 @@ pub fn ThemeSide.own_color(s: ThemeSide, name: str) -> str {
 pub struct Theme {
     pub id: str,
     pub workspace: str = "",
-    /// Who made it. Empty: it belongs to everybody in the workspace.
+    /// Who made it. Nobody else sees it.
     pub owner: str = "",
     pub name: str = "",
     /// Whether it was made for this mode. A theme for one mode is Noe itself in the other.
@@ -26,10 +26,6 @@ pub struct Theme {
     pub css: str = "",
     /// A picture for the rules, see `ThemePicture`: the time it came, or 0.
     pub picture: u64 = 0,
-    /// Where it came from at Open VSX, such as "dracula-theme.theme-dracula", its version and its page.
-    pub source: str = "",
-    pub version: str = "",
-    pub link: str = "",
     pub made: u64 = 0,
 }
 
@@ -62,18 +58,18 @@ pub fn own_themes() -> Vec<Theme> {
 
 pub fn is_own_theme(id: str) -> bool { OWN_THEMES.any({ t => t.0 == id }) }
 
-/// The themes that this person can choose here: those of Noe, those of everybody, and their own.
-pub fn World.themes_for(w: World, user: str, workspace: str) -> Vec<Theme> {
+/// The themes that this person can choose here: those of Noe and their own.
+pub fn World.themes_for(w: World, user: str) -> Vec<Theme> {
     let out = own_themes()
     let more: Vec<Theme> = []
-    w.themes.rows.for_each({ _, t => if t.owner == user || (t.owner.is_empty() && t.workspace == workspace) { more.push(t.clone()) } })
+    w.themes.rows.for_each({ _, t => if t.owner == user { more.push(t.clone()) } })
     more.sort_by({ a, b => a.made.cmp(b.made) })
     out.append_move(more)
     out
 }
 
-pub fn World.theme_named(w: World, user: str, workspace: str, id: str) -> Option<Theme> {
-    for t in w.themes_for(user, workspace) { if t.id == id { return .Some(t.clone()) } }
+pub fn World.theme_named(w: World, user: str, id: str) -> Option<Theme> {
+    for t in w.themes_for(user) { if t.id == id { return .Some(t.clone()) } }
     .None
 }
 
@@ -91,7 +87,7 @@ pub fn World.chosen_themes(w: World, q: Req) -> (Theme, Theme) {
         dark = usual
     }
     let plain = own_themes()[0].clone()
-    (w.theme_named(q.user, q.workspace, light) ?? plain, w.theme_named(q.user, q.workspace, dark) ?? plain)
+    (w.theme_named(q.user, light) ?? plain, w.theme_named(q.user, dark) ?? plain)
 }
 
 /// The own rules of the themes that hold, and their pictures.

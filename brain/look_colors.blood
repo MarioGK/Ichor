@@ -16,9 +16,8 @@ pub struct LookState {
     pub palette: Vec<ColorName> = [],
     pub stage: str = "",
     pub changed: Map<str, u64> = Map.new(),
-    /// The tables of `words.blood`, and the ways of reading of the pages that were open since the start.
-    pub words: Words = Words {},
-    pub voices: Set<str> = Set.new(),
+    /// The regions of the pages that were open since the start, see `region.blood`.
+    pub regions: Set<str> = Set.new(),
     /// When old tool calls are looked for again, and from which size of all threads on. See `old_calls.blood`.
     pub calls_next: u64 = 0,
     pub calls_above: u64 = 1_073_741_824,

@@ -122,7 +122,7 @@ priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
         loaded.traces = ops_read_traces(config.data)
         loaded.local_usage = usage_open(config.data)?
         for flag in setting("NOE_FEATURE_FLAGS", setting("T3CODE_FEATURE_FLAGS", "")).split(",") {
-            if flag.trim() == "custom_frontend" || flag.trim() == "resource_totals" { loaded.preview_flags.push(flag.trim()) }
+            if flag.trim() == "home_widgets" { loaded.preview_flags.push(flag.trim()) }
         }
         for entry in std.sys.Fs.list(config.web)? { if entry.name.ends_with(".js") { loaded.local_scripts.push(entry.name.clone()) } }
         loaded.notices = std.sys.Fs.read_text("${config.web}/THIRD_PARTY_NOTICES.md") ?? (std.sys.Fs.read_text("${config.web}/../THIRD_PARTY_NOTICES.md") ?? "")
@@ -138,7 +138,6 @@ priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
         loaded.web_files = config.files.clone()
         loaded.born = now()
         loaded.look.palette = read_palette(config.styles)
-        loaded.look.words = config.words.clone()
         loaded.look.calls_above = (std.num.parse_u64(setting("NOE_TIDY_ABOVE_KB", "1048576")) ?? 1_048_576) * 1024
         loaded.look.stage = setting("NOE_STAGE_NAME", "")
         loaded.origin = config.origin.clone()

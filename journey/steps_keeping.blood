@@ -27,8 +27,6 @@ pub fn keeping_archive(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     w.start_brain()?
     b.open("${w.origin}/t/th_orchard_3")?
     b.gone("Beside the orchard", "side.thread")?
-    b.open("${w.origin}/settings/shares")?
-    b.click_for("shares.guest-toggle", .Text("Enabled"))?
     b.open("${w.origin}/t")?
     if w.direct(by_cookie("guest-side-journey"), .Get, "/t/th_orchard_3")?.status != 200 { fail Fault.Wrong("The guest cannot see the thread before it is archived") }
     b.pick("side.thread", "Orchard work 3", .Page("/t/th_orchard_3"))?

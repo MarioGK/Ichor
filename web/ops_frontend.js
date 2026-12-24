@@ -33,12 +33,12 @@
     if (!output.length) throw Error()
     return output.join('\n')
   }
-  const enabled = () => document.querySelector('#main')?.dataset.frontend === 'yes'
   let source, timer, generation = 0
   function apply(css, name) {
     const clean = checked(css)
     if (clean !== layer.textContent) layer.textContent = clean
     if (!layer.isConnected) document.head.append(layer)
+    document.documentElement.toggleAttribute('data-own-styles', true)
     status(`Using ${name}`)
   }
   async function database() {
@@ -66,6 +66,7 @@
     clearTimeout(timer)
     source = null
     layer.remove()
+    document.documentElement.removeAttribute('data-own-styles')
     status('Using the bundled frontend.')
   }
   noe.restoreFrontend = async () => {
@@ -77,7 +78,7 @@
   async function theme({thread, port, fingerprint = ''}, id) {
     const body = new URLSearchParams({thread, port, fingerprint})
     for (let attempt = 0; attempt < 20 && id === generation; attempt++) {
-      const response = await fetch('/settings/labs/theme', {method: 'POST', body, signal: AbortSignal.timeout(5000)})
+      const response = await fetch('/settings/look/frontend', {method: 'POST', body, signal: AbortSignal.timeout(5000)})
       if (!response.ok) throw Error()
       const result = await response.json()
       if (result === null) throw Error()
@@ -100,7 +101,7 @@
     try {
       const result = await theme({thread, port}, id)
       const css = checked(result.css)
-      if (id !== generation || !enabled()) return
+      if (id !== generation) return
       const next = {thread, port, fingerprint: result.fingerprint, name: `${value} · ${result.fingerprint.slice(0, 12)}`}
       await store(next)
       if (id !== generation) return
@@ -112,7 +113,7 @@
     } catch { if (id === generation) status('No supported stylesheet at that address. Check the thread, port and noe-theme.css.') }
   }
   async function refresh(id) {
-    if (id !== generation || !source || !enabled()) return
+    if (id !== generation || !source) return
     try {
       const current = source
       const file = current.directory && await (await current.directory.getFileHandle('noe-theme.css')).getFile()
@@ -134,7 +135,7 @@
     if (file.size > 65536) throw Error()
     const css = checked(await file.text())
     const name = directory ? `${directory.name}/noe-theme.css` : file.name
-    if (!enabled() || !confirm(`Trust and use ${name}? This changes how Noe looks on this device.${directory ? ' Edits in this folder will apply automatically.' : ''}`)) return
+    if (!confirm(`Trust and use ${name}? This changes how Noe looks on this device.${directory ? ' Edits in this folder will apply automatically.' : ''}`)) return
     const next = directory ? {directory, name} : {css, name}
     await store(next)
     clear()
@@ -168,7 +169,7 @@
   if (recovery) noe.restoreFrontend()
   noe.onMain(async () => {
     clear()
-    if (!enabled() || recovery) return
+    if (recovery) return
     const id = generation
     try {
       const saved = await store()
@@ -178,6 +179,6 @@
     } catch { if (id === generation) clear() }
   })
   addEventListener('keydown', event => {
-    if (event.altKey && event.shiftKey && event.code === 'KeyB' && enabled()) noe.restoreFrontend()
+    if (event.altKey && event.shiftKey && event.code === 'KeyB' && layer.isConnected) noe.restoreFrontend()
   })
 })()

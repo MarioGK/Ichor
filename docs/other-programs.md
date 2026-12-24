@@ -55,7 +55,7 @@ Settings, Installation checks and `noe doctor` show expired records and offer cl
 
 The optional speech proxy check uses the workspace secrets `NOE_STT_PROXY_URL` (an HTTP or HTTPS origin) and `NOE_STT_PROXY_TOKEN`. Settings, Installation checks and `noe voice test-proxy --json` ask an available worker to read `/health`. The check sends no audio or key. It reports reachability, not transcription quality.
 
-The workspace default theme is in Settings, Appearance. `noe theme set` accepts the id of a shared theme, a built-in id such as `ocean`, or a JSON file exported from Noe. `noe theme clear` removes the default. Projects can link related repositories in Edit project or with `noe repo attach`. Detaching keeps the related project and its threads.
+The workspace default theme is in Settings, Appearance. `noe theme set` accepts the id of a theme of Noe, such as `ocean`. `noe theme clear` removes the default. Projects can link related repositories in Edit project or with `noe repo attach`. Detaching keeps the related project and its threads.
 
 `noe share create --thread <id>` prints a URL that anyone can read until it expires. `noe share list` omits the secret URL. Revoking the share in Settings, Shared links or with `noe share revoke <id>` ends access.
 

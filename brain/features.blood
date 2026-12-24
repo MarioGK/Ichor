@@ -13,8 +13,6 @@ pub struct Req {
     pub panel: str = "",
     /// This browser by its own cookie, for choices of the look that hold only here. See `look.blood`.
     pub device: str = "",
-    /// The languages that this browser asks for.
-    pub wanted: str = "",
     /// Only the changing part of the page is wanted, because the menu is already there.
     pub part: bool = false,
     pub path: Vec<str>,

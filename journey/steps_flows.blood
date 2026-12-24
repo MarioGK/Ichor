@@ -209,11 +209,12 @@ priv fn schedule_once(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 }
 
 priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Enable Labs and check a TypeScript file on the worker")?
+    b.step("Switch workflows off and on, and check a TypeScript file on the worker")?
     let list = "${w.origin}/settings/flows"
     b.open("${w.origin}/settings")?
     b.click_for("settings.workflows", .Page("/settings/flows"))?
-    b.see("Enable workflows")?
+    b.click_for("flows.enable", .Text("Enable workflows"))?
+    b.gone("New file", "#main")?
     b.click_for("flows.enable", .Text("New file"))?
     has_value(mut b, "flows.keep", "500")?
     b.fill("flows.keep", "10001")?

@@ -57,7 +57,7 @@ priv struct FlowInput {
 
 pub struct FlowLease { pub hash: str, pub revision: u64, pub until: u64 }
 
-pub fn World.flows_enabled(w: World, workspace: str) -> bool { w.pref(.Workspace(workspace.clone()), "flows.enabled") == "on" }
+pub fn World.flows_enabled(w: World, workspace: str) -> bool { w.pref(.Workspace(workspace.clone()), "flows.enabled") != "off" }
 
 /// Only authenticated, new deliveries reach this point. GitHub triggers share the rule engine's default trust policy.
 pub fn World.flow_event(mut w: World, hook: Hook, d: Delivery) needs { Change } {

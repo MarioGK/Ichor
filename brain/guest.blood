@@ -35,7 +35,7 @@ priv const GUEST_PENDING_MAX: u64 = 3
 priv const GUEST_PENDING_BYTES: u64 = 20 * 1024 * 1024
 
 pub fn World.guest_enabled(w: World, workspace: str) -> bool {
-    w.pref(.Workspace(workspace.clone()), "guest.enabled") == "on"
+    w.pref(.Workspace(workspace.clone()), "guest.enabled") != "off"
 }
 
 /// Central security check called by `World.refusal` in `brain/access.blood` for every guest session request.

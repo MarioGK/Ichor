@@ -19,7 +19,7 @@ pub struct ThreadGroup {
     pub created: u64 = 0,
 }
 
-pub fn World.groups_on(w: World, workspace: str) -> bool { w.pref(.Workspace(workspace.clone()), "threads.groups") == "on" }
+pub fn World.groups_on(w: World, workspace: str) -> bool { w.pref(.Workspace(workspace.clone()), "threads.groups") != "off" }
 pub fn World.workspace_of_group(w: World, id: str) -> Option<str> { match w.thread_groups.find(id) { .Some(g) => .Some(g.workspace.clone()), .None => .None } }
 
 pub fn World.groups_in(w: World, workspace: str) -> Vec<ThreadGroup> {

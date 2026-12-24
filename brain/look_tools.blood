@@ -31,7 +31,7 @@ pub fn World.look_tool(mut w: World, by: Caller, name: str, args: str) -> Option
 priv fn World.read_look(w: World, q: Req, a: ReadLook) -> Result<str, str> {
     let (light, dark) = w.chosen_themes(q)
     let out = "Mode: ${w.look_value(q, "look.mode")}\nTheme for light: ${light.id} (${light.name})\nTheme for dark: ${dark.id} (${dark.name})\nRows: ${row_plan(w.pref(.Person(q.user.clone()), "side.row")).text()}\n\nThemes:\n"
-    for t in w.themes_for(q.user, q.workspace) { out.push("- ${t.id}: ${t.name}${if is_own_theme(t.id) { " (comes with Noe, cannot be changed)" } else { "" }}\n") }
+    for t in w.themes_for(q.user) { out.push("- ${t.id}: ${t.name}${if is_own_theme(t.id) { " (comes with Noe, cannot be changed)" } else { "" }}\n") }
     if !a.theme.is_empty() {
         let .Some(file) = w.theme_export(Req { path: ["settings", "look", "export", a.theme.clone()], ..q.clone() }) else { return .Err("There is no theme with the id ${a.theme}.") }
         out.push("\nThe file of ${a.theme}:\n$file\n")
@@ -72,7 +72,7 @@ priv fn World.set_look(mut w: World, q: Req, a: SetLook) -> Result<str, str> nee
         id = done.id.clone()
     }
     if !id.is_empty() {
-        if w.theme_named(q.user, q.workspace, id).is_none() { return .Err("There is no theme with the id $id.") }
+        if w.theme_named(q.user, id).is_none() { return .Err("There is no theme with the id $id.") }
         w.use_theme(q, id, "")
         said.push("The theme $id is in use.")
     }

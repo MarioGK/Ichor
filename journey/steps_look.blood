@@ -1,4 +1,4 @@
-/// Appearance, themes, private data on the screen, Labs, and the interface in other languages.
+/// Appearance, themes, private data on the screen, and times and numbers of a region.
 namespace journey
 
 /// Each group is a feature of its own, so that one mistake does not hide the others.
@@ -22,11 +22,11 @@ pub fn look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let done3 = try look_editor_steps(mut b, w)
     b.end_feature(move done3)
     look_again(mut b, w)?
-    b.feature("Import and Open VSX")
+    b.feature("Import")
     let done4 = try look_import_steps(mut b, w)
     b.end_feature(move done4)
     look_again(mut b, w)?
-    b.feature("Menu, Labs and test versions")
+    b.feature("Menu and test versions")
     let done5 = try look_place_steps(mut b, mut w)
     b.end_feature(move done5)
     look_again(mut b, w)?
@@ -38,8 +38,8 @@ pub fn look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let done7 = try look_old_calls(mut b, mut w)
     b.end_feature(move done7)
     look_again(mut b, w)?
-    b.feature("Languages")
-    let done8 = try look_language_steps(mut b, w)
+    b.feature("Region")
+    let done8 = try look_region_steps(mut b, w)
     b.end_feature(move done8)
     look_again(mut b, w)?
     b.feature("Models and the look")
@@ -300,19 +300,17 @@ priv fn look_editor_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     token_is(mut b, "bg", "#102030")?
     b.proves("t3.appearance.theme-editor")
 
-    b.step("Copy, share, and make it the default for all")?
+    b.step("Copy a theme, and make one of Noe the default for all")?
     b.pick("theme.menu", "Harbour", .Text("Duplicate"))?
     b.click_for("theme.copy", .Text("Harbour 2"))?
-    b.pick("theme.menu", "Harbour 2", .Text("Share in this workspace"))?
-    b.click_for("theme.share", .Any)?
-    b.pick("theme.menu", "Harbour 2", .Text("Make it the default for all"))?
+    b.pick("theme.menu", "Ocean", .Text("Make it the default for all"))?
     b.click_for("theme.default", .Any)?
-    b.see("Harbour 2", ".theme-card.on")?
+    b.see("Ocean", ".theme-card.on")?
     b.pick("theme.use", "Noe", .Any)?
     b.see("Noe", ".theme-card.on")?
     b.open("${w.origin}/settings/look")?
     b.see("Noe", ".theme-card.on")?
-    b.pick("theme.menu", "Harbour 2", .Text("No longer the default for all"))?
+    b.pick("theme.menu", "Ocean", .Text("No longer the default for all"))?
     b.click_for("theme.default", .Any)?
     b.see("Noe", ".theme-card.on")?
     b.proves("t3.appearance.theme-server-default")
@@ -387,32 +385,6 @@ priv fn look_import_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.click("palette.theme-light")?
     b.press("Escape")?
     b.proves("t3.appearance.theme-picker")
-
-    b.step("Find a theme at Open VSX, look at it, install it and update it")?
-    b.open("${w.origin}/settings/look")?
-    b.click_for("theme.find", .Text("Find themes"))?
-    b.fill("theme-find.term", "dracula")?
-    b.choose("theme-find.order", "Downloads")?
-    b.click_for("theme-find.go", .Text("Dracula"))?
-    b.look("theme-find")?
-    b.click("theme-find.preview")?
-    b.wait_for("the page shows it", "getComputedStyle(document.documentElement).getPropertyValue('--bg').includes('#28')")?
-    b.click_for("theme-find.add", .Text("Installed"))?
-    b.click_for("theme-find.close", .Any)?
-    b.see("Dracula", ".theme-grid")?
-    b.pick("theme.menu", "Dracula", .Text("Update from Open VSX"))?
-    b.click_for("theme.update", .Text("This is the newest version."))?
-    // An older version with a color that somebody changed.
-    b.wait_for("as if it came long ago", "fetch(document.querySelector('[href*=\"/settings/look/export/\"][download^=\"dracula\"]').href).then(r => r.json()).then(t => fetch('/settings/look/import', { method: 'POST', body: new URLSearchParams({ how: 'update', theme: JSON.stringify({ ...t, version: '1.0.0', dark: { ...t.dark, page: '#123456' } }) }) })).then(r => r.json()).then(d => !!d.id)")?
-    b.open("${w.origin}/settings/look")?
-    b.pick("theme.use", "Dracula", .Any)?
-    token_is(mut b, "bg", "#123456")?
-    b.pick("theme.menu", "Dracula", .Text("Open the source"))?
-    b.wait_for("the source has an address", "document.querySelector(':popover-open [data-c=\"theme.source\"]').href.startsWith('https://')")?
-    b.click_and_answer("theme.update", true, .Sends("/settings/look/import"))?
-    b.wait_for("the colors of the newest version are back", "getComputedStyle(document.documentElement).getPropertyValue('--bg').includes('#28')")?
-    b.pick("theme.use", "Noe", .Any)?
-    b.proves("t3.appearance.theme-search")
 }
 
 /// Sets a slider, waits for the page, and leaves the page of Settings.
@@ -455,23 +427,6 @@ priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.click_and_answer("look.all-usual", true, .Any)?
     mark_is(mut b, "data-width", "")?
 
-    b.step("Labs, with everything off until somebody wants it")?
-    open_settings(mut b, "labs", "/settings/labs")?
-    b.wait_for("all switches are off", "[...document.querySelectorAll('.look-page .look-switch')].every(e => !e.checked) && document.querySelector('[data-c=\"flows.skipped\"]').value === '500'")?
-    b.look("labs")?
-    b.wait_for("workflows are off", "fetch('/settings/flows').then(r => r.text()).then(t => t.includes('Enable workflows'))")?
-    for name in ["guest.enabled", "flows.enabled", "compact.beside", "labs.tidy"] { b.click_for(name, .Any)? }
-    b.wait_for("workflows are on", "fetch('/settings/flows').then(r => r.text()).then(t => !t.includes('Enable workflows') && t.includes('Disable'))")?
-    b.set_time("flows.skipped", "100")?
-    b.open("${w.origin}/settings/labs")?
-    b.wait_for("they are kept", "['guest.enabled', 'flows.enabled', 'compact.beside', 'labs.tidy'].every(n => document.getElementById('in-' + n).checked) && document.querySelector('[data-c=\"flows.skipped\"]').value === '100'")?
-
-    b.wait_for("workflows keep 100 skipped runs", "fetch('/settings/flows').then(r => r.text()).then(t => new DOMParser().parseFromString(t, 'text/html').querySelector('[data-c=\"flows.keep\"]').value === '100')")?
-    b.wait_for("never more than 10,000", "document.querySelector('[data-c=\"flows.skipped\"]').max === '10000' && document.querySelector('[data-c=\"flows.skipped\"]').min === '0'")?
-    b.click_for("flows.enabled", .Any)?
-    b.wait_for("workflows are off again", "fetch('/settings/flows').then(r => r.text()).then(t => t.includes('Enable workflows'))")?
-    b.proves("t3.labs.workflows")
-
     b.step("A test version is told apart from the real one")?
     b.wait_for("the real one has no mark", "!document.querySelector('.stage-mark')")?
     w.brain_env = ["NOE_STAGE_NAME=rehearsal"]
@@ -488,10 +443,12 @@ priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.proves("t3.appearance.environment-badge")
 }
 
-/// Turns a switch of Labs on or off, whatever it was, and waits until Noe keeps it.
-priv fn lab_is(mut b: Browser, name: str, on: bool) needs { Drive } fails { Fault } {
-    if b.read("String(document.getElementById('in-$name').checked)")? != "$on" { b.click_for(name, .Sends("/settings/look/lab"))? }
-    b.wait_for("Noe keeps $name", "fetch('/settings/labs').then(r => r.text()).then(t => new DOMParser().parseFromString(t, 'text/html').getElementById('in-$name').hasAttribute('checked') === $on)")?
+/// Switches the deletion of old tool calls on or off, whatever it was, and waits until Noe keeps it.
+priv fn tidy_is(mut b: Browser, w: World, on: bool) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/storage")?
+    if b.read("String(document.getElementById('in-storage.tidy').checked)")? != "$on" { b.click_for("storage.tidy", .Sends("/settings/look/all"))? }
+    look_kept(mut b)?
+    b.wait_for("Noe keeps it", "fetch('/settings/storage').then(r => r.text()).then(t => new DOMParser().parseFromString(t, 'text/html').getElementById('in-storage.tidy').hasAttribute('checked') === $on)")?
 }
 
 priv const LOOK_THREAD: str = "th_0190bbbbbbbb0000000001"
@@ -661,88 +618,41 @@ priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.proves("t3.appearance.density-touch")
 }
 
-priv fn look_language_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    let words = brain.read_words("web")
-    b.step("Noe in another language, at once, without touching what people wrote")?
-    b.open("${w.origin}/")?
-    open_settings(mut b, "language", "/settings/language")?
-    b.look("language")?
-    b.choose("look.language", "Deutsch")?
-    b.wait_for("the page is German", "document.documentElement?.lang === 'de'")?
-    b.see("Einstellungen", ".bar .title")?
-    b.see("Projekte", "#side")?
-    b.look("language-german")?
-    b.open("${w.origin}/t/$LOOK_THREAD")?
-    b.wait_for("the name of a thread stays", "document.querySelector('.bar .title').textContent === 'Settings' && document.title.startsWith('Settings')")?
-    b.wait_for("a message stays", "document.querySelector('.mine .md, .mine').textContent.includes('Threads')")?
-    b.wait_for("also in the menu", "[...document.querySelectorAll('#side .name, #side .row')].some(e => e.textContent.includes('Settings'))")?
-    b.wait_for("a label of a control", "document.querySelector('[data-c=\"palette.open\"]').title === ${std.json.encode(words.say(brain.Voice { language: "de" }, "Find or open (Ctrl+K)"))}")?
-
-    b.step("What changes later comes in the language too")?
-    b.open("${w.origin}/settings/servers")?
-    let pause = words.say(brain.Voice { language: "de" }, "Pause")
-    let resume = words.say(brain.Voice { language: "de" }, "Resume")
-    if pause == "Pause" && resume == "Resume" { fail Fault.Wrong("Resume has no German word in web/words/de.tsv") }
-    b.pick("fleet.pause", pause, .Text(resume.clone()))?
-    b.pick("fleet.pause", resume, .Gone(resume.clone()))?
-    // A short message, and one that a script writes.
-    b.open("${w.origin}/settings/people")?
-    b.fill("settings.email", "journey@example.com")?
-    b.click_for("settings.add", .Text(words.say(brain.Voice { language: "de" }, "Enter a different email address.")))?
-    b.open("${w.origin}/settings/look")?
-    b.wait_for("the import dialog", "(document.querySelector('#theme-import').showPopover(), true)")?
-    b.fill("theme-import.text", "{")?
-    b.click_for("theme-import.add", .Text(words.say(brain.Voice { language: "de" }, "This is not a theme: the text is not valid JSON.")))?
-    b.press("Escape")?
-
-    b.step("Every one of the eleven languages, and the one of the device")?
-    b.open("${w.origin}/settings/language")?
-    for l in brain.LANGUAGES {
-        if l.0 == "de" { continue }
-        b.choose("look.language", l.1)?
-        b.wait_for("the page speaks ${l.2}", "document.documentElement?.lang === '${l.0}' && document.readyState === 'complete'")?
-        let title = words.say(brain.Voice { language: l.0.clone() }, "Settings")
-        if l.0 != "en" && title == "Settings" { fail Fault.Wrong("Settings is not translated into ${l.2}") }
-        b.see(title, ".bar .title")?
-        b.shot("language-${l.0}")?
-    }
-    b.languages("sv-SE,sv")?
-    b.set_time("look.language", "system")?
-    b.wait_for("the language of the device", "document.documentElement?.lang === 'sv'")?
-    b.set_time("look.language", "en")?
-    b.wait_for("English again", "document.documentElement?.lang === 'en'")?
-    b.proves("t3.language.interface")
-
+priv fn look_region_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Dates, times and numbers of a region")?
+    let page = "${w.origin}/settings/look"
+    b.open(page)?
     b.see("Mon 28 Dec 09:00", "#main")?
     b.choose("look.region", "United States")?
     look_kept(mut b)?
-    b.open("${w.origin}/settings/language")?
     b.see("Mon Dec 28 9:00 AM", "#main")?
     b.see("12/23/2026", "#main")?
     b.choose("look.clock", "24 hours")?
     look_kept(mut b)?
-    b.open("${w.origin}/settings/language")?
     b.see("Mon Dec 28 09:00", "#main")?
     b.choose("look.clock", "12 hours")?
+    look_kept(mut b)?
+    b.see("Mon Dec 28 9:00 AM", "#main")?
     b.choose("look.region", "Germany")?
     look_kept(mut b)?
-    b.open("${w.origin}/settings/language")?
     b.see("1.234,5 tokens", "#main")?
     b.see("23.12.2026", "#main")?
     b.open("${w.origin}/t/$LOOK_THREAD")?
     b.wait_for("a message has the 12 hours too", "/(AM|PM)/i.test(document.querySelector('#i-it_0190bbbbbbbb0000000005 .said-at').textContent)")?
-    b.open("${w.origin}/settings/language")?
+    b.wait_for("the name of a thread and what people wrote stay", "document.querySelector('.bar .title').textContent === 'Settings'")?
     b.proves("t3.appearance.time-format")
-    b.choose("look.clock", "As usual in the language")?
-    b.choose("look.region", "As usual in the language")?
+
+    b.step("What changes later has the way of the region too")?
+    b.open("${w.origin}/settings/look")?
+    b.wait_for("a page of its own", "(window.same = true)")?
+    // The import answers with a message of the brain, and the live connection of the page stays the one of Germany.
+    b.wait_for("the live connection has the region", "document.documentElement.dataset.region === 'DE' && window.same")?
+    b.choose("look.clock", "As usual")?
     look_kept(mut b)?
-    b.set_time("look.language", "ru")?
-    b.see(words.say(brain.Voice { language: "ru" }, "1 thread"), "#main")?
-    b.see(words.say(brain.Voice { language: "ru" }, "3 threads"), "#main")?
-    if words.say(brain.Voice { language: "ru" }, "3 threads").replace("3", "1") == words.say(brain.Voice { language: "ru" }, "1 thread") { fail Fault.Wrong("one thread and three threads have the same word in Russian") }
-    b.set_time("look.language", "en")?
-    b.wait_for("English again", "document.documentElement?.lang === 'en'")?
+    b.choose("look.region", "As usual")?
+    look_kept(mut b)?
+    b.see("1,234.5 tokens", "#main")?
+    b.see("Mon 28 Dec 09:00", "#main")?
     b.proves("t3.language.formats")
 }
 
@@ -786,9 +696,10 @@ priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
 
 /// Threads that rest for weeks, in a Noe whose limit is very small.
 priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Old tool calls go when a workspace wants it, and everything that was said stays")?
-    b.open("${w.origin}/settings/labs")?
-    lab_is(mut b, "labs.tidy", false)?
+    b.step("Old tool calls go unless a workspace says no, and everything that was said stays")?
+    b.open("${w.origin}/settings/storage")?
+    b.wait_for("it is on at first", "document.getElementById('in-storage.tidy').checked")?
+    tidy_is(mut b, w, false)?
     w.brain_env = ["NOE_TIDY_ABOVE_KB=1"]
     b.open("about:blank")?
     w.stop_brain()?
@@ -814,8 +725,7 @@ priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("Four meters.", "#turns")?
     b.wait_for("nothing has expired while it is off", "!document.querySelector('#turns .expired')")?
     if !w.documents("items")?.any({ d => d.contains("secretly four meters") && d.contains(threads[0].0) }) { fail Fault.Wrong("the output of an old call is gone although the switch is off") }
-    b.open("${w.origin}/settings/labs")?
-    lab_is(mut b, "labs.tidy", true)?
+    tidy_is(mut b, w, true)?
     // It looks again after a start, or an hour later.
     b.open("about:blank")?
     w.restart_brain()?
@@ -841,8 +751,7 @@ priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     }
     b.proves("t3.labs.delete-old-tool-calls")
     b.proves("t3.threads.storage.tool-calls")
-    b.open("${w.origin}/settings/labs")?
-    lab_is(mut b, "labs.tidy", false)?
+    tidy_is(mut b, w, false)?
 }
 
 /// Whether the rows with these names stand in the menu in this order.
@@ -899,78 +808,17 @@ priv fn look_side_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.click_for("row.reset", .Any)?
     b.wait_for("back to the usual", "!document.querySelector('[data-line=middle] [data-item=projectName]')")?
     b.proves("t3.appearance.sidebar-row-layout")
-
-    b.step("Groups of threads are off until somebody wants them, and then they can have a color")?
-    b.right_click("side.thread", "Paint the door")?
-    b.wait_for("no word of groups", "(m => m && !m.textContent.includes('group'))(document.querySelector('#context-menu:popover-open'))")?
-    b.press("Escape")?
-    open_settings(mut b, "labs", "/settings/labs")?
-    b.click_for("threads.groups", .Any)?
-    b.right_click("side.thread", "Paint the door")?
-    b.click_for("thread.group", .Text("New group"))?
-    b.click_for("group.new", .Text("Name of a new group"))?
-    b.fill("group.name", "Spring")?
-    b.click_for("group.save", .Text("Spring"))?
-    b.wait_for("a group without a color", "document.querySelector('#side .side-group:not(.tinted)')")?
-    open_settings(mut b, "labs", "/settings/labs")?
-    b.click_for("side.tint", .Any)?
-    b.wait_for("the group has its color", "document.querySelector('#side .side-group.tinted') && getComputedStyle(document.querySelector('#side .side-group.tinted')).backgroundColor !== 'rgba(0, 0, 0, 0)'")?
-    b.look("side-group")?
-    b.click_for("threads.groups", .Any)?
-    b.wait_for("the thread stands without its group", "!document.querySelector('#side .side-group')")?
-    b.proves("t3.labs.thread-groups")
-}
-
-/// The theme "Pier" with this page color, sent by the owner as the import sends it. Returns its id.
-priv fn send_theme(w: World, page: str, how: str) -> str needs { Drive } fails { Fault } {
-    let file = "{\"noe_theme\":1,\"name\":\"Pier\",\"light\":{\"page\":\"\",\"accent\":\"\",\"colors\":[]},\"dark\":{\"page\":\"$page\",\"accent\":\"#7aa2f7\",\"colors\":[]},\"css\":\"\"}"
-    let form = "how=$how&theme="
-    std.url.encode_component(mut form, file)
-    let got = w.direct(by_cookie(w.cookie), .Post, "/settings/look/import", form)?
-    let id = (try std.json.Cursor.new(got.text).str_or("id", "")).ok() ?? ""
-    if id.is_empty() { fail Fault.Wrong("the theme was not taken: ${got.text}") }
-    id
 }
 
 priv fn look_people_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("A theme for everybody in the workspace follows its changes on the pages of others")?
-    b.open("${w.origin}/settings/people")?
-    b.fill("settings.email", "look@example.com")?
-    b.click_for("settings.add", .Text("look@example.com"))?
+    b.step("What a person chose is there in another browser, and what they chose for one browser is not")?
     b.open("about:blank")?
     w.stop_brain()?
     let at = brain.now()
-    let (guest, phone) = (brain.random_hex(24), brain.random_hex(24))
-    // The same person with another browser, and somebody else.
-    w.write_people([brain.User { id: "us_look", email: "look@example.com", name: "Lina", since: at }], [
-        (guest.clone(), brain.Session { id: "", user: "us_look", until: at + 86_400_000 }), (phone.clone(), brain.Session { id: "", user: PERSON, until: at + 86_400_000 }),
-    ])?
+    let phone = brain.random_hex(24)
+    // The same person with another browser.
+    w.write_people([], [(phone.clone(), brain.Session { id: "", user: PERSON, until: at + 86_400_000 })])?
     w.start_brain()?
-    let id = send_theme(w, "#1a1b26", "")?
-    b.open("${w.origin}/settings/look")?
-    b.pick("theme.menu", "Pier", .Text("Share in this workspace"))?
-    b.click_for("theme.share", .Any)?
-    b.see("Pier", ".theme-grid")?
-    b.open("about:blank")?
-    b.cookie(w.origin, "noe_session", guest)?
-    b.open("${w.origin}/settings/look")?
-    b.pick("theme.use", "Pier", .Any)?
-    token_is(mut b, "bg", "#1a1b26")?
-    b.pick("theme.menu", "Pier", .Text("Duplicate"))?
-    b.click_for("theme.copy", .Text("Pier 2"))?
-    // The owner changes it. The page of the other person takes the new color without a click.
-    b.wait_for("a mark on this page", "(window.same = true)")?
-    let again = send_theme(w, "#26351a", "update")?
-    if again != id { fail Fault.Wrong("the theme became another one: $id and $again") }
-    token_is(mut b, "bg", "#26351a")?
-    b.wait_for("the page was not loaded again", "window.same === true")?
-    b.pick("theme.use", "Pier 2", .Any)?
-    token_is(mut b, "bg", "#1a1b26")?
-    b.open("about:blank")?
-    b.cookie(w.origin, "noe_session", w.cookie)?
-    b.proves("t3.appearance.theme-environment")
-
-    b.step("What a person chose is there in another browser, and what they chose for one browser is not")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.width", "Wide")?
     b.right_click("side.thread", "Paint the door")?

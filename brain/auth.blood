@@ -21,8 +21,6 @@ pub struct Config {
     pub push: str = "http://127.0.0.1:8792",
     /// All styles in one file, and the version of the files of the page. See `assets.blood`.
     pub styles: str = "",
-    /// The interface in other languages, see `words.blood`.
-    pub words: Words = Words {},
     pub files: str = "",
     /// The file with the age key for secrets. Empty: secrets cannot be stored.
     pub age_key: str = "",

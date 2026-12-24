@@ -48,7 +48,7 @@ priv fn World.side_settings(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.card(mut h, "Groups", "Keeps threads of one goal together, also of different projects. The switch is for everybody in this workspace, and for its agents.")
     kit.form_open(mut h, "list-groups", "/settings/list/groups")
     kit.input(mut h, "list-groups", kit.field(w.groups_on(q.workspace), "groups", "Groups of threads", "While this is off, the threads keep their groups and show without them.", "", "", false))
-    kit.input(mut h, "list-groups", kit.field(w.pref(me, "side.tint") == "on", "tint", "Tint groups in their color", "", "", "", false))
+    kit.input(mut h, "list-groups", kit.field(w.pref(me, "side.tint") != "off", "tint", "Tint groups in their color", "", "", "", false))
     kit.form_end(mut h, "list-groups", "Save")
     kit.end(mut h)
 
@@ -144,8 +144,8 @@ priv fn World.side_settings_act(mut w: World, q: Req) -> Reply needs { Change } 
             }
         }
         "groups" => {
-            w.set_pref(here, "threads.groups", if q.field("groups") == "on" { "on" } else { "" })
-            w.set_pref(me, "side.tint", if q.field("tint") == "on" { "on" } else { "" })
+            w.set_pref(here, "threads.groups", if q.field("groups") == "on" { "" } else { "off" })
+            w.set_pref(me, "side.tint", if q.field("tint") == "on" { "" } else { "off" })
         }
         "tags" => {
             w.set_pref(here, "tags.hide", if q.field("on") == "on" { "on" } else { "" })

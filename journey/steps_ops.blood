@@ -105,9 +105,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     b.feature("User service")
     let service = try ops_service_steps(mut b, mut w)
     b.end_feature(move service)
-    b.feature("Labs")
-    let labs = try ops_lab_steps(mut b, w)
-    b.end_feature(move labs)
+    b.feature("Own stylesheet")
+    let styles = try own_styles_steps(mut b, w)
+    b.end_feature(move styles)
     b.feature("Device settings and updates")
     b.open(w.origin)?
     let quotas = try ops_quota_steps(mut b, w)
@@ -662,7 +662,7 @@ priv fn ops_reload(mut b: Browser, mut w: World, second: str) needs { Drive, htt
     other.patience_ms = 60_000
     let before = other.read("document.body.dataset.noeVersion")?
     b.expect_offline(true)
-    w.brain_env = ["NOE_VERSION=journey-restart", "DO_NOT_TRACK=1", "T3CODE_TELEMETRY_TIER=full", "T3CODE_FEATURE_FLAGS=resource_totals"]
+    w.brain_env = ["NOE_VERSION=journey-restart", "DO_NOT_TRACK=1", "T3CODE_TELEMETRY_TIER=full", "T3CODE_FEATURE_FLAGS=home_widgets"]
     w.restart_brain()?
     let normal = b.patience_ms
     b.patience_ms = 60_000
@@ -683,11 +683,10 @@ priv fn ops_reload(mut b: Browser, mut w: World, second: str) needs { Drive, htt
     b.wait_for("locked level has no raise control", "!document.querySelector('[data-c=\"usage.full\"]') && document.body.dataset.localUsage === 'off'")?
     b.proves("t3.telemetry.locks")
     b.proves("t3.telemetry.levels")
-    b.step("A server flag enables the preview even after turning it off on the device")?
-    b.click_for("settings.labs", .Text("Enabled by the server · resource_totals"))?
-    b.wait_for("no device override for server flag", "!document.querySelector('[data-c=\"labs.resource_totals\"]')")?
-    b.open("${w.origin}/settings/diagnostics/ho_workers")?
-    b.see("Combined:", "#ops-combined")?
+    b.step("A server flag switches a preview on")?
+    b.open("${w.origin}/settings/widgets")?
+    b.see("Enabled by the server (home_widgets).", "#main")?
+    b.wait_for("nobody can switch it off here", "!document.querySelector('[data-c=\"widgets.enable\"]')")?
     b.proves("t3.settings.feature-flags")
     open_settings(mut b, "backups", "/settings/backups")?
     b.see("documents ·")?

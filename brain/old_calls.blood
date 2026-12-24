@@ -1,4 +1,4 @@
-/// Deletes what old tool calls and thoughts hold, when a workspace wants it (Labs) and the threads have grown large. What was
+/// Deletes what old tool calls and thoughts hold, unless a workspace says no in Settings, Storage, and the threads have grown large. What was
 /// said stays, and so do plans, failures and the row of each call, which says that its output is gone.
 namespace brain
 
@@ -28,7 +28,7 @@ pub fn World.tick_old_calls(mut w: World) needs { Change } {
     if w.look.calls_next > at { return }
     w.look.calls_next = at + CALLS_EACH
     let wanted: Set<str> = Set.new()
-    for id in w.workspace_ids() { if w.lab_on(id, "labs.tidy") { let _ = wanted.insert(id.clone()) } }
+    for id in w.workspace_ids() { if w.pref_or(.Workspace(id.clone()), "storage.tidy", "on") == "on" { let _ = wanted.insert(id.clone()) } }
     if wanted.len() == 0 || w.stored_bytes() < w.look.calls_above { return }
     let old: Vec<str> = []
     w.threads.rows.for_each({ id, t =>

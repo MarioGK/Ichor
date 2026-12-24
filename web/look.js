@@ -49,10 +49,12 @@ function apply(look) {
   setText(byId('theme-style'), look.theme)
   shown()
   cover()
-  // Every text on the page is in the other language.
-  if (look.language !== root.lang) location.reload()
+  // The brain writes times and numbers for a region, so the page comes again.
+  if (region !== regionNow()) location.reload()
   dispatchEvent(new CustomEvent('noe-look'))
 }
+const regionNow = () => `${root.dataset.clock ?? ''} ${root.dataset.region ?? ''}`
+const region = regionNow()
 const refresh = () => ask('now').then(apply).catch(console.warn)
 if (/Mac/.test(navigator.platform)) root.dataset.mac = ''
 shown()
@@ -252,7 +254,7 @@ function fileOf(form) {
     }
     return out
   }
-  return { noe_theme: 1, name: form.elements.name.value, light: side('light'), dark: side('dark'), css: form.elements.css.value, source: '', version: '', link: '' }
+  return { noe_theme: 1, name: form.elements.name.value, light: side('light'), dark: side('dark'), css: form.elements.css.value }
 }
 async function preview() {
   const form = editor(), mine = ++shownTurn
@@ -348,7 +350,6 @@ document.addEventListener('click', async e => {
   }
 })
 document.addEventListener('submit', async e => {
-  if (e.target.id === 'theme-search') { e.preventDefault(); e.stopPropagation(); return find() }
   if (e.target.id !== 'theme-editor') return
   e.preventDefault()
   e.stopPropagation()
@@ -442,7 +443,7 @@ function jump(el) {
   first.querySelector('[type=text]').focus({ preventScroll: true })
 }
 
-// --- Import and Open VSX ---
+// --- Import ---
 
 const version = new URL(document.currentScript.src).searchParams.get('v')
 const reader = () => import('/web/look_import.js?v=' + version)
@@ -453,7 +454,6 @@ function result(box, name, state, ...controls) {
   words.className = 'grow'
   const title = document.createElement('b')
   title.textContent = name
-  title.translate = false
   const text = document.createElement('small')
   text.textContent = state
   words.append(title, text)
@@ -480,16 +480,15 @@ async function keep(box, theme, how = '') {
   return done
 }
 let fresh = false
-// Nothing to import or to look for yet: the buttons wait.
+// Nothing to import yet: the button waits.
 function ready() {
-  const add = document.querySelector('[data-c="theme-import.add"]'), go = document.querySelector('[data-c="theme-find.go"]')
+  const add = document.querySelector('[data-c="theme-import.add"]')
   if (add) add.disabled = !byId('theme-files').files.length && !byId('theme-text').value.trim()
-  if (go) go.disabled = !byId('theme-term').value.trim()
 }
-for (const name of ['input', 'change', 'toggle']) document.addEventListener(name, e => { if (e.target.closest?.('#theme-import, #theme-find')) ready() }, true)
+for (const name of ['input', 'change', 'toggle']) document.addEventListener(name, e => { if (e.target.closest?.('#theme-import')) ready() }, true)
 // The cards are drawn again when the dialog closes, so that it stays open with what it says.
 document.addEventListener('toggle', e => {
-  if (e.newState !== 'closed' || !/^(theme-(import|find)|palette)$/.test(e.target.id) || !fresh) return
+  if (e.newState !== 'closed' || !/^(theme-import|palette)$/.test(e.target.id) || !fresh) return
   fresh = false
   if (location.pathname === '/settings/look') noe.visit(location.href)
 }, true)
@@ -514,64 +513,6 @@ for (const name of ['dragover', 'drop']) document.addEventListener(name, e => {
   e.stopPropagation()
   if (name === 'drop') readThemes([...e.dataTransfer.files])
 }, true)
-async function find() {
-  const box = byId('theme-found'), term = byId('theme-term').value.trim()
-  if (!term) return
-  box.textContent = 'Searching…'
-  try {
-    const { search, install } = await reader()
-    const list = await search(term, byId('theme-order').value)
-    box.replaceChildren()
-    if (!list.length) box.textContent = 'Nothing found.'
-    for (const one of list) {
-      const link = document.createElement('a')
-      Object.assign(link, { className: 'btn ghost', href: one.link, target: '_blank', rel: 'noreferrer', textContent: 'Source' })
-      link.dataset.c = 'theme-find.source'
-      const add = control('theme-find.add', 'Install', async () => {
-        add.disabled = true
-        shown.text.textContent = 'Installing…'
-        try {
-          const all = await install(one)
-          const into = document.createElement('div')
-          into.className = 'stack'
-          shown.row.after(into)
-          let last
-          for (const theme of all) last = await keep(into, theme)
-          shown.text.textContent = 'Installed'
-        } catch (error) { shown.text.textContent = error.message }
-        add.disabled = false
-      })
-      const look = control('theme-find.preview', 'Preview', async () => {
-        look.disabled = true
-        try {
-          const [theme] = await install(one)
-          const seen = await ask('preview', { theme: JSON.stringify(theme), id: '', mode: theme.dark.page ? 'dark' : 'light' })
-          if (seen?.error) throw Error(seen.error)
-          const before = root.dataset.mode
-          root.dataset.mode = theme.dark.page ? 'dark' : 'light'
-          setText(byId('look-style'), seen.style)
-          setText(byId('theme-style'), seen.theme)
-          byId('theme-find').addEventListener('toggle', () => { if (before) root.dataset.mode = before; else delete root.dataset.mode; refresh() }, { once: true })
-        } catch (error) { shown.text.textContent = error.message }
-        look.disabled = false
-      })
-      const shown = result(box, one.name, `${one.owner} · ${one.downloads.toLocaleString(root.lang)} · ${one.about}`, look, add, link)
-      // The words about it are its author's.
-      shown.text.translate = false
-    }
-  } catch (error) { box.textContent = error.message }
-}
-async function update(source, version) {
-  for (const open of document.querySelectorAll(':popover-open')) open.hidePopover()
-  try {
-    const { details, install } = await reader()
-    const one = await details(source)
-    if (one.version === version) return say('This is the newest version.')
-    if (!confirm('Install the newer version? It replaces what you changed in this theme.')) return
-    for (const theme of await install(one)) await ask('import', { theme: JSON.stringify(theme), how: 'update' })
-    noe.visit(location.href)
-  } catch (error) { say(error.message) }
-}
-noe.theme = { edit, read: () => readThemes(), update }
+noe.theme = { edit, read: () => readThemes() }
 noe.look = { apply, refresh, choose, ask, here, busy: () => waits.size + open > 0 }
 }

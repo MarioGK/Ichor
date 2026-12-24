@@ -5,8 +5,8 @@ namespace brain
 pub struct ApiShowTheme { pub workspace: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "set_theme", about: "Make a built-in or shared theme the default in the workspace, publish a Noe theme file, or clear the default.")
-pub struct ApiSetTheme { pub id: str = "", pub file: str = "", pub clear: bool = false, pub workspace: str = "" }
+@kit.Args(tool: "set_theme", about: "Make a built-in theme the default in the workspace, or clear the default.")
+pub struct ApiSetTheme { pub id: str = "", pub clear: bool = false, pub workspace: str = "" }
 
 pub fn World.api_theme(mut w: World, q: Req, args: str, change: bool) -> Result<Told, str> needs { Change } {
     let current = w.pref(.Workspace(q.workspace.clone()), "look.theme")
@@ -14,29 +14,14 @@ pub fn World.api_theme(mut w: World, q: Req, args: str, change: bool) -> Result<
     if change {
         let a = read_args<ApiSetTheme>(args)?
         if a.clear {
-            if !a.id.is_empty() || !a.file.is_empty() { return .Err("Choose a theme or clear the default.") }
+            if !a.id.is_empty() { return .Err("Choose a theme or clear the default.") }
             id = ""
-        } else if !a.file.is_empty() {
-            if !a.id.is_empty() || a.file.len() > 200_000 { return .Err("Give one theme file of at most 200 KB.") }
-            let file = std.json.decode<ThemeFile>(a.file) catch { _ => return .Err("Give a theme exported from Noe.") }
-            let t = w.theme_from(file)?
-            if is_own_theme(std.text.lower(t.name)) { return .Err("Choose a name different from the built-in themes.") }
-            t.id = new_id("look")
-            t.workspace = q.workspace.clone()
-            t.made = now()
-            for old in w.themes.rows.values() {
-                if old.workspace == q.workspace && old.owner.is_empty() && std.text.lower(old.name) == std.text.lower(t.name) { t.id = old.id.clone() }
-            }
-            id = t.id.clone()
-            w.themes.put(move t)
-            for person in w.users.rows.keys() { w.look_changed(person) }
         } else {
-            let .Some(t) = w.theme_named(q.user, q.workspace, a.id) else { return .Err("Choose a built-in or shared theme.") }
-            if !t.owner.is_empty() { return .Err("Share the theme first.") }
-            id = t.id.clone()
+            if !is_own_theme(a.id) { return .Err("Choose one of these themes: ${std.text.join([t.id.clone() for t in own_themes()], ", ")}.") }
+            id = a.id.clone()
         }
         if id != current { w.default_theme(q.workspace, if id.is_empty() { current } else { id }) }
     }
-    let name = match w.theme_named(q.user, q.workspace, id) { .Some(t) => t.name.clone(), .None => "No default theme" }
+    let name = match w.theme_named(q.user, id) { .Some(t) => t.name.clone(), .None => "No default theme" }
     .Ok(Told { text: name.clone(), data: "{\"id\":${std.json.encode(id)},\"name\":${std.json.encode(name)}}" })
 }

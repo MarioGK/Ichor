@@ -238,7 +238,11 @@ pub fn find_nothing(mut b: Browser, words: str) needs { Drive } fails { Fault } 
 }
 
 pub fn arrange_groups(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Groups are off until somebody wants them")?
+    b.step("Groups can be switched off and on for a workspace")?
+    b.open("${w.origin}/settings/list")?
+    b.click("list-groups.groups")?
+    b.click_for("list-groups.save", .Text("Settings saved."))?
+    b.open("${w.origin}/t")?
     b.right_click("side.thread", "Orchard work 1")?
     b.gone("Add to group", "#context-menu")?
     b.press("Escape")?
@@ -294,6 +298,9 @@ pub fn arrange_groups(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.pick("side.thread", "Orchard work 2", .Page("/t/th_orchard_2"))?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
     b.open("${w.origin}/settings/list")?
+    b.click("list-groups.tint")?
+    b.click_for("list-groups.save", .Text("Settings saved."))?
+    b.wait_for("a group without its color", "document.querySelector('.side-group:not(.tinted)')")?
     b.click("list-groups.tint")?
     b.click_for("list-groups.save", .Text("Settings saved."))?
     b.wait_for("the group has its color", "document.querySelector('.side-group.tinted') && getComputedStyle(document.querySelector('.side-group')).backgroundColor !== 'rgba(0, 0, 0, 0)'")?
@@ -378,9 +385,6 @@ pub fn arrange_groups(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.wait_for("whoever was taken out stays out", "document.querySelectorAll('.side-group .side-line[data-thread]').length === 1")?
     from_menu(mut b, "Orchard work 2", "thread.ungroup", .Any)?
     b.wait_for("a group without threads is gone", "!document.querySelector('.side-group')")?
-    b.open("${w.origin}/settings/list")?
-    b.click("list-groups.groups")?
-    b.click_for("list-groups.save", .Text("Settings saved."))?
 }
 
 priv fn group_is(mut b: Browser, name: str, titles: Vec<str>) needs { Drive } fails { Fault } {

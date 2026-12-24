@@ -137,15 +137,12 @@ priv fn cli_folder_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
 }
 
 priv fn cli_theme_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Choose a theme, publish one and clear the default")?
+    b.step("Choose a theme for everybody and clear it")?
     b.open("${w.origin}/settings/look")?
     let _ = w.noe_says(["theme", "set", "ocean"], "Ocean")?
     token_is(mut b, "bg", "#09141d")?
-    let file = "{\"name\":\"Script colors\",\"dark\":{\"page\":\"#102030\"}}"
-    let _ = w.noe_says(["theme", "set", "-"], "Script colors", file)?
-    token_is(mut b, "bg", "#102030")?
-    let _ = w.noe_says(["theme", "show", "--json"], "Script colors")?
-    let _ = w.noe_ends(1, ["theme", "set", "-"], "{\"name\":\"No colors\"}")?
+    let _ = w.noe_says(["theme", "show", "--json"], "Ocean")?
+    let _ = w.noe_ends(1, ["theme", "set", "nowhere"])?
     let _ = w.noe_says(["theme", "clear"], "No default theme")?
     must_be("The default", json_at(w.noe_ends(0, ["theme", "show", "--json"])?, "id")?, "")?
     b.proves("t3.cli.theme")

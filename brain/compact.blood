@@ -23,7 +23,6 @@ priv fn World.compact_way(w: World, workspace: str) -> str { w.pref_or(.Workspac
 
 /// Tokens after which Claude shortens its memory by itself. 0 leaves that to the program.
 pub fn World.compact_limit(w: World, workspace: str) -> u64 { std.num.parse_u64(w.pref(.Workspace(workspace.clone()), "compact.limit")) ?? 0 }
-pub fn World.compact_ahead(w: World, workspace: str) -> bool { w.lab_on(workspace, "compact.beside") }
 
 /// When what Claude has read is forgotten, for a long thread. Nothing for all others.
 priv fn World.compact_due(w: World, t: Thread) -> Option<u64> {

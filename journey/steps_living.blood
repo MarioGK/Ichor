@@ -109,9 +109,6 @@ pub fn living_news(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("threads.unread", .Text("Marked as new: 1 thread. 1 could not be"))?
     row_word(mut b, maple, "New answer")?
     b.proves("t3.threads.read.mark-unread")
-    b.open("${w.origin}/settings/list")?
-    b.click("list-groups.groups")?
-    b.click_for("list-groups.save", .Text("Settings saved."))?
     for (control, words) in [("threads.pin", "Pinned: 2 threads."), ("threads.unpin", "Unpinned: 2 threads."), ("threads.archive", "Archived: 2 threads."), ("threads.settle", "Settled: 2 threads.")] {
         b.click_with("Control", "side.thread", name, .Any)?
         b.click_with("Control", "side.thread", "Card A", .Any)?
@@ -154,8 +151,6 @@ pub fn living_news(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_with("Control", "side.thread", "Card A", .Any)?
     b.right_click("side.thread", "Card A")?
     b.click_for("threads.reopen", .Text("Open again: 2 threads."))?
-    b.click("list-groups.groups")?
-    b.click_for("list-groups.save", .Text("Settings saved."))?
     b.proves("t3.threads.bulk.actions")
 
     b.step("A message opens a settled thread again, and opening one reads it")?

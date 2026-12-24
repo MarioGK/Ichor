@@ -33,7 +33,7 @@ pub fn World.ops_settings_found(w: World, mut found: Vec<PaletteRow>, q: Req) {
         ("About", "Terms of use", "/about", "about.terms", "legal termos de uso"),
         ("About", "Install on this device", "/about", "about.install", "mobile phone qr code celular"),
         ("Maintenance", "Check for updates", "/updates", "updates.check", "release version atualização"),
-        ("Labs", "Use bundled frontend", "/labs", "frontend.restore", "custom frontend restore reset aparência"),
+        ("Appearance", "Use bundled frontend", "/look", "frontend.restore", "custom frontend restore reset aparência"),
         ("Maintenance", "Local usage", "/telemetry", "usage.copy-installation", "telemetry privacy installation id telemetria"),
         ("Maintenance", "Installation checks", "/checks", "checks.refresh", "doctor recoverability saúde"),
         ("Maintenance", "Logs and traces", "/logs", "logs.refresh", "diagnostics errors failures falhas"),
@@ -44,19 +44,19 @@ pub fn World.ops_settings_found(w: World, mut found: Vec<PaletteRow>, q: Req) {
         let view = if item.3 == "limits.shows" { "view=limits&" } else { "" }
         found.push(PaletteRow { control: "palette.setting", name: item.1.clone(), sign: "gear/slate", note: item.0.clone(), keywords: "${item.0} ${item.4}", url: "$url?${view}setting=${item.3}", under: "In Settings" })
     }
-    // Every choice of the look and of Labs finds itself, see `look.blood`.
+    // Every choice of the look finds itself, see `look.blood`.
     for c in look_choices() {
         if c.part.is_empty() { continue }
-        let page = if c.part == "Language" { "language" } else { "look" }
-        found.push(PaletteRow { control: "palette.setting", name: c.label.clone(), sign: "sun/pink", note: if c.part == "Language" { "Language" } else { "Appearance" }, keywords: "appearance ${c.part} ${c.hint} ${look_words(c.name)}", url: "/settings/$page?setting=${c.name}", under: "In Settings" })
+        let page = if c.part == "Storage" { "storage" } else { "look" }
+        if page == "storage" && !q.can(EVERYTHING) { continue }
+        found.push(PaletteRow { control: "palette.setting", name: c.label.clone(), sign: "sun/pink", note: if page == "storage" { "Storage" } else { "Appearance" }, keywords: "$page ${c.part} ${c.hint} ${look_words(c.name)}", url: "/settings/$page?setting=${c.name}", under: "In Settings" })
     }
-    if q.can("diagnostics.read") { for c in lab_choices() { found.push(PaletteRow { control: "palette.setting", name: c.label.clone(), sign: "flask/violet", note: "Labs", keywords: c.hint.clone(), url: "/settings/labs?setting=${c.name}", under: "In Settings" }) } }
 }
 
 /// More words that find a choice of the look.
 priv fn look_words(name: str) -> str {
     match name {
         "look.width" => "layout largura conversa chat", "look.font.prompt" => "typeface fonte composer", "look.size.prompt" => "letters pixels tamanho", "look.private" => "private details sharing stream blur ocultar dados", "look.mode" => "theme dark light tema escuro claro"
-        "look.font.text" | "look.font.code" | "terminal.font" => "typeface fonte", "look.language" => "idioma sprache langue", "look.clock" => "timezone hora 24", "look.motion" => "animation reduce", _ => ""
+        "look.font.text" | "look.font.code" | "terminal.font" => "typeface fonte", "look.clock" => "timezone hora 24", "look.motion" => "animation reduce", _ => ""
     }
 }

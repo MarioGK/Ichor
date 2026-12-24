@@ -57,7 +57,7 @@ body[data-low-power="on"] *, body[data-low-power="on"] *::before, body[data-low-
   transition-duration: 0.001ms !important;
 }
 
-/* Popout window (Labs) */
+/* Popout window */
 body:not([data-popout="on"]) [data-c="thread.popout"] { display: none; }
 body[data-popout-window="1"] .app { grid-template-columns: minmax(0, 1fr); }
 body[data-popout-window="1"] .side, body[data-popout-window="1"] #side-edge, body[data-popout-window="1"] #phone-tabs { display: none; }

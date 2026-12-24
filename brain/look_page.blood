@@ -1,10 +1,10 @@
-/// Settings, Appearance and Settings, Labs: every choice of `look.blood` with its control, the themes, and what the page
+/// Settings, Appearance: every choice of `look.blood` with its control, the themes, and what the page
 /// sends back. A control says its choice with `data-look`, and `web/look.js` sends it and applies the answer at once.
 namespace brain
 
-/// `<html>` with the language and the marks of the look.
+/// `<html>` with the marks of the look.
 pub fn look_tag(mut h: http.HtmlBuf, look: LookNow) {
-    let attrs: Vec<(str, str)> = [("lang", look.language.clone())]
+    let attrs: Vec<(str, str)> = [("lang", "en")]
     let names: Vec<str> = []
     for m in look.marks {
         attrs.push((m.name.clone(), m.value.clone()))
@@ -34,30 +34,9 @@ pub fn World.look_changed(mut w: World, user: str) {
 }
 priv fn World.look_changed_for_all(mut w: World) { for id in w.users.rows.keys() { w.look_changed(id) } }
 
-/// Choices for things that are still tried out. Most belong to the workspace, because they change what runs.
-pub fn lab_choices() -> Vec<LookChoice> {
-    [
-        LookChoice { name: "threads.groups", label: "Groups of threads", hint: "Put threads with one goal together", of: "workspace" },
-        LookChoice { name: "side.tint", label: "Color of a group behind its threads", hint: "Only for you", of: "person" },
-        LookChoice { name: "guest.enabled", label: "Links for guests", hint: "Somebody without an account watches a thread. Off refuses new links and pauses all others", of: "workspace" },
-        LookChoice { name: "flows.enabled", label: "Workflows", hint: "Workflows run only while this is on", of: "workspace" },
-        LookChoice { name: "flows.skipped", label: "Skipped runs that are kept", hint: "For each workflow", kind: .Slide, usual: "500", low: 0.0, high: 10000.0, step: 10.0, of: "workspace" },
-        LookChoice { name: "compact.beside", label: "Shorten the memory beside the turn", hint: "The summary is ready before the memory is full, so a turn does not stop. It uses tokens even when nobody needs it", of: "workspace" },
-        LookChoice { name: "labs.tidy", label: "Delete old tool calls", hint: "Above 1 GB of stored threads: those of subagents after 2 quiet days, all others after 30. Messages, answers, plans and failures stay", of: "workspace" },
-    ]
-}
-
-/// Whether something of Labs is on in a workspace. For everybody who builds such a feature: `w.lab_on(workspace, "labs.tidy")`.
-pub fn World.lab_on(w: World, workspace: str, name: str) -> bool { w.lab_value(workspace, name) == "on" }
-pub fn World.lab_value(w: World, workspace: str, name: str) -> str {
-    let usual = match look_choice(name) { .Some(c) => c.usual.clone(), .None => "" }
-    let have = w.pref_or(.Workspace(workspace.clone()), name, usual)
-    if have == "-" { "" } else { have }
-}
-
 pub fn World.look_pages(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if q.at(0) != "settings" { return .None }
-    match q.at(1) { "look" => .Some(w.look_page(q)), "language" => .Some(w.language_page(q)), _ => .None }
+    if q.at(1) == "look" { .Some(w.look_page(q)) } else { .None }
 }
 
 priv fn World.look_page(w: World, q: Req) -> Page {
@@ -80,24 +59,19 @@ priv fn World.look_page(w: World, q: Req) -> Page {
     kit.end(mut h)
     kit.end(mut h)
     w.theme_cards(mut h, q)
-    for part in ["Colors", "Text", "Threads", "Window", "Privacy"] {
+    for part in ["Colors", "Text", "Threads", "Window", "Region", "Privacy"] {
         kit.card(mut h, part, "")
         for c in look_choices() { if c.part == part { w.look_row(mut h, q, c, w.look_value(q, c.name)) } }
         if part == "Text" { h.raw("<div class=\"look-sample\"><p>The quick brown fox jumps over the lazy dog. 0123456789</p><pre>if ready { ship() } // 0O 1lI</pre></div>") }
+        if part == "Region" { kit.elem(mut h, "p", [("class", "num muted"), ("id", "region-sample")], "Mon 28 Dec 09:00") ; kit.elem(mut h, "p", [("class", "num muted")], "2026-12-23") ; kit.elem(mut h, "p", [("class", "num muted")], "1,234.5 tokens") }
         if part == "Window" { h.raw("<div class=\"look-panels\" aria-hidden=\"true\"><i></i><b></b></div>") }
         kit.end(mut h)
     }
     w.arrange_cards(mut h, q)
+    w.own_styles_card(mut h, q)
     kit.end(mut h)
     kit.end(mut h)
     Page { title: "Appearance", main: h.finish() }
-}
-
-/// The part of Settings, Labs with what a workspace tries out. The page itself is in `ops_labs.blood`.
-pub fn World.lab_card(w: World, mut h: http.HtmlBuf, q: Req) {
-    kit.card(mut h, "For this workspace", "Things that are still tried out. They can change or go away.")
-    for c in lab_choices() { w.look_row(mut h, q, c, if c.of == "person" { w.pref(.Person(q.user.clone()), c.name) } else { w.lab_value(q.workspace, c.name) }) }
-    kit.end(mut h)
 }
 
 /// One choice: its words, its control and the way back to what is usual.
@@ -113,7 +87,7 @@ pub fn World.look_row(w: World, mut h: http.HtmlBuf, q: Req, c: LookChoice, valu
     kit.icon(mut h, "undo")
     kit.close(mut h, "button")
     let attrs: Vec<(str, str)> = [("id", "in-${c.name}"), ("data-c", c.name.clone()), ("data-look", c.name.clone()), ("data-usual", c.usual.clone())]
-    if c.of == "workspace" { attrs.push(("data-look-to", "lab")) }
+    if c.of == "workspace" { attrs.push(("data-look-to", "all")) }
     match c.kind {
         .Switch => {
             attrs.push(("type", "checkbox"))
@@ -126,8 +100,6 @@ pub fn World.look_row(w: World, mut h: http.HtmlBuf, q: Req, c: LookChoice, valu
             for o in c.options {
                 let a: Vec<(str, str)> = [("value", o.0.clone())]
                 if o.0 == value { a.push(("selected", "")) }
-                // A language has its own name everywhere.
-                if c.name == "look.language" && o.0 != "system" { a.push(("translate", "no")) }
                 kit.elem(mut h, "option", a, o.1)
             }
             kit.close(mut h, "select")
@@ -157,7 +129,7 @@ priv fn World.theme_cards(w: World, mut h: http.HtmlBuf, q: Req) {
     let (light, dark) = w.chosen_themes(q)
     kit.card(mut h, "Themes", "Press a half to use it only for the light or the dark mode.")
     kit.div(mut h, "theme-grid")
-    for t in w.themes_for(q.user, q.workspace) {
+    for t in w.themes_for(q.user) {
         let on = t.id == light.id && t.id == dark.id
         kit.open(mut h, "article", [("class", if on { "theme-card on" } else { "theme-card" })])
         kit.div(mut h, "theme-halves")
@@ -177,11 +149,9 @@ priv fn World.theme_cards(w: World, mut h: http.HtmlBuf, q: Req) {
     kit.div(mut h, "line")
     kit.button(mut h, "theme.new", "Create theme", "plus", .Plain, .Here("noe.theme.edit('')"))
     kit.button(mut h, "theme.import", "Import", "down", .Plain, .Show("theme-import"))
-    kit.button(mut h, "theme.find", "Find more", "search", .Plain, .Show("theme-find"))
     kit.end(mut h)
     kit.end(mut h)
     import_dialog(mut h)
-    find_dialog(mut h)
 }
 
 /// A small page in the colors of one mode of a theme.
@@ -211,20 +181,10 @@ priv fn World.theme_menu(w: World, mut h: http.HtmlBuf, q: Req, t: Theme) {
     kit.icon(mut h, "down")
     kit.elem(mut h, "span", [], "Export")
     kit.close(mut h, "a")
-    if mine { kit.button(mut h, "theme.share", if t.owner.is_empty() { "Only for me" } else { "Share in this workspace" }, "users", .Item, .Post("/settings/look/theme/${t.id}/share")) }
     let place: Whose = .Workspace(q.workspace.clone())
     let usual = w.pref(place, "look.theme") == t.id
-    if t.owner.is_empty() { kit.button(mut h, "theme.default", if usual { "No longer the default for all" } else { "Make it the default for all" }, "star", .Item, .Post("/settings/look/theme/${t.id}/default")) }
-    if !t.source.is_empty() {
-        kit.button(mut h, "theme.update", "Update from Open VSX", "reload", .Item, .Here("noe.theme.update(${std.json.encode(t.source)}, ${std.json.encode(t.version)})"))
-        if kit.safe_url(t.link) {
-            kit.open(mut h, "a", [("class", "item"), ("data-c", "theme.source"), ("href", t.link.clone()), ("target", "_blank"), ("rel", "noreferrer")])
-            kit.icon(mut h, "out")
-            kit.elem(mut h, "span", [], "Open the source")
-            kit.close(mut h, "a")
-        }
-    }
-    if mine { kit.button(mut h, "theme.remove", "Remove", "trash", .Item, .Sure { url: "/settings/look/theme/${t.id}/remove", question: "Remove this theme? Who uses it goes back to Noe." }) }
+    if !mine { kit.button(mut h, "theme.default", if usual { "No longer the default for all" } else { "Make it the default for all" }, "star", .Item, .Post("/settings/look/theme/${t.id}/default")) }
+    if mine { kit.button(mut h, "theme.remove", "Remove", "trash", .Item, .Sure { url: "/settings/look/theme/${t.id}/remove", question: "Remove this theme? The page goes back to Noe." }) }
     kit.end(mut h)
 }
 
@@ -239,20 +199,6 @@ priv fn import_dialog(mut h: http.HtmlBuf) {
     kit.button(mut h, "theme-import.add", "Import", "", .Main, .Here("noe.theme.read()"))
     kit.end(mut h)
     kit.end(mut h)
-    kit.end(mut h)
-}
-
-priv fn find_dialog(mut h: http.HtmlBuf) {
-    kit.dialog(mut h, "theme-find", "Find themes")
-    kit.elem(mut h, "p", [("class", "hint")], "Your words go to Open VSX, a free collection of themes for VS Code.")
-    kit.open(mut h, "form", [("class", "line"), ("id", "theme-search"), ("action", "/settings/look")])
-    kit.open(mut h, "input", [("type", "search"), ("class", "grow"), ("data-c", "theme-find.term"), ("aria-label", "Words"), ("placeholder", "Solarized, Nord, Dracula"), ("maxlength", "80"), ("id", "theme-term")])
-    kit.open(mut h, "select", [("class", "quiet"), ("data-c", "theme-find.order"), ("aria-label", "Order"), ("id", "theme-order")])
-    for o in [("relevance", "Best match"), ("downloadCount", "Downloads"), ("rating", "Rating"), ("timestamp", "Newest")] { kit.elem(mut h, "option", [("value", o.0.clone())], o.1) }
-    kit.close(mut h, "select")
-    kit.button(mut h, "theme-find.go", "Search", "search", .Plain, .Submit)
-    kit.close(mut h, "form")
-    h.raw("<div id=\"theme-found\" class=\"stack\" role=\"status\"></div>")
     kit.end(mut h)
 }
 
@@ -278,9 +224,6 @@ pub struct ThemeFile {
     pub light: ThemeSide = ThemeSide {},
     pub dark: ThemeSide = ThemeSide {},
     pub css: str = "",
-    pub source: str = "",
-    pub version: str = "",
-    pub link: str = "",
 }
 
 /// What the import answers: the id of the theme, or that the name is taken, or why it does not work.
@@ -292,7 +235,7 @@ pub fn World.theme_from(w: World, f: ThemeFile) -> Result<Theme, str> {
     let name = short(f.name.trim(), 48)
     if name.is_empty() { return .Err("The theme needs a name.") }
     if f.css.len() > THEME_CSS { return .Err("The own rules are longer than 100,000 characters.") }
-    let t = Theme { id: "", name, css: safe_css(f.css), source: short(f.source, 200), version: short(f.version, 60), link: if kit.safe_url(f.link) { short(f.link, 300) } else { "" } }
+    let t = Theme { id: "", name, css: safe_css(f.css) }
     let known: Set<str> = Set.new()
     for c in w.look.palette { known.insert(c.name.clone()) }
     for m in made_colors() { known.insert(m.clone()) }
@@ -319,7 +262,7 @@ pub fn World.look_acts(mut w: World, q: Req) -> Option<Reply> needs { Change } {
     if q.at(0) != "settings" || q.at(1) != "look" { return .None }
     match q.at(2) {
         // Both do the same. The address of the second one needs the right to change settings.
-        "set" | "lab" => .Some(w.look_set(q))
+        "set" | "all" => .Some(w.look_set(q))
         "now" => .Some(.Data(std.json.encode(w.look_now(q))))
         "own" => {
             let own: Whose = .Device("${q.user}-${q.device}")
@@ -337,7 +280,7 @@ pub fn World.look_acts(mut w: World, q: Req) -> Option<Reply> needs { Change } {
         "import" => .Some(.Data(std.json.encode(w.theme_import(q))))
         "usual" => {
             let of = w.look_owner(q)
-            for c in look_choices() { if c.part != "Language" { w.set_pref(if c.of == "person" { .Person(q.user.clone()) } else { of.clone() }, c.name, "") } }
+            for c in look_choices() { if c.of != "workspace" { w.set_pref(if c.of == "person" { .Person(q.user.clone()) } else { of.clone() }, c.name, "") } }
             w.look_changed(q.user)
             .Some(.Go("/settings/look"))
         }
@@ -348,6 +291,7 @@ pub fn World.look_acts(mut w: World, q: Req) -> Option<Reply> needs { Change } {
             .Some(.Go("/settings/look"))
         }
         "editor" => .Some(w.theme_editor(q))
+        "frontend" => .Some(w.own_styles_act(q))
         "preview" => .Some(w.theme_preview(q))
         "picture" => .Some(w.theme_picture_act(q))
         _ => .Some(.Missing)
@@ -380,7 +324,7 @@ pub fn World.keep_look(mut w: World, of: Whose, name: str, value: str) -> bool n
 priv fn World.look_set(mut w: World, q: Req) -> Reply needs { Change } {
     let name = q.field("name")
     let .Some(c) = look_choice(name) else { return .Missing }
-    if c.of == "workspace" && q.at(2) != "lab" { return .Missing }
+    if c.of == "workspace" && q.at(2) != "all" { return .Missing }
     let value = q.field("value")
     if q.field("usual") == "yes" { value = if c.kind is .Switch && c.usual.is_empty() { "off" } else { c.usual.clone() } }
     let of: Whose = match c.of { "workspace" => .Workspace(q.workspace.clone()), "person" => .Person(q.user.clone()), _ => w.look_owner(q) }
@@ -389,8 +333,6 @@ priv fn World.look_set(mut w: World, q: Req) -> Reply needs { Change } {
     if !done { return .Say("This value does not fit.") }
     if of is .Device(_) { if w.pref(of, name).is_empty() { if w.pref(.Person(q.user.clone()), name) != "" { w.set_pref(of, name, if c.usual.is_empty() { "-" } else { c.usual.clone() }) } } }
     w.look_changed(q.user)
-    // Groups and their colors change the list on the left of everybody.
-    if !c.of.is_empty() { w.touch_side() }
     .Data(std.json.encode(w.look_now(q)))
 }
 
@@ -407,7 +349,7 @@ pub fn World.use_theme(mut w: World, q: Req, id: str, mode: str) needs { Change 
 
 priv fn World.theme_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(3)
-    let .Some(t) = w.theme_named(q.user, q.workspace, id) else { return .Missing }
+    let .Some(t) = w.theme_named(q.user, id) else { return .Missing }
     let mine = !is_own_theme(id)
     match q.at(4) {
         "use" => {
@@ -422,7 +364,6 @@ priv fn World.theme_act(mut w: World, q: Req) -> Reply needs { Change } {
             made.owner = q.user.clone()
             made.workspace = q.workspace.clone()
             made.made = now()
-            made.source = ""
             // The palette of Noe itself, as a start.
             if made.light.is_plain() && made.dark.is_plain() {
                 made.light.page = w.look.own_value("bg", true)
@@ -431,19 +372,13 @@ priv fn World.theme_act(mut w: World, q: Req) -> Reply needs { Change } {
             if w.theme_pictures.rows.get_cloned(id) is .Some(p) { w.theme_pictures.put(ThemePicture { id: made.id.clone(), mime: p.mime.clone(), data: p.data.clone() }) }
             w.themes.put(move made)
         }
-        "share" | "remove" if t.owner.is_empty() && !q.can("settings.write") => return .Say("This theme belongs to everybody. Ask somebody who may change settings.")
         "remove" if mine => {
             w.themes.drop(id)
             if w.theme_pictures.has(id) { w.theme_pictures.drop(id) }
             w.look_changed_for_all()
         }
-        "share" if mine => {
-            let shared = !t.owner.is_empty()
-            let _ = w.themes.edit(id, { mut x => x.owner = if shared { "" } else { q.user.clone() } })
-            w.look_changed_for_all()
-        }
         "default" => {
-            if !t.owner.is_empty() { return .Say("Share the theme first, so that everybody has it.") }
+            if mine { return .Missing }
             w.default_theme(q.workspace, id)
         }
         _ => return .Missing
@@ -476,7 +411,7 @@ pub fn World.default_theme(mut w: World, workspace: str, id: str) needs { Change
 /// "Ocean" becomes "Ocean 2" when there is one already.
 priv fn World.free_name(w: World, q: Req, name: str) -> str {
     let names: Set<str> = Set.new()
-    for t in w.themes_for(q.user, q.workspace) { names.insert(std.text.lower(t.name)) }
+    for t in w.themes_for(q.user) { names.insert(std.text.lower(t.name)) }
     let n: u64 = 2
     let out = name.clone()
     while names.contains(std.text.lower(out)) {
@@ -486,7 +421,7 @@ priv fn World.free_name(w: World, q: Req, name: str) -> str {
     out
 }
 
-/// A theme from a file, from Open VSX, from the editor or from an agent. `how` is empty, `update` or `both` when the name
+/// A theme from a file, from the editor or from an agent. `how` is empty, `update` or `both` when the name
 /// is taken.
 priv fn World.theme_import(mut w: World, q: Req) -> ThemeDone needs { Change } {
     let file = std.json.decode<ThemeFile>(q.field("theme")) catch { e => return ThemeDone { error: "This is not a theme: $e" } }
@@ -496,7 +431,7 @@ priv fn World.theme_import(mut w: World, q: Req) -> ThemeDone needs { Change } {
 pub fn World.keep_theme(mut w: World, q: Req, file: ThemeFile, how: str, id: str) -> ThemeDone needs { Change } {
     let made = match w.theme_from(file) { .Ok(t) => t.clone(), .Err(e) => return ThemeDone { error: e.clone() } }
     let same: Option<Theme> = .None
-    for t in w.themes_for(q.user, q.workspace) { if (id.is_empty() && std.text.lower(t.name) == std.text.lower(made.name)) || (!id.is_empty() && t.id == id) { same = .Some(t.clone()) } }
+    for t in w.themes_for(q.user) { if (id.is_empty() && std.text.lower(t.name) == std.text.lower(made.name)) || (!id.is_empty() && t.id == id) { same = .Some(t.clone()) } }
     if is_own_theme(id) || (!id.is_empty() && same.is_none()) { return ThemeDone { error: "This theme is gone." } }
     if same is .Some(old) {
         let kept = is_own_theme(old.id)
@@ -523,19 +458,19 @@ pub fn World.keep_theme(mut w: World, q: Req, file: ThemeFile, how: str, id: str
 
 /// The file of a theme, for `GET /settings/look/export/<id>`.
 pub fn World.theme_export(w: World, q: Req) -> Option<str> {
-    let t = w.theme_named(q.user, q.workspace, q.at(3))?
-    .Some(std.json.format_pretty(std.json.encode(ThemeFile { name: t.name.clone(), light: t.light.clone(), dark: t.dark.clone(), css: t.css.clone(), source: t.source.clone(), version: t.version.clone(), link: t.link.clone() })) ?? "")
+    let t = w.theme_named(q.user, q.at(3))?
+    .Some(std.json.format_pretty(std.json.encode(ThemeFile { name: t.name.clone(), light: t.light.clone(), dark: t.dark.clone(), css: t.css.clone() })) ?? "")
 }
 
 pub fn World.theme_picture(w: World, q: Req) -> Option<ThemePicture> {
-    let _ = w.theme_named(q.user, q.workspace, q.at(3))?
+    let _ = w.theme_named(q.user, q.at(3))?
     w.theme_pictures.rows.get_cloned(q.at(3))
 }
 
 /// Keeps the picture of a theme, or takes it away. The browser has already made it smaller.
 priv fn World.theme_picture_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(3)
-    if w.theme_named(q.user, q.workspace, id).is_none() || is_own_theme(id) { return .Missing }
+    if w.theme_named(q.user, id).is_none() || is_own_theme(id) { return .Missing }
     let data = q.field("data")
     let mime = q.field("mime")
     if data.is_empty() {
@@ -557,7 +492,7 @@ pub fn World.palette_themes(w: World, q: Req, words: str) -> http.SafeHtml {
     let (light, dark) = w.chosen_themes(q)
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "matches"), ("role", "listbox"), ("aria-label", "Themes")])
-    for t in w.themes_for(q.user, q.workspace) {
+    for t in w.themes_for(q.user) {
         if !plain_text(t.name).contains(term) { continue }
         kit.div(mut h, "palette-theme")
         kit.open(mut h, "button", [("type", "button"), ("class", "item"), ("role", "option"), ("data-c", "palette.theme"), ("data-act", "run:theme:${t.id}")])

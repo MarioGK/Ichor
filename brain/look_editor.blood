@@ -38,7 +38,7 @@ pub fn World.theme_editor(w: World, q: Req) -> Reply {
     let id = q.field("id")
     let t = Theme { id: "", name: "" }
     if !id.is_empty() {
-        let .Some(have) = w.theme_named(q.user, q.workspace, id) else { return .Missing }
+        let .Some(have) = w.theme_named(q.user, id) else { return .Missing }
         if is_own_theme(id) { return .Missing }
         t = have
     }

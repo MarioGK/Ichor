@@ -51,8 +51,6 @@ pub struct Browser {
     /// The ledger: every control that was visible, with the address where it was first seen.
     priv seen: std.OrderedMap<str, str>,
     pub used: Set<str>,
-    /// Every text of Noe itself on the pages that a step looked at. See `texts.blood`.
-    pub texts: Set<str> = Set.new(),
     /// Fields that have a new value which no request has carried yet.
     priv typed: Vec<Typed> = [],
 
@@ -454,12 +452,6 @@ pub fn Browser.scheme(mut b: Browser, mode: str) needs { Drive } fails { Fault }
 pub fn Browser.platform(mut b: Browser, name: str) needs { Drive } fails { Fault } {
     let agent = b.words_of("navigator.userAgent")?
     let _ = b.call("Emulation.setUserAgentOverride", "{\"userAgent\":${quoted(agent)},\"platform\":${quoted(name)}}")?
-}
-
-/// The languages that the browser asks for, such as "de-AT,de".
-pub fn Browser.languages(mut b: Browser, list: str) needs { Drive } fails { Fault } {
-    let agent = b.words_of("navigator.userAgent")?
-    let _ = b.call("Emulation.setUserAgentOverride", "{\"userAgent\":${quoted(agent)},\"acceptLanguage\":${quoted(list)}}")?
 }
 
 /// Sets a cookie that scripts cannot read, as the sign-in does.
@@ -1057,7 +1049,6 @@ pub fn Browser.look(mut b: Browser, name: str) needs { Drive } fails { Fault } {
         }
         for line in decoded<Vec<str>>(b.ask("__journey.looks()")?)? { wrong.push("$name at $w pixels: $line") }
         let _ = b.controls()?
-        for text in decoded<Vec<str>>(b.ask("__journey.texts()")?)? { let _ = b.texts.insert(text.clone()) }
         let _ = b.shot("$name-$w")?
     }
     b.size(width, height)?

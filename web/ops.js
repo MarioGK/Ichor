@@ -201,6 +201,7 @@ noe.onMain((root, ending) => {
     let field = root.querySelector(`[data-c="${CSS.escape(target)}"]`)
     if (field && !field.getClientRects().length && ['look.font.prompt', 'look.size.prompt'].includes(target)) field = root.querySelector('[data-c="look.fonts"]')
     if (!field?.isConnected) return
+    field.closest('details')?.setAttribute('open', '')
     const row = field.closest('label, .look-row') || field
     row.classList.add('ops-mark')
     row.scrollIntoView({block: 'center'})

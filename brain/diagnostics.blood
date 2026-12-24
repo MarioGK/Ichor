@@ -26,7 +26,7 @@ pub fn World.diagnostics_page(w: World, q: Req) -> Page needs { std.sys.Clock } 
         kit.button(mut h, "diagnostics.refresh", "Refresh", "", .Plain, .Here("noe.refreshMonitor()"))
         kit.button(mut h, "diagnostics.export", "Export JSON", "", .Plain, .Here("noe.exportMonitor()"))
         kit.end(mut h)
-        if w.preview(q.session, "resource_totals") { h.raw("<p id=\"ops-combined\"></p>") }
+        h.raw("<p id=\"ops-combined\"></p>")
         h.raw("<p id=\"ops-power\"></p><p id=\"ops-result\" role=\"status\"></p><h3>Resource history</h3><div class=\"ops-actions\"><label>Period <select data-c=\"diagnostics.period\"><option value=\"60\">1 minute</option><option value=\"300\">5 minutes</option><option value=\"900\">15 minutes</option></select></label><label>Process <select data-c=\"diagnostics.process\"><option value=\"\">All processes</option></select></label></div><div id=\"ops-chart\"></div><h3>Processes</h3><div id=\"ops-totals\"></div><div id=\"ops-tree\"></div>")
         kit.end(mut h)
     }

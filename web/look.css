@@ -139,3 +139,5 @@ html .code[data-lines="wrap"] pre { white-space: pre-wrap; overflow-wrap: anywhe
 /* The branch below the composer of a thread that has begun, for people who want it to stay */
 html:not([data-branch="on"]) .kept-branch { display: none; }
 .kept-branch .btn { height: 28px; }
+/* The way back from an own stylesheet is only there with one */
+html:not([data-own-styles]) [data-c="side.bundled"] { display: none; }

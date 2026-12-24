@@ -22,10 +22,6 @@ pub fn tools_follow(mut b: Browser, title: str, control: str = "about.open") nee
 
 pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let model = tools_open(mut b, w)?
-    b.step("A person enables groups for this workspace")?
-    b.open("${w.origin}/settings/list")?
-    b.click("list-groups.groups")?
-    b.click_for("list-groups.save", .Text("Settings saved."))?
     b.patience_ms = 120_000
     b.end_feature(.Ok(()))
     b.feature("Immediate messages, groups and usage")
@@ -494,7 +490,6 @@ priv fn tool_workflows(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.step("A worker validates a workflow, and two starts with the same request id make one run")?
     let list = "${w.origin}/settings/flows"
     b.open(list)?
-    b.click_for("flows.enable", .Text("New file"))?
     b.click_for("flows.new", .Page("/settings/flows/edit/new"))?
     b.fill("flows.file", "fruit.ts")?
     b.fill("flows.source", "workflow('fruit',{version:1,trigger:'issue.opened'},async(input)=>{if(input===7)await step('retry',()=>{throw Error('Basket missing')});await ask('variety',{title:'Which variety?',choices:['Red','Yellow'],timeout:300000});return await wait('basket','picked',300000)})")?

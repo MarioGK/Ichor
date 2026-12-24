@@ -473,14 +473,14 @@ t3.appearance.theme-agent	proven	Agent changes the look	Tools t3_theme_read and 
 t3.appearance.theme-background	proven	Background image	A JPEG, PNG or WebP up to 16 MB beside a published theme becomes var(--theme-background-image) for its CSS; deleting the file removes it.
 t3.appearance.theme-css	proven	Custom CSS in a theme	A theme can carry up to 100,000 characters of CSS, edited with Tab and Shift+Tab. @import, image-set and url() other than data: and #id are ignored. Recovery by switching the theme with a shortcut or on the server.
 t3.appearance.theme-editor	proven	Theme editor	Create, edit or duplicate a theme in a floating panel over the live app: name, light or dark palette, two colors from which the rest is derived, or Advanced with every color (background, surfaces, text, border, accent, messages, code, search, context, sidebar, terminal, status), a filter for colors, minimize, save as active.
-t3.appearance.theme-environment	proven	Themes published by the server	JSON files in the themes folder of the server appear in the picker of web clients and follow changes of the file. Minimal form: name, appearance, canvas, accent and single colors. Duplicate makes an own copy.
+t3.appearance.theme-environment	dropped	Themes published by the server	JSON files in the themes folder of the server appear in the picker of web clients and follow changes of the file. Minimal form: name, appearance, canvas, accent and single colors. Duplicate makes an own copy.
 t3.appearance.theme-export	proven	Export a theme as JSON	A theme with its CSS is saved as a file that can be imported elsewhere.
 t3.appearance.theme-import	proven	Import a theme file	Drop, choose or paste T3 Code or VS Code theme JSON, also several files. Names that exist offer Update existing or Keep both. Errors per file. VS Code syntax colors are used for code.
 t3.appearance.theme-inspect	proven	Pick a color from the app	Inspect lets the person point at an element and jumps to the colors that paint it. Escape ends it.
 t3.appearance.theme-pair	proven	Different themes for light and dark	Pick the light half of one theme and the dark half of another; both are kept when the mode changes.
 t3.appearance.theme-picker	proven	Pick a theme from the palette	mod+alt+a or Change theme in the palette lists themes with preview circles, applies one, and offers it for light or dark only.
 t3.appearance.theme-remove	proven	Remove installed themes	Remove a theme, or chosen variants of a collection, after a question; the active theme falls back to the standard.
-t3.appearance.theme-search	proven	Install community themes from Open VSX	Search open-source color themes, sort by relevance, downloads, rating or date, preview, install, update (replaces local edits after a question) and open the source.
+t3.appearance.theme-search	dropped	Install community themes from Open VSX	Search open-source color themes, sort by relevance, downloads, rating or date, preview, install, update (replaces local edits after a question) and open the source.
 t3.appearance.theme-server-default	proven	Default theme for all clients	t3 theme set <id> sets the default and switches connected and returning clients once; later choices of a person win. clear removes the default, show lists.
 t3.appearance.themes	proven	Built-in color themes	T3 Chat, Grove, Ocean, Ember, Iris and the system themes with light and dark palettes, as cards with a preview. A theme can be chosen for light and another for dark. The theme also colors code, diffs and terminal.
 t3.appearance.thread-details-items	open	Choose what thread details show	List of items to show, hide and reorder by dragging: environment, checkout, open in editor, scripts, branch and pull request, git actions, repositories, changes, servers, automations, lineage, side chats, tasks, usage limits, context window, machine load.
@@ -929,12 +929,12 @@ t3.keys.usage	proven	Usage page by key	usage.open mod+u; on the page c, t, l for
 t3.labs.background-compaction	open	Compact context beside the turn	Default off: providers shorten the context while the turn goes on.
 t3.labs.boring-sidebar	proven	Sidebar with project folders	Threads in folders by project, pinned on top, snoozed and settled below, rows with one or two lines; also from the palette.
 t3.labs.delete-old-tool-calls	proven	Delete old tool calls	Default off: above 1 GiB of database, tool calls and reasoning of subagents go after 2 idle days and of other threads after 30, long tool output from before a compaction after 2 days. Messages, answers, plans and failures stay.
-t3.labs.guest-links	proven	Switch for guest links	Default off per machine; off refuses new links and pauses all existing ones.
-t3.labs.thread-groups	proven	Switch for thread groups	Default off; and tint the background of a group in its color.
-t3.labs.workflows	proven	Switch for workflows	Default off: durable workflows from the folder of the server run only while it is on; number of skipped runs kept, 0 to 10,000, default 500.
+t3.labs.guest-links	dropped	Switch for guest links	Default off per machine; off refuses new links and pauses all existing ones.
+t3.labs.thread-groups	dropped	Switch for thread groups	Default off; and tint the background of a group in its color.
+t3.labs.workflows	dropped	Switch for workflows	Default off: durable workflows from the folder of the server run only while it is on; number of skipped runs kept, 0 to 10,000, default 500.
 t3.language.formats	open	Dates and numbers of the region	Times, numbers, plurals and lists follow language and region, also English of another region.
-t3.language.interface	proven	Interface in 11 languages	English, German, Spanish, French, Japanese, Korean, Polish, Brazilian Portuguese, Russian, Swedish and Chinese, or the language of the system; changes at once, per device; missing texts show English.
-t3.language.push-language	open	Notifications in own language	Texts of toasts and notifications use the chosen language.
+t3.language.interface	dropped	Interface in 11 languages	English, German, Spanish, French, Japanese, Korean, Polish, Brazilian Portuguese, Russian, Swedish and Chinese, or the language of the system; changes at once, per device; missing texts show English.
+t3.language.push-language	dropped	Notifications in own language	Texts of toasts and notifications use the chosen language.
 t3.licenses.page	proven	Open source licenses in the app	Searchable list by name, version, license and component; each opens its full notice and a link to the project.
 t3.licenses.privacy	proven	Privacy policy and terms	Links under About, Legal.
 t3.links.handoff-agent	proven	Agent asks to move its thread	'Move this to my VPS': the agent can only ask, a card lets the person pick the machine; after the reply ends the thread moves and goes on. A message before that cancels.
@@ -1483,7 +1483,7 @@ t3.settings.confirm-unpin	proven	Ask before unpinning	Switch, default off.
 t3.settings.device-settings	proven	Settings that belong to a device	Appearance, shortcuts of sending, notifications and confirmations are kept per browser or device, separate from the settings of the server.
 t3.settings.feature-flags	proven	Preview features by start option	T3CODE_FEATURE_FLAGS switches previews such as home_widgets and secret providers on for a server.
 t3.settings.inheritance	proven	Show where a value comes from	A layers icon lists project, environment, t3.json and built-in value, names overriding projects with a link, and offers Reset it and Reset all.
-t3.settings.labs	proven	Page for experiments	Labs collects switches for unfinished features with a warning that they may change or vanish, accepted once.
+t3.settings.labs	dropped	Page for experiments	Labs collects switches for unfinished features with a warning that they may change or vanish, accepted once.
 t3.settings.project-grouping	proven	Group the same repository across machines	By repository (default), by repository and path, or separate, with an exception per project.
 t3.settings.project-order	proven	Order of projects	By last message (default), by creation or by hand with dragging.
 t3.settings.reset	proven	Reset settings to defaults	Each changed setting has a small reset button; a page has Restore defaults that lists what will change and asks.

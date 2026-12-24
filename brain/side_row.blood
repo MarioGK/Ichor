@@ -245,7 +245,7 @@ pub fn World.side_menu(mut w: World, q: Req) -> Option<http.SafeHtml> needs { Ch
     list.push(kit.Choice { control: "side.servers", label: "Servers", sign: kit.sign_of("Servers"), note: if v.hosts.is_empty() { "All" } else { "${v.hosts.len()} hidden" }, act: .Menu("/menu/side/servers") })
     list.push(kit.Choice { control: "side.archive", label: "Archive", sign: "archive", act: .Go("/settings/archive"), apart: true })
     list.push(kit.Choice { control: "side.more-settings", label: "More choices", sign: "gear/slate", act: .Go("/settings/list") })
-    if w.preview(q.session, "custom_frontend") { list.push(kit.Choice { control: "side.bundled", label: "Use bundled frontend", sign: "reload", act: .Here("noe.restoreFrontend()") }) }
+    list.push(kit.Choice { control: "side.bundled", label: "Use bundled frontend", sign: "reload", act: .Here("noe.restoreFrontend()") })
     .Some(kit.choices("Threads in this list", "", list, []))
 }
 

@@ -1,6 +1,6 @@
 /// How Noe looks and reads for one person: the choices, where they are kept, and what of them reaches the page.
 ///
-/// Every choice is a line in `look_choices` and a value in `prefs.blood`, named `look.<name>` or `labs.<name>`. A person has
+/// Every choice is a line in `look_choices` and a value in `prefs.blood`, named `look.<name>`. A person has
 /// one set. A browser can have its own set on top, see `Req.device`. The page gets them in two forms: attributes of
 /// `<html>` such as `data-wrap="off"` for style sheets and scripts, and variables for colors, sizes and fonts. Pages stay
 /// the same for everybody, so a live update can go to all of them.
@@ -77,16 +77,15 @@ pub fn look_choices() -> Vec<LookChoice> {
         LookChoice { name: "look.stage", label: "Mark of a test version", kind: .Pick, options: [("", "Colors"), ("pill", "A word"), ("none", "Nothing")], mark: "data-stage-mark", part: "Window" },
         LookChoice { name: "look.menu.off", kind: .Hidden },
         LookChoice { name: "look.menu.order", kind: .Hidden },
-        LookChoice { name: "look.language", label: "Language", hint: "Of Noe itself. What people, bots and models write stays as it is", kind: .Pick, usual: "en", options: language_options(), part: "Language" },
-        LookChoice { name: "look.clock", label: "Clock", kind: .Pick, options: [("", "As usual in the language"), ("12", "12 hours"), ("24", "24 hours")], mark: "data-clock", part: "Language" },
-        LookChoice { name: "look.region", label: "Region", hint: "For dates and numbers", kind: .Pick, options: region_options(), mark: "data-region", part: "Language" },
+        LookChoice { name: "look.clock", label: "Clock", kind: .Pick, options: [("", "As usual"), ("12", "12 hours"), ("24", "24 hours")], mark: "data-clock", part: "Region" },
+        LookChoice { name: "look.region", label: "Region", hint: "For times, dates and numbers", kind: .Pick, options: region_options(), mark: "data-region", part: "Region" },
         LookChoice { name: "look.private", label: "Hide private data", hint: "Covers email addresses, IP addresses, keys, passwords and amounts of money. What you copy and send stays the same", mark: "data-private", part: "Privacy" },
+        LookChoice { name: "storage.tidy", label: "Delete old tool calls", hint: "Above 1 GB of stored threads: those of subagents after 2 quiet days, all others after 30. Messages, answers, plans and failures stay", usual: "on", of: "workspace", part: "Storage" },
     ]
 }
 
 pub fn look_choice(name: str) -> Option<LookChoice> {
     for c in look_choices() { if c.name == name { return .Some(c.clone()) } }
-    for c in lab_choices() { if c.name == name { return .Some(c.clone()) } }
     .None
 }
 
@@ -123,11 +122,10 @@ pub struct LookNow {
     /// Variables and rules from the choices, and then the own rules of the theme.
     pub style: str = "",
     pub theme: str = "",
-    pub language: str = "en",
 }
 
 pub fn World.look_now(w: World, q: Req) -> LookNow {
-    let out = LookNow { language: w.voice_for(q.user, q.device, q.wanted).language }
+    let out = LookNow {}
     let values: Map<str, str> = Map.new()
     let owners = w.look_owners(q.user, q.device)
     for c in look_choices() {
@@ -195,44 +193,4 @@ priv fn look_sizes(values: Map<str, str>) -> str {
     let glass = look_number(values, "look.glass", 100.0)
     if glass < 100.0 { more.push(".menu,.dialog,.composer{background:color-mix(in srgb,var(--card) ${number_text(glass)}%,transparent);backdrop-filter:blur(18px)}") }
     if rules.is_empty() { more } else { ":root{$rules}$more" }
-}
-
-// --- The language ---
-
-priv fn language_options() -> Vec<(str, str)> {
-    let out: Vec<(str, str)> = [("system", "Like this device")]
-    for l in LANGUAGES { out.push((l.0.clone(), l.1.clone())) }
-    out
-}
-
-priv fn region_options() -> Vec<(str, str)> {
-    [
-        ("", "As usual in the language"), ("AR", "Argentina"), ("AU", "Australia"), ("AT", "Austria"), ("BR", "Brazil"), ("CA", "Canada"), ("CN", "China"), ("FR", "France"), ("DE", "Germany"), ("IN", "India"), ("JP", "Japan"),
-        ("KR", "Korea"), ("MX", "Mexico"), ("PL", "Poland"), ("RU", "Russia"), ("ES", "Spain"), ("SE", "Sweden"), ("CH", "Switzerland"), ("TW", "Taiwan"), ("GB", "United Kingdom"), ("US", "United States"),
-    ]
-}
-
-/// How a person reads in this browser. `wanted` is what the browser asks for.
-pub fn World.voice_for(w: World, user: str, device: str, wanted: str) -> Voice {
-    let owners = w.look_owners(user, device)
-    let chosen = w.pref_first(owners, "look.language", "en")
-    Voice { language: if chosen == "system" { language_for(wanted) } else { chosen }, clock: w.pref_first(owners, "look.clock", ""), land: w.pref_first(owners, "look.region", "") }
-}
-
-/// The page Settings, Language.
-pub fn World.language_page(w: World, q: Req) -> Page {
-    let h = http.HtmlBuf.new()
-    bar(mut h, "Settings")
-    kit.end(mut h)
-    h.raw("<div class=\"scroll\"><div class=\"wrap work look-page\">")
-    settings_tabs(mut h, "Language")
-    kit.card(mut h, "Language", "")
-    for c in look_choices() { if c.part == "Language" { w.look_row(mut h, q, c, w.look_value(q, c.name)) } }
-    kit.end(mut h)
-    kit.card(mut h, "Example", "")
-    for text in ["Today 14:05", "Mon 28 Dec 09:00", "2026-12-23", "1,234.5 tokens", "1 thread", "3 threads"] { kit.say(mut h, "num", text) }
-    kit.end(mut h)
-    kit.end(mut h)
-    kit.end(mut h)
-    Page { title: "Language", main: h.finish() }
 }

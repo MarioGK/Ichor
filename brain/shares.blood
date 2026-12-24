@@ -290,7 +290,7 @@ pub fn World.shares_act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(2) {
         "guest-toggle" => {
             let on = !w.guest_enabled(q.workspace)
-            w.set_pref(.Workspace(q.workspace.clone()), "guest.enabled", if on { "on" } else { "" })
+            w.set_pref(.Workspace(q.workspace.clone()), "guest.enabled", if on { "" } else { "off" })
             return .Go("/settings/shares")
         }
         "rotate" => {

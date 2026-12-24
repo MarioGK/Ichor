@@ -34,13 +34,13 @@ const light = c => c.map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + 
 const contrast = (a, b) => (Math.max(light(a), light(b)) + .05) / (Math.min(light(a), light(b)) + .05)
 
 const side = () => ({ page: '', accent: '', colors: [] })
-const theme = name => ({ noe_theme: 1, name: String(name || 'Theme').trim().slice(0, 48), light: side(), dark: side(), css: '', source: '', version: '', link: '' })
+const theme = name => ({ noe_theme: 1, name: String(name || 'Theme').trim().slice(0, 48), light: side(), dark: side(), css: '' })
 
 /** One theme from the text of a file. The name of the file helps when the theme has none. */
 export function themesFrom(text, file = '') {
   const value = loose(text)
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('This is not a theme.')
-  if (value.noe_theme) return { ...theme(value.name), light: { ...side(), ...value.light }, dark: { ...side(), ...value.dark }, css: String(value.css ?? ''), source: String(value.source ?? ''), version: String(value.version ?? ''), link: String(value.link ?? '') }
+  if (value.noe_theme) return { ...theme(value.name), light: { ...side(), ...value.light }, dark: { ...side(), ...value.dark }, css: String(value.css ?? '') }
   if (value.version === 1 || (value.appearance && (value.canvas || value.colors))) return fromT3(value)
   if (value.tokenColors || Object.keys(value.colors ?? {}).some(k => k.includes('.'))) return fromCode(value, value.displayName || value.name || file.replace(/(-color-theme)?\.jsonc?$/i, ''))
   throw Error('This file has no colors that Noe knows.')
@@ -113,107 +113,6 @@ function fromCode(value, name) {
       const c = rgb(best, code)
       if (c) { set(token, c); break }
     }
-  }
-  return out
-}
-
-// --- Open VSX ---
-
-const HOME = 'https://open-vsx.org/api/'
-const FREE = new Set(['0BSD', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'CC0-1.0', 'ISC', 'MIT', 'MPL-2.0', 'Unlicense'])
-async function get(url, most) {
-  const answer = await fetch(url, { signal: AbortSignal.timeout(20000), credentials: 'omit', referrerPolicy: 'no-referrer' }).catch(() => { throw Error('Open VSX does not answer. Try again later.') })
-  if (!answer.ok) throw Error('Open VSX does not answer. Try again later.')
-  if (Number(answer.headers.get('content-length')) > most) throw Error('This package is too large.')
-  const data = await answer.arrayBuffer()
-  if (data.byteLength > most) throw Error('This package is too large.')
-  return data
-}
-const json = async (url, most = 524288) => JSON.parse(new TextDecoder().decode(await get(url, most)))
-const web = value => { try { const u = new URL(typeof value === 'string' ? value : value?.url); return u.protocol === 'https:' ? u.href : '' } catch { return '' } }
-
-/** What Open VSX knows about "publisher.name". */
-export async function details(id) {
-  const cut = id.indexOf('.'), d = await json(HOME + encodeURIComponent(id.slice(0, cut)) + '/' + encodeURIComponent(id.slice(cut + 1)))
-  return { id: `${d.namespace}.${d.name}`, name: d.displayName || d.name, owner: d.namespace, about: String(d.description ?? '').slice(0, 160), downloads: Number(d.downloadCount) || 0, version: d.version, license: d.license, link: web(d.repository) || web(d.homepage) || `https://open-vsx.org/extension/${d.namespace}/${d.name}`, file: d.files?.download, sum: d.files?.sha256 }
-}
-/** Free color themes for these words. */
-export async function search(term, order) {
-  const found = await json(`${HOME}-/search?${new URLSearchParams({ query: term, category: 'Themes', sortBy: order, sortOrder: 'desc', size: '14' })}`)
-  const all = await Promise.allSettled((found.extensions ?? []).map(e => details(`${e.namespace}.${e.name}`)))
-  return all.flatMap(r => r.status === 'fulfilled' && FREE.has(r.value.license) ? [r.value] : []).slice(0, 8)
-}
-
-// The files of a zip that are wanted. It has a list of its files at the end.
-async function unzip(data) {
-  const view = new DataView(data), bytes = new Uint8Array(data)
-  let end = data.byteLength - 22
-  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--
-  if (end < 0) throw Error('The package cannot be read.')
-  const files = new Map()
-  let at = view.getUint32(end + 16, true)
-  for (let n = Math.min(view.getUint16(end + 10, true), 5000); n > 0 && view.getUint32(at, true) === 0x02014b50; n--) {
-    const name = view.getUint16(at + 28, true), more = view.getUint16(at + 30, true) + view.getUint16(at + 32, true)
-    files.set(new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + name)), { how: view.getUint16(at + 10, true), size: view.getUint32(at + 20, true), full: view.getUint32(at + 24, true), from: view.getUint32(at + 42, true) })
-    at += 46 + name + more
-  }
-  return async path => {
-    const f = files.get(path)
-    if (!f) return null
-    if (f.full > 1048576) throw Error('A file of the package is too large.')
-    const from = f.from + 30 + view.getUint16(f.from + 26, true) + view.getUint16(f.from + 28, true), piece = bytes.slice(from, from + f.size)
-    if (f.how === 0) return new TextDecoder().decode(piece)
-    if (f.how !== 8) throw Error('The package cannot be read.')
-    // It may say a wrong size, so what comes out is counted.
-    const stream = new Blob([piece]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(), parts = []
-    let have = 0
-    for (;;) {
-      const { done, value } = await stream.read()
-      if (done) break
-      have += value.length
-      if (have > 1048576) { await stream.cancel(); throw Error('A file of the package is too large.') }
-      parts.push(value)
-    }
-    return new Blob(parts).text()
-  }
-}
-const inside = (path, base = 'extension/') => new URL(path.replaceAll('\\', '/'), 'https://x/' + base).pathname.slice(1).replaceAll('%20', ' ')
-
-/** The themes of a package, at most twelve. Light and dark ones with the same name become one theme. */
-export async function install(one) {
-  if (!web(one.file).startsWith('https://open-vsx.org/')) throw Error('This package has no file.')
-  const data = await get(one.file, 20 * 1048576)
-  if (web(one.sum).startsWith('https://open-vsx.org/')) {
-    const want = new TextDecoder().decode(await get(one.sum, 4096)).trim().split(/\s/)[0]
-    const have = [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map(b => b.toString(16).padStart(2, '0')).join('')
-    if (want !== have) throw Error('The package is damaged. Nothing was installed.')
-  }
-  const read = await unzip(data)
-  const about = loose(await read('extension/package.json') ?? '{}')
-  const out = []
-  for (const entry of (about.contributes?.themes ?? []).slice(0, 12)) {
-    if (typeof entry?.path !== 'string') continue
-    let path = inside(entry.path), value = loose(await read(path) ?? '{}')
-    // A theme can stand on another file of the package.
-    for (let deep = 0, next = value.include; typeof next === 'string' && deep < 8; deep++) {
-      path = inside(next, path)
-      const under = loose(await read(path) ?? '{}')
-      value = { ...value, colors: { ...under.colors, ...value.colors }, tokenColors: [...(Array.isArray(under.tokenColors) ? under.tokenColors : []), ...(Array.isArray(value.tokenColors) ? value.tokenColors : [])] }
-      next = under.include
-    }
-    let label = String(entry.label ?? value.name ?? one.name)
-    if (/^%.*%$/.test(label)) label = one.name
-    value.type = entry.uiTheme === 'vs' || entry.uiTheme === 'hc-light' ? 'light' : 'dark'
-    try { out.push(Object.assign(fromCode(value, label), { source: one.id, version: one.version, link: one.link })) } catch { /* One without colors does not stop the others. */ }
-  }
-  if (!out.length) throw Error('This package has no theme that Noe can read.')
-  const base = name => name.replace(/\b(light|dark)\b/gi, '').replace(/\s+/g, ' ').trim()
-  for (const dark of out.filter(t => t.dark.page)) {
-    const pair = out.filter(t => t.light.page && !t.dark.page && base(t.name) && base(t.name) === base(dark.name))
-    if (pair.length !== 1 || out.filter(t => t.dark.page && base(t.name) === base(dark.name)).length !== 1) continue
-    dark.light = pair[0].light
-    dark.name = base(dark.name)
-    out.splice(out.indexOf(pair[0]), 1)
   }
   return out
 }

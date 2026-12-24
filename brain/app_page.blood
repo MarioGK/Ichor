@@ -147,15 +147,15 @@ priv fn connect_answer(world: std.sync.Shared<std.sync.Mutex<World>>, config: Co
     }
     match done {
         .Ok(url) => {
-            if !url.is_empty() { return answer(.Leave(url), config.words, Voice {}) }
+            if !url.is_empty() { return answer(.Leave(url), Region {}) }
             let h = http.HtmlBuf.new()
             kit.open(mut h, "div", [("id", "form-connect"), ("class", "form")])
             kit.elem(mut h, "b", [], if get[3] == "1" { "Declined" } else { "Connected" })
             kit.elem(mut h, "p", [], "You can close this page and go back to the program.")
             kit.end(mut h)
-            answer(.Draw(h.finish().into_str()), config.words, Voice {})
+            answer(.Draw(h.finish().into_str()), Region {})
         }
-        .Err(why) => answer(.Wrong { form: "connect", message: why.clone() }, config.words, Voice {})
+        .Err(why) => answer(.Wrong { form: "connect", message: why.clone() }, Region {})
     }
 }
 

@@ -7,10 +7,10 @@ priv const POST: u32 = 2
 priv const HOME: u32 = 3
 
 /// Nothing from outside may run in Noe's pages. Datastar builds functions from attributes, so it needs `unsafe-eval`.
-priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; media-src 'self'; connect-src 'self' https://open-vsx.org https://openvsx.eclipsecontent.org; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; manifest-src 'self'"
+priv const POLICY: str = "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; media-src 'self'; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; manifest-src 'self'"
 
 /// A live connection: what it listens to, how far its page was drawn, and the session or the server that opened it.
-priv struct Live { conn: http.ConnId, topics: Vec<str>, mark: str = "", session: str = "", host: str = "", voice: str = "" }
+priv struct Live { conn: http.ConnId, topics: Vec<str>, mark: str = "", session: str = "", host: str = "", way: str = "" }
 
 pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lines: std.sync.Channel<PortLine>): http.Exchange needs { http.SseHub, http.Client, std.sys.Fs, std.sys.Net, std.sys.Process, store.Db, std.sys.Clock, std.sys.Random, http.HostLookup } {
     let lives: std.sync.Mutex<Map<u64, Live>> = std.sync.Mutex.new<Map<u64, Live>>(Map.new())
@@ -178,15 +178,14 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 }
             }
             if guest_denied { return .Reply(http.Response.status(403)) }
-            let voice = ""
-            let wanted = req.header("accept-language") ?? ""
+            let way = ""
             let device = look_device(http.Cookie.get(req.header("cookie") ?? "", "noe_device") ?? "")
             world.with_mutex { mut w =>
-                voice = w.voice_for(user, device, wanted).key()
-                if !voice.is_empty() { let _ = w.look.voices.insert(voice.clone()) }
+                way = w.region_for(user, device).key()
+                if !way.is_empty() { let _ = w.look.regions.insert(way.clone()) }
             }
             cut_off(world, lives)
-            let live = Live { conn: meta.conn_id, topics, voice, mark: http.Form.get_cloned(query, "at") ?? "", session: session.clone() }
+            let live = Live { conn: meta.conn_id, topics, way, mark: http.Form.get_cloned(query, "at") ?? "", session: session.clone() }
             lives.with { mut l => l.insert(meta.conn_id.raw(), live.clone()) }
             // The page compares it with its own files.
             let head = http.ResponseHead.sse().with_header("Noe-Files", config.files) catch { _ => http.ResponseHead.sse() }
@@ -207,7 +206,6 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         let early = req.header("noe-early").is_some()
         let q = Req {
             user, session: session.clone(), path: parts, query, sent: [], part: req.header("noe-part").is_some(),
-            wanted: req.header("accept-language") ?? "",
             device: look_device(http.Cookie.get(req.header("cookie") ?? "", "noe_device") ?? ""),
             panel: http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_panel")) ?? "",
         }
@@ -253,18 +251,18 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         world.with_mutex { mut w => fine = w.settle_workspace(mut q, chosen, meta.route_id != POST, early) }
         if !fine && scripted { return .Reply(api_reply(.Missing)) }
         if !fine { return .Reply(if meta.route_id == POST { http.Response.status(404) } else { http.Response.html(404, login_page(config, "There is nothing at this address, or it is in a workspace that you may not enter.", "/")) }) }
-        let voice = Voice {}
-        world.with_mutex { mut w => voice = w.voice_for(q.user, q.device, q.wanted) }
+        let way = Region {}
+        world.with_mutex { mut w => way = w.region_for(q.user, q.device) }
         // The one place that decides who may do this. `World.act` asks the same again for a change.
         let refused: Option<str> = .None
         world.with_mutex { mut w =>
             refused = w.refusal(q, meta.route_id == POST)
             if refused is .Some(why) { if meta.route_id == POST { w.audit_refused(q, why) } }
         }
-        if refused is .Some(why) { return .Reply(if scripted { api_reply(.Refused(why)) } else if meta.route_id == POST { answer(.Refused(why), config.words, voice) } else { http.Response.html(403, login_page(config, why, "/")) }) }
+        if refused is .Some(why) { return .Reply(if scripted { api_reply(.Refused(why)) } else if meta.route_id == POST { answer(.Refused(why), way) } else { http.Response.html(403, login_page(config, why, "/")) }) }
         if meta.route_id == POST {
             if first == "settings" && second == "backups" && q.at(2) == "page" { return .Reply(backup_receive(world, config, q, std.bytes.to_str(req.body_bytes()) ?? "")) }
-            if first == "settings" && second == "updates" && q.at(2) == "track" { return .Reply(answer(ops_switch_track(world, config, q), config.words, voice)) }
+            if first == "settings" && second == "updates" && q.at(2) == "track" { return .Reply(answer(ops_switch_track(world, config, q), way)) }
             if first == "share" && second.is_empty() { return .Reply(share_post(world, req, q)) }
             if first == "w" && !second.is_empty() && (q.at(2) == "edits" || q.at(2) == "act") {
                 let raw = std.bytes.to_str(req.body_bytes()) ?? "{}"
@@ -348,7 +346,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 }
                 return .Reply(http.Response.status(404))
             }
-            if first == "keys" { return .Reply(answer(keys_call(world, config.age_key, q), config.words, voice)) }
+            if first == "keys" { return .Reply(answer(keys_call(world, config.age_key, q), way)) }
             let held: Option<(str, Vec<str>)> = .None
             world.with_mutex { mut w => held = w.hold_keys(mut q) }
             if held is .Some(k) { return .Reply(if scripted { api_error(422, "wrong", "There is a key in the text: ${std.text.join(k.1, ", ")}. Put it into the vault and write its name instead.") } else { keys_card(k.0, k.1) }) }
@@ -369,7 +367,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             // The change may have removed a person, a server, or ended a guest link.
             if first == "settings" || first == "fleet" || first == "p" || (first == "t" && q.at(2) == "guest") || (first == "threads" && q.at(1) == "archive") { cut_off(world, lives) }
             if result is .Some(done) { return .Reply(done) }
-            return .Reply(answer(reply, config.words, voice))
+            return .Reply(answer(reply, way))
         }
         if first == "api" && second == "threads" {
             let tid = q.at(2)
@@ -469,10 +467,6 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             return .Reply(http.Response.text(200, lines).with_content_type("text/csv; charset=utf-8").with_header("Content-Disposition", "attachment; filename=\"noe-machines.csv\""))
         }
         if first == "raw" { return passage_call(world, relays, meta, req, q) }
-        if first == "settings" && second == "look" && q.at(2) == "words" {
-            // The address has the version of the files, so a browser may keep it.
-            return .Reply(match config.words.for_scripts(q.asked("of")) { .Some(text) => http.Response.text(200, text.clone()).with_content_type("application/json").with_header("Cache-Control", "private, max-age=31536000, immutable"), .None => http.Response.status(404) })
-        }
         if first == "settings" && second == "look" && q.at(2) == "export" {
             let file: Option<str> = .None
             world.with_mutex { mut w => file = w.theme_export(q) }
@@ -532,7 +526,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         }
         match page {
             .Some(html) => {
-                let done = page_in(config.words, voice, html)
+                let done = page_in(way, html)
                 let chosen = panel_choice(q)
                 if early { return .Reply(done) }
                 if chosen.is_empty() {
@@ -557,16 +551,16 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         shield(mut head, config.is_https())
         let topics: Vec<str> = []
         let mark = ""
-        let voice = ""
+        let way = ""
         lives.with { mut l =>
             if l.get_view(meta.conn_id.raw()) is .Some(x) {
                 topics = x.topics.clone()
                 mark = x.mark.clone()
-                voice = x.voice.clone()
+                way = x.way.clone()
             }
         }
         if topics.is_empty() { return }
-        for t in topics { let _ = http.SseHub.subscribe(meta.conn_id, topic_for(t, voice)) }
+        for t in topics { let _ = http.SseHub.subscribe(meta.conn_id, topic_for(t, way)) }
         // From here on nothing gets lost. What was sent after the page was drawn is sent again, and nothing else, so a
         // page that is up to date does not move when its connection opens.
         world.with_mutex { mut w => for t in topics { if w.missed(t, mark) { for part in w.parts_of(t) { w.touch(part) } } } }
@@ -681,26 +675,26 @@ priv fn open_page(code: str) -> http.Response {
     http.Response.text(200, h.finish().into_str()).with_content_type("text/html").with_header("datastar-selector", "#toasts").with_header("datastar-mode", "append")
 }
 
-/// A page in the language of who asked.
-priv fn page_in(words: Words, voice: Voice, html: http.SafeHtml) -> http.Response {
-    if voice.key().is_empty() { return http.Response.html(200, html.clone()) }
-    http.Response.text(200, words.html(voice, html.clone().into_str())).with_content_type("text/html; charset=utf-8")
+/// A page in the way of the region of who asked.
+priv fn page_in(way: Region, html: http.SafeHtml) -> http.Response {
+    if way.key().is_empty() { return http.Response.html(200, html.clone()) }
+    http.Response.text(200, way.html(html.clone().into_str())).with_content_type("text/html; charset=utf-8")
 }
 
 /// Turns the answer of a feature into something Datastar understands.
-pub fn answer(reply: Reply, words: Words, voice: Voice) -> http.Response {
+pub fn answer(reply: Reply, way: Region) -> http.Response {
     match reply {
         .Done => http.Response.no_content()
         .Missing => http.Response.status(404)
         .Refused(why) => http.Response.text(403, why.clone())
         .Go(url) => open_page(visit_code(url))
         .Leave(url) => open_page("location.assign(${std.json.encode(url)})")
-        .Draw(html) => http.Response.text(200, words.html(voice, html)).with_content_type("text/html")
+        .Draw(html) => http.Response.text(200, way.html(html)).with_content_type("text/html")
         .Data(json) => http.Response.text(200, json.clone()).with_content_type("application/json")
         .Say(text) => {
             let h = http.HtmlBuf.new()
             kit.elem(mut h, "div", [("class", "toast")], text)
-            http.Response.text(200, words.html(voice, h.finish().into_str())).with_content_type("text/html").with_header("datastar-selector", "#toasts").with_header("datastar-mode", "append")
+            http.Response.text(200, way.html(h.finish().into_str())).with_content_type("text/html").with_header("datastar-selector", "#toasts").with_header("datastar-mode", "append")
         }
         .Offer { text, control, label, url, go } => {
             let h = http.HtmlBuf.new()
@@ -711,12 +705,12 @@ pub fn answer(reply: Reply, words: Words, voice: Voice) -> http.Response {
             kit.elem(mut h, "span", [("class", "grow")], text)
             if !label.is_empty() { kit.button(mut h, control, label, "", .Ghost, .Post(url.clone())) }
             kit.end(mut h)
-            http.Response.text(200, words.html(voice, h.finish().into_str())).with_content_type("text/html").with_header("datastar-selector", "#toasts").with_header("datastar-mode", "append")
+            http.Response.text(200, way.html(h.finish().into_str())).with_content_type("text/html").with_header("datastar-selector", "#toasts").with_header("datastar-mode", "append")
         }
         .Wrong { form, message } => {
             let h = http.HtmlBuf.new()
             kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id(form))], message)
-            http.Response.text(200, words.html(voice, h.finish().into_str())).with_content_type("text/html")
+            http.Response.text(200, way.html(h.finish().into_str())).with_content_type("text/html")
         }
     }
 }
@@ -766,7 +760,7 @@ priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config
         let kept: u64 = 0
         let frames: Vec<(str, http.SseFrame)> = []
         world.with_mutex { mut w => kept = w.take_report(host, report, mut frames) }
-        send_frames(world, config, frames)
+        send_frames(world, frames)
         return .Reply(http.Response.json(200, wire.Kept { n: kept }))
     }
     .Reply(http.Response.status(404))

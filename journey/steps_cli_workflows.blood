@@ -16,7 +16,6 @@ pub fn cli_workflows(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let token = cli_token(w, "Workflow observer", "read")?
     let from = json_at(event_ask(w, token, "events/poll", "{\"name\":\"workflow.run_started\"}")?, "result.cursor")?
     b.open("${w.origin}/settings/flows")?
-    b.click_for("flows.enable", .Text("New file"))?
     b.click_for("flows.new", .Page("/settings/flows/edit/new"))?
     b.fill("flows.file", "locks.ts")?
     b.fill("flows.source", """

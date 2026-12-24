@@ -962,9 +962,6 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
 
     b.step("A fork and its source link to each other")?
-    b.open("${w.origin}/settings/list")?
-    b.click("list-groups.groups")?
-    b.click_for("list-groups.save", .Text("Settings saved."))?
     let model = "claude/${w.model(.Claude)?}"
     let usual = b.patience_ms
     b.patience_ms = 90_000
