@@ -182,15 +182,17 @@
     let id = chip.dataset.value
     dialog.querySelector('.note-place').textContent = `${n.path}, ${placeOf(n)}`
     text.value = n.text
-    text.onchange = () => {
+    const change = () => {
       const old = area.value.match(new RegExp(`\\[[^\\]]*\\]\\(noe:review/${id}\\)`)), next = { ...n, text: text.value.trim() }
       if (!old) return
       const now = next.text ? noe.chipText(chipOf(next)) : ''
       if (now) { id = idOf(now); keep(id, next) }
       area.setRangeText(now, old.index, old.index + old[0].length, 'end')
       if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true }))
-      if (!now) dialog.hidePopover()
     }
+    // An empty box takes the comment away when it closes, and not while somebody writes it anew.
+    text.oninput = () => { if (text.value.trim()) change() }
+    dialog.ontoggle = t => { if (t.newState === 'closed' && !text.value.trim()) change() }
     dialog.showPopover()
     text.focus()
   }, true)

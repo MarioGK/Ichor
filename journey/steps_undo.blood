@@ -781,7 +781,8 @@ pub fn undo_note_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("rows.txt:30-32 Much too heavy", "#composer")?
     b.pick("composer.chip", "Water this", .Text("beds/rows.txt, line 31"))?
     b.fill("composer.note-text", "")?
-    b.wait_for("the comment is gone", "(document.activeElement.blur(), ![...document.querySelectorAll('#composer .chp')].some(e => e.textContent.includes('Water this')))")?
+    b.click("note-edit.close")?
+    b.wait_for("the comment is gone", "(![...document.querySelectorAll('#composer .chp')].some(e => e.textContent.includes('Water this')))")?
 
     b.step("All go together with the text, and the model gets the place and the lines")?
     let _ = w.model(.Claude)?
@@ -896,6 +897,8 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     undo_said(mut b, "maple")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     let source = b.where()?
+    b.wait_for("the thread is pinned", "(async () => { await noe.post('/threads/pin', { thread: location.pathname.split('/').pop() }); return true })()")?
+    b.wait_for("its row is in the section on top", "document.querySelector('#side-' + location.pathname.split('/').pop())?.dataset.part === 'pinned'")?
     // The fork is made while a later turn runs, and gets only what was finished.
     b.fill("composer.text", "Run the shell command sleep 12 now. When it is done, reply with the word birch in capital letters only.")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -909,6 +912,8 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     if b.where()? != source { fail Fault.Wrong("The fork does not lead to its source") }
     b.click_for("fork.open", .Text("Forked from conversation"))?
     let fork = b.where()?
+    b.wait_for("the fork is not pinned", "document.querySelector('#side-' + location.pathname.split('/').pop())?.dataset.part === 'active'")?
+    undo_same("the model of the fork", b.value("composer.model")?, model)?
     b.proves("t3.threads.fork.from-response")
 
     b.step("The command makes a fork up to the last finished answer")?
@@ -922,9 +927,11 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 
     b.step("The fork remembers, and its result goes back into the source")?
     b.open(fork)?
-    b.fill("composer.text", "The secret animal is an otter. Reply with the word cedar in capital letters only.")?
+    b.fill("composer.text", "The secret animal is an otter. Reply with the secret color that I told you in capital letters only, or with UNKNOWN.")?
     b.click_for("composer.send", .Sends("/say"))?
-    undo_said(mut b, "cedar")?
+    undo_said(mut b, "teal")?
+    // The provider copied its own conversation, and did not get it as text after a refusal.
+    rewind_was_copied(mut b, w)?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.click_for("thread.menu", .Text("Related threads"))?
     b.click_for("thread.related", .Text("Merge back to"))?
@@ -945,6 +952,19 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("the model knows both", "(t => t.includes('teal') && t.includes('otter'))(([...document.querySelectorAll('#turns .it > .md')].at(-1)?.innerText ?? '').toLowerCase())")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.proves("t3.threads.fork.merge-back")
+
+    b.step("A fork after a turn that was cut off remembers too")?
+    b.fill("composer.text", "The secret plant is a fern. Run the shell command sleep 30 now.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("sleep 30", "item.command")?
+    b.click_for("thread.stop", .Text("This turn was interrupted."))?
+    b.click_for("thread.menu", .Text("Fork from here"))?
+    b.click_for("thread.fork", .Text("Forked from conversation"))?
+    b.fill("composer.text", "Run nothing. Which secret color, secret animal and secret plant do you know? Answer in one short line.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the model knows all three", "(t => t.includes('teal') && t.includes('otter') && t.includes('fern'))(([...document.querySelectorAll('#turns .it > .md')].at(-1)?.innerText ?? '').toLowerCase())")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.proves("t3.threads.fork.memory")
 
     b.step("An agent forks its thread, and nothing starts there")?
     let before = w.documents("threads")?.len()

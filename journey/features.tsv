@@ -579,9 +579,9 @@ t3.card.status-line	open	Snoozed or settled shows at the end	The end of the thre
 t3.card.workflow	open	Start of a workflow in the thread	A thread started by a workflow shows its phases and script, folded with 'Show full script', and links to the threads of each phase.
 t3.card.worktree-setup	open	Progress of the worktree setup	A card in the thread shows project, branch, base, path and setup script while the folder is made, with output, Open terminal, Work locally and Cancel, and it stays when the setup failed.
 t3.checkpoints.capture	open	Snapshot of files at every turn	Before and after each turn the state of the files, untracked ones included, is kept in hidden Git refs, without touching branch or index.
-t3.checkpoints.no-git	open	Changed files without a repository	Folders without Git have no snapshots; edits reported by the provider are still shown.
+t3.checkpoints.no-git	proven	Changed files without a repository	Folders without Git have no snapshots; edits reported by the provider are still shown.
 t3.checkpoints.revert-files	open	Undo files with a rewind	Going back to an earlier message offers 'Revert repositories too', which puts all files back to that point and also undoes own edits made since; without it files stay.
-t3.checkpoints.revert-report	open	Report what was not put back	Repositories without a snapshot and plain files are kept, and the result names them.
+t3.checkpoints.revert-report	proven	Report what was not put back	Repositories without a snapshot and plain files are kept, and the result names them.
 t3.ci.checks	open	See the checks	All checks with state (pending, action required, success, failure, skipped, neutral, cancelled), description, required mark and link; a summary counts them.
 t3.ci.fix	open	Fix failing checks	'Fix failing checks' puts the failed checks into the message of this or a new thread.
 t3.ci.logs	open	Read logs of a failed job	ci_logs gives the last lines (1 to 2000) of failing checks or of one by name. GitHub, GitLab, Bitbucket, GitCafe, TanStack Source.
@@ -736,7 +736,7 @@ t3.diffs.open-file	proven	Open a file from the diff	The header of a file opens i
 t3.diffs.proactive	open	Open changes by itself after a turn	Setting: when a turn ends the panel opens at new subagents or a new pull request, else at the changes when at least 3 files or 50 lines changed. What a person opened or closed wins.
 t3.diffs.thread	proven	Diff of the whole thread	Everything from the start of a thread up to a turn.
 t3.diffs.toggle-shortcut	proven	Shortcut for the diff	mod+d opens and closes the diff tab.
-t3.diffs.tool-call-diff	open	Diff of a single edit	An edit of the model shows its patch in the conversation.
+t3.diffs.tool-call-diff	proven	Diff of a single edit	An edit of the model shows its patch in the conversation.
 t3.diffs.turn	proven	Diff of one turn	Only what one turn changed, committed or resolved; files that came by pull, merge or rebase are left out. Turns are chosen from a list, 'Latest turn' first.
 t3.diffs.uncommitted	proven	Diff of uncommitted changes	Everything in the working tree that is not committed, new files included, with files, lines and patches.
 t3.diffs.whitespace	proven	Hide whitespace changes	Switch in the diff and default in Settings (on).
@@ -1408,7 +1408,7 @@ t3.relay.turn-on	open	Turn the tunnel on and off	Switch T3 Connect, with sign-in
 t3.review-comments.collect	open	Collect comments before sending	Comments of many files wait as chips in the message, can be edited or removed, and go together with your text.
 t3.review-comments.dictate	open	Dictate a comment	Comment fields take speech.
 t3.review-comments.line	open	Comment on a line of a diff	Select a line and write; the comment goes to the agent with path, side and line.
-t3.review-comments.on-file	open	Comment on lines of a file	In a workspace file a selection offers Comment and Quote in the message.
+t3.review-comments.on-file	proven	Comment on lines of a file	In a workspace file a selection offers Comment and Quote in the message.
 t3.review-comments.range	open	Comment on several lines	Drag over lines; the comment covers the range and carries the code of it.
 t3.schedules.create	open	Scheduled task with prompt and model	Settings, Scheduled tasks or the panel of a thread: title, prompt, project, model with options, permission mode, plan or normal, on or off, workspace: project checkout, new worktree from a base branch, or a given checkout.
 t3.schedules.examples	open	Start from an example	The empty page offers ready tasks and explains how a run works.
@@ -1610,7 +1610,7 @@ t3.threads.fork.from-response	open	Fork from a response	Button "Fork from this r
 t3.threads.fork.links	open	Fork and source link to each other	Rows "Forked from conversation" with "Open source conversation" in the fork and "Conversation fork" with "Open fork" in the source; both also show in Lineage and in the group
 t3.threads.fork.memory	open	Memory of a fork	Providers that can fork copy their own session at that turn (Claude, Codex, OpenCode, Pi, Kiro). Others, and unclean ends of a turn, get the history as text within the budget. The fork inherits model, modes, branch, worktree, tool switches and linked pull requests, but not pins, snooze, guest link, watches or title jobs
 t3.threads.fork.merge-back	open	Merge the result of a fork back	"Merge back to <title>" in Lineage and the tool t3_thread_transfer (merge_back): the source thread gets what the fork did since it parted, at most the handoff budget, with its next message ("Context merged back. Your next message will include it."). Needs a completed run; both threads in one project. It merges the conversation, not the files
-t3.threads.fork.several-models	open	Same prompt to several models	Shift and click models in the picker of a new thread in a Git project. Sending starts one background thread with its own worktree for each model. Models that failed stay selected and the prompt comes back, or a toast offers "Restore prompt"
+t3.threads.fork.several-models	proven	Same prompt to several models	Shift and click models in the picker of a new thread in a Git project. Sending starts one background thread with its own worktree for each model. Models that failed stay selected and the prompt comes back, or a toast offers "Restore prompt"
 t3.threads.fork.slash-command	open	Fork with a command	"/fork" opens a new thread with the conversation through the last finished answer, also while a turn runs
 t3.threads.goal.command	open	Keep working until a goal is met	"/goal <criteria>" with Codex, Claude and OpenCode: the agent goes on over several turns until it is met. "/goal" shows it, clear, pause and resume. A new goal interrupts the running turn
 t3.threads.group.actions	open	Act on a whole group	Heading menu: New thread in group, Pin or Unpin, Settle or Reopen, Snooze or Wake, Edit group (name and icon), Ungroup threads
@@ -1706,7 +1706,7 @@ t3.threads.rewind.checkpoints	open	Snapshot of the files at each turn	Before and
 t3.threads.rewind.continue-after-restart	proven	Resume turns after a server restart	Setting "continue threads after an update, crash or restart" (per environment): interrupted turns start again by themselves with a note about cancelled background work
 t3.threads.rewind.edit-from-here	open	Edit an earlier message and continue there	"Edit from here" under a message of the person. The dialog "Edit from here?" offers "Revert and keep changes", "Revert files too" and Cancel. The chat goes back to before this message, later turns disappear and the model forgets them; the prompt and its attachments return to the composer. Refused while a turn runs, when the provider cannot roll back, or when the machine is offline
 t3.threads.rewind.files	open	Put the files back too	"Revert files too" restores the whole worktree to the snapshot at that message, also undoing own edits of the person. Only for a thread in its own worktree; refused with "File restore requires an isolated worktree…" when another thread, side chat or live subagent uses it. Every folder is snapshotted first, so a failure puts all back. A worktree that clean-up removed is made again. A held Git index lock gets its own message
-t3.threads.rewind.repositories	open	Rewind several repositories together	In a project with several repositories the button reads "Revert repositories too" and restores each one that has a snapshot, all or none. Repositories without a snapshot are reported by name
+t3.threads.rewind.repositories	proven	Rewind several repositories together	In a project with several repositories the button reads "Revert repositories too" and restores each one that has a snapshot, all or none. Repositories without a snapshot are reported by name
 t3.threads.rewind.retry	proven	Try an interrupted or failed run again	The row "Run interrupted" has Retry; a failed preparation of a worktree can be retried without writing the message again
 t3.threads.search.agent-tool	open	Agent searches threads	t3_thread_search: title, branch, pull request, project, then messages, in its project or all
 t3.threads.search.in-thread	open	Find in the open thread	Ctrl/Cmd+F opens a bar with count, next and previous over the whole thread, also turns that are not loaded and folded text; hidden tool messages show meanwhile
