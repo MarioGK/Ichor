@@ -10,6 +10,9 @@ priv const PROGRAMS_MS: u64 = 30 * 60_000
 priv const PROBE_MS: u64 = 25_000
 priv const REGISTRY_MOST: u64 = 512
 
+/// Installations at the same time.
+priv const SETUP_WORKERS: u64 = 2
+
 /// What the brain said about programs, and what was found.
 pub struct Programs { pub list: Vec<wire.Program> = [], pub mark: str = "none", pub offers: Vec<wire.Offer> = [], pub due: bool = true, pub busy: Map<str, str> = Map.new(), pub news: bool = false,
     /// What a person stopped, and the newest version of each provider with the time when somebody said so.
@@ -334,6 +337,17 @@ pub fn Crew.keep_programs(c: Crew, list: Vec<wire.Program>, mark: str) {
         p.list = list.clone()
         p.mark = mark.clone()
         p.due = true
+    }
+}
+
+/// Everything about programs that runs beside the turns: looking at them, telling the brain, and installing.
+pub fn mind_programs(crew: Crew) needs { http.Client, Report, Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, std.sys.Net, std.sys.Poll, pty.PtySys, std.os.Libc } {
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        tasks.push_linear(fork { tell_programs(crew) })
+        for i in 0..SETUP_WORKERS { tasks.push_linear(fork { work_on(crew, i, crew.setups) }) }
+        tend_programs(crew)
+        for t in move tasks { std.tasks.Task.join_ok(move t) }
     }
 }
 

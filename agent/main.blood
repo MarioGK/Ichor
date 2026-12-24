@@ -153,7 +153,6 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
         // The environment is read from a copy, because tasks run on several threads.
         for i in 0..LONG_WORKERS { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { work_on(crew, i, crew.work) } }) }
         for i in 0..SHORT_WORKERS { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { work_on(crew, i, crew.asks) } }) }
-        for i in 0..2 { tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { work_on(crew, i, crew.setups) } }) }
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { tend_browser(crew) } })
         tasks.push_linear(fork { show_browsers(crew) })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { tend_shells(crew) } })
@@ -164,8 +163,7 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
         tasks.push_linear(fork { send_events(crew) })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { report_load(crew) } })
         tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { listen(crew) } })
-        tasks.push_linear(fork { provide { std.sys.Env.Snapshot, std.tasks.PoolTasks } { tend_programs(crew) } })
-        tasks.push_linear(fork { provide { std.sys.Env.Snapshot } { tell_programs(crew) } })
+        tasks.push_linear(fork { provide { std.sys.Env.Snapshot, std.tasks.PoolTasks } { mind_programs(crew) } })
         while (std.sys.Signals.wait(signals, .None) ?? .None) is .None {}
         stop(crew)
         // Connections and shells would hold the tasks for longer. The journal is complete, so nothing is lost.
