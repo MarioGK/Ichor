@@ -123,6 +123,7 @@ noe.onMain((root, ending) => {
     const row = field.closest('label') || field
     const label = field.getAttribute('aria-label') || row.querySelector('.label')?.textContent || row.innerText.split('\n')[0] || field.name
     const reset = button('settings.reset', 'Reset')
+    reset.value = label
     reset.setAttribute('aria-label', `Reset ${label}`)
     const item = {field, key, value, label, reset, dirty: () => !field.disabled && field[key] !== value}
     entries.push(item)

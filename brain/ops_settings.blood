@@ -5,7 +5,7 @@ pub fn World.ops_settings_found(w: World, mut found: Vec<PaletteRow>, q: Req) {
     let section = ""
     for page in settings_pages() {
         if page.1.is_empty() { section = page.0.clone(); continue }
-        let path = page.1[1..].split("/")
+        let path = page.1[1..].clone().split("/")
         if !q.can(w.rule_at(false, settings_path(path)).right) { continue }
         if page.0 != "Usage" { found.push(PaletteRow { control: "palette.setting", name: page.0.clone(), sign: "gear/slate", note: section.clone(), url: page.1.clone(), under: "In Settings" }) }
     }
@@ -39,7 +39,8 @@ pub fn World.ops_settings_found(w: World, mut found: Vec<PaletteRow>, q: Req) {
         ("Maintenance", "Logs and traces", "/logs", "logs.refresh", "diagnostics errors failures falhas"),
     ] {
         let url = "/settings${item.2}"
-        if !q.can(w.rule_at(false, url[1..].split("/")).right) { continue }
+        let path = url[1..].clone().split("/")
+        if !q.can(w.rule_at(false, path).right) { continue }
         found.push(PaletteRow { control: "palette.setting", name: item.1.clone(), sign: "gear/slate", note: item.0.clone(), keywords: "${item.0} ${item.4}", url: "$url?setting=${item.3}", under: "In Settings" })
     }
 }
