@@ -6,6 +6,7 @@ namespace journey
 pub fn all_parts() -> Vec<str> {
     ["threads", "projects", "bots", "missions", "care", "models", "rooms", "notify", "navigation", "browser", "events", "rewind", "search", "files", "connections", "promises", "workspaces", "elastic",
         "quests",
+        "receipts",
         "guild",
         "party",
         "titles",
@@ -121,7 +122,12 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         }
         "quests" => {
             b.feature("Quests")
-            let done = try quests_steps(mut b, mut w)
+            let done = try quests_steps(mut b, w)
+            b.end_feature(move done)
+        }
+        "receipts" => {
+            b.feature("Quest delivery and independent checks")
+            let done = try receipt_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "missions" => {

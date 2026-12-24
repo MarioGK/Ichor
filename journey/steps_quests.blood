@@ -1,7 +1,7 @@
 /// Ask live models to try the completion paths and observe the worker starts recorded by their servers.
 namespace journey
 
-pub fn quests_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+pub fn quests_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Open Ichor and select a signed-in journey model")?
     b.enter(w)?
     b.end_feature(.Ok(()))
@@ -27,8 +27,17 @@ pub fn quests_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let rules = try quest_rules(mut b, w)
     b.end_feature(move rules)
     b.feature("Room and workspace requests")
-    let requests = try quest_requests(mut b, w)
-    b.end_feature(move requests)
+    quest_requests(mut b, w)?
+}
+
+/// Run with a fresh fleet and repository so the chat scenarios cannot consume worker slots.
+priv fn receipt_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Choose the same approved model on both servers")?
+    b.enter(w)?
+    b.patience_ms = 180_000
+    let chosen = flow_model(mut b,w,true)?
+    quest_model_only(mut b,w,chosen)?
+    b.end_feature(.Ok(()))
     b.feature("Delivery on main")
     let delivery = try quest_delivery(mut b, w)
     b.end_feature(move delivery)
@@ -139,17 +148,23 @@ priv fn quest_workers(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":2,\"y\":2}")?
     b.look("quest-workers")?
     b.click_for("mission.list", .Page("/list"))?
-    b.wait_for("all workers and the combined check have passed", "document.querySelectorAll('#mission-list .task-row.done').length===7 && document.querySelector('#mission-head .report')")?
+    b.wait_for("six checked tasks and a combined test", "document.querySelectorAll('#mission-list .task-row.done').length>=6 && document.querySelector('#mission-list').innerText.includes('Test the whole result')")?
     b.pick("mission.row", "Alpha", .Text("Check passed"))?
     b.see("READY", "#task-panel .evidence")?
     b.wait_for("worker and checker are separate", "new Set([...document.querySelectorAll('#task-panel [data-c=\"task.thread\"]')].map(a=>a.href)).size>=2")?
     quest_judges(mut b,w,fleet)?
     b.proves("ichor.quest.check")
+    b.step("Verify all six checked commits in the delivered main branch")?
+    b.wait_for("all workers and the combined check have passed", "document.querySelectorAll('#mission-list .task-row.done').length===7 && document.querySelector('#mission-head .report')")?
     b.pick("mission.row", "Test the whole result", .Text("Test the combined result from scratch"))?
     b.see("Check passed", "#task-panel")?
     b.see("7 of 7 done", "#mission-head")?
     let names = move_shell(w, "${w.folder}/fleet.git", "git ls-tree --name-only main")?
     if names != "Alpha\nBravo\nCharlie\nDelta\nEcho\nFoxtrot" { fail Fault.Wrong("Combined main does not contain all six files: $names") }
+    let history = agent_git(w,"${w.folder}/fleet.git",["rev-list","main"])?.lines()
+    for task in quest_tasks(w,fleet)? {
+        if !history.contains(task.revision_data.commit) { fail Fault.Wrong("Main is missing the checked revision for ${task.title}.") }
+    }
 }
 
 priv fn quest_rules(mut b: Browser, w: World) needs { Drive } fails { Fault } {

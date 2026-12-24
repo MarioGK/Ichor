@@ -62,7 +62,7 @@ pub fn World.check_quest(mut w: World, m: Mission, all: Vec<Task>) needs { Chang
         if m.handoff != m.whole {
             let _ = w.missions.edit(m.id, { mut x => x.handoff = m.whole.clone(); x.offer = ""; x.reviewed = "" })
             w.note(m.id, m.whole, "handoff", "ichor", "The Judge passed the combined result. Waiting for the Leader’s report.")
-            w.tell_lead(m.id, "Deliver this Quest to the God now. Call finish_mission with a concise report covering the requested result and proof, and any reusable lesson. Receipt: ${m.whole}.\n${whole.summary}\nJudge: ${whole.verdict}$delivery")
+            w.tell_lead(m.id, "Deliver this Quest to the God now. Call finish_mission with receipt=\"${m.whole}\" and a concise report covering the requested result and proof. Include any reusable lesson.\n${whole.summary}\nJudge: ${whole.verdict}$delivery")
         }
         return
     }

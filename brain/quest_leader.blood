@@ -110,9 +110,14 @@ priv fn World.ready_to_offer(w: World, m: Mission) -> bool {
 }
 
 pub fn World.offer_quest(mut w: World, by: Caller, m: Mission, a: FinishMission) -> Result<str,str> needs { Change } {
-    if by.thread.id != m.thread || !w.ready_to_offer(m) || a.report.trim().is_empty() || a.receipt != m.whole {
+    if by.thread.id != m.thread || !w.ready_to_offer(m) {
         w.note(m.id, "", "check", "ichor", "Completion refused: independent evidence and delivery are required.")
         return .Err("Completion refused: Ichor needs independent evidence for every task, the combined result and a delivery receipt. A report alone cannot finish a Quest.")
+    }
+    if a.receipt != m.whole || a.report.trim().is_empty() {
+        let why = if a.receipt != m.whole { "The receipt is missing or does not match the latest combined check." } else { "The delivery report is empty." }
+        w.note(m.id, m.whole, "check", "ichor", "Completion refused: $why")
+        return .Err("$why Review the latest result with read_mission, then call finish_mission with receipt=\"${m.whole}\" and a nonempty report covering the evidence.")
     }
     if !m.offer.is_empty() { return .Ok("Already sent to the God.") }
     let _ = w.missions.edit(m.id, { mut x => x.offer = short(a.report.trim(), 3000); x.lesson = short(one_line(a.lesson.trim()), 200) })

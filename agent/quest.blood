@@ -41,6 +41,7 @@ priv fn prepare_quest(setup: Setup, path: str, turn: wire.Turn) -> str needs { s
             std.sys.Fs.write(file, data) catch { e => fail refused(e) }
             let _ = git(setup, path, ["bundle", "unbundle", file.clone()])?
         }
+        if !git_ok(setup, path, ["cat-file", "-e", "${input.commit}^{commit}"]) { fail Refused { text: "The checked commit ${input.commit} is missing from this worker after import." } }
         revisions.push(input.commit.clone())
     }
     // All input objects must be present even if the first pair conflicts. Let the worker
@@ -54,7 +55,16 @@ priv fn prepare_quest(setup: Setup, path: str, turn: wire.Turn) -> str needs { s
             return "\n\nThere is a Git merge conflict in your worktree. Inspect git status, resolve it against the Quest requirements and commit the merge. Merge any remaining inputs before testing. All these commits must be ancestors of HEAD: ${std.text.join(revisions, ", ")}. Never push. If a decision is missing, call task_blocked."
         } }
     }
+    // Confirm the merge before asking a worker to test it. Its turn can change HEAD,
+    // so quest_result checks the ancestry again before accepting the evidence.
+    quest_ancestry(setup, path, q, "HEAD")?
     ""
+}
+
+priv fn quest_ancestry(setup: Setup, path: str, q: wire.QuestWork, head: str) needs { std.sys.Process } fails { Refused } {
+    for input in q.inputs {
+        if !git_ok(setup, path, ["merge-base", "--is-ancestor", input.commit.clone(), head.clone()]) { fail Refused { text: "A checked prerequisite is missing from the result: ${input.commit}." } }
+    }
 }
 
 priv fn quest_result(setup: Setup, stopping: std.sync.Atomic<bool>, path: str, turn: wire.Turn) -> wire.QuestResult needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
@@ -62,7 +72,7 @@ priv fn quest_result(setup: Setup, stopping: std.sync.Atomic<bool>, path: str, t
     if !q.checking && git_ok(setup,path,["rev-parse", "--verify", "MERGE_HEAD"]) { fail Refused { text: "Resolve and commit the pending merge before submitting evidence." } }
     if q.scratch && !q.checking { let _ = commit_all(setup, path, "Task result")? }
     let head = quest_head(setup, path)?
-    for input in q.inputs { if !git_ok(setup, path, ["merge-base", "--is-ancestor", input.commit.clone(), head.clone()]) { fail Refused { text: "A checked prerequisite is missing from the result: ${input.commit}." } } }
+    quest_ancestry(setup, path, q, head)?
     let out = wire.QuestResult { commit: head.clone() }
     if !q.checking { return out }
     if head != q.expected { fail Refused { text: "The commit changed during the check." } }
