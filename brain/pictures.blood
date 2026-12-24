@@ -1,0 +1,29 @@
+/// One picture for a workspace and its bot. Repositories keep their individual pictures.
+namespace brain
+
+pub enum PictureOf { Workspace(str), Bot(str), Repository(str) }
+
+/// Pass the record id, e.g. w.picture(mut h, .Workspace(workspace.clone()), "large").
+/// The picture is decorative. Keep the visible name or an accessible label beside it.
+pub fn World.picture(w: World, mut h: http.HtmlBuf, of: PictureOf, class: str = "") {
+    let workspace = match of {
+        .Workspace(id) => workspace_id(id)
+        .Bot(id) => w.workspace_of_bot(id) ?? return
+        .Repository(id) => {
+            if w.projects.find(id) is .Some(p) { w.draw_icon(mut h, p, class) }
+            return
+        }
+    }
+    let own = "picon workspace-picture${if class.is_empty() { "" } else { " $class" }}"
+    let first = ""
+    for p in w.projects.rows.values() {
+        if p.workspace != workspace || p.archived || (!first.is_empty() && first < p.id) { continue }
+        if w.project_facts.find(p.id) is .Some(f) && !f.facts.icon.data.is_empty() { first = p.id.clone() }
+    }
+    if !first.is_empty() && w.icon_image(first) is .Some(i) {
+        kit.open(mut h, "img", [("class", own), ("src", "/icon/$first/${i.hash}"), ("alt", ""), ("decoding", "async")])
+        return
+    }
+    let name = w.workspace_name(workspace)
+    kit.elem(mut h, "span", [("class", "$own letters pc-${color_for(name)}"), ("aria-hidden", "true")], monogram(name))
+}
