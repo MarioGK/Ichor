@@ -13,8 +13,22 @@ pub fn profile_methods(p: wire.Provider) -> Vec<(str, str)> {
     options
 }
 
+pub fn accent_ok(color: str) -> bool {
+    if among(["", "blue", "violet", "pink", "teal", "orange", "green", "sky"], color) { return true }
+    if color.len() != 7 || color.byte(0) != '#' { return false }
+    for i in 1..7 {
+        let c = color.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return false }
+    }
+    true
+}
+
+pub fn accent_css(color: str) -> str {
+    if color.is_empty() { "" } else if color.starts_with("#") { color.clone() } else { "var(--$color)" }
+}
+
 pub fn profile_label(mut h: http.HtmlBuf, a: AccountProfile) {
-    if !a.color.is_empty() { kit.elem(mut h, "span", [("class", "signin-accent"), ("style", "background:var(--${a.color})")], "") }
+    if !a.color.is_empty() { kit.elem(mut h, "span", [("class", "signin-accent"), ("style", "background:${accent_css(a.color)}")], "") }
     if a.label().contains("@") { signin_email(mut h, a.label()) }
     else { kit.elem(mut h, "strong", [("class", "grow")], a.label()) }
 }
@@ -77,7 +91,12 @@ pub fn World.profile_editor(w: World, mut h: http.HtmlBuf, q: Req) -> bool {
     if creating { profile_input(mut h, "id", "Account ID", "", "${p.name()}-work") }
     profile_input(mut h, "label", "Display name", a.name, p.title())
     menu_field(mut h, "Accent color")
-    select(mut h, "profile.color", "color", "Accent color", [("", "None"), ("blue", "Blue"), ("violet", "Violet"), ("pink", "Pink"), ("teal", "Teal"), ("orange", "Orange"), ("green", "Green"), ("sky", "Sky")], a.color)
+    let preset = if a.color.starts_with("#") { "custom" } else { a.color.clone() }
+    let hex = if a.color.starts_with("#") { a.color.clone() } else { "#2aa198" }
+    kit.div(mut h, "line")
+    select(mut h, "profile.color", "color", "Accent color", [("", "None"), ("blue", "Blue"), ("violet", "Violet"), ("pink", "Pink"), ("teal", "Teal"), ("orange", "Orange"), ("green", "Green"), ("sky", "Sky"), ("custom", "Custom color")], preset)
+    kit.open(mut h, "input", [("type", "color"), ("name", "custom_color"), ("data-c", "profile.custom-color"), ("aria-label", "Custom accent color"), ("value", hex)])
+    kit.end(mut h)
     kit.close(mut h, "label")
     menu_field(mut h, "Sign-in method")
     select(mut h, "profile.method", "method", "Sign-in method", profile_methods(p), a.method)

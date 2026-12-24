@@ -115,7 +115,7 @@ pub fn World.profile_options(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
             if !a.enabled { attrs.push(("hidden", "")) }
         }
         if !reason.is_empty() { attrs.push(("disabled", "")); attrs.push(("title", reason.clone())) }
-        if !a.color.is_empty() { attrs.push(("style", "color:var(--${a.color})")) }
+        if !a.color.is_empty() { attrs.push(("style", "color:${accent_css(a.color)}")) }
         kit.open(mut h, "optgroup", attrs)
         for model in models {
             let value = "${a.provider.name()}@${a.id}/$model"

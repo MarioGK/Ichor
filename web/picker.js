@@ -34,6 +34,7 @@
 
   const rowOf = key => rows().find(r => r.value === key)
   const chosen = () => rowOf(field('model').value)
+<<<<<<< HEAD
   function bars(at, all) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     svg.setAttribute('viewBox', `0 0 ${all * 5 - 1} 14`)
@@ -48,6 +49,9 @@
     return svg
   }
   addEventListener('ichor-look', () => { if (box()) show() })
+=======
+  const accentCss = c => !c ? '' : c.startsWith('#') ? c : `var(--${c})`
+>>>>>>> 580bd3a54 (Keep named accounts on their chosen provider, support custom accents and expand account and policy proofs)
   function show() {
     const row = chosen(), button = part('.picker-model')
     if (!row) return
@@ -55,7 +59,7 @@
     const offered = levels(row)
     if (!offered.includes(effort.value)) effort.value = ''
     button.value = field('model').value
-    button.style.borderInlineStart = row.dataset.accent ? `4px solid var(--${row.dataset.accent})` : ''
+    button.style.borderInlineStart = row.dataset.accent ? `4px solid ${accentCss(row.dataset.accent)}` : ''
     button.dataset.effort = effort.value
     const level = button.querySelector('.picker-level'), at = offered.indexOf(effort.value)
     // As bars when somebody wants that, see `look.effort`. Without a chosen level there is only the word.
@@ -77,7 +81,7 @@
     button.querySelector('.picker-sign').replaceChildren(row.querySelector('svg').cloneNode(true))
     for (const r of rows()) {
       r.setAttribute('aria-selected', String(r === row))
-      r.style.borderInlineStart = r.dataset.accent ? `4px solid var(--${r.dataset.accent})` : ''
+      r.style.borderInlineStart = r.dataset.accent ? `4px solid ${accentCss(r.dataset.accent)}` : ''
     }
   }
 

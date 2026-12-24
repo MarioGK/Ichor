@@ -186,8 +186,8 @@ pub fn World.profile_act(mut w: World, q: Req) -> Reply needs { Change } {
             if !w.policy.allows(a.provider) { return .Say("${w.policy.organization} has turned off ${a.provider.title()}.") }
             a.name = q.field("label").trim()
             if creating && a.name.is_empty() { a.name = "${a.provider.title()} Workspace" }
-            a.color = q.field("color")
-            if !among(["", "blue", "violet", "pink", "teal", "orange", "green", "sky"], a.color) { return .Missing }
+            a.color = if q.field("color") == "custom" { std.text.ascii_lower_str(q.field("custom_color").trim()) } else { q.field("color") }
+            if !accent_ok(a.color) { return .Missing }
             a.binary = q.field("binary").trim()
             a.home = q.field("home").trim()
             a.shadow = q.field("shadow").trim()
