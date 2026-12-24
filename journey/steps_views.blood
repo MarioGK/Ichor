@@ -757,7 +757,9 @@ priv fn views_welcome_early_steps(mut b: Browser, mut w: World) needs { Drive } 
     b.fill("welcome.ws-name", "Bryta")?
     b.fill("welcome.ws-repos", "https://github.com/acme/bryta-web")?
     b.fill("welcome.ws-base", "main")?
-    b.click_for("welcome.ws-create", .Text("Open workspace chat"))?
+    b.click_for("welcome.ws-create", .Page("/t/th_"))?
+    b.see("Bryta")?
+    b.open("${w.origin}/welcome")?
     b.see("Bryta")?
     b.see("bryta-web")?
     b.click_for("welcome.open-chat", .Page("/t/th_"))?
