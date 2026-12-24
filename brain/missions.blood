@@ -578,7 +578,7 @@ priv fn World.nudge(mut w: World, m: Mission, text: str) needs { Change } {
     w.tell_lead(m.id, text)
 }
 
-priv fn World.set_problem(mut w: World, mission: str, why: str, push: str = "") needs { Change } {
+pub fn World.set_problem(mut w: World, mission: str, why: str, push: str = "") needs { Change } {
     let was = match w.missions.find(mission) { .Some(m) => !m.problem.is_empty(), .None => false }
     let _ = w.missions.edit(mission, { mut x => x.problem = why.clone(); x.push_request = push.clone() })
     if was != !why.is_empty() { if why.is_empty() { w.milestone_mission(mission, "workflow.run_resumed", []) } else { w.milestone_mission(mission, "workflow.run_paused", [("reason", why.clone())]) } }
@@ -598,7 +598,7 @@ pub fn results_of(all: Vec<Task>) -> str {
     s
 }
 
-priv fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Change } {
+pub fn World.end_mission(mut w: World, id: str, by: str, report: str) needs { Change } {
     let .Some(current) = w.missions.rows.get_cloned(id) else { return }
     if !w.quest_checked(current, w.tasks_of(id)) { return }
     if !current.project.is_empty() {

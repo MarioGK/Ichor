@@ -9,7 +9,7 @@ priv fn World.quest_push(w: World, p: Project) -> str {
     match name { "bryta" | "terrascale" | "ts-orchestrator" => "auto", _ => "ask" }
 }
 
-priv fn World.draw_quest_rules(w: World, mut h: http.HtmlBuf, p: Project) {
+pub fn World.draw_quest_rules(w: World, mut h: http.HtmlBuf, p: Project) {
     let own = Whose.Project(p.id.clone())
     kit.card(mut h, "Quest delivery", "Workers test the combined changes on the latest main before pushing.")
     kit.form_open(mut h, "delivery", "/p/${p.id}/quest")
@@ -20,14 +20,14 @@ priv fn World.draw_quest_rules(w: World, mut h: http.HtmlBuf, p: Project) {
     kit.end(mut h)
 }
 
-priv fn World.save_quest_rules(mut w: World, p: Project, q: Req) -> Reply needs { Change } {
+pub fn World.save_quest_rules(mut w: World, p: Project, q: Req) -> Reply needs { Change } {
     if w.rank_in(q.user, p.workspace) != .Some(Rank.Owner) || p.workspace != q.workspace { return .Missing }
     if q.field("push") != "auto" && q.field("push") != "ask" { return .Missing }
     for name in ["push", "test", "version"] { w.set_pref(.Project(p.id.clone()), "quest.$name", q.field(name).trim()) }
     .Say("Delivery rules saved.")
 }
 
-priv fn World.quest_work(w: World, thread: Thread) -> wire.QuestWork {
+pub fn World.quest_work(w: World, thread: Thread) -> wire.QuestWork {
     let q = wire.QuestWork {}
     if thread.task.is_empty() { return q }
     let .Some(t) = w.tasks.find(thread.task) else { return q }
@@ -50,7 +50,7 @@ priv fn World.quest_work(w: World, thread: Thread) -> wire.QuestWork {
     q
 }
 
-priv fn World.quest_turn_ended(mut w: World, turn: Turn, end: wire.End) needs { Change } {
+pub fn World.quest_turn_ended(mut w: World, turn: Turn, end: wire.End) needs { Change } {
     let .Some(thread) = w.threads.rows.get_cloned(turn.thread) else { return }
     if thread.task.is_empty() || thread.turn != turn.id { return }
     let .Some(t) = w.tasks.rows.get_cloned(thread.task) else { return }
@@ -73,7 +73,7 @@ priv fn World.quest_turn_ended(mut w: World, turn: Turn, end: wire.End) needs { 
     if thread.checks { w.take_verdict(t, true, t.pending_verdict) }
 }
 
-priv fn World.deliver_checked(mut w: World, m: Mission, whole: Task) needs { Change } {
+pub fn World.deliver_checked(mut w: World, m: Mission, whole: Task) needs { Change } {
     if whole.state != .Done || !whole.integration || !w.checked_task(whole) || m.probe_at > now() { return }
     let .Some(p) = w.projects.rows.get_cloned(m.project) else { w.set_problem(m.id, "The repository is missing."); return }
     let data = whole.revision_data.clone()

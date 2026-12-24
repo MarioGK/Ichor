@@ -1,7 +1,7 @@
 /// A chat item points at the live quest. The snapshot shown in a room never links to private workspace threads.
 namespace brain
 
-priv fn World.quest_request(w: World, by: Caller) -> Option<Item> {
+pub fn World.quest_request(w: World, by: Caller) -> Option<Item> {
     if !by.thread.room.is_empty() {
         let seat = w.seat_of(by.thread.room, by.thread.bot)?
         return w.items.rows.get_cloned(seat.answers)
@@ -17,7 +17,7 @@ pub struct SteerQuest {
     @kit.Args(choices: "change|pause|resume|stop", required: true) pub action: str = "",
 }
 
-priv fn World.steer_quest(mut w: World, by: Caller, a: SteerQuest) -> Result<str,str> needs { Change } {
+pub fn World.steer_quest(mut w: World, by: Caller, a: SteerQuest) -> Result<str,str> needs { Change } {
     let .Some(m) = w.missions.rows.get_cloned(a.quest) else { return .Err("Unknown quest.") }
     let .Some(i) = w.quest_request(by) else { return .Err("The request is missing.") }
     if m.bot != by.thread.bot || m.asked_in != by.thread.id || i.author != .Person || w.rank_in(i.from, m.workspace) != .Some(Rank.Owner) { return .Err("Only the workspace owner can steer this quest in its chat.") }
@@ -38,7 +38,7 @@ priv fn World.steer_quest(mut w: World, by: Caller, a: SteerQuest) -> Result<str
 }
 
 /// Consent is taken from the authenticated message, never from a tool argument or guest transcript.
-priv fn World.quest_go(mut w: World, t: Thread, user: str, text: str) -> bool needs { Change } {
+pub fn World.quest_go(mut w: World, t: Thread, user: str, text: str) -> bool needs { Change } {
     let words = std.text.lower(text.trim())
     if words != "go" && !words.starts_with("go ") { return false }
     if t.bot.is_empty() || !t.room.is_empty() || w.rank_in(user, t.workspace) != .Some(Rank.Owner) { return false }
@@ -57,7 +57,7 @@ priv fn World.quest_go(mut w: World, t: Thread, user: str, text: str) -> bool ne
     true
 }
 
-priv fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) {
+pub fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) {
     let .Some(m) = w.missions.rows.get_cloned(i.from) else { return }
     let room = i.thread == m.room
     if !room && i.thread != m.asked_in { return }
