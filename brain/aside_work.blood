@@ -7,12 +7,13 @@ pub struct AsideWork { pub thread: str, pub work: Vec<wire.Aside> = [], pub wait
 /// The agent said what runs. The list is always whole.
 pub fn World.on_aside(mut w: World, turn: Turn, work: Vec<wire.Aside>, waits: bool, person: bool) needs { Change } {
     let before = match w.asides.get_view(turn.id) { .Some(a) => (a.waits, a.person), .None => (false, false) }
+    let last_label = w.aside_words(turn.id)
     if work.is_empty() && !waits { let _ = w.asides.remove(turn.id) }
     else { w.asides.insert(turn.id.clone(), AsideWork { thread: turn.thread.clone(), work: work.clone(), waits, person }) }
     // Only a person can end it, for example a sign-in, so the thread needs them.
     if person != before.1 { let _ = w.threads.edit(turn.thread, { mut x => x.state = if person { .Asking } else { .Running } }) }
+    if last_label != w.aside_words(turn.id) { w.touch("turn:${turn.id}") }
     if (waits, person) != before {
-        w.touch("turn:${turn.id}")
         w.touch("head:${turn.thread}")
         w.touch("side")
     }

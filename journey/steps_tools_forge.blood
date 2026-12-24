@@ -46,7 +46,7 @@ priv fn tool_forge_day(mut b: Browser, w: World, model: str, s: ForgeServer) nee
 
 priv fn tool_forge_thread(mut b: Browser, project: str, model: str) needs { Drive } fails { Fault } {
     b.open(project)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "This is an isolated local test repository. For the following requests use only Noe tools, via t3_tool_search and tool_call if needed. Reply only READY47.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     queue_says(mut b, "READY47")?

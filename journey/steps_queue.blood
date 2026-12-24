@@ -70,7 +70,7 @@ pub fn queue_until(mut b: Browser, what: str, condition: str) needs { Drive } fa
 /// Starts a thread and stays in it.
 pub fn queue_start(mut b: Browser, w: World, model: str, text: str) -> str needs { Drive } fails { Fault } {
     b.open(w.origin)?
-    if !model.is_empty() { b.choose("composer.model", model)? }
+    if !model.is_empty() { tools_model(mut b, model)? }
     b.fill("composer.text", text)?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.where()?
@@ -149,7 +149,7 @@ priv fn queue_waiting(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.gone("plums.txt", "#composer")?
     b.attach("composer.attach", ["${w.folder}/pears.txt"])?
     b.fill("composer.text", "first pear")?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.click_for("composer.send", .Sends("/say"))?
     queue_is(mut b, "first pear|second pear")?
     b.see("pears.txt", "#queue")?
@@ -481,7 +481,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.gone("Find a color", "#side")?
     b.pick("item.tool", "Delegate task", .Text("Open thread"))?
     b.wait_for("the delegation has its own icon and title", "[...document.querySelectorAll('#turns summary')].some(e=>e.querySelector('svg') && e.textContent.includes('Delegate task') && e.textContent.includes('Find a color'))")?
-    b.click_for("item.destination", .Page("/t/th_"))?
+    tools_follow(mut b, "Find a color", "item.destination")?
     queue_later(mut b, "sleep 12", "item.command")?
     b.proves("t3.tools.presentation")
     queue_shows(mut b, "composer.text", true)?
@@ -489,7 +489,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.wait_for("the task names the thread that gave it", "document.querySelector('#turns .mine [data-c=\"item.from\"]')?.getAttribute('href') === ${std.json.encode(parent.replace(w.origin, ""))}")?
     b.gone("list_models", "#turns")?
     queue_later(mut b, "The color is teal.", "#turns .it .md")?
-    b.click_for("item.from", .Page("/t/th_"))?
+    b.click_for("item.from", .Page(parent.clone()))?
     queue_later(mut b, "is done: Find a color", "#turns .note")?
     queue_says(mut b, "TEAL")?
     b.proves("t3.threads.delegate.sender")
@@ -509,12 +509,12 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     let effort = if model.starts_with("antigravity/") { "omit effort because this model has a fixed level" } else { "the effort low" }
     queue_send(mut b, "Do exactly this. Run the shell command: echo KIWI > fruit.txt. Then call the tool delegate_task once, with the title \"Change the fruit\", folder own, the model $model, $effort, wait 45 and the task \"Run the shell command: cat fruit.txt && echo MELON > fruit.txt. Then reply only with what cat printed.\" Then run the shell command: cat fruit.txt. Then reply only with FRUIT= and what cat printed, without a space.")?
     queue_says(mut b, "FRUIT=KIWI")?
-    b.pick("about.open", "Change the fruit", .Page("/t/th_"))?
+    tools_follow(mut b, "Change the fruit")?
     b.see("KIWI", "#turns .it .md")?
     if model.starts_with("antigravity/") {
         b.wait_for("the low-effort model is selected and has no other level", "document.querySelector('[data-c=\"composer.model\"]').value==='$model' && !document.querySelector('[data-c=\"composer.effort\"] option[value=low]')")?
     } else { b.wait_for("it has the effort", "document.querySelector('[data-c=\"composer.effort\"]').value === 'low'")? }
-    b.click_for("thread.parent", .Page("/t/th_"))?
+    b.click_for("thread.parent", .Page(parent.clone()))?
     queue_send(mut b, "Do exactly this. Call the tool delegate_task once, with the title \"Eat the fruit\", folder shared, the model $model, wait 45 and the task \"Run the shell command: echo PEEL > fruit.txt. Then reply only with the word EATEN.\" Then run the shell command: cat fruit.txt. Then reply only with REST= and what cat printed, without a space.")?
     queue_says(mut b, "REST=PEEL")?
     b.proves("t3.threads.delegate.start")
@@ -524,7 +524,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     queue_send(mut b, "Call the tool delegate_task once, with the title \"Count to three\", the model $model, the schema {\"type\":\"object\",\"properties\":{\"count\":{\"type\":\"integer\"}},\"required\":[\"count\"]} and this task: \"Call the tool submit_result with the data {\\\"count\\\":\\\"three\\\"}. It is refused. Then call it again with the data {\\\"count\\\":3}. Then reply with the word sent.\" Then reply only with the word GIVEN and end your turn. When the result arrives, reply only with the text COUNT= and the number, without a space.")?
     queue_says(mut b, "COUNT=3")?
     b.see("\"count\":3", "#turns .note")?
-    b.pick("about.open", "Count to three", .Page("/t/th_"))?
+    tools_follow(mut b, "Count to three")?
     queue_tool(mut b, "submit result", "count must be integer, and it is string")?
     b.proves("t3.tools.structured-output")
 
@@ -643,7 +643,7 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.see("Open chat", "about.open")?
     for x in [("Pine thread", "PINE"), ("Side thread", "HAZEL"), ("Pull thread", "ROWAN")] {
         b.open(starter)?
-        b.pick("about.open", x.0, .Page("/t/th_"))?
+        tools_follow(mut b, x.0)?
         b.gone("Subagent of", "#head")?
         queue_later(mut b, x.1, "#turns .it .md")?
     }
@@ -656,7 +656,7 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 
     b.step("Open the project thread on the side branch")?
     b.open(starter)?
-    b.pick("about.open", "Side thread", .Page("/t/th_"))?
+    tools_follow(mut b, "Side thread")?
     let side = b.where()?.split("/t/")[1].split("?")[0].clone()
     b.end_feature(.Ok(()))
     b.feature("Project checkouts")
@@ -774,7 +774,7 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     queue_tool(mut b, "list projects", "Apples  (main)")?
     b.open("${w.origin}/p")?
     b.pick("project.open", "Apples", .Page("/p/pr_"))?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Read variety.txt and reply only with NEAR and the word in the file.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?
@@ -794,7 +794,7 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     queue_tool(mut b, "list models", "$provider on Spare server")?
     queue_tool(mut b, "list models", "Permission of what you start: ask (Ask first), edits (Accept edits), auto (Automatic), full (Full permission)")?
     b.proves("t3.threads.delegate.capabilities")
-    b.pick("about.open", "Far away", .Page("/t/th_"))?
+    tools_follow(mut b, "Far away")?
     queue_later(mut b, "sleep 10", "item.command")?
     let far = b.where()?.split("/t/")[1].clone()
     queue_later(mut b, "FAR", "#turns .it .md")?
@@ -824,7 +824,7 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     queue_tool(mut b, "list projects", "New orchard  (main)")?
     b.open("${w.origin}/p")?
     b.pick("project.open", "New orchard", .Page("/p/pr_"))?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Read README.md and reply only with its heading.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     queue_says(mut b, "New orchard")?

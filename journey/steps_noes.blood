@@ -116,7 +116,7 @@ priv fn noes_several(mut b: Browser, w: World, other: World) needs { Drive } fai
 
 priv fn noes_ask(mut b: Browser, w: World, model: str, text: str) needs { Drive } fails { Fault } {
     b.open(w.origin)?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", text)?
     b.click_for("composer.send", .Page("/t/th_"))?
 }

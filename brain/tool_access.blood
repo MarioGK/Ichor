@@ -51,7 +51,7 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
         }
         let right = match name {
             "pull_request_create" | "pull_request_update" | "pull_request_merge" | "pull_request_review" | "pull_request_respond" | "ci_rerun" | "create_issue" | "comment_on_issue" | "set_issue_state" => source.clone()
-            "device_open" | "device_close" | "device_screenshot" => "browser.use"
+            "device_list" | "device_open" | "device_close" | "device_screenshot" => "browser.use"
             "list_servers" | "list_tools_and_skills" | "read_server" | "list_rules" | "read_events" => "diagnostics.read"
             "manage_server" => "servers.manage"
             "forget_link" | "ask_for_link" => "access.write"
