@@ -18,9 +18,43 @@ priv fn mergemore_day(mut b: Browser, w: World, fj: ForgeServer) needs { Drive }
     let g = merge_ground(mut b, w, fj, "claude/${w.model(.Claude)?}")?
     let usual = b.patience_ms
     b.patience_ms = 45_000
+    // What goes into a message needs nothing of the rest, and the rest nothing of it.
+    let said = try mergemore_words(mut b, w, fj, g)
+    b.patience_ms = 45_000
+    b.end_feature(move said)
+    b.feature("Merging by itself, stacks and choices")
     let done = try mergemore_all(mut b, w, fj, g)
     b.patience_ms = usual
     done?
+}
+
+priv fn mergemore_words(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround) needs { Drive } fails { Fault } {
+    b.step("Name a pull request in a message with #")?
+    let last = mergemore_pull(fj, "opal", "main", "")?
+    merge_linked(mut b, w, g)?
+    mergemore_link(mut b, fj, last)?
+    let offered = "[...document.querySelectorAll('#suggest [data-c=\"composer.pull\"]')].map(e => e.innerText)"
+    b.fill("composer.text", "#")?
+    b.wait_for("at most twelve, and the linked one is the first", "(l => l.length > 0 && l.length <= 12 && l[0].includes('#$last ') && l[0].includes('Linked'))($offered)")?
+    b.fill("composer.text", "#$last")?
+    b.wait_for("a number finds by number", "(l => l.length > 0 && l.every(x => x.startsWith('#$last')))($offered)")?
+    b.fill("composer.text", "Do not read or run anything. Which pull request do I mean? Answer with its number only. #opal")?
+    b.click_for("composer.pull", .Any)?
+    b.wait_for("a chip is in the message", "document.querySelector('#composer [data-kind=\"pull\"]')?.textContent.includes('#$last')")?
+    b.pick("composer.chip", "#$last", .Text("→ main"))?
+    b.wait_for("its title, state and branches", "(t => /opal/i.test(t) && t.includes('Open') && t.includes('→ main'))(document.querySelector('#chip-card')?.innerText ?? '')")?
+    b.look("mergemore-chip")?
+    b.press("Escape")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = 90_000
+    b.wait_for("the model knows which one", "[...document.querySelectorAll('#turns .it > .md')].at(-1)?.innerText.includes('$last')")?
+    b.proves("t3.mention.pull-requests")
+    b.patience_ms = 45_000
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    merge_linked(mut b, w, g)?
+    merge_menu(mut b, "#$last")?
+    b.click_for("prs.unlink", .Sends("/drop/"))?
+    let _ = merge_call(fj, "bob", "PATCH", "/repos/bob/garden/pulls/$last", "{\"state\":\"closed\"}")?
 }
 
 /// A branch with one new file, and its pull request. Returns the number.
@@ -222,23 +256,10 @@ priv fn mergemore_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround)
     b.wait_for("the open one is on top", "document.querySelector('.prs-row').dataset.pull.endsWith('/$last')")?
 
     b.step("Put a pull request into a message, with # and by dragging")?
-    let offered = "[...document.querySelectorAll('#suggest [data-c=\"composer.pull\"]')].map(e => e.innerText)"
-    b.fill("composer.text", "#")?
-    b.wait_for("at most twelve, and the linked one is the first", "(l => l.length > 0 && l.length <= 12 && l[0].includes('#$last ') && l[0].includes('Linked'))($offered)")?
-    b.fill("composer.text", "#$last")?
-    b.wait_for("a number finds by number", "(l => l.length > 0 && l.every(x => x.startsWith('#$last')))($offered)")?
-    b.fill("composer.text", "Do not read or run anything. Which pull request do I mean? Answer with its number only. #pearl")?
+    b.fill("composer.text", "Which one is #pearl")?
     b.click_for("composer.pull", .Any)?
     b.wait_for("a chip is in the message", "document.querySelector('#composer [data-kind=\"pull\"]')?.textContent.includes('#$last')")?
-    b.pick("composer.chip", "#$last", .Text("→ main"))?
-    b.wait_for("its title, state and branches", "(t => /pearl/i.test(t) && t.includes('Open') && t.includes('→ main'))(document.querySelector('#chip-card')?.innerText ?? '')")?
-    b.look("mergemore-chip")?
-    b.press("Escape")?
-    b.click_for("composer.send", .Sends("/say"))?
-    b.patience_ms = 90_000
-    b.wait_for("the model knows which one", "[...document.querySelectorAll('#turns .it > .md')].at(-1)?.innerText.includes('$last')")?
-    b.proves("t3.mention.pull-requests")
-
+    b.fill("composer.text", "")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     let _ = b.read("""
         (() => {

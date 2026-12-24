@@ -370,7 +370,7 @@ priv fn noes_over(mut b: Browser, w: World, other: World) needs { Drive } fails 
         })()
         """)?
     let link = "[...document.querySelectorAll('#main a[href^=\"/t/th_\"]')][0]"
-    b.drag_from_to(link, "document.querySelector('#head')", 1_000)?
+    b.drag_from_to(link, "document.querySelector('#main')", 1_000)?
     let given = b.read("window.dropped ?? ''")?
     if !given.contains("\"text\":\"# ") { fail Fault.Wrong("The thread gave \"$given\" along, after ${b.read("window.dragged.join(', ')")?}") }
     b.open(w.origin)?
