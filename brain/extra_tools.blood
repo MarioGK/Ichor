@@ -51,6 +51,7 @@ pub fn World.extra_tools(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock
     }
     list.push(PrepareAttachment.entry())
     if w.flows_enabled(by.thread.workspace) { list.push(WorkflowTool.entry()) }
+    if !by.thread.project.is_empty() { list.push(WorktreeTool.entry()) }
     w.allowed_tools(by, list)
 }
 
@@ -67,6 +68,7 @@ pub fn World.more_tools(mut w: World, by: Caller, a: MoreTools) -> Result<str, s
     if w.rule_tool(by, a.name, a.input) is .Some(done) { return done }
     match a.name {
         "workflow" => w.workflow_tool(by, read_args<WorkflowTool>(a.input)?)
+        "worktree" => w.worktree_tool(by, read_args<WorktreeTool>(a.input)?)
         "prepare_attachment" => w.prepare_attachment(by, read_args<PrepareAttachment>(a.input)?)
         "read_server" => w.tool_server(by, read_args<ReadServer>(a.input)?.server)
         "manage_server" => w.manage_server(by, read_args<ManageServer>(a.input)?)

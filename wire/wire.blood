@@ -135,6 +135,7 @@ pub enum AgentTask {
     Diagnostics { pid: u64 = 0, started: u64 = 0, signal: str = "" },
     /// Prepare a local file for a message without sending its bytes through the brain.
     StageAttachment { thread: str, file: str, name: str, path: str },
+    Worktree { thread: str, branch: str = "", base: str = "" },
     Otlp { signal: str, endpoint: str, probe: bool = false },
     /// One decision of a workflow, with a single-use token for its calls.
     Workflow { token: str, data: str },

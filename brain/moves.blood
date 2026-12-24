@@ -498,7 +498,7 @@ pub fn World.keep_here(mut w: World, thread: str) needs { Change } {
     if w.move_of(thread) is .Some(m) { if m.step == .Pending { w.stop_move(thread) } }
 }
 
-priv fn World.has_setup(w: World, project: str) -> bool { match w.projects.find(project) { .Some(p) => !p.setup.trim().is_empty() || w.actions_for(project).any({ a => a.create }), .None => false } }
+pub fn World.has_setup(w: World, project: str) -> bool { match w.projects.find(project) { .Some(p) => !p.setup.trim().is_empty() || w.actions_for(project).any({ a => a.create }), .None => false } }
 
 // --- When a server is lost ---
 

@@ -51,6 +51,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         .Keep { files, message } => keep_notes(setup, f, files, message)?
         .Files { work } => file_work(setup, place, f.path, work)?
         .Agent(.StageAttachment { thread, file, name, path }) => stage_attachment(setup, f.path, thread, file, name, path)?
+        .Agent(.Worktree { thread, branch, base }) => tool_worktree(setup, place, f, thread, branch, base)?
         .Snapshots { work } => snapshot_work(setup, place, f, work)?
         .Compare { ask } => std.json.encode(compare(setup, place, f, ask)?)
         _ => {

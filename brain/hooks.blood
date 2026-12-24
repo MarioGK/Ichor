@@ -73,6 +73,7 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     w.own_skill_answer(part, answer)
     w.branch_answer(part, answer)
     if part.starts_with("stage-tool:") { w.staged_file(part, answer); return }
+    if part.starts_with("worktree-tool:") { w.worktree_answer(part, answer); return }
     w.reviews_answer(part, answer)
     if part.starts_with("park:") { w.parked(part, answer) }
     if part.starts_with("steer:") { w.steer_answer(part, answer) }

@@ -1,0 +1,82 @@
+namespace brain
+
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "worktree", about: "Inspect this checkout, list the project's threads, or move this shared thread to a new branch. Call handoff last; setup runs before the next turn.")
+pub struct WorktreeTool {
+    @kit.Args(choices: "status|list|handoff") pub action: str = "status",
+    pub branch: str = "", pub base: str = "", pub instructions: str = "",
+}
+
+pub fn World.worktree_tool(mut w: World, by: Caller, a: WorktreeTool) -> Result<str, str> needs { Change } {
+    let t = by.thread.clone()
+    let .Project { base, .. } = w.place_of(t, t.branch) else { return .Err("Choose a project thread.") }
+    if a.action == "list" {
+        let lines: Vec<str> = []
+        for x in w.threads.rows.values() {
+            if x.workspace != t.workspace || x.project != t.project || x.host.is_empty() || x.branch.is_empty() || !x.room.is_empty() || !x.bot.is_empty() { continue }
+            if w.place_of(x, x.branch) is .Project { thread, branch, .. } { lines.push("${link_to(x)}: ${x.host} trees/$thread $branch") }
+        }
+        return .Ok(std.text.join(lines, "\n"))
+    }
+    if !w.reachable(t.host) { return .Err("The worker is offline.") }
+    let of = Whose.Thread(t.id.clone())
+    let id = new_id("wt")
+    let task = wire.AgentTask.Worktree { thread: t.id.clone() }
+    if a.action == "handoff" {
+        let .Some(turn) = w.turns.find(by.turn) else { return .Err("The turn ended.") }
+        if !w.turn_rights(turn, t).contains("git.write") || !(w.turn_mode(t, turn.host) is .Ok(.Full)) || w.plans(t) { return .Err("Handoff requires full permission and Git access.") }
+        if t.folder.is_empty() || !t.parent.is_empty() || !t.bot.is_empty() { return .Err("Only a top-level thread sharing a project checkout can move to its own worktree.") }
+        if !w.pref(of, "worktree.call").is_empty() || w.move_holds(t.id) || w.busy_children(t.id) > 0 { return .Err("Finish the current move or subagents first.") }
+        if a.branch.trim().is_empty() || a.instructions.len() > 8000 { return .Err("Name a new branch and give up to 8000 bytes of instructions.") }
+        let from = if a.base.is_empty() { base.clone() } else { a.base.clone() }
+        task = .Worktree { thread: t.id.clone(), branch: a.branch.clone(), base: from.clone() }
+        w.set_pref(of, "worktree.call", id)
+        w.set_pref(of, "worktree.next", std.json.encode(WorktreeTool { base: from, ..a.clone() }))
+    } else if a.action != "status" { return .Err("Choose status, list or handoff.") }
+    w.connecting.open.insert(id.clone(), by.turn.clone())
+    w.look(t.host, w.place_of(t, t.branch), .Agent(task), "worktree-tool:$id")
+    w.tool_wait = id
+    .Ok("")
+}
+
+pub fn World.worktree_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    let _ = w.seen.remove(part)
+    let id = split_part(part).1
+    let .Some(turn) = w.connecting.open.remove(id) else { return }
+    let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
+    let .Some(t) = w.threads.rows.get_cloned(x.thread) else { return }
+    if t.turn != turn { return }
+    let of = Whose.Thread(t.id.clone())
+    let ok = answer.error.is_empty()
+    if w.pref(of, "worktree.call") == id {
+        w.set_pref(of, "worktree.call", if ok { "ready" } else { "" })
+        if !ok { w.set_pref(of, "worktree.next", "") }
+    }
+    let text = if !ok { answer.error.clone() } else if t.folder.is_empty() { "Own worktree: ${answer.text}" } else { "Shared with ${t.folder}. ${answer.text}" }
+    w.finish_pull_call(id, turn, ok, text)
+}
+
+/// Leave the old checkout in place through the last snapshot. A stopped turn never resumes itself.
+pub fn World.finish_handoff(mut w: World, turn: Turn, resume: bool) needs { Change } {
+    let of = Whose.Thread(turn.thread.clone())
+    let call = w.pref(of, "worktree.call")
+    if call.is_empty() { return }
+    let next = w.pref(of, "worktree.next")
+    w.set_pref(of, "worktree.call", "")
+    w.set_pref(of, "worktree.next", "")
+    if call != "ready" || !resume { return }
+    let a = std.json.decode<WorktreeTool>(next) catch { _ => return }
+    let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { return }
+    if t.folder.is_empty() || !w.turn_rights(turn, t).contains("git.write") { return }
+    w.set_pref(of, "start.base", a.base)
+    if w.has_setup(t.project) { w.set_pref(of, "move.setup", "1") }
+    let text = if a.instructions.is_empty() { "Continue the current task in your new worktree on ${a.branch}." } else { a.instructions.clone() }
+    let q = Waiting { id: new_id("wa"), author: .Noe, text, tool_session: turn.tool_session.clone(), fresh_memory: true }
+    let _ = w.threads.edit(t.id, { mut x =>
+        x.folder = ""
+        x.branch = a.branch.clone()
+        x.stand.later = ""
+        let pending = std.mem.replace(mut x.queue, [q.clone()])
+        x.queue.append_move(move pending)
+    })
+}

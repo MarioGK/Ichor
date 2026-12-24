@@ -1,0 +1,24 @@
+namespace agent
+
+/// An empty branch asks for the actual checkout. A handoff always creates a new local branch.
+pub fn tool_worktree(setup: Setup, place: wire.Place, f: Folder, thread: str, branch: str, base: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let .Project { url, thread: owner, .. } = place else { fail Refused { text: "Choose a thread in a project." } }
+    check_id(thread)?
+    let home = "${setup.data}/projects/${url_key(url)}"
+    if branch.is_empty() {
+        let name = git(setup, f.path, ["branch", "--show-current"])?
+        return "${f.path} on ${name.trim()}, base ${f.base}, repository $home/repo.git. New worktrees fetch origin."
+    }
+    check_branch(branch)?
+    if !base.is_empty() { check_branch(base)? }
+    let held = hold(setup, f.lock)?
+    defer std.sys.Fs.close_quiet(move held)
+    let path = "$home/trees/$thread"
+    if owner == thread || has(path) { fail Refused { text: "This thread has its own worktree already." } }
+    let repo = "$home/repo.git"
+    fetch(setup, repo)?
+    if git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/remotes/origin/$branch"]) { fail Refused { text: "Choose a new branch name." } }
+    let start = if base.is_empty() { f.base.clone() } else { "origin/$base" }
+    let _ = git(setup, repo, ["worktree", "add", "--no-track", "-b", branch.clone(), path.clone(), "refs/remotes/$start"])?
+    "Prepared $path on $branch from $start. End this turn to continue there."
+}
