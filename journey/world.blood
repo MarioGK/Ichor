@@ -396,6 +396,53 @@ pub fn World.write_threads(w: World, threads: Vec<brain.Thread>) needs { Drive }
     }
 }
 
+/// Writes people and sessions into the database. The brain must not run meanwhile. The cookie of a session is `word`, and
+/// its id is made here.
+pub fn World.write_people(w: World, people: Vec<brain.User>, sessions: Vec<(str, brain.Session)>) needs { Drive } fails { Fault } {
+    let key = w.key()?
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(LOCAL) } {
+            provide { store.TerraScale(store.Config { url: w.api.clone(), key: key.clone(), database: w.database.clone(), folder: "${w.folder}/seed" }) } {
+                try {
+                    let users: store.Table<brain.User> = store.Table.new()
+                    for u in people { users.put(u.clone()) }
+                    let table: store.Table<brain.Session> = store.Table.new()
+                    for s in sessions { table.put(brain.Session { id: brain.sha256(s.0), ..s.1.clone() }) }
+                    while store.Db.send()? > 0 {}
+                } catch { store.DbError { status, message } => fail Fault.Wrong("TerraScale answered $status: $message") }
+            }
+        }
+    }
+}
+
+/// How a direct request says who it is: a cookie, a token, or nothing.
+pub enum Pass { Cookie(str), Token(str), Nobody }
+
+pub fn by_cookie(word: str) -> Pass { .Cookie(word.clone()) }
+pub fn by_token(word: str) -> Pass { .Token(word.clone()) }
+
+pub struct Answered { pub status: u64, pub text: str, pub cookie: str = "", pub place: str = "" }
+
+/// A request without the page, as a program would send it, with the address of Noe as its origin.
+pub fn World.direct(w: World, pass: Pass, method: http.Method, path: str, form: str = "", agent: str = "") -> Answered needs { Drive } fails { Fault } {
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(LOCAL) } {
+            try {
+                let ask = http.ClientRequest.new(method, "${w.origin}$path").with_header("Origin", w.origin)?.with_timeout(http.ClientTimeout { total_ms: 20_000 })
+                match pass {
+                    .Cookie(word) => { ask = (move ask).with_header("Cookie", "noe_session=$word")? }
+                    .Token(word) => { ask = (move ask).with_bearer(word)? }
+                    .Nobody => {}
+                }
+                if !agent.is_empty() { ask = (move ask).with_header("User-Agent", agent)? }
+                if method == .Post { ask = (move ask).with_text_body(form).with_header("Content-Type", "application/x-www-form-urlencoded")? }
+                let answer = http.Client.execute(ask)?
+                Answered { status: answer.status.to_u64(), text: answer.text()?, cookie: answer.header("set-cookie") ?? "", place: answer.header("location") ?? "" }
+            } catch { _ => fail Fault.Wrong("Noe did not answer to a request to $path") }
+        }
+    }
+}
+
 /// Ends the server for work, as if its machine was gone. `start_workers` brings it back with its folders.
 pub fn World.stop_workers(mut w: World) needs { Drive } fails { Fault } {
     if on_stage() { fail Fault.Missing("the servers of a rehearsal are not stopped") }

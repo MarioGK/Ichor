@@ -11,7 +11,8 @@ pub fn projects_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("settings.save", .Text("Settings saved."))?
 
     b.step("Allow a person and remove them again")?
-    b.click_for("settings.people", .Text("journey@example.com · Owner"))?
+    b.click_for("settings.people", .Text("journey@example.com"))?
+    b.see("Owner", ".person")?
     b.fill("settings.email", "Reader@example.com")?
     b.click_for("settings.add", .Text("reader@example.com"))?
     b.look("people")?

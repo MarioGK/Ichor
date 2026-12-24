@@ -1,0 +1,485 @@
+/// Who may do what. Every request goes through `World.refusal`, once in `web.blood` and once more in `World.act`, and
+/// nothing else decides about rights.
+///
+/// - A **right** is a word such as `threads.write`.
+/// - A person has a **role** in each workspace: owner, collaborator or viewer. A role is a list of rights.
+/// - A **session** is a signed-in browser, or a token for a program. It can be limited to some rights, to some workspaces
+///   and to one thread. It never may more than its person.
+/// - A **rule** says which right an address needs. The first rule that fits counts. An address without a rule is only for
+///   the owner in a session without limits, so what somebody forgets here is closed and not open.
+///
+/// A new feature adds a line to `access_rules` for each kind of address. For another way into Noe, such as a command line
+/// or a link for a guest: `World.open_session` makes the session, `World.session_with` finds it, and a request with it is
+/// a `Req` like every other one.
+namespace brain
+
+// Rights.
+
+/// The word, what it says to people, and the longer form of it.
+pub const RIGHTS: [(str, str, str); 18] = [
+    ("threads.read", "Read threads", "Conversations, bots, missions, rooms and what happened"),
+    ("threads.write", "Write in threads", "Send messages, answer questions, run bots, missions and routines"),
+    ("settings.write", "Change settings", "Projects, models, skills, events and other choices of a workspace"),
+    ("accounts.manage", "Manage accounts and tools", "Sign-ins of the providers and MCP servers"),
+    ("secrets.write", "Change secrets", "Add, replace and delete values of the vault"),
+    ("servers.manage", "Manage servers", "Add, update, pause and remove servers, and the machines at Agent 37"),
+    ("browser.use", "Use the browser of a thread", "Open pages, click and type there"),
+    ("diagnostics.read", "See settings and usage", "Servers, accounts, tools, usage and prices"),
+    ("terminals.read", "See terminals", "What a terminal shows"),
+    ("terminals.use", "Use terminals", "Open a terminal and type in it"),
+    ("git.write", "Change Git", "Commit, push and revert"),
+    ("files.read", "Read files", "Files of threads and bots"),
+    ("files.write", "Change files", "Edit, upload, move and delete files"),
+    ("access.read", "See devices and people", "Who is signed in, with which device, and who may enter"),
+    ("access.write", "Sign in devices", "Make and revoke links, tokens and devices of the same person"),
+    ("people.write", "Manage people", "Invite and remove people, and change their roles"),
+    ("audit.read", "See the audit log", "Who changed what"),
+    ("addresses.change", "Change the addresses of Noe", "The addresses that links to sign in are made for"),
+]
+
+/// What works for everybody who is signed in, and only changes what belongs to them.
+pub const OWN: str = "own"
+/// What no rule names. Only the owner has it, and never a limited session.
+pub const EVERYTHING: str = "everything"
+
+/// These change something for all workspaces.
+priv const RIGHTS_FOR_ALL: [str; 3] = ["servers.manage", "people.write", "addresses.change"]
+priv const RIGHTS_TO_READ: [str; 4] = ["threads.read", "files.read", "terminals.read", "access.read"]
+/// What a new device or token does not get by itself.
+priv const RIGHTS_ON_REQUEST: [str; 1] = ["addresses.change"]
+
+pub fn right_label(name: str) -> str {
+    for r in RIGHTS { if r.0 == name { return r.1.clone() } }
+    name.clone()
+}
+
+pub fn all_rights() -> Vec<str> {
+    let out: Vec<str> = []
+    for r in RIGHTS { out.push(r.0.clone()) }
+    out
+}
+pub fn usual_rights() -> Vec<str> { all_rights().filter { r => !among(RIGHTS_ON_REQUEST, r) } }
+pub fn reading_rights() -> Vec<str> {
+    let out: Vec<str> = []
+    for r in RIGHTS_TO_READ { out.push(r.clone()) }
+    out
+}
+
+priv fn among(list: [str], word: str) -> bool {
+    for x in list { if x == word { return true } }
+    false
+}
+
+// Roles.
+
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub enum Rank { Viewer, Collaborator, Owner }
+
+/// The role of a person in a workspace. The id is made of both, so there is one for each.
+@derive(std.Json, store.Doc)
+@store.Doc(name: "members")
+pub struct Member {
+    pub id: str,
+    /// The email address, as `email_key` writes it.
+    pub email: str = "",
+    /// Empty is the first workspace.
+    pub workspace: str = "",
+    pub rank: Rank = Rank.Collaborator,
+    pub by: str = "",
+    pub at: u64 = 0,
+}
+
+pub fn Rank.word(r: Rank) -> str { match r { .Viewer => "viewer", .Collaborator => "collaborator", .Owner => "owner" } }
+pub fn Rank.label(r: Rank) -> str { match r { .Viewer => "Viewer", .Collaborator => "Collaborator", .Owner => "Owner" } }
+pub fn rank_named(word: str) -> Option<Rank> { match word { "viewer" => .Some(Rank.Viewer), "collaborator" => .Some(Rank.Collaborator), "owner" => .Some(Rank.Owner), _ => .None } }
+
+priv fn Rank.rights(r: Rank) -> Vec<str> {
+    match r {
+        // Their own devices belong to them, so everybody may sign them in and out.
+        .Viewer => { let out = reading_rights(); out.push("access.write"); out }
+        .Collaborator => [
+            "threads.read", "threads.write", "settings.write", "browser.use", "diagnostics.read", "terminals.read", "terminals.use",
+            "git.write", "files.read", "files.write", "access.read", "access.write",
+        ]
+        .Owner => all_rights().filter { x => !among(RIGHTS_FOR_ALL, x) }
+    }
+}
+
+/// TerraScale takes only simple ids. One that it refuses is gone after a restart, and with it the role.
+priv fn member_id(email: str, workspace: str) -> str { "${workspace_key(workspace)}-${sha256(email)[0..24]}" }
+
+/// The role of somebody in a workspace, or nothing when they may not enter it.
+pub fn World.rank_in(w: World, user: str, workspace: str) -> Option<Rank> {
+    if !w.may_enter(user, workspace) { return .None }
+    let .Some(u) = w.users.rows.get_cloned(user) else { return .None }
+    if u.owner { return .Some(Rank.Owner) }
+    .Some(w.rank_of(u.email, workspace))
+}
+
+/// The role that is written down for an email address. People from before there were roles are collaborators.
+pub fn World.rank_of(w: World, email: str, workspace: str) -> Rank {
+    match w.members.find(member_id(email_key(email), workspace)) { .Some(m) => m.rank, .None => .Collaborator }
+}
+
+pub fn World.set_rank(mut w: World, email: str, workspace: str, rank: Rank, by: str) needs { Change } {
+    let key = email_key(email)
+    w.members.put(Member { id: member_id(key, workspace), email: key, workspace: workspace.clone(), rank, by: by.clone(), at: now() })
+}
+
+pub fn World.drop_ranks(mut w: World, email: str) needs { store.Db } {
+    let key = email_key(email)
+    let gone: Vec<str> = []
+    w.members.rows.for_each({ id, m => if m.email == key { gone.push(id.clone()) } })
+    for id in gone { w.members.drop(id) }
+}
+
+/// Whether somebody owns the whole Noe: the person in `NOE_OWNER`, or an owner of every workspace.
+pub fn World.owns_all(w: World, user: str) -> bool {
+    if w.is_owner(user) { return true }
+    if !w.in_all(user) { return false }
+    for id in w.workspace_ids() { if w.rank_in(user, id) != .Some(Rank.Owner) { return false } }
+    true
+}
+
+// Sessions.
+
+/// A session that is about to be made. See `World.open_session`.
+pub struct NewSession {
+    pub user: str,
+    /// Empty for a browser with a cookie, `token` for a program, `agent` for an agent from outside, `guest` for a link.
+    pub kind: str = "",
+    pub label: str = "",
+    /// Only these rights. Empty with `limited` is none at all.
+    pub limited: bool = false,
+    pub rights: Vec<str> = [],
+    /// Only these workspaces, as `workspace_key` writes them. Empty is all of the person.
+    pub within: Vec<str> = [],
+    /// Only this thread.
+    pub only: str = "",
+    /// How long it lives without being used.
+    pub days: u64 = SESSION_DAYS,
+    /// It ends then, however much it is used. 0 is never.
+    pub ends: u64 = 0,
+    pub agent: str = "",
+    pub ip: str = "",
+}
+
+/// Signs a device or a program in, and returns the word that it shows from now on: a cookie, or a token. Only its SHA-256
+/// is kept, so nobody can read it again.
+pub fn World.open_session(mut w: World, n: NewSession) -> str needs { Change } {
+    let at = now()
+    let word = if n.kind.is_empty() { random_hex(32) } else { "noe_${random_hex(32)}" }
+    let until = at + n.days * 86_400_000
+    if n.ends > 0 { until = std.num.min(until, n.ends) }
+    w.sessions.put(Session {
+        id: sha256(word), user: n.user.clone(), until, kind: n.kind.clone(), label: short(n.label.trim(), 80), limited: n.limited, rights: n.rights.clone(),
+        within: n.within.clone(), only: n.only.clone(), days: n.days, ends: n.ends, agent: short(n.agent, 300), ip: short(n.ip, 60), made: at, seen: at, proved: at, cookie_at: at,
+        knows: all_rights(),
+    })
+    w.touch_sessions(n.user)
+    word
+}
+
+/// The session behind a cookie or a token, when it is still good. A cookie is no token, and a token is no cookie.
+pub fn World.session_with(w: World, word: str, token: bool) -> Option<str> needs { std.sys.Clock } {
+    if word.is_empty() { return .None }
+    let id = sha256(word)
+    let s = w.sessions.find(id)?
+    if s.kind.is_empty() == token { return .None }
+    let _ = w.person_of(id)?
+    .Some(id)
+}
+
+/// Ends a session. What it listens to ends in `web.blood`, at once.
+pub fn World.close_session(mut w: World, id: str) needs { store.Db } {
+    let .Some(s) = w.sessions.rows.get_cloned(id) else { return }
+    w.sessions.drop(id)
+    w.touch_sessions(s.user)
+}
+
+/// Writes down that a session is used. That moves its end, so it only ends after it was left alone for its days.
+pub fn World.use_session(mut w: World, id: str, agent: str, ip: str) needs { Change } {
+    let .Some(s) = w.sessions.rows.get_cloned(id) else { return }
+    let at = now()
+    let moved = (!ip.is_empty() && s.ip != ip) || (!agent.is_empty() && s.agent != short(agent, 300))
+    if s.seen + USED_MS > at && !moved { return }
+    let until = std.num.max(s.until, at + s.days * 86_400_000)
+    // A session from before this was counted lived for 60 days.
+    until = std.num.min(until, at + std.num.max(s.days, 1) * 86_400_000)
+    if s.ends > 0 { until = std.num.min(until, s.ends) }
+    s.seen = at
+    s.until = until
+    if s.made == 0 { s.made = at }
+    if !ip.is_empty() { s.ip = short(ip, 60) }
+    if !agent.is_empty() { s.agent = short(agent, 300) }
+    w.touch_sessions(s.user)
+    w.sessions.put(move s)
+}
+/// How exactly the time of the last use is known.
+priv const USED_MS: u64 = 300_000
+
+pub fn World.touch_sessions(mut w: World, user: str) { w.touch("sessions:${person_key(user)}") }
+
+/// What a session may do in a workspace: the rights of the role of its person, without what the session does not have.
+pub fn World.rights_in(w: World, session: str, workspace: str) -> Vec<str> needs { std.sys.Clock } {
+    let .Some(user) = w.person_of(session) else { return [] }
+    let .Some(s) = w.sessions.rows.get_cloned(session) else { return [] }
+    if !s.within.is_empty() && !s.within.contains(workspace_key(workspace)) { return [] }
+    let .Some(rank) = w.rank_in(user, workspace) else { return [] }
+    let out = rank.rights()
+    if w.owns_all(user) {
+        for r in RIGHTS_FOR_ALL { out.push(r.clone()) }
+        if !s.limited { out.push(EVERYTHING.clone()) }
+    }
+    if s.limited { out.retain({ r => s.rights.contains(r) }) }
+    out
+}
+
+/// Whether a session gets into a workspace at all.
+pub fn World.session_enters(w: World, session: str, user: str, workspace: str) -> bool {
+    if !w.may_enter(user, workspace) { return false }
+    match w.sessions.find(session) { .Some(s) => s.within.is_empty() || s.within.contains(workspace_key(workspace)), .None => false }
+}
+
+pub fn Req.can(q: Req, right: str) -> bool { right == OWN || q.rights.contains(right) }
+
+// Rules.
+
+/// Which right an address needs, and what the audit log says about a change there. Without words it says nothing.
+pub struct AccessRule { pub post: bool, pub path: Vec<str>, pub right: str, pub words: str = "" }
+
+priv fn rule(address: str, right: str, words: str = "") -> AccessRule {
+    let two = address.split(" ")
+    let path: Vec<str> = []
+    for p in two[1].split("/") { if !p.is_empty() { path.push(p.clone()) } }
+    AccessRule { post: two[0] == "POST", path, right: right.clone(), words: words.clone() }
+}
+
+/// `*` is one part of an address, and `**` is all the rest. The first line that fits counts, so the narrow ones come first.
+/// Other features add their lines above the mark at the end.
+pub fn access_rules() -> Vec<AccessRule> {
+    [
+        // What belongs to the person who asks.
+        rule("POST /auth/logout", OWN)
+        rule("POST /notify/**", OWN)
+        rule("POST /activity/**", OWN)
+        rule("POST /palette/**", OWN)
+        rule("GET /settings/keys", OWN)
+        rule("POST /settings/keys/**", OWN)
+        rule("POST /settings/workspaces/menu", OWN)
+        rule("POST /settings/workspaces/*/open", OWN)
+        rule("GET /settings/notifications", OWN)
+        rule("GET /settings/workspaces", OWN)
+
+        // Devices, tokens and people.
+        rule("GET /settings/devices", "access.read")
+        rule("POST /settings/devices/**", "access.write")
+        rule("GET /settings/people", "access.read")
+        rule("POST /settings/add", "people.write", "Let a person in")
+        rule("POST /settings/remove", "people.write", "Removed a person")
+        rule("POST /settings/places", "people.write", "Changed the workspaces of a person")
+        rule("POST /settings/people/**", "people.write")
+        rule("GET /settings/audit/**", "audit.read")
+
+        // Reading.
+        rule("GET /", "threads.read")
+        rule("GET /t/**", "threads.read")
+        rule("GET /m/**", "threads.read")
+        rule("GET /p/**", "threads.read")
+        rule("GET /rooms", "threads.read")
+        rule("GET /search", "threads.read")
+        rule("GET /asks", "threads.read")
+        rule("GET /activity", "threads.read")
+        rule("GET /routines/**", "threads.read")
+        rule("GET /reviews/**", "threads.read")
+        rule("GET /b", "threads.read")
+        rule("GET /b/*", "threads.read")
+        rule("GET /b/*/agents", "threads.read")
+        rule("GET /b/*/settings", "threads.read")
+        rule("GET /b/**", "files.read")
+        rule("GET /image/*", "threads.read")
+        rule("GET /page/*", "threads.read")
+        rule("GET /raw/**", "files.read")
+        rule("GET /fleet/*/login", "servers.manage")
+        rule("GET /fleet", "diagnostics.read")
+        rule("GET /auth/tools", "accounts.manage")
+        rule("GET /settings/**", "diagnostics.read")
+
+        // Threads, bots, missions, rooms and routines.
+        rule("POST /files/*", "files.read")
+        rule("POST /browser/*/look", "threads.read")
+        rule("POST /browser/*/open", "browser.use", "Opened a page in the browser of a thread")
+        rule("POST /browser/*/take", "browser.use", "Took over the browser of a thread")
+        rule("POST /browser/**", "browser.use")
+        rule("POST /terminal/*/open", "terminals.use", "Opened a terminal")
+        rule("POST /terminal/**", "terminals.use")
+        rule("POST /changes/*/refresh", "threads.read")
+        rule("POST /changes/*/comment", "threads.write", "Commented on changes")
+        rule("POST /changes/*/commit", "git.write", "Committed")
+        rule("POST /changes/*/push", "git.write", "Pushed")
+        rule("POST /changes/*/revert/*", "git.write", "Reverted a commit")
+        rule("POST /changes/**", "git.write", "Changed Git")
+        rule("POST /shelf/*/*/look", "files.read")
+        rule("POST /shelf/**", "files.write", "Changed a file")
+        rule("POST /put/f/**", "threads.write")
+        rule("POST /put/**", "files.write", "Uploaded a file")
+        rule("POST /attach/**", "threads.write")
+        rule("POST /t", "threads.write", "Started a thread")
+        rule("POST /t/*/say", "threads.write", "Wrote a message")
+        rule("POST /t/*/stop", "threads.write", "Stopped a turn")
+        rule("POST /t/*/rename", "threads.write", "Renamed a thread")
+        rule("POST /t/*/back/*/files", "files.write", "Put the files of a thread back")
+        rule("POST /t/*/settle", "threads.write", "Settled or reopened a thread")
+        rule("POST /t/**", "threads.write", "Changed a thread")
+        rule("POST /threads/**", "threads.write", "Changed several threads")
+        rule("POST /rooms/new", "threads.write", "Made a room")
+        rule("POST /rooms/**", "threads.write", "Changed a room")
+        rule("POST /m", "threads.write", "Started a mission")
+        rule("POST /m/**", "threads.write", "Changed a mission")
+        rule("POST /asks/*/secret", "secrets.write", "Gave a secret to a model")
+        rule("POST /asks/*/keep", "secrets.write", "Kept a key in the vault")
+        rule("POST /asks/**", "threads.write", "Answered a question")
+        rule("POST /keys/*/keep", "secrets.write", "Kept a key in the vault")
+        rule("POST /keys/*/drop", "threads.write")
+        rule("POST /routines/preview", "threads.read")
+        rule("POST /routines/**", "threads.write", "Changed a routine")
+        rule("POST /reviews/**", "threads.write", "Changed a memory review")
+        rule("POST /b/*/look/**", "files.read")
+        rule("POST /b/new", "threads.write", "Made a bot")
+        rule("POST /b/*/save/**", "files.write", "Changed a file of a bot")
+        rule("POST /b/*/undo/**", "files.write", "Undid a commit of a bot")
+        rule("POST /b/*/say", "threads.write", "Wrote to a bot")
+        rule("POST /b/**", "threads.write", "Changed a bot")
+        rule("POST /p/**", "settings.write", "Changed a project")
+
+        // Settings.
+        rule("POST /settings/secrets/save", "secrets.write", "Set a secret")
+        rule("POST /settings/secrets/*/replace", "secrets.write", "Replaced a secret")
+        rule("POST /settings/secrets/*/delete", "secrets.write", "Deleted a secret")
+        rule("POST /settings/secrets/**", "secrets.write", "Changed the vault")
+        rule("POST /settings/accounts/**", "accounts.manage", "Changed an account")
+        rule("POST /settings/tools/**", "accounts.manage", "Changed a tool")
+        rule("POST /settings/elastic/**", "servers.manage", "Changed the machines at Agent 37")
+        rule("POST /settings/workspaces/add", "people.write", "Made a workspace")
+        rule("POST /settings/workspaces/*/rename", "people.write", "Renamed a workspace")
+        rule("POST /settings/workspaces/**", "people.write", "Archived or restored a workspace")
+        rule("POST /settings/models/**", "settings.write", "Changed the models")
+        rule("POST /settings/skills/**", "settings.write", "Changed a skill")
+        rule("POST /settings/events/**", "settings.write", "Changed events")
+        rule("POST /settings/usage/**", "settings.write", "Changed a price")
+        rule("POST /settings/texts/save", "settings.write", "Changed who writes titles and small texts")
+        rule("POST /settings/texts/**", "accounts.manage", "Changed a service for small texts")
+        rule("POST /settings/threads/**", "settings.write", "Changed the settings of threads")
+        rule("POST /settings/files/**", "settings.write", "Changed the settings of files")
+        rule("POST /settings", "settings.write", "Changed the settings")
+        rule("POST /fleet/add", "servers.manage", "Added a server")
+        rule("POST /fleet/*/login/**", "servers.manage")
+        rule("POST /fleet/*/remove", "servers.manage", "Removed a server")
+        rule("POST /fleet/**", "servers.manage", "Changed a server")
+        // New lines go above this one.
+    ]
+}
+
+priv fn AccessRule.fits(r: AccessRule, post: bool, path: Vec<str>) -> bool {
+    if r.post != post { return false }
+    for i in 0..r.path.len() {
+        if r.path[i] == "**" { return true }
+        if i >= path.len() { return false }
+        if r.path[i] != "*" && r.path[i] != path[i] { return false }
+    }
+    r.path.len() == path.len()
+}
+
+/// The rule for an address. Without one it needs everything.
+pub fn World.rule_at(w: World, post: bool, path: Vec<str>) -> AccessRule {
+    for r in w.access { if r.fits(post, path) { return r.clone() } }
+    AccessRule { post, path: path.clone(), right: EVERYTHING, words: if post { "Changed ${path.get_cloned(0) ?? "something"}" } else { "" } }
+}
+
+/// The thread that an address is about, for sessions that see only one.
+pub fn World.thread_at(w: World, path: Vec<str>) -> str {
+    let id = path.get_cloned(1) ?? ""
+    let next = path.get_cloned(2) ?? ""
+    match path.get_cloned(0) ?? "" {
+        "t" | "changes" | "files" | "terminal" | "browser" | "attach" | "rooms" => id
+        "raw" | "put" | "shelf" => match id { "t" => next, "f" => match w.files.find(next) { .Some(f) => f.thread.clone(), .None => "" }, _ => "" }
+        "image" => match w.files.find(id) { .Some(f) => f.thread.clone(), .None => "" }
+        "page" => match w.items.find(id) { .Some(i) => i.thread.clone(), .None => "" }
+        "asks" => match w.asks.find(id) { .Some(a) => a.thread.clone(), .None => "" }
+        _ => ""
+    }
+}
+
+/// Why this request may not go on, or nothing when it may. The workspace of `q` must be the right one already.
+pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sys.Clock } {
+    let rule = w.rule_at(post, q.path)
+    let .Some(s) = w.sessions.rows.get_cloned(q.session) else { return .Some("You are not signed in.") }
+    if w.person_of(q.session) != .Some(q.user.clone()) { return .Some("You are not signed in.") }
+    if !s.only.is_empty() && w.thread_at(q.path) != s.only { return .Some("This link shows one conversation only.") }
+    let have = w.rights_in(q.session, q.workspace)
+    if rule.right == OWN || have.contains(rule.right) { return .None }
+    .Some(w.why_not(q, s, rule.right))
+}
+
+/// The sentence for somebody who misses a right: whether it is this device or the role.
+priv fn World.why_not(w: World, q: Req, s: Session, right: str) -> str {
+    let rank = w.rank_in(q.user, q.workspace) ?? Rank.Viewer
+    let role = rank.rights()
+    if w.owns_all(q.user) { for r in RIGHTS_FOR_ALL { role.push(r.clone()) } }
+    if role.contains(right) || (right == EVERYTHING && w.owns_all(q.user)) {
+        return "This ${if s.kind.is_empty() { "device" } else { "token" }} may not do that. It misses the right \"${right_label(right)}\"."
+    }
+    if rank == .Viewer { return "You are a viewer in this workspace, so you can read and not change anything. An owner can give you another role." }
+    "Only an owner can do that. You are a collaborator in this workspace."
+}
+
+/// The right that somebody needs to listen to a topic. What is not known here is refused.
+priv fn topic_right(kind: str) -> str {
+    match kind {
+        "screen" => "terminals.read"
+        "mine" | "devices" | "keys" | "keylist" => OWN
+        "sessions" | "people" => "access.read"
+        "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "connectionlist" | "skilllist" | "connection" | "skill" => "diagnostics.read"
+        "bot-files" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
+        "side" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "routine" | "review" => "threads.read"
+        "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" => "threads.read"
+        _ => if kind == "bot" || kind.starts_with("bot-") { "threads.read" } else { EVERYTHING }
+    }
+}
+
+/// The topics that a session may listen to: those of workspaces that it enters, and that it has the right for.
+pub fn World.heard_by(w: World, session: str, topics: Vec<str>) -> Vec<str> needs { std.sys.Clock } {
+    let .Some(user) = w.person_of(session) else { return [] }
+    let .Some(s) = w.sessions.rows.get_cloned(session) else { return [] }
+    let out: Vec<str> = []
+    for t in topics {
+        if !w.may_hear(user, t) { continue }
+        if !s.only.is_empty() && t != "thread:${s.only}" { continue }
+        let kind = split_part(t).0
+        let right = topic_right(match split_shared(t) { .Some(x) => x.0.clone(), .None => kind })
+        let where = w.workspace_of_topic(t)
+        let enough = right == OWN || match where {
+            .Some(at) => w.rights_in(session, at).contains(right)
+            // It belongs to no workspace, so one of them is enough.
+            .None => w.workspace_ids().any({ id => w.rights_in(session, id).contains(right) })
+        }
+        if enough { out.push(t.clone()) }
+    }
+    out
+}
+
+// The page of somebody who may not do everything.
+
+/// The rights of a session that misses some, and the rules, for `access.js`: it turns off what the brain would refuse and
+/// says why. Nothing for a session with every right.
+pub fn World.limits_of(w: World, mut attrs: Vec<(str, str)>, q: Req) {
+    if q.rights.contains(EVERYTHING) { return }
+    let rules: Vec<Vec<str>> = []
+    for r in w.access { rules.push([if r.post { "P" } else { "G" }, "/${std.text.join(r.path, "/")}", r.right.clone()]) }
+    attrs.push(("data-rights", std.text.join(q.rights, " ")))
+    attrs.push(("data-rules", std.json.encode(rules)))
+    let s = w.sessions.rows.get_cloned(q.session) ?? Session { id: "" }
+    let rank = w.rank_in(q.user, q.workspace) ?? Rank.Viewer
+    attrs.push(("data-rank", rank.label()))
+    attrs.push(("data-why", if s.limited { "This device does not have the right for that. See Settings, Devices." } else if rank == .Viewer { "You are a viewer here, so you can read and not change anything." } else { "Only an owner can do that." }))
+}

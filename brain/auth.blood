@@ -36,7 +36,8 @@ pub struct Config {
 pub struct Login { pub verifier: str, pub at: u64 }
 pub const LOGIN_MS: u64 = 600_000
 
-pub const SESSION_DAYS: u64 = 60
+/// A browser that is not used for so long has to sign in again.
+pub const SESSION_DAYS: u64 = 30
 
 @derive(std.Json)
 priv struct Tokens { access_token: str = "" }
@@ -100,7 +101,7 @@ pub fn World.check_owner(mut w: World, owner: str) needs { store.Db } {
 }
 
 /// Finishes a sign-in. Returns the value of the new cookie.
-pub fn World.enter(mut w: World, config: Config, person: Person) -> Result<str, str> needs { Change } {
+pub fn World.enter(mut w: World, config: Config, person: Person, agent: str, ip: str) -> Result<str, str> needs { Change } {
     let email = email_key(person.email)
     let owner = is_owner(config.owner, email)
     let known = w.setting().allowed.contains(email)
@@ -113,15 +114,7 @@ pub fn World.enter(mut w: World, config: Config, person: Person) -> Result<str, 
     let over: Vec<str> = []
     w.sessions.rows.for_each({ id, s => if s.until < at { over.push(id.clone()) } })
     for id in over { w.sessions.drop(id) }
-    let cookie = random_hex(32)
-    w.sessions.put(Session { id: sha256(cookie), user: person.sub.clone(), until: at + SESSION_DAYS * 86_400_000 })
-    .Ok(cookie)
-}
-
-/// The person behind a cookie.
-pub fn World.who(w: World, cookie: str) -> Option<str> needs { std.sys.Clock } {
-    if cookie.is_empty() { return .None }
-    w.person_of(sha256(cookie))
+    .Ok(w.open_session(NewSession { user: person.sub.clone(), agent: agent.clone(), ip: ip.clone() }))
 }
 
 /// The person of a session, when it is still good and the person is still on the list.
@@ -134,7 +127,7 @@ pub fn World.person_of(w: World, session: str) -> Option<str> needs { std.sys.Cl
 }
 
 /// The page for everybody who is not signed in.
-pub fn login_page(config: Config, message: str) -> http.SafeHtml {
+pub fn login_page(config: Config, message: str, home: str = "") -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     page_head(mut h, "Sign in to Noe", config.files)
     h.raw("<body><main class=\"login\">")
@@ -142,7 +135,7 @@ pub fn login_page(config: Config, message: str) -> http.SafeHtml {
     kit.elem(mut h, "h1", [], "Noe")
     kit.elem(mut h, "p", [("class", "muted")], "Your bots, their work and their memory.")
     if !message.is_empty() { kit.elem(mut h, "p", [("class", "wrong"), ("role", "alert")], message) }
-    kit.button(mut h, "login.start", "Sign in with TerraScale", "", .Main, .Go("/auth/login"))
+    if home.is_empty() { kit.button(mut h, "login.start", "Sign in with TerraScale", "", .Main, .Go("/auth/login")) } else { kit.button(mut h, "login.home", "Open Noe", "", .Main, .Go(home.clone())) }
     h.raw("</main></body></html>")
     h.finish()
 }

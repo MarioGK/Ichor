@@ -16,7 +16,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str) {
     // The field for messages is made by these, so they come before the first picture too.
     for name in ["editor.js", "composer.js"] { kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address(name, files))], "") }
     h.raw(NOTIFY_HEAD)
-    for name in ["keys.js", "palette.js", "shortcuts.js", "files.js", "rewind.js", "notify.js", "browser.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    for name in ["keys.js", "palette.js", "shortcuts.js", "files.js", "rewind.js", "notify.js", "browser.js", "access.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     h.raw("</head>")
 }
 
@@ -35,7 +35,9 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     if asked { class.push(" panel-open") }
     if about.is_some() { class.push(" can-panel") }
 
-    kit.open(mut h, "body", [("data-workspace", workspace_key(q.workspace)), ("data-files", w.web_files.clone()), ("data-signals", "{side: false}"), ("data-init", listen_code([topic_in("side", q.workspace), "keys:${person_key(q.user)}"], w.mark()))])
+    let body: Vec<(str, str)> = [("data-workspace", workspace_key(q.workspace)), ("data-files", w.web_files.clone()), ("data-signals", "{side: false}"), ("data-init", listen_code([topic_in("side", q.workspace), "keys:${person_key(q.user)}"], w.mark()))]
+    w.limits_of(mut body, q)
+    kit.open(mut h, "body", body)
     kit.open(mut h, "div", [("class", class), ("data-class", "{'side-open': $$side}"), ("data-on:noe-page__window", "$$side = false")])
     if !q.part {
         h.safe(w.draw_commands(q.user))

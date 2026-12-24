@@ -17,6 +17,10 @@ pub struct Req {
     pub query: Vec<(str, str)>,
     /// The fields of the form.
     pub sent: Vec<(str, str)>,
+    /// What the session may do in this workspace, see `access.blood`. `World.act` looks again before it changes anything.
+    pub rights: Vec<str> = [],
+    /// The only thread that a guest sees.
+    pub only: str = "",
 }
 pub fn Req.at(q: Req, i: u64) -> str { q.path.get_cloned(i) ?? "" }
 pub fn Req.asked(q: Req, name: str) -> str { pick(q.query, name) }
@@ -52,12 +56,15 @@ pub enum Reply {
     /// Puts a message into the form with this control name.
     Wrong { form: str, message: str },
     Missing,
+    /// The person or the session may not do this. The text says why.
+    Refused(str),
 }
 
 /// A part of a page, drawn. Everybody who listens to `topic` gets it. The element in `html` has an id.
 pub struct Drawn { pub topic: str, pub html: http.SafeHtml }
 
 pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if w.access_page(q) is .Some(p) { return .Some(p) }
     if w.care_page(q) is .Some(p) { return .Some(p) }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return .Some(w.accounts_page(q)) }
     if q.at(0) == "settings" && q.at(1) == "workspaces" { return .Some(w.workspaces_page(q)) }
@@ -82,7 +89,20 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     }
 }
 
+/// Every change that a person or a program asks for. Who may do it is decided here and nowhere else, see `access.blood`.
 pub fn World.act(mut w: World, q: Req) -> Reply needs { Change } {
+    if w.refusal(q, true) is .Some(why) {
+        w.audit_refused(q, why)
+        return .Refused(why)
+    }
+    let mark = w.audit_before(q)
+    let reply = w.do_act(q)
+    w.audit_after(q, mark, reply)
+    reply
+}
+
+priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if w.access_act(q) is .Some(r) { return r }
     if w.care_act(q) is .Some(r) { return r }
     if q.at(0) == "settings" && q.at(1) == "accounts" { return w.accounts_act(q) }
     if q.at(0) == "settings" && (q.at(1) == "workspaces" || q.at(1) == "places") { return w.workspaces_act(q) }
@@ -122,6 +142,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     if kind == "keys" { return .Some(Drawn { topic: part.clone(), html: w.draw_commands(w.person_by_key(id)) }) }
     if w.care_draw(kind, id) is .Some(d) { return .Some(d) }
     if w.notify_draw(kind, id) is .Some(d) { return .Some(d) }
+    if w.access_draw(kind, id) is .Some(d) { return .Some(d) }
     if kind == "around" { return .Some(Drawn { topic: part.clone(), html: w.draw_around(id) }) }
     if w.events_draw(kind, id) is .Some(d) { return .Some(d) }
     if w.draw_connection_part(kind, id) is .Some(d) { return .Some(d) }
@@ -146,7 +167,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if shared_part_of(topic) is .Some(part) { return [part.clone()] }
     if topic.starts_with("events:") { return events_parts(topic) }
     if topic.starts_with("mine:") { return ["signin:${split_part(split_part(topic).1).1}"] }
-    if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || is_connection_topic(topic) { return [topic.clone()] }
+    if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("thread:") {
         let id = topic[7..topic.len()].clone()

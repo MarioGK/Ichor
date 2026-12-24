@@ -38,7 +38,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         let refused: Option<(u16, str)> = .None
         world.with_mutex { mut w =>
             if path.starts_with("/hook/") { refused = w.hook_door(path, req) }
-            known = if path.starts_with("/hook/") { true } else if path.starts_with("/agent/") { w.host_of(token).is_some() || w.caller(token).is_some() } else { w.who(cookie).is_some() }
+            known = if path.starts_with("/hook/") { true } else if path.starts_with("/agent/") { w.host_of(token).is_some() || w.caller(token).is_some() } else if token.is_empty() { w.session_with(cookie, false).is_some() } else { w.session_with(token, true).is_some() }
         }
         if refused is .Some(no) { return .Reply(http.Response.text(no.0, no.1)) }
         if known { .Proceed } else { .Reply(http.Response.status(401)) }
@@ -61,13 +61,23 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             "agent" => return agent_call(world, config, lives, meta, req, second)
             "auth" => if second != "logout" && second != "tools" {
                 let own = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_login")) ?? ""
-                return .Reply(auth_call(world, logins, config, second, query, own))
+                return .Reply(auth_call(world, logins, config, req, second, query, own))
             }
             _ => ()
         }
         let cookie = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_session")) ?? ""
-        let user = ""
-        world.with_mutex { mut w => user = w.who(cookie) ?? "" }
+        // A program shows a token, a browser its cookie. The token counts when both are there.
+        let token = req.bearer() ?? ""
+        let (user, session): (str, str) = ("", "")
+        let renew = false
+        world.with_mutex { mut w =>
+            session = w.session_with(if token.is_empty() { cookie } else { token }, !token.is_empty()) ?? ""
+            user = w.person_of(session) ?? ""
+            if !user.is_empty() {
+                w.use_session(session, req.header("user-agent") ?? "", sender_of(req))
+                renew = token.is_empty() && first != "live" && w.cookie_is_old(session)
+            }
+        }
         if user.is_empty() {
             if meta.route_id == POST || first == "live" { return .Reply(http.Response.status(401)) }
             return .Reply(http.Response.html(401, login_page(config, "")))
@@ -76,31 +86,33 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             let topics: Vec<str> = []
             for q in query { if q.0 == "on" { topics.push(q.1.clone()) } }
             world.with_mutex { mut w =>
-                topics = w.heard_by(user, topics)
-                for t in topics { if t.starts_with("thread:") { w.mark_read(t[7..t.len()].clone()) } }
+                topics = w.heard_by(session, topics)
+                for t in topics { if t.starts_with("thread:") { w.read_by(session, t[7..t.len()].clone()) } }
+                w.line_opened(session)
             }
             cut_off(world, lives)
-            let live = Live { conn: meta.conn_id, topics, mark: http.Form.get_cloned(query, "at") ?? "", session: sha256(cookie) }
+            let live = Live { conn: meta.conn_id, topics, mark: http.Form.get_cloned(query, "at") ?? "", session: session.clone() }
             lives.with { mut l => l.insert(meta.conn_id.raw(), live.clone()) }
             return .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 8_388_608 } }
         }
         if first == "auth" && second == "tools" && meta.route_id != POST {
             // Somebody comes back from the sign-in to an MCP server.
             let to = "/settings/tools"
-            world.with_mutex { mut w => to = w.connection_returned(user, query) }
+            world.with_mutex { mut w => if w.workspace_ids().any({ id => w.rights_in(session, id).contains("accounts.manage") }) { to = w.connection_returned(user, query) } }
             return .Reply(http.Response.empty(302).with_header("Location", to))
         }
         // A link asks for the changing part of a page only, sometimes before anybody has clicked it. See `noe.js`.
         let early = req.header("noe-early").is_some()
         let q = Req {
-            user, session: sha256(cookie), path: parts, query, sent: [], part: req.header("noe-part").is_some(),
+            user, session: session.clone(), path: parts, query, sent: [], part: req.header("noe-part").is_some(),
             panel: http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_panel")) ?? "",
         }
         if meta.route_id == POST {
             // A page of somebody else must not be able to press buttons here.
-            if (req.header("origin") ?? "") != config.origin { return .Reply(http.Response.status(403)) }
+            // A browser never sends a token by itself.
+            if token.is_empty() && !world_knows_origin(world, config, req.header("origin") ?? "") { return .Reply(http.Response.status(403)) }
             if first == "auth" && second == "logout" {
-                world.with_mutex { mut w => w.sessions.drop(sha256(cookie)) }
+                world.with_mutex { mut w => w.close_session(session) }
                 cut_off(world, lives)
                 let gone = http.Cookie.format(config.cookie("noe_session"), "", config.cookie_options(0)) ?? ""
                 return .Reply(open_page("location.assign(\"/\")").with_header("Set-Cookie", gone))
@@ -109,11 +121,21 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         let fine = false
         world.with_mutex { mut w => fine = w.settle_workspace(mut q, req.header("x-noe-workspace") ?? "", meta.route_id != POST, early) }
         if !fine { return .Reply(if meta.route_id == POST { http.Response.status(404) } else { http.Response.html(404, login_page(config, "There is nothing at this address, or it is in a workspace that you may not enter.")) }) }
+        // The one place that decides who may do this. `World.act` asks the same again for a change.
+        let refused: Option<str> = .None
+        world.with_mutex { mut w =>
+            refused = w.refusal(q, meta.route_id == POST)
+            if refused is .Some(why) { if meta.route_id == POST { w.audit_refused(q, why) } }
+        }
+        if refused is .Some(why) { return .Reply(if meta.route_id == POST { answer(.Refused(why)) } else { http.Response.html(403, login_page(config, why, "/")) }) }
         if meta.route_id == POST {
             if (req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded") {
                 q.sent = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
             }
-            if first == "put" || first == "shelf" { return passage_call(world, relays, meta, req, q) }
+            if first == "put" || first == "shelf" {
+                world.with_mutex { mut w => w.audit_after(q, w.audit_before(q), .Done) }
+                passage_call(world, relays, meta, req, q)
+            }
             // Encrypting runs a program, so it happens before the lock is taken.
             if makes_hook_secret(q.path) { make_hook_secret(mut q.sent) }
             if carries_secret(q.path) || makes_hook_secret(q.path) { seal_fields(config.age_key, mut q.sent) }
@@ -125,8 +147,13 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
             let reply: Reply = .Done
             world.with_mutex { mut w => reply = w.act(q) }
             // The change may have removed a person or a server.
-            if first == "settings" || first == "fleet" { cut_off(world, lives) }
+            if first == "settings" || first == "fleet" || first == "p" { cut_off(world, lives) }
             return .Reply(answer(reply))
+        }
+        if first == "settings" && second == "audit" && q.at(2) == "export" {
+            let lines = ""
+            world.with_mutex { mut w => lines = w.audit_export(q) }
+            return .Reply(http.Response.text(200, lines).with_content_type("application/x-ndjson; charset=utf-8").with_header("Content-Disposition", "attachment; filename=\"noe-audit.jsonl\""))
         }
         if first == "raw" { return passage_call(world, relays, meta, req, q) }
         if first == "image" {
@@ -145,14 +172,19 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
         }
         let page: Option<http.SafeHtml> = .None
         world.with_mutex { mut w =>
-            if first == "t" && !early { w.mark_read(second) }
+            if first == "t" && !early { w.read_by(session, second) }
             if w.page(q) is .Some(p) { page = .Some(w.shell(p, q)) }
         }
         match page {
             .Some(html) => {
                 let done = http.Response.html(200, html)
                 let chosen = panel_choice(q)
-                if chosen.is_empty() || early { return .Reply(done) }
+                if early { return .Reply(done) }
+                if chosen.is_empty() {
+                    if !renew { return .Reply(done) }
+                    world.with_mutex { mut w => w.cookie_sent(session) }
+                    return .Reply(done.with_header("Set-Cookie", session_cookie(config, cookie)))
+                }
                 let kept = http.Cookie.format(config.cookie("noe_panel"), chosen, config.cookie_options(SESSION_DAYS * 86_400)) ?? ""
                 .Reply(done.with_header("Set-Cookie", kept))
             }
@@ -178,7 +210,9 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config): ht
     fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { passage_pull(world, relays, meta.conn_id.raw(), mut out) }
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
         passage_over(relays, meta.conn_id.raw())
-        lives.with { mut l => let _ = l.remove(meta.conn_id.raw()) }
+        let was: Option<Live> = .None
+        lives.with { mut l => was = l.remove(meta.conn_id.raw()) }
+        if was is .Some(x) { if !x.session.is_empty() { world.with_mutex { mut w => w.line_closed(x.session) } } }
     }
 }
 
@@ -202,16 +236,41 @@ priv fn shield(mut head: http.ResponseHead, https: bool) {
 priv fn cut_off(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.Mutex<Map<u64, Live>>) needs { http.SseHub, std.sys.Clock } {
     let all: Vec<Live> = lives.with({ mut l => l.values() })
     let gone: Vec<http.ConnId> = []
+    let told: Vec<http.ConnId> = []
     world.with_mutex { mut w =>
         for x in all {
-            let good = if x.host.is_empty() { match w.person_of(x.session) { .Some(user) => w.heard_by(user, x.topics).len() == x.topics.len(), .None => false } } else { w.hosts.has(x.host) }
+            let good = if x.host.is_empty() { w.heard_by(x.session, x.topics).len() == x.topics.len() } else { w.hosts.has(x.host) }
             if !good { gone.push(x.conn) }
+            let changed = match w.sessions.find(x.session) { .Some(s) => w.reranked.contains(s.user), .None => false }
+            if !x.session.is_empty() && (changed || !good) { told.push(x.conn) }
         }
+        w.reranked = []
     }
     for c in gone {
         http.SseHub.unsubscribe_all(c)
-        lives.with { mut l => let _ = l.remove(c.raw()) }
     }
+    // These pages load again and show what this browser may see now.
+    for c in told { let _ = http.SseHub.push_to(c, reload_frame()) }
+}
+
+/// Makes a page load again as a whole.
+priv fn reload_frame() -> http.SseFrame {
+    http.SseFrame { event: "datastar-patch-elements", data: "selector body\nmode append\nelements <i data-init=\"location.reload()\"></i>" }
+}
+
+/// Where a request came from, as Caddy wrote it down. The last address is the one that Caddy itself has seen.
+priv fn sender_of(req: http.Request) -> str {
+    let all = (req.header("x-forwarded-for") ?? "").split(",")
+    all[all.len() - 1].trim()
+}
+
+/// The cookie of a sign-in. It lives as long as a session that nobody uses.
+pub fn session_cookie(config: Config, word: str) -> str { http.Cookie.format(config.cookie("noe_session"), word, config.cookie_options(SESSION_DAYS * 86_400)) ?? "" }
+
+/// Whether a page at this address is one of Noe.
+priv fn world_knows_origin(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, origin: str) -> bool {
+    if origin == config.origin { return true }
+    false
 }
 
 /// Runs `code` in the page. The policy forbids scripts in an answer, so an attribute does it.
@@ -226,6 +285,7 @@ priv fn answer(reply: Reply) -> http.Response {
     match reply {
         .Done => http.Response.no_content()
         .Missing => http.Response.status(404)
+        .Refused(why) => http.Response.text(403, why.clone())
         .Go(url) => open_page(visit_code(url))
         .Leave(url) => open_page("location.assign(${std.json.encode(url)})")
         .Draw(html) => http.Response.text(200, html.clone()).with_content_type("text/html")
@@ -280,7 +340,7 @@ priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config
     .Reply(http.Response.status(404))
 }
 
-priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.sync.Mutex<Map<str, Login>>, config: Config, what: str, query: Vec<(str, str)>, own: str) -> http.Response needs { http.Client, Change } {
+priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.sync.Mutex<Map<str, Login>>, config: Config, req: http.Request, what: str, query: Vec<(str, str)>, own: str) -> http.Response needs { http.Client, Change } {
     if what == "login" {
         if config.client_id.is_empty() { return http.Response.html(503, login_page(config, "Signing in is not set up yet. Add the OAuth client of TerraScale.")) }
         let state = random_hex(16)
@@ -314,11 +374,10 @@ priv fn auth_call(world: std.sync.Shared<std.sync.Mutex<World>>, logins: std.syn
             .Err(why) => return http.Response.html(502, login_page(config, why))
         }
         let done: Result<str, str> = .Err("")
-        world.with_mutex { mut w => done = w.enter(config, person) }
+        world.with_mutex { mut w => done = w.enter(config, person, req.header("user-agent") ?? "", sender_of(req)) }
         return match done {
             .Ok(cookie) => {
-                let set = http.Cookie.format(config.cookie("noe_session"), cookie, config.cookie_options(SESSION_DAYS * 86_400)) ?? ""
-                http.Response.empty(302).with_header("Location", "/").with_header("Set-Cookie", set)
+                http.Response.empty(302).with_header("Location", "/").with_header("Set-Cookie", session_cookie(config, cookie))
             }
             .Err(why) => http.Response.html(403, login_page(config, why))
         }

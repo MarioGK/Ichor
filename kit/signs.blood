@@ -33,6 +33,8 @@ pub fn sign_of(name: str) -> str {
         "Routines" | "Routine" | "New routine" | "Edit routine" => "clock/teal"
         "Events" | "New rule" | "Edit rule" => "bolt/orange"
         "Memory reviews" | "Memory review" => "brain/pink"
+        "Devices" => "globe/blue"
+        "Audit log" => "list/slate"
         "Secrets" | "Key" | "Add a key for OpenCode" => "key/green"
         "Notifications" | "What Noe tells you" => "bell/blue"
         "Quiet time" => "clock/violet"

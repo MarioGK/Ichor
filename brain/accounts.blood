@@ -468,7 +468,6 @@ pub fn World.draw_sign_in_part(w: World, workspace: str) -> Option<Drawn> {
 
 /// `/settings/accounts/<what>`
 pub fn World.accounts_act(mut w: World, q: Req) -> Reply needs { Change } {
-    if !w.is_owner(q.user) { return .Say("Only the owner can change accounts.") }
     let id = q.workspace.clone()
     let what = q.at(2)
     let name = q.asked("name")

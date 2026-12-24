@@ -9,7 +9,33 @@ pub struct User { pub id: str, pub email: str = "", pub name: str = "", pub owne
 @derive(std.Json, store.Doc)
 @store.Doc(name: "sessions")
 /// `workspace` is the one that this browser looks at.
-pub struct Session { pub id: str, pub user: str = "", pub until: u64 = 0, pub workspace: str = "" }
+pub struct Session {
+    pub id: str,
+    pub user: str = "",
+    pub until: u64 = 0,
+    pub workspace: str = "",
+    /// The rest is in `access.blood`: what kind it is, its name, and what it may do. `within` and `rights` only count when
+    /// they say something or `limited` is on, so sessions from before may do everything that their person may.
+    pub kind: str = "",
+    pub label: str = "",
+    pub limited: bool = false,
+    pub rights: Vec<str> = [],
+    pub within: Vec<str> = [],
+    pub only: str = "",
+    /// The program and the address that used it last.
+    pub agent: str = "",
+    pub ip: str = "",
+    pub made: u64 = 0,
+    pub seen: u64 = 0,
+    /// When the person proved last who they are, and when the browser got its cookie last.
+    pub proved: u64 = 0,
+    pub cookie_at: u64 = 0,
+    /// How many days it lives without use, and when it ends in any case. 0 is never.
+    pub days: u64 = 30,
+    pub ends: u64 = 0,
+    /// All rights that existed when it was made.
+    pub knows: Vec<str> = [],
+}
 
 /// A separate place with its own accounts, projects, bots, threads, secrets, tools and models. The first one has the empty
 /// id in every other document, so nothing had to move when workspaces came.

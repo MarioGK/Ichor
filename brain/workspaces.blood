@@ -77,9 +77,9 @@ pub fn World.may_enter(w: World, user: str, workspace: str) -> bool {
 }
 
 /// The workspace that a browser gets: the one it wants, or the first one that is open to the person.
-priv fn World.place_for(w: World, user: str, wanted: str) -> Option<str> {
-    if w.may_enter(user, wanted) { return .Some(wanted.clone()) }
-    for id in w.workspace_ids() { if w.may_enter(user, id) { return .Some(id.clone()) } }
+priv fn World.place_for(w: World, session: str, user: str, wanted: str) -> Option<str> {
+    if w.session_enters(session, user, wanted) { return .Some(wanted.clone()) }
+    for id in w.workspace_ids() { if w.session_enters(session, user, id) { return .Some(id.clone()) } }
     .None
 }
 
@@ -129,6 +129,30 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
     }
 }
 
+/// The workspace of a topic, or nothing when it belongs to none.
+pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
+    if split_shared(topic) is .Some(s) { return .Some(s.1.clone()) }
+    let (kind, rest) = split_part(topic)
+    let (id, more) = split_part(rest)
+    match kind {
+        // These name the workspace itself.
+        "events" | "models" | "texts" | "connectionlist" | "skilllist" => .Some(id.clone())
+        "connection" => w.workspace_of_connection(id)
+        "skill" => w.workspace_of_skill(id)
+        "activity" => rest.split("/").get_cloned(0)
+        "around" => match id {
+            "home" => .Some(more.clone()), "bot" => w.workspace_of_bot(more), "project" => w.workspace_of_project(more)
+            "mission" => w.workspace_of_mission(more), "thread" => w.workspace_of_thread(more), _ => .None
+        }
+        "thread" | "browser" | "room" | "roomset" => w.workspace_of_thread(id)
+        "routine" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
+        "review" => match w.reviews.find(id) { .Some(r) => .Some(w.workspace_of_bot(r.bot) ?? ""), .None => .None }
+        "mtask" => match w.tasks.find(id) { .Some(t) => w.workspace_of_mission(t.mission), .None => .None }
+        "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" => w.workspace_of_mission(id)
+        _ => if kind == "bot" || kind.starts_with("bot-") { w.workspace_of_bot(id) } else { .None }
+    }
+}
+
 /// Whether somebody may see the page at an address, such as "/t/th_1".
 pub fn World.may_see(w: World, user: str, address: str) -> bool {
     let path: Vec<str> = []
@@ -139,15 +163,15 @@ pub fn World.may_see(w: World, user: str, address: str) -> bool {
 /// Puts a request into its workspace. `shown` is the one that the window shows which sends the request, so that two windows
 /// can show two. A page of something in another workspace switches the browser to it, but not when `early` says that nobody
 /// has opened it yet. False when the person may not see this.
-pub fn World.settle_workspace(mut w: World, mut q: Req, shown: str, page: bool, early: bool) -> bool needs { store.Db } {
+pub fn World.settle_workspace(mut w: World, mut q: Req, shown: str, page: bool, early: bool) -> bool needs { store.Db, std.sys.Clock } {
     let kept = match w.sessions.find(q.session) { .Some(s) => s.workspace.clone(), .None => "" }
     match w.workspace_at(q.path) {
         .Some(at) => {
-            if !w.may_enter(q.user, at) { return false }
+            if !w.session_enters(q.session, q.user, at) { return false }
             q.workspace = at.clone()
         }
         .None => {
-            let .Some(at) = w.place_for(q.user, if shown.is_empty() { kept.clone() } else { workspace_id(shown) }) else { return false }
+            let .Some(at) = w.place_for(q.session, q.user, if shown.is_empty() { kept.clone() } else { workspace_id(shown) }) else { return false }
             q.workspace = at.clone()
         }
     }
@@ -156,6 +180,8 @@ pub fn World.settle_workspace(mut w: World, mut q: Req, shown: str, page: bool, 
         let to = q.workspace.clone()
         let _ = w.sessions.edit(q.session, { mut s => s.workspace = to.clone() })
     }
+    q.rights = w.rights_in(q.session, q.workspace)
+    q.only = match w.sessions.find(q.session) { .Some(s) => s.only.clone(), .None => "" }
     true
 }
 
@@ -170,7 +196,7 @@ pub fn World.fits(w: World, q: Req, bot: str, project: str, playbook: str = "") 
 // Live updates.
 
 /// "side@ws_1" as the list and the workspace.
-priv fn split_shared(name: str) -> Option<(str, str)> {
+pub fn split_shared(name: str) -> Option<(str, str)> {
     let at = (try name.find("@")).ok()?
     let head = name[0..at].clone()
     for s in SHARED { if s.0 == head || s.1 == head { return .Some((head, name[at + 1..name.len()].clone())) } }
@@ -210,41 +236,20 @@ pub fn World.draw_shared(w: World, part: str) -> Option<Drawn> needs { std.sys.C
     .Some(Drawn { topic, html })
 }
 
-/// The topics of a live connection that somebody may listen to.
-pub fn World.heard_by(w: World, user: str, topics: Vec<str>) -> Vec<str> { topics.filter { t => w.may_hear(user, t) } }
-
 /// Whether somebody may listen to a topic. What is not known here is refused, so a new kind of topic needs a line.
 pub fn World.may_hear(w: World, user: str, topic: str) -> bool {
-    if split_shared(topic) is .Some(s) { return w.may_enter(user, s.1) }
     let (kind, rest) = split_part(topic)
-    let (id, more) = split_part(rest)
-    let at: Option<str> = match kind {
+    let (id, _) = split_part(rest)
+    match kind {
         // These belong to one person.
         "screen" | "mine" => return id == sha256(user)
-        "devices" | "keys" | "keylist" => return id == person_key(user)
+        "devices" | "sessions" | "keys" | "keylist" => return id == person_key(user)
         "fleet" => return true
         "elastic" => return w.in_all(user)
-        // These name the workspace itself.
-        "events" | "models" | "texts" | "connectionlist" | "skilllist" => .Some(id.clone())
-        "connection" => w.workspace_of_connection(id)
-        "skill" => w.workspace_of_skill(id)
-        "activity" => {
-            let words = rest.split("/")
-            if words.get_cloned(1) != .Some(person_key(user)) { return false }
-            words.get_cloned(0)
-        }
-        "around" => match id {
-            "home" => .Some(more.clone()), "bot" => w.workspace_of_bot(more), "project" => w.workspace_of_project(more)
-            "mission" => w.workspace_of_mission(more), "thread" => w.workspace_of_thread(more), _ => .None
-        }
-        "thread" | "browser" | "room" | "roomset" => w.workspace_of_thread(id)
-        "routine" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
-        "review" => match w.reviews.find(id) { .Some(r) => .Some(w.workspace_of_bot(r.bot) ?? ""), .None => .None }
-        "mtask" => match w.tasks.find(id) { .Some(t) => w.workspace_of_mission(t.mission), .None => .None }
-        "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" => w.workspace_of_mission(id)
-        _ => if kind == "bot" || kind.starts_with("bot-") { w.workspace_of_bot(id) } else { .None }
+        "activity" => if rest.split("/").get_cloned(1) != .Some(person_key(user)) { return false }
+        _ => ()
     }
-    match at { .Some(workspace) => w.may_enter(user, workspace), .None => false }
+    match w.workspace_of_topic(topic) { .Some(workspace) => w.may_enter(user, workspace), .None => false }
 }
 
 // The switcher.
@@ -350,7 +355,7 @@ pub fn World.workspaces_act(mut w: World, q: Req) -> Reply needs { Change } {
     if key == "menu" { return .Draw(w.workspace_list(q)) }
     let id = workspace_id(key)
     if q.at(3) == "open" {
-        if !w.may_enter(q.user, id) { return .Missing }
+        if !w.session_enters(q.session, q.user, id) { return .Missing }
         let _ = w.sessions.edit(q.session, { mut s => s.workspace = id.clone() })
         return .Leave("/")
     }
@@ -413,7 +418,6 @@ priv fn place_box(mut h: http.HtmlBuf, value: str, name: str, on: bool) {
 }
 
 priv fn World.save_places(mut w: World, q: Req) -> Reply needs { Change } {
-    if !w.is_owner(q.user) { return .Say("Only the owner can change who may enter.") }
     let email = email_key(q.field("email"))
     let s = w.setting()
     if !s.allowed.contains(email) { return .Missing }

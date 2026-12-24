@@ -1,0 +1,189 @@
+/// Who changed what. `World.act` calls this before and after every change, so a new feature is in the log by itself. The
+/// words come from the rule of the address in `access.blood`. Commands of models are entries of threads already, and the
+/// page shows them between the others.
+namespace brain
+
+@derive(std.Json, store.Doc)
+@store.Doc(name: "audit")
+pub struct AuditEntry {
+    pub id: str,
+    /// The workspace in which it happened. Empty is the first one.
+    pub workspace: str = "",
+    /// The person, and the device or token when it has a name.
+    pub user: str = "",
+    pub device: str = "",
+    pub what: str = "",
+    pub target: str = "",
+    pub result: str = "",
+    /// It was not done.
+    pub failed: bool = false,
+    pub at: u64 = 0,
+}
+
+/// All that are kept, and those in one download and on one page.
+priv const AUDIT_KEPT: u64 = 20_000
+priv const AUDIT_EXPORT: u64 = 10_000
+priv const AUDIT_PAGE: u64 = 200
+
+/// What a change is about, as it was before the change: afterwards the thing can be gone.
+pub struct AuditMark { pub words: str, pub target: str }
+
+pub fn World.audit_before(w: World, q: Req) -> AuditMark {
+    let r = w.rule_at(true, q.path)
+    AuditMark { words: r.words.clone(), target: if r.words.is_empty() { "" } else { w.audit_target(q) } }
+}
+
+pub fn World.audit_after(mut w: World, q: Req, mark: AuditMark, reply: Reply) needs { Change } {
+    if mark.words.is_empty() { return }
+    let (result, failed): (str, bool) = match reply {
+        .Say(text) => (short(text, 200), false)
+        .Wrong { message, .. } => (short(message, 200), true)
+        .Missing => ("There is nothing there", true)
+        .Refused(why) => (short(why, 200), true)
+        _ => ("Done", false)
+    }
+    w.audit_note(q, mark.words, mark.target, result, failed)
+}
+
+/// Somebody tried something that they may not do.
+pub fn World.audit_refused(mut w: World, q: Req, why: str) needs { Change } {
+    let words = w.rule_at(true, q.path).words
+    w.audit_note(q, if words.is_empty() { "Tried to change something" } else { words }, w.audit_target(q), "Refused: ${short(why, 160)}", true)
+}
+
+pub fn World.audit_note(mut w: World, q: Req, what: str, target: str, result: str, failed: bool) needs { Change } {
+    let device = match w.sessions.find(q.session) { .Some(s) => s.label.clone(), .None => "" }
+    let entry = AuditEntry {
+        id: new_id("au"), workspace: q.workspace.clone(), user: q.user.clone(), device, what: what.clone(), target: short(w.mask(one_line(target)), 160),
+        result: w.mask(one_line(result)), failed, at: now(),
+    }
+    w.audit.put(move entry)
+    while w.audit.len() > AUDIT_KEPT {
+        let first = (try w.audit.rows.key_at(0)).ok() ?? break
+        w.audit.drop(first)
+    }
+}
+
+/// The name of the thing at an address, in the words that people know.
+priv fn World.audit_target(w: World, q: Req) -> str {
+    let id = q.at(1)
+    let thread = w.thread_at(q.path)
+    if w.threads.find(thread) is .Some(t) { return t.title.clone() }
+    let next = q.at(2)
+    let name = match q.at(0) {
+        "b" => match w.bots.find(id) { .Some(b) => b.name.clone(), .None => q.field("name") }
+        "p" => match w.projects.find(id) { .Some(p) => p.name.clone(), .None => q.field("name") }
+        "m" => match w.missions.find(id) { .Some(m) => m.title.clone(), .None => short(q.field("goal"), 80) }
+        "routines" => match w.routines.find(id) { .Some(r) => r.name.clone(), .None => q.field("name") }
+        "reviews" => match w.reviews.find(id) { .Some(r) => r.title.clone(), .None => "" }
+        "asks" => match w.asks.find(id) { .Some(a) => short(a.question, 80), .None => "" }
+        "fleet" => match w.hosts.find(id) { .Some(x) => x.name.clone(), .None => q.field("name") }
+        "put" | "shelf" => match w.bots.find(next) { .Some(b) => "${b.name}: ${q.asked("path")}", .None => q.asked("path") }
+        "t" => short(q.field("text"), 80)
+        "settings" => match id {
+            "secrets" => match w.secrets.find(next) { .Some(s) => s.name.clone(), .None => q.field("name") }
+            "add" | "remove" | "places" | "people" => q.field("email")
+            "workspaces" => if next == "add" { q.field("name") } else { w.workspace_name(workspace_id(next)) }
+            "tools" => match w.connections.find(next) { .Some(c) => c.name.clone(), .None => q.field("name") }
+            "skills" => match w.skills.find(next) { .Some(s) => s.name.clone(), .None => q.field("name") }
+            _ => ""
+        }
+        _ => ""
+    }
+    if name.is_empty() { std.text.join(q.path, "/") } else { name }
+}
+
+// The page.
+
+/// The changes in a workspace and the commands of its models, newest first.
+priv fn World.audit_list(w: World, workspace: str, term: str, limit: u64) -> Vec<AuditEntry> {
+    let out: Vec<AuditEntry> = []
+    let words = std.text.lower(term.trim())
+    w.audit.rows.for_each({ _, a => if a.workspace == workspace && w.audit_has(a, words) { out.push(a.clone()) } })
+    w.items.rows.for_each({ _, i =>
+        if i.kind == .Command {
+            let .Some(t) = w.threads.find(i.thread) else { return }
+            if t.workspace != workspace { return }
+            let a = AuditEntry {
+                id: i.id.clone(), workspace: workspace.clone(), user: "", what: "Ran a command", target: "${short(one_line(if i.input.is_empty() { i.text } else { i.input }), 160)}",
+                device: t.title.clone(), result: if !i.done { "Runs" } else if i.failed { "Failed" } else { "Done" }, failed: i.failed, at: i.at,
+            }
+            if w.audit_has(a, words) { out.push(move a) }
+        }
+    })
+    out.sort_by({ a, b => b.at.cmp(a.at) })
+    out.truncate(limit)
+    out
+}
+
+priv fn World.audit_who(w: World, a: AuditEntry) -> str { if a.user.is_empty() { "A model" } else { w.name_from(a.user) } }
+
+priv fn World.audit_has(w: World, a: AuditEntry, words: str) -> bool {
+    if words.is_empty() { return true }
+    let all = std.text.lower("${a.what} ${a.target} ${a.result} ${a.device} ${w.audit_who(a)}")
+    for word in words.split(" ") { if !all.contains(word) { return false } }
+    true
+}
+
+/// One line of the download.
+@derive(std.Json)
+priv struct AuditLine { at: str, person: str, email: str, device: str, what: str, target: str, result: str, failed: bool, workspace: str }
+
+pub fn audit_time(at: u64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: at.to_i64() * 1_000_000 }) }
+
+/// The newest entries as JSON lines, for `/settings/audit/export`.
+pub fn World.audit_export(w: World, q: Req) -> str {
+    let out = std.bytes.Bytes.new()
+    for a in w.audit_list(q.workspace, q.asked("q"), AUDIT_EXPORT) {
+        let email = match w.users.find(a.user) { .Some(u) => u.email.clone(), .None => "" }
+        out.push_str(std.json.encode(AuditLine { at: audit_time(a.at), person: w.audit_who(a), email, device: a.device.clone(), what: a.what.clone(), target: a.target.clone(), result: a.result.clone(), failed: a.failed, workspace: w.workspace_name(a.workspace) }))
+        out.push_str("\n")
+    }
+    out.to_str() ?? ""
+}
+
+pub fn World.audit_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    let term = q.asked("q")
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Audit log")
+    kit.div(mut h, "line")
+    kit.open(mut h, "form", [("class", "line grow"), ("method", "get"), ("action", "/settings/audit")])
+    kit.open(mut h, "input", [("name", "q"), ("data-c", "audit.term"), ("aria-label", "Search the log"), ("placeholder", "A person, a change or a name"), ("value", term.clone()), ("class", "grow")])
+    kit.button(mut h, "audit.find", "Search", "search", .Icon, .Submit)
+    h.raw("</form>")
+    let to = "/settings/audit/export"
+    if !term.is_empty() {
+        to.push("?q=")
+        std.url.encode_component(mut to, term)
+    }
+    kit.open(mut h, "a", [("class", "btn"), ("href", to), ("download", "noe-audit.jsonl"), ("data-c", "audit.export")])
+    kit.icon(mut h, "down")
+    kit.elem(mut h, "span", [], "Download")
+    kit.close(mut h, "a")
+    kit.end(mut h)
+    let list = w.audit_list(q.workspace, term, AUDIT_PAGE)
+    if list.is_empty() { kit.empty(mut h, if term.is_empty() { "No changes yet" } else { "Nothing found" }, "Every change that a person makes is written down here, and every command of a model.") } else {
+        let at = now()
+        kit.div(mut h, "list audit")
+        for a in list {
+            kit.div(mut h, "")
+            kit.div(mut h, "grow audit-line")
+            kit.open(mut h, "span", [])
+            kit.elem(mut h, "b", [], w.audit_who(a))
+            h.text(" ${std.text.lower(a.what[0..1])}${a.what[1..]} ")
+            kit.elem(mut h, "span", [("class", "audit-target")], a.target)
+            kit.close(mut h, "span")
+            kit.elem(mut h, "span", [("class", "small ${if a.failed { "wrong" } else { "muted" }}")], "${if a.device.is_empty() { "" } else { "${a.device} · " }}${a.result}")
+            kit.end(mut h)
+            kit.elem(mut h, "time", [("class", "muted small"), ("title", audit_time(a.at))], ago(a.at, at))
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    Page { title: "Audit log", main: h.finish() }
+}

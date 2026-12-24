@@ -4,7 +4,7 @@ namespace brain
 /// The pages of Settings: each one is a line here. A name without an address is the heading of the pages after it.
 pub fn settings_pages() -> Vec<(str, str)> {
     [
-        ("Noe", ""), ("General", "/settings"), ("Workspaces", "/settings/workspaces"), ("People", "/settings/people"), ("Notifications", "/settings/notifications"), ("Usage", "/settings/usage"), ("Shortcuts", "/settings/keys"),
+        ("Noe", ""), ("General", "/settings"), ("Workspaces", "/settings/workspaces"), ("People", "/settings/people"), ("Devices", "/settings/devices"), ("Notifications", "/settings/notifications"), ("Usage", "/settings/usage"), ("Audit log", "/settings/audit"), ("Shortcuts", "/settings/keys"),
         ("Models and machines", ""), ("Accounts", "/settings/accounts"), ("Models", "/settings/models"), ("Servers", "/settings/servers"), ("Agent 37", "/settings/elastic"),
         ("What agents get", ""), ("Tools", "/settings/tools"), ("Skills", "/settings/skills"), ("Secrets", "/settings/secrets"), ("Memory reviews", "/settings/reviews"),
         ("How work runs", ""), ("Threads", "/settings/threads"), ("Texts", "/settings/texts"), ("Files", "/settings/files"), ("Routines", "/settings/routines"), ("Events", "/settings/events"),
@@ -36,7 +36,7 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
     if q.at(1) == "elastic" { return .Some(w.elastic_page(q)) }
     if q.at(1) == "models" { return .Some(w.models_page(q)) }
     let tab = match q.at(1) { "" => "General", "people" => "People", "usage" => "Usage", _ => return .None }
-    let s = if tab == "People" { w.setting() } else { w.setting_in(q.workspace) }
+    let s = w.setting_in(q.workspace)
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")
     kit.button(mut h, "settings.logout", "Sign out", "", .Ghost, .Post("/auth/logout"))
@@ -55,22 +55,7 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
         kit.button(mut h, "settings.save", "Save", "", .Main, .Submit)
         h.raw("</form></div>")
     } else if tab == "People" {
-        kit.card(mut h, "Who may sign in", "")
-        for u in w.users.rows.values() { if u.owner { kit.say(mut h, "muted", "${u.email} · Owner") } }
-        for email in s.allowed {
-            if w.owner_email(email) { continue }
-            post_form(mut h, "/settings/remove")
-            kit.div(mut h, "line")
-            kit.elem(mut h, "span", [("class", "grow")], email)
-            hidden(mut h, "email", email)
-            kit.button(mut h, "settings.remove", "Remove", "", .Plain, .Submit)
-            h.raw("</div></form>")
-            w.person_places(mut h, email)
-        }
-        post_form(mut h, "/settings/add")
-        h.raw("<input type=\"email\" required name=\"email\" data-c=\"settings.email\" placeholder=\"Email address\">")
-        kit.button(mut h, "settings.add", "Add person", "plus", .Plain, .Submit)
-        h.raw("</form></div>")
+        w.people_card(mut h, q)
     } else { w.usage(mut h, q) }
     h.raw("</div></div>")
     .Some(Page { title: tab, main: h.finish() })
@@ -80,7 +65,7 @@ pub fn hidden(mut h: http.HtmlBuf, name: str, value: str) {
     kit.open(mut h, "input", [("type", "hidden"), ("name", name.clone()), ("value", value.clone())])
 }
 
-priv fn World.owner_email(w: World, email: str) -> bool {
+pub fn World.owner_email(w: World, email: str) -> bool {
     for u in w.users.rows.values() { if u.owner && u.email == email { return true } }
     false
 }
@@ -99,15 +84,17 @@ pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
         w.set_default_model(q.workspace, q.field("model"))
         return .Say("Settings saved.")
     }
-    let .Some(user) = w.users.find(q.user) else { return .Missing }
-    if !user.owner { return .Say("Only the owner can change who may sign in.") }
     let email = email_key(q.field("email"))
     if !email.contains("@") || email.contains(" ") || w.owner_email(email) { return .Say("Enter a different email address.") }
     match q.at(1) {
-        "add" => if !s.allowed.contains(email) { s.allowed.push(email.clone()) }
+        "add" => {
+            if !s.allowed.contains(email) { s.allowed.push(email.clone()) }
+            if rank_named(q.field("role")) is .Some(rank) { for id in w.workspace_ids() { w.set_rank(email, id, rank, q.user) } }
+        }
         "remove" => {
             s.allowed = s.allowed.filter { a => a != email }
             s.limits = s.limits.filter { l => l.email != email }
+            w.drop_ranks(email)
             for session in w.sessions.rows.values() {
                 if w.users.find(session.user) is .Some(u) { if u.email == email && !u.owner { w.sessions.drop(session.id) } }
             }

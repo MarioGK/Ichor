@@ -137,6 +137,7 @@ priv fn World.go_on_without(mut w: World, move q: Req, keys: Vec<wire.Found>, ke
     let sent: Vec<(str, str)> = []
     for p in q.sent { sent.push((p.0.clone(), if is_words(p.0) { wire.hide_known(p.1, known) } else { p.1.clone() })) }
     q.sent = move sent
+    q.rights = w.rights_in(q.session, q.workspace)
     w.act(q)
 }
 

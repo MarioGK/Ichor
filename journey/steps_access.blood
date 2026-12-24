@@ -1,7 +1,285 @@
-/// Sessions, roles and vault.
+/// Sessions, roles and vault: who gets in, with which device, and what each of them may do. A second person and other
+/// devices are written into the database. Nobody signs in through TerraScale here.
 namespace journey
 
+priv const VERA: str = "vera@example.com"
+priv const PHONE: str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+priv const DAY: u64 = 86_400_000
+
 pub fn access_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Another person and other devices")?
+    let words: Vec<str> = []
+    for _ in 0..6 { words.push(brain.random_hex(32)) }
+    let at = brain.now()
+    w.stop_brain()?
+    w.write_people([brain.User { id: "us_vera", email: VERA, name: "Vera Lind", since: at }], [
+        (words[0].clone(), brain.Session { id: "", user: "us_vera", until: at + DAY }),
+        (words[1].clone(), brain.Session { id: "", user: PERSON, until: at + DAY, agent: PHONE, ip: "100.64.0.7", seen: at - 3 * 3_600_000, made: at - 9 * DAY }),
+        (words[2].clone(), brain.Session { id: "", user: PERSON, until: at + DAY, agent: PHONE, ip: "100.64.0.8", seen: at - 5 * 3_600_000, made: at - 9 * DAY }),
+        // Not used for 31 days.
+        (words[3].clone(), brain.Session { id: "", user: PERSON, until: at - DAY, seen: at - 31 * DAY, made: at - 60 * DAY }),
+        // From before the audit log had a right of its own.
+        (words[4].clone(), brain.Session { id: "", user: PERSON, until: at + DAY, limited: true, rights: ["threads.read", "access.read"], knows: brain.all_rights().filter { r => r != "audit.read" } }),
+    ])?
+    w.start_brain()?
     b.enter(w)?
+    // Nothing may run: the servers take no work.
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.pick("fleet.pause", "Pause", .Text("Resume"))?
+    b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+    b.end_feature(.Ok(()))
+
+    b.feature("Devices and tokens")
+    let devices = try device_steps(mut b, w, words)
+    b.end_feature(move devices)
+
+    b.feature("Roles")
+    let roles = try role_steps(mut b, mut w, words[0])
+    b.end_feature(move roles)
+
+    b.feature("The audit log")
+    let audit = try audit_steps(mut b, w)
+    b.end_feature(move audit)
+}
+
+priv fn access_status(w: World, pass: Pass, method: http.Method, path: str, form: str, want: u64) -> str needs { Drive } fails { Fault } {
+    let got = w.direct(pass, method, path, form)?
+    if got.status != want { fail Fault.Wrong("$path answered ${got.status} and not $want: ${brain.short(got.text, 200)}") }
+    got.text.clone()
+}
+
+/// Opens Noe as somebody else, with a menu and a page of their own.
+priv fn become(mut b: Browser, w: World, word: str, path: str) needs { Drive } fails { Fault } {
+    b.cookie(w.origin, "noe_session", word)?
+    b.open("${w.origin}$path")?
+}
+
+priv fn device_steps(mut b: Browser, w: World, words: Vec<str>) needs { Drive } fails { Fault } {
+    b.step("Every signed-in device with what it is and where it was")?
+    b.click_for("settings.devices", .Page("/settings/devices"))?
+    b.wait_for("three devices, and not the one that was left alone for 31 days", "document.querySelectorAll('#sessions .session').length === 4")?
+    b.wait_for("this device says so, and only this one", "[...document.querySelectorAll('.session-me')].filter(e => e.checkVisibility()).map(e => e.closest('.session').innerText).filter(t => /Chrome on Linux[^]*This device[^]*Connected now[^]*Computer/.test(t)).length === 1")?
+    b.wait_for("two phones that look the same stay two", "[...document.querySelectorAll('#sessions .session')].filter(e => /Safari on iOS[^]*Phone[^]*100[.]64[.]0[.][78][^]*Last used [35] h ago/.test(e.innerText)).length === 2")?
+    b.see("Every right of the person", "#sessions")?
+    b.see("2 of ${brain.RIGHTS.len()} rights", "#sessions")?
+    b.wait_for("every right is granted here", "document.querySelectorAll('.right.on').length === ${brain.RIGHTS.len()}")?
+    b.look("devices")?
+    let _ = access_status(w, by_cookie(words[3]), .Get, "/", "", 401)?
+
+    b.step("A device that is used stays signed in for 30 days from then")?
+    if w.direct(by_cookie(words[1]), .Get, "/settings/devices", agent: PHONE)?.status != 200 { fail Fault.Wrong("The phone is not signed in") }
+    b.see("just now", "#sessions .session[data-kind=phone]")?
+    b.wait_for("its end has moved", "[...document.querySelectorAll('#sessions .session[data-kind=phone]')].some(e => e.innerText.includes('until ' + new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10)))")?
+    b.proves("t3.access.session-lifetime")
+
+    b.step("Sign one phone out while it is open")?
+    become(mut b, w, words[2], "/settings/people")?
+    b.see("Who may sign in")?
+    let phone = brain.sha256(words[2])[0..16].clone()
+    b.allow_status(401)
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/devices/$phone/revoke", "", 204)?
+    b.see("Sign in with TerraScale")?
+    let _ = access_status(w, by_cookie(words[2]), .Get, "/", "", 401)?
+
+    b.step("The list says so at once, and a question comes first")?
+    become(mut b, w, w.cookie, "/settings/devices")?
+    b.wait_for("one phone is left", "document.querySelectorAll('#sessions .session[data-kind=phone]').length === 1")?
+    b.click_and_answer("devices.revoke", false, .Any, "")?
+    b.wait_for("a no changes nothing", "document.querySelectorAll('#sessions .session[data-kind=phone]').length === 1")?
+    b.proves("t3.access.sessions-list")
+    b.proves("t3.access.sessions-revoke")
+    b.proves("old.access.sessions")
+
+    b.step("An update brought a new right")?
+    become(mut b, w, words[4], "/settings/devices")?
+    b.see("Permissions have changed")?
+    b.see("See the audit log", ".rights-changed")?
+    b.wait_for("two rights are granted", "document.querySelectorAll('.right.on').length === 2")?
+    b.wait_for("what it may not do is off, with the reason", "[...document.querySelectorAll('[data-c=\"devices.revoke\"], [data-c=\"devices.others\"], [data-c=\"devices.token\"]')].every(e => e.disabled && e.title.startsWith('This device does not have the right'))")?
+    b.look("devices-limited")?
+    let _ = access_status(w, by_cookie(words[4]), .Post, "/settings/devices/others", "", 403)?
+    b.proves("t3.access.scopes-denied")
+
+    b.step("A token that only reads")?
+    become(mut b, w, w.cookie, "/settings/devices")?
+    b.click_for("devices.token", .Text("What it is for"))?
+    b.look("new-token")?
+    b.click_for("new-token.close", .Gone("What it is for"))?
+    b.click_for("devices.token", .Text("What it is for"))?
+    b.fill("token.label", "Night report")?
+    b.fill("token.days", "0")?
+    b.choose("token.preset", "read")?
+    b.click_for("token.save", .Text("Enter a number of days from 1 to 365."))?
+    b.fill("token.days", "7")?
+    b.click_for("token.save", .Text("Copy it now."))?
+    let reads = b.value("token.shown")?
+    b.click_for("token.copy", .Text("Copied"))?
+    b.look("token-shown")?
+    if !reads.starts_with("noe_") { fail Fault.Wrong("The token looks wrong") }
+    b.see("Night report", "#sessions")?
+    b.see("Read only", "#sessions")?
+    let _ = access_status(w, by_token(reads), .Get, "/t", "", 200)?
+    let _ = access_status(w, by_token(reads), .Post, "/t", "text=Hello", 403)?
+    let _ = access_status(w, by_token(reads), .Post, "/settings", "hour=4&zone=UTC", 403)?
+    let _ = access_status(w, by_token(reads), .Get, "/settings/accounts", "", 403)?
+    let _ = access_status(w, by_cookie(reads), .Get, "/t", "", 401)?
+    let _ = access_status(w, by_token(w.cookie), .Get, "/t", "", 401)?
+
+    b.step("A token with chosen rights, which cannot give away more than it has")?
+    b.open("${w.origin}/settings/devices")?
+    b.click_for("devices.token", .Text("What it is for"))?
+    b.fill("token.label", "Settings script")?
+    b.choose("token.preset", "chosen")?
+    b.see("Change Git", "#new-token")?
+    b.wait_for("everything but the addresses is chosen at first", "[...document.querySelectorAll('[data-c=\"token.right\"]')].filter(e => !e.checked).map(e => e.value).join() === 'addresses.change'")?
+    b.look("token-rights")?
+    b.pick("token.right", "terminals.use", .Any)?
+    b.click_for("token.save", .Text("Copy it now."))?
+    let chosen = b.value("token.shown")?
+    let _ = access_status(w, by_token(chosen), .Post, "/terminal/th_none/open", "", 403)?
+    let _ = access_status(w, by_token(chosen), .Post, "/settings/something-new", "", 403)?
+    let made = access_status(w, by_token(chosen), .Post, "/settings/devices/token", "label=Child&days=5&preset=chosen&right=threads.read&right=terminals.use", 200)?
+    if !made.contains("noe_") { fail Fault.Wrong("A token with the right for it could not make another one") }
+    b.see("1 of ${brain.RIGHTS.len()} rights", "#sessions")?
+    b.proves("t3.access.scopes")
+
+    b.step("Revoke a token, then everything else")?
+    b.click_and_answer("devices.revoke", true, .Gone("Night report"), "")?
+    let _ = access_status(w, by_token(reads), .Get, "/t", "", 401)?
+    b.proves("t3.access.token-issue")
+    b.click_and_answer("devices.others", false, .Any)?
+    b.see("Settings script", "#sessions")?
+    b.click_and_answer("devices.others", true, .Text("Signed out"))?
+    b.wait_for("only this device is left", "document.querySelectorAll('#sessions .session').length === 1")?
+    let _ = access_status(w, by_token(chosen), .Get, "/t", "", 401)?
+    let _ = access_status(w, by_cookie(words[1]), .Get, "/t", "", 401)?
+    let _ = access_status(w, by_cookie(w.cookie), .Get, "/t", "", 200)?
+    b.proves("t3.access.sessions-revoke-others")
+    b.proves("t3.access.clients-everywhere")
+}
+
+/// Every address for a change that this role may not use, tried directly. Returns how many there were.
+priv fn refused_everywhere(w: World, word: str, thread: str, rights: Vec<str>) -> u64 needs { Drive } fails { Fault } {
+    let n: u64 = 0
+    for r in brain.access_rules() {
+        if !r.post || r.right == brain.OWN || rights.contains(r.right) { continue }
+        let path = ""
+        for p in r.path {
+            // The first free part is a thread that exists, where a thread belongs.
+            path.push("/${if p == "**" { "x" } else if p == "*" { thread } else { p }}")
+        }
+        let got = w.direct(by_cookie(word), .Post, path, "text=Changed by a viewer&title=Changed by a viewer&name=Changed&value=changed-value")?
+        // An address of something that does not exist, in a workspace that may be entered, is refused in the same way.
+        if got.status != 403 { fail Fault.Wrong("$path answered ${got.status} to somebody without the right ${r.right}") }
+        n += 1
+    }
+    for path in ["/something-new", "/t2/$thread/say", "/settings/not-yet-there/save"] {
+        let _ = access_status(w, by_cookie(word), .Post, path, "", 403)?
+        n += 1
+    }
+    n
+}
+
+priv fn role_steps(mut b: Browser, mut w: World, vera: str) needs { Drive } fails { Fault } {
+    b.step("A thread, and a person who may only read")?
+    let said = access_status(w, by_cookie(w.cookie), .Post, "/t", "text=The tide table of the harbor", 200)?
+    let start = said.find("/t/th_") ?? fail Fault.Wrong("The thread was not made: $said")
+    let end = start + 6
+    while end < said.len() && ((said.byte(end) >= '0' && said.byte(end) <= '9') || (said.byte(end) >= 'a' && said.byte(end) <= 'f')) { end += 1 }
+    let page = said[start..end].clone()
+    let thread = page[3..].clone()
+    let _ = access_status(w, by_cookie(vera), .Get, page, "", 401)?
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", VERA)?
+    b.choose("settings.role", "viewer")?
+    b.click_for("settings.add", .Text("Vera Lind"))?
+    b.wait_for("the role is written down", "document.querySelector('[data-c=\"people.role\"]')?.value === 'viewer'")?
+    b.fill("people.term", "viewer")?
+    b.click_for("people.find", .Page("q=viewer"))?
+    b.see("Vera Lind")?
+    b.gone("journey@example.com", "#main")?
+    b.look("people-roles")?
+
+    b.step("The role is still there after a restart")?
+    b.open("about:blank")?
+    // The journal goes to the database a moment later. A stop sends the rest of it.
+    w.restart_brain()?
+    if !w.documents("members")?.any({ d => d.contains(VERA) && d.contains("Viewer") }) { fail Fault.Wrong("The database does not have the role") }
+    let _ = access_status(w, by_cookie(vera), .Post, "/t/$thread/rename", "title=Changed", 403)?
+
+    b.step("The viewer reads, and everything else is off with the reason")?
+    let before = w.documents("threads")?
+    become(mut b, w, vera, page)?
+    b.see("The tide table of the harbor")?
+    b.see("You are a viewer here", "#composer")?
+    b.wait_for("nothing on the page can be sent", "[...document.querySelectorAll('#composer :is(textarea, button, select)')].filter(e => e.checkVisibility()).every(e => e.disabled || e.dataset.c === 'thread.back')")?
+    b.look("viewer-thread")?
+    b.open("${w.origin}/settings/people")?
+    b.wait_for("no way to change people", "!document.querySelector('[data-c=\"settings.add\"], [data-c=\"settings.remove\"], select[data-c=\"people.role\"]')")?
+    b.wait_for("no pages of Settings that a viewer may not open", "[...document.querySelectorAll('.settings-nav a')].filter(e => e.checkVisibility()).map(e => e.dataset.c).every(c => !['settings.secrets', 'settings.accounts', 'settings.audit-log', 'settings.servers'].includes(c))")?
+
+    b.step("No direct request of a viewer changes anything")?
+    let tried = refused_everywhere(w, vera, thread, ["threads.read", "files.read", "terminals.read", "access.read", "access.write"])?
+    if tried < 60 { fail Fault.Wrong("Only $tried addresses were tried") }
+    let after = w.documents("threads")?
+    if before != after { fail Fault.Wrong("A viewer has changed a thread") }
+    for path in ["/settings/secrets", "/settings/accounts", "/settings/audit", "/settings/audit/export", "/fleet"] { let _ = access_status(w, by_cookie(vera), .Get, path, "", 403)? }
+    // A token of a viewer that asks for more is a token of a viewer.
+    let token = access_status(w, by_cookie(vera), .Post, "/settings/devices/token", "label=More&days=5&preset=usual", 200)?
+    let from = token.find("noe_") ?? fail Fault.Wrong("There is no token in the answer")
+    let _ = access_status(w, by_token(token[from..from + 68].clone()), .Post, "/t/$thread/rename", "title=Changed", 403)?
+    let _ = access_status(w, by_token(token[from..from + 68].clone()), .Get, page, "", 200)?
+
+    b.step("A new role counts at once, also on an open page")?
+    b.open("${w.origin}$page")?
+    b.see("You are a viewer here", "#composer")?
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/people/role", "email=$VERA&workspace=first&role=collaborator", 200)?
+    b.gone("You are a viewer here")?
+    b.wait_for("the composer is open", "!document.querySelector('#composer textarea').disabled")?
+    let _ = access_status(w, by_cookie(vera), .Post, "/t/$thread/rename", "title=Tides", 204)?
+    b.see("Tides", "#head")?
+    let _ = refused_everywhere(w, vera, thread, [
+        "threads.read", "threads.write", "settings.write", "browser.use", "diagnostics.read", "terminals.read", "terminals.use", "git.write", "files.read", "files.write", "access.read", "access.write",
+    ])?
+    let _ = access_status(w, by_cookie(vera), .Get, "/settings/audit", "", 403)?
+
+    b.step("An owner of a workspace manages its secrets, and not the people")?
+    become(mut b, w, w.cookie, "/settings/people")?
+    b.choose("people.role", "owner")?
+    b.see("is an owner in Main now.")?
+    let _ = access_status(w, by_cookie(vera), .Get, "/settings/audit", "", 200)?
+    let _ = access_status(w, by_cookie(vera), .Post, "/settings/secrets/save", "name=small&value=abcd", 200)?
+    b.proves("old.access.change-role")
+    b.proves("old.access.roles")
+    b.proves("old.access.members-list")
+
+    b.step("Removing a person ends their access at once")?
+    become(mut b, w, vera, page)?
+    b.see("Tides", "#head")?
+    b.allow_status(401)
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/remove", "email=$VERA", 200)?
+    b.see("Sign in with TerraScale")?
+    let _ = access_status(w, by_cookie(vera), .Get, page, "", 401)?
+    b.proves("old.access.remove-member")
+}
+
+priv fn audit_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Who changed what, and what was refused")?
+    become(mut b, w, w.cookie, "/settings/people")?
+    b.click_for("settings.audit-log", .Page("/settings/audit"))?
+    b.wait_for("the person, the change, the thing, the result and the time", "[...document.querySelectorAll('.audit > div')].some(e => /Vera Lind renamed a thread The tide table of the harbor[^]*Done/.test(e.innerText) && e.querySelector('time').title.startsWith(new Date().getUTCFullYear()))")?
+    b.wait_for("a refusal", "[...document.querySelectorAll('.audit > div')].some(e => e.innerText.includes('Vera Lind') && e.innerText.includes('Refused: You are a viewer'))")?
+    b.look("audit")?
+    b.fill("audit.term", "journey role")?
+    b.click_for("audit.find", .Page("q=journey"))?
+    b.see("Collaborator in Main")?
+    b.gone("Vera Lind renamed")?
+    b.proves("old.audit.log")
+
+    b.step("Download the log")?
+    b.click("audit.export")?
+    let lines = access_status(w, by_cookie(w.cookie), .Get, "/settings/audit/export", "", 200)?.trim().lines()
+    if lines.len() < 60 { fail Fault.Wrong("The download has only ${lines.len()} lines") }
+    if !lines.all({ l => l.starts_with("{\"at\":\"20") && l.contains("\"person\":") && l.ends_with("}") }) { fail Fault.Wrong("The download has a line that is no JSON") }
+    b.proves("old.audit.export")
 }
