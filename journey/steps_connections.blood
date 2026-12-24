@@ -395,7 +395,14 @@ priv fn connection_turns(mut b: Browser, w: World, base: str) needs { Drive } fa
     let chat = b.call_god(w, "Finder", "Propose tools and skills on request. Find their schemas with t3_tool_search and use tool_call. Answer each note with edit_board.", "claude/${w.model(.Claude)?}")?
     let home = w.god_page("Finder")?
     for name in ["greet", "part"] {
-        write_file(mut b, home, "skills/$name/SKILL.md", "---\nname: $name\ndescription: Use this to $name.\n---\n\nSay $name.\n")?
+        // The page of an address without a file only says that there is none, so a new file begins with New.
+        let path = "skills/$name/SKILL.md"
+        b.open("$home/files")?
+        b.click_for("shelf.new", .Text("New file or folder"))?
+        b.fill("shelf.name", path)?
+        b.click_for("shelf.make-file", .Page("/edit/$path"))?
+        b.see("Added $path.")?
+        write_file(mut b, home, path, "---\nname: $name\ndescription: Use this to $name.\n---\n\nSay $name.\n")?
     }
     b.open(chat)?
     b.fill("composer.text", "This is a request for two proposals, no quest. Call list_tools_and_skills. Call propose_mcp_server with name books, why It finds books, and url https://books.example.com/mcp. Call propose_skill with folder skills/greet and why It is friendly. The files already exist. Answer this note with edit_board.")?
