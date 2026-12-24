@@ -78,6 +78,7 @@ priv fn sidebar_ground(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     list.push(old_thread("ferry", "Ferry log", "", 2 * SIDE_HOUR))
     list[list.len() - 1].host = "ho_workers"
     list.push(old_thread("loose_3", "Loose talk 3", "", 3 * SIDE_HOUR))
+    for i in 0..list.len() { if list[i].id == "th_orchard_3" { list[i].host = "ho_workers" } }
     w.write_threads(list)?
     w.start_brain()?
     b.open("${w.origin}/t")?
@@ -112,6 +113,11 @@ priv fn sidebar_menu(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.wait_for("the menu is at the bottom of the phone", "Math.abs(innerHeight - document.querySelector('#context-menu').getBoundingClientRect().bottom) < 12")?
     b.press("Escape")?
     b.size(1280, 800)?
+
+    b.right_click("side.workspace", "Main")?
+    b.see("Main", ".context-title")?
+    for words in ["Settings of the workspace", "Repositories", "Leaders"] { b.see(words, "#context-menu")? }
+    b.press("Escape")?
 
     let seen = try sidebar_menu_viewer(mut b, mut w)
     // Whatever happened, the rest belongs to the owner again.
@@ -161,5 +167,6 @@ priv fn sidebar_settle(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.see("Orchard work 1", "threads.open")?
     from_menu(mut b, w, "th_orchard_1", "thread.reopen", .Text("Open again."))?
     thread_stands(mut b, "th_orchard_1", "active")?
+    b.proves("old.threads.settle")
     b.proves("t3.threads.settle.settle")
 }

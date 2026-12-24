@@ -80,6 +80,8 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     w.write_threads([t, child, wreck])?
     let broke: Vec<brain.Item> = [brain.Item { id: "it_wreck", thread: "th_wreck", turn: "tu_wreck", n: 1, author: .Ichor, kind: .Failure, text: "The mast broke.", at: brain.now() }]
     w.write_rows(broke)?
+    let plan: Vec<brain.Item> = [brain.Item { id: "it_sail_plan", thread: "th_sail", n: 1, kind: .Tool, tool: "TodoWrite", input: r#"{"todos":[{"content":"Cut the cloth","status":"completed"},{"content":"Sew the hem","status":"in_progress"}]}"#, at: brain.now() }]
+    w.write_rows(plan)?
     // The usual name can be a wrapper that needs the real home folder.
     let python = std.sys.Fs.resolve("out/journey/tools/python3") catch { _ => fail Fault.Missing("Python is not on this machine") }
     let actions: Vec<brain.Action> = [
@@ -96,6 +98,7 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.see("Work server", "#details")?
     let wanted: [(str, str); 9] = [("changes", "Look at the changes"), ("openIn", "Browse the files"), ("environment", "connected"), ("workspace", "trees/th_sail"), ("branch", "ichor/th_sail"), ("repositories", "boatyard"), ("automations", "Look at the sail"), ("lineage", "Sail plan of the bot"), ("scripts", "Dev")]
     for (item, words) in wanted { b.see(words, "[data-detail=$item]")? }
+    b.see("1 of 2 done: Sew the hem", "[data-detail=tasks]")?
     b.gone("Memory of the model", "#details")?
     b.look("sidebar-details")?
     b.click_for("details.branch", .Text("Copied."))?
@@ -247,10 +250,11 @@ pub fn outlook_family(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.step("The family of a thread")?
     living_begin(mut b, w)?
     let model = w.model(.Claude)?
-    let own = live_thread(mut b, w, "Find the tools that you do not see with t3_tool_search of the server ichor. Call the tool delegate_task of the server ichor once, with the title \"Pick a green\", the model claude/$model and the task \"Reply with only the word moss.\". Then reply only with the word PLANNED.")?
-    b.patience_ms = 150_000
-    b.see("PLANNED", "#turns .it .md")?
+    let own = live_thread(mut b, w, "Find the tools that you do not see with t3_tool_search of the server ichor. Call the tool delegate_task of the server ichor once, with the title \"Pick a green\", the model claude/$model and the task \"Run the shell command `sleep 40` in the foreground, then reply with only the word moss.\". Then reply only with the word PLANNED.")?
     b.open("${w.origin}/t/$own?panel=details")?
+    b.patience_ms = 150_000
+    b.wait_for("while it works its state and its time stand there", "[...document.querySelectorAll('[data-detail=lineage] [data-c=\"details.thread\"]')].some(e => e.textContent.includes('Pick a green') && /^Work/.test(e.querySelector('.dot')?.title ?? '') && /agent, (now|just now|\\d+ ?(s|m))/.test(e.textContent))")?
+    b.see("PLANNED", "#turns .it .md")?
     b.wait_for("when it is done it is among the former ones", "document.querySelector('[data-c=\"details.former\"]')?.textContent === '1 former agent'")?
     b.patience_ms = 15_000
     b.click("details.former")?
@@ -370,9 +374,23 @@ pub fn outlook_pressure(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.wait_for("the sign says nothing of it", "!/Work server|2 servers/.test(document.querySelector('[data-c=\"side.strain\"]')?.innerText ?? '')")?
     b.open("${w.origin}/t")?
     b.wait_for("also after loading the page", "document.querySelector('#side-list') && !/Work server|2 servers/.test(document.querySelector('[data-c=\"side.strain\"]')?.innerText ?? '')")?
+    let calm = "!/Work server|2 servers/.test(document.querySelector('[data-c=\"side.strain\"]')?.innerText ?? '')"
+    for limit in ["0", "1"] {
+        b.open("${w.origin}/fleet/ho_workers")?
+        b.fill("host-set.cpu", limit)?
+        b.click_for("host-set.save", .Any)?
+        // The server says how busy it is every few seconds.
+        nap(12_000)
+    }
+    b.patience_ms = 60_000
+    b.wait_for("a new trouble shows although the one before was hidden", "!($calm)")?
+    strain_menu(mut b, "Hide until it is over")?
+    b.click("strain.hide")?
+    b.wait_for("hidden until it is over", calm)?
     b.open("${w.origin}/fleet/ho_workers")?
     b.fill("host-set.cpu", "0")?
     b.click_for("host-set.save", .Any)?
+    b.patience_ms = 15_000
     b.proves("t3.threads.sidebar.host-pressure")
 }
 
@@ -456,9 +474,17 @@ pub fn outlook_triage(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     shell_run(mut b, "$agent triage --help | head -3; $agent triage --agent nobody")?
     b.patience_ms = 60_000
     b.see("nobody is not installed. There is:", "#panel")?
-    shell_run(mut b, "clear; $agent triage --agent claude --model $model --data ${w.folder}/workers/data --brain ${w.origin}")?
+    let place = "${w.folder}/triage-here"
+    make_folder(place)?
+    shell_run(mut b, "clear; TMPDIR=$place $agent triage --agent claude --model $model --data ${w.folder}/workers/data --brain ${w.origin}")?
     b.patience_ms = 60_000
     b.see("The playbook and the facts are in", "#panel")?
+    let made = std.sys.Fs.list(place) ?? []
+    if made.len() != 1 { fail Fault.Wrong("There are ${made.len()} folders for one problem") }
+    for (name, words) in [("FACTS.md", "Data of the agent: ${w.folder}/workers/data"), ("PLAYBOOK.md", "Never write anything to the outside without a yes")] {
+        let text = std.sys.Fs.read_text("$place/${made[0].name}/ichor-triage/$name") ?? ""
+        if !text.contains(words) { fail Fault.Wrong("$name in the terminal does not say \"$words\"") }
+    }
     // Claude Code draws its own page in the terminal.
     b.wait_for("Claude Code runs in the terminal", "/Claude|trust|theme/i.test(document.querySelector('.term-now').innerText.replace(/The playbook[^]*?ichor-triage/, ''))")?
     let _ = b.shot("sidebar-triage-terminal")?

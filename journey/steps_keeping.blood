@@ -84,6 +84,12 @@ pub fn keeping_archive(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("archive.find", .Page("q=loose"))?
     b.see("Loose talk 3", "archive.open")?
     b.gone("Orchard work 3", "archive.open")?
+    b.fill("archive.search", "bot server")?
+    b.click_for("archive.find", .Page("q=bot"))?
+    b.gone("Orchard work 3", "#archive")?
+    b.fill("archive.search", "work server")?
+    b.click_for("archive.find", .Page("q=work"))?
+    b.see("Orchard work 3", "archive.open")?
     b.open("${w.origin}/settings/archive?q=orchard")?
     b.click_for("archive.open", .Page("/t/th_orchard_3"))?
     if !w.direct(nora, .Get, "/settings/archive")?.text.contains("Orchard work 3") { fail Fault.Wrong("Somebody else of the workspace does not find the thread in the archive") }
@@ -146,6 +152,11 @@ pub fn keeping_delete(mut b: Browser, mut w: World) needs { Drive } fails { Faul
         t.branch = "ichor/th_boat_$i"
         w.write_threads([t])?
     }
+    let guest = old_thread("boat_3", "Boat 3", "pr_boatyard", 180_000)
+    guest.host = "ho_workers"
+    guest.branch = "ichor/th_boat_1"
+    guest.folder = "th_boat_1"
+    w.write_threads([guest])?
     w.start_brain()?
     keeping_server(mut b, w)?
     for i in 1..=2 {
@@ -154,6 +165,14 @@ pub fn keeping_delete(mut b: Browser, mut w: World) needs { Drive } fails { Faul
         b.see("keel.md", "files.open")?
     }
     let trees = std.path.parent(keeping_tree(w, "th_boat_1")?) ?? ""
+    for id in ["th_boat_3", "th_boat_1"] {
+        from_menu(mut b, w, id, "thread.delete", .Text("This permanently clears"))?
+        b.gone("Delete the worktree too?", "#ask-dialog")?
+        b.click_for("delete.cancel", .Gone("This permanently clears"))?
+    }
+    from_menu(mut b, w, "th_boat_3", "thread.delete", .Text("This permanently clears"))?
+    b.click_for("delete.save", .Text("Deleted."))?
+    if !(std.sys.Fs.exists("$trees/th_boat_1/keel.md") ?? false) { fail Fault.Wrong("The worktree of Boat 1 went with a thread that only shared it") }
     from_menu(mut b, w, "th_boat_1", "thread.delete", .Text("Delete the worktree too?"))?
     b.see("trees/th_boat_1 on Work server", "#ask-dialog")?
     b.look("thread-delete-worktree")?
@@ -170,7 +189,6 @@ pub fn keeping_delete(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.see("There are changes that are not committed.")?
     if !(std.sys.Fs.exists("$trees/th_boat_2/new-boat.md") ?? false) { fail Fault.Wrong("The work in the worktree is gone") }
     b.proves("t3.threads.archive.delete-worktree")
-    b.proves("t3.threads.archive.delete")
     close_panel_if(mut b)?
 }
 
@@ -269,6 +287,13 @@ pub fn keeping_rows(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.wait_for("and back", "(document.activeElement.closest('#side, #main, #panel')?.id ?? '') === '$first'")?
     if first == second || first.is_empty() || second.is_empty() { fail Fault.Wrong("F6 went from \"$first\" to \"$second\"") }
 
+    b.open("${w.origin}/t/th_card_a?panel=details")?
+    let seen: Set<str> = Set.new()
+    for _ in 0..3 {
+        b.press("F6")?
+        let _ = seen.insert(b.read("document.activeElement.closest('#side, #main, #panel')?.id ?? ''")?)
+    }
+    for part in ["side", "main", "panel"] { if !seen.contains(part) { fail Fault.Wrong("F6 never reached $part") } }
     b.open("${w.origin}/t/th_card_a")?
     b.click_for("side.settings", .Page("/settings"))?
     b.press("Control+[")?
@@ -295,13 +320,15 @@ pub fn keeping_quiet(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     w.stop_brain()?
     let day: u64 = 86_400_000
     let list: Vec<brain.Thread> = []
-    let quiet: Vec<(str, str, str, u64)> = [("quiet_1", "Quiet plain", harbor.clone(), 8), ("quiet_2", "Quiet for six days", harbor.clone(), 6), ("quiet_4", "Quiet and never", harbor.clone(), 40), ("quiet_5", "Quiet with news", harbor.clone(), 40), ("quiet_6", "Quiet orchard", orchard.clone(), 40)]
+    let quiet: Vec<(str, str, str, u64)> = [("quiet_1", "Quiet plain", harbor.clone(), 8), ("quiet_2", "Quiet for six days", harbor.clone(), 6), ("quiet_4", "Quiet and never", harbor.clone(), 40), ("quiet_5", "Quiet with news", harbor.clone(), 40), ("quiet_6", "Quiet orchard", orchard.clone(), 40), ("quiet_7", "Quiet with a question", harbor.clone(), 40), ("quiet_8", "Quiet by choice", harbor.clone(), 6)]
     for (id, title, project, days) in quiet {
         list.push(old_thread(id, title, project, days * day))
     }
     list[2].stand.never = true
     list[3].unread = true
     w.write_threads(list)?
+    let open: Vec<brain.Ask> = [brain.Ask { id: "as_quiet", thread: "th_quiet_7", question: "Which bell?", options: ["Big", "Small"], at: brain.now() - 40 * day }]
+    w.write_rows(open)?
     w.start_brain()?
     b.open("${w.origin}/t?state=settled")?
     b.patience_ms = 70_000
@@ -309,17 +336,19 @@ pub fn keeping_quiet(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.patience_ms = 15_000
     b.open("${w.origin}/t?state=settled")?
     b.see("Quiet plain", "threads.open")?
-    for title in ["Quiet for six days", "Quiet and never", "Quiet with news", "Quiet orchard"] { b.gone(title, "threads.open")? }
+    for title in ["Quiet for six days", "Quiet and never", "Quiet with news", "Quiet orchard", "Quiet with a question", "Quiet by choice"] { b.gone(title, "threads.open")? }
 
     b.step("A thread that somebody opens again stays open")?
     from_menu(mut b, w, "th_quiet_1", "thread.reopen", .Text("Open again."))?
+    b.open("${w.origin}/t/th_quiet_8")?
+    b.click_for("thread.menu", .Text("Never settle by itself"))?
+    b.click_for("thread.never", .Sends("/stand/never"))?
     // Saving the settings looks for quiet threads at once.
     b.open("${w.origin}/settings/threads")?
     b.fill("thread-settings.days", "5")?
     b.click_for("thread-settings.save", .Text("Settings saved."))?
     thread_stands(mut b, "th_quiet_2", "settled")?
-    thread_stands(mut b, "th_quiet_1", "active")?
-    b.proves("old.threads.settle")
+    for id in ["th_quiet_1", "th_quiet_7", "th_quiet_8"] { thread_stands(mut b, id, "active")? }
 
     b.step("Never settle this thread, in the menu of its title")?
     b.open("${w.origin}/t/th_quiet_4")?
@@ -332,6 +361,7 @@ pub fn keeping_quiet(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.proves("t3.threads.settle.opt-out")
     b.click_for("quiet-project.drop", .Gone("Orchard: never"))?
     thread_stands(mut b, "th_quiet_6", "settled")?
+    for id in ["th_quiet_7", "th_quiet_8"] { thread_stands(mut b, id, "active")? }
     b.proves("t3.threads.settle.auto-days")
 }
 
