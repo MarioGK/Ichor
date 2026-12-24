@@ -46,6 +46,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.feature("Local usage")
     let usage = try ops_usage_steps(mut b, w)
     b.end_feature(move usage)
+    b.feature("Settings search and defaults")
+    let settings = try ops_settings_steps(mut b, w)
+    b.end_feature(move settings)
     b.feature("Confirmations")
     let choices = try ops_confirmations(mut b)
     b.end_feature(move choices)
@@ -59,6 +62,43 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.see("Show remaining")?
     b.click_for("usage.direction", .Text("What is left of the plans"))?
     ops_reload(mut b, mut w)?
+}
+
+priv fn ops_settings_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Find a setting by section, title and hidden words, then focus the field")?
+    b.open("${w.origin}/settings")?
+    b.click_for("settings.search", .Text("Find or open"))?
+    b.fill("palette.search", ":General")?
+    b.see("Time zone", "palette.setting")?
+    b.fill("palette.search", ":time zone")?
+    b.wait_for("title comes first", "document.querySelector('#matches .item')?.innerText.startsWith('Time zone')")?
+    b.fill("palette.search", ":fuso horário")?
+    b.pick("palette.setting", "Time zone", .Page("?setting=settings.zone"))?
+    b.wait_for("marked time zone field", "document.activeElement?.dataset.c==='settings.zone' && document.activeElement.closest('.ops-mark')")?
+    b.press("Control+k")?
+    b.fill("palette.search", "typeface")?
+    b.pick("palette.setting", "Font of the composer", .Page("/settings/reading?setting=reading.font"))?
+    b.wait_for("marked composer font", "document.activeElement?.dataset.c==='reading.font' && document.activeElement.closest('.ops-mark')")?
+    b.proves("t3.settings.search")
+    b.step("Reset one browser preference, cancel restoring the rest and then confirm it")?
+    b.fill("reading.font", "Georgia")?
+    b.press("Tab")?
+    b.choose("reading.width", "wide")?
+    b.wait_for("two changes", "document.querySelectorAll('[data-c=\"settings.reset\"]:not([hidden])').length===2")?
+    b.pick("settings.reset", "Font of the composer", .Any)?
+    if !b.value("reading.font")?.is_empty() || b.value("reading.width")? != "wide" { fail Fault.Wrong("A single reset changed the wrong field") }
+    b.click_and_answer("settings.restore", false, .Any)?
+    if b.value("reading.width")? != "wide" { fail Fault.Wrong("Cancelled reset changed the width") }
+    b.click_and_answer("settings.restore", true, .Gone("Restore defaults"))?
+    b.open("${w.origin}/settings/reading")?
+    b.wait_for("browser back to its normal layout", "!document.documentElement.dataset.chat && !document.documentElement.style.getPropertyValue('--prompt-font')")?
+    b.open("${w.origin}/settings")?
+    b.fill("settings.hour", "14")?
+    b.click_for("settings.save", .Text("Settings saved."))?
+    b.open("${w.origin}/settings")?
+    b.click_and_answer("settings.restore", true, .Text("Settings saved."))?
+    b.open("${w.origin}/settings")?
+    if b.value("settings.hour")? != "3" { fail Fault.Wrong("General settings did not return to the default hour") }
 }
 
 priv fn ops_usage_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -230,6 +270,16 @@ priv fn ops_log_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     if ok != "true" || trace.len() != 32 { fail Fault.Wrong("The API did not return the failed verification and its trace") }
     b.click_for("logs.export", .Text("operations."))?
     b.proves("old.ops.logs-api")
+    b.click_for("logs.io", .Text("Wrote"))?
+    b.wait_for("logical byte counts and operation duration", "[...document.querySelectorAll('#ops-logs details p')].some(p => /settings · POST .*sample · [1-9][0-9]*× · [0-9]+ ms · Read [0-9]+ B · Wrote [1-9][0-9]* B/.test(p.innerText))")?
+    b.proves("t3.diagnostics.app-io")
+    b.click_for("logs.folder", .Text(".jsonl"))?
+    b.click_for("logs.download", .Sends("/api/diagnostics/files/"))?
+    let file = b.read("fetch(document.querySelector('#ops-files a').href).then(r=>r.text()).then(t=>String(t.split('\\n').some(l=>l.includes(${quoted(trace)}) && l.includes('Verification failed.'))))")?
+    if file != "true" { fail Fault.Wrong("The downloaded log did not contain the failed operation and trace") }
+    b.proves("t3.diagnostics.trace-logs")
+    b.wait_for("the slowest operations sorted by duration and the busiest with their mean and peak", "(() => { const headings=[...document.querySelectorAll('#ops-logs h3')]; const slow=headings.find(h=>h.innerText.startsWith('Slowest operations')); const top=headings.find(h=>h.innerText==='Busiest operations'); const rows=h=>{const result=[]; for(let r=h.nextElementSibling;r?.tagName==='ARTICLE';r=r.nextElementSibling)result.push(r.innerText);return result};const times=rows(slow).map(s=>Number(s.match(/(\\d+) ms/)[1])); return times.length===10 && times[0]>=1000 && times.every((t,i)=>!i||times[i-1]>=t) && rows(top).length===10 && rows(top).every(s=>/×.*Average.*Maximum/s.test(s)) })()")?
+    b.proves("t3.diagnostics.trace-slow")
     b.step("Summarize real local trace files over the last half hour and limit the number of operations")?
     let cmd = std.sys.command("out/journey/bin/noe-brain")
     cmd.env = .Some(["NOE_DATA=${w.folder}/brain/data"])

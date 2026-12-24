@@ -63,6 +63,7 @@ pub fn World.saved_views(w: World, mut out: Vec<PaletteRow>, q: Req) {
 /// Everything with a name on the pages of Settings that this session may see: accounts, models, servers, secrets (only their
 /// names), tools, skills, people, routines, events and workspaces.
 pub fn World.settings_found(w: World, mut found: Vec<PaletteRow>, q: Req) {
+    w.ops_settings_found(mut found, q)
     if q.can("access.read") {
         for u in w.users.rows.values() { settings_row(mut found, u.email, "Person", "/settings/people") }
         for email in w.setting().allowed { if !w.users.rows.values().any({ u => u.email == email }) { settings_row(mut found, email, "Person", "/settings/people") } }

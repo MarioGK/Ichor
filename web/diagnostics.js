@@ -196,8 +196,15 @@ noe.onMain((root, ending) => {
         add('div', `Average ${(g.total / g.count).toFixed(1)} ms · Maximum ${g.max} ms`, row)
         add('div', `Logical input ${g.input} B · Output ${g.output} B`, row)
       }
-      const slow = spans.filter(s => s.ms >= 1000).sort((a, b) => b.ms - a.ms)
-      add('h3', `At least one second (${slow.length})`)
+      const io = add('details', '')
+      add('summary', 'Logical I/O by operation', io).dataset.c = 'logs.io'
+      for (const g of group(spans, s => `${s.host}:${s.operation}`)) {
+        const s = g.last
+        const component = s.host || (s.operation.startsWith('POST /') ? s.operation.split('/')[1] : s.operation.split('.')[0])
+        add('p', `${component} · ${s.operation} · ${g.count}× · ${g.total} ms · Read ${g.input} B · Wrote ${g.output} B`, io)
+      }
+      const slow = [...spans].sort((a, b) => b.ms - a.ms)
+      add('h3', `Slowest operations · ${slow.filter(s => s.ms >= 1000).length} at least one second`)
       for (const s of slow.slice(0, 10)) occurrence(s)
     } catch { status.textContent = 'Could not read the log. Refresh to retry.' }
   }
@@ -209,7 +216,23 @@ noe.onMain((root, ending) => {
     setTimeout(() => URL.revokeObjectURL(link.href), 60000)
     noe.say(`Exported ${spans.length} operations.`)
   }
-  ending.push(() => { delete noe.readLogs; delete noe.exportLogs })
+  noe.logFiles = async () => {
+    const files = view.querySelector('#ops-files')
+    try {
+      const response = await fetch('/api/diagnostics/files', {cache: 'no-store'})
+      if (!response.ok) throw Error()
+      const entries = await response.json()
+      files.replaceChildren()
+      add('h3', `Log files (${entries.length})`, files)
+      for (const file of entries.reverse()) {
+        const link = add('a', `${file.name} · ${file.bytes} bytes`, files)
+        link.href = `/api/diagnostics/files/${encodeURIComponent(file.name)}`
+        link.download = file.name
+        link.dataset.c = 'logs.download'
+      }
+    } catch { status.textContent = 'Could not open log files.' }
+  }
+  ending.push(() => { delete noe.readLogs; delete noe.exportLogs; delete noe.logFiles })
   noe.readLogs()
 })
 

@@ -23,6 +23,7 @@ pub fn usage_open(data: str) -> LocalUsage needs { std.sys.Fs, std.sys.Env, std.
 priv fn usage_rank(level: str) -> u64 { match level { "full" => 2, "minimal" => 1, _ => 0 } }
 
 priv fn World.usage_limit(w: World, host: str) -> wire.UsageLock {
+    if w.policy.denies("telemetry") { return wire.UsageLock { level: "off", source: w.policy.organization.clone() } }
     let policy = w.local_usage.lock
     if host.is_empty() || !policy.source.is_empty() { return policy.clone() }
     w.local_usage.machines.get_cloned(host) ?? wire.UsageLock {}
@@ -74,7 +75,7 @@ pub fn World.usage_action(mut w: World, q: Req) -> Reply needs { Change } {
     if !q.can(EVERYTHING) { return .Missing }
     let level = q.at(2)
     if level == "clear" { w.local_usage.events.clear(); w.local_usage.errors.clear(); return .Go("/settings/telemetry") }
-    if !w.local_usage.lock.source.is_empty() || (level != "off" && level != "minimal" && level != "full") { return .Missing }
+    if !w.usage_limit("").source.is_empty() || (level != "off" && level != "minimal" && level != "full") { return .Missing }
     let hosts = w.hosts.rows.keys()
     let raise = usage_rank(level) > usage_rank(w.usage_level(q.session))
     for host in hosts {
@@ -101,7 +102,7 @@ pub fn World.usage_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.card(mut h, "Local usage", "Only the owner can see these records. They stay in this Noe until restart or deletion. Operational logs and optional OpenTelemetry exports have separate controls.")
     kit.say(mut h, "hint", "Off records nothing here. Minimal (default) records actions and turn outcomes with hashed IDs. Full adds durations, model names and browser error locations. Prompts, file contents and error messages are excluded.")
     let current = w.usage_level(q.session)
-    let lock = w.local_usage.lock.source
+    let lock = w.usage_limit("").source
     kit.say(mut h, "ops-wrap", "This browser: $current")
     if !lock.is_empty() { kit.say(mut h, "hint", "Locked by $lock") }
     let lowest = usage_rank(current)

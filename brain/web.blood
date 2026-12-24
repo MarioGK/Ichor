@@ -211,6 +211,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             world.with_mutex { mut w => report = std.json.encode(w.ops_checks(q.workspace, q.asked("strict") == "true")) }
             return .Reply(http.Response.text(200, report).with_content_type("application/json").with_header("Cache-Control", "no-store"))
         }
+        if first == "api" && second == "diagnostics" && q.at(2) == "files" { return .Reply(ops_folder(config.data, q.at(3))) }
         if first == "api" && second == "diagnostics" { return .Reply(ops_api(world, q)) }
         if first == "api" && second == "releases" { return .Reply(ops_release(config)) }
         if first == "export" && second == "backup" { return .Reply(backup_export(world, config, q)) }

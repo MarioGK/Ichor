@@ -6,6 +6,7 @@ namespace brain
 
 /// One result. `url` opens a page, `command` runs a command.
 pub struct PaletteRow {
+    pub keywords: str = "",
     pub control: str,
     pub name: str,
     pub sign: str = "",
@@ -220,6 +221,10 @@ priv fn rank_found(move found: Vec<PaletteRow>, term: str, v: Visits, at: u64) -
         let score = match_score(plain_text(f.name), term)
         // The other words of a command find it too, but after everything that is called so.
         if command { score = std.num.max(score, match_score(plain_text(f.note), term) / 2) }
+        if !f.keywords.is_empty() {
+            if score >= 400 { score += 700 }
+            else if plain_text(f.keywords).contains(term) { score = std.num.max(score, 350) }
+        }
         if score <= 0 { continue }
         if !f.url.is_empty() && !command {
             score += std.num.min((heat.get_cloned(f.url) ?? 0) / 20, 190).to_i64()

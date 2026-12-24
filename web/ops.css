@@ -15,3 +15,8 @@
 .ops-bars i { flex: 1; max-width: 8px; background: var(--sky); }
 #ops-logs article { padding-block: 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; line-height: 1.6; }
 #ops-logs h3 { margin-top: 22px; }
+#ops-logs summary { padding: 14px 0; cursor: pointer; }
+#ops-logs details, #ops-files { overflow-wrap: anywhere; }
+.ops-mark { outline: 2px solid var(--sky); outline-offset: 3px; border-radius: 4px; }
+.ops-reset { justify-self: start; align-self: start; }
+.ops-reset[hidden] { display: none; }

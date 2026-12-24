@@ -296,6 +296,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /settings/backups", EVERYTHING)
         rule("GET /settings/diagnostics/**", "diagnostics.read")
         rule("GET /api/diagnostics/logs", EVERYTHING)
+        rule("GET /api/diagnostics/files/**", EVERYTHING)
         rule("GET /api/diagnostics/traces", EVERYTHING)
         rule("GET /api/releases", EVERYTHING)
         rule("GET /settings/checks", EVERYTHING)

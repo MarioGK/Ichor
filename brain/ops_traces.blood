@@ -49,6 +49,29 @@ priv fn ops_segments(dir: str) -> Vec<str> needs { std.sys.Fs } {
     files
 }
 
+@derive(std.Json)
+priv struct OpsFile { name: str, bytes: u64 }
+
+/// A view of just the rotated logs, never a path supplied by the client.
+pub fn ops_folder(data: str, name: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
+    let dir = "$data/logs"
+    let out: Vec<OpsFile> = []
+    let at = now()
+    for file in ops_segments(dir) {
+        let stamp = std.num.parse_u64(file[0..file.len() - 6]) ?? 0
+        if stamp > at || at - stamp >= OPS_KEEP { continue }
+        let size = (std.sys.Fs.stat("$dir/$file") catch { _ => continue }).len
+        if size > OPS_BLOCK { continue }
+        if file == name {
+            let text = std.sys.Fs.read_text("$dir/$file") catch { _ => return http.Response.status(404) }
+            return http.Response.text(200, text).with_header("Cache-Control", "no-store").with_header("Content-Disposition", "attachment; filename=$file")
+        }
+        out.push(OpsFile { name: file.clone(), bytes: size })
+    }
+    if !name.is_empty() { return http.Response.status(404) }
+    http.Response.text(200, std.json.encode(out)).with_content_type("application/json").with_header("Cache-Control", "no-store")
+}
+
 pub fn ops_read_traces(folder: str) -> OpsTraces needs { std.sys.Fs, std.sys.Clock } {
     let log = OpsTraces {}
     let dir = "$folder/logs"
@@ -126,7 +149,8 @@ pub fn World.ops_logs_page(_w: World) -> Page {
     h.raw("<div id=\"ops-logs\"><div class=\"ops-actions\">")
     kit.button(mut h, "logs.refresh", "Refresh", "", .Plain, .Here("noe.readLogs()"))
     kit.button(mut h, "logs.export", "Export logs", "", .Plain, .Here("noe.exportLogs()"))
-    h.raw("</div><p role=\"status\"></p><section></section></div></div></div></div>")
+    kit.button(mut h, "logs.folder", "Log files", "", .Plain, .Here("noe.logFiles()"))
+    h.raw("</div><p role=\"status\"></p><div id=\"ops-files\" class=\"ops-list\"></div><section></section></div></div></div></div>")
     Page { title: "Logs and traces", main: h.finish() }
 }
 

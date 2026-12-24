@@ -248,11 +248,11 @@ old.ops.backup	open	Backup with check	noe backup create, list, verify: a consist
 old.ops.doctor	open	Check the whole installation	noe doctor and /api/doctor check settings, storage, vault, certificates, GitHub, providers, sandboxes and more, with a hint for each; --strict and --json.
 old.ops.ledger	open	Effects with unknown result	After a crash an action with unknown result is not repeated; it is checked, or a person decides.
 old.ops.logs	open	Warnings and errors of the server	Settings, Logs lists them with details for the administrator; kept 14 days or 20 MB.
-old.ops.logs-api	open	Read logs over HTTP	GET /api/diagnostics/logs?all=true.
+old.ops.logs-api	proven	Read logs over HTTP	GET /api/diagnostics/logs?all=true.
 old.ops.mesh	dead	Several nodes share the state	Nodes copy data to each other, threads move between them and one node decides.
-old.ops.onboarding	open	List of what is left to set up	Six checks with state and a link to each place, and progress.
+old.ops.onboarding	proven	List of what is left to set up	Six checks with state and a link to each place, and progress.
 old.ops.orca-plugin	open	Page for servers and quota in Orca	A plugin for the program Orca shows load and quota and starts threads on the server with most room.
-old.ops.recoverability	open	Page with recovery checks	Tiles for database, vault, chat provider, mesh, Agent 37, GitHub and uncertain effects.
+old.ops.recoverability	proven	Page with recovery checks	Tiles for database, vault, chat provider, mesh, Agent 37, GitHub and uncertain effects.
 old.ops.restart-turns	open	Turns go on after a restart	Running turns continue after a planned or sudden restart of the server, up to 8 crashes; a tool with effects is never repeated.
 old.ops.restart-worker	open	Turns go on when a worker dies	The turn continues on another server or after the worker is back.
 old.ops.restore	open	Restore and rehearse a restore	noe restore into an empty folder in quarantine; noe drill tries it without effects.
@@ -710,11 +710,11 @@ t3.diagnostics.host-state	open	Power state of the machine	Power source, low powe
 t3.diagnostics.mobile-crash-log	open	Startup crashes of the app	Crashes at launch of the last 7 days can be read and copied for a report.
 t3.diagnostics.otlp	open	Send traces, metrics and logs elsewhere	OTLP over HTTP for traces, metrics and logs per machine, Test with result (works, timed out, unreachable, HTTP status), needs a restart; environment variables win and are shown as such; headers and protobuf by variables.
 t3.diagnostics.page	open	Diagnostics page for one machine	Settings, Maintenance, Diagnostics, for a chosen machine: processes, resources, traces, failures, logs, export. Refresh for each part; needs the right to read diagnostics.
-t3.diagnostics.process-signal	open	Stop a process from the page	Send SIGINT, or SIGKILL after a question, only to processes that the server started; says when it was already gone.
+t3.diagnostics.process-signal	proven	Stop a process from the page	Send SIGINT, or SIGKILL after a question, only to processes that the server started; says when it was already gone.
 t3.diagnostics.processes	proven	Running processes of a machine	Live tree of everything the server started: name, command, type, PID, CPU, memory, age, grouped as server, provider, terminal and others, with totals. Read when the page is open.
 t3.diagnostics.resource-history	proven	CPU and memory over time	Chart by time and process for a chosen period: average and peak CPU, CPU time, peak memory; kept in memory, sampled while the page is open.
 t3.diagnostics.resource-monitor	open	Resource monitor with disk traffic	CPU, memory, processes, bytes read and written by category (server, provider, terminal, desktop), history, own cost of the monitor, health of the collector with Retry.
-t3.diagnostics.trace-command	open	Trace summary on the command line	t3 trace summary lists the 25 busiest operations with rate, latency, interrupts and failures; --since 30m, --limit.
+t3.diagnostics.trace-command	proven	Trace summary on the command line	t3 trace summary lists the 25 busiest operations with rate, latency, interrupts and failures; --since 30m, --limit.
 t3.diagnostics.trace-failures	open	Latest and most common failures	Latest failures (20) and most common ones (10) with name, cause, count, duration, time and trace id to copy.
 t3.diagnostics.trace-logs	open	Warnings and errors of the server	Recent warnings and errors with time, level and full text; button to open the folder with logs. Trace files are rotated.
 t3.diagnostics.trace-slow	open	Slowest and busiest operations	Slowest spans, those over 1 s, and the ten most frequent names with count, average and maximum.
@@ -869,7 +869,7 @@ t3.git.push-hooks	open	Ask before running push hooks	In restricted modes the pus
 t3.history.recall	open	Recall sent prompts with the arrow keys	ArrowUp in an empty composer shows earlier prompts of the thread, ArrowDown goes forward. Editing one makes it a normal draft. Older ones load on the way.
 t3.history.recall-mentions	open	Recalled prompts keep their mentions	Thread and machine chips come back with the text.
 t3.install.add-to-path	native	Put the command on the path	About, t3 command installs, removes or adds the command to PATH.
-t3.install.mobile-qr	open	Links to the mobile app	Store links with QR codes on About and on the Welcome page.
+t3.install.mobile-qr	proven	Links to the mobile app	Store links with QR codes on About and on the Welcome page.
 t3.install.one-line	open	Install with one command	curl -fsSL .../install.sh | sh or PowerShell; channel or version by variable; also npx, Homebrew, winget, Scoop, deb, AppImage, AUR, Nix.
 t3.issue-trackers.azure-items	open	Azure DevOps work items	Read, create, edit, comment, labels, assignees, linked pull requests; reactions on comments only, no templates.
 t3.issue-trackers.forgejo-issues	open	Forgejo and Gitea issues	All features, templates included.
@@ -935,8 +935,8 @@ t3.labs.workflows	open	Switch for workflows	Default off: durable workflows from 
 t3.language.formats	open	Dates and numbers of the region	Times, numbers, plurals and lists follow language and region, also English of another region.
 t3.language.interface	open	Interface in 11 languages	English, German, Spanish, French, Japanese, Korean, Polish, Brazilian Portuguese, Russian, Swedish and Chinese, or the language of the system; changes at once, per device; missing texts show English.
 t3.language.push-language	open	Notifications in own language	Texts of toasts and notifications use the chosen language.
-t3.licenses.page	open	Open source licenses in the app	Searchable list by name, version, license and component; each opens its full notice and a link to the project.
-t3.licenses.privacy	open	Privacy policy and terms	Links under About, Legal.
+t3.licenses.page	proven	Open source licenses in the app	Searchable list by name, version, license and component; each opens its full notice and a link to the project.
+t3.licenses.privacy	proven	Privacy policy and terms	Links under About, Legal.
 t3.links.handoff-agent	open	Agent asks to move its thread	'Move this to my VPS': the agent can only ask, a card lets the person pick the machine; after the reply ends the thread moves and goes on. A message before that cancels.
 t3.links.handoff-machine	open	Move a thread to another machine	Continue on another machine moves an idle thread with conversation, unpushed commits, uncommitted edits and new files into a new worktree there; the old one becomes read-only with a link. Ignored files stay, 50 MB at most, refused when branches part or subagents run. Without a project the folder moves: 10,000 files, 50 MiB.
 t3.links.link	open	Link two installations	Link from machine A to B with address and code or, when an app has full access to both, without a code. Access level: Read only, Supervised, Auto-accept edits, Auto or Full. One way; 'Also link back' makes both. Ends after 30 days without use, can be renewed.
@@ -1470,10 +1470,10 @@ t3.service.install	open	Run in the background	t3 service install makes a user se
 t3.service.keep-awake	open	Keep the machine awake while agents work	Default on: no sleep while a turn runs or a pull request watch waits for checks; a closed lid still sleeps.
 t3.service.protect	open	Protect the server from lack of memory	t3 service protect previews and applies changes so the kernel ends agents before the server, optionally protects Tailscale and SSH, --undo. Agents run with lower priority.
 t3.service.restart	open	Restart the service	t3 service restart, says what runs before it.
-t3.service.single-owner	open	One server per data folder	A second server for the same data says so and tells how to connect to the running one or use another folder.
+t3.service.single-owner	proven	One server per data folder	A second server for the same data says so and tells how to connect to the running one or use another folder.
 t3.service.status	open	State and log of the service	t3 service status says installed, running, version and log path and names the problem and its fix: linger-disabled, user-manager-unavailable, service-stopped, restart-pending.
 t3.service.uninstall	open	Remove everything	t3 uninstall removes service, launcher and downloads, keeps the data; t3 service uninstall only the service.
-t3.settings.about	open	About page	Version, organization that manages the app, update, command line, mobile app with QR code, welcome page, privacy policy and licenses in one place.
+t3.settings.about	proven	About page	Version, organization that manages the app, update, command line, mobile app with QR code, welcome page, privacy policy and licenses in one place.
 t3.settings.base-directory	open	Folder where new projects begin	Add project starts in this folder (default home), and clones go there; option for github.com/owner/repo folders like ghq.
 t3.settings.client-sync	open	Favorites and models follow the person	Favorite and hidden models and their order are kept on the server and shared by all clients.
 t3.settings.confirm-archive	proven	Ask before archiving	Switch, default off: a second click on the inline button is needed.
@@ -1520,11 +1520,11 @@ t3.t3json.invalid	open	Warning for a broken file	A t3.json that cannot be read i
 t3.t3json.json-schema	open	Published schema for editors	A JSON schema gives completion and checks in editors.
 t3.t3json.read	open	Settings file in the repository	t3.json in the root (schema at t3.codes/schema/t3.json) holds iconPath, defaultThreadEnvMode, worktreeSubmodules, worktreeSparsePatternsPath, ignoreRepositories, worktreeLayout and up to 50 scripts. Values count after project and environment settings.
 t3.telemetry.client-errors	open	Automatic error reports	At Full only: class of the error, up to 8 file names with lines, a fingerprint and a count; never messages or content.
-t3.telemetry.level	open	Level of usage data	Off, Minimal (default) or Full, with a page that explains each. Lowering applies to all connected machines at once, raising asks. Fields that identify somebody are hashed.
-t3.telemetry.levels	open	Usage data: off, minimal, full	Three levels, for this device and connected machines, with what each sends; lowering counts at once everywhere, raising asks. DO_NOT_TRACK and variables lock it.
-t3.telemetry.locks	open	Telemetry fixed by environment or policy	DO_NOT_TRACK, T3CODE_TELEMETRY_* or a policy fix the level; Settings names what fixes it.
+t3.telemetry.level	proven	Level of usage data	Off, Minimal (default) or Full, with a page that explains each. Lowering applies to all connected machines at once, raising asks. Fields that identify somebody are hashed.
+t3.telemetry.levels	proven	Usage data: off, minimal, full	Three levels, for this device and connected machines, with what each sends; lowering counts at once everywhere, raising asks. DO_NOT_TRACK and variables lock it.
+t3.telemetry.locks	proven	Telemetry fixed by environment or policy	DO_NOT_TRACK, T3CODE_TELEMETRY_* or a policy fix the level; Settings names what fixes it.
 t3.telemetry.otlp	open	Export traces, metrics and logs	Addresses for OTLP over HTTP per machine with a Test button; the standard OTEL variables go first.
-t3.telemetry.own-id	open	Data about an install on request	Random install id in a file; copy or deletion of data by email.
+t3.telemetry.own-id	proven	Data about an install on request	Random install id in a file; copy or deletion of data by email.
 t3.terminal.add-to-chat	open	Send output to the chat	'Add to chat' puts the selection as a chip with name of the terminal and lines into the message; expired ones are named.
 t3.terminal.browser-links	open	Commands that open a browser	BROWSER is set to 't3 browser open', so gh auth login --web or vite --open open a tab of the thread. Linux; an own BROWSER is kept.
 t3.terminal.clear	open	Clear the terminal	Clears screen and history.

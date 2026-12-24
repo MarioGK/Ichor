@@ -389,6 +389,7 @@ priv fn close_terminals(mut b: Browser) needs { Drive } fails { Fault } {
     b.click_for("terminal.close-tab", .Sends("/close"))?
     b.wait_for("closed without a question", "document.querySelectorAll('.terms-tab').length === 1")?
     b.proves("t3.terminal.close-confirm")
+    b.proves("t3.settings.confirm-terminal")
 }
 
 // --- Restarts ---

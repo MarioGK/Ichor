@@ -67,3 +67,75 @@ if (document.body.dataset.noeVersion) {
   document.addEventListener('visibilitychange', checkBuild)
   addEventListener('online', checkBuild)
 }
+
+noe.onMain((root, ending) => {
+  if (!root.querySelector('.settings-nav')) return
+  const target = new URLSearchParams(location.search).get('setting')
+  if (target) requestAnimationFrame(() => {
+    const field = root.querySelector(`[data-c="${CSS.escape(target)}"]`)
+    if (!field?.isConnected) return
+    const row = field.closest('label') || field
+    row.classList.add('ops-mark')
+    row.scrollIntoView({block: 'center'})
+    field.focus({preventScroll: true})
+  })
+  // Use each form's normal saving path, including the local-only Reading page.
+  const defaults = new Map([
+    ['settings.hour', '3'], ['settings.zone', 'UTC'], ['settings.model', ''],
+    ['reading.width', ''], ['reading.font', ''], ['reading.size', ''], ['reading.announce', ''],
+    ['reading.broadcast', false], ['reading.title', false],
+    ['list-ask.delete', true], ['list-ask.unpin', false], ['list-ask.archive', false],
+    ['list-groups.tint', false], ['list-tags.on', false], ['list-tags.tags', ''],
+    ['terminal-look.size', '13'], ['terminal-look.font', ''], ['terminal-look.confirm', true], ['terminal-shell.name', '']
+  ])
+  const button = (name, label) => {
+    const el = document.createElement('button')
+    el.type = 'button'
+    el.className = 'btn ghost ops-reset'
+    el.dataset.c = name
+    el.textContent = label
+    return el
+  }
+  const all = button('settings.restore', 'Restore defaults')
+  const entries = []
+  const refresh = () => {
+    for (const item of entries) item.reset.hidden = !item.dirty()
+    all.hidden = !entries.some(item => item.dirty())
+  }
+  const restore = items => {
+    const forms = new Set()
+    for (const {field, key, value} of items) {
+      field[key] = value
+      field.dispatchEvent(new Event('input', {bubbles: true}))
+      field.dispatchEvent(new Event('change', {bubbles: true}))
+      if (field.form.id !== 'reading') forms.add(field.form)
+    }
+    refresh()
+    items[0].field.focus()
+    for (const form of forms) form.requestSubmit()
+  }
+  for (const field of root.querySelectorAll('form :is(input,select,textarea)[data-c]')) {
+    const name = field.dataset.c
+    if (!defaults.has(name) || !field.form || field.disabled) continue
+    const key = field.type === 'checkbox' ? 'checked' : 'value'
+    const value = defaults.get(name)
+    if (field.tagName === 'SELECT' && !Array.from(field.options).some(o => o.value === value)) continue
+    const row = field.closest('label') || field
+    const label = field.getAttribute('aria-label') || row.querySelector('.label')?.textContent || row.innerText.split('\n')[0] || field.name
+    const reset = button('settings.reset', 'Reset')
+    reset.setAttribute('aria-label', `Reset ${label}`)
+    const item = {field, key, value, label, reset, dirty: () => !field.disabled && field[key] !== value}
+    entries.push(item)
+    reset.onclick = () => restore([item])
+    row.after(reset)
+  }
+  if (!entries.length) return
+  all.onclick = () => {
+    const changed = entries.filter(item => item.dirty())
+    if (changed.length && confirm(`Restore defaults for these settings?\n${changed.map(item => item.label).join('\n')}`)) restore(changed)
+  }
+  entries.at(-1).field.form.after(all)
+  root.addEventListener('change', refresh)
+  ending.push(() => root.removeEventListener('change', refresh))
+  refresh()
+})
