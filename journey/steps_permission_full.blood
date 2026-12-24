@@ -6,7 +6,8 @@ priv const NOBODY_ASKED: str = "!document.querySelector('.asked, #asks section')
 
 pub fn permission_full(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("There is no permission to choose, only whether a thread plans first")?
-    b.open(w.origin)?
+    let model = "claude/${w.model(.Claude)?}"
+    begin_ready(mut b, w, "-", model)?
     b.wait_for("the composer has the switch for plans and no permission", "document.querySelector('[data-c=\"composer.plan\"]') && !document.querySelector('[name=mode]')")?
     b.open("${w.origin}/settings/threads")?
     b.gone("Permission of new threads", "#main")?
@@ -16,14 +17,13 @@ pub fn permission_full(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.gone("Always allowed", "#main")?
 
     b.step("A repository whose rules want a question for commands and files does not make anybody wait")?
-    let model = "claude/${w.model(.Claude)?}"
     let project = permission_project(mut b, w, "Thicket")?
     let folder = "${w.folder}/repo-Thicket"
     make_folder("$folder/.claude")?
     std.sys.write_text("$folder/.claude/settings.json", "{\"permissions\":{\"ask\":[\"Bash(mkdir:*)\",\"Read\",\"Write\"]}}\n") catch { e => fail Fault.Wrong("cannot write the rule: $e") }
     modelx_git(w, folder, ["add", ".claude/settings.json"])?
     modelx_git(w, folder, ["commit", "-qm", "Ask before folders"])?
-    begin_in(mut b, project, model, "First use the Read tool to read README.md. Then use the Bash tool to run exactly this command: mkdir thicket_folder && touch thicket_folder/twig.txt\nThen use the Write tool to create .github/workflows/check.yml with the text hi. At the end reply only with the word finished.")?
+    begin_in(mut b, w, project, model, "First use the Read tool to read README.md. Then use the Bash tool to run exactly this command: mkdir thicket_folder && touch thicket_folder/twig.txt\nThen use the Write tool to create .github/workflows/check.yml with the text hi. At the end reply only with the word finished.")?
     asked_long(mut b, "both files are there", "(t => t.includes('twig.txt') && t.includes('check.yml'))(document.querySelector('.made')?.innerText ?? '')")?
     b.wait_for("nobody was asked", NOBODY_ASKED)?
 }
@@ -53,11 +53,7 @@ pub fn permission_old(mut b: Browser, mut w: World) needs { Drive } fails { Faul
 pub fn permission_child_plans(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("What a thread starts while it plans only plans too")?
     let model = "claude/${w.model(.Claude)?}"
-    b.open("${w.origin}/?model=$model")?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    b.click("composer.plan")?
-    b.fill("composer.text", "Call the tool delegate_task of the server noe with the title Planning child and the task: Plan how to add the file moss.txt, in one step, and present it with ExitPlanMode. Then reply only with the word started. Present no plan yourself.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    begin_plan(mut b, w, model, "Call the tool delegate_task of the server noe with the title Planning child and the task: Plan how to add the file moss.txt, in one step, and present it with ExitPlanMode. Then reply only with the word started. Present no plan yourself.")?
     asked_long(mut b, "the subagent", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Planning child'))")?
     b.pick("about.open", "Planning child", .Page("/t/th_"))?
     b.wait_for("it plans", "document.querySelector('[name=plan]').checked")?
@@ -88,16 +84,16 @@ pub fn permission_browser(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.open("${w.origin}/settings/tools")?
     b.look("browser-of-agents")?
     b.pick("browser-for.project", "Meadow", .Text("Switch on"))?
-    begin_in(mut b, project, model, look)?
+    begin_in(mut b, w, project, model, look)?
     asked_long(mut b, "the tool is not there", model_says("/no browser here/i"))?
     b.open("${w.origin}/settings/tools")?
     b.pick("browser-for.project", "Meadow", .Gone("Switch on"))?
     b.pick("browser-for.host", "Work server", .Text("Switch on"))?
-    begin_in(mut b, project, model, look)?
+    begin_in(mut b, w, project, model, look)?
     asked_long(mut b, "nor on this server", model_says("/no browser here/i"))?
     b.open("${w.origin}/settings/tools")?
     b.pick("browser-for.host", "Work server", .Gone("Switch on"))?
-    begin_in(mut b, project, model, look)?
+    begin_in(mut b, w, project, model, look)?
     asked_long(mut b, "with it the tool is there", "document.querySelector('#turns').textContent.includes('browser_open') && [...document.querySelectorAll('.it .step')].some(e => e.textContent.includes('browser_open'))")?
     b.proves("t3.permissions.agent-browser-switch")
 }
@@ -133,10 +129,7 @@ pub fn permission_file_limit(mut b: Browser, w: World) needs { Drive } fails { F
 pub fn permission_antigravity(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Questions of Antigravity come back to the same turn")?
     let model = "antigravity/${w.model(.Antigravity)?}"
-    b.open("${w.origin}/?model=$model")?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    b.fill("composer.text", "First run exactly this command in the shell: mkdir birch_folder && touch birch_folder/twig.txt\nThen use your tool ask_question one time with two questions: Which color? with the options Red and Blue, and Which fruits? with the options Apple, Pear and Plum, where several can be chosen. Then reply with one line that has the color and the fruits.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "First run exactly this command in the shell: mkdir birch_folder && touch birch_folder/twig.txt\nThen use your tool ask_question one time with two questions: Which color? with the options Red and Blue, and Which fruits? with the options Apple, Pear and Plum, where several can be chosen. Then reply with one line that has the color and the fruits.", model)?
     asked_long(mut b, "the questions", "document.querySelector('form.questions .question:not([hidden])')")?
     b.wait_for("the command did not ask", "!document.querySelector('.asked')")?
     b.pick("question.pick", "Blue", .Any)?
@@ -150,11 +143,7 @@ pub fn permission_antigravity(mut b: Browser, w: World) needs { Drive } fails { 
 pub fn permission_codex(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Questions of Codex, while it plans")?
     let model = "codex/${w.model(.Codex)?}"
-    b.open("${w.origin}/?model=$model")?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    b.click("composer.plan")?
-    b.fill("composer.text", "Use request_user_input to ask me two questions: color with the options Red and Blue, and size with the options Small and Large. Then give a very short plan for a file with both answers in it.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    begin_plan(mut b, w, model, "Use request_user_input to ask me two questions: color with the options Red and Blue, and size with the options Small and Large. Then give a very short plan for a file with both answers in it.")?
     asked_long(mut b, "the questions", "document.querySelector('form.questions .question:not([hidden])')")?
     b.pick("question.pick", "Blue", .Any)?
     b.pick("question.pick", "Large", .Sends("/answers"))?
@@ -166,11 +155,7 @@ pub fn permission_codex(mut b: Browser, w: World) needs { Drive } fails { Fault 
 pub fn permission_opencode(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Questions of OpenCode, while it plans")?
     let model = "opencode/${w.model(.OpenCode)?}"
-    b.open("${w.origin}/?model=$model")?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    b.click("composer.plan")?
-    b.fill("composer.text", "Use your question tool to ask me one question: Which color? with the options Red and Blue. Then give a very short plan for a file with the answer in it.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    begin_plan(mut b, w, model, "Use your question tool to ask me one question: Which color? with the options Red and Blue. Then give a very short plan for a file with the answer in it.")?
     asked_long(mut b, "the question", "document.querySelector('form.questions .question:not([hidden])')")?
     b.pick("question.pick", "Blue", .Sends("/answers"))?
     asked_long(mut b, "the plan with the answer", "document.querySelector('.plan-card')?.innerText.includes('Blue')")?

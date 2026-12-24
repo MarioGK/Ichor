@@ -19,8 +19,7 @@ pub fn permission_pasted(mut b: Browser, w: World) needs { Drive } fails { Fault
     let first = like_a_key("first of the journey")
     let second = like_a_key("second of the journey")
     let third = like_a_key("third of the journey")
-    b.open("${w.origin}/?model=$model")?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    begin_ready(mut b, w, "-", model)?
     paste_words(mut b, "LIGHT_KEY=$first\n$second\n$third\nVITE_PUBLIC=$first")?
     b.see("There are 3 keys in your text.", "#composer")?
     b.wait_for("only the public line still has its value", "${message_has("LIGHT_KEY=[LIGHT_KEY]")} && ${message_has("VITE_PUBLIC=$first")} && document.querySelector('#composer [name=text]').value.split('ghp_').length === 2")?
@@ -65,7 +64,7 @@ pub fn permission_pasted(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.wait_for("the message has its name", message_has("[MOON_KEY]"))?
     b.proves("t3.secrets.slash-secret")
     b.fill("composer.text", "Use the Bash tool to run exactly this command: printenv TIDE_KEY MOON_KEY | wc -c\nThen reply only with the number that it printed. The names [TIDE_KEY] and [MOON_KEY] are environment variables.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     // 40 and 15 letters, and two ends of lines.
     asked_long(mut b, "the turn has both values", model_says("/\\b57\\b/"))?
     let places = w.places_with("another-value-9")?

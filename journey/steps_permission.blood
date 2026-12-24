@@ -107,12 +107,26 @@ priv fn asked_long(mut b: Browser, what: str, condition: str) needs { Drive } fa
 
 /// A new thread of a person with the cheap model of Claude.
 priv fn begin(mut b: Browser, w: World, text: str) needs { Drive } fails { Fault } {
-    let model = "claude/${w.model(.Claude)?}"
-    b.open("${w.origin}/?model=$model")?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    b.fill("composer.text", text)?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", text, "claude/${w.model(.Claude)?}")?
 }
+
+/// A thread that has said one word, for steps that need the message field before the work begins.
+priv fn begin_ready(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
+    let _ = b.start_thread(w, project, "Reply only with the word ready. Use no tools.", model)?
+    asked_long(mut b, "the thread is ready", "document.querySelector('#turns .it .md') && !document.querySelector('[data-c=\"thread.stop\"]')")?
+}
+
+/// Such a thread that plans from now on, with its first message.
+priv fn begin_plan(mut b: Browser, w: World, model: str, text: str) needs { Drive } fails { Fault } {
+    begin_ready(mut b, w, "-", model)?
+    b.wait_for("a thread does not begin with a plan", "!document.querySelector('[name=plan]').checked")?
+    b.click_for("composer.plan", .Sends("/mode"))?
+    b.fill("composer.text", text)?
+    b.click_for("composer.send", .Sends("/say"))?
+}
+
+/// The id in the address of a project.
+priv fn project_id(address: str) -> str { address.split("/p/")[1].split("?")[0].clone() }
 
 /// Takes the focus out of a field, so that keys belong to the page.
 priv fn no_focus(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("no field has the focus", "(document.activeElement.blur(), true)")? }
@@ -180,12 +194,7 @@ priv fn model_says(pattern: str) -> str { "[...document.querySelectorAll('.it')]
 priv fn permission_plans(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A thread plans and changes nothing")?
     let model = "claude/${w.model(.Claude)?}"
-    b.open("${w.origin}/?model=$model")?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    b.wait_for("a new thread does not begin with a plan", "!document.querySelector('[name=plan]').checked")?
-    b.click("composer.plan")?
-    b.fill("composer.text", "Plan how to add the file leaf.txt with the text hi to this empty folder. Look at nothing first. The plan has the heading Add a leaf and two short steps. Present it with ExitPlanMode.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    begin_plan(mut b, w, model, "Plan how to add the file leaf.txt with the text hi to this empty folder. Look at nothing first. The plan has the heading Add a leaf and two short steps. Present it with ExitPlanMode.")?
     asked_long(mut b, "the plan", "document.querySelector('.plan-card h3')?.innerText.includes('leaf')")?
     b.gone("Stop", "#head")?
     b.look("plan")?
@@ -212,7 +221,7 @@ priv fn permission_plans(mut b: Browser, w: World) needs { Drive } fails { Fault
 
     b.step("Let it begin")?
     b.click_for("plan.build", .Sends("/build"))?
-    b.wait_for("the thread does not plan any more", "document.querySelectorAll('#turns .turn').length === 2")?
+    b.wait_for("the thread does not plan any more", "document.querySelectorAll('#turns .turn').length === 3 && !document.querySelector('[name=plan]').checked")?
     asked_long(mut b, "the file is there", "document.querySelector('.made')?.innerText.includes('leaf.txt')")?
     let here = b.where()?
     b.open("$here?panel=files&mode=view&path=notes/leaf-plan.md")?
@@ -221,13 +230,7 @@ priv fn permission_plans(mut b: Browser, w: World) needs { Drive } fails { Fault
     close_panel(mut b)?
 
     b.step("A long plan is folded, and a new thread carries it out")?
-    b.open(w.origin)?
-    b.open("${w.origin}/?model=$model")?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    b.wait_for("a new thread does not begin with a plan", "!document.querySelector('[name=plan]').checked")?
-    b.click("composer.plan")?
-    b.fill("composer.text", "Present a plan with ExitPlanMode. Look at nothing first. Its heading is Count far. It is a numbered list of exactly 24 short steps, one line for each: Write the number 1, Write the number 2, and so on until Write the number 24.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    begin_plan(mut b, w, model, "Present a plan with ExitPlanMode. Look at nothing first. Its heading is Count far. It is a numbered list of exactly 24 short steps, one line for each: Write the number 1, Write the number 2, and so on until Write the number 24.")?
     asked_long(mut b, "the plan", "document.querySelector('.plan-card h3')?.innerText.includes('Count far')")?
     b.wait_for("only its first lines", "document.querySelector('.plan-first').innerText.includes('number 5') && !document.querySelector('.plan-card').innerText.includes('number 20')")?
     b.gone("Stop", "#head")?
@@ -265,10 +268,9 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     let model = "claude/${w.model(.Claude)?}"
     let project = permission_project(mut b, w, "Orchard")?
     let order = "Begin your answer with exactly this sentence, before you use any tool: The first half is ready. Then use the Bash tool to run exactly this command: sleep 3; echo halfway\nAfter it ran, reply only with the word finished."
-    b.open(project)?
-    b.choose("composer.model", model)?
+    begin_ready(mut b, w, project_id(project), model)?
     b.fill("composer.text", "$order My address is anna@example.com and the server is 10.20.30.40.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     let thread = b.where()?
     asked_long(mut b, "the start is heard", heard("Working"))?
     b.wait_for("the title has no status", "document.title === document.querySelector('#head h1').innerText + ' · Noe'")?
@@ -400,11 +402,8 @@ priv fn permission_values(mut b: Browser, w: World) needs { Drive } fails { Faul
 }
 
 /// A message in a new thread of a project.
-priv fn begin_in(mut b: Browser, project: str, model: str, text: str) needs { Drive } fails { Fault } {
-    b.open(project)?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    b.fill("composer.text", text)?
-    b.click_for("composer.send", .Page("/t/th_"))?
+priv fn begin_in(mut b: Browser, w: World, project: str, model: str, text: str) needs { Drive } fails { Fault } {
+    let _ = b.start_thread(w, project_id(project), text, model)?
 }
 
 priv fn permission_team(mut b: Browser, w: World) needs { Drive } fails { Fault } {

@@ -80,7 +80,7 @@ pub fn permission_waits(mut b: Browser, w: World) needs { Drive } fails { Fault 
     let news = watch_outside(w, "thread.needs_input")?
     let model = "claude/${w.model(.Claude)?}"
     let project = permission_project(mut b, w, "Hedge")?
-    begin_in(mut b, project, model, "Call AskUserQuestion exactly once with one question: header Height, question Which height?, options Low and High. Then reply only with the chosen option.")?
+    begin_in(mut b, w, project, model, "Call AskUserQuestion exactly once with one question: header Height, question Which height?, options Low and High. Then reply only with the chosen option.")?
     asked_long(mut b, "the question", "document.querySelector('form.questions')")?
     let thread_id = b.read("location.pathname.split('/')[2]")?
     outside_change(w, news, "thread.needs_input", thread_id, "kind", "user_input")?
@@ -110,17 +110,12 @@ pub fn permission_routine_plans(mut b: Browser, w: World) needs { Drive } fails 
     b.click_for("routines.run", .Page("/t/th_"))?
     asked_long(mut b, "the plan", "document.querySelector('.plan-card h3')?.innerText.includes('week')")?
     b.wait_for("the thread plans", "document.querySelector('[name=plan]').checked")?
-    b.open(w.origin)?
-    b.wait_for("a thread of a person does not begin with a plan", "!document.querySelector('[name=plan]').checked")?
 }
 
 pub fn permission_steps_list(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The steps of a model are one line that opens")?
     let model = "antigravity/${w.model(.Antigravity)?}"
-    b.open("${w.origin}/?model=$model")?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    b.fill("composer.text", "First write exactly these three steps with your tool update_steps, with the first one in progress: Create plum.txt, Create pear.txt, Create fig.txt. Then do them one after the other with the text hi in each file, and call update_steps after each file. Then say done.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "First write exactly these three steps with your tool update_steps, with the first one in progress: Create plum.txt, Create pear.txt, Create fig.txt. Then do them one after the other with the text hi in each file, and call update_steps after each file. Then say done.", model)?
     asked_long(mut b, "how many are done, and the current one", "/^0\\/3\\s+Create plum.txt/.test(document.querySelector('.steps-list summary')?.innerText.trim() ?? '')")?
     b.click_for("steps.open", .Text("Create fig.txt"))?
     asked_long(mut b, "it goes on while it is open", "document.querySelector('.steps-list')?.open && document.querySelectorAll('.steps-all .done').length > 0")?
