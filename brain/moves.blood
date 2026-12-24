@@ -255,7 +255,11 @@ pub fn World.push_move(mut w: World, id: str) needs { Change } {
         return
     }
     let at = now()
-    if w.move_asks.get_cloned(id) is .Some(until) { if at < until { return } }
+    if w.move_asks.get_cloned(id) is .Some(until) { if at < until {
+        // An order is out. When its server goes away meanwhile, the page says so.
+        let _ = w.move_reaches(m, if m.step == .Packing { m.from } else { m.to })
+        return
+    } }
     match m.step {
         .Pending => if t.turn.is_empty() || t.state == .Queued {
             w.step_move(id, .Packing)
