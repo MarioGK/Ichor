@@ -243,6 +243,7 @@ pub struct Thread {
 /// A message that waits until the running turn ends.
 @derive(std.Json, std.Eq)
 pub struct Waiting {
+    pub board_note: str = "",
     pub tool_session: str = "",
     /// Delivery choices that apply to this message only, even if its place changes.
     pub output_schema: str = "",
@@ -316,6 +317,7 @@ pub enum Author { Person, Model, Bot, Noe }
 @derive(std.Json, store.Doc)
 @store.Doc(name: "items")
 pub struct Item {
+    pub board_note: str = "",
     /// Retained only for steering that can return to the queue.
     pub tool_session: str = "",
     pub id: str,

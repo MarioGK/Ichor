@@ -10,6 +10,7 @@ pub struct World {
     pub hosts: store.Table<Host>,
     pub projects: store.Table<Project>,
     pub bots: store.Table<Bot>,
+    pub board: store.Table<BoardEntry>,
     pub agents: store.Table<Agent>,
     pub threads: store.Table<Thread>,
     pub turns: store.Table<Turn>,
@@ -321,7 +322,7 @@ pub fn collections() -> Vec<str> {
 pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbError } {
     let w = World {
         users: store.Table.load()?, sessions: store.Table.load()?, hosts: store.Table.load()?, projects: store.Table.load()?,
-        bots: store.Table.load()?, agents: store.Table.load()?, threads: store.Table.load()?, turns: store.Table.load()?,
+        bots: store.Table.load()?, board: store.Table.load()?, agents: store.Table.load()?, threads: store.Table.load()?, turns: store.Table.load()?,
         items: store.Table.load()?, files: store.Table.load()?, asks: store.Table.load()?, secrets: store.Table.load()?,
         routines: store.Table.load()?, missions: store.Table.load()?, tasks: store.Table.load()?,
         flows: store.Table.load()?, flow_runs: store.Table.load()?, flow_stores: store.Table.load()?, flow_signals: store.Table.load()?,

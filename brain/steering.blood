@@ -41,7 +41,7 @@ pub fn World.follow_missed(mut w: World, turn: str, result: wire.Outcome) needs 
     for id in w.by_thread.get_cloned(t.id) ?? [] {
         let .Some(i) = w.items.rows.get_cloned(id) else { continue }
         if i.turn != turn || !is_missed(i) { continue }
-        let waiting = Waiting { id: new_id("wa"), author: i.author, from: i.from.clone(), text: i.text.clone(), files: i.files.clone(), tool_session: i.tool_session.clone() }
+        let waiting = Waiting { id: new_id("wa"), board_note: i.board_note.clone(), author: i.author, from: i.from.clone(), text: i.text.clone(), files: i.files.clone(), tool_session: i.tool_session.clone() }
         if i.from.starts_with("ro_") {
             let _ = w.routines.edit(i.from, { mut r =>
                 for run in mut r.runs { if run.turn == turn && run.steered == i.id { run.turn = ""; run.steered = ""; run.waiting = waiting.id.clone() } }

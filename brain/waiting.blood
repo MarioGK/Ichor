@@ -41,7 +41,7 @@ pub fn World.start_waiting(mut w: World, thread: str, q: Waiting) needs { Change
         }
     }
     if q.fresh_memory { w.fresh_memory(thread, q.from.starts_with("ro_")) }
-    w.start_turn(thread, q.author, q.from, q.text, q.files, .Some(q.tool_session.clone()))
+    w.start_turn(thread, q.author, q.from, q.text, q.files, .Some(q.tool_session.clone()), q.board_note)
     w.schedule_started(thread, q)
 }
 
@@ -321,6 +321,7 @@ pub fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
 /// After a message went into the queue: hands it to the running turn when Enter means that. `other` turns it around.
 pub fn World.steer_if_wanted(mut w: World, thread: str, other: bool) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    if w.at_board(t) { return }
     if w.setting_in(t.workspace).enter_steers == other { return }
     if t.turn.is_empty() || t.queue.is_empty() { return }
     let last = t.queue[t.queue.len() - 1].clone()
