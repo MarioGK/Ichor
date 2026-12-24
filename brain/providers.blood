@@ -264,7 +264,7 @@ priv fn World.provider_setup(w: World, mut h: http.HtmlBuf, x: Host, s: Provider
         if !o.path.is_empty() && !pool_provider(s.provider).is_empty() { kit.button(mut h, "provider.repair", "Repair", "tool", .Plain, .Sure { url: "$url/repair", question: "Install a fresh copy of ${s.provider.title()} for Ichor on ${x.name}? Sign-ins and history stay in place." }) }
         if o.managed { kit.button(mut h, "provider.uninstall", "Remove the program", "trash", .Plain, .Sure { url: "$url/uninstall", question: "Remove ${w.provider_title(s.provider)} from ${x.name}? Its sign-in and its conversations stay." }) }
         kit.end(mut h)
-        if old && o.updates { kit.say(mut h, "muted small", "Turns that run now keep the version that they have.") }
+        if old && o.updates { kit.say(mut h, "muted small", if s.provider == .OpenCode && !w.pref(.Host(x.id.clone()), "programs.opencode-url").is_empty() { "The OpenCode service on this server starts again with the new version, unless a turn runs. Then restart it yourself." } else { "Turns that run now keep the version that they have." }) }
     }
     kit.end(mut h)
 }

@@ -112,6 +112,8 @@ pub fn walls_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
         let said = b.read("fetch(${quoted(path)}, { method: 'POST', body: new URLSearchParams($form) }).then(async r => r.status + ' ' + await r.text())")?
         if !said.contains(wanted) { fail Fault.Wrong("$path takes the server of Acme for Zoo: $said") }
     }
+    let started = b.read("fetch('/api/start_thread', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'Walls', server: '$foreign' }) }).then(async r => r.status + ' ' + await r.text())")?
+    if !started.contains("There is no server") && !started.contains("You cannot choose a work server") { fail Fault.Wrong("A new thread of Zoo can start on the server of Acme: $started") }
     let list = w.direct(by_cookie(w.cookie), .Post, "/fleet/$foreign/workspaces", "workspace=nowhere")?
     if list.status != 404 { fail Fault.Wrong("A server can be limited to a workspace that does not exist: ${list.status}") }
 
@@ -131,7 +133,7 @@ pub fn walls_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("move.save", .Sends("/move/start"))?
     b.patience_ms = 90_000
     b.see("to Acme gods", "#turns .note")?
-    let folder = walls_inside(w, boxes, "gods", "ichor", "cat /data/agent/data/bots/*/repo/files/tide.txt")?
+    let folder = walls_inside(w, boxes, "gods", "ichor", "cat /data/home/.local/share/ichor-agent/data/bots/*/repo/files/tide.txt")?
     if !folder.contains("anchor") { fail Fault.Wrong("The file of the God did not come along: $folder") }
     b.fill("composer.text", "Which tide word is in files/tide.txt? Read the file and answer with that one word.")?
     b.click_for("composer.send", .Sends("/say"))?

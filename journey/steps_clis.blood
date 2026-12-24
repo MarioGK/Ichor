@@ -10,6 +10,7 @@ pub fn clis_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
         b.open("${w.origin}/settings/providers")?
         cli_old(mut b)?
         cli_update(mut b, w)?
+        cli_service(mut b, w)?
         cli_alone(mut b, mut w)?
         ops_update_all(mut b, mut w)?
         b.step("Claude answers after installation")?
@@ -21,6 +22,7 @@ pub fn clis_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     cli_old(mut b)?
     cli_install(mut b, w)?
     cli_update(mut b, w)?
+    cli_service(mut b, w)?
     cli_alone(mut b, mut w)?
     cli_first(mut b, mut w)?
     ops_update_all(mut b, mut w)?
@@ -187,6 +189,45 @@ priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/providers/updates")?
     b.click_for("updates.back", .Page("/settings/providers"))?
     b.proves("t3.providers.update-all")
+}
+
+/// The service of OpenCode on the worker runs in the old version, and turns would use it.
+priv fn cli_service(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("An update of OpenCode also renews its service on the server")?
+    let port = free_port()?
+    let home = "${w.folder}/workers"
+    let program = "$home/data/tools/bin/opencode"
+    cli_run("ln -sfn '$home/data/tools/opencode/2.6.5/opencode' '$program'; '$program' service set port $port; '$program' service start", "the old OpenCode service does not start", bare_env(home))?
+    let done = try cli_service_steps(mut b, w, port.to_u64())
+    cli_run("'$program' service stop", "the OpenCode service does not stop", bare_env(home))?
+    done?
+}
+
+priv fn cli_service_steps(mut b: Browser, w: World, port: u64) needs { Drive } fails { Fault } {
+    let before = cli_listener(port)?
+    if !before.contains("/2.6.5/") { fail Fault.Wrong("The service does not run in the old version: $before") }
+    provider_open(mut b, w, "Work server", "OpenCode")?
+    b.fill("opencode.url", "http://127.0.0.1:$port")?
+    b.click_for("opencode.save", .Text("Saved."))?
+    provider_wait(mut b, "the button for the service", "document.querySelector('[data-c=\"provider.restart\"]')", 60)?
+    provider_wait(mut b, "the words about the service", "document.querySelector('#provider').innerText.includes('The OpenCode service on this server starts again with the new version')", 60)?
+    b.click_for("provider.update", .Sends("/update"))?
+    provider_wait(mut b, "OpenCode in its new version", "document.querySelector('#provider').innerText.includes('This is the newest version.')", 400)?
+    let after = cli_listener(port)?
+    if after.contains("/2.6.5/") || !after.starts_with("${w.folder}/workers/data/tools/opencode/") { fail Fault.Wrong("The service still runs in the old version: $after") }
+    b.look("provider-service-updated")?
+    b.fill("opencode.url", "")?
+    b.click_for("opencode.save", .Text("Saved."))?
+    b.gone("Turns use the server at", "#provider")?
+    b.proves("t3.providers.opencode-external")
+}
+
+/// The program that listens at a port.
+priv fn cli_listener(port: u64) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command("bash")
+    c.args = ["-c", "readlink -f /proc/$$(ss -ltnpH 'sport = :$port' | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)/exe"]
+    let out = std.sys.run_bytes(c, 100_000) catch { e => fail Fault.Wrong("ss cannot be started: $e") }
+    (std.bytes.to_str(out.stdout) ?? "").trim().clone()
 }
 
 /// The new version has no place, so the update fails, says why and can be tried again.

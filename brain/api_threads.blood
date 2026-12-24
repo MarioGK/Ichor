@@ -204,7 +204,7 @@ priv fn World.api_start_thread(mut w: World, q: Req, args: str, way: str) -> Res
     if !a.server.trim().is_empty() {
         if !q.can("servers.manage") || !w.app_is_full(q.session) { return .Err("You cannot choose a work server.") }
         if !n.bot.is_empty() { return .Err("The workspace God already has a server.") }
-        n.host = w.server_named(a.server)?
+        n.host = w.server_named(q.workspace, a.server)?
         if w.projects.find(n.project) is .Some(p) && !p.folder.is_empty() && p.host != n.host { return .Err("The repository folder is on a different server.") }
     }
     if !a.model.trim().is_empty() {

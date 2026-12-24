@@ -10,8 +10,7 @@ mkdir -p "$home/update" "$data/home" "$data/ichor" /dev/shm/ichor
 cp /secrets/bots-token /dev/shm/ichor/token
 chown -R ichor:ichor /dev/shm/ichor "$home/update"
 chmod 700 /dev/shm/ichor
-mkdir -p "$data/agent"
-chown ichor:ichor "$data" "$data/home" "$data/ichor" "$data/agent"
+chown ichor:ichor "$data" "$data/home" "$data/ichor"
 export HOME=$data/home ICHOR_UPDATE_FILE=$home/update/version
 # Keys of providers, for example of the gateway for Claude Code.
 if [ -r /secrets/env ]; then set -a; . /secrets/env; set +a; fi
@@ -19,16 +18,18 @@ if [ -r /secrets/env ]; then set -a; . /secrets/env; set +a; fi
 pid=''
 trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid"; exit 0' TERM INT
 if [ ! -d /releases ]; then
-    export ICHOR_AGENT_HOME=$data/agent ICHOR_SERVICE=none ICHOR_CADDY=/usr/local/bin/caddy
+    # The usual place, so that the page of the server can control it.
+    place=$HOME/.local/share/ichor-agent
+    export ICHOR_CADDY=/usr/local/bin/caddy
     unset ICHOR_UPDATE_FILE
     as=(setpriv --reuid=ichor --regid=ichor --init-groups)
     cd "$data/home"
-    until [ -s "$ICHOR_AGENT_HOME/current" ] && cmp -s /dev/shm/ichor/token "$ICHOR_AGENT_HOME/token"; do
+    until [ -s "$place/current" ] && cmp -s /dev/shm/ichor/token "$place/token"; do
         say "installs the agent of $ICHOR_BRAIN"
         curl -fsS --max-time 60 "$ICHOR_BRAIN/web/agent.sh" -o /dev/shm/ichor/agent.sh && chown ichor:ichor /dev/shm/ichor/agent.sh \
-            && "${as[@]}" bash /dev/shm/ichor/agent.sh --brain "$ICHOR_BRAIN" --token-file /dev/shm/ichor/token || sleep 10
+            && ICHOR_SERVICE=none "${as[@]}" bash /dev/shm/ichor/agent.sh --brain "$ICHOR_BRAIN" --token-file /dev/shm/ichor/token || sleep 10
     done
-    "${as[@]}" bash "$ICHOR_AGENT_HOME/service" --keep &
+    ICHOR_SERVICE=keep "${as[@]}" bash "$place/service" --keep &
     pid=$!
     wait "$pid"
     exit 0

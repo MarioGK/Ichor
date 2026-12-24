@@ -189,9 +189,23 @@ pub fn set_up(crew: Crew, id: str, what: str, binary: str = "") -> str needs { O
         }
         _ => fail Refused { text: "This server does not know what to do." }
     }
+    if id == "opencode" && (what == "update" || what == "repair" || what == "profile-update") { renew_service(crew) }
     look_again(crew, id)
     if what == "profile-update" { return check_account_program(crew.setup, id, binary)? }
     ""
+}
+
+/// The service of OpenCode on this server goes on in its old version after an update, so it starts again. Not while a turn
+/// runs, because it could be in the middle of an answer: then a person can do it on the page.
+priv fn renew_service(crew: Crew) needs { std.sys.Process, std.sys.Fs } {
+    let at = opencode_place(crew.programs.with({ mut p => p.choices.clone() })).0
+    if at.is_empty() || !crew.turns.names().is_empty() { return }
+    let program = cli(crew.setup.env, "opencode")
+    let runs = (run_tool(crew.setup, [program.clone(), "service", "status"], "") ?? "").trim().clone()
+    // Another server at that address is not the one of this program.
+    if runs != at.replace("//localhost:", "//127.0.0.1:") { return }
+    crew.note_busy("opencode", "Restarting")
+    let _ = run_tool(crew.setup, [program, "service", "restart"], "") ?? ""
 }
 
 /// Asks the providers again after a change.
