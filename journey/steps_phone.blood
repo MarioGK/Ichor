@@ -124,8 +124,20 @@ priv fn phone_welcome_steps(mut b: Browser, w: World) needs { Drive } fails { Fa
         b.click_for("welcome.start", .Page("/"))?
     }
     b.proves("t3.onboarding.welcome")
+}
+
+priv fn phone_workspace(mut b: Browser, mut w: World) -> str needs { Drive } fails { Fault } {
+    b.step("Start a workspace chat from the phone menu")?
+    b.size(390, 844)?
+    b.open("${w.origin}/")?
+    b.click_for("side.new-workspace", .Page("/settings/workspaces?new=1"))?
+    b.fill("workspace-new.name", "Harbour")?
+    b.click_for("workspace-new.save", .Page("/t/th_"))?
+    let first_thread = b.read("location.pathname")?
 
     b.step("Set up the missing provider from the chat banner")?
+    b.size(1280, 800)?
+    // A newly created workspace does not share server sign-ins yet, so OpenCode is unsigned here on every machine.
     let unconf_id = b.read("""
         (async () => {
             const r = await fetch('/api/threads', {
@@ -143,17 +155,8 @@ priv fn phone_welcome_steps(mut b: Browser, w: World) needs { Drive } fails { Fa
     b.wait_for("opencode details open on welcome", "document.querySelector('details[data-agent=\"opencode\"]')?.open === true")?
     b.proves("t3.onboarding.banner-setup")
 
-}
-
-priv fn phone_workspace(mut b: Browser, mut w: World) -> str needs { Drive } fails { Fault } {
-    b.step("Start a workspace chat from the phone menu")?
-    b.size(390, 844)?
-    b.open("${w.origin}/")?
-    b.click_for("side.new-workspace", .Page("/settings/workspaces?new=1"))?
-    b.fill("workspace-new.name", "Harbour")?
-    b.click_for("workspace-new.save", .Page("/t/th_"))?
-    let first_thread = b.read("location.pathname")?
-    b.size(1280, 800)?
+    b.open("${w.origin}/settings/accounts")?
+    b.click_for("accounts.own", .Text("Do not use them"))?
     b.open("${w.origin}/settings/servers")?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     let model = phone_pick_model(w)

@@ -199,7 +199,7 @@ priv fn answer_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("old.notify.live-title")
 
     b.step("What somebody opened is no longer new")?
-    b.pick("activity.open", "Which lamp is out?", .Page("/t/th_"))?
+    b.pick("activity.open", "Call the tool ask_user", .Page("/t/th_"))?
     b.wait_for("reading a question leaves it on the badge", "document.title.startsWith('(1) ')")?
     b.fill("asks.text", "The north lamp. Reply only with OK.")?
     b.click_for("asks.send", .Sends("/answer"))?
@@ -219,5 +219,5 @@ priv fn answer_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.choose("notify.question", "off")?
     b.open("${w.origin}/activity")?
     wait_long(mut b, "the workspace question", "[...document.querySelectorAll('.activity-text')].some(e => e.innerText.includes('Which beacon?'))")?
-    b.pick("activity.open", "Which beacon?", .Page(keeper))?
+    b.pick("activity.open", "Keeper", .Page(keeper))?
 }
