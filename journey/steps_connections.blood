@@ -422,28 +422,38 @@ priv fn connection_turns(mut b: Browser, w: World, base: str) needs { Drive } fa
     b.step("Ask again, take the server and refuse the skill")?
     b.open(chat)?
     queue_quiet(mut b)?
-    b.fill("composer.text", "Make two proposals, no quest. Call propose_mcp_server with name maps, why It finds places, url $base/key/mcp and headers [\"X-Api-Key: $${MAPS_KEY}\"]. Call propose_skill with the existing folder skills/part and why It says goodbye. Call ask_secret with name MAPS_KEY and reason For maps. Answer this note with edit_board.")?
+    b.fill("composer.text", "Make two proposals, no quest. Call propose_mcp_server with name maps, why It finds places, url $base/key/mcp and headers [\"X-Api-Key: $${MAPS_KEY}\"]. Call propose_skill with the existing folder skills/part and why It says goodbye. Answer this note with edit_board.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("May I add the MCP server maps", "#asks")?
     b.see("May I add the skill part", "#asks")?
     let talk = b.where()?
-    b.see("MAPS_KEY", "#asks")?
-    b.choose("asks.scope", "Everybody")?
+    b.wait_for("the proposal itself asks privately for the server key", "(e=>e?.type==='password' && e.closest('section').innerText.includes('May I add the MCP server maps') && e.closest('section').innerText.includes('Only the MCP server maps can use MAPS_KEY') && !e.form.querySelector('[name=bot]'))(document.querySelector('#asks [data-c=\"asks.secret\"]'))")?
     b.fill("asks.secret", MCP_KEY)?
-    b.click_for("asks.save", .Text("MAPS_KEY is set,"))?
+    b.click_for("asks.save", .Gone("Only the MCP server maps can use MAPS_KEY"))?
+    b.see("May I add the MCP server maps", "#asks")?
     b.open("${w.origin}/settings/tools")?
     b.pick("connections.open", "maps", .Page("/settings/tools/co_"))?
+    let server = b.read("location.pathname.split('/').pop()")?
     b.click_for("connection.accept", .Gone("proposes it"))?
     b.see("Adds two whole numbers", "#connection")?
     b.open(talk)?
+    b.see("A person added the MCP server maps that you proposed.", "#turns")?
     queue_quiet(mut b)?
+    let scoped = false
+    for row in w.documents("secrets")? {
+        let s = std.json.decode<brain.Secret>(row) ?? continue
+        if s.name != "MAPS_KEY" { continue }
+        if s.bot != server || !s.uses.is_empty() { fail Fault.Wrong("A proposal key was shared with a turn or another server.") }
+        scoped = true
+    }
+    if !scoped { fail Fault.Wrong("The server has no private key.") }
     b.wait_for("no key in the conversation", "!document.documentElement.outerHTML.includes('$MCP_KEY')")?
     if !w.places_with(MCP_KEY)?.is_empty() { fail Fault.Wrong("The MCP key reached a stored record or log.") }
     let seen = move_shell(w, "${w.folder}/bots", """
         python3 -I - <<'PY'
         import pathlib
         sessions = [p.read_bytes() for p in pathlib.Path('.claude/projects').rglob('*.jsonl')]
-        assert any(b'MAPS_KEY is set,' in s and b'propose_mcp_server' in s for s in sessions)
+        assert any(b'A person added the MCP server maps that you proposed.' in s and b'propose_mcp_server' in s and b'MAPS_KEY' in s for s in sessions)
         print('leaked' if any(b'$MCP_KEY' in s for s in sessions) else 'private')
         PY
         """)?

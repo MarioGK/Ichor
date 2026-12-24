@@ -128,6 +128,7 @@ priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) need
     if a.kind == "link" { w.link_card(mut h, a) } else if a.secret.is_empty() {
         kit.say(mut h, "plain", a.question)
         w.proposal_link(mut h, a.id)
+        if w.proposal_key(a.id) is .Some(key) { w.ask_value(mut h, a, key.1, .Some(key.0)) }
         if !a.options.is_empty() {
             kit.div(mut h, "line")
             for i in 0..a.options.len() {
@@ -138,23 +139,34 @@ priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) need
         answer_form(mut h, "/asks/${a.id}/answer", "text", "text", "asks.text", "Your answer", "asks.send", "Answer")
     } else {
         kit.say(mut h, "plain", a.question)
+        w.ask_value(mut h, a, a.secret, .None)
+    }
+    kit.close(mut h, "section")
+}
+
+priv fn World.ask_value(w: World, mut h: http.HtmlBuf, a: Ask, name: str, server: Option<Connection>) {
+    if server is .Some(c) {
+        kit.say(mut h, "muted small", "Only the MCP server ${c.name} can use $name. Saving it leaves the proposal open.")
+    } else {
         let owner = match w.threads.find(a.thread) { .Some(t) => t.bot.clone(), .None => "" }
         let shared = if w.bots.has(owner) { "" } else { " Every conversation may use it." }
         kit.say(mut h, "muted small", "Saved as ${a.secret}. The model sees the name, never the value.$shared")
-        kit.open(mut h, "form", [("class", "stack"), ("data-on:submit__prevent", "@post('/asks/${a.id}/secret', {contentType: 'form'}); evt.target.querySelector('[name=value]').value = ''")])
-        kit.div(mut h, "line")
-        kit.open(mut h, "input", [("type", "password"), ("name", "value"), ("data-c", "asks.secret"), ("aria-label", "Value of ${a.secret}"), ("placeholder", "Value of ${a.secret}"), ("autocomplete", "off"), ("required", ""), ("class", "grow")])
-        if w.threads.find(a.thread) is .Some(t) {
-            if w.bots.find(t.bot) is .Some(b) {
-                select(mut h, "asks.scope", "bot", "Who may use it", [(b.id.clone(), "Only ${b.name}"), ("", "Everybody")], b.id)
-            }
-        }
-        kit.button(mut h, "asks.save", "Save", "key", .Main, .Submit)
-        kit.end(mut h)
-        kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("ask-${a.id}"))], "")
-        kit.close(mut h, "form")
     }
-    kit.close(mut h, "section")
+    kit.open(mut h, "form", [("class", "stack"), ("data-on:submit__prevent", "@post('/asks/${a.id}/secret', {contentType: 'form'}); evt.target.querySelector('[name=value]').value = ''")])
+    kit.div(mut h, "line")
+    kit.open(mut h, "input", [("type", "password"), ("name", "value"), ("data-c", "asks.secret"), ("aria-label", "Value of $name"), ("placeholder", "Value of $name"), ("autocomplete", "off"), ("required", ""), ("class", "grow")])
+    if server is .Some(c) {
+        hidden(mut h, "revision", c.revision)
+        hidden(mut h, "name", name)
+    } else if w.threads.find(a.thread) is .Some(t) {
+        if w.bots.find(t.bot) is .Some(b) {
+            select(mut h, "asks.scope", "bot", "Who may use it", [(b.id.clone(), "Only ${b.name}"), ("", "Everybody")], b.id)
+        }
+    }
+    kit.button(mut h, "asks.save", "Save", "key", .Main, .Submit)
+    kit.end(mut h)
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("ask-${a.id}"))], "")
+    kit.close(mut h, "form")
 }
 
 priv fn answer_form(mut h: http.HtmlBuf, url: str, name: str, kind: str, control: str, label: str, send: str, send_label: str) {
@@ -228,9 +240,18 @@ pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.answer_ask(a, q.user, text)
         }
         "secret" => {
-            if a.secret.is_empty() || !a.found.is_empty() { return .Missing }
+            if !a.found.is_empty() { return .Missing }
             let problem = value_problem(q)
             if !problem.is_empty() { return .Wrong { form: "ask-$id", message: problem } }
+            if a.secret.is_empty() {
+                let .Some(key) = w.proposal_key(a.id) else { return .Missing }
+                let c = key.0
+                if c.workspace != q.workspace || c.revision != q.field("revision") || key.1 != q.field("name") { return .Missing }
+                w.keep_secret(key.1, c.id, "For the MCP server ${c.name}", q.field("value"), q.field("sealed"), c.workspace)
+                w.touch_asks(a.thread)
+                w.touch_connection(c.id)
+                return .Done
+            }
             let bot = q.field("bot")
             if !bot.is_empty() && !w.fits(q, bot, "") { return .Wrong { form: "ask-$id", message: "There is no God like that." } }
             w.keep_secret(a.secret, bot, short(a.question, 120), q.field("value"), q.field("sealed"), q.workspace)

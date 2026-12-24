@@ -889,7 +889,7 @@ priv const PROPOSAL_NO: str = "No, thanks"
 pub struct ListToolsAndSkills {}
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "propose_mcp_server", about: "Proposes an MCP server for the whole workspace. A person sees a question and decides. Give either url or command. Never write a token or password: write $${NAME} in its place, and ask for the value with ask_secret.")
+@kit.Args(tool: "propose_mcp_server", about: "Proposes an MCP server for the whole workspace. A person sees a question and decides. Give either url or command. Write $${NAME} instead of a token or password. The proposal asks privately for missing values; do not ask separately.")
 pub struct ProposeServer {
     @kit.Args(about: "Short name in small letters, such as github", required: true) pub name: str = "",
     @kit.Args(about: "What it is good for, in one or two sentences for the person", required: true) pub why: str = "",
@@ -959,7 +959,7 @@ priv fn World.propose_connection(mut w: World, by: Caller, a: ProposeServer) -> 
     d.env = read_pairs(std.text.join(a.env, "\n"), "=")?
     let vault: Vec<ConnectionVault> = []
     clean_draft(mut d, mut vault)?
-    if !vault.is_empty() { return .Err("Do not write the value of ${vault[0].name}. Write $${${vault[0].name}} in its place, and ask the person for it with ask_secret.") }
+    if !vault.is_empty() { return .Err("Do not write the value of ${vault[0].name}. Write $${${vault[0].name}} in its place. The proposal asks the person privately.") }
     if w.connection_named(by.thread.workspace, d.name) is .Some(c) { return .Err(if c.proposed.is_empty() { "There is already a server with the name ${d.name}." } else { "${d.name} is already proposed. Wait for the answer." }) }
     let id = new_id("co")
     let place = if d.kind == .Address { "at ${d.url}" } else { "that runs `${d.command} ${short(std.text.join(d.args, " "), 400)}` on the work servers" }
@@ -996,6 +996,25 @@ pub fn World.close_proposal(mut w: World, ask: str, yes: bool, what: str) needs 
     w.show_asking(a.thread)
     w.touch_asks(a.thread)
     w.say(a.thread, .Ichor, "", if yes { "A person added $what that you proposed." } else { "A person does not want $what that you proposed." }, [])
+}
+
+/// Only the server may use a value entered on its proposal. Ask for one missing reference at a time.
+pub fn World.proposal_key(w: World, ask: str) -> Option<(Connection, str)> {
+    for c in w.connections.rows.values() {
+        if c.ask != ask || c.proposed.is_empty() { continue }
+        let texts: Vec<str> = [c.url.clone()]
+        for p in c.headers { texts.push(p.value.clone()) }
+        for p in c.env { texts.push(p.value.clone()) }
+        for text in texts {
+            let .Ok(names) = secret_refs(text) else { continue }
+            for name in names {
+                if text.contains("$${$name}") || text.contains("$${env:$name}") {
+                    if w.fill("$${$name}", Thread { id: "", workspace: c.workspace.clone() }, c.id).is_err() { return .Some((c.clone(), name.clone())) }
+                }
+            }
+        }
+    }
+    .None
 }
 
 /// Where a person can look at a proposal before they answer, for the card of the question.
