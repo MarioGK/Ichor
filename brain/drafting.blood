@@ -107,6 +107,7 @@ pub fn World.promote_aside(mut w: World, thread: str, user: str, id: str) needs 
 /// for each finished turn, and none when nobody looks.
 pub fn World.ask_next(mut w: World, q: Req) -> Reply needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(q.field("thread")) else { return .Missing }
+    if t.workspace != q.workspace || w.pref(.Workspace(t.workspace.clone()), "texts.next") == "off" { return .Done }
     if !t.turn.is_empty() || !t.queue.is_empty() || w.is_room(t.id) || w.pref(.Person(q.user.clone()), "composer.suggest") == "off" { return .Done }
     let .Some(turn) = w.finished_turn(t) else { return .Done }
     let part = "next:${t.id}:$turn"
@@ -140,7 +141,7 @@ pub fn World.draw_next(w: World, thread: str) -> http.SafeHtml {
     let turn = ""
     let text = ""
     if w.threads.rows.get_cloned(thread) is .Some(t) {
-        if w.finished_turn(t) is .Some(x) && t.turn.is_empty() {
+        if w.finished_turn(t) is .Some(x) && t.turn.is_empty() && w.pref(.Workspace(t.workspace.clone()), "texts.next") != "off" {
             turn = x.clone()
             if w.seen.get_view("next:$thread:$x") is .Some(a) { if a.error.is_empty() { text = written_title(a.text) } }
         }

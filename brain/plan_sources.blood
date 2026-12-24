@@ -1,0 +1,138 @@
+/// Plan reports from an address added under Usage. Use only the key entered for that address.
+namespace brain
+
+fn source_label(kind: str) -> str {
+    match kind {
+        "hub" => "CLIProxyAPI"
+        "glm" => "GLM Coding Plan"
+        "go" => "OpenCode Go"
+        "console" => "OpenCode Console"
+        "cursor" => "Grok Build"
+        "claude" => "Claude plan"
+        _ => "Limits as JSON"
+    }
+}
+
+fn source_kind(label: str) -> str {
+    for kind in ["hub", "glm", "go", "console", "cursor", "claude"] { if source_label(kind) == label { return kind.clone() } }
+    "http"
+}
+
+fn source_url(kind: str, base: str) -> str {
+    match kind {
+        "glm" => "$base/api/monitor/usage/quota/limit"
+        "go" => "https://opencode.ai/zen/go/v1/usage"
+        "console" => "$base/api/experimental/usage/limits"
+        "cursor" => "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
+        "claude" => "https://api.anthropic.com/api/oauth/usage"
+        _ => base.clone()
+    }
+}
+
+priv fn source_number(v: std.json.Value, name: str) -> u64 {
+    let n = v.get(name) ?? .Null
+    (n.as_u64() ?? (std.num.parse_u64(n.as_str() ?? "") ?? 0))
+}
+
+priv fn source_time(v: std.json.Value, name: str) -> u64 {
+    let ms = source_number(v, name)
+    if ms > 0 { ms / 1000 } else { limit_moment(limit_text(v, name)) }
+}
+
+priv fn source_percent(n: f64) -> u64 { std.f64.round(std.num.clamp(n, 0.0, 100.0)).to_u64() }
+
+fn grok_windows(v: std.json.Value) -> Vec<wire.Quota> {
+    let out: Vec<wire.Quota> = []
+    let start = source_time(v, "billingCycleStart")
+    let until = source_time(v, "billingCycleEnd")
+    let period = if start > 0 && until > start { until - start } else { 0 }
+    let plan = v.get("planUsage") ?? .Null
+    for (id, name) in [("autoPercentUsed", "Monthly Auto"), ("apiPercentUsed", "Monthly API"), ("totalPercentUsed", "Monthly total")] {
+        if (plan.get(id) ?? .Null).as_f64() is .Some(n) { out.push(wire.Quota { provider: .Other { id: "cursor" }, name: name.clone(), used: source_percent(n), until, period }) }
+    }
+    out
+}
+
+priv fn budget_window(b: std.json.Value, label: str, spent: f64) -> wire.Quota {
+    let limit = (b.get("limit") ?? .Null).as_f64() ?? 0.0
+    let used = if limit <= 0.0 { 100 } else { source_percent(spent * 100.0 / limit) }
+    wire.Quota { provider: .OpenCode, name: short(label, 80), used, until: source_time(b, "resetsAt"), plan: "Console" }
+}
+
+fn opencode_windows(v: std.json.Value) -> Vec<wire.Quota> {
+    let out: Vec<wire.Quota> = []
+    let data = v.get("data") ?? .Null
+    let usage = v.get("usage") ?? (data.get("go") ?? .Null)
+    let windows: Vec<(str, str, u64)> = [("rolling", "5 hours", 18_000), ("weekly", "7 days", 604_800), ("monthly", "Monthly", 2_592_000)]
+    for (key, label, period) in windows {
+        let window = usage.get(key) ?? .Null
+        let n = (window.get("percent") ?? .Null).as_f64() ?? continue
+        out.push(wire.Quota { provider: .OpenCode, name: label.clone(), used: source_percent(n), until: source_time(window, "resetsAt"), period, plan: "Go" })
+    }
+    let budgets = data.get("budgets") ?? .Null
+    for i in 0..std.num.min(budgets.len(), 24) {
+        let b = budgets.at(i) ?? .Null
+        if !(b.get("limit") ?? .Null).is_number() { continue }
+        let spent = (b.get("spent") ?? .Null).as_f64() ?? continue
+        let label = if ((b.get("shared") ?? .Null).as_bool() ?? false) || limit_text(b, "scope") == "combined" { "Shared budget" } else { "Individual budget" }
+        let models = b.get("models") ?? .Null
+        if limit_text(b, "per") == "model" && models.len() > 0 {
+            for j in 0..std.num.min(models.len(), 24) {
+                let m = models.at(j) ?? .Null
+                out.push(budget_window(b, "$label, ${limit_text(m, "name")}", (m.get("spent") ?? .Null).as_f64() ?? spent))
+            }
+        } else { out.push(budget_window(b, label, spent)) }
+    }
+    out
+}
+
+fn read_plan_source(a: LimitAddress, v: std.json.Value) -> Result<Vec<AddressAccount>, str> {
+    if a.kind == "claude" {
+        let p = std.json.decode<wire.Plans>(v.encode()) catch { _ => return .Err("Claude returned no plan.") }
+        if p.quotas.is_empty() && p.credits.is_empty() { return .Err("Claude returned no plan.") }
+        return .Ok([AddressAccount { id: "plan", provider: "claude", name: a.name.clone(), limits: bounded_quotas(p.quotas), credits: bounded_credits(p.credits) }])
+    }
+    let windows = if a.kind == "cursor" { grok_windows(v) } else { opencode_windows(v) }
+    if windows.is_empty() { return .Err("${source_label(a.kind)} reported no limits. Check the account and its plan.") }
+    .Ok([AddressAccount { id: "plan", provider: windows[0].provider.name(), name: a.name.clone(), limits: bounded_quotas(windows) }])
+}
+
+/// A saved reset is tied to this grant and the balance that the person saw. A stale page cannot spend a second reset.
+fn reset_version(c: wire.Credit) -> str { sha256(std.json.encode(c)) }
+
+fn World.use_saved_reset(mut w: World, q: Req) -> Reply needs { Change } {
+    let of = Whose.Workspace(q.workspace.clone())
+    for source in w.limit_sources(q.workspace) {
+        if source.id != q.asked("source") || !source.closed.is_empty() { continue }
+        for c in source.credits {
+            if c.kind != "reset" || reset_version(c) != q.asked("version") || c.count == 0 || (c.until != 0 && c.until <= now() / 1000) { continue }
+            let part = "limits-reset:${source.id}"
+            if w.seen.get_view(part) is .Some(a) { if a.at == 0 { return .Say("This reset is being used already.") } }
+            let owner = if c.id.is_empty() { source.id.clone() } else { c.provider.name() }
+            let pref = "limits.claim.${sha256("$owner:${reset_version(c)}")}"
+            let key = w.pref_or(of, pref, random_hex(16))
+            let host = source.host.clone()
+            let what = wire.Question.Reset { provider: c.provider.clone(), credit: c.id.clone(), key: key.clone() }
+            if c.provider == .Claude {
+                let hosts = w.text_hosts("")
+                if hosts.is_empty() { return .Say("No server is connected right now.") }
+                host = hosts[0].id.clone()
+                let found = false
+                for address in w.limit_addresses(q.workspace) {
+                    if address.kind != "claude" || source.id != "address:${address.id}:plan" { continue }
+                    let .Some(secret) = w.address_key(address.id) else { return .Say("Add the key of this plan first.") }
+                    what = .Compose { kind: "claude-claim", url: address.org.clone(), key: w.values.get_cloned(secret.id) ?? "", model: c.id.clone(), prompt: key.clone() }
+                    found = true
+                }
+                if !found { return .Missing }
+            } else if c.provider != .Codex || !w.may_use_servers(q.workspace) { return .Missing }
+            if host.is_empty() || !w.online(host) { return .Say("This server is not connected right now.") }
+            w.set_pref(of, pref, key)
+            w.seen.insert(part.clone(), Answer {})
+            w.look(host, .Packs, what, part)
+            w.touch("limits:${q.workspace}")
+            return .Done
+        }
+    }
+    .Say("That reset is no longer available. Refresh the limits.")
+}

@@ -96,7 +96,7 @@ priv fn World.usage_sums(w: World, q: Req, v: UsageView) -> UsageSums needs { st
         }
     })
     // Work outside of Noe belongs to the servers, and with them to the first workspace.
-    if v.all || q.workspace.is_empty() {
+    if q.workspace.is_empty() || (v.all && w.may_enter(q.user, "")) {
         for r in w.outside_rows() {
             // A day of a conversation counts at its last word, so that the last 24 hours are right too.
             let at_ms = if v.days == 1 { r.last } else { r.day }
@@ -317,7 +317,7 @@ priv fn share_bars(mut h: http.HtmlBuf, title: str, map: Map<str, CostSum>, cost
     rows.sort_by({ a, b => if by_cost && a.1.micros != b.1.micros { newer_first(a.1.micros, b.1.micros) } else { newer_first(a.1.tokens(), b.1.tokens()) } })
     let whole = std.num.max(1, if by_cost { all.micros } else { all.tokens() })
     kit.card(mut h, title, "")
-    if models && rows.len() > 5 { kit.open(mut h, "input", [("type", "search"), ("data-c", "usage.find"), ("data-bind:usage-find", ""), ("aria-label", "Search models"), ("placeholder", "Search models"), ("autocomplete", "off")]) }
+    if models { kit.open(mut h, "input", [("type", "search"), ("data-c", "usage.find"), ("data-bind:usage-find", ""), ("aria-label", "Search models"), ("placeholder", "Search models"), ("autocomplete", "off")]) }
     for r in rows {
         let share = (if by_cost { r.1.micros } else { r.1.tokens() }) * 1000 / whole
         kit.open(mut h, "div", [("class", "cost-bar"), ("data-find", std.text.lower(r.0)), if models { ("data-show", "el.dataset.find.includes(($$usageFind || '').trim().toLowerCase())") } else { ("data-row", "") }])

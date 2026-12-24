@@ -122,8 +122,20 @@ priv fn limits_at(mut b: Browser, mut w: World, mut place: Program, port: u16, f
     b.patience_ms = usual
     one?
     b.proves("t3.usage.limits-pooled")
-    hub_steps(mut b, w)?
-    credit_steps(mut b, w)?
+    b.end_feature(.Ok(()))
+    b.feature("Limits of a hub")
+    let hub = try hub_steps(mut b, w)
+    b.end_feature(move hub)
+    b.feature("Saved resets")
+    let credits = try credit_steps(mut b, w)
+    b.end_feature(move credits)
+    b.feature("Limits of other providers")
+    b.step("OpenCode Go, Console budgets, Grok Build and Muse report their windows")?
+    b.open("${w.origin}/settings/usage?view=limits")?
+    for (provider, label) in [("opencode", "Go"), ("opencode", "budget"), ("cursor", "Monthly Auto"), ("cursor", "Monthly API"), ("muse", "Session"), ("muse", "7 days")] {
+        if b.read("String(document.querySelector('#limits [data-provider=$provider]')?.innerText.includes('$label'))")? != "true" { fail Fault.Missing("The test workspace has no $provider plan with $label usage.") }
+    }
+    b.proves("t3.usage.opencode-grok-limits")
 }
 
 /// A CLIProxyAPI of somebody, with its own management key. It has no accounts here, because no step may sign one in.
@@ -156,8 +168,15 @@ priv fn hub_added(mut b: Browser, w: World, mut hub: Program, port: u16) needs {
     b.click_for("address.edit", .Text("Change Team hub"))?
     b.fill("address.value", "journey-hub-manage")?
     b.click_for("address.save", .Sends("/settings/usage/address"))?
-    limits_wait(mut b, "0 accounts, asked")?
+    limits_wait(mut b, "accounts, asked")?
+    let empty = b.sees("0 accounts, asked")?
+    if !empty {
+        for name in ["codex", "claude", "cursor"] { b.wait_for("the hub has windows for $name", "document.querySelector('#limits [data-provider=$name] .limit-window')")? }
+    }
     b.click_and_answer("address.remove", true, .Gone("Team hub"))?
+    b.step("A hub with Codex, Claude and Grok accounts")?
+    if empty { fail Fault.Missing("The temporary CLIProxyAPI has no authorized accounts. Adding real accounts would require signing in.") }
+    b.proves("t3.usage.cliproxy-hub")
 }
 
 /// Plans with saved resets and extra use. No step uses a reset: it would cost the owner one.
@@ -170,9 +189,13 @@ priv fn credit_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.patience_ms = 60_000
     let there = try b.wait_for("the plan of Codex", "document.querySelector('#limits [data-provider=codex] .badge.idle')")
     b.patience_ms = usual
-    there?
+    if there.is_err() { fail Fault.Missing("Codex did not report a subscription plan.") }
     if b.read("String(!!document.querySelector('[data-c=\"limits.reset\"]') && !!document.querySelector('.limit-credit'))")? != "true" { fail Fault.Missing("This account of Codex has no saved reset") }
+    if b.read("String([...document.querySelectorAll('.limit-credit')].some(e=>e.innerText.includes('Plan renewal')) && [...document.querySelectorAll('.limit-credit')].some(e=>e.innerText.includes('extra use')))")? != "true" { fail Fault.Missing("The test plan has no extra usage or renewal date.") }
     b.proves("old.limits.credits")
+    b.step("Confirm a banked reset")?
+    b.click_and_answer("limits.reset", false, .Any)?
+    fail Fault.Missing("No disposable reset credit. A confirmed redemption would spend the owner's allowance.")
 }
 
 /// The second model, the notices at the composer, and a turn that waits. The address counts for Claude, so Noe holds the

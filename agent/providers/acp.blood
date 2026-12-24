@@ -409,6 +409,7 @@ fn Live.acp_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
         if !field(v, "id").is_null() { if (job.turn.mode == .Full || edits) && method == "session/request_permission" { l.send(acp_reply(v, true)) } else { let _ = l.agy_request(job, v) } }
         // Loading a session tells everything again that the thread has already.
         else if method == "session/update" && l.ready { l.acp_update(field(v, "params.update")) }
+        else if method == "usage/changed" && job.turn.provider.name() == "muse" { l.end.windows = muse_windows(field(v, "params")) }
         return
     }
     let id = count(v, "id")

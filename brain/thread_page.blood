@@ -93,7 +93,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         if w.threads.find(thread) is .Some(t) { pick = ModelPick { key: model_key(t.provider, t.model), effort: t.effort.clone(), options: w.thread_options(t) } }
         if !prefill_model.is_empty() { pick = ModelPick { key: prefill_model.clone() } }
         if w.threads.find(thread) is .Some(t) { if w.selected_profile(t) is .Some(a) { pick.key = "${t.provider.name()}@${a.id}/${t.model}" } }
-        w.draw_picker(mut h, q.user, workspace, pick, thread, match w.threads.find(thread) { .Some(t) => t.project.clone(), .None => project.clone() })
+        w.draw_picker(mut h, q, workspace, pick, thread, match w.threads.find(thread) { .Some(t) => t.project.clone(), .None => project.clone() })
         w.mode_menu(mut h, workspace, project, thread)
     }
     if thread.is_empty() && !room {

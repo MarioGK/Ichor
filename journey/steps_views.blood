@@ -95,7 +95,7 @@ priv fn views_model_in_composer(mut b: Browser, w: World) -> str needs { Drive }
     if candidates.is_empty() { return "" }
     for _ in 0..30 {
         for c in candidates {
-            let has = decoded<bool>(b.ask("[...document.querySelectorAll('[data-c=\"composer.model\"] option')].some(o => o.value === ${quoted(c)})")?)?
+            let has = decoded<bool>(b.ask("[...document.querySelectorAll('[data-c=\"picker.row\"]')].some(o => o.value === ${quoted(c)})")?)?
             if has { return c.clone() }
         }
         std.sys.Clock.sleep(std.time.millis(500))

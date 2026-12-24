@@ -608,7 +608,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     tools_follow(mut b, "Change the fruit")?
     b.see("KIWI", "#turns .it .md")?
     if model.starts_with("antigravity/") {
-        b.wait_for("the low-effort model is selected and has no other level", "document.querySelector('[data-c=\"composer.model\"]').value==='$model' && !document.querySelector('[data-c=\"composer.effort\"] option[value=low]')")?
+        b.wait_for("the low-effort model is selected and has no other level", "document.querySelector('[data-c=\"composer.model\"]').value==='$model' && !document.querySelector('#effort-picker [data-c=\"picker.effort\"][value=low]')")?
     } else { b.wait_for("it has the effort", "document.querySelector('[data-c=\"composer.effort\"]').value === 'low'")? }
     b.click_for("thread.parent", .Page(parent.clone()))?
     queue_send(mut b, "Do exactly this. Call the tool delegate_task once, with the title \"Eat the fruit\", folder shared, the model $model, wait 45 and the task \"Run the shell command: echo PEEL > fruit.txt. Then reply only with the word EATEN.\" Then run the shell command: cat fruit.txt. Then reply only with REST= and what cat printed, without a space.")?

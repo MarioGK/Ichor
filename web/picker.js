@@ -79,7 +79,7 @@
   let closed = []
   function limits() {
     const place = document.getElementById('composer-notes'), all = [...document.querySelectorAll('.limit-choice')]
-    const now = field('model').value, own = all.find(n => n.dataset.side === `second:${now}`) ?? all.find(n => n.dataset.side === chosen()?.dataset.side)
+    const now = field('model').value, own = all.find(n => n.dataset.side === `second:${now}`) ?? all.find(n => n.dataset.side === chosen()?.dataset.side.replace(/@[^/]+\//, '/'))
     for (const note of all) {
       if (place && note.parentElement !== place) place.append(note)
       note.hidden = note !== own || closed.includes(note.dataset.side)
@@ -291,6 +291,7 @@
         const on = !box().dataset.bars
         fetch('/settings/models/bars?of=' + (on ? 'bars' : 'word'), { method: 'POST' })
         box().dataset.bars = on ? '1' : ''
+        document.documentElement.dataset.effort = on ? 'bars' : ''
         show()
       }
     }
@@ -358,27 +359,11 @@
     document.getElementById('composer-notes').insertAdjacentHTML('beforeend', await answer.text())
   }
 
-  // The predicted next message stands in the empty field.
-  let usual
-  function next() {
-    const area = document.querySelector('#composer [name=text]'), said = document.getElementById('next-prompt')?.dataset.next
-    if (!area) return
-    usual ??= area.placeholder
-    const text = said ? `${said}  (Tab)` : usual
-    if (area.placeholder !== text) area.placeholder = text
-  }
-  document.addEventListener('keydown', e => {
-    const area = document.querySelector('#composer [name=text]'), said = document.getElementById('next-prompt')
-    if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || !said || !area || area.value || (e.target !== area && !area.contains(e.target))) return
-    e.preventDefault()
-    e.stopImmediatePropagation()
-    area.setRangeText(said.dataset.next, 0, 0, 'end')
-    if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true }))
-  }, true)
-  new MutationObserver(next).observe(document.body, { childList: true, subtree: true })
-  addEventListener('noe-page', () => { usual = undefined; next() })
-  next()
-
   addEventListener('noe-page', begin)
+  addEventListener('noe-look', () => {
+    if (!box()) return
+    box().dataset.bars = document.documentElement.dataset.effort === 'bars' ? '1' : ''
+    show()
+  })
   begin()
 })()

@@ -751,13 +751,13 @@ priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.open("${w.origin}/")?
     b.choose("composer.model", model)?
     b.choose("composer.effort", "High")?
-    b.wait_for("a word usually", "!document.querySelector('[data-c=\"composer.effort\"]').style.backgroundImage")?
+    b.wait_for("a word usually", "document.querySelector('[data-c=\"composer.effort\"]').innerText.includes('High')")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.effort", "As bars")?
     b.open("${w.origin}/")?
     b.choose("composer.model", model)?
     b.choose("composer.effort", "High")?
-    b.wait_for("as many bars as the effort has steps", "(m => m.style.backgroundImage.split('%3Crect').length - 1 === m.options.length - 1 && m.dataset.drawn.startsWith(m.selectedIndex + '/') && getComputedStyle(m).color === 'rgba(0, 0, 0, 0)')(document.querySelector('[data-c=\"composer.effort\"]'))")?
+    b.wait_for("as many bars as the effort has steps", "(m => m.querySelectorAll('rect').length === [...document.querySelectorAll('#effort-picker [data-c=\"picker.effort\"]')].filter(b=>!['none','ultra','persistent','max'].includes(b.value)).length && m.querySelector('rect[opacity=\"1\"]') && !m.innerText.includes('High'))(document.querySelector('[data-c=\"composer.effort\"]'))")?
     b.look("look-effort")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.effort", "As a word")?

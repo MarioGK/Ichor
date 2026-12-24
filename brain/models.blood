@@ -500,7 +500,7 @@ pub fn World.models_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(2) == "uses" || q.at(2) == "fallback" { return w.model_uses_act(q) }
     let key = q.asked("of")
     if q.at(2) == "bars" {
-        w.set_pref(.Person(q.user.clone()), "model.effort-look", if key == "bars" { "bars" } else { "" })
+        w.set_pref(w.look_owners(q.user, q.device)[0], "look.effort", if key == "bars" { "bars" } else { "-" })
         return .Done
     }
     if w.model_settings_act(q) is .Some(r) { return r }

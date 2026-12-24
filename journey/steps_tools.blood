@@ -597,7 +597,7 @@ pub fn tools_open(mut b: Browser, w: World) -> str needs { Drive } fails { Fault
     b.open("${w.origin}/fleet")?
     queue_until(mut b, "the worker offers Antigravity", "[...document.querySelectorAll('#fleet .card .offer')].some(x => x.innerText.includes('Antigravity') && x.querySelector('.dot.good'))")?
     b.open(w.origin)?
-    if !b.read("document.querySelector('[data-c=\"composer.model\"] option[value=\"$model\"]')?.value ?? ''")?.is_empty() { return model }
+    if !b.read("document.querySelector('[data-c=\"picker.row\"][value=\"$model\"]')?.value ?? ''")?.is_empty() { return model }
     fail Fault.Missing("The worker does not offer $model.")
 }
 

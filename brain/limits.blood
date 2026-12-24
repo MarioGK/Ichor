@@ -26,6 +26,7 @@ pub struct LimitAddress {
     pub name: str = "",
     /// `hub`, `glm` or `http`.
     pub kind: str = "http",
+    pub org: str = "",
     pub url: str = "",
     /// The provider whose turns these limits count for. Empty only shows them.
     pub counts_for: str = "",
@@ -34,7 +35,7 @@ pub struct LimitAddress {
     pub error: str = "",
 }
 @derive(std.Json, std.Eq)
-pub struct AddressAccount { pub id: str = "", pub name: str = "", pub provider: str = "", pub limits: Vec<wire.Quota> = [], pub off: bool = false }
+pub struct AddressAccount { pub id: str = "", pub name: str = "", pub provider: str = "", pub limits: Vec<wire.Quota> = [], pub credits: Vec<wire.Credit> = [], pub off: bool = false }
 
 pub const LIMIT_KEY: str = "limits:"
 priv const ADDRESS: str = "limits.address."
@@ -69,7 +70,7 @@ pub fn World.limit_sources(w: World, workspace: str) -> Vec<LimitSource> needs {
     for a in w.limit_addresses(workspace) {
         for x in a.accounts {
             let provider = provider_of(if a.counts_for.is_empty() { x.provider.clone() } else { a.counts_for.clone() }) ?? wire.Provider.Other { id: a.name.clone() }
-            out.push(LimitSource { id: "address:${a.id}:${x.id}", name: if x.name.is_empty() { a.name.clone() } else { x.name.clone() }, provider, limits: x.limits.clone(), closed: if x.off { "Switched off" } else { "" }, over_all: !a.counts_for.is_empty() })
+            out.push(LimitSource { id: "address:${a.id}:${x.id}", name: if x.name.is_empty() { a.name.clone() } else { x.name.clone() }, provider, limits: x.limits.clone(), credits: x.credits.clone(), closed: if x.off { "Switched off" } else { "" }, over_all: !a.counts_for.is_empty() })
         }
     }
     out
@@ -335,7 +336,9 @@ priv fn read_hub(v: std.json.Value) -> Result<Vec<AddressAccount>, str> {
         let provider = provider_of(if kind == "grok" || kind == "xai" { "cursor" } else { kind }) ?? continue
         let name = limit_text(f, "name")
         let email = limit_text(f, "email")
-        out.push(AddressAccount { id: name.clone(), name: if email.is_empty() { name.replace(".json", "") } else { email }, provider: name_of(provider), off: (f.get("disabled") ?? .Null).as_bool() ?? false, limits: quota_limits(provider, (f.get("quota") ?? .Null).get("signals") ?? .Null) })
+        let limits = bounded_quotas(std.json.decode<Vec<wire.Quota>>((f.get("limits") ?? .Null).encode()) ?? [])
+        if limits.is_empty() { limits = quota_limits(provider, (f.get("quota") ?? .Null).get("signals") ?? .Null) }
+        out.push(AddressAccount { id: name.clone(), name: if email.is_empty() { name.replace(".json", "") } else { email }, provider: name_of(provider), off: (f.get("disabled") ?? .Null).as_bool() ?? false, limits })
     }
     .Ok(out)
 }
@@ -382,8 +385,9 @@ pub fn World.refresh_limits(mut w: World, workspace: str) needs { Change } {
     for a in w.limit_addresses(workspace) {
         if hosts.is_empty() { break }
         let key = match w.address_key(a.id) { .Some(x) => w.values.get_cloned(x.id) ?? "", .None => "" }
-        let url = match a.kind { "glm" => "${a.url}/api/monitor/usage/quota/limit", _ => a.url.clone() }
-        w.look(hosts[0].id, .Packs, .Compose { kind: if a.kind == "hub" { "hub" } else { "json" }, url, key }, "limits-address:$workspace:${a.id}")
+        let url = source_url(a.kind, a.url)
+        let kind = match a.kind { "hub" | "cursor" | "claude" => a.kind.clone(), _ => "json" }
+        w.look(hosts[0].id, .Packs, .Compose { kind, url, key }, "limits-address:$workspace:${a.id}")
     }
     w.touch("limits:$workspace")
 }
@@ -409,7 +413,7 @@ pub fn World.limits_answered(mut w: World, part: str, answer: Answer) needs { Ch
         a.error = answer.error.clone()
         if a.error.is_empty() {
             let v = std.json.Value.parse(answer.text) ?? .Null
-            match match a.kind { "hub" => read_hub(v), "glm" => read_glm(v), _ => read_address(v) } {
+            match match a.kind { "hub" => read_hub(v), "glm" => read_glm(v), "http" => read_address(v), _ => read_plan_source(a, v) } {
                 .Ok(list) => { a.accounts = list.clone() }
                 .Err(why) => { a.error = why.clone() }
             }

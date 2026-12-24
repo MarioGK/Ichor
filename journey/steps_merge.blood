@@ -17,6 +17,13 @@ pub struct MergeGround { pub thread: str, pub tree: str }
 
 priv fn merge_day(mut b: Browser, mut w: World, fj: ForgeServer) needs { Drive } fails { Fault } {
     let model = "claude/${w.model(.Claude)?}"
+    let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/contents/PULL_REQUEST_TEMPLATE.md", "{\"branch\":\"main\",\"message\":\"Describe garden changes\",\"content\":\"IyMgR2FyZGVuIGNoYW5nZXMKCiMjIEhvdyB0byBjaGVjawo=\"}")?
+    b.open("${w.origin}/settings/texts")?
+    modelx_menu_has(mut b, "texts.model-git", model)?
+    b.choose("texts.model-git", model)?
+    b.choose("texts.style", "conventional")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    b.open(w.origin)?
     let g = merge_ground(mut b, w, fj, model)?
     let usual = b.patience_ms
     b.patience_ms = 90_000
@@ -168,6 +175,11 @@ priv fn merge_open_steps(mut b: Browser, w: World, fj: ForgeServer, g: MergeGrou
     if undo_git(w, g.tree, ["status", "--porcelain"])? != "" { fail Fault.Wrong("something is not committed") }
     let files = fj.says("bob", "/repos/bob/garden/pulls/$n/files")?
     if !files.contains("tulips.txt") { fail Fault.Wrong("the new file is not in the pull request") }
+    let body = brain.jtext(said, "body")
+    if !body.contains("## Garden changes") || !body.contains("## How to check") || !std.text.lower(body).contains("tulip") { fail Fault.Wrong("The pull request does not describe the change under the template headings") }
+    b.proves("t3.generate.pull-request")
+    if !brain.jtext(said, "title").contains(": ") || !undo_git(w, g.tree, ["log", "-1", "--format=%s"])?.contains(": ") { fail Fault.Wrong("The commit and pull request did not use the selected style") }
+    b.proves("t3.textgen.style")
 
     b.step("The number is beside the thread, in the list and in its head")?
     b.wait_for("the mark in the head", "document.querySelector('#head .pull-mark')?.textContent.includes('#$n') && document.querySelector('#head .pull-mark').title.includes('Open')")?

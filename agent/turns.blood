@@ -101,6 +101,12 @@ priv fn run_turn(crew: Crew, me: u64, turn: wire.Turn)
     let end = try { prepare_and_run(crew, me, turn)? } catch {
         Refused { text } => wire.End { result: .Failed, error: "The folder could not be prepared. $text" }
     }
+    if turn.provider.name() == "muse" && !end.windows.is_empty() {
+        crew.plans.with { mut p =>
+            p.quotas.retain({ q => q.provider != turn.provider })
+            p.quotas.append_cloned(end.windows)
+        }
+    }
     Report.say(.Ended { turn: turn.id.clone(), end })
 }
 

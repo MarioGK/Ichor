@@ -16,6 +16,8 @@ priv fn curl_value(text: str) -> str fails { Refused } {
 priv fn service_call(kind: str, url: str, key: str, body: str, seconds: u64) -> std.json.Value needs { std.sys.Process } fails { Refused } {
     if !url.starts_with("https://") && !url.starts_with("http://") { fail Refused { text: "The address has to start with https:// or http://." } }
     let lines = "globoff\nurl = ${curl_value(url)?}\n"
+    if kind == "cursor" { lines.push("header = \"Connect-Protocol-Version: 1\"\n") }
+    if kind == "claude-plan" { lines.push("header = \"anthropic-beta: oauth-2025-04-20\"\n") }
     if kind == "anthropic" {
         lines.push("header = \"anthropic-version: 2023-06-01\"\n")
         if key != "" { lines.push("header = ${curl_value("x-api-key: $key")?}\n") }
@@ -45,7 +47,7 @@ priv fn service_call(kind: str, url: str, key: str, body: str, seconds: u64) -> 
         429 => "The service has no room for more requests right now"
         _ => "The service answered with the status $status"
     }
-    let more = word(said, "error.message").trim()
+    let more = if kind == "hub" || kind == "claude-plan" || kind == "cursor" || kind == "json" { "" } else { word(said, "error.message").trim() }
     fail Refused { text: if more == "" { "$why." } else { "$why: ${clip(more, 300)}" } }
 }
 
@@ -53,6 +55,9 @@ pub fn ask_service(kind: str, url: str, key: str, model: str, prompt: str) -> st
     let base = url.clone()
     while base.ends_with("/") { base = base[0..base.len() - 1].clone() }
     if kind == "prices" { return std.json.encode(public_prices(url)?) }
+    if kind == "claude-claim" { return claude_claim(url, key, model, prompt)? }
+    if kind == "claude" { return claude_address(key)? }
+    if kind == "cursor" { return service_call(kind, url, key, "{}", 25)?.encode() }
     if kind == "openrouter" {
         // The code of a sign-in and what proves who began it.
         let made = word(service_call("json", url, "", "{\"code\":${quoted(key)},\"code_verifier\":${quoted(model)},\"code_challenge_method\":\"S256\"}", 25)?, "key")
@@ -61,10 +66,14 @@ pub fn ask_service(kind: str, url: str, key: str, model: str, prompt: str) -> st
     }
     if kind == "hub" {
         // Versions from 8 on have another address for their accounts than older ones.
-        let v = service_call(kind, "$base/v8/management/credentials", key, "", 25) catch {
-            Refused { text } => if text.contains("the key") { fail Refused { text } } else { service_call(kind, "$base/v0/management/auth-files", key, "", 25)? }
+        let api = "$base/v8/management"
+        let v = service_call(kind, "$api/credentials", key, "", 25) catch {
+            Refused { text } => if text.contains("the key") { fail Refused { text } } else {
+                api = "$base/v0/management"
+                service_call(kind, "$api/auth-files", key, "", 25)?
+            }
         }
-        return clip(v.encode(), 2_000_000)
+        return hub_plans(api, key, v)?
     }
     if kind == "json" { return clip(service_call(kind, url, key, "", 25)?.encode(), 2_000_000) }
     if prompt == "" { return std.json.encode(service_models(kind, base, key)?) }

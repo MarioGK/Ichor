@@ -143,14 +143,14 @@ priv fn World.draw_limit_source(w: World, mut h: http.HtmlBuf, workspace: str, s
         kit.icon(mut h, if c.kind == "reset" { "reload/green" } else { "coin/green" })
         let end = if c.until <= at { "" } else if c.kind == "renews" { ", ${w.when(w.own_zone(workspace), c.until * 1000, now())}" } else { ", until ${w.when(w.own_zone(workspace), c.until * 1000, now())}" }
         kit.elem(mut h, "span", [("class", "grow")], "${if c.count > 1 { "${c.count} × " } else { "" }}${c.text}$end")
-        if c.kind == "reset" && !s.host.is_empty() {
-            let url = "/settings/usage/reset?host=${s.host}&provider=${name_of(s.provider)}&credit="
-            std.url.encode_component(mut url, c.id)
+        if c.kind == "reset" && (c.until == 0 || c.until > at) && s.closed.is_empty() {
+            let url = "/settings/usage/reset?version=${reset_version(c)}&source="
+            std.url.encode_component(mut url, s.id)
             kit.button(mut h, "limits.reset", "Use reset", "", .Plain, .Sure { url, question: "Use one saved reset of ${s.name}? The limits start again now, and the reset is gone." })
         }
         kit.end(mut h)
     }
-    if w.seen.get_view("limits-reset:${s.host}") is .Some(a) { if !s.host.is_empty() && !s.credits.is_empty() { kit.say(mut h, if a.error.is_empty() { "small good" } else { "small wrong" }, if a.at == 0 { "Asking…" } else if a.error.is_empty() { a.text } else { a.error }) } }
+    if w.seen.get_view("limits-reset:${s.id}") is .Some(a) { kit.say(mut h, if a.error.is_empty() { "small good" } else { "small wrong" }, if a.at == 0 { "Asking…" } else if a.error.is_empty() { a.text } else { a.error }) }
     kit.end(mut h)
 }
 
@@ -292,9 +292,10 @@ priv fn permille(part: u64, all: u64) -> str {
 pub struct AddressForm {
     @kit.Form(kind: "hidden") pub id: str = "",
     @kit.Form(required: true) pub name: str = "",
-    @kit.Form(label: "What is there", choices: "Limits as JSON|CLIProxyAPI|GLM Coding Plan") pub kind: str = "Limits as JSON",
-    @kit.Form(label: "Address", required: true, hint: "A server asks it, so localhost is that server. For GLM it is https://api.z.ai or https://open.bigmodel.cn.") pub url: str = "",
-    @kit.Form(label: "Key", kind: "secret", hint: "The bearer token, or the management key of a CLIProxyAPI. When you change an address, empty keeps the old one.") pub value: str = "",
+    @kit.Form(label: "What is there", choices: "Limits as JSON|CLIProxyAPI|GLM Coding Plan|OpenCode Go|OpenCode Console|Grok Build|Claude plan") pub kind: str = "Limits as JSON",
+    @kit.Form(label: "Address", hint: "Server URL for JSON, CLIProxyAPI and OpenCode Console. For GLM use https://api.z.ai or https://open.bigmodel.cn. Leave empty for other plans.") pub url: str = "",
+    @kit.Form(label: "Organization ID", hint: "Only for Claude, to redeem saved resets.") pub org: str = "",
+    @kit.Form(label: "Key", kind: "secret", hint: "Use the management key of a hub, a Go key or the bearer token for this plan. Empty keeps the key for the same address.") pub value: str = "",
     @kit.Form(label: "Counts for", choices: "|claude|codex|antigravity|opencode|cursor", hint: "Turns of this provider stop when these limits are used up. Not set only shows them.") pub counts_for: str = "",
 }
 
@@ -313,7 +314,7 @@ pub fn World.draw_addresses(w: World, mut h: http.HtmlBuf, workspace: str) needs
     kit.button(mut h, "address.add", "Add an address", "plus", .Plain, .Show("address-new"))
     kit.end(mut h)
     let forms: Vec<AddressForm> = [AddressForm {}]
-    for a in w.limit_addresses(workspace) { forms.push(AddressForm { id: a.id.clone(), name: a.name.clone(), kind: match a.kind { "hub" => "CLIProxyAPI", "glm" => "GLM Coding Plan", _ => "Limits as JSON" }, url: a.url.clone(), counts_for: a.counts_for.clone() }) }
+    for a in w.limit_addresses(workspace) { forms.push(AddressForm { id: a.id.clone(), name: a.name.clone(), kind: source_label(a.kind), url: a.url.clone(), org: a.org.clone(), counts_for: a.counts_for.clone() }) }
     for f in forms {
         let id = if f.id.is_empty() { "new" } else { f.id.clone() }
         kit.dialog(mut h, "address-$id", if f.id.is_empty() { "Add an address" } else { "Change ${f.name}" })
@@ -326,6 +327,8 @@ priv fn World.save_address(mut w: World, q: Req) -> Reply needs { Change } {
     let f = try { AddressForm.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "address", message } }
     let url = f.url.trim().clone()
     while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
+    let kind = source_kind(f.kind)
+    if kind == "go" || kind == "cursor" || kind == "claude" { url = source_url(kind, "") }
     if !url.starts_with("https://") && !url.starts_with("http://") { return .Wrong { form: "address", message: "The address has to start with https:// or http://." } }
     if url.contains(" ") || url.len() > 1000 { return .Wrong { form: "address", message: "This is no address." } }
     let value = q.field("value")
@@ -333,7 +336,7 @@ priv fn World.save_address(mut w: World, q: Req) -> Reply needs { Change } {
     let a = LimitAddress { id: new_id("la") }
     for x in w.limit_addresses(q.workspace) { if x.id == f.id { a = x.clone() } }
     // A key only goes to the address that it was written for.
-    if a.url != url {
+    if a.url != url || a.kind != kind {
         a.accounts = []
         a.at = 0
         if value.is_empty() { if w.address_key(a.id) is .Some(x) {
@@ -342,7 +345,8 @@ priv fn World.save_address(mut w: World, q: Req) -> Reply needs { Change } {
         } }
     }
     a.name = short(f.name, 60)
-    a.kind = match f.kind { "CLIProxyAPI" => "hub", "GLM Coding Plan" => "glm", _ => "http" }
+    a.kind = kind
+    a.org = if a.kind == "claude" { short(f.org.trim(), 80) } else { "" }
     a.url = url
     a.counts_for = f.counts_for.clone()
     a.error = ""
@@ -381,28 +385,14 @@ pub fn World.limits_act(mut w: World, q: Req) -> Option<Reply> needs { Change } 
             w.set_pref(.Workspace(""), "limits.every", match q.field("every") { "0" | "5" | "30" | "60" => q.field("every"), _ => "" })
             .Some(.Go("/settings/usage?view=limits"))
         }
-        "reset" => {
-            let host = q.asked("host")
-            let .Some(provider) = provider_of(q.asked("provider")) else { return .Some(.Missing) }
-            if !w.may_use_servers(q.workspace) || !w.online(host) { return .Some(.Say("This server is not connected right now.")) }
-            let part = "limits-reset:$host"
-            if w.seen.get_view(part) is .Some(a) { if a.at == 0 { return .Some(.Say("This reset is being used already.")) } }
-            // The key stays the same until the provider has answered, so one click never costs two resets.
-            let key = w.pref_or(.Host(host.clone()), "limits.reset", random_hex(16))
-            w.set_pref(.Host(host.clone()), "limits.reset", key)
-            w.seen.insert(part.clone(), Answer {})
-            w.look(host, .Packs, .Reset { provider, credit: q.asked("credit"), key }, part)
-            w.touch("limits:${q.workspace}")
-            .Some(.Done)
-        }
+        "reset" => .Some(w.use_saved_reset(q))
         _ => .None
     }
 }
 
 /// The provider has answered about a saved reset.
 pub fn World.reset_answered(mut w: World, part: str, answer: Answer) needs { Change } {
-    let host = part[13..part.len()].clone()
-    if answer.error.is_empty() { w.set_pref(.Host(host), "limits.reset", "") }
+    // Keep the request ID for this balance. Another page may still have the old button.
     for id in w.workspace_ids() {
         w.refresh_limits(id)
         w.touch("limits:$id")

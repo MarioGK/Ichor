@@ -257,8 +257,8 @@ priv fn build_program(name: str) -> str needs { Drive } {
 
 /// Starts one agent for bots and one for workers. An agent that ends in its first second is broken. That the brain
 /// sees them is for the steps of the page with the servers.
-pub fn World.start_agents(mut w: World, bot_tools: bool = false) needs { Drive } fails { Fault } {
-    w.sign_in(bot_tools)?
+pub fn World.start_agents(mut w: World, bot_tools: bool = false, live_catalog: bool = false) needs { Drive } fails { Fault } {
+    w.sign_in(bot_tools, live_catalog)?
     if on_stage() {
         // The sign-ins of the real machines count, not the ones here.
         w.models = [(.Claude, "haiku"), (.Codex, "gpt-6-luna"), (.Antigravity, "gemini-helium-low")]
@@ -843,7 +843,7 @@ priv fn World.start_agent(w: World, role: str, token: str) -> Program needs { Dr
 
 /// Gives both agents a copy of the sign-ins of this machine. The originals are only read. A provider that replaces its
 /// refresh token when it renews a sign-in would end the original one, so the copy has none: it works until it expires.
-priv fn World.sign_in(mut w: World, bot_tools: bool) needs { Drive } fails { Fault } {
+priv fn World.sign_in(mut w: World, bot_tools: bool, live_catalog: bool) needs { Drive } fails { Fault } {
     let home = std.sys.Env.var("HOME") ?? ""
     let claude = std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "$home/.claude"
     let codex = std.sys.Env.var_non_empty("CODEX_HOME") ?? "$home/.codex"
@@ -883,7 +883,8 @@ priv fn World.sign_in(mut w: World, bot_tools: bool) needs { Drive } fails { Fau
             make_folder(std.path.parent("${w.folder}/$path") ?? w.folder)?
             w.write(path, without_refresh(text))?
             // Codex keeps the list of its models here and has none before its first turn. This one offers only the model for tests.
-            if provider == .Codex { w.write("$role/.codex/models_cache.json", "{\"models\":[{\"slug\":\"$model\",\"visibility\":\"list\"}]}")? }
+            // The model and usage steps need the actual catalog with service tiers and effort levels.
+            if provider == .Codex && !live_catalog { w.write("$role/.codex/models_cache.json", "{\"models\":[{\"slug\":\"$model\",\"visibility\":\"list\"}]}")? }
         }
         let c = std.sys.command("scripts/live-test-model.sh")
         c.args = [name.clone(), model.clone()]

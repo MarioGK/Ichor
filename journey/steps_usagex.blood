@@ -72,6 +72,11 @@ pub fn usagex_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.click_for("usage.cost", .Page("view=cost"))?
     b.see("100.0%", ".cost-bar")?
     let ran = b.read("document.querySelector('[data-c=\"usage.model\"]').innerText")?
+    b.fill("usage.find", "never-appears-777")?
+    b.gone(ran, ".cost-bar")?
+    b.fill("usage.find", "haiku")?
+    b.see(ran, ".cost-bar")?
+    b.fill("usage.find", "")?
     b.click_for("usage.model", .Page("model="))?
     b.see(ran, "#usage h2")?
     for name in ["Input", "Input from the cache", "Output"] { b.see(name, "#usage .day-table")? }
@@ -168,8 +173,11 @@ pub fn usagex_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     }
     b.look("usage-prices")?
     b.proves("t3.usage.prices")
-    premium_steps(mut b, w)?
-
+    b.end_feature(.Ok(()))
+    b.feature("Speed premium")
+    let premium = try premium_steps(mut b, w)
+    b.end_feature(move premium)
+    b.feature("Work outside Noe")
     outside_steps(mut b, mut w)?
 }
 

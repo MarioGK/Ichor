@@ -279,7 +279,6 @@ pub fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     let why = w.why_waiting(t)
     if !why.is_empty() && (t.host.is_empty() || w.online(t.host)) { kit.say(mut h, "muted small why-waiting", why) }
     w.draw_limit_note(mut h, t)
-    w.draw_next_prompt(mut h, t)
     let people: u64 = 0
     for q in t.queue { if q.author == .Person { people += 1 } }
     if people > 1 {

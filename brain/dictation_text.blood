@@ -5,7 +5,8 @@ namespace brain
 priv struct DictationResult { ticket: str = "", text: str = "", error: str = "" }
 
 pub fn World.clean_dictation(mut w: World, q: Req) -> Reply needs { Change } {
-    let prefix = "voice:${sha256(std.json.encode([q.workspace.clone(), q.session.clone(), q.user.clone()]))}:"
+    let owner: Vec<str> = [q.workspace.clone(), q.session.clone(), q.user.clone()]
+    let prefix = "voice:${sha256(std.json.encode(owner))}:"
     let ticket = q.field("ticket")
     if !ticket.is_empty() {
         let part = "$prefix$ticket"

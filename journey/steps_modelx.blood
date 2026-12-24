@@ -5,10 +5,20 @@ pub fn modelx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.step("Open Noe")?
     b.enter(w)?
     picker_steps(mut b, w)?
-    option_steps(mut b, w)?
-    next_steps(mut b, w)?
-    mention_steps(mut b, w)?
-    project_models_steps(mut b, w)?
+    b.end_feature(.Ok(()))
+    b.feature("Options of the model")
+    let selected = try option_steps(mut b, w)
+    b.end_feature(move selected)
+    b.feature("Suggestions for the next message")
+    let suggestion = try next_steps(mut b, w)
+    b.end_feature(move suggestion)
+    b.feature("Model mentions")
+    let mention = try mention_steps(mut b, w)
+    b.end_feature(move mention)
+    b.feature("Project models")
+    let custom = try project_models_steps(mut b, w)
+    b.end_feature(move custom)
+    b.feature("Codex options")
     codex_steps(mut b, w)?
 }
 
@@ -23,7 +33,7 @@ priv fn mention_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.see("Latest Haiku", "#suggest")?
     b.press("Enter")?
     b.see("Latest Haiku", "composer.chip")?
-    composer_type(mut b, "is this? Reply only with the name that you would give as the model of a helper. Use no tool.")?
+    composer_type(mut b, "is this? Reply with the exact provider/model identifier from the helper instructions, including the slash. Use no tool.")?
     b.look("model-mention")?
     b.click_for("composer.send", .Page("/t/th_"))?
     modelx_over(mut b)?
@@ -74,17 +84,39 @@ priv fn codex_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Escape")?
     b.fill("composer.text", "Reply only with the word Comet. Use no tool.")?
     b.click_for("composer.send", .Page("/t/th_"))?
-    b.see("Comet", "#turns .it .md")?
     modelx_over(mut b)?
+    b.see("Comet", "#turns .it .md")?
     b.wait_for("the thread kept the speed", "document.querySelector('#composer [name=\"option.speed\"]')?.value === 'priority'")?
     b.proves("t3.models.provider-options")
 
-    b.step("Persistent and Daybreak, when the account has them")?
+    b.end_feature(.Ok(()))
+    b.feature("Codex access")
+    let access = try codex_extra(mut b, w, true)
+    b.end_feature(move access)
+    b.feature("Codex persistent effort")
+    codex_extra(mut b, w, false)?
+}
+
+priv fn codex_extra(mut b: Browser, w: World, cyber: bool) needs { Drive } fails { Fault } {
+    b.step(if cyber { "Choose the access program" } else { "Choose Persistent and check its cost warning" })?
     b.open(w.origin)?
-    let has = b.read("String([...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"codex/\"]')].some(e => e.dataset.knobs.includes('\"cyber\"')) + ',' + [...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"codex/\"]')].some(e => e.dataset.efforts.includes('persistent')))")?
-    if has != "true,true" { fail Fault.Missing("This account of Codex has no access program or no Persistent: $has") }
-    b.proves("t3.models.cyber-access")
-    b.proves("t3.models.persistent")
+    let condition = if cyber { "e.dataset.knobs.includes('\"cyber\"')" } else { "e.dataset.efforts.includes('persistent')" }
+    let key = b.read("[...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"codex/\"]')].find(e => e.value && $condition)?.value || ''")?
+    if key.is_empty() { fail Fault.Missing(if cyber { "No Codex model offers an access program." } else { "No Codex model offers Persistent." }) }
+    b.choose("composer.model", key)?
+    b.click_for("composer.effort", .Text(if cyber { "Daybreak" } else { "Persistent" }))?
+    if cyber {
+        b.see("Standard", "#effort-picker")?
+        b.wait_for("the program from the provider is selected", "[...document.querySelectorAll('#effort-picker [data-knob=cyber]')].some(e => e.ariaPressed==='true' && e.value===JSON.parse(document.querySelector('.picker-row [aria-selected=true]').dataset.knobs).find(k=>k.id==='cyber').usual)")?
+        b.pick("picker.option", "Daybreak", .Any)?
+        b.wait_for("Daybreak was chosen", "[...document.querySelectorAll('#effort-picker [data-knob=cyber]')].some(e => e.ariaPressed==='true' && e.innerText==='Daybreak')")?
+        b.proves("t3.models.cyber-access")
+    } else {
+        b.pick("picker.effort", "persistent", .Text("It works longer on one task"))?
+        b.wait_for("the composer keeps Persistent", "document.querySelector('[data-c=\"composer.effort\"]').value === 'persistent'")?
+        b.proves("t3.models.persistent")
+    }
+    b.press("Escape")?
 }
 
 /// Queue the custom model on a paused server. Only an approved model may actually start.
@@ -142,7 +174,7 @@ priv fn option_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Waiting for a server", "#head")?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
     b.open(thread)?
-    b.wait_for("the thread kept them", "((f, o) => o('speed') === 'fast' && o('context') === '1m' && o('ultracode') === 'on' && f.effort.value === 'low' && f.model.value === 'claude/Haiku')(document.querySelector('#composer').elements, id => document.querySelector(`#composer [name=\"option.$${id}\"]`)?.value)")?
+    b.wait_for("the thread kept them", "((f, o) => o('speed') === 'fast' && o('context') === '1m' && o('ultracode') === 'on' && o('thinking') === 'off' && f.effort.value === 'low' && f.model.value === 'claude/Haiku')(document.querySelector('#composer').elements, id => document.querySelector(`#composer [name=\"option.$${id}\"]`)?.value)")?
     b.proves("t3.model.options")
     b.proves("t3.models.ultracode")
     b.proves("t3.models.context-window")
@@ -208,10 +240,10 @@ priv fn next_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     modelx_over(mut b)?
     let usual = b.patience_ms
     b.patience_ms = 90_000
-    let said = try b.wait_for("a suggestion in the empty message", "document.querySelector('#next-prompt')?.dataset.next && document.querySelector('[data-c=\"composer.text\"]').placeholder.includes('(Tab)')")
+    let said = try b.wait_for("a suggestion in the empty message", "document.querySelector('#next-prompt')?.dataset.words && document.querySelector('[data-c=\"composer.text\"]').placeholder === document.querySelector('#next-prompt').dataset.words")
     b.patience_ms = usual
     said?
-    let text = b.read("document.querySelector('#next-prompt').dataset.next")?
+    let text = b.read("document.querySelector('#next-prompt').dataset.words")?
     b.look("next-prompt")?
     b.wait_for("the message has the focus", "(e => { e.focus(); return document.activeElement === e || e.contains(document.activeElement) })(document.querySelector('[data-c=\"composer.text\"]'))")?
     b.press("Tab")?
@@ -227,7 +259,7 @@ priv fn next_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("composer.send", .Page("/t/th_"))?
     modelx_over(mut b)?
     nap(8000)
-    if b.read("String(!!document.querySelector('#next-prompt'))")? == "true" { fail Fault.Wrong("A message was suggested although that is off") }
+    if b.read("String(!!document.querySelector('#next-prompt')?.dataset.turn || !!document.querySelector('#next-prompt')?.dataset.words)")? == "true" { fail Fault.Wrong("A message was suggested although that is off") }
     b.proves("t3.models.prompt-suggestion")
 }
 

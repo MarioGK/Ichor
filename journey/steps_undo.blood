@@ -885,7 +885,7 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.fill("composer.text", "Plan the hedge")?
     b.wait_for("Shift and a click on the menu of models opens the list too", """
         (() => {
-          document.querySelector('#composer select[name=model]').dispatchEvent(new MouseEvent('mousedown', { shiftKey: true, bubbles: true, cancelable: true }))
+          document.querySelector('#composer [data-c="composer.model"]').dispatchEvent(new MouseEvent('mousedown', { shiftKey: true, bubbles: true, cancelable: true }))
           const open = document.querySelector('#several').matches(':popover-open')
           document.querySelector('#several').hidePopover()
           return open

@@ -48,12 +48,12 @@ pub fn World.is_new_model(w: World, m: ModelRow) -> bool needs { std.sys.Clock }
 }
 
 /// The fields of the composer for the model. A new thread also hears when a plan is used up.
-pub fn World.draw_picker(w: World, mut h: http.HtmlBuf, user: str, workspace: str, pick: ModelPick, thread: str, project: str = "") needs { std.sys.Clock } {
+pub fn World.draw_picker(w: World, mut h: http.HtmlBuf, q: Req, workspace: str, pick: ModelPick, thread: str, project: str = "") needs { std.sys.Clock } {
     let menu = w.menu_models(workspace)
     let first = w.default_model(workspace)
     let first_key = model_key(first.0, first.1)
     let sources = w.limit_sources(workspace)
-    let bars = w.pref(.Person(user.clone()), "model.effort-look") == "bars"
+    let bars = w.look_value(q, "look.effort") == "bars"
     kit.open(mut h, "span", [("class", "picker"), ("id", "picker"), ("data-bars", if bars { "1" } else { "" }), ("data-options", std.json.encode(pick.options)), ("data-project", project.clone())])
     for (name, value) in [("model", pick.key.clone()), ("effort", pick.effort.clone())] { hidden(mut h, name, value) }
     kit.open(mut h, "span", [("class", "picker-fields"), ("hidden", "")])

@@ -56,7 +56,7 @@ fn provider_health(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     provider_open(mut b, w, "Bot server", "Claude")?
     b.click_for("provider.switch", .Text("Enable"))?
     b.open(w.origin)?
-    b.wait_for("no menu has Claude", "document.querySelector('[data-c=\"composer.model\"]') && !document.querySelector('[data-c=\"composer.model\"] optgroup:not([label=\"Not signed in\"]) option[value^=\"claude/\"]')")?
+    b.wait_for("no menu has Claude", "document.querySelector('[data-c=\"composer.model\"]') && ![...document.querySelectorAll('[data-c=\"picker.row\"][value^=\"claude/\"]')].some(e=>e.value!=='claude/')")?
     for server in ["Work server", "Bot server"] {
         provider_open(mut b, w, server, "Claude")?
         b.click_for("provider.switch", .Text("Disable"))?

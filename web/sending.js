@@ -215,7 +215,7 @@
   // Shift and a click on the menu of models chooses more than one, see undo.js.
   addEventListener('mousedown', e => {
     const list = byId('several')
-    if (!e.shiftKey || !e.target.matches?.('#composer select[name=model]') || !document.querySelector('.composer .several')?.checkVisibility()) return
+    if (!e.shiftKey || !e.target.closest?.('#composer [data-c="composer.model"]') || !document.querySelector('.composer .several')?.checkVisibility()) return
     e.preventDefault()
     list.showPopover()
   }, true)
