@@ -2025,9 +2025,9 @@ noe.picture.app	open	Use the picture for the installed app	The authenticated web
 noe.picture.bot	open	Shared workspace and bot picture	The bot card and the workspace use the same picture.
 noe.picture.organization	open	Use the GitHub organization picture	A repository with no logo or icon uses its GitHub organization avatar when available.
 noe.board.prompt	proven	Short God prompt	The fixed prompt fits 1,200 characters and tells the God to give work to Leaders immediately.
-noe.board.fast	open	Quick Quest	A small fix becomes a Quest in seconds with the owner's exact words and the board link.
-noe.board.burst	open	Ten requests in a minute	Ten loose messages sent during work each leave exactly one durable note with a disposition. Related wishes reach one Leader, a question gets an answer and a retraction has a reason.
-noe.board.steer	open	Live intake	A new message reaches the running turn and keeps its own note ID.
+noe.board.fast	proven	Quick Quest	A small fix becomes a Quest in seconds with the owner's exact words and the board link.
+noe.board.burst	proven	Ten requests in a minute	Ten loose messages sent during work each leave exactly one durable note with a disposition. Related wishes reach one Leader, a question gets an answer and a retraction has a reason.
+noe.board.steer	proven	Live intake	A new message reaches the running turn and keeps its own note ID.
 noe.board.restart	open	Keep the board through a restart	Repeat the burst across a brain restart and a discarded provider session. Earlier and later requests survive together.
 noe.board.offline	open	Write while offline	A message sent with no server available is already open and persists across restart.
 noe.board.tasks	open	Keep the board in order	Add, combine and change tasks, retaining source words, order and dependencies. A removal keeps its reason.

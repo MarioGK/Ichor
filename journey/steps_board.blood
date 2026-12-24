@@ -61,10 +61,22 @@ priv fn board_live(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
         if ticks() >= end { board_provider(w, id)?; fail Fault.Wrong("No Quest for the requested fix") }
         nap(400)
     }
-    board_burst(mut b, mut w, home, id, "Plum", false)?
-    board_burst(mut b, mut w, home, id, "Fig", true)?
-    board_tasks(mut b, w, id)?
-    board_tidy(mut b, w, home, id)?
+    b.end_feature(.Ok(()))
+    b.feature("Ten messages during a live turn")
+    let plum = try board_burst(mut b, mut w, home, id, "Plum", false)
+    b.end_feature(move plum)
+    b.feature("Ten messages across a restart and a new session")
+    let fig = try board_burst(mut b, mut w, home, id, "Fig", true)
+    b.end_feature(move fig)
+    b.feature("Task order and dependencies")
+    b.open(home)?
+    let tasks = try board_tasks(mut b, w, id)
+    b.end_feature(move tasks)
+    b.feature("Board maintenance")
+    let tidy = try board_tidy(mut b, w, home, id)
+    b.end_feature(move tidy)
+    b.feature("Bounded reminders")
+    b.open(home)?
     board_reminders(mut b, w, id)?
 }
 
@@ -95,6 +107,7 @@ priv fn board_offline(mut b: Browser, mut w: World, home: str, id: str) needs { 
     let offline = "Remember the January harvest while offline."
     board_send(mut b, offline)?
     let _ = board_wait(w, id, [offline.clone()], false)?
+    b.open("about:blank")?
     w.restart_brain()?
     b.open(home)?
     b.wait_for("the offline note on the board", "document.querySelector('#open-board')?.textContent.includes(${std.json.encode(offline)})")?
@@ -207,6 +220,7 @@ priv fn board_burst(mut b: Browser, mut w: World, home: str, id: str, fruit: str
     for i in 0..words.len() {
         if restart && i == 5 {
             let before = board_wait(w, id, words.slice(0, i), false)?
+            b.open("about:blank")?
             w.restart_brain()?
             b.open(home)?
             let after = board_wait(w, id, words.slice(0, i), false)?
