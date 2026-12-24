@@ -141,7 +141,7 @@ priv fn mcp_project(mut b: Browser, mut w: World, base: str) needs { Drive } fai
     b.open("about:blank")?
     w.stop_brain()?
     let at = brain.now()
-    w.write_threads([brain.Thread { id: "th_basket", title: "Basket tools", named: true, project, host: "ho_workers", created: at, updated: at }])?
+    w.write_threads([brain.Thread { id: "th_basket", title: "Basket tools", named: true, project: project.clone(), host: "ho_workers", created: at, updated: at }])?
     w.start_brain()?
     b.open("${w.origin}/settings/tools")?
     b.click_for("connections.add", .Text("How it is reached"))?

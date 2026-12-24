@@ -41,6 +41,7 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     list.append_move(w.connection_tools(by))
     if !w.connections_for(by.thread).is_empty() { list.push(McpCatalog.entry()) }
     list.append_move(w.delegate_tools(by))
+    if w.mcp_files_allowed(by) { list.append_move(mcp_file_tools()) }
     if w.mcp_owner(by).is_some() { list.append_move([McpRun.entry(), McpStatus.entry(), McpStop.entry()]) }
     list.append_move(w.thread_tool_entries(by))
     if !w.extra_tools(by).is_empty() { list.push(MoreTools.entry()) }
@@ -61,6 +62,7 @@ pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<
     match name {
         "t3_tool_search" => match read_args<McpSearch>(args) { .Ok(a) => w.mcp_search(by, a.query), .Err(e) => .Err(e.clone()) }
         "run_command" | "command_status" | "command_stop" => w.mcp_command(by, name, args)
+        "list_files" | "read_file" | "search" | "edit_file" | "write_file" | "delete_file" => w.mcp_files(by, name, args)
         "list_projects" => w.list_projects(by, args)
         "rename_thread" => match read_args<RenameThread>(args) { .Ok(a) => w.rename_thread(by, a), .Err(e) => .Err(e.clone()) }
         "read_conversation" => match read_args<ReadConversation>(args) { .Ok(a) => w.read_conversation(by, a), .Err(e) => .Err(e.clone()) }

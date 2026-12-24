@@ -96,6 +96,7 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     if part.starts_with("forge-") { w.forge_answer(part, answer) }
     if part.starts_with("connection-tools:") { w.connection_answer(part, answer) }
     if part.starts_with("mcp-app:") { w.mcp_app_answer(part, answer) }
+    if part.starts_with("mcp-file:") { w.mcp_file_answer(part, answer) }
     if part.starts_with("mcp-found:") {
         let bits = part.split(":")
         if bits.len() == 4 { w.touch("connectionlist:${bits[1]}"); w.touch("skilllist:${bits[1]}") }

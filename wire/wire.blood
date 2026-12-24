@@ -205,6 +205,7 @@ pub enum Question {
     /// The tools of an MCP server that is a command. The answer is `Vec<ToolInfo>`.
     Tools { call: LocalCall },
     AppRequest { call: LocalCall },
+    ModelFile { name: str, args: str },
     DiscoverMcp,
     /// Snapshots of the files, and two states of them side by side. See `snapshots.blood`.
     Snapshots { work: SnapshotWork },

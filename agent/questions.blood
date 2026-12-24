@@ -46,6 +46,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         .Search { text } => std.json.encode(search(setup, f, text)?)
         .Paths => std.json.encode(all_paths(setup, f))
         .DiscoverMcp => discover_mcp(f.path)?
+        .ModelFile { name, args } => mcp_file_work(f.path, name, args)?
         .Skill { folder, .. } => own_skill(f, folder)?
         .Keep { files, message } => keep_notes(setup, f, files, message)?
         .Files { work } => file_work(setup, place, f.path, work)?
