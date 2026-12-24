@@ -74,6 +74,11 @@ priv fn agent_seeds(model: str) -> Seeds needs { std.sys.Clock } {
     s.missions.push(brain.Mission { id: "mi_harvest", title: "Bring in the harvest", goal: "Bring in the harvest.\n\nThe secret line of the goal is about barrels.", outcome: "Every apple is in a barrel.", thread: "th_lead", state: .Paused, created: at })
     s.tasks.push(brain.Task { id: "ta_pick", mission: "mi_harvest", n: 1, title: "Pick the apples", detail: "All of them, also the small ones.", state: .Done, thread: "th_phase", place: 1 })
     s.tasks.push(brain.Task { id: "ta_press", mission: "mi_harvest", n: 2, title: "Press the juice", state: .Planned, place: 2 })
+    for x in [("th_sow", "Sow the seeds"), ("th_water", "Water the seeds")] { s.threads.push(brain.Thread { id: x.0.clone(), title: x.1.clone(), named: true, provider: .Claude, model: model.clone(), created: at, updated: at }) }
+    s.flow_runs.push(brain.FlowRun { id: "fr_garden", name: "garden", title: "Spring garden", version: 1, source: "const beds = 4 // the secret line of the script", state: "paused", started: at, steps: [
+        brain.FlowStep { name: "Sow", kind: "agent", state: "done", thread: "th_sow", started: at, ended: at }
+        brain.FlowStep { name: "Water", kind: "agent", state: "paused", thread: "th_water", started: at }
+    ] })
     s.routines.push(brain.Routine { id: "ro_morning", name: "Morning round", instructions: "Walk through the garden.\n\nThen write down what is ripe.", schedule: "0 7 * * *", same_thread: true, model: "claude/$model", created: at, next: brain.now() + 86_400_000 })
     s
 }
@@ -203,6 +208,19 @@ priv fn agents_cards(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.gone("2. Press the juice", "#opening")?
     b.click("opening.mission")?
     b.click_for("opening.open", .Page("/m/mi_harvest"))?
+    b.open("${w.origin}/t/th_water")?
+    b.see("Started by the workflow", "#opening")?
+    b.see("1 of 2 done", "#opening")?
+    b.gone("Sow", "#opening .opening-phase")?
+    b.click("opening.flow")?
+    b.see("Sow", "#opening .opening-phase")?
+    b.see("This thread", "#opening")?
+    b.gone("the secret line of the script", "#opening")?
+    b.click_for("opening.script", .Text("the secret line of the script"))?
+    b.look("opening-workflow")?
+    b.click_for("opening.thread", .Page("/t/th_sow"))?
+    b.click("opening.flow")?
+    b.click_for("opening.run", .Page("/settings/flows/run/fr_garden"))?
     b.proves("t3.card.workflow")
 
     b.step("The message of a routine names it, folds, and leads to it")?

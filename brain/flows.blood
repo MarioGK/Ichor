@@ -103,6 +103,7 @@ pub fn World.save_flow_run(mut w: World, move r: FlowRun) needs { store.Db, std.
     let ws = r.workspace.clone()
     w.touch("flows:${r.workspace}")
     w.touch("flow-run:${r.id}")
+    for s in r.steps { if !s.thread.is_empty() { w.touch("opening:${s.thread}") } }
     w.flow_runs.put(move r)
     if prune { w.trim_skipped(ws, flow) }
 }

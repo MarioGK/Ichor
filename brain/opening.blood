@@ -6,6 +6,7 @@ pub fn World.draw_opening(w: World, t: Thread) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "opening")])
     if w.mission_of(t) is .Some(m) && t.task.is_empty() && !t.checks { w.mission_opening(mut h, m) }
+    else if w.flow_run_of(t.id) is .Some(r) { w.flow_opening(mut h, r, t.id) }
     else {
         let goal = w.goal_of(t)
         if !goal.is_empty() {
@@ -61,6 +62,42 @@ priv fn World.mission_opening(w: World, mut h: http.HtmlBuf, m: Mission) {
     kit.markdown(mut h, if m.outcome.is_empty() { m.goal } else { "${m.goal}\n\n${m.outcome}" })
     kit.close(mut h, "details")
     kit.button(mut h, "opening.open", "Open the mission", "", .Plain, .Go("/m/${m.id}"))
+    kit.end(mut h)
+    kit.close(mut h, "details")
+}
+
+/// The run of a workflow that started this thread for one of its steps.
+priv fn World.flow_run_of(w: World, thread: str) -> Option<FlowRun> {
+    let found: Option<FlowRun> = .None
+    w.flow_runs.rows.for_each({ _, r => if r.steps.any({ s => s.thread == thread }) { found = .Some(r.clone()) } })
+    found
+}
+
+/// Every step of the run so far, with its thread, and the script that makes them.
+priv fn World.flow_opening(w: World, mut h: http.HtmlBuf, r: FlowRun, thread: str) {
+    kit.open(mut h, "details", [("class", "opening"), ("data-preserve-attr", "open")])
+    kit.open(mut h, "summary", [("data-c", "opening.flow")])
+    kit.icon(mut h, "flag/orange")
+    kit.elem(mut h, "span", [("class", "muted")], "Started by the workflow")
+    kit.elem(mut h, "span", [("class", "name grow")], if r.title.is_empty() { r.name } else { r.title })
+    kit.elem(mut h, "span", [("class", "muted small num")], "${r.steps.count({ s => s.state == "done" })} of ${r.steps.len()} done")
+    kit.close(mut h, "summary")
+    kit.div(mut h, "opening-text")
+    for s in r.steps {
+        kit.div(mut h, "line opening-phase")
+        kit.dot(mut h, match s.state { "done" => .Good, "running" | "validate" => .Busy, "failed" => .Bad, "waiting" | "backoff" | "retry" => .Wait, _ => .Idle }, s.state)
+        kit.elem(mut h, "span", [("class", "grow")], if s.name.is_empty() { s.kind } else { s.name })
+        if s.thread == thread { kit.badge(mut h, .Idle, "This thread") }
+        else if w.threads.has(s.thread) { kit.button(mut h, "opening.thread", "Thread", "", .Ghost, .Go("/t/${s.thread}")) }
+        kit.end(mut h)
+    }
+    kit.open(mut h, "details", [("class", "opening-goal"), ("data-preserve-attr", "open")])
+    kit.open(mut h, "summary", [("data-c", "opening.script")])
+    h.text("Show the whole script")
+    kit.close(mut h, "summary")
+    kit.elem(mut h, "pre", [("class", "aside-output")], r.source)
+    kit.close(mut h, "details")
+    kit.button(mut h, "opening.run", "Open the run", "", .Plain, .Go("/settings/flows/run/${r.id}"))
     kit.end(mut h)
     kit.close(mut h, "details")
 }

@@ -634,7 +634,7 @@ pub fn World.direct(w: World, pass: Pass, method: http.Method, path: str, form: 
 /// What a step writes into the database before the brain starts, for a state that takes days or a used-up plan to reach.
 pub struct Seeds {
     pub threads: Vec<brain.Thread> = [], pub turns: Vec<brain.Turn> = [], pub items: Vec<brain.Item> = [], pub prefs: Vec<brain.Prefs> = [],
-    pub missions: Vec<brain.Mission> = [], pub tasks: Vec<brain.Task> = [], pub routines: Vec<brain.Routine> = [],
+    pub missions: Vec<brain.Mission> = [], pub flow_runs: Vec<brain.FlowRun> = [], pub tasks: Vec<brain.Task> = [], pub routines: Vec<brain.Routine> = [],
 }
 pub fn World.seed(w: World, s: Seeds) needs { Drive } fails { Fault } {
     let key = w.key()?
@@ -654,6 +654,8 @@ pub fn World.seed(w: World, s: Seeds) needs { Drive } fails { Fault } {
                     for x in s.missions { missions.put(x.clone()) }
                     let tasks: store.Table<brain.Task> = store.Table.new()
                     for x in s.tasks { tasks.put(x.clone()) }
+                    let runs: store.Table<brain.FlowRun> = store.Table.new()
+                    for x in s.flow_runs { runs.put(x.clone()) }
                     let routines: store.Table<brain.Routine> = store.Table.new()
                     for x in s.routines { routines.put(x.clone()) }
                     while store.Db.send()? > 0 {}
