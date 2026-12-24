@@ -12,6 +12,7 @@ pub fn all_parts() -> Vec<str> {
         "guild",
         "party",
         "titles",
+        "walls",
         "helm",
         "move", "refusals", "moving", "lost", "handover", "homes", "recall",
         "undo", "undocut", "undodiff", "undolook", "undothreads", "undonotes", "undofork", "undorepos",
@@ -165,6 +166,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "connections" => {
             b.feature("Tools and skills")
             let done = try connections_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "walls" => {
+            b.feature("Servers for one workspace")
+            let done = try walls_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "workspaces" => {
