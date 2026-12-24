@@ -108,7 +108,7 @@ priv fn World.party_member(w: World, move x: PartyMember) -> PartyMember {
         if !a.face.is_empty() { x.face = a.face.clone() }
         x.skills = a.skills.clone()
         x.history = a.history.clone()
-        x.level = 1 + a.deliveries + a.skills.len()
+        x.level = w.leader_growth(a).level
     }
     let .Some(t) = w.threads.find(x.thread) else { return x }
     x.model = model_key(t.provider, t.model)

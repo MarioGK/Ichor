@@ -76,4 +76,34 @@
   addEventListener('scroll', e => { if (e.target === box()) near = e.target.scrollHeight - e.target.scrollTop - e.target.clientHeight < 90 }, true)
   new MutationObserver(all => { if (all.some(m => m.target.closest?.('#tavern-feed') || m.target.querySelector?.('#tavern-feed'))) { kept(); end(false) } }).observe(document.body, { childList: true, subtree: true })
   end(true)
+
+  // For effects: something of the guild changed while somebody looks at it. A page that opens with a delivered quest says
+  // nothing, and neither does moving to another page. The event goes up from the card, the page of
+  // the quest or the row of the team. Rows of the board say nothing, because they change their places:
+  //   addEventListener('guild', e => e.detail)
+  // { what: 'quest', id, look, was, seal }   look and was: given, forming, running, trial, delivered, stuck, asks, paused,
+  //                                          stopped. `seal` is the element at the end of the way, where the bloom opens
+  // { what: 'level', id, level, was, face }  `face` is the portrait of the leader
+  const said = new Map()
+  const tell_change = (el, detail) => {
+    // The card, the page and the row change together, and one of them is enough.
+    const key = `${detail.what}:${detail.id}:${detail.look ?? detail.level}`, now = performance.now()
+    if (now - (said.get(key) ?? -9e9) < 3000) return
+    said.set(key, now)
+    el.dispatchEvent(new CustomEvent('guild', { bubbles: true, detail }))
+  }
+  new MutationObserver(all => {
+    // An element that now stands for another quest did not change its state.
+    const other = new Set(all.filter(m => m.attributeName === 'data-quest' || m.attributeName === 'data-leader-id').map(m => m.target))
+    for (const m of all) {
+      const el = m.target
+      if (other.has(el)) continue
+      if (m.attributeName === 'data-look' && el.dataset.quest && el.dataset.look !== m.oldValue && el.checkVisibility()) {
+        tell_change(el, { what: 'quest', id: el.dataset.quest, look: el.dataset.look, was: m.oldValue, seal: el.querySelector('[data-seal]') })
+      }
+      if (m.attributeName === 'data-level' && el.dataset.leaderId && +el.dataset.level > +m.oldValue) {
+        tell_change(el, { what: 'level', id: el.dataset.leaderId, level: +el.dataset.level, was: +m.oldValue, face: el.querySelector('.g-person') })
+      }
+    }
+  }).observe(document.documentElement, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['data-look', 'data-level', 'data-quest', 'data-leader-id'] })
 }

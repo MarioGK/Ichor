@@ -276,3 +276,5 @@ html[data-board-tab="tavern"] .g-pane[data-pane="tavern"] { display: block; }
 .g-details-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 8px; padding-left: 14px; border-left: 2px solid var(--line); }
 /* A turn that only the system asked for leaves nothing behind. It is there for the keyboard and under the pointer. */
 .turn:has(> .g-details[data-alone="1"]:not([open])) { margin: -25px 0; } .g-details[data-alone="1"]:not([open]):not(:hover, :focus-within) > summary { opacity: 0; }
+.g-grows { margin-top: 12px; max-width: 420px; } .g-grows .g-thin { display: block; margin: 0 0 5px; } .g-grows small { color: var(--muted); font-size: 12.5px; }
+.g-knows { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 3px; color: var(--soft); font-size: 13.5px; } .g-knows li { padding-left: 14px; position: relative; } .g-knows li::before { content: ""; position: absolute; left: 2px; top: .6em; width: 5px; height: 5px; border-radius: 50%; background: var(--line-bright); }

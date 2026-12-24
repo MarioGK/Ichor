@@ -14,10 +14,12 @@ pub fn guild_look(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the new card", "(c => c && (c.kept = true))([...document.querySelectorAll('.quest-card')].find(e => e.innerText.includes('lantern.txt')))")?
     let card = "[...document.querySelectorAll('.quest-card')].find(e => e.kept)"
     b.wait_for("the leader and a member at work, with a line of news and the way half full", "(c => c?.dataset.busy !== '0' && c.querySelector('.g-person.leader img')?.naturalWidth > 0 && c.querySelector('.g-news')?.innerText.trim() && +c.querySelector('.g-way').style.getPropertyValue('--fill') > 0 && +c.querySelector('.g-way').style.getPropertyValue('--fill') < 100)($card)")?
+    b.wait_for("an ear for the hook of the effects", "(window.heardGuild = [], addEventListener('guild', e => heardGuild.push({...e.detail, onSeal: !!e.detail.seal?.isConnected, seal: null})), true)")?
     b.wait_for("a sign of what the member does", "$card.querySelectorAll('.g-person:not(.leader) > i svg').length > 0")?
     b.look("guild-card-running")?
     b.wait_for("the god says in plain words that it checks the delivery", "[...document.querySelectorAll('#turns .g-now')].some(e => /^Checks what .+ delivered$/.test(e.innerText.trim()))")?
     b.wait_for("the delivery on the same card, with its proof", "$card?.dataset.look === 'delivered' && $card.querySelector('.quest-proof')?.innerText.trim() && $card.querySelector('.g-way').style.getPropertyValue('--fill') === '100'")?
+    b.wait_for("the delivery was told once, with the place of the seal", "(l => l.length === 1 && l[0].onSeal && l[0].was !== 'delivered')(heardGuild.filter(x => x.what === 'quest' && x.look === 'delivered' && x.id === $card.dataset.quest))")?
     b.look("guild-card-delivered")?
     b.proves("ichor.look.card")
     queue_quiet(mut b)?

@@ -11,7 +11,8 @@ pub fn World.draw_team_of(w: World, mut h: http.HtmlBuf, b: Bot, agents: Vec<Age
     let at = now()
     let team: Vec<kit.GuildMember> = []
     for a in agents {
-        let x = kit.GuildMember { name: a.name.clone(), picture: w.portrait_url(a.face, true), role: leader_role(a), leader: true, level: 1 + a.deliveries + a.skills.len(), skills: a.skills.clone(), delivered: a.deliveries, doing: .Rests, line: "Is free" }
+        let grown = w.leader_growth(a)
+        let x = kit.GuildMember { id: a.id.clone(), name: a.name.clone(), picture: w.portrait_url(a.face, true), role: leader_role(a), leader: true, level: grown.level, title: grown.title.clone(), fill: grown.fill, missing: grown.missing.clone(), knows: grown.knows.clone(), skills: a.skills.clone(), delivered: a.deliveries, doing: .Rests, line: "Is free" }
         w.missions.rows.for_each({ _, m =>
             if m.leader == a.id && m.state != .Done && m.state != .Dropped {
                 x.doing = if w.guild_doing(m.thread) is .Some(d) { d.0 } else if m.state == .Paused { .Rests } else { .Waits }

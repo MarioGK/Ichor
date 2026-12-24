@@ -1,0 +1,19 @@
+/// How far a leader has grown. The cards, the page of a quest and the team ask only this function, so what a level is made
+/// of is decided in one place.
+namespace brain
+
+pub struct LeaderGrowth {
+    pub level: u64 = 1,
+    /// The field and the level in words, such as "Billing, level 9". Without one only the number stands there.
+    pub title: str = "",
+    /// How far it is to the next level, from 0 to 100.
+    pub fill: u64 = 0,
+    /// What is missing, such as "one more quest about billing, or a skill". Without it there is no bar.
+    pub missing: str = "",
+    /// What it knows, the most useful first, one short line each.
+    pub knows: Vec<str> = [],
+}
+
+pub fn World.leader_growth(w: World, a: Agent) -> LeaderGrowth {
+    LeaderGrowth { level: 1 + a.deliveries + a.skills.len() }
+}

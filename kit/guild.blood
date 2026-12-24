@@ -39,6 +39,11 @@ pub struct GuildMember {
     /// The conversation, only for reading.
     pub page: str = "",
     pub level: u64 = 1,
+    /// See `LeaderGrowth` in the brain.
+    pub title: str = "",
+    pub fill: u64 = 0,
+    pub missing: str = "",
+    pub knows: Vec<str> = [],
     pub skills: Vec<str> = [],
     pub history: Vec<GuildPast> = [],
     pub delivered: u64 = 0,
@@ -144,7 +149,7 @@ pub fn guild_way(mut h: http.HtmlBuf, nodes: Vec<str>, fill: u64, look: QuestLoo
 /// The seal at the end of the way, in the shape of the brand: two blades that hold a bloom. The bloom opens when the quest is
 /// delivered.
 pub fn guild_seal(mut h: http.HtmlBuf) {
-    h.raw("<b><svg viewBox=\"0 0 32 32\" aria-hidden=\"true\"><path class=\"blade\" d=\"M9.1 1.5C4.5 4.8 2.1 9.9 2.1 15C2.1 19.6 4.2 23.4 8 25.8C10.8 24.8 13.6 26.7 15.4 30.5L15.4 27C15.4 25.7 14.7 24.5 13.5 23.6C10.1 21.2 8.7 18.8 10 16.9C7.2 14.1 6.2 10.5 6.8 6.8C7.1 4.5 8 2.9 9.1 1.5Z\"/><path class=\"blade\" d=\"M22.9 1.5C27.5 4.8 29.9 9.9 29.9 15C29.9 19.6 27.8 23.4 24 25.8C21.2 24.8 18.4 26.7 16.6 30.5L16.6 27C16.6 25.7 17.3 24.5 18.5 23.6C21.9 21.2 23.3 18.8 22 16.9C24.8 14.1 25.8 10.5 25.2 6.8C24.9 4.5 24 2.9 22.9 1.5Z\"/><path class=\"bloom\" d=\"M16 3.6C18.1 8.1 19.4 11.1 19.4 14.3C20.6 13.2 21.9 11 22.6 8.9C23.1 13.8 20.9 18.2 16 22.3C11.1 18.2 8.9 13.8 9.4 8.9C10.1 11 11.4 13.2 12.6 14.3C12.6 11.1 13.9 8.1 16 3.6Z\"/></svg></b>")
+    h.raw("<b data-seal><svg viewBox=\"0 0 32 32\" aria-hidden=\"true\"><path class=\"blade\" d=\"M9.1 1.5C4.5 4.8 2.1 9.9 2.1 15C2.1 19.6 4.2 23.4 8 25.8C10.8 24.8 13.6 26.7 15.4 30.5L15.4 27C15.4 25.7 14.7 24.5 13.5 23.6C10.1 21.2 8.7 18.8 10 16.9C7.2 14.1 6.2 10.5 6.8 6.8C7.1 4.5 8 2.9 9.1 1.5Z\"/><path class=\"blade\" d=\"M22.9 1.5C27.5 4.8 29.9 9.9 29.9 15C29.9 19.6 27.8 23.4 24 25.8C21.2 24.8 18.4 26.7 16.6 30.5L16.6 27C16.6 25.7 17.3 24.5 18.5 23.6C21.9 21.2 23.3 18.8 22 16.9C24.8 14.1 25.8 10.5 25.2 6.8C24.9 4.5 24 2.9 22.9 1.5Z\"/><path class=\"bloom\" d=\"M16 3.6C18.1 8.1 19.4 11.1 19.4 14.3C20.6 13.2 21.9 11 22.6 8.9C23.1 13.8 20.9 18.2 16 22.3C11.1 18.2 8.9 13.8 9.4 8.9C10.1 11 11.4 13.2 12.6 14.3C12.6 11.1 13.9 8.1 16 3.6Z\"/></svg></b>")
 }
 
 priv fn way_layer(mut h: http.HtmlBuf, name: str, d: str) {
@@ -532,17 +537,29 @@ pub fn guild_team(mut h: http.HtmlBuf, leaders: Vec<GuildMember>, more: Vec<http
     open(mut h, "ul", [("class", "g-team")])
     for n in 0..leaders.len() {
         let m = leaders[n].clone()
-        open(mut h, "li", [("data-leader", m.name.clone())])
+        open(mut h, "li", [("id", "leader-${m.id}"), ("data-leader", m.name.clone()), ("data-leader-id", m.id.clone()), ("data-level", "${m.level}")])
         div(mut h, "g-portrait")
         guild_person(mut h, m.name, m.picture, m.doing.words(), m.doing, true, "huge")
         end(mut h)
         div(mut h, "g-about")
         div(mut h, "g-line")
         elem(mut h, "h2", [], m.name)
-        elem(mut h, "span", [("class", "g-level num"), ("title", "One level for each delivered quest and each skill")], "Level ${m.level}")
+        elem(mut h, "span", [("class", "g-level num")], if m.title.is_empty() { "Level ${m.level}" } else { m.title })
         end(mut h)
         if !m.role.is_empty() { elem(mut h, "p", [("class", "g-role")], m.role) }
         if !m.line.is_empty() { elem(mut h, "p", [("class", "g-news")], m.line) }
+        if !m.missing.is_empty() {
+            open(mut h, "div", [("class", "g-grows")])
+            open(mut h, "i", [("class", "g-thin"), ("role", "progressbar"), ("aria-label", "To level ${m.level + 1}"), ("aria-valuenow", "${m.fill}"), ("aria-valuemin", "0"), ("aria-valuemax", "100"), ("style", "--fill:${m.fill}")])
+            h.raw("</i>")
+            elem(mut h, "small", [], "To level ${m.level + 1}: ${m.missing}")
+            end(mut h)
+        }
+        if !m.knows.is_empty() {
+            open(mut h, "ul", [("class", "g-knows"), ("aria-label", "What ${m.name} knows")])
+            for x in m.knows { elem(mut h, "li", [], x) }
+            h.raw("</ul>")
+        }
         if !m.skills.is_empty() {
             open(mut h, "ul", [("class", "g-skills"), ("aria-label", "Skills")])
             for s in m.skills { elem(mut h, "li", [], s) }
