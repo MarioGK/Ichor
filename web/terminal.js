@@ -617,9 +617,10 @@
   function close(t) { if (mayClose([t])) ask(t.url + '/close', {}).catch(e => toast(e.message)) }
 
   document.addEventListener('click', e => {
-    const at = e.target.closest?.('[data-c^="terminal."], [data-c="code.run"], [data-run]')
+    const at = e.target.closest?.('[data-c^="terminal."], [data-c="code.run"], [data-run^="/"]')
     if (!at) return
     const box = at.closest('.terms-box'), c = at.dataset.c
+    // An action has an address there. The commands of the composer have a word, and are not meant here.
     if (at.dataset.run) { e.preventDefault(); return start(at.dataset.run) }
     if (c === 'code.run') {
       const text = at.closest('.code').querySelector('code').textContent
