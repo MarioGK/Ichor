@@ -232,7 +232,6 @@ priv fn work_in_folder(mut b: Browser, w: World, thread: str) needs { Drive } fa
     on_disk(w, thread, "notes.md", "# Harbour\n\nSee [the tide](tide.txt:2).\n\n![Harbour](harbour.png)\n")?
     b.see("Saved.", "#shelf-saved")?
 
-    b.proves("old.editor.new-file")
 
     b.step("Saving keeps the text when the file changed meanwhile")?
     b.fill("files.text", "# Mine\n")?
