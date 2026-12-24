@@ -11,10 +11,12 @@ priv const ANNOTATE_PAGE: str = r#"<!doctype html><html lang="en"><meta charset=
 #hero-card{width:360px;padding:20px;border:2px solid #cbd5e1;border-radius:12px;background:#f8fafc}
 #hero-title{margin:0 0 8px;font-size:22px;color:#0f172a}</style>
 <div id="hero-card"><h1 id="hero-title">Pier North</h1><p id="hero-copy">Berth 4 is open until dusk.</p></div>
+<script>function HarbourCard(){} const f={type:HarbourCard,_debugSource:{fileName:'src/HarbourCard.tsx',lineNumber:14,columnNumber:3},return:null}; document.getElementById('hero-card')['__reactFiber$harbour']=f; document.getElementById('hero-title')['__reactFiber$harbour']={type:'h1',return:f};</script>
 </html>"#
 
 pub fn media_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Prepare media fixtures and pause worker for attachment tests")?
+    voice_microphone(w, "voice.wav")?
     b.enter(w)?
     let fix = "${w.folder}/media-fixtures"
     make_folder(fix)?
@@ -22,6 +24,7 @@ pub fn media_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.end_feature(.Ok(()))
     b.feature("Sending pictures and files to the God")
     let chat = try media_chat(mut b, w, fix)
+    b.size(1280, 800)?
     b.end_feature(move chat)
     b.feature("Picking and uploading attachments")
     // Add one secret to the workspace so the Secret attach menu has a real entry.
@@ -37,10 +40,20 @@ pub fn media_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.pick("fleet.pause", "Work server", .Text("Resume"))?
 
     let thread = test_attachments_and_limits(mut b, mut w, fix)?
-    test_resize_and_heic(mut b, w, fix, thread)?
-    test_video_audio_gallery_and_draw(mut b, w, fix, thread)?
-    test_previews_and_passwords(mut b, w, fix, thread)?
-    test_browser_annotations_and_snapshots(mut b, w, thread)?
+    b.end_feature(.Ok(()))
+    b.feature("Camera picture formats")
+    let resize = try test_resize_and_heic(mut b, w, fix, thread)
+    b.end_feature(move resize)
+    b.feature("Playing, opening and drawing on media")
+    let gallery = try test_video_audio_gallery_and_draw(mut b, w, fix, thread)
+    b.end_feature(move gallery)
+    b.feature("Rich previews")
+    let previews = try test_previews_and_passwords(mut b, w, fix, thread)
+    b.end_feature(move previews)
+    b.feature("Page annotations")
+    let annotation = try test_browser_annotations_and_snapshots(mut b, w, thread)
+    b.end_feature(move annotation)
+    b.feature("A model shows a page")
     // Resume worker for live model steps (viewed images, markdown media, html_preview, html_render).
     b.open("${w.origin}/fleet")?
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
@@ -619,6 +632,7 @@ priv fn test_resize_and_heic(mut b: Browser, w: World, fix: str, thread: str) ne
         })()
         """)?
     b.proves("t3.attach.heic")
+    b.click("composer.remove")?
 }
 
 // --- Step group 3: Video & audio attachments, lightbox gallery, zoom & pan, right-click actions, drawing, add-to-chat ---
@@ -632,8 +646,10 @@ priv fn test_video_audio_gallery_and_draw(mut b: Browser, w: World, fix: str, th
     b.click_for("composer.send", .Text("Media gallery message"))?
     b.wait_for("video thumb and inline audio player rendered", "document.querySelector('.sent-video video') && document.querySelector('.inline-audio canvas.audio-wave')")?
     b.look("media-sent-message")?
-    // Audio inline player: click play, verify waveform and duration.
+    // Audio inline player: verify real waveform decoded, duration shown, and playback starts.
+    b.wait_for("inline audio decoded real waveform and duration", "document.querySelector('.inline-audio canvas.audio-wave')?.dataset.waveform === 'ready' && document.querySelector('.inline-audio .audio-time')?.textContent.includes('/')")?
     b.click("media.audio-play")?
+    b.wait_for("inline audio started playing", "document.querySelector('.inline-audio audio')?.currentTime > 0 || !document.querySelector('.inline-audio audio')?.paused")?
     b.proves("t3.attach.audio")
     // Video attachment: click video thumb -> plays in lightbox.
     b.click_for("media.video-open", .Text("clip.webm"))?
@@ -895,9 +911,10 @@ priv fn test_browser_annotations_and_snapshots(mut b: Browser, w: World, thread:
         b.proves("t3.snapshot.details")
 
         b.step("Pick element (with React component), change CSS styles in place, mark regions/strokes and dictate comment")?
+        media_fresh_new(mut b)?
         b.click_for("browser.annotate", .Text("Pick element"))?
         b.look("media-annotate")?
-        // Pick the #hero-card element near top-left of the 1280x800 page (x=120, y=80).
+        // Pick a single element and attach as an element chip with selector, tag, HTML, styles, React component + file:line, URL and picture.
         b.click("annotate.pick")?
         b.wait_for("click element in annotate layer", """
             (() => {
@@ -906,8 +923,32 @@ priv fn test_browser_annotations_and_snapshots(mut b: Browser, w: World, thread:
               return true
             })()
             """)?
-        b.wait_for("element picked", "document.querySelector('.annotate-layer text')?.textContent.includes('hero-')")?
+        b.wait_for("element picked with React component", "document.querySelector('.annotate-layer text')?.textContent.includes('HarbourCard')")?
+        b.click_for("annotate.attach", .Gone("Pick element"))?
+        b.wait_for("element chip and cropped picture added to composer", "document.querySelector('[data-c=\"composer.text\"]').value.includes('ichor:element/') && document.querySelector('#composer .chp[data-kind=\"element\"]') && document.querySelector('#images .chip.chip-image')")?
+        b.wait_for("open element chip card", "(document.querySelector('#composer .chp[data-kind=\"element\"]').click(), true)")?
+        b.wait_for("element chip carries selector, tag, HTML, styles, React source and URL", """
+            (() => {
+              const text = document.getElementById('chip-card')?.innerText || ''
+              return text.includes('hero-') && text.includes('Pier North') && text.includes('font-size:') &&
+                text.includes('HarbourCard') && text.includes('src/HarbourCard.tsx:14') && text.includes('/card.html')
+            })()
+            """)?
+        b.key("Escape")?
+        b.proves("t3.annotate.pick-element")
 
+        // Reopen annotation mode for CSS style changes, regions, strokes and voice dictation.
+        media_fresh_new(mut b)?
+        b.click_for("browser.annotate", .Text("Pick element"))?
+        b.click("annotate.pick")?
+        b.wait_for("click element for style change", """
+            (() => {
+              const svg = document.querySelector('.annotate-layer'), r = svg.getBoundingClientRect()
+              svg.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: r.left + r.width * (140 / 1280), clientY: r.top + r.height * (70 / 800), bubbles: true }))
+              return true
+            })()
+            """)?
+        b.wait_for("element picked for styles", "document.querySelector('.annotate-layer text')?.textContent.includes('HarbourCard')")?
 
         // Apply live CSS style change and verify old -> new recorded.
         b.fill("annotate.style-prop", "background-color")?
@@ -937,6 +978,13 @@ priv fn test_browser_annotations_and_snapshots(mut b: Browser, w: World, thread:
             })()
             """)?
         b.click("annotate.erase")?
+        if b.read("String(Boolean(window.ichor?.voice?.currentPlan?.ready))")? == "true" {
+            b.click_for("annotate.voice", .Text("/ 5:00"))?
+            voice_speak(mut b, 4)?
+            b.click("voice.stop")?
+            b.wait_for("dictated annotation comment arrived", "/apple/i.test(document.querySelector('[data-c=\"annotate.comment\"]')?.value || '')")?
+            b.proves("t3.annotate.voice")
+        }
         b.fill("annotate.comment", "Tighten card spacing")?
         b.click_for("annotate.attach", .Text("Tighten card spacing"))?
         b.wait_for("annotation chip and cropped image in composer", "document.querySelector('[data-c=\"composer.text\"]').value.includes('ichor:annotation/') && document.querySelector('#images .chip.chip-image')")?

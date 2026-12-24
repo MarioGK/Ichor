@@ -194,6 +194,7 @@
   async function record(button) {
     if (recording) { recording.finish(false); return }
     const form = button.closest('form')
+    const area = form.querySelector('[name=text]')
     if (!ichor.voice?.capture || !navigator.mediaDevices?.getUserMedia) {
       toast('Use HTTPS and a browser with microphone support, or attach an audio file.')
       return
@@ -207,6 +208,7 @@
       clearInterval(timer)
       watch?.disconnect()
       microphone?.end()
+      if (area) area.required = !form.querySelector('#images .chip')
       button.removeAttribute('aria-pressed')
       button.title = original
       button.setAttribute('aria-label', original)
@@ -233,6 +235,7 @@
         form.attachFiles([file]).then(added => { if (session.send && added.length && form.isConnected) form.requestSubmit() })
       }
       button.setAttribute('aria-pressed','true')
+      if (area) area.required = false
       button.setAttribute('aria-label','Stop recording')
       button.title = 'Stop recording'
       const note = ichor.note({id:'media-record', text:'Recording 0:00', dismiss:false, actions:[
@@ -293,7 +296,8 @@
         if (!blob) throw Error('Could not read the frames. Try a shorter clip.')
         frames.push(new File([blob], `frame-${frames.length + 1}.jpg`, {type:'image/jpeg'}))
       }
-      return frames
+      if (!Number.isFinite(video.duration) || video.duration <= 0) throw Error('Cannot find the video length. Export this clip as MP4 or WebM and try again.')
+      return { frames, silent: video.audioTracks?.length === 0 || video.mozHasAudio === false }
     } finally { video.removeAttribute('src'); video.load() }
   }
 
@@ -304,11 +308,12 @@
     let audio
     try { audio = await context.decodeAudioData(await file.arrayBuffer()) }
     catch {
-      if (film) return ''
+      if (film) throw Error('No readable audio track. For speech, attach the audio separately.')
       throw Error('Could not read this recording. Try WAV, MP3 or M4A.')
     }
     if (!ichor.voice?.sendWav) throw Error('Speech is unavailable. Check Settings, Voice.')
-    if (!await ichor.voice.plan()) throw Error('Check the speech server in Settings, Voice.')
+    const plan = await ichor.voice.plan()
+    if (!plan?.ready || !plan.enabled) throw Error('Enable speech and check the server in Settings, Voice.')
     const words = [], channels = Array.from({length:audio.numberOfChannels}, (_, i) => audio.getChannelData(i))
     for (let start = 0; start < audio.length; start += 320000) {
       stop.signal.throwIfAborted()
@@ -372,6 +377,8 @@
       for (const id of chip.frames || []) dropRemote(id)
       chip.frames = []
       const oldId = chip.uploadedId || chip.announcedId
+      if (oldId) ichor.unnote?.(`speech-${oldId}`)
+      chip.noTranscript = false
       chip.uploading = null
       chip.uploadedId = null
       chip.announcedId = null
@@ -406,7 +413,7 @@
           }
           const thread = composer.dataset.thread || (composer.dataset.draft || '').split(':')[1]
           const movie = chip.dataset.mediaKind === 'video'
-          const frames = movie ? await filmFrames(chip.objectUrl, stop.signal) : []
+          const { frames, silent } = movie ? await filmFrames(chip.objectUrl, stop.signal) : { frames: [] }
           const parts = [chip.file, ...frames]
           const fields = new URLSearchParams()
           for (const key of ['project', 'bot', 'model', 'host']) fields.set(key, composer.elements.namedItem(key)?.value || '')
@@ -425,7 +432,7 @@
           if (!chip.isConnected || stop.signal.aborted) { ids.forEach(dropRemote); return }
           for (const [i, frame] of frames.entries()) await window.ichorPut(`/put/f/${ids[i+1]}?path=`, frame, false, () => {}, stop.signal)
           let transcript = ''
-          if (movie || chip.querySelector('audio')) {
+          if ((movie && !silent) || chip.querySelector('audio')) {
             const label = chip.querySelector('.chip-size')
             label.textContent = 'Transcribing…'
             try { transcript = await speech(chip.file, thread, stop, movie) }
@@ -483,7 +490,6 @@
 
     function doRemoveChip(chip) {
       chip.querySelector('audio')?.pause()
-      ichor.unnote?.(`speech-${chip.uploadedId || chip.announcedId}`)
       forget(chip)
       if (chip.objectUrl) URL.revokeObjectURL(chip.objectUrl)
       chip.remove()
@@ -608,7 +614,7 @@
 
     new MutationObserver(() => {
       const area = getArea()
-      if (area) area.required = !chips.querySelectorAll('.chip').length
+      if (area) area.required = recording?.form !== composer && !chips.querySelector('.chip')
     }).observe(chips, { childList: true })
 
     composer.addEventListener('change', e => {
@@ -706,28 +712,42 @@
       sending = true
       composer.classList.add('sending')
       // A change after pressing Send must never silently change what gets sent.
-      const original = getArea()?.value
+      const original = getArea()?.value, versions = all.map(chip => chip.stop)
       const unchanged = () => {
         const current = chips.querySelectorAll('.chip')
-        return getArea()?.value === original && current.length === all.length && all.every((chip, i) => current[i] === chip)
+        return getArea()?.value === original && current.length === all.length && all.every((chip, i) => current[i] === chip && chip.stop === versions[i])
       }
-      ichor.note?.({id:'media-send', text:'Sending when uploads finish…', dismiss:false})
+      const cancel = new AbortController()
+      const edit = () => cancel.abort()
+      const escape = event => {
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        edit()
+      }
+      addEventListener('keydown', escape, { capture:true, signal:cancel.signal })
+      ichor.note?.({id:'media-send', text:'Sending when uploads finish…', dismiss:false, actions:[{control:'note.edit', text:'Edit', run:edit}]})
+      const edited = new Promise(resolve => cancel.signal.addEventListener('abort', resolve, {once:true}))
       let ok = true
       try {
         for (const chip of all) {
           if (!chip.isConnected) continue
           if (chip.classList.contains('chip-failed')) throw Error(`Retry or remove ${chip.file.name} before sending.`)
           if (chip.querySelector('input[name=file]')) continue
-          await uploadChip(chip)
+          await Promise.race([uploadChip(chip), edited])
+          if (cancel.signal.aborted) { ok = false; break }
           if (chip.isConnected && chip.noTranscript) ok = false
         }
       } catch (err) {
         ok = false
         toast(window.ichorProblem(err))
       }
+      const canceled = cancel.signal.aborted
+      cancel.abort()
       sending = false
       ichor.unnote?.('media-send')
       composer.classList.remove('sending')
+      if (canceled) { focusText(); return }
       const area = getArea()
       if (ok && composer.isConnected && !unchanged()) {
         ichor.note({id:'media-edited', text:'The draft changed while uploading. Press Send when ready.'})
@@ -896,25 +916,24 @@
     const ctx = canvas.getContext('2d')
     const w = canvas.width, ht = canvas.height
     ctx.clearRect(0, 0, w, ht)
-    const count = peaks.length, step = w / count, barW = Math.max(2, step - 2)
     const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#e23255'
     const muted = getComputedStyle(document.documentElement).getPropertyValue('--line-bright').trim() || '#56647b'
+    if (!peaks) {
+      const trackY = Math.round((ht - 4) / 2)
+      ctx.fillStyle = muted
+      ctx.fillRect(0, trackY, w, 4)
+      if (ratio > 0) {
+        ctx.fillStyle = accent
+        ctx.fillRect(0, trackY, Math.round(w * Math.min(1, ratio)), 4)
+      }
+      return
+    }
+    const count = peaks.length, step = w / count, barW = Math.max(2, step - 2)
     for (let i = 0; i < count; i++) {
       const barH = Math.max(4, Math.round(peaks[i] * (ht - 4)))
-      ctx.fillStyle = (i / count) <= ratio ? accent : muted
+      ctx.fillStyle = ratio > 0 && (i / count) <= ratio ? accent : muted
       ctx.fillRect(Math.round(i * step), Math.round((ht - barH) / 2), barW, barH)
     }
-  }
-
-  function fallbackPeaks(seed, count = 36) {
-    let h0 = 2166136261
-    for (let i = 0; i < seed.length; i++) h0 = Math.imul(h0 ^ seed.charCodeAt(i), 16777619)
-    const out = []
-    for (let i = 0; i < count; i++) {
-      h0 = Math.imul(h0 ^ i, 16777619)
-      out.push(0.2 + ((h0 >>> 0) % 80) / 100)
-    }
-    return out
   }
 
   function fmtDur(sec) {
@@ -929,13 +948,14 @@
       const src = box.dataset.src, name = box.dataset.name || 'Audio'
       if (!src) continue
       const audio = h('audio', { preload: 'metadata', src })
-      let peaks = fallbackPeaks(name)
-      const canvas = h('canvas', { width: 144, height: 28, class: 'audio-wave', title: 'Seek ' + name })
+      let peaks = null
+      const canvas = h('canvas', { width: 144, height: 28, class: 'audio-wave', title: 'Seek ' + name,
+        role:'slider', tabindex:0, 'aria-label':'Seek ' + name, 'aria-valuemin':0, 'aria-valuemax':100 })
       const timeEl = h('span', { class: 'muted small num audio-time', text: '0:00' })
       const playBtn = h('button', {
         type: 'button', class: 'btn ghost icon audio-play-btn', dataset: { c: 'media.audio-play' }, 'aria-label': 'Play ' + name, text: '▶',
         onclick: () => {
-          if (audio.paused) audio.play().catch(() => {})
+          if (audio.paused) audio.play().catch(() => toast('Cannot play this recording. Download it and try another player.'))
           else audio.pause()
         },
       })
@@ -943,29 +963,40 @@
       const redraw = () => {
         const ratio = audio.duration ? audio.currentTime / audio.duration : 0
         drawWaveform(canvas, peaks, ratio)
+        canvas.setAttribute('aria-valuenow', String(Math.round(ratio * 100)))
         timeEl.textContent = audio.duration ? `${fmtDur(audio.currentTime)} / ${fmtDur(audio.duration)}` : fmtDur(audio.currentTime)
+        canvas.setAttribute('aria-valuetext', timeEl.textContent)
       }
       audio.addEventListener('play', () => { playBtn.textContent = '❚❚'; playBtn.setAttribute('aria-label', 'Pause ' + name) })
       audio.addEventListener('pause', () => { playBtn.textContent = '▶'; playBtn.setAttribute('aria-label', 'Play ' + name) })
       audio.addEventListener('loadedmetadata', redraw)
       audio.addEventListener('timeupdate', redraw)
       audio.addEventListener('ended', redraw)
+      canvas.addEventListener('keydown', e => {
+        if (!Number.isFinite(audio.duration)) return
+        const to = {ArrowLeft:audio.currentTime - 5, ArrowRight:audio.currentTime + 5, Home:0, End:audio.duration}[e.key]
+        if (to === undefined) return
+        e.preventDefault()
+        e.stopPropagation()
+        audio.currentTime = Math.min(audio.duration, Math.max(0, to))
+      })
       canvas.addEventListener('click', e => {
-        if (!audio.duration) return
+        if (!Number.isFinite(audio.duration)) return
         const r = canvas.getBoundingClientRect()
         audio.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * audio.duration
         redraw()
       })
       box.replaceChildren(playBtn, h('div', { class: 'audio-body' }, nameEl, h('div', { class: 'audio-row' }, canvas, timeEl)), audio)
       redraw()
-      // Decode real waveform peaks asynchronously.
-      fetch(src).then(r => r.ok ? r.arrayBuffer() : null).then(async buf => {
-        if (!buf) return
-        const AC = window.AudioContext || window.webkitAudioContext
-        if (!AC) return
-        const ctx = new AC()
+      // Keep long recordings streaming. Only small clips need a second copy for the waveform.
+      audio.addEventListener('loadedmetadata', async () => {
+        if (!box.isConnected || !(audio.duration <= 600) || !src.startsWith('/raw/')) return
+        const size = Number(new URL(src, location.href).searchParams.get('size'))
+        if (!(size > 0 && size <= 24 * 1024 * 1024)) return
         try {
-          const decoded = await ctx.decodeAudioData(buf.slice(0))
+          const response = await fetch(src)
+          if (!response.ok || !box.isConnected) return
+          const decoded = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await response.arrayBuffer())
           const data = decoded.getChannelData(0), count = 36, block = Math.max(1, Math.floor(data.length / count))
           const next = []
           for (let i = 0; i < count; i++) {
@@ -974,11 +1005,10 @@
             next.push(Math.max(0.12, Math.min(1, max)))
           }
           peaks = next
-          if (!audio.duration && decoded.duration) timeEl.textContent = fmtDur(decoded.duration)
+          canvas.dataset.waveform = 'ready'
           redraw()
         } catch {}
-        finally { ctx.close().catch(() => {}) }
-      }).catch(() => {})
+      }, {once:true})
     }
   }
 
@@ -1785,6 +1815,7 @@
       type: 'button', class: 'btn ghost small', dataset: { c: 'annotate.voice' }, 'aria-pressed': 'false', text: 'Dictate',
       onclick: () => toggleAnnotationVoice(voiceBtn, commentInput),
     })
+    commentInput.voiceButton = voiceBtn
 
     const submitAnnotation = async sendNow => {
       if (!annState) return
@@ -1875,7 +1906,7 @@
         r.setAttribute('fill', 'rgba(226,50,85,0.16)'); r.setAttribute('stroke', '#e23255'); r.setAttribute('stroke-width', '5')
         svg.append(r)
         const t = document.createElementNS('http://www.w3.org/2000/svg', 'text')
-        t.setAttribute('x', elItem.rect.x + 6); t.setAttribute('y', Math.max(28, elItem.rect.y - 6)); t.setAttribute('fill', '#2563eb'); t.setAttribute('font-size', '26'); t.setAttribute('font-weight', '700')
+        t.setAttribute('x', elItem.rect.x + 6); t.setAttribute('y', Math.max(28, elItem.rect.y - 6)); t.setAttribute('fill', '#e23255'); t.setAttribute('font-size', '26'); t.setAttribute('font-weight', '700')
         t.textContent = `#${idx + 1} ${elItem.componentName || elItem.tagName}`
         svg.append(t)
       })

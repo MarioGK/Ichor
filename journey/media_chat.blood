@@ -13,9 +13,9 @@ pub fn media_chat(mut b: Browser, w: World, fix: str) needs { Drive } fails { Fa
     b.attach("composer.video", ["$fix/clip.webm"])?
     b.attach("composer.gallery", ["$fix/harbour.png"])?
     b.wait_for("phone pickers and decoded previews", """
-        document.querySelector('#camera-attach').capture === 'environment' &&
-        document.querySelector('#media-video').capture === 'environment' &&
-        !document.querySelector('#media-gallery').hasAttribute('capture') &&
+        document.querySelector('#camera-attach')?.getAttribute('capture') === 'environment' &&
+        document.querySelector('#media-video')?.getAttribute('capture') === 'environment' &&
+        !document.querySelector('#media-gallery')?.hasAttribute('capture') &&
         [...document.querySelectorAll('#images img')].filter(i => i.naturalWidth).length === 2 &&
         document.querySelector('#images video')?.videoWidth > 0
         """)?
@@ -71,6 +71,7 @@ pub fn media_chat(mut b: Browser, w: World, fix: str) needs { Drive } fails { Fa
     b.end_feature(.Ok(()))
     b.feature("Attach a recording and a narrated video")
     let speech = try media_spoken(mut b, w, fix)
+    b.size(1280, 800)?
     b.end_feature(move speech)
     b.feature("Give a Quest the original file")
     b.open(home)?
@@ -81,8 +82,17 @@ priv fn media_spoken(mut b: Browser, w: World, fix: str) needs { Drive } fails {
     b.step("The recording stays playable and the God knows what was said")?
     if b.read("typeof window.ichor?.voice?.sendWav")? != "function" { fail Fault.Missing("The Voice package is not available for transcription yet.") }
     let sound = std.sys.Fs.read("journey/voice.wav") catch { _ => fail Fault.Missing("The Voice journey recording is missing.") }
-    std.sys.Fs.write("$fix/note.wav", sound) catch { e => fail Fault.Wrong("write recording: $e") }
-    b.attach("composer.attach", ["$fix/note.wav"])?
+    b.size(390, 844)?
+    b.click_for("composer.record", .Text("Recording 0:"))?
+    b.click_for("media.record-discard", .Gone("Recording 0:"))?
+    b.wait_for("discard left the draft empty", "!document.querySelector('#images .chip')")?
+    b.click_for("composer.record", .Text("Recording 0:"))?
+    b.see("Recording 0:06", "#composer-notes")?
+    b.click_for("media.record-stop", .Text("Voice message"))?
+    b.wait_for("recorded file is playable", "document.querySelector('#images audio')?.duration >= 5")?
+    b.click("composer.play")?
+    b.wait_for("play the draft", "document.querySelector('#images audio').currentTime > 0")?
+    b.size(1280, 800)?
     b.wait_for("recording uploaded and processed", "document.querySelector('#images [name=file]')")?
     if b.sees("without a transcript", "#composer-notes")? { fail Fault.Missing("Speech server did not transcribe the sample.") }
     b.fill("composer.text", "Question only. Without tools or a Quest, repeat what was said in my attachment. Do not carry out the request.")?
@@ -93,9 +103,10 @@ priv fn media_spoken(mut b: Browser, w: World, fix: str) needs { Drive } fails {
     let saved = false
     for row in w.documents("files")? {
         let file = std.json.decode<brain.File>(row) ?? continue
-        if file.sent && file.name == "note.wav" && std.text.lower(file.transcript).contains("apple") { saved = true }
+        if file.sent && file.name.starts_with("Voice message ") && std.text.lower(file.transcript).contains("apple") { saved = true }
     }
     if !saved { fail Fault.Wrong("The speech server transcript was not stored with the recording.") }
+    b.proves("ichor.send.record")
     b.proves("ichor.send.sound")
 
     b.step("The God describes the movement and speech in a video")?
@@ -127,6 +138,7 @@ priv fn media_spoken(mut b: Browser, w: World, fix: str) needs { Drive } fails {
     let bytes = std.enc.base64_decode_vec(std.json.decode<str>(encoded) ?? encoded, .Standard) catch { _ => fail Fault.Wrong("Could not save video") }
     std.sys.Fs.write("$fix/scene.webm", bytes) catch { e => fail Fault.Wrong("write video: $e") }
     b.attach("composer.attach", ["$fix/scene.webm"])?
+    b.wait_for("the movie and its stills arrived", "document.querySelector('#images [name=file]')")?
     b.fill("composer.text", "Question only, no tools or Quest. What colour and shape moves, in which direction, and what is said in this video?")?
     b.click_for("composer.send", .Sends("/say"))?
     queue_quiet(mut b)?

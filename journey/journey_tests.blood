@@ -59,7 +59,7 @@ priv fn day_part(part: str) -> Ending needs { Drive, http.HostLookup, std.sys.Tl
     try {
         let dir = std.r#test.TempDir.with_prefix("ichor-$part")?
         defer std.r#test.TempDir.close_quiet(move dir)
-        let b = Browser.start(dir.path(), "out/journey/$part", if part == "voice" { voice_flags("${dir.path()}/microphone.wav") } else { [] }) catch { f => return Ending.broken(part, f.text()) }
+        let b = Browser.start(dir.path(), "out/journey/$part", if part == "voice" || part == "media" { voice_flags("${dir.path()}/microphone.wav") } else { [] }) catch { f => return Ending.broken(part, f.text()) }
         b.name = part.clone()
         let w = World.plan(dir.path())
         b.feature("The world of this run")
