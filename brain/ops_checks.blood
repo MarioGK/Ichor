@@ -1,0 +1,92 @@
+/// Installation checks read current state only. A repair always targets the
+/// particular workspace and checks the problem again before making a change.
+namespace brain
+
+@derive(std.Json)
+pub struct OpsCheck { pub name: str, pub ready: bool, pub hint: str, pub link: str, pub optional: bool = false }
+
+@derive(std.Json)
+pub struct OpsReport { pub ok: bool = true, pub strict: bool, pub checks: Vec<OpsCheck> = [] }
+
+priv fn OpsReport.check(mut report: OpsReport, name: str, ready: bool, hint: str, link: str, optional: bool = false) {
+    if !ready && (report.strict || !optional) { report.ok = false }
+    report.checks.push(OpsCheck { name: name.clone(), ready, hint: if ready { "" } else { hint.clone() }, link: link.clone(), optional })
+}
+
+pub fn World.ops_checks(w: World, workspace: str, strict: bool) -> OpsReport needs { std.sys.Clock } {
+    let report = OpsReport { strict }
+    let s = w.setting_in(workspace)
+    report.check("Settings", s.tidy_hour < 24 && w.zones.contains(s.zone), "Choose a recognized time zone and a tidy hour between 0 and 23.", "/settings")
+    report.check("Database", w.stored, "TerraScale has not acknowledged the journal. Keep the brain online while it retries.", "/settings/backups")
+    report.check("Backups", !w.backups.copies.is_empty(), "Create an encrypted copy and rehearse its restore.", "/settings/backups", true)
+    let readable = true
+    let github = false
+    for entry in w.secrets.rows.values() {
+        if entry.workspace != workspace { continue }
+        if !w.values.contains(entry.id) { readable = false }
+        else if entry.name == "GITHUB_TOKEN" && entry.bot.is_empty() { github = true }
+    }
+    report.check("Vault", readable && w.vault_ready, "The vault key is unavailable or a value cannot be opened. Check the vault before replacing any secrets.", "/settings/secrets")
+    let worker = false
+    let bot = false
+    let provider = false
+    for h in w.hosts.rows.values() {
+        if !w.reachable(h.id) || h.paused { continue }
+        report.check("Disk on ${h.name}", !w.is_full(h.id) && w.loads.contains(h.id), "Check the free space reported by this agent before sending work.", "/settings/servers")
+        if h.role == .Bots { bot = true } else { worker = true }
+        if w.offers_on(h, workspace).any({ o => o.signed_in }) { provider = true }
+    }
+    report.check("Worker connection", worker, "Add or resume a worker to run project threads.", "/settings/servers")
+    report.check("Bot connection", bot, "Add or resume a bot server.", "/settings/servers")
+    report.check("Chat provider", provider, "Sign in to a provider on a connected server.", "/settings/accounts")
+    report.check("HTTPS", w.origin.starts_with("https://"), "Choose an HTTPS address before using this installation outside the local machine.", "/settings/devices", true)
+    report.check("Agent 37", !w.cloud.key.is_empty() && w.cloud.problem.is_empty(), "Check the account and its balance to use on-demand workers.", "/settings/elastic", true)
+    report.check("Sandbox image", w.elastic().proven, "Build the worker image and connect a machine with it.", "/settings/elastic", true)
+    report.check("GitHub", github || w.forge_logins_in(workspace).any({ login => login.host == "github.com" }), "Connect GitHub or add GITHUB_TOKEN to the workspace vault.", "/settings/accounts", true)
+    let pending: u64 = 0
+    for t in w.threads.rows.values() {
+        if t.workspace != workspace { continue }
+        if w.turns.find(t.turn) is .Some(turn) {
+            if turn.state == .Sent && !w.online(turn.host) { pending += 1 }
+        }
+    }
+    report.check("Unconfirmed turns", pending == 0, "$pending sent turns await a disconnected server. Reconnect it before deciding whether to retry.", "/settings/servers")
+    report
+}
+
+pub fn World.ops_doctor(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Diagnostics")
+    let report = w.ops_checks(q.workspace, false)
+    kit.card(mut h, "Installation checks", "These checks use the latest reports for this workspace. Optional services are checked separately.")
+    kit.div(mut h, "ops-actions")
+    kit.button(mut h, "checks.refresh", "Check again", "", .Plain, .Here("noe.visit('/settings/checks')"))
+    kit.end(mut h)
+    kit.div(mut h, "ops-list")
+    for check in report.checks {
+        h.raw("<article>")
+        kit.div(mut h, "line")
+        kit.elem(mut h, "b", [("class", "grow")], check.name)
+        kit.badge(mut h, if check.ready { .Good } else if check.optional { .Idle } else { .Ask }, if check.ready { "Ready" } else if check.optional { "Optional" } else { "Check" })
+        kit.end(mut h)
+        if !check.ready {
+            kit.say(mut h, "hint", check.hint)
+            kit.button(mut h, "checks.open", "Review", "", .Ghost, .Go(check.link.clone()))
+            if check.name == "Settings" { kit.button(mut h, "checks.repair", "Repair settings", "", .Plain, .Sure { question: "Replace the invalid time zone with UTC or an invalid tidy hour with 3? Other settings stay unchanged.", url: "/settings/checks/repair" }) }
+        }
+        h.raw("</article>")
+    }
+    h.raw("</div></div></div></div>")
+    Page { title: "Installation checks", main: h.finish() }
+}
+
+pub fn World.ops_repair(mut w: World, q: Req) -> Reply needs { store.Db } {
+    let settings = w.setting_in(q.workspace)
+    if !w.zones.contains(settings.zone) { settings.zone = "UTC" }
+    if settings.tidy_hour > 23 { settings.tidy_hour = 3 }
+    w.settings.put(move settings)
+    .Go("/settings/checks")
+}

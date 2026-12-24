@@ -7,6 +7,7 @@ pub fn World.diagnostics_page(w: World, q: Req) -> Page needs { std.sys.Clock } 
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Diagnostics")
     if q.can(EVERYTHING) { kit.button(mut h, "diagnostics.logs", "Logs and traces", "", .Plain, .Go("/settings/logs")) }
+    if q.can(EVERYTHING) { kit.button(mut h, "diagnostics.checks", "Installation checks", "", .Plain, .Go("/settings/checks")) }
     kit.card(mut h, "Diagnostics", "Only programs started by this agent are shown. Arguments stay private. History stays in this tab while the page is open.")
     let host = q.at(2)
     kit.div(mut h, "ops-actions")

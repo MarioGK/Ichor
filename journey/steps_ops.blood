@@ -19,6 +19,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.feature("Worker diagnostics")
     let resources = try ops_monitor(mut b, w)
     b.end_feature(move resources)
+    b.feature("Installation checks")
+    let checks = try ops_doctor_steps(mut b, w)
+    b.end_feature(move checks)
     b.feature("Confirmations")
     let choices = try ops_confirmations(mut b)
     b.end_feature(move choices)
@@ -32,6 +35,26 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.see("Show remaining")?
     b.click_for("usage.direction", .Text("What is left of the plans"))?
     ops_reload(mut b, mut w)?
+}
+
+priv fn ops_doctor_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Find an invalid time zone through the doctor, then repair only that setting")?
+    b.open("${w.origin}/settings")?
+    b.fill("settings.hour", "11")?
+    b.fill("settings.zone", "Unknown/City")?
+    b.click_for("settings.save", .Text("Settings saved."))?
+    b.click_for("settings.diagnostics", .Page("/settings/diagnostics"))?
+    b.click_for("diagnostics.checks", .Page("/settings/checks"))?
+    b.see("Choose a recognized time zone")?
+    b.look("installation-checks")?
+    b.wait_for("strict report includes unavailable optional services and useful remedies", "fetch('/api/doctor?strict=true').then(r=>r.json()).then(r=>r.strict && !r.ok && r.checks.some(c=>c.name==='Settings' && !c.ready) && r.checks.some(c=>c.name==='Agent 37' && !c.ready && c.optional) && r.checks.filter(c=>!c.ready).every(c=>c.hint && c.link))")?
+    b.click_and_answer("checks.repair", true, .Gone("Repair settings"))?
+    b.click_for("checks.refresh", .Sends("/settings/checks"))?
+    b.wait_for("storage, vault and both agents ready; no unconfirmed turns", "fetch('/api/diagnostics/recoverability').then(r=>r.json()).then(r=>['Settings','Database','Vault','Worker connection','Bot connection','Unconfirmed turns'].every(name=>r.checks.some(c=>c.name===name && c.ready)) && ['Chat provider','GitHub','Agent 37'].every(name=>r.checks.some(c=>c.name===name)))")?
+    b.pick("checks.open", "Agent 37", .Page("/settings/elastic"))?
+    b.open("${w.origin}/settings")?
+    if b.value("settings.hour")? != "11" || b.value("settings.zone")? != "UTC" { fail Fault.Wrong("The repair changed the wrong setting") }
+    b.proves("old.ops.recoverability")
 }
 
 priv fn ops_confirmations(mut b: Browser) needs { Drive } fails { Fault } {
