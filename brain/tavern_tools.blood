@@ -81,7 +81,7 @@ priv fn World.post_tavern(mut w: World, workspace: str, by: str, quest: str, a: 
 pub fn World.tavern_act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.rank_in(q.user, q.workspace) != .Some(Rank.Owner) { return .Missing }
     let a = Tavern { kind: if q.field("kind").is_empty() { "note" } else { q.field("kind") }, to: q.field("to"), reply: q.field("reply"), text: q.field("text") }
-    match w.post_tavern(q.workspace, q.user, "", a) { .Ok(_) => .Go("/m/tavern"), .Err(why) => .Say(why.clone()) }
+    match w.post_tavern(q.workspace, q.user, "", a) { .Ok(_) => .Done, .Err(why) => .Say(why.clone()) }
 }
 
 pub fn World.tavern_tool(mut w: World, by: Caller, a: Tavern) -> Result<str,str> needs { Change } {

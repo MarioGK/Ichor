@@ -58,12 +58,22 @@
     to.querySelector('span').textContent = name && `Answers ${name}`
     if (id) form.text.focus()
   }
+  // The words stay until the message is there, so a message that was refused can be changed.
+  let sent = false
+  noe.tavernSent = () => { sent = true }
+  const kept = () => {
+    const form = document.getElementById('tavern-form')
+    if (!sent || !form) return
+    sent = false
+    form.text.value = ''
+    noe.tavern()
+  }
 
   // The newest message is at the end. Who reads further up stays there.
   const box = () => document.getElementById('tavern-scroll') ?? (root.dataset.boardTab === 'tavern' ? beside() : null)
   let near = true
-  function end(always) { const b = box(); if (b && document.getElementById('guild-tavern') && (always || near)) b.scrollTop = b.scrollHeight }
+  function end(always) { const b = box(); if (b && document.getElementById('tavern-feed') && (always || near)) b.scrollTop = b.scrollHeight }
   addEventListener('scroll', e => { if (e.target === box()) near = e.target.scrollHeight - e.target.scrollTop - e.target.clientHeight < 90 }, true)
-  new MutationObserver(all => { if (all.some(m => m.target.closest?.('#guild-tavern'))) end(false) }).observe(document.body, { childList: true, subtree: true })
+  new MutationObserver(all => { if (all.some(m => m.target.closest?.('#tavern-feed') || m.target.querySelector?.('#tavern-feed'))) { kept(); end(false) } }).observe(document.body, { childList: true, subtree: true })
   end(true)
 }

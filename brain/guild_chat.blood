@@ -49,7 +49,6 @@ pub fn World.draw_guild_part(w: World, kind: str, id: str) -> Option<Drawn> need
         w.quest_card(mut h, i)
         return .Some(Drawn { topic: "thread:${m.asked_in}", html: h.finish() })
     }
-    if kind == "tavern" { return .Some(Drawn { topic: "tavern:$id", html: w.draw_tavern(workspace_id(id)) }) }
     if kind == "board" { return .Some(Drawn { topic: "board:$id", html: w.draw_board_of(id) }) }
     .None
 }

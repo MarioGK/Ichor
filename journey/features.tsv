@@ -2067,5 +2067,5 @@ noe.look.god	open	God with a ring	The picture of the god in the chat shows wheth
 noe.look.board	open	Quest board	Notes, tasks and quests by state stand beside the chat on a wide screen, over it on a phone, and on a page of their own. Closed stays closed. Only the newest deliveries are open.
 noe.look.quest	open	Page of a quest	The owner's words, the party with role, model and what everybody does, tasks with who waits for whom, the trials with evidence, the changes and the delivery. Party threads are one step further and only for reading. Fits a phone.
 noe.look.team	open	Team with portraits	Leaders have a painted portrait, no two the same, with name, level, skills and delivered quests. The owner can choose another free portrait and it stays.
-noe.look.tavern	open	Tavern	The owner reads the messages of the leaders beside the chat and on a page, and can write one or answer. Writing starts no turn.
+noe.look.tavern	open	Tavern	The owner reads the messages of the leaders beside the chat and on a page, and can write a note or answer. A note starts no turn.
 noe.look.calm	open	Calm and readable	With reduced motion nothing of the guild moves, and the way, the portraits and the god have words for screen readers.

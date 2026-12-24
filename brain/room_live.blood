@@ -139,7 +139,7 @@ priv fn World.room_attachments(w: World, mut h: http.HtmlBuf, i: Item) {
 
 /// Never reuse the workspace turn renderer. In particular a God entry points to a
 /// private turn containing tool output. Only its public answer belongs in this feed.
-pub fn World.shared_messages(w: World, room: str) -> http.SafeHtml {
+pub fn World.shared_messages(w: World, room: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "shared-messages"), ("class", "turns"), ("role", "log"), ("aria-label", "Conversation")])
     let ids = w.shown_items(room)

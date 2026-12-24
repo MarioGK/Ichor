@@ -20,6 +20,11 @@ pub struct TavernLine {
     pub answers: str = "",
     pub answered: str = "",
     pub files: Vec<str> = [],
+    /// For scripts and tests: the kind as it is stored, and the ids of what it belongs to.
+    pub key: str = "note",
+    pub from_id: str = "",
+    pub to_id: str = "",
+    pub reply: str = "",
 }
 
 pub fn guild_tavern(mut h: http.HtmlBuf, lines: Vec<TavernLine>, earlier: u64) {
@@ -33,7 +38,7 @@ pub fn guild_tavern(mut h: http.HtmlBuf, lines: Vec<TavernLine>, earlier: u64) {
         let x = lines[i].clone()
         // Somebody who goes on writing needs no second portrait.
         let more = i > 0 && lines[i - 1].name == x.name && lines[i - 1].quest == x.quest && x.answers.is_empty() && x.kind.is_empty()
-        open(mut h, "li", [("id", "tavern-${x.id}"), ("data-who", x.who.clone()), ("data-more", if more { "1" } else { "" })])
+        open(mut h, "li", [("id", "tavern-${x.id}"), ("data-who", x.who.clone()), ("data-post", x.id.clone()), ("data-kind", x.key.clone()), ("data-quest", x.from_id.clone()), ("data-to", x.to_id.clone()), ("data-reply", x.reply.clone()), ("data-more", if more { "1" } else { "" })])
         if more { h.raw("<span></span>") } else { guild_person(mut h, x.name, x.picture, x.name, .Rests, x.who == "leader") }
         h.raw("<div>")
         if !more {
@@ -44,11 +49,11 @@ pub fn guild_tavern(mut h: http.HtmlBuf, lines: Vec<TavernLine>, earlier: u64) {
             end(mut h)
         }
         if !x.answers.is_empty() {
-            open(mut h, "p", [("class", "g-answers")])
+            open(mut h, "div", [("class", "g-answers")])
             elem(mut h, "b", [("translate", "no")], x.answers)
             h.raw(" ")
             h.text(x.answered)
-            h.raw("</p>")
+            h.raw("</div>")
         }
         div(mut h, "g-says")
         markdown(mut h, x.text)

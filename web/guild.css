@@ -215,7 +215,7 @@ html[data-motion="less"] .g-god::after { animation: none !important; }
 
 /* --- Beside the chat --- */
 .g-beside { display: none; overflow: auto; overscroll-behavior: contain; padding: 14px 20px 28px; background: var(--bg); }
-.g-beside > .line { margin-bottom: 8px; } .g-beside h2 { font-size: 16px; }
+.g-beside > .line { margin-bottom: 8px; padding-right: 40px; } .g-beside h2 { font-size: 16px; }
 .g-wide { max-width: 1180px; }
 .g-open-board .badge { margin-left: 2px; }
 @media (min-width: 1180px) {
@@ -266,3 +266,4 @@ html[data-board-tab="tavern"] .g-pane[data-pane="tavern"] { display: block; }
 .g-to { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 13px; } .g-to[hidden] { display: none; }
 .g-pane .g-write { position: sticky; bottom: -28px; margin: 20px -20px -28px; padding: 12px 20px 20px; background: var(--bg); border-top: 1px solid var(--line); }
 .g-foot-write { width: 100%; max-width: 792px; margin: 0 auto; padding: 10px 16px max(16px, env(safe-area-inset-bottom)); }
+.g-whom { grid-column: 1 / -1; display: flex; gap: 8px; min-width: 0; } .g-whom select { min-width: 0; flex: 0 1 auto; font-size: 13px; color: var(--muted); }

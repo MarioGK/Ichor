@@ -73,9 +73,10 @@ pub fn guild_look(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("noe.look.quest")
 
     b.step("The team with painted portraits, no two the same, and another one by choice")?
-    let bot = b.read("document.querySelector('[data-c=\"side.bot\"]')?.getAttribute('href') || ''")?
-    if bot.is_empty() { fail Fault.Wrong("The god is not in the menu") }
-    b.open("${w.origin}$bot/agents")?
+    let bot = ""
+    for raw in w.documents("bots")? { let g = std.json.decode<brain.Bot>(raw) ?? continue; if g.name == "Harbormaster" { bot = g.id.clone() } }
+    if bot.is_empty() { fail Fault.Wrong("No god named Harbormaster") }
+    b.open("${w.origin}/b/$bot/agents")?
     b.see("Maris", ".g-team")?
     b.wait_for("levels, deliveries and portraits that differ", "(l => l.length >= 2 && new Set(l.map(i => i.src)).size === l.length && l.every(i => i.naturalWidth > 0))([...document.querySelectorAll('.g-team .g-portrait img')]) && /Level [2-9]/.test(document.querySelector('.g-team').innerText) && /quests? delivered/.test(document.querySelector('.g-team').innerText)")?
     b.look("guild-team")?
@@ -96,7 +97,7 @@ pub fn guild_look(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/m/tavern")?
     let turns = w.documents("turns")?.len()
     b.fill("tavern.text", "The harbor closes at noon tomorrow.")?
-    b.click_for("tavern.send", .Text("The harbor closes at noon tomorrow."))?
+    b.click_for("tavern.save", .Text("The harbor closes at noon tomorrow."))?
     b.click_for("tavern.answer", .Text("Not an answer"))?
     b.click_for("tavern.no-answer", .Gone("Not an answer"))?
     b.open(chat)?

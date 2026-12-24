@@ -270,6 +270,7 @@ pub fn before_session(path: Vec<str>, post: bool) -> bool {
     let first = path.get_cloned(0) ?? ""
     let what = path.get_cloned(1) ?? ""
     if first == "web" && in_own_folder(what) { return !post && path.len() == 3 }
+    if first == "web" && what == "leaders" { return !post && (path.len() == 3 || (path.len() == 4 && path[2] == "small")) }
     if path == [".well-known", "oauth-protected-resource", "mcp"] { return !post }
     if path.len() == 1 { return first == "mcp" || (!post && among(["pair", "guest", "connect"], first)) }
     if path.len() != 2 { return post && path.len() == 3 && first == "join" && path[2] == "cancel" }

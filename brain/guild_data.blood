@@ -106,7 +106,7 @@ priv fn guild_proof(e: Evidence) -> Option<kit.GuildProof> {
     let link = if kit.safe_url(e.link) { e.link.clone() } else { "" }
     let end = std.text.lower(link.split("?")[0])
     let picture = if [".png", ".jpg", ".jpeg", ".webp", ".gif"].any({ x => end.ends_with(x) }) { link.clone() } else { "" }
-    .Some(kit.GuildProof { kind: e.kind.clone(), text: short(one_line(e.text).trim(), 180), link, picture })
+    .Some(kit.GuildProof { kind: e.kind.clone(), text: short(plain(e.text), 180), link, picture })
 }
 
 /// For a row of the board `parts` is 0, for the card in the chat 1, and for the page 2. In a room nobody sees who works
@@ -138,8 +138,8 @@ pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -
         else { for t in tasks { if t.state == .NeedsYou { q.ask = short(one_line(w.ask_line(t)), 240); break } } }
     }
     if look == .Delivered {
-        q.report = if room { "Done, and checked by a judge who did not build it." } else if parts == 2 { m.report.clone() } else { short(m.report, 320) }
-        if parts == 0 { q.news = short(one_line(m.report), 120) }
+        q.report = if room { "Done, and checked by a judge who did not build it." } else if parts == 2 { m.report.clone() } else { short(plain(m.report), 320) }
+        if parts == 0 { q.news = short(plain(m.report), 120) }
     }
     if room {
         for t in tasks { q.steps.push(kit.GuildStep { title: "", state: step_state(t) }) }
@@ -250,6 +250,9 @@ priv fn World.claim_words(w: World, m: Mission) -> str {
     if m.claimed_at > m.created { word.push(" after ${kit.duration(m.claimed_at - m.created)}") }
     if looked.is_empty() { word } else { "$word. ${std.text.join(looked, " and ")} looked at it too" }
 }
+
+/// One line for a card, without the signs of Markdown.
+priv fn plain(text: str) -> str { one_line(text.replace("**", "").replace("`", "").replace("\n- ", " ").replace("# ", "")).trim().clone() }
 
 priv fn step_state(t: Task) -> str { match t.state { .Done => "done", .Running => "now", .Checking => "trial", .NeedsYou => "stuck", _ => "open" } }
 
