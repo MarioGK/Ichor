@@ -308,7 +308,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /image/*", "threads.read")
         rule("GET /page/*", "threads.read")
         rule("GET /raw/**", "files.read")
-        rule("GET /fleet/*/login", "servers.manage")
+        rule("GET /fleet/*/login/**", "servers.manage")
         rule("GET /fleet", "diagnostics.read")
         rule("GET /auth/tools", "accounts.manage")
         rule("GET /settings/list", OWN)

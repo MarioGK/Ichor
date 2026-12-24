@@ -662,6 +662,7 @@ pub fn World.close(move w: World) -> Option<str> needs { Drive, http.HostLookup,
     let World { workers, spare, bots, brain, caddy, accounts, ending, api, database, made, .. } = move w
     let World { workers, spare, bots, brain, caddy, accounts, api, database, made, .. } = move w
     let World { workers, bots, brain, caddy, accounts, near, api, database, made, .. } = move w
+    let World { workers, spare, bots, brain, caddy, accounts, near, api, database, made, .. } = move w
     stop(move accounts)
     stop(move near)
     stop(move workers)
