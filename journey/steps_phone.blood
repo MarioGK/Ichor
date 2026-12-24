@@ -456,7 +456,7 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread:
     b.fill("shelf.name", "notes.md")?
     b.click_for("shelf.make-file", .Page("mode=edit"))?
     b.open("${w.origin}$second_thread?panel=files")?
-    b.see("notes.md", "#shelf-view")?
+    b.see("notes.md", "#tree")?
     b.wait_for("file row carries DownloadURL on dragstart", """
         (() => {
             const row = document.querySelector('[data-download-url]')

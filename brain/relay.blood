@@ -89,6 +89,7 @@ pub fn passage_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.s
             p.outside = may_name_places(q) && s.path.starts_with("/")
             let inner = q.asked("inside")
             if !inner.is_empty() && !p.packing {
+                if s.path.starts_with("/") && !p.outside { return .Reply(http.Response.status(403)) }
                 // One file of an archive. The server takes it out first. Only pictures, sound and film keep their type.
                 p.packing = true
                 let kind = kind_of_file(inner)

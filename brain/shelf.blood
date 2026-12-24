@@ -151,7 +151,7 @@ pub fn shelf_result(c: ShelfChange, a: Answer) -> str {
         // From now on this text is the one to compare with. An agent of an older version does not say it.
         if a.error.is_empty() && a.text.len() == 64 { draw_was(mut h, a.text) }
         draw_choice(mut h, a.error.starts_with("The file changed after you opened it."))
-    } else if !a.error.is_empty() { kit.elem(mut h, "span", [("id", "wrong-shelf"), ("class", "wrong"), ("role", "alert")], a.error) }
+    } else if !a.error.is_empty() { kit.elem(mut h, "span", [("id", if c.what == "folder" || c.what == "file" { "wrong-new-file" } else { "wrong-shelf" }), ("class", "wrong"), ("role", "alert")], a.error) }
     else if c.what == "drop" {
         kit.open(mut h, "div", [("id", "shelf-work"), ("class", "stack")])
         kit.open(mut h, "div", [("data-init", "noe.tabs?.gone(${std.json.encode(c.path).replace("$$", "\\u0024").replace("@", "\\u0040")})")])
@@ -203,7 +203,7 @@ pub fn shelf_tools(mut h: http.HtmlBuf, s: Shelf, path: str) {
     kit.elem(mut h, "p", [("id", "shelf-where"), ("class", "muted small")], if path.is_empty() { "" } else { "In $path" })
     post_form(mut h, s.act("file", path))
     kit.open(mut h, "input", [("name", "name"), ("required", ""), ("data-c", "shelf.name"), ("aria-label", "Name"), ("placeholder", "Name, such as notes.md"), ("autocomplete", "off")])
-    h.raw("<span id=\"wrong-shelf\" class=\"wrong\" role=\"alert\"></span>")
+    h.raw("<span id=\"wrong-new-file\" class=\"wrong\" role=\"alert\"></span>")
     kit.div(mut h, "line")
     kit.button(mut h, "shelf.make-file", "Make file", "file", .Main, .Submit)
     kit.button(mut h, "shelf.make-folder", "Make folder", "folder", .Plain, .Here("@post(${std.json.encode(s.act("folder", path))}, {contentType: 'form'})"))
@@ -236,6 +236,7 @@ pub fn shelf_manage(mut h: http.HtmlBuf, s: Shelf, path: str, folder: bool) {
 /// Download and the page above, beside the name of a file.
 pub fn shelf_links(mut h: http.HtmlBuf, s: Shelf, path: str) {
     if s.kind == "t" {
+        kit.button(mut h, "files.share", "Share", "out", .Icon, .Here("noePhone.share({title:${kit.js(path)},fileUrl:${kit.js("${s.raw(path)}&download=1")},fileName:${kit.js(file_name_of(path))},url:location.href})"))
         kit.button(mut h, "files.menu", "What to do with this file", "more", .Icon, .Here("noeFileMenu(el, ${std.json.encode(path).replace("$$", "\\u0024").replace("@", "\\u0040")}, false)"))
         return
     }

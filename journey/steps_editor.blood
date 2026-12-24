@@ -155,7 +155,7 @@ priv fn editor_tabs_are(mut b: Browser, want: str) needs { Drive } fails { Fault
 
 priv fn editor_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.step("A click shows a passing tab, and Keep open keeps it")?
-    let kinds = "missions changes files terminal browser"
+    let kinds = "missions changes files terminal browser devices subagents"
     b.pick("files.open", "README.md", .Page("path=README.md"))?
     editor_tabs_are(mut b, "$kinds README.md")?
     b.pick("files.open", "notes.txt", .Page("path=notes.txt"))?
@@ -168,6 +168,7 @@ priv fn editor_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.click_for("panel.more", .Text("Keep open"))?
     b.click("panel.keep")?
     b.pick("panel.tab", "notes.txt", .Page("path=notes.txt"))?
+    b.proves("t3.files.tabs")
 
     b.step("Two files with one name say their folder, and tabs move, close and come back")?
     editor_open(mut b, d, "view", "docs%2Findex.md")?
@@ -212,6 +213,7 @@ priv fn editor_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.open("${d.page}?panel=files")?
     b.click_for("panel.more", .Text("Close all"))?
     b.click_for("panel.close-all", .Page("panel=off"))?
+    editor_tabs_are(mut b, "")?
     b.open("${d.page}?panel=files")?
     b.click_for("panel.more", .Text("Open Terminal"))?
     for _ in 0..3 { b.press("Escape")? }
@@ -255,16 +257,20 @@ priv fn editor_panel_size(mut b: Browser, d: Desk) needs { Drive } fails { Fault
     b.wait_for("the arrow keys make it smaller", "Math.abs($width - usual - 176) < 6")?
     b.open("${d.page}?panel=files")?
     b.wait_for("the width stays after loading again", "$width > 560")?
-    b.click_for("panel.more", .Text("Own width for this page"))?
-    b.click_for("panel.own-width", .Text("This page keeps a width of its own."))?
-    b.pull("panel.resize", 100.0)?
     let here = b.read("String($width)")?
-    b.click_for("project.list", .Page("/p"))?
-    b.pick("side.project", "Harbour", .Page("/p/pr_"))?
-    if !b.controls()?.contains("panel.files") { b.click_for("panel.toggle", .Page("panel="))? }
-    b.wait_for("another page has the common width", "Math.abs($width - $here) > 60")?
+    let origin = d.page.split("/t/")[0].clone()
+    b.open("$origin/?panel=missions")?
+    b.pull("panel.resize", 100.0)?
+    b.wait_for("another page has its own width", "Math.abs($width - $here) > 60")?
     b.open("${d.page}?panel=files")?
     b.wait_for("this one has its own", "Math.abs($width - $here) < 3")?
+    b.open("$origin/settings/look")?
+    b.click("look.panel.shared")?
+    b.open("$origin/?panel=missions")?
+    b.pull("panel.resize", 60.0)?
+    let shared = b.read("String($width)")?
+    b.open("${d.page}?panel=files")?
+    b.wait_for("the same width on both pages", "$width === $shared")?
     b.proves("t3.panel.resize")
 
     b.step("The panel fills the window, and a key shows and hides it")?
@@ -467,7 +473,10 @@ priv fn editor_drafts(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     editor_open(mut b, d, "read", "docs%2Ftide.md")?
     b.fill("files.text", "# Half a sentence\n")?
     b.wait_for("the tab has a dot", "document.querySelector('.ptab.unsaved [data-c=\"panel.tab\"]').textContent.includes('tide.md')")?
+    b.press_on("middle", "panel.tab", "tide.md", .Gone("Half a sentence"))?
+    b.wait_for("the unsaved tab closed", "!document.querySelector('[data-key=\"file:docs/tide.md\"]')")?
     b.proves("old.editor.tabs")
+    editor_open(mut b, d, "read", "docs%2Ftide.md")?
     b.open(b.where()?)?
     b.see("Your text from before is back.", "#shelf-choice")?
     editor_text(mut b, "# Half a sentence\n")?

@@ -592,9 +592,11 @@ priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     let shared = b.read("String(document.querySelector('#panel').offsetWidth)")?
     b.open("${w.origin}/t/$LOOK_THREAD?panel=missions")?
     b.wait_for("one width for all", "document.querySelector('#panel').offsetWidth === $shared")?
+    b.click_for("panel.more", .Text("Fill the window"))?
     b.click_for("panel.full", .Any)?
     b.wait_for("over the whole window", "document.querySelector('#panel').offsetWidth === innerWidth")?
     b.look("look-panel-large")?
+    b.click_for("panel.more", .Text("Back beside the page"))?
     b.click_for("panel.full", .Any)?
     b.wait_for("back in its column", "document.querySelector('#panel').offsetWidth === $shared")?
     b.open("${w.origin}/settings/look")?

@@ -7,6 +7,14 @@
 .sizing * { cursor: col-resize !important; user-select: none; }
 .sizing iframe { pointer-events: none; }
 .panel-head { gap: 2px; }
+@media (min-width: 1101px) {
+  .app.wide #head { container-type: inline-size; }
+  @container (max-width: 440px) {
+    #head .bar { gap: 4px; }
+    #head .bar :is(.badge, .num) { display: none; }
+    #head .bar .icon { flex-shrink: 0; }
+  }
+}
 #panel-strip { flex: 1; min-width: 0; }
 .panel .panel-head .tabs { align-items: center; }
 .ptab { display: inline-flex; align-items: center; flex: none; border-radius: 7px; }

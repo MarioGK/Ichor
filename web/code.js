@@ -360,7 +360,12 @@
   function again(form) {
     const view = setups.get(form)?.view
     if (view) kept = { key: form.dataset.draft, head: view.state.selection.main.head, top: view.scrollDOM.scrollTop, focus: view.hasFocus }
-    document.querySelector('[data-shelf]')?.dispatchEvent(new Event('refresh'))
+    const shelf = form.closest('[data-shelf]')
+    // A morph of the existing form would retain its old model and discard the editor DOM.
+    if (shelf) {
+      form.replaceWith(el('p', {class: 'muted'}, 'Loading…'))
+      shelf.dispatchEvent(new Event('refresh'))
+    }
   }
   // Without the mark of the old text the server writes in any case.
   noeEdit.mine = at => { const form = formOf(at); form.stuck = false; form.querySelector('[name=was]').value = ''; form.requestSubmit() }

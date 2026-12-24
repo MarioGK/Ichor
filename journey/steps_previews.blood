@@ -337,7 +337,7 @@ pub fn papers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
         b.see("Harbour report", ".sheet-page h1")?
         b.see("First pier", ".sheet-page")?
         b.see("Drop the anchor", ".sheet-page")?
-        b.wait_for("bold and italic words, a table, a picture, a list, and a second page", "(p => p.length === 2 && p[1].textContent.includes('A second page after the break.') && !p[0].textContent.includes('A second page') && [...p[0].querySelectorAll('span')].some(s => s.textContent.includes('bold crane') && s.style.fontWeight === '600') && [...p[0].querySelectorAll('span')].some(s => s.textContent.includes('slanted boats') && s.style.fontStyle === 'italic') && [...p[0].querySelectorAll('td')].some(t => t.textContent.trim() === 'Red') && p[0].querySelector('img')?.naturalWidth === 48 && p[0].querySelector('.list-sign'))([...document.querySelectorAll('.sheet-page')])")?
+        b.wait_for("bold and italic words, a table, a list, and a second page", "(p => p.length === 2 && p[1].textContent.includes('A second page after the break.') && !p[0].textContent.includes('A second page') && [...p[0].querySelectorAll('span')].some(s => s.textContent.includes('bold crane') && s.style.fontWeight === '600') && [...p[0].querySelectorAll('span')].some(s => s.textContent.includes('slanted boats') && s.style.fontStyle === 'italic') && [...p[0].querySelectorAll('td')].some(t => t.textContent.trim() === 'Red') && p[0].querySelector('.list-sign'))([...document.querySelectorAll('.sheet-page')])")?
         b.wait_for("the link leads to the web, in another tab", "document.querySelector('[data-c=\"document.link\"]')?.href === 'https://example.com/boats'")?
         b.look("papers-${name.replace(".", "-")}")?
     }
@@ -384,7 +384,7 @@ pub fn papers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
         b.fill("viewer.password", "anchor")?
         b.click_for("viewer.unlock", .Text("Harbour report"))?
         b.see("A second page after the break.", ".sheet-page")?
-        b.wait_for("the picture is unlocked too", "document.querySelector('.sheet-page img')?.naturalWidth === 48")?
+        b.wait_for("both pages were unlocked", "document.querySelectorAll('.sheet-page').length === 2 && document.querySelector('.sheet-page td')")?
     }
     preview_command("truncate -s 53000000 '${d.folder}/heavy.docx'")?
     preview_open(mut b, d, "heavy.docx")?

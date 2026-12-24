@@ -76,6 +76,13 @@
       if (e.mark && e.mark !== 'ignored') link.append(el('b', { class: 'mark ' + e.mark, title: e.folder ? 'Something in here is changed' : e.mark === 'new' ? 'New' : 'Changed', 'aria-label': e.mark === 'new' ? 'New' : 'Changed' }, e.folder ? '•' : e.mark === 'new' ? 'A' : 'M'))
       const row = el('div', { class: 'tree-row' + (e.mark === 'ignored' ? ' ignored' : '') + (path === chosen ? ' chosen' : ''), 'data-path': path, 'data-folder': e.folder ? '1' : null, style: `--depth: ${depth}` },
         link, el('button', { c: 'files.more', class: 'btn ghost icon', 'aria-label': 'What to do with ' + e.name, title: 'What to do with it', 'aria-haspopup': 'menu', onclick: v => noeFileMenu(v.currentTarget, path, !!e.folder), tabindex: '-1' }, icon('more')))
+      if (!e.folder) {
+        row.dataset.downloadUrl = rawOf(path) + '&download=1'
+        row.dataset.downloadName = e.name
+        row.dataset.menu = '/menu/file/' + thread()
+        // Drag the icon out to the desktop. The rest of the row can be dropped on the composer.
+        link.querySelector('svg:last-of-type')?.setAttribute('draggable', 'true')
+      }
       out.push(row)
       if (isOpen) out.push(...rows(path, depth + 1))
     }
@@ -143,8 +150,9 @@
     box.addEventListener('dblclick', e => { const row = e.target.closest('.tree-row'); if (row && !row.dataset.folder) noe.tabs.keep('file:' + row.dataset.path) })
     box.addEventListener('contextmenu', e => {
       const row = e.target.closest('.tree-row')
-      if (!row) return
+      if (!row || e.pointerType === 'touch') return
       e.preventDefault()
+      e.stopPropagation()
       noeFileMenu({ x: e.clientX, y: e.clientY }, row.dataset.path, !!row.dataset.folder)
     })
     box.addEventListener('keydown', e => {
@@ -164,7 +172,6 @@
       } else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { e.preventDefault(); noeFileMenu(link, row.dataset.path, !!row.dataset.folder) }
     })
     box.addEventListener('pointerdown', dragRow)
-    box.addEventListener('dragstart', e => e.preventDefault())
 
     const bar = d.querySelector('.sash')
     const width = px => { d.style.setProperty('--tree', Math.round(Math.min(Math.max(px, 150), Math.min(520, d.offsetWidth - 260))) + 'px') }

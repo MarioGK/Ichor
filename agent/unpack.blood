@@ -155,9 +155,14 @@ priv fn tar_through(path: str, size: u64, packed: bool, mut look: TarLook) needs
         loop {
             let part: Vec<u8> = []
             if packed {
-                let (took, _) = decoder.push_bounded(chunk[used..chunk.len()], 1_048_576, mut part) catch { e => fail Refused { text: "This archive is damaged: $e" } }
-                used += took
-                if took == 0 && part.is_empty() { break }
+                if used == chunk.len() && at == size {
+                    if decoder.is_finished() { break }
+                    let _ = decoder.finish_bounded(1_048_576, mut part) catch { e => fail Refused { text: "This archive is damaged: $e" } }
+                } else {
+                    let (took, _) = decoder.push_bounded(chunk[used..chunk.len()], 1_048_576, mut part) catch { e => fail Refused { text: "This archive is damaged: $e" } }
+                    used += took
+                }
+                if part.is_empty() && at < size { break }
             } else {
                 part = chunk.clone()
                 used = chunk.len()
@@ -169,7 +174,7 @@ priv fn tar_through(path: str, size: u64, packed: bool, mut look: TarLook) needs
                 plain = packed && !(part.len() >= 262 && part[257] == 'u' && part[258] == 's' && part[259] == 't' && part[260] == 'a' && part[261] == 'r')
             }
             if plain { take_plain(part, mut look)? } else { take_tar(mut reader, part, mut look)? }
-            if look.done || (used >= chunk.len() && part.is_empty()) || !packed { break }
+            if look.done || !packed { break }
             continue
         }
     }

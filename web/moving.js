@@ -361,6 +361,7 @@
   document.addEventListener('pointerdown', e => {
     if (e.target.id !== 'panel-edge' || e.button) return
     e.preventDefault()
+    e.target.focus({preventScroll: true})
     const move = m => widen(innerWidth - m.clientX, false)
     const end = m => {
       removeEventListener('pointermove', move)

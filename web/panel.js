@@ -151,7 +151,7 @@
   }
 
   const draftOf = path => localStorage.getItem(`noe-draft:t:${page().split('/')[2]}:${path}`) !== null
-  const nameOf = tab => tab.n || (tab.k.startsWith('file:') ? leaf(tab.k.slice(5)) : tab.k.startsWith('sent:') ? (tab.t || 'Attachment') : (kinds.get(tab.k.split('#')[0])?.title ?? tab.k) + (tab.k.includes('#') ? ' ' + tab.k.split('#')[1] : ''))
+  const nameOf = tab => tab.n || (tab.k.startsWith('file:') ? leaf(tab.k.slice(5)) : tab.k.startsWith('sent:') ? (tab.t || 'Attachment') : (kinds.get(tab.k.split('#')[0])?.getAttribute('aria-label') ?? tab.k) + (tab.k.includes('#') ? ' ' + tab.k.split('#')[1] : ''))
 
   function draw(state) {
     const twice = new Map()
@@ -261,8 +261,7 @@
     }
     items.push(['panel.reopen', 'Open the last closed tab', reopen, null, !noe.can('view.reopenClosed')],
       ['panel.wide', app().classList.contains('panel-wide') ? 'Back to its size' : 'Wide panel', () => noe.commands.panelWide()],
-      ['panel.full', app().classList.contains('panel-over') ? 'Back beside the page' : 'Fill the window', () => noe.commands.panelFull()],
-      ['panel.own-width', read(ownWidth(), 0) ? 'Same width everywhere' : 'Own width for this page', togglesOwnWidth])
+      ['panel.full', app().classList.contains('panel-over') ? 'Back beside the page' : 'Fill the window', () => noe.commands.panelFull()])
     menu(at, items, 'Tabs of the panel')
   }
   async function copy(text, note) {
@@ -305,7 +304,7 @@
   function tabs(root) {
     strip = root.querySelector('#panel-strip > .tabs')
     if (!strip) return
-    kinds = new Map([...strip.querySelectorAll('a')].map(a => [a.dataset.c.replace('panel.', ''), a]))
+    kinds = new Map([...strip.querySelectorAll('a')].map(a => [new URL(a.href).searchParams.get('panel'), a]))
     const state = load()
     settle(state)
     save(state)
@@ -322,19 +321,6 @@
   // --- Width ---
 
   const app = () => document.querySelector('.app')
-  // One width for every page, or one of its own for this page. `moving.js` changes and keeps it under this name.
-  const ownWidth = () => 'noe-panel:' + page()
-  noe.widthKey = () => read(ownWidth(), 0) ? ownWidth() : 'noe-panel'
-  function showWidth() {
-    const width = read(noe.widthKey(), 0)
-    if (width) document.documentElement.style.setProperty('--panel', width + 'px')
-    else document.documentElement.style.removeProperty('--panel')
-  }
-  function togglesOwnWidth() {
-    if (read(ownWidth(), 0)) { localStorage.removeItem(ownWidth()); say('This page has the same width as the others.') }
-    else { write(ownWidth(), Math.round(byId('panel').getBoundingClientRect().width)); say('This page keeps a width of its own.') }
-    showWidth()
-  }
   // A line between two parts that a pointer or the arrow keys move. `size` tells the width now, `set` takes a new one.
   function sash(bar, { size, set, back, sign }) {
     bar.addEventListener('pointerdown', e => {
@@ -373,7 +359,7 @@
   // Whether a view of the panel still has its tab, for the list of closed ones in `moving.js`.
   const has = to => load().list.some(t => /[:#]/.test(t.k) && t.k === keyOf(new URLSearchParams(to.split('?')[1])))
   noe.tabs = { keep, moved, gone, has, draw: () => { if (strip?.isConnected) draw(load()) }, named: (key, name) => change(s => { const t = s.list.find(t => t.k === key); if (t) t.t = name }) }
-  const start = root => { if (root) tabs(root); showWidth() }
+  const start = root => { if (root) tabs(root) }
   noe.features.panel.push(start)
   start(byId('panel'))
 }
