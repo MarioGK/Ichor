@@ -51,6 +51,7 @@ priv fn turn_workflow(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.click_for("team.show", .Page("panel=subagents"))?
     provider_wait(mut b, "the phase, the agents and their states", "(t => t.includes('Workflow colors') && t.includes('Pick: red') && t.includes('Pick: blue'))(document.querySelector('#team').textContent)", 60)?
     b.look("workflow")?
+    provider_wait(mut b, "the first agent is done while the other one works", "[...document.querySelectorAll('#team .team-row')].some(r => r.innerText.includes('Pick: red') && r.innerText.includes('Done'))", 60)?
     b.see("Stop", "#head")?
     b.click_for("aside.stop", .Sends("/stop-work/"))?
     b.wait_for("the agent that ran is stopped, and the finished one stays done", "(t => t.includes('Stopped') && t.includes('Done') && !t.includes('Failed'))(document.querySelector('#team').textContent)")?
