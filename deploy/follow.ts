@@ -37,7 +37,7 @@ async function get(commit: string) {
   const dir = `${root}/${commit}`
   if (existsSync(dir)) return
   rmSync(`${dir}.part`, { recursive: true, force: true })
-  await $`git init -q ${dir}.part && git -C ${dir}.part fetch -q --depth 1 ${repo} ${commit} && git -C ${dir}.part checkout -q FETCH_HEAD`
+  await $`git init -q --object-format=${commit.length === 64 ? "sha256" : "sha1"} ${dir}.part && git -C ${dir}.part fetch -q --depth 1 ${repo} ${commit} && git -C ${dir}.part checkout -q FETCH_HEAD`
   // Its test runs beside the live version and must not see the secrets.
   const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, TMPDIR: "/tmp" }
   await $`bun install --frozen-lockfile --silent && bun run check`.cwd(`${dir}.part`).env(env)
