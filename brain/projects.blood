@@ -37,7 +37,13 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> {
         }
         kit.card(mut h, "Add project", "")
         let base_in = q.asked("base")
-        kit.form(mut h, "project", "/p", ProjectFields { name: q.asked("name"), url: q.asked("url"), base: if base_in.is_empty() { "main" } else { base_in } }, "Add project")
+        let pre_url = if !q.asked("url").is_empty() { q.asked("url") } else { q.asked("new").trim() }
+        let pre_name = if !q.asked("name").is_empty() { q.asked("name") } else if !pre_url.is_empty() {
+            let clean = pre_url.replace(".git", "")
+            let parts = clean.split("/")
+            parts.get_cloned(parts.len() - 1) ?? ""
+        } else { "" }
+        kit.form(mut h, "project", "/p", ProjectFields { name: pre_name, url: pre_url, base: if base_in.is_empty() { "main" } else { base_in } }, "Add project")
         h.raw("</div></div></div>")
         return .Some(Page { title: "Projects", main: h.finish() })
     }

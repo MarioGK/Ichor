@@ -260,7 +260,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             return .Reply(http.Response.text(200, lines).with_content_type("application/x-ndjson; charset=utf-8").with_header("Content-Disposition", "attachment; filename=\"noe-audit.jsonl\""))
         }
         if first == "open" { return .Reply(open_link_response(q, config.origin)) }
-        if first == "share" && parts.get_cloned(2) == .Some("file") { return .Reply(share_file_response(world, q)) }
+        if first == "share" && q.at(2) == "file" { return .Reply(share_file_response(world, q)) }
         if first == "port" { return .Reply(port_door(world, config, q, req.header("sec-fetch-site") ?? "")) }
         if first == "raw" { return passage_call(world, relays, meta, req, q) }
         if first == "image" {

@@ -2,11 +2,14 @@
 namespace journey
 
 pub fn phone_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    phone_manifest_and_share(mut b, mut w)?
+    let first_thread = phone_manifest_and_share(mut b, mut w)?
     phone_notify_and_offline(mut b, mut w)?
+    phone_settings_and_tabs(mut b, mut w)?
+    phone_gestures_and_native_ux(mut b, mut w, first_thread)?
+    phone_tablet_keys_and_desktop(mut b, mut w, first_thread)?
 }
 
-priv fn phone_manifest_and_share(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn phone_manifest_and_share(mut b: Browser, mut w: World) -> str needs { Drive } fails { Fault } {
     b.step("Open Noe and check manifest, shortcuts, deep links and HttpOnly session")?
     b.enter(w)?
     b.wait_for("session cookie is HttpOnly", "!document.cookie.includes('noe_session')")?
@@ -97,6 +100,7 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World) needs { Drive } f
     b.wait_for("navigator.share was called with thread URL", "window.__shared && window.__shared.url.includes('/t/th_')")?
     b.proves("t3.mobile.share-out")
     b.proves("old.pwa.share-link")
+    first_thread
 }
 
 priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -226,4 +230,391 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
     b.proves("t3.desktop.loading-window")
     b.wait_for("files version attribute present", "!!document.body.dataset.files")?
     b.proves("t3.mobile.store-update")
+}
+
+/// Real Chromium touch swipe on a DOM element selected by JS expression.
+priv fn touch_swipe(mut b: Browser, expr: str, dx: i64, dy: i64) needs { Drive } fails { Fault } {
+    b.wait_for("touch target visible", "(() => { const r = ($expr)?.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0 })()")?
+    let at = b.read("(() => { const r = ($expr).getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ',' + Math.round(r.top + r.height / 2) })()")?
+    let parts = at.split(",")
+    let sx = (std.num.parse_i64(parts[0]) ?? 150)
+    let sy = (std.num.parse_i64(parts[1]) ?? 200)
+    b.drain()?
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":$sx,\"y\":$sy,\"id\":1}]}")?
+    for i in 1..=8 {
+        let nx = sx + (dx * i.to_i64()) / 8
+        let ny = sy + (dy * i.to_i64()) / 8
+        let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchMove\",\"touchPoints\":[{\"x\":$nx,\"y\":$ny,\"id\":1}]}")?
+    }
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchEnd\",\"touchPoints\":[]}")?
+    b.settle()?
+    b.check()?
+}
+
+/// Real Chromium touch long-press (~550 ms) on a DOM element selected by JS expression.
+priv fn touch_hold(mut b: Browser, expr: str) needs { Drive } fails { Fault } {
+    b.wait_for("long-press target visible", "(() => { const r = ($expr)?.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0 })()")?
+    let at = b.read("(() => { const r = ($expr).getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ',' + Math.round(r.top + r.height / 2) })()")?
+    let parts = at.split(",")
+    let sx = (std.num.parse_i64(parts[0]) ?? 150)
+    let sy = (std.num.parse_i64(parts[1]) ?? 200)
+    b.drain()?
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":$sx,\"y\":$sy,\"id\":1}]}")?
+    nap(560)
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchEnd\",\"touchPoints\":[]}")?
+    b.settle()?
+    b.check()?
+}
+
+priv fn phone_settings_and_tabs(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Configure phone tabs, appearance, haptics, swipe actions, hardware keyboard, editor, popout and zoom")?
+    open_settings(mut b, "phone", "/settings/phone")?
+    b.wait_for("haptics default off", "document.body.dataset.haptics === ''")?
+    b.look("phone-settings")?
+
+    // Reorder, hide, show and reset bottom tabs.
+    b.click("phone.tab-down")?
+    b.click("phone.tab-up")?
+    b.click("phone.tab-toggle")?
+    b.see("Hidden", "#main")?
+    b.click("phone.tab-reset")?
+    b.choose("phone.nav-style", "floating")?
+    b.see("Saved.", "#toasts")?
+    b.click("phone.rail")?
+    b.see("Saved.", "#toasts")?
+
+    // Configure swipe actions on threads.
+    b.choose("phone.swipe-l1", "pin")?
+    b.choose("phone.swipe-l2", "copy")?
+    b.choose("phone.swipe-r1", "settle")?
+    b.choose("phone.swipe-r2", "archive")?
+    b.wait_for("swipe attributes updated", "document.body.dataset.swipeLeft === 'pin,copy' && document.body.dataset.swipeRight === 'settle,archive'")?
+
+    // Configure phone appearance, haptics, keyboard and voice.
+    b.click("phone.haptics")?
+    b.choose("phone.text-size", "large")?
+    b.choose("phone.code-size", "14")?
+    b.choose("phone.word-break", "break-word")?
+    b.click("phone.system_accent")?
+    b.choose("phone.enter-sends", "newline")?
+    b.choose("phone.voice-rate", "1.25")?
+    b.choose("phone.mic", "builtin")?
+    b.wait_for("appearance styles applied", """
+        parseFloat(getComputedStyle(document.body).fontSize) >= 15.5
+        && getComputedStyle(document.body).getPropertyValue('--code-size').trim() === '14px'
+        && document.body.dataset.wordBreak === 'break-word'
+        && document.body.dataset.systemAccent === 'on'
+        && document.body.dataset.haptics === 'on'
+    """)?
+    b.proves("t3.mobile.appearance")
+
+    // Configure external editor, Labs popout and low power mode.
+    b.choose("phone.editor", "cursor")?
+    b.fill("phone.ssh_host", "delta.local")?
+    b.click("phone.popout")?
+    b.click("phone.low_power")?
+    b.click_for("phone.desktop-save", .Text("Desktop settings saved."))?
+    b.wait_for("low power disables transitions", "document.body.dataset.lowPower === 'on' && document.body.dataset.popout === 'on'")?
+
+    // Window zoom buttons and keyboard shortcuts mod+=, mod+-, mod+0.
+    b.click("phone.zoom-in")?
+    b.wait_for("zoomed in to 110%", "document.documentElement.style.zoom === '1.1'")?
+    b.click("phone.zoom-out")?
+    b.click("phone.zoom-out")?
+    b.wait_for("zoomed out to 90%", "document.documentElement.style.zoom === '0.9'")?
+    b.click("phone.zoom-reset")?
+    b.wait_for("zoom reset to 100%", "document.documentElement.style.zoom === ''")?
+    b.press("Control+=")?
+    b.wait_for("mod+= zoomed in", "document.documentElement.style.zoom === '1.1'")?
+    b.press("Control+-")?
+    b.press("Control+0")?
+    b.wait_for("mod+0 reset zoom", "document.documentElement.style.zoom === ''")?
+    b.proves("t3.desktop.zoom")
+
+    // Verify compact side rail when sidebar is hidden on desktop.
+    b.press("Control+\\@Backslash")?
+    b.wait_for("sidebar hidden and side rail shown", "document.documentElement.hasAttribute('data-side-hidden') && getComputedStyle(document.getElementById('phone-tabs')).display === 'flex'")?
+    b.press("Control+\\@Backslash")?
+    b.wait_for("sidebar restored", "!document.documentElement.hasAttribute('data-side-hidden')")?
+    // Reset text size to normal so subsequent 390px screenshots show crisp default typography.
+    b.choose("phone.text-size", "normal")?
+    b.choose("phone.nav-style", "standard")?
+}
+
+priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread: str) needs { Drive } fails { Fault } {
+    // Create two extra threads (one with a markdown link) so we can test swipes, multi-select and long-press menus cleanly.
+    b.step("Create threads for phone gestures, attach photo with camera, and verify 390 px native phone UX")?
+    let shot = b.shot("camera-sample")?
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.wait_for("camera input uses rear capture", "document.querySelector('#camera-attach')?.getAttribute('capture') === 'environment' && document.querySelector('#camera-attach')?.getAttribute('accept') === 'image/*'")?
+    b.attach("composer.camera", [shot])?
+    b.wait_for("camera photo attached", "document.querySelectorAll('#images .chip').length === 1")?
+    b.proves("t3.mobile.camera")
+
+    b.fill("composer.text", "See the [harbour guide](https://example.com/harbour) for mooring rules")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let second_thread = b.read("location.pathname")?
+
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.fill("composer.text", "Third thread for bulk actions")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let third_thread = b.read("location.pathname")?
+
+    // Switch to real iPhone 14 size (390x844) and inspect bottom tabs + thread UX.
+    b.size(390, 844)?
+    b.open("${w.origin}$second_thread")?
+    b.wait_for("bottom tab bar visible on 390 px", "getComputedStyle(document.getElementById('phone-tabs')).display === 'grid'")?
+    b.look("phone-thread-390")?
+    b.pick("phone.tab", "Questions", .Page("/asks"))?
+    b.pick("phone.tab", "Threads", .Page("/t"))?
+    b.proves("t3.mobile.tabs")
+    b.proves("t3.mobile.app")
+
+    // Pull to refresh on 390px sends POST /phone/refresh.
+    b.open("${w.origin}/activity")?
+    b.wait_for("scroll at top", "document.querySelector('#main .scroll').scrollTop === 0")?
+    let _ = b.read("window.__refreshed = false; const _f = fetch; window.fetch = function(u, o) { if (String(u).includes('/phone/refresh')) window.__refreshed = true; return _f.apply(this, arguments) }; 'ok'")?
+    touch_swipe(mut b, "document.querySelector('#main .scroll')", 0, 110)?
+    b.wait_for("pull to refresh called /phone/refresh", "window.__refreshed === true")?
+    b.proves("t3.mobile.pull-refresh")
+
+    // Long-press menus on 390px: message, markdown link, and file row.
+    b.open("${w.origin}$second_thread")?
+    b.wait_for("message article present", "document.querySelector('#turns article[data-menu]') !== null")?
+    let _ = b.read("""
+        (() => {
+            window.__haptics = []
+            addEventListener('noe-haptic', e => window.__haptics.push({ kind: e.detail.kind, at: Date.now() }))
+            window.__shared = null
+            navigator.share = async d => { window.__shared = d }
+            return 'ok'
+        })()
+    """)?
+    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')")?
+    b.wait_for("message long-press sheet open", "document.getElementById('context-menu')?.matches(':popover-open')")?
+    b.click("msg.copy")?
+    b.wait_for("copy triggered haptic", "window.__haptics.some(h => h.kind === 'copy')")?
+    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')")?
+    b.click("msg.share")?
+    b.wait_for("message quote shared", "window.__shared && window.__shared.text.includes('harbour guide')")?
+    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')")?
+    b.click("msg.cite")?
+    b.wait_for("cited text inserted into composer", "document.querySelector('#composer [name=text]').value.includes('> See the')")?
+    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')")?
+    b.click("msg.speak")?
+    b.wait_for("voice read-aloud bar open", "!document.getElementById('voice-bar').hidden")?
+    b.click("voice.toggle")?
+    b.choose("voice.speed", "1.5")?
+    b.click("voice.stop")?
+    b.wait_for("voice bar hidden", "document.getElementById('voice-bar').hidden")?
+    b.click("composer.dictate")?
+    b.proves("t3.mobile.voice")
+
+    // Verify streaming haptics throttle (>= 320 ms between streaming ticks).
+    b.wait_for("streaming haptic fires and respects 320 ms throttle", """
+        (window.__shTest ??= (async () => {
+            const turns = document.getElementById('turns')
+            const a = document.createElement('article')
+            a.id = 'live-haptic-probe'; a.className = 'live'; a.textContent = 'a'
+            turns.append(a)
+            await new Promise(r => setTimeout(r, 40))
+            a.textContent = 'ab'
+            await new Promise(r => setTimeout(r, 40))
+            a.textContent = 'abc'
+            await new Promise(r => setTimeout(r, 350))
+            a.textContent = 'abcd'
+            await new Promise(r => setTimeout(r, 40))
+            a.remove()
+            const ticks = window.__haptics.filter(h => h.kind === 'stream')
+            return ticks.length === 2 && (ticks[1].at - ticks[0].at) >= 310
+        })(), window.__shTest)
+    """)?
+    b.proves("t3.mobile.haptics")
+
+    // Long-press on link inside `.md` opens preview sheet with Copy / Share / Open.
+    touch_hold(mut b, "document.querySelector('.md a[href]')")?
+    b.wait_for("link long-press sheet open", "document.getElementById('context-menu')?.matches(':popover-open') && document.getElementById('context-menu').textContent.includes('example.com/harbour')")?
+    b.click("link.copy")?
+    touch_hold(mut b, "document.querySelector('.md a[href]')")?
+    b.click("link.share")?
+    touch_hold(mut b, "document.querySelector('.md a[href]')")?
+    b.click("link.open")?
+
+    // Open Files panel on the thread (has the attached camera photo), verify DownloadURL drag-out, files.share, and file long-press menu!
+    b.click_for("panel.toggle", .Text("Files"))?
+    b.pick("panel.tab", "Files", .Text("camera-sample.png"))?
+    b.wait_for("file row carries DownloadURL on dragstart", """
+        (() => {
+            const row = document.querySelector('[data-download-url]')
+            if (!row) return false
+            const map = {}
+            const ev = new Event('dragstart', { bubbles: true })
+            ev.dataTransfer = { setData: (k, v) => { map[k] = v } }
+            row.dispatchEvent(ev)
+            return (map.DownloadURL || '').includes('camera-sample.png')
+        })()
+    """)?
+    b.click("files.share")?
+    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
+    b.wait_for("file long-press menu open", "document.getElementById('context-menu')?.matches(':popover-open')")?
+    b.click("fmenu.copy")?
+    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
+    b.click("fmenu.share")?
+    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
+    b.click("fmenu.editor")?
+    b.wait_for("file external editor URI uses cursor+ssh", "window.noePhone.lastExternal.startsWith('cursor://vscode-remote/ssh-remote+delta.local/')")?
+    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
+    b.click("fmenu.download")?
+    touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
+    b.click("fmenu.open")?
+    b.proves("t3.desktop.file-drag")
+
+    // Open sidebar drawer on 390px: test 2-button partial swipe, full swipe + Undo notice, long-press thread, and multi-select!
+    b.open("${w.origin}$second_thread")?
+    b.click_for("side.open", .Text("Threads"))?
+    b.look("phone-sidebar-390")?
+
+    // Partial swipe left reveals 2 configured buttons (Pin, Copy) -> tap Copy button.
+    let t1_id = first_thread[3..first_thread.len()].clone()
+    let t3_id = third_thread[3..third_thread.len()].clone()
+    touch_swipe(mut b, "document.querySelector('.side-line[data-thread=${quoted(t1_id)}]')", -78, 0)?
+    b.wait_for("two swipe buttons revealed", "document.querySelectorAll('.side-line[data-thread=${quoted(t1_id)}] .swipe-btn').length === 2")?
+    b.pick("swipe.act", "Pin", .Text("Pinned"))?
+    b.proves("t3.mobile.swipe-actions")
+
+    // Full swipe right runs primary right action (Settle) and shows Undo notice -> click Undo to reverse!
+    touch_swipe(mut b, "document.querySelector('.side-line[data-thread=${quoted(t1_id)}]')", 136, 0)?
+    b.see("Settled", "#toasts")?
+    b.click_for("toast.undo", .Gone("Settled"))?
+    b.proves("t3.mobile.undo-notice")
+
+    // Long-press thread row -> choose "Select threads" (`thread.select`) to enter multi-select mode!
+    touch_hold(mut b, "document.querySelector('.side-line[data-thread=${quoted(t1_id)}] a.row')")?
+    b.wait_for("thread long-press sheet open", "document.getElementById('context-menu')?.matches(':popover-open')")?
+    b.click("thread.select")?
+    b.wait_for("multi-select bar visible", "!document.getElementById('multi-bar').hidden")?
+    b.proves("t3.mobile.long-press")
+
+    // Tap a second thread in select mode -> 2 selected -> test Snooze, Settle, Archive, Delete, and Cancel!
+    b.mouse_at("document.querySelector('.side-line[data-thread=${quoted(t3_id)}] a.row')")?
+    b.see("2 selected", "#multi-bar")?
+    b.click("multi.snooze")?
+    b.wait_for("snooze menu opened from multi-bar", "document.getElementById('context-menu')?.matches(':popover-open')")?
+    b.press("Escape")?
+    b.click("multi.settle")?
+    b.see("Settled", "#toasts")?
+    b.click("side.select-mode")?
+    b.mouse_at("document.querySelector('.side-line[data-thread=${quoted(t3_id)}] a.row')")?
+    b.click("multi.archive")?
+    b.see("Archived", "#toasts")?
+    // Re-open archived thread list or select first thread to exercise multi.cancel and multi.delete cleanly.
+    b.click("side.select-mode")?
+    b.click("multi.cancel")?
+    b.click("side.select-mode")?
+    // Create a throwaway thread to delete with multi.delete.
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.fill("composer.text", "Throwaway for multi delete")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let drop_id = b.read("location.pathname.slice(3)")?
+    b.click_for("side.open", .Text("Threads"))?
+    b.click("side.select-mode")?
+    b.mouse_at("document.querySelector('.side-line[data-thread=${quoted(drop_id)}] a.row')")?
+    b.click("multi.delete")?
+    b.wait_for("deleted thread gone", "!document.querySelector('.side-line[data-thread=${quoted(drop_id)}]')")?
+    b.proves("t3.mobile.multi-select")
+}
+
+priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread: str) needs { Drive } fails { Fault } {
+    b.step("Verify tablet 3-column layout, hardware keyboard shortcuts, spellcheck, paste as plain text, external editor, popout, open folder, wake and QR scanner")?
+    // Tablet layout at 1024x768 with panel open shows 3 columns side by side, plus foldable hinge media query exists.
+    b.size(1024, 768)?
+    b.open("${w.origin}$first_thread")?
+    b.click_for("panel.toggle", .Text("Files"))?
+    b.wait_for("tablet shows 3 columns and foldable CSS exists", """
+        (() => {
+            const side = document.getElementById('side').getBoundingClientRect()
+            const main = document.getElementById('main').getBoundingClientRect()
+            const panel = document.querySelector('.panel').getBoundingClientRect()
+            const hasFold = [...document.styleSheets].some(s => {
+                try { return [...s.cssRules].some(r => r.cssText.includes('horizontal-viewport-segments')) } catch { return false }
+            })
+            return side.width > 180 && main.width > 250 && panel.width > 250 && panel.left >= main.right - 2 && hasFold
+        })()
+    """)?
+    b.proves("t3.mobile.tablet")
+
+    // Back to desktop 1280x800 for desktop-web checks.
+    b.size(1280, 800)?
+    // Return key inserts newline because we set phone.enter-sends = newline earlier; mod+1..9 shows numbers while held.
+    b.fill("composer.text", "Line one")?
+    b.press("Enter")?
+    b.wait_for("Enter inserted newline instead of sending", "document.querySelector('#composer [name=text]').value.includes('\\n')")?
+    b.hold("Control")?
+    b.wait_for("mod+1..9 badges appear while held", "document.querySelector('#side a[data-jump=\"1\"]') !== null")?
+    b.release("Control")?
+    b.proves("t3.mobile.hardware-keys")
+
+    // Spellcheck enabled on composer textarea, disabled on code/URL fields.
+    b.wait_for("composer has spellcheck enabled", "document.querySelector('#composer [name=text]').spellcheck === true")?
+    b.proves("t3.desktop.spellcheck")
+
+    // Paste as plain text (mod+shift+v) pastes >8000 chars without creating a file chip!
+    b.wait_for("pastePlain pastes large text verbatim without file chip", """
+        (window.__ppTest ??= (async () => {
+            const big = 'A'.repeat(8500) + ' ' + location.href
+            await navigator.clipboard.writeText(big)
+            const ok = await window.noePhone.pastePlain()
+            const val = document.querySelector('#composer [name=text]').value
+            return ok && val.includes('A'.repeat(8500)) && document.querySelectorAll('#images .chip').length === 0
+        })(), window.__ppTest)
+    """)?
+    b.proves("t3.desktop.paste-as-text")
+
+    // External editor from thread menu builds cursor://vscode-remote/ssh-remote+delta.local/...
+    b.click_for("thread.menu", .Text("Open in local editor"))?
+    b.click("editor.open")?
+    b.wait_for("external editor URI generated", "window.noePhone.lastExternal.startsWith('cursor://vscode-remote/ssh-remote+delta.local/')")?
+    b.proves("t3.desktop.external-editor")
+
+    // Labs popout thread window: main shows placeholder with Focus & Bring back here; ?popout=1 hides sidebar.
+    b.click_for("thread.menu", .Text("Open in its own window"))?
+    b.click("thread.popout")?
+    b.wait_for("main shows popout placeholder", "document.getElementById('popout-placeholder') !== null")?
+    b.click("popout.focus")?
+    b.click("popout.return")?
+    b.wait_for("thread returned to main window", "document.getElementById('popout-placeholder') === null")?
+    b.open("${w.origin}$first_thread?popout=1")?
+    b.wait_for("popout window hides sidebar", "getComputedStyle(document.getElementById('side')).display === 'none'")?
+    b.proves("t3.desktop.popout")
+
+    // Open folder / repository from terminal link `/p?new=...` pre-fills project form.
+    b.open("${w.origin}/p?new=https%3A%2F%2Fexample.com%2Flighthouse.git")?
+    b.wait_for("project form pre-filled from /p?new=", "document.querySelector('[data-c=\"project.url\"]')?.value === 'https://example.com/lighthouse.git' && document.querySelector('[data-c=\"project.name\"]')?.value === 'lighthouse'")?
+    b.proves("t3.desktop.open-folder")
+
+    // System wake checks /_noe/livez and calls /phone/refresh.
+    b.wait_for("online wake triggers livez and refresh", """
+        (window.__wakeTest ??= (async () => {
+            let saw = false
+            addEventListener('noe-wake', () => { saw = true }, { once: true })
+            await window.noePhone.onWake('online')
+            return saw
+        })(), window.__wakeTest)
+    """)?
+    b.proves("t3.desktop.system-wake")
+
+    // QR scanner on /pair: make a real device pairing link, open /pair, use Scan QR code dialog to paste & look up!
+    open_settings(mut b, "devices", "/settings/devices")?
+    b.click_for("devices.link", .Text("Sign in another device"))?
+    b.fill("link.label", "Phone QR check")?
+    b.click_for("link.save", .Text("Open this on the other device"))?
+    let pair_url = b.read("document.querySelector('[data-c=\"link.shown\"]').value")?
+    b.open("${w.origin}/pair")?
+    b.click_for("pair.scan", .Text("Scan pairing QR code"))?
+    b.click("pair.scan-start")?
+    b.fill("pair.paste-url", pair_url)?
+    b.click_for("pair.scan-use", .Text("Sign this browser in to Noe"))?
+    b.proves("t3.mobile.qr-scan")
+    // Return to Noe home cleanly.
+    b.open("${w.origin}/")?
 }

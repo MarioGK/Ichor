@@ -250,6 +250,8 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     kit.button(mut h, "thread.transcript", "Download transcript", "files", .Item, .Here("el.closest('[popover]')?.hidePopover(); location.assign('/t/${t.id}/transcript')"))
     kit.button(mut h, "thread.popout", "Open in its own window", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.commands.popout?.()"))
     kit.button(mut h, "thread.usage", "Usage", "gear", .Item, .Show("thread-usage"))
+    kit.button(mut h, "editor.open", "Open in local editor", "code", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.openEditor(${kit.js(t.host)},${kit.js(t.branch)})"))
+    kit.button(mut h, "thread.popout", "Open in its own window", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.popout('${t.id}')"))
     kit.button(mut h, "thread.share", "Share", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.share({title:${kit.js(t.title)},url:location.origin+'/t/${t.id}'})"))
     kit.button(mut h, "thread.never", if t.stand.never { "May settle by itself again" } else { "Never settle by itself" }, "clock", .Item, .Post("/t/${t.id}/stand/never"))
     kit.button(mut h, "thread.settle", if t.settled { "Open again" } else { "Settle" }, "check", .Item, .Post("/t/${t.id}/settle"))
@@ -351,7 +353,7 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) {
         return
     }
     let class = match i.author { .Person => "mine", .Bot => "mine bot", .Noe => "note", .Model => "it" }
-    kit.open(mut h, "article", [("class", class), ("id", dom_id(i.id))])
+    kit.open(mut h, "article", [("class", class), ("id", dom_id(i.id)), ("data-menu", "/menu/msg/${i.thread}/${i.id}")])
     if i.author == .Person && i.from.starts_with("guest:") { kit.say(mut h, "muted small from-guest", "${i.from[6..i.from.len()]} (guest)") }
     else if i.author == .Bot || (i.author == .Person && w.rooms.has(i.thread)) { w.draw_from(mut h, i.from) }
     if w.draw_routine_message(mut h, i) || w.draw_rule_note(mut h, i) {

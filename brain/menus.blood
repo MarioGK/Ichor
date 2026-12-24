@@ -9,6 +9,8 @@ pub fn World.menu_act(mut w: World, q: Req) -> Reply needs { Change } {
         "p" => w.project_menu(q)
         "g" => w.group_menu(q)
         "side" => w.side_menu(q)
+        "msg" => w.message_menu(q)
+        "file" => w.file_menu(q)
         _ => .None
     }
     match move html { .Some(lines) => .Draw(http.SafeHtml.into_str(move lines)), .None => .Missing }

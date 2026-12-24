@@ -70,7 +70,7 @@ pub fn commands() -> Vec<Command> {
         Command { id: "workspace.focusNext", group: "Navigation", name: "Focus the next area", keys: [("f6", ""), ("mod+f6", "")], act: "run:area:1", words: "accessibility region", sign: "frame/slate" },
         Command { id: "workspace.focusPrevious", group: "Navigation", name: "Focus the area before", keys: [("shift+f6", ""), ("mod+shift+f6", "")], act: "run:area:-1", words: "accessibility region", sign: "frame/slate" },
         Command { id: "views.open", group: "Navigation", name: "Saved views", act: "menu:views", words: "bookmark favorite", sign: "star/blue" },
-        Command { id: "sidebar.toggle", group: "Navigation", name: "Show or hide the menu", keys: [("mod+b", FREE)], act: "run:sidebar", words: "sidebar list", sign: "panel/slate" },
+        Command { id: "sidebar.toggle", group: "Navigation", name: "Show or hide the menu", keys: [("mod+b", FREE), ("mod+\\", FREE)], act: "run:sidebar", words: "sidebar list", sign: "panel/slate" },
         Command { id: "project.next", group: "Navigation", name: "Next project", keys: [("alt+arrowdown", "!terminalFocus && !editableFocus")], act: "run:project:1", sign: "folder/teal" },
         Command { id: "project.previous", group: "Navigation", name: "Project before", keys: [("alt+arrowup", "!terminalFocus && !editableFocus")], act: "run:project:-1", sign: "folder/teal" },
         Command { id: "project.new", group: "Navigation", name: "New project", act: "go:/p", words: "add clone repository", sign: "plus/teal" },
@@ -127,6 +127,7 @@ pub fn commands() -> Vec<Command> {
         Command { id: "composer.branch", group: "Composer", name: "Choose the branch", keys: [("mod+shift+g", FREE)], act: "show:composer.branch", words: "git", sign: "fork/slate" },
         Command { id: "composer.previousWorktree", group: "Composer", name: "Use the worktree of the last thread", keys: [("mod+shift+l", FREE)], act: "click:composer.previous-worktree", words: "folder", sign: "folder/teal" },
         Command { id: "composer.dictation", group: "Composer", name: "Dictate", keys: [("mod+shift+d", FREE)], act: "click:composer.dictate", words: "voice speech microphone", sign: "pulse/pink" },
+        Command { id: "composer.pastePlain", group: "Composer", name: "Paste as plain text", keys: [("mod+shift+v", "composerFocus")], act: "run:pastePlain", words: "raw text unformatted", sign: "paste/slate" },
 
         Command { id: "rightPanel.toggle", group: "Panel", name: "Show or hide the panel", keys: [("mod+alt+b", ""), ("mod+shift+b", FREE), ("alt+b", FREE)], act: "click:panel.toggle", words: "right side", sign: "panel/slate" },
         Command { id: "rightPanel.toggleMaximized", group: "Panel", name: "Panel over the whole window", keys: [("mod+alt+e", ""), ("alt+m", FREE)], act: "click:panel.full", words: "maximize full", sign: "full/slate" },

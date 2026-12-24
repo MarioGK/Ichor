@@ -308,6 +308,7 @@
 
   let swipe = null
   addEventListener('pointerdown', e => {
+    if (window.noePhone?.swipe) return
     const row = e.pointerType === 'touch' && e.target.closest?.('#side-list .side-line[data-thread]')
     swipe = row ? { row, x: e.clientX, y: e.clientY, on: false } : null
   }, { passive: true })
@@ -413,7 +414,11 @@
   noe.side = { rename, selectNone: () => select([]), select, showProjects, toggleProject(id) {
     const list = shownProjects()
     showProjects(list.includes(id) ? list.filter(x => x !== id) : [...list, id])
-  }, act, fieldsFor, picked: () => [...picked] }
+  }, act, fieldsFor, picked: () => [...picked], togglePicked(id) {
+    picked.has(id) ? picked.delete(id) : picked.add(id)
+    paint()
+    return [...picked]
+  } }
 
   // --- What was typed and not sent ---
 

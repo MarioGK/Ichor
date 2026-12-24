@@ -163,7 +163,10 @@ pub fn image_controls(mut h: http.HtmlBuf) {
     kit.end(mut h)
     kit.div(mut h, "composer-foot")
     h.raw("<input hidden type=\"file\" id=\"attach\" multiple>")
+    h.raw("<input hidden type=\"file\" id=\"camera-attach\" accept=\"image/*\" capture=\"environment\">")
     kit.button(mut h, "composer.attach", "Attach files", "plus", .Icon, .Here("document.getElementById('attach').click()"))
+    kit.button(mut h, "composer.camera", "Take photo", "image", .Icon, .Here("document.getElementById('camera-attach').click()"))
+    kit.button(mut h, "composer.dictate", "Dictate", "pulse", .Icon, .Here("noePhone.dictate(el)"))
 }
 
 /// The files of a message, as pictures or names. Each one opens its preview.

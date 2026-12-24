@@ -79,6 +79,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
         ("data-signals", "{side: false}"),
         ("data-init", listen_code([side_topic(q.workspace, q.session), "keys:${person_key(q.user)}", "notice:${person_key(q.user)}"], w.mark())),
     ]
+    w.phone_body_attrs(q, mut body)
     w.limits_of(mut body, q)
     body.push(("data-noe-version", w.version.clone()))
     body.push(("data-local-usage", w.usage_level(q.session)))
@@ -113,7 +114,9 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     } else { h.raw("<aside id=\"panel\" hidden></aside>") }
     if about.is_some() { panel_toggle(mut h, q) } else { h.raw("<i id=\"panel-toggle\" hidden></i>") }
     h.raw("<div id=\"side-edge\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Width of the menu\" tabindex=\"0\"></div>")
+    if !q.part { w.draw_phone_tabs(mut h, q) }
     kit.end(mut h)
+    h.raw("<div id=\"voice-bar\" class=\"voice-bar\" hidden data-ignore-morph></div>")
     h.raw("<div id=\"ask-dialog\" hidden></div><div id=\"side-card\" class=\"side-card\" popover=\"manual\" data-ignore-morph></div>")
     h.raw("<div id=\"context-menu\" class=\"menu context\" popover=\"manual\" role=\"menu\" tabindex=\"-1\" data-ignore-morph></div>")
     h.raw("<div id=\"toasts\" role=\"status\"></div></body></html>")

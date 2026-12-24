@@ -122,6 +122,7 @@ pub fn open_link_response(q: Req, origin: str) -> http.Response {
 }
 
 pub fn World.phone_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if q.at(0) == "settings" && q.at(1) == "phone" { return .Some(w.phone_settings_page(q)) }
     match q.at(0) {
         "share" => .Some(w.share_page(q))
         _ => .None
@@ -129,6 +130,8 @@ pub fn World.phone_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock 
 }
 
 pub fn World.phone_act(mut w: World, q: Req) -> Option<Reply> needs { Change } {
+    if q.at(0) == "settings" && q.at(1) == "phone" { return .Some(w.phone_settings_act(q)) }
+    if q.at(0) == "phone" && q.at(1) == "refresh" { return .Some(w.phone_refresh_act(q)) }
     match q.at(0) {
         "share" => .Some(w.share_act(q))
         _ => .None

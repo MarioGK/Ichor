@@ -1,0 +1,123 @@
+/// Phone UI helpers: bottom tab bar, body data-attributes for phone/desktop preferences, pull-to-refresh endpoint,
+/// long-press menus for messages & files, and local/remote external editor URI builder.
+namespace brain
+
+/// Attaches phone & desktop preference attributes to `<body>`.
+pub fn World.phone_body_attrs(w: World, q: Req, mut body: Vec<(str, str)>) {
+    let dev: Whose = .Device(q.session.clone())
+    let me: Whose = .Person(q.user.clone())
+    let sl1 = w.pref_or(me.clone(), "phone.swipe_l1", "settle")
+    let sl2 = w.pref_or(me.clone(), "phone.swipe_l2", "archive")
+    let sr1 = w.pref_or(me.clone(), "phone.swipe_r1", "snooze")
+    let sr2 = w.pref_or(me.clone(), "phone.swipe_r2", "pin")
+    body.push(("data-nav-style", w.pref_or(dev.clone(), "phone.nav_style", "standard")))
+    body.push(("data-rail", w.pref(dev.clone(), "phone.rail")))
+    body.push(("data-swipe-left", "$sl1,$sl2"))
+    body.push(("data-swipe-right", "$sr1,$sr2"))
+    body.push(("data-haptics", w.pref(dev.clone(), "phone.haptics")))
+    body.push(("data-text-size", w.pref_or(dev.clone(), "phone.text_size", "normal")))
+    body.push(("data-code-size", w.pref_or(dev.clone(), "phone.code_size", "12.5")))
+    body.push(("data-word-break", w.pref_or(dev.clone(), "phone.word_break", "normal")))
+    body.push(("data-system-accent", w.pref(dev.clone(), "phone.system_accent")))
+    body.push(("data-enter-sends", w.pref_or(dev.clone(), "phone.enter_sends", "send")))
+    body.push(("data-voice-rate", w.pref_or(dev.clone(), "phone.voice_rate", "1")))
+    body.push(("data-low-power", w.pref(dev, "phone.low_power")))
+    body.push(("data-popout", w.pref(me.clone(), "phone.popout")))
+    body.push(("data-editor", w.pref_or(me.clone(), "editor.favorite", "vscode")))
+    body.push(("data-editor-host", w.pref(me, "editor.ssh_host")))
+    if q.asked("popout") == "1" { body.push(("data-popout-window", "1")) }
+}
+
+/// Bottom navigation bar for phones (and compact side rail when enabled on wide screens).
+pub fn World.draw_phone_tabs(w: World, mut h: http.HtmlBuf, q: Req) {
+    let order = w.phone_tab_order(q.session)
+    let hidden_tabs = w.phone_tabs_hidden(q.session)
+    let shown: Vec<(str, str, str, str)> = []
+    for id in order {
+        if hidden_tabs.contains(id) { continue }
+        if phone_tab_info(id) is .Some(info) { shown.push(info) }
+        if shown.len() >= 4 { break }
+    }
+    shown.push(("settings", "Settings", "/settings", "gear/slate"))
+    kit.open(mut h, "nav", [("id", "phone-tabs"), ("class", "phone-tabs"), ("aria-label", "Navigation")])
+    for t in shown {
+        let on = (t.2 == "/t" && (q.at(0) == "t" || q.at(0).is_empty())) ||
+                 (t.2 == "/settings" && in_settings(q) && q.at(1) != "usage") ||
+                 (t.2 != "/t" && t.2 != "/settings" && "/${std.text.join(q.path, "/")}".starts_with(t.2))
+        let attrs: Vec<(str, str)> = [("href", t.2.clone()), ("data-c", "phone.tab"), ("data-tab", t.0.clone()), ("class", "phone-tab")]
+        if on { attrs.push(("aria-current", "page")) }
+        kit.open(mut h, "a", attrs)
+        kit.icon(mut h, t.3)
+        kit.elem(mut h, "span", [], t.1)
+        kit.close(mut h, "a")
+    }
+    kit.close(mut h, "nav")
+}
+
+/// Builds a deep URI to open a project/thread path in the person's favorite local editor (locally or over SSH).
+pub fn World.editor_uri(w: World, user: str, host_id: str, path: str) -> str {
+    let ed = w.pref_or(.Person(user.clone()), "editor.favorite", "vscode")
+    let ssh = w.pref(.Person(user.clone()), "editor.ssh_host")
+    if ssh.is_empty() {
+        if w.hosts.find(host_id) is .Some(h) { ssh = h.name.clone() }
+    }
+    let clean = if path.is_empty() { "/" } else if path.starts_with("/") { path.clone() } else { "/$path" }
+    match ed {
+        "cursor" => if ssh.is_empty() { "cursor://file$clean" } else { "cursor://vscode-remote/ssh-remote+$ssh$clean" }
+        "zed" => if ssh.is_empty() { "zed://file$clean" } else { "zed://ssh/$ssh$clean" }
+        "windsurf" => if ssh.is_empty() { "windsurf://file$clean" } else { "windsurf://vscode-remote/ssh-remote+$ssh$clean" }
+        "jetbrains" => if ssh.is_empty() { "jetbrains://gateway" } else { "jetbrains://gateway/ssh/environment?h=$ssh&p=$clean" }
+        "antigravity" => if ssh.is_empty() { "antigravity://file$clean" } else { "antigravity://vscode-remote/ssh-remote+$ssh$clean" }
+        _ => if ssh.is_empty() { "vscode://file$clean" } else { "vscode://vscode-remote/ssh-remote+$ssh$clean" }
+    }
+}
+
+pub fn World.editor_label(w: World, user: str) -> str {
+    let ed = w.pref_or(.Person(user.clone()), "editor.favorite", "vscode")
+    for c in EDITOR_CHOICES { if c.0 == ed { return "Open in ${c.1}" } }
+    "Open in VS Code"
+}
+
+/// Pull-to-refresh and wake handler: refreshes sidebar, fleet and current status.
+pub fn World.phone_refresh_act(mut w: World, q: Req) -> Reply needs { Change } {
+    w.touch("side")
+    w.touch("fleet")
+    w.touch_notice_user(q.user)
+    .Data("{\"ok\":true,\"at\":${now()}}")
+}
+
+/// Long-press context menu for a message in a thread: preview + Copy, Share, Read aloud, Cite.
+pub fn World.message_menu(w: World, q: Req) -> Option<http.SafeHtml> {
+    let thread = q.at(2)
+    let item_id = q.at(3)
+    let item = w.items.rows.get_cloned(item_id)?
+    if item.thread != thread { return .None }
+    let preview = short(one_line(item.text), 80)
+    let title = if preview.is_empty() { "Message" } else { preview }
+    let list: Vec<kit.Choice> = [
+        kit.Choice { control: "msg.copy", label: "Copy text", sign: "copy", act: .Here("noe.copyText(${kit.js(item.text)})") }
+        kit.Choice { control: "msg.share", label: "Share quote", sign: "out", act: .Here("noePhone.share({title:'Message from Noe',text:${kit.js(short(item.text, 500))},url:location.origin+'/t/$thread#i-$item_id'})") }
+        kit.Choice { control: "msg.speak", label: "Read aloud", sign: "pulse", act: .Here("noePhone.speak(${kit.js(item.text)})") }
+        kit.Choice { control: "msg.cite", label: "Cite in reply", sign: "chat", act: .Here("noePhone.cite(${kit.js(short(item.text, 240))})") }
+    ]
+    .Some(kit.choices(title, "", list, []))
+}
+
+/// Long-press context menu for a file: preview + Open, Download, Share, Copy file, Open in editor.
+pub fn World.file_menu(w: World, q: Req) -> Option<http.SafeHtml> {
+    let thread = q.at(2)
+    let t = w.threads.rows.get_cloned(thread)?
+    let path = q.field("path")
+    if path.is_empty() { return .None }
+    let s = Shelf { kind: "t", id: thread.clone() }
+    let raw = "${s.raw(path)}&download=1"
+    let editor_link = w.editor_uri(q.user, t.host, path)
+    let list: Vec<kit.Choice> = [
+        kit.Choice { control: "fmenu.open", label: "Open file", sign: "eye", act: .Go(s.page("view", path)) }
+        kit.Choice { control: "fmenu.download", label: "Download", sign: "down", act: .Go(raw.clone()) }
+        kit.Choice { control: "fmenu.copy", label: "Copy file", sign: "copy", act: .Here("noePhone.copyFile(${kit.js(raw)},${kit.js(path)})") }
+        kit.Choice { control: "fmenu.share", label: "Share file", sign: "out", act: .Here("noePhone.share({title:${kit.js(path)},fileUrl:${kit.js(raw)},fileName:${kit.js(path)},url:location.href})") }
+        kit.Choice { control: "fmenu.editor", label: w.editor_label(q.user), sign: "code", act: .Here("noePhone.openExternal(${kit.js(editor_link)})") }
+    ]
+    .Some(kit.choices(short(path, 60), "", list, []))
+}

@@ -293,7 +293,15 @@ priv fn draw_rows(mut h: http.HtmlBuf, s: Shelf, path: str, text: str) {
     if entries.is_empty() { kit.say(mut h, "muted", "This folder is empty. Drop files here, or make a new one.") }
     for f in entries {
         let full = joined(path, f.name)
-        kit.div(mut h, "line file-row")
+        let attrs: Vec<(str, str)> = [("class", "line file-row")]
+        if !f.folder && s.kind == "t" {
+            attrs.push(("draggable", "true"))
+            attrs.push(("data-menu", "/menu/file/${s.id}"))
+            attrs.push(("data-path", full.clone()))
+            attrs.push(("data-download-url", "${s.raw(full)}&download=1"))
+            attrs.push(("data-download-name", f.name.clone()))
+        }
+        kit.open(mut h, "div", attrs)
         kit.button(mut h, "files.open", f.name, kit.file_sign(f.name, f.folder), .Item, .Go(s.page(if f.folder { "list" } else { "view" }, full)))
         if !f.folder { kit.elem(mut h, "span", [("class", "muted small num")], bytes_text(f.size)) }
         kit.button(mut h, "files.more", "Rename, move, copy or delete", "more", .Icon, .Go("${s.page("manage", full)}${if f.folder { "&folder=1" } else { "" }}"))
