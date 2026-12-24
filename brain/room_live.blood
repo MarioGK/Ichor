@@ -73,7 +73,7 @@ pub fn World.room_here(w: World, id: str) -> http.SafeHtml {
         let typing = false
         w.room_visits.for_each({ _, v => if v.room == id && v.user == user { online = true; if v.typing > 0 { typing = true } } })
         let name = w.name_from(user)
-        kit.open(mut h, "span", [("class", "room-person"), ("data-call", name.clone()), ("title", if online { "$name is here" } else { "$name is away" })])
+        kit.open(mut h, "span", [("class", "room-person"), ("data-person", person_key(user)), ("data-call", name.clone()), ("title", if online { "$name is here" } else { "$name is away" })])
         w.room_face(mut h, user)
         kit.dot(mut h, if online { .Good } else { .Idle }, if online { "Here" } else { "Away" })
         kit.elem(mut h, "span", [("class", "room-name")], name)
@@ -81,7 +81,7 @@ pub fn World.room_here(w: World, id: str) -> http.SafeHtml {
         else { kit.elem(mut h, "span", [("class", "room-status muted")], if online { "Here" } else { "Away" }) }
         kit.close(mut h, "span")
     }
-    if w.rooms.find(id) is .Some(r) && r.shared {
+    if w.rooms.find(id) is .Some(r) {
         if !w.room_bots(id).is_empty() { kit.elem(mut h, "h2", [], "Gods") }
         for s in r.seats {
             if s.gone { continue }
@@ -101,7 +101,7 @@ pub fn World.room_here(w: World, id: str) -> http.SafeHtml {
             if m.room != id || m.state == .Done || m.state == .Dropped { continue }
             any = true
             kit.div(mut h, "room-quest")
-            kit.elem(mut h, "strong", [], short(m.goal, 80))
+            kit.elem(mut h, "strong", [], short(m.goal, 140))
             kit.elem(mut h, "small", [], "${w.name_from(m.bot)} · ${w.mission_state(m, tally(w.tasks_of(m.id))).1}")
             kit.end(mut h)
         }
@@ -111,7 +111,7 @@ pub fn World.room_here(w: World, id: str) -> http.SafeHtml {
     h.finish()
 }
 
-priv fn World.room_god(w: World, mut h: http.HtmlBuf, bot: str, state: ThreadState) {
+pub fn World.room_god(w: World, mut h: http.HtmlBuf, bot: str, state: ThreadState) {
     let mood = match state { .Running | .Queued => "thinks", .Asking => "waits", .Failed => "rests", _ => "listens" }
     kit.guild_god_open(mut h, w.name_from(bot), mood, "small")
     w.picture(mut h, .Bot(bot.clone()), "room-picture")
@@ -165,18 +165,34 @@ pub fn World.shared_messages(w: World, room: str) -> http.SafeHtml {
     h.finish()
 }
 
+pub fn room_layout(mut h: http.HtmlBuf, q: Req) {
+    kit.open(mut h, "div", [("class", "room-layout"), ("data-person", person_key(q.user))])
+    kit.div(mut h, "room-chat")
+}
+
+pub fn room_people_button(mut h: http.HtmlBuf) {
+    kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost"), ("data-c", "room.people"), ("aria-label", "People and Quests"), ("aria-controls", "room-aside"), ("aria-expanded", "false")])
+    kit.icon(mut h, "users")
+    kit.close(mut h, "button")
+}
+
+pub fn World.room_sidebar(w: World, mut h: http.HtmlBuf, id: str) {
+    kit.end(mut h)
+    kit.open(mut h, "aside", [("id", "room-aside"), ("class", "room-aside"), ("aria-label", "People and Quests")])
+    h.safe(w.room_here(id))
+    kit.close(mut h, "aside")
+    kit.end(mut h)
+}
+
 pub fn World.shared_chat(w: World, t: Thread, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     let id = t.id.clone()
-    kit.open(mut h, "div", [("class", "room-layout"), ("data-person", person_key(q.user))])
-    kit.div(mut h, "room-chat")
+    room_layout(mut h, q)
     kit.div(mut h, "shared-head")
     kit.icon(mut h, "chat")
     kit.elem(mut h, "h1", [("class", "grow")], t.title.clone())
-    kit.open(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "room.people"), ("aria-label", "People and Quests"), ("aria-controls", "room-aside"), ("aria-expanded", "false")])
-    kit.icon(mut h, "users")
-    kit.close(mut h, "button")
-    kit.button(mut h, "room.profile", w.name_from(q.user), "users", .Plain, .Show("room-profile"))
+    room_people_button(mut h)
+    kit.button(mut h, "room.profile", w.name_from(q.user), "user", .Plain, .Show("room-profile"))
     kit.end(mut h)
     kit.open(mut h, "div", [("class", "scroll shared-scroll")])
     h.safe(w.shared_messages(id))
@@ -185,11 +201,7 @@ pub fn World.shared_chat(w: World, t: Thread, q: Req) -> Page needs { std.sys.Cl
     kit.div(mut h, "thread-foot")
     w.compose(mut h, q, id, "/rooms/$id/message", "")
     kit.end(mut h)
-    kit.end(mut h)
-    kit.open(mut h, "aside", [("id", "room-aside"), ("class", "room-aside"), ("aria-label", "People and Quests")])
-    h.safe(w.room_here(id))
-    kit.close(mut h, "aside")
-    kit.end(mut h)
+    w.room_sidebar(mut h, id)
     kit.dialog(mut h, "room-profile", w.name_from(q.user))
     room_photo(mut h)
     for other in w.joined_rooms(q.user) {

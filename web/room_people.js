@@ -12,7 +12,7 @@
     if (link) { toast.href = url; toast.dataset.c = 'room.notice' }
     toast.textContent = text
     document.querySelector('.room-alert')?.remove()
-    const head = document.querySelector('.room-chat .shared-head') || document.getElementById('room-here')
+    const head = document.querySelector('.room-chat :is(.shared-head, #head)')
     head?.after(toast)
     setTimeout(() => toast.remove(), 8500)
   }
@@ -26,7 +26,7 @@
       const response = await post(id, 'pulse', { typing: typing ? 'yes' : '', away: away ? 'yes' : '' })
       if (id !== room() || away) return
       if (!response.ok) {
-        if (document.querySelector('.room-chat') && [401,403,404].includes(response.status)) location.reload()
+        if (document.querySelector('.guest-shell .room-chat') && [401,403,404].includes(response.status)) location.reload()
         return
       }
       const [key, text, url] = await response.json()
@@ -48,11 +48,12 @@
     pulse()
     observer?.disconnect()
     roster?.disconnect()
-    const feed = document.querySelector('.shared-scroll')
+    const feed = document.querySelector('.room-chat :is(.shared-scroll, #scroll)')
     if (!feed) return
+    const me = feed.closest('.room-layout').dataset.person
     const aside = document.getElementById('room-aside'), indicator = document.querySelector('.room-typing')
     function showTyping() {
-      const writing = [...aside.querySelectorAll('.room-writing')].map(label => label.closest('.room-person'))
+      const writing = [...aside.querySelectorAll('.room-writing')].map(label => label.closest('.room-person')).filter(row => row.dataset.person !== me)
       indicator.replaceChildren()
       for (const row of writing.slice(0, 3)) indicator.append(row.querySelector('.room-face').cloneNode(true))
       if (writing.length) indicator.append(writing.length === 1 ? `${writing[0].dataset.call} is typing…` : `${writing.length} people are typing…`)
@@ -60,24 +61,29 @@
     roster = new MutationObserver(showTyping)
     roster.observe(aside, { childList: true, subtree: true })
     showTyping()
-    let following = true
-    feed.addEventListener('scroll', () => { following = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 48 })
+    let following = feed.matches('.shared-scroll')
+    if (following) feed.addEventListener('scroll', () => { following = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 48 })
     const format = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' })
     const dates = new Intl.DateTimeFormat([], { weekday: 'long', month: 'short', day: 'numeric' })
-    const me = feed.closest('.room-layout').dataset.person
     function update() {
-      let prev, day
+      let prev, lastRow, day
       const today = new Date().toDateString()
-      for (const message of feed.querySelectorAll('.shared-message')) {
-        const at = new Date(Number(message.dataset.at)), time = message.querySelector('time')
+      for (const message of feed.querySelectorAll('.shared-message, .mine[data-author]')) {
+        const at = new Date(Number(message.dataset.at)), time = message.querySelector('.shared-by time')
         const date = at.toDateString(), newDay = date !== day
-        if (!time.textContent) { time.textContent = format.format(at); time.title = at.toLocaleString() }
-        const label = message.querySelector('.room-day')
-        if (newDay && !label.textContent) label.textContent = date === today ? 'Today' : dates.format(at)
-        label.hidden = !newDay
+        if (time && !time.textContent) { time.textContent = format.format(at); time.title = at.toLocaleString() }
+        const row = message.closest('.turn') || message
+        const label = row.querySelector('.room-day')
+        if (label) {
+          const text = date === today ? 'Today' : dates.format(at)
+          if (newDay && label.textContent !== text) label.textContent = text
+          label.hidden = !newDay
+        }
         message.classList.toggle('room-own', message.dataset.author === me)
-        message.classList.toggle('room-next', !newDay && message.previousElementSibling === prev && message.dataset.author === prev.dataset.author && at - Number(prev.dataset.at) < 300000)
+        const next = !newDay && row.previousElementSibling === lastRow && !lastRow.querySelector('.guest,.quest-card') && message.dataset.author === prev.dataset.author && at - Number(prev.dataset.at) < 300000
+        row.classList.toggle('room-next', next)
         prev = message
+        lastRow = row
         day = date
       }
       if (following) feed.scrollTop = feed.scrollHeight

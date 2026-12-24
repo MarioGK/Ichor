@@ -82,23 +82,23 @@ priv fn rooms_make(mut b: Browser, w: World) -> str needs { Drive } fails { Faul
     b.pick("room-new.bot", "Ping", .Any)?
     b.look("rooms-new")?
     b.click_for("room-new.save", .Page("/t/th_"))?
-    b.see("Ping", "#room")?
+    b.see("Ping", "#room-here")?
 
     b.step("Add and remove a bot, choose the host and the limit")?
     b.click_for("room.open", .Text("Make host"))?
     b.choose("room.bot", "Pong")?
     b.click_for("room.add", .Sends("/add"))?
     b.see("Journey added Pong.", "#turns")?
-    b.see("Pong", "#room")?
+    b.see("Pong", "#room-here")?
     b.look("rooms-bots")?
     b.pick("room.remove", "Pong", .Sends("/remove/"))?
     b.see("Journey removed Pong.", "#turns")?
-    b.gone("Pong", "#room")?
+    b.gone("Pong", "#room-here")?
     b.choose("room.bot", "Pong")?
     b.click_for("room.add", .Sends("/add"))?
-    b.see("Pong", "#room")?
+    b.see("Pong", "#room-here")?
     b.pick("room.host", "Ping", .Sends("/host/"))?
-    b.see("Host", "#room")?
+    b.see("Host", "#room-here")?
     b.choose("room.limit", "1")?
     b.click_for("room.limit-save", .Sends("/limit"))?
     b.click_for("room-set.close", .Gone("Make host"))?
@@ -135,7 +135,7 @@ priv fn rooms_relay(mut b: Browser) needs { Drive } fails { Fault } {
     b.click_for("composer.send", .Sends("/say"))?
     rooms_later(mut b, "the limit is reached", "document.querySelector('[data-c=\"room.on\"]')")?
     b.see("The Gods have answered each other once, so they stop here. Ping would be next.", "#turns")?
-    b.wait_for("the waiting bot is marked", "document.querySelector('#room [title=\"Waits for you\"]')")?
+    b.see("Waits for you", "#room-here [data-call=Ping]")?
     b.look("rooms-limit")?
 
     b.step("A person lets them go on")?

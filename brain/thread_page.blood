@@ -149,14 +149,16 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
         return .None
     }
     let h = http.HtmlBuf.with_capacity(65_536)
+    let room = w.is_room(id)
+    if room { room_layout(mut h, q) }
     h.safe(w.draw_head(t))
-    if w.is_room(id) { h.safe(w.room_here(id)) }
     follow_parts(mut h)
     kit.open(mut h, "div", [("class", "scroll thread"), ("id", "scroll"), ("tabindex", "-1"), ("role", "region"), ("aria-label", "Conversation")])
     h.safe(w.draw_opening(t))
     h.safe(w.draw_turns(id, if q.asked("all") == "1" || w.is_older(id, q.asked("at"), RECENT) { std.u64.MAX } else { std.num.parse_u64(q.asked("older")) ?? 0 }))
     w.mark_found(mut h, id, q.asked("at"))
     kit.end(mut h)
+    if room { kit.elem(mut h, "div", [("class", "room-typing"), ("role", "status")], "") }
     kit.div(mut h, "thread-foot")
     to_end_button(mut h)
     if w.quest_read_only(t) {
@@ -187,6 +189,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     }
     w.draw_incoming_prompt(mut h, q)
     kit.end(mut h)
+    if room { w.room_sidebar(mut h, id) }
     w.room_dialog(mut h, id, q)
     message_menu(mut h)
     let on: Vec<str> = ["thread:$id"]
@@ -263,7 +266,10 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         kit.elem(mut h, "span", [], w.shown_branch(t))
         kit.close(mut h, "a")
     }
-    if room { kit.button(mut h, "room.open", "People and Gods", "users", .Icon, .Show("room-set")) }
+    if room {
+        room_people_button(mut h)
+        kit.button(mut h, "room.open", "Manage people and Gods", "gear", .Icon, .Show("room-set"))
+    }
     let helper = w.is_helper(t.id)
     // Stop also ends what works for this thread while its own turn is over.
     if !t.turn.is_empty() || (helper && t.state == .Running) || w.busy_children(t.id) > 0 { kit.button(mut h, "thread.stop", if w.stopping(t) == .Now { "Stopping" } else { "Stop" }, "stop", .Plain, .Post("/t/${t.id}/stop")) }
@@ -440,8 +446,12 @@ pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) n
     }
     let long = i.author == .Person && i.kind == .Text && is_long(i.text)
     let class = match i.author { .Person => if i.aside { "mine aside" } else if long { "mine long" } else { "mine" }, .Bot => "mine bot", .Noe => "note", .Model => "it" }
-    if i.author == .Person && w.rooms.find(i.thread) is .Some(room) && room.group && !w.may_enter(i.from, room.workspace) { class.push(" room-incoming") }
-    kit.open(mut h, "article", [("class", if !is_step(i) { class } else if i.done && !i.failed { "it step-row fine" } else { "it step-row" }), ("id", dom_id(i.id)), ("data-menu", "/menu/msg/${i.thread}/${i.id}"), ("data-preserve-attr", "data-whole")])
+    let attrs: Vec<(str, str)> = [("class", if !is_step(i) { class } else if i.done && !i.failed { "it step-row fine" } else { "it step-row" }), ("id", dom_id(i.id)), ("data-menu", "/menu/msg/${i.thread}/${i.id}"), ("data-preserve-attr", "data-whole")]
+    if i.author == .Person && w.is_room(i.thread) {
+        kit.elem(mut h, "div", [("class", "room-day"), ("hidden", "")], "")
+        attrs.append_move([("data-author", person_key(i.from)), ("data-at", "${i.at}")])
+    }
+    kit.open(mut h, "article", attrs)
     if w.draw_routine_message(mut h, i) || w.draw_rule_note(mut h, i) {
         kit.close(mut h, "article")
         return

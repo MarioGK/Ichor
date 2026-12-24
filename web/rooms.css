@@ -16,14 +16,17 @@
 #room-bots select { flex: 1; width: auto; min-width: 120px; }
 .room-here, .shared-head, .room-person, .room-photo { display: flex; align-items: center; min-width: 0; }
 .room-here { flex: none; gap: 16px; padding: 9px 18px; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
-.room-here:has(.room-god) ~ .thread-foot .room-seat { display: none; }
-.room-here:has(.room-god) ~ .thread-foot .room-bar:not(:has(button)) { display: none; }
+.room-layout:has(.room-god) .thread-foot .room-seat { display: none; }
+.room-layout:has(.room-god) .thread-foot .room-bar:not(:has(button)) { display: none; }
 .room-person { position: relative; flex: none; gap: 6px; font-size: 13px; white-space: nowrap; }
 .room-person:not(.room-god) .dot { position: absolute; left: 16px; bottom: 0; box-shadow: 0 0 0 2px var(--card); }
 .room-name { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; }
 .room-writing { color: var(--muted); font-style: italic; }
 .room-alert { display: block; flex: none; background: color-mix(in srgb, var(--accent) 12%, var(--card)); color: var(--text); font-size: 13px; padding: 8px 16px; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
-.mine.room-incoming { justify-self: start; border-radius: 14px 14px 14px 4px; border-color: var(--line); background: var(--card); color: var(--text); }
+.mine[data-author]:not(.room-own) { justify-self: start; border-radius: 14px 14px 14px 4px; border-color: var(--line); background: var(--card); color: var(--text); }
+.turn.room-next { margin-top: -21px; }
+.turn.room-next > .mine .from { display: none; }
+.from .g-god { width: 24px; height: 24px; margin: 3px; }
 .room-face { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; color: var(--text); background: color-mix(in srgb, var(--accent) 23%, var(--raised)); font-size: 12px; font-weight: 600; border-radius: 50%; object-fit: cover; border: 1px solid color-mix(in srgb, var(--text) 32%, var(--line)); }
 .room-photo { font-size: 13px; gap: 12px; padding-block: 10px; }
 .room-photo input, .room-invite input, #room-link { min-width: 0; flex: 1; }
@@ -36,7 +39,7 @@
 .shared-head h1, .shared-head button { min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .shared-head h1 { font-size: 17px; margin: 0; }
 .shared-head button { max-width: 44%; }
-.shared-head [data-c="room.people"] { display: none; }
+.room-layout [data-c="room.people"] { display: none; }
 .shared-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 #shared-messages { width: min(100%,840px); margin-inline: auto; padding: 20px; display: grid; gap: 18px; overflow-wrap: anywhere; }
 #shared-messages:empty::before { content: 'Start the conversation. Everyone in this room can read your message.'; color: var(--muted); font-size: 14px; }
@@ -60,6 +63,7 @@
 .room-aside { background: var(--card); border-left: 1px solid var(--line); overflow: auto; }
 .room-aside .room-here { display: flex; flex-direction: column; align-items: stretch; gap: 14px; padding: 22px; border: 0; }
 .room-aside .room-person { gap: 12px; }
+.room-aside .room-god .muted { white-space: normal; text-align: end; }
 .room-aside .room-face { width: 32px; height: 32px; }
 .room-aside .room-person .dot { left: 23px; }
 .room-aside .room-name { font-size: 14px; font-weight: 550; }
@@ -72,10 +76,10 @@
 .room-quest small { display: block; margin-top: 4px; color: var(--muted); }
 .room-aside .room-god { padding: 4px; }
 .room-typing { display: none; }
-@media (max-width: 800px) {
+@media (max-width: 990px) {
   .room-layout { display: flex; position: relative; }
   .room-chat { flex: 1; }
-  .shared-head [data-c="room.people"] { display: inline-flex; }
+  .room-layout [data-c="room.people"] { display: inline-flex; }
   .room-aside { display: none; position: absolute; z-index: 3; inset: 64px 0 auto; max-height: 56%; border-block: 1px solid var(--line); }
   .show-people .room-aside { display: block; }
   .room-typing:not(:empty) { display: flex; gap: 7px; padding: 4px 16px; align-items: center; color: var(--muted); font-size: 13px; }
