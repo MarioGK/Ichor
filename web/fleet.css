@@ -26,6 +26,7 @@
 .row-weighs svg { width: 13px; height: 13px; }
 .table-box { overflow-x: auto; }
 .tools-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+[data-c="charge.last"], [data-c="host.ask"] { min-height: 24px; }
 .tools-table :is(th, td) { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; font-weight: 400; }
 .tools-table th { color: var(--muted); }
 .tools-table :is(th, td):first-child { text-align: left; }

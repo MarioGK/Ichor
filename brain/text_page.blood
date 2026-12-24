@@ -7,8 +7,8 @@ priv const TEXT_RULES: u64 = 8000
 /// What the menus for models name first, for each kind.
 priv const TEXT_USES: [(str, str, str); 4] = [
     ("small", "Titles and small texts", "Used for everything below that has no model of its own.")
-    ("git", "Commits, pull requests and branches", "")
-    ("review", "Uncommitted changes", "Used when you request a guide in Changes. Pull request guides have their own settings under Source control.")
+    ("git", "Commits and branches", "")
+    ("review", "Uncommitted changes", "Used when you request a guide in Changes.")
     ("voice", "Cleaning up dictation", "Type /clean-dictation at the end of a draft to add punctuation and remove filler words.")
 ]
 
@@ -20,7 +20,7 @@ pub fn World.texts_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Texts")
-    kit.say(mut h, "muted", "Titles, commit messages, pull requests and names of branches are written by a small model beside the work.")
+    kit.say(mut h, "muted", "A small model writes titles, commit messages and branch names while you work.")
     let places: Vec<(str, str)> = [("", "All of ${w.workspace_name(q.workspace)}")]
     for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace { places.push((p.id.clone(), "Only ${p.name}")) } }
     if places.len() > 1 {
@@ -71,10 +71,9 @@ pub fn World.texts_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.input(mut h, "texts", kit.Field { name: "rules.review", label: "Review instructions", value: w.pref(at, "texts.rules.review"), kind: "area", hint: "For example: focus on data loss and changes to public APIs." })
     kit.end(mut h)
 
-    kit.card(mut h, "Commits and pull requests", "")
+    kit.card(mut h, "Commits", "")
     text_choice_field(mut h, "style", "Style", [("repository", "Like the latest commits of the repository"), ("conventional", "Conventional Commits"), ("own", "By the rules below")], w.pref(at, "texts.style"), inherit)
     kit.input(mut h, "texts", kit.Field { name: "rules.git", label: "Own rules", value: w.pref(at, "texts.rules.git"), kind: "area", hint: "They count with the style \"By the rules below\"." })
-    text_choice_field(mut h, "template", "Template for pull requests", [("on", "Fill in the one of the repository"), ("off", "Leave it out")], w.pref(at, "texts.template"), inherit)
     kit.end(mut h)
 
     kit.card(mut h, "Names of branches", "A short part of the thread ID keeps names unique.")
@@ -319,7 +318,7 @@ priv fn World.save_texts(mut w: World, q: Req) -> Reply needs { Change } {
         let kept = w.fit_options(q.workspace, model, options)
         w.set_pref(of, "texts.options.$kind", if kept.is_empty() { "" } else { std.json.encode(kept) })
     }
-    for (name, all) in [("style", "repository|conventional|own"), ("template", "on|off"), ("next", "on|off"), ("branch", "thread|prefix|meaning|own")] {
+    for (name, all) in [("style", "repository|conventional|own"), ("next", "on|off"), ("branch", "thread|prefix|meaning|own")] {
         let value = q.field(name)
         if !value.is_empty() && !all.split("|").contains(value) { return .Wrong { form: "texts", message: "Choose one of the options." } }
         w.set_pref(of, "texts.$name", value)

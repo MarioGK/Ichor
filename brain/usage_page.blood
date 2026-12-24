@@ -23,6 +23,11 @@ pub fn World.keep_usage_view(mut w: World, q: Req) -> Reply needs { Change } {
     w.set_pref(who, "usage.view", v.view)
     w.set_pref(who, "usage.days", "${v.days}")
     w.set_pref(who, "usage.all", if v.all { "1" } else { "" })
+    if v.view == "limits" && !q.asked("calendar").is_empty() {
+        let calendar = if q.asked("calendar") == "sessions" { "sessions" } else { "weeks" }
+        let at = std.num.clamp(std.num.parse_i64(q.asked("at")) ?? 0, -60, 60)
+        return .Go("/settings/usage?view=limits&calendar=$calendar&at=$at")
+    }
     .Go("/settings/usage?view=${v.view}&days=${v.days}${if v.all { "&all=1" } else { "" }}")
 }
 
@@ -185,7 +190,7 @@ pub fn World.usage(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock 
     kit.end(mut h)
 }
 
-priv fn usage_choice(mut h: http.HtmlBuf, control: str, label: str, on: bool, change: str) {
+fn usage_choice(mut h: http.HtmlBuf, control: str, label: str, on: bool, change: str) {
     kit.open(mut h, "button", [("type", "button"), ("data-c", control.clone()), ("aria-pressed", if on { "true" } else { "false" }), ("data-on:click", "@post(${std.json.encode("/settings/usage/view?$change")})")])
     h.text(label)
     kit.close(mut h, "button")
@@ -215,7 +220,7 @@ priv fn World.draw_usage_view(w: World, mut h: http.HtmlBuf, q: Req, v: UsageVie
     if cost { kit.say(mut h, "muted small", SUBSCRIPTION) }
 
     kit.card(mut h, if cost { "Cost" } else { "Tokens" }, if v.days == 1 { "In $period, by hour" } else { "In $period, by day in UTC" })
-    draw_stack(mut h, if cost { "Cost in $period" } else { "Tokens in $period" }, s, cost, v.days)
+    draw_stack(mut h, if cost { "Model costs in $period" } else { "Tokens in $period" }, s, cost, v.days)
     if s.sum.tokens() > 0 {
         h.raw("<details class=\"day-table\"><summary data-c=\"usage.days\">${if v.days == 1 { "Hours" } else { "Days" }} as a table</summary><table><thead><tr><th>${if v.days == 1 { "Hour" } else { "Day" }}</th><th>Input</th><th>Cache</th><th>Output</th><th>Cost</th></tr></thead><tbody>")
         for i in 0..s.slots.len() {

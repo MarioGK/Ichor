@@ -10,7 +10,8 @@ pub fn World.naming_worktree(mut w: World, turn: Turn, t: Thread, host: str) -> 
     if mode == "" || mode == "thread" { return false }
     let .Some(message) = w.items.rows.get_cloned(turn.prompt) else { return false }
     if message.author != .Person || message.text.is_empty() { return false }
-    let part = "branch-text:${turn.id}"
+    // The thread card consumes branch-* answers as Git commands. Keep generated text separate.
+    let part = "worktree-name:${turn.id}"
     if w.seen.get_view(part) is .Some(a) {
         if a.at == 0 && now() < turn.queued + 60_000 { return true }
         let name = if a.error.is_empty() { w.branch_name(t.workspace, t.project, a.text) } else { "" }

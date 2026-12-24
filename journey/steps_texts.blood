@@ -62,6 +62,27 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     modelx_title(mut b, "Walnut")?
     let first = b.where()?
     b.proves("t3.generate.title")
+    b.end_feature(.Ok(()))
+
+    b.feature("Generated branch names")
+    let branches = try texts_branches(mut b, w, model)
+    let named = branches.is_ok()
+    b.end_feature(move branches)
+    b.feature("Regenerate a title")
+    b.end_feature(try texts_retitle(mut b, first))
+    b.feature("Dictated text")
+    let voice = try texts_voice(mut b, w)
+    let cleaned = voice.is_ok()
+    b.end_feature(move voice)
+    b.feature("Text services")
+    b.end_feature(try texts_services(mut b, w, first, model, named, cleaned))
+    b.feature("OpenRouter sign-in")
+    texts_router(mut b, w)?
+}
+
+priv fn texts_branches(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("The first worktree takes its prefix from the workspace")?
+    modelx_over(mut b)?
     open_panel(mut b, "changes")?
     b.wait_for("a branch with the chosen prefix and task", "/harbor\\/[^\\s]*(lake|pond)/i.test(document.querySelector('#diff')?.innerText)")?
     close_panel(mut b)?
@@ -74,11 +95,14 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("composer.send", .Page("/t/th_"))?
     modelx_title(mut b, "Copper")?
     b.proves("t3.generate.title-rules")
+    modelx_over(mut b)?
     open_panel(mut b, "changes")?
     b.see("garden/tree-", "#diff")?
     close_panel(mut b)?
     b.proves("t3.generate.branch")
+}
 
+priv fn texts_retitle(mut b: Browser, first: str) needs { Drive } fails { Fault } {
     b.step("Look for a new title, also after a person wrote one")?
     b.open(first)?
     b.click_for("thread.menu", .Text("Rename"))?
@@ -94,7 +118,10 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.proves("t3.generate.title-again")
     b.proves("t3.threads.title.instructions")
     b.proves("t3.textgen.titles")
+}
 
+priv fn texts_voice(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
     b.step("Clean up a dictated draft without sending it")?
     b.open(w.origin)?
     b.fill("composer.text", "um the ship is ready to sail /clean-dictation")?
@@ -105,7 +132,9 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.patience_ms = usual
     cleaned?
     b.fill("composer.text", "")?
+}
 
+priv fn texts_services(mut b: Browser, w: World, first: str, model: str, named: bool, cleaned: bool) needs { Drive } fails { Fault } {
     b.step("Add a service with a key, read its models and test it")?
     let _ = w.model(.Claude)?
     let base = std.sys.Env.var_non_empty("ANTHROPIC_BASE_URL") ?? ""
@@ -177,15 +206,6 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.proves("t3.generate.providers")
     b.proves("t3.generated-text.small-api")
 
-    b.step("The sign-in to OpenRouter leads to its page, and comes back only with its own state")?
-    b.open("${w.origin}/settings/texts")?
-    b.look("texts-openrouter")?
-    // The step goes to the link of the provider and no further.
-    let to = b.read("fetch('/settings/texts/openrouter', { method: 'POST' }).then(r => r.text())")?
-    for part in ["https://openrouter.ai/auth", "code_challenge_method=S256", "code_challenge=", "callback_url=http%3A%2F%2F127.0.0.1"] { if !to.contains(part) { fail Fault.Wrong("The link to OpenRouter lacks $part: $to") } }
-    b.open("${w.origin}/auth/openrouter?state=somebody-else&code=made-up")?
-    if b.where()? != "${w.origin}/settings/texts" { fail Fault.Wrong("A sign-in that nobody began was taken") }
-
     b.step("The message of a commit is written from the changes, by the style and with a model of its own")?
     b.open("${w.origin}/settings/texts")?
     // Titles use Claude, and Git the service, whose key is wrong for a moment.
@@ -235,7 +255,7 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     texts_again(mut b, thread.split("?")[0].clone())?
     modelx_title(mut b, "Walnut")?
     b.proves("t3.generate.model")
-    b.proves("t3.textgen.model")
+    if named && cleaned { b.proves("t3.textgen.model") }
 
     b.step("Own rules for commits, in the style of a person")?
     b.open("${w.origin}/settings/texts")?
@@ -247,6 +267,17 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.see("Sundays", "#diff")?
     texts_commit(mut b)?
     b.wait_for("the message follows the rules", "/^Dock:/.test(document.querySelector('[data-c=\"changes.message\"]').value)")?
+    if named { b.proves("t3.textgen.style") }
+}
+
+priv fn texts_router(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The sign-in to OpenRouter leads to its page, and comes back only with its own state")?
+    b.open("${w.origin}/settings/texts")?
+    b.look("texts-openrouter")?
+    let to = b.read("fetch('/settings/texts/openrouter', { method: 'POST' }).then(r => r.text())")?
+    for part in ["https://openrouter.ai/auth", "code_challenge_method=S256", "code_challenge=", "callback_url=http%3A%2F%2F127.0.0.1"] { if !to.contains(part) { fail Fault.Wrong("The link to OpenRouter lacks $part") } }
+    b.open("${w.origin}/auth/openrouter?state=somebody-else&code=made-up")?
+    if b.where()? != "${w.origin}/settings/texts" { fail Fault.Wrong("A sign-in that nobody began was taken") }
     b.step("Complete the sign-in at OpenRouter")?
     fail Fault.Missing("Finishing the OpenRouter callback requires a disposable account and consent at OpenRouter.")
 }

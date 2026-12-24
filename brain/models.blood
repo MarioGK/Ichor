@@ -184,6 +184,9 @@ pub fn World.model_named(w: World, workspace: str, name: str, project: str = "")
         if split_model(want) is .Some(m) { return .Ok(m) }
     }
     let menu = w.menu_models(workspace)
+    if !project.is_empty() && w.projects.find(project) is .Some(p) && p.workspace == workspace && !p.archived {
+        menu.append_move(w.project_models(project))
+    }
     let keys: Vec<str> = []
     for m in menu {
         if m.key == want { return .Ok((m.provider.clone(), m.id.clone())) }

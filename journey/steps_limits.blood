@@ -78,28 +78,11 @@ priv fn limits_at(mut b: Browser, mut w: World, mut place: Program, port: u16, f
     b.see("5% left", "#limits")?
     b.proves("old.limits.refresh")
 
-    b.step("The calendar of resets")?
-    b.wait_for("two weeks with bars and now", "document.querySelectorAll('.calendar-head span').length === 14 && document.querySelectorAll('.calendar-lane').length >= 2 && document.querySelectorAll('.calendar-bar.live').length >= 2 && document.querySelector('.calendar-now')")?
-    b.wait_for("the time when it will be empty", "document.querySelector('.calendar-empty')")?
-    b.click_for("calendar.three-days", .Page("calendar=sessions"))?
-    b.wait_for("three days", "document.querySelectorAll('.calendar-head span').length === 3 && document.querySelectorAll('.calendar-bar').length > 10")?
-    b.click_for("calendar.next", .Page("at=1"))?
-    b.wait_for("a later day", "!document.querySelector('.calendar-now')")?
-    b.click_for("calendar.back", .Page("at=0"))?
-    b.click_for("calendar.back", .Page("at=-1"))?
-    b.click_for("calendar.today", .Text("When the plans start again"))?
-    b.click_for("calendar.two-weeks", .Page("calendar=weeks"))?
-    b.size(390, 844)?
-    b.wait_for("a list on a phone", "document.querySelector('.calendar-list').checkVisibility() && !document.querySelector('.calendar').checkVisibility() && document.querySelectorAll('.calendar-list .line').length >= 2")?
-    b.size(1280, 800)?
-    b.proves("old.limits.schedule")
-
-    b.step("A wrong answer is named, and the address can go")?
-    std.sys.write_text("$folder/limits.json", "{\"version\": 2}") catch { e => fail Fault.Wrong("cannot write the limits: $e") }
-    b.click_for("limits.refresh", .Sends("/settings/usage/refresh"))?
-    limits_wait(mut b, "The answer is not JSON of version 1.")?
-    b.click_and_answer("address.remove", true, .Gone("My plans"))?
     b.end_feature(.Ok(()))
+    b.feature("The calendar of resets")
+    b.end_feature(try limits_calendar(mut b))
+    b.feature("Refresh errors")
+    b.end_feature(try limits_forget(mut b, w, folder))
     b.feature("When a provider is used up")
     let spent = try spent_steps(mut b, w, port, folder)
     b.end_feature(move spent)
@@ -117,6 +100,33 @@ priv fn limits_at(mut b: Browser, mut w: World, mut place: Program, port: u16, f
     b.end_feature(move credits)
     b.feature("Limits of other providers")
     plan_windows(mut b, w)?
+}
+
+priv fn limits_calendar(mut b: Browser) needs { Drive } fails { Fault } {
+    b.step("The calendar of resets")?
+    b.wait_for("two weeks with bars and now", "document.querySelectorAll('.calendar-head span').length === 14 && document.querySelectorAll('.calendar-lane').length >= 2 && document.querySelectorAll('.calendar-bar.live').length >= 2 && document.querySelector('.calendar-now')")?
+    b.wait_for("the time when it will be empty", "document.querySelector('.calendar-empty')")?
+    b.click_for("calendar.three-days", .Page("calendar=sessions"))?
+    b.wait_for("three days", "document.querySelectorAll('.calendar-head span').length === 3 && document.querySelectorAll('.calendar-bar').length > 10")?
+    b.click_for("calendar.next", .Page("at=1"))?
+    b.wait_for("a later day", "!document.querySelector('.calendar-now')")?
+    b.click_for("calendar.back", .Page("at=0"))?
+    b.click_for("calendar.back", .Page("at=-1"))?
+    b.click_for("calendar.today", .Page("at=0"))?
+    b.click_for("calendar.two-weeks", .Page("calendar=weeks"))?
+    b.size(390, 844)?
+    b.wait_for("a list in a narrow window", "document.querySelector('.calendar-list').checkVisibility() && !document.querySelector('.calendar').checkVisibility() && document.querySelectorAll('.calendar-list .line').length >= 2")?
+    b.size(1280, 800)?
+    b.proves("old.limits.schedule")
+}
+
+priv fn limits_forget(mut b: Browser, w: World, folder: str) needs { Drive } fails { Fault } {
+    b.step("A wrong answer is named, and the address can go")?
+    b.open("${w.origin}/settings/usage?view=limits")?
+    std.sys.write_text("$folder/limits.json", "{\"version\": 2}") catch { e => fail Fault.Wrong("cannot write the limits: $e") }
+    b.click_for("limits.refresh", .Sends("/settings/usage/refresh"))?
+    limits_wait(mut b, "The answer is not JSON of version 1.")?
+    b.click_and_answer("address.remove", true, .Gone("My plans"))?
 }
 
 priv fn pooled_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {

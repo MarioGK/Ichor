@@ -207,13 +207,16 @@ pub fn World.draw_calendar(w: World, mut h: http.HtmlBuf, workspace: str, sessio
     let to = from + days * 86_400
     kit.card(mut h, "When the plans start again", "")
     kit.div(mut h, "line")
-    let here = "/settings/usage?view=limits&calendar="
-    kit.tabs(mut h, "calendar", [("Two weeks", "${here}weeks"), ("Three days", "${here}sessions")], if sessions { "Three days" } else { "Two weeks" })
+    let here = "/settings/usage/view?view=limits&calendar="
+    kit.div(mut h, "usage-choice")
+    usage_choice(mut h, "calendar.two-weeks", "Two weeks", !sessions, "view=limits&calendar=weeks")
+    usage_choice(mut h, "calendar.three-days", "Three days", sessions, "view=limits&calendar=sessions")
+    kit.end(mut h)
     h.raw("<span class=\"grow\"></span>")
     let mode = if sessions { "sessions" } else { "weeks" }
-    kit.button(mut h, "calendar.back", "Earlier", "left", .Icon, .Go("$here$mode&at=${offset - 1}"))
-    if offset != 0 { kit.button(mut h, "calendar.today", "Today", "", .Ghost, .Go("$here$mode")) }
-    kit.button(mut h, "calendar.next", "Later", "right", .Icon, .Go("$here$mode&at=${offset + 1}"))
+    kit.button(mut h, "calendar.back", "Earlier", "left", .Icon, .Post("$here$mode&at=${offset - 1}"))
+    if offset != 0 { kit.button(mut h, "calendar.today", "Today", "", .Ghost, .Post("$here$mode")) }
+    kit.button(mut h, "calendar.next", "Later", "right", .Icon, .Post("$here$mode&at=${offset + 1}"))
     kit.end(mut h)
 
     let lanes: Vec<(LimitSource, wire.Quota)> = []

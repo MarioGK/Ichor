@@ -185,7 +185,7 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("accounts.go", .Page("/settings/accounts"))?
     // Without a server no program is installed anywhere.
     b.open("${w.origin}/settings/servers")?
-    b.click_and_answer("fleet.remove", true, .Gone("Work server"), "Work server")?
+    b.click_and_answer("fleet.remove", true, .Text("No servers yet"), "Work server")?
     b.open(w.origin)?
     b.click_for("composer.model", .Text("All models"))?
     b.pick("picker.side", "claude/", .Any)?

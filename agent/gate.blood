@@ -143,13 +143,38 @@ pub fn folder_models(setup: Setup, folder: str) -> Vec<str> needs { std.sys.Proc
     // Without a file there is nothing of its own, and starting the program for it takes a second.
     if !has("$folder/opencode.json") && !has("$folder/opencode.jsonc") { return out }
     let text = std.sys.Fs.read_text("$folder/opencode.json") catch { _ => std.sys.Fs.read_text("$folder/opencode.jsonc") ?? "" }
-    let makers = (std.json.Value.parse(wire.plain_json(text)) ?? .Null).get("provider") ?? .Null
+    // Explicit project models can be absent from the global catalog until the provider first connects.
+    // Return only their ids and audio capability. Credentials and provider settings stay in the folder.
+    let config = std.json.Value.parse(wire.plain_json(text)) ?? .Null
+    let makers = field(config, "provider")
+    if makers is .Object { keys, values } {
+        let enabled = field(config, "enabled_providers")
+        let disabled = field(config, "disabled_providers")
+        for i in 0..keys.len() {
+            let name = keys[i].clone()
+            if name.is_empty() || name.contains("/") { continue }
+            let allowed = !enabled.is_array()
+            for j in 0..enabled.len() { if (enabled.at(j) ?? .Null).as_str() == .Some(name) { allowed = true } }
+            for j in 0..disabled.len() { if (disabled.at(j) ?? .Null).as_str() == .Some(name) { allowed = false } }
+            if !allowed { continue }
+            if field(values[i], "models") is .Object { keys: models, values: details } {
+                for j in 0..models.len() {
+                    if out.len() == 500 { return out }
+                    let model = models[j].clone()
+                    let id = "$name/$model"
+                    if model.is_empty() || id.len() > 200 || id.contains("\n") || id.contains("\r") || id.contains(" ") { continue }
+                    out.push(if takes_audio(field(details[j], "modalities.input")) { "$id audio" } else { id.clone() })
+                }
+            }
+        }
+    }
+    if !out.is_empty() { return out }
     for line in program_says(["opencode", "--standalone", "models"], setup.env, folder)?.lines() {
         if !line.contains("/") || line.contains(" ") { continue }
         let id = line.trim()
         let cut = id.find("/") ?? 0
         let model = ((makers.get(id[0..cut]) ?? .Null).get("models") ?? .Null).get(id[cut + 1..id.len()]) ?? .Null
-        out.push(if takes_audio((model.get("modalities") ?? .Null).get("input") ?? .Null) { "$id audio" } else { id.clone() })
+        out.push(if takes_audio(field(model, "modalities.input")) { "$id audio" } else { id.clone() })
     }
     out
 }

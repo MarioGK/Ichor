@@ -101,6 +101,7 @@ priv fn project_models_steps(mut b: Browser, w: World) needs { Drive } fails { F
     // That a bot keeps the model of its settings is seen by the part `bots`.
     b.proves("old.composer.model")
     b.open(w.origin)?
+    if b.value("composer.project")? != "" { b.choose("composer.project", "No project")? }
     b.wait_for("no other picker has it", "document.querySelector('#model-picker') && !document.querySelector('[data-c=\"picker.row\"][value=\"opencode/lantern/wick-1\"]')")?
     b.proves("t3.models.project-models")
 }

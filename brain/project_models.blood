@@ -8,6 +8,8 @@ priv const PROJECT_MODELS: str = "models.of-project"
 pub fn World.project_models(w: World, project: str) -> Vec<ModelRow> {
     let out: Vec<ModelRow> = []
     if project.is_empty() { return out }
+    let .Some(p) = w.projects.find(project) else { return out }
+    if !w.policy.allows(.OpenCode) || w.model_choices_of(p.workspace).providers_off.contains("opencode") { return out }
     let known: Set<str> = Set.new()
     for h in w.hosts.rows.values() { for o in h.offers { if o.provider == .OpenCode { for m in o.models { let _ = known.insert(m.clone()) } } } }
     for line in w.pref(.Project(project.clone()), PROJECT_MODELS).split("\n") {
@@ -25,6 +27,8 @@ pub fn project_model_facts(m: ModelRow) -> str { "OpenCode · from the opencode.
 pub fn World.ask_project_models(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(1)
     let .Some(p) = w.projects.rows.get_cloned(id) else { return .Missing }
+    if p.workspace != q.workspace || p.archived { return .Missing }
+    if !w.policy.allows(.OpenCode) || w.model_choices_of(p.workspace).providers_off.contains("opencode") { return .Done }
     let part = "project-models:$id"
     let latest: Option<Thread> = .None
     w.threads.rows.for_each({ _, t =>

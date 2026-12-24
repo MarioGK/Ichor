@@ -204,9 +204,12 @@
         hint()
       }
     }, true)
-    area.addEventListener('input', hint)
+    area.addEventListener('input', want)
     const watch = new MutationObserver(want)
     watch.observe(form, { childList: true, attributes: true, subtree: true, attributeFilter: ['data-turn', 'data-words'] })
+    // The answer and the Stop button can arrive in either order.
+    const head = byId('head')
+    if (head) watch.observe(head, { childList: true, subtree: true })
     document.addEventListener('visibilitychange', want)
     later.push(() => { watch.disconnect(); document.removeEventListener('visibilitychange', want) })
     want()
