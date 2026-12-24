@@ -73,19 +73,25 @@ priv fn use_fallback(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 /// The owner changes the model of the God in the middle of a conversation.
 priv fn use_switch(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The God goes on with a conversation after it got a model of another provider")?
-    let gemini = "antigravity/${w.model(.Antigravity)?}"
+    // The God works on the server for bots, where nobody is signed in to Antigravity. OpenCode reaches the cheap model there.
+    let (url, key) = endpoint_gate(w)
+    if key.is_empty() { fail Fault.Missing("This machine has no address with a key that speaks like OpenAI") }
+    w.vault()?
+    endpoint_add(mut b, w, "Other house", "$url/v1", key, ENDPOINT_MODEL)?
+    b.click_for("endpoint.save", .Page("/settings/providers/endpoints"))?
+    let other = endpoint_choose(mut b, w, "Other house")?
     workspace_model(mut b, w, "claude/${w.model(.Claude)?}")?
     let chat = b.call_god(w, "Meadow", "Answer short questions.")?
     b.fill("composer.text", "Only for this chat, without a quest: remember the word viridian. Reply only: noted.")?
     b.click_for("composer.send", .Sends("/say"))?
     turn_says(mut b, "the first model has it", "noted", 120)?
     provider_wait(mut b, "the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')", 60)?
-    workspace_model(mut b, w, gemini)?
+    workspace_model(mut b, w, other)?
     b.open(chat)?
     b.fill("composer.text", "Only for this chat, without a quest: which word did I ask you to remember? Reply with only that word in capital letters.")?
     b.click_for("composer.send", .Sends("/say"))?
     provider_wait(mut b, "the memory of the other provider", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('VIRIDIAN'))", 120)?
-    b.wait_for("the other model answered", "document.querySelector('#head').dataset.model === ${std.json.encode(gemini)}")?
+    b.wait_for("the other model answered", "document.querySelector('#head').dataset.model === ${std.json.encode(other)}")?
     b.proves("old.providers.switch")
     workspace_model(mut b, w, "claude/${w.model(.Claude)?}")?
 }

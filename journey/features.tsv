@@ -347,7 +347,7 @@ old.providers.defaults	dropped	Default models for three uses	One for bots, one f
 old.providers.edit	proven	Rename, pause and delete an account	Display name, on or off, delete after a question.
 old.providers.fallback	proven	Go on with another provider	When a provider fails, the default of the workspace takes over.
 old.providers.health	open	State of each account	Active calls, requests, failures and until when it rests.
-old.providers.install	open	Install provider programs by themselves	The first sign-in downloads the official program and checks its hash.
+old.providers.install	proven	Install provider programs by themselves	The first sign-in downloads the official program and checks its hash.
 old.providers.isolation	proven	Accounts belong to one workspace	Each workspace has its own folders and keys; the sign-in of the host is never used.
 old.providers.models	proven	Switch models on and off	Per provider, with search, all on, only the default; one must stay on.
 old.providers.opencode	open	OpenCode with free models and import	Free models without a sign-in; import of an exported sign-in from the own computer.
@@ -1406,7 +1406,7 @@ t3.providers.load-balancing	proven	Choose the machine for new threads	New thread
 t3.providers.muse	dropped	Muse Code	Runs muse with its login or META_API_KEY per instance; models from the host, Supervised, Auto and Full access; fork as text, no rewind.
 t3.providers.native-subagents	proven	Show the provider's own subagents	Helpers that Claude, Codex, Antigravity, Grok Build, fx or Pi start appear as read-only child threads with name, model, state, time, steps and result, in a tab at the side; the parent can be written to.
 t3.providers.opencode	proven	OpenCode	Runs a private OpenCode server per machine (1.14.19+ and 2.0.18+), with models of all its services.
-t3.providers.opencode-external	open	OpenCode server at an address	Server URL and password use a running OpenCode server; T3 can update and restart it when it is a local service.
+t3.providers.opencode-external	proven	OpenCode server at an address	Server URL and password use a running OpenCode server; T3 can update and restart it when it is a local service.
 t3.providers.pi	dropped	Pi	Runs pi (0.84.3+) with its models, thinking levels, speed, skills, extensions with their dialogs and status text, and native sessions.
 t3.providers.probe-timeouts	open	Longer time for provider checks	T3CODE_<PROVIDER>_PROBE_TIMEOUT_MS raises the limit of the readiness check for a slow machine.
 t3.providers.restart-session	proven	Restart the agent session	A palette command restarts the CLI of a thread with the same conversation, so that new tools, skills and logins count.

@@ -41,7 +41,7 @@ priv fn turn_workflow(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.step("A workflow of Claude shows its phases and agents, and Stop ends only the workflow")?
     let model = w.model(.Claude)?
     turn_begin(mut b, w, "claude/$model", """
-        I ask for a workflow explicitly: use the Workflow tool now. Its script has meta with the name "colors", a description and the phases [{title:"Pick"},{title:"Join"}]. In the phase Pick it runs two agents in parallel, both with model "$model": one with the prompt "Answer only: red" and the label "red", one with the prompt "Run the command sleep 173 and then answer only: blue" and the label "blue". In the phase Join it returns both. When the workflow is over or was stopped, reply only: finished.
+        I ask for a workflow explicitly: use the Workflow tool now. Its script has meta with the name "colors", a description and the phases [{title:"Pick"},{title:"Join"}]. In the phase Pick it runs two agents in parallel, both with model "$model": one with the prompt "Answer only: red" and the label "red", one with the prompt "Run the command sleep 173 and then answer only: blue" and the label "blue". In the phase Join it returns both. After you started it, reply only: started. End your turn then, and never wait for it with a command.
         """.trim().clone())?
     provider_wait(mut b, "the workflow in the thread", "document.querySelector('#turns').textContent.includes('Workflow colors')", 120)?
     b.click_for("team.show", .Page("panel=subagents"))?
@@ -49,10 +49,13 @@ priv fn turn_workflow(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.look("workflow")?
     b.see("Stop", "#head")?
     b.click_for("aside.stop", .Sends("/stop-work/"))?
-    // The turn itself goes on and says so.
-    turn_says(mut b, "the turn goes on after its workflow was stopped", "finished", 120)?
-    b.gone("Stop", "#head")?
-    b.wait_for("the agent that ran is stopped, and the finished one stays done", "document.querySelector('#team').textContent.includes('Stopped') && document.querySelector('#team').textContent.includes('Done')")?
+    b.wait_for("the agent that ran is stopped, and the finished one stays done", "(t => t.includes('Stopped') && t.includes('Done') && !t.includes('Failed'))(document.querySelector('#team').textContent)")?
+    // Only the workflow is over. The turn is not cut off, and the conversation goes on.
+    provider_wait(mut b, "the turn ends by itself", "!document.querySelector('[data-c=\"thread.stop\"]')", 60)?
+    if b.sees("interrupted", "#turns")? || b.sees("failed", "#turns .turn-cut")? { fail Fault.Wrong("Stop ended the turn too") }
+    b.fill("composer.text", "Use no tools. Which name did the workflow have? Reply with only that word in capital letters.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    provider_wait(mut b, "the conversation goes on", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('COLORS'))", 90)?
     b.proves("t3.providers.claude-workflows")
     close_panel(mut b)?
 }

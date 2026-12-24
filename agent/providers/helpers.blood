@@ -39,6 +39,8 @@ struct Beside {
     /// Subagents of Antigravity whose steps are read, and when that was last.
     tales: Map<str, Tale> = Map.new(),
     told_at: u64 = 0,
+    /// Work that a person has stopped.
+    ending: Set<str> = Set.new(),
     /// When Claude Code was asked last to free its commands, or 0.
     freed_at: u64 = 0,
     /// The running turn of each subagent of Codex.
@@ -257,7 +259,8 @@ fn Live.claude_flow(mut l: Live, call: str, progress: std.json.Value) needs { Re
         l.helper_begins(wire.Subagent { id: id.clone(), under: call.clone(), title: if phase == "" { label } else { "$phase: $label" }, task: word(p, "promptPreview"), model: word(p, "model") })
         match word(p, "state") {
             "done" => l.helper_ends(id, .Done, word(p, "resultPreview"))
-            "error" | "failed" => l.helper_ends(id, .Failed, word(p, "error"))
+            // An agent that is cut off because a person stopped the workflow did not fail.
+            "error" | "failed" => if l.beside.ending.contains(call) { l.helper_ends(id, .Stopped, "") } else { l.helper_ends(id, .Failed, word(p, "error")) }
             "stopped" | "killed" | "skipped" => l.helper_ends(id, .Stopped, "")
             _ => {}
         }
@@ -269,6 +272,7 @@ fn Live.stop_work(mut l: Live, provider: wire.Provider, work: str) {
     if provider == .Claude {
         let task = work.clone()
         for id in l.beside.calls.keys() { if l.beside.calls.get_cloned(id) == .Some(work.clone()) { task = id.clone() } }
+        let _ = l.beside.ending.insert(l.beside.calls.get_cloned(task) ?? work.clone())
         l.send("{\"type\":\"control_request\",\"request_id\":\"ichor-stop\",\"request\":{\"subtype\":\"stop_task\",\"task_id\":${quoted(task)}}}")
     }
     if provider == .Codex {

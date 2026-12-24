@@ -8,7 +8,9 @@ priv const LIST_MS: u64 = 12_000
 
 fn probe_cli(program: str, args: Vec<str>, limit: u64 = CLI_MS) -> std.sys.Command {
     let cmd = std.sys.command("timeout")
-    cmd.args = ["-k", "0.2", "${limit / 1000}.${limit % 1000 / 100}", program.clone()]
+    // "0.0" would be no limit at all, so every millisecond is written.
+    let rest = "${limit % 1000 + 1000}"
+    cmd.args = ["-k", "0.2", "${limit / 1000}.${rest[1..4]}", program.clone()]
     for i in 0..args.len() { cmd.args.push(args[i].clone()) }
     cmd
 }
@@ -144,7 +146,7 @@ pub fn offers(env: Vec<str>, place: (str, str)) -> Vec<wire.Offer> needs { std.s
         if outputs.len() == commands.len() && !offer.signed_in && !(outputs[i].status is .Code { code: 0 }) {
             offer.broken = true
             let late = outputs[i].status is .Code { code: 124 } || outputs[i].status is .Code { code: 137 }
-            offer.note = if late { "It did not answer within ${limits[i] / 1000} seconds. ICHOR_${std.text.upper(providers[i].name())}_PROBE_TIMEOUT_MS gives it more time." } else { clip("It does not start. ${outputs[i].stderr.trim()}", 400) }
+            offer.note = if late { "It did not answer within ${if limits[i] < 1000 { "${limits[i]} milliseconds" } else { "${limits[i] / 1000} seconds" }}. ICHOR_${std.text.upper(providers[i].name())}_PROBE_TIMEOUT_MS gives it more time." } else { clip("It does not start. ${outputs[i].stderr.trim()}", 400) }
         }
         // A restricted worker must not advertise other models, including free ones that need no sign-in.
         if std.sys.Env.var("ICHOR_ALLOWED_MODELS") is .Some(keys) {
