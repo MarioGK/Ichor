@@ -17,7 +17,7 @@ noe.quest.rules	proven	Repository settings	Bryta, TerraScale and ts-orchestrator
 noe.quest.push	proven	Push to main	Only the verified revision is pushed after any required owner consent and main is checked afterwards.
 noe.quest.deploy	proven	Verify rollout	Self-deploying projects wait for the running version to match the delivered commit.
 noe.quest.refuse	proven	Refuse false completion	A real Leader claiming completion without evidence is refused and the Quest remains open.
-noe.quest.manual	open	No manual completion	A person's answer leaves work unverified until an independent check passes.
+noe.quest.manual	proven	No manual completion	A person's answer leaves work unverified until an independent check passes.
 noe.quest.done	proven	Verified completion	Noe closes a Quest only after all tasks, combined checks and applicable delivery have passed.
 noe.quest.steer	proven	Control in chat	The owner can change, pause, resume and stop an active Quest by writing to the God.
 noe.quest.card	proven	Live progress	One card per Quest shows the goal, progress, active Party and final result with proof.

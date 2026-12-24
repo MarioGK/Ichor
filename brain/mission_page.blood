@@ -693,7 +693,9 @@ priv fn World.take_dialog(w: World, mut h: http.HtmlBuf, m: Mission) {
     }
     kit.open(mut h, "form", [("class", "form"), ("id", "form-take"), ("data-on:submit__prevent", "@post('/m/${m.id}/take', {contentType: 'form'})")])
     h.raw("<label class=\"field\"><span class=\"label\">Thread</span>")
-    select(mut h, "take.thread", "thread", "Thread", free, "")
+    let options: Vec<(str, str)> = [("", "Choose a thread")]
+    options.append_move(free)
+    select(mut h, "take.thread", "thread", "Thread", options, "")
     h.raw("</label>")
     kit.input(mut h, "take", kit.Field { name: "done_when", label: "Done when", value: "", kind: "area", required: true, hint: "Something that somebody else can check." })
     kit.div(mut h, "form-foot")

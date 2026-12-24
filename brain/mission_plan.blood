@@ -237,9 +237,9 @@ pub fn World.move_task(mut w: World, t: Task, up: bool, by: str) -> bool needs {
 /// Makes a running thread the work of a new task.
 pub fn World.take_over(mut w: World, mission: str, thread: str, done_when: str, by: str) -> Result<str, str> needs { Change } {
     let .Some(th) = w.threads.rows.get_cloned(thread) else { return .Err("Choose a thread.") }
-    if w.missions.find(mission) is .Some(m) {
-        if m.workspace != th.workspace || is_at_home(th) || (!th.project.is_empty() && th.project != m.project) { return .Err("Choose a worker thread in this workspace and repository.") }
-    }
+    let .Some(m) = w.missions.find(mission) else { return .Err("Unknown Quest.") }
+    if done_when.trim().is_empty() { return .Err("Describe how the Judge can check this task.") }
+    if th.settled || m.workspace != th.workspace || is_at_home(th) || (!th.project.is_empty() && th.project != m.project) { return .Err("Choose an open worker thread in this workspace and repository.") }
     if w.mission_of(th).is_some() { return .Err("This thread already belongs to a quest.") }
     w.revise(mission, "", by, "Took over the thread \"${th.title}\".")
     let id = w.put_task(mission, PlanRow { id: "", title: th.title.clone(), done_when: done_when.clone(), bot: if th.agent.is_empty() { th.bot.clone() } else { "" }, agent: th.agent.clone() })
