@@ -252,6 +252,12 @@ priv fn editor_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.proves("t3.panel.reopen")
     b.drag_onto("panel.tab", "notes.txt", "#panel-strip [data-key=\"files\"]")?
     b.wait_for("the tab moved to the front", "(all => all.indexOf('file:notes.txt') < all.indexOf('terminal'))([...document.querySelectorAll('#panel-strip [data-key]')].map(t => t.dataset.key))")?
+    let position = "[...document.querySelectorAll('#panel-strip [data-key]')].findIndex(t => t.dataset.key === 'file:notes.txt')"
+    b.wait_for("focus the tab", "(document.querySelector('[data-key=\"file:notes.txt\"] a').focus(), (window.wasAt = $position) >= 0)")?
+    b.press("Alt+Shift+ArrowRight")?
+    b.wait_for("the tab moved one place to the right", "$position === wasAt + 1 && document.activeElement.closest('[data-key]')?.dataset.key === 'file:notes.txt'")?
+    b.press("Alt+Shift+ArrowLeft")?
+    b.wait_for("the tab is back", "$position === wasAt")?
     b.press_on("right", "panel.tab", "notes.txt", .Text("Rename the tab"))?
     b.click("panel.rename")?
     b.fill("panel.name", "Boats")?

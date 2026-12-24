@@ -207,10 +207,16 @@ The brain keeps no file. It knows the name, size, type and place of what people 
 
 What a form changes is answered only to the window that sent it. So a second window with the same file open keeps the text that it compares with, and saving there says that the file changed.
 
+`web/panel.js` keeps the tabs, their order and their names in this browser, separately for each page. The address of a second tab of the same kind carries `tab=2`. A file has a single tab per path. A click previews it until another file takes its place. Editing or choosing **Keep open** keeps the tab.
+
+`agent/find.blood` reads the folders that are open, checks for changes and searches names and lines. The browser asks for up to 200 names from 25,000 files with Ctrl+P, or 500 matching lines with Ctrl+Shift+F. `web/code.js` loads CodeMirror when a file opens. A draft stays in this browser with the hash of the text that it started from. When that hash differs, the editor offers both versions and pauses automatic saving. Reading a path outside the thread requires `terminals.use`; the worker checks the resolved path and refuses its own data and private folders.
+
 Files come from models and strangers. `brain/preview.blood` decides how each kind reaches the browser:
 
-- HTML runs only in the frame described below. SVG is an image. A PDF is drawn by the viewer of the browser.
-- Tables, code, JSON and Markdown are text and escaped.
+- HTML runs only in the frame described below. SVG is an image. `web/viewers.js` uses PDF.js to draw nearby pages of a PDF, up to 2,000 pages, without running scripts in the PDF.
+- Tables, code, JSON and Markdown are escaped. Notebooks show saved outputs. `web/office.js` draws documents and books in the browser. Passwords entered to open documents stay in the browser.
+- `agent/unpack.blood` reads archives on the worker. An entry name never becomes a path on the worker. `agent/rows.blood` reads SQLite tables in pages of 50 rows, up to 50 columns and 100 tables.
+- Drawing on an attachment makes a new PNG for the composer. The original file stays as it was.
 - Everything else is `text/plain` or a download, with `nosniff` and a policy that forbids everything.
 
 A turn in a project or an own folder lists the files that it made or changed: the agent compares a Git tree of the folder, or sizes and times without Git, from before and after.

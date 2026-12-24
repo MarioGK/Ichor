@@ -275,6 +275,25 @@
     try { await navigator.clipboard.writeText(text); say(note) } catch { say('The browser does not allow to copy here.', true) }
   }
 
+  // A keyboard can move a tab without opening it. Restore focus after rebuilding the strip.
+  function tabKey(e) {
+    const own = e.target.closest('a')?.closest('[data-key]')
+    if (!own || e.ctrlKey || e.metaKey || !e.shiftKey || !e.altKey) return
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
+    if (!step) return
+    e.preventDefault()
+    e.stopPropagation()
+    const key = own.dataset.key
+    change(s => {
+      const i = s.list.findIndex(t => t.k === key)
+      if (i >= 0 && s.list[i + step]) s.list.splice(i + step, 0, s.list.splice(i, 1)[0])
+    })
+    const moved = strip.querySelector(`[data-key="${CSS.escape(key)}"]`)
+    const link = moved.matches('a') ? moved : moved.querySelector('a')
+    link.focus()
+    link.scrollIntoView({block: 'nearest', inline: 'nearest'})
+  }
+
   // Tabs move under the pointer, also with a finger.
   function drags(e) {
     const own = e.target.closest?.('[data-key]')
@@ -322,6 +341,8 @@
     settle(state)
     save(state)
     draw(state)
+    strip.setAttribute('aria-label', 'Panel tabs. Move a tab with Alt+Shift+Left or Right.')
+    strip.addEventListener('keydown', tabKey)
     strip.addEventListener('pointerdown', drags)
     strip.addEventListener('dragstart', e => e.preventDefault())
     strip.addEventListener('auxclick', e => { const own = e.target.closest('[data-key]'); if (own && e.button === 1) { e.preventDefault(); close([own.dataset.key]) } })
