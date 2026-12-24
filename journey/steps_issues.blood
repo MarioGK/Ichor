@@ -264,6 +264,7 @@ priv fn issue_one_steps(mut b: Browser, w: World, fj: ForgeServer) needs { Drive
     b.click_for("issue.state", .Text("Open"))?
     b.look("issue-states")?
     b.pick("issue.move", "Open", .Text("opened this again"))?
+    b.wait_for("the menu is closed", "!document.querySelector('#issue-steps:popover-open')")?
     fj.wait_for("bob", "/repos/bob/orchard/issues/2", "\"state\":\"open\"")?
     b.click_for("issue.state", .Text("Closed"))?
     b.pick("issue.move", "Closed", .Any)?

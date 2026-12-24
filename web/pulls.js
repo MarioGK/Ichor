@@ -166,7 +166,7 @@ document.addEventListener('input', e => {
 })
 function pullTake(button) {
   const area = pullWriting, word = pullWordAt(area)
-  area.setRangeText(button.dataset.text + ' ', area.selectionStart - word.length, area.selectionStart, 'end')
+  area.setRangeText(button.dataset.word + ' ', area.selectionStart - word.length, area.selectionStart, 'end')
   area.focus()
   document.getElementById('pull-matches').hidden = true
 }

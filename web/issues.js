@@ -79,7 +79,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest?.('[data-c="issue-new.template"]')
   if (!b) return
   const form = document.getElementById('form-issue-new')
-  for (const name of ['title', 'text', 'labels', 'people']) form.elements[name].value = b.dataset[name]
+  for (const name of ['title', 'text', 'labels', 'people']) form.elements[name].value = b.getAttribute(`data-fill-${name}`)
   form.elements.title.focus()
 })
 addEventListener('noe-forge-said', e => {
@@ -90,4 +90,9 @@ addEventListener('noe-forge-said', e => {
 document.addEventListener('formdata', e => {
   if (e.target.getAttribute('action') !== '/issues') return
   for (const name of new Set([...e.formData.keys()])) if (!e.formData.getAll(name).some(Boolean)) e.formData.delete(name)
+})
+
+// A menu with one choice is done after it. Labels and people stay open, because several can be chosen.
+document.addEventListener('click', e => {
+  e.target.closest?.('[data-c="issue.move"], [data-c="issue.give-sign"]')?.closest('[popover]')?.hidePopover()
 })

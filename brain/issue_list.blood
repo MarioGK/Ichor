@@ -113,7 +113,6 @@ pub fn World.issues_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(32_768)
     bar(mut h, "Issues")
     kit.button(mut h, "issues.refresh", "Ask all trackers again", "reload", .Icon, .Post("/issues/list/$topic/refresh"))
-    kit.button(mut h, "issues.views", "Views", "down", .Ghost, .Show("issue-views"))
     if q.can("source.write") { kit.button(mut h, "issues.new", "New issue", "plus", .Plain, .Go("/issues/new${if v.project.is_empty() { "" } else { "?project=${url_part(v.project)}" }}")) }
     kit.end(mut h)
     w.issue_views_menu(mut h, q, v)
@@ -133,6 +132,7 @@ pub fn World.issues_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let who: Vec<(str, str)> = []
     for s in ISSUE_WHO { who.push((s.1.clone(), IssuesView { who: s.0.clone(), ..v.clone() }.url())) }
     kit.tabs(mut h, "issues.who", who, issue_name(ISSUE_WHO, v.who))
+    kit.button(mut h, "issues.views", "Views", "down", .Ghost, .Show("issue-views"))
     kit.end(mut h)
     h.safe(w.draw_issues(q.workspace, v, q.user))
     kit.end(mut h)
@@ -228,7 +228,7 @@ pub fn World.issue_views_menu(w: World, mut h: http.HtmlBuf, q: Req, v: IssuesVi
     let here = v.url()
     let open = ""
     for x in w.issue_views(q.user) {
-        kit.div(mut h, "iss-view")
+        kit.div(mut h, "line iss-view")
         kit.button(mut h, "issues.view", x.0, if x.1 == here { "check" } else { "eye/sky" }, .Item, .Go(x.1.clone()))
         if x.1 == here { open = x.0.clone() }
         kit.button(mut h, "issues.view-delete", "Forget ${x.0}", "x", .Icon, .Post("/issues/view/delete/${topic_word(x.0)}"))

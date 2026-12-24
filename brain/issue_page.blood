@@ -240,7 +240,7 @@ pub fn World.issue_about(w: World, mut h: http.HtmlBuf, workspace: str, s: Issue
     let threads = w.threads_of_issue(workspace, s.at)
     if threads.is_empty() { kit.elem(mut h, "span", [("class", "muted small")], "None") }
     for y in threads {
-        kit.open(mut h, "span", [("class", "iss-link")])
+        kit.open(mut h, "span", [("class", "line iss-link")])
         kit.open(mut h, "a", [("href", "/t/${y.id}"), ("data-c", "issue.open-thread")])
         kit.dot(mut h, tone_of(y), word_of(y))
         kit.elem(mut h, "span", [("class", "name")], y.title)
@@ -557,9 +557,10 @@ pub fn World.draw_issue_starts(w: World, workspace: str, key: str) -> http.SafeH
                     kit.close(mut h, "a")
                     continue
                 }
+                // Not `data-text`: Datastar runs that as code, and this is a text from outside.
                 kit.open(mut h, "button", [
-                    ("type", "button"), ("class", "btn"), ("data-c", "issue-new.template"), ("title", x.about.clone()), ("data-title", x.title.clone()), ("data-text", x.text.clone()),
-                    ("data-labels", std.text.join(x.labels, ", ")), ("data-people", std.text.join(x.people, ", ")),
+                    ("type", "button"), ("class", "btn"), ("data-c", "issue-new.template"), ("title", x.about.clone()), ("data-fill-title", x.title.clone()), ("data-fill-text", x.text.clone()),
+                    ("data-fill-labels", std.text.join(x.labels, ", ")), ("data-fill-people", std.text.join(x.people, ", ")),
                 ])
                 h.text(x.name)
                 kit.close(mut h, "button")

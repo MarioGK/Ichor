@@ -183,7 +183,7 @@ priv fn World.draw_pull_extra(w: World, l: PullLook) -> http.SafeHtml {
         people_picker(mut h, l, s)
         kit.open(mut h, "div", [("id", "pull-matches"), ("hidden", ""), ("data-for", s.matches_for.clone())])
         for m in s.matches {
-            kit.open(mut h, "button", [("type", "button"), ("class", "item"), ("data-c", "pull.match"), ("data-text", m.text.clone())])
+            kit.open(mut h, "button", [("type", "button"), ("class", "item"), ("data-c", "pull.match"), ("data-word", m.text.clone())])
             if m.picture.starts_with("https://") { kit.open(mut h, "img", [("src", m.picture.clone()), ("alt", ""), ("width", "18"), ("height", "18"), ("referrerpolicy", "no-referrer")]) }
             kit.elem(mut h, "b", [], m.text)
             kit.elem(mut h, "span", [("class", "muted grow")], m.about)

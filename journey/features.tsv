@@ -883,17 +883,17 @@ t3.issue-trackers.linear-connect	open	Connect Linear	API key in Settings, severa
 t3.issue-trackers.linear-features	open	Linear issues	Read, create, edit, comment, labels, assignees, reactions, templates (rich ones open on Linear), workflow states, linked pull requests, search. An issue with full address needs no binding.
 t3.issue-trackers.tanstack-issues	open	TanStack Source issues	Read, create, edit, comment, labels, assignees, linked pull requests; no reactions or templates.
 t3.issues.comment	open	Comment on an issue	Markdown, dictation and reactions.
-t3.issues.create	open	File an issue	By an agent with title, text, labels and assignees; templates of the repository are a start (forms become text). The web has no form of its own.
+t3.issues.create	proven	File an issue	By an agent with title, text, labels and assignees; templates of the repository are a start (forms become text). The web has no form of its own.
 t3.issues.edit	open	Change title, text, labels, assignees	Only what the tracker and your rights allow; people are searched on the host when the list is not complete.
-t3.issues.filters	open	Filter, search and sort issues	Open, closed, all; assigned to me, opened by me, mentioning me; tracker, project (also hide some), labels, assignee; text of up to 200 characters; by update or creation.
+t3.issues.filters	proven	Filter, search and sort issues	Open, closed, all; assigned to me, opened by me, mentioning me; tracker, project (also hide some), labels, assignee; text of up to 200 characters; by update or creation.
 t3.issues.link-thread	open	Link an issue to a thread	'Link to this thread' beside a thread or for another one; shown in linked items and thread details; the issue lists its threads.
 t3.issues.open-links	open	Open issue links inside	Links to issues of a known tracker open in the app and show a preview on hover.
-t3.issues.page	open	Page with all issues	Issues of all projects and trackers with key, title, state, author, assignees, labels, number of comments and time; up to 200 per tracker scope and more on request.
+t3.issues.page	proven	Page with all issues	Issues of all projects and trackers with key, title, state, author, assignees, labels, number of comments and time; up to 200 per tracker scope and more on request.
 t3.issues.read	open	Read an issue	Text, comments with older pages, events (closed, labelled, assigned, renamed, mentioned), reactions, linked pull requests and which one closes it.
 t3.issues.saved-views	open	Save a set of issue filters	Named views on the device; 'Issues Assigned to Me' comes ready.
-t3.issues.scope	open	Remote changes need a permission	Changing issues and pull requests from a remote device needs source-control:write.
+t3.issues.scope	proven	Remote changes need a permission	Changing issues and pull requests from a remote device needs source-control:write.
 t3.issues.state	open	Move an issue to another state	The states of the tracker itself are offered: open and closed, or the columns of Linear and the transitions of Jira.
-t3.issues.tools	open	Agents work with issues	list_issues, read_issue, create_issue, comment_on_issue, set_issue_state, link_issue, unlink_issue, list_thread_issues; by address or key.
+t3.issues.tools	proven	Agents work with issues	list_issues, read_issue, create_issue, comment_on_issue, set_issue_state, link_issue, unlink_issue, list_thread_issues; by address or key.
 t3.keys.change	proven	Change, add and remove shortcuts	Press the wanted keys to set them, several bindings per command, Unassign, Reset to default. Conflicts with other commands are named; the last matching rule wins.
 t3.keys.cite	proven	Cite selection by key	chat.citeSelection, without a default.
 t3.keys.composer-pickers	proven	Composer choices by key	Model mod+shift+m, host mod+shift+h, effort mod+shift+e and one step ctrl+shift+, and ., permissions mod+shift+a, workspace mod+shift+x, branch mod+shift+g, previous worktree mod+shift+l, dictation mod+shift+d.

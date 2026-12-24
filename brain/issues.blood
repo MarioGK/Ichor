@@ -173,7 +173,7 @@ pub fn World.draw_thread_issues(w: World, mut h: http.HtmlBuf, t: Thread) {
     if all.is_empty() { return }
     kit.open(mut h, "div", [("class", "iss-links"), ("aria-label", "Linked issues")])
     for l in all {
-        kit.open(mut h, "span", [("class", "iss-link")])
+        kit.open(mut h, "span", [("class", "line iss-link")])
         kit.open(mut h, "a", [("href", "${l.page()}?thread=${t.id}"), ("data-c", "thread.issue"), ("title", "${l.key} ${l.title}, ${l.state}")])
         kit.icon(mut h, issue_sign(l.closed, ""))
         kit.elem(mut h, "b", [], l.shown())
