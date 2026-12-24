@@ -87,7 +87,7 @@ priv fn bot_begins(n: PullNote) -> bool {
 /// Every text of others: comments, reviews and conversations on lines, with a word about where it is.
 priv fn notes_of_others(x: PullNow) -> Vec<(PullNote, str)> {
     let out: Vec<(PullNote, str)> = []
-    let own = if x.viewer.is_empty() { x.pull.author.login.clone() } else { x.viewer.clone() }
+    let own = x.viewer.clone()
     for n in x.time.notes { if n.author.login != own { out.push((n.clone(), "")) } }
     for t in x.time.threads { for n in t.notes { if n.author.login != own { out.push((n.clone(), " on ${t.path}")) } } }
     out
@@ -181,7 +181,7 @@ pub fn judge_watch(w: PullWatch, x: PullNow, at: u64) -> WatchNews {
             if failures == next.bot_said { continue }
             next.bot_said = failures
         }
-        if bot_begins(n.0) || w.fresh { continue }
+        if bot_begins(n.0) || (w.fresh && n.0.at <= w.since) { continue }
         let said = short(one_line(n.0.text.trim()), 200)
         let verdict = match n.0.verdict { "approved" => "approved", "changes" => "asked for changes", _ => "" }
         news.push("${n.0.author.login}${n.1}: ${if verdict.is_empty() { "" } else { "$verdict. " }}${if said.is_empty() { "" } else { "\"$said\" " }}${n.0.url}".trim())

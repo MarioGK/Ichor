@@ -354,7 +354,12 @@ pub fn serve_forges(world: std.sync.Shared<std.sync.Mutex<World>>, config: Confi
                 continue
             }
             let news = match n.1 { .Ok(p) => do_forge_job(config, p, n.0, n.2), .Err(f) => Result<ForgeNews, ForgeFault>.Err(f.clone()) }
-            world.with_mutex { mut w => w.forge_heard(n.0, news) }
+            world.with_mutex { mut w =>
+                if n.1 is .Ok(p) && p.viewer.is_empty() && !p.token.is_empty() {
+                    if news is .Ok(.Now(x)) && !x.viewer.is_empty() { w.forging.viewers.insert(sha256(p.token), x.viewer.clone()) }
+                }
+                w.forge_heard(n.0, news)
+            }
         }
     }
 }
@@ -423,10 +428,16 @@ priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<Pu
         }
         .Tool(t) => .Ok(.Said(do_pull_tool(p, t)?))
         .Watch { at, .. } => {
+            // A vault credential may not have visited the sign-in page. The author of the
+            // pull request can be someone else, whose comments must wake the reviewer.
+            let viewer = p.viewer.clone()
+            if viewer.is_empty() && !p.token.is_empty() {
+                if forge_me(p) is .Ok(who) { viewer = who.login.clone() }
+            }
             let x = forge_pull(p, at.repo, at.number)?
             let time = forge_timeline(p, x)?
             let merging = forge_merging(p, x, time)?
-            .Ok(.Now(PullNow { checks: forge_checks(p, at.repo, x.head_sha)?, time, merging, viewer: p.viewer.clone(), pull: x }))
+            .Ok(.Now(PullNow { checks: forge_checks(p, at.repo, x.head_sha)?, time, merging, viewer, pull: x }))
         }
     }
 }
