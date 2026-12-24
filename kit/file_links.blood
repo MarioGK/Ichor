@@ -108,10 +108,19 @@ priv fn file_address(base: str, url: str, folder: str) -> Option<str> {
 }
 
 /// Opens the link of a file: its icon, its address and its menu. What follows is the label, and `</a>`.
-priv fn open_file_link(mut h: http.HtmlBuf, links: FileLinks, path: str, line: u64, control: str = "") {
+priv fn open_file_link(mut h: http.HtmlBuf, links: FileLinks, path: str, line: u64, control: str = "", target: str = "") {
     let url = links.page.clone()
     std.url.encode_component(mut url, path)
-    if line > 0 { url.push("&line=$line") }
+    if line > 0 {
+        url.push("&line=$line")
+        let to = end_line(target)
+        if to > line { url.push("&to=$to") }
+        let parts = target.split(":")
+        if parts.len() >= 3 && (std.num.parse_u64(parts[parts.len() - 2]) ?? 0) == line {
+            let column = std.num.parse_u64(parts[parts.len() - 1]) ?? 0
+            if column > 0 { url.push("&column=$column") }
+        }
+    }
     let attrs: Vec<(str, str)> = [("class", "file-link"), ("href", url), ("title", if line > 0 { "$path:$line" } else { path.clone() })]
     if !control.is_empty() { attrs.push(("data-c", control.clone())) }
     if !links.menu.is_empty() {
@@ -172,7 +181,7 @@ priv fn text_with_files(mut h: http.HtmlBuf, links: FileLinks, text: str) {
         if !word.contains(".") { continue }
         if file_in_word(word, false) is .Some(f) {
             h.raw(text[from..start].clone())
-            open_file_link(mut h, links, f.0, f.1)
+            open_file_link(mut h, links, f.0, f.1, "", word)
             h.raw("<span>$word</span></a>")
             from = end
         }

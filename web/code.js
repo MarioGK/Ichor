@@ -147,7 +147,7 @@
     { tag: tags.link, class: 't-link' }, { tag: tags.strong, class: 't-strong' }, { tag: tags.emphasis, class: 't-em' },
   ])
 
-  function makeView(lib, host, { text, path, fixed, line, to, label, changed, moved, save }) {
+  function makeView(lib, host, { text, path, fixed, line, to, column, label, changed, moved, save }) {
     const { EditorView, EditorState, keymap, Compartment } = lib
     const language = new Compartment(), wrap = new Compartment()
     const colors = colorsOf(lib)
@@ -245,7 +245,10 @@
       view, find, goLine, toggleWrap, listCommands, jump, language: id,
       wraps: wraps(path), speak: name => view.dispatch({ effects: language.reconfigure(speak(name)) }),
     }
-    if (line && line <= view.state.doc.lines) view.dispatch({ selection: { anchor: view.state.doc.line(line).from }, effects: EditorView.scrollIntoView(view.state.doc.line(line).from, { y: 'center' }) })
+    if (line && line <= view.state.doc.lines) {
+      const row = view.state.doc.line(line), anchor = Math.min(row.to, row.from + Math.max(0, (column || 1) - 1))
+      view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
+    }
     return setup
   }
 
@@ -320,7 +323,7 @@
     const [line, to] = (form.dataset.line || '0').split('-').map(Number)
     let setup
     setup = makeView(lib, host, {
-      text: goesOn ? draft.text : form.base, path, fixed, line: kept?.key === form.dataset.draft ? 0 : line, to, label: path,
+      text: goesOn ? draft.text : form.base, path, fixed, line: kept?.key === form.dataset.draft ? 0 : line, to, column: Number(form.dataset.column), label: path,
       changed(text) { area.value = text; keepDraft(form, text); area.dispatchEvent(new Event('input', { bubbles: true })) },
       moved: () => setup?.tell?.(),
       save: fixed ? null : () => form.requestSubmit(),
@@ -414,6 +417,7 @@
     return true
   }
   noeEdit.library = load
+  noeEdit.languageOf = languageOf
   noeEdit.colors = () => colorsOf(noeCode)
 
   // --- Finding in what is open ---

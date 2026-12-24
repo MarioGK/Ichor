@@ -460,7 +460,7 @@
   function openOver(link) {
     const q = new URLSearchParams(new URL(link.href).search), path = q.get('path')
     byId('over')?.remove()
-    const url = `/shelf/t/${thread()}/look?path=${encodeURIComponent(path)}&mode=view&line=${q.get('line') ?? 0}&to=${q.get('to') ?? 0}&over=1`
+    const url = `/shelf/t/${thread()}/look?` + new URLSearchParams({path, mode: 'view', line: q.get('line') ?? 0, to: q.get('to') ?? 0, column: q.get('column') ?? 0, over: 1})
     const box = el('div', { id: 'over', class: 'dialog over', popover: 'auto', role: 'dialog', 'aria-label': path },
       el('div', { class: 'dialog-head' }, el('h2', { class: 'over-path' }, path), el('button', { c: 'over.close', class: 'btn ghost icon', 'aria-label': 'Close', title: 'Close', onclick: () => box.hidePopover() }, icon('x'))),
       el('div', { 'data-init': `@post(${JSON.stringify(url).replaceAll('$', '\\u0024').replaceAll('@', '\\u0040')})` }, el('div', { id: 'over-view' }, 'Loading…')))

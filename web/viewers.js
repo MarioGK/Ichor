@@ -308,7 +308,9 @@
         else if (word === 'ulnone') state.ul = false
         else if (word === 'fs') state.fs = n || 24
         else if (word === 'plain') Object.assign(state, { b: false, i: false, ul: false, fs: 24 })
-        else if (word === 'page') { if (!state.skip) { if (++pages > 500) break; sheet = el('div', { class: 'sheet-page' }, line = el('p')); root.append(sheet) } }
+        else if (word === 'page' || (word === 'pagebb' && n !== 0 && sheet.textContent)) {
+          if (!state.skip) { if (++pages > 500) break; sheet = el('div', { class: 'sheet-page' }, line = el('p')); root.append(sheet) }
+        }
         else if (word in SIGNS) put(SIGNS[word])
       }
     }
@@ -462,39 +464,49 @@
     if (bytes.subarray(0, 512).includes(0)) throw Error('This file is not text.')
     const about = el('p', { class: 'muted small' }, `${sizeText(bytes.length)}. Files of this size are only for reading.`)
     const part = el('div', { class: 'code editor-form' })
-    // Up to 64 MB the editor shows it, with colors. It draws only the lines in view.
-    if (bytes.length <= 64 * 1024 * 1024) {
+    // Many short lines cost more in the editor's index than the text itself.
+    let lines = 1
+    const small = bytes.length <= 64 * 1024 * 1024
+    if (small) for (let i = bytes.indexOf(10); i >= 0 && lines <= 500000; i = bytes.indexOf(10, i + 1)) lines++
+    if (small && lines <= 500000) {
       box.replaceChildren(about, part)
       await noeEdit.show(part, new TextDecoder().decode(bytes), name)
       return
     }
     box.replaceChildren(about, part)
-    longLines(part, bytes)
+    const lib = await noeEdit.library(), language = lib.languages[noeEdit.languageOf(name, '')]?.()
+    longLines(part, bytes, language?.language?.parser ?? language?.parser)
   }
   // Only the places of the lines are kept beside the bytes, and only the lines in view are turned into text.
-  function longLines(part, bytes) {
+  function longLines(part, bytes, parser) {
     const ROW = 20, MOST_ROWS = 5_000_000, HIGHEST = 30_000_000
     let starts = new Uint32Array(1 << 20), count = 1
     for (let i = bytes.indexOf(10); i >= 0 && count < MOST_ROWS; i = bytes.indexOf(10, i + 1)) {
       if (count === starts.length) { const more = new Uint32Array(starts.length * 2); more.set(starts); starts = more }
       starts[count++] = i + 1
     }
-    const real = count * ROW, high = Math.min(real, HIGHEST), scale = real / high
+    const high = Math.min(count * ROW, HIGHEST), colors = noeEdit.colors()
+    const real = () => Math.max(0, count * ROW - view.clientHeight)
+    const scale = () => real() / Math.max(1, high - view.clientHeight) || 1
     const body = el('div', { class: 'long-body', style: `height: ${high}px` }), view = el('div', { class: 'long-box', tabindex: '0', 'aria-label': 'Text' }, body), decoder = new TextDecoder()
     const wrap = el('button', { c: 'long.wrap', class: 'btn ghost', 'aria-pressed': 'false', onclick: e => { const on = view.classList.toggle('wraps'); e.currentTarget.setAttribute('aria-pressed', on); first = -1; draw() } }, 'Wrap')
     const line = el('input', { c: 'long.line', name: 'line-number', inputmode: 'numeric', 'aria-label': 'Go to line', placeholder: 'Go to line' })
-    line.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); view.scrollTop = (Math.min(Math.max(Number(line.value) || 1, 1), count) - 1) * ROW / scale } })
+    line.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); view.scrollTop = Math.floor((Math.min(Math.max(Number(line.value) || 1, 1), count) - 1) * ROW / scale()) } })
     let first = -1
     const draw = () => {
-      const from = Math.min(Math.floor(view.scrollTop * scale / ROW), Math.max(0, count - 5))
+      const from = Math.max(0, Math.floor(Math.min(view.scrollTop * scale(), real()) / ROW))
       if (from === first) return
       first = from
       const rows = []
       for (let i = from; i < Math.min(count, from + Math.ceil(view.clientHeight / ROW) + 4); i++) {
-        const end = i + 1 < count ? starts[i + 1] - 1 : bytes.length
-        rows.push(el('div', { class: 'long-row' }, el('span', { class: 'num' }, String(i + 1)), el('code', {}, decoder.decode(bytes.subarray(starts[i], Math.min(end, starts[i] + 4000))))))
+        const end = i + 1 < count ? starts[i + 1] - 1 : (count === MOST_ROWS ? bytes.indexOf(10, starts[i]) : -1)
+        const text = decoder.decode(bytes.subarray(starts[i], Math.min(end < 0 ? bytes.length : end, starts[i] + 4000)))
+        const code = el('code')
+        if (parser) noeCode.highlightCode(text, parser.parse(text), colors, (part, css) => code.append(css ? el('span', { class: css }, part) : part), () => {})
+        else code.textContent = text
+        rows.push(el('div', { class: 'long-row' }, el('span', { class: 'num' }, String(i + 1)), code))
       }
-      const layer = el('div', { class: 'long-layer', style: `top: ${view.scrollTop}px` }, ...rows)
+      const layer = el('div', { class: 'long-layer', style: `top: ${Math.min(view.scrollTop, high - rows.length * ROW)}px` }, ...rows)
       body.replaceChildren(layer)
     }
     view.addEventListener('scroll', () => requestAnimationFrame(draw), { passive: true })

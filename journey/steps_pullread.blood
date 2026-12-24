@@ -269,6 +269,7 @@ priv fn pull_work_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     b.click_for("project.edit", .Text("Edit project"))?
     b.fill("project.setup", "cat README.md > set-up.log")?
     b.click_for("project.save", .Any)?
+    b.size(390, 844)?
     open_pull(mut b, w, fj, "garden/1")?
     b.click_for("pull.menu", .Text("Check out"))?
     b.click_for("pull.checkout", .Text("A new thread gets a folder of its own"))?
@@ -285,6 +286,22 @@ priv fn pull_work_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     let tree = pull_tree(w, id)?
     pull_file_has(tree, "README.md", "They need sun")?
     pull_file_has(tree, "set-up.log", "They need sun")?
+
+    b.step("On the phone, review the checked out pull request and leave a comment on a line")?
+    open_pull(mut b, w, fj, "garden/1")?
+    b.click_for("pull.tab.code", .Page("tab=code"))?
+    click_line(mut b, "src/garden.txt", "new:40", .Text("Line 40"))?
+    b.fill("pull.line-text", "Is this row for roses?")?
+    b.click_for("pull.line-save", .Text("Draft"))?
+    b.open(b.where()?)?
+    b.see("Is this row for roses?", ".pr-note.draft")?
+    b.click("pull.review")?
+    b.fill("pull-review.text", "One question from my phone.")?
+    b.click("pull-review.save")?
+    b.see("Is this row for roses?", ".pr-thread")?
+    fj.wait_for("bob", "/repos/bob/garden/pulls/1/reviews", "One question from my phone.")?
+    b.proves("t3.mobile-code.work-on-pr")
+    b.size(1280, 800)?
 
     b.step("Work that was not committed keeps it from the newest commit, and Noe says so")?
     std.sys.write_text("$tree/README.md", "My own words\n") catch { e => fail Fault.Wrong("cannot write into the folder: $e") }

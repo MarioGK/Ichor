@@ -86,9 +86,33 @@ pub fn editor_desk(mut b: Browser, w: World) -> Desk needs { Drive } fails { Fau
 pub fn editor_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let d = editor_desk(mut b, w)?
     editor_tree(mut b, d)?
-    editor_panel_size(mut b, d)?
-    editor_many_tabs(mut b, d)?
+    b.end_feature(.Ok(()))
+    b.feature("New files")
+    let created = try editor_create(mut b, d)
+    b.end_feature(move created)
+    b.feature("Panel size")
+    b.open("${d.page}?panel=files")?
+    let sized = try editor_panel_size(mut b, d)
+    b.end_feature(move sized)
+    b.feature("Several views in the panel")
+    let many = try editor_many_tabs(mut b, d)
+    b.end_feature(move many)
+    b.feature("File tabs")
+    b.open("${d.page}?panel=files")?
     editor_tabs(mut b, d)?
+}
+
+priv fn editor_create(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
+    b.step("A name with folders makes and opens the new file")?
+    b.open("${d.page}?panel=files")?
+    b.click_for("shelf.new", .Text("New file or folder"))?
+    b.fill("shelf.name", "fleet/west/log.txt")?
+    b.click_for("shelf.make-file", .Page("mode=edit"))?
+    b.wait_for("the file is open for editing", "document.querySelector('.cm-content') && document.querySelector('#desk').dataset.path === 'fleet/west/log.txt'")?
+    b.fill("files.text", "First boat")?
+    editor_disk("${d.folder}/fleet/west/log.txt", "First boat")?
+    b.proves("old.editor.new-file")
+    b.press_on("middle", "panel.tab", "log.txt", .Gone("First boat"))?
 }
 
 pub fn editing_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -155,7 +179,9 @@ priv fn editor_tabs_are(mut b: Browser, want: str) needs { Drive } fails { Fault
 
 priv fn editor_tabs(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.step("A click shows a passing tab, and Keep open keeps it")?
-    let kinds = "missions changes files terminal browser devices subagents"
+    let names: Vec<str> = []
+    for tab in brain.panel_tabs() { names.push(tab.0.clone()) }
+    let kinds = std.text.join(names, " ")
     b.pick("files.open", "README.md", .Page("path=README.md"))?
     editor_tabs_are(mut b, "$kinds README.md")?
     b.pick("files.open", "notes.txt", .Page("path=notes.txt"))?
@@ -493,7 +519,7 @@ priv fn editor_drafts(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     editor_open(mut b, d, "read", "docs%2Ftide.md")?
     b.see("the file changed since", "#shelf-choice")?
     editor_text(mut b, "# Newer\n")?
-    b.click("files.draft-use")?
+    b.click_for("files.draft-use", .Gone("the file changed since"))?
     editor_text(mut b, "# Second half\n")?
     b.press("Control+s")?
     editor_disk(file, "# Second half\n")?
@@ -607,6 +633,8 @@ priv fn editor_menus(mut b: Browser, w: World, d: Desk) needs { Drive } fails { 
     if b.value("composer.text")?.trim() != "[docs](noe:folder/docs)" { fail Fault.Wrong("the message has \"${b.value("composer.text")?}\"") }
     b.drag_onto("files.open", "README.md", "#composer")?
     if b.value("composer.text")?.trim() != "[docs](noe:folder/docs) [README.md](noe:file/README.md)" { fail Fault.Wrong("the message has \"${b.value("composer.text")?}\" after the drag") }
+    b.drag_onto("files.open", "tools", "#composer")?
+    if !b.value("composer.text")?.contains("[tools](noe:folder/tools)") { fail Fault.Wrong("The dropped folder is missing.") }
     b.fill("composer.text", "")?
     b.proves("t3.files.drag")
 
@@ -665,7 +693,7 @@ priv fn editor_menus(mut b: Browser, w: World, d: Desk) needs { Drive } fails { 
 /// Links in what a model wrote.
 pub fn filelinks_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let d = editor_desk(mut b, w)?
-    let model = w.model(.Claude)?
+    let model = w.model(.Codex)?
     b.step("A model names lines of files, and a file elsewhere on the server")?
     let outside = "${w.folder}/elsewhere.txt"
     editor_write(outside, "This file lies outside.\n")?
@@ -673,12 +701,13 @@ pub fn filelinks_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.pick("fleet.pause", "Work server", .Gone("Resume"))?
     b.open("${w.origin}/p")?
     b.pick("project.open", "Harbour", .Page("/p/pr_"))?
-    b.choose("composer.model", "claude/$model")?
+    tools_model(mut b, "codex/$model")?
     b.fill("composer.text", "Use no tools. Answer with exactly these four lines of Markdown and nothing else:\n\n- [one line](notes.txt:2)\n- [some lines](notes.txt#L2-L3)\n- [a column](tools/count.py:4:9)\n- [elsewhere]($outside)")?
+    b.wait_for("the approved model is selected", "document.querySelector('[data-c=\"composer.model\"]').value === 'codex/$model'")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let usual = b.patience_ms
     b.patience_ms = 120_000
-    let said = try b.see("elsewhere", ".it .md")
+    let said = try tool_response(mut b, "elsewhere")
     b.patience_ms = usual
     said?
 
@@ -689,10 +718,15 @@ pub fn filelinks_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.look("editor-over")?
     b.click_for("over.download", .Sends("/raw/t/"))?
     b.click_for("over.close", .Gone("two boats"))?
+    editor_link(mut b, "a column")?
+    b.see("total += 1", "#over .cm-here")?
+    b.see("Ln 4, Col 9", "#over .editor-foot")?
+    b.click_for("over.close", .Gone("total += 1"))?
     editor_link(mut b, "some lines")?
     b.wait_for("both lines are marked", "document.querySelectorAll('#over .cm-here').length === 2")?
     b.click_for("over.panel", .Page("mode=read&path=notes.txt&line=2"))?
     b.see("three Boats", "#panel .cm-here")?
+    b.wait_for("the range reached the panel", "document.querySelectorAll('#panel .cm-here').length === 2")?
     b.proves("t3.files.line-links")
 
     b.step("A file outside of the folder is only for reading")?

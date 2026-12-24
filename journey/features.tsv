@@ -143,19 +143,19 @@ old.diff.patch	proven	Raw patch with copy	Switch to the patch text and copy it.
 old.diff.preferences	proven	Choose how diffs look	Automatic, inline or side by side; ignore white space at the ends; wrap; fold unchanged lines. Kept in the browser.
 old.drive.notes	dead	Private notes for a project	Notes that only the runs of their author get.
 old.drive.pages	dead	Shared pages of a project	A library of pages per project with create, save, pin and share, and shared documents with version check and proposals that an owner accepts.
-old.editor.copy	open	Copy path or contents	Buttons copy the path of the file and its text.
+old.editor.copy	proven	Copy path or contents	Buttons copy the path of the file and its text.
 old.editor.draft	open	Unsaved text survives a reload	Text is kept in the browser for each file and offered again, also when the file changed since.
-old.editor.go-to-file	open	Go to a file by name	Ctrl+P and part of the name; Enter opens the best match.
-old.editor.monaco	open	Code editor with highlighting	Monaco with code colors, find, go to line, undo, several cursors and command list (F1). Files up to 2 MB.
+old.editor.go-to-file	proven	Go to a file by name	Ctrl+P and part of the name; Enter opens the best match.
+old.editor.monaco	proven	Code editor with highlighting	Monaco with code colors, find, go to line, undo, several cursors and command list (F1). Files up to 2 MB.
 old.editor.new-file	open	Create a file	Name with folders creates and opens it.
 old.editor.readonly-note	open	Say why a file cannot be edited	The status bar gives the reason.
-old.editor.resize	open	Change the width of the file tree	A handle between tree and editor, also with the arrow keys.
-old.editor.save-conflict	open	Do not overwrite newer files	When the file changed meanwhile the editor offers Keep mine and Load latest.
-old.editor.search-contents	open	Search in all files	Ctrl+Shift+F finds text in the project, grouped by file, and opens the line.
+old.editor.resize	proven	Change the width of the file tree	A handle between tree and editor, also with the arrow keys.
+old.editor.save-conflict	proven	Do not overwrite newer files	When the file changed meanwhile the editor offers Keep mine and Load latest.
+old.editor.search-contents	proven	Search in all files	Ctrl+Shift+F finds text in the project, grouped by file, and opens the line.
 old.editor.tabs	open	Several open files	Tabs with a dot for unsaved text; middle click closes.
-old.editor.text-size	open	Text size of the editor	12 to 20 px, kept in the browser.
-old.editor.tree	open	File tree with folders	Folders open and close, single folders are joined into one row, changed files have a mark.
-old.editor.wrap	open	Wrap lines and choose the language	Alt+Z wraps, a list changes the code colors, a status bar shows line and column.
+old.editor.text-size	proven	Text size of the editor	12 to 20 px, kept in the browser.
+old.editor.tree	proven	File tree with folders	Folders open and close, single folders are joined into one row, changed files have a mark.
+old.editor.wrap	proven	Wrap lines and choose the language	Alt+Z wraps, a list changes the code colors, a status bar shows line and column.
 old.events.breaker	dead	Stop a handler that runs too often	60 runs an hour, 500 a day, off after 10 failures in a row, with a request to a person.
 old.events.coalesce	proven	Join events that belong together	Events for the same pull request wait up to 120 seconds and run once; final ones at once.
 old.events.dry-run	proven	Try a rule without effects	Dry run shows what a handler would do with an example event (HTTP).
@@ -785,21 +785,21 @@ t3.feedback.report-list	open	List of reports that were sent	t3 feedback list, al
 t3.feedback.star	open	Ask for a star	A card asks once for a star on GitHub, stars with the own account, and can be dismissed for all devices.
 t3.feedback.triage	open	Let an agent look into a problem	Triage an issue in the palette opens a thread without project with a playbook: read logs and state, look at the source of the installed version, search known issues, draft an issue; asks before it changes or posts anything.
 t3.feedback.triage-terminal	open	Triage when the app does not start	t3 triage starts Claude Code, Codex or Antigravity in the terminal with the same playbook.
-t3.files.breadcrumbs	open	Path with menus	Each part of the path opens a menu with the files beside it.
-t3.files.browse	open	Browse the files of a thread	Tree of the folder with icons; folders load when opened, ignored files are dimmed; the open folders are remembered.
-t3.files.conflict	open	Agent changed the file meanwhile	Both texts are kept and you choose: save yours or load the file.
-t3.files.copy-file	open	Copy a file to the clipboard	Puts the file itself on the clipboard of the computer (desktop app), or its text.
+t3.files.breadcrumbs	proven	Path with menus	Each part of the path opens a menu with the files beside it.
+t3.files.browse	proven	Browse the files of a thread	Tree of the folder with icons; folders load when opened, ignored files are dimmed; the open folders are remembered.
+t3.files.conflict	proven	Agent changed the file meanwhile	Both texts are kept and you choose: save yours or load the file.
+t3.files.copy-file	proven	Copy a file to the clipboard	Puts the file itself on the clipboard of the computer (desktop app), or its text.
 t3.files.dialog	open	Look at a file over the chat	A file link in the chat opens a dialog with 'Open in panel'; a setting opens the panel every time.
-t3.files.download	open	Save a file	Any file can be saved.
+t3.files.download	proven	Save a file	Any file can be saved.
 t3.files.drag	open	Drag a file into the message	Files and folders of the tree become mentions when dropped on the composer.
-t3.files.edit	open	Edit a file	Editor with syntax colors in the panel; saves by itself.
+t3.files.edit	proven	Edit a file	Editor with syntax colors in the panel; saves by itself.
 t3.files.find	open	Search in a file	mod+f in source, rendered Markdown and PDF, with count and next match.
 t3.files.line-links	open	Links to a line	src/a.ts:12 opens the file, marks and shows the line; also line ranges and columns.
-t3.files.live	open	Open file follows the disk	An open file and the tree change when an agent writes.
-t3.files.menu	open	Menu of a file	Open in new tab, open preview, open with an editor, reveal, save, copy file, copy path or relative path, copy mention, add to chat.
+t3.files.live	proven	Open file follows the disk	An open file and the tree change when an agent writes.
+t3.files.menu	proven	Menu of a file	Open in new tab, open preview, open with an editor, reveal, save, copy file, copy path or relative path, copy mention, add to chat.
 t3.files.outside	open	Read files outside the folder	Files elsewhere on the host open for reading only.
 t3.files.quick-open	open	Open a file by name	mod+p finds files with loose matching, up to 200 results from an index of 25,000 files.
-t3.files.search-contents	open	Search in all files	mod+shift+f in the palette with case, whole word and regular expression; up to 500 results with the match marked.
+t3.files.search-contents	proven	Search in all files	mod+shift+f in the palette with case, whole word and regular expression; up to 500 results with the match marked.
 t3.files.tabs	open	Several files as tabs	Files stay open as tabs beside browser, terminal and diff; a single click shows a passing tab, 'Keep open' keeps it.
 t3.find.bar	open	Find in the thread	Ctrl/Cmd+F opens a bar that searches all messages and plans, up to 200 characters, also turns that are not loaded. It shows 3/17, Enter and Shift+Enter step, and Escape closes.
 t3.find.reveal	open	Find opens what is folded	Matches inside folded messages, plans, details and hidden steps are opened and marked.
@@ -1120,8 +1120,8 @@ t3.onboarding.agent-setup	open	Set up an agent step by step	Install, Sign in, Pa
 t3.onboarding.banner-setup	open	Set up from a thread	When the agent of a thread is not installed or signed in, a banner has Set up.
 t3.onboarding.import-projects	open	Import projects and old conversations	Finds folders and sessions of Claude Code, Codex and Pi; Git repositories of the last 30 days with 3 or more conversations are chosen; imports up to 200 messages for each of 100 conversations a pass; can be repeated.
 t3.onboarding.welcome	open	First steps on a new install	Shown once on an empty install, again from About: agents, projects, phone. Start is open once one agent is ready; Start without an agent skips.
-t3.open-in.editor-local	open	Open in an editor on this computer	Folder or file with line in Cursor, VS Code, Insiders, VSCodium, Zed, Trae, Kiro, Devin, Antigravity or a JetBrains program; only installed ones are listed; mod+o takes the favorite.
-t3.open-in.editor-remote	open	Open in an editor over SSH	For a remote machine a link such as vscode://vscode-remote/ssh-remote+host/path, Zed and JetBrains Gateway opens your own editor there.
+t3.open-in.editor-local	proven	Open in an editor on this computer	Folder or file with line in Cursor, VS Code, Insiders, VSCodium, Zed, Trae, Kiro, Devin, Antigravity or a JetBrains program; only installed ones are listed; mod+o takes the favorite.
+t3.open-in.editor-remote	proven	Open in an editor over SSH	For a remote machine a link such as vscode://vscode-remote/ssh-remote+host/path, Zed and JetBrains Gateway opens your own editor there.
 t3.open-in.file-manager	native	Show in the file manager	Reveals a file in Finder, Explorer or Files on the host.
 t3.outside.approve-access	open	Approve an outside app with a level	The first connection opens a page to approve: Read only, Supervised, Auto-accept edits, Auto or Full access. Sign-ins last 30 days. Above the granted level everything is refused.
 t3.outside.cli-mcp-url	open	Print the MCP address	t3 mcp url, --json tells whether it goes through T3 Connect.
@@ -1135,11 +1135,11 @@ t3.outside.mcp-guide	open	Guide to connect another app	Palette action and Settin
 t3.outside.mcp-server	open	T3 as an MCP server for other agents	https://<address>/mcp with OAuth (no client id needed): Claude Code, Codex, ChatGPT or any MCP client can list projects and threads, start, message, wait for and stop threads, and manage tasks, issues and pull requests. Tools that act as a running thread are not offered; project or thread must be named.
 t3.outside.revoke	open	See and end access of apps	Settings, Sharing and access lists connected apps with name, level, last use; each can be revoked.
 t3.outside.setup-dialog	open	Guide to connect an app	'Use T3 Code in another app (MCP)' in the palette: choose Claude, Codex, ChatGPT, Poke or another, the level, then one click or commands to copy, with a one-time code and its end time.
-t3.panel.maximize	open	Make the panel large	mod+alt+e fills the window; 'Open in main view'.
+t3.panel.maximize	proven	Make the panel large	mod+alt+e fills the window; 'Open in main view'.
 t3.panel.reopen	open	Open a closed tab again	mod+shift+t brings back the last closed tabs in order.
-t3.panel.resize	open	Change the width of the panel	Drag the edge; one width for all threads or for each.
+t3.panel.resize	proven	Change the width of the panel	Drag the edge; one width for all threads or for each.
 t3.panel.tabs	open	Right panel with free tabs	Browser, terminal, files, diff, pull request, linked items, device, subagents and side chat as tabs in any number; order by dragging, rename, close others, to the right or all.
-t3.panel.toggle	open	Show and hide the panel	Button and mod+alt+b.
+t3.panel.toggle	proven	Show and hide the panel	Button and mod+alt+b.
 t3.permissions.agent-browser-switch	proven	Switch off the browser for agents	Agent browser access per machine and project; off removes the preview tools.
 t3.permissions.app-access	open	External app access of Codex	Codex asks for access to an app or connector: once, for the session or for good, in the chat.
 t3.permissions.approval-card	proven	Approve or decline an action	The request stands in the composer with the command, file change, file read or permission, long text shortened with its end shown. Answers: once, for this session, always (when the provider offers it), decline, cancel. Typing a reply declines with that text (Claude).
@@ -1252,26 +1252,26 @@ t3.pr-watch.review-bots	open	Understands review bots	Failed pre-merge checks in 
 t3.pr-watch.tools	open	Agent starts and ends a watch	watch_pull_request (until checks or merged) and unwatch_pull_request.
 t3.pr-watch.watch	open	Watch a pull request	A person (eye icon) or agent lets the server look every 2 minutes, and every 30 seconds at running checks where the host has no live updates. It wakes the agent for: failed check, all required checks passed, check waits for approval, comment or review of others, conflict, thrown out of the queue, merged or closed.
 t3.pr-watch.working	open	Watched threads count as working	The thread stays in 'Working' while checks run and is not settled by itself.
-t3.previews.archive	open	Look into archives	zip, jar, tar, gz, tgz and dmg (HFS+) as folders; text and images inside open up to 10 MB.
+t3.previews.archive	proven	Look into archives	zip, jar, tar, gz, tgz and dmg (HFS+) as folders; text and images inside open up to 10 MB.
 t3.previews.audio-video	open	Sound and video	Players with position; formats of the browser.
 t3.previews.code	open	Code with colors and lines	Syntax colors, line numbers, wrap, for up to 256 MB and 5 million rows; only the visible part is drawn.
 t3.previews.draw-on-image	open	Draw on an image	Pen, arrow, text, eraser, colors and undo on an attached picture; the drawn copy is attached.
-t3.previews.epub	open	Books	EPUB with chapters, text size, sound and video; no books with copy protection.
+t3.previews.epub	proven	Books	EPUB with chapters, text size, sound and video; no books with copy protection.
 t3.previews.font	open	Fonts	Sample text in the font, up to 10 MB.
-t3.previews.html	open	Rendered HTML	In a locked frame without access to the app, source view on a button; can open as a browser tab.
+t3.previews.html	proven	Rendered HTML	In a locked frame without access to the app, source view on a button; can open as a browser tab.
 t3.previews.html-render	open	Agent shows a page in the thread	html_render puts a self-made page into the thread, html_preview lets the agent see it before as a picture; inline or wide, full screen, follows the theme.
 t3.previews.image	open	Images with zoom	Fit, real size, zoom with buttons, wheel and pinch; up to 32 megapixels; HEIF and TIFF are decoded.
-t3.previews.json	open	JSON made readable	Shown with indentation and colors, source on a button.
+t3.previews.json	proven	JSON made readable	Shown with indentation and colors, source on a button.
 t3.previews.large-remote	open	Load large files on request	Beyond the limit for remote machines 'Load anyway' asks first.
-t3.previews.markdown	open	Rendered Markdown	Rendered with images, links, tables, diagrams; source view on a button.
+t3.previews.markdown	proven	Rendered Markdown	Rendered with images, links, tables, diagrams; source view on a button.
 t3.previews.mermaid	open	Diagram files	.mmd files as diagrams, source on a button; risky ones stay source.
-t3.previews.notebook	open	Jupyter notebooks	Cells with saved outputs, version 4, up to 500 cells; never runs code.
+t3.previews.notebook	proven	Jupyter notebooks	Cells with saved outputs, version 4, up to 500 cells; never runs code.
 t3.previews.office	open	Word, Excel and PowerPoint	docx, xlsx, pptx and OpenDocument as pages, sheets and slides, up to 50 MB; 250,000 rows; password asked when locked.
 t3.previews.pdf	open	PDF viewer	Own viewer with pages, zoom up to 3, fit width, search, links; 2,000 pages at most.
 t3.previews.rtf	open	Rich text documents	RTF as text, up to 500 pages.
 t3.previews.sqlite	open	SQLite databases	Tables with pages of rows, 50 columns, 100 tables, read only.
-t3.previews.svg	open	SVG as a picture	Shown as an image without running scripts, source on a button.
-t3.previews.table	open	CSV and TSV as table	Fast table with all rows, source on a button.
+t3.previews.svg	proven	SVG as a picture	Shown as an image without running scripts, source on a button.
+t3.previews.table	proven	CSV and TSV as table	Fast table with all rows, source on a button.
 t3.project-settings.agent-access	open	Browser and device access per project	Agents may use the browser or devices: default for all and override for each project; counts from the next session.
 t3.project-settings.auto-pull	proven	Keep default branch current	'Automatically pull' fast-forwards clean checkouts of the default branch from their upstream; skipped with local changes, untracked files, local commits, another branch or no upstream.
 t3.project-settings.default-model	open	Default model for each project	New threads of a project start with its own model and effort; a fallback model is used when the provider has no quota left.

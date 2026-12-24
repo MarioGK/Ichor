@@ -53,6 +53,7 @@ pub struct ShelfChange {
     pub mode: str = "",
     /// The lines to show.
     pub line: u64 = 0,
+    pub column: u64 = 0,
     pub last: u64 = 0,
     /// Files are saved without the button.
     pub auto: bool = false,
@@ -74,6 +75,7 @@ pub fn World.shelf_change(w: World, q: Req, path: str) -> Option<ShelfChange> {
         "look" => {
             c.mode = q.asked("mode")
             c.line = std.num.parse_u64(q.asked("line")) ?? 0
+            c.column = std.num.parse_u64(q.asked("column")) ?? 0
             c.last = std.num.parse_u64(q.asked("to")) ?? 0
             c.auto = w.saves_itself(q.workspace)
             c.over = q.asked("over") == "1"

@@ -92,15 +92,15 @@ pub fn World.file_panel(w: World, mut h: http.HtmlBuf, t: Thread, q: Req) {
         if sent.is_empty() { draw_crumbs(mut h, s, if mode == "search" { "" } else { path }) }
         if mode == "manage" { shelf_manage(mut h, s, path, q.asked("folder") == "1") }
         else if !sent.is_empty() { shelf_view(mut h, Shelf { kind: "f", id: sent }, "view", "", 0) }
-        else { shelf_view(mut h, s, mode, path, std.num.parse_u64(q.asked("line")) ?? 0, std.num.parse_u64(q.asked("to")) ?? 0) }
+        else { shelf_view(mut h, s, mode, path, std.num.parse_u64(q.asked("line")) ?? 0, std.num.parse_u64(q.asked("to")) ?? 0, std.num.parse_u64(q.asked("column")) ?? 0) }
         kit.end(mut h)
     }
     kit.end(mut h)
 }
 
 /// A place that asks the server when the page opens, and again on `refresh`.
-priv fn shelf_view(mut h: http.HtmlBuf, s: Shelf, mode: str, path: str, line: u64, to: u64 = 0) {
-    let look = "@post(${std.json.encode("${s.act("look", path)}&mode=$mode&line=$line&to=$to")})"
+priv fn shelf_view(mut h: http.HtmlBuf, s: Shelf, mode: str, path: str, line: u64, to: u64 = 0, column: u64 = 0) {
+    let look = "@post(${std.json.encode("${s.act("look", path)}&mode=$mode&line=$line&to=$to&column=$column")})"
     kit.open(mut h, "div", [("data-init", look.clone()), ("data-on:refresh", look), ("data-shelf", "")])
     h.raw("<div id=\"shelf-go\"></div><div id=\"shelf-view\">Loading…</div>")
     kit.end(mut h)
@@ -170,7 +170,13 @@ pub fn draw_one(mut h: http.HtmlBuf, c: ShelfChange, a: Answer, size: u64) {
         kit.tabs(mut h, "files", tabs, if code { "Code" } else { "Preview" })
         h.raw("<span class=\"grow\"></span>")
     } else { kit.elem(mut h, "span", [("class", "grow muted small")], bytes_text(size)) }
-    if c.over { kit.button(mut h, "over.panel", "Open in the panel", "panel", .Plain, .Go("${s.page(if code { "read" } else { "view" }, c.path)}${if c.line > 0 { "&line=${c.line}" } else { "" }}${if c.last > c.line { "&to=${c.last}" } else { "" }}")) }
+    if c.over {
+        let url = s.page(if code { "read" } else { "view" }, c.path)
+        if c.line > 0 { url.push("&line=${c.line}") }
+        if c.last > c.line { url.push("&to=${c.last}") }
+        if c.column > 0 { url.push("&column=${c.column}") }
+        kit.button(mut h, "over.panel", "Open in the panel", "panel", .Plain, .Go(url))
+    }
     if c.over { kit.button(mut h, "over.download", "Download", "down", .Icon, .Go("${s.raw(c.path)}&download=1")) }
     else { shelf_links(mut h, s, if s.kind == "f" { "" } else { c.path }) }
     kit.end(mut h)
@@ -190,8 +196,11 @@ pub fn draw_one(mut h: http.HtmlBuf, c: ShelfChange, a: Answer, size: u64) {
         return
     }
     if kind.needs_text() {
-        let links = if s.kind == "t" { kit.FileLinks { page: s.page("view", ""), raw: s.raw(""), folder: folder_of_path(c.path) } } else { kit.FileLinks {} }
+        let links = if s.kind == "t" { s.links(folder_of_path(c.path)) } else { kit.FileLinks {} }
+        let ticks = kind == .Markdown && !c.over && !c.outside && s.kind != "f"
+        if ticks { kit.open(mut h, "div", [("class", "ticks"), ("data-save", s.act("save", c.path)), ("data-raw", s.raw(c.path)), ("data-was", sha256(a.text))]) }
         draw_text(mut h, c.path, a.text, false, c.line, links)
+        if ticks { kit.end(mut h) }
     } else { draw_viewer(mut h, raw, c.path, size) }
 }
 
@@ -202,6 +211,7 @@ priv const OUTSIDE: str = "This file is outside of the folder of the thread, so 
 priv fn draw_code(mut h: http.HtmlBuf, c: ShelfChange, text: str) {
     let fixed = c.outside || c.over || c.shelf.kind == "f"
     let attrs: Vec<(str, str)> = [("class", "code editor-form"), ("data-edit", ""), ("data-path", c.path.clone()), ("data-line", if c.last > c.line { "${c.line}-${c.last}" } else { "${c.line}" }), ("data-draft", "${c.shelf.kind}:${c.shelf.id}:${c.path}"), ("data-init", "noeEdit(el)")]
+    if c.column > 0 { attrs.push(("data-column", "${c.column}")) }
     if fixed { attrs.push(("data-fixed", "")) }
     else {
         attrs.push(("data-on:submit__prevent", "@post(${std.json.encode(c.shelf.act("save", c.path))}, {contentType: 'form'})"))

@@ -180,7 +180,7 @@ priv fn tag(mut h: http.HtmlBuf, mut d: Drawing, at: u64) -> u64 {
         d.in_link = true
         if !d.links.page.is_empty() {
             if file_target(url, d.links.folder) is .Some(f) {
-                open_file_link(mut h, d.links, f.0, f.1)
+                open_file_link(mut h, d.links, f.0, f.1, "", url)
                 h.raw("<span>")
                 d.file_link = true
                 return end
@@ -255,8 +255,9 @@ priv fn tag(mut h: http.HtmlBuf, mut d: Drawing, at: u64) -> u64 {
         // Code inside of a line. Nothing in it is a tag.
         let close = find(d.out, "</code>", end)
         if !d.in_link && !d.links.page.is_empty() {
-            if file_in_word(unescape(without_marks(d, d.out[end..close].clone(), false)), true) is .Some(f) {
-                open_file_link(mut h, d.links, f.0, f.1)
+            let target = unescape(without_marks(d, d.out[end..close].clone(), false))
+            if file_in_word(target, true) is .Some(f) {
+                open_file_link(mut h, d.links, f.0, f.1, "", target)
                 h.raw("<code>${without_marks(d, d.out[end..close].clone(), true)}</code></a>")
                 return lower_of(close + 7, d.out.len())
             }

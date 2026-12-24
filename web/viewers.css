@@ -43,6 +43,8 @@
 .sheet-page :is(h1, h2, h3, h4, h5, h6) { margin: 12px 0 6px; line-height: 1.25; }
 .sheet-page h1 { font-size: 24px; } .sheet-page h2 { font-size: 19px; } .sheet-page h3 { font-size: 16px; } .sheet-page :is(h4, h5, h6) { font-size: 14px; }
 .sheet-page a, .slide-board a { color: #0b57b8; text-decoration: underline; }
+.sheet-page a, .book-page a { display: inline-block; min-height: 24px; min-width: 24px; }
+.frame .pdf-link, .pdf-page .pdf-link { min-height: 24px; min-width: 24px; }
 .sheet-page img { max-width: 100%; height: auto; vertical-align: bottom; }
 .sheet-page hr { border: 0; border-top: 1px solid #c8cfd9; margin: 18px 0 8px; }
 .sheet-page .note { font-size: 12px; }

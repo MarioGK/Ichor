@@ -102,7 +102,7 @@ function save(box) {
 }
 document.addEventListener('change', e => { const box = e.target.closest?.('[data-arrange]'); if (box) save(box) })
 document.addEventListener('click', e => {
-  const button = e.target.closest?.('[data-move]')
+  const button = e.target.closest?.('[data-arrange] li [data-move]')
   if (!button) return
   const li = button.closest('li')
   // The arrows of other lists are not for this one.

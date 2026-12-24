@@ -27,11 +27,28 @@ pub fn previews_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     let d = editor_desk(mut b, w)?
     b.pull("panel.resize", -300.0)?
     preview_samples(d, ["harbour.zip", "harbour.jar", "harbour.tar", "harbour.tgz", "keys.txt.gz", "harbour.dmg", "fleet.sqlite", "boats.ipynb", "boat.tiff", "boat.heic", "bell.wav", "boat.webm", "paper.rtf", "paper.pdf", "locked.pdf"])?
-    preview_words(mut b, d)?
-    preview_archives(mut b, d)?
-    preview_tables(mut b, d)?
-    preview_pictures(mut b, d)?
-    preview_pdf(mut b, d)?
+    let words = try preview_words(mut b, d)
+    b.end_feature(move words)
+    b.feature("Archives")
+    let archives = try preview_archives(mut b, d)
+    b.end_feature(move archives)
+    b.feature("Databases")
+    let db = try preview_tables(mut b, d)
+    b.end_feature(move db)
+    b.feature("Notebooks")
+    let notebook = try preview_notebook(mut b, d)
+    b.end_feature(move notebook)
+    b.feature("Rich text, diagrams and fonts")
+    let text = try preview_rich(mut b, d)
+    b.end_feature(move text)
+    b.feature("Photos, sound and film")
+    let pictures = try preview_pictures(mut b, d)
+    b.end_feature(move pictures)
+    b.feature("PDF documents")
+    let pdf = try preview_pdf(mut b, d)
+    b.end_feature(move pdf)
+    b.feature("Large files")
+    b.size(1280, 800)?
     preview_long(mut b, d)?
 }
 
@@ -151,13 +168,18 @@ priv fn preview_tables(mut b: Browser, d: Desk) needs { Drive } fails { Fault } 
     b.click_for("base.before", .Text("Rows 51 to 100 of 120"))?
     b.choose("base.table", "piers")?
     b.see("North", ".grid-table")?
-    let wide = "create table wide (c0 integer"
+    let wide = "create table boats (c0 integer"
     for i in 1..60 { wide.push(", c$i integer") }
-    preview_command("python3 -c \"import sqlite3; c = sqlite3.connect('${d.folder}/wide.db'); c.execute('$wide)'); [c.execute('create table t%d (a)' % i) for i in range(110)]; c.execute('insert into wide (c0, c49, c55) values (7, 49, 55)'); c.commit()\"")?
+    preview_command("python3 -c \"import sqlite3; c = sqlite3.connect('${d.folder}/wide.db'); c.execute('$wide)'); [c.execute('create table t%d (a)' % i) for i in range(110)]; c.execute('insert into boats (c0, c49, c55) values (7, 49, 55)'); c.commit()\"")?
+    let before = std.sys.Fs.read("${d.folder}/wide.db") catch { e => fail Fault.Wrong("$e") }
     preview_open(mut b, d, "wide.db")?
     b.wait_for("100 tables at most", "document.querySelectorAll('[data-c=\"base.table\"] option').length === 100")?
+    b.wait_for("50 columns, without inputs", "document.querySelectorAll('.grid-table tbody td').length === 50 && document.querySelector('.grid-table td:last-child')?.textContent === '49' && !document.querySelector('.grid-table :is(input,textarea,[contenteditable])')")?
+    if before != (std.sys.Fs.read("${d.folder}/wide.db") ?? []) { fail Fault.Wrong("Looking changed the database.") }
     b.proves("t3.previews.sqlite")
+}
 
+priv fn preview_notebook(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.step("A notebook with its saved outputs, and nothing in it runs")?
     preview_open(mut b, d, "boats.ipynb")?
     b.see("Boats by day", ".notebook")?
@@ -176,7 +198,9 @@ priv fn preview_tables(mut b: Browser, d: Desk) needs { Drive } fails { Fault } 
     preview_open(mut b, d, "many.ipynb")?
     b.see("Only the first 500 of 505 cells are shown.", ".viewer")?
     b.proves("t3.previews.notebook")
+}
 
+priv fn preview_rich(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.step("Rich text, diagrams and fonts")?
     preview_open(mut b, d, "paper.rtf")?
     b.see("Harbour report", ".document")?
@@ -243,7 +267,8 @@ priv fn preview_pictures(mut b: Browser, d: Desk) needs { Drive } fails { Fault 
     b.wait_for("it plays", "(a => { a.muted = true; a.play().catch(() => {}); return a.currentTime > 0 })(document.querySelector('audio'))")?
     preview_open(mut b, d, "boat.webm")?
     b.wait_for("the film has a picture and a length", "document.querySelector('video')?.videoWidth === 48 && document.querySelector('video').readyState >= 1")?
-    b.wait_for("it goes to another place", "(v => { v.currentTime = 1; return v.currentTime >= 0.9 && !v.seeking })(document.querySelector('video'))")?
+    b.wait_for("seek in the film", "(document.querySelector('video').currentTime = 1, true)")?
+    b.wait_for("it goes to another place", "(v => v.currentTime >= 0.9 && !v.seeking)(document.querySelector('video'))")?
     b.look("previews-film")?
     b.proves("t3.previews.audio-video")
 }
@@ -256,12 +281,17 @@ priv fn preview_pdf(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.look("previews-pdf")?
     b.click_for("pdf.next", .Text("Page 2 of 2"))?
     b.click_for("pdf.before", .Text("Page 1 of 2"))?
-    for _ in 0..12 { b.click("pdf.larger")? }
+    for _ in 0..12 {
+        if b.sees("300%", ".pdf-tools")? { break }
+        b.click("pdf.larger")?
+    }
     b.see("300%", ".pdf-tools")?
     b.click_for("pdf.smaller", .Text("240%"))?
     b.click_for("pdf.width", .Gone("240%"))?
     b.wait_for("the page is as wide as its place", "(p => Math.abs(p.offsetWidth - (document.querySelector('.pdf-box').clientWidth - 24)) < 3)(document.querySelector('.pdf-page'))")?
     b.click("pdf.find")?
+    b.click("find.close")?
+    b.press("Control+f")?
     b.fill("find.text", "second")?
     b.see("1 of 2", ".find-bar")?
     b.click_for("find.next", .Text("2 of 2"))?
@@ -322,6 +352,14 @@ priv fn preview_long(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     preview_command("rm '${d.folder}/huge.log' && truncate -s 270000000 '${d.folder}/giant.log'")?
     editor_open(mut b, d, "read", "giant.log")?
     b.see("Noe shows files of this kind up to", ".viewer")?
+    preview_command("awk 'BEGIN { for (i = 1; i <= 5000001; i++) print \"let n=\" i }' > '${d.folder}/rows.js'")?
+    editor_open(mut b, d, "read", "rows.js")?
+    b.click_for("viewer.load", .Text("5,000,000 lines"))?
+    b.fill("long.line", "5000000")?
+    b.press("Enter")?
+    b.see("let n=5000000", ".long-row")?
+    b.gone("5000001", ".long-row")?
+    b.wait_for("colors even here", "document.querySelector('.long-row .t-kw')")?
     b.proves("t3.previews.code")
 }
 
@@ -331,6 +369,13 @@ pub fn papers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let d = editor_desk(mut b, w)?
     b.pull("panel.resize", -300.0)?
     preview_samples(d, ["paper.docx", "paper.odt", "sheet.xlsx", "sheet.ods", "show.pptx", "show.odp", "locked.docx", "locked.odt", "story.epub", "shop.epub"])?
+    let office = try preview_office(mut b, d)
+    b.end_feature(move office)
+    b.feature("Books")
+    preview_books(mut b, d)?
+}
+
+priv fn preview_office(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     for name in ["paper.docx", "paper.odt"] {
         b.step("The pages of $name")?
         preview_open(mut b, d, name)?
@@ -390,7 +435,9 @@ pub fn papers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     preview_open(mut b, d, "heavy.docx")?
     b.see("up to 50 MB", ".viewer")?
     b.proves("t3.previews.office")
+}
 
+priv fn preview_books(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.step("Read a book: chapters, size of the text, pictures, sound and film")?
     preview_open(mut b, d, "story.epub")?
     b.see("A boat came in at dawn.", ".book-page")?
