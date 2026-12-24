@@ -140,10 +140,11 @@ priv fn heard_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     at_page(mut b, thread)?
     b.click_for("side.settings", .Page("/settings"))?
     b.wait_for("the list of pages", "(e => (e.focus(), document.activeElement === e))(document.querySelector('[data-c=\"settings.general\"]'))")?
+    let next = b.words_of("(all => all[all.findIndex(a => a.dataset.c === 'settings.general') + 1].getAttribute('href'))([...document.querySelectorAll('#main .settings-nav .tabs a')])")?
     b.press("ArrowDown")?
-    b.wait_for("the next page has the focus and is not open", "$row.dataset.c === 'settings.workspaces' && location.pathname === '/settings'")?
+    b.wait_for("the next page has the focus and is not open", "$row.getAttribute('href') === '$next' && location.pathname === '/settings'")?
     b.press("Enter")?
-    at_page(mut b, "/settings/workspaces")?
+    at_page(mut b, next)?
     b.proves("t3.a11y.list-arrow-keys")
 }
 

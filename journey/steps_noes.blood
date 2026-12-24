@@ -281,7 +281,7 @@ priv fn noes_forge(mut b: Browser, w: World, other: World, s: ForgeServer) needs
     noes_pulls_choice(mut b, w, other, "read")?
     b.open("${thread}?panel=prs")?
     b.see("Store the wine", "#panel")?
-    let model = w.model(.Claude)?
+    let model = "claude/${w.model(.Claude)?}"
     noes_review(mut b, w, model, s, "Corked47")?
     b.see("only read pull requests", "#turns")?
 
