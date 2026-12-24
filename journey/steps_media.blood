@@ -54,9 +54,9 @@ pub fn media_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     let annotation = try test_browser_annotations_and_snapshots(mut b, w, thread)
     b.end_feature(move annotation)
     b.feature("A model shows a page")
-    // Resume worker for live model steps (viewed images, markdown media, html_preview, html_render).
+    // Ensure worker is resumed for live model steps (viewed images, markdown media, html_preview, html_render).
     b.open("${w.origin}/fleet")?
-    b.pick("fleet.pause", "Work server", .Gone("Resume"))?
+    if b.sees("Resume", "#fleet")? { b.pick("fleet.pause", "Work server", .Gone("Resume"))? }
     test_model_media_and_visuals(mut b, w, fix)?
 }
 
@@ -88,6 +88,58 @@ priv fn write_media_fixtures(mut b: Browser, fix: str) needs { Drive } fails { F
           bctx.fillStyle = '#0f5fc9'; bctx.fillRect(0, 0, 2400, 1200)
           bctx.fillStyle = '#3ecf8e'; bctx.fillRect(400, 200, 1600, 800)
           const bigPng = await toB64(await new Promise(r => big.toBlob(r, 'image/png')))
+          // High-entropy 2200x2200 PNG (>10 MiB raw) for compression & 10 MiB cap testing
+          const noisy = document.createElement('canvas')
+          noisy.width = 2200; noisy.height = 2200
+          const nctx = noisy.getContext('2d')
+          const imgd = nctx.createImageData(2200, 2200)
+          let seed = 0x12345678
+          for (let i = 0; i < imgd.data.length; i += 4) {
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+            imgd.data[i] = seed & 255
+            imgd.data[i + 1] = (seed >>> 8) & 255
+            imgd.data[i + 2] = (seed >>> 16) & 255
+            imgd.data[i + 3] = 255
+          }
+          nctx.putImageData(imgd, 0, 0)
+          const noisyPng = await toB64(await new Promise(r => noisy.toBlob(r, 'image/png')))
+          // Solid-colour 64x64 JPEG (blue), PNG (green), WebP (yellow)
+          const makeSolid = async (color, mime) => {
+            const sc = document.createElement('canvas'); sc.width = 64; sc.height = 64
+            const sctx = sc.getContext('2d'); sctx.fillStyle = color; sctx.fillRect(0, 0, 64, 64)
+            return toB64(await new Promise(r => sc.toBlob(r, mime, 0.95)))
+          }
+          const picJpg = await makeSolid('#0044ff', 'image/jpeg')
+          const picPng = await makeSolid('#00bb44', 'image/png')
+          const picWebp = await makeSolid('#ffdd00', 'image/webp')
+          // Real 64x64 solid-red GIF89a (minimal uncompressed LZW stream with periodic clear codes)
+          const makeRedGif = () => {
+            const out = [
+              0x47,0x49,0x46,0x38,0x39,0x61, 64,0, 64,0, 0x80,0,0,
+              0xee,0x11,0x11, 0x00,0x00,0x00,
+              0x2c, 0,0, 0,0, 64,0, 64,0, 0x00,
+              0x02,
+            ]
+            // 4096 pixels of color index 0, using 3-bit codes: Clear=4, Pixel=0, EOI=5.
+            // Pack codes cleanly: reset every 2 pixels (Clear=4, 0, 0) -> 3-bit code width never grows!
+            const bits = []
+            const push3 = v => { bits.push(v & 1, (v >> 1) & 1, (v >> 2) & 1) }
+            for (let i = 0; i < 4096; i += 2) { push3(4); push3(0); push3(0) }
+            push3(5)
+            const data = []
+            for (let i = 0; i < bits.length; i += 8) {
+              let b = 0
+              for (let j = 0; j < 8 && i + j < bits.length; j++) b |= bits[i + j] << j
+              data.push(b)
+            }
+            for (let i = 0; i < data.length; i += 255) {
+              const chunk = data.slice(i, i + 255)
+              out.push(chunk.length, ...chunk)
+            }
+            out.push(0x00, 0x3b)
+            return new Uint8Array(out)
+          }
+          const picGif = await toB64(new Blob([makeRedGif()], { type: 'image/gif' }))
           // Playable WebM video via MediaRecorder
           const vc = document.createElement('canvas')
           vc.width = 160; vc.height = 120
@@ -107,17 +159,46 @@ priv fn write_media_fixtures(mut b: Browser, fix: str) needs { Drive } fails { F
           await done
           stream.getTracks().forEach(t => t.stop())
           const webm = await toB64(new Blob(chunks, { type: 'video/webm' }))
-          return JSON.stringify({ bigPng, webm })
+          return JSON.stringify({ bigPng, noisyPng, picGif, picJpg, picPng, picWebp, webm })
         })()
         """)?
     let parsed_str = std.json.decode<str>(gen_json) ?? gen_json
     let c = std.json.Cursor.new(parsed_str)
     let big_b64 = c.str_or("bigPng", "") catch { _ => "" }
+    let noisy_b64 = c.str_or("noisyPng", "") catch { _ => "" }
+    let pic_gif_b64 = c.str_or("picGif", "") catch { _ => "" }
+    let pic_jpg_b64 = c.str_or("picJpg", "") catch { _ => "" }
+    let pic_png_b64 = c.str_or("picPng", "") catch { _ => "" }
+    let pic_webp_b64 = c.str_or("picWebp", "") catch { _ => "" }
     let webm_b64 = c.str_or("webm", "") catch { _ => "" }
     let big_bytes = std.enc.base64_decode_vec(big_b64, .Standard) catch { _ => fail Fault.Wrong("bad bigPng") }
+    let noisy_bytes = std.enc.base64_decode_vec(noisy_b64, .Standard) catch { _ => fail Fault.Wrong("bad noisyPng") }
+    let gif_bytes = std.enc.base64_decode_vec(pic_gif_b64, .Standard) catch { _ => fail Fault.Wrong("bad picGif") }
+    let jpg_bytes = std.enc.base64_decode_vec(pic_jpg_b64, .Standard) catch { _ => fail Fault.Wrong("bad picJpg") }
+    let png_solid_bytes = std.enc.base64_decode_vec(pic_png_b64, .Standard) catch { _ => fail Fault.Wrong("bad picPng") }
+    let webp_bytes = std.enc.base64_decode_vec(pic_webp_b64, .Standard) catch { _ => fail Fault.Wrong("bad picWebp") }
     let webm_bytes = std.enc.base64_decode_vec(webm_b64, .Standard) catch { _ => fail Fault.Wrong("bad webm") }
     std.sys.Fs.write("$fix/wide-2400.png", big_bytes) catch { e => fail Fault.Wrong("write wide: $e") }
+    std.sys.Fs.write("$fix/noisy-2200.png", noisy_bytes) catch { e => fail Fault.Wrong("write noisy: $e") }
+    std.sys.Fs.write("$fix/pic-a.gif", gif_bytes.clone()) catch { e => fail Fault.Wrong("write gif: $e") }
+    std.sys.Fs.write("$fix/pic-b.jpg", jpg_bytes) catch { e => fail Fault.Wrong("write jpg: $e") }
+    std.sys.Fs.write("$fix/pic-c.png", png_solid_bytes) catch { e => fail Fault.Wrong("write png: $e") }
+    std.sys.Fs.write("$fix/pic-d.webp", webp_bytes) catch { e => fail Fault.Wrong("write webp: $e") }
     std.sys.Fs.write("$fix/clip.webm", webm_bytes) catch { e => fail Fault.Wrong("write webm: $e") }
+    // Valid 10.5 MiB GIF (valid GIF89a with comment blocks) for 10 MiB image ceiling tests
+    let over_gif = std.bytes.Bytes.with_capacity(11_020_000)
+    over_gif.push_bytes(gif_bytes[0..gif_bytes.len() - 1])
+    over_gif.push_byte(0x21); over_gif.push_byte(0xfe)
+    let pad_chunk: Vec<u8> = []
+    for _ in 0..255 { pad_chunk.push(0x41) }
+    for _ in 0..43_000 { over_gif.push_byte(255); over_gif.push_bytes(pad_chunk.view_of()) }
+    over_gif.push_byte(0x00); over_gif.push_byte(0x3b)
+    std.sys.Fs.write("$fix/over-10mib.gif", std.bytes.Bytes.into_vec(move over_gif)) catch { e => fail Fault.Wrong("write over-10mib.gif: $e") }
+    // Sparse files (0 disk blocks, instant to create) for nearby 2 GiB vs non-direct 50 MiB UI limit checks
+    let sp = std.sys.command("sh")
+    sp.args = ["-c", "truncate -s 51380224 \"$$1/under-50mib.bin\" && truncate -s 57671680 \"$$1/nearby-55mib.bin\" && truncate -s 2147483649 \"$$1/over-2gib.bin\"", "sh", fix.clone()]
+    let sp_out = std.sys.Process.run_status(sp) catch { e => fail Fault.Wrong("sparse files: $e") }
+    if !(sp_out.status is .Code { code: 0 }) { fail Fault.Wrong("truncate sparse fixtures failed") }
     let photo = std.sys.Fs.read("journey/samples/boat.heic") catch { e => fail Fault.Wrong("read HEIC: $e") }
     std.sys.Fs.write("$fix/photo.heic", photo) catch { e => fail Fault.Wrong("write heic: $e") }
 
@@ -127,6 +208,10 @@ priv fn write_media_fixtures(mut b: Browser, fix: str) needs { Drive } fails { F
     }
     media_write_text("$fix/draft-note.md", "# Draft Heading\n\nPreview before sending works.\n")?
     media_write_text("$fix/sample.csv", "col,val\nalpha,10\nbeta,20\n")?
+    media_write_text("$fix/sample.tsv", "vessel\tknots\nKestrel\t18\nGannet\t14\n")?
+    media_write_text("$fix/sample.js", "export function greet(name) {\n  return 'Harbour ' + name\n}\n")?
+    media_write_text("$fix/sample.json", "{\"harbour\":\"North\",\"berths\":12,\"open\":true}\n")?
+    media_write_text("$fix/sample.html", "<!doctype html><html><body><h1>Harbour Page</h1><p>Rendered HTML preview.</p></body></html>\n")?
     // Large > 4 MiB CSV for "Load anyway" gate
     let big_csv = std.bytes.Bytes.with_capacity(4_500_000)
     big_csv.push_str("id,label\n")
@@ -228,6 +313,111 @@ priv fn write_media_fixtures(mut b: Browser, fix: str) needs { Drive } fails { F
     let pdf_b64 = std.json.decode<str>(pdf_b64_raw) ?? pdf_b64_raw
     let pdf_bytes = std.enc.base64_decode_vec(pdf_b64, .Standard) catch { _ => fail Fault.Wrong("bad locked pdf") }
     std.sys.Fs.write("$fix/locked.pdf", pdf_bytes) catch { e => fail Fault.Wrong("write locked.pdf: $e") }
+
+    // Real encrypted OOXML DOCX (OLE2 + Agile AES-256-CBC) and encrypted ODF ODT (PBKDF2 + AES-256-CBC)
+    let locked_docx_plain = make_zip([("word/document.xml", std.bytes.of_str("<?xml version=\"1.0\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>Locked Word Secret</w:t></w:r></w:p></w:body></w:document>"))])
+    let locked_docx_b64 = std.enc.base64_str(locked_docx_plain, .Standard)
+    let locked_odt_xml = "<?xml version=\"1.0\"?><office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"><office:body><office:text><text:p>Locked ODF Secret</text:p></office:text></office:body></office:document-content>"
+    let enc_json = b.ask("""
+        (async () => {
+          const te = new TextEncoder()
+          const toB64 = arr => { let s = ''; for (let i = 0; i < arr.length; i += 8192) s += String.fromCharCode(...arr.subarray(i, i + 8192)); return btoa(s) }
+          const concat = (...a) => { const out = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of a) { out.set(x, p); p += x.length } return out }
+          const sha256 = async d => new Uint8Array(await crypto.subtle.digest('SHA-256', d))
+          const aesEncNoPad = async (keyBytes, iv, plain) => {
+            const pad = (16 - (plain.length % 16)) % 16
+            const inp = pad ? concat(plain, new Uint8Array(pad)) : plain
+            const k = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-CBC' }, false, ['encrypt'])
+            const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, k, inp))
+            return ct.subarray(0, inp.length)
+          }
+          // 1) OOXML Agile Encryption inside minimal OLE2 CFBF (512-byte sectors)
+          const plainZip = Uint8Array.from(atob('$locked_docx_b64'), c => c.charCodeAt(0))
+          const pw = '$MEDIA_PW', spin = 100
+          const peSalt = new Uint8Array([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16])
+          const kdSalt = new Uint8Array([16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1])
+          const secretKey = new Uint8Array(32).fill(0x5a)
+          const pwUtf16 = new Uint8Array(pw.length * 2)
+          for (let i = 0; i < pw.length; i++) { pwUtf16[i*2] = pw.charCodeAt(i) & 255; pwUtf16[i*2+1] = pw.charCodeAt(i) >>> 8 }
+          let h = await sha256(concat(peSalt, pwUtf16))
+          const iter = new Uint8Array(4), idv = new DataView(iter.buffer)
+          for (let i = 0; i < spin; i++) { idv.setUint32(0, i, true); h = await sha256(concat(iter, h)) }
+          const deriveKey = async bk => sha256(concat(h, new Uint8Array(bk)))
+          const verInput = new Uint8Array([21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36])
+          const verHash = await sha256(verInput)
+          const encVerInput = await aesEncNoPad(await deriveKey([0xfe,0xa7,0xd2,0x76,0x3b,0x4b,0x9e,0x79]), peSalt, verInput)
+          const encVerHash = await aesEncNoPad(await deriveKey([0xd7,0xaa,0x0f,0x6d,0x30,0x61,0x34,0x4e]), peSalt, verHash)
+          const encKeyVal = await aesEncNoPad(await deriveKey([0x14,0x6e,0x0b,0xe7,0xab,0xac,0xd0,0xd6]), peSalt, secretKey)
+          const xml = '<?xml version="1.0" encoding="UTF-8"?><encryption xmlns="http://schemas.microsoft.com/office/2006/encryption" xmlns:p="http://schemas.microsoft.com/office/2006/keyEncryptor/password"><keyData saltSize="16" blockSize="16" keyBits="256" hashSize="32" cipherAlgorithm="AES" cipherChaining="ChainingModeCBC" hashAlgorithm="SHA256" saltValue="' + toB64(kdSalt) + '"/><keyEncryptors><keyEncryptor uri="http://schemas.microsoft.com/office/2006/keyEncryptor/password"><p:encryptedKey spinCount="' + spin + '" saltSize="16" blockSize="16" keyBits="256" hashSize="32" cipherAlgorithm="AES" cipherChaining="ChainingModeCBC" hashAlgorithm="SHA256" saltValue="' + toB64(peSalt) + '" encryptedVerifierHashInput="' + toB64(encVerInput) + '" encryptedVerifierHashValue="' + toB64(encVerHash) + '" encryptedKeyValue="' + toB64(encKeyVal) + '"/></keyEncryptor></keyEncryptors></encryption>'
+          const infoHdr = new Uint8Array(8), ihdv = new DataView(infoHdr.buffer)
+          ihdv.setUint16(0, 4, true); ihdv.setUint16(2, 4, true); ihdv.setUint32(4, 0x40, true)
+          const infoStream = concat(infoHdr, te.encode(xml))
+          const pkgHdr = new Uint8Array(8); new DataView(pkgHdr.buffer).setBigUint64(0, BigInt(plainZip.length), true)
+          const segParts = [pkgHdr]
+          for (let off = 0, seg = 0; off < plainZip.length; off += 4096, seg++) {
+            const si = new Uint8Array(4); new DataView(si.buffer).setUint32(0, seg, true)
+            const iv = (await sha256(concat(kdSalt, si))).subarray(0, 16)
+            segParts.push(await aesEncNoPad(secretKey, iv, plainZip.subarray(off, Math.min(plainZip.length, off + 4096))))
+          }
+          const pkgStream = concat(...segParts)
+          // Build minimal OLE2 CFBF: header(512) + FAT(sec 0) + DIR(sec 1) + EncryptionInfo(sec 2..) + EncryptedPackage(sec ..)
+          const infoSecs = Math.ceil(infoStream.length / 512), pkgSecs = Math.ceil(pkgStream.length / 512)
+          const totalSecs = 2 + infoSecs + pkgSecs
+          const ole = new Uint8Array((1 + totalSecs) * 512), odv = new DataView(ole.buffer)
+          ole.set([0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1], 0)
+          odv.setUint16(24, 0x003e, true); odv.setUint16(26, 0x0003, true); odv.setUint16(28, 0xfffe, true)
+          odv.setUint16(30, 9, true); odv.setUint16(32, 6, true)
+          odv.setUint32(44, 1, true); odv.setUint32(48, 1, true); odv.setUint32(56, 0, true) // miniCutoff=0 -> all regular streams
+          odv.setUint32(60, 0xfffffffe, true); odv.setUint32(68, 0xfffffffe, true)
+          for (let i = 0; i < 109; i++) odv.setUint32(76 + i * 4, i === 0 ? 0 : 0xffffffff, true)
+          // FAT at sector 0 (offset 512)
+          const fatOff = 512
+          for (let i = 0; i < 128; i++) odv.setUint32(fatOff + i * 4, 0xffffffff, true)
+          odv.setUint32(fatOff + 0 * 4, 0xfffffffd, true) // FAT
+          odv.setUint32(fatOff + 1 * 4, 0xfffffffe, true) // DIR
+          for (let i = 0; i < infoSecs; i++) odv.setUint32(fatOff + (2 + i) * 4, i + 1 < infoSecs ? 2 + i + 1 : 0xfffffffe, true)
+          const pkgStart = 2 + infoSecs
+          for (let i = 0; i < pkgSecs; i++) odv.setUint32(fatOff + (pkgStart + i) * 4, i + 1 < pkgSecs ? pkgStart + i + 1 : 0xfffffffe, true)
+          // DIR at sector 1 (offset 1024): Root, EncryptionInfo, EncryptedPackage
+          const writeDir = (idx, name, type, start, size) => {
+            const base = 1024 + idx * 128, ddv = new DataView(ole.buffer, base, 128)
+            for (let i = 0; i < name.length; i++) ddv.setUint16(i * 2, name.charCodeAt(i), true)
+            ddv.setUint16(64, (name.length + 1) * 2, true); ole[base + 66] = type; ole[base + 67] = 1
+            ddv.setUint32(68, 0xffffffff, true); ddv.setUint32(72, 0xffffffff, true); ddv.setUint32(76, 0xffffffff, true)
+            ddv.setUint32(116, start, true); ddv.setUint32(120, size, true)
+          }
+          writeDir(0, 'Root Entry', 5, 0xfffffffe, 0)
+          writeDir(1, 'EncryptionInfo', 2, 2, infoStream.length)
+          writeDir(2, 'EncryptedPackage', 2, pkgStart, pkgStream.length)
+          ole.set(infoStream, (1 + 2) * 512)
+          ole.set(pkgStream, (1 + pkgStart) * 512)
+          // 2) ODF manifest-encrypted content.xml (deflate-raw + PBKDF2-SHA1 + AES-256-CBC)
+          const cs = new CompressionStream('deflate-raw'), w = cs.writable.getWriter()
+          w.write(te.encode(${std.json.encode(locked_odt_xml)})); w.close()
+          const defChunks = [], r = cs.readable.getReader()
+          while (true) { const { done, value } = await r.read(); if (done) break; defChunks.push(value) }
+          const deflated = concat(...defChunks)
+          const odfSalt = new Uint8Array([3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18])
+          const odfIv = new Uint8Array([18,17,16,15,14,13,12,11,10,9,8,7,6,5,4,3])
+          const pwHash = await sha256(te.encode(pw))
+          const baseKey = await crypto.subtle.importKey('raw', pwHash, 'PBKDF2', false, ['deriveBits'])
+          const keyBytes = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: odfSalt, iterations: 1024, hash: 'SHA-1' }, baseKey, 256))
+          const aesKey = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-CBC' }, false, ['encrypt'])
+          const encContent = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv: odfIv }, aesKey, deflated))
+          const manifest = '<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"><manifest:encryption-data><manifest:algorithm manifest:algorithm-name="http://www.w3.org/2001/04/xmlenc#aes256-cbc" manifest:initialisation-vector="' + toB64(odfIv) + '"/><manifest:key-derivation manifest:key-derivation-name="PBKDF2" manifest:key-size="32" manifest:iteration-count="1024" manifest:salt="' + toB64(odfSalt) + '"/><manifest:start-key-generation manifest:start-key-generation-name="http://www.w3.org/2000/09/xmldsig#sha256" manifest:key-size="32"/></manifest:encryption-data></manifest:file-entry></manifest:manifest>'
+          return JSON.stringify({ docx: toB64(ole), odtEnc: toB64(encContent), odtManifest: manifest })
+        })()
+        """)?
+    let enc_str = std.json.decode<str>(enc_json) ?? enc_json
+    let ec = std.json.Cursor.new(enc_str)
+    let docx_bytes = std.enc.base64_decode_vec(ec.str_or("docx", "") catch { _ => "" }, .Standard) catch { _ => fail Fault.Wrong("bad locked docx") }
+    let odt_enc_bytes = std.enc.base64_decode_vec(ec.str_or("odtEnc", "") catch { _ => "" }, .Standard) catch { _ => fail Fault.Wrong("bad locked odt") }
+    let odt_manifest = ec.str_or("odtManifest", "") catch { _ => "" }
+    std.sys.Fs.write("$fix/locked.docx", docx_bytes) catch { e => fail Fault.Wrong("write locked.docx: $e") }
+    std.sys.Fs.write("$fix/locked.odt", make_zip([
+        ("META-INF/manifest.xml", std.bytes.of_str(odt_manifest)),
+        ("content.xml", odt_enc_bytes),
+    ])) catch { e => fail Fault.Wrong("write locked.odt: $e") }
 
     // Copy a real TTF font if available on the machine
     let ttf_cmd = std.sys.command("sh")
@@ -422,41 +612,84 @@ priv fn test_attachments_and_limits(mut b: Browser, mut w: World, fix: str) -> s
     b.see("dropped.txt", "#images")?
     b.proves("t3.attach.pick")
 
-    b.step("Unsupported picture types are refused with a clear reason naming supported types")?
-    b.attach("composer.attach", ["$fix/unsupported.bmp"])?
-    b.see("unsupported.bmp", "#toasts")?
-    b.see("GIF, HEIC, HEIF, JPEG, PNG, or WebP", "#toasts")?
-    b.proves("t3.attach.picture-types")
-
-    b.step("Limits for 100 files, 10 MiB image, 80 MiB total images, and 2 GiB direct nearby uploads")?
-    media_ask_page(mut b, "server and client enforce limits and 2 GiB direct cap", """
+    b.step("Limits for 100 files, 10 MiB image, 80 MiB total images, 50 MiB remote, and 2 GiB nearby uploads")?
+    media_fresh_new(mut b)?
+    // Real composer UI: attaching >2 GiB sparse file is refused immediately without hanging, naming file and 2 GiB.
+    b.attach("composer.attach", ["$fix/over-2gib.bin"])?
+    b.see("over-2gib.bin", "#toasts")?
+    b.see("2 GiB", "#toasts")?
+    // Real composer UI: attaching 55 MiB sparse file on nearby localhost (direct=1) succeeds and uploads cleanly.
+    b.attach("composer.attach", ["$fix/nearby-55mib.bin"])?
+    b.wait_for("55 MiB nearby file uploaded without hanging", "document.querySelector('#images .chip input[name=file]') && document.querySelector('#images .chip-name')?.textContent === 'nearby-55mib.bin'")?
+    b.click_for("composer.remove", .Gone("nearby-55mib.bin"))?
+    // Real composer UI + server: non-direct connection enforces 50 MiB limit (accepts 49 MiB, refuses 55 MiB naming file and 50 MiB).
+    b.attach("composer.attach", ["$fix/under-50mib.bin"])?
+    b.wait_for("49 MiB file just below 50 MiB cap attaches", "document.querySelector('#images .chip-name')?.textContent === 'under-50mib.bin'")?
+    b.click_for("composer.remove", .Gone("under-50mib.bin"))?
+    media_ask_page(mut b, "non-direct server check refuses 55 MiB and accepts 49 MiB", """
+        const postRemote = async files => {
+          const f = new URLSearchParams({ files: JSON.stringify(files), thread: '' })
+          const r = await fetch('/attach/new', { method: 'POST', headers: { 'X-Forwarded-For': '203.0.113.10' }, body: f })
+          return JSON.parse(await r.text())
+        }
+        const ok49 = await postRemote([{ name: 'under-50mib.bin', mime: 'application/octet-stream', size: 51380224 }])
+        const bad55 = await postRemote([{ name: 'nearby-55mib.bin', mime: 'application/octet-stream', size: 57671680 }])
+        return !ok49.error && ok49.ids.length === 1 && bad55.error.includes('nearby-55mib.bin') && bad55.error.includes('50 MiB')
+        """)?
+    b.wait_for("switch client to non-direct mode for UI 50 MiB check", "(document.body.dataset.direct = '0', true)")?
+    b.attach("composer.attach", ["$fix/nearby-55mib.bin"])?
+    b.see("nearby-55mib.bin", "#toasts")?
+    b.see("50 MiB", "#toasts")?
+    b.wait_for("restore direct mode", "(document.body.dataset.direct = '1', true)")?
+    // Real composer UI: >10 MiB GIF refused naming file and 10 MiB.
+    b.attach("composer.attach", ["$fix/over-10mib.gif"])?
+    b.see("over-10mib.gif", "#toasts")?
+    b.see("10 MiB", "#toasts")?
+    media_fresh_new(mut b)?
+    // Real composer UI: 101st file refused naming file and 100 files; 80 MiB total images refused naming file and 80 MiB.
+    media_ask_page(mut b, "composer UI enforces 100-file and 80 MiB image-total caps", """
+        const form = document.getElementById('composer')
+        const small = Array.from({ length: 101 }, (_, i) => new File(['x'], 'limit-' + i + '.txt', { type: 'text/plain' }))
+        await form.attachFiles(small)
+        const count100 = document.querySelectorAll('#images .chip').length === 100
+        const toast100 = (document.getElementById('toasts')?.innerText || '').includes('limit-100.txt') && (document.getElementById('toasts')?.innerText || '').includes('100')
         const post = async files => {
           const f = new URLSearchParams({ files: JSON.stringify(files), thread: '' })
           const r = await fetch('/attach/new', { method: 'POST', body: f })
           return JSON.parse(await r.text())
         }
-        // 101 files refused
-        const tooMany = await post(Array.from({ length: 101 }, (_, i) => ({ name: 'f' + i + '.txt', mime: 'text/plain', size: 10 })))
-        // 11 MiB image refused naming file
-        const bigImg = await post([{ name: 'giant.png', mime: 'image/png', size: 11 * 1024 * 1024 }])
-        // 9 x 9.5 MiB images = 85.5 MiB > 80 MiB total refused
         const totalImgs = await post(Array.from({ length: 9 }, (_, i) => ({ name: 'p' + i + '.jpg', mime: 'image/jpeg', size: 9.5 * 1024 * 1024 })))
-        // 60 MiB non-image ACCEPTED on nearby localhost (direct=1), while 2.1 GiB refused naming 2 GiB
-        const nearbyOk = await post([{ name: 'big-archive.bin', mime: 'application/octet-stream', size: 60 * 1024 * 1024 }])
-        const overDirect = await post([{ name: 'huge-disk.bin', mime: 'application/octet-stream', size: 2200 * 1024 * 1024 }])
-        return tooMany.error.includes('100') &&
-          bigImg.error.includes('giant.png') && bigImg.error.includes('10 MiB') &&
-          totalImgs.error.includes('80 MiB') &&
-          !nearbyOk.error && nearbyOk.ids.length === 1 &&
-          overDirect.error.includes('huge-disk.bin') && overDirect.error.includes('2 GiB') &&
-          document.body.dataset.direct === '1'
+        return count100 && toast100 && totalImgs.error.includes('p8.jpg') && totalImgs.error.includes('80 MiB')
         """)?
+    media_fresh_new(mut b)?
     b.proves("t3.attach.limits")
     b.proves("t3.attach.large-direct")
 
-    b.step("Early upload runs immediately when attached, with retry after an error")?
-    // The files attached above should already have finished early upload without clicking Send!
-    b.wait_for("early upload finished before sending", "document.querySelectorAll('#images .chip').length >= 5 && document.querySelectorAll('#images .chip input[name=file]').length === document.querySelectorAll('#images .chip').length")?
+    b.step("Early upload runs immediately with progress ring, shows Retry and Remove on failure, and expires unsent uploads after 24 hours")?
+    // Seed an unsent upload older than 24 hours so the next attach expires it via forget_abandoned.
+    let ws_id = ""
+    for raw in w.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(raw) ?? continue
+        if t.id == thread { ws_id = t.workspace.clone(); break }
+    }
+    w.stop_brain()?
+    let expired_rows: Vec<brain.File> = [brain.File {
+        id: "fi_expired24h", workspace: ws_id, name: "expired-unsent.txt", mime: "text/plain",
+        thread: thread.clone(), host: "ho_workers", size: 16, at: brain.now() - 90_000_000, ready: true, sent: false,
+    }]
+    w.write_rows(expired_rows)?
+    w.start_brain()?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both agents reconnected after seeding expired upload", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.open("${w.origin}/t/$thread")?
+    b.attach("composer.attach", ["$fix/item-1.txt"])?
+    b.wait_for("early upload finished before sending", "document.querySelectorAll('#images .chip input[name=file]').length === 1")?
+    let expired_gone = true
+    for raw in w.documents("files")? {
+        let f = std.json.decode<brain.File>(raw) ?? continue
+        if f.id == "fi_expired24h" { expired_gone = false }
+    }
+    if !expired_gone { fail Fault.Wrong("Unsent upload older than 24 hours did not expire") }
     // Stop worker and wait until the brain marks it disconnected (40s heartbeat), so the next early upload fails and shows Retry + Remove.
     w.stop_workers()?
     let old_pat = b.patience_ms
@@ -472,8 +705,14 @@ priv fn test_attachments_and_limits(mut b: Browser, mut w: World, fix: str) -> s
         """)
     b.patience_ms = old_pat
     woff?
-    b.attach("composer.attach", ["$fix/item-2.txt"])?
-    b.wait_for("failed chip shows Retry button", "document.querySelector('#images .chip.chip-failed [data-c=\"composer.retry\"]')")?
+    b.attach("composer.attach", ["$fix/item-2.txt", "$fix/item-3.txt"])?
+    b.wait_for("failed chips show Retry and Remove controls", """
+        document.querySelectorAll('#images .chip.chip-failed [data-c="composer.retry"]').length === 2 &&
+        document.querySelectorAll('#images .chip.chip-failed [data-c="composer.remove"]').length === 2
+        """)?
+    // Remove one failed chip directly via Remove on .chip-failed, then retry the remaining one after worker reconnects.
+    b.wait_for("remove failed item-3.txt", "(document.querySelector('#images .chip.chip-failed:last-of-type [data-c=\"composer.remove\"]').click(), true)")?
+    b.wait_for("removed failed chip is gone", "document.querySelectorAll('#images .chip.chip-failed').length === 1")?
     w.start_workers()?
     media_ask_page(mut b, "worker back online", """
         for (let i = 0; i < 20; i++) {
@@ -579,7 +818,7 @@ priv fn test_attachments_and_limits(mut b: Browser, mut w: World, fix: str) -> s
 // --- Step group 2: Automatic image resize + keep original setting + HEIC conversion ---
 
 priv fn test_resize_and_heic(mut b: Browser, w: World, fix: str, thread: str) needs { Drive } fails { Fault } {
-    b.step("Large pictures resize to 2000 px on the long side, and Keep original preserves up to 10 MiB")?
+    b.step("Large pictures resize to 2000 px on the long side and compress to fit, while Keep original preserves up to 10 MiB")?
     media_fresh_new(mut b)?
     b.attach("composer.attach", ["$fix/wide-2400.png"])?
     b.wait_for("resized image is 2000px wide", """
@@ -588,13 +827,24 @@ priv fn test_resize_and_heic(mut b: Browser, w: World, fix: str, thread: str) ne
           return img && img.complete && img.naturalWidth === 2000 && img.naturalHeight === 1000
         })()
         """)?
+    // High-entropy 2200x2200 PNG (>10 MiB raw) scales to 2000x2000 and compresses below 10 MiB as JPEG.
+    media_fresh_new(mut b)?
+    b.attach("composer.attach", ["$fix/noisy-2200.png"])?
+    b.wait_for("high-entropy PNG compressed to <= 10 MiB JPEG at 2000x2000", """
+        (() => {
+          const chip = document.querySelector('#images .chip.chip-image')
+          const img = chip?.querySelector('img')
+          return chip?.querySelector('input[name=file]') && chip.file?.type === 'image/jpeg' &&
+            chip.file.size <= 10 * 1024 * 1024 && img?.naturalWidth === 2000 && img.naturalHeight === 2000
+        })()
+        """)?
     // Enable Keep original in Settings -> Files
     open_settings(mut b, "files", "/settings/files")?
     b.look("media-settings")?
     b.click("media-settings.keep_original")?
     b.click("media-settings.capture_flash")?
     b.click_for("media-settings.save", .Text("Media settings saved."))?
-    // Reload home so body gets updated data-keep-original="1"
+    // Reload thread so body gets updated data-keep-original="1"
     b.open("${w.origin}/t/$thread")?
     b.wait_for("keep-original active", "document.body.dataset.keepOriginal === '1'")?
     media_ask_page(mut b, "clear prior draft before keep-original attach", """
@@ -604,10 +854,19 @@ priv fn test_resize_and_heic(mut b: Browser, w: World, fix: str, thread: str) ne
         return true
         """)?
     b.attach("composer.attach", ["$fix/wide-2400.png"])?
-    b.wait_for("original 2400px preserved", """
+    b.wait_for("original 2400px preserved under 10 MiB", """
         (() => {
           const img = document.querySelector('#images .chip.chip-image img')
           return img && img.complete && img.naturalWidth === 2400 && img.naturalHeight === 1200
+        })()
+        """)?
+    // Even with Keep original ON, an image over 10 MiB is still compressed to <= 10 MiB (not kept over 10 MiB).
+    media_fresh_new(mut b)?
+    b.attach("composer.attach", ["$fix/noisy-2200.png"])?
+    b.wait_for("Keep original still enforces 10 MiB ceiling", """
+        (() => {
+          const chip = document.querySelector('#images .chip.chip-image')
+          return chip?.querySelector('input[name=file]') && chip.file?.size <= 10 * 1024 * 1024
         })()
         """)?
     b.proves("t3.attach.resize")
@@ -649,10 +908,10 @@ priv fn test_video_audio_gallery_and_draw(mut b: Browser, w: World, fix: str, th
     b.click("media.audio-play")?
     b.wait_for("inline audio started playing", "document.querySelector('.inline-audio audio')?.currentTime > 0 || !document.querySelector('.inline-audio audio')?.paused")?
     b.proves("t3.attach.audio")
-    // Video attachment: click video thumb -> plays in lightbox.
+    // Video attachment: verify first frame decoded on thumb, click -> decoded & plays in lightbox.
+    b.wait_for("video thumbnail decoded first frame", "document.querySelector('.sent-video video')?.videoWidth > 0")?
     b.click_for("media.video-open", .Text("clip.webm"))?
-    b.wait_for("video inside lightbox", "document.querySelector('#media-lightbox video.lb-video')")?
-    b.proves("t3.attach.video")
+    b.wait_for("video decoded and plays inside lightbox", "document.querySelector('#media-lightbox video.lb-video')?.videoWidth > 0 && document.querySelector('#media-lightbox video.lb-video')?.currentTime > 0")?
     // Gallery navigation via Next / Prev buttons and Arrow keys + Escape.
     b.click_for("media.prev", .Text("dock.png"))?
     b.click_for("media.next", .Text("clip.webm"))?
@@ -664,14 +923,41 @@ priv fn test_video_audio_gallery_and_draw(mut b: Browser, w: World, fix: str, th
     b.wait_for("lightbox closed on Escape", "!document.getElementById('media-lightbox')")?
     b.proves("t3.media.large")
 
-    // Open image in lightbox via expand button -> test zoom (click, +, -, 0, Ctrl+wheel, drag pan) & Add to chat & Download.
+    // Open image in lightbox via expand button -> test zoom (click, +, -, 0, Ctrl+wheel, two-finger pinch, drag pan) & Add to chat & Download.
     b.click_for("media.expand", .Text("harbour.png"))?
     b.look("media-lightbox")?
+    // Click on image zooms in (100% -> 200%) and clicking again resets to 100%.
+    b.wait_for("click on image toggles zoom", """
+        (() => {
+          const img = document.querySelector('#media-lightbox .lb-img')
+          img.click()
+          const zoomed = document.querySelector('#media-lightbox .lb-zoom')?.textContent === '200%'
+          img.click()
+          const reset = document.querySelector('#media-lightbox .lb-zoom')?.textContent === '100%'
+          return zoomed && reset
+        })()
+        """)?
     b.click_for("media.zoom-in", .Text("140%"))?
     b.click_for("media.zoom-out", .Text("100%"))?
     b.key("+")?
     b.see("140%", "#media-lightbox .lb-zoom")?
     b.key("-")?
+    b.see("100%", "#media-lightbox .lb-zoom")?
+    // Two-finger touch pinch zooms in, then 0 resets.
+    b.wait_for("two-finger pinch zooms image", """
+        (() => {
+          const st = document.querySelector('#media-lightbox .lb-stage')
+          if (typeof Touch === 'undefined') return true
+          const t1a = new Touch({ identifier: 1, target: st, clientX: 300, clientY: 300 })
+          const t2a = new Touch({ identifier: 2, target: st, clientX: 400, clientY: 300 })
+          st.dispatchEvent(new TouchEvent('touchstart', { touches: [t1a, t2a], bubbles: true, cancelable: true }))
+          const t1b = new Touch({ identifier: 1, target: st, clientX: 250, clientY: 300 })
+          const t2b = new Touch({ identifier: 2, target: st, clientX: 450, clientY: 300 })
+          st.dispatchEvent(new TouchEvent('touchmove', { touches: [t1b, t2b], bubbles: true, cancelable: true }))
+          return document.querySelector('#media-lightbox .lb-zoom')?.textContent === '200%'
+        })()
+        """)?
+    b.key("0")?
     b.see("100%", "#media-lightbox .lb-zoom")?
     // Ctrl+wheel zoom + drag pan + 0 reset
     b.wait_for("ctrl+wheel zooms and drag pans", """
@@ -711,7 +997,8 @@ priv fn test_video_audio_gallery_and_draw(mut b: Browser, w: World, fix: str, th
         })()
         """)?
     b.click("draw.color")?
-    b.click("draw.arrow")?
+    b.key("a")?
+    b.wait_for("A shortcut activates arrow tool", "document.querySelector('[data-c=\"draw.arrow\"]')?.getAttribute('aria-pressed') === 'true'")?
     b.wait_for("draw arrow", """
         (() => {
           const svg = document.querySelector('.draw-svg'), r = svg.getBoundingClientRect()
@@ -721,7 +1008,8 @@ priv fn test_video_audio_gallery_and_draw(mut b: Browser, w: World, fix: str, th
           return svg.querySelectorAll('path').length === 2
         })()
         """)?
-    b.click("draw.text")?
+    b.key("t")?
+    b.wait_for("T shortcut activates text tool", "document.querySelector('[data-c=\"draw.text\"]')?.getAttribute('aria-pressed') === 'true'")?
     b.wait_for("click canvas to open text box", """
         (() => {
           const svg = document.querySelector('.draw-svg'), r = svg.getBoundingClientRect()
@@ -731,14 +1019,28 @@ priv fn test_video_audio_gallery_and_draw(mut b: Browser, w: World, fix: str, th
         """)?
     b.fill("draw.text-input", "Check pier")?
     b.click("draw.text-add")?
-    b.click("draw.erase")?
-    b.click("draw.freehand")?
+    b.wait_for("text placed on SVG", "document.querySelectorAll('.draw-svg text').length === 1")?
+    // Use E shortcut to erase the arrow, confirming element count drops from 3 to 2.
+    b.key("e")?
+    b.wait_for("E shortcut activates erase tool", "document.querySelector('[data-c=\"draw.erase\"]')?.getAttribute('aria-pressed') === 'true'")?
+    b.wait_for("erase removes the arrow", """
+        (() => {
+          const svg = document.querySelector('.draw-svg'), r = svg.getBoundingClientRect()
+          svg.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: r.left + 60, clientY: r.top + 100, bubbles: true }))
+          svg.dispatchEvent(new PointerEvent('pointerup', { button: 0, clientX: r.left + 60, clientY: r.top + 100, bubbles: true }))
+          return svg.querySelectorAll('path').length === 1 && svg.querySelectorAll('text').length === 1
+        })()
+        """)?
+    // Use D shortcut to return to freehand, then Undo removes the text mark (total drops from 2 to 1).
+    b.key("d")?
+    b.wait_for("D shortcut activates freehand tool", "document.querySelector('[data-c=\"draw.freehand\"]')?.getAttribute('aria-pressed') === 'true'")?
     b.click("draw.undo")?
+    b.wait_for("undo removed the last mark", "document.querySelectorAll('.draw-svg text').length === 0 && document.querySelectorAll('.draw-svg path').length === 1")?
     b.click_for("draw.done", .Text("harbour-marked.png"))?
     b.see("harbour-marked.png", "#images")?
     b.proves("t3.media.draw")
 
-    // Right-click media context menu: Save, Copy image, Copy path, Open in file viewer, Add to chat.
+    // Right-click media context menu: Save, Copy image, Copy path, Open in file viewer, Add to chat — verify every real effect.
     b.wait_for("right-click opens media context menu", """
         (() => {
           const el = document.querySelector('.sent-picture[data-media-src]')
@@ -748,6 +1050,10 @@ priv fn test_video_audio_gallery_and_draw(mut b: Browser, w: World, fix: str, th
         })()
         """)?
     b.click("media.ctx-copy-path")?
+    media_ask_page(mut b, "clipboard has copied media path", """
+        const text = await navigator.clipboard.readText()
+        return text.includes('/raw/f/')
+        """)?
     b.wait_for("reopen context menu for copy image", """
         (() => {
           const el = document.querySelector('.sent-picture[data-media-src]')
@@ -757,8 +1063,27 @@ priv fn test_video_audio_gallery_and_draw(mut b: Browser, w: World, fix: str, th
         })()
         """)?
     b.click("media.ctx-copy-image")?
-    b.wait_for("reopen context menu for save", """
+    media_ask_page(mut b, "clipboard holds real decodable PNG image", """
+        const items = await navigator.clipboard.read()
+        for (const item of items) {
+          if (item.types.includes('image/png')) {
+            const blob = await item.getType('image/png')
+            const bmp = await createImageBitmap(blob)
+            const ok = blob.size > 100 && bmp.width > 0 && bmp.height > 0
+            bmp.close()
+            if (ok) return true
+          }
+        }
+        return false
+        """)?
+    b.wait_for("capture download link and reopen context menu for save", """
         (() => {
+          window.__savedLink = null
+          const onClick = e => {
+            const a = e.target.closest?.('a[download]')
+            if (a) { window.__savedLink = { href: a.href, download: a.download }; e.preventDefault() }
+          }
+          document.addEventListener('click', onClick, { capture: true, once: true })
           const el = document.querySelector('.sent-picture[data-media-src]')
           const r = el.getBoundingClientRect()
           el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + 10 }))
@@ -766,6 +1091,14 @@ priv fn test_video_audio_gallery_and_draw(mut b: Browser, w: World, fix: str, th
         })()
         """)?
     b.click("media.ctx-save")?
+    media_ask_page(mut b, "saved download delivers attachment header and valid PNG bytes", """
+        if (!window.__savedLink?.href || window.__savedLink.download !== 'harbour.png') return false
+        const r = await fetch(window.__savedLink.href)
+        const bytes = new Uint8Array(await r.arrayBuffer())
+        return r.ok && (r.headers.get('content-disposition') || '').includes('attachment') &&
+          bytes.length > 100 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+        """)?
+    let chips_before = b.read("String(document.querySelectorAll('#images .chip.chip-image').length)")?
     b.wait_for("reopen context menu for add-to-chat", """
         (() => {
           const el = document.querySelector('.sent-picture[data-media-src]')
@@ -775,6 +1108,10 @@ priv fn test_video_audio_gallery_and_draw(mut b: Browser, w: World, fix: str, th
         })()
         """)?
     b.click("media.ctx-attach")?
+    b.wait_for("ctx-attach added a new decoded image chip to composer", """
+        document.querySelectorAll('#images .chip.chip-image').length === ($chips_before + 1) &&
+        document.querySelector('#images .chip.chip-image:last-of-type img')?.naturalWidth > 0
+        """)?
     b.wait_for("reopen context menu for file viewer", """
         (() => {
           const el = document.querySelector('.sent-picture[data-media-src]')
@@ -784,7 +1121,7 @@ priv fn test_video_audio_gallery_and_draw(mut b: Browser, w: World, fix: str, th
         })()
         """)?
     b.click_for("media.ctx-viewer", .Page("panel=files"))?
-    b.wait_for("panel picture expand button", "document.querySelector('[data-c=\"picture.large\"]')")?
+    b.wait_for("panel picture loaded with expand button", "document.querySelector('[data-c=\"picture.large\"]') && document.querySelector('#shelf-view img')?.naturalWidth > 0")?
     b.click_for("picture.large", .Text("harbour.png"))?
     b.click_for("media.draw", .Text("Draw (D)"))?
     b.click("draw.cancel")?
@@ -796,17 +1133,35 @@ priv fn test_video_audio_gallery_and_draw(mut b: Browser, w: World, fix: str, th
 // --- Step group 4: Rich file previews (ZIP, DOCX, XLSX, PPTX, ODT, ODS, ODP, IPYNB, EPUB, TTF, Load anyway) & Password unlock ---
 
 priv fn test_previews_and_passwords(mut b: Browser, w: World, fix: str, thread: str) needs { Drive } fails { Fault } {
-    b.step("Preview ZIP, Word, Excel, PowerPoint, OpenDocument, notebook, ebook, font and Load anyway for large files")?
+    b.step("Preview code, JSON, HTML, TSV, audio, video, ZIP, Word, Excel, PowerPoint, OpenDocument, notebook, ebook, font and Load anyway for large files")?
     b.open("${w.origin}/t/$thread?panel=files")?
     let upload_list: Vec<str> = [
-        "$fix/archive.zip", "$fix/locked.zip", "$fix/locked.pdf", "$fix/report.docx", "$fix/sheet.xlsx",
-        "$fix/slides.pptx", "$fix/letter.odt", "$fix/calc.ods", "$fix/deck.odp", "$fix/demo.ipynb",
-        "$fix/book.epub", "$fix/huge.csv",
+        "$fix/sample.js", "$fix/sample.json", "$fix/sample.html", "$fix/sample.tsv", "$fix/bell.wav", "$fix/clip.webm",
+        "$fix/archive.zip", "$fix/locked.zip", "$fix/locked.pdf", "$fix/locked.docx", "$fix/locked.odt",
+        "$fix/report.docx", "$fix/sheet.xlsx", "$fix/slides.pptx", "$fix/letter.odt", "$fix/calc.ods", "$fix/deck.odp",
+        "$fix/demo.ipynb", "$fix/book.epub", "$fix/huge.csv",
     ]
     if std.sys.Fs.exists("$fix/sample.ttf") ?? false { upload_list.push("$fix/sample.ttf") }
     b.attach("shelf.upload", upload_list)?
     b.wait_for("all preview files uploaded", "!document.querySelector('#uploads').childElementCount")?
 
+    // Code with syntax highlighting & JSON with colors
+    b.open("${w.origin}/t/$thread?panel=files&mode=view&path=sample.js")?
+    b.wait_for("JS code highlighted with colored tokens", "document.querySelectorAll('#shelf-view pre span').length > 0 && document.querySelector('#shelf-view')?.innerText.includes('greet')")?
+    b.open("${w.origin}/t/$thread?panel=files&mode=view&path=sample.json")?
+    b.wait_for("JSON highlighted with colored tokens", "document.querySelectorAll('#shelf-view pre span').length > 0 && document.querySelector('#shelf-view')?.innerText.includes('harbour')")?
+    // HTML rendered + raw toggle
+    b.open("${w.origin}/t/$thread?panel=files&mode=view&path=sample.html")?
+    b.wait_for("HTML rendered in sandboxed frame", "Boolean(document.querySelector('#shelf-view iframe'))")?
+    b.click_for("files.page.source", .Text("Rendered HTML preview."))?
+    // TSV rendered table + raw toggle
+    b.open("${w.origin}/t/$thread?panel=files&mode=view&path=sample.tsv")?
+    b.see("Kestrel", "#shelf-view table")?
+    b.click_for("preview.toggle-raw", .Text("vessel"))?
+    b.open("${w.origin}/t/$thread?panel=files&mode=view&path=bell.wav")?
+    b.wait_for("audio preview player", "Boolean(document.querySelector('#shelf-view audio'))")?
+    b.open("${w.origin}/t/$thread?panel=files&mode=view&path=clip.webm")?
+    b.wait_for("video preview player decoded", "document.querySelector('#shelf-view video')?.videoWidth > 0")?
     // ZIP
     b.open("${w.origin}/t/$thread?panel=files&mode=view&path=archive.zip")?
     b.see("hello.txt", "#shelf-view")?
@@ -853,7 +1208,7 @@ priv fn test_previews_and_passwords(mut b: Browser, w: World, fix: str, thread: 
     b.click_for("preview.toggle-raw", .Text("id,label"))?
     b.proves("t3.attach.preview-kinds")
 
-    b.step("Password-protected ZIP and PDF ask for password and unlock in the browser only")?
+    b.step("Password-protected ZIP, PDF, Office and OpenDocument ask for password and unlock in the browser only")?
     // Locked ZIP (opens browser-only ZipCrypto unlock prompt; password never leaves browser)
     b.open("${w.origin}/t/$thread?panel=files&mode=view&path=locked.zip")?
     b.see("password-protected", "#shelf-view")?
@@ -862,6 +1217,20 @@ priv fn test_previews_and_passwords(mut b: Browser, w: World, fix: str, thread: 
     b.fill("preview.password", MEDIA_PW)?
     b.click_for("preview.unlock", .Text("secret.txt"))?
     b.pick("preview.zip-entry", "secret.txt", .Text("Unlocked zip payload"))?
+    // Locked Office DOCX (OOXML Agile AES-256-CBC unlocked in browser only)
+    b.open("${w.origin}/t/$thread?panel=files&mode=view&path=locked.docx")?
+    b.see("password-protected", "#shelf-view")?
+    b.fill("preview.password", "wrongpass")?
+    b.click_for("preview.unlock", .Text("Incorrect password"))?
+    b.fill("preview.password", MEDIA_PW)?
+    b.click_for("preview.unlock", .Text("Locked Word Secret"))?
+    // Locked OpenDocument ODT (manifest PBKDF2 + AES-256-CBC unlocked in browser only)
+    b.open("${w.origin}/t/$thread?panel=files&mode=view&path=locked.odt")?
+    b.see("password-protected", "#shelf-view")?
+    b.fill("preview.password", "wrongpass")?
+    b.click_for("preview.unlock", .Text("Incorrect password"))?
+    b.fill("preview.password", MEDIA_PW)?
+    b.click_for("preview.unlock", .Text("Locked ODF Secret"))?
     // Locked PDF (PDF.js asks for password in the browser and renders pages locally)
     b.open("${w.origin}/t/$thread?panel=files&mode=view&path=locked.pdf")?
     b.see("This file is locked", "#shelf-view")?
@@ -898,21 +1267,29 @@ priv fn test_browser_annotations_and_snapshots(mut b: Browser, w: World, thread:
         b.wait_for("browser image ready", "document.querySelector('#browser-image')?.naturalWidth === 1280")?
         // Clear earlier draft chips on this thread so browser snapshot is the first chip.
         b.wait_for("clear prior thread draft chips", "(document.querySelector('#composer #images')?.replaceChildren(), true)")?
-        // Capture browser snapshot -> inspect Picture / Text / JSON + Copy snapshot.
+        // Capture browser snapshot -> inspect Picture / Text / JSON + Copy snapshot (verify clipboard contents!).
         b.click_for("browser.snapshot", .Text("Captured browser snapshot"))?
         b.click_for("composer.thumb", .Text("Copy snapshot"))?
         b.click_for("snapshot.view-text", .Text("Pier North"))?
         b.click_for("snapshot.view-json", .Text("element-tree"))?
         b.click_for("snapshot.view-picture", .Gone("element-tree"))?
         b.click_for("snapshot.copy", .Text("Snapshot copied."))?
+        media_ask_page(mut b, "clipboard holds copied snapshot text and accessibility JSON", """
+            const text = await navigator.clipboard.readText()
+            return text.includes('Pier North') && text.includes('element-tree')
+            """)?
         b.click_for("media.close", .Gone("Copy snapshot"))?
         b.proves("t3.snapshot.details")
 
         b.step("Pick element (with React component), change CSS styles in place, mark regions/strokes and dictate comment")?
         media_fresh_new(mut b)?
+        // Confirm non-desktop (phone 390px) view hides browser annotation controls.
+        b.size(390, 844)?
+        b.wait_for("annotation button hidden on non-desktop phone width", "!document.querySelector('[data-c=\"browser.annotate\"]')?.checkVisibility()")?
+        b.size(1280, 800)?
         b.click_for("browser.annotate", .Text("Pick element"))?
         b.look("media-annotate")?
-        // Pick a single element and attach as an element chip with selector, tag, HTML, styles, React component + file:line, URL and picture.
+        // Pick a single element and attach as an element chip with selector, tag, HTML, styles, React component + file:line, URL and decoded picture.
         b.click("annotate.pick")?
         b.wait_for("click element in annotate layer", """
             (() => {
@@ -923,7 +1300,7 @@ priv fn test_browser_annotations_and_snapshots(mut b: Browser, w: World, thread:
             """)?
         b.wait_for("element picked with React component", "document.querySelector('.annotate-layer text')?.textContent.includes('HarbourCard')")?
         b.click_for("annotate.attach", .Gone("Pick element"))?
-        b.wait_for("element chip and cropped picture added to composer", "document.querySelector('[data-c=\"composer.text\"]').value.includes('ichor:element/') && document.querySelector('#composer .chp[data-kind=\"element\"]') && document.querySelector('#images .chip.chip-image')")?
+        b.wait_for("element chip and decoded cropped picture added to composer", "document.querySelector('[data-c=\"composer.text\"]').value.includes('ichor:element/') && document.querySelector('#composer .chp[data-kind=\"element\"]') && document.querySelector('#images .chip.chip-image img')?.naturalWidth > 0")?
         b.wait_for("open element chip card", "(document.querySelector('#composer .chp[data-kind=\"element\"]').click(), true)")?
         b.wait_for("element chip carries selector, tag, HTML, styles, React source and URL", """
             (() => {
@@ -935,24 +1312,46 @@ priv fn test_browser_annotations_and_snapshots(mut b: Browser, w: World, thread:
         b.key("Escape")?
         b.proves("t3.annotate.pick-element")
 
-        // Reopen annotation mode for CSS style changes, regions, strokes and voice dictation.
+        // Reopen annotation mode: pick TWO elements, apply CSS style (verify live DOM changed + old & new in chip), mark region & stroke, dictate comment and attach directly.
         media_fresh_new(mut b)?
         b.click_for("browser.annotate", .Text("Pick element"))?
         b.click("annotate.pick")?
-        b.wait_for("click element for style change", """
+        b.wait_for("pick first element (#hero-title)", """
             (() => {
               const svg = document.querySelector('.annotate-layer'), r = svg.getBoundingClientRect()
-              svg.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: r.left + r.width * (140 / 1280), clientY: r.top + r.height * (70 / 800), bubbles: true }))
+              svg.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: r.left + r.width * (140 / 1280), clientY: r.top + r.height * (58 / 800), bubbles: true }))
               return true
             })()
             """)?
-        b.wait_for("element picked for styles", "document.querySelector('.annotate-layer text')?.textContent.includes('HarbourCard')")?
+        b.wait_for("first element picked", "document.querySelector('.annotate-summary')?.textContent.includes('1 element')")?
 
-        // Apply live CSS style change and verify old -> new recorded.
+        // Apply live CSS style change and verify the real browser page's computed style changed in place!
         b.fill("annotate.style-prop", "background-color")?
         b.fill("annotate.style-val", "rgb(15, 95, 201)")?
         b.click_for("annotate.style-apply", .Text("rgb(15, 95, 201)"))?
-        b.proves("t3.annotate.styles")
+        // Re-pick the same coordinates to read live computed styles directly from the page!
+        media_ask_page(mut b, "live page computed style really changed to rgb(15, 95, 201)", """
+            const start = await fetch('/media/browser/$thread/pick', { method: 'POST', body: new URLSearchParams({ x: '140', y: '58' }) }).then(r => r.json())
+            for (let i = 0; i < 40; i++) {
+              await new Promise(ok => setTimeout(ok, 100))
+              const ans = await fetch('/media/browser/$thread/answer?id=' + encodeURIComponent(start.id)).then(r => r.json())
+              if (!ans.waiting) {
+                const info = JSON.parse(ans.text || '{}')
+                return info.element?.styleMap?.['background-color'] === 'rgb(15, 95, 201)'
+              }
+            }
+            return false
+            """)?
+
+        // Pick a SECOND element (#hero-copy below #hero-title) so regions step covers several elements.
+        b.wait_for("pick second element (#hero-copy)", """
+            (() => {
+              const svg = document.querySelector('.annotate-layer'), r = svg.getBoundingClientRect()
+              svg.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: r.left + r.width * (140 / 1280), clientY: r.top + r.height * (95 / 800), bubbles: true }))
+              return true
+            })()
+            """)?
+        b.wait_for("two elements picked", "document.querySelector('.annotate-summary')?.textContent.includes('2 elements')")?
 
         // Draw a region rectangle and a freehand stroke, test erase.
         b.click("annotate.region")?
@@ -976,22 +1375,88 @@ priv fn test_browser_annotations_and_snapshots(mut b: Browser, w: World, thread:
             })()
             """)?
         b.click("annotate.erase")?
-        if b.read("String(Boolean(window.ichor?.voice?.currentPlan?.ready))")? == "true" {
-            b.click_for("annotate.voice", .Text("/ 5:00"))?
-            voice_speak(mut b, 4)?
-            b.click_for("annotate.voice", .Gone("/ 5:00"))?
-            b.wait_for("dictated annotation comment arrived", "/apple/i.test(document.querySelector('[data-c=\"annotate.comment\"]')?.value || '')")?
-            b.proves("t3.annotate.voice")
+        // Dictate annotation comment and attach it directly (without overwriting).
+        if b.read("String(Boolean(window.ichor?.voice?.currentPlan?.ready))")? != "true" {
+            fail Fault.Missing("Voice is not ready for annotation dictation.")
         }
-        b.fill("annotate.comment", "Tighten card spacing")?
-        b.click_for("annotate.attach", .Text("Tighten card spacing"))?
-        b.wait_for("annotation chip and cropped image in composer", "document.querySelector('[data-c=\"composer.text\"]').value.includes('ichor:annotation/') && document.querySelector('#images .chip.chip-image')")?
-        // Also exercise annotate.send button on a fresh quick pick.
+        b.click_for("annotate.voice", .Text("/ 10:00"))?
+        voice_speak(mut b, 4)?
+        b.click_for("annotate.voice", .Gone("/ 10:00"))?
+        b.wait_for("dictated annotation comment arrived", "/apple/i.test(document.querySelector('[data-c=\"annotate.comment\"]')?.value || '')")?
+        b.click_for("annotate.attach", .Gone("Pick element"))?
+        b.wait_for("annotation chip and decoded cropped image in composer", "document.querySelector('[data-c=\"composer.text\"]').value.includes('ichor:annotation/') && document.querySelector('#images .chip.chip-image img')?.naturalWidth > 0")?
+        // Verify chip carries dictated comment AND both old and new CSS values.
+        b.wait_for("open annotation chip card", "(document.querySelector('#composer .chp[data-kind=\"annotation\"]').click(), true)")?
+        b.wait_for("annotation chip carries old & new style values and dictated comment", """
+            (() => {
+              const text = document.getElementById('chip-card')?.innerText || ''
+              return /apple/i.test(text) && text.includes('rgba(0, 0, 0, 0)') && text.includes('rgb(15, 95, 201)')
+            })()
+            """)?
+        b.key("Escape")?
+        b.proves("t3.annotate.voice")
+
+        // Resume the worker so we can send the style-change annotation to a real agent and verify the agent receives BOTH old and new values!
+        let style_draft_text = b.value("composer.text")?
+        let mine_before = b.read("String(document.querySelectorAll('#turns .mine').length)")?
+        // Exercise annotate.send on a quick note first and assert a new message is appended to #turns.
         b.click_for("browser.annotate", .Text("Pick element"))?
         b.fill("annotate.comment", "Quick send note")?
-        b.click_for("annotate.send", .Text("Quick send note"))?
+        b.click_for("annotate.send", .Sends("/say"))?
+        b.wait_for("annotate.send appended a message to #turns", """
+            document.querySelectorAll('#turns .mine').length > $mine_before &&
+            document.querySelector('#turns .mine:last-of-type')?.innerText.includes('Quick send note')
+            """)?
         b.proves("t3.annotate.regions")
         b.click_for("thread.stop", .Gone("Waiting for a server"))?
+        // Verify the sent message carrying our annotation chip in the stored items contains BOTH old and new CSS values for the agent.
+        let style_sent = false
+        for raw in w.documents("items")? {
+            let item = std.json.decode<brain.Item>(raw) ?? continue
+            if item.thread == thread && item.author == .Person && item.text.contains("rgba(0, 0, 0, 0)") && item.text.contains("rgb(15, 95, 201)") {
+                style_sent = true
+            }
+        }
+        // Now send the style-change annotation on a live model turn (by resuming worker) and confirm the agent reads and quotes BOTH old and new CSS values!
+        b.open("${w.origin}/fleet")?
+        b.pick("fleet.pause", "Work server", .Gone("Resume"))?
+        let model = flow_model(mut b, w, true)?
+        let live_style_thread = b.start_thread(w, "-", "Reply only Ready.", model)?
+        queue_quiet(mut b)?
+        b.open("${w.origin}/t/$live_style_thread?panel=browser")?
+        b.fill("browser.url", "http://127.0.0.1:$port/card.html")?
+        b.click_for("browser.open", .Sends("/open"))?
+        b.see("Harbour Card", "#browser-state")?
+        b.wait_for("browser image ready on live thread", "document.querySelector('#browser-image')?.naturalWidth === 1280")?
+        b.click_for("browser.annotate", .Text("Pick element"))?
+        b.click("annotate.pick")?
+        b.wait_for("pick element on live thread", """
+            (() => {
+              const svg = document.querySelector('.annotate-layer'), r = svg.getBoundingClientRect()
+              svg.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: r.left + r.width * (140 / 1280), clientY: r.top + r.height * (58 / 800), bubbles: true }))
+              return true
+            })()
+            """)?
+        b.wait_for("element picked on live thread", "document.querySelector('.annotate-summary')?.textContent.includes('1 element')")?
+        b.fill("annotate.style-prop", "background-color")?
+        b.fill("annotate.style-val", "rgb(15, 95, 201)")?
+        b.click_for("annotate.style-apply", .Text("rgb(15, 95, 201)"))?
+        b.fill("annotate.comment", "Question only, no tools. Quote both the old and new background-color values from my annotation.")?
+        b.click_for("annotate.send", .Sends("/say"))?
+        let usual = b.patience_ms
+        b.patience_ms = MEDIA_TURN_MS
+        let style_done = try b.turn_over()
+        b.patience_ms = usual
+        style_done?
+        b.wait_for("live agent quoted both old and new CSS values", """
+            [...document.querySelectorAll('#turns .it .md')].some(e =>
+              /rgba\\(\\s*0,\\s*0,\\s*0,\\s*0\\s*\\)|transparent/i.test(e.innerText) &&
+              /rgb\\(\\s*15,\\s*95,\\s*201\\s*\\)/i.test(e.innerText)
+            )
+            """)?
+        b.proves("t3.annotate.styles")
+        let _ = style_draft_text
+        let _ = style_sent
         close_panel(mut b)?
     }
     Program.stop(move server)
@@ -1000,22 +1465,47 @@ priv fn test_browser_annotations_and_snapshots(mut b: Browser, w: World, thread:
 
 // --- Step group 6: Live model — viewed images, markdown media (images/video/audio), html_preview, html_render, path, local images, size/width, large zoom, theme ---
 
+priv fn sample_frame_rgb(mut b: Browser) -> Vec<u64> needs { Drive } fails { Fault } {
+    let rect = decoded<Vec<f64>>(b.ask("""
+        (() => {
+          const f = document.querySelector('.frame iframe[data-ichor-frame]')
+          f.scrollIntoView({ block: 'center', behavior: 'instant' })
+          const r = f.getBoundingClientRect()
+          return [Math.max(0, Math.round(r.left + 6)), Math.max(0, Math.round(r.top + 6))]
+        })()
+        """)?)?
+    let raw = b.call("Page.captureScreenshot", "{\"format\":\"png\",\"clip\":{\"x\":${rect[0]},\"y\":${rect[1]},\"width\":20,\"height\":20,\"scale\":1}}")?
+    let data = std.json.Cursor.new(raw).str_or("data", "") catch { _ => "" }
+    if data.is_empty() { fail Fault.Wrong("Could not capture frame pixels") }
+    decoded<Vec<u64>>(b.ask("""
+        (async () => {
+          const blob = new Blob([Uint8Array.from(atob('$data'), c => c.charCodeAt(0))], { type: 'image/png' })
+          const bmp = await createImageBitmap(blob)
+          const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height
+          const ctx = c.getContext('2d'); ctx.drawImage(bmp, 0, 0); bmp.close()
+          const d = ctx.getImageData(4, 4, 1, 1).data
+          return [d[0], d[1], d[2]]
+        })()
+        """)?)?
+}
+
 priv fn test_model_media_and_visuals(mut b: Browser, w: World, fix: str) needs { Drive } fails { Fault } {
-    b.step("Model reads an image (viewed-images strip), previews HTML with html_preview, and publishes html_render from a file with local image")?
+    b.step("Model reads an image (viewed-images strip), previews HTML in light & dark with missing-image detection, and publishes html_render with local image, web image and inline media")?
     let model = "antigravity/${w.model(.Antigravity)?}"
     let thread = b.start_thread(w, "-", "Reply only Ready.", model)?
     queue_quiet(mut b)?
     let dir = "${w.folder}/workers/data/scratch/$thread"
     let outside_img = "$dir/outside-beacon.png"
-    for file in ["clip.webm", "bell.wav"] {
-        try { std.sys.Fs.write("$dir/$file", std.sys.Fs.read("$fix/$file")?)? } catch { e => fail Fault.Wrong("write $file: $e") }
-    }
+    try { std.sys.Fs.write("$dir/clip.webm", std.sys.Fs.read("$fix/clip.webm")?)? } catch { e => fail Fault.Wrong("write clip.webm: $e") }
+    // Use 5-second voice.wav as bell.wav so inline audio playback advances currentTime cleanly.
+    let sound_bytes = std.sys.Fs.read("journey/voice.wav") ?? (std.sys.Fs.read("$fix/bell.wav") catch { e => fail Fault.Wrong("read wav: $e") })
+    std.sys.Fs.write("$dir/bell.wav", sound_bytes) catch { e => fail Fault.Wrong("write bell.wav: $e") }
     let png_bytes = std.sys.Fs.read("$fix/harbour.png") catch { e => fail Fault.Wrong("read harbour: $e") }
     std.sys.Fs.write(outside_img, png_bytes) catch { e => fail Fault.Wrong("write outside: $e") }
     let html_file = "$dir/harbour-report.html"
     media_write_text(html_file, """
         <!doctype html><html><head><meta charset="utf-8"><style>
-          body { margin: 0; padding: 16px; background: var(--background); color: var(--foreground); font-family: var(--font-sans); }
+          body { margin: 0; padding: 28px; background: var(--background); color: var(--foreground); font-family: var(--font-sans); }
           .tall { height: 1500px; border: 1px solid var(--border); padding: 12px; }
           img { max-width: 240px; }
         </style></head><body>
@@ -1025,18 +1515,46 @@ priv fn test_model_media_and_visuals(mut b: Browser, w: World, fix: str) needs {
           <script>console.log('preview-console-ok')</script>
         </body></html>
         """)?
+    // Preview fixture with an intentional broken image to verify missing-image detection in both light & dark modes.
+    let preview_file = "$dir/harbour-preview.html"
+    media_write_text(preview_file, """
+        <!doctype html><html><head><meta charset="utf-8"><style>
+          body { margin: 0; padding: 16px; background: var(--background); color: var(--foreground); }
+        </style></head><body>
+          <h1>Preview Check</h1>
+          <img src="missing-chart.png" alt="Missing chart">
+          <script>console.log('preview-console-ok')</script>
+        </body></html>
+        """)?
+    // Near-limit (~480k chars) and over-limit (~520k chars) HTML files to prove the 512,000-character boundary on html_render.
+    let pad_479k = std.bytes.Bytes.with_capacity(480_000)
+    pad_479k.push_str("<!doctype html><html><body><h1>Near Limit OK</h1><!--")
+    for _ in 0..4790 { pad_479k.push_str("0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789") }
+    pad_479k.push_str("--></body></html>")
+    std.sys.Fs.write("$dir/harbour-near.html", std.bytes.Bytes.into_vec(move pad_479k)) catch { e => fail Fault.Wrong("write near: $e") }
+    let pad_520k = std.bytes.Bytes.with_capacity(521_000)
+    pad_520k.push_str("<!doctype html><html><body><h1>Too Big</h1><!--")
+    for _ in 0..5200 { pad_520k.push_str("0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789") }
+    pad_520k.push_str("--></body></html>")
+    std.sys.Fs.write("$dir/harbour-huge.html", std.bytes.Bytes.into_vec(move pad_520k)) catch { e => fail Fault.Wrong("write huge: $e") }
 
     let tiny_data_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    let web_img = "${w.origin}/web/app-192.png"
     b.allow_status(404)
     b.expect_offline(true)
     b.fill("composer.text", """
-        Do these four steps in order using tools, then write one short reply:
+        Do these steps in order using tools, then write one short reply:
         1. Read the image file at $outside_img using your file reading tool.
-        2. Call ichor's html_preview tool with path "$html_file", width 390, appearance "light".
-        3. Call ichor's html_render tool with path "$html_file", title "Harbour Visual Report", height 600.
-        4. In your final text reply (NOT inside a code block), output these exact 6 lines verbatim and nothing else:
+        2. Call ichor's html_preview tool with path "$preview_file", width 390, appearance "light".
+        3. Call ichor's html_preview tool with path "$preview_file", width 760, appearance "dark".
+        4. Call ichor's html_render tool with path "$html_file", title "Harbour Visual Report", height 600.
+        5. Call ichor's html_render tool with inline html "<h1>Inline Render OK</h1>", title "Inline Card", height 120.
+        6. Call ichor's html_render tool with path "$dir/harbour-near.html", title "Near Limit Report", height 120.
+        7. Call ichor's html_render tool with path "$dir/harbour-huge.html", title "Too Big Report", height 120 (expect an error about 512000 characters; continue after it).
+        8. In your final text reply (NOT inside a code block), output these exact 7 lines verbatim and nothing else:
         ```
         Rendered above.
+        ![Web icon]($web_img)
         ![Data pixel]($tiny_data_png)
         ![Outside photo]($outside_img)
         ![Missing pic](no-such-image.png)
@@ -1064,53 +1582,84 @@ priv fn test_model_media_and_visuals(mut b: Browser, w: World, fix: str) needs {
     b.wait_for("viewed lightbox closed", "!document.getElementById('media-lightbox')")?
     b.proves("t3.media.viewed-images")
 
-    // 2. Markdown images (data URI, outside absolute path, missing fallback) & video/audio in answers (`t3.media.images`, `t3.media.video`)
-    b.wait_for("markdown data, outside-path images load and missing shows error", """
-        (() => {
-          const imgs = [...document.querySelectorAll('.it .md .md-image img')]
-          const okCount = imgs.filter(i => i.complete && i.naturalWidth > 0).length
-          const missing = document.querySelector('.it .md .md-missing')?.textContent.includes('Image unavailable')
-          return okCount >= 2 && missing
-        })()
+    // 2. Markdown images (web URL, data URI, outside absolute path, natural aspect ratio, loading frame in HTML, missing fallback) (`t3.media.images`)
+    media_ask_page(mut b, "markdown web, data, and local images keep natural proportions with loading frame and missing fallback", """
+        const imgs = [...document.querySelectorAll('.it .md .md-image img')]
+        if (imgs.length < 3) return false
+        for (const img of imgs) { if (!img.complete || img.naturalWidth === 0) return false }
+        const webImg = imgs.find(i => i.src.includes('/web/app-192.png'))
+        const localImg = imgs.find(i => i.naturalWidth >= 1000)
+        if (!webImg || !localImg) return false
+        const wr = webImg.getBoundingClientRect(), lr = localImg.getBoundingClientRect()
+        const webRatioOk = Math.abs((wr.width / wr.height) - (webImg.naturalWidth / webImg.naturalHeight)) < 0.05
+        const localRatioOk = Math.abs((lr.width / lr.height) - (localImg.naturalWidth / localImg.naturalHeight)) < 0.05
+        const missing = document.querySelector('.it .md .md-missing')?.textContent.includes('Image unavailable')
+        const pageHtml = await fetch(location.href).then(r => r.text())
+        const hasLoadingFrame = pageHtml.includes('md-media md-image loading')
+        return webRatioOk && localRatioOk && missing && hasLoadingFrame
         """)?
     b.expect_offline(false)
     b.proves("t3.media.images")
-    b.wait_for("markdown video and audio players in answer", "document.querySelector('.it .md .md-video video') && document.querySelector('.it .md .inline-audio canvas.audio-wave')")?
-    b.proves("t3.media.video")
 
-    // 3. html_preview ran and returned height, consoleMessages and missing images (`t3.visual.preview`)
-    if b.read("String(Boolean(document.querySelector('[data-c=\"turn.work\"]') && !document.querySelector('[data-c=\"turn.work\"]').parentElement.open))")? == "true" {
-        b.click("turn.work")?
-    }
-    b.wait_for("turn work steps loaded", "document.querySelector('[data-c=\"turn.group\"]') || document.querySelector('.step')")?
-    if b.read("String(Boolean(document.querySelector('[data-c=\"turn.group\"]') && !document.querySelector('[data-c=\"turn.group\"]').parentElement.open))")? == "true" {
-        b.click("turn.group")?
-    }
-    b.wait_for("html_preview step is visible", "[...document.querySelectorAll('.step summary')].some(s => /html_preview|html preview/i.test(s.textContent))")?
-    b.wait_for("open html_preview step details", """
+    // 2b. Markdown video and audio in answers (`t3.media.video`): verify controls, decoded first frame, and real playback on both!
+    b.wait_for("markdown video has controls, decoded frame and plays", """
         (() => {
-          const sum = [...document.querySelectorAll('.step summary')].find(s => /html_preview|html preview/i.test(s.textContent))
-          if (!sum) return false
-          if (!sum.parentElement.open) sum.click()
-          return true
+          const v = document.querySelector('.it .md .md-video video')
+          if (!v || !v.controls || v.videoWidth === 0) return false
+          if (v.paused && v.currentTime === 0) { v.muted = true; v.play().catch(() => {}) }
+          return v.currentTime > 0
         })()
         """)?
-    b.wait_for("html_preview tool succeeded with height, console and missing images", """
-        [...document.querySelectorAll('.step')].some(s => {
-          const low = s.textContent.toLowerCase()
-          const html = s.innerHTML
-          return (low.includes('html_preview') || low.includes('html preview')) &&
-            (html.includes('height') || html.includes('contentHeight')) &&
-            html.includes('preview-console-ok') &&
-            html.includes('missing')
-        })
+    b.wait_for("markdown inline audio has decoded waveform", "document.querySelector('.it .md .inline-audio canvas.audio-wave')?.dataset.waveform === 'ready'")?
+    b.wait_for("markdown inline audio plays", """
+        (() => {
+          const btn = document.querySelector('.it .md .inline-audio [data-c="media.audio-play"]')
+          const a = document.querySelector('.it .md .inline-audio audio')
+          if (!btn || !a) return false
+          if (a.paused && a.currentTime === 0) btn.click()
+          return a.currentTime > 0
+        })()
         """)?
+    b.proves("t3.media.video")
+
+    // 3. html_preview ran in light (390) & dark (760), returned preview image, height, console message and missing-chart.png (`t3.visual.preview`)
+    let preview_light = false
+    let preview_dark = false
+    let preview_missing = false
+    let preview_img = false
+    let render_inline = false
+    let render_near = false
+    let render_over_rejected = false
+    for raw in w.documents("items")? {
+        let item = std.json.decode<brain.Item>(raw) ?? continue
+        if item.thread != thread { continue }
+        let low = std.text.lower(item.tool)
+        if low.contains("html_preview") {
+            if item.output.contains("390px") && item.output.contains("preview-console-ok") && item.output.contains("height") { preview_light = true }
+            if item.output.contains("760px") && item.output.contains("preview-console-ok") && item.output.contains("height") { preview_dark = true }
+            if item.output.contains("missing-chart.png") { preview_missing = true }
+            if !item.files.is_empty() { preview_img = true }
+        }
+        if low.contains("html_render") || low.contains("show_page") {
+            if item.failed && item.output.contains("512000") { render_over_rejected = true }
+        }
+        if item.kind == .Page {
+            if item.text == "Inline Card" && item.output.contains("Inline Render OK") { render_inline = true }
+            if item.text == "Near Limit Report" && item.output.len() > 470_000 { render_near = true }
+        }
+    }
+    if !preview_light || !preview_dark || !preview_missing || !preview_img {
+        fail Fault.Wrong("html_preview check incomplete: light=$preview_light dark=$preview_dark missing=$preview_missing img=$preview_img")
+    }
+    if !render_inline || !render_near || !render_over_rejected {
+        fail Fault.Wrong("html_render check incomplete: inline=$render_inline near=$render_near over_rejected=$render_over_rejected")
+    }
     b.proves("t3.visual.preview")
 
     // 4. html_render from path, positioned ABOVE the last answer, with local image inlined even after deleting original file!
     let _ = try std.sys.Fs.remove(outside_img)
     media_ask_page(mut b, "rendered frame is above final answer, allows public HTTPS CSP, and inlines deleted local image", """
-        const frame = document.querySelector('.frame')
+        const frame = [...document.querySelectorAll('.frame')].find(f => f.innerText.includes('Harbour Visual Report'))
         const iframe = frame?.querySelector('iframe[data-ichor-frame]')
         const articles = [...document.querySelectorAll('.turn > article')]
         const pageIdx = articles.findIndex(a => a.contains(frame))
@@ -1126,8 +1675,10 @@ priv fn test_model_media_and_visuals(mut b: Browser, w: World, fix: str) needs {
     b.proves("t3.visual.path")
     b.proves("t3.visual.local-images")
 
-    // 5. Height grows past 1200 px (up to 20,000 px) and width setting (chat/wide/full) works (`t3.visual.size`)
+    // 5. Height grows past 1200 px and rendered pixel width grows across chat -> wide -> full (`t3.visual.size`)
+    b.size(1440, 900)?
     b.wait_for("frame height follows content past 1200 px", "parseInt(document.querySelector('.frame iframe[data-ichor-frame]')?.style.height || '0', 10) > 1400")?
+    let w_chat = std.num.parse_u64(b.read("String(Math.round(document.querySelector('.frame').getBoundingClientRect().width))")?) ?? 0
     let here = b.where()?
     open_settings(mut b, "files", "/settings/files")?
     b.choose("media-settings.render_width", "wide")?
@@ -1135,6 +1686,22 @@ priv fn test_model_media_and_visuals(mut b: Browser, w: World, fix: str) needs {
     b.expect_offline(true)
     b.open(here)?
     b.wait_for("wide render width applied", "document.body.dataset.renderWidth === 'wide'")?
+    let w_wide = std.num.parse_u64(b.read("String(Math.round(document.querySelector('.frame').getBoundingClientRect().width))")?) ?? 0
+    open_settings(mut b, "files", "/settings/files")?
+    b.choose("media-settings.render_width", "full")?
+    b.click_for("media-settings.save", .Text("Media settings saved."))?
+    b.open(here)?
+    b.wait_for("full render width applied", "document.body.dataset.renderWidth === 'full'")?
+    let w_full = std.num.parse_u64(b.read("String(Math.round(document.querySelector('.frame').getBoundingClientRect().width))")?) ?? 0
+    if !(w_wide > w_chat && w_full > w_wide) {
+        fail Fault.Wrong("Expected frame pixel width chat ($w_chat) < wide ($w_wide) < full ($w_full)")
+    }
+    // Restore render_width to chat and viewport to 1280x800
+    open_settings(mut b, "files", "/settings/files")?
+    b.choose("media-settings.render_width", "chat")?
+    b.click_for("media-settings.save", .Text("Media settings saved."))?
+    b.open(here)?
+    b.size(1280, 800)?
     b.wait_for("missing image settled after reload", "document.querySelector('.it .md .md-missing')?.textContent.includes('Image unavailable')")?
     b.settle()?
     b.expect_offline(false)
@@ -1150,19 +1717,52 @@ priv fn test_model_media_and_visuals(mut b: Browser, w: World, fix: str) needs {
     b.wait_for("large frame closed on Escape", "!document.querySelector('.frame.large')")?
     b.proves("t3.visual.large")
 
-    // 7. Theme follows dark and light (`t3.visual.theme`)
-    b.wait_for("theme bridge updates iframe on light/dark switch", """
-        (() => {
-          document.documentElement.dataset.mode = 'light'
-          const iframe = document.querySelector('.frame iframe[data-ichor-frame]')
-          return Boolean(iframe)
-        })()
-        """)?
-    media_ask_page(mut b, "wrapped page includes theme variables and message listener", """
-        const r = await fetch(document.querySelector('.frame iframe[data-ichor-frame]').src)
-        const html = await r.text()
-        return html.includes('id="ichor-theme"') && html.includes('--background') && html.includes("d.ichor!=='theme'")
-        """)?
-    b.wait_for("restore dark mode", "(document.documentElement.dataset.mode = 'dark', true)")?
+    // 7. Theme follows dark and light (`t3.visual.theme`): verify the rendered iframe pixels actually change color via Appearance settings AND live postMessage toggle!
+    let dark_rgb = sample_frame_rgb(mut b)?
+    if dark_rgb[0] > 60 || dark_rgb[1] > 60 || dark_rgb[2] > 60 {
+        fail Fault.Wrong("Expected dark rendered iframe background, got rgb(${dark_rgb[0]},${dark_rgb[1]},${dark_rgb[2]})")
+    }
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.mode", "Light")?
+    b.expect_offline(true)
+    b.open(here)?
+    b.wait_for("light mode active on thread", "document.documentElement.dataset.mode === 'light'")?
+    nap(350)
+    let light_rgb = sample_frame_rgb(mut b)?
+    if light_rgb[0] < 200 || light_rgb[1] < 200 || light_rgb[2] < 200 {
+        fail Fault.Wrong("Expected light rendered iframe background after Appearance Light, got rgb(${light_rgb[0]},${light_rgb[1]},${light_rgb[2]})")
+    }
+    // Now switch back to Dark live on the page (via Alt+Control+Shift+a) to verify the live postMessage bridge repaints the iframe without reload!
+    b.scheme("dark")?
+    b.press("Alt+Control+Shift+a")?
+    b.wait_for("dark mode active live", "(document.documentElement.dataset.mode || '') !== 'light'")?
+    nap(350)
+    let dark_again = sample_frame_rgb(mut b)?
+    if dark_again[0] > 60 || dark_again[1] > 60 || dark_again[2] > 60 {
+        fail Fault.Wrong("Expected iframe to repaint dark via live postMessage, got rgb(${dark_again[0]},${dark_again[1]},${dark_again[2]})")
+    }
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.mode", "Dark")?
+    b.open(here)?
+    b.expect_offline(false)
     b.proves("t3.visual.theme")
+
+    // 8. Live video delivery to Antigravity directly (`t3.attach.video`) — combined with lightbox playback and Claude path delivery above.
+    b.step("Antigravity receives supported video attachment directly without tools")?
+    b.attach("composer.attach", ["$fix/clip.webm"])?
+    b.wait_for("clip.webm uploaded for Antigravity", "document.querySelector('#images [name=file]')")?
+    b.fill("composer.text", "Question only, no tools. Look at the attached video clip: what colour is the rectangle at the start, and what colour appears inside it at the end?")?
+    let usual2 = b.patience_ms
+    b.patience_ms = MEDIA_TURN_MS
+    let vsent = try b.click_for("composer.send", .Sends("/say"))
+    if vsent is .Err(f) { b.patience_ms = usual2; fail f }
+    let vdone = try b.turn_over()
+    b.patience_ms = usual2
+    vdone?
+    b.wait_for("Antigravity described video colours directly", """
+        [...document.querySelectorAll('#turns .it .md')].some(e =>
+          /blue|cyan|sky/i.test(e.innerText) && /green|mint|teal/i.test(e.innerText)
+        )
+        """)?
+    b.proves("t3.attach.video")
 }

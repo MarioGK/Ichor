@@ -528,7 +528,7 @@ t3.accounts.sign-in-terminal	proven	Sign in through a terminal in the page	Provi
 t3.accounts.sign-out	open	Sign out of a provider	Sign out asks first, says that threads with this login stop, removes the login and keeps history. Antigravity also accepts /logout in chat. Change account does the same and starts a new sign-in.
 t3.annotate.pick-element	proven	Pick an element of the page	Click an element: selector, tag, HTML, styles, React component with file and line, address and picture go into the message as a chip. Desktop tabs only.
 t3.annotate.regions	proven	Mark areas and draw on the page	Several elements, rectangles and pen strokes with a comment and a cropped picture; 'Attach' or 'Send'.
-t3.annotate.styles	proven	Try style changes on the page	Change CSS values of a picked element in place; old and new values go to the agent.
+t3.annotate.styles	open	Try style changes on the page	Change CSS values of a picked element in place; old and new values go to the agent.
 t3.annotate.voice	proven	Speak the annotation	The comment of an annotation can be dictated.
 t3.appearance.broadcast-mode	proven	Hide private data on screen	Broadcast mode masks email addresses, IP addresses, API keys, tokens, passwords and amounts of money on screen for streaming; copied and sent text stays unchanged.
 t3.appearance.chat-width	proven	Width of the conversation	Comfortable (default), Wide or Full for messages and composer on large screens.
@@ -578,19 +578,19 @@ t3.attach.early-upload	proven	Upload starts when attached	A file goes to the mac
 t3.attach.file-cards	proven	Files shown as cards in messages	Up to four files of a message are cards with name, type and size; the rest folds behind 'Show more'.
 t3.attach.folder	native	Add a folder by its path	A dropped or picked folder adds its path; nothing is uploaded and the agent reads it in place. Only when the browser runs on the machine of the thread.
 t3.attach.heic	proven	HEIC photos become JPEG	HEIC and HEIF photos are converted in the browser.
-t3.attach.large-direct	proven	Files up to 2 GiB nearby	On this computer, in the LAN or over Tailscale a file may have up to 2 GiB.
-t3.attach.limits	proven	Limits for attached files	Up to 100 files per message, pictures up to 10 MiB each and 80 MiB together, other files up to 50 MiB. Each refusal names the file and the reason.
+t3.attach.large-direct	open	Files up to 2 GiB nearby	On this computer, in the LAN or over Tailscale a file may have up to 2 GiB.
+t3.attach.limits	open	Limits for attached files	Up to 100 files per message, pictures up to 10 MiB each and 80 MiB together, other files up to 50 MiB. Each refusal names the file and the reason.
 t3.attach.long-paste	proven	A long paste becomes a file	Text of 32 KiB or more, or one that would pass the message limit, becomes a text file with a notice of its size.
 t3.attach.password	proven	Open files with a password	PDF, ZIP, Office and OpenDocument files ask for their password and are unlocked in the browser only.
 t3.attach.paste-inline	proven	Paste long text inline	Ctrl/Cmd+Shift+V keeps a large paste as text in the message.
 t3.attach.pick	proven	Attach files with a button, paste or drop	A menu offers Files, Folder and Secret; files can also be pasted or dropped anywhere in the thread, where 'Drop files to attach' shows.
-t3.attach.picture-types	proven	Unsupported pictures are refused with a reason	GIF, JPEG, PNG and WebP go to the model as pictures; other types say which ones work.
+t3.attach.picture-types	open	Unsupported pictures are refused with a reason	GIF, JPEG, PNG and WebP go to the model as pictures; other types say which ones work.
 t3.attach.preview-kinds	proven	Previews of attached files	Code and JSON with colors, Markdown, HTML, CSV and TSV rendered or raw, audio, video, PDF, ZIP contents, Word, Excel, PowerPoint, OpenDocument, notebooks, ebooks and fonts. Large ones ask 'Load anyway'.
 t3.attach.remove-ask	proven	Ask before a referenced file goes	Removing a picture or file that the text mentions asks first and also removes the mentions.
 t3.attach.resize	proven	Large pictures are made smaller	Pictures are scaled to 2000 px on the long side and compressed until they fit. A setting keeps the original up to 10 MB.
 t3.attach.thumbnails	proven	Picture shelf with preview	Pictures show as thumbnails above the text; a click opens them large, and more than fit are counted.
-t3.attach.video	proven	Videos as attachments	A video attachment shows its first frame and plays in the preview. The agent gets the path; Antigravity gets supported videos directly.
-t3.backup.copy	proven	Copy of the files of an agent	Settings, Backups downloads the files of a server encrypted: attachments and repositories with their history and changes that are not saved in Git. The database has backups of its own.
+t3.attach.video	open	Videos as attachments	A video attachment shows its first frame and plays in the preview. The agent gets the path; Antigravity gets supported videos directly.
+t3.backup.copy	proven	Copy of the files of an agent	Settings, Backups downloads the files of an agent encrypted: attachments and repositories with their history and changes that are not saved in Git. The database has backups of its own.
 t3.backup.import-old	proven	Take over data of an older version	Settings, Backups copies threads, messages, attachments and settings of an older version on request; deleted ones stay away, a second import makes no copies, and the old database stays as it is.
 t3.backup.local-storage-merge	proven	Drafts and layout move to new app	Drafts, layout and theme of an older desktop app are taken over once.
 t3.branches.create	proven	Create a branch	Typing a new name in the list offers to create it and switch to it.
@@ -1079,13 +1079,13 @@ t3.mcp.secrets	proven	Secrets of servers stay hidden	Values marked Secret move t
 t3.mcp.sign-in-in-chat	proven	Sign in from the thread	When a session finds a server that needs a sign-in, a card in the thread offers Sign in, with a dialog for the final address; it can be turned off for that server.
 t3.mcp.test-state	proven	Check a server and show what is wrong	Check again asks each server; rows say needs a sign-in, failed to start in <provider>, unreachable, with the message and a link to the thread that saw it.
 t3.mcp.thread-switches	proven	Switch tools for one thread	A thread can turn a server or skill on or off for itself, over the settings; a list shows name, where it is defined, setting and effect for this thread.
-t3.media.actions	proven	Save or copy a picture or video	Right-click: save, copy the picture, copy path or address, open in the file viewer.
+t3.media.actions	open	Save or copy a picture or video	Right-click: save, copy the picture, copy path or address, open in the file viewer.
 t3.media.add-to-chat	proven	Attach a shown picture to the draft	'Add to chat' attaches a shown picture to the draft.
 t3.media.copy-file	native	Copy a file itself to paste elsewhere	'Copy file' puts the file on the clipboard for the file manager or another app; a remote file is fetched first.
 t3.media.draw	proven	Draw on an image	A picture opens for drawing: freehand (D), arrow (A), text (T), erase (E), colors and Undo. Done adds the marked picture to the message.
 t3.media.images	proven	Images in answers	Images from the web, from data and from paths on the machine show inside the answer in their real proportions, with a loading frame and a text when the file is gone.
 t3.media.large	proven	Open a picture large	A click opens the picture over the page. Arrow keys go through all media of the message, and Escape closes.
-t3.media.video	proven	Videos and sound in answers	![](clip.mp4) plays inside the answer with controls and first frame; sound files get a player.
+t3.media.video	open	Videos and sound in answers	![](clip.mp4) plays inside the answer with controls and first frame; sound files get a player.
 t3.media.viewed-images	proven	Pictures that the agent looked at	Images opened or made by tools show as a row of small pictures below the tool group, also when it is folded.
 t3.media.zoom	proven	Zoom and move a picture	Click, plus and minus, 0, pinch and Ctrl+scroll zoom; dragging moves.
 t3.mention.drag-files	proven	Drag a file from the file tree	A file or folder dragged from the files panel becomes a mention at the drop point.
@@ -1987,7 +1987,7 @@ t3.visual.path	proven	Show a page from a file	html_render takes the path of an H
 t3.visual.preview	proven	Agent checks a page before showing it	html_preview returns a picture, the height, console messages and missing images for a width from 240 to 1600 px, light or dark.
 t3.visual.render	proven	Agent shows an HTML page	html_render puts a page of up to 512,000 characters with title and height into the thread, in a sandbox, above the last answer. It may load public web addresses.
 t3.visual.size	proven	Frame fits its content	The height follows the page up to 20,000 px. Setting for the width: chat, wide or full.
-t3.visual.theme	proven	Pages take the theme	The page gets the colors of the app and follows light and dark.
+t3.visual.theme	open	Pages take the theme	The page gets the colors of the app and follows light and dark.
 t3.voice-settings.cleanup	open	Clean up what was dictated	Off by default: a text model repairs punctuation, numbers and corrected words, with own instructions, own model and a cue such as 'scratch that'. Remove filler words and silence filtering are on by default.
 t3.voice-settings.destination	dropped	Where speech becomes text	Transcribe with: off, this computer, a connected machine, or OpenAI, Grok, OpenRouter or ElevenLabs with a key or sign-in. Asked once, never changes to another by itself.
 t3.voice-settings.dictionary	open	Own words for speech	Up to 100 terms of up to 50 characters with up to 8 aliases each, per device and per project; terms of the project win.
@@ -2129,12 +2129,12 @@ ichor.look.quiet	open	Quiet chat with the god	The chat shows the owner's message
 ichor.send.paste	proven	Paste a screenshot	Ctrl+V pastes a real clipboard picture into the current chat with focus outside the text field.
 ichor.send.batch	proven	Paste mixed files	One paste adds several files, sound and film with previews and removal before sending.
 ichor.send.pending	proven	Send during upload	Send once while files are uploading and the stored message includes all of them exactly once.
-ichor.send.phone	proven	Camera and gallery	One tap on attach opens the picker of the system, which offers the camera on a phone. Holding it opens the menu with photo, video, gallery, folder, secret and capture.
+ichor.send.phone	open	Camera and gallery	One tap on attach opens the picker of the system, which offers the camera on a phone. Holding it opens the menu with photo, video, gallery, folder, secret and capture.
 ichor.send.record	proven	Voice message	One tap records at once, up to 10 minutes. Then Send makes a voice message with its sound and its words, As text writes the words into the field, and a cross throws the recording away. After Stop it can be played before the choice.
 ichor.send.image	proven	See the picture	The God identifies the content of a picture without a tool.
 ichor.send.sound	proven	Understand a recording	The God knows the spoken words from the speech server and the message keeps the original sound.
 ichor.send.video	proven	Understand video	The God describes the change in a video and the words spoken in it.
-ichor.send.quest	proven	Quest attachments	The Leader and Party receive the original files sent to the God.
+ichor.send.quest	open	Quest attachments	The Leader and Party receive the original files sent to the God.
 ichor.grow.recall	proven	A leader remembers	A new quest without the old answer uses a relevant dated delivery lesson in its plan and independently checked result. Measure the memory and the provider’s input.
 ichor.grow.replay	proven	Experience can be checked	Read stored delivery events after restart and recompute the exact level and progress shown on the team page. Check a level event.
 ichor.grow.correct	proven	The owner corrects memory	The owner replaces a wrong note, removes it, and the old values stay out of recall and the leader page after restart.

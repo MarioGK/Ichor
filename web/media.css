@@ -154,6 +154,10 @@ html[data-lightbox] [data-c="thread.end"] { display: none; }
 .browser-annotate textarea { min-height: 44px; flex: 1; }
 .annotate-styles input { min-width: 0; flex: 1; }
 
+@media (max-width: 760px) {
+  .browser [data-c="browser.annotate"], .browser .annotate-layer, .browser #browser-annotate { display: none; }
+}
+
 @media (max-width: 860px) {
   .lb-head { padding: 8px 10px; }
   .lb-nav { width: 34px; height: 34px; font-size: 20px; }

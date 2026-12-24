@@ -13,6 +13,20 @@ pub fn media_chat(mut b: Browser, w: World, fix: str) needs { Drive } fails { Fa
     b.see("item-1.txt", "#images")?
     b.click_for("composer.remove", .Gone("item-1.txt"))?
     b.wait_for("the row of a phone: attach, microphone, model, send", "[...document.querySelectorAll('.composer-foot > *, .composer-foot > .god-controls:not(.god-items) > *')].filter(e => e.checkVisibility() && e.matches('button, .picker')).length <= 4 && document.querySelector('.composer-foot').getBoundingClientRect().height < 60")?
+    // Long-press composer.attach on a phone to open the menu with photo, video, gallery, folder, secret and capture.
+    let attach_pt = decoded<Vec<f64>>(b.ask("(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector('[data-c=\"composer.attach\"]').getBoundingClientRect())")?)?
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":${attach_pt[0]},\"y\":${attach_pt[1]}}]}")?
+    nap(650)
+    let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchEnd\",\"touchPoints\":[]}")?
+    b.wait_for("long-press opened phone attach menu with all six options", """
+        (() => {
+          const menu = document.getElementById('composer-menu')
+          if (!menu?.matches(':popover-open')) return false
+          return ['composer.camera', 'composer.video', 'composer.gallery', 'attach.folder', 'attach.secret', 'attach.capture']
+            .every(c => menu.querySelector('[data-c="' + c + '"]')?.checkVisibility())
+        })()
+        """)?
+    b.key("Escape")?
     b.attach("composer.camera", ["$fix/dock.png"])?
     b.attach("composer.video", ["$fix/clip.webm"])?
     b.attach("composer.gallery", ["$fix/harbour.png"])?
@@ -53,25 +67,56 @@ pub fn media_chat(mut b: Browser, w: World, fix: str) needs { Drive } fails { Fa
     for _ in 0..3 { b.click("composer.remove")? }
     b.wait_for("all removed", "!document.querySelector('#images .chip')")?
     b.proves("ichor.send.batch")
-    b.step("Send while the picture is being prepared and identify its colours without tools")?
-    b.fill("composer.text", "Question only, no Quest or tools. What colours are the inner rectangle and the background in this picture? Name both.")?
+    b.step("Send several files while uploads run and identify picture colours without tools")?
+    b.fill("composer.text", "Question only, no Quest or tools. Look at scene.png (the two-colour rectangle). What colours are the inner rectangle and the background in scene.png? Name both.")?
     let picture = std.sys.Fs.read("$fix/wide-2400.png") catch { e => fail Fault.Wrong("read picture: $e") }
-    b.wait_for("send exactly once while the progress ring is present", """
+    let dock = std.sys.Fs.read("$fix/dock.png") catch { e => fail Fault.Wrong("read dock: $e") }
+    b.wait_for("send once while several uploads show progress rings", """
         (() => {
           const data = new DataTransfer()
-          data.items.add(new File([Uint8Array.from(atob('${std.enc.base64_str(picture, .Standard)}'), c => c.charCodeAt(0))], 'scene.png', {type:'image/png'}))
+          const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0))
+          data.items.add(new File([bytes('${std.enc.base64_str(picture, .Standard)}')], 'scene.png', {type:'image/png'}))
+          data.items.add(new File([bytes('${std.enc.base64_str(dock, .Standard)}')], 'extra.png', {type:'image/png'}))
+          data.items.add(new File(['Berth note'], 'berth.txt', {type:'text/plain'}))
           document.querySelector('#turns').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
-          if (!document.querySelector('#images .upload-ring')) return false
+          if (document.querySelectorAll('#images .upload-ring').length < 2) return false
           document.querySelector('[data-c="composer.send"]').click()
           return document.querySelector('#composer').classList.contains('sending')
         })()
         """)?
-    b.wait_for("one stored message with the picture", "document.querySelectorAll('#turns .mine .sent-picture img').length === 1 && !document.querySelector('#images .chip')")?
+    b.wait_for("one stored message with all three files exactly once", """
+        (() => {
+          const msgs = document.querySelectorAll('#turns .mine')
+          const last = msgs[msgs.length - 1]
+          return msgs.length === 1 && !document.querySelector('#images .chip') &&
+            last?.querySelectorAll('.sent-picture img').length === 2 &&
+            last?.querySelectorAll('.file-card').length === 1 &&
+            last?.innerText.includes('berth.txt')
+        })()
+        """)?
     b.proves("ichor.send.pending")
     queue_quiet(mut b)?
     b.wait_for("God names both colours", "[...document.querySelectorAll('#turns .it .md')].some(e => /green|mint|teal|turquoise/i.test(e.innerText) && /blue|azure/i.test(e.innerText))")?
     b.wait_for("no tool read the picture", "!document.querySelector('#turns .turn:last-child .step, #turns .quest-card')")?
     b.proves("ichor.send.image")
+
+    b.step("Unsupported pictures are refused while GIF, JPEG, PNG and WebP all reach the model as pictures")?
+    b.attach("composer.attach", ["$fix/unsupported.bmp"])?
+    b.see("unsupported.bmp", "#toasts")?
+    b.see("GIF, HEIC, HEIF, JPEG, PNG, or WebP", "#toasts")?
+    b.attach("composer.attach", ["$fix/pic-a.gif", "$fix/pic-b.jpg", "$fix/pic-c.png", "$fix/pic-d.webp"])?
+    b.wait_for("all four supported picture types uploaded", "document.querySelectorAll('#images .chip.chip-image input[name=file]').length === 4")?
+    b.fill("composer.text", "Question only, no Quest or tools. Name the single solid colour of each of the 4 attached images (pic-a, pic-b, pic-c, pic-d).")?
+    b.click_for("composer.send", .Sends("/say"))?
+    queue_quiet(mut b)?
+    b.wait_for("God named all four colours from GIF, JPEG, PNG and WebP", """
+        [...document.querySelectorAll('#turns .it .md')].some(e =>
+          /red/i.test(e.innerText) && /blue/i.test(e.innerText) &&
+          /green/i.test(e.innerText) && /yellow|gold/i.test(e.innerText)
+        )
+        """)?
+    b.wait_for("no tool read the four format pictures", "!document.querySelector('#turns .turn:last-child .step, #turns .quest-card')")?
+    b.proves("t3.attach.picture-types")
     let home = b.where()?
     b.end_feature(.Ok(()))
     b.feature("Attach a recording and a narrated video")
@@ -155,9 +200,9 @@ priv fn media_spoken(mut b: Browser, w: World, fix: str) needs { Drive } fails {
 priv fn media_share_quest(mut b: Browser, w: World, fix: str, model: str) needs { Drive } fails { Fault } {
     b.step("Leader and Party each read the attachment sent to the God")?
     let text = "Harbour tag: amber-keel-7246"
-    std.sys.write_text("$fix/manifest.txt", text) catch { e => fail Fault.Wrong("write manifest: $e") }
-    b.attach("composer.attach", ["$fix/manifest.txt"])?
-    b.fill("composer.text", "Post a Quest in a scratch folder. Use $model for all roles. The Leader should read the attached manifest.txt and quote its tag in the plan. A Party member must read the original manifest.txt and write its exact contents to copy.txt, then compare the two files. Report the tag.")?
+    std.sys.write_text("$fix/manifest.dat", text) catch { e => fail Fault.Wrong("write manifest: $e") }
+    b.attach("composer.attach", ["$fix/manifest.dat"])?
+    b.fill("composer.text", "Post a Quest in a scratch folder without reading manifest.dat yourself and without copying any tag into the Quest title or brief. Use $model for all roles. Tell the Leader it must open the attached manifest.dat itself with its file or shell tool to read the tag, and a Party member must open the original manifest.dat and write its exact contents to copy.txt, then report the tag.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("Quest posted", "document.querySelector('#turns .quest-card')")?
     let until = ticks() + 120_000
@@ -166,7 +211,10 @@ priv fn media_share_quest(mut b: Browser, w: World, fix: str, model: str) needs 
         let mission = ""
         for raw in w.documents("missions")? {
             let m = std.json.decode<brain.Mission>(raw) ?? continue
-            if !m.original.contains("manifest.txt") || m.notes.is_empty() { continue }
+            if !m.original.contains("manifest.dat") || m.notes.is_empty() { continue }
+            if m.goal.contains("amber-keel-7246") || m.original.contains("amber-keel-7246") || m.title.contains("amber-keel-7246") {
+                fail Fault.Wrong("The God copied the secret tag into the Quest text instead of letting the Leader open manifest.dat.")
+            }
             lead = m.thread.clone()
             mission = m.id.clone()
         }
@@ -180,13 +228,13 @@ priv fn media_share_quest(mut b: Browser, w: World, fix: str, model: str) needs 
             let party_saw = false
             for raw in w.documents("items")? {
                 let item = std.json.decode<brain.Item>(raw) ?? continue
-                if item.author != .Model || !"${item.text} ${item.input} ${item.output}".contains("amber-keel-7246") { continue }
+                if item.author != .Model || !item.input.contains("manifest.dat") || !item.output.contains("amber-keel-7246") { continue }
                 if item.thread == lead { leader_saw = true }
-                if party.contains(item.thread) && item.input.contains("manifest.txt") && item.output.contains("amber-keel-7246") { party_saw = true }
+                if party.contains(item.thread) { party_saw = true }
             }
-            if leader_saw && party_saw { b.say("Leader and Party read the manifest in $mission"); b.proves("ichor.send.quest"); return }
+            if leader_saw && party_saw { b.say("Leader and Party both opened manifest.dat in $mission"); b.proves("ichor.send.quest"); return }
         }
         nap(600)
     }
-    fail Fault.Wrong("Could not confirm that both the Leader and Party read the original manifest.")
+    fail Fault.Wrong("Could not confirm that both the Leader and Party opened the original manifest.dat.")
 }

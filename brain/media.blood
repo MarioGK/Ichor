@@ -8,6 +8,10 @@ priv const MEDIA_META_MAX: u64 = 65_536
 
 /// Whether a host name or IP address is on this computer, in the LAN or on Tailscale.
 pub fn media_is_nearby(origin: str, sender_ip: str, host_header: str) -> bool {
+    if !sender_ip.is_empty() && !media_local_ip(sender_ip) { return false }
+    if !host_header.is_empty() && !media_local_host(host_header) {
+        return !sender_ip.is_empty() && media_local_ip(sender_ip)
+    }
     if media_local_host(host_header) || media_local_host(media_host_of(origin)) { return true }
     if !sender_ip.is_empty() && media_local_ip(sender_ip) { return true }
     false
@@ -120,7 +124,7 @@ pub fn media_check_taken(files: Vec<File>, direct: bool) -> str {
 
 /// Attributes placed on `<body>` for client-side media settings and direct upload limit.
 pub fn World.media_body_attrs(w: World, mut attrs: Vec<(str, str)>, q: Req) {
-    if q.direct { attrs.push(("data-direct", "1")) }
+    attrs.push(("data-direct", if q.direct { "1" } else { "0" }))
     let keep = w.pref_first([.Person(q.user.clone()), .Workspace(q.workspace.clone())], "media.keep_original", "0")
     if keep == "1" { attrs.push(("data-keep-original", "1")) }
     let width = w.pref_first([.Person(q.user.clone()), .Workspace(q.workspace.clone())], "media.render_width", "chat")

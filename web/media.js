@@ -46,7 +46,7 @@
   }
 
   function isDirect() {
-    if (document.body?.dataset.direct === '1') return true
+    if (document.body?.dataset.direct) return document.body.dataset.direct === '1'
     const host = location.hostname.toLowerCase()
     return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.local') || host.endsWith('.ts.net') ||
       /^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)
@@ -359,8 +359,16 @@
           if (chip.prepare) {
             const ready = await chip.prepare()
             if (!chip.isConnected || stop.signal.aborted) return
-            if (ready.size > MAX_IMAGE_BYTES) throw Error('Use a picture up to 10 MiB.')
-            if (currentImageBytes(chip) + ready.size > MAX_IMAGE_TOTAL) throw Error('Remove a picture to stay under 80 MiB.')
+            if (ready.size > MAX_IMAGE_BYTES) {
+              const msg = `'${chip.file.name}' is larger than 10 MiB. Images may be up to 10 MiB each.`
+              toast(msg)
+              throw Error(msg)
+            }
+            if (currentImageBytes(chip) + ready.size > MAX_IMAGE_TOTAL) {
+              const msg = `'${chip.file.name}' passes the 80 MiB total limit for images in one message.`
+              toast(msg)
+              throw Error(msg)
+            }
             chip.prepare = null
             if (ready !== chip.file) setFile(chip, ready)
           }
