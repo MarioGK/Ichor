@@ -3,7 +3,7 @@ namespace brain
 
 /// A room sees the public request and the Party's progress, without links to the workspace.
 pub fn World.quest_card(w: World, mut h: http.HtmlBuf, i: Item) needs { std.sys.Clock } {
-    let .Some(m) = w.missions.rows.get_cloned(i.from) else { return }
+    let .Some(m) = w.missions.find(i.from) else { return }
     let room = i.thread == m.room
     if !room && i.thread != m.asked_in { return }
     kit.guild_card(mut h, "i-${i.id}", w.guild_quest(m, 1, room))

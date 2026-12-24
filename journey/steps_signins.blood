@@ -3,7 +3,7 @@ namespace journey
 
 /// Uses installed programs and the journey's existing accounts. Provider authorization
 /// and logout run only in the separate signinapproval part.
-fn signins_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn signins_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Start the empty accounts service for this workspace")?
     b.enter(w)?
     w.start_accounts()?
@@ -24,7 +24,7 @@ fn signins_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     signin_servers(mut b, mut w)?
 }
 
-fn signin_policies(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn signin_policies(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.enter(w)?
     w.start_accounts()?
     b.end_feature(try signin_remote_policy(mut b, mut w))
@@ -34,7 +34,7 @@ fn signin_policies(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     signin_updates(mut b, mut w)?
 }
 
-fn signin_approvals(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn signin_approvals(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.enter(w)?
     w.start_accounts()?
     b.end_feature(try signin_continuation(mut b, mut w, true))
@@ -529,7 +529,7 @@ priv fn signin_history(mut b: Browser, w: World) needs { Drive } fails { Fault }
 
 /// Change the profile for the next answer in an existing God chat. Both accounts
 /// use the same provider home; a third one is deliberately separate.
-fn signin_switch(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn signin_switch(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Start a workspace chat using an existing Claude sign-in")?
     b.enter(w)?
     let model = w.model(.Claude)?

@@ -313,7 +313,7 @@ pub fn World.mark_way(mut w: World, thread: str, way: str) needs { store.Db } {
         let _ = w.threads.edit(thread, { mut x => if x.queue.len() > last { x.queue[last].way = way.clone() } })
         return
     }
-    if w.turns.rows.get_cloned(t.turn) is .Some(turn) { let _ = w.items.edit(turn.prompt, { mut i => i.way = way.clone() }) }
+    if w.turns.find(t.turn) is .Some(turn) { let _ = w.items.edit(turn.prompt, { mut i => i.way = way.clone() }) }
 }
 
 @derive(std.Json)
@@ -486,7 +486,7 @@ priv struct ApiFound { kind: str, name: str, id: str, url: str, text: str }
 /// Fifty results at most: projects, pages of Settings, then threads.
 priv const API_FOUND: u64 = 50
 
-priv fn World.api_search(w: World, q: Req, args: str) -> Result<Told, str> needs { std.sys.Clock } {
+priv fn World.api_search(w: World, q: Req, args: str) -> Result<Told, str> {
     let a = read_args<ApiSearch>(args)?
     let term = plain_text(a.q.trim())
     if term.len() < 2 { return .Err("Write at least two letters to search for.") }
