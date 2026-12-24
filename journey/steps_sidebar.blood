@@ -9,7 +9,7 @@ pub fn sidebar_steps(part: str, mut b: Browser, mut w: World) needs { Drive } fa
     // Three parts with a world of their own, so that they run at the same time.
     let all: Vec<str> = match part {
         "sidebarlive" => ["Titles", "News", "Waking up", "Tools of models", "Rules", "Triage"]
-        "sidebarlook" => ["Details", "The family of a thread", "Overloaded servers", "Where things begin"]
+        "sidebarlook" => ["Details", "Activity", "The family of a thread", "Overloaded servers", "Where things begin"]
         _ => ["The menu of a thread", "Pinning", "Choosing several", "Settling", "Snoozing", "Sections", "Order by hand", "Folders of projects", "Groups", "The archive", "Deleting", "What a row shows", "Quiet threads", "States"]
     }
     for name in all {
@@ -26,7 +26,7 @@ priv fn sidebar_feature(name: str, mut b: Browser, mut w: World) needs { Drive }
     b.size(1280, 800)?
     b.open("${w.origin}/t")?
     match name {
-        "The menu of a thread" => sidebar_menu(mut b, w)?
+        "The menu of a thread" => sidebar_menu(mut b, mut w)?
         "Pinning" => sidebar_pin(mut b, w)?
         "Choosing several" => sidebar_many(mut b, w)?
         "Settling" => sidebar_settle(mut b, w)?
@@ -45,6 +45,7 @@ priv fn sidebar_feature(name: str, mut b: Browser, mut w: World) needs { Drive }
         "Waking up" => living_wake(mut b, mut w)?
         "Tools of models" => outlook_tools(mut b, mut w)?
         "Details" => outlook_details(mut b, mut w)?
+        "Activity" => outlook_activity(mut b, mut w)?
         "The family of a thread" => outlook_family(mut b, mut w)?
         "Rules" => outlook_rules(mut b, mut w)?
         "Overloaded servers" => outlook_pressure(mut b, mut w)?
@@ -111,7 +112,7 @@ pub fn rows_are(mut b: Browser, what: str, within: str, titles: Vec<str>) needs 
 
 priv const PINNED: str = "#side [data-part=pinned]"
 
-priv fn sidebar_menu(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn sidebar_menu(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A right click opens the menu of a row, and the keys work in it")?
     b.right_click("side.thread", "Harbor work 3")?
     b.see("Harbor work 3", ".context-title")?
@@ -135,6 +136,26 @@ priv fn sidebar_menu(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Escape")?
     b.size(1280, 800)?
 
+    b.step("Somebody who may only read sees the menu with everything off")?
+    let at = brain.now()
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_people([brain.User { id: "us_lena", email: "lena@example.com", name: "Lena Moor", since: at }], [("lena-side-journey", brain.Session { id: "", user: "us_lena", until: at + 3_600_000 })], [])?
+    w.start_brain()?
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", "lena@example.com")?
+    b.choose("settings.role", "viewer")?
+    b.click_for("settings.add", .Text("Lena Moor"))?
+    b.cookie(w.origin, "noe_session", "lena-side-journey")?
+    b.open("${w.origin}/t")?
+    b.right_click("side.thread", "Harbor work 3")?
+    b.see("Harbor work 3", ".context-title")?
+    b.wait_for("what changes something is off and says why", "(l => l.length > 4 && l.every(e => (e.disabled || e.getAttribute('aria-disabled') === 'true') && e.title.includes('viewer')))(['thread.pin', 'thread.settle', 'thread.snooze', 'thread.archive', 'thread.rename-here', 'thread.delete'].map(c => document.querySelector('#context-menu [data-c=\"' + c + '\"]')).filter(Boolean))")?
+    b.look("sidebar-menu-viewer")?
+    b.press("Escape")?
+    b.cookie(w.origin, "noe_session", w.cookie)?
+    b.open("${w.origin}/t")?
+    b.proves("t3.threads.sidebar.context-menu")
 }
 
 /// Points at a row and uses one of the buttons that it shows then.
@@ -316,4 +337,39 @@ priv fn sidebar_nap(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     row_button(mut b, "Harbor work 2", "side.settle", .Text("Awake."))?
     from_menu(mut b, "Loose talk 1", "thread.wake", .Text("Awake."))?
     rows_are(mut b, "one is left", "#side [data-part=snoozed]", ["Harbor work 3"])?
+
+    b.step("Own times for snoozing")?
+    b.open("${w.origin}/settings/list")?
+    b.see("In 1 hour", "#snooze-choices")?
+    // Three days ahead, and never a Monday, because that one is called "Next week".
+    let day = b.read("['sunday', 'tuesday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][(new Date().getUTCDay() + 3) % 7]")?
+    let named = "${std.text.upper(day[0..1])}${day[1..day.len()]}"
+    for (kind, value) in [("after", "30"), ("after", "2h"), ("tomorrow", "07:15"), (day.as_str(), "16:00")] {
+        b.choose("snooze.kind", kind)?
+        b.fill("snooze.value", value)?
+        b.click_for("snooze.add", .Sends("/settings/snooze/add"))?
+    }
+    b.see("$named at 16:00", "#snooze-choices")?
+    b.choose("snooze.kind", "today")?
+    b.fill("snooze.value", "25:99")?
+    b.click_for("snooze.add", .Sends("/settings/snooze/add"))?
+    b.gone("25:99", "#snooze-choices")?
+    b.wait_for("the usual hour goes", "([...document.querySelectorAll('#snooze-choices .line')].find(e => e.innerText.includes('In 3 hours')).querySelector('[data-c=\"snooze.drop\"]').click(), true)")?
+    b.gone("In 3 hours", "#snooze-choices")?
+    b.look("sidebar-snooze-choices")?
+    b.right_click("side.thread", "Harbor work 1")?
+    b.click_for("thread.snooze", .Text("Until you wake it"))?
+    b.wait_for("the menu has them, the soonest first", """
+        (() => {
+          const all = [...document.querySelectorAll('[data-c="snooze.at"]')], names = all.map(e => e.querySelector('.grow').textContent)
+          const early = names.indexOf('In 30 minutes'), hour = names.indexOf('In 1 hour'), two = names.indexOf('In 2 hours')
+          return early >= 0 && hour > early && two > hour && !names.includes('In 3 hours') && names.some(n => n.startsWith('Tomorrow')) && names.some(n => n.startsWith('$named'))
+        })()
+        """)?
+    b.pick("snooze.at", "In 30 minutes", .Text("Snoozed until"))?
+    b.open("${w.origin}/settings/list")?
+    b.click_for("snooze.usual", .Gone("$named at 16:00"))?
+    b.see("In 3 hours", "#snooze-choices")?
+    row_button(mut b, "Harbor work 1", "side.settle", .Text("Awake."))?
+    b.proves("t3.threads.snooze.presets")
 }

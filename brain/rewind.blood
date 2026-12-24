@@ -528,4 +528,5 @@ pub fn World.watch_threads(mut w: World) needs { Change } {
         if days > 0 && quiet_since(t) + days * 86_400_000 < at && w.may_settle(t) { quiet.push(id.clone()) }
     })
     for id in quiet { let _ = w.take_step(id, .Settle) }
+    w.settle_pulls()
 }

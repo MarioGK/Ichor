@@ -416,6 +416,7 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     asked_long(mut b, "the title while it has a question", "document.title.startsWith('Needs your input · ')")?
     b.click_for("thread.stop", .Sends("/stop"))?
     b.proves("t3.access.window-title")
+    b.proves("t3.threads.activity.window-title")
 
     b.step("The chat is comfortable, wide or full")?
     b.size(1900, 900)?

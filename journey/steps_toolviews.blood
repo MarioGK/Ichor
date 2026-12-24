@@ -83,5 +83,7 @@ priv fn toolviews_files(mut b: Browser, w: World, model: str) needs { Drive } fa
     b.see("kettle.ts", "#panel")?
     close_panel(mut b)?
     b.proves("t3.tool.file-edit")
+    b.proves("t3.threads.activity.open-diff")
+    b.proves("t3.threads.activity.tool-calls")
     b.proves("t3.tool.rows")
 }

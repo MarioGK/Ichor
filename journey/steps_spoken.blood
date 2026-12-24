@@ -26,6 +26,11 @@ pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     said(mut b, "I look first")?
     said(mut b, "Done")?
     b.wait_for("no step was said", "!window.heard.some(t => t.includes('echo lantern'))")?
+    record(mut b)?
+    spoken_start(mut b, model, "Write one paragraph of about 120 words about a harbor. Then run the shell command echo lantern. After that reply only with the word beacon.")?
+    b.see("beacon", "#turns .it .md")?
+    said(mut b, "Done")?
+    b.wait_for("a long message is cut", "window.heard.some(t => t.endsWith('…') && t.length > 250 && t.length <= 301) && window.heard.every(t => t.length <= 301)")?
     open_settings(mut b, "reading", "/settings/reading")?
     b.choose("reading.announce", "all")?
     record(mut b)?
@@ -37,6 +42,7 @@ pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     said(mut b, "Done")?
     b.proves("t3.a11y.window-title-status")
     b.proves("t3.a11y.announce-open-thread")
+    b.proves("t3.threads.activity.screen-reader")
 
     b.step("Other threads say when they finish, need somebody or fail")?
     record(mut b)?

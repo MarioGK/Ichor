@@ -250,6 +250,27 @@ pub fn keeping_rows(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.click_for("row.reset", .Gone("Back to the usual row"))?
     b.wait_for("the usual row", "!document.querySelector('#side-th_ferry .row-bottom')")?
 
+    b.step("Everything that a row can show")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let rich = old_thread("rich", "Rich row", keeping_project(w, "Harbor")?, 60_000)
+    rich.host = "ho_workers"
+    rich.branch = "noe/rich"
+    rich.model = "haiku"
+    rich.stand.tags = ["slow"]
+    w.write_threads([rich])?
+    let pulls: Vec<brain.PullLink> = [brain.PullLink { id: "pk_rich", workspace: "first", thread: "th_rich", at: brain.PullRef { host: "forge.invalid", repo: "a/b", number: 12 }, title: "Mend the wall", heard: brain.now(), created: brain.now() }]
+    w.write_rows(pulls)?
+    let issues: Vec<brain.IssueLink> = [brain.IssueLink { id: "ik_rich", workspace: "first", thread: "th_rich", key: "ENG-42", title: "The wall leans", created: brain.now() }]
+    w.write_rows(issues)?
+    w.start_brain()?
+    b.open("${w.origin}/settings/list")?
+    let _ = said_to(mut b, "/settings/list/row", "{row: 'projectIcon,projectName|title,spacer,time|environment,branch,agents,pullRequest,issues,tags'}")?
+    b.wait_for("three lines with all of it", "(e => e && e.querySelector('.row-top svg') && e.querySelector('.row-top').innerText.includes('Harbor') && ['Work server', 'noe/rich', 'haiku', '#12', 'ENG-42', 'slow'].every(x => e.querySelector('.row-bottom').innerText.includes(x)) && e.querySelector('.row-time'))(document.querySelector('#side-th_rich'))")?
+    b.look("sidebar-rich-rows")?
+    b.open("${w.origin}/settings/list")?
+    b.click_for("row.reset", .Gone("Back to the usual row"))?
+
     b.step("Tags, and hiding threads by them")?
     from_menu(mut b, "Ferry log", "thread.tags", .Text("Tags of this thread"))?
     b.look("sidebar-tags")?
@@ -444,21 +465,30 @@ pub fn keeping_states(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     w.stop_brain()?
     let at = brain.now()
     let list: Vec<brain.Thread> = []
-    for (id, title) in [("state_1", "State limit"), ("state_2", "State failed"), ("state_3", "State answered"), ("state_4", "State asks")] { list.push(old_thread(id, title, "", 60_000)) }
+    for (id, title) in [("state_1", "State limit"), ("state_2", "State failed"), ("state_3", "State answered"), ("state_4", "State asks"), ("state_5", "State guest"), ("state_6", "State approval"), ("state_7", "State woke"), ("state_8", "State prepares")] { list.push(old_thread(id, title, "", 60_000)) }
     list[0].state = .Queued
     list[0].turn = "tu_state_1"
     list[1].state = .Failed
     list[1].unread = true
     list[2].unread = true
     list[3].state = .Asking
+    list[5].state = .Asking
+    list[6].stand.fresh = true
+    list[6].stand.woke = at
+    list[7].state = .Queued
+    list[7].copy_from = "th_ferry"
     w.write_threads(list)?
     let turns: Vec<brain.Turn> = [brain.Turn { id: "tu_state_1", thread: "th_state_1", queued: at, not_before: at + 7_200_000 }]
     w.write_rows(turns)?
-    let asks: Vec<brain.Ask> = [brain.Ask { id: "as_state", thread: "th_state_4", question: "Which color has the boat?", at }]
+    let asks: Vec<brain.Ask> = [brain.Ask { id: "as_state", thread: "th_state_4", question: "Which color has the boat?", at }
+        brain.Ask { id: "as_approval", thread: "th_state_6", question: "Run a command?", at, request: .Some(wire.Request { id: "re_1", kind: .Command, detail: "git push" }) }
+    ]
     w.write_rows(asks)?
+    let guests: Vec<brain.GuestProposal> = [brain.GuestProposal { id: "gp_state", workspace: "first", thread: "th_state_5", name: "Gus", text: "May I say something?", at }]
+    w.write_rows(guests)?
     w.start_brain()?
     b.open("${w.origin}/p")?
-    let states: [(str, str, str); 5] = [("th_state_1", "Limit reached, goes on", "wait"), ("th_state_2", "Failed", "bad"), ("th_state_3", "New answer", "good"), ("th_state_4", "Needs you", "ask"), ("th_card_a", "Idle", "idle")]
+    let states: [(str, str, str); 9] = [("th_state_5", "Request", "ask"), ("th_state_6", "Needs approval", "ask"), ("th_state_7", "Woke from snooze", "good"), ("th_state_8", "Preparing", "wait"), ("th_state_1", "Limit reached, goes on", "wait"), ("th_state_2", "Failed", "bad"), ("th_state_3", "New answer", "good"), ("th_state_4", "Needs you", "ask"), ("th_card_a", "Idle", "idle")]
     for (thread, word, color) in states {
         b.wait_for("$thread says $word", "(d => d && d.title.startsWith('$word') && d.classList.contains('$color'))(document.querySelector('#side-$thread .dot'))")?
     }
@@ -467,6 +497,12 @@ pub fn keeping_states(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.pick("side.thread", "State answered", .Page("/t/th_state_3"))?
     b.wait_for("both fade after somebody saw them", "['th_state_2', 'th_state_3'].every(id => document.querySelector('#side-' + id + ' .dot').classList.contains('idle'))")?
     b.wait_for("the failure stays as a word", "document.querySelector('#side-th_state_2 .dot').title === 'Failed'")?
+    b.pick("side.thread", "Card B", .Page("/t/th_card_b"))?
+    b.fill("composer.text", "Half a thought")?
+    b.pick("side.thread", "State answered", .Page("/t/th_state_3"))?
+    b.wait_for("a row with a message that was not sent says Draft", "getComputedStyle(document.querySelector('#side-th_card_b[data-draft] .name'), '::after').content.includes('Draft')")?
+    b.pick("side.thread", "Card B", .Page("/t/th_card_b"))?
+    b.fill("composer.text", "")?
 
     b.step("A row says when its server is away")?
     b.open("${w.origin}/fleet")?

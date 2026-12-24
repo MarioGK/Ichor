@@ -139,13 +139,41 @@ pub fn World.links_hear(mut w: World, workspace: str, x: Pull) needs { Change } 
     }
 }
 
-/// A thread is done when all of its pull requests are, unless it still works or somebody switched this off.
-priv fn World.settle_after_pull(mut w: World, thread: str) needs { Change } {
+/// A thread is done when all of its pull requests are, unless it still works or somebody wrote after that. The one that ended
+/// last decides: closed always counts, and merged unless somebody switched this off.
+pub fn World.settle_after_pull(mut w: World, thread: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    if t.settled || t.is_archived() || t.is_pinned() || t.stand.open || t.stand.never || !t.turn.is_empty() || !t.queue.is_empty() || t.state == .Asking { return }
-    if w.pref_first([.Project(t.project.clone()), .Workspace(t.workspace.clone())], "pulls.settle", "on") == "off" { return }
-    if w.links_of(thread).any({ l => l.state == .Open || l.watch.on }) { return }
+    if t.settled || t.is_archived() || t.is_pinned() || t.stand.open || t.stand.never || !t.turn.is_empty() || !t.queue.is_empty() || t.state == .Asking || w.has_guest_request(thread) { return }
+    let links = w.links_of(thread)
+    if links.is_empty() || links.any({ l => l.state == .Open || l.watch.on || l.heard == 0 }) { return }
+    let last: u64 = 0
+    let merged = false
+    for l in links {
+        let at = std.num.max(l.merged, l.closed)
+        if at >= last {
+            last = at
+            merged = l.state == .Merged
+        }
+    }
+    if merged && w.pref_first([.Project(t.project.clone()), .Workspace(t.workspace.clone())], "pulls.settle", "on") == "off" { return }
+    if last < std.num.max(t.created, w.last_word_of(thread)) { return }
     let _ = w.take_step(thread, .Settle)
+}
+
+/// When a person wrote into a thread last, or 0. A forge only knows full seconds, so this does too.
+priv fn World.last_word_of(w: World, thread: str) -> u64 {
+    let ids = w.by_thread.get_cloned(thread) ?? []
+    for i in 0..ids.len() {
+        if w.items.find(ids[ids.len() - 1 - i]) is .Some(x) { if x.author == .Person { return x.at / 1000 * 1000 } }
+    }
+    0
+}
+
+/// A pull request can end while its thread still works, so this looks again once in a minute.
+pub fn World.settle_pulls(mut w: World) needs { Change } {
+    let ended: Set<str> = Set.new()
+    w.pull_links.rows.for_each({ _, l => if !l.gone && l.state != .Open { let _ = ended.insert(l.thread.clone()) } })
+    for id in ended { w.settle_after_pull(id) }
 }
 
 /// Whether a quiet thread stays open because of a pull request: one that is watched always does, and another open one

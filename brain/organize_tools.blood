@@ -1,4 +1,4 @@
-/// Tools of models for the names of threads. `thread_tools.blood` has the ones that pin, snooze, settle and group.
+/// Tools of models for the names of threads, and for what a row of the list on the left shows. `thread_tools.blood` has the ones that pin, snooze, settle and group.
 namespace brain
 
 @derive(std.Json, kit.Args)
@@ -9,13 +9,46 @@ pub struct UpdateThread {
     @kit.Args(about: "True to let a model find a new title instead") pub regenerate_title: bool = false,
 }
 
+@derive(std.Json, kit.Args)
+@kit.Args(tool: "arrange_rows", about: "Chooses what each row in the person's list of threads shows, when they ask for that. Items: title, projectIcon, projectName, environment, branch, terminals, pullRequest, issues, agents, subagents, tags, time, spacer. Write them with commas between them. What you leave out is hidden, and the title always stays. Without any line it only says what is chosen now.")
+pub struct ArrangeRows {
+    @kit.Args(about: "Items above the title") pub top: str = "",
+    @kit.Args(about: "Items in the line of the title, usually title,spacer,time") pub middle: str = "",
+    @kit.Args(about: "Items below the title") pub bottom: str = "",
+    @kit.Args(about: "True for the usual row") pub reset: bool = false,
+}
+
 pub fn World.organize_tools(w: World, by: Caller) -> Vec<str> {
-    [UpdateThread.entry()]
+    let list: Vec<str> = [UpdateThread.entry()]
+    if by.thread.bot.is_empty() { list.push(ArrangeRows.entry()) }
+    list
+}
+
+/// The choice belongs to the person who began this turn, and to nobody else.
+priv fn World.use_rows(mut w: World, by: Caller, a: ArrangeRows) -> Result<str, str> needs { Change } {
+    let .Some(turn) = w.turns.find(by.turn) else { return .Err("The turn ended.") }
+    if !w.personal_tool(turn, by.thread) { return .Err("Only the person who began this turn can change their list.") }
+    let .Some(user) = w.person_of(turn.tool_session) else { return .Err("This person is not signed in any more.") }
+    let me: Whose = .Person(user)
+    let asked = "${a.top},${a.middle},${a.bottom}"
+    if a.reset { w.set_pref(me, "side.row", "") }
+    else if asked != ",," {
+        for x in asked.split(",") {
+            let name = x.trim()
+            if !name.is_empty() && !ROW_ITEMS.any({ i => i.0 == name }) { return .Err("There is no item $name.") }
+        }
+        let plan = row_plan("${a.top.replace(" ", "")}|${a.middle.replace(" ", "")}|${a.bottom.replace(" ", "")}")
+        w.set_pref(me, "side.row", if plan.text() == ROW_USUAL { "" } else { plan.text() })
+    }
+    w.touch("side")
+    let plan = row_plan(w.pref(me, "side.row"))
+    .Ok("The rows show: above ${std.text.join(plan.top, ", ")}; with the title ${std.text.join(plan.middle, ", ")}; below ${std.text.join(plan.bottom, ", ")}.")
 }
 
 pub fn World.organize_tool(mut w: World, by: Caller, name: str, args: str) -> Option<Result<str, str>> needs { Change } {
     match name {
         "update_thread" => .Some(match read_args<UpdateThread>(args) { .Ok(a) => w.use_update(by, a), .Err(e) => .Err(e.clone()) })
+        "arrange_rows" => .Some(match read_args<ArrangeRows>(args) { .Ok(a) => w.use_rows(by, a), .Err(e) => .Err(e.clone()) })
         _ => .None
     }
 }

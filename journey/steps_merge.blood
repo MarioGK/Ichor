@@ -26,6 +26,7 @@ priv fn merge_day(mut b: Browser, mut w: World, fj: ForgeServer) needs { Drive }
     merge_check_steps(mut b, w, fj, g)?
     merge_state_steps(mut b, w, fj, g)?
     merge_stack_steps(mut b, w, fj, g)?
+    settlepull_steps(mut b, mut w, fj)?
 }
 
 // --- Helpers ---
