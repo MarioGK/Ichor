@@ -22,7 +22,7 @@ pub fn World.mcp_owner(w: World, by: Caller) -> Option<str> needs { std.sys.Cloc
     let turn = w.turns.rows.get_cloned(by.turn)?
     if turn.thread != by.thread.id || turn.tool_session.is_empty() || w.plans(by.thread) { return .None }
     let item = w.items.rows.get_cloned(turn.prompt)?
-    if item.author != .Person || w.person_of(turn.tool_session) != .Some(item.from.clone()) || w.rank_in(item.from, by.thread.workspace) != .Some(Rank.Owner) { return .None }
+    if !w.personal_tool(turn, by.thread) || w.rank_in(item.from, by.thread.workspace) != .Some(Rank.Owner) { return .None }
     let .Ok(mode) = w.turn_mode(by.thread, turn.host) else { return .None }
     if mode != .Full || turn.plan { return .None }
     let rights = w.turn_rights(turn, by.thread)

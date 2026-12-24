@@ -25,7 +25,7 @@ pub fn tool_name(entry: str) -> str { (try std.json.Cursor.new(entry).str_or("na
 
 /// Personal preferences belong to the person who actually started this turn. A later participant,
 /// a webhook and an agent finishing work for a parent must never select an account for them.
-priv fn World.personal_tool(w: World, turn: Turn, t: Thread) -> bool needs { std.sys.Clock } {
+pub fn World.personal_tool(w: World, turn: Turn, t: Thread) -> bool needs { std.sys.Clock } {
     let .Some(user) = w.person_of(turn.tool_session) else { return false }
     let .Some(prompt) = w.items.find(turn.prompt) else { return false }
     if prompt.author != .Person || prompt.from != user { return false }
