@@ -2,6 +2,7 @@
 # Runs the brain and Caddy. When /releases/current names another version, it starts that one and goes back if the new one
 # does not answer. A brain that ends by itself is started again.
 set -u
+source /app/release.sh || exit 1
 say() { echo "$(date '+%F %T') $*"; }
 home=/run/noe
 mkdir -p "$home" /dev/shm/noe /data
@@ -56,7 +57,7 @@ runs=''
 refused=''
 while :; do
     kill -0 "$proxy" 2>/dev/null || { say 'Caddy ended'; end; exit 1; }
-    want=$(cat /releases/current 2>/dev/null)
+    want=$(noe_release /releases /data) || want=$runs
     if [ -n "$want" ] && [ "$want" != "$runs" ] && [ "$want" != "$refused" ]; then
         # The copy is made first, so that the pause is only the restart.
         [ -d "$home/$want" ] || { mkdir -p "$home/$want" && cp -R "/releases/$want/noe-brain" "/releases/$want/web" "$home/$want/" && chmod -R a+rX "$home/$want"; }

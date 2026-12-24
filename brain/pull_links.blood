@@ -135,7 +135,7 @@ pub fn World.links_hear(mut w: World, workspace: str, x: Pull) needs { Change } 
 priv fn World.settle_after_pull(mut w: World, thread: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
     if t.settled || t.is_archived() || t.is_pinned() || t.stand.open || t.stand.never || !t.turn.is_empty() || !t.queue.is_empty() || t.state == .Asking { return }
-    if w.pref(.Workspace(t.workspace.clone()), "pulls.settle") == "off" { return }
+    if w.pref_first([.Project(t.project.clone()), .Workspace(t.workspace.clone())], "pulls.settle", "on") == "off" { return }
     if w.links_of(thread).any({ l => l.state == .Open || l.watch.on }) { return }
     let _ = w.take_step(thread, .Settle)
 }
@@ -145,7 +145,7 @@ priv fn World.settle_after_pull(mut w: World, thread: str) needs { Change } {
 pub fn World.pull_keeps_open(w: World, t: Thread) -> bool {
     let links = w.links_of(t.id)
     if links.any({ l => l.watch.on }) { return true }
-    w.pref(.Workspace(t.workspace.clone()), "pulls.keep") == "on" && links.any({ l => l.state == .Open })
+    w.pref_first([.Project(t.project.clone()), .Workspace(t.workspace.clone())], "pulls.keep", "off") == "on" && links.any({ l => l.state == .Open })
 }
 
 /// Whether a thread still works because Noe waits for its checks.

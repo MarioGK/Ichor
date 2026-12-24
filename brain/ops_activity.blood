@@ -16,6 +16,7 @@ priv fn World.background_send(mut w: World, host: str) needs { Change } {
         if !seen.page.starts_with("/t/") { continue }
         let .Some(t) = w.threads.find(seen.page[3..]) else { continue }
         if t.host != host || t.is_archived() || t.settled { continue }
+        if w.pref(.Project(t.project.clone()), "fetch") == "off" { continue }
         if w.projects.find(t.project) is .Some(p) && !p.archived && !repos.contains(p.url) && repos.len() < 8 { repos.push(p.url.clone()) }
     }
     let watching = w.pull_links.rows.values().any({ link => link.watch.works() && (match w.threads.find(link.thread) { .Some(t) => t.host == host && !t.settled && !t.is_archived(), .None => false }) })

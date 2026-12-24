@@ -1,6 +1,6 @@
 namespace brain
 
-priv fn ops_commit(version: str) -> bool {
+pub fn ops_commit(version: str) -> bool {
     if version.len() != 64 { return false }
     for i in 0..version.len() { if std.enc.hex_nibble(version.byte(i)).is_none() { return false } }
     true
@@ -13,7 +13,8 @@ priv struct ReleaseCheck { current: str, available: str = "", notes: str = "", s
 /// are ready. Checking it needs no network request or repository on the brain.
 pub fn ops_release(config: Config) -> http.Response needs { std.sys.Fs } {
     let info = ReleaseCheck { current: config.version.clone() }
-    let version = (std.sys.Fs.read_text("${config.releases}/current") ?? "").trim()
+    let pointer = if ops_track(config).name == "nightly" { "nightly" } else { "current" }
+    let version = (std.sys.Fs.read_text("${config.releases}/$pointer") ?? "").trim()
     if ops_commit(version) {
         info.available = version.clone()
         let lines = (std.sys.Fs.read_text("${config.releases}/$version/notes") ?? "").lines()
@@ -28,6 +29,7 @@ priv fn World.ops_version_state(w: World, host: Host) -> str needs { std.sys.Clo
     if host.version == w.version { return "Up to date" }
     if !ops_commit(host.version) || !ops_commit(w.version) { return "Local build · no automatic release" }
     if w.runs_on(host.id) { return "Waiting for ${w.turns_on(host.id)} turns to finish" }
+    if w.release_queue.contains(host.id) { return "Waiting for provider and service operations" }
     let asked = w.asked_update.get_cloned(host.id) ?? 0
     if asked == 0 { return "Version differs" }
     if asked + 600_000 > now() { return "Installing · waiting for reconnection" }
@@ -42,6 +44,7 @@ pub fn World.ops_updates(w: World) -> Page needs { std.sys.Clock } {
     settings_tabs(mut h, "Updates")
     kit.card(mut h, "Brain", "The builder prepares each release. The supervisor switches versions automatically and rolls back if startup fails.")
     kit.say(mut h, "ops-wrap", "Running ${w.version}")
+    w.track_card(mut h)
     if !w.policy.mirror.is_empty() { kit.say(mut h, "ops-wrap", "Agent release mirror: ${w.policy.mirror}") }
     if !(jpart(jpart(w.policy.limits, "updates"), "allowNightly").as_bool() ?? true) { kit.say(mut h, "hint", "Stable releases only · ${w.policy.organization}") }
     if w.policy.updates { kit.button(mut h, "updates.check", "Check for updates", "", .Plain, .Here("noe.checkRelease()")) }
@@ -112,8 +115,30 @@ pub fn World.ops_update_request(mut w: World, id: str) -> Reply needs { Change }
         targets.push(server.id.clone())
     }
     for target in targets {
-        w.asked_update.insert(target.clone(), now())
-        let _ = w.order(target, .Update { version: w.version.clone(), mirror: w.policy.mirror.clone() })
+        w.release_queue.insert(target.clone(), now())
     }
+    w.send_queued_updates(now())
     if targets.is_empty() { .Say("No idle agent needs a release update.") } else { .Go("/settings/updates") }
+}
+
+/// Avoid sending Update alongside SetUp: the agent declines to restart
+/// during work. Keep the approved target only for this running release.
+pub fn World.send_queued_updates(mut w: World, at: u64) needs { Change } {
+    for id in w.release_queue.keys() {
+        let since = w.release_queue.get_cloned(id) ?? 0
+        let done = match w.hosts.find(id) { .Some(h) => h.version == w.version, .None => true }
+        if since + 600_000 <= at || done || !w.policy.updates {
+            let _ = w.release_queue.remove(id)
+            w.touch("updates")
+            continue
+        }
+        if !w.online(id) || w.runs_on(id) { continue }
+        let pending = false
+        w.looks.for_each({ _, x => if x.host == id { pending = true } })
+        if pending { continue }
+        let _ = w.release_queue.remove(id)
+        w.asked_update.insert(id.clone(), at)
+        let _ = w.order(id, .Update { version: w.version.clone(), mirror: w.policy.mirror.clone() })
+        w.touch("updates")
+    }
 }

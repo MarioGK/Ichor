@@ -1,0 +1,38 @@
+namespace journey
+
+pub fn ops_scope_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Keep project cleanup, merge, response and writing preferences separate from the workspace")?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "Coast", .Page("/p/pr_"))?
+    let coast = b.where()?
+    b.click_for("project.edit", .Text("Edit project"))?
+    b.click_for("project.overrides", .Text("Default merge method"))?
+    let choices = [("pulls.settle", "off"), ("pulls.keep", "on"), ("pulls.no-credits", "on"), ("fetch", "off"), ("stream", "off"), ("merge", "squash"), ("origin", "off"), ("submodules", "on")]
+    for (name, value) in choices { b.choose("project.$name", value)? }
+    b.fill("project.quiet", "3651")?
+    b.fill("project.keep", "0")?
+    b.fill("project.dictionary", "HarborView\nTerraScale")?
+    b.click_for("project.save", .Text("Days must be between 0 and 3650"))?
+    b.fill("project.quiet", "35")?
+    b.click_for("project.save", .Gone("Edit project"))?
+    b.open(coast)?
+    b.wait_for("the project dictionary reached the composer", "document.querySelector('#composer')?.dataset.dictionary.includes('HarborView')")?
+    b.click_for("project.edit", .Text("Edit project"))?
+    b.click_for("project.overrides", .Text("Default merge method"))?
+    for (name, value) in choices { if b.value("project.$name")? != value { fail Fault.Wrong("The override for $name did not persist") } }
+    if b.value("project.keep")? != "0" || b.value("project.quiet")? != "35" { fail Fault.Wrong("Project time limits were not saved") }
+    b.click_for("project.text-defaults", .Page("/settings/texts?project=pr_"))?
+    b.fill("texts.prefix", "coast")?
+    b.fill("texts.rules.title", "Use a short harbor name.")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    b.open("${w.origin}/settings/texts")?
+    if !b.value("texts.prefix")?.is_empty() || !b.value("texts.rules.title")?.is_empty() { fail Fault.Wrong("A project changed the workspace writing rules") }
+    b.choose("texts.place", "Only Coast")?
+    b.wait_for("the saved project rules", "document.querySelector('[data-c=\"texts.prefix\"]').value==='coast' && document.querySelector('[data-c=\"texts.rules.title\"]').value.includes('harbor')")?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "Inland", .Page("/p/pr_"))?
+    b.click_for("project.edit", .Text("Edit project"))?
+    b.click_for("project.overrides", .Text("Default merge method"))?
+    for (name, _) in choices { if !b.value("project.$name")?.is_empty() { fail Fault.Wrong("$name affected an unrelated project") } }
+    if !b.value("project.keep")?.is_empty() || !b.value("project.quiet")?.is_empty() { fail Fault.Wrong("Retention reached an unrelated project") }
+}

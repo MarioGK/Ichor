@@ -134,10 +134,13 @@ priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("No thread works on these servers, so nothing pauses.", "#updates")?
     b.look("updates")?
     b.click_and_answer("updates.all", false, .Any)?
-    if !b.asked.any({ question => question.contains("Skipped: updater unavailable") && question.contains("fx") && question.contains("nothing pauses") }) { fail Fault.Wrong("The update preview did not account for each machine") }
+    if !b.asked.any({ question => question.contains("Skipped: updater unavailable") && question.contains("fx") && question.contains("nothing pauses") && question.contains("reloads last") }) { fail Fault.Wrong("The update preview did not account for each machine") }
     b.see("0.0.19", "#updates")?
     b.click_and_answer("updates.all", true, .Text("At work"))?
     provider_wait(mut b, "fx to leave the list", "![...document.querySelectorAll('#updates .update-row')].some(r => r.innerText.includes('fx'))", 90)?
+    let fx = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/fx") ?? ""
+    if !fx.starts_with("${w.folder}/workers/data/tools/fx/") || fx.contains("/0.0.19/") { fail Fault.Wrong("The update did not switch the worker's executable") }
+    b.see("0.80.9", "#updates")?
     b.pick("updates.look", "Look", .Page("/pi"))?
     b.open("${w.origin}/settings/providers/updates")?
     b.click_for("updates.back", .Page("/settings/providers"))?
@@ -161,5 +164,8 @@ priv fn cli_alone(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.click_for("providers.auto", .Sends("/auto"))?
     b.wait_for("the switch of the worker is on", "document.querySelector('[data-c=\"providers.auto\"][aria-label$=\"Work server\"]')?.getAttribute('aria-checked') === 'true'")?
     provider_wait(mut b, "the new fx without a click", "(v => v && v !== '0.0.19')(${provider_row("Work server", "fx")}?.querySelector('.provider-version')?.textContent)", 150)?
+    let path = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/fx") ?? ""
+    if !path.starts_with("${w.folder}/workers/data/tools/fx/") || path.contains("/0.0.19/") { fail Fault.Wrong("The automatic update did not change the worker's executable") }
     b.proves("t3.providers.auto-update")
+    b.proves("t3.update.provider-auto")
 }

@@ -97,6 +97,7 @@ pub fn ops_tree_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
         let _ = move_shell(w, home, "git --git-dir=repo.git worktree add -b noe/$id trees/$id main")?
     }
     rows.push(brain.Thread { id: "th_ops_beside", title: "Beside", named: true, host: "ho_workers", created: brain.now(), updated: brain.now(), folder: "th_ops_shared", project: project.clone() })
+    rows.push(brain.Thread { id: "th_ops_base", title: "Local branch", named: true, host: "ho_workers", created: brain.now(), updated: brain.now(), project: project.clone() })
     let _ = move_shell(w, home, "echo local >> trees/th_ops_edits/tide; echo local >> trees/th_ops_ahead/tide; git -C trees/th_ops_ahead commit -am local; git --git-dir=repo.git worktree lock trees/th_ops_locked")?
     w.stop_brain()?
     w.write_threads(rows)?
@@ -106,6 +107,16 @@ pub fn ops_tree_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.open("${w.origin}/settings/storage?host=ho_workers")?
     b.fill("storage.trees", "1")?
     b.click_for("storage.save", .Text("Cleanup rules saved."))?
+    b.step("A project override prevents cleanup even when the server would remove a clean checkout")?
+    b.click_and_answer("storage.now", true, .Text("Project keeps worktrees"))?
+    if !(std.sys.Fs.exists("$home/trees/th_ops_clean/tide") ?? false) { fail Fault.Wrong("The server ignored the project exception") }
+    b.open("${w.origin}/p/$project")?
+    b.click_for("project.edit", .Text("Edit project"))?
+    b.click_for("project.overrides", .Text("Default merge method"))?
+    b.fill("project.keep", "")?
+    b.choose("project.fetch", "")?
+    b.click_for("project.save", .Gone("Edit project"))?
+    b.open("${w.origin}/settings/storage?host=ho_workers")?
     b.step("Remove only the clean checkout and verify project, thread, bytes, kept and failed reasons")?
     b.click_and_answer("storage.now", true, .Text("Inactive worktree, all commits pushed"))?
     for text in ["Coast · Checkout clean", "Local files or edits", "Unpushed commits", "Recently active", "Shared worktree", "1 failed", "Check repository and worktree permissions"] { b.see(text)? }

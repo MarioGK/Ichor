@@ -18,6 +18,7 @@ pub fn World.fleet_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     kit.end(mut h)
     kit.dialog(mut h, "add-host", "Add server")
+    kit.say(mut h, "hint", "The agent connects out to this brain. No inbound worker port is needed. Use HTTPS or a private network. Create a separate token for each machine and remove the server here to revoke it.")
     kit.form(mut h, "host", "/fleet/add", NewHost {}, "Create token")
     h.raw("<div id=\"new-token\"></div>")
     kit.end(mut h)
@@ -175,22 +176,24 @@ pub fn World.update_fleet(mut w: World) needs { Change } {
     if w.version.len() != 64 { return }
     let at = now()
     let behind: Vec<str> = []
+    w.send_queued_updates(at)
     for h in w.hosts.rows.values() {
+        if w.release_queue.contains(h.id) { continue }
         if h.version == w.version || h.version.len() != 64 || !w.online(h.id) { continue }
         if (w.asked_update.get_cloned(h.id) ?? 0) + 600_000 > at { continue }
         behind.push(h.id.clone())
     }
     for id in behind {
-        if w.prepares.contains(id) {
+        if w.prepares.contains(id) && !w.track.switched {
             if (w.asked_prepare.get_cloned(id) ?? 0) + 21_600_000 <= at { w.prepare_release(id, true) }
             continue
         }
         let busy = false
         w.threads.rows.for_each({ _, t => if t.host == id && !t.turn.is_empty() { busy = true } })
         if busy { continue }
-        w.asked_update.insert(id.clone(), at)
-        let _ = w.order(id, .Update { version: w.version.clone(), mirror: w.policy.mirror.clone() })
+        w.release_queue.insert(id.clone(), at)
     }
+    w.send_queued_updates(at)
 }
 
 /// The servers that the deployment names, so that nobody has to add them by hand: one per line, as role, name and token.

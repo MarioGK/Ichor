@@ -39,9 +39,11 @@ priv fn World.storage_start(mut w: World, host: str, manual: bool) needs { Chang
             if t.host != host || t.project.is_empty() || !t.folder.is_empty() || t.branch.is_empty() || !t.bot.is_empty() { continue }
             if !t.settled && !t.is_archived() { continue }
             let .Some(project) = w.projects.find(t.project) else { continue }
+            let keep = std.num.parse_u64(w.pref(.Project(t.project.clone()), "storage.keep")) ?? days
             let last = std.num.max(t.updated, std.num.max(t.stand.settled, t.stand.archived))
             let reason = if shared.contains(t.id) { "Shared worktree" }
-                else if last == 0 || last >= at || at - last < days * 86_400_000 { "Recently active" }
+                else if keep == 0 || keep > 3650 { "Project keeps worktrees" }
+                else if last == 0 || last >= at || at - last < std.num.max(days, keep) * 86_400_000 { "Recently active" }
                 else if !t.turn.is_empty() || !t.queue.is_empty() || t.is_asleep() || !t.task.is_empty() || !t.parent.is_empty() || w.move_holds(t.id) || !w.open_asks(t.id).is_empty() || w.shells_of(t.id).any({ s => !s.ended }) { "In use" }
                 else { "" }
             trees.push(wire.StorageTree { thread: t.id.clone(), url: project.url.clone(), branch: t.branch.clone(), reason, until: at + 60_000 })

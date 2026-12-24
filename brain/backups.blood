@@ -7,6 +7,7 @@ namespace brain
 pub struct Backup {
     pub id: str, pub at: u64, pub count: u64 = 0, pub bytes: u64 = 0,
     pub hashes: Vec<str> = [], pub version: str,
+    pub document_bytes: u64 = 0,
 }
 
 @derive(std.Json)
@@ -205,6 +206,7 @@ priv fn backup_create(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
             let (rows, next) = store.Db.page(name, cursor) catch { _ => fail backup_fault("Could not read $name from TerraScale.") }
             if !rows.is_empty() {
                 c.count += rows.len()
+                for row in rows { c.document_bytes += row.len() }
                 let raw = std.json.encode(BackupPart { collection: name.clone(), rows })
                 let encrypted = backup_write("$dir/${c.hashes.len() + 1}.age", config.age_key, raw)?
                 c.bytes += encrypted.len()
@@ -284,7 +286,7 @@ priv fn Recovery.fill(mut r: Recovery, world: std.sync.Shared<std.sync.Mutex<Wor
         let name = part.collection
         if !names.contains(name) { fail backup_fault("This version of Noe cannot restore one of the collections.") }
         if !r.target.is_empty() {
-            backup_progress(world, "Restoring $name in quarantine · $count documents")
+            backup_progress(world, "Restoring $name in quarantine · step ${i + 1} of ${c.hashes.len() * 2} · $count documents")
             if name != last {
                 let _ = r.call(db, .Post, "/collections", "{\"name\":\"$name\"}")?
                 last = name.clone()
@@ -302,7 +304,7 @@ priv fn Recovery.fill(mut r: Recovery, world: std.sync.Shared<std.sync.Mutex<Wor
         let text = backup_read("$dir/${i + 1}.age", config.age_key, c.hashes[i])?
         let part = std.json.decode<BackupPart>(text) catch { _ => fail backup_fault("Unreadable page.") }
         let name = part.collection
-        backup_progress(world, "Checking restored $name…")
+        backup_progress(world, "Checking restored $name · step ${c.hashes.len() + i + 1} of ${c.hashes.len() * 2}…")
         if name != last && !cursor.is_empty() { fail backup_fault("Extra restored documents in $last.") }
         let more = if cursor.is_empty() { "" } else { ",\"cursor\":${std.json.encode(cursor)}" }
         let page = r.call(db, .Post, "/collections/$name/query", "{\"limit\":500,\"includeTotal\":false$more}")?
@@ -363,7 +365,7 @@ priv fn backup_import(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
     let index = backup_read("$dir/0.age", config.age_key, "")?
     let bad = backup_fault("Invalid or incomplete backup manifest.")
     let c = std.json.decode<Backup>(index) catch { _ => fail bad.clone() }
-    if !backup_id(c.id) || std.json.encode(c) != index || c.hashes.len() + 1 != (std.sys.Fs.list(dir) ?? []).len() { fail bad.clone() }
+    if !backup_id(c.id) || !ops_backup_manifest(c, index) || c.hashes.len() + 1 != (std.sys.Fs.list(dir) ?? []).len() { fail bad.clone() }
     for hash in c.hashes { if hash.len() != 64 { fail bad.clone() } }
     let target = "${config.data}/backups/${c.id}"
     if std.sys.Fs.exists(target) ?? true { fail backup_fault("This backup is already here. The original was kept.") }

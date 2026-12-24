@@ -87,6 +87,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     b.feature("Earlier conversations")
     let history = try ops_history_steps(mut b, w)
     b.end_feature(move history)
+    b.feature("Project overrides")
+    let scope = try ops_scope_steps(mut b, w)
+    b.end_feature(move scope)
     b.feature("Worktree retention")
     let trees = try ops_tree_steps(mut b, mut w)
     b.end_feature(move trees)
@@ -108,7 +111,7 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     b.end_feature(move quotas)
     b.feature("Release reload")
     b.open(w.origin)?
-    ops_reload(mut b, mut w)?
+    ops_reload(mut b, mut w, second_device)?
     b.end_feature(.Ok(()))
     b.feature("Interrupted work")
     let live = try ops_live_steps(mut b, mut w)
@@ -621,7 +624,7 @@ priv fn ops_about(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.settings.about")
 }
 
-priv fn ops_reload(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn ops_reload(mut b: Browser, mut w: World, second: str) needs { Drive, http.HostLookup } fails { Fault } {
     b.step("Setup counts the vault entry after it has been added")?
     open_settings(mut b, "about", "/settings/about")?
     b.click_for("about.welcome", .Text("3 of 6 ready"))?
@@ -631,14 +634,24 @@ priv fn ops_reload(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("side.new", .Text("No project"))?
     b.click_for("new.pick-none", .Text("What should happen?"))?
     b.fill("composer.text", "An unfinished message for later")?
+    let other = Browser.start("${w.folder}/postpone", "${b.shots}/postpone")?
+    defer Browser.stop(move other)
+    other.cookie(w.origin, "noe_session", second)?
+    other.open("${w.origin}/settings/updates")?
+    other.expect_offline(true)
+    other.patience_ms = 60_000
+    let before = other.read("document.body.dataset.noeVersion")?
     b.expect_offline(true)
     w.brain_env = ["NOE_VERSION=journey-restart", "DO_NOT_TRACK=1", "T3CODE_TELEMETRY_TIER=full", "T3CODE_FEATURE_FLAGS=resource_totals"]
     w.restart_brain()?
     let normal = b.patience_ms
     b.patience_ms = 60_000
     defer { b.patience_ms = normal; b.expect_offline(false) }
+    other.see("New version ready. Reloading in")?
+    other.click_for("updates.later", .Text("Reload postponed for 15 minutes."))?
     b.wait_for("version changed without navigating", "document.body?.dataset.noeVersion === 'journey-restart'")?
     b.wait_for("unsent text", "document.querySelector('#composer [name=text]')?.value === 'An unfinished message for later'")?
+    other.wait_for("the other client postponed only its own reload", "document.body.dataset.noeVersion === ${quoted(before)} && !document.querySelector('#release-countdown')")?
     b.expect_offline(false)
     b.proves("old.ops.auto-refresh")
     b.step("Do Not Track locks local collection off even when Full is configured")?
@@ -755,6 +768,12 @@ priv fn ops_backups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if !dry.contains("Dry run:") || !dry.contains("Storage:") || !dry.contains(id) || three != ops_command(w, ["backup", "list"])? { fail Fault.Wrong("Dry run did not preserve all generations") }
     b.open("${w.origin}/settings/storage")?
     b.see("Brain · 3 backups")?
+    b.see("Brain resident memory")?
+    b.see("min per removal based on the last verification")?
+    let stats = std.json.decode<brain.OpsReport>(ops_command(w, ["doctor", "--strict", "--json"], 1)?) catch { _ => fail Fault.Wrong("Cannot read the storage report") }
+    if stats.storage.document_bytes == 0 || stats.storage.reclaimable_bytes == 0 { fail Fault.Wrong("No database or reclaimable size") }
+    b.see("${stats.storage.document_bytes} bytes of JSON")?
+    b.see("${stats.storage.reclaimable_bytes} bytes in older copies")?
     b.click_for("storage.backups", .Page("/settings/backups"))?
     b.wait_for("only older copies may be removed", "document.querySelectorAll('[data-c=\"backup.prune\"]').length === 1 && document.querySelector('[data-c=\"backup.prune\"]').closest('article').dataset.backup === '$id'")?
     b.click_and_answer("backup.prune", false, .Any)?
@@ -769,6 +788,11 @@ priv fn ops_backups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Removed old backup $id")?
     b.gone("Remove old backup")?
     b.proves("t3.storage.doctor")
+    b.open("${w.origin}/settings/storage")?
+    b.see("Brain · 2 backups")?
+    b.see(" · 0 bytes in older copies")?
+    b.see("Last cleanup failure: Kept the old backup.")?
+    b.proves("t3.storage.database-size")
 }
 
 priv fn ops_command(w: World, args: Vec<str>, expected: u8 = 0) -> str needs { Drive } fails { Fault } {

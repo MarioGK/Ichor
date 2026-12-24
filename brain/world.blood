@@ -142,6 +142,8 @@ pub struct World {
     pub asked_update: Map<str, u64> = Map.new(),
     pub prepares: Set<str> = Set.new(),
     pub asked_prepare: Map<str, u64> = Map.new(),
+    pub release_queue: Map<str, u64> = Map.new(),
+    pub track: OpsTrack = OpsTrack {},
     /// What goes on with MCP servers and skills right now. See `connections.blood` and `skills.blood`.
     pub connecting: ConnectionState = ConnectionState {},
     pub fetching: Map<str, SkillFetch> = Map.new(),

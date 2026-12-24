@@ -108,7 +108,7 @@
         if (offset === 1 || offset % 25 === 0) noe.say(progress.textContent)
         if (offset === total) break
       } while (button.isConnected)
-      progress.textContent = `Import complete. ${offset} conversations checked. Existing threads were left unchanged.`
+      progress.textContent = `Import complete. ${offset} ${offset === 1 ? 'conversation' : 'conversations'} checked. Existing threads were left unchanged.`
       noe.say('Conversation import complete.')
     } catch { progress.textContent = `Stopped after ${offset} conversations. Check the worker and retry to continue.` }
     finally { button.disabled = false }

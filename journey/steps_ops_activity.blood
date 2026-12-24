@@ -47,4 +47,10 @@ pub fn ops_activity_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.pick("background.preset", "Balanced", .Sends("/balanced"))?
     b.wait_for("back to the original profile", "$options === 'true,true,false,true,true'")?
     b.proves("t3.service.background-profile")
+    b.step("A project that prefers its local branch starts a new worktree at that commit after the remote moves")?
+    b.open("${w.origin}/t/th_ops_base?panel=terminal")?
+    open_terminal(mut b)?
+    shell_run(mut b, "cat tide")?
+    shell_says(mut b, "water")?
+    if move_shell(w, home, "git -C trees/th_ops_base rev-parse HEAD")? != before || move_shell(w, home, "git --git-dir=repo.git rev-parse refs/remotes/origin/main")? != tip { fail Fault.Wrong("The project did not start from the local base branch") }
 }

@@ -31,7 +31,9 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
 pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: str, project: str, prefill_text: str, prefill_model: str) {
     let group = if thread.is_empty() && w.workspace_of_group(q.asked("group")) == .Some(q.workspace.clone()) { q.asked("group") } else { "" }
     let slot = if !prefill_text.is_empty() { "link" } else if group.is_empty() { project.clone() } else { group.clone() }
+    let scope_id = match w.threads.find(thread) { .Some(t) => t.project.clone(), .None => project.clone() }
     kit.open(mut h, "form", [
+        ("data-dictionary", w.pref(.Project(scope_id), "dictionary")),
         ("class", "composer"), ("data-draft", "draft:$thread:$slot"), ("id", "composer"), ("aria-label", "Message"), ("data-thread", thread.clone()), ("data-post", url.clone()),
     ])
     h.raw("<div id=\"composer-notes\"></div>")
@@ -233,6 +235,7 @@ pub fn World.draw_thread_part(w: World, kind: str, id: str) -> Option<Drawn> nee
         "item" => {
             let h = http.HtmlBuf.new()
             if w.partial.get_view(id) is .Some(p) {
+                if !w.ops_streams(p.thread) { return .None }
                 draw_partial(mut h, id, p.kind, p.text)
                 return .Some(Drawn { topic: "thread:${p.thread}", html: h.finish() })
             }
@@ -366,7 +369,7 @@ pub fn World.draw_turn(w: World, mut h: http.HtmlBuf, thread: str, turn: str) ne
     }
     for key in w.partial.keys() {
         let .Some(p) = w.partial.get_view(key) else { continue }
-        if p.turn == turn { draw_partial(mut h, key, p.kind, p.text) }
+        if p.turn == turn && w.ops_streams(thread) { draw_partial(mut h, key, p.kind, p.text) }
     }
     if w.turns.rows.get_cloned(turn) is .Some(t) {
         if t.state == .Sent || t.state == .Running { 

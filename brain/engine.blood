@@ -263,7 +263,8 @@ pub fn World.place_of(w: World, t: Thread, branch: str) -> wire.Place {
         let local_checkout = w.pref(.Thread(t.id.clone()), "start.mode") == "local"
         let folder_id = if local_checkout { "local" } else { t.id.clone() }
         // Files and changes can be looked at before the first turn gave the thread its branch.
-        return .Project { project: p.id.clone(), thread: folder_id, url: p.url.clone(), base: w.pref_or(.Thread(t.id.clone()), "start.base", p.base), branch: if branch.is_empty() { if local_checkout { w.pref_or(.Thread(t.id.clone()), "start.base", p.base) } else { "noe/${t.id}" } } else { branch.clone() } }
+        let owner = Whose.Project(p.id.clone())
+        return .Project { project: p.id.clone(), thread: folder_id, url: p.url.clone(), base: w.pref_or(.Thread(t.id.clone()), "start.base", p.base), branch: if branch.is_empty() { if local_checkout { w.pref_or(.Thread(t.id.clone()), "start.base", p.base) } else { "noe/${t.id}" } } else { branch.clone() }, local_base: w.pref(owner, "origin") == "off", submodules: w.pref(owner, "submodules") == "on" }
     }
     .Scratch { thread: if t.folder.is_empty() { t.id.clone() } else { t.folder.clone() } }
 }

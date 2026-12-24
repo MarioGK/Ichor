@@ -601,15 +601,21 @@ pub fn Browser.attach(mut b: Browser, control: str, files: Vec<str>, confirm: Op
 }
 
 /// Replaces the text of a field.
-pub fn Browser.fill(mut b: Browser, control: str, text: str) needs { Drive } fails { Fault } {
+pub fn Browser.fill(mut b: Browser, control: str, text: str, forwarded_to: str = "") needs { Drive } fails { Fault } {
     let spot = b.reach(control, "")?
     b.begin(control, "")?
     b.mouse(spot)?
     let _ = b.ask("__journey.focus(${quoted(control)}, true)")?
     if text.is_empty() { b.key("Backspace")? } else { let _ = b.call("Input.insertText", "{\"text\":${quoted(text)}}")? }
     let now = b.field(control)?
-    if now.value != text { fail Fault.Wrong("$control has the value \"${now.value}\" and not \"$text\"") }
-    b.typed_into(control, now.sent)?
+    if !forwarded_to.is_empty() {
+        if !now.value.is_empty() { fail Fault.Wrong("$control kept already sent input") }
+        b.wait_effect(control, .Sends(forwarded_to.clone()))?
+        let _ = b.used.insert(control.clone())
+    } else {
+        if now.value != text { fail Fault.Wrong("$control has the value \"${now.value}\" and not \"$text\"") }
+        b.typed_into(control, now.sent)?
+    }
     b.settle()?
     b.check()?
 }

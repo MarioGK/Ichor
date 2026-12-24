@@ -6,6 +6,7 @@
 #ops-frontend label { display: grid; gap: 5px; margin-block: 12px; }
 #ops-frontend :is(input, select) { min-width: 0; max-width: 100%; }
 #frontend-recovery { position: fixed; z-index: 10000; inset: 12px 12px auto auto; background: Canvas; color: CanvasText; border: 1px solid; padding: 12px; border-radius: 6px; }
+#release-countdown { position: fixed; z-index: 1000; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); background: Canvas; color: CanvasText; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 20px #0002; }
 .ops-license { margin-top: 10px; border-top: 1px solid var(--line); }
 .ops-license summary { cursor: pointer; padding: 12px 0; line-height: 1.5; }
 .ops-license p { white-space: pre-wrap; }
@@ -24,5 +25,6 @@
 .ops-mark { outline: 2px solid var(--sky); outline-offset: 3px; border-radius: 4px; }
 .ops-reset { justify-self: start; align-self: start; }
 .ops-reset[hidden] { display: none; }
+[data-c="project.overrides"] { min-height: 32px; padding-block: 5px; cursor: pointer; }
 .side-member { padding-inline-start: 16px; }
 .side-folder.folded > .side-member { display: none; }

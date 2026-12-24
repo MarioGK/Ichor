@@ -22,11 +22,16 @@ build() {
     [ $bad = 0 ] || return 1
     rm -rf -- "$out" "/releases/$commit"
     mkdir -p "$out" && git show -s --format='%ct%n%s' "$commit" > "$out/notes" || return 1
+    printf '%s\n' noe-docs-v1 > "$out/data-format" || return 1
     mkdir -p "$out" && cp out/noe-brain out/noe-agent "$out/" && cp -R web "$out/web" && cp THIRD_PARTY_NOTICES.md "$out/web/" && mv "$out" "/releases/$commit" || return 1
     echo "$commit" >/releases/current.new && mv /releases/current.new /releases/current
     say "built $commit in $((SECONDS - began)) s"
     # The containers copy what they run, so old releases are only for going back.
-    ls -1dt /releases/*/ | tail -n +6 | grep -E '^/releases/[0-9a-f]{64}(\.new)?/$' | xargs -r rm -rf --
+    local nightly old
+    nightly=$(cat /releases/nightly 2>/dev/null)
+    while read -r old; do
+        [[ $old == "/releases/$nightly/" ]] || rm -rf -- "$old"
+    done < <(ls -1dt /releases/*/ | tail -n +6 | grep -E '^/releases/[0-9a-f]{64}(\.new)?/$')
 }
 
 [ -d "$src/.git" ] || git clone -q --depth 1 --branch main "$repo" "$src" || exit 1

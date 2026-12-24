@@ -14,8 +14,11 @@ pub fn World.outdated(w: World) -> Vec<Outdated> needs { std.sys.Clock } {
     let out: Vec<Outdated> = []
     for h in w.hosts.rows.values() {
         if !w.online(h.id) { continue }
-        if w.version.len() == 64 && h.version.len() == 64 && h.version != w.version {
-            out.push(Outdated { host: h.id.clone(), from: h.version[0..7].clone(), to: w.version[0..7].clone(), can: true, busy: if w.asked_update.contains(h.id) { "Updates when nothing runs there" } else { "" } })
+        if ops_commit(w.version) && ops_commit(h.version) && h.version != w.version {
+            let asked = w.asked_update.get_cloned(h.id) ?? 0
+            let expired = asked > 0 && asked + 600_000 <= now()
+            let busy = if w.release_queue.contains(h.id) { "Waiting for other work" } else if asked > 0 && !expired { "Installing" } else { "" }
+            out.push(Outdated { host: h.id.clone(), from: h.version[0..7].clone(), to: w.version[0..7].clone(), can: true, busy, failed: if expired { "The agent did not reconnect on the new release." } else { "" } })
         }
         if !w.activity_plan(h.id).checks { continue }
         for o in h.offers {
@@ -35,7 +38,7 @@ pub fn updates_mark(all: Vec<Outdated>) -> str {
     let entries: Vec<str> = []
     for x in all {
         let id = match x.provider { .Some(p) => p.name(), .None => "noe" }
-        let key: Vec<str> = [x.host.clone(), id, x.from.clone(), x.to.clone(), x.failed.clone()]
+        let key: Vec<str> = [x.host.clone(), id, x.from.clone(), x.to.clone(), x.failed.clone(), if x.can { "yes" } else { "no" }, if x.busy.is_empty() { "" } else { "busy" }]
         entries.push(std.json.encode(key))
     }
     if entries.is_empty() { return "" }
@@ -101,6 +104,11 @@ pub fn World.draw_updates(w: World) -> http.SafeHtml needs { std.sys.Clock } {
                 lines.push("$host · $name · $result")
             }
             lines.push(w.pause_words(all))
+            for h in w.hosts.rows.values() {
+                if !w.online(h.id) { lines.push("${h.name} · Skipped: offline") }
+                else if !w.activity_plan(h.id).checks { lines.push("${h.name} · Skipped provider checks: disabled") }
+            }
+            lines.push("The app reloads last if a new version is available. You can postpone it.")
             kit.button(mut h, "updates.all", "Update everything", "reload", .Main, .Sure { question: "Update these programs?\n${std.text.join(lines, "\n")}", url: "/settings/providers/updates/all/${updates_mark(all)}" })
         }
         kit.end(mut h)
@@ -149,6 +157,7 @@ pub fn World.updates_act(mut w: World, q: Req) -> Reply needs { Change } {
             let list = w.outdated()
             if q.at(4) != updates_mark(list) { return .Say("The list changed. Review the new updates first.") }
             for x in list { if x.can && x.busy.is_empty() { w.update_one(x) } }
+            w.send_queued_updates(now())
             w.touch("updates")
             .Done
         }
@@ -169,9 +178,7 @@ priv fn World.update_one(mut w: World, x: Outdated) needs { Change } {
         if w.hosts.rows.get_cloned(x.host) is .Some(h) { let _ = w.set_up_provider(h, p, "update") }
         return
     }
-    // The agent itself waits until nothing runs there.
-    w.asked_update.insert(x.host.clone(), now())
-    let _ = w.order(x.host, .Update { version: w.version.clone(), mirror: w.policy.mirror.clone() })
+    w.release_queue.insert(x.host.clone(), now())
 }
 
 // By itself.
@@ -212,6 +219,10 @@ pub fn World.tick_updates(mut w: World) needs { Change } {
                 continue
             }
             if r.at > at || r.tries >= 2 || !idle { continue }
+            let part = setup_part(h.id, o.provider)
+            let busy = false
+            w.looks.for_each({ _, x => if x.part == part { busy = true } })
+            if busy { continue }
             w.set_pref(of, name, "${r.version} ${at + w.release_rest} ${r.tries + 1}")
             let _ = w.set_up_provider(h, o.provider, "update")
         }

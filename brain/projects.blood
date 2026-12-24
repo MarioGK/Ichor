@@ -84,7 +84,9 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     for f in ProjectFields.fields(ProjectFields { name: p.name.clone(), url: p.url.clone(), base: p.base.clone(), setup: p.setup.clone() }) { kit.input(mut h, "project", f) }
     w.mode_field(mut h, "project.mode", .Project(id.clone()), "As in Settings, Threads")
     w.ops_group_field(mut h, .Project(id.clone()), true)
+    menu_field(mut h, "Continue interrupted turns after restart")
     select(mut h, "project.resume", "resume", "Continue interrupted turns after restart", [("", "Use the server setting"), ("on", "Always"), ("off", "Never")], w.pref(.Project(id.clone()), "go-on"))
+    kit.close(mut h, "label")
     menu_field(mut h, "Default workspace")
     select(mut h, "project.workspace-mode", "workspace_mode", "Default workspace", [("", "As in Settings, Threads"), ("worktree", "New worktree"), ("local", "Local checkout")], w.pref(.Project(id.clone()), "project.workspace-mode"))
     kit.close(mut h, "label")
@@ -92,6 +94,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
     w.model_menu(mut h, ModelMenu { control: "project.model", workspace: p.workspace.clone(), chosen: w.pref(.Project(id.clone()), "project.model"), none: "Last used model", missing: true, project: id.clone() })
     kit.close(mut h, "label")
     kit.input(mut h, "project", kit.Field { name: "protected", label: "Protected paths", value: std.text.join(w.protected_paths(id), "\n"), kind: "area", hint: "One in each line, such as .github/workflows/**. Models may not change them, and a branch that does is not published." })
+    w.ops_project_fields(mut h, p)
     kit.form_end(mut h, "project", "Save")
     if !p.archived { kit.button(mut h, "project.archive", "Archive", "", .Danger, .Sure { url: "/p/$id/archive", question: "Archive this project? Its threads stay available." }) }
     kit.end(mut h)
@@ -120,6 +123,7 @@ pub fn World.project_act(mut w: World, q: Req) -> Reply needs { Change } {
         let protected = q.field("protected").replace("\r", "").trim().clone()
         let problem = protected_problem(protected)
         if !problem.is_empty() { return .Wrong { form: "project", message: problem } }
+        if !id.is_empty() && !w.ops_save_project(q, id) { return .Wrong { form: "project", message: "Check project choices. Days must be between 0 and 3650, or blank." } }
         if !id.is_empty() { w.set_pref(.Project(p.id.clone()), PROTECTED_PREF, protected) }
         p.name = f.name.clone()
         p.url = f.url.clone()

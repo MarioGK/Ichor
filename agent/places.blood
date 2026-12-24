@@ -23,7 +23,7 @@ pub struct Folder {
 /// The folder of a place. A new worktree starts from the newest state of its base.
 pub fn folder_of(setup: Setup, place: wire.Place) -> Folder needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     match place {
-        .Project { project: _, thread, url, base, branch } => project_folder(setup, thread, url, base, branch)?
+        .Project { thread, url, base, branch, local_base, submodules, .. } => project_folder(setup, thread, url, base, branch, local_base, submodules)?
         .Bot { bot, branch } => bot_folder(setup, bot, branch)?
         .Scratch { thread } => {
             check_id(thread)?
@@ -62,7 +62,7 @@ pub fn hold(setup: Setup, name: str) -> std.os.Fd needs { std.sys.Fs } fails { R
     fd
 }
 
-priv fn project_folder(setup: Setup, thread: str, url: str, base: str, branch: str) -> Folder needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+priv fn project_folder(setup: Setup, thread: str, url: str, base: str, branch: str, local_base: bool, submodules: bool) -> Folder needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     check_id(thread)?
     check_branch(branch)?
     if !base.is_empty() { check_branch(base)? }
@@ -79,6 +79,7 @@ priv fn project_folder(setup: Setup, thread: str, url: str, base: str, branch: s
         if has(repo) { fetch(setup, repo)? } else { clone(setup, url, home, repo)? }
         make_folder("$home/trees")?
         let start = base_of(setup, repo, base)
+        if local_base && !base.is_empty() && git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/heads/$base"]) { start = "refs/heads/$base" }
         // A folder that somebody deleted by hand must not block its branch.
         let _ = git(setup, repo, ["worktree", "prune"])?
         if unpark(setup, repo, path, thread, branch)? {
@@ -90,6 +91,7 @@ priv fn project_folder(setup: Setup, thread: str, url: str, base: str, branch: s
             let pushed = "origin/$branch"
             let from = if git_ok(setup, repo, ["show-ref", "--verify", "--quiet", "refs/remotes/$pushed"]) { pushed } else { start }
             let _ = git(setup, repo, ["worktree", "add", "--no-track", "-b", branch.clone(), path.clone(), from])?
+            if submodules && has("$path/.gitmodules") { let _ = git(setup, path, ["submodule", "update", "--init", "--recursive", "--checkout"])? }
         }
     }
     Folder { path, base: base_of(setup, repo, base), branch: branch.clone(), lock: key }

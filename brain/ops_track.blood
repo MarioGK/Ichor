@@ -1,0 +1,58 @@
+/// The supervisor can expose a second, prebuilt feed. Only its immutable
+/// release directory supplies versions, compatibility stamps and programs.
+namespace brain
+
+pub struct OpsTrack {
+    pub name: str = "stable", pub other: str = "", pub version: str = "",
+    pub problem: str = "", pub switched: bool = false,
+}
+
+pub fn ops_track(config: Config) -> OpsTrack needs { std.sys.Fs } {
+    let saved = (std.sys.Fs.read_text("${config.data}/release-track") ?? "").trim().split(" ")
+    let nightly = saved[0] == "nightly"
+    let track = OpsTrack { name: if nightly { "nightly" } else { "stable" }, switched: saved.get_cloned(1) == .Some(config.version.clone()) }
+    if !nightly && !(std.sys.Fs.exists("${config.releases}/nightly") ?? false) { return track }
+    track.other = if nightly { "stable" } else { "nightly" }
+    let pointer = if nightly { "current" } else { "nightly" }
+    let next = (std.sys.Fs.read_text("${config.releases}/$pointer") ?? "").trim()
+    if !ops_commit(next) || !(std.sys.Fs.exists("${config.releases}/$next/noe-brain") ?? false) || !(std.sys.Fs.exists("${config.releases}/$next/noe-agent") ?? false) || !(std.sys.Fs.exists("${config.releases}/$next/web") ?? false) {
+        track.problem = "The other track has no complete release."
+    } else if (std.sys.Fs.read_text("${config.releases}/$next/data-format") ?? "").trim() != "noe-docs-v1" {
+        track.problem = "Cannot switch: the other release does not declare the same database format."
+    } else { track.version = next.clone() }
+    track
+}
+
+pub fn World.track_card(w: World, mut h: http.HtmlBuf) {
+    let t = w.track
+    kit.say(mut h, "hint", "Release track: ${t.name}")
+    if !w.policy.updates || t.other.is_empty() { return }
+    if t.other == "nightly" && !(jpart(jpart(w.policy.limits, "updates"), "allowNightly").as_bool() ?? true) { return }
+    if !t.problem.is_empty() { kit.say(mut h, "notice", t.problem); return }
+    kit.button(mut h, "updates.track", "Switch to ${t.other}", "", .Plain, .Sure {
+        question: "Switch the brain and connected release agents to ${t.other} (${t.version})? The app will reconnect. Busy machines wait for idle. Review offline machines under Agents.",
+        url: "/settings/updates/track/${t.other}/${t.version}",
+    })
+}
+
+pub fn ops_switch_track(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, q: Req) -> Reply needs { Change, std.sys.Fs } {
+    let t = ops_track(config)
+    let reply: Reply = .Missing
+    world.with_mutex { mut w =>
+        w.track = t.clone()
+        if !w.policy.updates || (q.at(3) == "nightly" && !(jpart(jpart(w.policy.limits, "updates"), "allowNightly").as_bool() ?? true)) {
+            reply = .Say("This track is disabled by policy.")
+        } else if t.other != q.at(3) || t.version != q.at(4) || !ops_commit(t.version) {
+            reply = .Say(if !t.problem.is_empty() { t.problem.clone() } else { "The release changed. Review the new version before switching." })
+        } else if !w.stored || !w.backups.job.is_empty() {
+            reply = .Say("Wait for the database journal and backups before switching.")
+        } else {
+            let before = w.audit_before(q)
+            if (try std.sys.Fs.write_atomic("${config.data}/release-track", "${t.other} ${t.version}")).is_ok() {
+                reply = .Say("Release track saved. Waiting for the supervisor.")
+            } else { reply = .Say("The supervisor's track could not be changed.") }
+            w.audit_after(q, before, reply)
+        }
+    }
+    reply
+}

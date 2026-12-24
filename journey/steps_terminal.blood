@@ -585,7 +585,8 @@ priv fn phone_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.pick("terminal.key", "Ctrl", .Any)?
     b.write("c")?
     b.wait_for("the shell again", "!document.querySelector('.terms .console').dataset.busy")?
-    b.fill("terminal.text", "echo from-the-phone")?
+    // The phone field forwards input immediately, then clears itself.
+    b.fill("terminal.text", "echo from-the-phone", "/hands")?
     b.press("Enter")?
     shell_says(mut b, "from-the-phone")?
     // The text of the screen is text of the page, so a long touch selects it.

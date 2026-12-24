@@ -509,7 +509,7 @@ t3.attach.resize	open	Large pictures are made smaller	Pictures are scaled to 200
 t3.attach.thumbnails	open	Picture shelf with preview	Pictures show as thumbnails above the text; a click opens them large, and more than fit are counted.
 t3.attach.video	open	Videos as attachments	A video attachment shows its first frame and plays in the preview. The agent gets the path; Antigravity gets supported videos directly.
 t3.backup.copy	proven	Copy of all data	By hand: stop the server and copy ~/.t3/userdata. No whole export exists.
-t3.backup.import-old	open	Take over data of an older version	At the first start threads, messages, attachments and settings of the older version are copied, with progress in a toast; the old database stays.
+t3.backup.import-old	proven	Take over data of an older version	At the first start threads, messages, attachments and settings of the older version are copied, with progress in a toast; the old database stays.
 t3.backup.local-storage-merge	proven	Drafts and layout move to new app	Drafts, layout and theme of an older desktop app are taken over once.
 t3.branches.create	open	Create a branch	Typing a new name in the list offers to create it and switch to it.
 t3.branches.moved-notice	open	Notice when the branch changed	When the branch of a thread changed outside, a notice says from which to which.
@@ -870,7 +870,7 @@ t3.history.recall	open	Recall sent prompts with the arrow keys	ArrowUp in an emp
 t3.history.recall-mentions	open	Recalled prompts keep their mentions	Thread and machine chips come back with the text.
 t3.install.add-to-path	native	Put the command on the path	About, t3 command installs, removes or adds the command to PATH.
 t3.install.mobile-qr	proven	Links to the mobile app	Store links with QR codes on About and on the Welcome page.
-t3.install.one-line	open	Install with one command	curl -fsSL .../install.sh | sh or PowerShell; channel or version by variable; also npx, Homebrew, winget, Scoop, deb, AppImage, AUR, Nix.
+t3.install.one-line	proven	Install with one command	curl -fsSL .../install.sh | sh or PowerShell; channel or version by variable; also npx, Homebrew, winget, Scoop, deb, AppImage, AUR, Nix.
 t3.issue-trackers.azure-items	open	Azure DevOps work items	Read, create, edit, comment, labels, assignees, linked pull requests; reactions on comments only, no templates.
 t3.issue-trackers.forgejo-issues	open	Forgejo and Gitea issues	All features, templates included.
 t3.issue-trackers.gitcafe-issues	open	GitCafe issues, read only	List, search and read; nothing can be changed.
@@ -1474,7 +1474,7 @@ t3.service.single-owner	proven	One server per data folder	A second server for th
 t3.service.status	proven	State and log of the service	t3 service status says installed, running, version and log path and names the problem and its fix: linger-disabled, user-manager-unavailable, service-stopped, restart-pending.
 t3.service.uninstall	proven	Remove everything	t3 uninstall removes service, launcher and downloads, keeps the data; t3 service uninstall only the service.
 t3.settings.about	proven	About page	Version, organization that manages the app, update, command line, mobile app with QR code, welcome page, privacy policy and licenses in one place.
-t3.settings.base-directory	open	Folder where new projects begin	Add project starts in this folder (default home), and clones go there; option for github.com/owner/repo folders like ghq.
+t3.settings.base-directory	proven	Folder where new projects begin	Add project starts in this folder (default home), and clones go there; option for github.com/owner/repo folders like ghq.
 t3.settings.client-sync	proven	Favorites and models follow the person	Favorite and hidden models and their order are kept on the server and shared by all clients.
 t3.settings.confirm-archive	proven	Ask before archiving	Switch, default off: a second click on the inline button is needed.
 t3.settings.confirm-delete	proven	Ask before deleting a thread	Switch, default on: asks before the thread and its history go.
@@ -1492,7 +1492,7 @@ t3.settings.scope-project	open	Override settings for one project	With a project 
 t3.settings.search	proven	Search in settings	A field finds settings by title, section and hidden words in English and the own language, ranks the title first, jumps to the row and marks it. The palette finds single settings too.
 t3.settings.sections	proven	Settings pages with groups	General, Appearance, Chat, Diffs, Keybindings, Voice, SnapShots; Agents; Code; Connections; Maintenance, Labs, About, Archive in a sidebar, each with its own address and anchors for single settings. Old addresses lead to the new place.
 t3.settings.settings-file	proven	Settings in one JSON file	Server settings are a JSON file that can be edited by hand; changes apply live, only values other than defaults are written, unknown keys survive a downgrade, an unreadable file is named and does not reset everything.
-t3.settings.usage-direction	open	Show usage as used or left	Show usage consumed, default off: bars and percent of limits show what is used instead of what is left.
+t3.settings.usage-direction	proven	Show usage as used or left	Show usage consumed, default off: bars and percent of limits show what is used instead of what is left.
 t3.settings.working-section	proven	Section for working threads	Switch, default on: running threads are gathered in a Working section of the list.
 t3.skill.expand	open	Insert the text of a skill with :	':name' puts the instructions of a local skill, without its YAML header, into the draft for editing. An unreadable or cut file changes nothing and says so.
 t3.skill.invoke	open	Call a skill with $	$ lists the skills of provider, project and person with scope and description. A pick inserts a chip with a card that shows the description and 'View instructions'.
@@ -1865,13 +1865,13 @@ t3.turn.streaming-mode	open	Choose when text appears	Setting Response streaming:
 t3.turn.summary	open	Duration and tokens of a turn	A completed turn shows how long it worked; tokens and cost are in the details.
 t3.turn.working	open	See that the agent works	A line shows 'Working for 1m 5s' with a running clock and the current step.
 t3.update.check	proven	Check for updates	Button Check for updates with Up to date, version found, or why it could not check.
-t3.update.continue-threads	open	Continue threads after a restart	Default on, per project: after an update, crash or reboot running threads go on by themselves and waiting ones are told that background work stopped. Not those that wait for the person, or are archived, snoozed or settled. After 3 crashes of the same turn it waits.
+t3.update.continue-threads	proven	Continue threads after a restart	Default on, per project: after an update, crash or reboot running threads go on by themselves and waiting ones are told that background work stopped. Not those that wait for the person, or are archived, snoozed or settled. After 3 crashes of the same turn it waits.
 t3.update.database-progress	open	Show a long database upgrade	During an upgrade of the database the window shows step n of m; an update that would take too long is refused with the command to run by hand.
 t3.update.everything	open	Update everything with one button	A button in the sidebar updates outdated providers, machines and the app in one step. Hover previews, a dialog lists what is updated and skipped with the reason and how many threads pause, progress per machine, retry of failed ones, the own app restarts last after a countdown with Later.
 t3.update.notes	proven	Release notes of an update	What's changed for the waiting version with its age and a link to the release.
-t3.update.prepare	open	Download updates ahead	On machines that are always on the update is downloaded before and only applied when asked; not on metered connections.
-t3.update.provider-auto	open	Update provider programs alone	Default off: installs a release that is a day old while no agent works or waits, repeats a failure once after a day. Button Update now or Update all. Knows Homebrew, mise, npm, pnpm, Yarn, Bun, Volta and the own updater.
-t3.update.provider-checks	open	Check provider programs for updates	Default on: looks for newer CLIs and model lists; a notice names providers that are behind; dismissed until something changes.
+t3.update.prepare	proven	Download updates ahead	On machines that are always on the update is downloaded before and only applied when asked; not on metered connections.
+t3.update.provider-auto	proven	Update provider programs alone	Default off: installs a release that is a day old while no agent works or waits, repeats a failure once after a day. Button Update now or Update all. Knows Homebrew, mise, npm, pnpm, Yarn, Bun, Volta and the own updater.
+t3.update.provider-checks	proven	Check provider programs for updates	Default on: looks for newer CLIs and model lists; a notice names providers that are behind; dismissed until something changes.
 t3.update.recovery	proven	Recover when the new version fails	If the app cannot start after an update a window offers Update or Copy details; the background service goes back to the old version.
 t3.update.server	proven	Update one machine now	Update server with stages Downloading and Installing, result and Retry update; the command to copy when it must be done by hand.
 t3.update.track	open	Stable or nightly	Update track switches the app and every connected machine; blocked when the database has changes that the other track does not know; review of machines that stayed behind.

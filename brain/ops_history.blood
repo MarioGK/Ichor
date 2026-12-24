@@ -32,7 +32,7 @@ pub fn World.import_history(mut w: World, q: Req) -> Reply needs { Change } {
     let .Some(a) = w.seen.remove(part) else { return .Data("false") }
     if !a.error.is_empty() { return .Data(std.json.encode(a.error)) }
     if a.text.len() > 1_048_576 { return .Missing }
-    let old = std.json.decode<wire.OlderThread>(a.text) catch { _ => return .Missing }
+    let old = std.json.decode<wire.OlderThread>(a.text) catch { std.json.Bad { .. } => return .Data(std.json.encode("The worker returned an unreadable conversation. Check the source copy and retry.")) }
     if offset >= old.total { return .Data("0") }
     if old.source.is_empty() || old.source.len() > 512 || old.messages.len() > 1000 { return .Missing }
     let key = sha256("history:${q.workspace}:${old.source}")

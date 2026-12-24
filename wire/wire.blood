@@ -51,7 +51,7 @@ pub enum Do {
 @derive(std.Json, std.Eq)
 pub enum Place {
     /// An own worktree of a project.
-    Project { project: str, thread: str, url: str, base: str, branch: str },
+    Project { project: str, thread: str, url: str, base: str, branch: str, local_base: bool = false, submodules: bool = false },
     /// The repository of a bot. `branch` is `main`, or the branch of a fork.
     Bot { bot: str, branch: str },
     /// An empty folder.

@@ -581,7 +581,12 @@
     rec.lang = navigator.language || 'en-US'
     rec.interimResults = false
     rec.onresult = e => {
-      const text = [...e.results].map(r => r[0]?.transcript || '').join(' ').trim()
+      let text = [...e.results].map(r => r[0]?.transcript || '').join(' ').trim()
+      const words = (area.form?.dataset.dictionary || '').split('\n').map(w => w.trim()).filter(Boolean)
+      for (const word of words) {
+        const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, 'giu'), () => word)
+      }
       if (text) {
         const sep = area.value && !/\s$/.test(area.value) ? ' ' : ''
         area.setRangeText(sep + text, area.selectionStart, area.selectionEnd, 'end')

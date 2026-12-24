@@ -148,6 +148,9 @@ pub fn ops_service_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.click_for("service.status", .Text("Update installed."))?
     b.see("Running $target")?
     b.proves("t3.update.server")
+    ops_tracks(mut b, mut w, root, version, target)?
+    b.open(service_page)?
+    b.click_for("service.status", .Text("Running $target"))?
     b.step("Remove only the service, repair it and keep environment settings and agent data through uninstall")?
     b.click_and_answer("service.remove", true, .Text("Service operation accepted: remove"))?
     if (std.sys.Fs.exists(unit) ?? true) || !(std.sys.Fs.exists("$root/service") ?? false) { fail Fault.Wrong("Service removal did not keep the launcher") }
@@ -161,4 +164,63 @@ pub fn ops_service_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     for path in [unit.clone(), "$root/service", "$root/$version", "$root/$target", "$root/token"] { if std.sys.Fs.exists(path) ?? true { fail Fault.Wrong("Uninstall left a program or token behind") } }
     if !(std.sys.Fs.exists("$root/data/lock") ?? false) || (std.sys.Fs.read_text(envfile) ?? "") != line { fail Fault.Wrong("Uninstall removed user data") }
     b.proves("t3.service.uninstall")
+    b.step("Revoke the outbound sandbox connection and reject its former token while keeping the other peers online")?
+    b.open("${w.origin}/settings/servers")?
+    b.click_and_answer("fleet.remove", true, .Gone("Service test"), "Service test")?
+    b.wait_for("other peers still connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
+        provide { http.ClientFetch(LOCAL) } {
+            let req = http.ClientRequest.get("${w.origin}/agent/orders").with_bearer(token) catch { _ => fail Fault.Wrong("Cannot check sandbox removal") }
+            let answer = http.Client.execute(req) catch { _ => fail Fault.Wrong("No answer for the revoked sandbox") }
+            if answer.status.to_u64() != 401 { fail Fault.Wrong("The revoked sandbox could still subscribe to orders") }
+        }
+    }
+    b.proves("old.ops.vpn")
+}
+
+priv fn ops_tracks(mut b: Browser, mut w: World, root: str, nightly: str, stable: str) needs { Drive } fails { Fault } {
+    b.step("Reject a release with an unknown data format and cancel a compatible track switch")?
+    let releases = "${w.folder}/releases"
+    let data = "${w.folder}/brain/data"
+    let page = "${w.origin}/settings/updates"
+    let selector = here("deploy/release.sh")?
+    let _ = move_shell(w, releases, """
+        for v in $stable $nightly; do
+            mkdir -p "$$v"
+            cp --reflink=auto '${here("out/journey/bin/noe-brain")?}' "$$v/noe-brain"
+            cp --reflink=auto '${here("out/journey/bin/noe-agent")?}' "$$v/noe-agent"
+            cp -R '${here("web")?}' "$$v/web"
+            echo noe-docs-v1 > "$$v/data-format"
+        done
+        echo $stable > current
+        echo $nightly > nightly
+        echo incompatible > $nightly/data-format
+        """)?
+    b.open(page)?
+    b.see("Cannot switch: the other release does not declare the same database format.")?
+    b.wait_for("no switch offered", "!document.querySelector('[data-c=\"updates.track\"]')")?
+    let _ = move_shell(w, releases, "echo noe-docs-v1 > '$nightly/data-format'")?
+    b.open(page)?
+    b.click_and_answer("updates.track", false, .Any)?
+    if std.sys.Fs.exists("$data/release-track") ?? true { fail Fault.Wrong("Cancelling selected a track") }
+    b.step("Switch both the brain and the user service, review offline agents and return to stable")?
+    for (name, next) in [("nightly", nightly.clone()), ("stable", stable.clone())] {
+        let _ = move_shell(w, releases, "cp '$next/noe-agent' '$root/$next'; sha256sum < '$root/$next' | cut -d' ' -f1 > '$root/$next.sum'")?
+        b.click_and_answer("updates.track", true, .Text("Release track saved."))?
+        b.open("about:blank")?
+        let chosen = move_shell(w, releases, "bash '$selector' '$releases' '$data'")?
+        if chosen != next { fail Fault.Wrong("The supervisor chose the wrong build") }
+        w.stop_brain()?
+        w.start_brain(chosen)?
+        let end = ticks() + 50_000
+        while (std.sys.Fs.read_text("$root/current") ?? "").trim() != chosen {
+            if ticks() > end { fail Fault.Wrong("The user service did not follow the $name track") }
+            nap(250)
+        }
+        b.open(page)?
+        b.see("Release track: $name")?
+        b.see("Running $chosen")?
+        b.wait_for("the agent matches and the offline one stays behind", "[...document.querySelectorAll('article')].some(e=>e.innerText.includes('Service test') && e.innerText.includes('$chosen · Up to date')) && [...document.querySelectorAll('article')].some(e=>e.innerText.includes('Offline spare') && e.innerText.includes('· Offline'))")?
+    }
+    b.proves("t3.update.track")
 }

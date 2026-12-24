@@ -304,7 +304,7 @@ priv fn stage(args: Vec<str>) -> str needs { Drive } fails { Fault } {
 /// Whether the programs run on the real machines and not here.
 priv fn on_stage() -> bool needs { std.sys.Env } { std.sys.Env.var_non_empty("NOE_STAGE").is_some() }
 
-pub fn World.start_brain(mut w: World) needs { Drive } fails { Fault } {
+pub fn World.start_brain(mut w: World, release: str = "") needs { Drive } fails { Fault } {
     if on_stage() {
         if w.origin.is_empty() { 
             let said = stage(["brain", w.database.clone()])?
@@ -340,7 +340,15 @@ pub fn World.start_brain(mut w: World) needs { Drive } fails { Fault } {
     w.write("accounts.key", w.accounts_key)?
     for line in ["NOE_ACCOUNTS=127.0.0.1:${w.accounts_port}", "NOE_ACCOUNTS_KEY_FILE=${w.folder}/accounts.key", "NOE_POOL_BASE=${w.pool_base}"] { env.push(line.clone()) }
     make_folder("${w.folder}/brain/data")?
-    let brain = Program.start("The brain", here("out/journey/bin/noe-brain")?, [], move env, w.folder, "${w.folder}/brain.log")?
+    let executable = if release.is_empty() { here("out/journey/bin/noe-brain")? } else {
+        if !brain.ops_commit(release) { fail Fault.Wrong("Bad release id") }
+        let path = "${w.folder}/releases/$release"
+        env.retain({ x => !x.starts_with("NOE_WEB=") && !x.starts_with("NOE_VERSION=") })
+        env.push("NOE_VERSION=$release")
+        env.push("NOE_WEB=$path/web")
+        "$path/noe-brain"
+    }
+    let brain = Program.start("The brain", executable, [], move env, w.folder, "${w.folder}/brain.log")?
     let ready = try brain.wait_for_port(port.to_u16(), READY_MS)
     stop(std.mem.replace(mut w.brain, .Some(move brain)))
     if ready is .Err(f) { fail Fault.Wrong(f.text()) }

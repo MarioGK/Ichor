@@ -135,17 +135,43 @@ noe.checkRelease = async () => {
 if (document.body.dataset.noeVersion) {
   const current = document.body.dataset.noeVersion
   let checking = false
+  let later = 0
+  let pending = null
+  const editing = () => document.querySelector('form:not(#composer) :is(input,textarea,select):focus') || document.querySelector('#updates .update-row .badge')
+  const offerReload = version => {
+    const box = document.createElement('aside')
+    box.id = 'release-countdown'
+    box.className = 'line'
+    const label = document.createElement('span')
+    label.role = 'status'
+    const postpone = document.createElement('button')
+    postpone.className = 'btn'
+    postpone.dataset.c = 'updates.later'
+    postpone.textContent = 'Later'
+    const clear = () => { clearInterval(pending); pending = null; box.remove() }
+    postpone.onclick = () => { later = Date.now() + 15 * 60_000; clear(); noe.say('Reload postponed for 15 minutes.') }
+    let seconds = 8
+    const tick = () => {
+      if (editing() || document.hidden) return clear()
+      if (seconds > 0) { label.textContent = `New version ready. Reloading in ${seconds--} s.`; return }
+      clear()
+      sessionStorage.setItem('noe.reload', version)
+      location.reload()
+    }
+    box.append(label, postpone)
+    document.body.append(box)
+    pending = setInterval(tick, 1000)
+    tick()
+  }
   async function checkBuild() {
-    if (checking || document.hidden) return
+    if (checking || document.hidden || pending || later > Date.now()) return
     checking = true
     try {
       const response = await fetch('/_noe/version', {cache: 'no-store'})
       if (!response.ok) return
       const {version} = await response.json()
       if (!version || version === current || sessionStorage.getItem('noe.reload') === version) return
-      if (document.querySelector('form:not(#composer) :is(input,textarea,select):focus')) return
-      sessionStorage.setItem('noe.reload', version)
-      location.reload()
+      if (!editing()) offerReload(version)
     } catch { /* A restarting brain can be offline briefly. */ }
     finally { checking = false }
   }
@@ -156,6 +182,10 @@ if (document.body.dataset.noeVersion) {
 
 noe.onMain((root, ending) => {
   if (!root.querySelector('.settings-nav')) return
+  const memory = root.querySelector('#brain-memory')
+  if (memory) fetch('/api/diagnostics/memory').then(r => r.json()).then(kib => {
+    memory.textContent = kib > 0 ? `Brain resident memory · ${Math.ceil(kib / 1024)} MiB` : 'Resident memory unavailable on this platform.'
+  }).catch(() => { memory.textContent = 'Could not read resident memory.' })
   if (root.querySelector('[data-storage-busy], [data-archive-busy], [data-service-busy]')) {
     const timer = setTimeout(() => noe.visit(location.pathname + location.search), 900)
     ending.push(() => clearTimeout(timer))
