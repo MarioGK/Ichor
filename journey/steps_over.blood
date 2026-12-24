@@ -104,12 +104,12 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     b.end_feature(.Ok(()))
     b.feature("Agent handoff between linked installations")
     let quay = World.plan("${w.folder}/quay")
-    let result = try over_asked(mut b, w, other, mut quay, model)
+    let result = try over_asked(mut b, w, mut other, mut quay, model)
     if World.close(move quay) is .Some(left) { std.sys.Stdio.eprintln(left) }
     result?
 }
 
-priv fn over_asked(mut b: Browser, w: World, pier: World, mut quay: World, model: str) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
+priv fn over_asked(mut b: Browser, w: World, mut pier: World, mut quay: World, model: str) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
     b.step("Choose one of two linked destinations and cancel the approved move with a message")?
     make_folder(quay.folder)?
     quay.lay_ground()?
@@ -134,17 +134,37 @@ priv fn over_asked(mut b: Browser, w: World, pier: World, mut quay: World, model
     px_reply(mut b, "STAYED")?
     must_be("the original thread", move_id(mut b)?, id)?
     b.gone("Here it can only be read.", "#moving")?
-    b.step("Choose Pier on a new card and resume there with the model's prompt")?
-    move_say(mut b, "Call Ichor ask_to_move without a server, with prompt 'Reply only CHESTNUT'. End your turn with ASKED.")?
+    b.step("Choose Pier and its project on a card, and the other Ichor restarts while the files go over")?
+    let source = b.start_thread(w, "Harbor", "The secret color is teal. No tools. Reply only MAPLE.", model)?
+    px_reply(mut b, "MAPLE")?
+    let from = move_tree(w, "workers", source)?
+    let _ = move_shell(w, from, "head -c 30000000 /dev/urandom > big.bin; git add big.bin; git commit -qm 'A heavy anchor'; printf 'five\\n' >> pier.txt; git add pier.txt; printf 'six\\n' >> pier.txt; printf 'bright\\n' >> lamp.txt; printf 'new\\n' > new.txt; mkdir -p deep; printf 'nest\\n' > deep/nest.txt")?
+    let state = "$MOVE_STATE; sha256sum big.bin"
+    let before = move_shell(w, from, state)?
+    move_say(mut b, "Call Ichor ask_to_move without a server, with prompt 'No tools. Reply only CHESTNUT'. End your turn with ASKED.")?
     b.see("CHESTNUT", "#moving .move-card")?
+    let count = pier.documents("threads")?.len()
     b.pick("move.ichor", "Pier", .Any)?
-    b.click_for("move.save", .Text("This thread went on to Pier"))?
+    b.choose("move.project", "Harbor there")?
+    b.click_for("move.save", .Text("The files go over"))?
+    pier.stop_brain()?
+    b.see("Pier does not answer right now. The move goes on as soon as it does.", "#moving")?
+    pier.start_brain()?
+    b.see("This thread went on to Pier", "#turns .note")?
     let there = b.read("document.querySelector('[data-c=\"over.follow\"]').getAttribute('href').split('/').at(-1)")?
+    if pier.documents("threads")?.len() != count + 1 { fail Fault.Wrong("the repeated move did not leave exactly one new thread on Pier") }
+    move_same("the Git state", over_state(before), over_state(move_shell(w, move_tree(pier, "workers", there)?, state)?))?
+    b.see("Here it can only be read.", "#moving")?
+    let refused = w.command(by_cookie(w.cookie), "/api/message_thread", "{\"thread\":\"$source\",\"text\":\"Reply only WRONG.\"}", "")?
+    if refused.status < 400 { fail Fault.Wrong("the old copy took a message: ${refused.text}") }
+    b.click_for("over.follow", .Page("panel=linked"))?
+    b.see("CHESTNUT", "#linked")?
     b.cookie(pier.origin, "ichor_session", pier.cookie)?
     b.open("${pier.origin}/t/$there")?
     b.see("This thread came from the Ichor", "#turns .note")?
+    b.see("The secret color is teal", "#turns")?
     b.wait_for("the new turn used the approved instructions", "[...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText.trim()==='CHESTNUT' && !document.querySelector('.turn.runs')")?
-    b.proves("t3.links.handoff-agent")
+    for row in ["t3.links.handoff-agent", "t3.card.handoff", "t3.tools.thread-handoff", "t3.worktrees.move-machine"] { b.proves(row) }
 }
 
 /// The branch has the name of the thread, which is another one there, and so is what it follows.

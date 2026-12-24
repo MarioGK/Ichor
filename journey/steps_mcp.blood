@@ -898,7 +898,9 @@ priv fn mcp_found(mut b: Browser, w: World, counter: str, base: str) needs { Dri
     b.fill("composer.text", "")?
     b.open("${w.origin}/settings/skills")?
     b.click_for("mcp.hide", .Gone("Enable"))?
-    b.open("${w.origin}/t/$counter")?
+    // A session knows the commands that were there when its turn began.
+    let fresh = b.start_thread(w, "-", "Reply only LISTED. Do not use tools.", "claude/${w.model(.Claude)?}")?
+    px_reply(mut b, "LISTED")?
     b.fill("composer.text", "/")?
     for command in ["/secret", "/fork", "/clear", "/usage-limits", "/fruit-count", "/compact"] { b.see(command, "#suggest")? }
     b.gone("oranges", "#suggest")?
@@ -917,7 +919,7 @@ priv fn mcp_found(mut b: Browser, w: World, counter: str, base: str) needs { Dri
     b.fill("composer.text", "")?
     b.open("${w.origin}/settings/skills")?
     b.click_for("skills.slash", .Text("Hide skills from the / menu"))?
-    b.open("${w.origin}/t/$counter")?
+    b.open("${w.origin}/t/$fresh")?
     b.fill("composer.text", "/orange")?
     b.see("oranges", "#suggest")?
     b.fill("composer.text", "")?

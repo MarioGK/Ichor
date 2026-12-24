@@ -36,7 +36,7 @@ pub struct OverAsk {
     /// Only ask whether it could come.
     pub only_ask: bool = false,
 }
-/// `step` is `can`, `cannot`, `takes`, `arrives`, `there` or `failed`. `at` is how many bytes have arrived.
+/// `step` is `can`, `cannot`, `takes`, `arrives`, `there`, `failed`, or `gone` after a restart in the middle. `at` is how many bytes have arrived.
 @derive(std.Json)
 pub struct OverSaid { pub id: str = "", pub step: str = "", pub at: u64 = 0, pub error: str = "", pub server: str = "", pub projects: Vec<wire.Pair> = [] }
 @derive(std.Json)
@@ -207,6 +207,12 @@ pub fn World.over_heard(mut w: World, tag: str, said: Result<str, str>) needs { 
         if m.at + OVER_LOST_MS < now() { w.lose_over(id, s.error) }
         return
     }
+    if s.step == "gone" {
+        // It restarted and knows only the thread, not how far the files were. The same move begins again from its pack.
+        w.over.leaves.insert(id.clone(), Leaves { link: l.link.clone() })
+        w.push_move(id)
+        return
+    }
     if s.step == "failed" || s.step == "cannot" { return w.lose_over(id, s.error) }
     if s.at > m.luggage.size || s.at < l.at { return w.lose_over(id, "The other Ichor reported an invalid file position.") }
     l.waiting = s.step == "busy" || s.step == "arrives"
@@ -257,7 +263,7 @@ pub fn World.arrive_over(mut w: World, q: Req, step: str, body: str, level: str)
         }
         "piece" => {
             let p = std.json.decode<OverPiece>(body) catch { std.json.Bad { .. } => return over_no("This piece cannot be read.") }
-            let .Some(c) = w.over.comes.get_cloned(p.id) else { return over_no("Nobody waits for this thread any more. Start the move again.") }
+            let .Some(c) = w.over.comes.get_cloned(p.id) else { return std.json.encode(OverSaid { id: p.id, step: "gone" }) }
             if c.session != q.session { return over_no("Nobody waits for this thread.") }
             c.heard = now()
             // A piece that came twice changes nothing.
@@ -271,7 +277,7 @@ pub fn World.arrive_over(mut w: World, q: Req, step: str, body: str, level: str)
         }
         "state" => {
             let p = std.json.decode<OverPiece>(body) catch { std.json.Bad { .. } => return over_no("This request cannot be read.") }
-            let .Some(c) = w.over.comes.get_cloned(p.id) else { return over_no("Nobody waits for this thread any more. Start the move again.") }
+            let .Some(c) = w.over.comes.get_cloned(p.id) else { return std.json.encode(OverSaid { id: p.id, step: "gone" }) }
             if c.session != q.session { return over_no("Nobody waits for this thread.") }
             std.json.encode(OverSaid { id: p.id, step: if c.piece.is_empty() { c.step.clone() } else { "busy" }, at: c.at, error: c.error, server: w.server_name(c.host) })
         }
@@ -297,6 +303,17 @@ priv fn World.begin_over(mut w: World, q: Req, a: OverAsk) -> OverSaid needs { C
             if w.over.comes.get_view(id) is .Some(c) && c.session == q.session && c.ask.key == a.key {
                 return OverSaid { id: id.clone(), step: c.step.clone(), at: c.at, error: c.error.clone(), server: w.server_name(c.host) }
             }
+        }
+        // This Ichor restarted since. The thread is there already, so the same move goes on in it.
+        let mark = came_mark(q, a)
+        for t in w.threads.rows.values() {
+            if t.workspace != q.workspace || t.is_archived() { continue }
+            let came = w.pref(.Thread(t.id.clone()), CAME)
+            if came == "$mark there" { return OverSaid { id: t.id.clone(), step: "there", at: a.luggage.size, server: w.server_name(t.host) } }
+            if came != mark { continue }
+            // Its servers need a moment to come back too.
+            if !w.online(t.host) { return OverSaid { step: "away", error: "Its server is not back yet." } }
+            return w.expect_over(q, a, t.id, t.host.clone())
         }
     }
     let project = ""
@@ -327,6 +344,16 @@ priv fn World.begin_over(mut w: World, q: Req, a: OverAsk) -> OverSaid needs { C
         k += 1
         w.add_item(Item { id: new_id("it"), thread: id.clone(), turn: "", n: w.next_n(id), author: if i.who == "model" { .Model } else { .Person }, from: if i.who == "model" { "" } else { q.user.clone() }, text: short(i.text, OVER_TEXT), at: std.num.min(i.at, now()) })
     }
+    w.set_pref(.Thread(id.clone()), CAME, came_mark(q, a))
+    w.expect_over(q, a, id, move host)
+}
+
+/// The word of a move on the thread that it made here, so that a repeat finds it also after a restart.
+priv const CAME: str = "over.came"
+priv fn came_mark(q: Req, a: OverAsk) -> str { sha256("${q.session}/${a.key}") }
+
+/// Waits for the files of a thread that is made already.
+priv fn World.expect_over(mut w: World, q: Req, a: OverAsk, id: str, move host: str) -> OverSaid needs { Change } {
     let server = w.server_name(host)
     let whole = a.luggage.pack.is_empty() || a.luggage.size == 0
     let pending = OverAsk { key: a.key.clone(), luggage: a.luggage.clone(), go_on: a.go_on, from: short(a.from, 60), prompt: short(a.prompt, 8000) }
@@ -385,6 +412,8 @@ pub fn World.unpacked_over(mut w: World, part: str, answer: Answer) needs { Chan
     w.tell_thread(id, std.text.join(lines, "\n\n"))
     let _ = w.threads.edit(id, { mut x => x.aside = "${std.text.join(lines, " ")} The folder is now ${a.folder}. Tool calls, terminals and attached files stayed there." })
     c.step = "there"
+    let came = w.pref(.Thread(id.clone()), CAME)
+    if !came.is_empty() && !came.ends_with(" there") { w.set_pref(.Thread(id.clone()), CAME, "$came there") }
     w.over.comes.insert(id.clone(), c.clone())
     w.touch("head:$id")
     w.touch("side")

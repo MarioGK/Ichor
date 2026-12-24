@@ -6,11 +6,14 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.enter(w)?
     b.look("home")?
     b.size(390, 844)?
-    b.click("side.open")?
-    b.wait_for("the side list opens", "document.querySelector('.side-open #side')?.getBoundingClientRect().left === 0")?
+    let menu = "(r => r.left === 0 && r.width === innerWidth)(document.querySelector('#side').getBoundingClientRect())"
+    b.wait_for("the menu is the first page", menu)?
     b.look("side-list")?
     open_settings(mut b, "servers", "/settings/servers")?
     b.look("settings-list")?
+    b.click_for("side.open", .Page("/"))?
+    b.wait_for("the way back shows the menu", menu)?
+    open_settings(mut b, "servers", "/settings/servers")?
     b.size(1280, 800)?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.look("servers")?

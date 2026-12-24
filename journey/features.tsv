@@ -672,7 +672,7 @@ t3.composer.code-block	proven	Code block inside the composer	Three backticks and
 t3.composer.code-language	proven	Choose the language of a code block	A picker on the block with search ('Search languages', 'No matching languages.') changes the language of the fence.
 t3.composer.collapse	proven	Composer folds while reading	On a small screen or while reading the composer rests as one row with a preview of the draft and its chips. A tap opens it; Stop stays reachable.
 t3.composer.copy-prompt-link	proven	Copy a prompt link of the draft	The command palette has 'Copy prompt link' and 'Copy prompt link with repo and model'. The prompt may have up to 8,000 characters.
-t3.composer.draft-kept	proven	Unsent draft survives leaving and reload	Text, chips, attachments, model and options of each thread and each new thread are kept on this device and come back.
+t3.composer.draft-kept	proven	Unsent draft survives leaving and reload	Text, chips and attachments of each thread are kept on this device and come back, and the choice to only plan stays with the thread.
 t3.composer.draft-list	dropped	New-thread drafts stay as entries	A new thread with unsent content stays in the thread list as a draft until sent or discarded; the discard can be undone.
 t3.composer.expand	proven	Large composer	The composer grows with its text and can be expanded.
 t3.composer.failed-send	proven	A failed message is not lost	When sending fails, the text and attachments go back into the composer. If a newer draft is there, a notice offers Copy message and the draft stays.

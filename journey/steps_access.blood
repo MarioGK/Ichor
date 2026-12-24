@@ -582,8 +582,13 @@ priv fn role_steps(mut b: Browser, mut w: World, vera: str) needs { Drive } fail
     b.step("No direct request of a viewer changes anything")?
     // Even the installation owner needs a matching rule.
     for path in ["/something-new", "/settings/not-yet-there", "/settings/secrets/not-yet-there", "/settings/people/unknown", "/api/threads/$thread/unknown", "/api/list_threads/unknown", "/settings/apps/unknown", "/settings/import/unknown", "/reports/unknown/unknown", "/settings/providers/unknown", "/terminal/$thread/unknown", "/settings/events/rule/new/unknown", "/t/$thread/unknown", "/t/$thread/tools/unknown", "/auth/login/unknown"] {
-        let _ = access_status(w, by_cookie(w.cookie), .Get, path, "", 403)?
-        let _ = access_status(w, by_cookie(w.cookie), .Post, path, "", 403)?
+        // A page that has no rule opens for nobody. A person reads that nothing is there, and a program gets a refusal.
+        for word in [w.cookie.clone(), vera.clone()] {
+            let got = w.direct(by_cookie(word), .Get, path)?
+            let nothing = got.status == 404 && got.text.contains("There is nothing at this address.")
+            if !nothing && got.status != 403 { fail Fault.Wrong("GET $path has no rule and answered ${got.status}: ${brain.short(got.text, 200)}") }
+            let _ = access_status(w, by_cookie(word), .Post, path, "", 403)?
+        }
     }
     let tried = refused_everywhere(w, vera, thread, ["threads.read", "files.read", "terminals.read", "access.read", "access.write"])?
     if tried < 60 { fail Fault.Wrong("Only $tried addresses were tried") }

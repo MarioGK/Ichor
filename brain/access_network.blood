@@ -70,7 +70,7 @@ pub fn World.network_card(w: World, mut h: http.HtmlBuf) {
         })
     }
     w.tailscale_card(mut h)
-    kit.end(mut h)
+    kit.close(mut h, "details")
 }
 
 pub fn World.network_act(mut w: World, q: Req) -> Reply needs { Change } {

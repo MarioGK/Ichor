@@ -47,7 +47,7 @@ priv fn composer_drafts(mut b: Browser, w: World, thread: str) needs { Drive } f
     let other = b.where()?
     b.open(thread)?
     composer_clear(mut b)?
-    let model = b.read("document.querySelector('#head').dataset.model")?
+    b.click("composer.plan")?
     composer_caret(mut b, 0, 0)?
     composer_type(mut b, "Look at @gulls")?
     b.press("Enter")?
@@ -66,7 +66,8 @@ priv fn composer_drafts(mut b: Browser, w: World, thread: str) needs { Drive } f
     b.pick("composer.chip", "Shell 1-3", .Text("second line"))?
     b.click_for("chip.close", .Gone("second line"))?
     b.see("Count the gulls", "composer.chip")?
-    if model.is_empty() || b.read("document.querySelector('#head').dataset.model")? != model { fail Fault.Wrong("The thread changed models while the draft was away") }
+    b.wait_for("the thread still only plans", "document.querySelector('[data-c=\"composer.plan\"]').checked")?
+    b.click("composer.plan")?
     b.proves("t3.composer.draft-kept")
 
     b.step("Another device finds the draft, but never one with a key in it")?
