@@ -239,7 +239,7 @@ priv fn World.task_status(mut w: World, by: Caller, a: TaskStatus) -> Result<str
     for c in w.children_of(by.thread.id) {
         let .Some(t) = w.threads.find(c.id) else { continue }
         let own = w.busy_children(c.id)
-        let word = if !w.open_asks(c.id).is_empty() { "waits for the person" } else if t.turn.is_empty() && own > 0 { "waits for $own subagents of its own" } else if w.is_at_work(c.id) { "working" } else if c.told == w.last_ended(c.id) { "done, you know the result" } else { "done, the result is available" }
+        let word = if !w.open_asks(c.id).is_empty() { "waits for the person" } else if t.turn.is_empty() && own > 0 { "waits for $own ${if own == 1 { "subagent" } else { "subagents" }} of its own" } else if w.is_at_work(c.id) { "working" } else if c.told == w.last_ended(c.id) { "done, you know the result" } else { "done, the result is available" }
         s.push("- ${c.id} \"${t.title}\": $word\n")
     }
     .Ok(if s.is_empty() { "You have no subagents." } else { s })

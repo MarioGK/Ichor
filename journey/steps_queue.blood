@@ -640,7 +640,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     }
     queue_send(mut b, "Call the tool task_status for your subagent. Then call the tool cancel_task for it. Then reply only with the word FIRED.")?
     queue_later(mut b, "FIRED", "#turns .it .md")?
-    queue_tool(mut b, "task status", "waits for 1 subagents of its own")?
+    queue_tool(mut b, "task status", "waits for 1 subagent of its own")?
     b.see("None works right now", "#team")?
     queue_quiet(mut b)?
     if runs_sleep(553)? { fail Fault.Wrong("the command of the grandchild still runs") }
