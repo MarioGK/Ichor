@@ -21,8 +21,7 @@ pub fn World.place_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change 
         "keep-branch" => {
             let now_on = w.pref(of, "branch.now")
             if now_on.is_empty() { return .Done }
-            let _ = w.threads.edit(id, { mut x => x.branch = now_on.clone() })
-            w.set_pref(of, "branch.now", "")
+            w.take_branch(t, now_on)
         }
         "again" => return w.try_folder(t, false)
         "anew" => return w.try_folder(t, true)
@@ -155,6 +154,18 @@ pub fn World.note_branch(mut w: World, thread: str, branch: str) needs { Change 
     if w.pref(.Thread(home.id.clone()), "branch.now") == other { return }
     w.set_pref(.Thread(home.id.clone()), "branch.now", other)
     w.touch("session:${home.id}")
+    w.touch("cards:${home.id}")
+    w.touch("side")
+}
+
+/// The folder is on this branch as it should be, so no notice about another one stays.
+pub fn World.branch_settled(mut w: World, thread: str, branch: str) needs { Change } {
+    let of: Whose = .Thread(thread.clone())
+    w.set_pref(of, "branch.now", "")
+    w.set_pref(of, "branch.last", branch)
+    w.seen.insert("branch-is:$thread", Answer { text: branch.clone(), at: now() })
+    w.touch("cards:$thread")
+    w.touch("session:$thread")
     w.touch("side")
 }
 
@@ -229,7 +240,7 @@ pub fn World.draw_place_notes(w: World, mut h: http.HtmlBuf, t: Thread) needs { 
 pub fn World.home_branch_answer(mut w: World, part: str, answer: Answer) needs { Change } {
     let _ = w.seen.remove(part)
     let id = part[12..part.len()].clone()
-    if !answer.error.is_empty() { w.tell_thread(id, "The branch could not be restored. ${answer.error}") } else { w.set_pref(.Thread(id.clone()), "branch.now", "") }
+    if !answer.error.is_empty() { w.tell_thread(id, "The branch could not be restored. ${answer.error}") } else if w.threads.rows.get_cloned(id) is .Some(t) { w.branch_settled(id, t.branch) }
     w.touch("session:$id")
     w.touch("side")
 }

@@ -306,6 +306,7 @@ pub fn World.take_branch(mut w: World, t: Thread, name: str) needs { Change } {
     let _ = w.threads.edit(t.id, { mut x => x.branch = name.clone() })
     w.set_pref(.Thread(t.id.clone()), "git.branch", if name == "noe/${t.id}" { "" } else { name })
     let _ = w.seen.remove("moved:${t.id}")
+    w.branch_settled(t.id, name)
     w.touch("head:${t.id}")
     w.touch("git:${t.id}")
 }

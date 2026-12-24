@@ -105,6 +105,7 @@ priv fn homes_branch(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let id = move_id(mut b)?
     b.see("You're currently checked out on another branch: sidestep instead of noe/", "#session-note")?
     b.wait_for("the list says it too", "document.querySelector('#side [data-thread=\"$id\"] .row-branch')?.title === \"You're currently checked out on another branch.\"")?
+    b.gone("The folder is on another branch")?
     b.look("homes-branch")?
     let branch = b.read("document.querySelector('#session-note').innerText.match(/instead of (noe\\/[^ ]+)\\./)?.[1] ?? ''")?
     b.click_for("place.restore", .Gone("You're currently checked out on another branch"))?

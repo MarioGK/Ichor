@@ -256,6 +256,8 @@ pub fn World.branch_answer(mut w: World, part: str, answer: Answer) needs { Chan
 }
 
 priv fn World.branch_card(w: World, mut h: http.HtmlBuf, t: Thread) {
+    // The line above the composer says it already, see `World.draw_place_notes`.
+    if !w.other_branch(t).is_empty() { return }
     let last = w.pref(.Thread(t.id.clone()), "branch.last")
     let here = w.branch_now(t.id)
     if last.is_empty() || here.is_empty() || here == last || !t.turn.is_empty() || w.pref(.Thread(t.id.clone()), "card.branch") == here { return }
