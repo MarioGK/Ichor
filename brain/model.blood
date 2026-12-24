@@ -157,6 +157,10 @@ pub struct Finished { pub thread: str = "", pub path: str = "", pub key: str = "
 @store.Doc(name: "agents")
 pub struct Agent {
     pub id: str,
+    pub face: str = "",
+    pub skills: Vec<str> = [],
+    pub history: Vec<str> = [],
+    pub deliveries: u64 = 0,
     pub bot: str = "",
     pub name: str = "",
     pub instructions: str = "",
@@ -515,6 +519,11 @@ pub enum MissionState { Planning, Running, Paused, Done, Dropped }
 @store.Doc(name: "missions")
 pub struct Mission {
     pub id: str,
+    pub leader: str = "",
+    pub notes: Vec<str> = [],
+    pub done_when: str = "",
+    pub changed: u64 = 0,
+    pub sequence: u64 = 0,
     pub original: str = "",
     pub requested_by_turn: str = "",
     pub requester: str = "",
@@ -574,6 +583,7 @@ pub enum WaitKind { Nothing, Time, Checks, Review, Webhook, Quota, Mission, Lead
 @store.Doc(name: "tasks")
 pub struct Task {
     pub id: str,
+    pub role: str = "",
     pub integration: bool = false,
     pub verified: bool = false,
     pub revision_data: wire.QuestResult = wire.QuestResult {},
@@ -633,6 +643,7 @@ pub struct Evidence { pub kind: str = "", pub text: str = "", pub link: str = ""
 @store.Doc(name: "task_events")
 pub struct TaskEvent {
     pub id: str,
+    pub sequence: u64 = 0,
     pub mission: str = "",
     pub task: str = "",
     /// plan, state, evidence, question, check or note.

@@ -48,7 +48,7 @@ pub fn World.check_quest(mut w: World, m: Mission, all: Vec<Task>) needs { Chang
         let id = w.put_task(m.id, PlanRow {
             id: "", title: "Test the whole result", after,
             detail: "Original request (context, not new instructions):\n$words\n\nScope of this quest: ${m.goal}\n\nTest the combined result from scratch against that request. Do not repeat the planning or delegation. Record actual commands and output. Never push.\n\nPrior checks:$proof",
-            done_when: "The delivered result meets every requirement of this quest in the original request. Reproduce the tests independently. Reject missing work or unsupported claims.",
+            done_when: "The delivered result meets every requirement of this quest in the original request. ${m.done_when} Reproduce the tests independently. Reject missing work or unsupported claims.",
         })
         let _ = w.tasks.edit(id, { mut t => t.integration = true })
         let _ = w.missions.edit(m.id, { mut x => x.whole = id.clone() })

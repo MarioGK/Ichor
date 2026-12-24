@@ -414,6 +414,10 @@ pub fn World.on_turn_event(mut w: World, host: str, said: wire.Said) -> bool nee
                 tool: item.tool.clone(), input: item.input.clone(), output: item.output.clone(), done: item.done, failed: item.failed,
                 exit: item.exit, took: bounded(item.took), purpose: item.about.clone(), log: item.log.clone(), at,
             })
+            if !item.about.is_empty() && w.threads.find(t.thread) is .Some(member) && w.tasks.find(member.task) is .Some(task) {
+                let mission = task.mission.clone()
+                w.touch("quest:$mission")
+            }
         }
         .Ended { turn, end } => {
             if w.own_turn(host, turn).is_some() { w.follow_missed(turn, end.result) }

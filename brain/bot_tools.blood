@@ -37,6 +37,7 @@ pub struct StartThread {
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "start_quest", about: "Start one requested outcome. Call once for EACH independent wish, even a small one. Questions and greetings need no quest.")
 pub struct StartMission {
+    @kit.Args(about: "How the Judge can verify that the result meets the owner's request") pub done_when: str = "",
     @kit.Args(about: "True for extensive, expensive, ambiguous or hard-to-reverse work. Shows a plan and waits for the owner's go.") pub large: bool = false,
     @kit.Args(about: "The whole goal: context, limits, and how to tell that it is reached. The new conversation sees nothing else of this one.", required: true) pub goal: str = "",
     @kit.Args(about: "Id or name of the project to work in") pub project: str = "",
@@ -188,13 +189,12 @@ priv fn World.begin_mission(mut w: World, by: Caller, a: StartMission) -> Result
     if !a.checker.trim().is_empty() { let _ = w.model_named(by.thread.workspace, a.checker)? }
     let .Some(message) = w.quest_request(by) else { return .Err("No request found.") }
     if message.author == .Bot && message.way != "bot-command" { return .Err("Only a work request can start a quest. Reply to questions directly.") }
-    for old in w.missions.rows.values() {
-        if old.requested_by_turn == by.turn && old.project == project && old.goal == a.goal.trim() { return .Ok("That wish already has quest ${old.id}.") }
-    }
     let chat = if !by.thread.room.is_empty() || message.author == .Bot { w.main_thread(bot) } else { by.thread.id.clone() }
-    let model = model_key(by.thread.provider, by.thread.model)
     let original = if message.author == .Bot { message.text.split("\n\n_This is a work request from ")[0].clone() } else { message.text.clone() }
-    let id = w.start_mission(bot, NewMission { goal: a.goal.trim(), original, requested_by_turn: by.turn.clone(), requester: w.name_from(message.from), room: by.thread.room.clone(), large: a.large, bot: bot.clone(), project, model, checker: a.checker.trim(), asked_in: chat })
+    let id = w.post_quest(QuestPost {
+        bot, project, words: original, result: a.goal.trim(), done_when: if a.done_when.trim().is_empty() { a.goal.trim() } else { a.done_when.trim() },
+        requested_by_turn: by.turn.clone(), requester: w.name_from(message.from), room: by.thread.room.clone(), large: a.large, checker: a.checker.trim(), asked_in: chat,
+    })?
     .Ok("Quest $id has a live card. Start any other independent wishes now. Do not wait or repeat the card.")
 }
 

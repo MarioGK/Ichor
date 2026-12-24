@@ -13,6 +13,8 @@ priv const QUOTA_MS: u64 = 1_800_000
 
 pub struct NewMission {
     pub goal: str,
+    pub done_when: str = "",
+    pub notes: Vec<str> = [],
     pub original: str = "",
     pub requested_by_turn: str = "",
     pub requester: str = "",
@@ -45,6 +47,7 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
     let thread = w.create_thread(lead)
     let workspace = match w.threads.find(thread) { .Some(t) => t.workspace.clone(), .None => "" }
     w.missions.put(Mission {
+        done_when: n.done_when.clone(), notes: n.notes.clone(),
         original: if n.original.is_empty() { n.goal.clone() } else { n.original.clone() }, requested_by_turn: n.requested_by_turn.clone(), requester: n.requester.clone(), room: n.room.clone(), large: n.large,
         id: id.clone(), workspace, title, goal: n.goal.clone(), bot: n.bot.clone(), project: n.project.clone(), thread: thread.clone(),
         playbook: n.playbook.clone(), checker: n.checker.clone(), asked_in: n.asked_in.clone(), created: now(),
@@ -83,6 +86,10 @@ pub fn World.note(mut w: World, mission: str, task: str, kind: str, by: str, tex
 
 pub fn World.keep_event(mut w: World, move e: TaskEvent) needs { Change } {
     let mission = e.mission.clone()
+    let at = e.at
+    let sequence: u64 = 0
+    let _ = w.missions.edit(mission, { mut x => x.sequence += 1; sequence = x.sequence; x.changed = at })
+    e.sequence = sequence
     w.task_events.put(move e)
     w.touch_mission(mission)
 }
@@ -90,6 +97,7 @@ pub fn World.keep_event(mut w: World, move e: TaskEvent) needs { Change } {
 /// Draws everything about a mission again.
 pub fn World.touch_mission(mut w: World, mission: str) {
     for user in w.users.rows.keys() { w.touch_notice_user(user) }
+    w.touch("quest:$mission")
     for part in ["mhead", "mmap", "mlist", "mtime", "mthreads"] { w.touch("$part:$mission") }
     for t in w.tasks_of(mission) { w.touch("mtask:${t.id}") }
     w.touch("missions")
