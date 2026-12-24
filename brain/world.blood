@@ -522,6 +522,8 @@ pub fn World.next_n(w: World, thread: str) -> u64 {
 
 /// Queues an order for an agent. It is sent again until the agent confirms it.
 pub fn World.order(mut w: World, host: str, move body: wire.Do) -> str needs { std.sys.Clock, std.sys.Random } {
+    // The last wall. Whoever sends an order asks before, so nobody waits for this one.
+    if w.is_foreign_order(host, body) || (body is .Ask { place, what, .. } && w.is_foreign_look(host, place, what, "")) { return "" }
     let id = new_id("or")
     let list = w.orders.remove(host) ?? []
     list.push(wire.Order { id: id.clone(), body })
@@ -547,13 +549,18 @@ pub fn World.look(mut w: World, host: str, move place: wire.Place, move what: wi
         w.touch(part)
         return
     }
+    if w.is_foreign_look(host, place, what, part) {
+        w.seen.insert(part.clone(), Answer { error: NOT_FOR.clone(), at: now() })
+        w.touch(part)
+        return
+    }
     if what is .Agent(.Git(_)) && !(match w.hosts.find(host) { .Some(h) => h.git, .None => false }) {
         w.seen.insert(part.clone(), Answer { error: "This server still has to install the new version of Ichor. Try again in a few minutes.", at: now() })
         w.touch(part)
         return
     }
     // Nothing from the vault may get into the repository of a bot, whoever asks for the commit.
-    let asked: wire.Question = if place is .Bot { .. } && what is .Commit { message, .. } { .Commit { message: message.clone(), without: w.vault_pairs() } } else { move what }
+    let asked: wire.Question = if place is .Bot { .. } && what is .Commit { message, .. } { .Commit { message: message.clone(), without: w.vault_pairs(w.workspace_of_place(place) ?? "") } } else { move what }
     let git = if login.is_empty() { w.git_for_place(place) } else { login.clone() }
     let order = w.order(host, .Ask { place, what: asked, git })
     w.looks.insert(order, Look { part: part.clone(), host: host.clone() })

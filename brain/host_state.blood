@@ -173,7 +173,7 @@ pub fn World.connection_act(mut w: World, q: Req) -> Reply needs { Change } {
     })
     let out = WayAnswer { at: now(), version: w.version.clone(), files: w.web_files.clone(), steps: [] }
     let host = q.field("host")
-    if w.hosts.rows.get_cloned(host) is .Some(h) && q.can("threads.read") {
+    if w.hosts.rows.get_cloned(host) is .Some(h) && q.can("threads.read") && (w.serves(host, q.workspace) || w.in_all(q.user)) {
         let s = w.host_state(h)
         let (words, help) = w.state_words(h, s)
         let tone = match s { .Connected => "good", .Asleep => "idle", _ => "bad" }

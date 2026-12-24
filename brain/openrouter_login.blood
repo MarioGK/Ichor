@@ -30,7 +30,7 @@ pub fn World.openrouter_returned(mut w: World, user: str, query: Vec<(str, str)>
     let state = q.asked("state")
     let .Some(l) = w.openrouter.get_cloned(state) else { return "/settings/texts" }
     if l.user != user || l.verifier.is_empty() || l.at + OPENROUTER_MS < now() { return "/settings/texts" }
-    let hosts = w.text_hosts("")
+    let hosts = w.text_hosts("", l.workspace)
     if q.asked("code").is_empty() { l.error = "The sign-in brought no code. Start again." }
     else if hosts.is_empty() { l.error = "No server is connected that could finish the sign-in." }
     else { w.look(hosts[0].id, .Packs, .Compose { kind: "openrouter", url: "https://openrouter.ai/api/v1/auth/keys", key: q.asked("code"), model: l.verifier.clone() }, "openrouter:$state") }

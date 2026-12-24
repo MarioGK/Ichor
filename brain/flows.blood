@@ -159,7 +159,7 @@ priv fn World.flow_position(w: World, r: FlowRun) -> u64 {
 priv fn World.flow_send(mut w: World, workspace: str, data: FlowInput) needs { Change } {
     let at = now()
     if w.flow_leases.get_view(data.id) is .Some(l) { if l.until > at { return } }
-    for h in w.hosts.rows.values() {
+    for h in w.hosts_for(workspace) {
         if h.role != .Workers || h.paused || !h.machine.is_empty() || !w.online(h.id) || !w.host_ready(h.id) { continue }
         let token = random_hex(32)
         let revision = w.flow_store(workspace).revision

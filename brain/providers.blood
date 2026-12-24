@@ -303,9 +303,9 @@ priv fn World.provider_sign_in(w: World, mut h: http.HtmlBuf, x: Host, o: wire.O
 }
 
 /// The server that asks an address for the brain: a worker that knows the question.
-pub fn World.asking_host(w: World) -> str needs { std.sys.Clock } {
+pub fn World.asking_host(w: World, workspace: str) -> str needs { std.sys.Clock } {
     let found = ""
-    for h in w.hosts.rows.values() { if !h.programs.is_empty() && w.online(h.id) && (found.is_empty() || h.role == .Workers) { found = h.id.clone() } }
+    for h in w.hosts_for(workspace) { if !h.programs.is_empty() && w.online(h.id) && (found.is_empty() || h.role == .Workers) { found = h.id.clone() } }
     found
 }
 

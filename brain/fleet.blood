@@ -29,7 +29,18 @@ pub fn World.fleet_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     kit.dialog(mut h, "add-host", "Add server")
     kit.say(mut h, "hint", "The agent connects out to this brain. No inbound port is needed. Use HTTPS or a private network. Create a separate token for each machine and remove the server here to revoke it.")
-    kit.form(mut h, "host", "/fleet/add", NewHost {}, "Create token")
+    kit.form_open(mut h, "host", "/fleet/add")
+    for f in NewHost.fields(NewHost {}) { kit.input(mut h, "host", f) }
+    if w.workspace_ids().len() > 1 {
+        kit.open(mut h, "label", [("class", "field")])
+        kit.elem(mut h, "span", [("class", "label")], "Works for")
+        let places: Vec<(str, str)> = [("", "All workspaces")]
+        for id in w.workspace_ids() { places.push((workspace_key(id), "Only ${w.workspace_name(id)}")) }
+        select(mut h, "host.workspace-only", "workspace", "Works for", places, "")
+        kit.elem(mut h, "span", [("class", "hint")], "Work of several workspaces on one server is not separated.")
+        kit.close(mut h, "label")
+    }
+    kit.form_end(mut h, "host", "Create token")
     h.raw("<div id=\"new-token\"></div>")
     let mail = match w.users.find(q.user) { .Some(u) => u.email.clone(), .None => "" }
     if is_plain_email(mail) {
@@ -129,8 +140,12 @@ pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
     if !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change servers.") }
     if q.at(1) == "add" {
         let form = try { NewHost.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "host", message } }
+        let only = q.field("workspace")
+        if !only.is_empty() && !w.workspace_ids().any({ x => workspace_key(x) == only }) { return .Missing }
         let token = "ichor_${random_hex(24)}"
-        w.hosts.put(Host { id: new_id("ho"), name: form.name.clone(), role: if form.role == "bots" { .Bots } else { .Workers }, token: sha256(token) })
+        let id = new_id("ho")
+        w.limit_host(id, if only.is_empty() { [] } else { [only] })
+        w.hosts.put(Host { id, name: form.name.clone(), role: if form.role == "bots" { .Bots } else { .Workers }, token: sha256(token) })
         w.touch("fleet")
         let h = http.HtmlBuf.new()
         kit.open(mut h, "div", [("id", "new-token"), ("class", "stack")])

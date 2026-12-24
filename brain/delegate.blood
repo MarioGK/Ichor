@@ -118,7 +118,7 @@ pub fn World.delegate_tool(mut w: World, by: Caller, name: str, args: str) -> Op
 pub fn World.server_named(w: World, name: str) -> Result<str, str> {
     let want = std.text.lower(name.trim())
     let names: Vec<str> = []
-    for h in w.hosts.rows.values() {
+    for h in w.hosts_for(t.workspace) {
         if h.role != .Workers || !h.machine.is_empty() { continue }
         if h.id == want || std.text.lower(h.name) == want { return .Ok(h.id.clone()) }
         names.push(h.name.clone())

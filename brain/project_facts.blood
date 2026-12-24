@@ -26,12 +26,12 @@ pub fn project_at(p: Project) -> wire.ProjectAt {
 
 /// The server to ask about a project: the one that has its folder, the one where it was used last, or any worker.
 pub fn World.project_host(w: World, p: Project) -> str needs { std.sys.Clock } {
-    if !p.host.is_empty() { return p.host.clone() }
-    for id in [w.pref(.Project(p.id.clone()), "git.main_host"), match w.project_facts.find(p.id) { .Some(s) => s.host.clone(), .None => "" }] { if !id.is_empty() && w.reachable(id) { return id.clone() } }
+    if !p.host.is_empty() { return if w.serves(p.host, p.workspace) { p.host.clone() } else { "" } }
+    for id in [w.pref(.Project(p.id.clone()), "git.main_host"), match w.project_facts.find(p.id) { .Some(s) => s.host.clone(), .None => "" }] { if !id.is_empty() && w.reachable(id) && w.serves(id, p.workspace) { return id.clone() } }
     let (best, last): (str, u64) = ("", 0)
-    w.threads.rows.for_each({ _, t => if t.project == p.id && t.updated > last && !t.host.is_empty() { best = t.host.clone(); last = t.updated } })
+    w.threads.rows.for_each({ _, t => if t.project == p.id && t.updated > last && !t.host.is_empty() && w.serves(t.host, p.workspace) { best = t.host.clone(); last = t.updated } })
     if !best.is_empty() && w.reachable(best) { return best }
-    for h in w.hosts.rows.values() { if h.role == .Workers && h.machine.is_empty() && !h.paused && w.reachable(h.id) { return h.id.clone() } }
+    for h in w.hosts_for(p.workspace) { if h.role == .Workers && h.machine.is_empty() && !h.paused && w.reachable(h.id) { return h.id.clone() } }
     ""
 }
 

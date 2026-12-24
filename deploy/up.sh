@@ -1,23 +1,31 @@
 #!/bin/bash
 # Creates the four containers of Ichor on a Mac with Apple's `container`, or replaces the ones that are named:
-# `up.sh [builder] [accounts] [brain] [bots]`. Everything that must last is in volumes and in ~/ichor. See docs/deploy.md.
+# `up.sh [builder] [accounts] [brain] [bots] [bots:NAME]...`. Everything that must last is in volumes and in ~/ichor. See
+# docs/deploy.md. `bots:acme` is a bot server of its own, with the volume ichor-bots-acme and the folder secrets/bots-acme.
 set -eu
 export PATH=/usr/local/bin:$PATH
 root="$HOME/ichor"
 # ICHOR_ORIGIN, ICHOR_OWNER, ICHOR_LISTEN (address and port for the proxy), ICHOR_BRAIN (the same place as the bots see it) and
 # ICHOR_ACCOUNTS (address and port of the accounts). Without the last one Ichor has no accounts of its own. ICHOR_PORTS is
 # optional: the host names for the ports of threads, such as https://*.apps.example.com. ICHOR_DATABASE names another database than main.
+# ICHOR_BOTS lists the bot servers that `up.sh` alone starts, such as "bots:acme bots:zoo". ICHOR_BOTS_CPUS and ICHOR_BOTS_MEMORY
+# are the most that each of them gets. ICHOR_CONTAINER is `podman` on Linux.
 . "$root/settings"
 common=(-d -l homelab.autostart=true)
+if [[ ${ICHOR_CONTAINER:-} == podman ]]; then common+=(--restart always); fi
+container() { command "${ICHOR_CONTAINER:-container}" "$@"; }
 
 replace() {
     container stop -t 40 "$1" >/dev/null 2>&1 || true
     container rm "$1" >/dev/null 2>&1 || true
 }
 
-all="builder ${ICHOR_ACCOUNTS:+accounts }brain bots"
-for part in "${@:-$all}"; do for name in $part; do
-    replace "ichor-$name"
+all="builder ${ICHOR_ACCOUNTS:+accounts }brain ${ICHOR_BOTS:-bots}"
+for list in "${@:-$all}"; do for name in $list; do
+    [[ $name =~ ^(builder|accounts|brain|bots|bots:[a-z0-9-]+)$ ]] || { echo "There is no part named $name." >&2; exit 1; }
+    part=${name/:/-}
+    if [[ $name == bots* && ! -s $root/secrets/$part/bots-token ]]; then echo "Write the token of this server to $root/secrets/$part/bots-token first." >&2; exit 1; fi
+    replace "ichor-$part"
     case $name in
         builder)
             container run "${common[@]}" --name ichor-builder --cpus 8 --memory 5G \
@@ -30,10 +38,13 @@ for part in "${@:-$all}"; do for name in $part; do
                 -v ichor-brain:/data -v "$root/releases:/releases:ro" -v "$root/secrets/brain:/secrets:ro" \
                 -e "ICHOR_ORIGIN=$ICHOR_ORIGIN" -e "ICHOR_OWNER=$ICHOR_OWNER" -e "ICHOR_DATABASE=${ICHOR_DATABASE:-main}" \
                 -e "ICHOR_ACCOUNTS=${ICHOR_ACCOUNTS:-}" -e "ICHOR_PORTS=${ICHOR_PORTS:-}" ichor-brain ;;
-        bots)
-            container run "${common[@]}" --name ichor-bots --cpus 8 --memory 7G \
-                -v ichor-bots:/data -v "$root/releases:/releases:ro" -v "$root/secrets/bots:/secrets:ro" \
+        bots*)
+            # Each has its own volume and its own token, and sees nothing of the others.
+            container volume create "ichor-$part" >/dev/null 2>&1 || true
+            # A Linux machine has no builder and no folder of releases: there the agent installs and updates itself.
+            releases=(); if [[ -d $root/releases ]]; then releases=(-v "$root/releases:/releases:ro"); fi
+            container run "${common[@]}" --name "ichor-$part" --cpus "${ICHOR_BOTS_CPUS:-8}" --memory "${ICHOR_BOTS_MEMORY:-7G}" \
+                -v "ichor-$part:/data" ${releases[@]+"${releases[@]}"} -v "$root/secrets/$part:/secrets:ro" \
                 -e "ICHOR_BRAIN=$ICHOR_BRAIN" ichor-bots ;;
-        *) echo "There is no part named $name." >&2; exit 1 ;;
     esac
 done; done

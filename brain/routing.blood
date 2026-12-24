@@ -16,8 +16,9 @@ pub fn World.why_waiting(w: World, t: Thread) -> str needs { std.sys.Clock } {
     let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
     let lines: Vec<str> = []
     for h in w.hosts.rows.values() {
+        if !w.serves(h.id, t.workspace) && h.id != t.host { continue }
         if h.role != role || (!t.host.is_empty() && h.id != t.host) || !h.machine.is_empty() { continue }
-        lines.push(if !w.online(h.id) { "${h.name} is not connected." } else if h.paused { "${h.name} is paused." } else if !w.offers_provider(h, t.workspace, t.provider) { "${h.name} has no sign-in for ${title_of(t.provider)}." }
+        lines.push(if !w.serves(h.id, t.workspace) { "${h.name} does not work for this workspace any more. Move the thread to another server." } else if !w.online(h.id) { "${h.name} is not connected." } else if h.paused { "${h.name} is paused." } else if !w.offers_provider(h, t.workspace, t.provider) { "${h.name} has no sign-in for ${title_of(t.provider)}." }
             else if w.is_full(h.id) { "The disk of ${h.name} is almost full." }
             else if w.at_turn_limit(h) { "${h.name} is at its turn limit (${h.limit})." }
             else if w.host_weight(h.id) == 0 { "${h.name} is for manual selection only." }

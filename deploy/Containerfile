@@ -1,12 +1,13 @@
-# The four containers of Ichor on beta: builder, brain, bots and accounts. See docs/deploy.md.
+# The four containers of Ichor on beta: builder, brain, bots and accounts. The one for bots is also made for x86_64. See docs/deploy.md.
 FROM docker.io/library/debian:trixie-slim AS base
+ARG TARGETARCH=arm64
 # The mirror in Brazil is a hundred times faster on beta. A stalled download starts again instead of waiting for minutes.
 RUN sed -i 's,http://deb.debian.org/debian$,http://ftp.br.debian.org/debian,' /etc/apt/sources.list.d/debian.sources && printf 'Acquire::Retries "10";\nAcquire::http::Timeout "8";\nAcquire::http::Pipeline-Depth "0";\n' > /etc/apt/apt.conf.d/90-stalls
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git jq procps tini tzdata xz-utils && rm -rf /var/lib/apt/lists/*
 RUN set -eu; cd /tmp; \
-    curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_arm64.tar.gz -o caddy.tgz; \
+    curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_$TARGETARCH.tar.gz -o caddy.tgz; \
     curl -fsSL --retry 5 --retry-all-errors https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_checksums.txt -o caddy.sums; \
-    want=$(awk '$2 == "caddy_2.11.9_linux_arm64.tar.gz" { print $1 }' caddy.sums); \
+    want=$(awk -v name="caddy_2.11.9_linux_$TARGETARCH.tar.gz" '$2 == name { print $1 }' caddy.sums); \
     echo "$want  caddy.tgz" | sha512sum -c -; \
     tar xzf caddy.tgz -C /usr/local/bin caddy; \
     rm -f caddy.*
@@ -41,6 +42,7 @@ CMD ["/app/accounts.sh"]
 
 # Models have full permission here, also as root. The container is the border.
 FROM base AS bots
+ARG TARGETARCH=arm64
 RUN apt-get update && apt-get install -y --no-install-recommends age fd-find file gh less openssh-client python3 python3-venv ripgrep sudo unzip vim-tiny wget \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1654 --home-dir /data/home --shell /bin/bash ichor \
@@ -49,14 +51,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 # The browser of the bots, see agent/browser.blood. It runs without its own sandbox when this machine does not allow one.
 RUN apt-get update && apt-get install -y --no-install-recommends chromium chromium-sandbox fonts-dejavu-core fonts-liberation fonts-noto-color-emoji && rm -rf /var/lib/apt/lists/*
 ENV ICHOR_BROWSER_SANDBOX=optional
-RUN set -eu; cd /tmp; v=v24.12.0; \
-    curl -fsSLO --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 "https://nodejs.org/dist/$v/node-$v-linux-arm64.tar.xz"; curl -fsSLO "https://nodejs.org/dist/$v/SHASUMS256.txt"; \
-    grep " node-$v-linux-arm64.tar.xz$" SHASUMS256.txt | sha256sum -c -; \
-    tar xJf "node-$v-linux-arm64.tar.xz" -C /usr/local --strip-components 1; rm -f node-* SHASUMS256.txt
+RUN set -eu; cd /tmp; v=v24.12.0; arch=arm64; [ "$TARGETARCH" = arm64 ] || arch=x64; \
+    curl -fsSLO --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 "https://nodejs.org/dist/$v/node-$v-linux-$arch.tar.xz"; curl -fsSLO "https://nodejs.org/dist/$v/SHASUMS256.txt"; \
+    grep " node-$v-linux-$arch.tar.xz$" SHASUMS256.txt | sha256sum -c -; \
+    tar xJf "node-$v-linux-$arch.tar.xz" -C /usr/local --strip-components 1; rm -f node-* SHASUMS256.txt
 RUN npm install -g @anthropic-ai/claude-code@2.1.355 @openai/codex@0.179.0 && npm cache clean --force
-RUN set -eu; cd /tmp; \
-    curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 https://github.com/anomalyco/opencode/releases/download/v2.6.6/opencode-linux-arm64.tar.gz -o opencode.tgz; \
-    echo "503b9673ef2d38ff0ac9253388b9eb51a239d7d11af2fc8388d9872e0a67bba2  opencode.tgz" | sha256sum -c -; \
+RUN set -eu; cd /tmp; arch=arm64 sum=503b9673ef2d38ff0ac9253388b9eb51a239d7d11af2fc8388d9872e0a67bba2; \
+    [ "$TARGETARCH" = arm64 ] || { arch=x64; sum=66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e; }; \
+    curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 "https://github.com/anomalyco/opencode/releases/download/v2.6.6/opencode-linux-$arch.tar.gz" -o opencode.tgz; \
+    echo "$sum  opencode.tgz" | sha256sum -c -; \
     tar xzf opencode.tgz -C /usr/local/bin opencode; chmod 755 /usr/local/bin/opencode; rm opencode.tgz
 RUN HOME=/opt/agy bash -c 'mkdir -p /opt/agy && curl -fsSL https://antigravity.google/cli/install.sh | bash' && install -m 755 "$(readlink -f /opt/agy/.local/bin/agy)" /usr/local/bin/agy
 COPY bots.sh /app/bots.sh

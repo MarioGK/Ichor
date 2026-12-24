@@ -217,7 +217,7 @@ priv fn service_test_model(s: TextService) -> str {
 
 /// `text-service:<test|models>:<workspace>:<id>`
 priv fn World.ask_text_service(mut w: World, workspace: str, s: TextService, try_it: bool) -> Reply needs { Change } {
-    let hosts = w.text_hosts("")
+    let hosts = w.text_hosts("", workspace)
     if hosts.is_empty() { return .Say("No server is connected that could ask ${s.name}.") }
     let part = "text-service:${if try_it { "test" } else { "models" }}:$workspace:${s.id}"
     w.seen.insert(part.clone(), Answer {})

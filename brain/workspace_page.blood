@@ -92,6 +92,8 @@ priv fn World.workspace_general(w: World, mut h: http.HtmlBuf, q: Req, id: str) 
     kit.end(mut h)
     kit.end(mut h)
 
+    w.workspace_servers_card(mut h, id, all)
+
     // Older Gods and their work stay readable, although nobody makes a second one any more.
     let main = match w.god_of(id) { .Some(b) => b.id.clone(), .None => "" }
     let others: Vec<Bot> = []

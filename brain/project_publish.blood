@@ -56,7 +56,7 @@ pub fn World.publishing_card(w: World, mut h: http.HtmlBuf, p: Project) {
     kit.elem(mut h, "div", [("class", "path")], url)
     let root = "/p/${p.id}/publishing"
     kit.button(mut h, "publishing.project", if enabled { "Disable for this project" } else { "Allow for this project" }, "fork", .Plain, .Sure { url: "$root/project?on=${if enabled { "0" } else { "1" }}&at=${sha256(url)}", question: if enabled { "Stop publishing from this project?" } else { "Allow automatic pushes to main at $url for ${p.name}?" } })
-    for host in w.hosts.rows.values() {
+    for host in w.hosts_for(p.workspace) {
         if host.role != .Workers || !host.machine.is_empty() || (!p.host.is_empty() && host.id != p.host) { continue }
         let on = w.pref(own, "publish.${host.id}") == url
         kit.div(mut h, "line")
@@ -80,6 +80,7 @@ pub fn World.publishing_act(mut w: World, p: Project, q: Req) -> Reply needs { C
     } else {
         let .Some(server) = w.hosts.find(host) else { return .Missing }
         if server.role != .Workers || !server.machine.is_empty() || (!p.host.is_empty() && p.host != host) { return .Missing }
+        if !w.serves(host, p.workspace) { return .Say(NOT_FOR.clone()) }
         if !w.reachable(host) { return .Say("The server is offline.") }
         let part = "publish-allow:${p.id}:$host"
         if w.looks.values().any({ l => l.part == part }) { return .Say("The server is saving this choice.") }

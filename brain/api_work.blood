@@ -121,7 +121,7 @@ pub fn World.api_work_do(mut w: World, q: Req, name: str, args: str) -> Option<R
         "list_skills" => .Ok(w.api_list_skills(q))
         "list_connections" => .Ok(w.api_list_connections(q))
         "list_people" => .Ok(w.api_list_people(q))
-        "list_servers" => .Ok(w.api_list_servers())
+        "list_servers" => .Ok(w.api_list_servers(q))
         "list_machines" => .Ok(w.api_list_machines())
         "list_accounts" => .Ok(w.api_list_accounts(q))
         "machine_budget" => .Ok(w.api_machine_budget())
@@ -322,10 +322,12 @@ priv fn World.api_list_people(w: World, q: Req) -> Told {
 @derive(std.Json)
 priv struct ApiServer { id: str, name: str, role: str, connected: bool, paused: bool, version: str, system: str, turns: u64, cpu: u64, memory: u64, free_disk: u64, seen: str }
 
-priv fn World.api_list_servers(w: World) -> Told needs { std.sys.Clock } {
+priv fn World.api_list_servers(w: World, q: Req) -> Told needs { std.sys.Clock } {
     let list: Vec<ApiServer> = []
     let lines: Vec<str> = []
     for h in w.hosts.rows.values() {
+        // Who may enter only some workspaces sees only their servers.
+        if !w.serves(h.id, q.workspace) && !w.in_all(q.user) { continue }
         let load = w.loads.get_cloned(h.id) ?? wire.Load { cpu: 0, memory: 0, memory_total: 1, disk_free: 0, turns: 0 }
         let on = w.online(h.id)
         let memory = load.memory * 100 / std.num.max(1, load.memory_total)
@@ -356,7 +358,7 @@ priv fn World.api_list_accounts(w: World, q: Req) -> Told {
     let list: Vec<ApiAccount> = []
     if w.pools.get_view(q.workspace) is .Some(p) { for a in p.accounts { list.push(ApiAccount { provider: name_of(a.provider), place: "Ichor", account: a.email.clone(), signed_in: a.broken.is_empty() && !a.off, models: 0 }) } }
     if w.may_use_servers(q.workspace) {
-        for h in w.hosts.rows.values() { for o in h.offers { list.push(ApiAccount { provider: name_of(o.provider), place: h.name.clone(), account: "", signed_in: o.signed_in, models: o.models.len() }) } }
+        for h in w.hosts_for(q.workspace) { for o in h.offers { list.push(ApiAccount { provider: name_of(o.provider), place: h.name.clone(), account: "", signed_in: o.signed_in, models: o.models.len() }) } }
     }
     let lines: Vec<str> = []
     for a in list { lines.push("${a.provider}  ${a.place}  ${if a.signed_in { "signed in" } else { "signed out" }}  ${a.account}".trim()) }
@@ -392,7 +394,7 @@ priv fn World.api_usage_limits(w: World, q: Req) -> Told needs { std.sys.Clock }
     let groups: Vec<(str, Vec<wire.Quota>)> = []
     if w.pools.get_view(q.workspace) is .Some(p) { for a in p.accounts { groups.push((a.email.clone(), a.limits.clone())) } }
     if w.may_use_servers(q.workspace) {
-        for x in w.hosts.rows.values() {
+        for x in w.hosts_for(q.workspace) {
             let .Some(load) = w.loads.get_view(x.id) else { continue }
             if !w.online(x.id) {
                 out.notices.push("${x.name} is not connected, so its limits are missing.")

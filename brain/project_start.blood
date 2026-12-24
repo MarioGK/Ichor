@@ -21,7 +21,7 @@ pub fn World.making_hosts(w: World, workspace: str) -> Vec<(str, str)> {
 }
 
 pub fn World.new_form(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
-    let hosts = w.worker_choices()
+    let hosts = w.worker_choices(q.workspace)
     if hosts.is_empty() { kit.empty(mut h, "No server for work yet", "Add a server in Settings, Servers."); return }
     kit.say(mut h, "muted small", "Makes a folder with a repository, a README and an icon.")
     kit.form_open(mut h, "newproject", "/projects/new")
@@ -65,7 +65,7 @@ pub fn World.new_project_act(mut w: World, q: Req) -> Reply needs { Change } {
     let name = short(one_line(q.field("name").trim()), 100)
     if name.is_empty() { return .Wrong { form: "newproject", message: "Name is needed." } }
     let host = q.field("host")
-    let good = match w.hosts.find(host) { .Some(x) => x.role == .Workers, .None => false }
+    let good = match w.hosts.find(host) { .Some(x) => x.role == .Workers && w.serves(x.id, q.workspace), .None => false }
     if !good { return .Missing }
     let forge = q.field("forge")
     if !forge.is_empty() && !w.making_hosts(q.workspace).any({ x => x.0 == forge }) { return .Missing }

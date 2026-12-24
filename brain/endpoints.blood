@@ -169,8 +169,8 @@ priv const NOBODY_ASKS: str = "No server is connected that could ask the address
 pub fn World.ask_waiting_endpoints(mut w: World) needs { Change } {
     let waiting: Vec<(str, str)> = []
     w.endpoints.rows.for_each({ id, e => if e.problem == NOBODY_ASKS { waiting.push((id.clone(), e.workspace.clone())) } })
-    if waiting.is_empty() || w.asking_host().is_empty() { return }
     for (id, workspace) in waiting {
+        if w.asking_host(workspace).is_empty() { continue }
         w.ask_endpoint(id)
         w.endpoints_changed(workspace)
     }
@@ -178,7 +178,7 @@ pub fn World.ask_waiting_endpoints(mut w: World) needs { Change } {
 
 priv fn World.ask_endpoint(mut w: World, id: str) needs { Change } {
     let .Some(e) = w.endpoints.rows.get_cloned(id) else { return }
-    let host = w.asking_host()
+    let host = w.asking_host(e.workspace)
     if host.is_empty() {
         let _ = w.endpoints.edit(id, { mut x => x.problem = NOBODY_ASKS })
         return

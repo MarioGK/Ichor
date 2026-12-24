@@ -210,8 +210,8 @@ priv fn World.ask_checks(mut w: World) needs { Change } {
         let part = "routine-check:${r.id}"
         if asked.contains(part) { continue }
         // The same worker each time, so that the command can leave files for the next run.
-        let host = if w.may_check(r.check_host) { r.check_host.clone() } else { "" }
-        if host.is_empty() { for h in w.hosts.rows.values() { if host.is_empty() && w.may_check(h.id) { host = h.id.clone() } } }
+        let host = if w.may_check(r.check_host) && w.serves(r.check_host, r.workspace) { r.check_host.clone() } else { "" }
+        if host.is_empty() { for h in w.hosts_for(r.workspace) { if host.is_empty() && w.may_check(h.id) { host = h.id.clone() } } }
         if host.is_empty() { continue }
         if host != r.check_host { let _ = w.routines.edit(r.id, { mut x => x.check_host = host.clone() }) }
         let place: wire.Place = match w.projects.find(r.project) {

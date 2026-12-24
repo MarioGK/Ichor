@@ -24,7 +24,7 @@ priv fn key_part(workspace: str, service: str) -> str { "service-check:${workspa
 
 /// Asks the service which models the key can use. It calls none of them.
 pub fn World.check_service_key(mut w: World, workspace: str, service: str, key: str) needs { Change } {
-    let host = w.asking_host()
+    let host = w.asking_host(workspace)
     if host.is_empty() { return }
     for p in KEY_PLACES {
         if p.0 != service { continue }

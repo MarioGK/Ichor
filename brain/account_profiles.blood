@@ -310,6 +310,7 @@ priv fn World.profile_program(mut w: World, q: Req, a: AccountProfile) -> Reply 
     }
     if !among(["check", "update"], action) { return .Missing }
     if action == "update" && (!w.policy.updates || w.policy.fixed(a.provider)) { return .Data(std.json.encode("Program changes disabled by ${w.policy.organization}.")) }
+    if !w.serves(host, q.workspace) { return .Data(std.json.encode(NOT_FOR)) }
     if !w.reachable(host) { return .Data(std.json.encode("This server is offline.")) }
     let _ = w.seen.remove(part)
     w.look(host, .Packs, .Program(.SetUp { provider: a.provider.name(), what: "profile-$action", binary }), part)

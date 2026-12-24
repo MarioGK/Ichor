@@ -216,6 +216,7 @@ priv fn World.chip_says(w: World, t: Thread, s: ChipSpot, value: str) -> Option<
         }
         "server" => {
             let h = w.hosts.rows.get_cloned(value)?
+            if !w.serves(h.id, t.workspace) { return .None }
             .Some(ChipSays { here: "the server \"${h.name}\"", below: "The server \"${h.name}\" has the id ${h.id} and runs ${h.system}. It is ${if t.host == h.id { "the one you work on" } else { "another one than you work on" }}." })
         }
         "cite" => {

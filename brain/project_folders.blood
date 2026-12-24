@@ -8,9 +8,9 @@ pub fn browse_key(user: str) -> str { sha256(user) }
 /// The ways to add a project: the word in the address and the name.
 pub fn add_ways() -> Vec<(str, str)> { [("", "Git address"), ("clone", "Clone to a folder"), ("folder", "Folder on a server"), ("new", "New project"), ("repositories", "Several repositories")] }
 
-pub fn World.worker_choices(w: World) -> Vec<(str, str)> needs { std.sys.Clock } {
+pub fn World.worker_choices(w: World, workspace: str) -> Vec<(str, str)> needs { std.sys.Clock } {
     let out: Vec<(str, str)> = []
-    for h in w.hosts.rows.values() { if h.role == .Workers && h.machine.is_empty() { out.push((h.id.clone(), if w.reachable(h.id) { h.name.clone() } else { "${h.name} (offline)" })) } }
+    for h in w.hosts_for(workspace) { if h.role == .Workers && h.machine.is_empty() { out.push((h.id.clone(), if w.reachable(h.id) { h.name.clone() } else { "${h.name} (offline)" })) } }
     out
 }
 
@@ -23,7 +23,7 @@ pub fn server_field(mut h: http.HtmlBuf, control: str, hosts: Vec<(str, str)>, c
 
 /// The form to choose a folder. `near` is a project whose folder a relative path begins from.
 pub fn World.folder_form(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
-    let hosts = w.worker_choices()
+    let hosts = w.worker_choices(q.workspace)
     if hosts.is_empty() { kit.empty(mut h, "No server for work yet", "Add a server in Settings, Servers. Then its folders can be projects."); return }
     let near: Option<Project> = if w.workspace_of_project(q.asked("near")) == .Some(q.workspace.clone()) { w.projects.rows.get_cloned(q.asked("near")) } else { .None }
     let first = match near { .Some(p) => p.host.clone(), .None => "" }
@@ -91,7 +91,7 @@ pub fn World.projects_act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(1) {
         "browse" => {
             let host = q.field("host")
-            let good = match w.hosts.find(host) { .Some(x) => x.role == .Workers, .None => false }
+            let good = match w.hosts.find(host) { .Some(x) => x.role == .Workers && w.serves(x.id, q.workspace), .None => false }
             if !good { return .Missing }
             let path = q.field("path").trim()
             // A path such as `../web` begins at the folder of the project that the person came from.
@@ -114,7 +114,7 @@ pub fn World.projects_act(mut w: World, q: Req) -> Reply needs { Change } {
             let (host, path) = (q.field("host"), q.field("path"))
             // Only what the server just showed, so the path is whole and really there.
             let shown = match w.seen.get_view("browse-host:$key") { .Some(a) => a.text.clone(), .None => "" }
-            if b.path != path || path.is_empty() || host != shown || !w.hosts.has(host) { return .Wrong { form: "folder", message: "Look at the folder again." } }
+            if b.path != path || path.is_empty() || host != shown || !w.hosts.has(host) || !w.serves(host, q.workspace) { return .Wrong { form: "folder", message: "Look at the folder again." } }
             let name = short(one_line(q.field("name").trim()), 200)
             if name.is_empty() { return .Wrong { form: "folder", message: "Name is needed." } }
             let more: Vec<str> = []

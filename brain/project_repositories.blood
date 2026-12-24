@@ -36,7 +36,7 @@ priv fn collection_fields(mut h: http.HtmlBuf, form: str) {
 }
 
 pub fn World.collection_form(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
-    let hosts = w.worker_choices()
+    let hosts = w.worker_choices(q.workspace)
     if hosts.is_empty() { kit.say(mut h, "muted", "Add a server in Settings, Servers."); return }
     kit.form_open(mut h, "collection", "/projects/repositories")
     kit.input(mut h, "collection", kit.field("", "name", "Name", "", "text", "", true))
@@ -83,7 +83,7 @@ pub fn World.make_collection(mut w: World, q: Req) -> Reply needs { Change } {
     let host = q.field("host")
     let color = q.field("color")
     if name.is_empty() || !collection_word(slug) || !ICON_COLORS.split("|").contains(color) { return .Wrong { form: "collection", message: "Give a name and a short name of up to 48 lowercase letters, numbers and dashes." } }
-    if !w.worker_choices().any({ x => x.0 == host }) { return .Missing }
+    if !w.worker_choices(q.workspace).any({ x => x.0 == host }) { return .Missing }
     let sources: Vec<wire.RepositorySource> = []
     let alias = ""
     let address = ""

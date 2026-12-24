@@ -88,7 +88,7 @@ pub fn World.move_blocker(w: World, t: Thread) -> str needs { std.sys.Clock } {
 /// Every server for work with the reason why it cannot take this thread, or nothing when it can.
 pub fn World.move_targets(w: World, t: Thread) -> Vec<(Host, str)> needs { std.sys.Clock } {
     let out: Vec<(Host, str)> = []
-    for h in w.hosts.rows.values() {
+    for h in w.hosts_for(t.workspace) {
         if h.role != .Workers || h.id == t.host { continue }
         let why = if !w.online(h.id) { "It is not connected right now." }
             else if !w.host_ready(h.id) { "This machine is not ready." }

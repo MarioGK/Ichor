@@ -34,7 +34,7 @@ pub fn World.folder_project_request(mut w: World, q: Req, raw: str) -> Result<st
     let host = r.host.clone()
     let creating = r.action == "add" || r.action == "open"
     if creating || !host.is_empty() {
-        let servers = w.worker_choices().filter { s => host.is_empty() || s.0 == host }
+        let servers = w.worker_choices(q.workspace).filter { s => host.is_empty() || s.0 == host }
         if servers.len() != 1 { return .Err("Choose one work server with --server ID.") }
         host = servers[0].0.clone()
     }

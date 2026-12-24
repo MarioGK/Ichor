@@ -86,17 +86,17 @@ priv fn cheap_model(o: wire.Offer, job: TextJob) -> str {
 pub const SMALL_MODELS: [str; 7] = ["haiku", "luna", "helium-low", "-mini", "nano", "flash-lite", "flash"]
 
 /// The servers that can be asked now, the wanted one first.
-pub fn World.text_hosts(w: World, wanted: str) -> Vec<Host> needs { std.sys.Clock } {
+pub fn World.text_hosts(w: World, wanted: str, workspace: str) -> Vec<Host> needs { std.sys.Clock } {
     let out: Vec<Host> = []
-    if w.hosts.rows.get_cloned(wanted) is .Some(h) { if w.online(wanted) && w.host_ready(wanted) { out.push(h) } }
+    if w.hosts.rows.get_cloned(wanted) is .Some(h) { if w.serves(wanted, workspace) && w.online(wanted) && w.host_ready(wanted) { out.push(h) } }
     for role in [wire.Role.Workers, wire.Role.Bots] {
-        for h in w.hosts.rows.values() { if h.role == role && h.id != wanted && w.online(h.id) && w.host_ready(h.id) { out.push(h.clone()) } }
+        for h in w.hosts_for(workspace) { if h.role == role && h.id != wanted && w.online(h.id) && w.host_ready(h.id) { out.push(h.clone()) } }
     }
     out
 }
 
 priv fn World.text_writer(w: World, job: TextJob) -> Option<TextWriter> needs { std.sys.Clock } {
-    let hosts = w.text_hosts(job.host)
+    let hosts = w.text_hosts(job.host, job.workspace)
     let (key, effort, options) = w.text_model(job.kind, job.workspace, job.project)
     if split_service(key) is .Some(x) {
         // A service that is gone or off leaves its work to the usual model.

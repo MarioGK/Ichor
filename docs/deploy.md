@@ -58,7 +58,7 @@ sense here: the other parts look into files of the programs.
   `workers Delta TOKEN`. More servers can be added on the page Servers.
 - `secrets/accounts`: `key`, 64 random hexadecimal digits (`openssl rand -hex 32`). The brain needs the same file as
   `secrets/brain/accounts`. All keys between the brain and the accounts are made from it.
-- `secrets/bots`: `bots-token`, the token of the line with `bots`: 64 random hexadecimal digits. Optionally
+- `secrets/bots`, or `secrets/bots-<name>` for [one of several](#one-server-for-each-workspace): `bots-token`, the token of the line with `bots`: 64 random hexadecimal digits. Optionally
   `env`, with keys for the providers. Claude Code uses the gateway of HomeLab: `ANTHROPIC_BASE_URL` and
   `ANTHROPIC_AUTH_TOKEN`.
 
@@ -187,6 +187,97 @@ tries the program and keeps it when it is alive after 10 seconds. Otherwise the
 old version starts again, and the brain asks again after ten minutes.
 
 The stable feed is `releases/current`. Installations with a separately published `releases/nightly` can also switch tracks from Updates. Both pointers name complete read-only release directories. Switching requires `ichor-brain`, `ichor-agent`, `web/` and a matching `data-format` marker (`ichor-docs-v1`). Only publish that marker for builds that can read the same stored documents. The switch waits for the journal and any backup. Ichor adds defaults for new fields and does not run an in-place database migration.
+
+## One server for each workspace
+
+Work of all workspaces on one server is **not separated**: every model has full rights as the system user of the agent, so
+it can read the files, the sign-ins and the running programs of the other workspaces there. Where that matters, give each
+workspace a server of its own. Several of them can be on one machine, in one of two ways:
+
+| | Container | System user |
+|---|---|---|
+| Files, programs, `/tmp` | Separate | Separate, with the settings below |
+| Ports of dev servers on `127.0.0.1` | Separate | **Shared**: another workspace on the machine can open them |
+| Root for the models | Yes, only inside | No |
+| Restart of the machine | By itself, after the two commands below | By itself |
+
+Then limit both in Ichor. Without that a server takes the work of all workspaces:
+
+1. **Settings → Servers → Add server**: one server for each workspace, such as `acme`. Choose **Gods**, and under **Works
+   for** the workspace. Copy its token. Ichor then refuses all other work there: turns, terminals, files, secrets, accounts,
+   moved threads and copies.
+2. Install the agent in one of the two ways.
+3. For a server that is there already, open it, tick its workspace under **Workspaces** and save.
+4. **Settings → Workspaces →** the workspace shows its servers, with **Only this workspace** or **Shared with**.
+
+A God stays on the server where it was made. A server for work can take over threads of another one with **Move**.
+
+### In a container
+
+On Linux with Podman, without root. `acme` is the name of the workspace here. Every container has its own volume, its own
+token and its own network.
+
+```sh
+name=acme
+mkdir -p ~/ichor/secrets/bots-$name ~/ichor/image && chmod 700 ~/ichor ~/ichor/secrets
+cp -r deploy/. ~/ichor/image/
+(umask 077; cat > ~/ichor/secrets/bots-$name/bots-token)   # paste the token, then Ctrl+D
+cat > ~/ichor/settings <<'END'
+ICHOR_CONTAINER=podman
+ICHOR_BRAIN=https://ichor.example.com
+ICHOR_BOTS="bots:acme"
+ICHOR_BOTS_CPUS=4
+ICHOR_BOTS_MEMORY=4G
+END
+podman build --target bots -t ichor-bots -f ~/ichor/image/Containerfile ~/ichor/image
+~/ichor/image/up.sh bots:$name
+podman logs --follow ichor-bots-$name
+```
+
+For the next workspace write its token into `secrets/bots-<name>/bots-token`, add `bots:<name>` to `ICHOR_BOTS`, and run
+`up.sh bots:<name>`. The agent installs itself from Ichor and updates itself. To start all these containers with the machine, once:
+
+```sh
+sudo loginctl enable-linger "$USER"
+systemctl --user enable podman-restart.service
+```
+
+On the Mac it is the same `up.sh bots:<name>`, without `ICHOR_CONTAINER`: the containers use the releases of the builder. Remove one
+with `podman rm -f ichor-bots-<name>`. Its files stay in the volume until `podman volume rm ichor-bots-<name>`.
+
+Sign in to the providers on the page of the server, or give the workspace accounts in **Settings → Accounts**.
+
+### As a system user
+
+As root, once for each workspace. The agent of a user sees neither the files nor the programs of the other users: the home
+folder is closed, and `ProtectProc` and `PrivateTmp` hide the processes and `/tmp` of the others. systemd has to be the
+service manager.
+
+```sh
+name=acme
+user=ichor-$name
+sudo useradd --create-home --shell /bin/bash "$user"
+sudo chmod 700 "/home/$user"
+sudo mkdir -p "/etc/systemd/system/user@$(id -u "$user").service.d"
+printf '[Service]\nProtectProc=invisible\nPrivateTmp=yes\n' | sudo tee "/etc/systemd/system/user@$(id -u "$user").service.d/ichor.conf"
+sudo systemctl daemon-reload
+sudo loginctl enable-linger "$user"
+sudo -iu "$user" bash -c 'umask 077; cat > ~/token'          # paste the token, then Ctrl+D
+sudo -iu "$user" bash -c 'curl -fsSL https://ichor.example.com/web/agent.sh | bash -s -- --brain https://ichor.example.com --token-file ~/token && rm ~/token'
+```
+
+The token is in a file, because everybody on a machine can read the command line of a program. Each agent finds free ports
+for its door to Ichor and keeps them in `~/.local/share/ichor-agent/port`. Look at one, and take it away again:
+
+```sh
+sudo -iu "$user" .local/share/ichor-agent/service --service status
+sudo -iu "$user" .local/share/ichor-agent/service --remove
+```
+
+The programs of the providers have to be on the `PATH` of all users, or in `~/.local/bin` of each.
+
+When the machine asks instead (`--for you@example.com`), give it a name with `--name acme`: all agents on a machine have the
+same host name.
 
 ## Recovery and diagnostics
 

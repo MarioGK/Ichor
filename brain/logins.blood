@@ -136,7 +136,7 @@ pub fn World.login_act(mut w: World, q: Req) -> Reply needs { Change } {
         let place = wire.Place.Login { provider: provider.clone() }
         if !q.asked("profile").is_empty() {
             let .Some(a) = w.account_profile(q.workspace, q.asked("profile")) else { return .Missing }
-            if !q.can(EVERYTHING) || a.provider != .Codex || provider != .Codex || a.shadow.is_empty() || w.policy.fixed(provider) || !w.may_use_servers(q.workspace) { return .Missing }
+            if !q.can(EVERYTHING) || a.provider != .Codex || provider != .Codex || a.shadow.is_empty() || w.policy.fixed(provider) || !w.may_use_servers(q.workspace) || !w.serves(host, q.workspace) { return .Missing }
             login.profile = a.id.clone()
             login.shadow_key = a.shadow_key(q.workspace)
             w.set_pref(.Host(host.clone()), login.shadow_key, "")

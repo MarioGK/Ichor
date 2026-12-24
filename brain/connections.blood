@@ -633,7 +633,7 @@ pub fn World.test_connection(mut w: World, id: str) needs { Change } {
     }
     let part = "connection-tools:$id:${c.revision}"
     match w.local_call(c, Thread { id: "", workspace: c.workspace.clone() }, "", "{}") {
-        .Ok(call) => w.look(w.fetching_host(), .Scratch { thread: "tools" }, .Tools { call }, part)
+        .Ok(call) => w.look(w.fetching_host(c.workspace), .Scratch { thread: "tools" }, .Tools { call }, part)
         .Err(why) => w.connection_tested(id, .Err(why))
     }
     if w.seen.get_cloned(part) is .Some(a) { if !a.error.is_empty() && !w.looks_for(part) { w.connection_answer(part, a) } }
@@ -647,9 +647,9 @@ pub fn World.looks_for(w: World, part: str) -> bool {
 }
 
 /// A server that can fetch or try something for the brain: a worker before a bot server.
-pub fn World.fetching_host(w: World) -> str needs { std.sys.Clock } {
+pub fn World.fetching_host(w: World, workspace: str) -> str needs { std.sys.Clock } {
     let best = ""
-    for h in w.hosts.rows.values() {
+    for h in w.hosts_for(workspace) {
         if h.paused || !w.reachable(h.id) { continue }
         // A machine at Agent 37 should sleep and not do this.
         if h.role == .Workers && h.machine.is_empty() { return h.id.clone() }

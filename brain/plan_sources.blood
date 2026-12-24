@@ -100,7 +100,7 @@ fn World.use_saved_reset(mut w: World, q: Req) -> Reply needs { Change } {
             let host = source.host.clone()
             let what = wire.Question.Program(.Reset { provider: c.provider.clone(), credit: c.id.clone(), key: key.clone() })
             if c.provider == .Claude {
-                let hosts = w.text_hosts("")
+                let hosts = w.text_hosts("", q.workspace)
                 if hosts.is_empty() { return .Say("No server is connected right now.") }
                 host = hosts[0].id.clone()
                 let found = false
@@ -114,7 +114,7 @@ fn World.use_saved_reset(mut w: World, q: Req) -> Reply needs { Change } {
                 }
                 if !found { return .Missing }
             } else if c.provider != .Codex || !w.may_use_servers(q.workspace) { return .Missing }
-            if host.is_empty() || !w.online(host) { return .Say("This server is not connected right now.") }
+            if host.is_empty() || !w.online(host) || !w.serves(host, q.workspace) { return .Say("This server is not connected right now.") }
             w.set_pref(of, pref, key)
             w.seen.insert(part.clone(), Answer {})
             w.look(host, .Packs, what, part)

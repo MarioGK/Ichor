@@ -298,6 +298,7 @@ pub fn World.terminal_act(mut w: World, q: Req) -> Reply needs { Change } {
 }
 
 priv fn World.new_shell(mut w: World, t: Thread, q: Req, cols: u16, rows: u16) -> Reply needs { Change } {
+    if !w.serves(t.host, t.workspace) { return shell_reply(ShellReply { error: NOT_FOR.clone() }) }
     let all = w.shells_of(t.id)
     let s = Shell { id: "", user: q.user.clone() }
     if all.find_index({ x => x.id == q.field("beside") }) is .Some(i) {

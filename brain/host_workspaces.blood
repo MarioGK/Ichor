@@ -1,0 +1,158 @@
+/// Which workspaces a server works for. Work of two workspaces on one server runs as the same system user, so each could
+/// read the files and the running programs of the other. A server that is limited to one workspace has no other work.
+/// `World.look` and `World.order` ask here for everything that goes to a server, and all that chooses a server asks too.
+namespace brain
+
+/// The keys of the workspaces, with a space between them. Empty means all.
+priv const SERVES: str = "workspaces"
+pub const NOT_FOR: str = "This server does not work for this workspace."
+
+/// The workspaces that a server works for, by their keys. None means all.
+pub fn World.host_limits(w: World, host: str) -> Vec<str> { w.pref(.Host(host.clone()), SERVES).split(" ").filter { x => !x.is_empty() } }
+
+pub fn World.serves(w: World, host: str, workspace: str) -> bool {
+    let list = w.host_limits(host)
+    list.is_empty() || list.contains(workspace_key(workspace))
+}
+
+/// The servers that work for a workspace.
+pub fn World.hosts_for(w: World, workspace: str) -> Vec<Host> { w.hosts.rows.values().filter { h => w.serves(h.id, workspace) } }
+
+/// The other workspaces whose work can come to a server of this one.
+pub fn World.shares_with(w: World, host: str, workspace: str) -> Vec<str> { w.workspace_ids().filter { x => x != workspace && w.serves(host, x) } }
+
+pub fn World.limit_host(mut w: World, host: str, keys: Vec<str>) needs { store.Db, std.sys.Clock } { w.set_pref(.Host(host.clone()), SERVES, std.text.join(keys, " ")) }
+
+/// A rented machine belongs to the workspace of its first thread until it is deleted.
+pub fn World.bind_machine(mut w: World, host: str, workspace: str) needs { Change } {
+    if w.machine_of(host).is_none() || !w.host_limits(host).is_empty() { return }
+    w.set_pref(.Host(host.clone()), SERVES, workspace_key(workspace))
+    w.touch("fleet")
+}
+
+/// The workspace of a folder on a server. Nothing for what belongs to the server itself.
+pub fn World.workspace_of_place(w: World, place: wire.Place) -> Option<str> {
+    match place {
+        .Project { project, thread, .. } => match w.workspace_of_thread(thread) { .Some(id) => .Some(id), .None => w.workspace_of_project(project) }
+        .Bot { bot, .. } => w.workspace_of_bot(bot)
+        .Scratch { thread } | .Beside { thread } => w.workspace_of_thread(thread)
+        _ => .None
+    }
+}
+
+/// What only takes something away from a server, or ends it there. A thread can leave a server that is not for it any more.
+priv fn only_leaves(what: wire.Question) -> bool {
+    match what {
+        .Leave { .. } | .Left { .. } | .Park | .StopPort { .. } => true
+        .Files { work } => match work { .Give { .. } | .Drop { .. } => true, _ => false }
+        _ => false
+    }
+}
+
+/// Whether a server may not get this question, for the workspace of its folder and for the one of the answer.
+pub fn World.is_foreign_look(w: World, host: str, place: wire.Place, what: wire.Question, part: str) -> bool {
+    if w.host_limits(host).is_empty() || only_leaves(what) { return false }
+    for x in [w.workspace_of_place(place), w.workspace_of_topic(part)] { if x is .Some(id) && !w.serves(host, id) { return true } }
+    false
+}
+
+/// The same for every other order. Stopping, closing and forgetting are always allowed.
+pub fn World.is_foreign_order(w: World, host: str, body: wire.Do) -> bool {
+    if w.host_limits(host).is_empty() { return false }
+    let of: Option<str> = match body {
+        .Turn { turn } => w.workspace_of_thread(turn.thread)
+        .Steer { turn, .. } | .Reply { turn, .. } => match w.turns.find(turn) { .Some(t) => w.workspace_of_thread(t.thread), .None => .None }
+        .Shell { place, what, .. } => match what { .Stop | .Close => .None, _ => w.workspace_of_place(place) }
+        .Terminal { place, what, .. } => match what { .Close => .None, _ => w.workspace_of_place(place) }
+        .Ports { thread, .. } | .Browser { thread, .. } => w.workspace_of_thread(thread)
+        _ => .None
+    }
+    match of { .Some(id) => !w.serves(host, id), .None => false }
+}
+
+/// The values of the vault that a server may know because a workspace works there, for the agent that commits: it keeps them
+/// out of the repository of a God.
+pub fn World.vault_pairs(w: World, workspace: str) -> Vec<wire.Pair> {
+    let out: Vec<wire.Pair> = []
+    for s in w.secrets.rows.values() {
+        if s.workspace != workspace { continue }
+        if w.values.get_cloned(s.id) is .Some(v) { if v.len() >= 6 { out.push(wire.Pair { name: s.name.clone(), value: v }) } }
+    }
+    // A long value goes before a short one that is a part of it.
+    out.sort_by({ a, b => b.value.len().cmp(a.value.len()) })
+    out
+}
+
+/// The choice on the page of a server.
+pub fn World.host_workspaces_card(w: World, mut h: http.HtmlBuf, x: Host) {
+    if w.workspace_ids().len() < 2 && w.host_limits(x.id).is_empty() { return }
+    let list = w.host_limits(x.id)
+    kit.card(mut h, "Workspaces", "Work of all workspaces on one server is not separated: it runs as the same system user and can read each other's files. Give a workspace a server of its own when that matters.")
+    if !x.machine.is_empty() {
+        kit.say(mut h, "", if list.is_empty() { "This rented machine takes the workspace of its first thread." } else { "This rented machine works only for ${w.workspace_name(workspace_id(list[0]))}." })
+        kit.end(mut h)
+        return
+    }
+    kit.form_open(mut h, "host-workspaces", "/fleet/${x.id}/workspaces")
+    kit.open(mut h, "div", [("class", "field"), ("role", "group"), ("aria-label", "Workspaces that may use this server")])
+    kit.elem(mut h, "span", [("class", "label")], "Works only for these. None means all")
+    for id in w.workspace_ids() {
+        kit.open(mut h, "label", [("class", "line")])
+        let attrs: Vec<(str, str)> = [("type", "checkbox"), ("name", "workspace"), ("value", workspace_key(id)), ("data-c", "host.workspace")]
+        if list.contains(workspace_key(id)) { attrs.push(("checked", "")) }
+        kit.open(mut h, "input", attrs)
+        h.text(w.workspace_name(id))
+        kit.close(mut h, "label")
+    }
+    kit.end(mut h)
+    kit.form_end(mut h, "host-workspaces", "Save")
+    let foreign: u64 = 0
+    w.threads.rows.for_each({ _, t => if t.host == x.id && !t.is_archived() && !w.serves(x.id, t.workspace) { foreign += 1 } })
+    if foreign > 0 { kit.say(mut h, "wrong small", "$foreign threads of other workspaces still have their folder here. They get no turns here. Move them to another server.") }
+    kit.end(mut h)
+}
+
+/// `/fleet/<server>/workspaces`
+pub fn World.host_workspaces_act(mut w: World, q: Req, x: Host) -> Reply needs { Change } {
+    if !x.machine.is_empty() { return .Say("A rented machine belongs to the workspace of its first thread.") }
+    let list: Vec<str> = []
+    for f in q.sent {
+        if f.0 != "workspace" || list.contains(f.1) { continue }
+        if !w.workspace_ids().any({ id => workspace_key(id) == f.1 }) { return .Missing }
+        list.push(f.1.clone())
+    }
+    let busy = ""
+    w.threads.rows.for_each({ _, t => if t.host == x.id && !t.turn.is_empty() && t.state != .Queued && !list.is_empty() && !list.contains(workspace_key(t.workspace)) { busy = t.title.clone() } })
+    if !busy.is_empty() { return .Wrong { form: "host-workspaces", message: "\"$busy\" of another workspace works there right now. Stop it, or wait until it is done." } }
+    w.limit_host(x.id, list)
+    // What waits for the server and was asked before.
+    let waiting = w.orders.remove(x.id) ?? []
+    w.orders.insert(x.id.clone(), waiting.filter { o => !w.is_foreign_order(x.id, o.body) && !(o.body is .Ask { place, what, .. } && w.is_foreign_look(x.id, place, what, "")) })
+    w.touch("fleet")
+    w.touch("host:${x.id}")
+    w.touch("side")
+    w.touch("accounts")
+    w.touch_models()
+    w.dispatch()
+    .Go("/fleet/${x.id}")
+}
+
+/// On the page of a workspace: where its work runs, and who else works there.
+pub fn World.workspace_servers_card(w: World, mut h: http.HtmlBuf, workspace: str, may_change: bool) needs { std.sys.Clock } {
+    let list = w.hosts_for(workspace).filter { x => x.machine.is_empty() }
+    kit.card(mut h, "Servers", "")
+    if list.is_empty() { kit.say(mut h, "wrong", "No server works for this workspace, so its messages wait.") }
+    let shared = false
+    for x in list {
+        let others = w.shares_with(x.id, workspace).len()
+        if others > 0 { shared = true }
+        kit.div(mut h, "line")
+        kit.dot(mut h, if w.online(x.id) { .Good } else { .Idle }, if w.online(x.id) { "Connected" } else { "Not connected" })
+        if may_change { kit.elem(mut h, "a", [("class", "grow"), ("data-c", "workspace.server"), ("href", "/fleet/${x.id}")], x.name) } else { kit.elem(mut h, "span", [("class", "grow")], x.name) }
+        kit.elem(mut h, "span", [("class", "muted small")], if x.role == .Bots { "God" } else { "Work" })
+        kit.badge(mut h, if others > 0 { .Wait } else { .Good }, if others == 0 { "Only this workspace" } else if others == 1 { "Shared with 1 other" } else { "Shared with $others others" })
+        kit.end(mut h)
+    }
+    if shared { kit.say(mut h, "muted small", "On a shared server, work of the workspaces is not separated: it can read the files and running programs of the others.") }
+    kit.end(mut h)
+}

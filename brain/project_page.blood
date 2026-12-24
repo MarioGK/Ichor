@@ -105,7 +105,7 @@ priv fn World.project_cards(w: World, mut h: http.HtmlBuf, p: Project) needs { s
     w.collection_card(mut h, p)
     w.send_card(mut h, p, f)
     if f.there && !f.repo && !p.folder.is_empty() { kit.button(mut h, "project.init", "Initialize Git", "fork", .Plain, .Post("$base/init")) }
-    if !p.folder.is_empty() && !f.remote.is_empty() && w.worker_choices().len() > 1 { kit.button(mut h, "project.other-server", "Add to another server", "server", .Plain, .Go("/p?add=clone&from=${p.id}")) }
+    if !p.folder.is_empty() && !f.remote.is_empty() && w.worker_choices(p.workspace).len() > 1 { kit.button(mut h, "project.other-server", "Add to another server", "server", .Plain, .Go("/p?add=clone&from=${p.id}")) }
     if !p.folder.is_empty() {
         kit.form_open(mut h, "morefolder", "$base/add-folder")
         kit.input(mut h, "morefolder", kit.field("", "path", "Add a folder from elsewhere", "A whole path on ${w.server_name(p.host)}. Up to ${wire.PROJECT_REPOS_MOST}.", "text", "", true))

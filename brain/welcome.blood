@@ -59,9 +59,9 @@ pub fn World.home_welcome_banner(w: World, mut h: http.HtmlBuf) {
 }
 
 /// Picks the best online worker for installing agents or scanning CLI sessions.
-priv fn World.welcome_worker(w: World) -> Option<Host> needs { std.sys.Clock } {
+priv fn World.welcome_worker(w: World, workspace: str) -> Option<Host> needs { std.sys.Clock } {
     let fallback: Option<Host> = .None
-    for h in w.hosts.rows.values() {
+    for h in w.hosts_for(workspace) {
         if !w.online(h.id) { continue }
         if h.role == .Workers { return .Some(h.clone()) }
         if fallback.is_none() { fallback = .Some(h.clone()) }
@@ -127,7 +127,7 @@ pub fn World.draw_welcome_agents(w: World, workspace: str, focus: str) -> http.S
         kit.button(mut h, "welcome.setup-all", "Set up all", "spark/blue", .Plain, .Post("/welcome/setup-all"))
     }
     kit.end(mut h)
-    let worker = w.welcome_worker()
+    let worker = w.welcome_worker(workspace)
     let order: Vec<str> = []
     for id in PRIMARY_AGENTS { order.push(id.clone()) }
     if !focus.is_empty() && !order.contains(focus) && provider_of(focus).is_some() { order.push(focus.clone()) }
@@ -435,7 +435,7 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
             .Draw(h.finish().into_str())
         }
         "setup-all" => {
-            let .Some(host) = w.welcome_worker() else { return .Say("Connect a work server first.") }
+            let .Some(host) = w.welcome_worker(q.workspace) else { return .Say("Connect a work server first.") }
             if host.offers.is_empty() { return .Say("Waiting for ${host.name} to finish checking installed agents…") }
             let missing: Vec<str> = []
             for id in PRIMARY_AGENTS {
@@ -456,7 +456,7 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
             let id = q.at(2)
             let .Some(p) = provider_of(id) else { return .Missing }
             if !w.policy.allows(p) { return .Say("${w.policy.organization} has disabled ${p.title()}.") }
-            let .Some(host) = w.welcome_worker() else { return .Say("Connect a work server first.") }
+            let .Some(host) = w.welcome_worker(q.workspace) else { return .Say("Connect a work server first.") }
             if !w.provider_installed(p) {
                 let r = w.set_up_provider(host, p, "install")
                 w.touch("welcome:$ws")
@@ -471,7 +471,7 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
         "cancel" => {
             w.set_pref(.Host("ichor"), WELCOME_QUEUE, "")
             let id = q.at(2)
-            if w.welcome_worker() is .Some(host) {
+            if w.welcome_worker(q.workspace) is .Some(host) {
                 if id == "all" {
                     for pid in PRIMARY_AGENTS {
                         if provider_of(pid) is .Some(p) { let _ = w.set_up_provider(host.clone(), p, "cancel") }
@@ -492,7 +492,7 @@ priv fn World.import_act(mut w: World, q: Req) -> Reply needs { Change } {
     let ws = workspace_key(q.workspace)
     match q.at(2) {
         "scan" => {
-            let .Some(host) = w.welcome_worker() else { return .Say("Connect a work server to scan sessions.") }
+            let .Some(host) = w.welcome_worker(q.workspace) else { return .Say("Connect a work server to scan sessions.") }
             let root = q.field("root").trim().clone()
             w.set_pref(.Workspace(q.workspace.clone()), IMPORT_ROOT_PREF, root)
             w.set_pref(.Workspace(q.workspace.clone()), IMPORT_ALL_PREF, "")
@@ -509,7 +509,7 @@ priv fn World.import_act(mut w: World, q: Req) -> Reply needs { Change } {
             .Done
         }
         "run" => {
-            let .Some(host) = w.welcome_worker() else { return .Say("Connect a work server to import sessions.") }
+            let .Some(host) = w.welcome_worker(q.workspace) else { return .Say("Connect a work server to import sessions.") }
             let selected: Vec<str> = []
             for pair in q.sent {
                 if pair.0 == "project" && !pair.1.trim().is_empty() && !selected.contains(pair.1.trim()) {

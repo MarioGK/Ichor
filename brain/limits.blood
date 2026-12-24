@@ -52,7 +52,7 @@ pub fn World.limit_sources(w: World, workspace: str) -> Vec<LimitSource> needs {
         }
     }
     if w.may_use_servers(workspace) {
-        for x in w.hosts.rows.values() {
+        for x in w.hosts_for(workspace) {
             if !w.online(x.id) { continue }
             for o in x.offers {
                 // Its accounts in Ichor go before the sign-in of the server.
@@ -395,10 +395,10 @@ pub fn World.refresh_limits(mut w: World, workspace: str) needs { Change } {
     }
     if w.may_use_servers(workspace) {
         let ready: Vec<str> = []
-        for h in w.hosts.rows.values() { if w.online(h.id) && w.host_ready(h.id) { ready.push(h.id.clone()) } }
+        for h in w.hosts_for(workspace) { if w.online(h.id) && w.host_ready(h.id) { ready.push(h.id.clone()) } }
         for id in ready { w.look(id, .Packs, .Program(.Quotas), "limits-host:$id") }
     }
-    let hosts = w.text_hosts("")
+    let hosts = w.text_hosts("", workspace)
     for a in w.limit_addresses(workspace) {
         if hosts.is_empty() { break }
         let key = match w.address_key(a.id) { .Some(x) => w.values.get_cloned(x.id) ?? "", .None => "" }

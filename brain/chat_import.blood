@@ -18,7 +18,7 @@ pub fn World.import_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.say(mut h, "muted", "Bring in conversations from Claude Code and Codex on a server. You can continue them as threads. Ichor leaves the original files untouched and skips conversations already here.")
     kit.div(mut h, "line")
     let some = false
-    for x in w.hosts.rows.values() {
+    for x in w.hosts_for(q.workspace) {
         if x.role != .Workers || !w.online(x.id) { continue }
         some = true
         kit.button(mut h, "chats.scan", "Look on ${x.name}", "search", .Plain, .Post("/settings/import/scan/${x.id}"))
@@ -34,7 +34,7 @@ pub fn World.draw_import(w: World, workspace: str) -> http.SafeHtml needs { std.
     let h = http.HtmlBuf.new()
     let at = now()
     kit.open(mut h, "div", [("id", "chat-import"), ("class", "stack")])
-    for x in w.hosts.rows.values() {
+    for x in w.hosts_for(workspace) {
         let .Some(a) = w.seen.get_cloned("chats:${x.id}") else { continue }
         if a.at == 0 {
             kit.say(mut h, "muted", "${x.name} looks for conversations…")
@@ -82,7 +82,7 @@ pub fn World.draw_import(w: World, workspace: str) -> http.SafeHtml needs { std.
 
 pub fn World.chat_import_act(mut w: World, q: Req) -> Reply needs { Change } {
     let host = q.at(3)
-    if !w.hosts.has(host) { return .Missing }
+    if !w.hosts.has(host) || !w.serves(host, q.workspace) { return .Missing }
     let part = "chats:$host"
     if q.at(2) == "scan" {
         w.seen.insert(part.clone(), Answer {})

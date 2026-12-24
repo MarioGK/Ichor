@@ -8,7 +8,7 @@ pub fn profile_choice(key: str) -> (str, str) {
 }
 
 pub fn World.profile_available(w: World, host: Host, t: Thread, requested: str = "") -> bool {
-    if !w.policy.allows(t.provider) || w.provider_off(host.id, t.provider) { return false }
+    if !w.policy.allows(t.provider) || w.provider_off(host.id, t.provider) || !w.serves(host.id, t.workspace) { return false }
     let id = if requested.is_empty() { w.pref(.Thread(t.id.clone()), "account.profile") } else { requested.clone() }
     if id.is_empty() { return w.offers_provider(host, t.workspace, t.provider) }
     let .Some(a) = w.account_profile(t.workspace, id) else { return false }

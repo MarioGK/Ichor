@@ -72,7 +72,7 @@ pub fn World.signin_setup(w: World, mut h: http.HtmlBuf, p: wire.Provider, works
     kit.open(mut h, "details", [("class", "signin-programs")])
     kit.elem(mut h, "summary", [("data-c", "signin.setup")], "Set up ${p.title()} on servers")
     if w.hosts.len() == 0 { kit.say(mut h, "muted", "Add a server in Settings, Servers first.") }
-    for x in w.hosts.rows.values() {
+    for x in w.hosts_for(workspace) {
         let offer = w.offer_of(x.id, p)
         let status = if !w.online(x.id) { "Offline" } else if w.provider_off(x.id, p) { "Disabled" } else if offer is .Some(o) {
             if !o.busy.is_empty() { o.busy.clone() } else if o.broken { "Needs repair" } else if ready && x.gate { "Ready · workspace sign-in" } else if !x.gate { "Update Ichor for shared sign-in" } else { "Installed · sign in below" }

@@ -36,7 +36,10 @@ priv fn World.welcome(mut w: World, q: Req) -> Result<Welcome, str> needs { Chan
             wanted.host = b.host.clone()
             if !b.model.is_empty() { wanted.provider = b.provider.clone() }
         }
-        if w.hosts.has(q.field("host")) && wanted.bot.is_empty() { wanted.host = q.field("host") }
+        if w.hosts.has(q.field("host")) && wanted.bot.is_empty() {
+            if !w.serves(q.field("host"), q.workspace) { return .Err(NOT_FOR.clone()) }
+            wanted.host = q.field("host")
+        }
     } else {
         let .Some(t) = w.threads.rows.get_cloned(thread) else { return .Err("This thread is gone.") }
         wanted = t
@@ -67,11 +70,11 @@ priv fn World.reserved(w: World, thread: str) -> bool {
 pub fn World.host_for_files(w: World, t: Thread, thread: str, profile: str) -> Option<str> needs { std.sys.Clock } {
     let same = ""
     w.files.rows.for_each({ _, f => if f.thread == thread && !f.host.is_empty() { same = f.host.clone() } })
-    if !same.is_empty() && (t.host.is_empty() || t.host == same) { return .Some(same) }
-    if !t.host.is_empty() { return .Some(t.host.clone()) }
+    if !same.is_empty() && w.serves(same, t.workspace) && (t.host.is_empty() || t.host == same) { return .Some(same) }
+    if !t.host.is_empty() { return if w.serves(t.host, t.workspace) { .Some(t.host.clone()) } else { .None } }
     if w.pick_host(t, profile) is .Some(h) { return .Some(h) }
     let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
-    for h in w.hosts.rows.values() { if h.role == role && w.reachable(h.id) { return .Some(h.id.clone()) } }
+    for h in w.hosts_for(t.workspace) { if h.role == role && w.reachable(h.id) { return .Some(h.id.clone()) } }
     .None
 }
 
@@ -131,6 +134,7 @@ pub fn World.thread_for_files(w: World, mut n: NewThread, files: Vec<File>) -> O
         .Some(b) => b.host == host
         .None => match w.hosts.find(host) { .Some(h) => h.role == .Workers, .None => false }
     }
+    if !w.serves(host, n.workspace) { return .Some(NOT_FOR.clone()) }
     if !fits { return .Some("The god or server changed. Attach the files again.") }
     n.id = files[0].thread.clone()
     n.host = files[0].host.clone()

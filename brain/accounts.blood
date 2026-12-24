@@ -33,6 +33,7 @@ priv fn World.pool_offer(w: World, workspace: str, provider: wire.Provider) -> O
 /// What a server can run for a workspace. Everything that chooses a server or a model asks here.
 pub fn World.offers_on(w: World, h: Host, workspace: str) -> Vec<wire.Offer> {
     let out: Vec<wire.Offer> = []
+    if !w.serves(h.id, workspace) { return out }
     let own = w.may_use_servers(workspace)
     for o in h.offers {
         if w.provider_off(h.id, o.provider) || !w.policy.allows(o.provider) { continue }
@@ -243,7 +244,7 @@ pub fn World.ask_models(mut w: World, workspace: str) needs { Change } {
     for o in w.workspace_doc(workspace).offers {
         if !o.models.is_empty() || !due || (o.provider != .Antigravity && o.provider != .OpenCode) { continue }
         for h in w.hosts.rows.values() {
-            if !h.gate || !w.online(h.id) || !h.offers.any({ x => x.provider == o.provider }) { continue }
+            if !h.gate || !w.serves(h.id, workspace) || !w.online(h.id) || !h.offers.any({ x => x.provider == o.provider }) { continue }
             let sign_in = ""
             if o.provider == .Antigravity { for a in pool.accounts { if a.provider == .Antigravity && !a.off { sign_in = a.sign_in.clone() } } }
             if o.provider == .Antigravity && sign_in.is_empty() { break }

@@ -30,13 +30,6 @@ pub fn World.known_values(w: World) -> Vec<wire.Pair> {
     out
 }
 
-/// Every value of the vault with its name, for the agent that commits.
-pub fn World.vault_pairs(w: World) -> Vec<wire.Pair> {
-    let out: Vec<wire.Pair> = []
-    for m in w.masks { out.push(wire.Pair { name: m.1.clone(), value: m.0.clone() }) }
-    out
-}
-
 /// Replaces values from the vault by their names. When a new key is in the form too, it waits: returns the word for its
 /// address and the names of the keys.
 pub fn World.hold_keys(mut w: World, mut q: Req) -> Option<(str, Vec<str>)> needs { std.sys.Clock, std.sys.Random } {

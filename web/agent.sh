@@ -4,7 +4,9 @@
 #   curl -fsSL https://ichor.example.com/web/agent.sh | bash -s -- --brain https://ichor.example.com --token ichor_...
 #   curl -fsSL https://ichor.example.com/web/agent.sh | bash -s -- --brain https://ichor.example.com --for you@example.com
 #
-# With --for the machine asks to join, and somebody who is signed in compares a code and lets it in. Later:
+# With --for the machine asks to join, and somebody who is signed in compares a code and lets it in. --name says under which
+# name it asks. Several agents can run on one machine, each for its own system user or in its own container, see
+# docs/deploy.md. Later:
 #   ~/.local/share/ichor-agent/service --status | --cancel | --remove
 set -euo pipefail
 umask 077
@@ -12,6 +14,8 @@ root="${ICHOR_AGENT_HOME:-${HOME:?}/.local/share/ichor-agent}"
 unit="$HOME/.config/systemd/user/ichor-agent.service"
 envfile="$HOME/.config/ichor/service.env"
 offline=false
+# A shell that `sudo -iu` opened does not know the user manager, although it runs.
+if [[ -z ${XDG_RUNTIME_DIR:-} && -S /run/user/$(id -u)/bus ]]; then export XDG_RUNTIME_DIR="/run/user/$(id -u)"; fi
 # On NixOS the programs of the system come first: `claude` there knows how this machine signs in.
 # An offline image supplies its own PATH. Host shims can select unrelated programs.
 if [[ ${1:-} != --offline ]]; then
@@ -132,10 +136,37 @@ activate() {
     mv current.new current
 }
 
+# The user whose program listens on a port of this machine, or nothing.
+port_owner() {
+    local hex
+    hex=$(printf '%04X' "$1")
+    cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v end=":$hex" '$4 == "0A" && substr($2, length($2) - 4) == end { print $8; exit }' || true
+}
+
+# The ports of a machine belong to all its users, so each agent looks for ports that are free and keeps them.
+choose_port() {
+    local count n owner waited=0
+    [[ -z ${ICHOR_AGENT_PORT:-} ]] || return 0
+    count=$(grep -c . brain)
+    port=$(cat port 2>/dev/null || echo 8791)
+    [[ $port =~ ^[0-9]{4,5}$ ]] || port=8791
+    n=0
+    while (( n <= count )); do
+        owner=$(port_owner $((port + n)))
+        if [[ -z $owner ]]; then n=$((n + 1)); continue; fi
+        # The last door of this agent may need some seconds to close.
+        if [[ $owner == "$(id -u)" ]] && (( waited < 8 )); then waited=$((waited + 1)); sleep 1; continue; fi
+        port=$((port + 10)) n=0
+        (( port < 60000 )) || { say 'No port of this machine is free.'; exit 1; }
+    done
+    echo "$port" > port
+}
+
 # How the agent reaches Ichor. One address without encryption needs nothing. Otherwise Caddy is a door on this machine: with
 # several addresses it takes the first that answers, looks again every 20 seconds, and says in `Ichor-Route` which one it was.
 write_door() {
-    local port=${ICHOR_AGENT_PORT:-8791} address inner doors=''
+    local port address inner doors=''
+    port=${ICHOR_AGENT_PORT:-$(cat port 2>/dev/null || echo 8791)}
     if [[ $(grep -c . brain) == 1 ]] && ! grep -q '^https://' brain; then
         head -n 1 brain > door
         return 0
@@ -200,10 +231,20 @@ run_agent() {
     elif [[ ${ICHOR_SERVICE:-} == keep ]]; then export ICHOR_SERVICE_MODE=keep
     elif [[ -n ${INVOCATION_ID:-} && -f $unit ]]; then export ICHOR_SERVICE_MODE=systemd; fi
     if [[ $ICHOR_SERVICE_MODE != external ]]; then export ICHOR_PREPARE_RELEASES=1; fi
+    choose_port
     write_door
     if [[ $(cat door) != "$(head -n 1 brain)" ]]; then
         "$root/caddy" run --config "$root/Caddyfile" --adapter caddyfile &
         proxy=$!
+        # The token goes through this door, so it must be the own one and not one that another user opened there.
+        if [[ -r /proc/net/tcp ]]; then
+            door_port=$(sed 's/.*://' door)
+            for ((n=0; n<75; n++)); do
+                if [[ -n $(port_owner "$door_port") ]] || ! kill -0 "$proxy" 2>/dev/null; then break; fi
+                sleep 0.2
+            done
+            if [[ $(port_owner "$door_port") != "$(id -u)" ]]; then say "Port $door_port of this machine is not free."; kill "$proxy" 2>/dev/null || true; exit 1; fi
+        fi
     fi
     trap 'discard_standby; if [[ -n ${proxy:-} ]]; then kill "$proxy" 2>/dev/null || true; fi' EXIT
     current=$(cat current)
@@ -348,6 +389,7 @@ start_service() {
         systemd) install_unit ;;
         keep)
             stop_service
+            say 'There is no user service manager here, so the agent runs until this machine stops.'
             ICHOR_SERVICE=keep nohup "$root/service" --keep </dev/null >/dev/null 2>&1 & ;;
     esac
 }
@@ -361,7 +403,7 @@ ask_to_join() {
     if [[ -z $id ]]; then
         head -c 32 /dev/urandom | sha256 | awk '{ print "ichor_" $1 }' > "$root/token.asked"
         hash=$(tr -d '\n' < "$root/token.asked" | sha256 | awk '{ print $1 }')
-        answer=$(curl -q -fsS --max-time 30 --data-urlencode "for=$who" --data-urlencode "token=$hash" --data-urlencode "name=$(hostname -s 2>/dev/null || uname -n)" \
+        answer=$(curl -q -fsS --max-time 30 --data-urlencode "for=$who" --data-urlencode "token=$hash" --data-urlencode "name=${label:-$(hostname -s 2>/dev/null || uname -n)}" \
             --data-urlencode "system=$(uname -sm)" "$brain/join/ask") || { say 'Ichor did not take the request.'; return 1; }
         id=${answer%% *}
         [[ $id =~ ^jo_[a-z0-9_]+$ ]] || { say "$answer"; return 1; }
@@ -465,7 +507,7 @@ remove_files() {
         if [[ ${artifact##*/} =~ ^[a-f0-9]{64}(\.sum)?$ && -f $artifact ]]; then rm -- "$artifact"; fi
     done
     rm -f -- "$root/service" "$root/caddy" "$root/current" "$root/update" "$root/restart" "$root/update-result" "$root/Caddyfile" "$root/token" "$root/brain"
-    rm -f -- "$root/prepared" "$root/service.pid"
+    rm -f -- "$root/prepared" "$root/service.pid" "$root/port"
 }
 
 # For provisioning a home in an offline image, never contact the host's user manager.
@@ -534,7 +576,7 @@ case ${1:-} in
         exit 0 ;;
 esac
 
-brain='' token='' token_file='' version=${ICHOR_AGENT_VERSION:-} program='' who=''
+brain='' token='' token_file='' version=${ICHOR_AGENT_VERSION:-} program='' who='' label=''
 more=()
 while (( $# )); do
     case $1 in
@@ -545,7 +587,8 @@ while (( $# )); do
         --version) version=$2 ;;
         --binary|--program) program=$2 ;;
         --for) who=$2 ;;
-        *) say 'Use --brain URL (--token TOKEN | --token-file PATH | --for EMAIL) [--route URL]... [--version SHA] [--program FILE].'; exit 1 ;;
+        --name) label=$2 ;;
+        *) say 'Use --brain URL (--token TOKEN | --token-file PATH | --for EMAIL [--name NAME]) [--route URL]... [--version SHA] [--program FILE].'; exit 1 ;;
     esac
     shift 2
 done

@@ -243,7 +243,7 @@ priv fn World.fetch_skill(mut w: World, f: SkillFetch) needs { Change } {
     job.at = now()
     w.fetching.insert(id, job)
     if w.bots.rows.get_cloned(f.from) is .Some(b) { w.look(b.host, home_place(b), .Skill { folder: f.folder.clone() }, part) }
-    else { w.look(w.fetching_host(), .Scratch { thread: "skills" }, .Skill { url: f.url.clone(), branch: f.branch.clone(), folder: f.folder.clone() }, part) }
+    else { w.look(w.fetching_host(f.workspace), .Scratch { thread: "skills" }, .Skill { url: f.url.clone(), branch: f.branch.clone(), folder: f.folder.clone() }, part) }
     w.touch("skilllist:${f.workspace}")
     if !w.looks_for(part) { if w.seen.get_cloned(part) is .Some(a) { w.skill_answer(part, a) } }
 }

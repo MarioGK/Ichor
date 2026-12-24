@@ -13,7 +13,7 @@ pub fn World.pick_state(w: World, workspace: str, p: wire.Provider) -> PickState
     if w.model_choices_of(workspace).providers_off.contains(name_of(p)) { return PickState { word: "Off", why: "$title is switched off in this workspace.", page: "/settings/models", button: "Models" } }
     if !w.has_provider(workspace, p) {
         let there = false
-        for h in w.hosts.rows.values() { for o in h.offers { if o.provider == p { there = true } } }
+        for h in w.hosts_for(workspace) { for o in h.offers { if o.provider == p { there = true } } }
         if !there { return PickState { word: "Not installed", why: "$title is not installed on any server.", page: "/settings/servers", button: "Servers" } }
         return PickState { word: "Not signed in", why: "Nobody has signed in to $title in this workspace.", page: "/settings/accounts", button: "Sign in" }
     }

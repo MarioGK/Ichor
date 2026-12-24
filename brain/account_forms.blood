@@ -131,7 +131,7 @@ pub fn World.profile_editor(w: World, mut h: http.HtmlBuf, q: Req) -> bool {
     if q.can(EVERYTHING) && w.policy.allows(p) {
         kit.open(mut h, "details", [("class", "signin-programs")])
         kit.elem(mut h, "summary", [("data-c", "profile.programs")], "Check the saved program on a server")
-        for host in w.hosts.rows.values() {
+        for host in w.hosts_for(workspace) {
             if !a.shadow.is_empty() && !w.policy.fixed(p) && w.may_use_servers(workspace) {
                 kit.button(mut h, "profile.shadow-login", "Sign in on ${host.name}", "key", .Plain, .Sure { url: "/fleet/${host.id}/login/codex?profile=$id", question: "Change the Codex login in ${a.shadow} on ${host.name}? Active turns using this login stop. History stays." })
             }

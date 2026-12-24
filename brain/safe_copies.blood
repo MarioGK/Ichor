@@ -38,7 +38,7 @@ priv fn World.safe_keeper(w: World, t: Thread) -> str needs { std.sys.Clock } {
     let before = match w.safe_copies.find(t.id) { .Some(c) => c.keeper.clone(), .None => "" }
     let best = ""
     let most: u64 = 0
-    for h in w.hosts.rows.values() {
+    for h in w.hosts_for(t.workspace) {
         // A rented machine goes away by itself.
         if h.role != .Workers || h.id == t.host || !h.moves || !h.machine.is_empty() || !w.reachable(h.id) || w.is_full(h.id) { continue }
         if h.id == before { return before }

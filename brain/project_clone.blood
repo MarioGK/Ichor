@@ -86,7 +86,7 @@ pub fn clone_order(f: CloneFrom, way: str, text: str) -> (str, str) {
 // --- The form ---
 
 pub fn World.clone_form(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
-    let hosts = w.worker_choices()
+    let hosts = w.worker_choices(q.workspace)
     if hosts.is_empty() { kit.empty(mut h, "No server for work yet", "Add a server in Settings, Servers."); return }
     // "Add to another machine" comes from a project that is somewhere already.
     let from: Option<Project> = if w.workspace_of_project(q.asked("from")) == .Some(q.workspace.clone()) { w.projects.rows.get_cloned(q.asked("from")) } else { .None }
@@ -224,7 +224,7 @@ pub fn World.clone_act(mut w: World, q: Req) -> Reply needs { Change } {
 
 /// Makes the project and starts Git.
 pub fn World.clone_project(mut w: World, workspace: str, host: str, f: CloneFrom, s: CloneState) -> Result<str, str> needs { Change } {
-    let good = match w.hosts.find(host) { .Some(x) => x.role == .Workers, .None => false }
+    let good = match w.hosts.find(host) { .Some(x) => x.role == .Workers && w.serves(x.id, workspace), .None => false }
     if !good { return .Err("Choose a server for work.") }
     let c = s.clone()
     if c.to.is_empty() {

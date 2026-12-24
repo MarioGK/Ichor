@@ -81,7 +81,7 @@ pub fn World.public_prices(w: World) -> PublicPrices { std.json.decode<PublicPri
 pub fn World.public_list(w: World) -> Vec<wire.ListPrice> { w.public_prices().list }
 
 pub fn World.fetch_prices(mut w: World) -> Reply needs { Change } {
-    let hosts = w.text_hosts("")
+    let hosts = w.text_hosts("", "")
     if hosts.is_empty() { return .Say("No server is connected that could read the prices.") }
     w.prices_asked = now()
     w.seen.insert("usage-prices", Answer {})
@@ -109,7 +109,7 @@ pub fn World.prices_answered(mut w: World, answer: Answer) needs { Change } {
 pub fn World.tick_prices(mut w: World) needs { Change } {
     let at = now()
     if at / 1000 % 30 != 0 || w.prices_asked + 3_600_000 > at { return }
-    if w.pref(.Workspace(""), "usage.prices-auto") == "off" || w.public_prices().at + 86_400_000 > at || w.text_hosts("").is_empty() { return }
+    if w.pref(.Workspace(""), "usage.prices-auto") == "off" || w.public_prices().at + 86_400_000 > at || w.text_hosts("", "").is_empty() { return }
     let _ = w.fetch_prices()
 }
 

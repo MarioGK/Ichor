@@ -851,7 +851,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /fleet/*/login/*", "servers.manage")
         rule("POST /fleet/*/login/*/code|write|resize", "servers.manage")
         rule("POST /fleet/*/remove", "servers.manage", "Removed a server")
-        rule("POST /fleet/*/pause|pin|save|update|go-on|weight", "servers.manage", "Changed a server")
+        rule("POST /fleet/*/pause|pin|save|workspaces|update|go-on|weight", "servers.manage", "Changed a server")
         rule("POST /menu/details|h", "threads.read")
         rule("POST /menu/t|w|setting|file|filelink|link|h/*", "threads.read")
         rule("POST /menu/t/*/copy", "threads.read")

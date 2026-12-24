@@ -205,12 +205,12 @@ pub fn World.host_weight_str(w: World, host: str) -> str {
 
 pub fn World.pick_host(w: World, t: Thread, profile: str = "") -> Option<str> needs { std.sys.Clock } {
     if !t.host.is_empty() {
-        if !w.online(t.host) || !w.host_ready(t.host) { return .None }
+        if !w.online(t.host) || !w.host_ready(t.host) || !w.serves(t.host, t.workspace) { return .None }
         // The first workspace also asks a server that seems signed out: its program knows better, and says what is wrong.
         if !t.workspace.is_empty() { if w.hosts.find(t.host) is .Some(h) { if !w.profile_available(h, t) { return .None } } }
         return .Some(t.host.clone())
     }
-    if w.mission_host(t) is .Some(h) { return if w.online(h) && w.host_ready(h) { .Some(h) } else { .None } }
+    if w.mission_host(t) is .Some(h) { return if w.online(h) && w.host_ready(h) && w.serves(h, t.workspace) { .Some(h) } else { .None } }
     let role: wire.Role = if t.agent.is_empty() && !t.bot.is_empty() { .Bots } else { .Workers }
     let best = ""
     let best_room: u64 = 0
@@ -243,6 +243,8 @@ pub fn World.pick_host(w: World, t: Thread, profile: str = "") -> Option<str> ne
 }
 
 priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { Change } {
+    if !w.serves(host, t.workspace) { return }
+    w.bind_machine(host, t.workspace)
     let branch = w.own_branch(t)
     let place = w.place_of(t, branch)
     let token = random_hex(24)
@@ -262,7 +264,7 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     if !board { system.push(w.recall_lessons(t, turn.id)) }
     let effort = if shared { w.fit_effort(t.workspace, model_key(t.provider, t.model), "low") } else { t.effort.clone() }
     let recall = w.recall_for(t, turn, host, message, system.len())
-    let hide = if place is .Bot { .. } { w.vault_pairs() } else { [] }
+    let hide = if place is .Bot { .. } { w.vault_pairs(t.workspace) } else { [] }
     let commit = if place is .Bot { .. } { "${t.title}\n\nThread: ${t.id}\nTurn: ${turn.id}" } else { "" }
     let gate = w.profile_gate(t, host)
     let google = if gate && t.provider == .Antigravity { w.google_for(w.profile_pool(t)) } else { Option<PoolAccount>.None }

@@ -313,6 +313,7 @@ priv fn World.host_settings(w: World, mut h: http.HtmlBuf, x: Host) {
     let weight = w.host_weight(x.id)
     let name = "Normal"
     for y in WEIGHTS { if y.1 == weight { name = y.0.clone() } }
+    w.host_workspaces_card(mut h, x)
     kit.card(mut h, "How Ichor uses it", "")
     kit.form(mut h, "host-set", "/fleet/${x.id}/save", HostFields {
         name: x.name.clone(), icon: w.pref_or(of, "fleet.icon", "automatic"), weight: name, limit: x.limit,
@@ -354,6 +355,7 @@ pub fn World.host_act(mut w: World, q: Req, id: str) -> Option<Reply> needs { Ch
             w.dispatch()
             .Some(.Go("/fleet/$id"))
         }
+        "workspaces" => .Some(w.host_workspaces_act(q, x))
         "pin" => {
             w.set_pref(of, "fleet.pin", if w.is_pinned_host(id) { "" } else { "on" })
             w.touch("fleet")

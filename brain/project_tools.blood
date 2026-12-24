@@ -309,9 +309,9 @@ priv fn World.create_for_model(mut w: World, by: Caller, a: ProjectCreate) -> wi
     let host = by.thread.host.clone()
     if !a.server.trim().is_empty() {
         host = ""
-        for h in w.hosts.rows.values() { if h.id == a.server.trim() || std.text.lower(h.name) == std.text.lower(a.server.trim()) { host = h.id.clone() } }
+        for h in w.hosts_for(by.thread.workspace) { if h.id == a.server.trim() || std.text.lower(h.name) == std.text.lower(a.server.trim()) { host = h.id.clone() } }
     }
-    let good = match w.hosts.find(host) { .Some(h) => h.role == .Workers && h.machine.is_empty(), .None => false }
+    let good = match w.hosts.find(host) { .Some(h) => h.role == .Workers && h.machine.is_empty() && w.serves(h.id, by.thread.workspace), .None => false }
     if !good { return wire.Called { text: "Name a server for work that belongs to the person.", failed: true } }
     let request = ProjectCall { turn: by.turn.clone(), workspace: by.thread.workspace.clone(), host: host.clone(), name: name.clone(), create: a.clone() }
     w.ask_project_worker(by, request, if a.folder.trim().is_empty() { .Make { name, home: w.projects_home(host) } } else { .Browse { path: a.folder.trim(), create: a.create_folder } })

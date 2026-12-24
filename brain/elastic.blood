@@ -305,7 +305,8 @@ priv fn World.nobody_can(w: World, pool: str, t: Thread) -> bool {
     let ready: u64 = 0
     let good: u64 = 0
     w.machines.rows.for_each({ _, m =>
-        if m.pool == pool && m.state == .Ready {
+        // One that belongs to another workspace says nothing about this thread.
+        if m.pool == pool && m.state == .Ready && w.serves(m.host, t.workspace) {
             ready += 1
             if w.hosts.find(m.host) is .Some(h) { if w.machine_can(h, t) { good += 1 } }
         }

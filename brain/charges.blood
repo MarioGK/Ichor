@@ -98,8 +98,11 @@ pub fn World.spend_api(mut w: World, q: Req) -> Reply needs { Change } {
 
 /// Lines of the files in `fleet-feeds` of a server. The words of the line are its id, with its place.
 pub fn World.take_charges(mut w: World, host: str, file: str, lines: Vec<wire.FeedLine>) needs { Change } {
+    // They belong to the first workspace, or to the one that the server works for.
+    let own = w.host_limits(host)
+    let workspace = if own.is_empty() || w.serves(host, "") { "" } else { workspace_id(own[0]) }
     for l in lines {
-        if w.charge_of(l.text, "", "server:$host") is .Ok(c) {
+        if w.charge_of(l.text, workspace, "server:$host") is .Ok(c) {
             let one = c.clone()
             if one.id.is_empty() { one.id = "ce_${sha256("$host $file ${l.at} ${l.text}")[0..32]}" }
             let _ = w.keep_charge(move one)

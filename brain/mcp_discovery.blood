@@ -33,7 +33,7 @@ pub fn World.mcp_discover(mut w: World, q: Req) -> Reply needs { Change } {
         if t.workspace != q.workspace || t.host.is_empty() || t.project.is_empty() { return .Missing }
         w.look(t.host, w.place_of(t, t.branch), .Agent(.DiscoverMcp), "$key:${t.host}:$thread")
     } else {
-        for x in w.hosts.rows.values() {
+        for x in w.hosts_for(q.workspace) {
             if w.reachable(x.id) { w.look(x.id, .Scratch { thread: "discovery" }, .Agent(.DiscoverMcp), "$key:${x.id}:home") }
         }
     }
