@@ -55,11 +55,11 @@ Publishing requires both
 `ICHOR_TEST_GITHUB_PUBLISH_USER` (the owner of the disposable repository) and `ICHOR_TEST_GITHUB_PUBLISH_ORG`.
 This creates two private `ichor-journey-…` repositories in those dedicated test spaces. They remain there after the run.
 
-`journey/run.sh artifacts` checks the connection form without credentials. Live steps require a dedicated Cloudflare
-test account with `ICHOR_TEST_ARTIFACTS_ACCOUNT_ID` and a header file named by `ICHOR_TEST_ARTIFACTS_HEADER`
-(default `~/.config/noe/cloudflare-artifacts.header`). The file contains one `Authorization: Bearer …` line for a
-token with Account → Artifacts → Edit in that test account. The journey creates a random namespace, uses it for a
-project and the workspace God, then deletes its repositories and namespace. Never use a personal account for this test.
+`journey/run.sh artifacts` checks the connection form without credentials. The live steps need the permission of the owner of a
+Cloudflare account, its ID in `ICHOR_TEST_ARTIFACTS_ACCOUNT_ID`, and a header file named by `ICHOR_TEST_ARTIFACTS_HEADER`
+(default `~/.config/noe/cloudflare-artifacts.header`). The file contains one `Authorization: Bearer …` line for a token that has
+only Account → Artifacts → Edit. The journey creates the namespace `ichor-test-…` with a random end, uses it for a project and the
+workspace God, says what is in it, and deletes its repositories and the namespace. It touches no other namespace.
 
 ## Add a feature
 

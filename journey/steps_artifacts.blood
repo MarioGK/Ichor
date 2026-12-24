@@ -42,6 +42,8 @@ priv fn artifacts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     let cloud = ArtifactTest { root: "https://api.cloudflare.com/client/v4/accounts/$account/artifacts/namespaces", token: key, space: "ichor-test-${brain.random_hex(12)}" }
     let _ = cloud.call("POST", "", "{\"namespace\":\"${cloud.space}\"}")?
     let run = try cloud.day(mut b, w)
+    let left = try cloud.names()
+    if left is .Ok(names) { b.say("  ${cloud.space} holds ${names.join(", ")} and is removed now") }
     let clean = try cloud.clean()
     clean?
     run?
@@ -59,6 +61,13 @@ priv fn ArtifactTest.call(t: ArtifactTest, method: str, path: str, body: str = "
     let v = std.json.Value.parse(r.body) ?? .Null
     if !brain.jflag(v, "success") { fail Fault.Wrong("Cloudflare $method $path returned ${r.status} in ${t.space}.") }
     brain.jpart(v, "result")
+}
+
+priv fn ArtifactTest.names(t: ArtifactTest) -> Vec<str> needs { Drive } fails { Fault } {
+    let rows = t.call("GET", "/repos?limit=50")?
+    let out: Vec<str> = []
+    for i in 0..rows.len() { if rows.at_view(i) is .Some(r) { out.push(brain.jtext(r, "name")) } }
+    out
 }
 
 priv fn ArtifactTest.clean(t: ArtifactTest) needs { Drive } fails { Fault } {
@@ -106,7 +115,8 @@ priv fn ArtifactTest.day(t: ArtifactTest, mut b: Browser, w: World) needs { Driv
     b.choose("artifacts-publish.project", id)?
     b.click_for("artifacts-publish.save", .Page("/p/$id/settings"))?
     b.see("Published. The branch")?
-    if brain.jtext(t.call("GET", "/repos/garden")?, "last_push_at").is_empty() { fail Fault.Wrong("The first push did not reach Cloudflare.") }
+    // Cloudflare leaves last_push_at empty for a long time after a push, so look at the files themselves.
+    if !std.json.encode(t.call("GET", "/repos/garden/tree?ref=main")?).contains("README.md") { fail Fault.Wrong("The first push did not reach Cloudflare.") }
     b.proves("ichor.artifacts.publish")
     b.step("Clone the same repository and open it as another project")?
     b.open("${w.origin}/settings/artifacts?space=${t.space}")?
