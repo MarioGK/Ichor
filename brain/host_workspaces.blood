@@ -146,7 +146,7 @@ pub fn World.workspace_servers_card(w: World, mut h: http.HtmlBuf, workspace: st
     for x in list {
         let others = w.shares_with(x.id, workspace).len()
         if others > 0 { shared = true }
-        kit.div(mut h, "line")
+        kit.div(mut h, "line server-line")
         kit.dot(mut h, if w.online(x.id) { .Good } else { .Idle }, if w.online(x.id) { "Connected" } else { "Not connected" })
         if may_change { kit.elem(mut h, "a", [("class", "grow"), ("data-c", "workspace.server"), ("href", "/fleet/${x.id}")], x.name) } else { kit.elem(mut h, "span", [("class", "grow")], x.name) }
         kit.elem(mut h, "span", [("class", "muted small")], if x.role == .Bots { "God" } else { "Work" })

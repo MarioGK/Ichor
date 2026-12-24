@@ -54,36 +54,36 @@ fn plain_error(provider: wire.Provider, reason: str) -> str {
     let m = std.text.ascii_lower_str(reason)
     let name = provider.title()
     if m.contains("subscription_required") || m.contains("subscription required") || m.contains("requires a subscription") || m.contains("no active subscription") {
-        return "This account of $name has no plan that covers this. Choose a plan here: ${plan_page(provider)}. Then send the message again, or choose another account in Settings, Accounts."
+        return "This account of $name has no plan that covers this. [Choose a plan](${plan_page(provider)}) and send the message again, or [use another account](/settings/accounts)."
     }
     if m.contains("sandbox") && (m.contains("could not") || m.contains("failed") || m.contains("cannot") || m.contains("not permitted") || m.contains("unavailable") || m.contains("landlock") || m.contains("bwrap")) {
-        return "$name could not start its sandbox on this server. Ichor starts it without one, so a setting of $name on this server asks for it. Take it out there, or use another server."
+        return "$name could not start its sandbox on this server. Ichor starts it without one, so a setting of $name on this server asks for it. Take it out there, or [use another server](/settings/servers)."
     }
     if m.contains("model_not_found") || m.contains("model not found") || m.contains("unknown model") || m.contains("does not exist or you do not have access") || m.contains("not_found_error") {
-        return "$name does not have this model for this account. Choose another one in the composer."
+        return "$name does not have this model for this account. [Choose another one](/settings/models)."
     }
     if m.contains("context_length") || m.contains("prompt is too long") || m.contains("context window") && m.contains("exceed") {
         return "The conversation is longer than the model can read. Start with a fresh memory in the menu of the thread, or choose a model with more context."
     }
     if m.contains("invalid api key") || m.contains("invalid x-api-key") || m.contains("api key is invalid") || m.contains("401") && (m.contains("key") || m.contains("unauthorized")) || m.contains("revoked") {
-        return "$name did not accept the key or sign-in of this server. Sign in again in Settings, Providers."
+        return "$name did not accept the key or sign-in of this server. [Sign in again](/settings/accounts)."
     }
     if m.contains("authentication") || m.contains("not logged in") || m.contains("login") || m.contains("sign in") || m.contains("logged in") || m.contains("unauthorized") {
-        return "$name is not signed in on this server. Sign in in Settings, Providers."
+        return "$name is not signed in on this server. [Sign in](/settings/accounts)."
     }
     if m.contains("overloaded") || m.contains("529") || m.contains("503") || m.contains("service unavailable") {
         return "$name has too much to do right now. Send the message again in a few minutes."
     }
     if m.contains("enotfound") || m.contains("econnrefused") || m.contains("fetch failed") || m.contains("could not resolve") || m.contains("connection error") || m.contains("network") && m.contains("error") {
-        return "This server does not reach $name. Look at its connection, then send the message again."
+        return "This server does not reach $name. [Look at its connection](/settings/servers), then send the message again."
     }
-    if m.contains("enospc") || m.contains("no space left") { return "The disk of this server is full. Make room in Settings, Servers, then send the message again." }
+    if m.contains("enospc") || m.contains("no space left") { return "The disk of this server is full. [Make room](/settings/servers), then send the message again." }
     ""
 }
 
 priv fn plan_page(p: wire.Provider) -> str {
     match p {
         .Claude => "https://claude.ai/upgrade", .Codex => "https://chatgpt.com/pricing", .Antigravity => "https://antigravity.google/pricing", .OpenCode => "https://opencode.ai/zen"
-        .Other { .. } => "the page of the provider"
+        .Other { .. } => "/settings/providers"
     }
 }

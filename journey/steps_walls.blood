@@ -149,7 +149,7 @@ priv fn walls_box(mut b: Browser, w: World, x: Boxes, name: str, title: str, rol
     b.open("${w.origin}/fleet")?
     b.click_for("fleet.add", .Text("Create token"))?
     b.fill("host.name", title)?
-    b.choose("host.role", role)?
+    if role == "Gods" { b.choose("host.role", role)? }
     b.choose("host.workspace-only", only)?
     b.click_for("host.save", .Text("Copy this token now"))?
     let token = b.read("document.querySelector('#new-token .token').textContent.trim()")?

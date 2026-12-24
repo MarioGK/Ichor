@@ -150,6 +150,29 @@ priv fn turn_documents(mut b: Browser, w: World) needs { Drive } fails { Fault }
         turn_says(mut b, "how the tone goes", word)?
         b.gone("Stop", "#head")?
     }
+
+    b.step("A recording that is too large, or that a provider does not take, is a file that the model can open")?
+    let large = "${w.folder}/papers/large.wav"
+    cli_run("head -c 21500000 /dev/zero | cat '$place/first.wav' - > '$large'", "the large recording cannot be made")?
+    for (model, file, why) in [(gemini, large, "more than 20 MB"), (haiku, "$place/other.wav", "Claude takes no sound")] {
+        let name = file[(file.rfind("/") ?? 0) + 1..file.len()].clone()
+        let size = "${(std.sys.Fs.stat(file) catch { _ => fail Fault.Wrong("$file is not there") }).len}"
+        begin_ready(mut b, w, "-", model)?
+        b.attach("composer.attach", [file.clone()])?
+        b.see(name, "#composer")?
+        b.fill("composer.text", "How many bytes does the attached file $name have? Find out with the command `stat -c %s` on its path, and reply with only the number.")?
+        b.click_for("composer.send", .Sends("/say"))?
+        turn_says(mut b, "the size of the file ($why)", size)?
+        b.gone("Stop", "#head")?
+        b.wait_for("the model used the path of the file", "[...document.querySelectorAll('#turns [data-c=\"item.command\"], #turns [data-c=\"item.tool\"]')].some(e => e.textContent.includes('stat'))")?
+    }
+    b.step("Files over the limits are refused before anything is sent")?
+    cli_run("truncate -s 11M '$place/big.png'; truncate -s 3G '$place/huge.bin'", "the large files cannot be made")?
+    for (file, words) in [("big.png", "is larger than 10 MiB"), ("huge.bin", "is larger than 2 GiB")] {
+        b.attach("composer.attach", ["$place/$file"])?
+        b.wait_for("the refusal of $file", "document.body.innerText.includes(${quoted(words)})")?
+        b.gone(file, "#composer .attached")?
+    }
     b.proves("t3.providers.attachments")
 }
 
@@ -172,8 +195,14 @@ priv fn turn_limits(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.proves("old.providers.step-limit")
 }
 
+/// A link in the last message that says what to do next.
+priv fn turn_next_step(mut b: Browser, reason: str, to: str) needs { Drive } fails { Fault } {
+    provider_wait(mut b, "the plain reason: $reason", "document.querySelector('#turns').innerText.includes(${quoted(reason)})", 240)?
+    b.wait_for("the link to the next step", "[...document.querySelectorAll('#turns .it .md a')].some(a => a.getAttribute('href') === ${quoted(to)})")?
+}
+
 priv fn turn_errors(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("A key that is refused is explained with the next step")?
+    b.step("A key that is refused is explained, with a link to the sign-in")?
     let haiku = "claude/${w.model(.Claude)?}"
     if w.claude_env.is_empty() { fail Fault.Missing("This machine reaches Claude with a sign-in and not with a key") }
     w.stop_agents()?
@@ -182,6 +211,44 @@ priv fn turn_errors(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.open("${w.origin}/settings/providers")?
     provider_shows(mut b, "Work server", "Claude", "Ready", 90)?
     turn_begin(mut b, w, haiku, "Reply with only the word never.")?
-    provider_wait(mut b, "the plain reason", "document.querySelector('#turns').innerText.includes('did not accept the key or sign-in of this server')", 240)?
+    turn_next_step(mut b, "did not accept the key or sign-in of this server", "/settings/accounts")?
+    b.look("turn-refused-key")?
+    b.wait_for("the link opens the page", "[...document.querySelectorAll('#turns .it .md a')].find(a => a.getAttribute('href') === '/settings/accounts')?.click() ?? true")?
+    b.wait_for("the page of accounts", "location.pathname === '/settings/accounts'")?
+
+    b.step("A sandbox that cannot start is explained, with a link to the servers")?
+    w.stop_agents()?
+    // Claude Code wants a sandbox here, and the programs for it are not in reach. The refusal is its own.
+    let bin = "${w.folder}/no-sandbox"
+    cli_run("""
+        mkdir -p '$bin' '${w.folder}/workers/.claude'; IFS=:
+        for d in $$PATH; do
+            [ -d "$$d" ] || continue
+            find -L "$$d" -maxdepth 1 -type f -perm -u+x | grep -vE '/(bwrap|socat)$$' | while read -r f; do [ -e '$bin'/"$${f##*/}" ] || ln -s "$$f" '$bin'; done || true
+        done
+        printf '%s' '{"sandbox":{"enabled":true,"failIfUnavailable":true}}' > '${w.folder}/workers/.claude/settings.json'
+        """, "the programs without a sandbox cannot be gathered")?
+    w.agent_env = ["PATH=${here("out/journey/tools")?}:$bin"]
+    w.start_agents_again()?
+    b.open("${w.origin}/settings/providers")?
+    provider_shows(mut b, "Work server", "Claude", "Ready", 90)?
+    turn_begin(mut b, w, haiku, "Reply with only the word never.")?
+    turn_next_step(mut b, "could not start its sandbox on this server", "/settings/servers")?
+    b.look("turn-no-sandbox")?
+    w.stop_agents()?
+    w.write("workers/.claude/settings.json", "{}")?
+    w.agent_env = []
+    w.start_agents_again()?
+
+    b.step("A conversation that the provider lost goes on, because the thread tells it again")?
+    b.open("${w.origin}/settings/providers")?
+    provider_shows(mut b, "Work server", "Claude", "Ready", 90)?
+    turn_begin(mut b, w, haiku, "Remember the word quince. Use no tools and reply with only the word saved.")?
+    turn_says(mut b, "the answer", "saved")?
+    b.gone("Stop", "#head")?
+    cli_run("n=$$(find '${w.folder}/workers/.claude/projects' -name '*.jsonl' | wc -l); [ $$n -gt 0 ]; mv '${w.folder}/workers/.claude/projects' '${w.folder}/workers/.claude/lost'", "Claude Code has no conversation that could be lost")?
+    b.fill("composer.text", "Use no tools. Which word did I ask you to remember? Reply with only that word in capital letters.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    provider_wait(mut b, "the memory of the lost conversation", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('QUINCE'))", 120)?
     b.proves("t3.providers.account-check")
 }

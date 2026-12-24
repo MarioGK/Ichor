@@ -76,13 +76,25 @@ priv fn whole(mut b: Browser, w: World, model: str) needs { Drive } fails { Faul
 priv fn whole_helper(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A subagent that Antigravity starts by itself is a thread that people can read")?
     whole_model(mut b, w, "antigravity/${w.model(.Antigravity)?}")?
-    b.fill("composer.text", "Use your own tool that starts a subagent exactly once, with the role Counter and this task: Run the shell command `echo inner-$$((5500+21))` and then reply with exactly: one two three. Wait for its result. When it is there, reply only with the word HARVEST.")?
+    b.fill("composer.text", "Use your own tool that starts a subagent exactly once, with the role Counter and this task: Run the shell command `sleep 25; echo inner-$$((5500+21))` in the foreground and then reply with exactly: one two three. Wait for its result. When it is there, reply only with the word HARVEST.")?
     b.click_for("composer.send", .Sends("/say"))?
     let parent = b.where()?
     provider_wait(mut b, "the subagent in the thread", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Party member of Antigravity'))", 120)?
+    // While it works it is in the tab at the side, and the thread that it works for still takes messages.
+    b.click_for("team.show", .Page("panel=subagents"))?
+    provider_wait(mut b, "the helper at work in the tab, with its model and its time", "(t => /Working/.test(t) && /(gemini|antigravity)/i.test(t) && / · (now|\\d+ ?(s|min)|just|a moment)/i.test(t))(document.querySelector('#team .team-row')?.innerText ?? '')", 30)?
+    b.look("whole-helper-tab")?
+    b.fill("composer.text", "Also use the word lantern in your last answer.")?
+    b.press("Control+Enter")?
+    provider_wait(mut b, "the parent took the message while the helper worked", "[...document.querySelectorAll('#turns .mine')].some(e => e.innerText.includes('lantern'))", 60)?
     provider_wait(mut b, "the parent goes on with the result", "[...document.querySelectorAll('#turns .it .md')].slice(1).some(e => /harvest|one two three/i.test(e.innerText))", 180)?
+    provider_wait(mut b, "the word that came while the helper worked", whole_said("lantern"), 180)?
     whole_quiet(mut b)?
     b.see("Done", "#turns .about")?
+    provider_wait(mut b, "how long the helper took", "(t => /Done/.test(t) && / · \\d+ (s|min)/.test(t))(document.querySelector('#team .team-row')?.innerText ?? '')", 30)?
+    b.click_for("team.open", .Page("agent=th_he"))?
+    provider_wait(mut b, "its steps and its result at the side", "(t => t.includes('inner-5521') && /one two three/i.test(t))(document.querySelector('#beside')?.textContent ?? '')", 30)?
+    b.look("whole-helper-beside")?
     b.click_for("about.open", .Page("/t/th_he"))?
     b.see("takes no messages", "#read-only")?
     whole_open(mut b)?

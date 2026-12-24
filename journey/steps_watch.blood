@@ -15,6 +15,8 @@ pub fn watch_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.end_feature(.Ok(()))
     b.feature("Balancing a shared project")
     let room = try watch_room(mut b, w, model)
+    // The weights, the room and the offline days are one row, so it needs all three steps.
+    let by_room = room.is_ok()
     b.end_feature(move room)
     b.feature("Programs using memory")
     let heavy = try watch_heavy(mut b, w, model)
@@ -29,6 +31,7 @@ pub fn watch_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     w.stop_spare()?
     w.start_spare("")?
     watch_days(mut b, mut w)?
+    if by_room { b.proves("t3.providers.load-balancing") }
 }
 
 priv fn watch_begin(mut b: Browser, mut w: World) -> str needs { Drive } fails { Fault } {
@@ -64,7 +67,6 @@ priv fn watch_choice(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("host-set.save", .Any)?
     let got = watch_new_thread(mut b, w, "", "Say hello again")?
     if got != "Spare server" { fail Fault.Wrong("$got got the thread although the other one is preferred") }
-    b.proves("t3.providers.load-balancing")
     open_server(mut b, w, "Work server")?
     b.choose("host-set.weight", "Normal")?
     b.click_for("host-set.save", .Any)?
