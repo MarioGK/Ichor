@@ -358,13 +358,24 @@ pub fn outlook_triage(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     let thread = b.read("location.pathname.split('/').pop()")?
     let home = "${w.folder}/workers/data/scratch/$thread/ichor-triage"
     let facts = std.sys.Fs.read_text("$home/FACTS.md") catch { _ => fail Fault.Wrong("There is no file with the facts") }
-    for words in ["Data of the agent: ${w.folder}/workers/data", "## The brain", "Right now it answers", "## Servers", "Work server: connected", "Programs of the providers"] {
+    for words in ["Data of the agent: ${w.folder}/workers/data", "## The brain", "Right now it answers", "## Servers", "Work server: connected", "Programs of the providers", "${w.folder}/workers/data/events.jsonl\n"] {
         if !facts.contains(words) { fail Fault.Wrong("The facts do not say \"$words\":\n$facts") }
     }
     let playbook = std.sys.Fs.read_text("$home/PLAYBOOK.md") ?? ""
     for words in ["Get the source of this version", "Look for the same problem", "wait for a yes", "Never write anything to the outside without a yes", "Write a report"] {
         if !playbook.contains(words) { fail Fault.Wrong("The playbook does not say \"$words\"") }
     }
+
+    b.step("The model reads the evidence and the source, drafts a report and waits for a yes")?
+    let said = facts.split("- Agent: version ")
+    if said.len() != 2 { fail Fault.Wrong("The facts do not name the version of the agent") }
+    let version = said[1].split(",")[0].clone()
+    move_say(mut b, "It began a minute ago, on every page, and I have no picture. Go on with steps 3 to 7 of the playbook now. For step 3 run head -c 300 on the journal that the facts name. For step 4 you have my yes, but clone from ${here(".")?} with --depth 1 into the folder source instead of GitHub, and find with grep which file has the words How to look into a problem with Ichor. For step 5 run git log -1 there. Then show the draft of the report with the title, the version, that file and what you saw, and ask me what comes next, as step 6 says.")?
+    let commands = "[...document.querySelectorAll('#turns [data-c=\"item.command\"]')].map(e => (e.closest('details') ?? e).textContent).join('\\n')"
+    b.wait_for("it read the journal and the source", "($OPEN_STEPS, (t => t.includes('events.jsonl') && /git clone/.test(t) && /git [^\\n]*log/.test(t) && t.includes('agent/triage.blood'))($commands))")?
+    if !(std.sys.Fs.exists("${w.folder}/workers/data/scratch/$thread/source/agent/triage.blood") ?? false) { fail Fault.Wrong("The model did not fetch the source") }
+    b.wait_for("the draft names the version and the place in the source, and asks", "(t => t.includes(${std.json.encode(version)}) && t.includes('triage.blood') && t.includes('?'))([...document.querySelectorAll('#turns .it .md')].map(e => e.innerText).join('\\n'))")?
+    b.wait_for("it repaired and published nothing", "!/gh (issue|pr|api)|git push|systemctl (restart|stop)|curl [^\\n]*(-X|--data|-d) /.test($commands)")?
     b.proves("t3.threads.triage.app")
     b.proves("t3.feedback.triage")
 

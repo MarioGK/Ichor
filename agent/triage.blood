@@ -67,7 +67,7 @@ priv fn triage_facts(data: str, brain: str, version: str, more: str) -> str need
     s.push("- System: ${triage_output("uname", ["-a"])}\n")
     s.push("- Agent: version $version, program ${std.sys.Process.self_path() ?? "unknown"}\n")
     s.push("- Data of the agent: $data${if has(data) { "" } else { " (this folder is not there)" }}\n")
-    s.push("- Journal of the agent: $data/journal${if has("$data/journal") { "" } else { " (not there)" }}\n")
+    s.push("- Journal of the agent, with the reports that the brain has not confirmed yet: $data/events.jsonl${if has("$data/events.jsonl") { "" } else { " (not there)" }}\n")
     s.push("- Room on the disk: ${triage_output("df", ["-h", if has(data) { data.clone() } else { "/" }]).replace("\n", " | ")}\n")
     // Whoever runs it as a service finds its messages there.
     for unit in ["ichor-agent", "ichor-brain", "ichor"] {
