@@ -42,6 +42,11 @@ pub fn World.main_thread(mut w: World, bot: str) -> str needs { Change } {
     id
 }
 
+/// Why nobody starts another thread with this God, or empty: it has one endless chat. A copy for a trial has none yet.
+pub fn World.one_chat_only(w: World, bot: str) -> str {
+    match w.bots.find(bot) { .Some(b) => if b.fork_of.is_empty() { "${b.name} has one chat, and a second one cannot be started. Write there: /t/${b.main}" } else { "" }, .None => "" }
+}
+
 /// Where news of an agent's thread goes: the conversation that started it, or the main one of its bot.
 pub fn World.home_of(mut w: World, t: Thread) -> Option<str> needs { Change } {
     let b = w.bots.rows.get_cloned(t.bot)?

@@ -59,6 +59,38 @@ pub fn living_titles(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.wait_for("the palette has it", "[...document.querySelectorAll('#matches .item')].some(e => e.innerText.includes('Find a new title'))")?
     b.press("Escape")?
     b.proves("t3.threads.title.regenerate")
+
+    b.step("Rename a thread by hand: Escape cancels, nothing is refused, Enter saves")?
+    let own = live_thread(mut b, w, "Reply with only the word willow.")?
+    live_end(mut b)?
+    let was = b.read("fetch('/t/$own').then(r => r.text()).then(t => new DOMParser().parseFromString(t, 'text/html').querySelector('#head .title').textContent)")?
+    let field = "document.querySelector('[data-c=\"rename-here.title\"]')"
+    from_menu(mut b, w, own, "thread.rename-here", .Text("Rename thread"))?
+    b.look("thread-rename")?
+    b.wait_for("the title can be written at once", "document.activeElement === $field")?
+    b.fill("rename-here.title", "Not this one")?
+    b.press("Escape")?
+    b.wait_for("the window is closed", "!$field?.checkVisibility()")?
+    b.gone("Not this one", "#head .title")?
+    from_menu(mut b, w, own, "thread.rename-here", .Text("Rename thread"))?
+    b.fill("rename-here.title", "")?
+    b.press("Enter")?
+    b.wait_for("a title is needed, and the window waits for one", "$field.checkVisibility() && $field.validity.valueMissing")?
+    if !said_to(mut b, "/t/$own/rename", "{title: '  '}")?.contains("Title is needed") { fail Fault.Wrong("Ichor took an empty title") }
+    b.fill("rename-here.title", "A quiet pond")?
+    b.press("Enter")?
+    b.see("A quiet pond", "#head .title")?
+    b.fill("composer.text", "Forget the word. From now on this is about sailing around the world. Name one ocean, no tool.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    live_end(mut b)?
+    // A model would have found another title by now.
+    nap(6_000)
+    b.open("${w.origin}/t/$own")?
+    b.see("A quiet pond", "#head .title")?
+    if was == "A quiet pond" { fail Fault.Wrong("The thread had this title before") }
+    let _ = said_to(mut b, "/t/$own/rename", "{title: 'a'.repeat(600)}")?
+    b.wait_for("a title has at most 512 letters", "(n => n > 400 && n <= 515)(document.querySelector('#head .title').textContent.length)")?
+    b.proves("t3.threads.title.rename")
 }
 
 pub fn living_news(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -85,10 +117,12 @@ pub fn living_news(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.right_click("thread.menu")?
     b.wait_for("a thread without an answer cannot be new", "document.querySelector('#context-menu [data-c=\"thread.unread\"]').getAttribute('aria-disabled') === 'true'")?
     b.press("Escape")?
-    b.proves("old.threads.unread")
     b.proves("t3.threads.read.mark-unread")
 
     b.step("A message opens a settled thread again, and opening one reads it")?
+    b.open("${w.origin}/settings/notifications")?
+    b.click("notify.in-app")?
+    b.wait_for("this device shows notes", "document.body.dataset.notifyInApp === 'on'")?
     from_menu(mut b, w, maple, "thread.settle", .Text("Settled."))?
     b.open("${w.origin}/t/$maple")?
     b.fill("composer.text", "Reply with only the word birch.")?
@@ -98,20 +132,20 @@ pub fn living_news(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.open("${w.origin}/t/th_card_c")?
     b.patience_ms = 120_000
     thread_word(mut b, maple, "New answer")?
+    b.proves("old.threads.unread")
     b.wait_for("without a note", "!document.querySelector('#toasts .toast')")?
     let ask = "Find the tools that you do not see with t3_tool_search of the server ichor. Call the tool ask_user of the server ichor once, with the question `Which rope is loose?`. Then end your turn."
     let asker = live_thread(mut b, w, ask)?
     b.open("${w.origin}/t/th_card_c")?
     b.wait_for("a note says that a thread asks, also for a screen reader", "[...document.querySelectorAll('#toasts[role=status] .toast')].some(t => t.textContent.includes('asks'))")?
-    b.click_for("toast.open", .Page("/t/$asker"))?
-    b.open("${w.origin}/settings/reading")?
-    b.click("reading.nonotes")?
+    b.click_for("notice.open", .Page("/t/$asker"))?
+    b.open("${w.origin}/settings/notifications")?
+    b.click("notify.in-app")?
+    b.wait_for("this device shows none any more", "document.body.dataset.notifyInApp !== 'on'")?
     let quiet = live_thread(mut b, w, ask)?
     b.open("${w.origin}/t/th_card_c")?
     thread_word(mut b, quiet, "Needs you")?
     b.wait_for("nor a note, when somebody wants none", "!document.querySelector('#toasts .toast')")?
-    b.open("${w.origin}/settings/reading")?
-    b.click("reading.nonotes")?
     b.proves("t3.threads.activity.background-announce")
     b.patience_ms = 15_000
     b.open("${w.origin}/t/$maple")?

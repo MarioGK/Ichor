@@ -210,7 +210,7 @@ ichor.onMain((root, ending) => {
   // Use each form's normal saving path, including the local-only Reading page.
   const defaults = new Map([
     ['settings.hour', '3'], ['settings.zone', 'UTC'], ['settings.model', ''],
-    ['reading.announce', ''], ['reading.title', false], ['reading.modifier', false], ['reading.quietTab', false], ['reading.nonotes', false],
+    ['reading.announce', ''], ['reading.title', false], ['reading.modifier', false], ['reading.quietTab', false],
     ['list-ask.delete', true], ['list-ask.archive', false],
     ['thread-settings.enter', 'wait'], ['thread-settings.days', '7'], ['thread-settings.mode', ''],
     ['thread-settings.gate', ''],

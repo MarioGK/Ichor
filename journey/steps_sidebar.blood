@@ -1,10 +1,9 @@
-/// Organizing threads: the context menu, pinning, snoozing, settling, groups, dragging, swiping, keys, the archive and what a
-/// row shows. The threads are written into the database, because nobody waits days here. Their servers are paused, so
+/// Older threads: the menu of a title, settling, the archive and what a card shows. The threads are written into the database, because nobody waits days here. Their servers are paused, so
 /// nothing runs until the steps at the end, which need a model.
 namespace journey
 
 /// Several features, so that one that fails does not hide the others. Each begins with a page of its own.
-pub fn sidebar_steps(part: str, mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+pub fn sidebar_steps(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
     // The menu begins with nothing. The other two parts have older threads in the database.
     let first = part == "sidebar"
     if !first { sidebar_ground(mut b, mut w)? }
@@ -22,7 +21,7 @@ pub fn sidebar_steps(part: str, mut b: Browser, mut w: World) needs { Drive } fa
     }
 }
 
-priv fn sidebar_feature(name: str, mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn sidebar_feature(name: str, mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
     // Whatever the one before left open.
     b.size(1280, 800)?
     b.open("${w.origin}/t")?
@@ -75,6 +74,7 @@ priv fn sidebar_ground(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     for i in 1..=3 { list.push(old_thread("orchard_$i", "Orchard work $i", "pr_orchard", i * SIDE_HOUR - 1_800_000)) }
     let letters = ["A", "B", "C", "D", "E", "F"]
     for i in 0..6 { list.push(old_thread("card_${std.text.lower(letters[i])}", "Card ${letters[i]}", "", (i + 1) * 60_000)) }
+    list[6].branch = "harbor-wall"
     list.push(old_thread("ferry", "Ferry log", "", 2 * SIDE_HOUR))
     list[list.len() - 1].host = "ho_workers"
     list.push(old_thread("loose_3", "Loose talk 3", "", 3 * SIDE_HOUR))
@@ -156,6 +156,8 @@ priv fn sidebar_settle(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.click_for("stand.open", .Gone("Settled just now"))?
     from_menu(mut b, w, "th_orchard_1", "thread.settle", .Text("Settled."))?
     b.open("${w.origin}/t?state=settled")?
+    b.see("Orchard work 1", "threads.open")?
+    b.open("${w.origin}/t?q=Orchard+work+1")?
     b.see("Orchard work 1", "threads.open")?
     from_menu(mut b, w, "th_orchard_1", "thread.reopen", .Text("Open again."))?
     thread_stands(mut b, "th_orchard_1", "active")?

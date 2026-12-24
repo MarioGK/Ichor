@@ -29,6 +29,20 @@ pub struct BoardEntry {
 
 pub fn BoardEntry.pending(e: BoardEntry) -> bool { e.state == "open" || e.state == "ready" || e.state == "waiting" }
 
+/// The words of a note in one line of a list. An answer comes with its question as a quote on top, and reads "Tulips
+/// (to: Tulips or roses?)" here.
+pub fn note_words(words: str) -> str {
+    let (asked, said): (Vec<str>, Vec<str>) = ([], [])
+    for line in words.split("\n") {
+        let text = line.trim()
+        if said.is_empty() && text.starts_with(">") { asked.push(text[1..].trim().clone()) } else if !text.is_empty() { said.push(text.clone()) }
+    }
+    let question = std.text.join(asked, " ")
+    let answer = std.text.join(said, " ")
+    if question.is_empty() { return answer }
+    if answer.is_empty() { question } else { "$answer (to: ${short(question, 80)})" }
+}
+
 pub fn World.at_board(w: World, t: Thread) -> bool {
     // A run that learns skills writes files itself, and hears nobody.
     if !w.pref(.Thread(t.id.clone()), "learns").is_empty() { return false }

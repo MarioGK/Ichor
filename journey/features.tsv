@@ -399,9 +399,9 @@ old.terminal.scrollback	proven	Scroll back in the output	Earlier lines stay read
 old.terminal.split	proven	Split a terminal	Right or down, up to 4 in a tab.
 old.terminal.tabs	proven	Tabs for terminals	Up to 8, with arrow keys, name from folder or program, close with the middle button.
 old.terminal.watch	proven	Watch the terminal of another person	People without the right to write see the same screen.
-old.threads.archive	proven	Archive a thread for me	Leaves the list; Settings lists archived ones of all projects with search and restore.
+old.threads.archive	open	Archive a thread for me	Leaves the lists of everybody in the workspace; Settings lists the archived ones by project with search and restore. The archive belongs to the workspace.
 old.threads.pin	dropped	Pin a thread	Stays on top, only for this person.
-old.threads.rename	proven	Own name for a thread	Up to 120 characters, only for this person; reset to the title.
+old.threads.rename	dropped	Own name for a thread	Threads are not organized by hand any more; the title is the same for everybody.
 old.threads.settle	proven	Settle a thread	Marks work as finished.
 old.threads.show-hidden	dropped	Show archived and snoozed in place	A row says how many are hidden and shows them.
 old.threads.snooze	dropped	Hide a thread for a time	1 hour, until tomorrow or 1 week; comes back by itself.
@@ -1605,11 +1605,11 @@ t3.textgen.generators	open	Text generators with an own key	OpenAI, Anthropic, Op
 t3.textgen.model	proven	Choose the model for titles and texts	Text generation model with options for titles and small texts; another one for commit messages, pull requests and branch names, and one for cleaning up dictation. Can differ per project.
 t3.textgen.style	proven	Own style for generated texts	Style of commits and pull requests: like the repository, a preset or own instructions, templates of the repository, branch names with a prefix or by instructions.
 t3.textgen.titles	proven	Titles made by a model	After the first message a model writes the title; Regenerate title does it again, with own instructions from Settings.
-t3.threads.activity.background-announce	open	News of other threads in the app	While another chat is open, a note says when a quest is done, something failed or somebody asks, also for screen readers. An ordinary answer makes no note. Reading, Settings turns the notes off.
+t3.threads.activity.background-announce	open	News of other threads in the app	While another chat is open, a note says when a quest is done, something failed or somebody asks, also for screen readers. An ordinary answer makes no note. Settings, Notifications turns the notes on for a device.
 t3.threads.activity.open-diff	proven	Open the diff of an edit	"Open diff" on a file change opens it in the diff panel
 t3.threads.activity.screen-reader	proven	Announcements for screen readers	Setting: status only, status and messages, everything (each step). Says when a turn starts, needs something, ends; never reads thoughts; long messages are cut
 t3.threads.activity.tool-calls	proven	Look into tool calls	Shell commands, edits, searches and tools show as folded summaries, similar ones grouped; opening shows input, output, status, exit code and time; running commands stream the newest output
-t3.threads.activity.visibility	proven	How much activity to show	For each device: Show all, Hide successful (only while running, and failures), Hide all ("Thinking"), Zen (only prompt and final answer). Approvals, questions and errors always show; Find shows hidden messages meanwhile
+t3.threads.activity.visibility	open	How much activity to show	For each device: Show all, Hide successful (only while running, and failures), Hide all ("Thinking"), Zen (only prompt and final answer). Approvals, questions and errors always show; Find shows hidden messages meanwhile
 t3.threads.activity.window-title	proven	State in the window title	Setting: title starts with Working, Needs approval or Needs your input, then thread and project
 t3.threads.archive.archive	proven	Archive a thread	"Archive" (with a question when the setting is on) takes it out of list and search; it refuses new messages, also from agents and scheduled tasks, until unarchived. Not while a turn runs. Its side chats go along. Ends a guest link
 t3.threads.archive.delete	proven	Delete a thread	"Delete…" asks first (setting, default on): "This permanently clears conversation history for this thread." Stops its work and deletes its side chats. The files of a scratch thread stay on disk
@@ -1756,7 +1756,7 @@ t3.threads.queue.steer-state	proven	See whether the model has read a steer	Under
 t3.threads.queue.stop	proven	Stop a running turn	Button or key thread.stop; stops delegated subagents too. When the agent does not react a banner "Agent not responding to Stop" offers "Force stop", which kills its processes
 t3.threads.queue.wait	proven	Messages wait while a turn runs	A message sent during a turn waits in a list above the composer and starts its own turn afterwards. Setting "follow-up behavior": queue or steer; Ctrl/Cmd+Enter does the other one
 t3.threads.read.mark-read	proven	Opening a thread marks it read	The last visit is stored on the server, for all devices; while a thread is open and the window visible, new answers count as seen
-t3.threads.read.mark-unread	proven	Mark a thread unread	In menus, for several at once, and with the key thread.toggleRead; only after a finished turn; it stays unread while open
+t3.threads.read.mark-unread	proven	Mark a thread unread	In the menu of the title; only after a finished turn; it stays unread while open
 t3.threads.read.open-position	proven	Where a thread opens	A setting opens threads at the last message of the person instead of the end; otherwise the last position is kept
 t3.threads.rewind.checkpoints	proven	Snapshot of the files at each turn	Before and after every turn the server records the worktree as a hidden Git ref, untracked files included, without touching the index or branch. States ready, missing, error, stale. It holds the list of changed files with added and deleted lines and feeds the diff per turn. The baseline has a budget of 5 seconds
 t3.threads.rewind.continue-after-restart	proven	Resume turns after a server restart	Setting "continue threads after an update, crash or restart" (per environment): interrupted turns start again by themselves with a note about cancelled background work
@@ -1768,7 +1768,7 @@ t3.threads.search.agent-tool	proven	Agent searches threads	t3_thread_search: tit
 t3.threads.search.in-thread	proven	Find in the open thread	Ctrl/Cmd+F opens a bar with count, next and previous over the whole thread, also turns that are not loaded and folded text; hidden tool messages show meanwhile
 t3.threads.search.messages	proven	Search inside messages	Messages of people and models, at least 2 letters, whole words before beginnings before parts, nearness counts, accents do not matter, up to 50 threads with a cut-out of 240 characters; "exact phrase" in quotes; opening leads to the message with find open
 t3.threads.search.threads	proven	Search threads from the sidebar	A field above the list searches title, branch, project, environment, pull request and message text; results replace the list; arrows and Enter; the last searches are offered and can be cleared
-t3.threads.settle.agent-tool	proven	Agent settles, pins, snoozes, archives threads	t3_thread_organize: pin, unpin, snooze until a time or without end, wake, settle, reopen, archive, unarchive, mark unread, for any thread. For its own thread settling and archiving happen at the end of the turn; a failed turn or waiting message cancels it
+t3.threads.settle.agent-tool	open	Agent settles, pins, snoozes, archives threads	The tool organize_thread settles, reopens, archives, restores or marks as unread any thread of the workspace. For its own thread settling and archiving happen at the end of the turn; a turn that does not finish or a waiting message cancels it
 t3.threads.settle.auto-days	proven	Settle quiet threads by themselves	After 7 days without activity by default, any number of days or never, for each environment and project. Blocked by running work, open questions and approvals, waiting background work, a watched pull request, a waiting guest message, a pin, or "never" on the thread. Reopening by hand keeps it open. Runs without any open app
 t3.threads.settle.auto-pr	dropped	Settle when the pull request merges or closes	Default on for merged, always for closed. Only a pull request that the thread opened, checked out, linked by hand or reviews, merged or closed after the last message; stacks count together; an open linked one blocks it. Setting to keep threads with a pull request out of the day rule
 t3.threads.settle.cleanup	open	Settling frees resources	Closes idle terminals of the thread, stops actions marked stopOnSettle, and runs an action marked runOnSettle in the worktree (for example cargo clean) once, when no other open thread uses that worktree
@@ -1809,7 +1809,7 @@ t3.threads.title.agent-tool	proven	Agent renames a thread	t3_thread_update renam
 t3.threads.title.generate	proven	A model writes the title	From the first message, by the chosen text model, within 45 seconds; until then the start of the message is shown
 t3.threads.title.instructions	proven	Own instructions for titles	Settings, Threads, Text generation: text that is added to the prompt for new and regenerated titles, for all or for one project; also which model writes titles
 t3.threads.title.regenerate	proven	Write the title again	"Regenerate title" in menus, palette, key, and tool t3_thread_update. It reads the whole conversation (for a fork also the inherited part). The row shows "Regenerating title"; the outcome is renamed, unchanged or failed with a reason
-t3.threads.title.rename	proven	Rename a thread	Inline in the sidebar row or the breadcrumb of the header: Enter saves, Escape cancels, empty is refused ("Thread title cannot be empty"). Up to 512 characters for agents. A renamed thread keeps its title until somebody regenerates it
+t3.threads.title.rename	open	Rename a thread	In a small window from the menu of the title: Enter saves, Escape cancels, empty is refused. Up to 512 characters, also for agents. A renamed thread keeps its title until somebody regenerates it
 t3.threads.tools.per-thread	proven	Switch tools for one thread	A thread can turn single MCP servers and skills on or off against the settings; the next turn uses it. Set through the API or when a thread is launched; no control in the web app
 t3.threads.triage.app	open	Triage a problem with an agent	Palette "Triage an issue" opens a thread without a project with a playbook and a file with facts of the machine (versions, paths, logs); the agent looks at logs and the source of this version, searches known issues and drafts a GitHub issue. It asks before it repairs or posts
 t3.threads.triage.terminal	proven	Triage when the app does not start	npx t3 triage with --agent and --model starts Claude, Codex or Antigravity in the terminal with the same files
@@ -2057,18 +2057,18 @@ ichor.menu.empty	proven	First screen without a workspace	Nothing but the offer t
 ichor.menu.workspaces	proven	Menu like a messenger	Workspaces with picture and name, the one used last on top. A click opens the one chat with its God. Rooms stand below, then search and Settings.
 ichor.menu.dots	proven	Dots in the menu	Amber while a workspace asks a person something, until somebody answers.
 ichor.menu.line	open	What happens in a workspace	Below its name stands one quiet line: what it asks, how many quests are under way, what it delivered and when, or that nothing is open. Who asks stands on top with an amber ring.
-ichor.chat.hello	open	An empty chat	The God with its ring, one line about it, and things to tap that fit its repositories. They come into the field.
-ichor.chat.name	open	Name of a chat	The chat of a God has the name of its God in the head, the palette, the search and the lists, also when its older title was another one.
+ichor.chat.hello	proven	An empty chat	The God with its ring, one line about it, and things to tap that fit its repositories. They come into the field.
+ichor.chat.name	proven	Name of a chat	The chat of a God has the name of its God in the head, the palette, the search and the lists, also when its older title was another one.
 ichor.menu.phone	proven	The menu on a phone	At 390 px the menu is the first screen, each line is at least 44 px high, and the way back from a chat leads to it.
 ichor.workspace.create	proven	Make a workspace	A name and repositories are enough. The God and the chat come with it, and a wrong address or a second one with the same name is refused.
-ichor.workspace.one-god	proven	One God for each workspace	No page and no address makes a second God or a thread by hand.
-ichor.workspace.sign-ins	open	Sign-ins of the servers	The form for a new workspace has one choice for the owner of Ichor, already on, with the providers and servers named. Nobody else sees it or can take it, not even with a direct request. The settings of the workspace change it later.
+ichor.workspace.one-god	open	One God for each workspace	No page and no address makes a second God or a thread by hand.
+ichor.workspace.sign-ins	open	Sign-ins of the servers	The form for a new workspace has one choice for the owner of Ichor, already on, with the providers named. Nobody else sees it or can take it, not even with a direct request. The settings of the workspace change it later.
 ichor.workspace.settings	proven	Settings of a workspace	One page with tabs for the workspace, its repositories, the God, Leaders, rules, files, history and routines. A new name is also the one of the God and the chat.
 ichor.workspace.repositories	proven	Repositories of a workspace	Add, take out and bring back a repository.
 ichor.workspace.older	proven	Older data stays readable	Bots and threads from before stand in the workspace Main and open for reading.
 ichor.workspace.oldest-god	proven	One God from several	A workspace that has several bots from before keeps the oldest one as its God. The others stand in its settings and open for reading.
 ichor.workspace.call-god	proven	Call a God	A workspace from before without a God can call one.
-ichor.words.pages	open	The words of the owner	All pages, their labels and hints, and the palette say God, Leader, party and quest, and never bot, mission or adventurer.
+ichor.words.pages	proven	The words of the owner	All pages, their labels and hints, and the palette say God, Leader, party and quest, and never bot, mission or adventurer.
 ichor.board.prompt	proven	Short God prompt	The fixed prompt fits 1,200 characters and tells the God to give work to Leaders immediately.
 ichor.board.fast	proven	Quick Quest	A small fix becomes a Quest in seconds with the owner's exact words and the board link.
 ichor.board.burst	proven	Ten requests in a minute	Ten loose messages sent during work each leave exactly one durable note with a disposition. Related wishes reach one Leader, a question gets an answer and a retraction has a reason.

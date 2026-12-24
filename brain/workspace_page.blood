@@ -265,10 +265,15 @@ pub fn World.make_workspace(mut w: World, name: str, list: Vec<str>, own: bool) 
 pub fn World.server_signins(w: World) -> Vec<str> {
     let out: Vec<str> = []
     for p in w.providers() {
-        let names: Vec<str> = []
-        for x in w.hosts.rows.values() { if x.offers.any({ o => o.provider == p && (o.signed_in || o.by_key) }) { names.push(x.name.clone()) } }
-        if !names.is_empty() { out.push("${title_of(p)} on ${std.text.join(names, " and ")}") }
+        if w.hosts.rows.values().any({ x => x.offers.any({ o => o.provider == p && (o.signed_in || o.by_key) }) }) { out.push(title_of(p)) }
     }
+    out
+}
+
+/// "Claude, Codex and OpenCode".
+priv fn and_list(names: Vec<str>) -> str {
+    let out = ""
+    for i in 0..names.len() { out.push("${if i == 0 { "" } else if i + 1 == names.len() { " and " } else { ", " }}${names[i]}") }
     out
 }
 
@@ -276,7 +281,7 @@ pub fn World.server_signins(w: World) -> Vec<str> {
 pub fn World.signins_choice(w: World, mut h: http.HtmlBuf, control: str, user: str) {
     let list = w.server_signins()
     if list.is_empty() || !w.is_owner(user) { return }
-    kit.input(mut h, control, kit.field(true, "own", "Use the sign-ins of these servers", "${std.text.join(list, ", ")}. You can change it later in its accounts.", "", "", false))
+    kit.input(mut h, control, kit.field(true, "own", "Use the sign-ins of these servers", "${and_list(list)} ${if list.len() == 1 { "is" } else { "are" }} signed in here. You can change it later in its accounts.", "", "", false))
 }
 
 /// The form for a new workspace. `Reply.Leave` opens its chat, with the menu of the new place.

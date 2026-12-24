@@ -72,25 +72,6 @@
     for (const form of $$('form', e.target)) form.reset()
   }, true)
 
-  // --- News of other chats ---
-
-  // The first look only learns what is there. Whoever looks at the page of the news needs no note.
-  let lastNews = null
-  function news() {
-    const mark = document.getElementById('activity-mark')
-    if (!mark || document.getElementById('notify-state')) return
-    const { last, lastText, lastUrl } = mark.dataset
-    if (last === lastNews) return
-    const first = lastNews === null
-    lastNews = last
-    if (first || !last || document.visibilityState !== 'visible' || location.pathname === lastUrl || location.pathname === '/activity') return
-    if (JSON.parse(localStorage.getItem('ichor.reading') || '{}').nonotes) return
-    toast(lastText, 'Open', () => ichor.visit(lastUrl), 'toast.open')
-  }
-  news()
-  // The brain draws the menu again when something happened.
-  new MutationObserver(news).observe(document.body, { subtree: true, childList: true, attributeFilter: ['data-last'] })
-
   // --- The card beside a link to a thread ---
 
   const card = document.getElementById('side-card')

@@ -286,7 +286,8 @@
       link.append(part)
     }
   }
-  const threadOf = box => box.dataset.terms.split('/')[2]
+  // A port also stands in the details of a thread, outside of the terminals.
+  const threadOf = box => (box ? box.dataset.terms : location.pathname).split('/')[2]
   async function follow(t, to, outside) {
     if (/^https?:/.test(to)) {
       if (outside) return window.open(to, '_blank', 'noopener')

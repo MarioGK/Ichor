@@ -156,6 +156,8 @@ priv fn menu_make(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.pick("side.workspace", "Lighthouse", .Page("/t/th_"))?
     b.wait_for("the other chat is open", "document.querySelector('#side [aria-current=page] .name')?.textContent === 'Lighthouse'")?
     b.look("menu-two")?
+    b.wait_for("each workspace has its picture", "(l => l.length === 2 && l.every(e => { const r = e.querySelector('.g-god')?.getBoundingClientRect(); return r && r.width > 20 && r.height > 20 }))([...document.querySelectorAll('#side [data-c=\"side.workspace\"]')])")?
+    b.wait_for("workspaces, rooms, then search and settings", "(l => l.every(Boolean) && l.map(e => e.getBoundingClientRect().top).every((y, i, all) => i === 0 || y >= all[i - 1]))([document.querySelector('#side [data-c=\"side.workspace\"]'), [...document.querySelectorAll('#side *')].find(e => e.children.length === 0 && e.textContent.trim() === 'Rooms'), document.querySelector('#side [data-c=\"palette.open\"]'), document.querySelector('#side [data-c=\"side.settings\"]')])")?
     b.proves("ichor.workspace.create")
     b.proves("old.bot.one-per-project")
     b.proves("ichor.menu.workspaces")
@@ -167,7 +169,22 @@ priv fn menu_make(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         if !left.is_empty() { fail Fault.Wrong("$path still has $left") }
     }
     if w.direct(by_cookie(w.cookie), .Post, "/b/new", "name=Second&purpose=None")?.status < 400 { fail Fault.Wrong("A second God can be made by hand") }
-    if w.documents("bots")?.len() != 2 { fail Fault.Wrong("There is more than one God for each workspace") }
+    // Neither does a request that no page sends.
+    let refused: u64 = 0
+    let gods: Vec<brain.Bot> = []
+    for row in w.documents("bots")? { gods.push(std.json.decode<brain.Bot>(row) ?? continue) }
+    if gods.len() != 2 { fail Fault.Wrong("There is more than one God for each workspace") }
+    for god in gods {
+        let said = w.direct(by_cookie(w.cookie), .Post, "/t", "bot=${god.id}&text=A+second+chat+with+${god.name}")?
+        if said.text.contains("has one chat") { refused += 1 } else if said.status < 400 { fail Fault.Wrong("A direct request started a second chat with ${god.name}: ${said.text}") }
+    }
+    // The other one is in another workspace than this browser, and does not exist for it.
+    if refused != 1 { fail Fault.Wrong("$refused Gods said that they have one chat") }
+    nap(1_000)
+    for god in gods {
+        let chats = w.documents("threads")?.filter { row => row.contains("\"bot\":\"${god.id}\"") }
+        if chats.len() != 1 { fail Fault.Wrong("${god.name} has ${chats.len()} chats") }
+    }
     b.proves("ichor.workspace.one-god")
 }
 
@@ -214,8 +231,14 @@ priv fn menu_says(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.open(w.origin)?
     b.see("2 quests are under way", "side.workspace")?
     b.look("menu-quests")?
+    // No server can work on them, so they get stuck a moment later.
+    b.see("Is stuck: ", "side.workspace")?
+    places_are(mut b, "what is stuck needs somebody and stands on top", ["Lighthouse", "Garden"])?
     // The answer that somebody gave to Garden is a note on its board until its God has dealt with it.
-    b.see("1 note is on the board", "side.workspace")?
+    b.see("Is answering", "side.workspace")?
+    b.see("Tulips (to: Tulips or roses?)", "#guild-board")?
+    b.gone("> Tulips", "#guild-board")?
+    b.look("menu-stuck")?
     b.open("about:blank")?
     w.stop_brain()?
     let over: Vec<brain.Mission> = quests.map { q => brain.Mission { state: .Done, ended: brain.now() - 300_000, ..q.clone() } }
@@ -272,6 +295,7 @@ priv fn menu_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     }
     b.open(home)?
     b.click_for("workspace.chat", .Page("/t/th_"))?
+    b.see("Beacon", "#head .title")?
 
     b.step("The list of all workspaces")?
     b.open(w.origin)?
@@ -329,7 +353,6 @@ priv fn menu_older(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     w.start_brain()?
     b.open(w.origin)?
     b.pick("side.workspace", "Main", .Page("/t/th_sage"))?
-    b.proves("ichor.workspace.oldest-god")
 
     b.step("Search and the palette call the chat by the name of its God")?
     b.click_for("palette.open", .Text("Find or open"))?
@@ -348,6 +371,11 @@ priv fn menu_older(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.open("${w.origin}/t/th_rosemary")?
     b.see("The thyme needs less water.", "#turns")?
     b.proves("ichor.workspace.older")
+    b.open("${w.origin}/settings/workspaces/first")?
+    b.pick("workspace.older", "Basil", .Page("/b/bo_basil"))?
+    b.open("${w.origin}/t/th_basil")?
+    b.see("Basil", "#head .title")?
+    b.proves("ichor.workspace.oldest-god")
 
     b.step("A workspace from before without a God can call one")?
     b.open("about:blank")?
@@ -419,7 +447,7 @@ priv fn menu_signins(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.step("The owner decides in the form whether a workspace uses the sign-ins of the servers")?
     b.open("${w.origin}/settings/workspaces?new=1")?
     b.see("Use the sign-ins of these servers", "#new-workspace")?
-    b.wait_for("it names the providers and their servers, and is on", "/(Claude|Codex|Antigravity|OpenCode) on (Work|Bot) server/.test(document.querySelector('#new-workspace').innerText) && document.querySelector('[data-c=\"workspace-new.own\"]').checked")?
+    b.wait_for("it names the providers, and is on", "/(Claude|Codex|Antigravity|OpenCode) (is|are) signed in here\\./.test(document.querySelector('#new-workspace').innerText) && document.querySelector('[data-c=\"workspace-new.own\"]').checked")?
     b.look("workspace-signins")?
     let _ = b.new_workspace(w, "Open bay")?
     if !uses_servers(w, "Open bay")? { fail Fault.Wrong("The choice of the owner was lost") }
@@ -442,8 +470,19 @@ priv fn menu_signins(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     w.start_brain()?
     b.open("${w.origin}/settings/people")?
     b.fill("settings.email", "otto@example.com")?
-    b.choose("settings.role", "owner")?
+    b.choose("settings.role", "viewer")?
     b.click_for("settings.add", .Text("Otto Reef"))?
+    // Making an owner asks for a fresh sign-in, which the journey cannot do, so the role comes from the database.
+    b.open("about:blank")?
+    w.stop_brain()?
+    let ranks: Vec<brain.Member> = []
+    for row in w.documents("members")? {
+        let x = std.json.decode<brain.Member>(row) ?? continue
+        if x.email == "otto@example.com" { ranks.push(brain.Member { rank: .Owner, ..x }) }
+    }
+    if ranks.is_empty() { fail Fault.Wrong("The role of Otto is not kept") }
+    w.write_rows(ranks)?
+    w.start_brain()?
     b.cookie(w.origin, "ichor_session", "otto-signins-journey")?
     let seen = try other_owner(mut b, w)
     b.cookie(w.origin, "ichor_session", w.cookie)?

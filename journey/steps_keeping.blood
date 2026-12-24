@@ -3,7 +3,7 @@
 namespace journey
 
 /// Sends something as the page does, and gives the text of the answer.
-priv fn said_to(mut b: Browser, address: str, fields: str) -> str needs { Drive } fails { Fault } {
+pub fn said_to(mut b: Browser, address: str, fields: str) -> str needs { Drive } fails { Fault } {
     b.read("fetch('$address', { method: 'POST', body: new URLSearchParams($fields) }).then(r => r.text())")?
 }
 
@@ -13,8 +13,15 @@ pub fn keeping_archive(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     let at = brain.now()
     b.open("about:blank")?
     w.stop_brain()?
-    w.write_people([], [("guest-side-journey", brain.Session { id: "", user: PERSON, kind: "guest", label: "Gus", limited: true, rights: ["threads.read"], within: [brain.workspace_key("first")], only: "th_orchard_3", ends: at + 3_600_000, until: at + 3_600_000 })], [])?
+    w.write_people([brain.User { id: "us_nora", email: "nora@example.com", name: "Nora Vale", since: at }], [("nora-side-journey", brain.Session { id: "", user: "us_nora", until: at + 3_600_000 }), ("guest-side-journey", brain.Session { id: "", user: PERSON, kind: "guest", label: "Gus", limited: true, rights: ["threads.read"], within: [brain.workspace_key("first")], only: "th_orchard_3", ends: at + 3_600_000, until: at + 3_600_000 })], [])?
     w.start_brain()?
+    // Somebody else of the workspace.
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", "nora@example.com")?
+    b.choose("settings.role", "viewer")?
+    b.click_for("settings.add", .Text("Nora Vale"))?
+    let nora = by_cookie("nora-side-journey")
+    if w.direct(nora, .Get, "/settings/archive")?.text.contains("Orchard work 3") { fail Fault.Wrong("The thread is in the archive before anybody archived it") }
     if w.direct(by_cookie("guest-side-journey"), .Get, "/t/th_orchard_3")?.status != 200 { fail Fault.Wrong("The guest cannot see the thread before it is archived") }
     from_menu(mut b, w, "th_orchard_3", "thread.archive", .Text("Archived."))?
     b.wait_for("the page goes on with another chat", "location.pathname !== '/t/th_orchard_3'")?
@@ -33,6 +40,10 @@ pub fn keeping_archive(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open("${w.origin}/settings/threads")?
     b.click("list-ask.archive")?
     b.click_for("list-ask.save", .Text("Settings saved."))?
+    b.open("${w.origin}/t/th_orchard_3")?
+    b.right_click("thread.menu")?
+    b.click_and_answer("thread.archive", false, .Any)?
+    thread_stands(mut b, "th_orchard_3", "active")?
     b.open("${w.origin}/t/th_orchard_3")?
     b.right_click("thread.menu")?
     b.click_and_answer("thread.archive", true, .Text("Archived."))?
@@ -69,10 +80,22 @@ pub fn keeping_archive(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("archive.find", .Page("q=orchard"))?
     b.gone("Loose talk 3", "archive.open")?
     b.see("Orchard work 3", "archive.open")?
+    b.fill("archive.search", "loose")?
+    b.click_for("archive.find", .Page("q=loose"))?
+    b.see("Loose talk 3", "archive.open")?
+    b.gone("Orchard work 3", "archive.open")?
+    b.open("${w.origin}/settings/archive?q=orchard")?
     b.click_for("archive.open", .Page("/t/th_orchard_3"))?
+    if !w.direct(nora, .Get, "/settings/archive")?.text.contains("Orchard work 3") { fail Fault.Wrong("Somebody else of the workspace does not find the thread in the archive") }
     b.open("${w.origin}/settings/archive")?
     b.pick("archive.back", "Orchard work 3", .Text("Back from the archive."))?
     thread_stands(mut b, "th_orchard_3", "active")?
+    b.gone("Orchard work 3", "#archive")?
+    b.open("${w.origin}/t?q=Orchard")?
+    b.see("Orchard work 3", "threads.open")?
+    if w.direct(nora, .Get, "/settings/archive")?.text.contains("Orchard work 3") { fail Fault.Wrong("The thread is still in the archive for somebody else") }
+    b.proves("old.threads.archive")
+    b.open("${w.origin}/settings/archive")?
     b.pick("archive.delete", "Loose talk 3", .Text("This permanently clears conversation history for this thread."))?
     b.click_for("delete.save", .Text("Deleted."))?
     b.gone("Loose talk 3", "#archive")?
@@ -207,21 +230,11 @@ pub fn keeping_rows(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.wait_for("the card goes with the mouse", "!document.querySelector('#side-card:popover-open')")?
     b.rest_on("threads.open", "Harbor work 7")?
     b.see("Harbor", "#side-card .card-fact")?
+    b.see("Harbor work 7", "#side-card b")?
+    b.see("harbor-wall", "#side-card .card-fact")?
+    b.see("Idle", "#side-card .card-state")?
     b.point_at(900, 790)?
     b.proves("t3.threads.sidebar.hover-card")
-
-    b.step("Rename a thread")?
-    from_menu(mut b, w, "th_harbor_7", "thread.rename-here", .Text("Rename thread"))?
-    b.look("thread-rename")?
-    b.fill("rename-here.title", "Harbor wall")?
-    b.click_for("rename-here.save", .Any)?
-    b.see("Harbor wall", "#head .title")?
-    let _ = said_to(mut b, "/t/th_harbor_7/rename", "{title: 'a'.repeat(600)}")?
-    b.wait_for("a title has at most 512 letters", "document.querySelector('#head .title').textContent.length <= 515")?
-    let _ = said_to(mut b, "/t/th_harbor_7/rename", "{title: 'Harbor work 7'}")?
-    b.see("Harbor work 7", "#head .title")?
-    b.proves("t3.threads.title.rename")
-    b.proves("old.threads.rename")
 
     b.step("Change the width of the list, hide it and bring it back")?
     let edge: (str, str) = ("#side-edge", "")
@@ -320,9 +333,6 @@ pub fn keeping_quiet(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click_for("quiet-project.drop", .Gone("Orchard: never"))?
     thread_stands(mut b, "th_quiet_6", "settled")?
     b.proves("t3.threads.settle.auto-days")
-    b.open("${w.origin}/t/th_quiet_4")?
-    b.see("Settled", "#stand")?
-    b.proves("old.threads.archive")
 }
 
 /// The id of a project by its name.

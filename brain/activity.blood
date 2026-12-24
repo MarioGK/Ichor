@@ -313,7 +313,7 @@ priv fn World.activity_row(w: World, mut h: http.HtmlBuf, a: Activity, fresh: bo
 }
 
 /// What the page has to know about other chats, without a sign in the menu: the numbers for the title and the icon of the tab
-/// (`web/notify.js`), and the newest entry, so that a page can say it while somebody looks at something else (`web/side.js`).
+/// (`web/notify.js`).
 pub fn World.activity_mark(w: World, mut h: http.HtmlBuf, workspace: str) {
     let done: Set<str> = Set.new()
     let failed: Set<str> = Set.new()
@@ -324,17 +324,8 @@ pub fn World.activity_mark(w: World, mut h: http.HtmlBuf, workspace: str) {
     // A thread that failed and then finished counts once.
     let good: u64 = 0
     for t in done.items() { if !failed.contains(t) { good += 1 } }
-    let last: Option<Activity> = .None
-    w.activity.rows.for_each({ _, a => if a.workspace == workspace && a.recipient.is_empty() && a.kind != .Answer && a.kind != .Review {
-        let newer = match last { .Some(l) => a.at > l.at, .None => true }
-        if newer { last = .Some(a.clone()) }
-    } })
-    let (last_id, last_text, last_url): (str, str, str) = match last {
-        .Some(l) => (l.id.clone(), if l.kind == .Answer { "${l.title} is done" } else { w.activity_line(l) }, l.url.clone())
-        .None => ("", "", "")
-    }
     kit.elem(mut h, "i", [
-        ("hidden", ""), ("id", "activity-mark"), ("data-last", last_id), ("data-last-text", last_text), ("data-last-url", last_url),
+        ("hidden", ""), ("id", "activity-mark"),
         ("data-done", "$good"), ("data-failed", "${failed.len()}"),
     ], "")
 }

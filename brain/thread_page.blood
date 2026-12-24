@@ -538,6 +538,8 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     if q.at(1).is_empty() {
         if !w.fits(q, q.field("bot"), q.field("project")) { return .Missing }
+        let single = w.one_chat_only(q.field("bot"))
+        if !single.is_empty() { return .Say(single) }
         if text.trim().is_empty() && q.field("file").is_empty() { return .Say("Write something first.") }
         if !q.field("project").is_empty() {
             let .Some(project) = w.projects.find(q.field("project")) else { return .Missing }

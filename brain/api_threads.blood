@@ -13,7 +13,7 @@ pub struct ApiStartThread {
     @kit.Args(about: "Branch that the worktree begins at. Without it the base branch of the project.") pub base: str = "",
     @kit.Args(about: "Name for the new branch") pub branch: str = "",
     @kit.Args(about: "A JSON schema. The answer is then data that fits it, and wait_thread returns it as `data`.") pub schema: str = "",
-    @kit.Args(about: "Id or name of the workspace God to talk to") pub bot: str = "",
+    @kit.Args(about: "Id or name of a copy of a God. A God itself has one chat: write there with send_message") pub bot: str = "",
     @kit.Args(about: "Id or name of the workspace, when there is no project or God") pub workspace: str = "",
 }
 
@@ -195,6 +195,8 @@ priv fn World.api_start_thread(mut w: World, q: Req, args: str, way: str) -> Res
     if !a.bot.trim().is_empty() {
         let .Some(b) = w.api_bot(q, a.bot.trim()) else { return .Err("There is no God ${a.bot}.") }
         if b.archived { return .Err("The God ${b.name} is not in use any more.") }
+        let single = w.one_chat_only(b.id)
+        if !single.is_empty() { return .Err(single) }
         n.bot = b.id.clone()
         if !w.app_is_full(q.session) { return .Err("Only an app with full access can talk to Gods.") }
     }
