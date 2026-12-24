@@ -184,7 +184,9 @@ pub enum AgentTask {
     ImportSessions { root: str = "", projects: Vec<str> = [], already: Vec<str> = [] },
 }
 
-/// Keep the generated JSON reader small enough for the native compiler.
+/// Keep the generated JSON reader small enough for the native compiler: Blood 0.0.19 builds an enum like this with 33
+/// variants, and with 34 it stops with "inconsistent unit input". `blood check` does not see that. New questions go into a
+/// group such as `AgentTask`.
 @derive(std.Json)
 pub enum Question {
     Agent(AgentTask),
