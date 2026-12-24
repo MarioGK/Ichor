@@ -56,7 +56,7 @@ priv fn ops_service_install(mut b: Browser, mut w: World) needs { Drive } fails 
     let cmd = std.sys.command("git")
     cmd.args = ["rev-parse", "HEAD"]
     let revision = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("Cannot read local commit") }
-    let version = revision.stdout.trim()
+    let version = release_name(revision.stdout)
     b.open("${w.origin}/settings/updates")?
     b.click_for("updates.copy-install", .Text("Install command copied."))?
     let line_to_run = b.read("navigator.clipboard.readText()")?
@@ -70,7 +70,7 @@ priv fn ops_service_install(mut b: Browser, mut w: World) needs { Drive } fails 
     install.cwd = home.clone()
     install.args = ["-c", "$line_to_run < token"]
     let installed = std.sys.Process.run_status(install) catch { _ => fail Fault.Wrong("Cannot start the agent installer") }
-    if !(installed.status is .Code(0)) { fail Fault.Wrong("The offline installation failed") }
+    if !(installed.status is .Code(0)) { fail Fault.Wrong("The offline installation failed: ${installed.stderr}") }
     let text = std.sys.Fs.read_text(unit) ?? ""
     if !text.contains("Restart=always") || !text.contains("EnvironmentFile=-%h/.config/ichor/service.env") || !(std.sys.Fs.exists("$home/.config/systemd/user/default.target.wants/ichor-agent.service") ?? false) { fail Fault.Wrong("The service is missing its restart, environment or startup configuration") }
     let stopped = move_shell(w, home, "HOME='$home' bash '$root/service' --offline --service status")?

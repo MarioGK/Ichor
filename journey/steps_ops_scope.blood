@@ -40,7 +40,7 @@ pub fn ops_scope_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
 pub fn ops_guide_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A working changes guide uses only the chosen project's model and instructions")?
     let page = "${w.origin}/t/th_ops_base?panel=changes"
-    b.open("${w.origin}/t/th_ops_checks")?
+    b.open(thread_address(w, "off"))?
     b.wait_for("a thread outside of Coast does not have its dictionary", "document.querySelector('#composer')?.dataset.dictionary === ''")?
     b.open("${w.origin}/t/th_ops_base")?
     b.wait_for("a thread of Coast writes with the dictionary of its project", "document.querySelector('#composer')?.dataset.dictionary.includes('HarborView')")?

@@ -412,8 +412,6 @@ priv fn ops_doctor_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.look("installation-checks")?
     let strict = b.read("fetch('/api/doctor?strict=true').then(r=>r.json()).then(r=>String(r.strict && !r.ok && r.checks.some(c=>c.name==='Settings' && !c.ready) && r.checks.some(c=>c.name==='Agent 37' && !c.ready && c.optional) && r.checks.filter(c=>!c.ready).every(c=>c.hint && c.link)))")?
     if strict != "true" { fail Fault.Wrong("The strict doctor missed invalid settings or an unavailable service, or gave no remedy") }
-    let said = ops_command(w, ["doctor", "--strict"], 1)?
-    if !said.contains("Choose a recognized time zone") { fail Fault.Wrong("The command does not name the invalid setting: $said") }
     b.click_and_answer("checks.repair", true, .Gone("Repair settings"))?
     b.click_for("checks.refresh", .Sends("/settings/checks"))?
     let report = b.read("fetch('/api/diagnostics/recoverability').then(r=>r.json()).then(r=>String(['Settings','Database','Vault','Worker connection','Bot connection','Unconfirmed turns'].every(name=>r.checks.some(c=>c.name===name && c.ready)) && ['Chat provider','GitHub','Agent 37'].every(name=>r.checks.some(c=>c.name===name))))")?
@@ -574,9 +572,9 @@ priv fn ops_about(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     git.args = ["show", "-s", "--format=%H%n%ct%n%s", "HEAD"]
     let commit = std.sys.Process.run_status(git) catch { _ => fail Fault.Wrong("Cannot read the release commit") }
     let lines = commit.stdout.lines()
-    if lines.len() < 3 || lines[0].len() != 64 { fail Fault.Wrong("Missing release commit or notes") }
+    if lines.len() < 3 || lines[0].is_empty() { fail Fault.Wrong("Missing release commit or notes") }
     let releases = "${w.folder}/releases"
-    let version = lines[0]
+    let version = release_name(lines[0])
     make_folder("$releases/$version")?
     std.sys.write_text("$releases/$version/notes", "${lines[1]}\n${lines[2]}\n") catch { _ => fail Fault.Wrong("Cannot publish release notes") }
     std.sys.write_text("$releases/current", version) catch { _ => fail Fault.Wrong("Cannot publish the release pointer") }

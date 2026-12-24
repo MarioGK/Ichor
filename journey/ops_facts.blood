@@ -41,6 +41,11 @@ priv fn ops_host_state(mut b: Browser) needs { Drive } fails { Fault } {
     b.proves("t3.diagnostics.host-state")
 }
 
+priv fn ops_choose(mut b: Browser, control: str, value: str) needs { Drive } fails { Fault } { if b.value(control)? != value { b.choose(control, value)? } }
+
+/// A release has the name of a commit with 64 letters and digits. A copy of the repository can have shorter ones.
+pub fn release_name(commit: str) -> str { if commit.trim().len() == 64 { commit.trim().clone() } else { brain.sha256(commit.trim()) } }
+
 priv fn ops_said(mut b: Browser, name: str) -> str needs { Drive } fails { Fault } {
     b.read("document.querySelector('#ops-power').innerText.split(' · ').find(s => s.startsWith(${quoted("$name: ")}))?.split(': ')[1].trim() ?? ''")?
 }
@@ -54,15 +59,15 @@ priv fn ops_history(mut b: Browser, w: World, process: str) needs { Drive } fail
     // The shortest period is a minute, so the oldest samples have to be older.
     let usual = b.patience_ms
     b.patience_ms = 90_000
-    b.choose("diagnostics.period", "900")?
-    b.choose("diagnostics.process", "")?
+    ops_choose(mut b, "diagnostics.period", "900")?
+    ops_choose(mut b, "diagnostics.process", "")?
     let old = try b.wait_for("more than a minute of samples", "document.querySelectorAll('.ops-bars')[0].children.length >= 34")
     b.patience_ms = usual
     old?
     let shown: Vec<str> = []
     for (period, wanted) in [("60", ""), ("900", ""), ("60", process.clone()), ("900", process.clone())] {
-        b.choose("diagnostics.period", period)?
-        b.choose("diagnostics.process", wanted)?
+        ops_choose(mut b, "diagnostics.period", period)?
+        ops_choose(mut b, "diagnostics.process", wanted)?
         shown.push(ops_compare_history(mut b, "$folder/ichor-resources.json", period, wanted)?)
     }
     if shown[0].split(" samples")[0] == shown[1].split(" samples")[0] { fail Fault.Wrong("One minute shows as many samples as fifteen: ${shown[0]}") }

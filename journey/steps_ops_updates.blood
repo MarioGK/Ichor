@@ -16,6 +16,7 @@ pub fn ops_update_all(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     make_folder("$home/tmp")?
     let agent = here("out/journey/bin/ichor-agent")?
     let version = move_shell(w, home, "git -C '${here(".")?}' rev-parse HEAD")?
+    version = release_name(version)
     let target = move_shell(w, home, "sha256sum < '$agent' | cut -d' ' -f1")?
     let _ = move_shell(w, home, """
         HOME='$home' bash '${here("install/agent.sh")?}' --offline --brain '${w.origin}' --version '$version' --token-file '${w.folder}/workers/token' --binary '$agent'
