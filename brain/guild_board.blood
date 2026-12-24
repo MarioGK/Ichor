@@ -17,7 +17,7 @@ pub fn World.draw_board_of(w: World, bot: str) -> http.SafeHtml needs { std.sys.
         if e.state == "open" { notes.push(kit.GuildNote { words: short(one_line(e.words), 200), age: kit.ago(e.created, at) }); continue }
         let before: Vec<str> = []
         for id in e.after {
-            if w.missions.find(id) is .Some(m) { before.push("“${m.title}”") }
+            if w.missions.find(id) is .Some(m) { before.push("“${m.card_title()}”") }
             else { for o in entries { if o.id == id { before.push("“${o.title}”") } } }
         }
         let why = if !before.is_empty() { "After ${std.text.join(before, " and ")}" } else { short(one_line(e.reason), 120) }

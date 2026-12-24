@@ -8,7 +8,7 @@ pub fn check_quest_title(title: str) -> Result<(),str> {
     let n: u64 = 0
     for c in word.chars() {
         n += 1
-        if n > 60 || c < 32 { return .Err("Rewrite the title as one line of at most 60 characters. Name the result.") }
+        if n > 60 || c < 32 || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 { return .Err("Rewrite the title as one line of at most 60 characters. Name the result.") }
     }
     if word.is_empty() { return .Err("Give the Quest a short title that names the result.") }
     if private_quest_text(word) { return .Err("Rewrite the title without paths, IDs or limits. Put those in goal.") }
@@ -18,7 +18,8 @@ pub fn check_quest_title(title: str) -> Result<(),str> {
 pub fn private_quest_text(text: str) -> bool {
     if text.contains("/") || text.contains("\\") { return true }
     let lower = std.text.lower(text)
-    for marker in ["working directory", "worktree", "scratch folder", "token limit", "token budget", "mi_0", "th_0", "ta_0", "ag_0", "bo_0", "pr_0", "it_0"] {
+    if has_ids(lower) { return true }
+    for marker in ["working directory", "worktree", "scratch folder", "token limit", "token budget", " tokens", "max_tokens", "pr_0", "bt_0", "ws_0"] {
         if lower.contains(marker) { return true }
     }
     false

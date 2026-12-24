@@ -136,7 +136,7 @@ pub fn World.guild_quest(w: World, m: Mission, parts: u64, room: bool = false) -
         if !room { for t in tasks { if !t.integration { q.plan.push(if parts == 2 || !private_quest_text(t.title) { t.title.clone() } else { "Party task ${t.n}" }) } } }
         q.ask = if room { "Waiting for the owner of the workspace" } else { "Read the plan and write “go”" }
     } else if !room {
-        if !m.problem.is_empty() { q.ask = if parts == 2 { m.problem.clone() } else { short(m.problem, 240) } }
+        if !m.problem.is_empty() { q.ask = if parts == 2 { m.problem.clone() } else if !m.push_request.is_empty() { "Open the Quest to approve the push to main." } else { short(m.problem, 240) } }
         else { for t in tasks { if t.state == .NeedsYou { q.ask = short(one_line(w.ask_line(t)), 240); break } } }
     }
     if look == .Delivered {

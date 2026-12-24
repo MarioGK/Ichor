@@ -18,26 +18,34 @@ priv fn title_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.pick("room-new.bot","Keeper",.Any)?
     b.click_for("room-new.save",.Page("/t/th_"))?
     let folder = "${w.folder}/harbor-records"
-    b.fill("composer.text","@Keeper Plan the large and expensive move of the harbor records. Keep the working directory $folder in the Leader's brief. Do not access it. Show the plan and wait for my go.")?
+    let words = "@Keeper Plan the large and expensive move of the harbor records. Keep the working directory $folder in the Leader's brief. Do not access it. Show the plan and wait for my go."
+    b.fill("composer.text",words)?
     b.click_for("composer.send",.Sends("/say"))?
     b.see("Waits for you","article.quest-card")?
     let title = b.read("document.querySelector('article.quest-card strong').innerText")?
     if b.read("String(Array.from(document.querySelector('article.quest-card strong').innerText).length <= 60)")? != "true" || !std.text.lower(title).contains("harbor") { fail Fault.Wrong("Expected a short title naming the harbor result: $title") }
-    for card in ["article.quest-card", ".room-quest", "a.quest-card"] {
+    for card in ["article.quest-card", "#room-aside .room-quest", "a.quest-card"] {
         if card == "a.quest-card" { b.open(home)? }
         b.see(title,"$card strong")?
         b.gone("/tmp/",card)?
         b.gone(folder,card)?
         b.gone("working directory",card)?
-        if card == ".room-quest" { b.look("room-title")? }
+        if card == "#room-aside .room-quest" { b.look("room-title")? }
     }
     b.say("Room, panel and workspace title: $title")
+    let m = guild_post(w,words)?
+    let received = false
+    for raw in w.documents("items")? {
+        let item = std.json.decode<brain.Item>(raw) ?? continue
+        if item.thread == m.thread && item.author == .Bot && item.text.contains(words) && item.text.contains(m.goal) { received = true }
+    }
+    if m.title != title || !received { fail Fault.Wrong("The Leader did not receive the full room request and brief under the public title.") }
     b.click_for("quest.open",.Page("/m/mi_"))?
     b.see(folder,"#guild-quest .g-words")?
     b.step("The server rejects paths and overlong titles without renaming the Quest")?
     b.click_for("mission.menu", .Text("Give up"))?
     b.click_for("mission.open-edit", .Text("Edit quest"))?
-    for bad in ["Move /tmp/harbor", "Move C:\\harbor", "Plan the move of all the records from the harbor office to the archive by next month"] {
+    for bad in ["Move /tmp/harbor", "Move C:\\harbor", "Move ${m.id}", "Move within 300 tokens", "Plan the move of all the records from the harbor office to the archive by next month"] {
         b.fill("mission.edit.title",bad)?
         b.click_for("mission.edit.save",.Text(if bad.len() > 60 { "at most 60 characters" } else { "without paths" }))?
     }
