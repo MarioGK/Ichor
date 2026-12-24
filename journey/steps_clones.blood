@@ -37,6 +37,7 @@ pub fn px_clones(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         git init -q -b main code/quay
         mkdir -p code/quay/apps/crane
         echo crane > code/quay/apps/crane/main.txt
+        for i in $$(seq 1 30); do { seq 1 1000; echo "page $$i"; } > code/quay/page-$$i; done
         git -C code/quay add -A
         git -C code/quay commit -qm Quay
         mkdir -p code/harbor
@@ -57,6 +58,7 @@ pub fn px_clones(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("clone.save", .Page("/p/pr_"))?
     b.see("crane", ".bar")?
     b.see("Cloned into", ".clone-done")?
+    let phases = b.words_of("document.querySelector('.clone-done small')?.textContent ?? ''")?
     let made = px_sh(w, "find workers -type d -path '*projects/quay' | head -1")?
     let _ = px_sh(w, "test -f $made/apps/crane/main.txt")?
     b.click_for("project.settings", .Page("/settings"))?
@@ -80,6 +82,17 @@ pub fn px_clones(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     Program.stop(move host)
     if done is .Err(f) { fail f.clone() }
     b.proves("t3.projects.clone-cancel-retry")
+    b.step("Review the progress of a fast clone and let the finished message disappear")?
+    for word in ["connecting", "counting 100%", "receiving 100% (", "resolving 100%", "checkout 100%"] {
+        if !phases.contains(word) { fail Fault.Wrong("Missing $word from Git progress: $phases") }
+    }
+    let usual = b.patience_ms
+    b.patience_ms = 40_000
+    defer { b.patience_ms = usual }
+    let began = ticks()
+    b.gone("Cloned into", ".clone-done")?
+    if ticks() - began < 27_000 { fail Fault.Wrong("The completion message disappeared too soon.") }
+    b.proves("t3.projects.clone-background")
 }
 
 pub fn px_protocol(mut b: Browser, w: World) needs { Drive } fails { Fault } {

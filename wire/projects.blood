@@ -142,6 +142,8 @@ pub struct Cloning {
     /// 101 when there is no number.
     pub percent: u64 = 101,
     pub detail: str = "",
+    /// Last progress of each Git phase, including phases shorter than one poll.
+    pub phases: Vec<str> = [],
     /// Seconds without a word of Git.
     pub quiet: u64 = 0,
     pub over: bool = false,

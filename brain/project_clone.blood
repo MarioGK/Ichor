@@ -241,7 +241,11 @@ priv fn World.begin_clone(mut w: World, project: str, s: CloneState) needs { Cha
 pub fn World.tick_clones(mut w: World) needs { Change } {
     let list: Vec<(Project, CloneState)> = []
     for p in w.projects.rows.values() {
-        if w.seen.get_view("cloned:${p.id}") is .Some(a) && a.at + CLONE_STAYS_MS <= now() { let _ = w.seen.remove("cloned:${p.id}"); w.touch_clone(p.id) }
+        if w.seen.get_view("cloned:${p.id}") is .Some(a) && a.at + CLONE_STAYS_MS <= now() {
+            let _ = w.seen.remove("cloned:${p.id}")
+            let _ = w.seen.remove("cloning:${p.id}")
+            w.touch_clone(p.id)
+        }
         if w.is_cloning(p.id) { if w.clone_of(p.id) is .Some(s) { if s.wrong.is_empty() { list.push((p.clone(), s)) } } }
     }
     for x in list {
@@ -323,7 +327,15 @@ pub fn World.clone_card(w: World, mut h: http.HtmlBuf, p: Project) needs { std.s
         kit.end(mut h)
         return
     }
-    if w.seen.get_view("cloned:${p.id}") is .Some(a) { if a.at + CLONE_STAYS_MS > now() { kit.open(mut h, "div", [("class", "muted small clone-done"), ("role", "status")]); h.text("Cloned into ${a.text}."); kit.end(mut h) } }
+    if w.seen.get_view("cloned:${p.id}") is .Some(a) && a.at + CLONE_STAYS_MS > now() {
+        kit.open(mut h, "div", [("class", "muted small clone-done"), ("role", "status")])
+        h.text("Cloned into ${a.text}.")
+        if w.seen.get_view("cloning:${p.id}") is .Some(last) {
+            let c = std.json.decode<wire.Cloning>(last.text) ?? wire.Cloning {}
+            if !c.phases.is_empty() { kit.elem(mut h, "small", [("class", "path")], std.text.join(c.phases, " · ")) }
+        }
+        kit.end(mut h)
+    }
 }
 
 pub const CLONE_ENDED: str = "cancelled"

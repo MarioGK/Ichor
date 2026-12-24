@@ -55,11 +55,19 @@ pub fn look_at_clone(setup: Setup, id: str, sub: str = "") -> wire.Cloning needs
     let notes = clone_notes(setup, id)?
     let c = wire.Cloning {}
     let text = std.text.from_utf8_lossy(std.sys.Fs.read("$notes/log") ?? []).replace("\r", "\n")
-    for line in text.lines() { read_clone_line(line, mut c) }
+    for line in text.lines() {
+        let previous = c.stage.clone()
+        let progress = clone_progress(c)
+        read_clone_line(line, mut c)
+        if c.stage != previous && c.phases.len() < 8 { c.phases.push(progress) }
+    }
     let exit = (std.sys.Fs.read_text("$notes/exit") ?? "").trim().clone()
     if !exit.is_empty() {
         c.over = true
         if exit != "0" { c.wrong = clone_fault(text); return c }
+        c.phases.push(clone_progress(c))
+        // A small checkout often finishes before Git starts its progress meter.
+        if c.stage != "checkout" { c.phases.push("checkout 100%") }
         let target = std.sys.Fs.read_text("$notes/to") ?? ""
         if target.is_empty() { return c }
         let part = clone_part(target, id)
@@ -76,6 +84,11 @@ pub fn look_at_clone(setup: Setup, id: str, sub: str = "") -> wire.Cloning needs
     c
 }
 
+priv fn clone_progress(c: wire.Cloning) -> str {
+    if c.percent > 100 { return c.stage.clone() }
+    if c.detail.is_empty() { "${c.stage} ${c.percent}%" } else { "${c.stage} ${c.percent}% ${c.detail}" }
+}
+
 /// `Receiving objects:  45% (450/1000), 2.1 MiB | 1 MiB/s`
 priv fn read_clone_line(line: str, mut c: wire.Cloning) {
     let l = line.replace("remote: ", "").trim()
@@ -89,10 +102,7 @@ priv fn read_clone_line(line: str, mut c: wire.Cloning) {
         let from = at
         while from > 0 && is_digit(l.byte(from - 1)) { from -= 1 }
         c.percent = std.num.min(std.num.parse_u64(l[from..at]) ?? 101, 101)
-        let cut = l.find("), ") catch { _ => return }
-        let rest = l[cut + 3..l.len()].clone()
-        c.detail = rest.replace(", done.", "").trim().clone()
-        if c.detail == "done." { c.detail = "" }
+        c.detail = clip(l[at + 2..l.len()].replace(", done.", "").trim(), 150)
         return
     }
 }
