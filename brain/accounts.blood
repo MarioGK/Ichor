@@ -625,6 +625,7 @@ pub fn World.accounts_act(mut w: World, q: Req) -> Reply needs { Change } {
     match what {
         "own" => {
             if id.is_empty() { return .Missing }
+            if !w.may_use_servers(id) && !w.is_owner(q.user) { return .Say("Only the owner of this Ichor can allow the sign-ins of the servers here.") }
             w.edit_workspace(id, { mut x => x.own = !x.own })
             w.touch("accounts")
             w.touch_models()

@@ -3,10 +3,12 @@
 namespace journey
 
 /// Makes a workspace through the pages and leaves the browser in its chat. Returns the id of the chat.
-pub fn Browser.new_workspace(mut b: Browser, w: World, name: str, repos: str = "") -> str needs { Drive } fails { Fault } {
+pub fn Browser.new_workspace(mut b: Browser, w: World, name: str, repos: str = "", own: bool = true) -> str needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/workspaces?new=1")?
     b.fill("workspace-new.name", name)?
     if !repos.is_empty() { b.fill("workspace-new.repos", repos)? }
+    // The switch is on for the owner, once a server is signed in to something.
+    if !own { b.click("workspace-new.own")? }
     b.click_for("workspace-new.save", .Page("/t/th_"))?
     b.see(name, "side.workspace")?
     b.read("location.pathname.split('/').pop()")?
@@ -32,10 +34,6 @@ pub fn Browser.call_god(mut b: Browser, w: World, name: str, purpose: str, model
         if pick.is_empty() { pick = usual }
     }
     let chat = b.where()?
-    if key != b.read("document.body.dataset.workspace")? {
-        b.open("${w.origin}/settings/accounts")?
-        b.click_for("accounts.own", .Text("Do not use them"))?
-    }
     key = b.read("document.body.dataset.workspace")?
     b.open("${w.origin}/settings/workspaces/$key")?
     b.fill("workspace-model.purpose", purpose)?
@@ -85,6 +83,7 @@ pub fn menu_steps(name: str, mut b: Browser, mut w: World) needs { Drive } fails
         "The settings of a workspace" => menu_settings(mut b, w)?
         "The menu on a phone" => menu_phone(mut b, w)?
         "The words" => menu_words(mut b, w)?
+        "Sign-ins of the servers" => menu_signins(mut b, mut w)?
         _ => menu_older(mut b, mut w)?
     }
 }
@@ -390,4 +389,67 @@ priv fn menu_words(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         b.press("Escape")?
     }
     b.proves("ichor.words.pages")
+}
+
+/// Whether a workspace may use the sign-ins of the servers, as the database has it.
+priv fn uses_servers(w: World, name: str) -> bool needs { Drive } fails { Fault } {
+    let end = ticks() + 15_000
+    while true {
+        for row in w.documents("workspaces")? {
+            let x = std.json.decode<brain.Workspace>(row) ?? continue
+            if x.name == name { return x.own }
+        }
+        if ticks() > end { break }
+        nap(200)
+    }
+    fail Fault.Wrong("There is no workspace $name")
+}
+
+priv fn menu_signins(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("The owner decides in the form whether a workspace uses the sign-ins of the servers")?
+    b.open("${w.origin}/settings/workspaces?new=1")?
+    b.see("Use the sign-ins of these servers", "#new-workspace")?
+    b.wait_for("it names the providers and their servers, and is on", "/(Claude|Codex|Antigravity|OpenCode) on (Work|Bot) server/.test(document.querySelector('#new-workspace').innerText) && document.querySelector('[data-c=\"workspace-new.own\"]').checked")?
+    b.look("workspace-signins")?
+    let _ = b.new_workspace(w, "Open bay")?
+    if !uses_servers(w, "Open bay")? { fail Fault.Wrong("The choice of the owner was lost") }
+    b.gone("No provider is signed in here", "#main")?
+    let _ = b.new_workspace(w, "Closed bay", "", false)?
+    if uses_servers(w, "Closed bay")? { fail Fault.Wrong("The workspace uses the sign-ins although the switch was off") }
+    b.see("No provider is signed in here", "#main")?
+
+    b.step("Its settings change that later")?
+    b.open("${w.origin}/settings/accounts")?
+    b.click_for("accounts.own", .Text("Do not use them"))?
+    b.wait_for("the chat has a provider now", "fetch('/').then(r => r.text()).then(t => !t.includes('No provider is signed in here'))")?
+    b.click_for("accounts.own", .Text("Allow them here"))?
+
+    b.step("Another owner of workspaces does not see the choice, and cannot take it")?
+    let at = brain.now()
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_people([brain.User { id: "us_otto", email: "otto@example.com", name: "Otto Reef", since: at }], [("otto-signins-journey", brain.Session { id: "", user: "us_otto", until: at + 3_600_000 })], [])?
+    w.start_brain()?
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", "otto@example.com")?
+    b.choose("settings.role", "owner")?
+    b.click_for("settings.add", .Text("Otto Reef"))?
+    b.cookie(w.origin, "ichor_session", "otto-signins-journey")?
+    let seen = try other_owner(mut b, w)
+    b.cookie(w.origin, "ichor_session", w.cookie)?
+    seen?
+    b.open(w.origin)?
+    b.proves("ichor.workspace.sign-ins")
+}
+
+priv fn other_owner(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/workspaces?new=1")?
+    b.see("Repositories", "#new-workspace")?
+    b.gone("Use the sign-ins of these servers", "#new-workspace")?
+    let otto = by_cookie("otto-signins-journey")
+    if w.direct(otto, .Post, "/settings/workspaces/add", "name=Reef&own=on")?.status >= 400 { fail Fault.Wrong("Otto cannot make a workspace") }
+    if uses_servers(w, "Reef")? { fail Fault.Wrong("Somebody else gave the sign-ins of the owner away in the form") }
+    let _ = w.direct(otto, .Post, "/settings/accounts/own", "")?
+    nap(1_500)
+    if uses_servers(w, "Reef")? { fail Fault.Wrong("Somebody else took the sign-ins of the owner in the settings") }
 }

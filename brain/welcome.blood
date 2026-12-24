@@ -102,7 +102,7 @@ pub fn World.welcome_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     h.raw("<div class=\"scroll\"><div class=\"wrap work stack\">")
     h.safe(w.draw_empty_machine())
     h.safe(w.draw_welcome_agents(q.workspace, focus))
-    w.draw_welcome_workspace(mut h, q.workspace)
+    w.draw_welcome_workspace(mut h, q.workspace, q.user)
     w.draw_import_card(mut h, q.workspace)
     w.draw_welcome_phone(mut h)
     h.safe(w.draw_welcome_footer(q.workspace))
@@ -229,7 +229,7 @@ pub fn World.draw_welcome_agents(w: World, workspace: str, focus: str) -> http.S
 }
 
 /// Step 2: Create the first workspace with its repositories and its single bot chat.
-priv fn World.draw_welcome_workspace(w: World, mut h: http.HtmlBuf, workspace: str) {
+priv fn World.draw_welcome_workspace(w: World, mut h: http.HtmlBuf, workspace: str, user: str) {
     let ws_name = w.workspace_name(workspace)
     let repos: Vec<Project> = []
     for p in w.projects.rows.values() {
@@ -264,6 +264,7 @@ priv fn World.draw_welcome_workspace(w: World, mut h: http.HtmlBuf, workspace: s
     kit.elem(mut h, "span", [("class", "label")], "Base branch")
     kit.open(mut h, "input", [("type", "text"), ("name", "base"), ("data-c", "welcome.ws-base"), ("value", "main"), ("maxlength", "60"), ("autocomplete", "off")])
     kit.close(mut h, "label")
+    w.signins_choice(mut h, "welcome", user)
     kit.div(mut h, "line")
     kit.button(mut h, "welcome.ws-create", "Create workspace", "plus", .Main, .Submit)
     kit.end(mut h)

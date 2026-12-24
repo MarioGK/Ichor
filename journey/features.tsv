@@ -2062,6 +2062,7 @@ ichor.chat.name	open	Name of a chat	The chat of a God has the name of its God in
 ichor.menu.phone	proven	The menu on a phone	At 390 px the menu is the first screen, each line is at least 44 px high, and the way back from a chat leads to it.
 ichor.workspace.create	proven	Make a workspace	A name and repositories are enough. The God and the chat come with it, and a wrong address or a second one with the same name is refused.
 ichor.workspace.one-god	proven	One God for each workspace	No page and no address makes a second God or a thread by hand.
+ichor.workspace.sign-ins	open	Sign-ins of the servers	The form for a new workspace has one choice for the owner of Ichor, already on, with the providers and servers named. Nobody else sees it or can take it, not even with a direct request. The settings of the workspace change it later.
 ichor.workspace.settings	proven	Settings of a workspace	One page with tabs for the workspace, its repositories, the God, Leaders, rules, files, history and routines. A new name is also the one of the God and the chat.
 ichor.workspace.repositories	proven	Repositories of a workspace	Add, take out and bring back a repository.
 ichor.workspace.older	proven	Older data stays readable	Bots and threads from before stand in the workspace Main and open for reading.

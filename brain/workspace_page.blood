@@ -251,14 +251,32 @@ pub fn World.call_god(mut w: World, workspace: str) -> str needs { Change } {
     chat
 }
 
-/// Makes a workspace with its repositories and its God. Returns its id.
-pub fn World.make_workspace(mut w: World, name: str, list: Vec<str>) -> str needs { Change } {
+/// Makes a workspace with its repositories and its God. `own` lets it use the sign-ins of the servers. Returns its id.
+pub fn World.make_workspace(mut w: World, name: str, list: Vec<str>, own: bool) -> str needs { Change } {
     let id = new_id("ws")
-    w.workspaces.put(Workspace { id: id.clone(), name: name.clone(), created: now() })
+    w.workspaces.put(Workspace { id: id.clone(), name: name.clone(), own, created: now() })
     w.give_pools()
     let _ = w.add_repositories(id, list)
     let _ = w.call_god(id)
     id
+}
+
+/// The providers that the servers are signed in to themselves, each with its servers: "Claude on Work server".
+pub fn World.server_signins(w: World) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in w.providers() {
+        let names: Vec<str> = []
+        for x in w.hosts.rows.values() { if x.offers.any({ o => o.provider == p && (o.signed_in || o.by_key) }) { names.push(x.name.clone()) } }
+        if !names.is_empty() { out.push("${title_of(p)} on ${std.text.join(names, " and ")}") }
+    }
+    out
+}
+
+/// The one choice in the form for a new workspace, only for the owner: whether it may work with those sign-ins.
+pub fn World.signins_choice(w: World, mut h: http.HtmlBuf, control: str, user: str) {
+    let list = w.server_signins()
+    if list.is_empty() || !w.is_owner(user) { return }
+    kit.input(mut h, control, kit.field(true, "own", "Use the sign-ins of these servers", "${std.text.join(list, ", ")}. You can change it later in its accounts.", "", "", false))
 }
 
 /// The form for a new workspace. `Reply.Leave` opens its chat, with the menu of the new place.
@@ -267,7 +285,8 @@ pub fn World.new_workspace_act(mut w: World, q: Req) -> Reply needs { Change } {
     if name.is_empty() { return .Wrong { form: "workspace-new", message: "Give the workspace a name." } }
     for id in w.workspace_ids() { if !w.is_bare(id) && std.text.lower(w.workspace_name(id)) == std.text.lower(name) { return .Wrong { form: "workspace-new", message: "There is a workspace with this name already." } } }
     let list = match read_repositories(q.field("repos")) { .Ok(x) => x.clone(), .Err(why) => return .Wrong { form: "workspace-new", message: why.clone() } }
-    let id = w.make_workspace(name, list)
+    // The sign-ins of the servers are the ones of the owner, and nobody else can give them away.
+    let id = w.make_workspace(name, list, q.field("own") == "on" && w.is_owner(q.user))
     let _ = w.sessions.edit(q.session, { mut s => s.workspace = id.clone() })
     w.set_pref(.Person(q.user.clone()), LAST_WORKSPACE, workspace_key(id))
     .Leave("/t/${w.workspace_chat(id) ?? ""}")

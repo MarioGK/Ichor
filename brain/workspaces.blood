@@ -378,6 +378,7 @@ pub fn World.workspaces_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         kit.form_open(mut h, "workspace-new", "/settings/workspaces/add")
         kit.input(mut h, "workspace-new", kit.field("", "name", "Name", "Its God has the same name.", "text", "", true))
         repositories_field(mut h, "workspace-new.repos", 3, false)
+        w.signins_choice(mut h, "workspace-new", q.user)
         kit.form_end(mut h, "workspace-new", "Create workspace")
         kit.end(mut h)
     }

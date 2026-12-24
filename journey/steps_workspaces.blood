@@ -14,7 +14,7 @@ pub fn workspaces_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.see("1 person may come in.")?
     b.see("You are an owner")?
     b.proves("old.workspace.cards")
-    let _ = b.new_workspace(w, "Lighthouse", "${w.folder}/lamp")?
+    let _ = b.new_workspace(w, "Lighthouse", "${w.folder}/lamp", false)?
     let new = first_repository(mut b)?
 
     b.step("Nothing of one workspace is in the other")?
