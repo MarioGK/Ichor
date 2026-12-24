@@ -207,7 +207,7 @@ priv fn answer_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     ]
     for text in threads {
         b.click_for("side.new", .Text("What should happen?"))?
-        b.choose("composer.model", model)?
+        fleet_model(mut b, model)?
         b.fill("composer.text", text)?
         b.click_for("composer.send", .Page("/t/th_"))?
     }

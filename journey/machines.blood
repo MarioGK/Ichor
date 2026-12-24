@@ -160,12 +160,13 @@ pub fn World.write_prefs(w: World, list: Vec<brain.Prefs>) needs { Drive } fails
 }
 
 /// A request of a browser that says to be `agent`, and that nobody is signed in with.
-pub fn World.direct_as(w: World, agent: str, method: http.Method, path: str, body: str) -> Answered needs { Drive } fails { Fault } {
+pub fn World.direct_as(w: World, agent: str, method: http.Method, path: str, body: str, cookie: str = "") -> Answered needs { Drive } fails { Fault } {
     provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
         provide { http.ClientFetch(LOCAL) } {
             try {
                 let ask = http.ClientRequest.new(method, "${w.origin}$path").with_header("Origin", w.origin)?.with_header("User-Agent", agent)?.with_timeout(http.ClientTimeout { total_ms: 20_000 })
-                    .with_text_body(body).with_header("Content-Type", "application/json")?
+                if !cookie.is_empty() { ask = (move ask).with_header("Cookie", "noe_session=$cookie")? }
+                if method == .Post { ask = (move ask).with_text_body(body).with_header("Content-Type", "application/json")? }
                 let answer = http.Client.execute(ask)?
                 Answered { status: answer.status.to_u64(), text: answer.text()?, cookie: answer.header("set-cookie") ?? "", place: answer.header("location") ?? "" }
             } catch { _ => fail Fault.Wrong("Noe did not answer to a request to $path") }

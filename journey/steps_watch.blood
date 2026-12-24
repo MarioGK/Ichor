@@ -29,7 +29,7 @@ priv fn watch_begin(mut b: Browser, mut w: World) -> str needs { Drive } fails {
 /// Which server a new thread got, by the name on the page of the thread.
 priv fn watch_new_thread(mut b: Browser, w: World, model: str, text: str) -> str needs { Drive } fails { Fault } {
     b.open(w.origin)?
-    b.choose("composer.model", if model.is_empty() { "claude/${w.model(.Claude)?}" } else { model.clone() })?
+    fleet_model(mut b, if model.is_empty() { "claude/${w.model(.Claude)?}" } else { model.clone() })?
     b.fill("composer.text", text)?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.wait_for("a server took it", "document.querySelector('#thread-machine b')?.textContent")?
@@ -161,12 +161,13 @@ priv fn watch_days(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 
 priv fn watch_devices(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Another browser signs in: this one hears about it")?
-    let first = watch_sign_in(mut b, w, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1")?
-    if w.direct(by_cookie(first), .Get, "/t")?.status != 200 { fail Fault.Wrong("the new browser is not signed in") }
-    b.see("New device signed in: Safari on iPhone", ".side-ask")?
+    let phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
+    let first = watch_sign_in(mut b, w, phone)?
+    if w.direct_as(phone, .Get, "/t", "", first)?.status != 200 { fail Fault.Wrong("the new browser is not signed in") }
+    b.see("New device signed in: Safari on iOS", ".side-ask")?
     b.look("watch-device")?
     b.click_for("side.device", .Page("/settings/devices"))?
-    b.see("Safari on iPhone", "#sessions")?
+    b.see("Safari on iOS", "#sessions")?
     b.click_for("side.device-seen", .Gone("New device signed in"))?
     b.proves("t3.relay.new-device-notice")
 
@@ -188,7 +189,7 @@ priv fn watch_devices(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     let after = w.direct(by_cookie(third), .Get, "/t")?
     if after.status != 401 || after.text.contains("Compare this code") { fail Fault.Wrong("the refused browser still waits: ${after.status}") }
     b.see("Chrome on Linux", "#sessions")?
-    b.click_and_answer("devices.revoke", true, .Gone("Safari on iPhone"), "Safari on iPhone")?
+    b.click_and_answer("devices.revoke", true, .Gone("Safari on iOS"), "Safari on iOS")?
     if w.direct(by_cookie(first), .Get, "/t")?.status != 401 { fail Fault.Wrong("the revoked browser still has access") }
     b.click_for("devices.approval", .Sends("/approval"))?
     b.proves("t3.relay.device-approval")

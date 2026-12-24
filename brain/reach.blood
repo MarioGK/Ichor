@@ -230,6 +230,7 @@ pub fn World.draw_mend(w: World, mut h: http.HtmlBuf, x: Host) needs { std.sys.C
         kit.button(mut h, "mend.restart", "Restart the agent", "reload", .Plain, .Sure { url: "/fleet/${x.id}/mend/restart", question: "Start the agent of ${x.name} again? What runs there stops, and can go on afterwards." })
     }
     if far { kit.button(mut h, "mend.install", "Repair", "tool", .Plain, .Sure { url: "/fleet/${x.id}/mend/install", question: "Install the agent of ${x.name} again? Its folders and threads stay." }) }
+    else if on { kit.button(mut h, "mend.service", "Repair", "tool", .Plain, .Go("/settings/service/${x.id}")) }
     else { kit.button(mut h, "mend.line", "Repair", "tool", .Plain, .Post("/fleet/${x.id}/mend/line")) }
     kit.button(mut h, "mend.remove", "Remove", "trash", .Danger, .Sure { url: "/fleet/${x.id}/mend/remove", question: "Remove ${x.name}? ${if on || far { "The agent there stops and is taken out of the start of the machine. " } else { "" }}Its threads go on elsewhere when they can." })
     kit.end(mut h)
@@ -243,6 +244,8 @@ pub fn World.mend_act(mut w: World, q: Req, x: Host) -> Reply needs { Change } {
     let on = w.online(x.id) && x.about.reaches
     let what = q.at(3)
     if what == "line" {
+        if on { return .Go("/settings/service/${x.id}") }
+        if !w.pref(.Host(x.id.clone()), "fleet.ssh").is_empty() && !w.reach_vias(x.id).is_empty() { return .Say("Use Repair to reconnect this machine over SSH.") }
         // A new token, because nobody can read the old one any more. The agent that runs stays connected until the next one comes.
         let token = "noe_${random_hex(24)}"
         let _ = w.hosts.edit(x.id, { mut h => h.token = sha256(token) })

@@ -1,6 +1,12 @@
 /// Servers and connection.
 namespace journey
 
+/// A new composer may already have the approved model from a previous message.
+pub fn fleet_model(mut b: Browser, model: str) needs { Drive } fails { Fault } {
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    if b.value("composer.model")? != model { fail Fault.Wrong("The composer changed the approved model") }
+}
+
 pub fn fleet_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open a worker's local page at its own address on a phone")?
     w.stop_brain()?
@@ -14,7 +20,7 @@ pub fn fleet_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.open("${w.origin}/fleet")?
     b.wait_for("a connection to both agents", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.open("${w.origin}/ports")?
-    b.choose("ports.thread", "Harbour forecast")?
+    b.wait_for("the chosen thread", "document.querySelector('[data-c=\"ports.thread\"]').value === '$SHELL_THREAD'")?
     b.fill("ports.port", port)?
     b.click_for("ports.add", .Text("$port-0190"))?
     let url = b.read("document.querySelector('[data-c=\"port.address\"]').href")?

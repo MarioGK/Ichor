@@ -109,6 +109,10 @@ pub fn World.draw_joins(w: World, user: str) -> http.SafeHtml needs { std.sys.Cl
         kit.button(mut h, "join.bots", "Add for bots", "bot", .Plain, .Post("/fleet/join/${j.id}/bots"))
         kit.button(mut h, "join.reject", "Reject", "", .Ghost, .Post("/fleet/join/${j.id}/reject"))
         kit.end(mut h)
+        kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/fleet/join/${j.id}/pair', {contentType: 'form'})")])
+        kit.open(mut h, "input", [("class", "grow"), ("data-c", "join.fingerprint"), ("name", "fingerprint"), ("aria-label", "Machine key fingerprint"), ("placeholder", "Or paste the machine key fingerprint"), ("autocomplete", "off"), ("required", "")])
+        kit.elem(mut h, "button", [("type", "submit"), ("class", "btn"), ("data-c", "join.pair")], "Pair as a worker")
+        kit.close(mut h, "form")
         kit.end(mut h)
     }
     kit.end(mut h)
@@ -130,7 +134,7 @@ pub fn World.joins_act(mut w: World, q: Req) -> Reply needs { Change } {
         return .Done
     }
     if !w.join_is_for(q.user, j) { return .Say("It asked somebody else.") }
-    if j.state != .Waits { return .Say("This request is over.") }
+    if j.state != .Waits || j.at + JOIN_DAYS * 86_400_000 <= now() { return .Say("This request is over.") }
     let word = q.at(3)
     if word == "reject" {
         let _ = w.joins.edit(j.id, { mut x =>
@@ -139,7 +143,10 @@ pub fn World.joins_act(mut w: World, q: Req) -> Reply needs { Change } {
         })
         // The machine is known by its address, so another try stays quiet for a day.
         w.set_pref(mine, "fleet.join-mute", "${now() + MUTE_MS}")
-    } else if word == "workers" || word == "bots" {
+    } else if word == "workers" || word == "bots" || word == "pair" {
+        if w.policy.denies("linkedEnvironments") { return .Refused("Adding machines is disabled.") }
+        if word == "pair" && std.text.lower(q.field("fingerprint").trim()) != j.token { return .Say("That fingerprint does not match this machine.") }
+        if w.hosts.rows.values().any({ x => x.token == j.token }) { return .Say("That key is already paired.") }
         let name = if j.name.is_empty() { "New server" } else { j.name.clone() }
         w.hosts.put(Host { id: new_id("ho"), name, role: if word == "bots" { .Bots } else { .Workers }, token: j.token.clone() })
         let _ = w.joins.edit(j.id, { mut x =>

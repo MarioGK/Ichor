@@ -330,6 +330,7 @@ ask_to_join() {
     fi
     say "This machine asks to join $brain."
     say "Open Noe, go to Settings, Servers, and compare this code: $(cat "$root/join.code")"
+    say "Machine key fingerprint: $(tr -d '\n' < "$root/token.asked" | sha256 | awk '{ print $1 }')"
     while :; do
         state=$(curl -q -fsS --max-time 30 "$brain/join/$id" 2>/dev/null || echo wait)
         case $state in

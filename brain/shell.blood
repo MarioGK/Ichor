@@ -52,8 +52,8 @@ priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str) {
     h.raw("</title>")
     kit.open(mut h, "link", [("rel", "icon"), ("href", file_address("icon.svg", files))])
     kit.open(mut h, "link", [("rel", "stylesheet"), ("href", file_address("all.css", files))])
-    kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("connection.js", files))], "")
+    kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("noe.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("chat.js", files))], "")
     for name in ["blocks.js", "files.js", "guest.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }

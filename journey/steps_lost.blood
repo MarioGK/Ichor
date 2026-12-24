@@ -9,7 +9,7 @@ pub fn lost_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
 
     b.step("After a turn another server keeps a safe copy")?
     b.open(project)?
-    b.choose("composer.model", model)?
+    fleet_model(mut b, model)?
     b.fill("composer.text", "The secret color is teal. Run exactly this shell command once: printf 'saved\\n' > saved.txt; printf 'four\\n' >> pier.txt; git add pier.txt; git commit -m 'Four'; printf 'five\\n' >> pier.txt\nThen reply with the word maple in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     move_word(mut b, "maple")?
@@ -36,8 +36,8 @@ pub fn lost_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.click_for("move-settings.save", .Text("Settings saved."))?
     b.open(thread)?
     b.patience_ms = 210_000
-    if way.from == "spare" { w.stop_spare()? } else { w.stop_workers()? }
     let lost_at = ticks()
+    if way.from == "spare" { w.stop_spare()? } else { w.stop_workers()? }
     b.fill("composer.text", "Which secret color did I tell you? And what is the last line of pier.txt? Run nothing but cat. Answer with these two words.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("is not connected. This thread waits until it is back.", "#queue")?

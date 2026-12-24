@@ -81,12 +81,15 @@ priv fn servers_one(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Read its log and start its agent again from the page")?
     b.click_for("mend.log", .Sends("/mend/log"))?
     b.wait_for("the log or why there is none", "document.querySelector('#host-log')?.innerText.length > 10")?
+    open_server(mut b, w, "Bot server")?
+    b.click_for("mend.service", .Page("/settings/service/ho_bots"))?
+    b.click_for("service.status", .Text("Standalone or externally supervised"))?
 }
 
 priv fn servers_choose(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("This browser shows the threads of some servers only, and the others stay as they are")?
     b.open(w.origin)?
-    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+    fleet_model(mut b, "claude/${w.model(.Claude)?}")?
     b.fill("composer.text", "Stay in sight")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.wait_for("it is on the server for work", "document.querySelector('#thread-machine b')?.textContent === 'Work server'")?
@@ -151,12 +154,12 @@ priv fn servers_install(mut b: Browser, mut w: World) -> str needs { Drive } fai
 
     b.step("Choose the server for a new thread, and see its machine beside the thread")?
     b.open(w.origin)?
-    b.wait_for("every worker is in the list", "[...document.querySelector('[data-c=\"composer.host\"]').options].map(o => o.text).join('|') === 'Any server|Quay|Work server'")?
+    b.wait_for("the pinned worker comes first", "[...document.querySelector('[data-c=\"composer.host\"]').options].map(o => o.text).join('|') === 'Any server|Work server|Quay'")?
     b.press("Control+Shift+h")?
     b.wait_for("the shortcut goes to the list", "document.activeElement?.dataset.c === 'composer.host'")?
-    b.wait_for("the next one", "(noe.run('composer.nextHost'), document.querySelector('[data-c=\"composer.host\"]').selectedOptions[0].text === 'Quay')")?
+    b.wait_for("the next one", "(noe.run('composer.nextHost'), document.querySelector('[data-c=\"composer.host\"]').selectedOptions[0].text === 'Work server')")?
     b.choose("composer.host", "Quay")?
-    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+    fleet_model(mut b, "claude/${w.model(.Claude)?}")?
     b.fill("composer.text", "Look at the tide")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.click_for("thread.menu", .Text("Usage"))?
@@ -175,7 +178,7 @@ priv fn servers_update(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     // A shell in a thread keeps the server busy without a model.
     let model = w.model(.Claude)?
     b.open(w.origin)?
-    b.choose("composer.model", "claude/$model")?
+    fleet_model(mut b, "claude/$model")?
     b.choose("composer.host", "Quay")?
     b.fill("composer.text", "Run exactly this shell command once and wait for it: sleep 500")?
     b.click_for("composer.send", .Page("/t/th_"))?
@@ -190,7 +193,7 @@ priv fn servers_update(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("it is behind and takes no new work", "[...document.querySelectorAll('#fleet .card')].find(c => c.innerText.includes('Quay')).innerText.includes('It takes no new work until what runs has ended')")?
     b.look("server-behind")?
     b.open(w.origin)?
-    b.choose("composer.model", "claude/$model")?
+    fleet_model(mut b, "claude/$model")?
     b.fill("composer.text", "Who has time?")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.wait_for("another server took it", "document.querySelector('#thread-machine b')?.textContent === 'Work server'")?
@@ -285,11 +288,25 @@ priv fn servers_join(mut b: Browser, mut w: World, line: str) needs { Drive } fa
     w.stop_line()?
     w.start_line("export NOE_AGENT_HOME='${w.folder}/pier' NOE_SERVICE=none NOE_RELEASES='$mirror'; $line --version $NEW_VERSION")?
     b.wait_for("a new request with a new code", "(c => c && c !== ${quoted(first)})(document.querySelector('#joins .join-code')?.textContent)")?
-    b.click_for("join.add", .Gone("asks to join"))?
+    let fingerprint = w.line_says("Machine key fingerprint: ")?
+    b.fill("join.fingerprint", "wrong")?
+    b.click_for("join.pair", .Text("That fingerprint does not match this machine"))?
+    b.see("asks to join", "#joins")?
+    b.fill("join.fingerprint", fingerprint)?
+    b.click_for("join.pair", .Gone("asks to join"))?
     w.line_over("The agent is installed")?
     w.start_installed("${w.folder}/pier", ["NOE_RELEASES=$mirror"])?
     b.wait_for("it is a server now", "document.querySelectorAll('#fleet [title=Connected]').length === 3")?
     b.proves("t3.relay.join-request")
+    b.step("Removal revokes the machine's own key")?
+    let token = std.sys.Fs.read_text("${w.folder}/pier/token") catch { _ => fail Fault.Wrong("missing machine key") }
+    if brain.sha256(token.trim()) != fingerprint { fail Fault.Wrong("the machine used another key") }
+    let name = b.read("[...document.querySelectorAll('#fleet .host-name')].find(a => !['Work server', 'Bot server'].includes(a.innerText)).innerText")?
+    b.pick("fleet.open", name, .Page("/fleet/ho_"))?
+    b.click_and_answer("mend.remove", true, .Page("/fleet"))?
+    b.wait_for("the server was removed", "document.querySelectorAll('#fleet .host-name').length === 2")?
+    if w.direct(by_token(token.trim()), .Get, "/agent/orders")?.status != 401 { fail Fault.Wrong("the machine's old key still works") }
+    b.proves("old.fleet.pair")
     w.stop_spare()?
 }
 

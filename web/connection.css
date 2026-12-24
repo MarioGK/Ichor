@@ -25,3 +25,5 @@
 .outbox-row textarea { flex: 1; min-width: 0; }
 .outbox-text { max-height: 7.5em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .copies-row { padding: 6px 0; border-top: 1px solid var(--line); }
+.cnote[data-note="connection"] { flex-wrap: wrap; }
+.cnote[data-note="connection"] .grow { flex-basis: 12rem; }

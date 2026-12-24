@@ -517,7 +517,9 @@ pub fn World.tick_lost(mut w: World) needs { Change } {
     let gone: Map<str, u64> = Map.new()
     for h in w.hosts.rows.values() {
         if h.role != .Workers || w.online(h.id) || !w.may_leave_machine(h.id) { continue }
-        gone.insert(h.id.clone(), (at - std.num.min(at, std.num.max(w.heard.get_cloned(h.id) ?? 0, w.born))) / 60_000)
+        // A connection can stay open for several seconds after the last report.
+        let last = std.num.max(w.heard.get_cloned(h.id) ?? 0, w.fleet.hung_up.get_cloned(h.id) ?? 0)
+        gone.insert(h.id.clone(), (at - std.num.min(at, std.num.max(last, w.born))) / 60_000)
     }
     if gone.is_empty() { return }
     let list: Vec<str> = []

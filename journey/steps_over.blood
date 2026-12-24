@@ -32,7 +32,7 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
 
     b.step("The dialog says why a linked Noe cannot take the thread")?
     b.open(project)?
-    b.choose("composer.model", model)?
+    fleet_model(mut b, model)?
     b.fill("composer.text", "The secret color is teal. Do not read or run anything. Reply with the word maple in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     move_word(mut b, "maple")?
@@ -92,7 +92,7 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     let low = noes_code(mut b, other, "supervised")?
     over_link(mut b, w, low, "· Supervised ·")?
     b.open(w.origin)?
-    b.choose("composer.model", model)?
+    fleet_model(mut b, model)?
     b.fill("composer.text", "Do not read or run anything. Reply with the word cedar in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     move_word(mut b, "cedar")?

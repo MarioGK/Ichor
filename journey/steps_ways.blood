@@ -144,7 +144,7 @@ priv fn ways_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let model = "claude/${w.model(.Claude)?}"
     b.patience_ms = 120_000
     b.open(w.origin)?
-    b.choose("composer.model", model)?
+    fleet_model(mut b, model)?
     b.fill("composer.text", "This is a test of your noe tools. Do exactly these three calls, in this order, and nothing else: fleet_status. Then read_server with server \"Quay\". Then set_server with server \"Quay\", name \"Old quay\" and threads \"less\". Afterwards write the word lantern.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?

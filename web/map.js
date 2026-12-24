@@ -1,7 +1,7 @@
 'use strict'
 // The map of the servers: zoom, fit, drag, find by name, and the arrow keys. The brain draws the nodes and the lines.
 {
-  const box = () => document.getElementById('map-window'), map = () => document.getElementById('fleet-map')
+  const box = () => document.getElementById('map-window')
   let scale = 1, x = 0, y = 0
   const nodes = () => [...document.querySelectorAll('#map-window a.map-node')]
   const at = n => [parseFloat(n.style.getPropertyValue('--x')), parseFloat(n.style.getPropertyValue('--y'))]
@@ -32,7 +32,7 @@
     }
     return best
   }
-  noe.features.main.push((root, later) => {
+  function startMap(root, later) {
     const win = root.querySelector('#map-window')
     if (!win) return
     noe.map.fit()
@@ -58,7 +58,7 @@
       selection()
     }
     win.addEventListener('click', e => { if (e.shiftKey) toggle(e) })
-    const drawn = new MutationObserver(() => { place(); selection() })
+    const drawn = new MutationObserver(() => { place(); selection(); find() })
     drawn.observe(win, { childList: true, subtree: true, attributeFilter: ['id', 'data-id'] })
     later.push(() => { size.disconnect(); drawn.disconnect() })
     win.addEventListener('keydown', e => {
@@ -74,16 +74,24 @@
     win.addEventListener('pointerdown', e => { if (!e.target.closest('a')) { grip = [e.clientX - x, e.clientY - y]; win.setPointerCapture(e.pointerId) } })
     win.addEventListener('pointermove', e => { if (grip) { x = e.clientX - grip[0]; y = e.clientY - grip[1]; place() } })
     for (const end of ['pointerup', 'pointercancel']) win.addEventListener(end, () => { grip = null })
-    root.querySelector('[data-c="map.find"]')?.addEventListener('input', e => {
-      const word = e.target.value.trim().toLowerCase()
+    const field = root.querySelector('[data-c="map.find"]')
+    function find(event) {
+      const word = field.value.trim().toLowerCase()
       let first = true
       for (const n of nodes()) {
         const hit = !word || n.dataset.name.includes(word)
         n.toggleAttribute('data-off', !hit)
         document.querySelector(`#fleet-map [data-to="${n.dataset.id}"]`)?.toggleAttribute('data-off', !hit)
-        if (hit && word && first) { first = false; const p = at(n); x = -p[0] * scale; y = -p[1] * scale }
+        if (event && hit && word && first) { first = false; const p = at(n); x = -p[0] * scale; y = -p[1] * scale }
       }
-      if (word) place(); else noe.map.fit()
-    })
+      if (event) { if (word) place(); else noe.map.fit() }
+    }
+    field.addEventListener('input', find)
+  }
+  const initial = []
+  if (box()) startMap(document.getElementById('main'), initial)
+  noe.features.main.push((root, later) => {
+    for (const stop of initial.splice(0)) stop()
+    startMap(root, later)
   })
 }
