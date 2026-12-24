@@ -1,9 +1,43 @@
-/// What a person sees of the god, its quests, its team and the tavern, on the data that the steps before have made with real
-/// leaders.
+/// What a person sees of the god, its quests, its team and the tavern. A workspace of its own, one real quest, and one that
+/// waits for the owner are enough for all of it.
 namespace journey
 
 pub fn guild_look(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    let chat = b.where()?
+    b.step("A workspace with a god")?
+    b.enter(w)?
+    b.patience_ms = 180_000
+    let model = flow_model(mut b, w, true)?
+    quest_model_only(mut b, w, model)?
+    let chat = b.call_god(w, "Harbormaster", "Post work promptly. Use $model for all Party roles and scratch worktrees unless asked otherwise.", model)?
+    b.end_feature(.Ok(()))
+    b.feature("The living card")
+    let card = try look_card(mut b, chat)
+    b.end_feature(move card)
+    b.patience_ms = 30_000
+    b.feature("The chat without machinery")
+    let quiet = try look_quiet(mut b, chat)
+    b.end_feature(move quiet)
+    b.feature("The page of a quest")
+    let page = try look_quest(mut b, chat)
+    b.end_feature(move page)
+    b.feature("The board")
+    let board = try look_board(mut b, chat)
+    b.end_feature(move board)
+    b.feature("The team")
+    let team = try look_team(mut b, w)
+    b.end_feature(move team)
+    b.feature("The tavern")
+    let tavern = try look_tavern(mut b, w, chat)
+    b.end_feature(move tavern)
+    b.feature("Calm and readable")
+    let calm = try look_calm(mut b, chat)
+    b.end_feature(move calm)
+    b.patience_ms = 180_000
+    b.feature("The god that waits")
+    look_waits(mut b, chat)?
+}
+
+priv fn look_card(mut b: Browser, chat: str) needs { Drive } fails { Fault } {
     b.step("The card of a quest lives without being drawn anew, and the god shows that it thinks")?
     queue_quiet(mut b)?
     b.wait_for("the god listens", "document.querySelector('#head .g-god')?.dataset.mood === 'listens'")?
@@ -24,9 +58,11 @@ pub fn guild_look(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("ichor.look.card")
     queue_quiet(mut b)?
     b.wait_for("the god listens again", "document.querySelector('#head .g-god')?.dataset.mood === 'listens'")?
-    b.proves("ichor.look.god")
+}
 
+priv fn look_quiet(mut b: Browser, chat: str) needs { Drive } fails { Fault } {
     b.step("The chat shows no machinery until somebody opens the details")?
+    b.open(chat)?
     b.wait_for("no line of work any more", "!document.querySelector('#turns .g-now')")?
     let visible = "[...document.querySelectorAll('#turns article, #turns .turn-cost, #turns .turn-work')].filter(e => e.checkVisibility() && !e.matches('.mine')).map(e => e.innerText).join('\\n')"
     b.wait_for("no ids, tools or messages of the system", "(t => t.includes('lantern.txt') && !/\\b(mi|ta|th|it|ev)_[0-9a-f]{6}|review_quest|post_quest|Review delivery|Still open:|tokens/.test(t))($visible)")?
@@ -36,16 +72,18 @@ pub fn guild_look(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the work is there", "[...document.querySelectorAll('.g-details[open]')].some(e => e.querySelector('.turn-work, .turn-cost, article'))")?
     b.look("guild-details")?
     b.proves("ichor.look.quiet")
+}
 
+priv fn look_board(mut b: Browser, chat: str) needs { Drive } fails { Fault } {
     b.step("The board stands beside the chat, closes and stays closed")?
+    b.open(chat)?
     b.see("Delivered", "#guild-beside [data-lane=delivered]")?
     b.click_for("board.close", .Gone("Quest board"))?
     b.open(chat)?
     b.gone("Quest board", "#guild-beside")?
     b.click_for("board.open", .Text("Quest board"))?
     b.see("lantern.txt", "#guild-beside")?
-    b.click_for("board.more", .Any)?
-    b.wait_for("the older quests", "document.querySelector('#guild-beside [data-lane=delivered] details').open")?
+    b.wait_for("the news of a delivery is who delivered it, and no command", "/ and a party of [0-9]+$$/.test(document.querySelector('#guild-beside [data-lane=delivered] .g-row small').innerText)")?
     b.click_for("board.quest", .Page("/m/mi_"))?
     b.open(chat)?
     b.click_for("board.page", .Page("/m/board"))?
@@ -63,7 +101,9 @@ pub fn guild_look(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.gone("Quest board", "#guild-beside")?
     b.size(1280, 800)?
     b.proves("ichor.look.board")
+}
 
+priv fn look_quest(mut b: Browser, chat: str) needs { Drive } fails { Fault } {
     b.step("The page of a quest: the words, the party, the way of the tasks, the trials and the changes")?
     b.open(chat)?
     b.pick("quest.open", "lantern.txt", .Page("/m/mi_"))?
@@ -85,12 +125,17 @@ pub fn guild_look(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.look("guild-quest-phone")?
     b.size(1280, 800)?
     b.proves("ichor.look.quest")
+}
 
+priv fn look_team(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The team with painted portraits, no two the same, and another one by choice")?
-    let bot = ""
-    for raw in w.documents("bots")? { let g = std.json.decode<brain.Bot>(raw) ?? continue; if g.name == "Harbormaster" { bot = g.id.clone() } }
-    if bot.is_empty() { fail Fault.Wrong("No god named Harbormaster") }
-    b.open("${w.origin}/b/$bot/agents")?
+    let team = "${w.god_page("Harbormaster")?}/agents"
+    b.open(team)?
+    b.click_for("bot.new-agent", .Text("Create Leader"))?
+    b.fill("agent-new.name", "Maris")?
+    b.fill("agent-new.instructions", "Guards the harbor at night and builds piers.")?
+    b.click_for("agent-new.save", .Gone("Create Leader"))?
+    b.open(team)?
     b.see("Maris", ".g-team")?
     b.wait_for("levels, deliveries and portraits that differ", "(l => l.length >= 2 && new Set(l.map(i => i.src)).size === l.length && l.every(i => i.naturalWidth > 0))([...document.querySelectorAll('.g-team .g-portrait img')]) && /Level [2-9]/.test(document.querySelector('.g-team').innerText) && /quests? delivered/.test(document.querySelector('.g-team').innerText)")?
     b.look("guild-team")?
@@ -106,7 +151,9 @@ pub fn guild_look(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open(b.where()?)?
     b.wait_for("it stays after loading again", "document.querySelector('.g-team li[data-leader=\"Maris\"] .g-portrait img').src !== ${std.json.encode(before)}")?
     b.proves("ichor.look.team")
+}
 
+priv fn look_tavern(mut b: Browser, w: World, chat: str) needs { Drive } fails { Fault } {
     b.step("The owner writes into the tavern, and nobody starts to work for it")?
     b.open("${w.origin}/m/tavern")?
     let turns = w.documents("turns")?.len()
@@ -120,7 +167,9 @@ pub fn guild_look(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("board.tab-quests", .Gone("The harbor closes at noon tomorrow."))?
     if w.documents("turns")?.len() != turns { fail Fault.Wrong("A message in the tavern started a turn") }
     b.proves("ichor.look.tavern")
+}
 
+priv fn look_calm(mut b: Browser, chat: str) needs { Drive } fails { Fault } {
     b.step("With less motion nothing moves, and the state is there in words")?
     b.media([("prefers-reduced-motion", "reduce")])?
     b.open(chat)?
@@ -128,4 +177,23 @@ pub fn guild_look(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("words for the way, the portraits and the god", "[...document.querySelectorAll('.g-way, .g-person, .g-god')].every(e => e.closest('[hidden]') || e.getAttribute('aria-label')?.trim())")?
     b.media([])?
     b.proves("ichor.look.calm")
+}
+
+priv fn look_waits(mut b: Browser, chat: str) needs { Drive } fails { Fault } {
+    b.step("A large plan waits for the owner, and the ring of the god is amber until then")?
+    b.open(chat)?
+    queue_quiet(mut b)?
+    b.fill("composer.text", "Prepare a large, expensive migration of the dockyard records in a scratch folder. Name this Quest 'Move the dockyard records'. Show the plan and wait for my go.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the plan on the card", "document.querySelector('.quest-card[data-look=asks] .g-plan li')")?
+    queue_quiet(mut b)?
+    b.wait_for("the god waits", "document.querySelector('#head .g-god')?.dataset.mood === 'waits'")?
+    b.see("Needs you", "#guild-beside")?
+    b.look("guild-waits")?
+    b.pick("quest.open", "Move the dockyard records", .Page("/m/mi_"))?
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_and_answer("mission.stop", true, .Text("Given up"))?
+    b.open(chat)?
+    b.wait_for("the god listens again", "document.querySelector('#head .g-god')?.dataset.mood === 'listens'")?
+    b.proves("ichor.look.god")
 }

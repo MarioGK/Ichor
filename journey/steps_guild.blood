@@ -34,8 +34,6 @@ priv fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.feature("Two Leaders on one Quest")
     let joined = try guild_join(mut b, w)
     b.end_feature(move joined)
-    b.feature("How the guild looks")
-    guild_look(mut b, w)?
 }
 
 /// A task can be visible while still queued. Read the persisted start notifications from both servers.

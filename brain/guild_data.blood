@@ -124,7 +124,7 @@ pub fn World.guild_quest_tasks(w: World, m: Mission, parts: u64, room: bool, mov
     q.age = if m.ended > 0 { kit.ago(m.ended, at) } else { kit.duration(at - std.num.min(at, m.created)) }
     if parts == 2 && !room {
         let goal = if m.outcome.is_empty() { m.goal.clone() } else { m.outcome.clone() }
-        if goal != q.title { q.goal = one_line(goal).trim() }
+        if goal != q.title { q.goal = plain(goal) }
     }
     let names = party_names(m.id, tasks)
     let judge = names.get_cloned("judge") ?? "Judge"
@@ -143,7 +143,6 @@ pub fn World.guild_quest_tasks(w: World, m: Mission, parts: u64, room: bool, mov
     }
     if look == .Delivered {
         q.report = if room { "Done, and checked by a judge who did not build it." } else if parts == 2 { m.report.clone() } else { card_result(m.report, "The Judge verified the result.", 320) }
-        if parts == 0 { q.news = short(q.report, 120) }
     }
     if room && look == .Given && m.thread.is_empty() { return w.room_quest(m, q) }
 
@@ -223,7 +222,7 @@ pub fn World.guild_quest_tasks(w: World, m: Mission, parts: u64, room: bool, mov
         q.party.push(judged.clone())
     }
     if judged.doing == .Judges && (look == .Trial || q.news.is_empty()) { q.news = "$judge: ${judged.line}" }
-    if look == .Delivered && parts > 0 {
+    if look == .Delivered {
         let who = if q.partner is .Some(p) { "${lead.name} and ${p.name}" } else { lead.name.clone() }
         q.news = if q.party.is_empty() { "$who delivered it" } else { "$who and a party of ${q.party.len()}" }
     }

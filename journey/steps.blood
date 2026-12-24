@@ -9,7 +9,7 @@ pub fn all_parts() -> Vec<str> {
         "receipts",
         "grow",
         "fast",
-        "guild",
+        "guild", "guildlook",
         "effects",
         "party",
         "titles",
@@ -114,6 +114,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "bots" => {
             b.feature("Gods")
             let done = try bots_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "guildlook" => {
+            b.feature("How the guild looks")
+            let done = try guild_look(mut b, w)
             b.end_feature(move done)
         }
         "guild" => {
