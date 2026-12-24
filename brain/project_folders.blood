@@ -6,7 +6,7 @@ namespace brain
 pub fn browse_key(user: str) -> str { sha256(user) }
 
 /// The ways to add a project: the word in the address and the name.
-pub fn add_ways() -> Vec<(str, str)> { [("", "Git address"), ("clone", "Clone to a folder"), ("folder", "Folder on a server"), ("new", "New project")] }
+pub fn add_ways() -> Vec<(str, str)> { [("", "Git address"), ("clone", "Clone to a folder"), ("folder", "Folder on a server"), ("new", "New project"), ("repositories", "Several repositories")] }
 
 pub fn World.worker_choices(w: World) -> Vec<(str, str)> needs { std.sys.Clock } {
     let out: Vec<(str, str)> = []
@@ -105,6 +105,7 @@ pub fn World.projects_act(mut w: World, q: Req) -> Reply needs { Change } {
             .Done
         }
         "new" => w.new_project_act(q)
+        "repositories" => w.make_collection(q)
         "clone" => w.clone_act(q)
         "find" => w.find_repo(q)
         "ignored" => w.want_ignored(q)
@@ -112,11 +113,12 @@ pub fn World.projects_act(mut w: World, q: Req) -> Reply needs { Change } {
             let b = match w.seen.get_view("browse:$key") { .Some(a) => std.json.decode<wire.Browsed>(a.text) ?? wire.Browsed {}, .None => wire.Browsed {} }
             let (host, path) = (q.field("host"), q.field("path"))
             // Only what the server just showed, so the path is whole and really there.
-            if b.path != path || path.is_empty() || !w.hosts.has(host) { return .Wrong { form: "folder", message: "Look at the folder again." } }
+            let shown = match w.seen.get_view("browse-host:$key") { .Some(a) => a.text.clone(), .None => "" }
+            if b.path != path || path.is_empty() || host != shown || !w.hosts.has(host) { return .Wrong { form: "folder", message: "Look at the folder again." } }
             let name = short(one_line(q.field("name").trim()), 200)
             if name.is_empty() { return .Wrong { form: "folder", message: "Name is needed." } }
             let more: Vec<str> = []
-            for f in q.sent { if f.0 == "more" && b.code_folders.contains(f.1) { more.push(f.1.clone()) } }
+            for f in q.sent { if f.0 == "more" && b.code_folders.contains(f.1) && !more.contains(f.1) { more.push(f.1.clone()) } }
             match w.add_folder(q.workspace, host, b, name, more) { .Ok(id) => .Go("/p/$id"), .Err(why) => .Wrong { form: "folder", message: why.clone() } }
         }
         _ => .Missing

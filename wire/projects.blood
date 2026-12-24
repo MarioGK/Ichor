@@ -84,6 +84,7 @@ pub struct ProjectAt {
 
 @derive(std.Json)
 pub enum ProjectWork {
+    Repositories(RepositoryPlan),
     Publishing { project: str, target: str },
     ToolClone { id: str, url: str, other: str, to: str },
     /// The folders in a folder of the server. `~` is the home of its user, and empty begins there. The answer is `Browsed`.
@@ -119,6 +120,15 @@ pub enum ProjectWork {
     WriteIgnored { folder: str, files: Vec<CopiedFile> },
     /// The folder of the thread in the place of this question. The answer is `Browsed`.
     Here,
+}
+
+/// A managed collection has one checkout per alias, in the project folder.
+@derive(std.Json, std.Eq)
+pub struct RepositorySource { pub alias: str, pub address: str, pub branch: str = "main" }
+
+@derive(std.Json, std.Eq)
+pub struct RepositoryPlan {
+    pub id: str, pub root: str, pub slug: str = "", pub sources: Vec<RepositorySource> = [], pub detach: str = "",
 }
 
 /// How far a clone is.

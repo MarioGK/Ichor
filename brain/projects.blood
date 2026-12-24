@@ -51,6 +51,7 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
         match way {
             "folder" => w.folder_form(mut h, q)
             "new" => w.new_form(mut h, q)
+            "repositories" => w.collection_form(mut h, q)
             "clone" => w.clone_form(mut h, q)
             _ => kit.form(mut h, "project", "/p", ProjectFields { name: pre_name, url: pre_url, base: if base_in.is_empty() { "main" } else { base_in } }, "Add project")
         }

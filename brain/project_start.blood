@@ -56,7 +56,7 @@ pub fn World.draw_making(w: World, key: str) -> http.SafeHtml {
     h.finish()
 }
 
-priv fn World.making_says(mut w: World, key: str, text: str, error: str) needs { std.sys.Clock } {
+pub fn World.making_says(mut w: World, key: str, text: str, error: str) needs { std.sys.Clock } {
     w.seen.insert("making:$key", Answer { text: text.clone(), error: error.clone(), at: now() })
     w.touch("making:$key")
 }

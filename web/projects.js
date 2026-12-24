@@ -1,6 +1,14 @@
 // Adding a project from a folder, and an image from this computer as its icon.
 (() => {
   const noe = window.noe
+  noe.moreSource = button => {
+    const sources = button.form.querySelectorAll('.repository-source')
+    if (sources.length >= 128) return noe.say('A project takes up to 128 repositories.')
+    const next = sources[0].cloneNode(true)
+    for (const input of next.querySelectorAll('input')) input.value = ''
+    sources[sources.length - 1].after(next)
+    next.querySelector('input').focus()
+  }
   // A folder in the list goes into the field, and the form asks for it.
   noe.browse = (host, path) => {
     const form = document.getElementById('form-browse')

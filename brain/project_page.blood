@@ -106,6 +106,7 @@ priv fn World.project_cards(w: World, mut h: http.HtmlBuf, p: Project) needs { s
         kit.end(mut h)
     }
     w.fetch_line(mut h, p.id)
+    w.collection_card(mut h, p)
     w.send_card(mut h, p, f)
     if f.there && !f.repo && !p.folder.is_empty() { kit.button(mut h, "project.init", "Initialize Git", "fork", .Plain, .Post("$base/init")) }
     if !p.folder.is_empty() && !f.remote.is_empty() && w.worker_choices().len() > 1 { kit.button(mut h, "project.other-server", "Add to another server", "server", .Plain, .Go("/p?add=clone&from=${p.id}")) }
@@ -187,6 +188,7 @@ pub fn World.project_more(mut w: World, q: Req) -> Option<Reply> needs { Change 
         "icon" => w.icon_act(q, p)
         "layout" => w.layout_act(q, p)
         "publishing" => w.publishing_act(p, q)
+        "attach" | "detach" => w.collection_act(p, q)
         "publish" => w.publish_act(q, p)
         "clone" => w.clone_change(q, p)
         "model" | "provider" | "account" => w.project_work_act(q, p)

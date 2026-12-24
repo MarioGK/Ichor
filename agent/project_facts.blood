@@ -278,6 +278,7 @@ pub fn without_login(url: str) -> str {
 
 pub fn project_work(setup: Setup, place: wire.Place, work: wire.ProjectWork) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     match work {
+        .Repositories(plan) => prepare_repositories(setup, plan)?
         .Browse { path } => std.json.encode(browse(setup, path)?)
         .Facts { at, icon, have } => std.json.encode(project_facts(setup, at, icon, have))
         .Images { at, search } => {
