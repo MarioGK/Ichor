@@ -39,7 +39,7 @@ pub fn World.scan_forges(mut w: World, only_new: bool) needs { Change } {
         let ask = !s.asking && (!only_new || s.at == 0)
         if ask { s.asking = true }
         w.forging.servers.insert(h.id.clone(), move s)
-        if ask { w.look(h.id, .Packs, .Forges, "forge-programs:${h.id}") }
+        if ask { w.look(h.id, .Packs, .Agent(.Forges), "forge-programs:${h.id}") }
     }
     w.touch_all_forges()
 }
@@ -92,7 +92,7 @@ priv fn World.ask_forge_token(mut w: World, login: ForgeLogin, user: str) needs 
     let part = "forge-token:${new_id("tk")}"
     w.forging.taking.insert(part.clone(), ForgeTaking { login: login.clone(), user: user.clone() })
     // `fj` and `glab` keep no name for some sign-ins, and then the one for the host is meant.
-    w.look(host, .Packs, .ForgeToken { program, web: login.web.clone(), user: login.name.clone() }, part)
+    w.look(host, .Packs, .Agent(.ForgeToken { program, web: login.web.clone(), user: login.name.clone() }), part)
 }
 
 /// A sign-in of a program ends after some hours, and the program has a new one. True when it was asked for.

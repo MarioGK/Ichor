@@ -25,7 +25,7 @@ pub fn World.prepare_attachment(mut w: World, by: Caller, a: PrepareAttachment) 
     let id = new_id("fi")
     w.files.put(File { id: id.clone(), staged_by: by.turn.clone(), thread: by.thread.id.clone(), workspace: by.thread.workspace.clone(), host: by.thread.host.clone(), name: name.clone(), mime: short(a.mime, 100), at: now() })
     w.connecting.open.insert(id.clone(), by.turn.clone())
-    w.look(by.thread.host, w.place_of(by.thread, by.thread.branch), .StageAttachment { thread: by.thread.id.clone(), file: id.clone(), name, path: a.path.clone() }, "stage-tool:$id")
+    w.look(by.thread.host, w.place_of(by.thread, by.thread.branch), .Agent(.StageAttachment { thread: by.thread.id.clone(), file: id.clone(), name, path: a.path.clone() }), "stage-tool:$id")
     w.tool_wait = id
     .Ok("")
 }

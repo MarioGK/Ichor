@@ -456,7 +456,7 @@ pub fn World.providers_act(mut w: World, q: Req) -> Reply needs { Change } {
     if first == "registry" {
         if !q.at(3).is_empty() { return w.add_registry(q.at(3)) }
         let from = w.registry_host()
-        if !from.is_empty() { w.look(from, .Packs, .Registry {}, REGISTRY_PART) }
+        if !from.is_empty() { w.look(from, .Packs, .Agent(.Registry {}), REGISTRY_PART) }
         return .Done
     }
     if first == "command" { return w.add_command(q) }

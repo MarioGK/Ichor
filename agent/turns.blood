@@ -56,7 +56,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
                 let a = try { wire.Said.Answer { order: order.clone(), text: if what is .Think { .. } { think(crew, order, what)? } else if what is .Probe { probe_again(crew) } else if what is .Acp { provider, work } { acp_answer(crew, provider, work)? } else if what is .SetUp { provider, what: how } { if how == "cancel" { "" } else { set_up(crew, provider, how)? } } else { answer(crew.setup, crew.stopping, place, what)? } } } catch {
                     Refused { text } => wire.Said.Answer { order: order.clone(), error: text }
                 }
-                if what is .Diagnostics { .. } { Report.show(a) } else { Report.say(a) }
+                if what is .Agent(.Diagnostics { .. }) { Report.show(a) } else { Report.say(a) }
                 close_question(crew.setup, order)
                 let _ = crew.asking.fetch_sub(1, .AcqRel)
             }

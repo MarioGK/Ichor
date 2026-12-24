@@ -48,7 +48,7 @@ pub fn World.ops_export_act(mut w: World, q: Req) -> Reply needs { Change } {
     if action != "test" { return .Missing }
     if !w.reachable(host) { return .Data(std.json.encode("Server unavailable.")) }
     let _ = w.seen.remove(part)
-    w.look(host, .Scratch { thread: "" }, .Otlp { signal, endpoint, probe: true }, part)
+    w.look(host, .Scratch { thread: "" }, .Agent(.Otlp { signal, endpoint, probe: true }), part)
     .Data(std.json.encode(""))
 }
 
@@ -60,7 +60,7 @@ pub fn World.tick_otlp(mut w: World) needs { Change } {
         for signal in OTLP_SIGNALS {
             let endpoint = w.pref(.Host(host.clone()), "ops.otlp.$signal")
             if !wire.otlp_address(endpoint) { continue }
-            w.look(host, .Scratch { thread: "" }, .Otlp { signal: signal.clone(), endpoint }, "otlp:$host:$signal")
+            w.look(host, .Scratch { thread: "" }, .Agent(.Otlp { signal: signal.clone(), endpoint }), "otlp:$host:$signal")
         }
     }
 }

@@ -7,16 +7,16 @@ priv const HITS: u64 = 200
 
 pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, what: wire.Question) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Refused } {
     // These need no folder, or must not make one.
-    if what is .Diagnostics { pid, started, signal } { return std.json.encode(diagnose(setup, pid, started, signal)) }
-    if what is .Otlp { signal, endpoint, probe } { return export_otlp(signal, endpoint, probe)? }
+    if what is .Agent(.Diagnostics { pid, started, signal }) { return std.json.encode(diagnose(setup, pid, started, signal)) }
+    if what is .Agent(.Otlp { signal, endpoint, probe }) { return export_otlp(signal, endpoint, probe)? }
     if what is .Park { return park(setup, place)? }
-    if what is .Workflow { token, data } { return workflow_call(token, data)? }
+    if what is .Agent(.Workflow { token, data }) { return workflow_call(token, data)? }
     if what is .Leave { what: leaving } { return std.json.encode(leave(setup, place, leaving)?) }
     if what is .Arrive { luggage, safe } { return std.json.encode(arrive(setup, place, luggage, safe)?) }
     if what is .Left { luggage } { return std.json.encode(left_behind(setup, place, luggage)?) }
     if what is .Tools { call } { return local_tools(setup, call)? }
     if what is .Compose { kind, url, key, model, prompt } { return ask_service(kind, url, key, model, prompt)? }
-    if what is .Registry { fresh } { return std.json.encode(registry_list(setup, fresh)?) }
+    if what is .Agent(.Registry { fresh }) { return std.json.encode(registry_list(setup, fresh)?) }
     if what is .Skill { url, branch, folder } && !url.is_empty() { return fetch_skill(setup, url, branch, folder)? }
     if what is .Models { keys, sign_in } && place is .Login { provider, .. } { return std.json.encode(account_models(setup, provider, keys, sign_in)?) }
     if what is .Copy { from, committed } {
@@ -24,8 +24,8 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         copy_folder(setup, place, from, committed)?
         return ""
     }
-    if what is .Forges { return std.json.encode(forge_programs(setup)) }
-    if what is .ForgeToken { program, web, user } { return forge_token(setup, program, web, user)? }
+    if what is .Agent(.Forges) { return std.json.encode(forge_programs(setup)) }
+    if what is .Agent(.ForgeToken { program, web, user }) { return forge_token(setup, program, web, user)? }
     if what is .StopPort { thread, port } { return stop_port(thread, port)? }
     wait_for_copy(setup, place)
     let f = folder_of(setup, place)?
@@ -47,7 +47,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         .Skill { folder, .. } => own_skill(f, folder)?
         .Keep { files, message } => keep_notes(setup, f, files, message)?
         .Files { work } => file_work(setup, place, f.path, work)?
-        .StageAttachment { thread, file, name, path } => stage_attachment(setup, f.path, thread, file, name, path)?
+        .Agent(.StageAttachment { thread, file, name, path }) => stage_attachment(setup, f.path, thread, file, name, path)?
         .Snapshots { work } => snapshot_work(setup, place, f, work)?
         .Compare { ask } => std.json.encode(compare(setup, place, f, ask)?)
         _ => {

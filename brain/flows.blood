@@ -155,7 +155,7 @@ priv fn World.flow_send(mut w: World, workspace: str, data: FlowInput) needs { C
         let revision = w.flow_store(workspace).revision
         w.flow_leases.insert(data.id.clone(), FlowLease { hash: sha256(token), revision, until: at + 30_000 })
         let request = "flow-call:${data.id}:${sha256(token)}"
-        w.look(h.id, .Scratch { thread: data.id.clone() }, .Workflow { token, data: std.json.encode(data) }, request)
+        w.look(h.id, .Scratch { thread: data.id.clone() }, .Agent(.Workflow { token, data: std.json.encode(data) }), request)
         return
     }
 }

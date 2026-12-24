@@ -123,12 +123,23 @@ pub struct Pair { pub name: str, pub value: str }
 pub struct Attachment { pub name: str, pub mime: str, pub data: str }
 
 @derive(std.Json)
-pub enum Question {
+pub enum AgentTask {
     /// Inspect just the agent's own process tree, without opening a workspace.
     Diagnostics { pid: u64 = 0, started: u64 = 0, signal: str = "" },
     /// Prepare a local file for a message without sending its bytes through the brain.
     StageAttachment { thread: str, file: str, name: str, path: str },
     Otlp { signal: str, endpoint: str, probe: bool = false },
+    /// One decision of a workflow, with a single-use token for its calls.
+    Workflow { token: str, data: str },
+    Forges,
+    ForgeToken { program: str, web: str, user: str = "" },
+    Registry { fresh: bool = false },
+}
+
+/// Keep the generated JSON reader small enough for the native compiler.
+@derive(std.Json)
+pub enum Question {
+    Agent(AgentTask),
     /// Names in a folder. The answer is `Vec<Entry>`.
     List { path: str },
     Read { path: str },
@@ -165,8 +176,6 @@ pub enum Question {
     Branch { name: str },
     /// Runs a command and waits for it. The answer is `Ran`.
     Run { command: str, seconds: u64 = 120 },
-    /// One decision of a workflow, with a single-use token for its calls.
-    Workflow { token: str, data: str },
     /// Every file below the folder that Git does not ignore, for the search after an `@`. The answer is `Vec<str>`.
     Paths,
     /// Files whose text or name contains `text`. The answer is `Vec<Hit>`.
@@ -197,12 +206,6 @@ pub enum Question {
     Compare { ask: Compare },
     /// Commits, pushes and collects what a pull request is made of. The answer is `Published`. See `publish.blood`.
     Publish { ask: Publish },
-    /// The programs for forges on this server. The answer is `Vec<ForgeProgram>`. See `forges.blood`.
-    Forges,
-    /// The token of one sign-in in there, for the brain alone. The answer is the token as text.
-    ForgeToken { program: str, web: str, user: str = "" },
-    /// The agents of the ACP Registry. The answer is `Vec<RegistryAgent>`. `fresh` asks the registry again.
-    Registry { fresh: bool = false },
     /// Sessions and services of an agent that speaks ACP. See `provider.blood`.
     Acp { provider: str, work: AcpWork },
     /// Installs, updates or removes the program of a provider: "install", "update", "remove", or "cancel" for what runs

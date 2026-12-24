@@ -46,11 +46,11 @@ pub fn World.diagnostics_act(mut w: World, q: Req) -> Reply needs { Change } {
         let started = std.num.parse_u64(q.field("started")) ?? 0
         let action = q.field("signal")
         if (action != "INT" && action != "KILL") || !sample.processes.any({ p => !p.protected && p.pid == pid && p.started == started }) { return .Data(std.json.encode("This process is already gone or outside this agent.")) }
-        w.look(host, move place, .Diagnostics { pid, started, signal: action.clone() }, part)
+        w.look(host, move place, .Agent(.Diagnostics { pid, started, signal: action.clone() }), part)
         return .Data(std.json.encode("Sending SIG$action to $pid…"))
     }
     let waiting = false
     w.looks.for_each({ _, look => if look.part == part { waiting = true } })
-    if !waiting && now() >= prior.at + 500 { w.look(host, move place, .Diagnostics {}, part) }
+    if !waiting && now() >= prior.at + 500 { w.look(host, move place, .Agent(.Diagnostics {}), part) }
     .Data(std.json.encode(sample))
 }

@@ -1,5 +1,5 @@
 /// What a server knows about forges: the programs for the command line that are there, and who is signed in with them.
-/// `Question.Forges` and `Question.ForgeToken`.
+/// `AgentTask.Forges` and `AgentTask.ForgeToken`.
 namespace wire
 
 /// A program such as `git`, `gh` or `glab`. `version` is empty when it is not there.
