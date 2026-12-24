@@ -353,18 +353,18 @@ old.threads.tree	open	Threads below each project in the menu	Opens on demand, wi
 old.threads.unread	open	Mark as read or unread	New answers have a mark; a menu changes it.
 old.tools.delegate	open	Bot starts workers	delegate_task with title and task up to 8,000 characters, any number at once.
 old.tools.files	proven	File tools for models	read_file, list_files, search, write_file, edit_file (up to 50 replacements, all or none), delete_file, inside of the folder only.
-old.tools.model-set	open	Bot changes its own model	model.get, model.set with provider, model and effort; models.refresh.
+old.tools.model-set	proven	Bot changes its own model	model.get, model.set with provider, model and effort; models.refresh.
 old.tools.project	open	Bot reads project and threads	project.get, threads.list, chat.recent.
 old.tools.repeat-guard	open	No repeated tool with effects after a crash	A call that had started is not run again; the model hears that the result is unknown.
-old.tools.settings	open	Bot reads settings, usage, events and audit	settings.get, analytics.get, events.list, audit.list (owner), models.list.
+old.tools.settings	proven	Bot reads settings, usage, events and audit	settings.get, analytics.get, events.list, audit.list (owner), models.list.
 old.tools.shell	open	Shell for models	run_command with bash, no time limit, answers after 2 minutes and goes on; command_status, command_stop; output kept 3 days.
 old.tools.shell-owner	open	Shell only for owners	Turns of other people have no shell; checked before each command.
-old.tools.shell-server	open	Command on another server by name	run_command with server.
+old.tools.shell-server	proven	Command on another server by name	run_command with server.
 old.tools.skills	open	Bot reads and saves skills	skills.list, skills.read in parts of 20,000, skills.save up to 32,000 characters.
 old.tools.soul	open	Bot reads and changes its guidance	bot.soul, bot.instructions.set, bot.rules.add.
-old.tools.task-status	open	Bot looks at and stops a worker	task_status, task_cancel.
+old.tools.task-status	proven	Bot looks at and stops a worker	task_status, task_cancel.
 old.tools.wait	open	Wait for workers without tokens	task_wait for all or the first, up to 30 minutes; a message of a person ends it.
-old.tools.worker-context	open	Workers know the conversation	A worker gets the recent messages of the bot's conversation with its task.
+old.tools.worker-context	proven	Workers know the conversation	A worker gets the recent messages of the bot's conversation with its task.
 old.usage.by-model	open	Usage by model with a filter	Table with search.
 old.usage.export	open	Download the usage	CSV and JSON lines.
 old.usage.page	open	Usage and cost	Records, input, cached input, output and cost for 24 hours, 7, 30 or 90 days, with a chart by day.
@@ -972,12 +972,12 @@ t3.markdown.source-toggle	open	Markdown and diagrams as source	A fenced Markdown
 t3.markdown.table-copy	open	Copy a table	A menu copies as Markdown, CSV, HTML, for chat apps, or as PNG.
 t3.markdown.tables	open	Wide tables scroll	A table keeps its columns and scrolls sideways with soft edges.
 t3.markdown.task-toggle	open	Tick a task in a rendered document	Check boxes of a Markdown file can be ticked; the source changes. In answers they only show.
-t3.mcp-app.consent	open	Ask before an app acts	The app asks before a tool that changes something, a message to the thread, a link or a saved file (up to 25 MB). Leaving its page stops it.
+t3.mcp-app.consent	proven	Ask before an app acts	The app asks before a tool that changes something, a message to the thread, a link or a saved file (up to 25 MB). Leaving its page stops it.
 t3.mcp-app.fullscreen	proven	MCP app in full screen	A button or the app opens it large; Escape goes back. A closed app shows 'Show app'.
 t3.mcp-app.show	proven	Interactive apps of MCP servers	A tool of a server with MCP Apps shows its interface below the call, in a sandbox. It can call its own tools, read resources and give context to the model while the session runs.
 t3.mcp-app.sign-in	proven	Sign in to MCP servers in the thread	When a tool needs a sign-in, a card in the thread starts it, takes the address of the last page if needed, and offers Turn off and Don't ask again.
-t3.mcp.add-command	open	Add an MCP server that is a command	Command, arguments one per row, environment variables with a Secret switch. Started for the session on the machine of the agent.
-t3.mcp.add-http	open	Add an MCP server with an address	Settings, Tools, Add server: name (small letters, digits, - and _, starts with a letter, max 48, t3-code reserved), URL, headers with a Secret switch. Every agent gets it at its next session start.
+t3.mcp.add-command	proven	Add an MCP server that is a command	Command, arguments one per row, environment variables with a Secret switch. Started for the session on the machine of the agent.
+t3.mcp.add-http	proven	Add an MCP server with an address	Settings, Tools, Add server: name (small letters, digits, - and _, starts with a letter, max 48, t3-code reserved), URL, headers with a Secret switch. Every agent gets it at its next session start.
 t3.mcp.agents-own-servers	open	Agents keep the servers of their own config	Servers in the config of a CLI stay available in T3 sessions beside those of T3, and each can be turned off for T3 (disabledAgentMcpServers) or on again.
 t3.mcp.apps	proven	Interactive MCP apps in a thread	A tool result can bring its own small interface: a locked frame that calls tools of its server, reads resources and updates what the model knows.
 t3.mcp.eager	proven	Start a server with every session	Switch 'Start with every session' for servers that watch files or open a port; a server of a project has its own.

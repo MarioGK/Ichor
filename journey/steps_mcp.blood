@@ -8,6 +8,11 @@ pub fn mcp_live_model(w: World) -> str fails { Fault } {
     "claude/${w.model(.Claude)?}"
 }
 
+pub fn mcp_bot_model(w: World) -> str fails { Fault } {
+    if (try w.model(.Antigravity)) is .Ok(model) { return "antigravity/$model" }
+    "claude/${w.model(.Claude)?}"
+}
+
 pub fn mcp_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } {
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}) catch { e => fail Fault.Wrong("no free port: $e") }
     defer std.sys.Net.close_quiet(move listener)
@@ -70,10 +75,73 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     b.feature("Worker files and commands")
     let worker = try mcp_worker_steps(mut b, w)
     b.end_feature(move worker)
+    b.feature("Bot tools")
+    let bot = try mcp_bot_steps(mut b, w)
+    b.end_feature(move bot)
     b.feature("Command servers")
     b.patience_ms = 120_000
     let model = mcp_live_model(w)?
     mcp_program_steps(mut b, mut w, model, dismissed)?
+}
+
+priv fn mcp_bot_say(mut b: Browser, words: str, answer: str) needs { Drive } fails { Fault } {
+    b.patience_ms = 120_000
+    b.fill("composer.text", "Use only the Noe MCP tools. If a tool isn't listed, use t3_tool_search to find it and tool_call to invoke it. $words Then reply with only $answer.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the bot finishes", "document.body.innerText.includes('has reached its limit') || ([...document.querySelectorAll('#turns .it .md')].some(el=>el.innerText.trim()==='$answer') && !document.querySelector('[data-c=\"thread.stop\"]'))")?
+    if b.sees("has reached its limit")? { fail Fault.Missing("The approved bot model reached its limit") }
+    b.patience_ms = 10_000
+}
+
+priv fn mcp_bot_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A bot inspects the workspace and reads its model settings")?
+    let model = mcp_bot_model(w)?
+    b.open("${w.origin}/b?new=1")?
+    b.fill("bot-new.name", "Picker")?
+    b.fill("bot-new.purpose", "Tracks baskets. Follow each message exactly. Use Noe tools, calling t3_tool_search to find their schemas if necessary.")?
+    b.choose("bot-new.model", model)?
+    b.click_for("bot-new.save", .Page("/t/th_"))?
+    b.wait_for("the new bot is ready", "!document.querySelector('[data-c=\"thread.stop\"]') || document.body.innerText.includes('has reached its limit')")?
+    if b.sees("has reached its limit")? { fail Fault.Missing("The approved bot model reached its limit") }
+    let home = b.where()?
+    mcp_bot_say(mut b, "Call workspace_info once for each section: settings, usage, audit, models, model, refresh. Also call read_events.", "CHECKED")?
+    for word in ["Default model:", "Last 30 days:", "Saved model:", "audit", "read_events", model.clone()] { mcp_tool_result(mut b, word)? }
+    b.proves("old.tools.settings")
+    b.step("The bot selects its own approved model and reads the new effort")?
+    let pair = model.split("/")
+    mcp_bot_say(mut b, "Call set_bot_model with provider ${pair[0]}, model ${pair[1]}, effort low. Read workspace_info section model after the change.", "SAVED")?
+    mcp_tool_result(mut b, "Saved model: $model. Effort: low.")?
+    b.proves("old.tools.model-set")
+    b.step("A command from the bot server runs by name on a different worker")?
+    mcp_bot_say(mut b, "Use run_command with server 'Work server' and command 'printf citrus > harvest.txt; cat harvest.txt'.", "HARVEST")?
+    mcp_tool_result(mut b, "on ho_workers: exited with 0")?
+    let thread = home.split("/t/")[1].clone()
+    if (std.sys.Fs.read_text("${w.folder}/workers/data/scratch/$thread/harvest.txt") ?? "") != "citrus" { fail Fault.Wrong("The other worker did not get the command") }
+    b.proves("old.tools.shell-server")
+    b.step("A saved skill needs approval before the bot can read its contents")?
+    mcp_bot_say(mut b, "Call save_skill with name pick-basket, description 'Use to pick a basket', instructions 'Select tree 796.' Do not wait for the review.", "PROPOSED")?
+    b.open("${w.origin}/settings/skills")?
+    b.pick("skills.open", "pick-basket", .Page("/settings/skills/sk_"))?
+    b.click_for("skill.accept", .Gone("proposes it"))?
+    b.open(home)?
+    mcp_bot_say(mut b, "Call list_tools_and_skills. Use read_skill with name pick-basket and offset 0, then with offset 20000.", "READ")?
+    mcp_tool_result(mut b, "Select tree 796.")?
+    mcp_tool_result(mut b, "End of skill.")?
+    b.step("A worker reads the earlier conversation and reports back to the bot")?
+    mcp_bot_say(mut b, "Remember the parcel code MANDARIN517 for the next message. No calls now.", "NOTED")?
+    mcp_bot_say(mut b, "Call delegate_task with title 'Read parcel' and task exactly 'Reply with the parcel code from the parent conversation. Do not use tools.' Do NOT include the code in the task. Call task_wait for all workers in this turn and then task_status for that id.", "RETURNED")?
+    mcp_tool_result(mut b, "The subagent works in the thread")?
+    mcp_tool_result(mut b, "MANDARIN517")?
+    let child = b.read("document.querySelector('#turns').textContent.match(/The subagent works in the thread (th_\\w+)/)[1]")?
+    b.open("${w.origin}/t/$child")?
+    b.see("Recent conversation from the parent thread")?
+    b.see("MANDARIN517", "#turns .it .md")?
+    b.proves("old.tools.worker-context")
+    b.open(home)?
+    b.step("The bot checks and stops a running worker")?
+    mcp_bot_say(mut b, "Use delegate_task titled 'Pending choice' with task 'Call the Noe tool ask_user asking which fruit they want, then wait for the answer.' Immediately call task_status on the returned id and then task_cancel with that same id. Do not wait.", "CANCELLED")?
+    mcp_tool_result(mut b, "It stops now, with everything that it started.")?
+    b.proves("old.tools.task-status")
 }
 
 priv fn mcp_tool_result(mut b: Browser, word: str) needs { Drive } fails { Fault } {

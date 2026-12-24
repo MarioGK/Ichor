@@ -282,8 +282,6 @@
       try { list?.showPicker() } catch { /* The list has the focus, and the arrow keys work. */ }
     },
     async fork(form) { apply(await post(`/t/${form.dataset.thread}/fork`, {}).catch(() => null)) },
-    async side(form) { apply(await post(`/t/${form.dataset.thread}/fork?folder=same`, {}).catch(() => null)) },
-    btw(form) { return noe.slash.side(form) },
     async clear(form) { apply(await post(`/t/${form.dataset.thread}/clear`, {}).catch(() => null)) },
     async compact(form) { apply(await post(`/t/${form.dataset.thread}/fresh`, {}).catch(() => null)) },
     'usage-limits'() { location.assign('/settings/usage') },

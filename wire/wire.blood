@@ -498,6 +498,7 @@ pub struct Call { pub name: str, pub args: str = "{}" }
 @derive(std.Json)
 pub struct Called {
     pub text: str,
+    pub omitted_bytes: u64 = 0,
     pub failed: bool = false,
     /// The blocks of an MCP result as JSON, when it is more than text.
     pub content: str = "",

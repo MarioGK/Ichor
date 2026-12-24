@@ -363,6 +363,11 @@ priv fn take_connection_jobs(world: std.sync.Shared<std.sync.Mutex<World>>, conf
                 }
                 world.with_mutex { mut w =>
                     if w.connections.find(j.connection) is .Some(c) { if !c.link.is_empty() { said.text = said.text.replace("noe-link:", "/t/$thread?panel=linked&file=${c.link}/") } }
+                    // ACP can omit a large tool output entirely. Keep the truncation notice with the call.
+                    if said.omitted_bytes > 0 && w.threads.has(thread) {
+                        w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: turn.clone(), n: w.next_n(thread), author: .Noe, kind: .Notice, text: "$tool: Cut here. ${said.omitted_bytes} more bytes were omitted. Ask for a smaller result.", at: now() })
+                        w.touch("turns:$thread")
+                    }
                     let _ = w.connecting.open.remove(call)
                     w.connecting.results.insert(call.clone(), ConnectionResult { called: wire.Called { text: w.mask(said.text), failed: said.failed, content: w.mask(said.content) }, turn: turn.clone(), at: now() })
                 }

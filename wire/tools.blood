@@ -269,10 +269,10 @@ pub fn mcp_called(result: str) -> Called {
     // Some providers keep only the start of a long result in their conversation log.
     if missing > 0 { text = "[Cut here. $missing more bytes are not shown. Ask for less, for example with a filter or one page.]\n$text" }
     if text.is_empty() && blocks.is_empty() { text = "Done. The server sent nothing back." }
-    if blocks.is_empty() { return Called { text, failed } }
+    if blocks.is_empty() { return Called { text, failed, omitted_bytes: missing } }
     let content = ""
     if !text.is_empty() { content = "{\"type\":\"text\",\"text\":${std.json.encode(text)}}," }
-    Called { text, failed, content: "[$content${std.text.join(blocks, ",")}]" }
+    Called { text, failed, omitted_bytes: missing, content: "[$content${std.text.join(blocks, ",")}]" }
 }
 
 /// At most `limit` bytes, cut between two characters.

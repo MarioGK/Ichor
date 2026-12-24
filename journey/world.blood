@@ -249,8 +249,8 @@ priv fn build_program(name: str) -> str needs { Drive } {
 
 /// Starts one agent for bots and one for workers. An agent that ends in its first second is broken. That the brain
 /// sees them is for the steps of the page with the servers.
-pub fn World.start_agents(mut w: World) needs { Drive } fails { Fault } {
-    w.sign_in()?
+pub fn World.start_agents(mut w: World, bot_tools: bool = false) needs { Drive } fails { Fault } {
+    w.sign_in(bot_tools)?
     if on_stage() {
         // The sign-ins of the real machines count, not the ones here.
         w.models = [(.Claude, "haiku"), (.Codex, "gpt-6-luna"), (.Antigravity, "gemini-helium-low")]
@@ -700,7 +700,7 @@ priv fn World.start_agent(w: World, role: str, token: str) -> Program needs { Dr
 
 /// Gives both agents a copy of the sign-ins of this machine. The originals are only read. A provider that replaces its
 /// refresh token when it renews a sign-in would end the original one, so the copy has none: it works until it expires.
-priv fn World.sign_in(mut w: World) needs { Drive } fails { Fault } {
+priv fn World.sign_in(mut w: World, bot_tools: bool) needs { Drive } fails { Fault } {
     let home = std.sys.Env.var("HOME") ?? ""
     let claude = std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "$home/.claude"
     let codex = std.sys.Env.var_non_empty("CODEX_HOME") ?? "$home/.codex"
@@ -730,7 +730,8 @@ priv fn World.sign_in(mut w: World) needs { Drive } fails { Fault } {
         if !lasts(text, brain.now() + 30 * 60 * 1000) { continue }
         // Only the worker gets a copy of the others. The steps that start a sign-in use the bot server, and Codex ends the old sign-in for
         // every copy of it when a new one starts.
-        let roles: Vec<str> = if provider == .Claude { ["bots", "workers"] } else { ["workers"] }
+        // The two MCP parts exercise the same tools on both servers. Neither starts a provider sign-in.
+        let roles: Vec<str> = if provider == .Claude || (bot_tools && provider == .Antigravity) { ["bots", "workers"] } else { ["workers"] }
         for role in roles {
             let path = "$role/$to"
             make_folder(std.path.parent("${w.folder}/$path") ?? w.folder)?

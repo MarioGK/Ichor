@@ -35,6 +35,7 @@ priv fn connection_day(mut b: Browser, mut w: World, base: str, memory: std.sync
 
     b.feature("Signing in to an MCP server")
     let login = try mcp_login_steps(mut b, mut w, base, memory)
+    if whole && login.is_ok() { b.proves("t3.tools-settings.mcp-servers") }
     b.end_feature(move login)
 
     b.feature("Skills")
@@ -44,7 +45,7 @@ priv fn connection_day(mut b: Browser, mut w: World, base: str, memory: std.sync
     if !both { return }
 
     b.feature("Tools and skills in turns")
-    let turns = try connection_turns(mut b, w)
+    let turns = try connection_turns(mut b, w, base)
     b.end_feature(move turns)
 }
 
@@ -362,7 +363,7 @@ priv const TOOLS_ORDER: str = """
     Answer with the result of 1, the result of 2 and the text from the skill, word by word, one per line. Do not repeat the result of 3.
     """
 
-priv fn connection_turns(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn connection_turns(mut b: Browser, w: World, base: str) needs { Drive } fails { Fault } {
     b.step("A thread uses both servers and a skill")?
     let model = mcp_live_model(w)?
     b.open("${w.origin}/settings/servers")?
@@ -388,14 +389,14 @@ priv fn connection_turns(mut b: Browser, w: World) needs { Drive } fails { Fault
     if std.sys.Fs.exists("${w.folder}/workers/data/skills/threads/$id") ?? false { fail Fault.Wrong("the skills of the turn are still there") }
 
     b.step("A bot proposes a server and one of its own skills")?
-    let bot_model = "claude/${w.model(.Claude)?}"
+    let bot_model = mcp_bot_model(w)?
     b.open("${w.origin}/b?new=1")?
     b.fill("bot-new.name", "Finder")?
     b.fill("bot-new.purpose", "Finds tools for a test. It does exactly what a message asks, and writes the files that it is told to write.")?
     b.choose("bot-new.model", bot_model)?
     b.click_for("bot-new.save", .Page("/t/th_"))?
     b.wait_for("the bot finished or reached its limit", "!document.querySelector('[data-c=\"thread.stop\"]') || document.body.innerText.includes('has reached its limit')")?
-    if b.sees("has reached its limit")? { fail Fault.Missing("The bot server's Claude Haiku account reached its limit.") }
+    if b.sees("has reached its limit")? { fail Fault.Missing("The bot server's $bot_model account reached its limit.") }
     b.wait_for("the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.pick("side.bot", "Finder", .Page("/b/bo_"))?
     b.choose("bot.where", "new")?
@@ -423,13 +424,22 @@ priv fn connection_turns(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.step("Ask again, take the server and refuse the skill")?
     b.pick("side.bot", "Finder", .Page("/b/bo_"))?
     b.choose("bot.where", "new")?
-    b.fill("bot.text", "Do this in order, then end your turn. 1. Copy the folder skills/greet to skills/part and write `part` as the name in its SKILL.md. 2. Call `propose_mcp_server` with the name `maps`, the why `It finds places`, and the url `https://maps.example.com/mcp`. 3. Call `propose_skill` with the folder `skills/part` and the why `It says goodbye`. Answer every later message only with OK, without any tool.")?
+    b.fill("bot.text", "Do this in order, then end your turn. 1. Copy the folder skills/greet to skills/part and write `part` as the name in its SKILL.md. 2. Call `propose_mcp_server` with the name `maps`, the why `It finds places`, url `$base/key/mcp` and headers [\"X-Api-Key: $${MAPS_KEY}\"]. 3. Call `propose_skill` with the folder `skills/part` and the why `It says goodbye`. 4. Call ask_secret with name MAPS_KEY and reason 'For maps'. Answer every later message only with OK, without any tool.")?
     b.click_for("bot.send", .Page("/t/th_"))?
     b.see("May I add the MCP server maps", "#asks")?
     b.see("May I add the skill part", "#asks")?
+    let talk = b.where()?
+    b.see("MAPS_KEY", "#asks")?
+    b.choose("asks.scope", "Everybody")?
+    b.fill("asks.secret", MCP_KEY)?
+    b.click_for("asks.save", .Text("MAPS_KEY is set,"))?
     b.open("${w.origin}/settings/tools")?
     b.pick("connections.open", "maps", .Page("/settings/tools/co_"))?
     b.click_for("connection.accept", .Gone("proposes it"))?
+    b.see("Adds two whole numbers", "#connection")?
+    b.open(talk)?
+    b.wait_for("no key in the conversation", "!document.documentElement.outerHTML.includes('$MCP_KEY')")?
+    b.proves("t3.mcp.propose")
     b.open("${w.origin}/settings/skills")?
     b.pick("skills.open", "part", .Page("/settings/skills/sk_"))?
     b.click_for("skill.decline", .Text("A skill tells the models how to do something."))?
