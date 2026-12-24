@@ -131,10 +131,10 @@ priv fn schedule_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
 priv fn schedule_messages(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Run a paused task and keep the schedule")?
     let model = flow_model(mut b,w)?
+    workspace_model(mut b,w,model)?
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name", "Amber watch")?
     b.fill("routines.instructions", "Answer with just amber. Do not use tools.")?
-    b.choose("routines.model", model)?
     b.click("routines.paused")?
     b.click_for("routines.save", .Text("Paused"))?
     let here = b.where()?
@@ -615,12 +615,12 @@ priv fn start_named_flow(mut b: Browser, name: str) needs { Drive } fails { Faul
 priv fn schedule_overlap(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Leave out an interval while the previous turn is waiting for a worker")?
     let model = flow_model(mut b,w)?
+    workspace_model(mut b,w,model)?
     b.open(w.origin)?
     hold_servers(mut b)?
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name", "Minute watch")?
     b.fill("routines.instructions", "Watch the minute hand.")?
-    b.choose("routines.model",model)?
     b.fill("routines.schedule", "every 0")?
     b.click_for("routines.save", .Text("Choose a whole number of minutes, at least one."))?
     b.fill("routines.schedule", "every 1")?
@@ -642,6 +642,7 @@ priv fn schedule_overlap(mut b: Browser, w: World) needs { Drive } fails { Fault
 priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault } {
     b.step("Create a project task and compare new, shared and named checkouts")?
     let model = flow_model(mut b,w)?
+    workspace_model(mut b,w,model)?
     let repo = "${w.folder}/origin"
     make_folder(repo)?
     let _ = project_git(w,["init","-b","main"])?
@@ -657,16 +658,7 @@ priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault 
     b.fill("routines.name", "Read the chart")?
     b.fill("routines.instructions", "Reply only CHART. Use no tools.")?
     b.choose("routines.where", "Project: Moorings")?
-    if (try w.model(.Claude)) is .Ok(claude) && b.read("String(!!document.querySelector('[name=model] option[value=\"claude/$claude\"]'))")? == "true" {
-        b.choose("routines.model", "claude/$claude")?
-        b.choose("routines.effort", "low")?
-        b.click("routines.paused")?
-        b.click_for("routines.save",.Text("Past runs"))?
-        b.click_for("routines.edit",.Page("/edit"))?
-        has_value(mut b,"routines.effort","low")?
-        b.click("routines.paused")?
-    }
-    if b.value("routines.model")? != model { b.choose("routines.model",model)? }
+    if b.controls()?.contains("routines.model") || b.controls()?.contains("routines.effort") { fail Fault.Wrong("The routine overrides the workspace model controls.") }
     b.click("routines.plan")?
     b.click("routines.paused")?
     b.fill("routines.base","harbor")?
@@ -675,7 +667,6 @@ priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault 
     b.see("Moorings", "#routine")?
     b.click_for("routines.edit", .Page("/edit"))?
     has_value(mut b,"routines.base","harbor")?
-    has_value(mut b,"routines.model",model)?
     b.wait_for("plan mode and paused are kept", "['plan','paused'].every(n=>document.querySelector('#form-routines').elements[n].checked)")?
     b.click("routines.plan")?
     b.choose("routines.checkout", "project")?
@@ -787,10 +778,10 @@ pub fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv fn schedule_delivery(mut b: Browser,w: World) needs { Drive } fails { Fault } {
     b.step("Show a failed checkout, then deliver an immediate and a queued message during a real turn")?
     let model = flow_model(mut b,w)?
+    workspace_model(mut b,w,model)?
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name","Watch shifts")?
     b.choose("routines.where","Project: Moorings")?
-    b.choose("routines.model",model)?
     b.fill("routines.base","missing-pier-branch")?
     b.fill("routines.instructions","Use no tools and answer only BRASS.")?
     b.fill("routines.schedule","every 60")?
