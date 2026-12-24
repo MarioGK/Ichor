@@ -301,7 +301,9 @@ priv fn fast_switches(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     if b.value("composer.text")? != "" { fail Fault.Wrong("The draft went along to another chat") }
     b.pick("side.workspace", "Quay", .Page("/t/th_quay"))?
     let _ = b.read("(document.querySelector('#scroll').scrollTop = 0, '')")?
-    b.wait_for("older turns above the first ones", "document.querySelectorAll('#scroll .turn').length > 30")?
+    b.wait_for("all turns of the page", "document.querySelectorAll('#scroll .turn').length >= 30")?
+    let _ = b.read("(document.querySelector('#scroll').scrollTop = 0, '')")?
+    b.wait_for("older turns above the first ones, all in order", "(all => all.length > 30 && all.every((t, i) => !i || all[i - 1].id < t.id))([...document.querySelectorAll('#scroll .turn')])")?
     if b.value("composer.text")? != "A note for the quay" { fail Fault.Wrong("The draft is gone") }
     b.fill("composer.text", "")?
     b.proves("ichor.fast.switch")

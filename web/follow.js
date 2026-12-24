@@ -152,9 +152,10 @@
     if (!turns || !thread || places[thread]?.item || root.dataset.begin === 'mine' || url.hash || doc.getElementById('found-in') || ['older', 'find', 'at'].some(name => url.searchParams.has(name))) return
     // Rather too low than too high, so that there are always enough of them: lines of 110 letters.
     const all = [...turns.children], first = all.findIndex(el => el.matches('.turn'))
+    if (first < 0) return
     let i = all.length, room = tall + 200
     while (i > first && (room > 0 || i > all.length - 4)) room -= 40 + all[--i].textContent.length / 110 * 18
-    if (first < 0 || i - first < 2) return
+    if (i - first < 2) return
     waiting = { turns, nodes: all.slice(first, i), before: all[i] }
     for (const el of waiting.nodes) el.remove()
   }
