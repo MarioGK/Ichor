@@ -135,8 +135,12 @@ priv fn walls_between(mut b: Browser, mut w: World, boxes: Boxes, podman: str, h
         let good = if wanted > 0 { said.status == wanted } else { said.text.contains("does not work for this workspace") }
         if !good { fail Fault.Wrong("$path takes the server of Acme for Zoo: ${said.status} ${said.text}") }
     }
-    let started = w.direct_as("journey", .Post, "/api/start_thread", "{\"message\":\"Walls\",\"server\":\"$foreign\"}", w.cookie)?
-    if !started.text.contains("There is no server") && !started.text.contains("You cannot choose a work server") { fail Fault.Wrong("A new thread of Zoo can start on the server of Acme: ${started.status} ${started.text}") }
+    let started = w.direct_as("journey", .Post, "/api/start_thread", "{\"message\":\"Walls\",\"workspace\":\"$zoo\",\"server\":\"$foreign\"}", w.cookie)?
+    if started.status == 200 || !(started.text.contains("There is no server") || started.text.contains("You cannot choose a work server")) { fail Fault.Wrong("A new thread of Zoo can start on the server of Acme: ${started.status} ${started.text}") }
+    for raw in w.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(raw) catch { _ => continue }
+        if t.workspace == zoo && t.host == foreign { fail Fault.Wrong("The thread ${t.id} of Zoo is on the server of Acme") }
+    }
     // The same requests with its own server go through, so the refusals are about the workspace.
     let own = w.host_id("Zoo box")?
     let fine = w.direct(by_cookie(w.cookie), .Post, "/projects/browse", "host=$own&path=%2Fdata")?
