@@ -11,7 +11,10 @@ pub fn World.post_room_wish(mut w: World, by: Caller, i: Item, a: StartMission) 
     let key = "${i.id}-$bot"
     let fresh = !w.board.has(key)
     if fresh { w.keep_board(BoardEntry { id: key.clone(), thread: room, bot, from: i.from.clone(), words: i.text.clone(), created: i.at }) }
-    let answer = w.post_quest(by, PostQuest { ids: [key.clone()], goal: a.goal.clone(), done_when: a.done_when.clone(), large: a.large, project: a.project.clone(), leader: a.leader.trim(), split: !fresh })
+    let answer = w.post_quest(by, PostQuest {
+        ids: [key.clone()], goal: a.goal.clone(), done_when: a.done_when.clone(), large: a.large, project: a.project.clone(), leader: a.leader.trim(), split: !fresh,
+        partner: a.partner.trim(), first_part: a.first_part.trim(), second_part: a.second_part.trim(),
+    })
     if fresh && answer.is_err() { w.board.drop(key); return answer }
     if w.board.find(key) is .Some(note) && !note.missions.is_empty() {
         if w.quest_state(note.missions[note.missions.len() - 1]) is .Some(state) && state.needs_go { return .Ok("The plan is waiting for the workspace owner.") }

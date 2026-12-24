@@ -183,7 +183,7 @@ pub fn World.shared_chat(w: World, t: Thread, q: Req) -> Page needs { std.sys.Cl
     kit.end(mut h)
     kit.elem(mut h, "div", [("class", "room-typing"), ("role", "status")], "")
     kit.div(mut h, "thread-foot")
-    w.composer(mut h, q, id, "/rooms/$id/message")
+    w.compose(mut h, q, id, "/rooms/$id/message", "")
     kit.end(mut h)
     kit.end(mut h)
     kit.open(mut h, "aside", [("id", "room-aside"), ("class", "room-aside"), ("aria-label", "People and Quests")])
