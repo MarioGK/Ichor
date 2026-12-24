@@ -219,8 +219,8 @@ old.mission.workboard-tools	proven	Bot reads and adds work items	workboard.list,
 old.nav.chords	proven	Two-key shortcuts	g and then a letter within 1.2 seconds, with a hint: g h home, g n requests, g a usage, g 1 to 9 workspace, g c new workspace.
 old.nav.demo	proven	Demo project with sample data	/p/demo/showcase shows every tool with sample content, read only.
 old.nav.home-overview	proven	Overview on the first page	Cards of all projects with state, repositories, running workers and time, and all active missions.
-old.nav.palette	open	Command palette	Ctrl or Cmd+K finds projects, threads, settings and commands; arrow keys and Enter.
-old.nav.palette-actions	open	Actions in the palette	Toggle menu or panel, new project, new workspace, switch workspace, back and forward.
+old.nav.palette	proven	Command palette	Ctrl or Cmd+K finds projects, threads, settings and commands; arrow keys and Enter.
+old.nav.palette-actions	proven	Actions in the palette	Toggle menu or panel, new project, new workspace, switch workspace, back and forward.
 old.nav.palette-fuzzy	proven	Forgiving search in the palette	Beginnings of words and letters with gaps also match, best first.
 old.nav.palette-new-tab	proven	Open a result in a new tab	Ctrl+Enter opens the result in another tab.
 old.nav.palette-recents	proven	Recent places in the palette	The last 8 places per workspace come first.
@@ -233,7 +233,7 @@ old.nav.settings-search	proven	Search in Settings	Filters all sections by provid
 old.nav.setup-hint	proven	Say what is missing at the start	Without a provider the first page leads to the setup.
 old.nav.shortcut-edit	proven	Change shortcuts	Each shortcut can be changed, checked for a clash and reset; kept in this browser.
 old.nav.shortcut-help	proven	List of all shortcuts	? or Mod+/ opens a searchable list by group.
-old.nav.shortcuts	open	Keyboard shortcuts for places and work	About 60: Mod+P project, Mod+E thread, Mod+, settings, Alt+1 to 9 project, Alt+Shift+1 to 9 worker, Alt+J and K next worker, Alt+arrows project, Alt+` last place, Mod+B menu, Alt+B panel, Alt+M wide panel, Mod+[ and ] back and forward.
+old.nav.shortcuts	proven	Keyboard shortcuts for places and work	About 60: Mod+P project, Mod+E thread, Mod+, settings, Alt+1 to 9 project, Alt+Shift+1 to 9 worker, Alt+J and K next worker, Alt+arrows project, Alt+` last place, Mod+B menu, Alt+B panel, Alt+M wide panel, Mod+[ and ] back and forward.
 old.nav.sidebar-toggle	proven	Hide the menu on a wide screen	Mod+B hides and shows it, and the browser remembers.
 old.nav.skip-link	proven	Skip to the content	First link for keyboards and screen readers.
 old.nav.swipe	proven	Open the menu by swiping	On phones a swipe from the edge opens and closes the menu.
@@ -384,7 +384,7 @@ old.voice.proxy	open	Own speech service	Recordings up to 25 MB go to an address 
 old.workspace.cards	open	Workspaces with members and projects	Cards with the number of members and projects and your role.
 old.workspace.create	open	Create and switch workspaces	Menu on top, form with a name, g c and g 1 to 9; remembered after a restart of the browser.
 old.workspace.rename	open	Rename a workspace	Settings, General (HTTP).
-t3.a11y.announce-background-threads	open	Screen reader hears other threads	When another thread needs an answer, fails or finishes, a live region says '<state>: <title>' without moving the focus.
+t3.a11y.announce-background-threads	proven	Screen reader hears other threads	When another thread needs an answer, fails or finishes, a live region says '<state>: <title>' without moving the focus.
 t3.a11y.announce-open-thread	proven	Screen reader hears the open thread	A polite live region tells the state of the open thread. Setting with three levels, default Status only: Status only says when a turn starts, needs the person and ends; Status and messages adds what the agent writes before its last message; Everything adds each step. Kept per device.
 t3.a11y.announce-sidebar	proven	Screen reader hears panels open and close	Showing or hiding the sidebar is announced ('Sidebar shown', 'Sidebar hidden'). Two alternating live regions, so the same text twice is heard twice.
 t3.a11y.focus-areas	proven	Cycle keyboard focus between areas	F6 and Shift+F6 (and mod+F6, mod+Shift+F6, because browsers may keep F6) go around the visible areas: thread list, conversation, composer, open panels, or section list and content in Settings. Each area gets back the control that had the focus last. Hidden areas are skipped. Areas are labelled regions.
@@ -897,7 +897,7 @@ t3.issues.tools	proven	Agents work with issues	list_issues, read_issue, create_i
 t3.keys.change	proven	Change, add and remove shortcuts	Press the wanted keys to set them, several bindings per command, Unassign, Reset to default. Conflicts with other commands are named; the last matching rule wins.
 t3.keys.cite	proven	Cite selection by key	chat.citeSelection, without a default.
 t3.keys.composer-pickers	proven	Composer choices by key	Model mod+shift+m, host mod+shift+h, effort mod+shift+e and one step ctrl+shift+, and ., permissions mod+shift+a, workspace mod+shift+x, branch mod+shift+g, previous worktree mod+shift+l, dictation mod+shift+d.
-t3.keys.composer-send	open	Ways of sending by key	sendAlternate mod+enter while a turn runs, sendBackground mod+alt+enter, sendAndNewThread, sendAndNextThread, steerQueuedMessage mod+shift+enter, editQueuedMessage alt+up, stash mod+s.
+t3.keys.composer-send	proven	Ways of sending by key	sendAlternate mod+enter while a turn runs, sendBackground mod+alt+enter, sendAndNewThread, sendAndNextThread, steerQueuedMessage mod+shift+enter, editQueuedMessage alt+up, stash mod+s.
 t3.keys.conditions	proven	Conditions for shortcuts	A binding holds only when an expression is true: terminalFocus, terminalOpen, previewFocus, previewOpen, rightPanelOpen, modelPickerOpen, usagePageOpen, composerFocus, draftThreadRoute, turnRunning, composerEmpty, editableFocus, isMac, isWeb, isDesktop with !, &&, || and parentheses, by a visual editor or text.
 t3.keys.editor	proven	Open in the favorite editor by key	editor.openFavorite mod+o.
 t3.keys.file	proven	Shortcuts in a file on the server	keybindings.json, at most 256 rules, shared by all clients of the server; new defaults are added without touching own ones; wrong rules are skipped and a broken file is reported in a toast; button to open the file.
@@ -908,7 +908,7 @@ t3.keys.layout	proven	Shortcuts on other keyboard layouts	Keys are found by posi
 t3.keys.model-picker	open	Model picker by key	modelPicker.jump.1 to 9, previous and next provider mod+shift+up and down, arrows between providers, models and efforts.
 t3.keys.new-thread	proven	New thread by key	chat.new mod+n or mod+shift+o, newLocal mod+shift+n, newWithoutProject mod+alt+n.
 t3.keys.page	proven	List of all shortcuts	Settings, Keybindings lists every command in groups (navigation, threads, composer, terminal, preview and diff, appearance, project scripts) with keys and conditions; searchable; says that a browser may keep some keys.
-t3.keys.palette-actions	open	Run any action from the palette	Actions besides places: new thread in a project or without one, triage, find in thread, copy links, link a pull request, share, restart the agent session, go to file, search in project, new or clone project, pull requests, issues, workflows, usage, settings, themes, pin project, thread menu, forwarded ports. '>' shows actions only. Shortcuts are shown.
+t3.keys.palette-actions	proven	Run any action from the palette	Actions besides places: new thread in a project or without one, triage, find in thread, copy links, link a pull request, share, restart the agent session, go to file, search in project, new or clone project, pull requests, issues, workflows, usage, settings, themes, pin project, thread menu, forwarded ports. '>' shows actions only. Shortcuts are shown.
 t3.keys.palette-toggle	proven	Open the palette by key	commandPalette.toggle, mod+k.
 t3.keys.panel-toggle	proven	Panel by key	rightPanel.toggle mod+alt+b, threadPanel.toggle mod+shift+b, rightPanel.new mod+t, rightPanel.close mod+w, maximize mod+alt+e.
 t3.keys.panels-by-key	proven	Diff, preview and terminal by key	diff.toggle mod+d, preview.toggle mod+shift+j, terminal.toggle mod+j.
@@ -940,10 +940,10 @@ t3.licenses.privacy	proven	Privacy policy and terms	Links under About, Legal.
 t3.links.handoff-agent	open	Agent asks to move its thread	'Move this to my VPS': the agent can only ask, a card lets the person pick the machine; after the reply ends the thread moves and goes on. A message before that cancels.
 t3.links.handoff-machine	proven	Move a thread to another machine	Continue on another machine moves an idle thread with conversation, unpushed commits, uncommitted edits and new files into a new worktree there; the old one becomes read-only with a link. Ignored files stay, 50 MB at most, refused when branches part or subagents run. Without a project the folder moves: 10,000 files, 50 MiB.
 t3.links.link	proven	Link two installations	Link from machine A to B with address and code or, when an app has full access to both, without a code. Access level: Read only, Supervised, Auto-accept edits, Auto or Full. One way; 'Also link back' makes both. Ends after 30 days without use, can be renewed.
-t3.links.link-agent-tools	open	Agents work on linked installations	Agents list links, launch, message, wait for, read and delegate threads on the linked machine through the same tools with environmentId. Never more rights than the link or their own mode; under Full access only threads they started.
+t3.links.link-agent-tools	proven	Agents work on linked installations	Agents list links, launch, message, wait for, read and delegate threads on the linked machine through the same tools with environmentId. Never more rights than the link or their own mode; under Full access only threads they started.
 t3.links.link-forget	proven	End a link	Forget ends the link and the session on the other side if it answers, otherwise says what to revoke there. The list shows reachable, not answering or expired.
 t3.links.link-read-thread	proven	Read a thread of a linked machine	A delegated thread opens in the right panel live and read-only. Connect to interact pairs in one click with a full-access link.
-t3.links.link-request	open	Agent asks for a link	An agent that needs an unlinked machine asks; a card in the thread lets the person choose the machine and access or decline.
+t3.links.link-request	proven	Agent asks for a link	An agent that needs an unlinked machine asks; a card in the thread lets the person choose the machine and access or decline.
 t3.links.link-several	proven	Link many machines at once	Choose several machines, one access level and Also link back; results per machine, failed ones stay selected. Also from a file with t3 environment link --from.
 t3.links.pull-request-routing	open	Share pull request access between machines	For each machine: off, Read PRs or Read and act, so a machine without credentials uses those of a trusted one.
 t3.markdown.alerts	proven	Coloured notes in answers	> [!NOTE], TIP, IMPORTANT, WARNING and CAUTION show as boxes with icon and title.
