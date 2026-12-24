@@ -57,9 +57,9 @@ pub struct MergeTraits {
 pub fn merge_traits(kind: ForgeKind) -> MergeTraits {
     match kind {
         .GitHub => MergeTraits { revert: true, approve: true, queue: true, logs: true }
-        .Forgejo => MergeTraits {}
+        .Forgejo => MergeTraits { revert: true }
         // Gitea has the interface of GitHub for its actions, and Forgejo has none for logs and new runs.
-        .Gitea => MergeTraits { approve: true, logs: true }
+        .Gitea => MergeTraits { revert: true, approve: true, logs: true }
         .GitLab => MergeTraits { update_merge: false, revert: true, logs: true }
         .Bitbucket => MergeTraits { auto: false, update: false, update_merge: false, delete: false, logs: true }
         .Azure => MergeTraits { update: false, update_merge: false, delete: false }
@@ -264,6 +264,7 @@ pub fn forge_delete_branch(p: ForgePlace, x: Pull) -> Result<(), ForgeFault> nee
 pub fn forge_revert(p: ForgePlace, x: Pull) -> Result<u64, ForgeFault> needs { Outside } {
     if !merge_traits(p.kind).revert { return .Err(.Refused("${forge_traits(p.kind).name} cannot open a revert from outside.")) }
     if x.state != .Merged { return .Err(.Refused("Only a merged pull request can be reverted.")) }
+    if p.kind == .Forgejo || p.kind == .Gitea { return forgejo_revert(p, x) }
     if p.kind != .GitHub { return other_revert(p, x) }
     let v = mf_graph(p, "mutation($$id:ID!){revertPullRequest(input:{pullRequestId:$$id}){revertPullRequest{number}}}", "{\"id\":${std.json.encode(x.node)}}")?
     .Ok(jnumber(jdeep(v, "revertPullRequest.revertPullRequest"), "number"))

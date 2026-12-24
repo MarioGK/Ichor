@@ -43,6 +43,12 @@ pub fn mergemore_part(s: ForgeServer, n: str, part: str, field: str) -> str need
     brain.jtext(if part.is_empty() { x } else { brain.jpart(x, part) }, field)
 }
 
+/// The hash of all files of main. The same files have the same hash.
+priv fn mergemore_tree(s: ForgeServer) -> str needs { Drive } fails { Fault } {
+    let list = std.json.Value.parse(s.says("bob", "/repos/bob/garden/commits?sha=main&limit=1")?) catch { _ => fail Fault.Wrong("the forge sent no commits") }
+    match list.at_view(0) { .Some(c) => brain.jtext(brain.jdeep(c, "commit.tree"), "sha"), .None => "" }
+}
+
 /// The message of the newest commit of main.
 priv fn mergemore_message(s: ForgeServer) -> str needs { Drive } fails { Fault } {
     let list = std.json.Value.parse(s.says("bob", "/repos/bob/garden/commits?sha=main&limit=1")?) catch { _ => fail Fault.Wrong("the forge sent no commits") }
@@ -138,6 +144,23 @@ priv fn mergemore_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround)
     b.proves("t3.pr-links.badge")
     let _ = merge_call(fj, "bob", "PATCH", "$path/$tent", "{\"state\":\"closed\"}")?
     let _ = merge_call(fj, "bob", "PATCH", "/repos/bob/garden", "{\"allow_rebase\":true,\"allow_rebase_explicit\":true,\"allow_fast_forward_only_merge\":true}")?
+
+    b.step("Open a revert of a merged pull request with changed, new, moved and removed files")?
+    let clean = mergemore_tree(fj)?
+    let _ = merge_call(fj, "bob", "POST", "$path/1/merge", "{\"Do\":\"squash\"}")?
+    if mergemore_tree(fj)? == clean { fail Fault.Wrong("the merge changed nothing") }
+    merge_linked(mut b, w, g)?
+    mergemore_link(mut b, fj, "1")?
+    merge_menu(mut b, "#1")?
+    b.click_and_answer("prs.revert", false, .Any)?
+    merge_menu(mut b, "#1")?
+    b.click_and_answer("prs.revert", true, .Text("which takes this one back."))?
+    let back = merge_number(fj, "revert-1-roses")?
+    if mergemore_part(fj, back, "", "title")? != "Revert \"Plant roses\"" || mergemore_part(fj, back, "base", "ref")? != "main" { fail Fault.Wrong("the revert has another title or base") }
+    fj.wait_for("bob", "$path/$back", "\"mergeable\":true")?
+    let _ = merge_call(fj, "bob", "POST", "$path/$back/merge", "{\"Do\":\"merge\"}")?
+    if mergemore_tree(fj)? != clean { fail Fault.Wrong("the files are not what they were before the merge") }
+    b.proves("t3.pr-merge.revert")
 
     b.step("Merge by itself when the checks pass, and take that back")?
     let _ = merge_call(fj, "bob", "POST", "/repos/bob/garden/branch_protections", "{\"rule_name\":\"main\",\"enable_push\":true,\"enable_status_check\":true,\"status_check_contexts\":[\"build\"]}")?
