@@ -261,7 +261,6 @@ priv fn settled_actions(mut b: Browser, w: World, project: str) needs { Drive } 
 
 priv fn setup_actions(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {
     b.step("A new folder is prepared before the agent, or beside it")?
-    let model = mcp_live_model(w)?
     b.open("${w.origin}/p/$project/actions")?
     if b.controls()?.contains("action.own") { b.click_for("action.own", .Text("This project has its own actions."))? }
     new_action(mut b, "Install", "for i in 1 2 3 4 5 6; do echo plank-$$i; sleep 1; done; echo mahogany > wood.txt")?
@@ -274,7 +273,7 @@ priv fn setup_actions(mut b: Browser, w: World, project: str) needs { Drive } fa
     b.see("Before the agent", ".action-row")?
     b.see("New folder", ".action-row")?
     b.open("${w.origin}/p/$project")?
-    tools_model(mut b, model)?
+    terminal_model(mut b, w)?
     b.fill("composer.text", "Run the shell command `cat wood.txt` and wait for it. Then reply with exactly one fenced code block with the language sh. The block has one line: echo bench-of- directly followed by the word that is in wood.txt. Change no files.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?.split("?")[0].clone()
@@ -304,7 +303,7 @@ priv fn setup_actions(mut b: Browser, w: World, project: str) needs { Drive } fa
     b.fill("action.command", "echo no-planks-left; exit 3")?
     save_action(mut b, "Install")?
     b.open("${w.origin}/p/$project")?
-    tools_model(mut b, model)?
+    terminal_model(mut b, w)?
     b.fill("composer.text", "Reply only with ready.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("Install exited with 3.", "#turns")?

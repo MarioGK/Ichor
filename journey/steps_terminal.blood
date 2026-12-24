@@ -168,16 +168,17 @@ priv fn keys_and_mouse(mut b: Browser) needs { Drive } fails { Fault } {
     shell_says(mut b, "^[OA")?
     b.press("Control+c")?
     b.wait_for("the shell again", "!document.querySelector('.terms .console').dataset.busy")?
-    shell_run(mut b, "printf '\\033[?1l'; stty echo; clear")?
+    shell_run(mut b, "printf '\\033[?1l'; stty echo; clear; printf 'mouse-ready\\n'")?
+    shell_says(mut b, "mouse-ready")?
     b.proves("t3.terminal.keys")
 
     b.step("A click moves the cursor, and programs get the mouse")?
     b.write("echo abcdef")?
-    b.wait_for("the command", "[...document.querySelectorAll('.term-now .vt-line')].some(l => l.textContent.trimEnd().endsWith('echo abcdef'))")?
+    b.wait_for("the shell waiting for input", "!document.querySelector('.terms .console').dataset.busy && [...document.querySelectorAll('.term-now .vt-line')].some(l => l.textContent.trimEnd().endsWith('echo abcdef'))")?
     // A place just before the letter d.
     let letter = "(() => { const l = [...document.querySelectorAll('.term-now .vt-line')].findLast(l => l.textContent.includes('echo abcdef')); const w = document.createTreeWalker(l, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode()) && !n.data.includes('def')); const r = document.createRange(), at = n.data.lastIndexOf('def'); r.setStart(n, at); r.setEnd(n, at + 1); return r })()"
     b.mouse_at(letter, "click", -2.0)?
-    b.wait_for("the cursor three letters back", "(() => { const c = document.querySelector('.vt-cursor').getBoundingClientRect(), d = $letter.getBoundingClientRect(); return Math.abs(c.top - d.top) < 8 })()")?
+    b.wait_for("the cursor three letters back", "(() => { const c = document.querySelector('.vt-cursor').getBoundingClientRect(), d = $letter.getBoundingClientRect(); return Math.abs(c.top - d.top) < 8 && Math.abs(c.left - d.left) < d.width / 2 })()")?
     b.write("X")?
     b.press("Enter")?
     shell_says(mut b, "abcXdef")?
@@ -724,13 +725,26 @@ priv fn watch_somebody(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.proves("old.terminal.open")
 }
 
+/// A sign-in can still be present when the worker no longer offers its test model.
+pub fn terminal_model(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let providers: Vec<wire.Provider> = [.Antigravity, .Codex, .Claude]
+    for provider in providers {
+        let id = w.model(provider) catch { _ => continue }
+        let model = brain.model_key(provider, id)
+        if b.read("document.querySelector('[data-c=\"picker.row\"][value=\"$model\"]:enabled:not([aria-disabled=true])')?.value ?? ''")? != model { continue }
+        tools_model(mut b, model)?
+        if b.value("composer.model")? != model { fail Fault.Wrong("The composer did not select $model") }
+        return
+    }
+    fail Fault.Missing("No signed-in test model is available in the composer")
+}
+
 priv fn model_terminal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Open the agent's command and read its output while it runs")?
     let release = "${w.folder}/release-tide"
-    let model = mcp_live_model(w)?
     b.open(w.origin)?
     if !b.value("composer.project")?.is_empty() { b.choose("composer.project", "No project")? }
-    tools_model(mut b, model)?
+    terminal_model(mut b, w)?
     b.fill("composer.text", "Use only the Noe MCP tool run_command via tool_call, exactly once. The command is `echo tide-in; until test -f $release; do sleep 1; done; echo tide-out`. Wait for the result. The test creates that file. Reply only FINISHED.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let url = b.where()?
