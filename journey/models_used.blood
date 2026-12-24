@@ -1,6 +1,7 @@
 /// Tests may only use the cheap models of AGENTS.md. This looks at what really answered in a run, wherever it was asked: the log
 /// of each agent names the models of every run, also of a title or another small text, the conversations that the programs of
-/// the providers keep cover a terminal and a run that was cut off, and the database covers a server that is gone.
+/// the providers keep cover a terminal and a run that was cut off, and the database covers a server that is gone and helpers.
+/// Claude and Codex report the model that answered. Antigravity and OpenCode do not, so there it is the one that Ichor set.
 namespace journey
 
 /// What an agent writes into its log when a model is done. See `agent/providers/run.blood`.
@@ -26,19 +27,43 @@ priv fn models_in(line: str) -> Vec<str> {
     if name.is_empty() || name == "<synthetic>" { [] } else { [name.clone()] }
 }
 
-/// Every model that answered in the files below `folder`, with the file that says so.
-fn models_below(folder: str) -> Vec<(str, str)> needs { Drive } fails { Fault } {
+/// One model that answered: which one, the run or the file that says so.
+priv struct Spoke { pub model: str, pub run: str = "", pub file: str = "" }
+
+/// The run in a line of an agent's log. A conversation does not name one.
+priv fn run_in(line: str) -> str {
+    if !line.starts_with(ANSWERED) { return "" }
+    let end = line.find(": ") ?? return ""
+    line[ANSWERED.len()..end].clone()
+}
+
+/// Every model that answered in the files below `folder`, once for each run and each file.
+fn models_below(folder: str) -> Vec<Spoke> needs { Drive } fails { Fault } {
     let c = std.sys.command("find")
     c.args = [folder.clone(), "-name", "node_modules", "-prune", "-o", "-type", "f", "(", "-name", "*.log", "-o", "-name", "*.jsonl", "(", "-path", "*projects/*", "-o", "-path", "*sessions/*", ")", ")", "-print"]
     c.stderr = .Null
     // A file that goes away meanwhile is no mistake.
     let out = std.sys.run_bytes(c, 4_000_000) catch { e => fail Fault.Wrong("find cannot be started: $e") }
-    let found: Vec<(str, str)> = []
+    let found: Vec<Spoke> = []
+    let known: Set<str> = Set.new()
     for path in std.text.from_utf8_lossy(out.stdout).lines() {
         let bytes = std.sys.Fs.read(path) catch { _ => continue }
         for line in std.text.from_utf8_lossy(bytes).lines() {
-            for model in models_in(line) { if !found.any({ x => x.0 == model }) { found.push((model.clone(), path.clone())) } }
+            let run = run_in(line)
+            for model in models_in(line) {
+                if known.insert("$model $run $path") { found.push(Spoke { model: model.clone(), run: run.clone(), file: path.clone() }) }
+            }
         }
+    }
+    found
+}
+
+/// What the turns in the database used. A helper has no report of its own, so there it is the model that it was started with.
+priv fn models_of_turns(turns: Vec<brain.Turn>) -> Vec<Spoke> {
+    let found: Vec<Spoke> = []
+    for t in turns {
+        for u in t.used { found.push(Spoke { model: u.model.clone(), run: t.id.clone() }) }
+        if t.used.is_empty() && t.started > 0 && !t.model.is_empty() { found.push(Spoke { model: t.model.clone(), run: t.id.clone() }) }
     }
     found
 }
@@ -50,22 +75,40 @@ pub fn World.only_cheap_models(mut w: World, mut b: Browser) needs { Drive } fai
     if on_stage() { return }
     w.stop_agents()?
     let found = models_below(w.folder)?
-    let turns: u64 = 0
-    for row in w.documents("turns")? {
-        let t = std.json.decode<brain.Turn>(row) catch { e => fail Fault.Wrong("a turn cannot be read: $e") }
-        for u in t.used {
-            turns += 1
-            if !found.any({ x => x.0 == u.model }) { found.push((u.model.clone(), "the turn ${t.id} of ${t.thread}")) }
-        }
-    }
-    refuse_expensive(found)?
-    if turns > 0 && found.all({ x => x.1.starts_with("the turn ") }) { fail Fault.Wrong("$turns turns used a model, but no log and no conversation names one") }
-    if !found.is_empty() { b.say("  models   ${std.text.join(found.map({ x => x.0.clone() }), ", ")}") }
+    let traces = found.len()
+    let threads: Vec<brain.Thread> = []
+    for row in w.documents("threads")? { threads.push(std.json.decode<brain.Thread>(row) catch { e => fail Fault.Wrong("a thread cannot be read: $e") }) }
+    let turns: Vec<brain.Turn> = []
+    for row in w.documents("turns")? { turns.push(std.json.decode<brain.Turn>(row) catch { e => fail Fault.Wrong("a turn cannot be read: $e") }) }
+    let reported = turns.any({ t => !t.used.is_empty() })
+    found.append_move(models_of_turns(turns))
+    refuse_expensive(found, turns, threads)?
+    if reported && traces == 0 { fail Fault.Wrong("Turns used a model, but no log and no conversation names one") }
+    let names: Vec<str> = []
+    for x in found { if !names.contains(x.model) { names.push(x.model.clone()) } }
+    if !names.is_empty() { b.say("  models   ${std.text.join(names, ", ")}") }
 }
 
-priv fn refuse_expensive(found: Vec<(str, str)>) fails { Fault } {
-    let bad = found.filter({ x => !is_approved(x.0) })
-    if !bad.is_empty() { fail Fault.Wrong("A model answered that no test may use, so nothing in this part is proven:\n${std.text.join(bad.map({ x => "${x.0}, says ${x.1}" }), "\n")}") }
+/// Where a model answered, in words: the thread with its title, or the file when no thread is known.
+priv fn where_answered(x: Spoke, turns: Vec<brain.Turn>, threads: Vec<brain.Thread>) -> str {
+    let id = ""
+    for t in turns { if !x.run.is_empty() && t.id == x.run { id = t.thread.clone() } }
+    for t in threads {
+        // The folder of a conversation has the id of its thread in its name.
+        if t.id == id || (id.is_empty() && !x.file.is_empty() && x.file.contains(t.id.replace("_", "-"))) { return "in the thread \"${t.title}\" (${t.id})" }
+    }
+    if !id.is_empty() { return "in the thread $id, which is gone" }
+    if x.run.is_empty() { "says ${x.file}" } else { "in the run ${x.run}, says ${x.file}" }
+}
+
+priv fn refuse_expensive(found: Vec<Spoke>, turns: Vec<brain.Turn>, threads: Vec<brain.Thread>) fails { Fault } {
+    let lines: Vec<str> = []
+    for x in found {
+        if is_approved(x.model) { continue }
+        let line = "${x.model} ${where_answered(x, turns, threads)}"
+        if !lines.contains(line) { lines.push(line) }
+    }
+    if !lines.is_empty() { fail Fault.Wrong("A model answered that no test may use, so nothing in this part is proven:\n${std.text.join(lines, "\n")}") }
 }
 
 /// The check has to find an expensive model in each place, and may not take a mention for an answer.
@@ -88,13 +131,29 @@ pub fn prove_model_check(mut b: Browser, folder: str) needs { Drive } fails { Fa
         let file = "$root/$path"
         make_folder(std.path.parent(file) ?? root)?
         std.sys.write_text(file, std.text.join(cheap, "\n")) catch { e => fail Fault.Wrong("cannot write the sample: $e") }
-        refuse_expensive(models_below(root)?)?
+        refuse_expensive(models_below(root)?, [], [])?
         std.sys.write_text(file, "${std.text.join(cheap, "\n")}\n$line\n") catch { e => fail Fault.Wrong("cannot write the sample: $e") }
         let expensive = models_below(root)?
-        let refused = try refuse_expensive(expensive)
+        let refused = try refuse_expensive(expensive, [], [])
         match refused {
             .Err(f) => { if !f.text().contains(model) { fail Fault.Wrong("$model in $path was not named: ${f.text()}") } }
             .Ok(_) => fail Fault.Wrong("$model in $path was not noticed")
         }
     }
+    b.step("The thread of an expensive model is named, also of a helper")?
+    let threads: Vec<brain.Thread> = [brain.Thread { id: "th_pier", title: "Paint the pier" }, brain.Thread { id: "th_mole", title: "Count the stones" }, brain.Thread { id: "th_reef", title: "Look at the reef" }]
+    let turns: Vec<brain.Turn> = [
+        brain.Turn { id: "tu_pier", thread: "th_pier", model: "haiku", started: 1, used: [wire.Used { model: "claude-haiku-5-5", output: 1 }, wire.Used { model: "claude-opus-5-6", output: 1 }] }
+        brain.Turn { id: "tu_mole", thread: "th_mole", model: "gpt-6.3-astra", started: 1 }
+        brain.Turn { id: "tu_wait", thread: "th_reef", model: "claude-fable-5-2" }
+    ]
+    let seen = models_of_turns(turns)
+    seen.push(Spoke { model: "claude-sonnet-5-6", file: "/x/.claude/projects/-data-scratch-th-reef/a.jsonl" })
+    let named = try refuse_expensive(seen, turns, threads)
+    let said = match named { .Err(f) => f.text(), .Ok(_) => "" }
+    for line in ["claude-opus-5-6 in the thread \"Paint the pier\" (th_pier)", "gpt-6.3-astra in the thread \"Count the stones\" (th_mole)", "claude-sonnet-5-6 in the thread \"Look at the reef\" (th_reef)"] {
+        if !said.contains(line) { fail Fault.Wrong("The check did not say: $line\nIt said: $said") }
+    }
+    // A turn that never began used nothing.
+    if said.contains("fable") || said.contains("haiku") { fail Fault.Wrong("The check complains about a model that did not answer or is approved: $said") }
 }
