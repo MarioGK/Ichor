@@ -46,7 +46,9 @@ pub fn Thread.is_archived(t: Thread) -> bool { t.stand.archived > 0 }
 
 /// Whether lists show it as a conversation of its own. Work for a task, checks and the hidden side of a room are shown elsewhere.
 pub fn World.is_listed(w: World, t: Thread) -> bool {
-    t.task.is_empty() && (t.folder.is_empty() || w.threads.has(t.folder)) && t.room.is_empty() && !t.is_archived() && !w.is_child(t.id) && !is_tidy(t)
+    // A thread in the shared checkout carries the project's id in place of a parent thread id.
+    let shared = t.folder == t.project && w.projects.has(t.project)
+    t.task.is_empty() && (t.folder.is_empty() || shared || w.threads.has(t.folder)) && t.room.is_empty() && !t.is_archived() && !w.is_child(t.id) && !is_tidy(t)
 }
 
 /// Why this cannot be done now, or empty.

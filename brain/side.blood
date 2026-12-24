@@ -275,7 +275,7 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     if v.by_project {
         let grouped = l.active.filter { x => match w.threads.find(x.0) { .Some(t) => !t.stand.group.is_empty(), .None => false } }
         w.side_groups(mut h, v, "active", grouped)
-        w.side_projects(mut h, v, l.active)
+        w.side_projects(mut h, v, l)
     } else {
         side_title(mut h, "project.list", "/p", "Projects")
         w.side_part(mut h, v, "active", "Active", "chat/blue", l.active, 0)
@@ -373,9 +373,14 @@ priv fn World.side_groups(w: World, mut h: http.HtmlBuf, v: SideView, part: str,
 
 // --- Projects ---
 
-priv fn World.side_projects(w: World, mut h: http.HtmlBuf, v: SideView, active: Vec<(str, u64)>) needs { std.sys.Clock } {
+priv fn World.side_projects(w: World, mut h: http.HtmlBuf, v: SideView, lists: SideLists) needs { std.sys.Clock } {
     let below: Map<str, Vec<Thread>> = Map.new()
-    for x in active {
+    // A pinned or working thread has its own row elsewhere but still counts towards the project status.
+    let states: Map<str, Status> = Map.new()
+    w.project_states(mut states, lists.active)
+    w.project_states(mut states, lists.pinned)
+    w.project_states(mut states, lists.working)
+    for x in lists.active {
         let .Some(t) = w.threads.rows.get_cloned(x.0) else { continue }
         if !t.stand.group.is_empty() && w.groups_on(v.workspace) { continue }
         let key = if w.projects.has(t.project) { t.project.clone() } else { "" }
@@ -392,7 +397,9 @@ priv fn World.side_projects(w: World, mut h: http.HtmlBuf, v: SideView, active: 
         let .Some(p) = w.projects.rows.get_cloned(id) else { continue }
         let mine = below.get_cloned(id) ?? []
         for member in ids { if member != id { mine.append_move(below.remove(member) ?? []) } }
-        w.side_folder(mut h, v, p, mine, ids)
+        let worst = Status { tone: .Idle, word: "" }
+        for member in ids { if states.get_view(member) is .Some(s) && urgency(s.tone) > urgency(worst.tone) { worst = s.clone() } }
+        w.side_folder(mut h, v, p, mine, ids, mut worst)
     }
     h.raw("</div><div data-entry=\"threads\">")
     side_title(mut h, "threads.list", "/t", "Threads")
@@ -426,7 +433,7 @@ pub fn World.project_order(w: World, v: SideView, below: Map<str, Vec<Thread>>) 
     list.map { x => x.0.clone() }
 }
 
-priv fn World.side_folder(w: World, mut h: http.HtmlBuf, v: SideView, p: Project, mine: Vec<Thread>, members: Vec<str>) needs { std.sys.Clock } {
+priv fn World.side_folder(w: World, mut h: http.HtmlBuf, v: SideView, p: Project, mine: Vec<Thread>, members: Vec<str>, mut worst: Status) needs { std.sys.Clock } {
     let folded = w.is_folded(v, p.id)
     kit.open(mut h, "div", [("class", "side-folder${if folded { " folded" } else { "" }}"), ("data-project", p.id.clone())])
     kit.open(mut h, "div", [("class", "side-line side-place"), ("data-menu", "/menu/p/${p.id}"), ("data-folder", p.id.clone())])
@@ -436,9 +443,7 @@ priv fn World.side_folder(w: World, mut h: http.HtmlBuf, v: SideView, p: Project
     kit.close(mut h, "button")
     kit.open(mut h, "a", [("class", "row"), ("href", "/p/${p.id}"), ("data-c", "side.project"), ("draggable", "false")])
     kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], p.name)
-    let worst = Status { tone: .Idle, word: "" }
     for t in mine {
-        project_status(mut worst, t)
         if folded && t.state == .Idle {
             let s = w.status_of(t)
             if urgency(s.tone) > urgency(worst.tone) { worst = move s }

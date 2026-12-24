@@ -136,6 +136,16 @@ priv fn World.project_row(w: World, mut h: http.HtmlBuf, p: Project) {
     kit.close(mut h, "a")
 }
 
+pub fn World.project_states(w: World, mut states: Map<str, Status>, list: Vec<(str, u64)>) {
+    for x in list {
+        let .Some(t) = w.threads.find(x.0) else { continue }
+        if t.project.is_empty() || t.state == .Idle { continue }
+        let state = states.remove(t.project) ?? Status { tone: .Idle, word: "" }
+        project_status(mut state, t)
+        states.insert(t.project.clone(), state)
+    }
+}
+
 /// A failure stays visible at project level even after the thread was read.
 pub fn project_status(mut state: Status, t: Thread) {
     let next = match t.state {
