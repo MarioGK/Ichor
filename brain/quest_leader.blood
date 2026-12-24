@@ -80,7 +80,7 @@ pub fn World.offer_quest(mut w: World, by: Caller, m: Mission, a: FinishMission)
     }
     if !m.offer.is_empty() { return .Ok("Already sent to the God.") }
     let _ = w.missions.edit(m.id, { mut x => x.offer = short(a.report.trim(), 3000); x.lesson = short(one_line(a.lesson.trim()), 200) })
-    w.note(m.id, m.whole, "handoff", m.leader, "The Leader sent the checked result to the God.")
+    w.note(m.id, m.whole, "handoff", m.leader, "The Leader sent the checked result to the God.\n${short(a.report.trim(), 3000)}")
     if w.missions.rows.get_cloned(m.id) is .Some(current) { w.ask_quest_review(current) }
     .Ok("Delivered for review. End your turn.")
 }

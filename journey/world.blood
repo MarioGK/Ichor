@@ -17,6 +17,7 @@ pub struct World {
     pub shell_id: str = SHELL_THREAD,
     /// Providers that can be used, with the exact model to use.
     pub models: Vec<(wire.Provider, str)> = [],
+    pub restrict_models: bool = false,
     pub saw_turn_lock: bool = false,
 
     priv key_file: str,
@@ -930,6 +931,13 @@ priv fn World.start_agent(w: World, role: str, token: str) -> Program needs { Dr
     ] { env.push(line.clone()) }
     env.append_cloned(w.claude_env)
     if role == "workers" { env.append_cloned(w.worker_env) }
+    if w.restrict_models {
+        let keys: Vec<str> = []
+        for (provider, model) in w.models {
+            if provider == .Claude || provider == .Codex || provider == .Antigravity { keys.push("${provider.name()}/$model") }
+        }
+        env.push("NOE_ALLOWED_MODELS=${std.text.join(keys, ",")}")
+    }
     // The home folder of an agent is empty here, so it would download its own.
     if chromium() is .Some(program) { env.push("NOE_BROWSER_PROGRAM=$program") }
     // `run.sh` puts the real programs there.
@@ -971,6 +979,7 @@ priv fn World.sign_in(mut w: World, bot_tools: bool, live_catalog: bool) needs {
     } }
     if std.sys.Env.var_non_empty("NOE_JOURNEY_GATEWAY_ONLY").is_some() { return }
     for (provider, name, model, from, to) in known {
+        if w.restrict_models && provider == .OpenCode { continue }
         if only_agy && provider != .Antigravity { continue }
         if provider == .Claude && !w.claude_env.is_empty() { continue }
         let text = std.sys.Fs.read_text(from) catch { _ => continue }

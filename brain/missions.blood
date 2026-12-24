@@ -349,8 +349,13 @@ pub fn World.tell_lead(mut w: World, mission: str, text: str) needs { Change } {
 }
 
 /// Whether everything that must be done before this task is done.
-priv fn is_ready(t: Task, all: Vec<Task>) -> bool {
-    for o in all { if t.after.contains(o.id) && o.state != .Done && o.state != .Dropped { return false } }
+priv fn World.dependencies_ready(mut w: World, t: Task) -> bool needs { Change } {
+    for id in t.after {
+        let .Some(prior) = w.tasks.rows.get_cloned(id) else { w.to_lead(t, "A prerequisite is missing. Update after."); return false }
+        if prior.mission != t.mission || prior.state == .Dropped { w.to_lead(t, "A prerequisite is no longer in the plan. Update after."); return false }
+        if prior.state != .Done { return false }
+        if !w.checked_task(prior) { w.to_lead(t, "Task ${prior.n} needs a fresh independent check."); return false }
+    }
     true
 }
 
@@ -361,7 +366,7 @@ priv fn World.start_ready(mut w: World, m: Mission) needs { Change } {
     let full = w.budget_used(m) >= 100
     for goes_on in [true, false] {
         for t in all {
-            if t.state != .Planned || !is_ready(t, all) || t.next.is_empty() == goes_on || w.is_busy(t.thread) || w.is_busy(t.check_thread) { continue }
+            if t.state != .Planned || t.next.is_empty() == goes_on || w.is_busy(t.thread) || w.is_busy(t.check_thread) || !w.dependencies_ready(t) { continue }
             if t.person {
                 w.needs_person(t, "This is yours to do.")
                 continue

@@ -15,7 +15,9 @@ pub fn quests_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let chat = try quest_conversation(mut b, w)
     b.end_feature(move chat)
     b.feature("The God reviews a delivery against the owner’s notes")
+    b.patience_ms = 300_000
     let review = try quest_review(mut b, w)
+    b.patience_ms = 180_000
     b.end_feature(move review)
     // Keep the policy-only repositories out of the scratch Quests' project lists.
     b.feature("Repository delivery rules")
@@ -262,6 +264,7 @@ priv fn quest_review(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("quest.open", .Page("/m/mi_"))?
     b.click_for("mission.timeline", .Page("/timeline"))?
     b.see("Delivery returned:", "#mission-time")?
+    b.wait_for("the first report omitted the measurement", "[...document.querySelectorAll('#mission-time .event.handoff p')].filter(e=>e.innerText.includes('The Leader sent the checked result')).at(-1)?.innerText.includes('DEPTH=37')===false")?
     b.wait_for("a second combined result is reviewed", "document.querySelectorAll('#mission-time .event.handoff').length>=4 && document.querySelector('#mission-time .event.review') && document.querySelector('#mission-head .report')?.innerText.includes('DEPTH=37')")?
     b.look("quest-returned")?
     b.proves("noe.quest.review")
@@ -336,9 +339,9 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
     queue_quiet(mut b)?
     b.fill("composer.text", "Exercise the relay limit: call ask_bot to Skipper with the question 'Reply YES' five times, sequentially, in this turn. Stop at the refusal.")?
     b.click_for("composer.send", .Sends("/say"))?
-    b.see("4 messages between bots", ".bot-line summary")?
+    b.see("4 messages between Gods", ".bot-line summary")?
     b.open(other)?
-    b.see("4 messages between bots", ".bot-line summary")?
+    b.see("4 messages between Gods", ".bot-line summary")?
     b.proves("noe.quest.loop")
     b.open(home)?
 }

@@ -1,6 +1,6 @@
 # id	state	name	what exactly happens
 noe.quest.chat	proven	Separate wishes	A God posts a Quest for each independent wish in ordinary chat and keeps the original message.
-noe.quest.review	open	Review the delivery	The God returns a Leader’s incomplete report and accepts a corrected delivery only after a new combined check.
+noe.quest.review	proven	Review the delivery	The God returns a Leader’s incomplete report and accepts a corrected delivery only after a new combined check.
 noe.quest.leader	proven	Lasting Leader	The Leader delivers the Judge’s verified result to the God and gains a level after delivery.
 noe.quest.questions	proven	Conversation	Questions and small talk create no quest.
 noe.quest.plan	proven	Plan approval	Large or ambiguous changes wait for the workspace owner's go after showing a plan. Ordinary tasks start immediately.

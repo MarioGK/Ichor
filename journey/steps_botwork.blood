@@ -149,7 +149,7 @@ priv fn botwork_peers(mut b: Browser, home: str) needs { Drive } fails { Fault }
     b.fill("composer.text", "Call the tool ask_bot for Miller five times, one call after the other, each time with the text \"Reply only with the word YES.\" Then reply only with the word ENOUGH and end your turn. When answers arrive, reply only with the word OK.")?
     b.press("Enter")?
     queue_later(mut b, "ENOUGH", "#turns .it .md")?
-    queue_step(mut b, "the last call is refused", "e.textContent.includes('4 messages between bots followed from the last message of a person')")?
+    queue_step(mut b, "the last call is refused", "e.textContent.includes('4 messages between Gods followed from the last message of a person')")?
     queue_quiet(mut b)?
     b.proves("old.bot.peer-send")
 }

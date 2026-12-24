@@ -30,6 +30,11 @@ pub struct ShowPage {
 pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock } {
     if is_tidy(by.thread) { return w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry()]) }
     if is_guide_thread(by.thread) { return w.allowed_tools(by, [GiveReviewGuide.entry()]) }
+    if !by.thread.room.is_empty() && w.is_room(by.thread.room) && is_at_home(by.thread) {
+        let room = w.room_tools(by)
+        if w.quest_request(by) is .Some(i) && i.author == .Person { room.push(StartMission.entry()) }
+        return w.allowed_tools(by, room)
+    }
     if w.mission_of(by.thread).is_some() {
         let quest = w.mission_tools(by)
         if by.thread.task.is_empty() && !w.quest_read_only(by.thread) { quest.push(AskUser.entry()) }
@@ -199,7 +204,11 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     if what == "tools" {
         let list = if w.at_board(by.thread) || is_tidy(by.thread) {
             if is_tidy(by.thread) { w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry()]) }
-            else { mcp_short_list(w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry(), PostQuest.entry(), SteerQuest.entry(), ReviewQuest.entry()])) }
+            else {
+                let board = [ReadBoard.entry(), EditBoard.entry(), PostQuest.entry(), SteerQuest.entry(), ReviewQuest.entry()]
+                if w.quest_request(by) is .Some(i) && i.author == .Bot && i.way == "bot-command" { board.push(StartMission.entry()) }
+                mcp_short_list(w.allowed_tools(by, board))
+            }
         } else if w.wants_few(by.thread.workspace) { few_tools() } else { mcp_short_list(w.tools_for(by)) }
         return http.Response.text(200, "[${std.text.join(list, ",")}]").with_content_type("application/json")
     }

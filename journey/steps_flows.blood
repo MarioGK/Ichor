@@ -743,8 +743,8 @@ priv fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/m")?
     b.fill("missions.goal", """
         Use plan_mission once now with outcome 'Two harbor checks and a signal' and three tasks in this exact order.
-        1. Title Port, who you (the human), done when the human confirms Port. No dependencies.
-        2. Title Starboard, who you (the human), done when the human confirms Starboard. No dependencies.
+        1. Title Port, who you (the human), no dependencies. Once the human confirms Port, save that exact answer in port.txt and verify with cat. Done when cat port.txt prints Confirmed Port.
+        2. Title Starboard, who you (the human), no dependencies. Once the human confirms Starboard, save that exact answer in starboard.txt and verify with cat. Done when cat starboard.txt prints Confirmed Starboard.
         3. Title Signal, model $model, after ["1","2"]. Give this worker exactly this detail: First call update_step state running summary Raising. Then call task_blocked question 'Raise flag?' options Yes and No and end your turn. After approval, use the shell to run echo RAISED > flag.txt and cat flag.txt, then call update_step state done with summary Flag raised and evidence the command and its output. The done_when is that flag.txt contains RAISED.
         End the turn after planning. Do not work on the tasks yourself.
         """)?
@@ -761,6 +761,21 @@ priv fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         if title == "Port" { b.see("after 1, 2", "#mission-list .planned")? }
     }
     wait_long(mut b,"the dependent task starts by itself after both checks", "document.querySelectorAll('#mission-list .done').length===2 && document.querySelector('#mission-list .running, #mission-list .needs-you')?.innerText.includes('Signal')")?
+    let predecessors: Vec<brain.Task> = []
+    let signal: Option<brain.Task> = .None
+    for raw in w.documents("tasks")? {
+        let t = std.json.decode<brain.Task>(raw) ?? continue
+        if !mission.contains("/m/${t.mission}") || t.mission.is_empty() { continue }
+        if t.title == "Signal" { signal = .Some(t.clone()) }
+        if t.title == "Port" || t.title == "Starboard" { predecessors.push(t.clone()) }
+    }
+    let .Some(last) = signal else { fail Fault.Wrong("Missing Signal task") }
+    if predecessors.len() != 2 || last.after.len() != 2 || last.started == 0 { fail Fault.Wrong("Signal did not start with two dependencies") }
+    for t in predecessors {
+        if !last.after.contains(t.id) || !t.verified || t.ended == 0 || last.started < t.ended || t.check_thread.is_empty() || t.check_thread == t.thread || t.revision_data.commit.is_empty() {
+            fail Fault.Wrong("Signal started without independent verification of ${t.title}")
+        }
+    }
     b.proves("noe.quest.dependencies")
     b.proves("old.mission.tool-plan")
     b.pick("mission.row","Signal",.Text("Raise flag?"))?

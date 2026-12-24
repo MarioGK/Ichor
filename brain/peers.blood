@@ -352,7 +352,7 @@ priv fn World.ask_bot(mut w: World, by: Caller, a: AskBot) -> Result<str, str> n
     if a.text.trim().is_empty() { return .Err("The message is empty.") }
     let left = w.peer_left(by.thread.id)
     if left == 0 {
-        let why = "${w.peer_chain} messages between bots followed from the last message of a person. Stopped until the owner replies."
+        let why = "${w.peer_chain} messages between Gods followed from the last message of a person. Stopped until the owner replies."
         w.peer_line(by.thread.bot, b.id, why)
         return .Err(why)
     }

@@ -106,6 +106,9 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     check_id(turn.id)?
     check_id(turn.thread)?
     if turn.provider is .Other { .. } { fail Refused { text: turn.provider.gone() } }
+    if std.sys.Env.var("NOE_ALLOWED_MODELS") is .Some(keys) && !keys.split(",").contains("${turn.provider.name()}/${turn.model}") {
+        return wire.End { result: .Failed, error: "This server does not allow ${turn.provider.name()}/${turn.model}." }
+    }
     // These become arguments of the provider.
     for word in [turn.model.clone(), turn.effort.clone(), turn.session.clone(), turn.fork.clone(), turn.mark.clone()] { if word.starts_with("-") { fail Refused { text: "$word is not a model, effort or conversation." } } }
     crew.turns.start(turn.id, me)
