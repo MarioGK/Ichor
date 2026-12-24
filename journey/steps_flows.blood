@@ -736,8 +736,8 @@ priv fn flow_tools(mut b: Browser,w: World) needs { Drive } fails { Fault } {
     b.proves("t3.schedules.no-bot-agents")
 }
 
-priv fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("A lead schedules independent steps, then starts the dependent worker after approval")?
+pub fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The Leader waits for independent checks of Port and Starboard before starting Signal")?
     let model = flow_model(mut b,w)?
     quest_model_only(mut b,w,model)?
     b.open("${w.origin}/m")?
@@ -775,9 +775,11 @@ priv fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         if !last.after.contains(t.id) || !t.verified || t.ended == 0 || last.started < t.ended || t.check_thread.is_empty() || t.check_thread == t.thread || t.revision_data.commit.is_empty() {
             fail Fault.Wrong("Signal started without independent verification of ${t.title}")
         }
+        b.say("${t.title} checked at ${t.ended}, commit ${t.revision_data.commit}; Signal started at ${last.started}.")
     }
     b.proves("noe.quest.dependencies")
     b.proves("old.mission.tool-plan")
+    b.step("Signal asks for approval and records its evidence")?
     b.pick("mission.row","Signal",.Text("Raise flag?"))?
     b.see("Raising", "#task-panel")?
     b.pick("task.option","Yes",.Sends("/answer/"))?

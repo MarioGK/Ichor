@@ -6,6 +6,9 @@ pub fn quests_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.enter(w)?
     b.end_feature(.Ok(()))
     b.patience_ms = 180_000
+    b.feature("Task dependencies")
+    let dependencies = try flow_mission(mut b, w)
+    b.end_feature(move dependencies)
     b.feature("Select the approved model for the isolated workspace")
     b.step("Restrict automatic model choices to the journey model")?
     let chosen = flow_model(mut b,w,true)?

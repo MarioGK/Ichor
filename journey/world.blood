@@ -974,8 +974,11 @@ priv fn World.sign_in(mut w: World, bot_tools: bool, live_catalog: bool) needs {
     let gateway: Option<str> = if only_agy { .None } else { std.sys.Env.var_non_empty("ANTHROPIC_BASE_URL") }
     let token = std.sys.Env.var_non_empty("ANTHROPIC_AUTH_TOKEN")
     if gateway is .Some(url) { if token is .Some(t) {
+        let check = std.sys.command("scripts/live-test-model.sh")
+        check.args = ["claude", "haiku"]
+        let allowed = std.sys.Process.run(check) catch { _ => fail Fault.Missing("No approved Claude gateway model.") }
         w.claude_env = ["ANTHROPIC_BASE_URL=$url", "ANTHROPIC_AUTH_TOKEN=$t", "DISABLE_AUTOUPDATER=1"]
-        w.models.push((.Claude, "haiku"))
+        w.models.push((.Claude, allowed.stdout.trim()))
     } }
     if std.sys.Env.var_non_empty("NOE_JOURNEY_GATEWAY_ONLY").is_some() { return }
     for (provider, name, model, from, to) in known {
