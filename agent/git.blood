@@ -42,7 +42,9 @@ pub fn git_raw(setup: Setup, folder: str, args: Vec<str>, index: str, limit: u64
     cmd.args = ["-c", "core.quotepath=off", "--literal-pathspecs"]
     for a in args { cmd.args.push(a.clone()) }
     cmd.cwd = folder.clone()
-    cmd.env = .Some(git_env(setup, index))
+    let env = git_env(setup, index)
+    artifact_git(setup, folder, args, mut env)?
+    cmd.env = .Some(move env)
     cmd.timeout_ns = limit
     std.sys.Process.run_status(cmd) catch {
         e => fail Refused { text: if e.kind is .TimedOut { "Git took longer than ${limit / 1_000_000_000} seconds." } else { "Git did not start: $e" } }

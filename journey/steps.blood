@@ -67,6 +67,7 @@ pub fn all_parts() -> Vec<str> {
         "git",
         "gitwork",
         "github",
+        "artifacts",
         "projectx",
         "look",
         "keys",
@@ -599,6 +600,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "github" => {
             b.feature("GitHub repositories")
             let done = try github_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "artifacts" => {
+            b.feature("Cloudflare Artifacts")
+            let done = try artifacts_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "projectx" => {

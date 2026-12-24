@@ -1,0 +1,9 @@
+.artifacts .card, .artifacts .form, .artifacts .field { min-width: 0; overflow-wrap: anywhere; }
+.artifacts .line, .artifacts .form-foot { flex-wrap: wrap; }
+.artifacts select, .artifacts .btn { max-width: 100%; }
+.artifacts .btn { height: auto; min-height: 34px; white-space: normal; overflow-wrap: anywhere; }
+.artifacts .link { display: inline-flex; align-items: center; min-height: 34px; justify-self: start; }
+@media (max-width: 640px) {
+  .artifacts .btn, .artifacts .link { min-height: 40px; }
+}
+.artifacts .artifact-repo { padding-block: .35rem; }

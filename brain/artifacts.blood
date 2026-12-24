@@ -1,0 +1,200 @@
+/// Artifacts belongs to a workspace. Only the owner can authorize a particular worker or bot repository.
+namespace brain
+
+pub const ARTIFACT_SERVICE: str = "cloudflare-artifacts"
+pub const ARTIFACT_PAGE: str = "/settings/artifacts"
+priv const ARTIFACT_KEY: str = "CLOUDFLARE_ARTIFACTS_TOKEN"
+
+pub fn World.artifact_secret(w: World, ws: str) -> Option<Secret> { w.secret_of(ARTIFACT_KEY, ARTIFACT_SERVICE, ws, ARTIFACT_SERVICE) }
+
+pub fn World.artifact_owner(w: World, q: Req) -> bool {
+    w.is_owner(q.user) && w.sessions.find(q.session) is .Some(s) && s.kind.is_empty() && s.only.is_empty()
+}
+
+/// Only decrypt for an API request. The value never joins the environment or redaction dictionaries sent to agents.
+priv fn artifact_open(s: Secret, key: str) -> Result<Artifacts, str> needs { std.sys.Process } {
+    if s.value.is_empty() { return .Err("Connect a Cloudflare account first.") }
+    let .Ok(token) = unseal(key, s.value) else { return .Err("Ichor could not open the Artifacts token. Check the vault in Settings.") }
+    .Ok(Artifacts { account: s.hint.clone(), token })
+}
+
+priv fn artifact_grant(s: Secret, id: str) -> str { "artifacts.${s.id}.$id" }
+
+pub fn World.artifact_remote(w: World, s: Secret, id: str) -> str { w.pref(.Workspace(s.workspace.clone()), artifact_grant(s, id)) }
+
+priv fn World.artifact_access(w: World, host: str, remote: str) -> Option<Secret> {
+    if wire.artifact_parts(remote).is_none() { return .None }
+    for p in w.projects.rows.values() {
+        if p.host != host || p.archived { continue }
+        if w.artifact_secret(p.workspace) is .Some(s) && w.artifact_remote(s, p.id) == remote { return .Some(s) }
+    }
+    for b in w.bots.rows.values() {
+        if b.host != host || b.archived { continue }
+        if w.artifact_secret(b.workspace) is .Some(s) && w.artifact_remote(s, b.id) == remote { return .Some(s) }
+    }
+    .None
+}
+
+@derive(std.Json)
+priv struct ArtifactAnswer { key: str = "", problem: str = "" }
+
+pub fn artifact_agent(world: std.sync.Shared<std.sync.Mutex<World>>, host: str, key: str, req: http.Request) -> http.Response needs { std.sys.Process, std.sys.Clock } {
+    let ask = req.json<wire.ArtifactAccess>() ?? return http.Response.status(400)
+    let secret: Option<Secret> = .None
+    world.with_mutex { mut w => secret = w.artifact_access(host, ask.remote) }
+    let out = ArtifactAnswer { problem: "This server has no access to that repository. Check Cloudflare Artifacts in Settings, Source control." }
+    if secret is .Some(s) {
+        let token = provide { HaltWhen(std.sync.Atomic.new<bool>(false)) } {
+            match artifact_open(s, key) { .Ok(a) => a.issue(ask), .Err(e) => Result<str, str>.Err(e.clone()) }
+        }
+        match token {
+            .Err(e) => out.problem = e.clone()
+            .Ok(value) => world.with_mutex { mut w =>
+                if w.artifact_access(host, ask.remote) is .Some(current) && current.id == s.id { out = ArtifactAnswer { key: value.clone() } }
+            }
+        }
+    }
+    http.Response.json(200, out).with_header("Cache-Control", "no-store")
+}
+
+pub fn artifact_cache(q: Req, s: Secret, space: str) -> str { "artifacts:${s.id}:${sha256(q.session)}:$space" }
+
+pub fn World.artifact_list(w: World, q: Req, s: Secret, space: str) -> ArtifactList {
+    let .Some(a) = w.seen.get_view(artifact_cache(q, s, space)) else { return ArtifactList {} }
+    std.json.decode<ArtifactList>(a.text) ?? ArtifactList {}
+}
+
+/// The web layer checks permissions and seals the submitted key before entry. No network call holds the world lock.
+pub fn artifacts_post(world: std.sync.Shared<std.sync.Mutex<World>>, q: Req, key: str) -> Reply needs { Change, std.sys.Process } {
+    let action = q.at(2)
+    let space = if action == "list" && !q.asked("space").is_empty() { q.asked("space") } else { q.field("space").trim() }
+    let before: Option<Secret> = .None
+    let allowed = false
+    world.with_mutex { mut w =>
+        allowed = w.artifact_owner(q)
+        if allowed { before = w.artifact_secret(q.workspace) }
+    }
+    if !allowed { return .Refused("Only the owner can manage Cloudflare Artifacts in a browser.") }
+    let s = before ?? Secret { id: "", workspace: q.workspace.clone() }
+    let fresh = ArtifactList {}
+    let created = ""
+    if action == "connect" || action == "check" || action == "list" || action == "create" {
+        let a = if action == "connect" {
+            if !s.id.is_empty() { return .Say("Remove the previous connection first.") }
+            let account = std.text.lower(q.field("account").trim())
+            if !wire.artifact_account(account) { return .Wrong { form: "artifacts", message: "Enter the 32 hexadecimal characters of the Cloudflare account ID." } }
+            if !value_problem(q).is_empty() || q.field("sealed").is_empty() { return .Wrong { form: "artifacts", message: "Check the API token and make sure the vault is ready." } }
+            Artifacts { account, token: q.field("value") }
+        } else { match artifact_open(s, key) { .Ok(v) => v.clone(), .Err(e) => return .Say(e.clone()) } }
+        if action == "create" {
+            let result = provide { HaltWhen(std.sync.Atomic.new<bool>(false)) } { a.create(space, q.field("name").trim()) }
+            match result { .Ok(url) => created = url.clone(), .Err(e) => return .Wrong { form: "artifacts-create", message: e.clone() } }
+        } else {
+            if action != "list" && !space.is_empty() { return .Missing }
+            let result = provide { HaltWhen(std.sync.Atomic.new<bool>(false)) } { a.list(space, q.field("cursor")) }
+            match result {
+                .Ok(v) => fresh = v.clone()
+                .Err(e) => return if action == "connect" { .Wrong { form: "artifacts", message: e.clone() } } else { .Say(e.clone()) }
+            }
+        }
+    }
+    let reply = Reply.Missing
+    world.with_mutex { mut w =>
+        if !w.artifact_owner(q) || w.refusal(q, true).is_some() { return }
+        let id = match w.artifact_secret(q.workspace) { .Some(v) => v.id.clone(), .None => "" }
+        if id != s.id { reply = .Say("The connection changed. Reload this page."); return }
+        let mark = w.audit_before(q)
+        reply = w.artifact_apply(q, s, space, fresh, created)
+        w.audit_after(q, mark, reply)
+    }
+    reply
+}
+
+priv fn World.artifact_apply(mut w: World, q: Req, original: Secret, space: str, fresh: ArtifactList, created: str) -> Reply needs { Change } {
+    let s = original.clone()
+    let action = q.at(2)
+    let ws = Whose.Workspace(q.workspace.clone())
+    if action == "connect" {
+        s = Secret { id: new_id("se"), workspace: q.workspace.clone(), name: ARTIFACT_KEY, service: ARTIFACT_SERVICE, bot: ARTIFACT_SERVICE, hint: std.text.lower(q.field("account").trim()), value: q.field("sealed"), at: now() }
+        w.secrets.put(s.clone())
+        w.values.insert(s.id.clone(), "")
+    }
+    if s.id.is_empty() { return .Missing }
+    let here = if space.is_empty() { ARTIFACT_PAGE.clone() } else { "$ARTIFACT_PAGE?space=${url_part(space)}" }
+    match action {
+        "remove" => {
+            if w.prefs.rows.get_cloned(ws.id()) is .Some(saved) {
+                for v in saved.values { if v.name.starts_with("artifacts.${s.id}.") { w.set_pref(ws, v.name, "") } }
+            }
+            for k in w.seen.keys() { if k.starts_with("artifacts:${s.id}:") { let _ = w.seen.remove(k) } }
+            w.secrets.drop(s.id)
+            let _ = w.values.remove(s.id)
+            .Go(ARTIFACT_PAGE)
+        }
+        "check" | "connect" | "list" | "create" => {
+            let page = fresh.clone()
+            if !created.is_empty() {
+                page = w.artifact_list(q, s, space)
+                if !page.remotes.contains(created) { page.remotes.push(created.clone()) }
+                let spaces = w.artifact_list(q, s, "")
+                if !spaces.names.contains(space) { spaces.names.push(space.clone()) }
+                w.seen.insert(artifact_cache(q, s, ""), Answer { text: std.json.encode(spaces), at: now() })
+            }
+            w.seen.insert(artifact_cache(q, s, space), Answer { text: std.json.encode(page), at: now() })
+            .Go(if action == "check" { "$here?checked=1" } else { here })
+        }
+        "clone" | "publish" | "bot" => {
+            let url = q.field("remote")
+            if !w.artifact_list(q, s, space).remotes.contains(url) { return .Say("Refresh the repository list first.") }
+            let .Some((id, ns, repo)) = wire.artifact_parts(url) else { return .Missing }
+            if id != s.hint || ns != space { return .Missing }
+            if action == "clone" {
+                let from = CloneFrom { https: url.clone(), name: repo.clone(), host: "$id.artifacts.cloudflare.net", repo: "$space/$repo" }
+                let state = CloneState { url: url.clone(), to: q.field("to").trim() }
+                match w.clone_project(q.workspace, q.field("host"), from, state) {
+                    .Err(e) => return .Say(e.clone())
+                    .Ok(project) => { w.set_pref(ws, artifact_grant(s, project), url); return .Go("/p/$project") }
+                }
+            }
+            if action == "publish" {
+                let .Some(p) = w.projects.rows.get_cloned(q.field("project")) else { return .Say("Choose a project to publish.") }
+                if p.workspace != q.workspace || p.archived || p.folder.is_empty() || !w.facts_of(p.id).remote.is_empty() { return .Say("Choose a local project without a remote.") }
+                if !w.online(p.host) { return .Say("Connect the project server first.") }
+                w.set_pref(ws, artifact_grant(s, p.id), url)
+                w.look(p.host, .Packs, .Agent(.Projects(.Send { folder: p.folder.clone(), remote: "origin", url })), "send-project:${p.id}")
+                return .Go("/p/${p.id}/settings")
+            }
+            let .Some(b) = w.god_of(q.workspace) else { return .Say("This workspace has no God yet.") }
+            if b.id != q.field("bot") || b.workspace != q.workspace || b.archived { return .Missing }
+            w.set_pref(ws, artifact_grant(s, b.id), url)
+            w.artifact_bot(b.id)
+            .Go(here)
+        }
+        "pull" | "push" | "retry" | "detach" => {
+            let id = q.at(3)
+            let remote = w.artifact_remote(s, id)
+            if remote.is_empty() { return .Missing }
+            if action == "detach" { w.set_pref(ws, artifact_grant(s, id), ""); return .Go(ARTIFACT_PAGE) }
+            if action == "retry" { w.artifact_bot(id); return .Go(ARTIFACT_PAGE) }
+            let .Some(p) = w.projects.rows.get_cloned(id) else { return .Missing }
+            if p.workspace != q.workspace || p.archived || p.folder.is_empty() { return .Missing }
+            w.artifact_work(p.host, .Packs, id, p.folder, remote, action == "pull")
+            .Go(ARTIFACT_PAGE)
+        }
+        _ => .Missing
+    }
+}
+
+priv fn World.artifact_work(mut w: World, host: str, place: wire.Place, id: str, folder: str, remote: str, pull: bool) needs { Change } {
+    let part = "artifact-sync:$id"
+    w.seen.insert(part.clone(), Answer { text: if pull { "Pulling…" } else { "Pushing…" }, at: now() })
+    w.look(host, place.clone(), .Artifacts { remote: remote.clone(), folder: folder.clone(), pull }, part)
+}
+
+pub fn World.artifact_bot(mut w: World, id: str) needs { Change } {
+    let .Some(b) = w.bots.rows.get_cloned(id) else { return }
+    let .Some(s) = w.artifact_secret(b.workspace) else { return }
+    let root = if b.fork_of.is_empty() { id.clone() } else { b.fork_of.clone() }
+    let remote = w.artifact_remote(s, root)
+    if !remote.is_empty() && !b.archived { w.artifact_work(b.host, home_place(b), root, "", remote, false) }
+}

@@ -7,7 +7,12 @@ pub fn World.forge_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.button(mut h, "forges.add", "Sign in", "plus", .Plain, .Show("forge-add"))
     kit.end(mut h)
     settings_frame(mut h, "Source control")
-    kit.say(mut h, "muted", "This workspace uses GitHub to clone and publish projects. Work servers use the selected account for Git over HTTPS.")
+    if w.artifact_owner(q) {
+        kit.card(mut h, "Cloudflare Artifacts", if w.artifact_secret(q.workspace).is_some() { "Connected. Browse repositories, clone, publish or sync the God’s files." } else { "Connect an account to store repositories for this workspace." })
+        kit.button(mut h, "artifacts.open", "Open Cloudflare Artifacts", "fork", .Plain, .Go(ARTIFACT_PAGE))
+        kit.end(mut h)
+    }
+    kit.say(mut h, "muted", "For GitHub repositories, work servers use the selected account for Git over HTTPS.")
     forge_said(mut h)
     h.safe(w.draw_forges(q.workspace))
     let device = "forge-device:${q.workspace}:${sha256(q.session)}"

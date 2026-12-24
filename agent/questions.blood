@@ -34,6 +34,14 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     }
     if what is .Models { keys, sign_in } && place is .Login { provider, .. } { return std.json.encode(account_models(setup, provider, keys, sign_in)?) }
     if what is .Agent(.Projects(work)) { return project_work(setup, place, work)? }
+    if what is .Artifacts { remote, folder, pull } {
+        if place is .Bot { .. } {
+            let f = folder_of(setup, place)?
+            return artifact_sync(setup, f.path, f.lock, remote, pull, true)?
+        }
+        let path = registered_folder(setup, folder)?
+        return artifact_sync(setup, path, "folder-${url_key(path)}", remote, pull, false)?
+    }
     if what is .Copy { from, committed } {
         defer finish_copy(setup, place)
         copy_folder(setup, place, from, committed)?

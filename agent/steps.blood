@@ -178,7 +178,9 @@ priv fn without_colors(text: str) -> str {
 pub fn git_live(setup: Setup, folder: str, args: Vec<str>, seconds: u64 = 900) -> str needs { std.sys.Process, std.sys.Clock, Steps } fails { Refused } {
     let all: Vec<str> = ["-c", "core.quotepath=off"]
     all.append_cloned(args)
-    let ran = run_live("git", all, git_env(setup, ""), folder, seconds)?
+    let env = git_env(setup, "")
+    artifact_git(setup, folder, args, mut env)?
+    let ran = run_live("git", all, move env, folder, seconds)?
     if ran.exit == 0 { return ran.output }
     fail Refused { text: if ran.output.is_empty() { "Git stopped without a reason." } else { clip(ran.output, 4000) } }
 }

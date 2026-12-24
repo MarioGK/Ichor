@@ -66,6 +66,21 @@ ichor.self.tidy	open	Automatic tidy-up	A real tidy-up changes memory without app
 ichor.self.correction	open	Learn a correction	An owner correction produces an instruction and the owner can undo it in chat.
 ichor.self.repetition	open	Learn a skill	Three similar tasks yield a skill after a real trial on a completed case.
 ichor.self.reject	open	Reject a bad skill	A failed trial on a real past case prevents installation.
+ichor.artifacts.setup	proven	Prepare an Artifacts connection	Source control links to Cloudflare token creation, explains the exact permissions, rejects malformed account IDs and clears the token without saving it.
+ichor.artifacts.connect	open	Connect Cloudflare Artifacts	Verify access before saving the encrypted token in the workspace vault. Keep it out of the page, agent logs and stored plaintext.
+ichor.artifacts.check	open	Check the connection	Ask Cloudflare for namespaces again using the saved key and show the result.
+ichor.artifacts.namespaces	open	Browse namespaces	List Cloudflare namespaces and open one by name.
+ichor.artifacts.create	open	Create an Artifacts repository	Create a repository with a main branch in the selected namespace and verify it at Cloudflare.
+ichor.artifacts.repositories	open	Browse repositories	Read the remote list again and offer its repositories by name.
+ichor.artifacts.publish	open	Publish a project	A worker adds origin and pushes a local project to the selected repository without forcing.
+ichor.artifacts.clone	open	Clone on a worker	Download the published files using a repository token without persisting credentials in the remote.
+ichor.artifacts.project	open	Create a project from Artifacts	Register the clone and open the new project in Ichor.
+ichor.artifacts.push	open	Push to Artifacts	Push a new commit and verify the changed file in Cloudflare.
+ichor.artifacts.pull	open	Pull from Artifacts	Fast-forward the other worker folder and verify the changed file.
+ichor.artifacts.renew	open	Renew Git access automatically	Issue fresh five-minute read and write tokens for successive worker operations.
+ichor.artifacts.bot	open	Store a bot repository	Select a bot and push its committed files and subsequent changes to the chosen repository.
+ichor.artifacts.detach	open	Stop syncing a bot	Remove the bot's repository choice without deleting its remote files.
+ichor.artifacts.remove	open	Disconnect Cloudflare Artifacts	Delete the vault entry and remove the workspace's access to repository tokens while keeping remote repositories.
 old.access.accept-invite	proven	Accept an invitation	/auth/invite takes the token, a handle and a new password, creates the account and opens a session.
 old.access.bootstrap-link	proven	One-time sign-in link	The host prints a link with a code behind #c=. Opening it once signs the owner in on this browser. Used or old codes show a message.
 old.access.change-role	proven	Change the role of a member	Owner sets another role (HTTP only, no page).

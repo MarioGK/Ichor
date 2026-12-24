@@ -1,0 +1,76 @@
+/// Cloudflare Artifacts REST control plane. No Git or filesystem operations run here.
+namespace brain
+
+pub struct Artifacts { pub account: str = "", pub token: str = "" }
+
+/// Allow-list metadata. In particular, creating a repository also returns a token which we never retain.
+@derive(std.Json)
+pub struct ArtifactList { pub names: Vec<str> = [], pub remotes: Vec<str> = [], pub cursor: str = "" }
+
+priv fn Artifacts.call(a: Artifacts, path: str, body: str = "") -> Result<std.json.Value, str> needs { Outside } {
+    if !wire.artifact_account(a.account) { return .Err("Enter the 32 hexadecimal characters of the Cloudflare account ID.") }
+    if a.token.is_empty() || a.token.contains("\r") || a.token.contains("\n") || a.token.contains(" ") { return .Err("Paste just the API token, without a Bearer prefix.") }
+    let r = curl(CurlAsk {
+        url: "https://api.cloudflare.com/client/v4/accounts/${a.account}/artifacts/namespaces$path",
+        headers: [("Authorization", "Bearer ${a.token}"), ("Content-Type", "application/json")],
+        post: !body.is_empty(), body: body.clone(), most: 2_000_000,
+    })?
+    let v = std.json.Value.parse(r.body) ?? .Null
+    if r.status >= 200 && r.status < 300 && jflag(v, "success") { return .Ok(v) }
+    let reason = match r.status {
+        401 | 403 => "Check the account ID, token expiration and Account → Artifacts → Edit permission."
+        404 => "Check the account ID, namespace and repository."
+        409 => "That name is already in use. Refresh the list and choose another name."
+        429 => "Cloudflare is limiting requests. Try again later."
+        400 | 422 => "Check the account ID, name and token."
+        _ => "Cloudflare did not return a valid answer. Try again later."
+    }
+    .Err("Cloudflare Artifacts (HTTP ${r.status}). $reason")
+}
+
+pub fn Artifacts.list(a: Artifacts, space: str, cursor: str = "") -> Result<ArtifactList, str> needs { Outside } {
+    if !space.is_empty() && !wire.artifact_name(space) { return .Err(ARTIFACT_NAME_HELP) }
+    let path = if space.is_empty() { "" } else { "/$space/repos" }
+    path.push("?limit=50")
+    if !cursor.is_empty() { path.push("&cursor=${url_part(cursor)}") }
+    let v = a.call(path)?
+    let rows = jpart(v, "result")
+    if !rows.is_array() { return .Err("Cloudflare did not return a list.") }
+    let out = ArtifactList { cursor: jtext(jpart(v, "result_info"), "cursor") }
+    for i in 0..rows.len() {
+        let .Some(r) = rows.at_view(i) else { continue }
+        if space.is_empty() {
+            let name = r.as_str() ?? jtext(r, "namespace")
+            if name.is_empty() { name = jtext(r, "name") }
+            if !wire.artifact_name(name) { return .Err("Cloudflare returned an unreadable namespace.") }
+            out.names.push(name)
+        } else { out.remotes.push(a.remote(r, space, jtext(r, "name"))?) }
+    }
+    .Ok(out)
+}
+
+pub const ARTIFACT_NAME_HELP: str = "Start with a letter or digit. Use only letters, digits, dots, underscores and dashes."
+
+priv fn Artifacts.remote(a: Artifacts, r: std.json.Value, space: str, name: str) -> Result<str, str> {
+    let url = jtext(r, "remote")
+    if wire.artifact_parts(url) is .Some((id, ns, repo)) && id == a.account && ns == space && repo == name { return .Ok(url) }
+    .Err("Cloudflare returned an unexpected Git address. No credentials were sent to it.")
+}
+
+pub fn Artifacts.create(a: Artifacts, space: str, name: str) -> Result<str, str> needs { Outside } {
+    if !wire.artifact_name(space) || !wire.artifact_name(name) { return .Err(ARTIFACT_NAME_HELP) }
+    let v = a.call("/$space/repos", "{\"name\":${std.json.encode(name)},\"default_branch\":\"main\"}")?
+    a.remote(jpart(v, "result"), space, name)
+}
+
+/// A separate five-minute token for each Git invocation, including retries after a long pause.
+pub fn Artifacts.issue(a: Artifacts, ask: wire.ArtifactAccess) -> Result<str, str> needs { Outside } {
+    let .Some((id, ns, repo)) = wire.artifact_parts(ask.remote) else { return .Err("Invalid Artifacts remote.") }
+    if id != a.account { return .Err("The account has changed.") }
+    let scope = if ask.write { "write" } else { "read" }
+    let v = a.call("/$ns/tokens", "{\"repo\":\"$repo\",\"scope\":\"$scope\",\"ttl\":300}")?
+    let result = jpart(v, "result")
+    let key = jtext(result, "plaintext")
+    if key.is_empty() || key.contains("\r") || key.contains("\n") || jtext(result, "scope") != scope { return .Err("Cloudflare did not return the requested repository token.") }
+    .Ok(key)
+}

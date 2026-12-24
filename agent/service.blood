@@ -13,7 +13,7 @@ priv fn curl_value(text: str) -> str fails { Refused } {
 }
 
 /// One request. It follows no redirect, which could carry the key to somebody else.
-priv fn service_call(kind: str, url: str, key: str, body: str, seconds: u64) -> std.json.Value needs { std.sys.Process } fails { Refused } {
+pub fn service_call(kind: str, url: str, key: str, body: str, seconds: u64) -> std.json.Value needs { std.sys.Process } fails { Refused } {
     if !url.starts_with("https://") && !url.starts_with("http://") { fail Refused { text: "The address has to start with https:// or http://." } }
     let lines = "globoff\nurl = ${curl_value(url)?}\n"
     if kind == "claude-plan" { lines.push("header = \"anthropic-beta: oauth-2025-04-20\"\n") }

@@ -38,6 +38,7 @@ pub fn in_settings(q: Req) -> bool {
 }
 
 pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if q.at(1) == "artifacts" && w.artifact_owner(q) { return .Some(w.artifacts_page(q)) }
     if q.at(1) == "preferences" { return .Some(w.ops_preferences(q)) }
     if q.at(1) == "storage" { return .Some(w.storage_page(q)) }
     if q.at(1) == "service" { return w.ops_service_page(q.at(2)) }

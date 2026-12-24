@@ -568,6 +568,7 @@ priv fn carry_out(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config,
         seal_connections(config.age_key, mut q.sent)
     }
     if q.at(0) == "keys" { return answer(keys_call(world, config.age_key, q), way) }
+    if q.at(0) == "settings" && q.at(1) == "artifacts" { return answer(artifacts_post(world, q, config.age_key), way) }
     if q.path == ["settings", "secrets", "key", "change"] { return answer(change_key(world, config, q), way) }
     if q.at(0) == "settings" && q.at(1) == "devices" && q.at(2) == "tailscale" && among(["on", "off"], q.at(3)) { return answer(tailscale_action(world, config, q), way) }
     if q.at(0) == "settings" && q.at(1) == "devices" && q.at(2) == "password" { return answer(change_password(world, q), way) }
@@ -739,6 +740,7 @@ priv fn agent_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config
     let host = ""
     world.with_mutex { mut w => host = w.host_of(token) ?? "" }
     if host.is_empty() { return .Reply(http.Response.status(401)) }
+    if what == "artifacts" && meta.route_id == POST { return .Reply(artifact_agent(world, host, config.age_key, req)) }
     if what == "orders" && meta.route_id == GET {
         lives.with { mut l => l.insert(meta.conn_id.raw(), Live { conn: meta.conn_id, topics: ["orders:$host"], host: host.clone() }) }
         world.with_mutex { mut w =>
