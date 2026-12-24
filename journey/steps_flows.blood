@@ -116,6 +116,11 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open(list)?
     b.see("Enable workflows")?
     b.click_for("flows.enable", .Text("New file"))?
+    has_value(mut b, "flows.keep", "500")?
+    b.fill("flows.keep", "501")?
+    b.click_for("flows.retention", .Text("Choose 0 to 500 skipped runs."))?
+    b.fill("flows.keep", "1")?
+    b.click_for("flows.retention", .Text("Keeping 1 skipped runs per workflow."))?
     b.click_for("flows.skill", .Text("Installed noe-workflows."))?
     b.click_for("flows.new", .Page("/settings/flows/edit/new"))?
     b.fill("flows.file", "harbor.ts")?

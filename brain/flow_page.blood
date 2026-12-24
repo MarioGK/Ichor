@@ -63,6 +63,10 @@ pub fn World.flow_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock }
             on.push("flows:${q.workspace}")
             kit.input(mut h, "flows", kit.Field { name: "filter", label: "Filter runs by state, title, tag or subject", value: "" })
             h.safe(w.flow_list_html(q.workspace))
+            flow_form(mut h, "/settings/flows/retention")
+            kit.input(mut h, "flows", kit.Field { name: "keep", label: "Skipped runs kept per workflow (0 to 500)", value: w.pref_or(.Workspace(q.workspace.clone()), "flows.skipped", "500"), kind: "number" })
+            kit.button(mut h, "flows.retention", "Save limit", "", .Plain, .Submit)
+            kit.close(mut h, "form")
             flow_form(mut h, "/settings/flows/store")
             kit.input(mut h, "flows", kit.Field { name: "key", label: "Store key", value: "", required: true })
             kit.input(mut h, "flows", kit.Field { name: "value", label: "JSON value", value: "", hint: "An empty field removes the key." })
@@ -112,7 +116,9 @@ pub fn World.flow_list_html(w: World, workspace: str) -> http.SafeHtml {
         let done = r.steps.count({ x => x.state == "done" })
         let current = ""
         for s in r.steps { if s.state != "done" { current = s.name.clone() } }
-        kit.elem(mut h, "a", [("class", "link wraps flow-row"), ("href", "/settings/flows/run/$id"), ("data-c", "flows.open")], "${r.title} v${r.version} · ${r.state} · $done/${r.steps.len()} $current ${std.text.join(r.tags, ", ")} ${r.subject}")
+        let attrs: Vec<(str, str)> = [("class", "link wraps flow-row"), ("href", "/settings/flows/run/$id"), ("data-c", "flows.open")]
+        if r.state == "skipped" { attrs.push(("hidden", "")); attrs.push(("data-skipped", "")) }
+        kit.elem(mut h, "a", attrs, "${r.title} v${r.version} · ${r.state} · $done/${r.steps.len()} $current ${std.text.join(r.tags, ", ")} ${r.subject}")
     }
     kit.elem(mut h, "h3", [], "Shared store")
     for p in w.flow_store(workspace).values { kit.elem(mut h, "code", [("class", "wraps")], "${p.name}: ${p.value}") }
@@ -212,6 +218,14 @@ pub fn World.flow_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     if !enabled { return .Say("Enable workflows first.") }
     if action == "skill" { return w.flow_skill(ws) }
+    if action == "retention" {
+        let keep = std.num.parse_u64(q.field("keep")) ?? 501
+        if keep > 500 { return .Say("Choose 0 to 500 skipped runs.") }
+        w.set_pref(.Workspace(ws.clone()), "flows.skipped", "$keep")
+        for f in w.flows.rows.values() { if f.workspace == ws { w.trim_skipped(ws, f.id) } }
+        w.touch("flows:$ws")
+        return .Say("Keeping $keep skipped runs per workflow.")
+    }
     if action == "signal" {
         let value = q.field("signal")
         if (try std.json.Value.parse(value)).is_err() { return .Say("Write JSON for the signal.") }

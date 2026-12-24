@@ -43,7 +43,7 @@ pub struct FlowSignal { pub id: str, pub workspace: str = "", pub run: str = "",
 priv struct FlowCall {
     name: str = "", version: u64 = 0, limit: u64 = 0, pool: str = "", places: u64 = 0, cleanup: bool = false,
     schedule: str = "", trigger: str = "", error: str = "", calls: Vec<FlowStep> = [],
-    title: str = "", subject: str = "", tags: Vec<str> = [], result: str = "", stopped: str = "", cleaned: bool = false,
+    title: str = "", subject: str = "", tags: Vec<str> = [], result: str = "", stopped: str = "", skipped: str = "", cleaned: bool = false,
 }
 
 @derive(std.Json)
@@ -90,9 +90,21 @@ pub fn World.flow_start(mut w: World, f: Flow, payload: str, parent: str, subjec
 }
 
 pub fn World.save_flow_run(mut w: World, move r: FlowRun) needs { store.Db } {
+    let prune = r.state == "skipped" && r.parent.is_empty()
+    let flow = r.flow.clone()
+    let ws = r.workspace.clone()
     w.touch("flows:${r.workspace}")
     w.touch("flow-run:${r.id}")
     w.flow_runs.put(move r)
+    if prune { w.trim_skipped(ws, flow) }
+}
+
+pub fn World.trim_skipped(mut w: World, workspace: str, flow: str) needs { store.Db } {
+    let keep = std.num.parse_u64(w.pref(.Workspace(workspace.clone()), "flows.skipped")) ?? 500
+    let ids: Vec<str> = []
+    w.flow_runs.rows.for_each({ id, r => if r.workspace == workspace && r.flow == flow && r.state == "skipped" && r.parent.is_empty() { ids.push(id.clone()) } })
+    ids.sort()
+    if ids.len() > keep { for i in 0..ids.len() - keep { w.flow_runs.drop(ids[i]) } }
 }
 
 pub fn World.flow_finish(mut w: World, mut r: FlowRun, state: str, why: str) needs { Change } {
@@ -232,6 +244,8 @@ pub fn World.flow_answer(mut w: World, part: str, answer: Answer) needs { Change
     } else if reply.cleaned && !r.ending.is_empty() {
         r.state = r.ending.clone()
         r.ended = now()
+    } else if !reply.skipped.is_empty() {
+        w.flow_finish(mut r, "skipped", reply.skipped)
     } else if !reply.stopped.is_empty() {
         w.flow_finish(mut r, "stopped", reply.stopped)
     } else if !reply.calls.is_empty() {

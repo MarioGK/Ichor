@@ -6,7 +6,7 @@
   function updateInbox() {
     const bar = document.querySelector('.flow-inbox')
     const filter = document.querySelector('[data-c="flows.filter"]')?.value.toLowerCase() || ''
-    for (const row of document.querySelectorAll('.flow-row')) row.hidden = !row.textContent.toLowerCase().includes(filter)
+    for (const row of document.querySelectorAll('.flow-row')) row.hidden = (!filter && row.hasAttribute('data-skipped')) || !row.textContent.toLowerCase().includes(filter)
     if (!bar) return
     const value = key => bar.querySelector(`[name=${key}]`).value.toLowerCase()
     const cards = [...document.querySelectorAll('#asklist .flow-question')]

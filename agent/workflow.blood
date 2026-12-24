@@ -69,6 +69,7 @@ priv const FLOW_DRIVER: str = """
         const issue=(key,action,options)=>call('issue',key,{...options,action}), pull=(key,action,options)=>call('pull',key,{...options,action});
         const store={transaction,get:(key,k)=>transaction(key,db=>db[k]),set:(key,k,v)=>transaction(key,db=>db[k]=v),update:(key,k,fn)=>transaction(key,db=>db[k]=fn(db[k]))};
         const stop=reason=>{final.stopped=String(reason);return forever()};
+        const skip=reason=>{final.skipped=String(reason||'Skipped');return forever()};
         const progress=(title,tags=[],subject='')=>Object.assign(final,{title,tags,subject});
       `,context,{timeout:1000});
       new vm.Script(source,{filename:'workflow.ts'}).runInContext(context,{timeout:1000});
