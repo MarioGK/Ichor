@@ -89,7 +89,34 @@ pub fn px_commands(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.see("${w.folder}/code/float", "#project-facts .repo-row")?
     b.see("Netting", ".bar")?
     let _ = px_sh(w, "grep -qx safe code/net/net.txt")?
+    b.step("Manage projects with the coordinator stopped, then start Noe with a folder")?
+    let _ = px_sh(w, "mkdir -p code/anchor code/launch")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    let result_offline = try px_stopped(w)
+    if result_offline is .Err(f) { w.start_brain()?; fail f.clone() }
+    let path = "${w.folder}/code/launch"
+    w.start_brain("", path)?
+    b.open("${w.origin}/p")?
+    b.see("launch", "project.open")?
+    b.gone("Anchorage", "project.open")?
+    b.open("${w.origin}/settings/projects")?
+    b.see("Anchorage", ".project-line")?
     b.proves("t3.projects.cli-manage")
+    let opened = px_command(w, ["app", path.clone()])?
+    b.open(opened)?
+    b.see("launch", ".bar")?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.see(path, "#project-location")?
+    b.proves("t3.projects.open-from-cli")
+}
+
+priv fn px_stopped(w: World) needs { Drive } fails { Fault } {
+    let path = "${w.folder}/code/anchor"
+    let url = w.project_offline(["project", "add", path.clone(), "--track", "${w.folder}/code/float"])?
+    if !url.starts_with("${w.origin}/p/pr_") { fail Fault.Wrong("Offline add gave no project link") }
+    if w.project_offline(["project", "rename", path.clone(), "Anchorage"])? != url { fail Fault.Wrong("Offline rename changed the project ID") }
+    if w.project_offline(["project", "remove", path.clone()])? != url { fail Fault.Wrong("Offline remove changed the project ID") }
 }
 
 priv fn px_offline(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {

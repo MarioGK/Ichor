@@ -311,8 +311,9 @@ priv fn stage(args: Vec<str>) -> str needs { Drive } fails { Fault } {
 /// Whether the programs run on the real machines and not here.
 priv fn on_stage() -> bool needs { std.sys.Env } { std.sys.Env.var_non_empty("NOE_STAGE").is_some() }
 
-pub fn World.start_brain(mut w: World, release: str = "") needs { Drive } fails { Fault } {
+pub fn World.start_brain(mut w: World, release: str = "", project: str = "") needs { Drive } fails { Fault } {
     if on_stage() {
+        if !project.is_empty() { fail Fault.Missing("Starting a local project needs the isolated journey installation.") }
         if w.origin.is_empty() { 
             let said = stage(["brain", w.database.clone()])?
             w.origin = said.split("\n")[said.split("\n").len() - 1].clone()
@@ -355,10 +356,29 @@ pub fn World.start_brain(mut w: World, release: str = "") needs { Drive } fails 
         env.push("NOE_WEB=$path/web")
         "$path/noe-brain"
     }
-    let brain = Program.start("The brain", executable, [], move env, w.folder, "${w.folder}/brain.log")?
+    let args: Vec<str> = []
+    if !project.is_empty() {
+        env.push("NOE_TOKEN_FILE=${w.folder}/project.token")
+        args.push(project.clone())
+    }
+    let brain = Program.start("The brain", executable, args, move env, w.folder, "${w.folder}/brain.log")?
     let ready = try brain.wait_for_port(port.to_u16(), READY_MS)
     stop(std.mem.replace(mut w.brain, .Some(move brain)))
     if ready is .Err(f) { fail Fault.Wrong(f.text()) }
+}
+
+/// The same installation as start_brain, with its service stopped and the project token supplied by the journey.
+pub fn World.project_offline(w: World, args: Vec<str>) -> str needs { Drive } fails { Fault } {
+    if on_stage() || w.brain.is_some() { fail Fault.Missing("Offline commands need a stopped local journey installation.") }
+    let cmd = std.sys.command(here("out/journey/bin/noe-brain")?)
+    cmd.args = args.clone()
+    cmd.cwd = w.folder.clone()
+    let env = w.env("brain")?
+    env.append_move(["NOE_PORT=${w.origin[17..]}", "NOE_ORIGIN=${w.origin}", "NOE_DATA=${w.folder}/brain/data", "NOE_WEB=${here("web")?}", "NOE_TOKEN_FILE=${w.folder}/project.token", "NOE_TERRASCALE_URL=${w.api}", "NOE_TERRASCALE_KEY_FILE=${w.key_file}", "NOE_DATABASE=${w.database}"])
+    cmd.env = .Some(move env)
+    let out = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("Could not start the project command") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("The offline project command failed: ${out.stderr}") }
+    out.stdout.trim()
 }
 
 /// Starts the accounts as beta does, with the same script: one CLIProxyAPI for each workspace. They begin empty, and

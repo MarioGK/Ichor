@@ -749,7 +749,7 @@ priv fn topic_right(kind: str) -> str {
         "flows" | "flow-run" => "diagnostics.read"
         "mine" | "devices" | "look" | "keys" | "keylist" => OWN
         "browse" => "settings.write"
-        "project" | "clone" => "threads.read"
+        "project" | "clone" | "new-suite" => "threads.read"
         "sessions" | "apps" => "access.read"
         "chat-import" | "reports" => "servers.manage"
         "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "connectionlist" | "skilllist" | "connection" | "skill" | "simulators" => "diagnostics.read"

@@ -5,9 +5,11 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         if (std.os.args().get_cloned(0) ?? "") == "trace" { return ops_summary(setting("NOE_DATA", "data"), std.os.args()) }
         let command = std.os.args().get_cloned(0) ?? ""
+        let launch = ProjectLaunch {}
         if command == "project" || command == "app" || command.starts_with("/") {
             let tok = secret_file("NOE_TOKEN_FILE")
-            return project_cli(std.os.args(), setting("NOE_ORIGIN", "http://127.0.0.1:8081"), if tok.is_empty() { setting("NOE_TOKEN", "") } else { tok })
+            let code = project_cli(std.os.args(), setting("NOE_ORIGIN", "http://127.0.0.1:8081"), if tok.is_empty() { setting("NOE_TOKEN", "") } else { tok }, mut launch)
+            if launch.body.is_empty() { return code }
         }
         match std.os.args().get_cloned(0) ?? "" {
             "doctor" | "backup" | "restore" | "drill" => return ops_cli(std.os.args(), setting("NOE_ORIGIN", ""), secret_file("NOE_TOKEN_FILE"))
@@ -18,7 +20,7 @@ pub fn main() -> u8 {
             _ => ()
         }
         if (std.os.args().get_cloned(0) ?? "") == "link" { return print_start_link(setting("NOE_DATA", "data"), setting("NOE_ORIGIN", "http://127.0.0.1:8081"), setting("NOE_OWNER", "").trim()) }
-        try { run()? } catch {
+        try { run(launch)? } catch {
             store.DbError { status, message } => {
                 std.sys.Stdio.eprintln("TerraScale: $status $message")
                 return 1
@@ -32,7 +34,6 @@ pub fn main() -> u8 {
                 return 1
             }
         }
-        0
     }
 }
 
@@ -62,7 +63,7 @@ priv fn serve_outside(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
     if i < 12 { serve_connections(world, config, stop) } else if i < 18 { serve_forges(world, config, stop) } else if i < 22 { serve_issues(world, stop) } else if i == 22 { provide { HaltWhen(stop) } { check_ways(world, config, stop) } } else { serve_hooks_out(world, config, stop) }
 }
 
-priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.tasks.Tasks, http.Client, http.HostLookup } fails { store.DbError, std.sys.IoError, http.RouteConflict } {
+priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.tasks.Tasks, http.Client, http.HostLookup } fails { store.DbError, std.sys.IoError, http.RouteConflict } {
     let oauth = std.json.decode<OAuthFile>(secret_file("NOE_OAUTH_FILE")) ?? OAuthFile {}
     let config = Config {
         port: (std.num.parse_u64(setting("NOE_PORT", "8081")) ?? 8081).to_u16(),
@@ -98,7 +99,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
     }
     if db.database.starts_with("restore_") {
         std.sys.Stdio.eprintln("A restored database is quarantined. No server can run against it.")
-        return
+        return 1
     }
     provide { store.TerraScale(db), http.SseHub.Memory(http.SseHubConfig { max_pending_per_conn: 4096 }) } {
         let names: Vec<str> = []
@@ -106,6 +107,13 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         store.Db.open(names)?
         let loaded = World.load()?
         if !loaded.load_account_policy(config.data) { fail store.DbError { status: 0, message: "Managed policy refused startup." } }
+        let project_link = ""
+        if !launch.body.is_empty() {
+            let result = loaded.local_project(launch)
+            while store.Db.send()? > 0 {}
+            project_link = match result { .Ok(raw) => raw.clone(), .Err(why) => { std.sys.Stdio.eprintln(why); return 1 } }
+            if !launch.serve { return launch.show(config.origin, project_link) }
+        }
         loaded.version = config.version.clone()
         loaded.track = ops_track(config)
         loaded.peer_chain = (try std.num.parse_u64(setting("NOE_BOT_MESSAGES", ""))).ok() ?? PEER_CHAIN
@@ -173,6 +181,8 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         defer signals.close() ?? ()
         std.sys.Stdio.eprintln("noe-brain ${config.version} listens on ${config.port}")
         scope {
+            let opener = fork { if !project_link.is_empty() { let _ = launch.show(config.origin, project_link) } }
+            defer opener.join_ok()
             let painter = fork { paint(world, config, stop) }
             let saver = fork { save(world, stop) }
             let copies = fork { backup_stream(world, config, db, stop) }
@@ -203,5 +213,6 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
             }
         }
     }
+    0
 }
 
