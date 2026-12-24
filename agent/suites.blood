@@ -48,16 +48,23 @@ pub fn suite_folder(setup: Setup, place: wire.Place) -> Folder needs { std.sys.P
         let note = suite_ready(setup, p)?
         f.path = suite_path(p.root, note.inner)
         if p.suite.one {
-            let .Some(i) = note.repos.find_index({ r => r.path == p.suite.repo }) else { fail Refused { text: "This thread does not have the repository ${p.suite.repo}." } }
-            f.path = note.repos[i].to.clone()
+            f.path = suite_target(note.repos, p.suite.repo)?
         } else {
             for r in note.repos { f.repos.push(r.at.clone()) }
             f.repos.append_move(modules_in(note))
         }
-    } else if p.suite.one && !p.suite.repo.is_empty() {
-        let found = suite_sources(setup, p)
-        let .Some(i) = found.find_index({ r => r.path == p.suite.repo }) else { fail Refused { text: "The project does not have the repository ${p.suite.repo}." } }
-        f.path = source_path(p, found[i])
+    } else {
+        let trees: Vec<SuiteTree> = []
+        for r in suite_sources(setup, p) {
+            let from = source_path(p, r)
+            let at = if r.added { up_to(p.folder, from) } else { r.path.clone() }
+            trees.push(SuiteTree { path: r.path.clone(), at: at.clone(), to: from.clone() })
+            if !p.suite.one {
+                f.repos.push(at.clone())
+                for m in module_paths(from) { f.repos.push(suite_path(at, m)) }
+            }
+        }
+        if p.suite.one { f.path = suite_target(trees, p.suite.repo)? }
     }
     if has("${f.path}/.git") && git_ok(setup, f.path, ["rev-parse", "--verify", "--quiet", "HEAD"]) {
         f.base = here_base(setup, f.path, p.base)
@@ -67,6 +74,14 @@ pub fn suite_folder(setup: Setup, place: wire.Place) -> Folder needs { std.sys.P
 }
 
 priv fn suite_path(a: str, b: str) -> str { if b.is_empty() { a.clone() } else { "$a/$b" } }
+
+priv fn suite_target(trees: Vec<SuiteTree>, path: str) -> str needs { std.sys.Fs } fails { Refused } {
+    for t in trees {
+        if t.path == path { return t.to.clone() }
+        for m in module_paths(t.to) { if suite_path(t.path, m) == path { return suite_path(t.to, m) } }
+    }
+    fail Refused { text: "This thread does not have the repository $path." }
+}
 
 /// What the work in a repository of a person is compared with: the branch of the remote, the branch here, its main branch, or
 /// the last commit.
@@ -314,8 +329,10 @@ priv fn run_layout(setup: Setup, p: SuitePlace, n: SuiteNote, command: str) need
 /// The command fills the folder. What it checked out has to be a worktree of the right repository on the right branch.
 priv fn lay_out_by_command(setup: Setup, p: SuitePlace, n: SuiteNote, mut made: Vec<SuiteTree>) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     for t in n.repos { let _ = git(setup, t.from, ["worktree", "prune"])? }
+    let missing: Vec<SuiteTree> = []
+    for t in n.repos { if !has("${t.to}/.git") { missing.push(t.clone()) } }
     let ran = try run_layout(setup, p, n, p.suite.create)
-    for t in n.repos { if has("${t.to}/.git") { made.push(SuiteTree { from: t.from.clone(), to: t.to.clone() }) } }
+    for t in missing { if has("${t.to}/.git") { made.push(SuiteTree { from: t.from.clone(), to: t.to.clone() }) } }
     if ran is .Err(e) { fail e.clone() }
     for t in n.repos {
         let name = if t.path.is_empty() { "the project" } else { t.path.clone() }
@@ -354,7 +371,7 @@ pub fn suite_state(setup: Setup, place: wire.Place) -> wire.SuiteState needs { s
     let p = suite_place(setup, place)?
     let s = wire.SuiteState { path: p.folder.clone() }
     let trees: Vec<SuiteTree> = []
-    if p.suite.here { for r in suite_sources(setup, p) { trees.push(SuiteTree { path: r.path.clone(), at: r.path.clone(), to: source_path(p, r) }) } } else {
+    if p.suite.here { for r in suite_sources(setup, p) { trees.push(SuiteTree { path: r.path.clone(), at: if r.added { up_to(p.folder, source_path(p, r)) } else { r.path.clone() }, to: source_path(p, r) }) } } else {
         let n = suite_ready(setup, p)?
         s.path = suite_path(p.root, n.inner)
         for r in n.repos { trees.push(SuiteTree { path: r.path.clone(), at: r.at.clone(), to: r.to.clone() }) }
@@ -430,7 +447,7 @@ pub fn forget_suite(setup: Setup, place: wire.Place) needs { std.sys.Process, st
     defer std.sys.Fs.close_quiet(move held)
     for r in n.repos { if has("${r.to}/.git") { if !git(setup, r.to, ["status", "--porcelain"])?.is_empty() { fail Refused { text: "There are changes in ${if r.path.is_empty() { "the project" } else { r.path }} that are not committed." } } } }
     // The command goes first, while everything is still there. It must be the one that a person approved.
-    if !n.remove.is_empty() && p.suite.remove == n.remove && layout_of(p.folder).1 == n.remove { run_layout(setup, p, n, n.remove)? }
+    if !n.remove.is_empty() && p.suite.remove == n.remove && p.suite.create == n.create { check_layout(p)?; run_layout(setup, p, n, n.remove)? }
     let i = n.repos.len()
     while i > 0 {
         i -= 1

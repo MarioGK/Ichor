@@ -102,6 +102,7 @@ priv fn about_git(setup: Setup, f: Folder, what: wire.Question) -> str needs { s
     match what {
         .Commit { message, without } => {
             if message.trim().is_empty() { fail Refused { text: "Write a message for the commit." } }
+            if f.lock.starts_with("folder-") { name_author(setup, f.path)? }
             let made = if f.lock.starts_with("bot-") { commit_bot(setup, f.path, message, without)? } else { commit_all(setup, f.path, message)? }
             if !made.held.is_empty() && made.commit.is_empty() { fail Refused { text: held_text(made.held) } }
             if made.commit.is_empty() { fail Refused { text: "There is nothing to commit." } }

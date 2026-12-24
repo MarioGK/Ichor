@@ -15,9 +15,10 @@ pub fn World.project_settings(w: World, q: Req) -> Option<Page> needs { std.sys.
     kit.card(mut h, "Project", "")
     kit.form(mut h, "about", "$base/about", ProjectAbout { name: p.name.clone() }, "Save")
     if !p.folder.is_empty() {
-        kit.elem(mut h, "div", [("class", "path")], "${w.server_name(p.host)}: ${p.folder}")
+        h.safe(w.project_location(p))
         kit.div(mut h, "line")
         kit.button(mut h, "project.move-folder", "Change folder", "folder", .Plain, .Show("move-folder"))
+        kit.button(mut h, "project.near", "Add nearby project", "plus", .Plain, .Go("/p?add=folder&near=${p.id}"))
         kit.end(mut h)
     } else { kit.elem(mut h, "div", [("class", "path")], p.url) }
     kit.end(mut h)
@@ -35,6 +36,11 @@ pub fn World.project_settings(w: World, q: Req) -> Option<Page> needs { std.sys.
 
     w.project_work_card(mut h, p)
     kit.card(mut h, "In the lists", "")
+    if !p.folder.is_empty() {
+        kit.form_open(mut h, "grouping", "$base/grouping")
+        w.ops_group_field(mut h, .Project(p.id.clone()), true)
+        kit.form_end(mut h, "grouping", "Save grouping")
+    }
     kit.div(mut h, "line")
     let pinned = w.pref(.Project(p.id.clone()), "side.pinned") == "on"
     kit.button(mut h, "about.pin", if pinned { "Unpin" } else { "Pin to the top" }, "pin", .Plain, .Post("$base/pin?from=page"))
@@ -54,6 +60,12 @@ pub fn World.project_settings(w: World, q: Req) -> Option<Page> needs { std.sys.
 pub struct ProjectAbout { @kit.Form(required: true) pub name: str = "" }
 @derive(kit.Form)
 pub struct ProjectFolder { @kit.Form(required: true, label: "Folder", hint: "A whole path such as ~/projects/app") pub path: str = "" }
+
+pub fn World.project_location(w: World, p: Project) -> http.SafeHtml {
+    let h = http.HtmlBuf.new()
+    kit.elem(mut h, "div", [("class", "path"), ("id", "project-location")], "${w.server_name(p.host)}: ${p.folder}")
+    h.finish()
+}
 
 /// How many threads a project has, and a mark that changes with any of them.
 priv fn World.threads_mark(w: World, project: str) -> (u64, str) {
@@ -171,6 +183,7 @@ pub fn World.project_more(mut w: World, q: Req) -> Option<Reply> needs { Change 
     let own: Whose = .Project(id.clone())
     .Some(match q.at(2) {
         "facts" => { w.renew_facts(p, false); .Done }
+        "grouping" => { w.ops_group_choice(own, q); w.touch("side"); .Go(to) }
         "icon" => w.icon_act(q, p)
         "layout" => w.layout_act(q, p)
         "publishing" => w.publishing_act(p, q)
@@ -207,9 +220,9 @@ pub fn World.project_more(mut w: World, q: Req) -> Option<Reply> needs { Change 
         "init" => { w.look(p.host, .Packs, .Projects { work: .Init { folder: p.folder.clone() } }, "folder-done:$id"); .Done }
         "folder" => {
             if p.folder.is_empty() { return .Some(.Missing) }
-            w.seen.insert("move-to:$id", Answer { text: q.field("path").trim() })
+            if q.field("path").trim().is_empty() { return .Some(.Wrong { form: "newplace", message: "Choose a folder." }) }
             w.look(p.host, .Packs, .Projects { work: .Browse { path: q.field("path").trim() } }, "folder-move:$id")
-            .Done
+            .Go(to)
         }
         "add-folder" => {
             if p.folder.is_empty() { return .Some(.Missing) }
@@ -259,10 +272,28 @@ pub fn World.project_answered(mut w: World, part: str, answer: Answer) needs { C
     if why.is_empty() && kind != "folder-done" && b.path.is_empty() { why = "The server did not answer." }
     if why.is_empty() && kind == "folder-move" {
         for x in w.projects.rows.values() { if x.id != id && x.host == p.host && x.folder == b.path && !x.archived { why = "This folder is the project ${x.name} already." } }
-        if why.is_empty() { let _ = w.projects.edit(id, { mut x => { x.folder = b.path.clone(); x.url = b.remote.clone(); x.base = if b.repo { b.branch.clone() } else { "" } } }) }
+        if why.is_empty() && p.folder != b.path {
+            // Checkouts already in use belong to the original folder. Only shared threads follow the change.
+            let ids: Vec<str> = []
+            w.threads.rows.for_each({ key, t => if t.project == id { ids.push(key.clone()) } })
+            for thread in ids {
+                let .Some(t) = w.threads.rows.get_cloned(thread) else { continue }
+                if w.in_project_folder(t, p) {
+                    let _ = w.threads.edit(thread, { mut x => { x.branch = b.branch.clone(); x.session = ""; x.source = Source {}; x.epoch += 1 } })
+                    w.set_pref(.Thread(thread.clone()), "folder.lost", "")
+                    w.touch("head:$thread")
+                } else if t.folder.is_empty() && w.pref(.Thread(thread.clone()), "suite.folder").is_empty() {
+                    w.set_pref(.Thread(thread.clone()), "suite.folder", p.folder)
+                }
+            }
+            for key in ["layout.create", "layout.remove", "publish.remote", "publish.${p.host}"] { w.set_pref(.Project(id.clone()), key, "") }
+            let _ = w.projects.edit(id, { mut x => { x.folder = b.path.clone(); x.url = b.remote.clone(); x.base = if b.repo { b.branch.clone() } else { "" } } })
+            w.touch("project-location:$id")
+        }
     }
     if why.is_empty() && kind == "folder-add" {
         if b.path == p.folder || b.path.starts_with("${p.folder}/") || p.more.contains(b.path) { why = "This folder belongs to the project already." }
+        else if p.more.len() >= wire.PROJECT_REPOS_MOST { why = "A project takes up to ${wire.PROJECT_REPOS_MOST} more folders." }
         else { let _ = w.projects.edit(id, { mut x => x.more.push(b.path.clone()) }) }
     }
     if !why.is_empty() {

@@ -17,14 +17,18 @@ pub fn px_clones(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         git init -q -b main code/quay
         mkdir -p code/quay/apps/crane
         echo crane > code/quay/apps/crane/main.txt
-        for i in 1 2 3 4 5 6 7 8 9 10 11 12; do head -c 6000000 /dev/urandom > code/quay/load$$i.bin; done
         git -C code/quay add -A
         git -C code/quay commit -qm Quay
-        git -C code/quay update-server-info
+        mkdir -p code/harbor
+        git clone -q --bare code/quay code/harbor/quay.git
+        git -C code/harbor/quay.git update-server-info
         """)?
     b.click_for("project.list", .Text("Add project"))?
     b.click_for("add.clone-to-a-folder", .Page("/p?add=clone"))?
     b.look("project-clone")?
+    b.fill("clone.address", "https://someone:password@example.org/team/quay.git")?
+    b.allow_status(422)
+    b.click_for("clone.save", .Text("Leave the name and password out of the address."))?
     b.fill("clone.address", "file://$code/quay")?
     b.fill("clone.sub", "../outside")?
     b.allow_status(422)
@@ -45,13 +49,6 @@ pub fn px_clones(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click("home.deep")?
     b.click_for("home.save", .Text("Settings saved."))?
     b.look("projects-server")?
-    px_clone(mut b, w, "https://github.com/octocat/Hello-World/blob/master/README?plain=1#L1", "")?
-    b.see("Hello-World", ".bar")?
-    b.see("Cloned into", ".clone-done")?
-    let _ = px_sh(w, "test -f code/cloned/github.com/octocat/Hello-World/README")?
-    b.proves("t3.projects.clone-destination")
-
-    b.step("Cancel a clone that says nothing, and try it again")?
     let port = free_port()?
     let home = std.sys.Env.var("HOME") ?? ""
     let file = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy"]) ?? fail Fault.Missing("Caddy is not installed.")
@@ -63,7 +60,10 @@ pub fn px_clones(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     Program.stop(move host)
     if done is .Err(f) { fail f.clone() }
     b.proves("t3.projects.clone-cancel-retry")
+}
 
+pub fn px_protocol(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    let code = "${w.folder}/code"
     b.step("Look a repository up at its host before cloning")?
     b.open("${w.origin}/p?add=clone")?
     b.fill("clone.address", "octocat/Hello-World")?
@@ -89,13 +89,19 @@ priv fn px_host(w: World, signal: str) needs { Drive } fails { Fault } { let _ =
 
 /// A host that takes the connection and says nothing.
 priv fn px_stalls(mut b: Browser, w: World, port: u16) needs { Drive } fails { Fault } {
-    let address = "http://127.0.0.1:$port/quay/.git"
+    let address = "http://127.0.0.1:$port/harbor/quay.git"
+    px_clone(mut b, w, "http://127.0.0.1:$port/harbor/quay/blob/main/apps/crane/main.txt?plain=1#L1", "")?
+    b.see("Cloned into", ".clone-done")?
+    let _ = px_sh(w, "test -f code/cloned/127.0.0.1:$port/harbor/quay/apps/crane/main.txt; test \"$$(git -C code/cloned/127.0.0.1:$port/harbor/quay remote get-url origin)\" = '$address'")?
+    b.proves("t3.projects.clone-destination")
+    b.step("Cancel a clone that says nothing, and try it again")?
     let _ = px_sh(w, "mkdir -p code/late && echo x > code/late/keep")?
     px_clone(mut b, w, address, "${w.folder}/code/late")?
     b.see("is not empty", ".clone-card")?
     b.click_for("clone.remove", .Page("/p"))?
     px_host(w, "STOP")?
     px_clone(mut b, w, address, "${w.folder}/code/later")?
+    b.fill("composer.text", "Check the crane")?
     let usual = b.patience_ms
     b.patience_ms = 40_000
     b.see("Stalled: Connecting", ".clone-card")?
@@ -107,6 +113,7 @@ priv fn px_stalls(mut b: Browser, w: World, port: u16) needs { Drive } fails { F
     b.click_for("clone.retry", .Gone("The clone was cancelled"))?
     b.patience_ms = 60_000
     b.see("Cloned into", ".clone-done")?
+    if b.value("composer.text")? != "Check the crane" { fail Fault.Wrong("The first message was lost during cloning") }
     b.patience_ms = usual
     let _ = px_sh(w, "test -f code/later/apps/crane/main.txt")?
 }

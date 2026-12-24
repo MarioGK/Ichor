@@ -11,11 +11,11 @@ pub fn World.ops_groups(w: World, workspace: str, order: Vec<str>) -> Map<str, V
         let mode = w.pref_or(.Project(id.clone()), "sidebar.grouping", default)
         // The worker keys physical clones by their exact address. Only fold
         // aliases of a remote when both the host and repository agree.
-        let key = match mode {
+        let key = if p.url.is_empty() { "project:$id" } else if mode == "path" && !p.folder.is_empty() { "path:${p.url}:${p.folder}" } else { match mode {
             "repository" => match repo_address(p.url) { .Some((host, path)) => "remote:$host/$path", .None => "local:${p.url}" }
             "path" => "path:${p.url}"
             _ => "project:$id"
-        }
+        } }
         let root = first.get_cloned(key) ?? id.clone()
         if root == id { first.insert(key, id.clone()) }
         let ids = groups.remove(root) ?? []

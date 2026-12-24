@@ -6,6 +6,8 @@ namespace brain
 pub fn World.suite_of(w: World, t: Thread, p: Project) -> wire.Suite {
     if w.in_project_folder(t, p) { return wire.Suite { folder: p.folder.clone(), here: true, more: p.more.clone() } }
     let s = wire.Suite { folder: p.folder.clone(), more: p.more.clone(), create: w.approved_layout(p.id, "create"), remove: w.approved_layout(p.id, "remove"), modules: w.tree_choice(p, "git.modules"), sparse: w.tree_choice(p, "git.sparse") }
+    let original = w.pref(.Thread(t.id.clone()), "suite.folder")
+    if !original.is_empty() && original != p.folder { s.folder = original; s.create = ""; s.remove = ""; s.more = [] }
     let chosen = w.pref(.Thread(t.id.clone()), "suite.repos")
     if !chosen.is_empty() { s.chosen = true; s.repos = std.json.decode<Vec<str>>(chosen) ?? [] }
     s
@@ -239,7 +241,7 @@ priv fn World.suite_row(w: World, mut h: http.HtmlBuf, id: str, r: wire.SuiteRep
         h.raw("</form>")
     }
     kit.div(mut h, "line")
-    kit.button(mut h, "suite.diff", "Changes", "diff", .Plain, .Go(diff_page(id, "uncommitted", r.at, "", "")))
+    kit.button(mut h, "suite.diff", "Changes", "diff", .Plain, .Go(diff_page(id, "working", r.at, "", "")))
     if r.ahead > 0 && !r.remote.is_empty() && !r.pushed && !r.branch.is_empty() { kit.button(mut h, "suite.push", "Push", "", .Plain, .Post("/suite/$id/push/$i")) }
     if r.ahead > 0 && !r.module && w.repo_at(w.workspace_of_thread(id) ?? "", r.remote) is .Some(at) { if w.forge_kind_at(w.workspace_of_thread(id) ?? "", at.0) is .Some(_) { kit.button(mut h, "suite.pull", "Open pull request", "", .Plain, .Post("/suite/$id/pull/$i")) } }
     kit.end(mut h)

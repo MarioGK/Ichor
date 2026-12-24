@@ -47,7 +47,8 @@ pub fn World.clone_from(w: World, workspace: str, text: str) -> Option<CloneFrom
     let t = text.trim().clone()
     for sign in ["?", "#"] { t = t[0..t.find(sign) ?? t.len()].clone() }
     while t.ends_with("/") { t = t[0..t.len() - 1].clone() }
-    if t.starts_with("/") || t.starts_with("file://") { return .Some(CloneFrom { https: t.clone(), name: last_name(t).replace(".git", "") }) }
+    if project_has_login(t) || t.is_empty() || t.split("/").any({ word => word == ".." }) { return .None }
+    if t.starts_with("/") || t.starts_with("file:///") { return .Some(CloneFrom { https: t.clone(), name: last_name(t).replace(".git", "") }) }
     let (host, path) = w.repo_at(workspace, t)?
     let parts = path.split("/").filter { x => !x.is_empty() }.map { x => x.clone() }
     if parts.len() < 2 { return .None }
@@ -57,6 +58,7 @@ pub fn World.clone_from(w: World, workspace: str, text: str) -> Option<CloneFrom
     if kind == .Some(ForgeKind.Azure) { end = parts.len() }
     if kind is .None { for i in 2..parts.len() { if i < end && ["tree", "blob", "pull", "pulls", "issues", "src", "commit", "commits", "merge_requests"].any({ x => x == parts[i] }) { end = i } } }
     let repo = std.text.join(parts.slice(0, end), "/").replace(".git", "")
+    if end < 2 || repo.is_empty() || repo.ends_with("/") { return .None }
     let written = t.starts_with("git@") || t.starts_with("ssh://") || t.ends_with(".git")
     let bare = host.clone()
     let scheme = if t.starts_with("http://") { "http" } else { "https" }
@@ -227,21 +229,26 @@ priv fn World.begin_clone(mut w: World, project: str, s: CloneState) needs { Cha
     let c = CloneState { id: new_id("cl"), wrong: "", ..s.clone() }
     let _ = w.seen.remove("cloning:$project")
     w.keep_clone(project, .Some(c.clone()))
-    w.look(p.host, .Packs, .Projects { work: .Clone { id: c.id.clone(), url: c.url.clone(), to: c.to.clone() } }, "clone-began:$project")
+    w.look(p.host, .Packs, .Projects { work: .Clone { id: c.id.clone(), url: c.url.clone(), to: c.to.clone() } }, "clone-began:$project:${c.id}")
+    if w.seen.get_cloned("clone-began:$project:${c.id}") is .Some(a) { w.clone_answered("clone-began:$project:${c.id}", a) }
 }
 
 /// Every second, for those that run.
 pub fn World.tick_clones(mut w: World) needs { Change } {
     let list: Vec<(Project, CloneState)> = []
-    for p in w.projects.rows.values() { if w.is_cloning(p.id) { if w.clone_of(p.id) is .Some(s) { if s.wrong.is_empty() && s.to.starts_with("/") { list.push((p.clone(), s)) } } } }
+    for p in w.projects.rows.values() {
+        if w.seen.get_view("cloned:${p.id}") is .Some(a) && a.at + CLONE_STAYS_MS <= now() { let _ = w.seen.remove("cloned:${p.id}"); w.touch_clone(p.id) }
+        if w.is_cloning(p.id) { if w.clone_of(p.id) is .Some(s) { if s.wrong.is_empty() { list.push((p.clone(), s)) } } }
+    }
     for x in list {
-        if w.looks.values().any({ l => l.part == "clone-look:${x.0.id}" || l.part == "clone-began:${x.0.id}" }) || !w.reachable(x.0.host) { continue }
-        w.look(x.0.host, .Packs, .Projects { work: .CloneLook { id: x.1.id.clone() } }, "clone-look:${x.0.id}")
+        if w.looks.values().any({ l => l.part == "clone-look:${x.0.id}:${x.1.id}" || l.part == "clone-began:${x.0.id}:${x.1.id}" }) || !w.reachable(x.0.host) { continue }
+        w.look(x.0.host, .Packs, .Projects { work: .CloneLook { id: x.1.id.clone() } }, "clone-look:${x.0.id}:${x.1.id}")
     }
 }
 
 pub fn World.clone_answered(mut w: World, part: str, answer: Answer) needs { Change } {
-    let (kind, id) = split_part(part)
+    let (kind, key) = split_part(part)
+    let (id, attempt) = split_part(key)
     match kind { "clone-began" | "clone-look" | "ignored-read" | "ignored-kept" => {}, _ => return }
     let _ = w.seen.remove(part)
     let .Some(p) = w.projects.rows.get_cloned(id) else { return }
@@ -252,6 +259,7 @@ pub fn World.clone_answered(mut w: World, part: str, answer: Answer) needs { Cha
         return
     }
     let .Some(s) = w.clone_of(id) else { return }
+    if s.id != attempt || !s.wrong.is_empty() { return }
     if !answer.error.is_empty() { s.wrong = answer.error.clone(); w.keep_clone(id, .Some(s)); return }
     if kind == "clone-began" {
         s.to = answer.text.clone()
@@ -325,12 +333,12 @@ pub fn World.clone_change(mut w: World, q: Req, p: Project) -> Reply needs { Cha
             s.wrong = CLONE_ENDED
             w.keep_clone(p.id, .Some(s))
         }
-        "retry" => w.begin_clone(p.id, s)
+        "retry" => { if s.wrong.is_empty() { return .Say("The clone is still running.") }; w.begin_clone(p.id, s) }
         "remove" => {
             w.look(p.host, .Packs, .Projects { work: .CloneStop { id: s.id.clone(), to: s.to.clone() } }, "clone-gone:${p.id}")
             let threads: Vec<str> = []
             w.threads.rows.for_each({ id, t => if t.project == p.id { threads.push(id.clone()) } })
-            for t in threads { w.delete_thread(t, false) }
+            if !threads.is_empty() { return .Go("/p/${p.id}/settings") }
             w.drop_project(p.id)
             return .Go("/p")
         }
