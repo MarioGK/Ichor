@@ -101,6 +101,50 @@ priv fn px_forge_day(mut b: Browser, w: World, s: ForgeServer) needs { Drive } f
     let _ = px_sh(w, "test \"$$(git -C '$meadow' remote get-url upstream)\" = '${s.web}/ann/meadow.git'")?
     b.see("Check the sign-in in Settings, Source control", "#project-facts")?
     b.proves("t3.projects.publish")
+    b.step("Commit, push and open a pull request in one of two repositories")?
+    let model = px_live_model(w)?
+    w.write("workers/.git-credentials", "http://ann:${s.token("ann")?}@$host\n")?
+    b.open("${w.origin}/p?add=repositories")?
+    b.fill("collection.name", "Nursery")?
+    b.fill("collection.slug", "nursery")?
+    b.fill("collection.alias", "fruit")?
+    b.fill("collection.address", "${s.web}/ann/orchard.git")?
+    b.fill("collection.branch", "main")?
+    b.click_for("collection.save", .Page("/p/pr_nursery-"))?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.click_for("repository.add", .Text("Git address or folder on this server"))?
+    b.fill("attach.alias", "tools")?
+    b.fill("attach.address", "file://${w.folder}/code/boat")?
+    b.click_for("attach.save", .Text("Repository attached."))?
+    b.wait_for("two repositories", "document.querySelectorAll('#project-facts .repo-row[data-state=git]').length===2")?
+    b.click_for("project.back", .Page("/p/pr_nursery-"))?
+    b.choose("composer.place", "New worktree")?
+    px_say(mut b, model, "Do not use tools. Reply only NURSERYREADY.", "NURSERYREADY")?
+    let id = b.where()?.split("/t/")[1].split("?")[0].clone()
+    let tree = px_sh(w, "ls -d workers/data/suites/*/$id")?
+    let _ = px_sh(w, "echo plums >> $tree/fruit/README.md; echo rake > $tree/tools/rake.txt")?
+    open_panel(mut b, "changes")?
+    b.see("2 repositories changed", "#suite")?
+    b.pick("suite.open", "fruit", .Any)?
+    b.see("noe/$id", "#suite [data-repo=fruit]")?
+    b.see("1 file +1 −0", "#suite [data-repo=fruit]")?
+    b.click_for("suite.diff", .Page("repo=fruit"))?
+    b.see("plums", "#diff")?
+    b.choose("changes.repo", "tools")?
+    b.see("rake.txt", "#diff")?
+    if !b.sees("Commit", "#suite [data-repo=fruit]")? { b.pick("suite.open", "fruit", .Any)? }
+    b.fill("suite.message", "Plant plums")?
+    b.click_for("suite.commit", .Text("↑1"))?
+    if !b.sees("Open pull request", "#suite [data-repo=fruit]")? { b.pick("suite.open", "fruit", .Any)? }
+    let normal = b.patience_ms
+    b.patience_ms = 120_000
+    defer { b.patience_ms = normal }
+    b.click_for("suite.pull", .Sends("/pull/"))?
+    b.see("#1", "#suite [data-repo=fruit]")?
+    b.gone("#1", "#suite [data-repo=tools]")?
+    let published = px_sh(w, "test -f $tree/tools/rake.txt; test -z \"$$(git -C $tree/tools log --oneline origin/main..HEAD)\"; git -C $tree/fruit rev-parse HEAD")?
+    s.wait_for("ann", "/repos/ann/orchard/pulls/1", published)?
+    b.proves("t3.multi-repo.repo-sections")
 }
 
 pub fn px_live_model(w: World) -> str fails { Fault } {
