@@ -2,12 +2,15 @@
 namespace journey
 
 priv fn px_lost_send(mut b: Browser, model: str, name: str) needs { Drive } fails { Fault } {
-    tools_model(mut b, model)?
-    if b.value("composer.model")? != model { fail Fault.Missing("The approved project model is unavailable.") }
+    if b.read("document.querySelector('#head').dataset.model")? != model { fail Fault.Missing("The approved project model is unavailable.") }
     b.fill("composer.text", "Reply only BLUE.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("The folder of $name is gone", "#lost-folder")?
-    b.wait_for("the failed project", "[...document.querySelectorAll('[data-c=\"side.project\"]')].some(a=>a.querySelector('.name')?.textContent===${quoted(name)} && a.querySelector('[title=Failed]'))")?
+    let back = b.where()?
+    b.go("/p")?
+    b.wait_for("the failed project", "[...document.querySelectorAll('[data-c=\"project.open\"]')].some(a=>a.querySelector('b')?.textContent==='Beacon' && a.querySelector('.badge.bad')?.innerText==='Failed')")?
+    b.open(back)?
+    b.see("The folder of $name is gone", "#lost-folder")?
 }
 
 pub fn px_recover(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -64,15 +67,19 @@ pub fn px_recover(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open(project)?
     let _ = b.start_thread(w, "Beacon", "First run `sleep 12` in the foreground. Then use Ichor's ask_user tool to ask 'Which light?' with options Blue and Green and end your turn. When the answer comes reply only LIGHTDONE.", model)?
     let question = b.where()?
-    let row = "[data-c=\"side.project\"][href=\"${project.replace(w.origin, "")}\"]"
-    b.wait_for("Beacon is working", "document.querySelector('$row [title=Working]')")?
+    let row = "[data-c=\"project.open\"][href=\"${project.replace(w.origin, "")}\"]"
+    b.see("Working", "#head")?
+    b.go("/p")?
+    b.wait_for("Beacon is working", "document.querySelector('$row .badge.busy')?.innerText === 'Working'")?
     b.open("$project/settings")?
     let provider = "project.provider-${model.split("/")[0]}"
     b.choose(provider, "Off")?
     b.see("is off in Beacon")?
-    b.wait_for("one request", "document.querySelector('$row .badge.ask')?.textContent === '1'")?
     b.open(question)?
     b.see("Which light?", "#asks")?
+    b.go("/p")?
+    b.wait_for("one request", "document.querySelector('$row .badge.ask')?.textContent === '1 request'")?
+    b.open(question)?
     b.proves("old.projects.state")
     b.pick("asks.option", "Blue", .Sends("/pick/"))?
     b.see("is switched off for this project", "#turns")?
@@ -93,7 +100,8 @@ pub fn px_recover(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("project.settings", .Page("/settings"))?
     b.click_and_answer("about.delete", true, .Page("/p"))?
     b.gone("Beacon", "project.open")?
-    b.gone("New beacon name", "side.thread")?
+    b.go("/t")?
+    b.gone("New beacon name", "threads.open")?
     let _ = px_sh(w, "grep -qx light code/tower/marker")?
     b.proves("t3.projects.delete")
 }

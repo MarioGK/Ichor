@@ -226,8 +226,7 @@ pub fn px_publish(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
 }
 
 pub fn px_say(mut b: Browser, model: str, message: str, reply: str) needs { Drive } fails { Fault } {
-    tools_model(mut b, model)?
-    if b.value("composer.model")? != model { fail Fault.Missing("The approved model is not selected.") }
+    if b.read("document.querySelector('#head')?.dataset.model ?? ''")? != model { fail Fault.Missing("The thread does not have the approved model $model.") }
     b.fill("composer.text", message)?
     b.click_for("composer.send", .Sends("/say"))?
     px_reply(mut b, reply)?
@@ -306,6 +305,14 @@ pub fn px_personal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.projects.archive")
 }
 
+priv fn px_listed(mut b: Browser, name: str, listed: bool) needs { Drive } fails { Fault } {
+    let back = b.where()?
+    b.go("/p")?
+    b.see("Add project")?
+    if listed { b.see(name, "project.open")? } else { b.gone(name, "project.open")? }
+    b.open(back)?
+}
+
 pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Use the project tools to clone into a fresh folder and register it")?
     let model = px_live_model(w)?
@@ -315,11 +322,11 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     px_reply(mut b, "PADDLESTART")?
     px_say(mut b, model, "$only Call project_clone for repository file://${w.folder}/code/boat and destination $to. Then project_create with folder $to and title Paddle. Reply only CLONEDPADDLE.", "CLONEDPADDLE")?
     let _ = px_sh(w, "test -f code/by-model/README.md; test \"$$(git -C code/by-model remote get-url origin)\" = 'file://${w.folder}/code/boat'")?
-    b.see("Paddle", "side.project")?
+    px_listed(mut b, "Paddle", true)?
     b.proves("t3.projects.tool-clone")
     b.step("Update, list and read the registered project")?
     px_say(mut b, model, "$only Call project_update for Paddle to set name Canoe, icon letters:CN:blue, tracked [${w.folder}/code/lib], settings [project.pull=on] and scripts JSON with a single action Sail running echo sailing. Call project_list with limit 1, then with search Canoe, then project_read for Canoe. Reply only READCANOE.", "READCANOE")?
-    b.see("Canoe", "side.project")?
+    px_listed(mut b, "Canoe", true)?
     open_work(mut b)?
     for text in ["Go on with skip 1.", "Canoe", to, "Tracked folder: ${w.folder}/code/lib", "Sail: echo sailing", "project.pull = on", "Icon: Your choice"] {
         b.wait_for("the tool answer to include $text", "[...document.querySelectorAll('#turns details pre')].some(e=>e.textContent.includes(${quoted(text)}))")?
@@ -334,7 +341,7 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.wait_for("the new root without the old action or folder", "[...document.querySelectorAll('#turns > .turn:last-of-type details pre')].some(e=>e.textContent.includes(${quoted(new_root)})&&e.textContent.includes('Actions:')&&!e.textContent.includes('Sail:')&&!e.textContent.includes('Tracked folder:'))")?
     b.step("Remove the model's project and keep its folder")?
     px_say(mut b, model, "$only Call project_delete for Canoe. Reply only REMOVEDCANOE.", "REMOVEDCANOE")?
-    b.gone("Canoe", "side.project")?
+    px_listed(mut b, "Canoe", false)?
     let _ = px_sh(w, "test -f code/by-model/README.md; test -d code/by-model-moved")?
     b.step("Create a missing project folder with its tracked folders and actions")?
     let another = "${w.folder}/code/by-model-new/nested"
@@ -349,7 +356,7 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     px_say(mut b, model, "$only Call project_create with only the title Starboard. Then call project_update to archive Starboard. Reply only STARBOARDDONE.", "STARBOARDDONE")?
     b.open("${w.origin}/settings/projects")?
     b.see("Starboard", ".project-line")?
-    b.gone("Starboard", "side.project")?
+    px_listed(mut b, "Starboard", false)?
     b.pick("projects.settings", "Starboard", .Page("/settings"))?
     let folder = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
     let _ = px_sh(w, "test -d '$folder/.git'; git -C '$folder' show HEAD:README.md | grep -q Starboard")?
@@ -360,9 +367,9 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     px_say(mut b, model, "$only Call project_delete for Starboard without force. Stop after the refusal. Reply only BOARDKEPT.", "BOARDKEPT")?
     open_work(mut b)?
     b.wait_for("a refusal naming the thread", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('Starboard has 1 thread. With force'))")?
-    b.see("Starboard", "side.project")?
+    px_listed(mut b, "Starboard", true)?
     px_say(mut b, model, "$only Delete the test project Starboard and its thread with project_delete and force true. Reply only BOARDCLEARED.", "BOARDCLEARED")?
-    b.gone("Starboard", "side.project")?
+    px_listed(mut b, "Starboard", false)?
     let _ = px_sh(w, "test -d '$folder/.git'; test -f '$folder/README.md'")?
     b.proves("t3.projects.tool-create-update")
 }

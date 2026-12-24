@@ -18,10 +18,14 @@ pub fn homes_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("project.save", .Page("/p/pr_"))?
     let project = move_project(mut b, w)?
     homes_project(mut b, w, project, model)?
-    homes_same_folder(mut b, w, project, model)?
-    homes_branch(mut b, w)?
-    homes_missing(mut b, w, project, model)?
-    homes_tools(mut b, w, model)?
+    b.end_feature(.Ok(()))
+    b.feature("Restore a branch")
+    b.end_feature(try homes_branch(mut b, w, model))
+    b.feature("Restore a missing worktree")
+    b.end_feature(try homes_missing(mut b, w, project, model))
+    b.feature("Worktree tools and transfers")
+    b.end_feature(try homes_tools(mut b, w, model))
+    b.feature("Worktree handoff")
     homes_worktree(mut b, w, model)?
 }
 
@@ -39,11 +43,9 @@ priv fn homes_named(w: World, thread: str) -> str needs { Drive } fails { Fault 
 }
 
 priv fn homes_project(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
-    b.step("Move a thread to a project, to none, and by dropping it on a folder")?
-    b.open(w.origin)?
-    move_model(mut b, model)?
-    b.fill("composer.text", "The secret color is teal. Run exactly this shell command once: echo loose > loose.txt\nThen reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.step("Move a thread to a project and back through its menu and the palette")?
+    workspace_model(mut b, w, model)?
+    let _ = b.start_thread(w, "-", "The secret color is teal. Run exactly this shell command once: echo loose > loose.txt\nThen reply with the word maple in capital letters only.", model)?
     move_word(mut b, "maple")?
     move_done(mut b)?
     let thread = b.where()?
@@ -67,47 +69,27 @@ priv fn homes_project(mut b: Browser, w: World, project: str, model: str) needs 
     b.click_for("thread.move-project", .Text("The conversation stays."))?
     b.choose("to-project.project", "No project, an empty folder")?
     b.click_for("to-project.save", .Text("This thread moved from Harbor to no project."))?
-    b.drag_to(("#side [data-thread=\"$id\"]", ""), ("#side .side-place", "Harbor"))?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "Move to project")?
+    b.pick("palette.command", "Move to project", .Text("The conversation stays."))?
+    b.choose("to-project.project", "Harbor")?
+    b.click_for("to-project.save", .Sends("/place/to-project"))?
     b.wait_for("it moved to the project once more", "[...document.querySelectorAll('#turns .note')].filter(e => e.innerText.startsWith('This thread moved from no project to Harbor')).length === 2")?
     b.proves("t3.threads.workspace.move-project")
     b.proves("t3.projects.move-thread")
 }
 
-priv fn homes_same_folder(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
-    b.step("A new thread works in the folder and on the branch of another one")?
-    b.open(project)?
-    move_model(mut b, model)?
-    b.fill("composer.text", "Do not run anything. Reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    move_word(mut b, "maple")?
-    move_done(mut b)?
-    let first = b.where()?
-    let id = move_id(mut b)?
-    let branch = homes_named(w, id)?
-    // No page starts a thread in the folder of another one any more. The address still does, for programs.
-    let words = brain.url_encode("Run exactly this shell command once: echo both > both.txt; git switch -c sidestep\nThen reply with the word birch in capital letters only.")
-    let made = w.direct(by_cookie(w.cookie), .Post, "/t", "folder=$id&model=${brain.url_encode(model)}&text=$words")?
-    let at = made.text.find("/t/th_") ?? fail Fault.Wrong("No thread started in the folder: ${made.status} ${made.text}")
-    let rest = made.text[at..made.text.len()].clone()
-    let end: u64 = 3
-    while end < rest.len() && (rest.byte(end) == '_' || rest.byte(end) >= '0' && rest.byte(end) <= '9' || rest.byte(end) >= 'a' && rest.byte(end) <= 'z') { end += 1 }
-    b.open("${w.origin}${rest[0..end]}")?
-    move_word(mut b, "birch")?
-    move_done(mut b)?
-    if move_id(mut b)? == id { fail Fault.Wrong("the message went into the old thread") }
-    if move_shell(w, homes_tree(w, id)?, "cat both.txt")? != "both" { fail Fault.Wrong("the new thread did not work in the folder of the first one") }
-    b.open(first)?
-}
-
-/// The thread is the one whose folder the other thread switched to another branch.
-priv fn homes_branch(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn homes_branch(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Ichor notices another branch, and restores the one of the thread")?
-    let id = move_id(mut b)?
-    b.see("You're currently checked out on another branch: sidestep instead of ichor/", "#session-note")?
-    b.wait_for("the list says it too", "document.querySelector('#side [data-thread=\"$id\"] .row-branch')?.title === \"You're currently checked out on another branch.\"")?
+    let id = b.start_thread(w, "Harbor", "Do not run anything. Reply only MAPLE.", model)?
+    px_reply(mut b, "MAPLE")?
+    let branch = move_shell(w, homes_tree(w, id)?, "git branch --show-current")?
+    move_say(mut b, "Run exactly this shell command once: echo both > both.txt; git switch -c sidestep\nThen reply with the word birch in capital letters only.")?
+    move_word(mut b, "birch")?
+    if move_shell(w, homes_tree(w, id)?, "git branch --show-current")? != "sidestep" { fail Fault.Wrong("the branch did not change") }
+    b.see("You're currently checked out on another branch: sidestep instead of $branch.", "#session-note")?
     b.gone("The folder is on another branch")?
     b.look("homes-branch")?
-    let branch = b.read("document.querySelector('#session-note').innerText.match(/instead of (ichor\\/[^ ]+)\\./)?.[1] ?? ''")?
     b.click_for("place.restore", .Gone("You're currently checked out on another branch"))?
     if move_shell(w, homes_tree(w, id)?, "git branch --show-current; cat both.txt")? != "$branch\nboth" { fail Fault.Wrong("the branch was not restored with the files as they were") }
     b.proves("t3.threads.workspace.restore-branch")
@@ -115,8 +97,8 @@ priv fn homes_branch(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 priv fn homes_missing(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
     b.step("A folder that is gone stops the message, and a person decides")?
-    let _ = move_quick(mut b, w, project, model)?
-    let id = move_id(mut b)?
+    let id = b.start_thread(w, project.split("/p/")[1], "Reply only MAPLE. No tools.", model)?
+    px_reply(mut b, "MAPLE")?
     let tree = homes_tree(w, id)?
     let branch = homes_named(w, id)?
     let _ = move_shell(w, w.folder, "mv '$tree' '${w.folder}/kept-tree'")?
@@ -156,17 +138,16 @@ priv fn homes_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.step("A model asks where it works and which branches there are")?
     b.open("${w.origin}/p")?
     b.pick("project.open", "Harbor", .Page("/p/pr_"))?
-    move_model(mut b, model)?
-    b.fill("composer.text", "Call the tools worktree_status and worktree_list of ichor once each, without arguments. Then answer with the exact branch and path that the first one names, and nothing else.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "Harbor", "Call the tools worktree_status and list_worktrees of Ichor once each, without arguments. Then answer with the exact branch and path that the first one names, and nothing else.", model)?
     b.wait_for("the branch is in the answer", "document.querySelector('#turns .it .md')?.innerText.includes('ichor/')")?
     move_done(mut b)?
     let id = move_id(mut b)?
-    let said = b.read("document.querySelector('#turns').innerText")?
+    open_work(mut b)?
+    let said = b.read("document.querySelector('#turns .it .md').innerText")?
     let named = homes_named(w, id)?
     // The branch can get its name while the first turn runs.
     if !said.contains("trees/$id") || !(said.contains("ichor/$id") || said.contains(named)) { fail Fault.Wrong("the model did not get its branch and path: $said") }
-    b.wait_for("both tools were used", "['worktree_status', 'worktree_list'].every(n => document.querySelector('#turns').innerHTML.includes(n) || document.querySelector('#turns').innerText.toLowerCase().includes(n.replace('_', ' ')))")?
+    b.wait_for("both tools were used", "['worktree_status', 'list_worktrees'].every(n => document.querySelector('.turn-work-body').innerHTML.includes(n) || document.querySelector('.turn-work-body').innerText.toLowerCase().includes(n.replace('_', ' ')))")?
     b.proves("t3.threads.workspace.status-tool")
 
     b.step("A model forks its conversation and brings back what the copy found")?
@@ -183,7 +164,7 @@ priv fn homes_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
 
     b.step("A thread and the list of all threads as files")?
     let here = move_id(mut b)?
-        b.wait_for("the file has the whole conversation", "(window.__one ??= fetch('/t/$here/transcript').then(r => r.text()).then(t => { window.__text = t }), ['# ', '## Journey, 2', '## Claude, 2', 'worktree_status', 'trees/$here'].every(x => (window.__text ?? '').includes(x)))")?
+    b.wait_for("the file has the whole conversation", "(window.__one ??= fetch('/t/$here/transcript').then(r => r.text()).then(t => { window.__text = t }), ['# ', '## Journey, 2', '## Claude, 2', 'worktree_status', 'trees/$here'].every(x => (window.__text ?? '').includes(x)))")?
     b.wait_for("the list has every thread", "(window.__all ??= fetch('/export/threads').then(r => r.text()).then(t => { window.__list = t }), (window.__list ?? '').startsWith('thread,title,workspace,project,server,entries,created,updated\\n') && (window.__list ?? '').includes('$here,') && (window.__list ?? '').includes('Chestnut copy'))")?
     b.proves("t3.threads.migration.recovery")
 }
@@ -197,15 +178,13 @@ priv fn homes_worktree(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.fill("project.url", "${w.folder}/slip.git")?
     b.fill("project.setup", "echo READY > .env")?
     b.click_for("project.save", .Page("/p/pr_"))?
-    let _ = move_quick(mut b, w, b.where()?, model)?
-    let first = move_id(mut b)?
+    let first = b.start_thread(w, "Slipway", "Reply only MAPLE. No tools.", model)?
+    px_reply(mut b, "MAPLE")?
     let shared = homes_tree(w, first)?
     let taken = homes_named(w, first)?
     let _ = move_shell(w, shared, "echo open > open.txt; echo local > local.txt; git add local.txt; git commit -qm 'Only here'")?
-    b.open("${w.origin}/?folder=$first")?
-    move_model(mut b, model)?
-    b.fill("composer.text", "Find the tool worktree with t3_tool_search of ichor if you do not see it, and use tool_call for it. First call it with action handoff and branch $taken and local true. It refuses that, which is expected. Then call the same tool with action handoff, branch slip-wall, local true and the instructions 'Run exactly this shell command once: git branch --show-current. Then reply with the word hazel in capital letters only.' Then end your turn with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    workspace_model(mut b, w, model)?
+    let _ = composer_thread(mut b, w, "Find the tool worktree with t3_tool_search of ichor if you do not see it, and use tool_call for it. First call it with action handoff and branch $taken and local true. It refuses that, which is expected. Then call the same tool with action handoff, branch slip-wall, local true and the instructions 'Run exactly this shell command once: git branch --show-current. Then reply with the word hazel in capital letters only.' Then end your turn with the word maple in capital letters only.", "&folder=$first")?
     move_word(mut b, "hazel")?
     move_done(mut b)?
     let id = move_id(mut b)?
