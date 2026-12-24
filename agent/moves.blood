@@ -607,18 +607,65 @@ priv fn walk_all(root: str, folder: str, mut out: Vec<str>) needs { std.sys.Fs }
 
 // --- After the move ---
 
-pub fn left_behind(setup: Setup, place: wire.Place, l: wire.Luggage) -> wire.LeftBehind needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+pub fn left_behind(setup: Setup, place: wire.Place, l: wire.Luggage, wipe: bool = false, threads: Vec<str> = []) -> wire.LeftBehind needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     check_id(l.id)?
     let home = home_of(setup, place)?
     if !l.pack.is_empty() && !l.pack.contains("/") { let _ = try std.sys.Fs.remove("${setup.data}/packs/${l.pack}") }
-    if !has(home.path) { return wire.LeftBehind {} }
+    if !has(home.path) { return wire.LeftBehind { wiped: wipe } }
     let held = hold(setup, home.lock)?
     defer std.sys.Fs.close_quiet(move held)
     let now = print_now(setup, home) ?? ""
+    if wipe && now == l.print {
+        let kept = wipe_home(setup, place, home)
+        if kept.is_empty() {
+            wipe_traces(setup, home, threads)
+            for kind in ["arrived", "used", "left"] { drop_note(setup, kind, home.thread) }
+            return wire.LeftBehind { folder: home.path.clone(), wiped: true }
+        }
+        write_note(setup, "left", home.thread, MoveNote { id: l.id.clone(), print: l.print.clone(), head: l.head.clone(), at: wall_ms(), path: home.path.clone(), repo: home.repo.clone() })?
+        return wire.LeftBehind { folder: home.path.clone(), kept }
+    }
     write_note(setup, "left", home.thread, MoveNote { id: l.id.clone(), print: l.print.clone(), head: l.head.clone(), at: wall_ms(), path: home.path.clone(), repo: home.repo.clone(), branch: l.branch.clone() })?
     drop_note(setup, "arrived", home.thread)
     drop_note(setup, "used", home.thread)
     wire.LeftBehind { folder: home.path.clone(), changed: now != l.print }
+}
+
+/// Deletes what else is here of threads that left: the output of their commands, their attached files, and the conversations
+/// that Claude Code keeps for exactly this folder.
+priv fn wipe_traces(setup: Setup, home: Home, threads: Vec<str>) needs { std.sys.Fs } {
+    for id in threads {
+        if (try check_id(id)).is_err() { continue }
+        for kind in ["logs", "attachments", "google"] { let _ = try std.sys.Fs.remove_tree("${setup.data}/$kind/$id") }
+    }
+    let name = std.bytes.Bytes.new()
+    for i in 0..home.path.len() {
+        let b = home.path.byte(i)
+        name.push_byte(if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') { b } else { '-' })
+    }
+    let own = env_get(setup.env, "CLAUDE_CONFIG_DIR")
+    let config = if own.is_empty() { "${env_get(setup.env, "HOME")}/.claude" } else { own }
+    if config.starts_with("/") && name.len() > 1 { let _ = try std.sys.Fs.remove_tree("$config/projects/${name.to_str() ?? "-"}") }
+}
+
+/// Deletes the folder that a thread left, and for a God everything that it had here. Returns why not.
+priv fn wipe_home(setup: Setup, place: wire.Place, home: Home) -> str needs { std.sys.Process, std.sys.Fs } {
+    let what = home.path.clone()
+    if place is .Bot { bot, .. } {
+        // Work on a copy of its files that nobody took over did not go along.
+        let forks = "${setup.data}/bots/$bot/forks"
+        for e in std.sys.Fs.list(forks) ?? [] {
+            if !(git(setup, "$forks/${e.name}", ["status", "--porcelain"]) ?? "?").trim().is_empty() { return "a copy of its files in $forks/${e.name} has changes that nobody saved" }
+        }
+        what = "${setup.data}/bots/$bot"
+    }
+    if !home.repo.is_empty() { let _ = mgit_ok(setup, home.repo, ["worktree", "remove", "--force", home.path.clone()]) }
+    std.sys.Fs.remove_tree(what) catch { e => return "$e" }
+    if !home.repo.is_empty() {
+        let _ = mgit_ok(setup, home.repo, ["worktree", "prune"])
+        if !home.branch.is_empty() { let _ = mgit_ok(setup, home.repo, ["update-ref", "-d", "refs/heads/${home.branch}"]) }
+    }
+    ""
 }
 
 /// Old folders of threads that went somewhere else. After two weeks they go, unless there is something in them that did

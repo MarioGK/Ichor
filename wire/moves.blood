@@ -61,4 +61,10 @@ pub struct Arrived { pub folder: str = "", pub branch: str = "", pub notes: Vec<
 
 /// The answer to `Question.Left`: whether somebody changed the old folder after it was packed.
 @derive(std.Json, std.Eq)
-pub struct LeftBehind { pub folder: str = "", pub changed: bool = false }
+pub struct LeftBehind {
+    pub folder: str = "",
+    pub changed: bool = false,
+    /// Deleted, because a person wanted that. `kept` says why not.
+    pub wiped: bool = false,
+    pub kept: str = "",
+}

@@ -210,8 +210,14 @@ Then limit both in Ichor. Without that a server takes the work of all workspaces
 3. For a server that is there already, open it, tick its workspace under **Workspaces** and save.
 4. **Settings → Workspaces →** the workspace shows its servers, with **Only this workspace** or **Shared with**.
 
-A God that lives on a shared server moves with all its conversations and its memory: open its chat, then **Continue on another
-server** in the menu. Threads of its party move in the same way.
+A God that lives on a shared server moves with all its conversations, its files and its memory: open its chat, then **Continue
+on another server** in the menu. Threads of its party move in the same way. Until the new server has everything, the God
+belongs to the old one, so a move can be stopped or fail at any moment. Then the old server deletes the files. It keeps the
+copies of the conversations that Codex, Antigravity and OpenCode write into the home folder themselves, such as
+`~/.codex/sessions`: delete them there when the workspace should leave nothing behind.
+
+Every model can read the keys in `env` of its own server. So give each server keys of its own there, or none: a key that is
+in the `env` of two servers is shared by both workspaces.
 
 ### In a container
 

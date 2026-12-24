@@ -21,6 +21,15 @@ pub fn without_names(env: Vec<str>, names: [str]) -> Vec<str> {
     out
 }
 
+/// The environment of this server without its own keys, for a workspace that has accounts of its own.
+pub fn without_server_keys(env: Vec<str>) -> Vec<str> {
+    env.filter { e =>
+        let name = e[0..e.find("=") ?? e.len()].clone()
+        let key = name.ends_with("_KEY") || name.ends_with("_TOKEN") || name.ends_with("_SECRET") || name.ends_with("_PASSWORD") || RIVALS.any({ r => r == name })
+        !key && name != "ANTHROPIC_BASE_URL" && name != "OPENAI_BASE_URL"
+    }
+}
+
 /// Changes the environment of a turn that uses the accounts of Ichor.
 pub fn gate_env(setup: Setup, turn: wire.Turn, env: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { Refused } {
     if !turn.gate { return env.clone() }

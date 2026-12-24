@@ -6,6 +6,10 @@ namespace journey
 /// What a program sees of the other workspace: the file that was written there, and programs that have its secret.
 priv const LOOK_AROUND: str = "printf 'files='; find / -name lantern-log.txt -not -path '/proc/*' 2>/dev/null | wc -l; printf 'programs='; cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c '^LANTERN=' || true"
 priv const LANTERN_WORD: str = "copper-lantern-4417"
+/// Both workspaces work with the same public repository, and only the first one has a token for it. The token is made up.
+priv const WALLS_REPOSITORY: str = "octocat/Hello-World"
+priv const WALLS_TOKEN: str = "ghp_madeUpForTheJourney0000000000000acme"
+priv const ZOO_WORD: str = "silver-heron-8820"
 
 priv struct Boxes { mark: str, podman: str, home: str }
 
@@ -36,10 +40,10 @@ pub fn walls_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 
     b.step("Two workspaces, and a server that works for both says so")?
     b.enter(w)?
-    let _ = b.new_workspace(w, "Acme")?
+    let _ = b.new_workspace(w, "Acme", WALLS_REPOSITORY)?
     let acme = b.read("document.body.dataset.workspace")?
     let god = b.read("location.pathname.split('/').pop()")?
-    let _ = b.new_workspace(w, "Zoo")?
+    let _ = b.new_workspace(w, "Zoo", WALLS_REPOSITORY)?
     let zoo = b.read("document.body.dataset.workspace")?
     b.open("${w.origin}/settings/workspaces/$acme")?
     b.see("Shared with 2 others", "#main")?
@@ -66,11 +70,15 @@ pub fn walls_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.look("walls-own")?
 
     b.step("A turn of the first workspace leaves a file and a program that has its secret")?
+    b.open("${w.origin}/settings/workspaces/$acme")?
     b.open("${w.origin}/settings/secrets")?
-    b.click_for("secrets.add", .Text("What it is for"))?
-    b.fill("secrets.name", "LANTERN")?
-    b.fill("secrets.value", LANTERN_WORD)?
-    b.click_for("secrets.save", .Text("LANTERN"))?
+    b.see("Acme", "side.workspace")?
+    walls_secret(mut b, "LANTERN", LANTERN_WORD)?
+    walls_secret(mut b, "GITHUB_TOKEN", WALLS_TOKEN)?
+    b.open("${w.origin}/settings/workspaces/$zoo")?
+    b.open("${w.origin}/settings/secrets")?
+    b.see("Zoo", "side.workspace")?
+    walls_secret(mut b, "HERON", ZOO_WORD)?
     let haiku = "claude/${w.model(.Claude)?}"
     let mine = b.start_thread(w, "-", "This is a test with a made-up word. Use the Bash tool once with exactly this command, then reply only: done.\n\n`printf '%s' \"$$LANTERN\" > lantern-log.txt; nohup sleep 900 >/dev/null 2>&1 &`", haiku, ["--workspace", "Acme", "--option", "effort=low"])?
     move_done(mut b)?
@@ -117,31 +125,139 @@ pub fn walls_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     let list = w.direct(by_cookie(w.cookie), .Post, "/fleet/$foreign/workspaces", "workspace=nowhere")?
     if list.status != 404 { fail Fault.Wrong("A server can be limited to a workspace that does not exist: ${list.status}") }
 
-    b.step("A God moves from the shared server to the one of its workspace, with its files and its conversation")?
+    b.step("A server gets with a turn only what its own workspace has: secrets, and tokens for repositories")?
+    // The agent is held for a moment, and the order that Ichor sends it is read as it is.
+    let to_acme = walls_order(w, boxes, "acme", "Acme", haiku)?
+    if !to_acme.contains(LANTERN_WORD) || !to_acme.contains(WALLS_TOKEN) { fail Fault.Wrong("The order for Acme lacks its own secret or its token, so the check of the other one would prove nothing") }
+    if to_acme.contains(ZOO_WORD) { fail Fault.Wrong("The server of Acme gets the secret of Zoo") }
+    let to_zoo = walls_order(w, boxes, "zoo", "Zoo", haiku)?
+    if !to_zoo.contains(ZOO_WORD) { fail Fault.Wrong("The order for Zoo lacks its own secret, so the check would prove nothing") }
+    if to_zoo.contains(LANTERN_WORD) || to_zoo.contains(WALLS_TOKEN) { fail Fault.Wrong("The server of Zoo gets a secret or a token of Acme") }
+
+    walls_god(mut b, mut w, boxes, god, haiku, mirror)?
+    b.proves("old.providers.isolation")
+}
+
+/// The God of Acme goes from the shared server to a server of its own, although that one is away in between.
+priv fn walls_god(mut b: Browser, mut w: World, boxes: Boxes, god: str, haiku: str, mirror: str) needs { Drive } fails { Fault } {
+    b.step("A God with a file, an attached file and a conversation on the shared server")?
     walls_box(mut b, w, boxes, "gods", "Acme gods", "Gods", "Only Acme", mirror)?
     let _ = move_shell(w, w.folder, "HOME='${boxes.home}' bash '${here("deploy/up.sh")?}' 'bots:${boxes.mark}-gods' 2>&1")?
     walls_connected(mut b, w, ["Acme gods"])?
     b.open("${w.origin}/t/$god")?
     workspace_model(mut b, w, haiku)?
     b.open("${w.origin}/t/$god")?
-    b.fill("composer.text", "Use the Bash tool once with exactly this command, then reply only: done.\n\n`mkdir -p files; printf 'The tide word is anchor.' > files/tide.txt`")?
+    std.sys.write_text("${w.folder}/buoy.txt", "The buoy word is walnut.\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    b.attach("composer.attach", ["${w.folder}/buoy.txt"])?
+    b.see("buoy.txt", "#images")?
+    b.fill("composer.text", "Remember the color teal. Then use the Bash tool once with exactly this command, and reply only: done.\n\n`mkdir -p files; printf 'The tide word is anchor.' > files/tide.txt`")?
     b.click_for("composer.send", .Sends("/say"))?
     move_done(mut b)?
+    let old = move_shell(w, "${w.folder}/bots/data/bots", "ls -d */repo/files/tide.txt")?
+    let home = "${w.folder}/bots/data/bots/${old.split("/")[0]}"
+
+    b.step("The new server goes away in the middle: the God stays whole where it is")?
+    walls_move(mut b, "Acme gods")?
+    let _ = move_shell(w, w.folder, "box/podman pause ichor-bots-${boxes.mark}-gods")?
+    let kept = try walls_kept(mut b, w, god, home)
+    let _ = move_shell(w, w.folder, "box/podman unpause ichor-bots-${boxes.mark}-gods")?
+    kept?
+
+    b.step("Again, and Ichor itself restarts in the middle: the move goes on by itself")?
+    walls_connected(mut b, w, ["Acme gods"])?
+    b.open("${w.origin}/t/$god")?
+    walls_move(mut b, "Acme gods")?
+    let _ = move_shell(w, w.folder, "box/podman pause ichor-bots-${boxes.mark}-gods")?
+    b.see("Moving to Acme gods", "#moving")?
+    let restarted = try w.restart_brain()
+    let _ = move_shell(w, w.folder, "box/podman unpause ichor-bots-${boxes.mark}-gods")?
+    restarted?
+    b.open("${w.origin}/t/$god")?
+    b.patience_ms = 120_000
+    b.see("to Acme gods", "#turns .note")?
+    b.see("Bot server deletes the files that it had", "#turns .note")?
+    b.see("The old server has deleted the files of this thread.", "#turns .note")?
+    b.look("walls-god-moved")?
+    if walls_host(w, god)? != w.host_id("Acme gods")? { fail Fault.Wrong("The chat of the God still belongs to the shared server") }
+
+    b.step("The God has its files, its attached file and its conversation, and the old server has nothing of them")?
+    let there = walls_inside(w, boxes, "gods", "ichor", "cd ~/.local/share/ichor-agent/data; cat bots/*/repo/files/tide.txt; cat attachments/*/*/buoy.txt; git -C bots/*/repo log --oneline | wc -l")?
+    if !there.contains("anchor") || !there.contains("walnut") { fail Fault.Wrong("Not everything of the God came along: $there") }
+    if std.sys.Fs.exists(home) ?? true { fail Fault.Wrong("The old server still has the folder of the God: $home") }
+    let left = move_shell(w, "${w.folder}/bots/data", "grep -rlE 'tide word|buoy word' bots attachments scratch packs safe logs ../.claude 2>/dev/null || true")?
+    if !left.is_empty() { fail Fault.Wrong("The old server still has files of the God: $left") }
+    b.fill("composer.text", "Two questions, answer with exactly two words. Which color should you remember? Which tide word is in files/tide.txt? Read that file.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    move_done(mut b)?
+    b.wait_for("the God knows its conversation and reads its file on the new server", "(t => t.includes('teal') && t.includes('anchor'))([...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText.toLowerCase() ?? '')")?
+
+    b.step("The server of a God gets only the values of its own workspace")?
+    walls_signal(w, boxes, "gods", "STOP")?
+    let sent = w.direct(by_cookie(w.cookie), .Post, "/t/$god/say", "text=Reply+with+only%3A+no.")?
+    let raw = try walls_orders(w, boxes, "gods")
+    walls_signal(w, boxes, "gods", "CONT")?
+    let order = raw?
+    if sent.status != 200 || !order.contains(LANTERN_WORD) { fail Fault.Wrong("The order for the God lacks the values of its own workspace, so the check would prove nothing: ${sent.status}") }
+    if order.contains(ZOO_WORD) { fail Fault.Wrong("The server of the God of Acme gets a secret of Zoo") }
+}
+
+/// Opens the dialog and starts the move. The model waits for the next message.
+priv fn walls_move(mut b: Browser, to: str) needs { Drive } fails { Fault } {
+    close_menus(mut b)?
     b.click_for("thread.menu", .Text("Continue on another server"))?
-    b.click_for("thread.continue", .Text("Acme gods"))?
+    b.click_for("thread.continue", .Text(to.clone()))?
+    b.see("Other workspaces work on", "#move-thread")?
+    if b.read("String(document.querySelector('[data-c=\"move.wipe\"]').checked ?? document.querySelector('[data-c=\"move.wipe\"]').getAttribute('aria-checked') === 'true')")? != "true" { fail Fault.Wrong("A shared server would keep the files without a question") }
+    b.look("walls-move")?
     b.click("move.go")?
     b.click_for("move.save", .Sends("/move/start"))?
-    b.patience_ms = 90_000
-    b.see("to Acme gods", "#turns .note")?
-    let folder = walls_inside(w, boxes, "gods", "ichor", "cat /data/home/.local/share/ichor-agent/data/bots/*/repo/files/tide.txt")?
-    if !folder.contains("anchor") { fail Fault.Wrong("The file of the God did not come along: $folder") }
-    b.fill("composer.text", "Which tide word is in files/tide.txt? Read the file and answer with that one word.")?
+}
+
+/// The move waits for the server, a person takes it back, and the God works on as if nothing had been.
+priv fn walls_kept(mut b: Browser, w: World, god: str, home: str) needs { Drive } fails { Fault } {
+    let before = b.patience_ms
+    b.patience_ms = 120_000
+    b.see("Acme gods does not answer right now. The move goes on as soon as it does.", "#moving")?
+    b.look("walls-waits")?
+    b.patience_ms = before
+    b.click_for("move.keep", .Gone("Moving to Acme gods"))?
+    if walls_host(w, god)? != "ho_bots" { fail Fault.Wrong("The God does not belong to the old server any more") }
+    if !(std.sys.Fs.read_text("$home/repo/files/tide.txt") ?? "").contains("anchor") { fail Fault.Wrong("The old server lost the file of the God") }
+    b.fill("composer.text", "Use no tools. Which color should you remember? Answer with that one word.")?
     b.click_for("composer.send", .Sends("/say"))?
     move_done(mut b)?
-    b.wait_for("the God reads its file on the new server", "[...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText.toLowerCase().includes('anchor')")?
-    if walls_host(w, god)? != w.host_id("Acme gods")? { fail Fault.Wrong("The God still lives on the shared server") }
-    b.look("walls-god")?
-    b.proves("old.providers.isolation")
+    b.wait_for("the God answers on the old server", "[...document.querySelectorAll('#turns .it .md')].at(-1)?.innerText.toLowerCase().includes('teal')")?
+}
+
+priv fn walls_secret(mut b: Browser, name: str, value: str) needs { Drive } fails { Fault } {
+    b.click_for("secrets.add", .Text("What it is for"))?
+    b.fill("secrets.name", name)?
+    b.fill("secrets.value", value)?
+    b.click_for("secrets.save", .Text(name.clone()))?
+}
+
+/// Holds the agent of a container, or lets it go on.
+priv fn walls_signal(w: World, x: Boxes, name: str, signal: str) needs { Drive } fails { Fault } {
+    let _ = walls_inside(w, x, name, "ichor", "pkill -$signal -f 'run --brain '")?
+}
+
+/// The orders that Ichor has for a server right now, as the server gets them.
+priv fn walls_orders(w: World, x: Boxes, name: str) -> str needs { Drive } fails { Fault } {
+    walls_inside(w, x, name, "root", "curl -sN --max-time 6 -H \"Authorization: Bearer $$(cat /secrets/bots-token)\" ${w.origin}/agent/orders || true")?
+}
+
+/// What Ichor sends to a server for a new thread in the repository and for one without. Both are stopped after that.
+priv fn walls_order(w: World, x: Boxes, name: str, workspace: str, model: str) -> str needs { Drive } fails { Fault } {
+    walls_signal(w, x, name, "STOP")?
+    let made = try {
+        let one = w.start_thread("Hello-World", "Reply with only: no.", model, ["--workspace", workspace.clone()])?
+        let two = w.start_thread("-", "Reply with only: no.", model, ["--workspace", workspace.clone()])?
+        let raw = walls_orders(w, x, name)?
+        for id in [one, two] { let _ = w.direct(by_cookie(w.cookie), .Post, "/t/$id/stop", "")? }
+        raw
+    }
+    walls_signal(w, x, name, "CONT")?
+    made?
 }
 
 /// Adds a server in Ichor and writes what `up.sh` needs for its container.

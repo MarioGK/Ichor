@@ -147,7 +147,8 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     defer { if !view.is_empty() { let _ = try std.sys.Fs.remove_tree(view) } }
     mcp_google_rules(mut told)
     if turn.place is .Project { .. } { told.system.push(repository_instructions(folder.path)) }
-    let env = if turn.plan { crew.setup.env.clone() } else { git_environment(crew.setup.env, turn.git) }
+    let base = if turn.server_keys { crew.setup.env.clone() } else { without_server_keys(crew.setup.env) }
+    let env = if turn.plan { base } else { git_environment(base, turn.git) }
     for s in turn.secrets {
         if is_env_name(s.name) && !s.value.contains("\0") { env = with_env(env, s.name, s.value) }
     }

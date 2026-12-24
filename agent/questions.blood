@@ -18,7 +18,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     if what is .Agent(.NewProject { id, title, base }) { return tool_project(setup, id, title, base)? }
     if what is .Leave { what: leaving } { return std.json.encode(leave(setup, place, leaving)?) }
     if what is .Arrive { luggage, safe } { return std.json.encode(arrive(setup, place, luggage, safe)?) }
-    if what is .Left { luggage } { return std.json.encode(left_behind(setup, place, luggage)?) }
+    if what is .Left { luggage, wipe, threads } { return std.json.encode(left_behind(setup, place, luggage, wipe, threads)?) }
     if what is .Tools { call } { return local_tools(setup, call)? }
     if what is .Agent(.AppRequest { call }) { return local_app_request(call)? }
     if what is .Program(.History { programs, days }) { return read_history(setup, programs, days)? }

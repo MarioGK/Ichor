@@ -77,6 +77,8 @@ pub enum Place {
 
 @derive(std.Json)
 pub struct Turn {
+    /// The workspace may use what this server is signed in to itself, so its keys stay in the environment.
+    pub server_keys: bool = true,
     pub quest: QuestWork = QuestWork {},
     pub git: Vec<Pair> = [],
     pub local_documents: bool = false,
@@ -266,8 +268,9 @@ pub enum Question {
     Leave { what: Leaving },
     /// Makes the folder from a pack in `Place.Packs`, or in `Place.Safe` when `safe` is set. The answer is `Arrived`.
     Arrive { luggage: Luggage, safe: bool = false },
-    /// The thread lives on another server now. The folder stays for two weeks. The answer is `LeftBehind`.
-    Left { luggage: Luggage },
+    /// The thread lives on another server now. The folder stays for two weeks, or goes at once with `wipe` when nothing in it
+    /// changed since it was packed. The answer is `LeftBehind`.
+    Left { luggage: Luggage, wipe: bool = false, threads: Vec<str> = [] },
     /// Takes a commit back with a new commit.
     Revert { commit: str },
     /// Merges a branch into the current one. The answer is the new commit.

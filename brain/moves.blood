@@ -33,6 +33,8 @@ pub struct Move {
     /// What the model does afterwards. `go_on` is false when it waits for the next message.
     pub prompt: str = "",
     pub go_on: bool = true,
+    /// The old server deletes its files when they have arrived.
+    pub wipe: bool = false,
     pub luggage: wire.Luggage = wire.Luggage {},
     /// The pack is on the new server. Then the attached files follow, and these are left.
     pub packed: bool = false,
@@ -148,7 +150,7 @@ pub fn World.best_target(w: World, t: Thread, keeper: str) -> str needs { std.sy
 // --- Beginning and ending ---
 
 /// Begins a move that a person wants. Returns why not.
-pub fn World.start_move(mut w: World, t: Thread, to: str, by: str, prompt: str, go_on: bool) -> str needs { Change } {
+pub fn World.start_move(mut w: World, t: Thread, to: str, by: str, prompt: str, go_on: bool, wipe: bool = false) -> str needs { Change } {
     if w.is_moving(t.id) { return "This thread is moving already." }
     let why = w.move_blocker(t)
     if !why.is_empty() { return why }
@@ -158,7 +160,7 @@ pub fn World.start_move(mut w: World, t: Thread, to: str, by: str, prompt: str, 
     if !reason.is_empty() { return "${w.move_targets(t)[i].0.name} cannot take it. $reason" }
     let asked = match w.move_of(t.id) { .Some(m) => m.step == .Asked && m.by_model, .None => false }
     let text = if prompt.is_empty() && asked { match w.move_of(t.id) { .Some(m) => m.prompt.clone(), .None => "" } } else { prompt.clone() }
-    let m = Move { id: t.id.clone(), key: "mv-${random_hex(8)}", from: t.host.clone(), to: to.clone(), by: by.clone(), by_model: asked, prompt: text, go_on, at: now() }
+    let m = Move { id: t.id.clone(), key: "mv-${random_hex(8)}", from: t.host.clone(), to: to.clone(), by: by.clone(), by_model: asked, prompt: text, go_on, wipe, at: now() }
     if !t.host.is_empty() && !w.online(t.host) {
         // Nobody can ask the old server any more.
         w.give_up_turn(t)
@@ -405,6 +407,9 @@ pub fn World.moving_answer(mut w: World, part: str, answer: Answer) needs { Chan
     let id = words[1].clone()
     if words[3] == "left" {
         let b = std.json.decode<wire.LeftBehind>(answer.text) ?? wire.LeftBehind {}
+        if b.wiped { w.tell_thread(id, "The old server has deleted the files of this thread.") }
+        else if !b.kept.is_empty() { w.tell_thread(id, "The old folder ${b.folder} is still there, because ${b.kept}. It goes away after two weeks.") }
+        else if !answer.error.is_empty() { w.tell_thread(id, "The old server could not put the old folder away. ${answer.error}") }
         if b.changed { w.tell_thread(id, "Files in the old folder ${b.folder} changed while the thread moved. Those changes are only there.") }
         return
     }
@@ -464,8 +469,12 @@ priv fn World.arrived(mut w: World, m: Move, a: wire.Arrived) needs { Change } {
     // The folder was gone and came back from the safe copy, on the same server.
     let same = m.from == m.to
     w.close_terminals(m.id, m.from)
+    let threads: Vec<str> = [m.id.clone()]
+    threads.append_cloned(w.god_threads(t))
+    // An attached file that could not be brought over is only there.
+    let wipe = m.wipe && m.files.is_empty()
     // `Left` lets the server delete the folder after two weeks, so never for one that is in use.
-    if w.reachable(m.from) && !nothing && !same { w.look(m.from, w.move_place(t), .Left { luggage: m.luggage.clone() }, "moving:${m.id}:${m.key}:left") }
+    if w.reachable(m.from) && !nothing && !same { w.look(m.from, w.move_place(t), .Left { luggage: m.luggage.clone(), wipe, threads }, "moving:${m.id}:${m.key}:left") }
     let branch = if nothing { "" } else if !a.branch.is_empty() { a.branch.clone() } else { w.own_branch(t) }
     if w.god_folder(m.id) is .Some(god) {
         for x in w.god_threads(t) { w.change_server(x, m.to, match w.threads.find(x) { .Some(y) => y.branch.clone(), .None => "" }) }
@@ -479,9 +488,13 @@ priv fn World.arrived(mut w: World, m: Move, a: wire.Arrived) needs { Change } {
         let _ = w.files.edit(f, { mut x => x.host = m.to.clone() })
     }
     let lines: Vec<str> = [if same { "The folder of this thread is back on $new, as in the safe copy from ${ago_text(now(), m.safe)}. What changed after that is lost." } else { "This thread moved from $old to $new${if m.safe > 0 { ". $old does not answer, so the files are those of the safe copy from ${ago_text(now(), m.safe)}" } else if nothing { "" } else { ", with everything that was not committed or pushed" }}." }]
-    if !m.luggage.folder.is_empty() && m.safe == 0 { lines.push("The old folder stays at ${m.luggage.folder} on $old for two weeks. Nobody works there any more.") }
+    if !m.luggage.folder.is_empty() && m.safe == 0 {
+        if wipe && w.reachable(m.from) { lines.push("$old deletes the files that it had. You read here when that is done.") }
+        else { lines.push("The old folder stays at ${m.luggage.folder} on $old for two weeks. Nobody works there any more.${if wipe { " It could not be deleted, because the server does not answer. Delete it there yourself." } else if m.wipe { " It was not deleted, because some attached files are only there." } else { "" }}") }
+    }
     let stays = m.luggage.stays.clone()
     stays.push("terminals, and pages and sign-ins of its browser")
+    stays.push("copies of the conversation that Codex, Antigravity or OpenCode keep in their own folders")
     if m.safe == 0 && !m.files.is_empty() { stays.push("${m.files.len()} attached files that could not be read") }
     if !same { lines.push("These stayed on $old: ${std.text.join(stays, "; ")}.") }
     let branches: Vec<str> = []
@@ -612,7 +625,7 @@ pub fn World.thread_move_act(mut w: World, q: Req, t: Thread) -> Reply needs { C
         }
         "start" => {
             let to = q.field("server")
-            let why = if is_linked_move(to) { w.start_over(t, to[OVER.len()..to.len()].clone(), q.user, q.field("project-$to"), q.field("go") == "on") } else { w.start_move(t, to, q.user, "", q.field("go") == "on") }
+            let why = if is_linked_move(to) { w.start_over(t, to[OVER.len()..to.len()].clone(), q.user, q.field("project-$to"), q.field("go") == "on") } else { w.start_move(t, to, q.user, "", q.field("go") == "on", q.field("wipe") == "on") }
             if !why.is_empty() { return .Wrong { form: "move", message: why } }
             return .Draw("<div id=\"move-box\"></div>")
         }
@@ -621,7 +634,7 @@ pub fn World.thread_move_act(mut w: World, q: Req, t: Thread) -> Reply needs { C
             let .Some(m) = w.move_of(id) else { return .Missing }
             if m.step != .Failed { return .Done }
             let to = m.to.clone()
-            let why = if is_linked_move(to) { w.start_over(t, to[OVER.len()..to.len()].clone(), q.user, w.pref(.Thread(id.clone()), "over.project"), m.go_on) } else { w.start_move(t, to, q.user, m.prompt, m.go_on) }
+            let why = if is_linked_move(to) { w.start_over(t, to[OVER.len()..to.len()].clone(), q.user, w.pref(.Thread(id.clone()), "over.project"), m.go_on) } else { w.start_move(t, to, q.user, m.prompt, m.go_on, m.wipe) }
             if !why.is_empty() { return .Say(why) }
         }
         "dismiss" => if w.move_of(id) is .Some(m) { if m.step == .Failed || m.step == .Asked { w.moves.drop(id); w.touch("moving:$id") } }
@@ -675,6 +688,9 @@ priv fn World.move_form(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sy
     kit.end(mut h)
     h.safe(w.draw_over_list(t))
     kit.input(mut h, "move", kit.field("on", "go", "Let the model go on at once", "Otherwise it waits for your next message.", "switch", "", false))
+    // Others can work on the old server, so what goes away from there should be gone.
+    let shared = !t.host.is_empty() && !w.shares_with(t.host, t.workspace).is_empty()
+    if !t.host.is_empty() && w.online(t.host) { kit.input(mut h, "move", kit.field(if shared { "on" } else { "" }, "wipe", "Delete the files on the old server", if shared { "Other workspaces work on $name too. It deletes them when everything has arrived." } else { "When everything has arrived. Otherwise they stay for two weeks." }, "switch", "", false)) }
     kit.form_end(mut h, "move", "Move")
 }
 
