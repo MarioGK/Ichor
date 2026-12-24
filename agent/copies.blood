@@ -141,13 +141,16 @@ pub fn think(crew: Crew, order: str, what: wire.Question) -> str
     }
     let google = gate_google(setup, turn)?
     defer drop_google(google)
+    // A title or a suggestion needs none of the MCP servers of the person, also not those that are switched off here.
+    let view = mcp_google_view(setup.data, turn, google)?
+    defer drop_google(view)
     let env = provider_environment(turn, gate_env(setup, turn, if gate { with_env(setup.env, "ICHOR_TOKEN", token) } else { setup.env.clone() })?)
     env = endpoint_env(env, endpoints)
     let line = std.sync.Channel.new<Note>(1)
     defer std.sync.Channel.release(move line)
     let heard = std.sync.Mutex.new<str>("")
     defer drop_heard(move heard)
-    let end = run_aside(Job { turn, folder: folder.clone(), env, google: google.clone(), models: if gate { models_address(setup) } else { "" } }, line, heard)
+    let end = run_aside(Job { turn, folder: folder.clone(), env, google: if view.is_empty() { google.clone() } else { view.clone() }, models: if gate { models_address(setup) } else { "" } }, line, heard)
     if end.result != .Finished { fail Refused { text: if end.error.is_empty() { "The model gave no answer." } else { end.error.clone() } } }
     heard.with({ mut h => h.clone() })
 }

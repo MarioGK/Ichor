@@ -42,8 +42,8 @@ pub fn end_locals(move m: std.sync.Mutex<Locals>) needs { std.sys.Process } {
 
 priv fn LocalServer.end(move s: LocalServer) needs { std.sys.Process } {
     s.child.close_stdin()
-    // Most servers end by themselves when nobody speaks to them any more.
-    let _ = s.child.wait_within(300_000_000) ?? .None
+    // Most servers end by themselves when nobody speaks to them any more. On a busy machine that takes a moment.
+    let _ = s.child.wait_within(2_000_000_000) ?? .None
     let LocalServer { child, .. } = move s
     std.sys.IoChild.abort(move child)
 }

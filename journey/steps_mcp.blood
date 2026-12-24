@@ -136,7 +136,7 @@ priv fn mcp_task_status(mut b: Browser, w: World) needs { Drive } fails { Fault 
     let _ = run_here("ps -o args= -p $pid | grep -x 'sleep 193'")?
     b.open(home)?
     mcp_bot_say(mut b, "Call task_status for $child, then cancel_task with that exact task id.", "CANCELLED")?
-    queue_step(mut b, "the status named the running child", "e.matches('.step') && e.textContent.includes('$child \"Pending choice\": working.')")?
+    queue_step(mut b, "the status named the running child", "e.matches('.step') && e.textContent.includes('$child') && /Pending choice.{1,2}: working\\./.test(e.textContent)")?
     queue_tool(mut b, "cancel task", "It stops now, with everything that it started.")?
     let ended = w.command(by_cookie(w.cookie), "/api/wait_thread", "{\"thread\":\"$child\",\"seconds\":30}", "")?
     must_be("the child's final state", json_at(ended.text, "outcome")?, "stopped")?
@@ -179,13 +179,24 @@ priv fn mcp_bot_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.cookie(w.origin, "ichor_session", w.cookie)?
     b.open(home)?
     b.proves("old.tools.settings")
+    b.step("A God works itself only in the run in which it learns")?
+    b.open("${w.god_page("Picker")?}/rules")?
+    b.click_for("bot.learn", .Page("/routines/ro_"))?
+    let routine = b.where()?
+    b.open("$routine/edit")?
+    b.fill("routines.instructions", "Use no tools. Reply only with the word LEARNING.")?
+    b.click_for("routines.save", .Text("Past runs"))?
+    b.click_for("routines.run", .Page("/t/th_"))?
+    px_reply(mut b, "LEARNING")?
+    let errand = b.where()?
     b.step("A command from the bot server runs by name on a different worker")?
     mcp_bot_say(mut b, "Use run_command with server 'Work server' and command 'printf citrus > harvest.txt; cat harvest.txt'.", "HARVEST")?
     mcp_tool_result(mut b, "on ho_workers: exited with 0")?
-    let thread = home.split("/t/")[1].clone()
+    let thread = errand.split("/t/")[1].clone()
     if (std.sys.Fs.read_text("${w.folder}/workers/data/scratch/$thread/harvest.txt") ?? "") != "citrus" { fail Fault.Wrong("The other worker did not get the command") }
     b.proves("old.tools.shell-server")
     b.step("A saved skill needs approval before the bot can read its contents")?
+    b.open(home)?
     mcp_bot_say(mut b, "Call save_skill with name pick-basket, description 'Use to pick a basket', instructions 'Select tree 796.' Do not wait for the review.", "PROPOSED")?
     b.open("${w.origin}/settings/skills")?
     b.pick("skills.open", "pick-basket", .Page("/settings/skills/sk_"))?
@@ -195,11 +206,12 @@ priv fn mcp_bot_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     mcp_tool_result(mut b, "Select tree 796.")?
     mcp_tool_result(mut b, "End of skill.")?
     b.step("A worker reads the earlier conversation and reports back to the bot")?
+    b.open(errand)?
     mcp_bot_say(mut b, "Remember the parcel code MANDARIN517 for the next message. No calls now.", "NOTED")?
     mcp_bot_say(mut b, "Call delegate_task with title 'Read parcel' and task exactly 'Reply with the parcel code from the parent conversation. Do not use tools.' Do NOT include the code in the task. Call task_wait for all workers in this turn and then task_status for that id.", "RETURNED")?
     mcp_tool_result(mut b, "The party member works in the thread")?
     mcp_tool_result(mut b, "MANDARIN517")?
-    let child = b.read("document.querySelector('#turns').textContent.match(/The subagent works in the thread (th_\\w+)/)[1]")?
+    let child = b.read("document.querySelector('#turns').textContent.match(/The party member works in the thread (th_\\w+)/)[1]")?
     b.open("${w.origin}/t/$child")?
     b.see("Recent conversation from the parent thread")?
     b.see("MANDARIN517", "#turns .it .md")?
@@ -207,10 +219,10 @@ priv fn mcp_bot_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.open(home)?
     b.end_feature(.Ok(()))
     b.feature("Bot guidance and projects")
-    let guidance = try mcp_guidance(mut b, w, home, thread)
+    let guidance = try mcp_guidance(mut b, w, errand, thread)
     b.end_feature(move guidance)
     b.feature("Delegation and waiting")
-    b.end_feature(try mcp_delegate(mut b, home))
+    b.end_feature(try mcp_delegate(mut b, errand))
     b.patience_ms = 10_000
     b.feature("Long skills")
     mcp_long_skill(mut b, w, home)?
@@ -349,7 +361,7 @@ priv fn mcp_worker_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
             b.fill("composer.text", "Use Ichor command_status with no arguments. Reply only with the fruit in the command output.")?
             b.click_for("composer.send", .Sends("/say"))?
             b.see("guava", "#turns .it .md")?
-            b.wait_for("output still available", "[...document.querySelectorAll('#turns details')].filter(x=>x.textContent.includes('on ho_workers: exited with') && x.textContent.includes('guava')).length>=2")?
+            queue_step(mut b, "output still available", "e.matches('.step') && e.closest('.turn')===document.querySelector('#turns > .turn:last-of-type') && e.textContent.includes('on ho_workers: exited with') && e.textContent.includes('guava')")?
         } else {
             b.fill("composer.text", "Use Ichor command_status again with no arguments. Report what is left.")?
             b.click_for("composer.send", .Sends("/say"))?
@@ -387,7 +399,14 @@ priv fn mcp_command_access(mut b: Browser, mut w: World) needs { Drive } fails {
     let dir = "${w.folder}/workers/data/scratch/$thread"
     if std.sys.Fs.exists("$dir/denied.txt") ?? true { fail Fault.Wrong("The collaborator ran a command") }
     b.step("An owner loses command access in the middle of a turn")?
-    let _ = w.direct(by_cookie(w.cookie), .Post, "/settings/people/role", "email=sam@example.com&workspace=first&role=owner")?
+    // Only somebody who signed in just now makes an owner.
+    let talk = b.where()?
+    fresh_owner(mut b, w)?
+    b.open("${w.origin}/settings/people")?
+    b.choose("people.role", "owner")?
+    b.see("is an owner in Main now.")?
+    b.cookie(w.origin, "ichor_session", word)?
+    b.open(talk)?
     b.fill("composer.text", "Now call Ichor run_command via tool_call with command 'touch allowed.txt; sleep 7'. After it returns, even on failure, call tool_call a second time with name run_command and arguments '{\"command\":\"touch denied.txt\"}'. No other tools. Reply only COMPLETE.")?
     b.click_for("composer.send", .Sends("/say"))?
     let limit = ticks() + 45_000
