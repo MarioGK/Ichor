@@ -1,0 +1,103 @@
+/// What people choose about a model besides its name: effort, speed, context and what else its provider offers. A thread
+/// keeps its choices, a new one begins with the last ones of the person, and a project can have a choice of its own.
+namespace brain
+
+/// A model with everything that was chosen about it. An empty `key` is the default model.
+@derive(std.Json, std.Eq)
+pub struct ModelPick { pub key: str = "", pub effort: str = "", pub options: Vec<wire.Pair> = [] }
+
+priv const THREAD_OPTIONS: str = "model.options"
+priv const PROJECT_MODEL: str = "model.default"
+priv fn last_pick(workspace: str) -> str { "model.last.$workspace" }
+
+priv fn read_pick(text: str) -> Option<ModelPick> {
+    if text.is_empty() { return .None }
+    .Some(std.json.decode<ModelPick>(text) catch { std.json.Bad { .. } => return .None })
+}
+
+/// What can be chosen about a model.
+pub fn World.knobs_of(w: World, workspace: str, key: str) -> Vec<wire.Knob> {
+    for m in w.all_models(workspace) { if m.key == key { return m.knobs.clone() } }
+    []
+}
+
+/// Only the options that this model has, with values that it knows. What is usual anyway is left out.
+pub fn World.fit_options(w: World, workspace: str, key: str, options: Vec<wire.Pair>) -> Vec<wire.Pair> {
+    let out: Vec<wire.Pair> = []
+    for k in w.knobs_of(workspace, key) {
+        let value = wire.option_of(options, k.id)
+        if value.is_empty() || value == k.usual { continue }
+        let known = if k.choices.is_empty() { value == "on" || value == "off" } else { k.choices.any({ c => c.id == value }) }
+        if known { out.push(wire.Pair { name: k.id.clone(), value }) }
+    }
+    out
+}
+
+/// The options of a form: the fields `option.<id>`.
+priv fn sent_options(q: Req) -> Vec<wire.Pair> {
+    let out: Vec<wire.Pair> = []
+    for p in q.sent { if p.0.starts_with("option.") && !p.1.is_empty() && out.len() < 20 { out.push(wire.Pair { name: p.0[7..p.0.len()].clone(), value: p.1.clone() }) } }
+    out
+}
+
+pub fn World.thread_options(w: World, t: Thread) -> Vec<wire.Pair> {
+    let have = std.json.decode<Vec<wire.Pair>>(w.pref(.Thread(t.id.clone()), THREAD_OPTIONS)) catch { std.json.Bad { .. } => return [] }
+    w.fit_options(t.workspace, model_key(t.provider, t.model), have)
+}
+
+pub fn World.keep_options(mut w: World, thread: str, options: Vec<wire.Pair>) needs { store.Db } {
+    w.set_pref(.Thread(thread.clone()), THREAD_OPTIONS, if options.is_empty() { "" } else { std.json.encode(options) })
+}
+
+/// Takes the options of the composer for a thread, and remembers the whole choice for the next new thread.
+pub fn World.take_pick(mut w: World, q: Req, thread: str) needs { store.Db } {
+    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
+    let key = model_key(t.provider, t.model)
+    let options = w.fit_options(t.workspace, key, sent_options(q))
+    w.keep_options(thread, options)
+    // A bot has its own model, so what is chosen with it says nothing about the next thread.
+    if !t.bot.is_empty() || split_model(q.field("model")) is .None { return }
+    w.set_pref(.Person(q.user.clone()), last_pick(t.workspace), std.json.encode(ModelPick { key, effort: t.effort.clone(), options }))
+}
+
+/// The choice with which the composer of a new thread begins: that of the address, of the project, or the last one. A
+/// model that nobody can use now is no beginning.
+pub fn World.first_pick(w: World, q: Req, workspace: str, project: str) -> ModelPick needs { std.sys.Clock } {
+    if !q.asked("model").is_empty() {
+        // An address can have an old or a short name.
+        return ModelPick { key: match w.model_named(workspace, q.asked("model")) { .Ok(m) => model_key(m.0, m.1), .Err(_) => q.asked("model") } }
+    }
+    if w.project_pick(project) is .Some(p) { return p }
+    if read_pick(w.pref(.Person(q.user.clone()), last_pick(workspace))) is .Some(p) {
+        if w.menu_models(workspace).any({ m => m.key == p.key }) { return ModelPick { key: p.key.clone(), effort: w.fit_effort(workspace, p.key, p.effort), options: w.fit_options(workspace, p.key, p.options) } }
+    }
+    // While the plan of the default model is used up, the second one takes its place.
+    if w.pref(.Person(q.user.clone()), "model.no-fallback").is_empty() { if w.fallback_now(workspace) is .Some(f) { return ModelPick { key: f.0.clone() } } }
+    w.default_pick(workspace)
+}
+
+/// The default of a workspace with its effort and options, as long as it is not chosen by hand. Its key is empty.
+pub fn World.default_pick(w: World, workspace: str) -> ModelPick {
+    let p = read_pick(w.pref(.Workspace(workspace.clone()), PROJECT_MODEL)) ?? return ModelPick {}
+    let first = w.default_model(workspace)
+    if p.key == model_key(first.0, first.1) { ModelPick { effort: p.effort.clone(), options: p.options.clone() } } else { ModelPick {} }
+}
+
+/// What a project starts its threads with, if somebody chose it.
+pub fn World.project_pick(w: World, project: str) -> Option<ModelPick> {
+    if project.is_empty() { .None } else { read_pick(w.pref(.Project(project.clone()), PROJECT_MODEL)) }
+}
+
+/// The effort and the options that belong to the default of a project or a workspace. An empty key takes a default away.
+pub fn World.keep_default_pick(mut w: World, of: Whose, workspace: str, p: ModelPick) needs { store.Db } {
+    let kept = ModelPick { key: p.key.clone(), effort: w.fit_effort(workspace, p.key, p.effort), options: w.fit_options(workspace, p.key, p.options) }
+    w.set_pref(of, PROJECT_MODEL, if kept.key.is_empty() { "" } else { std.json.encode(kept) })
+}
+
+/// A new default counts at once for everybody, also for people who chose another model before.
+pub fn World.forget_last_picks(mut w: World, workspace: str) needs { store.Db } {
+    for u in w.users.rows.values() { w.set_pref(.Person(u.id.clone()), last_pick(workspace), "") }
+}
+
+/// The choice of the form as it was sent.
+pub fn sent_pick(q: Req) -> ModelPick { ModelPick { key: q.field("model"), effort: q.field("effort"), options: sent_options(q) } }

@@ -157,6 +157,7 @@ pub fn World.project_act(mut w: World, q: Req, basic: bool = false) -> Reply nee
     }
     if !id.is_empty() && q.at(2) == "instructions" { return w.save_project_words(id, q.field("text")) }
     if !id.is_empty() && q.at(2) == "repos" { return w.repo_act(q, p) }
+    if q.at(2) == "models" { return w.ask_project_models(q) }
     if !id.is_empty() && q.at(2) == "archive" {
         p.archived = true
     } else {

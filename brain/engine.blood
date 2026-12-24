@@ -154,6 +154,7 @@ pub fn World.dispatch(mut w: World) needs { Change } {
         let .Some(server) = w.hosts.find(host) else { continue }
         if server.paused || w.is_full(host) || w.drains(host) { continue }
         if !w.has_account(t, host) || w.preparing(t, host) { continue }
+        if w.held_by_limit(turn, t) { continue }
         w.send_turn(turn, t, host)
     }
 }
@@ -223,11 +224,13 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let google = if gate && t.provider == .Antigravity { w.google_for(w.profile_pool(t)) } else { Option<PoolAccount>.None }
     let (account, sign_in): (str, str) = match google { .Some(a) => (a.name.clone(), a.sign_in.clone()), .None => ("", "") }
     let mode = match w.turn_mode(t, host) { .Ok(m) => m, .Err(why) => { w.end_turn(turn.id, wire.End { result: .Failed, error: why }); return } }
+    let options = w.thread_options(t)
+    let speed = wire.option_of(options, wire.SPEED)
     let rights = w.turn_rights(turn, t)
     let browser_allowed = !is_tidy(t) && rights.contains("threads.write") && rights.contains("browser.use")
     let _ = w.order(host, .Turn { turn: wire.Turn {
         publish_to: w.publish_to(t, turn, host),
-        id: turn.id.clone(), thread: t.id.clone(), place, provider: t.provider.clone(), model: t.model.clone(), effort: t.effort.clone(),
+        id: turn.id.clone(), thread: t.id.clone(), place, provider: t.provider.clone(), model: t.model.clone(), effort: t.effort.clone(), options: options.clone(),
         account: t.workspace.clone(), gate, sign_in, launch: w.policy.launch(t.provider, w.profile_launch(t)),
         prompt: if is_compact(message.text) { message.text.trim().clone() } else { "${recall.before}${w.mcp_interruption_text(t.id)}${w.mcp_context(t, message.from, turn.tool_session)}${w.spell(t, message.text)}" }, system: w.system_for(t),
         endpoints: w.endpoints_for(t.workspace, t.provider, t.model),
@@ -245,6 +248,7 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
         x.host = host.clone()
         x.token = sha256(token)
         x.account = account.clone()
+        x.speed = speed.clone()
         x.epoch = t.epoch
         x.aside_sent = if !t.aside.is_empty() && recall.before.contains(t.aside) { t.aside.len() } else { 0 }
         x.plan = only_plans
@@ -489,7 +493,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
     w.touch("turn:$id")
     w.after_turn(turn.thread, id)
     if retry {
-        w.retry_later(turn.thread, id, w.next_try(turn, end.retry_at * 1000))
+        w.retry_later(turn.thread, id, w.wait_for_limit(turn.thread, w.next_try(turn, end.retry_at * 1000)))
         return
     }
     if falls is .Some(to) { w.fall_back(turn, to); return }
@@ -559,6 +563,7 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
     if hello.prepares { let _ = w.prepares.insert(host.clone()) } else { let _ = w.prepares.remove(host) }
     if hello.version == w.version { let _ = w.asked_update.remove(host) }
     w.local_usage.machines.insert(host.clone(), hello.usage_lock.clone())
+    if w.hosts.rows.get_cloned(host) is .Some(old) { w.note_new_models(old.offers, hello.providers) }
     let _ = w.hosts.edit(host, { mut h =>
         h.version = hello.version.clone()
         h.system = hello.system.clone()
@@ -572,6 +577,7 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
         h.about = bounded_machine(hello.about)
         h.seen = now()
     })
+    if w.pref(.Workspace(""), "models.every") != "" && !w.seen.contains("offers:$host") { w.tell_interval(host) }
     let lost: Vec<str> = []
     w.threads.rows.for_each({ _, t =>
         if t.host == host && !t.turn.is_empty() && !hello.turns.contains(t.turn) { lost.push(t.turn.clone()) }

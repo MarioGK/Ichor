@@ -4,7 +4,304 @@ namespace journey
 pub fn modelx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
+    picker_steps(mut b, w)?
+    option_steps(mut b, w)?
+    next_steps(mut b, w)?
+    mention_steps(mut b, w)?
+    project_models_steps(mut b, w)?
+    codex_steps(mut b, w)?
 }
+
+/// A model named in a message, for a helper. The thread itself keeps its own model.
+priv fn mention_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Name a model with an @ in a message")?
+    let model = "claude/${w.model(.Claude)?}"
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "")?
+    composer_type(mut b, "Which @haiku:claude")?
+    b.see("Latest Haiku", "#suggest")?
+    b.press("Enter")?
+    b.see("Latest Haiku", "composer.chip")?
+    composer_type(mut b, "is this? Reply only with the name that you would give as the model of a helper. Use no tool.")?
+    b.look("model-mention")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    modelx_over(mut b)?
+    b.see(model, "#turns .it .md")?
+    if b.value("composer.model")? != model { fail Fault.Wrong("The mention changed the model of the thread") }
+    b.proves("t3.models.mention")
+}
+
+/// A model that only the `opencode.json` of a project names.
+priv fn project_models_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The picker of a project has the models of its opencode.json")?
+    let repo = "${w.folder}/lantern"
+    make_folder(repo)?
+    let config = "{\"provider\":{\"lantern\":{\"npm\":\"@ai-sdk/openai-compatible\",\"name\":\"Lantern\",\"options\":{\"baseURL\":\"http://127.0.0.1:9/v1\",\"apiKey\":\"none\"},\"models\":{\"wick-1\":{\"name\":\"Wick 1\"}}}}}"
+    std.sys.write_text("$repo/opencode.json", config) catch { e => fail Fault.Wrong("cannot write the settings of OpenCode: $e") }
+    let commands: Vec<Vec<str>> = [["init", "-q", "-b", "main"], ["add", "opencode.json"], ["commit", "-q", "-m", "Settings"]]
+    for args in commands { modelx_git(w, repo, args)? }
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Lantern")?
+    b.fill("project.url", repo)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let project = b.where()?
+    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+    b.fill("composer.text", "Reply only with the word Lantern. Use no tool.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    modelx_over(mut b)?
+    b.open(project)?
+    b.click_for("composer.model", .Text("All models"))?
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    let there = try b.wait_for("the model of the project", "document.querySelector('[data-c=\"picker.row\"][value=\"opencode/lantern/wick-1\"]')?.innerText.includes('opencode.json')")
+    b.patience_ms = usual
+    there?
+    b.look("project-models")?
+    b.open(w.origin)?
+    b.wait_for("no other picker has it", "document.querySelector('#model-picker') && !document.querySelector('[data-c=\"picker.row\"][value=\"opencode/lantern/wick-1\"]')")?
+    b.proves("t3.models.project-models")
+}
+
+/// What only Codex says about its models. Without its sign-in this is reported as missing.
+priv fn codex_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Codex says which speeds, efforts and access programs its models have")?
+    let model = "codex/${w.model(.Codex)?}"
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.click_for("composer.effort", .Text("Speed"))?
+    b.pick("picker.option", "priority", .Any)?
+    b.press("Escape")?
+    b.fill("composer.text", "Reply only with the word Comet. Use no tool.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("Comet", "#turns .it .md")?
+    modelx_over(mut b)?
+    b.wait_for("the thread kept the speed", "document.querySelector('#composer [name=\"option.speed\"]')?.value === 'priority'")?
+    b.proves("t3.models.provider-options")
+
+    b.step("Persistent and Daybreak, when the account has them")?
+    b.open(w.origin)?
+    let has = b.read("String([...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"codex/\"]')].some(e => e.dataset.knobs.includes('\"cyber\"')) + ',' + [...document.querySelectorAll('[data-c=\"picker.row\"][data-side=\"codex/\"]')].some(e => e.dataset.efforts.includes('persistent')))")?
+    if has != "true,true" { fail Fault.Missing("This account of Codex has no access program or no Persistent: $has") }
+    b.proves("t3.models.cyber-access")
+    b.proves("t3.models.persistent")
+}
+
+/// The command lines of all programs that run now and have this text, as the system shows them.
+priv fn running_with(text: str) -> Vec<str> needs { Drive } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list("/proc") ?? [] {
+        if e.name.is_empty() || e.name.byte(0) < '0' || e.name.byte(0) > '9' { continue }
+        // These files say that they are empty, so they are read to the end.
+        let all = std.bytes.Bytes.new()
+        let _ = try {
+            let fd = std.sys.Fs.open("/proc/${e.name}/cmdline", .Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            while std.sys.Fs.read_some(fd, mut all)? > 0 {}
+        }
+        let line = std.text.from_utf8_lossy(all)
+        if line.contains(text) { out.push(line.replace("\0", " ")) }
+    }
+    out
+}
+
+/// Every kind of option, with a name of the cheap Claude model that Noe does not know. Claude Code takes the name in any
+/// case, so the program really runs with these options.
+priv fn option_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Add a model by its id with its own options")?
+    let origin = w.origin.clone()
+    b.open("$origin/settings/models")?
+    b.click_for("models.add", .Text("Levels of effort"))?
+    b.look("own-model")?
+    b.fill("own-model.id", "haiku")?
+    b.click_for("own-model.save", .Text("Claude has a model with this id already."))?
+    b.fill("own-model.id", "Haiku")?
+    b.fill("own-model.name", "Test Haiku")?
+    b.fill("own-model.efforts", "low medium high")?
+    b.fill("own-model.effort", "huge")?
+    b.click_for("own-model.save", .Text("The usual level has to be one of the levels."))?
+    b.fill("own-model.effort", "medium")?
+    b.fill("own-model.options", "speed")?
+    b.click_for("own-model.save", .Text("Write an option as: id = choice, choice."))?
+    b.fill("own-model.options", "context = 200k, 1m\nultracode = off, on\nthinking = on, off\nspeed = standard, fast, ultrafast")?
+    b.click_for("own-model.save", .Sends("/settings/models/own"))?
+    b.see("Test Haiku", "#models-claude")?
+
+    b.step("The composer shows the options of the model, and the effort goes up and down with keys")?
+    b.open(origin)?
+    b.choose("composer.model", "claude/Haiku")?
+    b.wait_for("the usual effort is marked", "[...document.querySelectorAll('#effort-picker [data-c=\"picker.effort\"]')].find(e => e.value === 'medium').innerText.includes('usual')")?
+    b.press("Control+Shift+.")?
+    b.wait_for("one step up", "document.querySelector('[data-c=\"composer.effort\"]').value === 'high'")?
+    b.press("Control+Shift+,")?
+    b.press("Control+Shift+,")?
+    b.wait_for("two steps down", "document.querySelector('[data-c=\"composer.effort\"]').value === 'low' && document.querySelector('[data-c=\"composer.effort\"]').innerText.includes('Low')")?
+    b.press("Control+Shift+E")?
+    b.wait_for("the options are open", "document.querySelector('#effort-picker:popover-open')")?
+    b.look("model-options")?
+    b.click_for("picker.bars", .Sends("/settings/models/bars"))?
+    b.wait_for("bars in place of the word", "((e, s) => s.querySelectorAll('rect').length === 3 && s.querySelectorAll('rect[opacity=\"1\"]').length === 1 && !e.innerText.includes('Low'))(document.querySelector('[data-c=\"composer.effort\"]'), document.querySelector('[data-c=\"composer.effort\"] svg'))")?
+    b.look("effort-bars")?
+    b.proves("t3.model.effort")
+    b.proves("t3.models.effort")
+    option_pick(mut b, "speed", "fast")?
+    option_pick(mut b, "context", "1m")?
+    b.wait_for("three speeds", "[...document.querySelectorAll('#effort-picker [data-knob=speed]')].map(e => e.value).join() === 'standard,fast,ultrafast'")?
+    // Two switches have the same words, so the group is named.
+    b.wait_for("Ultracode on and thinking off", "['ultracode/on', 'thinking/off'].every(x => { const [k, v] = x.split('/'), e = [...document.querySelectorAll('#effort-picker [data-knob]')].find(e => e.dataset.knob === k && e.value === v); if (e.getAttribute('aria-pressed') !== 'true') e.click(); return [...document.querySelectorAll('#effort-picker [data-knob]')].find(e => e.dataset.knob === k && e.value === v).getAttribute('aria-pressed') === 'true' })")?
+    b.press("Escape")?
+    b.wait_for("the button says what is chosen", "(t => t.includes('1m') || t.includes('1M'))(document.querySelector('[data-c=\"composer.effort\"]').innerText) && document.querySelector('[data-c=\"composer.effort\"]').innerText.includes('Ultracode')")?
+
+    b.step("The options travel with the turn and stay with the thread")?
+    b.fill("composer.text", "Run exactly this shell command once, in the foreground, and then reply with the word done: sleep 25")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let thread = b.where()?
+    let end = ticks() + 60_000
+    let line = ""
+    while line.is_empty() {
+        for l in running_with("\"fastMode\":true") { if l.contains("Haiku[1m]") && l.contains("\"ultracode\":true") && l.contains("\"alwaysThinkingEnabled\":false") && l.contains("--effort low") { line = l.clone() } }
+        if ticks() > end { fail Fault.Wrong("Claude Code never ran with the chosen options") }
+        nap(300)
+    }
+    modelx_over(mut b)?
+    b.open(thread)?
+    b.wait_for("the thread kept them", "((f, o) => o('speed') === 'fast' && o('context') === '1m' && o('ultracode') === 'on' && f.effort.value === 'low' && f.model.value === 'claude/Haiku')(document.querySelector('#composer').elements, id => document.querySelector(`#composer [name=\"option.$${id}\"]`)?.value)")?
+    b.proves("t3.model.options")
+    b.proves("t3.models.ultracode")
+    b.proves("t3.models.context-window")
+    b.proves("t3.models.thinking-switch")
+
+    b.step("A new thread starts with the last model and its options")?
+    b.open(origin)?
+    b.wait_for("the last choice", "((f, o) => f.model.value === 'claude/Haiku' && f.effort.value === 'low' && o('speed') === 'fast')(document.querySelector('#composer').elements, id => document.querySelector(`#composer [name=\"option.$${id}\"]`)?.value)")?
+    b.proves("t3.model.remembered")
+    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+
+    b.step("Change the model of a thread for its next turn")?
+    b.open(thread)?
+    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+    b.fill("composer.text", "Reply only with the word Beacon. Use no tool.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("Beacon", "#turns .it .md")?
+    modelx_over(mut b)?
+    b.open(thread)?
+    if b.value("composer.model")? != "claude/${w.model(.Claude)?}" { fail Fault.Wrong("The thread did not keep its new model") }
+    b.proves("t3.models.change-in-thread")
+    switch_provider(mut b, w, thread)?
+}
+
+/// The next turn goes to another provider, which reads the conversation before.
+priv fn switch_provider(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("Another provider goes on with the thread")?
+    b.choose("composer.model", "antigravity/${w.model(.Antigravity)?}")?
+    b.fill("composer.text", "Which single word did you reply before this message? Answer with that word only and use no tool.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("From here on antigravity answers.", "#turns")?
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    let said = try b.wait_for("the other provider knows the word", "document.querySelectorAll('.turn-cost').length >= 3 && !document.querySelector('[data-c=\"thread.stop\"]') && /beacon/i.test([...document.querySelectorAll('#turns .it .md')].pop().innerText)")
+    b.patience_ms = usual
+    said?
+    b.proves("t3.model.switch-in-thread")
+}
+
+priv fn option_pick(mut b: Browser, knob: str, value: str) needs { Drive } fails { Fault } {
+    b.pick("picker.option", value, .Any)?
+    b.wait_for("the option $knob", "[...document.querySelectorAll('#effort-picker [data-c=\"picker.option\"]')].find(e => e.dataset.knob === '$knob' && e.value === '$value').getAttribute('aria-pressed') === 'true'")?
+}
+
+/// Waits until no turn runs in the open thread.
+priv fn modelx_over(mut b: Browser) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    let over = try b.wait_for("the turn is over", "document.querySelector('.turn-cost') && !document.querySelector('[data-c=\"thread.stop\"]')")
+    b.patience_ms = usual
+    over?
+}
+
+/// The predicted next message.
+priv fn next_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The next message is suggested, and Tab takes it")?
+    b.open(w.origin)?
+    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+    b.fill("composer.text", "I want to bake bread this weekend. Name two kinds of flour in one short sentence, and ask me which one I have. Use no tool.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    modelx_over(mut b)?
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    let said = try b.wait_for("a suggestion in the empty message", "document.querySelector('#next-prompt')?.dataset.next && document.querySelector('[data-c=\"composer.text\"]').placeholder.includes('(Tab)')")
+    b.patience_ms = usual
+    said?
+    let text = b.read("document.querySelector('#next-prompt').dataset.next")?
+    b.look("next-prompt")?
+    b.wait_for("the message has the focus", "(e => { e.focus(); return document.activeElement === e || e.contains(document.activeElement) })(document.querySelector('[data-c=\"composer.text\"]'))")?
+    b.press("Tab")?
+    b.wait_for("the message has the words", "document.querySelector('[data-c=\"composer.text\"]').value === ${std.json.encode(text)}")?
+    b.fill("composer.text", "")?
+
+    b.step("A setting turns the suggestions off")?
+    b.open("${w.origin}/settings/texts")?
+    b.choose("texts.next", "off")?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    b.open(w.origin)?
+    b.fill("composer.text", "Reply only with the word Cedar. Use no tool.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    modelx_over(mut b)?
+    nap(8000)
+    if b.read("String(!!document.querySelector('#next-prompt'))")? == "true" { fail Fault.Wrong("A message was suggested although that is off") }
+    b.proves("t3.models.prompt-suggestion")
+}
+
+/// The picker with its search, keys and options, and what a thread keeps of them.
+priv fn picker_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The picker opens with a key and finds a model")?
+    let model = w.model(.Claude)?
+    modelx_ready(mut b, "claude/$model")?
+    b.press("Control+Shift+M")?
+    b.wait_for("the picker is open", "document.querySelector('#model-picker:popover-open')")?
+    b.look("model-picker")?
+    b.fill("picker.find", "haiku lat")?
+    b.wait_for("the best match is first", "${picker_first()} === 'Latest Haiku'")?
+    b.fill("picker.find", "no such model")?
+    b.see("No model matches.", "#picker-list")?
+    b.fill("picker.find", "haiku")?
+    let rows = b.read("String([...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).length)")?
+    if rows == "0" || !b.read("String([...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).every(e => e.dataset.find.includes('haiku')))")?.contains("true") { fail Fault.Wrong("The search shows other models too") }
+    b.press("ArrowDown")?
+    b.wait_for("the second one is marked", "[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).indexOf(document.querySelector('.picker-row .active')) === 1")?
+    b.press("ArrowUp")?
+    b.press("Enter")?
+    b.wait_for("the picker closed with a Haiku", "!document.querySelector('#model-picker:popover-open') && document.querySelector('[data-c=\"composer.model\"]').value.includes('haiku')")?
+    b.choose("composer.model", "claude/$model")?
+
+    b.step("Keys change the provider and take a row")?
+    b.press("Control+Shift+M")?
+    b.press("Shift+ArrowDown")?
+    b.wait_for("the favorites", "document.querySelector('[data-c=\"picker.side\"][aria-selected=true]').value === 'favorites'")?
+    b.press("Shift+ArrowDown")?
+    b.wait_for("only Claude", "document.querySelector('[data-c=\"picker.side\"][aria-selected=true]').value === 'claude/' && [...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility()).every(e => e.dataset.side === 'claude/')")?
+    let second = b.read("[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility())[1].value")?
+    b.press("Control+2")?
+    b.wait_for("the second row is chosen", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(second)}")?
+    b.fill("composer.text", "/model")?
+    b.press("Enter")?
+    b.wait_for("the command opened the picker", "document.querySelector('#model-picker:popover-open') && document.querySelector('[data-c=\"composer.text\"]').value === ''")?
+    b.press("Escape")?
+    b.proves("t3.models.picker-keys")
+}
+
+/// Waits until the composer offers a model. The agents say what they have a moment after the start.
+priv fn modelx_ready(mut b: Browser, key: str) needs { Drive } fails { Fault } {
+    let end = ticks() + 60_000
+    while b.read("String(!!document.querySelector('[data-c=\"picker.row\"][value=\"$key\"]'))")? != "true" {
+        if ticks() > end { fail Fault.Wrong("The composer never offered $key") }
+        nap(500)
+        b.open(b.where()?)?
+    }
+}
+
+/// The name of the first row that the picker shows, as JavaScript.
+priv fn picker_first() -> str { "[...document.querySelectorAll('[data-c=\"picker.row\"]')].find(e => e.checkVisibility())?.dataset.name" }
 
 /// Waits for a title that begins with this word.
 priv fn modelx_title(mut b: Browser, word: str) needs { Drive } fails { Fault } {

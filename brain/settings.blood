@@ -83,7 +83,7 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
         if q.can("people.write") { w.invite_dialog(mut h) }
     } else { w.usage(mut h, q) }
     h.raw("</div></div>")
-    .Some(Page { title: tab, main: h.finish() })
+    .Some(Page { title: tab.clone(), on: if tab == "Usage" { ["limits:${q.workspace}"] } else { [] }, main: h.finish() })
 }
 
 pub fn hidden(mut h: http.HtmlBuf, name: str, value: str) {

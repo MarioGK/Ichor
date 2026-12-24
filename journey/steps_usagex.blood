@@ -1,0 +1,301 @@
+/// Settings, Usage: views, periods, prices, rules and files, after one real turn.
+namespace journey
+
+pub fn usagex_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("One turn to count")?
+    b.enter(w)?
+    let model = w.model(.Claude)?
+    modelx_ready(mut b, "claude/$model")?
+    b.choose("composer.model", "claude/$model")?
+    b.choose("composer.effort", "low")?
+    b.fill("composer.text", "Reply only with the word Lantern. Use no tool.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    let answered = try b.see("Lantern", "#turns .it .md")
+    b.patience_ms = usual
+    answered?
+    // The second turn surely reads from the cache.
+    b.fill("composer.text", "Reply only with the word Beacon. Use no tool.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = 120_000
+    let again = try b.wait_for("the second turn is over", "document.querySelectorAll('.turn-cost').length === 2")
+    b.patience_ms = usual
+    again?
+    b.wait_for("the turn names the model that ran", "document.querySelector('.turn-cost')?.innerText.includes('claude-haiku') && document.querySelector('.turn-cost').title.startsWith('Chosen: haiku.')")?
+    b.proves("t3.models.actual-model")
+    b.proves("t3.usage.turn-cost")
+
+    b.step("Ctrl and U opens the usage, and keys change view and period")?
+    b.press("Control+u")?
+    b.wait_for("the usage", "location.pathname === '/settings/usage' && document.querySelector('#usage[data-view=cost]')")?
+    b.see("Cost", "#usage .tile")?
+    b.press("t")?
+    b.wait_for("the tokens", "document.querySelector('#usage[data-view=tokens]')")?
+    for name in ["Processed", "From the cache", "Read anew", "Output", "Sessions"] { b.see(name, "#usage .tile")? }
+    b.press("Control+Shift+1")?
+    b.wait_for("24 hours by hour", "document.querySelectorAll('svg.chart g').length === 24 && location.search.includes('days=1')")?
+    b.press("Control+Shift+2")?
+    b.wait_for("7 days", "document.querySelectorAll('svg.chart g').length === 7")?
+    b.press("Control+Shift+4")?
+    b.wait_for("90 days", "document.querySelectorAll('svg.chart g').length === 90")?
+    b.press("Control+Shift+3")?
+    b.wait_for("30 days", "document.querySelectorAll('svg.chart g').length === 30")?
+    b.press("l")?
+    b.wait_for("the limits", "document.querySelector('#usage[data-view=limits]')")?
+    b.press("c")?
+    b.wait_for("the cost", "document.querySelector('#usage[data-view=cost]')")?
+    b.press("Escape")?
+    b.wait_for("the view before", "document.querySelector('#usage[data-view=limits]')")?
+    b.proves("t3.usage.keys")
+
+    b.step("Cost and tokens of a chosen period, with the change against the time before")?
+    b.open("${w.origin}/settings/usage")?
+    b.click_for("usage.cost", .Page("view=cost"))?
+    b.click_for("usage.day", .Page("days=1"))?
+    b.click_for("usage.week", .Page("days=7"))?
+    b.see("Nothing in the 7 days before", "#usage .tile")?
+    b.wait_for("a bar in the color of Claude", "document.querySelector('svg.chart g:last-of-type .day.h-clay')")?
+    b.see("Claude", ".chart-names")?
+    b.see("2 turns", "#usage .tile")?
+    b.look("usage-cost")?
+    b.click_for("usage.quarter", .Page("days=90"))?
+    b.click_for("usage.month", .Page("days=30"))?
+    b.click_for("usage.tokens", .Page("view=tokens"))?
+    b.look("usage-tokens")?
+    b.open("${w.origin}/settings/usage")?
+    b.proves("t3.usage.page")
+    b.proves("old.usage.page")
+    b.wait_for("the page remembers what was open", "document.querySelector('#usage[data-view=tokens]') && document.querySelector('[data-c=\"usage.month\"]').getAttribute('aria-pressed') === 'true'")?
+
+    b.step("One model with its price by kind, and the share of each")?
+    b.click_for("usage.cost", .Page("view=cost"))?
+    b.see("100.0%", ".cost-bar")?
+    let ran = b.read("document.querySelector('[data-c=\"usage.model\"]').innerText")?
+    b.click_for("usage.model", .Page("model="))?
+    b.see(ran, "#usage h2")?
+    for name in ["Input", "Input from the cache", "Output"] { b.see(name, "#usage .day-table")? }
+    b.see("Standard", ".cost-bar")?
+    b.look("usage-model")?
+    b.click_for("usage.back", .Text("Providers"))?
+    b.proves("t3.usage.breakdown")
+    b.proves("old.usage.by-model")
+
+    b.step("Download every turn as CSV and as JSON lines")?
+    let csv = b.read("fetch(document.querySelector('[data-c=\"usage.export-csv\"]').href).then(r => r.text())")?
+    let lines = csv.trim().lines()
+    if lines.len() < 2 || !lines[0].starts_with("ended,thread,title") || !lines[1].contains("claude,$ran") { fail Fault.Wrong("The CSV has not the turn: ${lines[0]}") }
+    let json = b.read("fetch(document.querySelector('[data-c=\"usage.export-jsonl\"]').href).then(r => r.text()).then(t => String(t.trim().split('\\n').map(l => JSON.parse(l)).every(x => x.provider === 'claude' && x.output > 0 && x.cost_usd > 0)))")?
+    if json != "true" { fail Fault.Wrong("The JSON lines have not the turn") }
+    b.click("usage.export-csv")?
+    b.click("usage.export-jsonl")?
+    b.proves("old.usage.export")
+    b.click("usage.days")?
+    b.see("Today", ".day-table")?
+
+    b.step("Leave a model out, and count one as another")?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.look("usage-rule")?
+    b.click_for("usage-rule.save", .Text("Choose a provider or write a model."))?
+    b.choose("usage-rule.provider", "claude")?
+    b.fill("usage-rule.model", ran)?
+    b.click_for("usage-rule.save", .Text("Leave out $ran of Claude"))?
+    b.click_for("usage.cost", .Page("view=cost"))?
+    b.gone(ran, ".cost-bar")?
+    b.see("1 rule changes what counts.")?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click_for("usage-rule.remove", .Gone("Leave out $ran"))?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count only")?
+    b.fill("usage-rule.model", "claude-*")?
+    b.click_for("usage-rule.save", .Text("Count only claude-*"))?
+    b.click_for("usage.cost", .Page("view=cost"))?
+    b.see(ran, ".cost-bar")?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click_for("usage-rule.remove", .Gone("Count only claude-*"))?
+    b.proves("t3.usage.filter-models")
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", ran)?
+    b.fill("usage-rule.to", "harbor-9")?
+    b.click_for("usage-rule.save", .Text("Count $ran as harbor-9"))?
+    b.click_for("usage.cost", .Page("view=cost"))?
+    b.see("harbor-9", ".cost-bar")?
+    b.gone(ran, ".cost-bar")?
+    b.proves("t3.usage.map-model")
+
+    b.step("What has no price is named with its number, and gets one")?
+    b.see("2 turns have tokens without a price: harbor-9")?
+    b.see("Unavailable", "#usage .tile")?
+    b.look("usage-no-price")?
+    b.click_for("usage.set-price", .Page("view=prices"))?
+    b.click_for("price.open", .Text("Save price"))?
+    b.fill("price.model", "harbor-9")?
+    b.fill("price.input", "10")?
+    b.fill("price.cached", "1")?
+    b.fill("price.written", "12")?
+    b.fill("price.output", "50")?
+    b.click_for("price.save", .Text("harbor-9"))?
+    b.click_for("usage.cost", .Page("view=cost"))?
+    b.gone("without a price")?
+    b.wait_for("the cache saved something", "[...document.querySelectorAll('#usage .tile')].find(e => e.innerText.includes('Saved by the cache')).innerText.includes('$$')")?
+    b.proves("t3.usage.cache-savings")
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click_for("price.remove", .Gone("$$12.00 kept"))?
+    b.click_for("usage-rule.remove", .Gone("Count $ran"))?
+
+    b.step("Read the public list of prices")?
+    b.click_for("price.fetch", .Text("A server reads the public list of prices."))?
+    let end = ticks() + 60_000
+    while !b.sees("prices of the public list, fresh, read just now")? {
+        if ticks() > end { fail Fault.Wrong("The public list was not read: ${b.read("document.querySelector('#price-state').innerText")?}") }
+        nap(1000)
+        b.open(b.where()?)?
+    }
+    b.look("usage-prices")?
+    b.proves("t3.usage.prices")
+    premium_steps(mut b, w)?
+
+    outside_steps(mut b, mut w)?
+}
+
+/// Work outside of Noe: Claude Code runs on the server like in a terminal, and Noe counts it after a person allowed that.
+priv fn outside_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Noe asks before it reads histories of programs")?
+    let model = w.model(.Claude)?
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    b.see("Count work in terminals too?")?
+    b.look("usage-consent")?
+    b.click_for("outside.none", .Gone("Count work in terminals too?"))?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.see("Work outside of Noe")?
+    let before = outside_sessions(mut b, w)?
+
+    b.step("A conversation in a terminal counts, and those of Noe do not count twice")?
+    let folder = "${w.folder}/terminal-work"
+    make_folder(folder)?
+    let c = std.sys.command(here("out/journey/tools/claude")?)
+    c.cwd = folder
+    let home = "${w.folder}/workers"
+    let env = bare_env(home)
+    for name in ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"] { if std.sys.Env.var_non_empty(name) is .Some(value) { env.push("$name=$value") } }
+    // One file that nobody can read.
+    make_folder("$home/.claude/projects/closed")?
+    std.sys.write_text("$home/.claude/projects/closed/closed.jsonl", "{}\n") catch { e => fail Fault.Wrong("cannot write the closed file: $e") }
+    let shut = std.sys.command("chmod")
+    shut.args = ["000", "$home/.claude/projects/closed/closed.jsonl"]
+    let _ = std.sys.Process.run_status(shut) catch { e => fail Fault.Wrong("cannot close the file: $e") }
+    c.env = .Some(env)
+    c.args = ["-p", "--model", model.clone(), "Reply only with the word Anchor."]
+    c.timeout_ns = 90_000_000_000
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("Claude Code did not run in the terminal: $e") }
+    if !out.stdout.contains("Anchor") { fail Fault.Wrong("Claude Code did not answer in the terminal") }
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click("outside.claude")?
+    b.click_for("outside.save", .Sends("/settings/usage/outside"))?
+    let end = ticks() + 60_000
+    while outside_sessions(mut b, w)? != before + 1 {
+        if ticks() > end { fail Fault.Wrong("The conversation in the terminal does not count: ${outside_sessions(mut b, w)?} sessions after $before") }
+        nap(1000)
+    }
+    b.see("Outside of Noe", ".cost-bar")?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.see("1 file cannot be read.")?
+    b.look("usage-outside")?
+    b.proves("t3.usage.outside-usage")
+
+    b.step("How long the numbers stay, and the change against the time before")?
+    // The same conversation as if it had been a day and a half ago, and 200 days ago.
+    let real = ""
+    for p in std.sys.Fs.list("$home/.claude/projects") ?? [] { if p.name.contains("terminal-work") { for f in std.sys.Fs.list("$home/.claude/projects/${p.name}") ?? [] { if f.name.ends_with(".jsonl") { real = "$home/.claude/projects/${p.name}/${f.name}" } } } }
+    let text = std.sys.Fs.read_text(real) ?? ""
+    if text.is_empty() { fail Fault.Wrong("the conversation in the terminal has no file") }
+    let today = std.time.format_rfc3339(std.time.Timestamp { ns: brain.now().to_i64() * 1_000_000 })[0..10].clone()
+    for (days, name) in [(1u64, "yesterday"), (200u64, "winter")] {
+        let then = std.time.format_rfc3339(std.time.Timestamp { ns: (brain.now() - days * 86_400_000).to_i64() * 1_000_000 })[0..10].clone()
+        let old = text.replace(today, then)
+        for w0 in ["req_", "msg_"] { old = old.replace(w0, "$w0$name") }
+        let session = real[real.len() - 42..real.len() - 6].clone()
+        old = old.replace(session, "$name${session[name.len()..session.len()]}")
+        std.sys.write_text("$home/.claude/projects/closed/$name.jsonl", old) catch { e => fail Fault.Wrong("cannot write the old conversation: $e") }
+    }
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.see("The oldest day is $today.")?
+    b.choose("outside.keep", "365")?
+    b.click_for("outside.save", .Sends("/settings/usage/outside"))?
+    let winter = std.time.format_rfc3339(std.time.Timestamp { ns: (brain.now() - 200 * 86_400_000).to_i64() * 1_000_000 })[0..10].clone()
+    limits_wait(mut b, "The oldest day is $winter.") catch { _ => {
+        b.open("${w.origin}/settings/usage?view=prices")?
+        limits_wait(mut b, "The oldest day is $winter.")?
+    } }
+    b.choose("outside.keep", "92")?
+    b.click_for("outside.save", .Sends("/settings/usage/outside"))?
+    b.open("${w.origin}/settings/usage?view=prices")?
+    limits_wait(mut b, "The oldest day is 20")?
+    b.gone("The oldest day is $winter.")?
+    b.see("What turns in Noe used is kept for good.")?
+    b.proves("t3.usage.retention")
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    b.wait_for("more in percent than before", "/^\\+\\d+% against the 24 hours before$/m.test([...document.querySelectorAll('#usage .tile')][0].innerText)")?
+    b.proves("old.usage.trend")
+
+    b.step("Without the permission it is gone")?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click("outside.claude")?
+    b.click_for("outside.save", .Sends("/settings/usage/outside"))?
+    b.proves("t3.usage.access-consent")
+    if outside_sessions(mut b, w)? != before { fail Fault.Wrong("The history still counts without a permission") }
+
+    b.step("A server that does not answer is named")?
+    w.stop_workers()?
+    let gone = ticks() + 70_000
+    b.open("${w.origin}/settings/usage?view=limits")?
+    while !b.sees("1 server does not answer: ")? {
+        if ticks() > gone { fail Fault.Wrong("The limits do not name the server that is gone") }
+        nap(2000)
+        b.open(b.where()?)?
+    }
+    w.start_workers()?
+    b.proves("t3.usage.errors")
+}
+
+/// The number on the tile Sessions of the last 24 hours.
+priv fn outside_sessions(mut b: Browser, w: World) -> u64 needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/usage?view=tokens&days=1")?
+    std.num.parse_u64(b.read("[...document.querySelectorAll('#usage .tile')].find(e => e.innerText.startsWith('Sessions')).querySelector('b').innerText")?) ?? 0
+}
+
+/// A turn with a faster speed. Its model stands for one whose surcharge is in the public list.
+priv fn premium_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The surcharge for a fast turn is listed apart")?
+    b.open("${w.origin}/settings/models")?
+    b.click_for("models.add", .Text("Levels of effort"))?
+    b.fill("own-model.id", "Haiku")?
+    b.fill("own-model.options", "speed = standard, fast")?
+    b.click_for("own-model.save", .Sends("/settings/models/own"))?
+    b.open(w.origin)?
+    b.choose("composer.model", "claude/Haiku")?
+    b.click_for("composer.effort", .Text("Speed"))?
+    b.pick("picker.option", "fast", .Any)?
+    b.press("Escape")?
+    b.fill("composer.text", "Reply only with the word Comet. Use no tool.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    modelx_over(mut b)?
+    b.open("${w.origin}/settings/usage?view=cost")?
+    b.see("Fast", ".cost-bar")?
+    let ran = b.read("document.querySelector('[data-c=\"usage.model\"]').innerText")?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click_for("usage-rule.open", .Text("Save rule"))?
+    b.choose("usage-rule.what", "Count as")?
+    b.fill("usage-rule.model", ran)?
+    b.fill("usage-rule.to", "claude-opus-5-5")?
+    b.click_for("usage-rule.save", .Text("as claude-opus-5-5"))?
+    b.click_for("usage.cost", .Page("view=cost"))?
+    b.wait_for("a surcharge", "((t) => t && !t.includes('$$0\\n') && /\\$[0-9.]*[1-9]/.test(t))([...document.querySelectorAll('#usage .tile')].find(e => e.innerText.startsWith('Premium'))?.innerText)")?
+    b.look("usage-premium")?
+    b.click_for("usage.prices", .Page("view=prices"))?
+    b.click_for("usage-rule.remove", .Gone("as claude-opus-5-5"))?
+    b.proves("t3.usage.premium")
+    b.proves("t3.models.speed")
+}

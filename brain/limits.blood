@@ -1,0 +1,431 @@
+/// What is left of the plans: one list of everything that has limits, for the page Usage, the composer and the picker of
+/// models. The numbers come from the accounts in Noe, from the programs on the servers, and from addresses of people.
+namespace brain
+
+/// An account in Noe, the sign-in that a server has itself, or an account at an address.
+pub struct LimitSource {
+    /// `account:<name>`, `host:<id>:<provider>` or `address:<id>:<account>`.
+    pub id: str,
+    pub name: str,
+    pub provider: wire.Provider,
+    pub limits: Vec<wire.Quota> = [],
+    pub credits: Vec<wire.Credit> = [],
+    /// The server that can use a saved reset, or empty.
+    pub host: str = "",
+    /// Why it is not used now, or nothing.
+    pub closed: str = "",
+    /// Its limits count for everything that uses the provider, because a person said so.
+    pub over_all: bool = false,
+}
+
+/// Where a person keeps limits: a hub of CLIProxyAPI, or any address that answers with JSON. Kept as JSON in the choices
+/// of the workspace, and its key in the vault.
+@derive(std.Json, std.Eq)
+pub struct LimitAddress {
+    pub id: str = "",
+    pub name: str = "",
+    /// `hub`, `glm` or `http`.
+    pub kind: str = "http",
+    pub url: str = "",
+    /// The provider whose turns these limits count for. Empty only shows them.
+    pub counts_for: str = "",
+    pub accounts: Vec<AddressAccount> = [],
+    pub at: u64 = 0,
+    pub error: str = "",
+}
+@derive(std.Json, std.Eq)
+pub struct AddressAccount { pub id: str = "", pub name: str = "", pub provider: str = "", pub limits: Vec<wire.Quota> = [], pub off: bool = false }
+
+pub const LIMIT_KEY: str = "limits:"
+priv const ADDRESS: str = "limits.address."
+/// How often servers and addresses are asked when nobody chose it, in minutes.
+priv const LIMITS_EVERY: u64 = 10
+
+pub fn World.limit_sources(w: World, workspace: str) -> Vec<LimitSource> needs { std.sys.Clock } {
+    let out: Vec<LimitSource> = []
+    if w.pools.get_view(workspace) is .Some(p) {
+        for a in p.accounts {
+            out.push(LimitSource { id: "account:${a.name}", name: a.email.clone(), provider: a.provider.clone(), limits: a.limits.clone(), closed: if a.off { "Switched off" } else if !a.broken.is_empty() { "Sign in again" } else { "" } })
+        }
+    }
+    if w.may_use_servers(workspace) {
+        for x in w.hosts.rows.values() {
+            if !w.online(x.id) { continue }
+            for o in x.offers {
+                // Its accounts in Noe go before the sign-in of the server.
+                if !o.signed_in || w.goes_through(x.id, workspace, o.provider) { continue }
+                let s = LimitSource { id: "host:${x.id}:${name_of(o.provider)}", name: x.name.clone(), provider: o.provider.clone(), host: x.id.clone() }
+                if w.loads.get_view(x.id) is .Some(load) {
+                    for q in load.quotas { if q.provider == o.provider { s.limits.push(q.clone()) } }
+                    for c in load.credits { if c.provider == o.provider { s.credits.push(c.clone()) } }
+                }
+                // The same account on two servers has the same windows.
+                let twin: Option<u64> = .None
+                for i in 0..out.len() { if out[i].provider == s.provider && !out[i].host.is_empty() && same_windows(out[i].limits, s.limits) { twin = .Some(i) } }
+                if twin is .Some(i) { out[i].name = "${out[i].name}, ${s.name}" } else { out.push(s) }
+            }
+        }
+    }
+    for a in w.limit_addresses(workspace) {
+        for x in a.accounts {
+            let provider = provider_of(if a.counts_for.is_empty() { x.provider.clone() } else { a.counts_for.clone() }) ?? wire.Provider.Other { id: a.name.clone() }
+            out.push(LimitSource { id: "address:${a.id}:${x.id}", name: if x.name.is_empty() { a.name.clone() } else { x.name.clone() }, provider, limits: x.limits.clone(), closed: if x.off { "Switched off" } else { "" }, over_all: !a.counts_for.is_empty() })
+        }
+    }
+    out
+}
+
+priv fn same_windows(a: Vec<wire.Quota>, b: Vec<wire.Quota>) -> bool {
+    if a.is_empty() || a.len() != b.len() || !a.any({ q => q.until > 0 }) { return false }
+    for i in 0..a.len() {
+        let gap = if a[i].until > b[i].until { a[i].until - b[i].until } else { b[i].until - a[i].until }
+        if a[i].name != b[i].name || gap > 120 { return false }
+    }
+    true
+}
+
+/// Whether a window counts for this model. "7 days, Opus" says nothing about the others.
+pub fn counts_for(q: wire.Quota, model: str) -> bool {
+    let cut = q.name.find(", ") ?? return true
+    if model.is_empty() { return false }
+    let name = std.text.lower(model)
+    for word in std.text.lower(q.name[cut + 2..q.name.len()]).split(" ") { if word.len() > 2 && !name.contains(word) { return false } }
+    true
+}
+
+/// The window that is used up and comes back last.
+pub fn LimitSource.used_up(s: LimitSource, model: str, at: u64) -> Option<wire.Quota> {
+    let found: Option<wire.Quota> = .None
+    for q in s.limits {
+        if q.used < 100 || q.until <= at / 1000 || !counts_for(q, model) { continue }
+        if found is .Some(f) { if f.until >= q.until { continue } }
+        found = .Some(q.clone())
+    }
+    found
+}
+
+/// The window that ends the wait when nothing that has this provider can take a turn now. `.None` when something can.
+pub fn World.all_used_up(w: World, workspace: str, provider: wire.Provider, model: str) -> Option<wire.Quota> needs { std.sys.Clock } { spent_in(w.limit_sources(workspace), provider, model, now()) }
+
+/// The same for a list of sources, for whoever asks about many models.
+pub fn spent_in(sources: Vec<LimitSource>, provider: wire.Provider, model: str, at: u64) -> Option<wire.Quota> {
+    let first: Option<wire.Quota> = .None
+    let free = false
+    for s in sources {
+        if s.provider != provider || !s.closed.is_empty() { continue }
+        let gone = s.used_up(model, at)
+        if s.over_all {
+            if gone is .Some(q) { return .Some(q.clone()) }
+            continue
+        }
+        match gone {
+            .None => { free = true }
+            .Some(q) => {
+                let sooner = match first { .Some(f) => q.until < f.until, .None => true }
+                if sooner { first = .Some(q.clone()) }
+            }
+        }
+    }
+    if free { .None } else { first }
+}
+
+// --- Pace ---
+
+@derive(Copy, std.Eq)
+pub enum PaceState { Unknown, Used, Over, On, Under, Early }
+
+/// Use against time in one window: where it is, where it should be, and how it ends when it goes on like this.
+pub struct Pace {
+    pub state: PaceState = PaceState.Unknown,
+    /// How much of the time is over, in percent. That much may be used by now.
+    pub elapsed: u64 = 0,
+    /// Percent for each hour or day that are left until the end.
+    pub safe: str = "",
+    /// Unix seconds when nothing is left, if that comes before the end.
+    pub out_at: u64 = 0,
+    /// What nobody uses until the end, in percent.
+    pub unused: u64 = 0,
+    /// Percent for a day, to compare windows of different lengths.
+    pub spare: f64 = 0.0,
+}
+
+/// The length of a window in seconds. Agents from before `Quota.period` only have its name.
+pub fn period_of_quota(q: wire.Quota) -> u64 {
+    if q.period > 0 { return q.period }
+    let words = std.text.lower(q.name).replace(",", "").split(" ")
+    if words.len() < 2 { return 0 }
+    let n = std.num.parse_u64(words[0]) ?? 0
+    if words[1].starts_with("hour") { n * 3600 } else if words[1].starts_with("day") { n * 86_400 } else if words[1].starts_with("minute") { n * 60 } else { 0 }
+}
+
+/// "3.5% an hour"
+priv fn rate_words(rate: f64, unit: str) -> str {
+    let tenths = std.f64.round(rate * 10.0).to_u64()
+    let digits = if tenths >= 100 || tenths % 10 == 0 { "${(tenths + 5) / 10}" } else { "${tenths / 10}.${tenths % 10}" }
+    "$digits% $unit"
+}
+
+/// `at` is Unix seconds.
+pub fn pace_of(q: wire.Quota, at: u64) -> Pace {
+    let period = period_of_quota(q)
+    if period == 0 || q.until <= at { return if q.used >= 100 && q.until > at { Pace { state: .Used } } else { Pace {} } }
+    let rest = std.num.min(q.until - at, period)
+    let gone = period - rest
+    let elapsed = gone * 100 / period
+    let left = 100 - std.num.min(q.used, 100)
+    let daily = period >= 86_400
+    let unit: f64 = if daily { 86_400.0 } else { 3_600.0 }
+    let units = rest.to_f64() / unit
+    let p = Pace { elapsed, spare: left.to_f64() / (rest.to_f64() / 86_400.0) }
+    p.safe = if units < 1.0 { "$left% for the last ${kit.duration(rest * 1000)}" } else { rate_words(left.to_f64() / units, if daily { "a day" } else { "an hour" }) }
+    if left == 0 { return Pace { state: .Used, ..p } }
+    let early: u64 = 0
+    if elapsed >= 5 && q.used > 0 {
+        // The seconds until the rest is gone at the speed so far.
+        let more = left * gone / q.used
+        if more < rest {
+            p.out_at = at + more
+            early = rest - more
+        } else { p.unused = 100 - std.num.min(100, q.used * period / gone) }
+    } else if q.used == 0 { p.unused = 100 }
+    p.state = if elapsed < 5 && q.used < 15 { .Early }
+        else if q.used >= elapsed + 10 || early > period / 10 { .Over }
+        else if elapsed >= q.used + 10 && left >= 15 { .Under }
+        else { .On }
+    p
+}
+
+pub fn PaceState.word(s: PaceState) -> str {
+    match s { .Unknown => "", .Used => "Used up", .Over => "Over pace", .On => "On pace", .Under => "Under pace", .Early => "Just started" }
+}
+
+/// How an account is: the worst of its windows decides.
+pub fn plan_state(limits: Vec<wire.Quota>, at: u64) -> (kit.Tone, str) {
+    let left: u64 = 100
+    for q in limits { if q.until > at || q.until == 0 { left = std.num.min(left, 100 - std.num.min(100, q.used)) } }
+    if left == 0 { (.Bad, "Used up") } else if left < 15 { (.Ask, "Critical") } else if left <= 40 { (.Wait, "Low") } else { (.Good, "Ready") }
+}
+
+// --- What to use next ---
+
+pub fn left_of(q: wire.Quota) -> u64 { 100 - std.num.min(q.used, 100) }
+
+/// The window that says most about an account: the longest one that counts for all models.
+priv fn main_window(s: LimitSource, at: u64) -> Option<wire.Quota> {
+    let best: Option<wire.Quota> = .None
+    for q in s.limits {
+        if q.until <= at || q.name.contains(", ") { continue }
+        if best is .Some(b) { if period_of_quota(b) >= period_of_quota(q) { continue } }
+        best = .Some(q.clone())
+    }
+    best
+}
+
+/// For each provider the account with the most room, and moves from accounts that run out to ones with room.
+pub struct Advice { pub next: Vec<(wire.Provider, str, str)> = [], pub moves: Vec<(LimitSource, LimitSource, str)> = [] }
+
+pub fn advice_of(sources: Vec<LimitSource>, at: u64) -> Advice {
+    let out = Advice {}
+    let best: Vec<(LimitSource, f64)> = []
+    let short_of: Vec<(LimitSource, str)> = []
+    let roomy: Vec<(LimitSource, f64, str)> = []
+    for s in sources {
+        if !s.closed.is_empty() || s.limits.is_empty() { continue }
+        let q = main_window(s, at) ?? continue
+        let p = pace_of(q, at)
+        let least: u64 = 100
+        for x in s.limits { if !x.name.contains(", ") && x.until > at { least = std.num.min(least, 100 - std.num.min(100, x.used)) } }
+        let score = (if least > 0 { 10_000.0 } else { 0.0 }) + least.to_f64() * 10.0 + p.spare + (if p.state == .Under { 200.0 } else { 0.0 })
+        let place = best.len()
+        for i in 0..best.len() { if best[i].0.provider == s.provider { place = i } }
+        if place == best.len() { best.push((s.clone(), score)) } else if score > best[place].1 { best[place] = (s.clone(), score) }
+        match p.state {
+            .Used => short_of.push((s.clone(), "is used up"))
+            .Over => short_of.push((s.clone(), if p.out_at > 0 { "runs out in ${kit.duration((p.out_at - at) * 1000)}" } else { "is over pace" }))
+            .Under | .Early => roomy.push((s.clone(), p.spare, "has room for ${p.safe}"))
+            _ => {}
+        }
+    }
+    for b in best {
+        let q = main_window(b.0, at) ?? continue
+        out.next.push((b.0.provider.clone(), b.0.name.clone(), "${left_of(q)}% left of ${q.name}, ${pace_of(q, at).safe}"))
+    }
+    roomy.sort_by({ a, b => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } })
+    for s in short_of {
+        // The same provider keeps the model. Another one is the second choice.
+        let to: Option<(LimitSource, str)> = .None
+        for r in roomy { if to is .None && r.0.provider == s.0.provider && r.0.id != s.0.id { to = .Some((r.0.clone(), r.2.clone())) } }
+        for r in roomy { if to is .None { to = .Some((r.0.clone(), r.2.clone())) } }
+        if to is .Some(t) { out.moves.push((s.0.clone(), t.0.clone(), "${s.0.name} ${s.1}. ${t.0.name} ${t.1}.")) }
+    }
+    out
+}
+
+// --- Addresses of people ---
+
+pub fn World.limit_addresses(w: World, workspace: str) -> Vec<LimitAddress> {
+    let out: Vec<LimitAddress> = []
+    for p in w.prefs_from(.Workspace(workspace.clone()), ADDRESS) { out.push(std.json.decode<LimitAddress>(p.value) catch { std.json.Bad { .. } => continue }) }
+    out.sort_by({ a, b => a.id.cmp(b.id) })
+    out
+}
+
+pub fn World.keep_address(mut w: World, workspace: str, a: LimitAddress) needs { store.Db } {
+    w.set_pref(.Workspace(workspace.clone()), "$ADDRESS${a.id}", std.json.encode(a))
+    w.touch("limits:$workspace")
+}
+
+pub fn World.drop_address(mut w: World, workspace: str, id: str) needs { store.Db } {
+    if w.address_key(id) is .Some(x) {
+        w.secrets.drop(x.id)
+        let _ = w.values.remove(x.id)
+    }
+    w.set_pref(.Workspace(workspace.clone()), "$ADDRESS$id", "")
+    w.touch("limits:$workspace")
+}
+
+pub fn World.address_key(w: World, id: str) -> Option<Secret> {
+    let found: Option<Secret> = .None
+    w.secrets.rows.for_each({ _, s => if s.service == "$LIMIT_KEY$id" { found = .Some(s.clone()) } })
+    found
+}
+
+priv fn limit_text(v: std.json.Value, name: str) -> str { (v.get(name) ?? .Null).as_str() ?? "" }
+
+/// Unix seconds of a time in a text.
+priv fn limit_moment(text: str) -> u64 {
+    if text.is_empty() { return 0 }
+    let t = std.time.parse_rfc3339(text) catch { std.Malformed { .. } => return 0 }
+    if t.ns > 0 { (t.ns / 1_000_000_000).to_u64() } else { 0 }
+}
+
+/// Reads the answer of an address: `{"version": 1, "accounts": [{"id", "label", "provider", "windows": [{"id", "kind",
+/// "label", "usedPercent", "resetsAt"}]}]}`. The error says what is wrong with it.
+priv fn read_address(v: std.json.Value) -> Result<Vec<AddressAccount>, str> {
+    if ((v.get("version") ?? .Null).as_u64() ?? 0) != 1 { return .Err("The answer is not JSON of version 1.") }
+    let list = v.get("accounts") ?? .Null
+    if !list.is_array() { return .Err("The answer has no list of accounts.") }
+    let out: Vec<AddressAccount> = []
+    for i in 0..std.num.min(list.len(), 50) {
+        let a = list.at(i) ?? .Null
+        let x = AddressAccount { id: short(limit_text(a, "id"), 80), name: short(limit_text(a, "label"), 80), provider: limit_text(a, "provider") }
+        if x.id.is_empty() { return .Err("An account in the answer has no id.") }
+        let provider = provider_of(x.provider) ?? wire.Provider.Other { id: "address" }
+        let windows = a.get("windows") ?? .Null
+        for j in 0..std.num.min(windows.len(), 20) {
+            let q = windows.at(j) ?? .Null
+            let used = (q.get("usedPercent") ?? .Null).as_f64() ?? return .Err("A window of ${x.id} has no usedPercent.")
+            let period: u64 = match limit_text(q, "kind") { "session" => 18_000, "weekly" => 604_800, "monthly" => 2_592_000, _ => 0 }
+            let label = limit_text(q, "label")
+            x.limits.push(wire.Quota { provider: provider.clone(), name: short(if label.is_empty() { limit_text(q, "id") } else { label }, 80), used: std.num.clamp(std.f64.round(used), 0.0, 100.0).to_u64(), until: limit_moment(limit_text(q, "resetsAt")), period })
+        }
+        out.push(x)
+    }
+    .Ok(out)
+}
+
+/// Reads the list of accounts of a CLIProxyAPI.
+priv fn read_hub(v: std.json.Value) -> Result<Vec<AddressAccount>, str> {
+    let files = v.get("files") ?? .Null
+    if !files.is_array() { return .Err("This address is no CLIProxyAPI, or its management is off.") }
+    let out: Vec<AddressAccount> = []
+    for i in 0..std.num.min(files.len(), 100) {
+        let f = files.at(i) ?? .Null
+        let kind = limit_text(f, "provider")
+        let provider = provider_of(if kind == "grok" || kind == "xai" { "cursor" } else { kind }) ?? continue
+        let name = limit_text(f, "name")
+        let email = limit_text(f, "email")
+        out.push(AddressAccount { id: name.clone(), name: if email.is_empty() { name.replace(".json", "") } else { email }, provider: name_of(provider), off: (f.get("disabled") ?? .Null).as_bool() ?? false, limits: quota_limits(provider, (f.get("quota") ?? .Null).get("signals") ?? .Null) })
+    }
+    .Ok(out)
+}
+
+/// Reads the limits of a GLM Coding Plan as Z.ai tells them: `data.limits` with a type, a unit and a percentage.
+priv fn read_glm(v: std.json.Value) -> Result<Vec<AddressAccount>, str> {
+    let data = v.get("data") ?? v.clone()
+    let list = data.get("limits") ?? .Null
+    if !list.is_array() { return .Err("Z.ai answered without limits. Is this the key of a Coding Plan?") }
+    let a = AddressAccount { id: "plan", name: "GLM Coding Plan", provider: "opencode" }
+    for i in 0..std.num.min(list.len(), 20) {
+        let q = list.at(i) ?? .Null
+        let kind = limit_text(q, "type")
+        let unit = (q.get("unit") ?? .Null).as_u64() ?? 0
+        let number = (q.get("number") ?? .Null).as_u64() ?? 0
+        let (name, period): (str, u64) = if kind == "TIME_LIMIT" && !(unit == 3 || number == 5) { ("Tools of the plan", 0) } else if unit == 6 || (unit != 3 && number == 1) { ("7 days", 604_800) } else { ("5 hours", 18_000) }
+        let used = (q.get("percentage") ?? .Null).as_f64() ?? {
+            let most = (q.get("usage") ?? .Null).as_f64() ?? 0.0
+            if most > 0.0 { ((q.get("currentValue") ?? .Null).as_f64() ?? 0.0) * 100.0 / most } else { continue }
+        }
+        a.limits.push(wire.Quota { provider: .OpenCode, name, used: std.num.clamp(std.f64.round(used), 0.0, 100.0).to_u64(), until: bounded((q.get("nextResetTime") ?? .Null).as_u64() ?? 0) / 1000, period, plan: short(limit_text(data, "level"), 40) })
+    }
+    .Ok([a])
+}
+
+// --- Asking again ---
+
+/// Minutes between two looks. 0 only looks when somebody asks.
+pub fn World.limits_every(w: World) -> u64 { std.num.parse_u64(w.pref_or(.Workspace(""), "limits.every", "$LIMITS_EVERY")) ?? LIMITS_EVERY }
+
+/// Asks everything that has limits now. The answers come to `limits_answered`.
+pub fn World.refresh_limits(mut w: World, workspace: str) needs { Change } {
+    w.limits_asked.insert(workspace.clone(), now())
+    if w.pools.remove(workspace) is .Some(p) {
+        p.looked = 0
+        w.pools.insert(workspace.clone(), move p)
+    }
+    if w.may_use_servers(workspace) {
+        let ready: Vec<str> = []
+        for h in w.hosts.rows.values() { if w.online(h.id) && w.host_ready(h.id) { ready.push(h.id.clone()) } }
+        for id in ready { w.look(id, .Packs, .Quotas, "limits-host:$id") }
+    }
+    let hosts = w.text_hosts("")
+    for a in w.limit_addresses(workspace) {
+        if hosts.is_empty() { break }
+        let key = match w.address_key(a.id) { .Some(x) => w.values.get_cloned(x.id) ?? "", .None => "" }
+        let url = match a.kind { "glm" => "${a.url}/api/monitor/usage/quota/limit", _ => a.url.clone() }
+        w.look(hosts[0].id, .Packs, .Compose { kind: if a.kind == "hub" { "hub" } else { "json" }, url, key }, "limits-address:$workspace:${a.id}")
+    }
+    w.touch("limits:$workspace")
+}
+
+pub fn World.limits_answered(mut w: World, part: str, answer: Answer) needs { Change } {
+    let _ = w.seen.remove(part)
+    let (kind, rest) = split_part(part)
+    if kind == "limits-host" {
+        let p = std.json.decode<wire.Plans>(answer.text) catch { std.json.Bad { .. } => return }
+        if w.loads.remove(rest) is .Some(load) {
+            load.quotas = bounded_quotas(p.quotas)
+            load.credits = bounded_credits(p.credits)
+            w.loads.insert(rest.clone(), move load)
+        }
+        for id in w.workspace_ids() { w.touch("limits:$id") }
+        return
+    }
+    let (workspace, id) = split_part(rest)
+    for old in w.limit_addresses(workspace) {
+        if old.id != id { continue }
+        let a = old.clone()
+        a.at = now()
+        a.error = answer.error.clone()
+        if a.error.is_empty() {
+            let v = std.json.Value.parse(answer.text) ?? .Null
+            match match a.kind { "hub" => read_hub(v), "glm" => read_glm(v), _ => read_address(v) } {
+                .Ok(list) => { a.accounts = list.clone() }
+                .Err(why) => { a.error = why.clone() }
+            }
+        }
+        w.keep_address(workspace, a)
+    }
+}
+
+/// Once a second: whoever chose how often, or has addresses, gets fresh numbers.
+pub fn World.tick_limits(mut w: World) needs { Change } {
+    let every = w.limits_every() * 60_000
+    if every == 0 || now() / 1000 % 5 != 0 { return }
+    for id in w.workspace_ids() {
+        if (w.limits_asked.lookup(id) ?? 0) + every > now() { continue }
+        // The servers look by themselves every ten minutes.
+        if every == LIMITS_EVERY * 60_000 && w.limit_addresses(id).is_empty() { continue }
+        w.refresh_limits(id)
+    }
+}

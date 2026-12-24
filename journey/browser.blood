@@ -721,6 +721,8 @@ pub fn Browser.type_text(mut b: Browser, text: str) needs { Drive } fails { Faul
 /// Chooses an option of a list by its value or its text, with the arrow keys.
 pub fn Browser.choose(mut b: Browser, control: str, option: str) needs { Drive } fails { Fault } {
     let _ = b.reach(control, "")?
+    let rows = b.read("__journey.rowsOf(${quoted(control)})")?
+    if !rows.is_empty() { return b.choose_row(control, option, rows)? }
     b.begin(control, "")?
     let _ = b.ask("__journey.focus(${quoted(control)}, false)")?
     let .Some(steps) = decoded<Option<i64>>(b.ask("__journey.distance(${quoted(control)}, ${quoted(option)})")?)? else {
@@ -740,6 +742,18 @@ pub fn Browser.choose(mut b: Browser, control: str, option: str) needs { Drive }
     b.typed_into(control, now.sent)?
     b.settle()?
     b.check()?
+}
+
+/// The same for a button that opens a list of its own. A row that ends in "/" is a group and only shows what is in it.
+priv fn Browser.choose_row(mut b: Browser, control: str, option: str, rows: str) needs { Drive } fails { Fault } {
+    if b.value(control)? == option { return }
+    b.click(control)?
+    let row = b.read("__journey.rowWith(${quoted(rows)}, ${quoted(option)})")?
+    if row.is_empty() { fail Fault.Wrong("$control has no option \"$option\"") }
+    b.pick(row, option, .Any)?
+    if option.ends_with("/") { return }
+    // A list with several things to choose stays open.
+    if b.read("String(!!document.querySelector('.picker-box:popover-open'))")? == "true" { b.press("Escape")? }
 }
 
 /// Sets a time field to a time such as "07:30", and also a slider or a field for a color. Its parts and their order depend on the language of the browser, so keys

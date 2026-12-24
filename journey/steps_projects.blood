@@ -19,7 +19,7 @@ pub fn projects_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("settings.remove", .Gone("reader@example.com"))?
     b.click_for("settings.secrets", .Text("Add secret"))?
     b.look("project-secrets")?
-    b.click_for("settings.usage", .Text("Tokens in the last 30 days"))?
+    b.click_for("settings.usage", .Text("Saved by the cache"))?
     b.see("29 days ago")?
     b.look("usage")?
     b.click_for("settings.general", .Text("Tidy hour"))?
@@ -206,7 +206,7 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.click_for("thread.settle", .Sends("/t/$thread/settle"))?
     b.wait_for("the thread to be settled", "document.querySelector('[data-c=\"thread.settle\"]').textContent.includes('Open again')")?
     b.click_for("side.settings", .Text("Tidy hour"))?
-    b.click_for("settings.usage", .Text("Tokens in the last 30 days"))?
+    b.click_for("settings.usage", .Text("Saved by the cache"))?
     b.see("Waterways", ".wrap")?
     b.see(model, ".wrap")?
     b.pick("side.project", "Waterways", .Page("/p/pr_"))?

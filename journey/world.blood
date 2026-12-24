@@ -726,6 +726,14 @@ pub fn World.start_workers(mut w: World) needs { Drive } fails { Fault } {
     stop(std.mem.replace(mut w.workers, .Some(move workers)))
 }
 
+/// The same server without the gateway for Claude, so that it only knows the models that Claude Code brings itself.
+pub fn World.start_plain_workers(mut w: World) needs { Drive } fails { Fault } {
+    let env = std.mem.replace(mut w.claude_env, [])
+    let done = try w.start_workers()
+    w.claude_env = move env
+    done?
+}
+
 /// Starts a second server for work with the token that the page of servers gave. It has its own home and data, and the same
 /// sign-ins as the first one. Without a token it comes back with the one from before.
 pub fn World.start_spare(mut w: World, token: str) needs { Drive } fails { Fault } {

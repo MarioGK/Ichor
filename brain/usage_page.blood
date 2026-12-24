@@ -1,0 +1,478 @@
+/// Settings, Usage: what turns cost, their tokens, what is left of the plans, and the prices. A view and a period, for
+/// one workspace or for all. The page remembers for each person what they looked at last.
+namespace brain
+
+priv const VIEWS: [(str, str); 4] = [("cost", "Cost"), ("tokens", "Tokens"), ("limits", "Limits"), ("prices", "Prices")]
+priv const PERIODS: [(u64, str, str); 4] = [(1, "24 hours", "day"), (7, "7 days", "week"), (30, "30 days", "month"), (90, "90 days", "quarter")]
+
+/// Which part of the usage a page shows.
+pub struct UsageView { pub view: str, pub days: u64, pub all: bool, pub model: str = "" }
+
+pub fn World.usage_view(w: World, q: Req) -> UsageView {
+    let who: Whose = .Person(q.user.clone())
+    let view = if q.asked("view").is_empty() { w.pref_or(who, "usage.view", "cost") } else { q.asked("view") }
+    let days = std.num.parse_u64(if q.asked("days").is_empty() { w.pref_or(who, "usage.days", "30") } else { q.asked("days") }) ?? 30
+    let all = if q.asked("all").is_empty() { w.pref(who, "usage.all") } else { q.asked("all") }
+    UsageView { view: if VIEWS.any({ v => v.0 == view }) { view } else { "cost" }, days: if PERIODS.any({ p => p.0 == days }) { days } else { 30 }, all: all == "1", model: q.asked("model") }
+}
+
+/// `/settings/usage/view?view=&days=&all=`: remembers it and shows it.
+pub fn World.keep_usage_view(mut w: World, q: Req) -> Reply needs { Change } {
+    let v = w.usage_view(q)
+    let who: Whose = .Person(q.user.clone())
+    w.set_pref(who, "usage.view", v.view)
+    w.set_pref(who, "usage.days", "${v.days}")
+    w.set_pref(who, "usage.all", if v.all { "1" } else { "" })
+    .Go("/settings/usage?view=${v.view}&days=${v.days}${if v.all { "&all=1" } else { "" }}")
+}
+
+/// Everything of a period, and the sums of the period before it.
+priv struct UsageSums {
+    sum: CostSum,
+    before: CostSum,
+    /// By provider and bar.
+    bars: Map<str, Vec<CostSum>>,
+    models: Map<str, CostSum>,
+    providers: Map<str, CostSum>,
+    bots: Map<str, CostSum>,
+    projects: Map<str, CostSum>,
+    speeds: Map<str, CostSum>,
+    slots: Vec<CostSum>,
+    sessions: Set<str>,
+    nameless: Map<str, CostSum>,
+}
+
+/// The first bar begins here, and each one is as long as `slot`. A day begins at midnight in UTC, an hour at its start.
+priv fn slots_of(days: u64, at: u64) -> (u64, u64, u64) {
+    if days == 1 { (at / 3_600_000 * 3_600_000 - 23 * 3_600_000, 3_600_000, 24) } else { (at / 86_400_000 * 86_400_000 - (days - 1) * 86_400_000, 86_400_000, days) }
+}
+
+priv fn World.usage_threads(w: World, q: Req, all: bool) -> Set<str> {
+    let out: Set<str> = Set.new()
+    w.threads.rows.for_each({ id, t => if if all { w.may_enter(q.user, t.workspace) } else { t.workspace == q.workspace } { let _ = out.insert(id.clone()) } })
+    out
+}
+
+priv fn World.usage_sums(w: World, q: Req, v: UsageView) -> UsageSums needs { std.sys.Clock } {
+    let threads = w.usage_threads(q, v.all)
+    let (from, slot, count) = slots_of(v.days, now())
+    let s = UsageSums { sum: CostSum {}, before: CostSum {}, bars: Map.new(), models: Map.new(), providers: Map.new(), bots: Map.new(), projects: Map.new(), speeds: Map.new(), slots: [], sessions: Set.new(), nameless: Map.new() }
+    for _ in 0..count { s.slots.push(CostSum {}) }
+    let empty = s.slots.clone()
+    let long = slot * count
+    w.turns.rows.for_each({ _, turn =>
+        if turn.ended + long < from || turn.ended == 0 || !threads.contains(turn.thread) { return }
+        let whole = CostSum {}
+        for u in w.counted_in(turn) {
+            let name = if u.model.is_empty() { "Default model of ${title_of(turn.provider)}" } else { u.model.clone() }
+            if !v.model.is_empty() && name != v.model { continue }
+            let t = w.tally_used(u, turn.speed)
+            whole.add(t)
+            if turn.ended < from { continue }
+            put_tally(mut s.models, name, t)
+            if t.unpriced > 0 { put_tally(mut s.nameless, name, CostSum { turns: 1, unpriced: t.unpriced }) }
+        }
+        if whole.tokens() == 0 { return }
+        whole.turns = 1
+        if whole.unpriced > 0 { whole.blind = 1 }
+        if turn.started > 0 && turn.ended > turn.started { whole.ms = turn.ended - turn.started }
+        if turn.ended < from {
+            s.before.add(whole)
+            return
+        }
+        s.sum.add(whole)
+        let _ = s.sessions.insert(turn.thread.clone())
+        let at = std.num.min((turn.ended - from) / slot, count - 1)
+        s.slots[at].add(whole)
+        let who = title_of(turn.provider)
+        let own = s.bars.get_cloned(who) ?? empty.clone()
+        own[at].add(whole)
+        s.bars.insert(who.clone(), own)
+        put_tally(mut s.providers, who, whole)
+        put_tally(mut s.speeds, match turn.speed { "" | "standard" => "Standard", "ultrafast" => "Ultrafast", _ => "Fast" }, whole)
+        if w.threads.find(turn.thread) is .Some(x) {
+            put_tally(mut s.bots, match w.bots.find(x.bot) { .Some(b) => b.name.clone(), .None => "No bot" }, whole)
+            put_tally(mut s.projects, match w.projects.find(x.project) { .Some(p) => p.name.clone(), .None => "No project" }, whole)
+        }
+    })
+    // Work outside of Noe belongs to the servers, and with them to the first workspace.
+    if v.all || q.workspace.is_empty() {
+        for r in w.outside_rows() {
+            // A day of a conversation counts at its last word, so that the last 24 hours are right too.
+            let at_ms = if v.days == 1 { r.last } else { r.day }
+            let provider = provider_of(r.provider) ?? continue
+            if at_ms + long < from { continue }
+            let name = w.count_rule(provider, r.used.model) ?? continue
+            if !v.model.is_empty() && name != v.model { continue }
+            let t = w.tally_used(wire.Used { model: name.clone(), ..r.used.clone() }, r.speed)
+            if at_ms < from { s.before.add(t); continue }
+            s.sum.add(t)
+            let _ = s.sessions.insert("${r.provider}:${r.session}")
+            let at = std.num.min((at_ms - from) / slot, count - 1)
+            s.slots[at].add(t)
+            let who = title_of(provider)
+            let own = s.bars.get_cloned(who) ?? empty.clone()
+            own[at].add(t)
+            s.bars.insert(who.clone(), own)
+            put_tally(mut s.models, name, t)
+            if t.unpriced > 0 { put_tally(mut s.nameless, name, CostSum { unpriced: t.unpriced }) }
+            put_tally(mut s.providers, who, t)
+            put_tally(mut s.speeds, if r.speed == "fast" { "Fast" } else { "Standard" }, t)
+            put_tally(mut s.bots, "Outside of Noe", t)
+            put_tally(mut s.projects, "Outside of Noe", t)
+        }
+    }
+    s
+}
+
+pub fn World.usage(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
+    let v = w.usage_view(q)
+    let shows = if w.pref(.Person(q.user.clone()), "usage.shows") == "used" { "shows-used" } else { "shows-left" }
+    kit.open(mut h, "div", [("class", "stack usage $shows"), ("id", "usage"), ("data-view", v.view.clone())])
+    kit.div(mut h, "line usage-head")
+    kit.div(mut h, "usage-choice")
+    for x in VIEWS { usage_choice(mut h, "usage.${x.0}", x.1, x.0 == v.view, "view=${x.0}") }
+    kit.end(mut h)
+    if v.view == "cost" || v.view == "tokens" {
+        kit.div(mut h, "usage-choice")
+        for p in PERIODS { usage_choice(mut h, "usage.${p.2}", p.1, p.0 == v.days, "days=${p.0}") }
+        kit.end(mut h)
+        kit.div(mut h, "usage-choice")
+        usage_choice(mut h, "usage.this-workspace", "This workspace", !v.all, "all=0")
+        usage_choice(mut h, "usage.all-workspaces", "All workspaces", v.all, "all=1")
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    match v.view {
+        "limits" => w.draw_limits_view(mut h, q)
+        "prices" => w.draw_prices_view(mut h, q)
+        _ => w.draw_usage_view(mut h, q, v)
+    }
+    kit.end(mut h)
+}
+
+priv fn usage_choice(mut h: http.HtmlBuf, control: str, label: str, on: bool, change: str) {
+    kit.open(mut h, "button", [("type", "button"), ("data-c", control.clone()), ("aria-pressed", if on { "true" } else { "false" }), ("data-on:click", "@post(${std.json.encode("/settings/usage/view?$change")})")])
+    h.text(label)
+    kit.close(mut h, "button")
+}
+
+// --- Cost and tokens ---
+
+priv fn World.draw_usage_view(w: World, mut h: http.HtmlBuf, q: Req, v: UsageView) needs { std.sys.Clock } {
+    let cost = v.view == "cost"
+    if q.workspace.is_empty() && q.can("settings.write") { w.draw_outside(mut h, true) }
+    let s = w.usage_sums(q, v)
+    let period = if v.days == 1 { "the last 24 hours" } else { "the last ${v.days} days" }
+    if !v.model.is_empty() { w.draw_one_model(mut h, v, s, period) }
+    kit.div(mut h, "tiles")
+    if cost {
+        usage_tile(mut h, "Cost", if s.sum.micros > 0 { money(s.sum.micros) } else { "$$0" }, trend_words(s.sum.micros, s.before.micros, v.days))
+        usage_tile(mut h, "Saved by the cache", if s.sum.saved == 0 && s.sum.unsaved > 0 { "Unavailable" } else { money(s.sum.saved) }, if s.sum.unsaved > 0 && s.sum.saved > 0 { "Without ${kit.tokens(s.sum.unsaved)} tokens that have no price" } else { "Against the full price of input" })
+        usage_tile(mut h, "Premium", money(s.sum.premium), "Surcharge for Fast and Ultrafast")
+    } else {
+        usage_tile(mut h, "Processed", kit.tokens(s.sum.tokens()), trend_words(s.sum.tokens(), s.before.tokens(), v.days))
+        usage_tile(mut h, "From the cache", kit.tokens(s.sum.cached), if s.sum.input + s.sum.cached > 0 { "${s.sum.cached * 100 / (s.sum.input + s.sum.cached)}% of the input" } else { "" })
+        usage_tile(mut h, "Read anew", kit.tokens(s.sum.input), "Input without the cache")
+        usage_tile(mut h, "Output", kit.tokens(s.sum.output), if s.sum.thinking > 0 { "${kit.tokens(s.sum.thinking)} of it thinking" } else { "" })
+    }
+    usage_tile(mut h, "Sessions", "${s.sessions.len()}", "${s.sum.turns} ${if s.sum.turns == 1 { "turn" } else { "turns" }}")
+    kit.end(mut h)
+    if cost { kit.say(mut h, "muted small", SUBSCRIPTION) }
+
+    kit.card(mut h, if cost { "Cost" } else { "Tokens" }, if v.days == 1 { "In $period, by hour" } else { "In $period, by day in UTC" })
+    draw_stack(mut h, if cost { "Cost in $period" } else { "Tokens in $period" }, s, cost, v.days)
+    if s.sum.tokens() > 0 {
+        h.raw("<details class=\"day-table\"><summary data-c=\"usage.days\">${if v.days == 1 { "Hours" } else { "Days" }} as a table</summary><table><thead><tr><th>${if v.days == 1 { "Hour" } else { "Day" }}</th><th>Input</th><th>Cache</th><th>Output</th><th>Cost</th></tr></thead><tbody>")
+        for i in 0..s.slots.len() {
+            let ago = i
+            let d = s.slots[s.slots.len() - 1 - i]
+            if d.tokens() == 0 { continue }
+            h.raw("<tr>")
+            for cell in [slot_word(ago, v.days), kit.tokens(d.input), kit.tokens(d.cached), kit.tokens(d.output), if d.micros > 0 { money(d.micros) } else { "" }] { kit.elem(mut h, "td", [], cell) }
+            h.raw("</tr>")
+        }
+        h.raw("</tbody></table></details>")
+        kit.div(mut h, "line")
+        kit.elem(mut h, "span", [("class", "muted small")], "Every turn as a file:")
+        let more = "?days=${v.days}${if v.all { "&all=1" } else { "" }}"
+        for (name, label) in [("csv", "CSV"), ("jsonl", "JSON lines")] {
+            kit.button(mut h, "usage.export-$name", label, "", .Ghost, .Go("/export/usage.$name$more"))
+        }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+
+    if v.model.is_empty() {
+        share_bars(mut h, "Models", s.models, cost, s.sum, true)
+        share_bars(mut h, "Providers", s.providers, cost, s.sum, false)
+    }
+    if s.speeds.len() > 1 || !v.model.is_empty() { share_bars(mut h, "Speeds", s.speeds, cost, s.sum, false) }
+    share_bars(mut h, "Bots", s.bots, cost, s.sum, false)
+    share_bars(mut h, "Projects", s.projects, cost, s.sum, false)
+
+    // Said with numbers, so that nobody takes a sum for complete that is not.
+    if s.nameless.len() > 0 || !w.usage_rules.is_empty() {
+        kit.card(mut h, "What is not in these sums", "")
+        let names: Vec<str> = []
+        s.nameless.for_each({ name, t => names.push("$name (${kit.tokens(t.unpriced)} tokens)") })
+        if !names.is_empty() {
+            kit.div(mut h, "line")
+            kit.elem(mut h, "span", [("class", "grow")], "${s.sum.blind} ${if s.sum.blind == 1 { "turn has" } else { "turns have" }} tokens without a price: ${std.text.join(names, ", ")}.")
+            kit.button(mut h, "usage.set-price", "Set a price", "edit", .Ghost, .Post("/settings/usage/view?view=prices"))
+            kit.end(mut h)
+        }
+        if !w.usage_rules.is_empty() { kit.say(mut h, "muted", "${w.usage_rules.len()} ${if w.usage_rules.len() == 1 { "rule changes" } else { "rules change" }} what counts. They are under Prices.") }
+        kit.end(mut h)
+    }
+}
+
+priv fn usage_tile(mut h: http.HtmlBuf, name: str, value: str, more: str) {
+    kit.div(mut h, "tile")
+    kit.say(mut h, "muted small", name)
+    kit.elem(mut h, "b", [("class", "num")], value)
+    if !more.is_empty() { kit.say(mut h, "muted small num", more) }
+    kit.end(mut h)
+}
+
+/// "+12% against the 7 days before"
+priv fn trend_words(now_sum: u64, before: u64, days: u64) -> str {
+    let than = if days == 1 { "the 24 hours before" } else { "the $days days before" }
+    if before == 0 { return if now_sum == 0 { "" } else { "Nothing in $than" } }
+    if now_sum == before { return "The same as $than" }
+    let more = now_sum > before
+    let gap = if more { now_sum - before } else { before - now_sum }
+    // Large sums would not fit when they are multiplied.
+    let percent = if gap > 100_000_000_000_000_000 { gap / std.num.max(before / 100, 1) } else { (gap * 100 + before / 2) / before }
+    "${if more { "+" } else { "−" }}$percent% against $than"
+}
+
+priv fn slot_word(ago: u64, days: u64) -> str {
+    if days == 1 { return if ago == 0 { "This hour" } else if ago == 1 { "1 hour ago" } else { "$ago hours ago" } }
+    if ago == 0 { "Today" } else if ago == 1 { "Yesterday" } else { "$ago days ago" }
+}
+
+/// Bars from left to right, each with a part for every provider in its color.
+priv fn draw_stack(mut h: http.HtmlBuf, name: str, s: UsageSums, cost: bool, days: u64) {
+    let peak: u64 = 0
+    let top: u64 = 0
+    for i in 0..s.slots.len() { if (if cost { s.slots[i].micros } else { s.slots[i].tokens() }) > peak { peak = if cost { s.slots[i].micros } else { s.slots[i].tokens() }; top = i } }
+    let best = if peak == 0 { "" } else { "Most: ${if cost { money(peak) } else { "${kit.tokens(peak)} tokens" }}, ${std.text.lower(slot_word(s.slots.len() - 1 - top, days))}" }
+    let wide = 600 / s.slots.len()
+    kit.open(mut h, "svg", [("class", "chart"), ("viewBox", "0 0 ${wide * s.slots.len()} 120"), ("role", "img"), ("aria-label", if peak == 0 { "$name: nothing yet" } else { "$name. $best" })])
+    h.raw("<path class=\"ground\" d=\"M0 119.5H600\"/>")
+    let names = s.bars.keys()
+    for i in 0..s.slots.len() {
+        let parts: Vec<str> = []
+        let low: u64 = 119
+        let shapes = ""
+        for p in names {
+            let own = s.bars.get_cloned(p) ?? []
+            let n = if cost { own[i].micros } else { own[i].tokens() }
+            if n == 0 { continue }
+            parts.push("$p ${if cost { money(n) } else { kit.tokens(n) }}")
+            let high = std.num.max(2, std.num.min(n, 100_000_000_000_000) * 108 / peak)
+            low -= std.num.min(low, high)
+            shapes.push("<rect class=\"day ${provider_color(p)}\" x=\"${i * wide + wide / 10}\" y=\"$low\" width=\"${std.num.max(wide - wide / 5, 2)}\" height=\"$high\"/>")
+        }
+        h.raw("<g><title>")
+        h.text("${slot_word(s.slots.len() - 1 - i, days)}: ${if parts.is_empty() { "nothing" } else { std.text.join(parts, ", ") }}")
+        h.raw("</title><rect class=\"touch\" x=\"${i * wide}\" width=\"$wide\" height=\"120\"/>$shapes</g>")
+    }
+    kit.close(mut h, "svg")
+    kit.div(mut h, "line muted small")
+    kit.elem(mut h, "span", [("class", "grow")], slot_word(s.slots.len() - 1, days))
+    if !best.is_empty() { kit.elem(mut h, "span", [("class", "grow center num")], best) }
+    kit.elem(mut h, "span", [], slot_word(0, days))
+    kit.end(mut h)
+    if names.len() > 0 {
+        kit.div(mut h, "line small chart-names")
+        for p in names {
+            kit.open(mut h, "span", [("class", provider_color(p))])
+            h.raw("<i></i>")
+            kit.close(mut h, "span")
+            kit.elem(mut h, "span", [("class", "muted")], p)
+        }
+        kit.end(mut h)
+    }
+}
+
+/// The color of a provider, which is the one of its sign.
+priv fn provider_color(title: str) -> str {
+    let sign = kit.sign_of(title)
+    let cut = sign.find("/") ?? return "h-slate"
+    "h-${sign[cut + 1..sign.len()]}"
+}
+
+/// The largest first, with their share of the whole. A list of models can be searched, and each one has a page.
+priv fn share_bars(mut h: http.HtmlBuf, title: str, map: Map<str, CostSum>, cost: bool, all: CostSum, models: bool) {
+    let rows: Vec<(str, CostSum)> = []
+    map.for_each({ k, t => if t.tokens() > 0 { rows.push((k.clone(), t)) } })
+    if rows.is_empty() { return }
+    let by_cost = cost && all.micros > 0
+    rows.sort_by({ a, b => if by_cost && a.1.micros != b.1.micros { newer_first(a.1.micros, b.1.micros) } else { newer_first(a.1.tokens(), b.1.tokens()) } })
+    let whole = std.num.max(1, if by_cost { all.micros } else { all.tokens() })
+    kit.card(mut h, title, "")
+    if models && rows.len() > 5 { kit.open(mut h, "input", [("type", "search"), ("data-c", "usage.find"), ("data-bind:usage-find", ""), ("aria-label", "Search models"), ("placeholder", "Search models"), ("autocomplete", "off")]) }
+    for r in rows {
+        let share = (if by_cost { r.1.micros } else { r.1.tokens() }) * 1000 / whole
+        kit.open(mut h, "div", [("class", "cost-bar"), ("data-find", std.text.lower(r.0)), if models { ("data-show", "el.dataset.find.includes(($$usageFind || '').trim().toLowerCase())") } else { ("data-row", "") }])
+        kit.div(mut h, "line")
+        if models {
+            let url = "/settings/usage?model="
+            std.url.encode_component(mut url, r.0)
+            kit.elem(mut h, "a", [("class", "grow link"), ("href", url), ("data-c", "usage.model")], r.0)
+        } else { kit.elem(mut h, "span", [("class", "grow")], r.0) }
+        let words = if r.1.micros > 0 { "${money(r.1.micros)} · ${kit.tokens(r.1.tokens())} tokens" } else { "${kit.tokens(r.1.tokens())} tokens" }
+        kit.elem(mut h, "span", [("class", "num muted small"), ("title", kinds_of(r.1))], "$words · ${share / 10}.${share % 10}%")
+        kit.end(mut h)
+        meter(mut h, r.0, share, false)
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+}
+
+/// One model: its price, and its cost and tokens by kind.
+priv fn World.draw_one_model(w: World, mut h: http.HtmlBuf, v: UsageView, s: UsageSums, period: str) {
+    kit.div(mut h, "line")
+    kit.button(mut h, "usage.back", "All models", "left", .Ghost, .Go("/settings/usage"))
+    kit.elem(mut h, "h2", [("class", "grow")], v.model)
+    kit.end(mut h)
+    kit.card(mut h, "", "")
+    h.raw("<div class=\"day-table\"><table><thead><tr><th>In $period</th><th>For a million</th><th>Tokens</th><th>Cost</th></tr></thead><tbody>")
+    let r = w.rate_of(v.model)
+    let kinds: [(str, u64, u64); 3] = [("Input", s.sum.input, match r { .Some(x) => x.input, .None => 0 }), ("Input from the cache", s.sum.cached, match r { .Some(x) => x.cached, .None => 0 }), ("Output", s.sum.output, match r { .Some(x) => x.output, .None => 0 })]
+    for k in kinds {
+        h.raw("<tr>")
+        for cell in [k.0.clone(), if r is .Some(_) { money(k.2) } else { "No price" }, kit.tokens(k.1), if r is .Some(_) { money(times(k.1, k.2)) } else { "" }] { kit.elem(mut h, "td", [], cell) }
+        h.raw("</tr>")
+    }
+    h.raw("</tbody></table></div>")
+    if r is .Some(x) {
+        if x.fast > 0 { kit.say(mut h, "muted small", "Fast costs ${x.fast}% of these prices${if x.ultrafast > 0 { ", and Ultrafast ${x.ultrafast}%" } else { "" }}.") }
+        if x.own { kit.say(mut h, "muted small", "This is your own price.") }
+    }
+    kit.end(mut h)
+}
+
+// --- Limits ---
+
+priv fn World.draw_limits_view(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
+    kit.div(mut h, "line")
+    kit.open(mut h, "form", [("data-on:change", "@post('/settings/usage/shows', {contentType: 'form'})")])
+    select(mut h, "limits.shows", "shows", "What the bars show", [("left", "Show what is left"), ("used", "Show what is used")], if w.pref(.Person(q.user.clone()), "usage.shows") == "used" { "used" } else { "left" })
+    kit.close(mut h, "form")
+    kit.open(mut h, "form", [("data-on:change", "@post('/settings/usage/every', {contentType: 'form'})")])
+    let every = "${w.limits_every()}"
+    select(mut h, "limits.every", "every", "How often Noe asks", [("5", "Ask every 5 minutes"), ("10", "Ask every 10 minutes"), ("30", "Ask every 30 minutes"), ("60", "Ask every hour"), ("0", "Ask only by hand")], every)
+    kit.close(mut h, "form")
+    kit.open(mut h, "form", [("data-on:change", "@post('/settings/usage/resume', {contentType: 'form'})")])
+    select(mut h, "limits.resume", "resume", "When a limit starts again", [("auto", "Threads go on by themselves"), ("ask", "Threads wait for me")], if w.goes_on_after_limit(q.workspace) { "auto" } else { "ask" })
+    kit.close(mut h, "form")
+    kit.end(mut h)
+    h.safe(w.draw_limits_part(q.workspace))
+    let offset = std.num.parse_i64(q.asked("at")) ?? 0
+    w.draw_calendar(mut h, q.workspace, q.asked("calendar") == "sessions", std.num.clamp(offset, -60, 60))
+    w.draw_addresses(mut h, q.workspace)
+}
+
+// --- Prices ---
+
+priv fn World.draw_prices_view(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
+    let own = w.setting().prices
+    let list = w.public_prices()
+    kit.card(mut h, "Prices", "US dollars for a million tokens: input, input from the cache and output. What a program counts itself goes first, then your own prices, then the public list, then the one that came with Noe on $PRICES_READ.")
+    kit.div(mut h, "line")
+    let state = if w.seen.contains("usage-prices") { "A server reads the public list…" } else if !list.error.is_empty() { "The public list cannot be read: ${list.error}${if list.at > 0 { " Noe uses the one of ${ago(list.at, now())}." } else { "" }}" }
+        else if list.at == 0 { "The public list was not read yet." } else { "${list.list.len()} prices of the public list, ${if now() - std.num.min(list.at, now()) < 172_800_000 { "fresh" } else { "from the cache" }}, read ${ago(list.at, now())}." }
+    kit.elem(mut h, "span", [("class", "grow muted small"), ("id", "price-state")], state)
+    kit.button(mut h, "price.fetch", "Read again", "reload", .Ghost, .Post("/settings/usage/fetch"))
+    kit.end(mut h)
+    for p in own {
+        let away = "/settings/usage/unprice?model="
+        std.url.encode_component(mut away, p.model)
+        kit.div(mut h, "line")
+        kit.elem(mut h, "span", [("class", "grow")], p.model)
+        kit.elem(mut h, "span", [("class", "num")], "${price_words(Rate { input: p.input, cached: p.cached, output: p.output })}${if p.written > 0 { " · ${money(p.written)} kept" } else { "" }}")
+        kit.button(mut h, "price.remove", if LIST.any({ x => x.0 == p.model }) || list.list.any({ x => x.model == p.model }) { "Use the list price" } else { "Remove" }, "", .Ghost, .Post(away))
+        kit.end(mut h)
+    }
+    kit.button(mut h, "price.open", "Set a price", "edit", .Plain, .Show("price-form"))
+    h.raw("<details class=\"day-table\"><summary data-c=\"price.list\">List prices</summary><table><thead><tr><th>Model</th><th>Input</th><th>Cache</th><th>Output</th></tr></thead><tbody>")
+    for p in LIST {
+        // The public list goes before the one that came with Noe.
+        let r = w.rates.get_cloned(p.0) ?? Rate { input: p.1, cached: p.2, output: p.3 }
+        if r.own { r = Rate { input: p.1, cached: p.2, output: p.3 } }
+        h.raw("<tr>")
+        for cell in [p.0.clone(), money(r.input), money(r.cached), money(r.output)] { kit.elem(mut h, "td", [], cell) }
+        h.raw("</tr>")
+    }
+    h.raw("</tbody></table></details>")
+    kit.say(mut h, "muted small", "Some models cost more for long prompts: Claude Code and OpenCode count that themselves, and Noe takes their sum. For the others it counts the price of short prompts.")
+    kit.end(mut h)
+    kit.dialog(mut h, "price-form", "Set a price")
+    kit.form(mut h, "price", "/settings/usage/price", PriceForm { model: q.asked("model") }, "Save price")
+    kit.end(mut h)
+
+    kit.card(mut h, "What counts", "Leave a model out of all sums, or count one model as another, for example a preview as its final version.")
+    let rules = w.usage_rules
+    for i in 0..rules.len() {
+        kit.div(mut h, "line")
+        kit.elem(mut h, "span", [("class", "grow")], usage_rule_words(rules[i]))
+        kit.button(mut h, "usage-rule.remove", "Remove", "trash", .Icon, .Post("/settings/usage/unrule?at=$i"))
+        kit.end(mut h)
+    }
+    kit.button(mut h, "usage-rule.open", "Add a rule", "plus", .Plain, .Show("usage-rule-form"))
+    kit.end(mut h)
+    if q.workspace.is_empty() { w.draw_outside(mut h, false) }
+    kit.dialog(mut h, "usage-rule-form", "Add a rule")
+    kit.form(mut h, "usage-rule", "/settings/usage/rule", RuleForm {}, "Save rule")
+    kit.end(mut h)
+}
+
+// --- Files ---
+
+/// `/export/usage.csv` and `/export/usage.jsonl`: every turn of a period with its tokens by model.
+pub fn World.export_usage(w: World, q: Req) -> Option<http.Response> needs { std.sys.Clock } {
+    let lines = q.at(1) == "usage.jsonl"
+    if !lines && q.at(1) != "usage.csv" { return .None }
+    let v = w.usage_view(q)
+    let threads = w.usage_threads(q, q.asked("all") == "1")
+    let (from, _, _) = slots_of(v.days, now())
+    let out = std.bytes.Bytes.new()
+    if !lines { out.push_str("ended,thread,title,project,bot,provider,model,speed,input,cached,output,thinking,cost_usd\n") }
+    let turns: Vec<Turn> = []
+    w.turns.rows.for_each({ _, t => if t.ended >= from && threads.contains(t.thread) { turns.push(t.clone()) } })
+    turns.sort_by({ a, b => a.ended.cmp(b.ended) })
+    for t in turns {
+        let title = ""
+        let project = ""
+        let bot = ""
+        if w.threads.find(t.thread) is .Some(x) {
+            title = x.title.clone()
+            if w.projects.find(x.project) is .Some(p) { project = p.name.clone() }
+            if w.bots.find(x.bot) is .Some(b) { bot = b.name.clone() }
+        }
+        for u in w.counted_in(t) {
+            let sum = w.tally_used(u, t.speed)
+            let cost = if sum.unpriced > 0 { "" } else { "${sum.micros / 1_000_000}.${"${1_000_000 + sum.micros % 1_000_000}"[1..7]}" }
+            let when = std.time.format_rfc3339(std.time.Timestamp { ns: t.ended.to_i64() * 1_000_000 })
+            if lines {
+                out.push_str("{\"ended\":${std.json.encode(when)},\"thread\":${std.json.encode(t.thread)},\"title\":${std.json.encode(title)},\"project\":${std.json.encode(project)},\"bot\":${std.json.encode(bot)},\"provider\":${std.json.encode(name_of(t.provider))},\"model\":${std.json.encode(u.model)},\"speed\":${std.json.encode(t.speed)},\"input\":${u.input},\"cached\":${u.cached},\"output\":${u.output},\"thinking\":${u.thinking},\"cost_usd\":${if cost.is_empty() { "null" } else { cost }}}\n")
+            } else {
+                let cells: Vec<str> = []
+                for c in [when.clone(), t.thread.clone(), title.clone(), project.clone(), bot.clone(), name_of(t.provider), u.model.clone(), t.speed.clone()] { cells.push(csv_cell(c)) }
+                out.push_str("${std.text.join(cells, ",")},${u.input},${u.cached},${u.output},${u.thinking},$cost\n")
+            }
+        }
+    }
+    .Some(http.Response.bytes(200, std.bytes.Bytes.into_vec(move out)).with_content_type(if lines { "application/x-ndjson; charset=utf-8" } else { "text/csv; charset=utf-8" })
+        .with_header("Content-Disposition", "attachment; filename=\"noe-usage.${if lines { "jsonl" } else { "csv" }}\""))
+}
+
+/// A cell of a table. A program for tables would run a text that begins like a formula.
+priv fn csv_cell(text: str) -> str {
+    let risky = text.starts_with("=") || text.starts_with("+") || text.starts_with("-") || text.starts_with("@") || text.starts_with("\t")
+    let safe = if risky { "'$text" } else { text.clone() }
+    if safe.contains(",") || safe.contains("\"") || safe.contains("\n") { "\"${safe.replace("\"", "\"\"")}\"" } else { safe }
+}

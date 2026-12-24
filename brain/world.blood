@@ -185,6 +185,15 @@ pub struct World {
     pub pools: Map<str, Pool> = Map.new(),
     pub pool_wishes: Vec<(str, PoolWish)> = [],
     pub spent: Map<str, u64> = Map.new(),
+    /// Models that are left out of the usage, or count as another one. See `usage_rules.blood`.
+    pub usage_rules: Vec<UsageRule> = [],
+    pub prices_asked: u64 = 0,
+    /// Sign-ins to OpenRouter that have begun, by their state. Only in memory.
+    pub openrouter: Map<str, OpenRouterLogin> = Map.new(),
+    pub public_models: Map<str, wire.ListPrice> = Map.new(),
+    pub outside_asked: u64 = 0,
+    /// When the limits of each workspace were asked for last. See `limits.blood`.
+    pub limits_asked: Map<str, u64> = Map.new(),
     /// Tokens for models that are asked outside of a turn: whose accounts they may use, and until when.
     pub passes: Map<str, (str, u64)> = Map.new(),
     pub pools_on: bool = false,

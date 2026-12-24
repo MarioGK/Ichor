@@ -227,6 +227,7 @@ pub fn World.fork_at(mut w: World, t: Thread, n: u64, draft: Option<Item>, same:
         // A copy never gets more than its original.
         mode: mode_key(w.mode_of(t)), plan: if w.plans(t) { "on" } else { "" },
     })
+    w.keep_options(id, w.thread_options(t))
     let count: u64 = 0
     for old in w.items_to(t, n) {
         let .Some(i) = w.items.rows.get_cloned(old) else { continue }

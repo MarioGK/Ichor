@@ -144,7 +144,7 @@ fn Live.codex_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, st
                 let args = "{\"threadId\":${quoted(l.end.session)},\"input\":[$input]"
                 if t.effort != "" { args.push(",\"effort\":${quoted(t.effort)}") }
                 if t.model != "" { args.push(",\"model\":${quoted(t.model)}") }
-                l.rpc(3, "turn/start", "$args${codex_mode(t, l.model)}}")
+                l.rpc(3, "turn/start", "$args${codex_options(t)}${codex_mode(t, l.model)}}")
             }
             3 => {
                 // Shortening the memory has no answer of its own. Its turn is named by `turn/started`.

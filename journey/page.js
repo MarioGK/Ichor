@@ -189,6 +189,11 @@
     return at < 0 ? null : at - open.indexOf(el.selectedOptions[0])
   }
 
+  // The controls that a button opens to choose from, when it stands for a field: it names them in `data-rows`.
+  const rowsOf = c => all(c)[0]?.dataset.rows ?? ''
+  // Which of them has this value or text.
+  const rowWith = (names, wanted) => names.split(' ').find(n => all(n).some(el => el.value === wanted || short(el.dataset.name || el.innerText) === wanted)) ?? ''
+
   function text(within) {
     if (!within) return words(document.body)
     const css = /^[#.\[]/.test(within) ? within : `[data-c="${CSS.escape(within)}"]`
@@ -349,7 +354,7 @@
 
   window.__journey = {
     texts,
-    aim, arm, disarm, field, focus, distance, text, calm, looks,
+    aim, arm, disarm, field, focus, distance, rowsOf, rowWith, text, calm, looks,
     effects: () => armed?.effects.length ?? 0,
     quiet: () => performance.now() - lastChange,
     controls: () => { tell(); return [...new Set(controls().map(name))] },

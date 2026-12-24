@@ -86,6 +86,8 @@ pub struct Turn {
     pub provider: Provider,
     pub model: str,
     pub effort: str = "",
+    /// What people chose about the model, by `Knob.id`.
+    pub options: Vec<Pair> = [],
     /// The workspace that it belongs to. Empty is the first one.
     pub account: str = "",
     /// It uses the accounts that the workspace has in Noe, and not a sign-in of the server. Claude and Codex then send
@@ -244,10 +246,20 @@ pub enum Question {
     /// `Turn`: `gate`, `token` and `sign_in` mean the same there.
     Think { provider: Provider, model: str, effort: str = "", account: str = "", prompt: str, gate: bool = false, token: str = "", sign_in: str = "", endpoints: Vec<Endpoint> = [] },
     /// The same from a service with a key of its own, without the program of a provider. `kind` is `anthropic` or
-    /// `openai`, which many others speak too. Without a prompt the answer is `Vec<Model>`: what the service has.
+    /// `openai`, which many others speak too. Without a prompt the answer is `Vec<Model>`: what the service has. The kind
+    /// `json` only fetches what is at the address, `hub` the accounts of a CLIProxyAPI, `openrouter` makes a key from the code of a sign-in (`key`) and its proof (`model`), and `prices` reads the public list of prices there: `Vec<ListPrice>`.
     Compose { kind: str, url: str, key: str = "", model: str = "", prompt: str = "" },
     /// Ends the program of a thread that listens on this port.
     StopPort { thread: str, port: u64 },
+    /// Looks at the programs of the providers now: versions, sign-ins and models. The news come as a new `Said.Hello`.
+    /// From then on the agent looks again every so many seconds, or never with 0. `only_every` changes that alone.
+    Offers { every: u64 = 300, only_every: bool = false },
+    /// Asks the programs now what is left of their plans. The answer is `Plans`.
+    Quotas,
+    /// What these programs used outside of Noe, by the names of the providers. The answer is `PastUse`.
+    History { programs: Vec<str>, days: u64 = 92 },
+    /// Uses one saved reset of a plan. The same `key` never uses a second one. The answer is what the provider said.
+    Reset { provider: Provider, credit: str, key: str },
     /// Everything else about files. See `files.blood`.
     Files { work: FileWork },
     /// A skill from the Git repository at `url`, or from a folder of this place when `url` is empty. The answer is
@@ -447,11 +459,17 @@ pub struct Model {
     pub context: u64 = 0,
     /// One of the few to begin with when a provider has very many.
     pub pick: bool = false,
+    /// The level of effort that it has when nobody chooses one.
+    pub effort: str = "",
+    /// What can be chosen besides the effort.
+    pub knobs: Vec<Knob> = [],
+    /// When it came out, in Unix milliseconds. 0 when the program does not say.
+    pub released: u64 = 0,
 }
 
 @derive(std.Json, std.Eq)
 pub struct Load {
-    pub cpu: u64, pub memory: u64, pub memory_total: u64, pub disk_free: u64, pub turns: u64, pub quotas: Vec<Quota> = [],
+    pub cpu: u64, pub memory: u64, pub memory_total: u64, pub disk_free: u64, pub turns: u64, pub quotas: Vec<Quota> = [], pub credits: Vec<Credit> = [],
     pub strain: Strain = Strain {},
     /// Percentage of time some task stalled over the last ten seconds. Empty when the OS doesn't report it.
     pub cpu_pressure: str = "", pub memory_pressure: str = "", pub io_pressure: str = "",
@@ -468,7 +486,30 @@ pub struct Quota {
     pub used: u64 = 0,
     /// Unix seconds when it starts again. 0 when nobody says.
     pub until: u64 = 0,
+    /// How long it lasts, in seconds. 0 when nobody says.
+    pub period: u64 = 0,
+    /// The plan of the account, such as "Pro".
+    pub plan: str = "",
 }
+
+/// Something beside the windows of a plan.
+@derive(std.Json, std.Eq)
+pub struct Credit {
+    pub provider: Provider,
+    /// `reset` starts a window again before its time, `extra` is paid use after the plan, `renews` is the day of the plan.
+    pub kind: str,
+    /// For people, such as "$12.00 of $50.00 used".
+    pub text: str = "",
+    /// What `Question.Reset` needs to use one.
+    pub id: str = "",
+    /// How many of them there are.
+    pub count: u64 = 0,
+    /// Unix seconds when it ends, or when the plan renews. 0 when nobody says.
+    pub until: u64 = 0,
+}
+/// The answer to `Question.Quotas`.
+@derive(std.Json)
+pub struct Plans { pub quotas: Vec<Quota> = [], pub credits: Vec<Credit> = [] }
 
 /// Tokens of one model in a turn. `input` was read anew, and `written` is the part of it that the cache kept. `cached`
 /// came from the cache and is not in `input`. `output` is everything the model wrote, and `thinking` is a part of it.

@@ -74,16 +74,20 @@ pub fn models_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup
     other.wait_for("the other client sees the changed list", "$favorites === 'claude/opus'")?
     b.proves("t3.settings.client-sync")
     b.open(w.origin)?
-    b.wait_for("Opus under Favorites, Haiku below and no Sonnet", """
-        (menu => menu.querySelector('optgroup')?.label === 'Favorites' &&
-          menu.querySelector('optgroup option')?.value === 'claude/opus' &&
-          !!menu.querySelector('optgroup[label=Claude] option[value="claude/haiku"]') &&
-          !menu.querySelector('option[value="claude/sonnet"]'))(document.querySelector('[data-c="composer.model"]'))
-        """)?
+    b.click_for("composer.model", .Text("All models"))?
+    b.look("picker")?
+    b.wait_for("Opus and Haiku and no Sonnet", "${picker_shows("claude/opus")} && ${picker_shows("claude/haiku")} && !${picker_shows("claude/sonnet")}")?
+    b.pick("picker.side", "favorites", .Any)?
+    b.wait_for("only the favorite", "${picker_shows("claude/opus")} && !${picker_shows("claude/haiku")}")?
+    b.press("Escape")?
     b.choose("composer.model", "claude/haiku")?
-    b.wait_for("the menu of efforts has what the model takes", """
-        (menu => [...document.querySelector('[data-c="composer.effort"]').options].slice(1).map(o => o.value).join(' ') === menu.selectedOptions[0].dataset.efforts)(document.querySelector('[data-c="composer.model"]'))
+    b.click_for("composer.effort", .Text("Low"))?
+    b.wait_for("the efforts are what the model takes", """
+        document.querySelector('[data-c="picker.row"][value="claude/haiku"]').dataset.efforts === [...document.querySelectorAll('#effort-picker [data-c="picker.effort"]')].map(e => e.value).join(' ')
         """)?
+    b.press("Escape")?
+    b.proves("t3.model.favorites")
+    b.proves("t3.models.favorites")
 
     b.step("Start a new thread with a model from the palette")?
     b.click_for("palette.open", .Text("Find or open"))?
@@ -105,7 +109,7 @@ pub fn models_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup
     b.open("$routine/edit")?
     if b.value("routines.model")? != "claude/opus" { fail Fault.Wrong("The routine lost its model") }
     b.open(w.origin)?
-    b.wait_for("a new thread cannot choose it", "document.querySelector('[data-c=\"composer.model\"]') && !document.querySelector('[data-c=\"composer.model\"] option[value=\"claude/opus\"]')")?
+    b.wait_for("a new thread cannot choose it", "document.querySelector('[data-c=\"composer.model\"]') && !document.querySelector('[data-c=\"picker.row\"][value=\"claude/opus\"]')")?
     b.open(routine)?
     b.click_and_answer("routines.delete", true, .Text("No routines yet"))?
 
@@ -117,7 +121,7 @@ pub fn models_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup
     b.wait_for("its models are gone", "!document.querySelector('#models-codex .model')")?
     b.look("models-provider-off")?
     b.open(w.origin)?
-    b.wait_for("no menu shows Codex", "document.querySelector('[data-c=\"composer.model\"]') && !document.querySelector('[data-c=\"composer.model\"] option[value^=\"codex/\"]')")?
+    b.wait_for("no menu shows Codex", "document.querySelector('[data-c=\"composer.model\"]') && !document.querySelector('[data-c=\"picker.row\"][value^=\"codex/\"]')")?
     b.open("${w.origin}/settings/models")?
     b.pick("models.provider", "Codex", .Sends("/settings/models/provider"))?
     b.wait_for("its models are back", "document.querySelector('#models-codex .model')")?
@@ -132,3 +136,6 @@ priv fn model_line(name: str) -> str { "[...document.querySelectorAll('.model')]
 priv fn model_shows(mut b: Browser, name: str, control: str, attribute: str, value: str) needs { Drive } fails { Fault } {
     b.wait_for("$name to have $attribute $value", "${model_line(name)}?.querySelector('[data-c=\"$control\"]')?.getAttribute('$attribute') === '$value'")?
 }
+
+/// Whether the open picker shows a model, as JavaScript.
+priv fn picker_shows(key: str) -> str { "!!document.querySelector('[data-c=\"picker.row\"][value=\"$key\"]')?.checkVisibility()" }

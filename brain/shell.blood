@@ -31,7 +31,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str, look: LookNow = Lo
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("prs.js", files))], "")
     for name in ["menu.js", "keys.js", "palette.js", "shortcuts.js", "moving.js", "heard.js", "side.js", "files.js", "rewind.js", "queue.js", "diffs.js", "undo.js", "notify.js", "phone.js", "browser.js", "access.js", "qr.js", "terminal.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     for name in ["panel.js", "desk.js", "code.js", "viewers.js", "mark_picture.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
-    for name in ["permission.js", "reading.js", "pasted.js", "model_now.js", "signins.js", "guest.js", "views.js", "copy_links.js", "sending.js", "drafts.js", "quotes.js", "composer_blocks.js", "offline.js", "fleet.js", "map.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    for name in ["permission.js", "reading.js", "pasted.js", "picker.js", "usage.js", "model_now.js", "signins.js", "guest.js", "views.js", "copy_links.js", "sending.js", "drafts.js", "quotes.js", "composer_blocks.js", "offline.js", "fleet.js", "map.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("pulls.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("forges.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("issues.js", files))], "")

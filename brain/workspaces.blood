@@ -154,7 +154,7 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
         "sidelist" | "archive" | "welcome" | "import" | "chat-import" | "simulators" => .Some(workspace_id(id))
         // These name the workspace itself.
         "endpoints" => .Some(workspace_id(id))
-        "reports" | "events" | "models" | "texts" | "connectionlist" | "skilllist" => .Some(id.clone())
+        "reports" | "events" | "models" | "texts" | "limits" | "connectionlist" | "skilllist" => .Some(id.clone())
         "flows" => .Some(id.clone())
         "forges" | "pulls" | "pull" => .Some(id.clone())
         "flow-run" => match w.flow_runs.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }

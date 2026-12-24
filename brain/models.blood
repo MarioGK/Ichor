@@ -34,11 +34,17 @@ pub struct ModelRow {
     /// Whether a server said more than the id.
     pub known: bool = false,
     pub context: u64 = 0,
+    /// The effort that it has by itself, what else can be chosen, and when it came out, in milliseconds.
+    pub effort: str = "",
+    pub knobs: Vec<wire.Knob> = [],
+    pub released: u64 = 0,
     pub pick: bool = false,
     /// Signed-in servers that offer it.
     pub servers: u64 = 0,
     pub on: bool = false,
     pub star: bool = false,
+    /// A person added it by its id.
+    pub own: bool = false,
 }
 
 priv fn choices_id(workspace: str) -> str { if workspace.is_empty() { "mc_first" } else { "mc_$workspace" } }
@@ -77,6 +83,7 @@ pub fn World.set_default_model(mut w: World, workspace: str, key: str) needs { s
         w.settings.put(move s)
     } else { c.default = profile_choice(key).1 }
     w.model_choices.put(move c)
+    w.forget_last_picks(workspace)
     w.touch_models()
 }
 
@@ -113,6 +120,9 @@ pub fn World.all_models(w: World, workspace: str) -> Vec<ModelRow> {
                     if !o.details[i].name.is_empty() { out[place].name = o.details[i].name.clone() }
                     out[place].efforts = o.details[i].efforts.clone()
                     out[place].context = o.details[i].context
+                    out[place].effort = o.details[i].effort.clone()
+                    out[place].knobs = o.details[i].knobs.clone()
+                    out[place].released = o.details[i].released
                     out[place].pick = o.details[i].pick
                 }
             }
@@ -135,6 +145,9 @@ pub fn World.all_models(w: World, workspace: str) -> Vec<ModelRow> {
                 else if picked { out[i].pick } else { i - from < FEW_MODELS }
         }
     }
+    w.add_public_facts(mut out)
+    w.add_own_models(workspace, mut out)
+    w.put_in_order(workspace, mut out)
     out
 }
 
@@ -173,6 +186,7 @@ pub fn World.model_named(w: World, workspace: str, name: str, project: str = "")
         if m.key == want { return .Ok((m.provider.clone(), m.id.clone())) }
         keys.push(m.key.clone())
     }
+    if w.today_key(menu, want) is .Some(key) { if split_model(key) is .Some(m) { return .Ok(m) } }
     // Before the first server connects there is nothing to compare with.
     if keys.is_empty() { if split_model(want) is .Some(m) { return .Ok(m) } }
     .Err("The model must be one of: ${std.text.join(keys, ", ")}.")
@@ -211,7 +225,7 @@ pub fn World.fit_effort(w: World, workspace: str, key: str, effort: str) -> str 
 }
 
 priv fn effort_word(effort: str) -> str {
-    match effort { "low" => "Low", "medium" => "Medium", "high" => "High", "xhigh" => "Extra high", "max" => "Max", _ => effort.clone() }
+    match effort { "minimal" => "Minimal", "none" => "None", "persistent" => "Persistent", "low" => "Low", "medium" => "Medium", "high" => "High", "xhigh" => "Extra high", "max" => "Max", _ => effort.clone() }
 }
 
 // --- Menus ---
@@ -286,7 +300,7 @@ pub fn World.model_name(w: World, workspace: str, key: str) -> str {
     match split_model(key) { .Some(m) => m.1.clone(), .None => key.clone() }
 }
 
-priv fn World.default_words(w: World, workspace: str) -> str {
+pub fn World.default_words(w: World, workspace: str) -> str {
     let first = w.default_model(workspace)
     let key = w.account_choice(workspace, "default", first.0, first.1)
     if key.is_empty() { "Default model" } else { "Default (${w.model_name(workspace, key)})" }
@@ -366,12 +380,13 @@ pub fn World.draw_models_part(w: World, id: str) -> Option<Drawn> {
     .Some(Drawn { topic: "models:$workspace", html })
 }
 
-pub fn World.models_page(w: World, q: Req) -> Page {
+pub fn World.models_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(65_536)
     bar(mut h, "Settings")
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Models")
+    w.draw_model_settings(mut h, q)
     kit.open(mut h, "input", [("type", "search"), ("data-c", "models.find"), ("data-bind:model-find", ""), ("aria-label", "Search models"), ("placeholder", "Search models"), ("autocomplete", "off")])
     h.safe(w.draw_model_uses(q.workspace))
     for p in w.providers() { h.safe(w.draw_models_of(q.workspace, p)) }
@@ -401,7 +416,11 @@ priv fn World.draw_models_of(w: World, workspace: str, p: wire.Provider) -> http
     let closed = w.model_choices_of(workspace).providers_off.contains(word)
     let first = w.default_model(workspace)
     let on: u64 = 0
-    for m in rows { if m.on { on += 1 } }
+    let stars: u64 = 0
+    for m in rows {
+        if m.on { on += 1 }
+        if m.star { stars += 1 }
+    }
     kit.open(mut h, "section", [("id", "models-${word.replace(".", "-")}"), ("class", "card models")])
     kit.div(mut h, "line")
     kit.chip(mut h, kit.sign_of(title_of(p)))
@@ -409,7 +428,12 @@ priv fn World.draw_models_of(w: World, workspace: str, p: wire.Provider) -> http
     if rows.is_empty() {
         kit.elem(mut h, "span", [("class", "muted small")], "No server offers it")
     } else {
-        kit.elem(mut h, "span", [("class", "muted small num")], if closed { "All ${rows.len()} are off" } else { "$on of ${rows.len()} on" })
+        kit.elem(mut h, "span", [("class", "muted small num")], if closed { "All ${rows.len()} are off" } else { "$on of ${rows.len()} on, $stars ${if stars == 1 { "favorite" } else { "favorites" }}, ${rows.len() - on} hidden" })
+        if !closed {
+            kit.button(mut h, "models.all-on", "All on", "", .Ghost, .Here("@post('/settings/models/all?of=$word&on=1&find=' + encodeURIComponent($$modelFind || ''))"))
+            kit.button(mut h, "models.all-off", "All off", "", .Ghost, .Here("@post('/settings/models/all?of=$word&on=0&find=' + encodeURIComponent($$modelFind || ''))"))
+            kit.button(mut h, "models.sort", "Change the order", "list", .Icon, .Here("$$modelSort = !$$modelSort"))
+        }
         model_switch(mut h, "models.provider", "Use ${w.provider_title(p)}", !closed, model_url("provider", word))
     }
     kit.end(mut h)
@@ -421,6 +445,7 @@ priv fn World.draw_models_of(w: World, workspace: str, p: wire.Provider) -> http
         kit.button(mut h, "models.only", if p == first.0 && !first.1.is_empty() { "Only the default" } else { "Only the first" }, "", .Ghost, .Post(model_url("only", word)))
         kit.end(mut h)
         for m in rows { draw_model(mut h, m, m.provider == first.0 && m.id == first.1) }
+        for m in w.own_models(workspace) { if m.provider == word { w.draw_own_form(mut h, workspace, m, "own-${sha256("${m.provider}/${m.id}")[0..12]}") } }
         kit.end(mut h)
     }
     kit.close(mut h, "section")
@@ -429,7 +454,7 @@ priv fn World.draw_models_of(w: World, workspace: str, p: wire.Provider) -> http
 
 priv fn draw_model(mut h: http.HtmlBuf, m: ModelRow, is_default: bool) {
     kit.open(mut h, "div", [
-        ("class", if m.on { "line model" } else { "line model off" }), ("data-find", std.text.lower("${m.name} ${m.id} ${title_of(m.provider)}")),
+        ("class", if m.on { "line model" } else { "line model off" }), ("data-find", find_words(m)),
         ("data-show", "el.dataset.find.includes(($$modelFind || '').trim().toLowerCase())"),
     ])
     let label = if m.star { "Remove from favorites" } else { "Add to favorites" }
@@ -452,9 +477,17 @@ priv fn draw_model(mut h: http.HtmlBuf, m: ModelRow, is_default: bool) {
     facts.push(if m.servers == 0 { "no signed-in server" } else if m.servers == 1 { "1 server" } else { "${m.servers} servers" })
     kit.say(mut h, "muted small", std.text.join(facts, " · "))
     kit.end(mut h)
+    kit.open(mut h, "span", [("class", "model-order"), ("data-show", "$$modelSort"), ("style", "display:none")])
+    kit.button(mut h, "models.up", "Move up", "up", .Icon, .Post(model_url("up", m.key)))
+    kit.button(mut h, "models.down", "Move down", "down", .Icon, .Post(model_url("down", m.key)))
+    kit.close(mut h, "span")
+    if m.own {
+        kit.button(mut h, "models.edit", "Change ${m.name}", "edit", .Icon, .Show("own-${sha256(m.key)[0..12]}"))
+        kit.button(mut h, "models.remove", "Remove ${m.name}", "trash", .Icon, .Sure { url: model_url("disown", m.key), question: "Remove ${m.name}?" })
+    }
     if is_default { kit.badge(mut h, .Good, "Default") }
     else { kit.button(mut h, "models.default", "Make default", "", .Ghost, .Post(model_url("default", m.key))) }
-    model_switch(mut h, "models.switch", "Use ${m.name}", m.on, model_url("switch", m.key))
+    if !m.own { model_switch(mut h, "models.switch", "Use ${m.name}", m.on, model_url("switch", m.key)) }
     kit.end(mut h)
 }
 
@@ -466,6 +499,11 @@ priv fn tokens_word(n: u64) -> str {
 pub fn World.models_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(2) == "uses" || q.at(2) == "fallback" { return w.model_uses_act(q) }
     let key = q.asked("of")
+    if q.at(2) == "bars" {
+        w.set_pref(.Person(q.user.clone()), "model.effort-look", if key == "bars" { "bars" } else { "" })
+        return .Done
+    }
+    if w.model_settings_act(q) is .Some(r) { return r }
     let c = w.model_choices_of(q.workspace)
     let first = w.default_model(q.workspace)
     if q.at(2) == "provider" {

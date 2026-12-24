@@ -32,6 +32,8 @@ pub struct Crew {
     pub offers: std.sync.Mutex<Vec<wire.Offer>>,
     /// The programs beside the four built-in ones. See `programs.blood`.
     pub programs: std.sync.Mutex<Programs>,
+    /// What is left of the plans, as it was heard last.
+    pub plans: std.sync.Mutex<wire.Plans>,
     pub stopping: std.sync.Atomic<bool>,
     /// The machine, found out once at the start.
     pub about: wire.Machine,
@@ -39,6 +41,8 @@ pub struct Crew {
     pub route: std.sync.Mutex<str>,
     pub again: std.sync.Atomic<bool>,
     pub rerouted: std.sync.Atomic<bool>,
+    /// Seconds between two looks at the programs. 0 is never.
+    pub look_every: std.sync.Atomic<u64>,
     /// Queued and running folder operations.
     pub asking: std.sync.Atomic<u64>,
 }
@@ -61,7 +65,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
                 }
             }
             .Ask { order, place, what } => {
-                let a = try { wire.Said.Answer { order: order.clone(), text: if what is .Agent(.Background { plan, active, watching, repos }) { background_report(crew, plan, active, watching, repos) } else if what is .Agent(.Service { action, version, mirror }) { ops_service(crew, action, version, mirror)? } else if what is .Think { .. } { think(crew, order, what)? } else if what is .Probe { probe_again(crew) } else if what is .Acp { provider, work } { acp_answer(crew, provider, work)? } else if what is .SetUp { provider, what: how, binary } { if how == "cancel" { "" } else { set_up(crew, provider, how, binary)? } } else { answer(crew.setup, crew.stopping, place, what)? } } } catch {
+                let a = try { wire.Said.Answer { order: order.clone(), text: if what is .Agent(.Background { plan, active, watching, repos }) { background_report(crew, plan, active, watching, repos) } else if what is .Agent(.Service { action, version, mirror }) { ops_service(crew, action, version, mirror)? } else if what is .Think { .. } { think(crew, order, what)? } else if asks_programs(what) { ask_programs(crew, what)? } else if what is .Probe { probe_again(crew) } else if what is .Acp { provider, work } { acp_answer(crew, provider, work)? } else if what is .SetUp { provider, what: how, binary } { if how == "cancel" { "" } else { set_up(crew, provider, how, binary)? } } else { answer(crew.setup, crew.stopping, place, what)? } } } catch {
                     Refused { text } => wire.Said.Answer { order: order.clone(), error: text }
                 }
                 if what is .Agent(.Diagnostics { .. }) || what is .Agent(.Background { .. }) { Report.show(a) } else { Report.say(a) }
@@ -225,7 +229,7 @@ priv fn file_name(name: str) -> str {
 }
 
 pub fn Crew.close(move c: Crew) needs { std.sys.Net } {
-    let Crew { setup: _, turns, browsers, devices, terminals, ports, lines, shells, shells_busy, work, asks, setups, orders, offers, programs, stopping: _, asking: _, about: _, route, again: _, rerouted: _ } = move c
+    let Crew { setup: _, turns, browsers, devices, terminals, ports, lines, shells, shells_busy, work, asks, setups, orders, offers, programs, plans, look_every: _, stopping: _, asking: _, about: _, route, again: _, rerouted: _ } = move c
     turns.close()
     browsers.close()
     devices.close()
@@ -241,4 +245,5 @@ pub fn Crew.close(move c: Crew) needs { std.sys.Net } {
     let _ = std.sync.Mutex.into_inner(move orders)
     let _ = std.sync.Mutex.into_inner(move offers)
     let _ = std.sync.Mutex.into_inner(move programs)
+    let _ = std.sync.Mutex.into_inner(move plans)
 }

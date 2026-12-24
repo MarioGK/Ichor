@@ -90,3 +90,4 @@ body[data-diff~="wrap"] .patch .dl > code { white-space: pre-wrap; overflow-wrap
 .changed :is(.changed-head, .changed-row):hover { background: var(--raised); color: var(--text); }
 .changed summary { cursor: pointer; min-height: 28px; padding: 4px 12px; }
 .changed > .small { padding: 4px 12px; }
+.commit-field { min-height: 34px; field-sizing: content; max-height: 30dvh; }

@@ -234,6 +234,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     if w.draw_connection_part(kind, id) is .Some(d) { return .Some(d) }
     if w.simulators_draw(kind, id) is .Some(d) { return .Some(d) }
     match kind {
+        "commit-text" => .Some(w.draw_commit_text(id))
         "action" => w.draw_action(id)
         "stamp" => w.draw_stamp(id)
         "next" => .Some(Drawn { topic: "thread:$id", html: w.draw_next(id) })
@@ -255,6 +256,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "login" => w.draw_login_part(id)
         "signin" => w.draw_sign_in_part(id)
         "models" => w.draw_models_part(id)
+        "limits" => .Some(Drawn { topic: part.clone(), html: w.draw_limits_part(id) })
         "texts" => .Some(Drawn { topic: part.clone(), html: w.draw_text_services(id) })
         "look" => .Some(Drawn { topic: part.clone(), html: w.look_mark(id) })
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
@@ -331,7 +333,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("models:") { return w.models_parts(topic) }
     if topic.starts_with("project:") { return [topic.clone(), "icon-now:${split_part(topic).1}", "project-location:${split_part(topic).1}"] }
     if topic.starts_with("clone:") || topic.starts_with("new-suite:") || topic.starts_with("browse:") { return [topic.clone()] }
-    if topic.starts_with("texts:") { return [topic.clone()] }
+    if topic.starts_with("texts:") || topic.starts_with("limits:") { return [topic.clone()] }
     if topic.starts_with("shell:") { return ["shells:${topic[6..topic.len()]}", "ports:${topic[6..topic.len()]}"] }
     if topic.starts_with("side-panel:") { return ["side-turns:${topic[11..topic.len()]}"] }
     if topic.starts_with("welcome:") { return [topic.clone(), "welcome-footer:${topic[8..topic.len()]}"] }

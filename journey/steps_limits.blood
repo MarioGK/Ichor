@@ -1,0 +1,304 @@
+/// Settings, Usage, Limits: windows, pace, accounts together, the calendar, and addresses of people. The address is a file
+/// that a real Caddy serves, behind a key, like somebody's own page with limits.
+namespace journey
+
+pub fn limits_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("The limits say what they do not know, and why")?
+    b.enter(w)?
+    w.vault()?
+    b.open("${w.origin}/settings/usage")?
+    b.click_for("usage.limits", .Page("view=limits"))?
+    b.see("Without data", "#limits")?
+    b.look("limits-empty")?
+    b.proves("old.limits.no-data")
+
+    b.step("Add an address with limits, first with a wrong key")?
+    let port = free_port()?
+    let folder = "${w.folder}/limits"
+    make_folder(folder)?
+    limits_file(folder, 90, 70, 10, 20)?
+    let rules = "{\n admin off\n auto_https off\n}\nhttp://127.0.0.1:$port {\n @known header Authorization \"Bearer journey-limits-token\"\n handle @known {\n  root * $folder\n  file_server\n }\n handle {\n  respond 401\n }\n}\n"
+    std.sys.write_text("$folder.caddy", rules) catch { e => fail Fault.Wrong("cannot write the rules of Caddy: $e") }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let caddy = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy", "/opt/homebrew/bin/caddy", "/usr/local/bin/caddy"]) ?? fail Fault.Missing("Caddy is not installed.")
+    let place = Program.start("The address with limits", caddy, ["run", "--adapter", "caddyfile", "--config", "$folder.caddy"], bare_env(w.folder), w.folder, "$folder.log")?
+    let done = try limits_at(mut b, mut w, mut place, port, folder)
+    Program.stop(move place)
+    done?
+}
+
+priv fn limits_at(mut b: Browser, mut w: World, mut place: Program, port: u16, folder: str) needs { Drive } fails { Fault } {
+    place.wait_for_port(port, 15_000)?
+    b.click_for("address.add", .Text("What is there"))?
+    b.look("limits-address")?
+    b.fill("address.name", "My plans")?
+    b.fill("address.url", "ftp://nowhere")?
+    b.click_for("address.save", .Text("The address has to start with https:// or http://."))?
+    b.fill("address.url", "http://127.0.0.1:$port/limits.json")?
+    b.fill("address.value", "a-wrong-token")?
+    b.click_for("address.save", .Sends("/settings/usage/address"))?
+    limits_wait(mut b, "The service refused the key")?
+    b.click_for("address.edit", .Text("Change My plans"))?
+    b.fill("address.value", "journey-limits-token")?
+    b.click_for("address.save", .Sends("/settings/usage/address"))?
+    limits_wait(mut b, "2 accounts, asked")?
+    b.proves("t3.usage.http-source")
+
+    b.step("Each window has its rest, its reset and its pace")?
+    b.see("Work plan", "#limits .limit-source")?
+    let work = "[...document.querySelectorAll('#limits .limit-source')].find(e => e.innerText.includes('Work plan'))"
+    let home = "[...document.querySelectorAll('#limits .limit-source')].find(e => e.innerText.includes('Home plan'))"
+    b.wait_for("the numbers of the work plan", "((t => t.includes('Critical') && t.includes('10% left') && t.includes('starts again in') && t.includes('Over pace') && t.includes('early'))($work.innerText))")?
+    b.wait_for("the numbers of the home plan", "((t => t.includes('Ready') && t.includes('90% left') && t.includes('Under pace') && t.includes('stays unused') && t.includes('% an hour is safe'))($home.innerText))")?
+    b.wait_for("the mark for the time", "[...document.querySelectorAll('.limit-meter b')].some(e => e.checkVisibility())")?
+    b.proves("old.limits.pace")
+
+    b.step("Both accounts together, what to use next, and where to move work")?
+    b.see("All 2 accounts · 7 days", "#limits .pooled")?
+    b.wait_for("a part for each account", "document.querySelector('#limits .pool').querySelectorAll('.pool-part').length === 2")?
+    b.see("Refills: ", "#limits .pooled")?
+    b.see("Use next: Home plan", "#limits")?
+    b.see("Work plan runs out in", "#limits .limit-move")?
+    b.look("limits")?
+    b.proves("old.limits.use-next")
+
+    b.step("Show what is used, and choose how often Noe asks")?
+    b.choose("limits.shows", "used")?
+    b.wait_for("the bars show what is used", "document.querySelector('#usage.shows-used') && $work.innerText.includes('90% used') && !$work.innerText.includes('% left')")?
+    b.choose("limits.every", "5")?
+    b.open("${w.origin}/settings/usage?view=limits")?
+    if b.value("limits.every")? != "5" || b.value("limits.shows")? != "used" { fail Fault.Wrong("The choices about limits were not kept") }
+    b.choose("limits.shows", "left")?
+
+    b.step("Ask now, and see new numbers without loading the page")?
+    b.wait_for("the page has settled", "document.querySelector('#usage.shows-left')")?
+    limits_file(folder, 95, 72, 12, 21)?
+    b.click_for("limits.refresh", .Sends("/settings/usage/refresh"))?
+    b.see("5% left", "#limits")?
+    b.proves("old.limits.refresh")
+
+    b.step("The calendar of resets")?
+    b.wait_for("two weeks with bars and now", "document.querySelectorAll('.calendar-head span').length === 14 && document.querySelectorAll('.calendar-lane').length >= 2 && document.querySelectorAll('.calendar-bar.live').length >= 2 && document.querySelector('.calendar-now')")?
+    b.wait_for("the time when it will be empty", "document.querySelector('.calendar-empty')")?
+    b.click_for("calendar.three-days", .Page("calendar=sessions"))?
+    b.wait_for("three days", "document.querySelectorAll('.calendar-head span').length === 3 && document.querySelectorAll('.calendar-bar').length > 10")?
+    b.click_for("calendar.next", .Page("at=1"))?
+    b.wait_for("a later day", "!document.querySelector('.calendar-now')")?
+    b.click_for("calendar.back", .Page("at=0"))?
+    b.click_for("calendar.back", .Page("at=-1"))?
+    b.click_for("calendar.today", .Text("When the plans start again"))?
+    b.click_for("calendar.two-weeks", .Page("calendar=weeks"))?
+    b.size(390, 844)?
+    b.wait_for("a list on a phone", "document.querySelector('.calendar-list').checkVisibility() && !document.querySelector('.calendar').checkVisibility() && document.querySelectorAll('.calendar-list .line').length >= 2")?
+    b.size(1280, 800)?
+    b.proves("old.limits.schedule")
+
+    b.step("A wrong answer is named, and the address can go")?
+    std.sys.write_text("$folder/limits.json", "{\"version\": 2}") catch { e => fail Fault.Wrong("cannot write the limits: $e") }
+    b.click_for("limits.refresh", .Sends("/settings/usage/refresh"))?
+    limits_wait(mut b, "The answer is not JSON of version 1.")?
+    b.click_and_answer("address.remove", true, .Gone("My plans"))?
+    spent_steps(mut b, w, port, folder)?
+    b.open("${w.origin}/settings/usage?view=limits")?
+    b.click_and_answer("address.remove", true, .Gone("Team budget"))?
+
+    b.step("A real provider says what is left of its plan")?
+    let _ = w.model(.Antigravity)?
+    b.click_for("limits.refresh", .Sends("/settings/usage/refresh"))?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    let there = try b.wait_for("the limits of Antigravity", "((e => e && e.innerText.includes('5 hours') && e.innerText.includes('7 days') && e.innerText.includes('% left') && e.innerText.includes('starts again in'))(document.querySelector('#limits [data-provider=antigravity]')))")
+    b.patience_ms = usual
+    there?
+    b.proves("t3.usage.limits")
+    b.look("limits-real")?
+
+    b.step("The same account on two servers counts once")?
+    move_second_server(mut b, mut w)?
+    b.open("${w.origin}/settings/usage?view=limits")?
+    b.click_for("limits.refresh", .Sends("/settings/usage/refresh"))?
+    b.patience_ms = 60_000
+    let one = try b.wait_for("one account with the names of both servers", "((all) => all.length === 1 && all[0].innerText.includes('Work server') && all[0].innerText.includes('Spare server'))([...document.querySelectorAll('#limits [data-provider=antigravity] .limit-source h4')])")
+    b.patience_ms = usual
+    one?
+    b.proves("t3.usage.limits-pooled")
+    hub_steps(mut b, w)?
+    credit_steps(mut b, w)?
+}
+
+/// A CLIProxyAPI of somebody, with its own management key. It has no accounts here, because no step may sign one in.
+priv fn hub_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Add a CLIProxyAPI with its address and management key")?
+    let program = std.sys.Fs.resolve("out/journey/tools/cli-proxy-api") catch { _ => fail Fault.Missing("CLIProxyAPI is not in out/journey/tools. journey/run.sh puts it there on Linux.") }
+    let port = free_port()?
+    let home = "${w.folder}/hub"
+    make_folder("$home/auth")?
+    let rules = "config-version: 8\nserver: { host: \"127.0.0.1\", port: $port, commercial-mode: true, discovery: { enabled: false } }\nmanagement: { allow-remote: false, disable-control-panel: true }\naccess: { api-keys: [\"journey-hub-models\"] }\noauth: { auth-dir: \"$home/auth\" }\n"
+    std.sys.write_text("$home/hub.yaml", rules) catch { e => fail Fault.Wrong("cannot write the settings of the hub: $e") }
+    let env = bare_env(home)
+    env.push("MANAGEMENT_PASSWORD=journey-hub-manage")
+    let hub = Program.start("The hub", program, ["-config", "$home/hub.yaml"], move env, home, "$home/hub.log")?
+    let done = try hub_added(mut b, w, mut hub, port)
+    Program.stop(move hub)
+    done?
+}
+
+priv fn hub_added(mut b: Browser, w: World, mut hub: Program, port: u16) needs { Drive } fails { Fault } {
+    hub.wait_for_port(port, 20_000)?
+    b.open("${w.origin}/settings/usage?view=limits")?
+    b.click_for("address.add", .Text("What is there"))?
+    b.fill("address.name", "Team hub")?
+    b.choose("address.kind", "CLIProxyAPI")?
+    b.fill("address.url", "http://127.0.0.1:$port")?
+    b.fill("address.value", "a-wrong-key")?
+    b.click_for("address.save", .Sends("/settings/usage/address"))?
+    limits_wait(mut b, "The service refused the key")?
+    b.click_for("address.edit", .Text("Change Team hub"))?
+    b.fill("address.value", "journey-hub-manage")?
+    b.click_for("address.save", .Sends("/settings/usage/address"))?
+    limits_wait(mut b, "0 accounts, asked")?
+    b.click_and_answer("address.remove", true, .Gone("Team hub"))?
+}
+
+/// Plans with saved resets and extra use. No step uses a reset: it would cost the owner one.
+priv fn credit_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Codex says its plan, saved resets and extra use")?
+    let _ = w.model(.Codex)?
+    b.open("${w.origin}/settings/usage?view=limits")?
+    b.click_for("limits.refresh", .Sends("/settings/usage/refresh"))?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    let there = try b.wait_for("the plan of Codex", "document.querySelector('#limits [data-provider=codex] .badge.idle')")
+    b.patience_ms = usual
+    there?
+    if b.read("String(!!document.querySelector('[data-c=\"limits.reset\"]') && !!document.querySelector('.limit-credit'))")? != "true" { fail Fault.Missing("This account of Codex has no saved reset") }
+    b.proves("old.limits.credits")
+}
+
+/// The second model, the notices at the composer, and a turn that waits. The address counts for Claude, so Noe holds the
+/// turns of Claude back by itself, and nothing is asked of a model.
+priv fn spent_steps(mut b: Browser, w: World, port: u16, folder: str) needs { Drive } fails { Fault } {
+    b.step("Limits that count for Claude, and a second model for that time")?
+    let other = "antigravity/${w.model(.Antigravity)?}"
+    b.open("${w.origin}/settings/models")?
+    b.choose("default.model", "claude/${w.model(.Claude)?}")?
+    b.choose("default.fallback", other)?
+    b.click_for("default.save", .Sends("/settings/models/start"))?
+    limits_file(folder, 100, 40, 100, 21)?
+    b.open("${w.origin}/settings/usage?view=limits")?
+    b.click_for("address.add", .Text("What is there"))?
+    b.fill("address.name", "Team budget")?
+    b.fill("address.url", "http://127.0.0.1:$port/limits.json")?
+    b.fill("address.value", "journey-limits-token")?
+    b.choose("address.counts_for", "claude")?
+    b.click_for("address.save", .Sends("/settings/usage/address"))?
+    limits_wait(mut b, "2 accounts, asked")?
+    b.open(w.origin)?
+    b.see("Claude is used up until", "#composer-notes")?
+    if b.value("composer.model")? != other { fail Fault.Wrong("The new thread does not start with the second model") }
+    b.look("limit-fallback")?
+    b.click_for("limit.default", .Any)?
+    b.wait_for("the default is back, with its own notice", "document.querySelector('[data-c=\"composer.model\"]').value === '' && [...document.querySelectorAll('#composer-notes .limit-choice')].find(e => e.checkVisibility())?.innerText.includes('Claude has used up 5 hours')")?
+    b.proves("t3.models.fallback")
+
+    b.step("The notice names the accounts only when somebody asks, and offers another model")?
+    b.gone("Work plan", "#composer-notes")?
+    b.click_for("limit.accounts", .Text("Work plan: 5 hours used up, starts again"))?
+    b.look("limit-notice")?
+    b.click_for("limit.instead", .Any)?
+    b.wait_for("the other model is chosen", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(other)}")?
+    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+    b.click_for("limit.dismiss", .Any)?
+    b.gone("Claude has used up", "#composer-notes")?
+    b.proves("t3.model.limits")
+
+    b.step("A list without a model question shows what is left")?
+    b.fill("composer.text", "/usage-limits")?
+    b.press("Enter")?
+    b.see("5 hours", "#limit-snapshot")?
+    b.see("0% left", "#limit-snapshot")?
+    b.look("limit-snapshot")?
+    b.click_for("limit.dismiss", .Any)?
+    b.wait_for("the list is gone", "!document.querySelector('#limit-snapshot')")?
+    b.proves("t3.usage.limits-command")
+
+    b.step("The picker says which provider has reached its limit")?
+    b.click_for("composer.model", .Text("All models"))?
+    b.pick("picker.side", "claude/", .Any)?
+    b.see("Every account of Claude has used up its limit of 5 hours.", "#model-picker")?
+    b.see("Limit reached", "picker.row")?
+    b.press("Escape")?
+
+    b.step("A turn waits for the reset, and a person decides")?
+    b.fill("composer.text", "Reply only with the word Harbor. Use no tool.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let thread = b.where()?
+    b.see("Claude has used up 5 hours. This thread goes on by itself", ".limit-note")?
+    b.look("limit-waits")?
+    b.click_for("limit.ask", .Text("and this thread waits for you."))?
+    b.click_for("limit.auto", .Text("This thread goes on by itself"))?
+    b.click_for("limit.now", .Gone("goes on by itself"))?
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    let answered = try b.see("Harbor", "#turns .it .md")
+    b.patience_ms = usual
+    answered?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+
+    b.step("The details of a thread have its limits, in the order that a person wants")?
+    b.open(thread)?
+    b.click_for("thread.menu", .Text("Rename"))?
+    b.click_for("thread.usage", .Text("Tokens and cost"))?
+    b.see("Work plan", "#thread-usage [data-part=limits]")?
+    b.look("thread-limits")?
+    b.pick("usage.part-up", "Limits", .Sends("/settings/usage/parts"))?
+    b.wait_for("the limits come first", "document.querySelector('#thread-usage .limit-part').dataset.part === 'limits'")?
+    b.pick("usage.part-hide", "Memory", .Sends("/settings/usage/parts"))?
+    b.wait_for("the memory is gone", "!document.querySelector('#thread-usage [data-part=memory]')")?
+    b.click_for("usage.part-show", .Sends("/settings/usage/parts"))?
+    b.wait_for("the memory is back", "document.querySelector('#thread-usage [data-part=memory]')")?
+    b.press("Escape")?
+    b.proves("t3.usage.limits-in-thread")
+
+    b.step("All threads can wait for a person, and one can go on with another model")?
+    b.open("${w.origin}/settings/usage?view=limits")?
+    b.choose("limits.resume", "ask")?
+    b.open(w.origin)?
+    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
+    b.fill("composer.text", "Reply only with the word Lagoon. Use no tool.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("and this thread waits for you.", ".limit-note")?
+    b.click_for("limit.cancel", .Gone("waits for you"))?
+    b.fill("composer.text", "Reply only with the word Meridian. Use no tool.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("and this thread waits for you.", ".limit-note")?
+    b.click_for("limit.use", .Sends("/limit/use"))?
+    b.patience_ms = 120_000
+    let went = try b.see("Meridian", "#turns .it .md")
+    b.patience_ms = usual
+    went?
+    b.proves("t3.usage.resume-at-reset")
+}
+
+/// Waits for a text that comes after a server has asked the address.
+priv fn limits_wait(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+    let end = ticks() + 30_000
+    while !b.sees(text)? {
+        if ticks() > end { fail Fault.Wrong("The page never said \"$text\"") }
+        nap(500)
+        b.open(b.where()?)?
+    }
+}
+
+/// Two accounts of Codex. The windows of five hours are 40 and 60 percent over, and the ones of a week half.
+priv fn limits_file(folder: str, work: u64, work_week: u64, home: u64, home_week: u64) needs { Drive } fails { Fault } {
+    let at = brain.now()
+    let text = "{\"version\":1,\"accounts\":[${limits_account("work", "Work plan", work, at + 10_800_000, work_week, at + 302_400_000)},${limits_account("home", "Home plan", home, at + 7_200_000, home_week, at + 259_200_000)}]}"
+    std.sys.write_text("$folder/limits.json", text) catch { e => fail Fault.Wrong("cannot write the limits: $e") }
+}
+
+priv fn limits_account(id: str, name: str, session: u64, session_end: u64, week: u64, week_end: u64) -> str {
+    let a = std.time.format_rfc3339(std.time.Timestamp { ns: session_end.to_i64() * 1_000_000 })
+    let b = std.time.format_rfc3339(std.time.Timestamp { ns: week_end.to_i64() * 1_000_000 })
+    "{\"id\":\"$id\",\"label\":\"$name\",\"provider\":\"codex\",\"windows\":[{\"id\":\"s\",\"kind\":\"session\",\"label\":\"5 hours\",\"usedPercent\":$session,\"resetsAt\":\"$a\"},{\"id\":\"w\",\"kind\":\"weekly\",\"label\":\"7 days\",\"usedPercent\":$week,\"resetsAt\":\"$b\"}]}"
+}

@@ -202,7 +202,7 @@ pub fn World.take_report(mut w: World, host: str, report: wire.Report, mut frame
             .Load { load } => {
                 w.loads.insert(host.clone(), wire.Load {
                     cpu: bounded(load.cpu), memory: bounded(load.memory), memory_total: bounded(load.memory_total),
-                    disk_free: bounded(load.disk_free), turns: bounded(load.turns), quotas: bounded_quotas(load.quotas), strain: bounded_strain(load.strain),
+                    disk_free: bounded(load.disk_free), turns: bounded(load.turns), quotas: bounded_quotas(load.quotas), credits: bounded_credits(load.credits), strain: bounded_strain(load.strain),
                     cpu_pressure: short(load.cpu_pressure, 12), memory_pressure: short(load.memory_pressure, 12), io_pressure: short(load.io_pressure, 12),
                 })
                 w.judge_strain(host)

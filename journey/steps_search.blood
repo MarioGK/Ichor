@@ -176,14 +176,14 @@ priv fn set_prices(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Usage says what the sums mean, for one workspace and for all")?
     b.open("${w.origin}/settings/usage")?
     b.see("With a subscription you do not pay this.")?
-    b.see("What is left of the plans")?
     b.look("usage-empty")?
     b.click_for("usage.all-workspaces", .Page("all=1"))?
-    b.wait_for("two charts of 30 days", "[...document.querySelectorAll('svg.chart')].every(e => e.querySelectorAll('g').length === 30) && document.querySelectorAll('svg.chart').length === 2")?
+    b.wait_for("a chart of 30 days", "document.querySelector('svg.chart').querySelectorAll('g').length === 30")?
     b.click("usage.this-workspace")?
-    b.wait_for("the page of one workspace", "location.search === '' && document.querySelector('[data-c=\"usage.this-workspace\"]').getAttribute('aria-current') === 'page'")?
+    b.wait_for("the page of one workspace", "!location.search.includes('all=1') && document.querySelector('[data-c=\"usage.this-workspace\"]').getAttribute('aria-pressed') === 'true'")?
 
     b.step("Set the price of a model and take it away")?
+    b.click_for("usage.prices", .Page("view=prices"))?
     b.click("price.list")?
     b.see("claude-opus-5-6", ".day-table")?
     b.look("prices")?
@@ -191,12 +191,13 @@ priv fn set_prices(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("price.model", "Harbor-1")?
     b.fill("price.input", "cheap")?
     b.fill("price.cached", "0.05")?
+    b.fill("price.written", "1.5")?
     b.fill("price.output", "4.5")?
     b.click_for("price.save", .Text("Write the input as a number"))?
     b.look("price-form")?
     b.fill("price.input", "1,25")?
     b.click_for("price.save", .Text("harbor-1"))?
-    b.see("$$1.25 · $$0.050 · $$4.50")?
+    b.see("$$1.25 · $$0.050 · $$4.50 · $$1.50 kept")?
     b.click_for("price.remove", .Gone("harbor-1"))?
 }
 
@@ -250,7 +251,7 @@ priv fn real_turns(mut b: Browser, w: World, model: str) needs { Drive } fails {
     b.wait_for("the details of the call are open", "document.querySelector(location.hash).querySelector('details').open")?
 
     b.step("The page of the usage has the turns by day, model and project")?
-    b.open("${w.origin}/settings/usage")?
+    b.open("${w.origin}/settings/usage?view=cost")?
     b.see(model, ".cost-bar")?
     b.see("No bot", ".cost-bar")?
     b.wait_for("a bar for today", "[...document.querySelectorAll('svg.chart')].every(e => e.querySelector('g:last-of-type .day'))")?

@@ -161,9 +161,9 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
         ports: std.sync.Channel.new<PortOrder>(0), lines: std.sync.Channel.new<u64>(0),
         shells: std.sync.Channel.new<ShellOrder>(0), shells_busy: std.sync.Mutex.new<Vec<wire.ShellState>>([]),
         work: std.sync.Channel.new<Work>(0), asks: std.sync.Channel.new<Work>(0), setups: std.sync.Channel.new<Work>(0),
-        orders: std.sync.Mutex.new<Orders>(move known), offers: std.sync.Mutex.new<Vec<wire.Offer>>(move found),
+        orders: std.sync.Mutex.new<Orders>(move known), offers: std.sync.Mutex.new<Vec<wire.Offer>>(move found), plans: std.sync.Mutex.new<wire.Plans>(wire.Plans {}),
         programs: std.sync.Mutex.new<Programs>(Programs {}),
-        stopping: std.sync.Atomic.new<bool>(false), about, route: std.sync.Mutex.new<str>(""), again: std.sync.Atomic.new<bool>(false), rerouted: std.sync.Atomic.new<bool>(false), asking: std.sync.Atomic.new<u64>(0),
+        stopping: std.sync.Atomic.new<bool>(false), look_every: std.sync.Atomic.new<u64>(300), about, route: std.sync.Mutex.new<str>(""), again: std.sync.Atomic.new<bool>(false), rerouted: std.sync.Atomic.new<bool>(false), asking: std.sync.Atomic.new<u64>(0),
     }
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()

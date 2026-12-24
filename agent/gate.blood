@@ -136,11 +136,21 @@ pub fn account_models(setup: Setup, provider: wire.Provider, keys: Vec<str>, sig
     out
 }
 
-priv fn program_says(words: Vec<str>, env: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+/// What OpenCode can run in this folder, with what the folder itself says about it.
+pub fn folder_models(setup: Setup, folder: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let out: Vec<str> = []
+    // Without a file there is nothing of its own, and starting the program for it takes a second.
+    if !has("$folder/opencode.json") && !has("$folder/opencode.jsonc") { return out }
+    for line in program_says(["opencode", "--standalone", "models"], setup.env, folder)?.lines() { if line.contains("/") && !line.contains(" ") { out.push(line.trim()) } }
+    out
+}
+
+priv fn program_says(words: Vec<str>, env: Vec<str>, folder: str = "") -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     let cmd = std.sys.command(cli(env, words[0]))
     cmd.args = words.slice(1, words.len())
     cmd.env = .Some(env.clone())
-    cmd.timeout_ns = 25_000_000_000
+    cmd.timeout_ns = 60_000_000_000
+    if folder != "" { cmd.cwd = folder.clone() }
     let out = std.sys.Process.run_status(cmd) catch { e => fail refused(e) }
     if !(out.status is .Code { code: 0 }) { fail Refused { text: "${words[0]} could not list its models." } }
     out.stdout.clone()

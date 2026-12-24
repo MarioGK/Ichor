@@ -226,10 +226,12 @@ priv fn file_menu(mut h: http.HtmlBuf, t: Thread) {
 priv fn World.commit_box(w: World, mut h: http.HtmlBuf, t: Thread) {
     post_form(mut h, "/changes/${t.id}/commit")
     kit.div(mut h, "line")
-    h.raw("<input required name=\"message\" placeholder=\"Commit message\" aria-label=\"Commit message\" class=\"grow\" data-c=\"changes.message\">")
+    h.raw("<textarea required name=\"message\" rows=\"1\" placeholder=\"Commit message\" aria-label=\"Commit message\" class=\"grow commit-field\" data-c=\"changes.message\"></textarea>")
+    kit.button(mut h, "changes.write", "Write the message from the changes", "spark/violet", .Icon, .Post("/changes/${t.id}/write"))
     kit.button(mut h, "changes.commit", "Commit", "check", .Plain, .Submit)
     kit.button(mut h, "changes.push", "Push", "send", .Plain, .Post("/changes/${t.id}/push"))
     kit.end(mut h)
+    h.raw("<div id=\"commit-text\"></div>")
     h.raw("</form>")
 }
 

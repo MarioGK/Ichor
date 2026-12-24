@@ -289,6 +289,8 @@ pub struct Turn {
     pub repos: Vec<wire.TurnRepo> = [],
     /// When it may start, for a turn that waits for a quota.
     pub not_before: u64 = 0,
+    /// The speed that was chosen for it, when it is not the usual one. See `wire.SPEED`.
+    pub speed: str = "",
     /// The account of Antigravity that it got.
     pub account: str = "",
     /// The conversation of the provider in which it ran, and its last entry there.

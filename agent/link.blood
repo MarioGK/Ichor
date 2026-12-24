@@ -332,13 +332,16 @@ priv fn post(setup: Setup, json: str) -> Result<u64, str> needs { http.Client } 
 /// left of their plans.
 pub fn report_load(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
     let last = Ticks {}
-    let quotas: Vec<wire.Quota> = []
+    let looked = wall_ms()
     let watch = StrainWatch.new()
     loop (round: u64 = 1) {
         if crew.is_stopping() { break }
         let before = last.all
         let load = load_now(crew.setup, mut last, crew.turns.names().len())
-        load.quotas = quotas.clone()
+        crew.plans.with { mut p =>
+            load.quotas = p.quotas.clone()
+            load.credits = p.credits.clone()
+        }
         let froze = watch.froze
         load.strain = watch.look(crew.setup, load.turns > 0)
         Report.show(.Load { load })
@@ -349,9 +352,11 @@ pub fn report_load(crew: Crew) needs { Report, Outbox, std.sys.Fs, std.sys.Proce
         restart_for_routes(crew)
         watch.rest(5)
         // The programs of the providers are asked half as often.
-        if round % 2 == 0 { look_at_quotas(crew, round / 2, mut quotas) }
+        if round % 2 == 0 { look_at_quotas(crew, round / 2) }
+        let every = crew.look_every.load(.Acquire) * 1000
         let refresh = crew.orders.with({ mut o => std.mem.replace(mut o.refresh_offers, false) })
-        if refresh || (round % 60 == 0 && !crew.programs.with({ mut p => p.background.received })) {
+        if refresh || (every > 0 && looked + every <= wall_ms() && !crew.programs.with({ mut p => p.background.received })) {
+            looked = wall_ms()
             let found = keep_known(crew.offers.with({ mut o => o.clone() }), offers(crew.setup.env, opencode_place(crew.programs.with({ mut p => p.choices.clone() }))))
             for i in 0..found.len() { add_versions(crew, mut found[i]) }
             let changed = crew.offers.with({ mut o =>

@@ -920,6 +920,7 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     close_menus(mut b)?
     b.proves("t3.threads.fork.several-models")
     b.proves("t3.composer.multiple-models")
+    b.proves("t3.models.several-models")
     // These two never run: they have models that no test may use.
     for _ in 0..2 {
         b.open("${w.origin}/t")?

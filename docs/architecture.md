@@ -162,9 +162,19 @@ A terminal is a shell of the server, so programs in it use the sign-in of the se
 
 ## Models
 
-An agent asks each program which models it has, without a model call: names, levels of effort and context. `agent/providers/models.blood` says where each list comes from. It is part of the greeting, and the agent looks again every five minutes.
+An agent asks each program which models it has, without a model call: names, levels of effort, context and options (`wire.Knob`). `agent/providers/models.blood` says where each list comes from, and `knobs.blood` what else can be chosen, such as the speed. It is part of the greeting. The agent looks again every five minutes, or as often as Settings, Models says.
 
-What is on, the favorites and the default belong to a workspace, in one document of `model_choices`. Every menu is `World.model_menu`, and tools check a name with `World.model_named`. Something that already uses a model keeps it when that model is switched off.
+What is on, the favorites and the default belong to a workspace, in one document of `model_choices`. Own models, the order and the second model are small choices beside it (`brain/model_settings.blood`). Every menu in a form is `World.model_menu`, the composer has the picker (`picker.blood`, `web/picker.js`), and tools check a name with `World.model_named`, which also knows old names. Something that already uses a model keeps it when that model is switched off.
+
+A thread keeps its model with its effort and options (`brain/picks.blood`). A new thread starts with the choice of its project, else with the last one of the person, else with the default of the workspace.
+
+## Small texts
+
+Titles, commit messages, pull requests, names of branches and the next message come from `World.write_text` in `brain/texts.blood`. It finds the model that the project or workspace chose, or the cheapest one, and asks a server. The answer comes to `World.on_answer` under the part that the caller named. A service with a key answers without a coding agent (`agent/service.blood`). Prompts are made by `title_prompt`, `commit_prompt`, `pull_prompt` and `branch_prompt`, which add the style and the rules of the person.
+
+## Limits
+
+`World.limit_sources` is the one list of everything that has limits: accounts in Noe, sign-ins of servers, and addresses that people added. Pace, advice, the calendar, the notices at the composer and the second model all come from it. A limit that a person set for a provider holds its turns back in `World.dispatch`; a limit of the provider itself ends the turn, which then waits.
 
 ## Search
 
@@ -179,6 +189,8 @@ A result opens `/t/<thread>?at=<item>#i-<item>`: the page shows older turns when
 - The agent reports the tokens of each turn by model (`wire.Used`). Providers count in different ways, and `agent/providers/usage.blood` makes them the same: input without what came from the cache, output with the thinking.
 - `brain/costs.blood` has the list of prices with its date and sources. A price from Settings, Usage goes before it. A model without a price shows tokens only.
 - The sum of each thread is in memory. Bots, agents, projects and missions add up their threads.
+- The public list of LiteLLM goes before the list in Noe. A server reads it once a day. Rules in `usage_rules.blood` leave a model out or count it as another one.
+- With the permission of a person, servers also read how many tokens the programs used outside of Noe (`agent/history.blood`). Only numbers leave the server, and conversations of Noe are not counted twice.
 - Every sum is what the tokens would have cost at list prices. With a subscription nobody pays that.
 - Servers ask the programs of Claude, Codex and Antigravity every ten minutes what is left of the plan. That calls no model.
 

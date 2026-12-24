@@ -378,6 +378,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /settings/about/**", OWN)
         rule("GET /export/backup/*/*", EVERYTHING)
         rule("POST /settings/backups/**", EVERYTHING, "Managed a database backup")
+        rule("GET /export/*", "diagnostics.read")
 
         // Reading.
         rule("GET /", "threads.read")
@@ -422,6 +423,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /fleet/*/reach/*", "servers.manage")
         rule("GET /fleet/*", "servers.manage")
         rule("GET /auth/tools", "accounts.manage")
+        rule("GET /auth/openrouter", "accounts.manage")
         rule("GET /settings/list", OWN)
         rule("GET /settings/archive", "threads.read")
         rule("GET /settings/**", "diagnostics.read")
@@ -448,6 +450,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /terminal/*/drawer", "terminals.read")
         rule("POST /terminal/*/new", "terminals.use", "Opened a terminal")
         rule("POST /terminal/**", "terminals.use")
+        rule("POST /changes/*/write", "threads.write")
         rule("POST /changes/*/commit", "git.write", "Committed")
         rule("POST /changes/*/push", "git.write", "Pushed")
         rule("POST /changes/*/revert/*", "git.write", "Reverted a commit")
@@ -473,6 +476,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /share-into/**", "threads.write", "Shared into a thread")
         rule("POST /api/threads/**", "threads.write", "Managed thread via API")
         rule("POST /t/*/pull", "threads.write", "Linked a pull request to a thread")
+        rule("POST /t/*/usage", "threads.read")
         rule("POST /t/*/say", "threads.write", "Wrote a message")
         rule("POST /t/*/app/*/start", "threads.write", "Called an MCP app")
         rule("POST /t/*/app/**", "threads.write")
@@ -523,6 +527,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /suite/**", "git.write", "Changed a repository of a thread")
         rule("POST /p/*/icon/find", "settings.write")
         rule("POST /p/*/delete/*", "settings.write", "Deleted a project")
+        rule("POST /p/*/models", "threads.read")
         rule("POST /p/**", "settings.write", "Changed a project")
         rule("POST /projects/browse", "settings.write")
         rule("POST /api/projects", "settings.write", "Managed a project via API")
@@ -541,6 +546,23 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/workspaces/add", "people.write", "Made a workspace")
         rule("POST /settings/workspaces/*/rename", "people.write", "Renamed a workspace")
         rule("POST /settings/workspaces/**", "people.write", "Archived or restored a workspace")
+        rule("POST /settings/models/bars", OWN)
+        rule("POST /settings/usage/view", OWN)
+        rule("POST /settings/usage/shows", OWN)
+        rule("POST /settings/usage/parts", OWN)
+        rule("POST /settings/usage/snapshot", "threads.read")
+        rule("POST /settings/usage/resume", "settings.write", "Changed what threads do after a limit")
+        rule("POST /settings/usage/refresh", "diagnostics.read")
+        rule("POST /settings/usage/address", "accounts.manage", "Changed a place with limits")
+        rule("POST /settings/usage/forget", "accounts.manage", "Removed a place with limits")
+        rule("POST /settings/usage/reset", "accounts.manage", "Used a saved reset of a plan")
+        rule("POST /settings/usage/rule", "settings.write", "Changed what counts in the usage")
+        rule("POST /settings/usage/unrule", "settings.write", "Changed what counts in the usage")
+        rule("POST /settings/usage/every", "settings.write", "Changed how often limits are asked")
+        rule("POST /settings/usage/outside", "settings.write", "Chose which histories of programs Noe may count")
+        rule("POST /settings/usage/outside-none", "settings.write", "Chose which histories of programs Noe may count")
+        rule("POST /settings/usage/outside-read", "diagnostics.read")
+        rule("POST /settings/usage/fetch", "settings.write")
         rule("POST /settings/models/**", "settings.write", "Changed the models")
         rule("POST /settings/skills/**", "settings.write", "Changed a skill")
         rule("POST /settings/events/**", "settings.write", "Changed events")
@@ -752,7 +774,7 @@ priv fn topic_right(kind: str) -> str {
         "project" | "clone" | "new-suite" => "threads.read"
         "sessions" | "apps" => "access.read"
         "chat-import" | "reports" => "servers.manage"
-        "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "connectionlist" | "skilllist" | "connection" | "skill" | "simulators" => "diagnostics.read"
+        "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "limits" | "connectionlist" | "skilllist" | "connection" | "skill" | "simulators" => "diagnostics.read"
         "bot-files" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
         "noes" => "access.read"
         "prs" => "threads.read"

@@ -197,11 +197,11 @@ old.git.status	open	Branch, ahead and behind	Current branch, its remote and how 
 old.git.worktrees	open	List and create worktrees	Worktrees with branch; create with a name and base; open one in the panel.
 old.limits.credits	open	Credits and grants	Extra use in dollars, reset credits with their end, renewal day of the plan.
 old.limits.meters	open	What is left of each plan	For Claude, Codex, Antigravity and GLM: 5-hour and 7-day windows with rest, time of reset, plan and state (ready, low, critical, used up).
-old.limits.no-data	open	Say why a provider has no limits	Lists accounts without data with the reason and a link to sign in.
-old.limits.pace	open	Pace of use against time	A mark shows how much should be left now; says over, on or under pace, the safe use per hour or day and when it runs out.
-old.limits.refresh	open	Refresh limits now or every 5 minutes	Button and switch; view and filter are remembered.
-old.limits.schedule	open	Calendar of resets	Two weeks, or three days for sessions, with a bar for each window, now, and the time it will run out; a list on phones.
-old.limits.use-next	open	Which account to use next	For each provider the best account now, and advice to move work from one that runs out to one with room.
+old.limits.no-data	proven	Say why a provider has no limits	Lists accounts without data with the reason and a link to sign in.
+old.limits.pace	proven	Pace of use against time	A mark shows how much should be left now; says over, on or under pace, the safe use per hour or day and when it runs out.
+old.limits.refresh	proven	Refresh limits now or every 5 minutes	Button and switch; view and filter are remembered.
+old.limits.schedule	proven	Calendar of resets	Two weeks, or three days for sessions, with a bar for each window, now, and the time it will run out; a list on phones.
+old.limits.use-next	proven	Which account to use next	For each provider the best account now, and advice to move work from one that runs out to one with room.
 old.mcp.registry	open	MCP servers in Settings	List of servers with transport and state. Adding, import of mcpServers JSON and removal were HTTP or CLI only, and agents never got their tools.
 old.mcp.search-tool	open	Find tools instead of listing all	search_tool, explain_tool and execute_tool keep the list short: up to 15 results per page, with schema on request.
 old.mission.approve	proven	Approve a waiting step	Approve in the list starts it.
@@ -365,10 +365,10 @@ old.tools.soul	proven	Bot reads and changes its guidance	bot.soul, bot.instructi
 old.tools.task-status	proven	Bot looks at and stops a worker	task_status, task_cancel.
 old.tools.wait	proven	Wait for workers without tokens	task_wait for all or the first, up to 30 minutes; a message of a person ends it.
 old.tools.worker-context	proven	Workers know the conversation	A worker gets the recent messages of the bot's conversation with its task.
-old.usage.by-model	open	Usage by model with a filter	Table with search.
-old.usage.export	open	Download the usage	CSV and JSON lines.
-old.usage.page	open	Usage and cost	Records, input, cached input, output and cost for 24 hours, 7, 30 or 90 days, with a chart by day.
-old.usage.trend	open	Change against the time before	Percent more or less than the days before.
+old.usage.by-model	proven	Usage by model with a filter	Table with search.
+old.usage.export	proven	Download the usage	CSV and JSON lines.
+old.usage.page	proven	Usage and cost	Records, input, cached input, output and cost for 24 hours, 7, 30 or 90 days, with a chart by day.
+old.usage.trend	proven	Change against the time before	Percent more or less than the days before.
 old.vault.delete	open	Delete a secret	By HTTP and CLI.
 old.vault.mask	open	Values hidden in everything	Values of the vault are replaced in answers, logs and tool results.
 old.vault.rotate	open	Change the key of the vault	New key with a time in which both work; needs the password.
@@ -839,8 +839,8 @@ t3.frontend.custom	proven	Use an own build of the interface	Choose a folder with
 t3.frontend.live-edits	proven	See an agent's interface changes live	With a Vite server edits appear without reload; a build folder reloads the window; identity of the server is checked by a fingerprint.
 t3.frontend.restore	proven	Return to the bundled interface	Menu, palette, error page and crash page offer Use bundled frontend; also used when the source is gone at start.
 t3.generate.branch	open	Branch names	A worktree gets a branch named after the task, with fixed, meaningful or own rules.
-t3.generate.commit	open	Commit messages	The message of a commit is written from the changes, by the rules of the repository or own instructions.
-t3.generate.model	open	Choose the model for small texts	One setting for titles, branch names and other generated text; source control and voice can have their own.
+t3.generate.commit	proven	Commit messages	The message of a commit is written from the changes, by the rules of the repository or own instructions.
+t3.generate.model	proven	Choose the model for small texts	One setting for titles, branch names and other generated text; source control and voice can have their own.
 t3.generate.providers	proven	Text generators by API	OpenAI, Anthropic, OpenRouter or any compatible address with a key, with Test and Show models. When one is removed the default takes over.
 t3.generate.pull-request	open	Title and text of a pull request	Written from the changes, following the template of the repository.
 t3.generate.title	proven	Title of a thread	A text model names a new thread after its first message.
@@ -1056,40 +1056,40 @@ t3.mobile.tabs	proven	Tabs at the bottom	Bottom bar with Threads, Pull requests,
 t3.mobile.undo-notice	proven	Undo after a swipe	Settled, Snoozed or Unpinned thread with Undo for some seconds.
 t3.mobile.usage-widget	native	Widget with subscription limits	iOS and Android widget: what is left of session and week for Codex and Claude, next reset, choice of period, tap opens the app.
 t3.mobile.voice	proven	Dictate and listen on the phone	Speech recognition on the device, bar with play and speed for reading aloud, order of microphones with Bluetooth and CarPlay.
-t3.model.effort	open	Reasoning effort	A control sets the effort that the model offers. Ctrl/Cmd+Shift+E opens it, Ctrl+Shift+, and . step it down and up. It can show as word or bars.
+t3.model.effort	proven	Reasoning effort	A control sets the effort that the model offers. Ctrl/Cmd+Shift+E opens it, Ctrl+Shift+, and . step it down and up. It can show as word or bars.
 t3.model.favorites	open	Favorite models	A star keeps a model in a Favorites group at the top.
-t3.model.limits	open	Usage limits at the composer	A notice shows used-up limits per account with reset time, offers another model with 'Use <model>' and hides account names until clicked.
-t3.model.not-ready	open	Say why a provider cannot be used	The picker shows not installed, not signed in, limited or disabled with the reason and opens its setup.
-t3.model.options	open	Other options of a model	Fast and ultrafast mode, thinking on or off, context window size and agent of the provider, each when the model has it. Kept per thread.
+t3.model.limits	proven	Usage limits at the composer	A notice shows used-up limits per account with reset time, offers another model with 'Use <model>' and hides account names until clicked.
+t3.model.not-ready	proven	Say why a provider cannot be used	The picker shows not installed, not signed in, limited or disabled with the reason and opens its setup.
+t3.model.options	proven	Other options of a model	Fast and ultrafast mode, thinking on or off, context window size and agent of the provider, each when the model has it. Kept per thread.
 t3.model.permissions	open	Permission mode in the composer	Supervised, Auto-accept edits, Auto or Full access (default) per thread, with Ctrl/Cmd+Shift+A. Unsupported modes are off with a reason.
-t3.model.picker	open	Model picker with search	Ctrl/Cmd+Shift+M opens a list by provider with search, descriptions and marks for new or unavailable models. Arrow keys work, Ctrl/Cmd+1 to 9 take a row on the desktop, and shift+arrows change the provider.
-t3.model.remembered	open	Last model is remembered	A new thread starts with the last provider, model and options; a project default goes first.
-t3.model.switch-in-thread	open	Change the model inside a thread	The next message uses the new model. Another provider is possible when the provider allows a handover, else the picker says 'Start a new thread to switch providers'.
-t3.models.actual-model	open	Show the model that really ran	Runs keep the model that the provider reported, also when it differs from the chosen one.
-t3.models.aliases	open	Old model names still work	Known short and old names map to the current id per provider.
-t3.models.change-in-thread	open	Change model in a running thread	The next turn uses the new model; a running turn keeps its own.
-t3.models.context-window	open	Choose the context window	Claude models with two sizes offer 200k or 1M.
-t3.models.custom	open	Add a model by its id	Add custom model: id (up to a maximum length, not a built-in one), display name, own options with choices and a default, or copied from a built-in model. Edit and remove.
+t3.model.picker	proven	Model picker with search	Ctrl/Cmd+Shift+M opens a list by provider with search, descriptions and marks for new or unavailable models. Arrow keys work, Ctrl/Cmd+1 to 9 take a row on the desktop, and shift+arrows change the provider.
+t3.model.remembered	proven	Last model is remembered	A new thread starts with the last provider, model and options; a project default goes first.
+t3.model.switch-in-thread	proven	Change the model inside a thread	The next message uses the new model. Another provider is possible when the provider allows a handover, else the picker says 'Start a new thread to switch providers'.
+t3.models.actual-model	proven	Show the model that really ran	Runs keep the model that the provider reported, also when it differs from the chosen one.
+t3.models.aliases	proven	Old model names still work	Known short and old names map to the current id per provider.
+t3.models.change-in-thread	proven	Change model in a running thread	The next turn uses the new model; a running turn keeps its own.
+t3.models.context-window	proven	Choose the context window	Claude models with two sizes offer 200k or 1M.
+t3.models.custom	proven	Add a model by its id	Add custom model: id (up to a maximum length, not a built-in one), display name, own options with choices and a default, or copied from a built-in model. Edit and remove.
 t3.models.cyber-access	open	Cyber access of Codex models	Cyber Access: Standard or Daybreak for models with the program, starting with the value in config.toml.
-t3.models.default	open	Default model	Model with options for new threads; 'selected automatically' when nothing is set; a project can have its own.
-t3.models.effort	open	Reasoning effort per model	Each model offers its own levels with its default marked; the choice is kept per thread. Shown as a word or as rising bars (setting).
-t3.models.fallback	open	Fallback model when usage is over	A second model for new threads when the provider of the default is out of usage. A notice says until when and lets you go back to the default or dismiss it.
+t3.models.default	proven	Default model	Model with options for new threads; 'selected automatically' when nothing is set; a project can have its own.
+t3.models.effort	proven	Reasoning effort per model	Each model offers its own levels with its default marked; the choice is kept per thread. Shown as a word or as rising bars (setting).
+t3.models.fallback	proven	Fallback model when usage is over	A second model for new threads when the provider of the default is out of usage. A notice says until when and lets you go back to the default or dismiss it.
 t3.models.favorites	open	Favorite models	A star on each model; favorites are a tab of their own in every picker and are shared by all devices.
-t3.models.hide	open	Hide models from the picker	A switch per model, Enable all and Disable all, a filter field and counts of favorites and hidden ones. Custom models always show.
-t3.models.manifest	open	New models without an update of T3	The catalog of models with names, options and prices is fetched in the background from a manifest, and new ones get a badge.
+t3.models.hide	proven	Hide models from the picker	A switch per model, Enable all and Disable all, a filter field and counts of favorites and hidden ones. Custom models always show.
+t3.models.manifest	proven	New models without an update of T3	The catalog of models with names, options and prices is fetched in the background from a manifest, and new ones get a badge.
 t3.models.mention	open	Name a model for a delegate with @	@opus or @opus:opencode in a prompt adds a chip that tells the agent which model and account to use for its helper.
-t3.models.order	open	Put models in an own order	Move up and Move down (or drag) per model and account; the picker follows it.
+t3.models.order	proven	Put models in an own order	Move up and Move down (or drag) per model and account; the picker follows it.
 t3.models.persistent	open	Persistent reasoning of Codex	Persistent under Reasoning lets Codex work longer on one task; shown only when the account has it.
-t3.models.picker	open	Model picker with search and providers	A popup: a column of provider accounts with Favorites first, a search over name, id and sub-provider ranked by fit, the list, and effort and options beside it. Marks new models, unavailable ones and why.
-t3.models.picker-keys	open	Model picker by keyboard	Shortcuts: open the picker, jump to entry 1 to 9, next and previous provider, raise and lower the effort, open effort, open mode. /model also opens it.
-t3.models.project-models	open	Models of one project	OpenCode models from the opencode.json of a project load when its picker opens.
-t3.models.prompt-suggestion	open	Suggested next prompt	After a turn Claude and Codex predict the next message; it stands in the empty composer and Tab takes it. A setting turns it off.
+t3.models.picker	proven	Model picker with search and providers	A popup: a column of provider accounts with Favorites first, a search over name, id and sub-provider ranked by fit, the list, and effort and options beside it. Marks new models, unavailable ones and why.
+t3.models.picker-keys	proven	Model picker by keyboard	Shortcuts: open the picker, jump to entry 1 to 9, next and previous provider, raise and lower the effort, open effort, open mode. /model also opens it.
+t3.models.project-models	proven	Models of one project	OpenCode models from the opencode.json of a project load when its picker opens.
+t3.models.prompt-suggestion	proven	Suggested next prompt	After a turn Claude and Codex predict the next message; it stands in the empty composer and Tab takes it. A setting turns it off.
 t3.models.provider-options	open	Other options a provider reports	Any select or switch that a provider advertises (agent, mode, variant, service tier) shows in the options menu and is sent with the turn.
-t3.models.refresh	open	Read models and state again now	Refresh asks all providers for version, sign-in and models at once and shows when it was checked. The interval can be set in seconds, 0 is off.
+t3.models.refresh	proven	Read models and state again now	Refresh asks all providers for version, sign-in and models at once and shows when it was checked. The interval can be set in seconds, 0 is off.
 t3.models.several-models	open	Send one prompt to several models	Choose models with a checkmark; the prompt starts one thread per model. A failed one can be restored to the composer.
-t3.models.speed	open	Fast and Ultrafast speed	Models with service tiers show a speed choice (Standard, Fast, Ultrafast) for Claude, Codex and Pi; it is a part of the selection and costs a premium that Usage lists apart.
-t3.models.thinking-switch	open	Thinking on or off	Claude models with the option have a Thinking switch.
-t3.models.ultracode	open	Ultracode switch of Claude	A switch in the options of Claude models that turns on its many-agent mode for the thread.
+t3.models.speed	proven	Fast and Ultrafast speed	Models with service tiers show a speed choice (Standard, Fast, Ultrafast) for Claude, Codex and Pi; it is a part of the selection and costs a premium that Usage lists apart.
+t3.models.thinking-switch	proven	Thinking on or off	Claude models with the option have a Thinking switch.
+t3.models.ultracode	proven	Ultracode switch of Claude	A switch in the options of Claude models that turns on its many-agent mode for the thread.
 t3.multi-repo.add-folder	proven	Add folders from elsewhere	Up to 128 more folders for a project, for each machine. Removing one never deletes files.
 t3.multi-repo.add-later	proven	Add a repository to a running thread	'Other repositories…' adds one to the folder of the thread, or removes it from the thread.
 t3.multi-repo.choose-repos	proven	Choose the repositories of a thread	Before sending: search, all, none, and a base branch used where it exists.
@@ -1875,30 +1875,30 @@ t3.update.provider-checks	proven	Check provider programs for updates	Default on:
 t3.update.recovery	proven	Recover when the new version fails	If the app cannot start after an update a window offers Update or Copy details; the background service goes back to the old version.
 t3.update.server	proven	Update one machine now	Update server with stages Downloading and Installing, result and Retry update; the command to copy when it must be done by hand.
 t3.update.track	open	Stable or nightly	Update track switches the app and every connected machine; blocked when the database has changes that the other track does not know; review of machines that stayed behind.
-t3.usage.access-consent	open	Ask before reading histories and logins	The first visit asks for which agents T3 may read local files and the sign-in; changeable per account.
-t3.usage.breakdown	open	Break usage down	By model, provider and time with shares; a dialog per model shows price per million, cost and tokens by type and by speed.
-t3.usage.cache-savings	open	What the cache saved	Difference to the full input price, or Unavailable or partial when a rate is missing.
+t3.usage.access-consent	proven	Ask before reading histories and logins	The first visit asks for which agents T3 may read local files and the sign-in; changeable per account.
+t3.usage.breakdown	proven	Break usage down	By model, provider and time with shares; a dialog per model shows price per million, cost and tokens by type and by speed.
+t3.usage.cache-savings	proven	What the cache saved	Difference to the full input price, or Unavailable or partial when a rate is missing.
 t3.usage.cliproxy-hub	open	Limits of a CLIProxyAPI hub	Add hub with address and management key pools its Codex, Claude and Grok accounts in Limits.
-t3.usage.errors	open	Say what could not be counted	Unreadable files, machines that did not answer and tokens without a price are named with a number.
-t3.usage.filter-models	open	Leave models out of the usage	usageModelFilter with include and exclude by provider and model, applied before mapping.
-t3.usage.http-source	open	Limits from an own address	A GET address with optional bearer token answers accounts and windows as JSON version 1; it can be tied to an account.
-t3.usage.keys	open	Shortcuts of the usage page	mod+u opens it, C, T, L change the view, mod+shift+1 to 4 the period, Esc goes back.
-t3.usage.limits	open	What is left of the plans	Windows of 5 hours, week, month and model with percent, reset time and a mark for the elapsed time; words ahead of, on or under pace. Setting: show used or left.
-t3.usage.limits-command	open	/usage-limits	Shows a snapshot of the limits of the chosen model above the composer without asking the model; can be dismissed.
-t3.usage.limits-in-thread	open	Limits beside the thread	The details of a thread show the windows of its account and context; items can be hidden and moved; a chip per signed-in account.
+t3.usage.errors	proven	Say what could not be counted	Unreadable files, machines that did not answer and tokens without a price are named with a number.
+t3.usage.filter-models	proven	Leave models out of the usage	usageModelFilter with include and exclude by provider and model, applied before mapping.
+t3.usage.http-source	proven	Limits from an own address	A GET address with optional bearer token answers accounts and windows as JSON version 1; it can be tied to an account.
+t3.usage.keys	proven	Shortcuts of the usage page	mod+u opens it, C, T, L change the view, mod+shift+1 to 4 the period, Esc goes back.
+t3.usage.limits	proven	What is left of the plans	Windows of 5 hours, week, month and model with percent, reset time and a mark for the elapsed time; words ahead of, on or under pace. Setting: show used or left.
+t3.usage.limits-command	proven	/usage-limits	Shows a snapshot of the limits of the chosen model above the composer without asking the model; can be dismissed.
+t3.usage.limits-in-thread	proven	Limits beside the thread	The details of a thread show the windows of its account and context; items can be hidden and moved; a chip per signed-in account.
 t3.usage.limits-pooled	open	Limits of all accounts together	Accounts of a provider are one bar with a segment for each; the same account on two machines counts once; when each one refills and by how much.
-t3.usage.map-model	open	Count one model as another	Map to puts a preview or alias id into the sums of another model.
+t3.usage.map-model	proven	Count one model as another	Map to puts a preview or alias id into the sums of another model.
 t3.usage.opencode-grok-limits	open	Limits of OpenCode, Grok Build and Muse	Go allowances and Console budgets of OpenCode, monthly quotas of Grok Build, session and week of Muse.
-t3.usage.outside-usage	open	Usage of the CLIs outside of T3	Reads the local history of Claude, Codex, Grok Build, OpenCode, Antigravity, Pi and Muse on every machine, so work in a terminal counts too; the same folder counts once.
+t3.usage.outside-usage	proven	Usage of the CLIs outside of T3	Reads the local history of Claude, Codex, Grok Build, OpenCode, Antigravity, Pi and Muse on every machine, so work in a terminal counts too; the same folder counts once.
 t3.usage.own-prices	open	Set own prices	Price for input, output, cache read and cache write per model and for chosen machines, reset to automatic, discard, retry failed ones.
-t3.usage.page	open	Usage page with cost and tokens	Cost, Tokens and Limits as three views, periods 24 hours, 7, 30 and 90 days, chart by provider, sums for processed, cached, uncached and output tokens, number of sessions.
+t3.usage.page	proven	Usage page with cost and tokens	Cost, Tokens and Limits as three views, periods 24 hours, 7, 30 and 90 days, chart by provider, sums for processed, cached, uncached and output tokens, number of sessions.
 t3.usage.phone-widget	native	Limits on the home screen	Subscription usage widget for iOS and Android.
-t3.usage.premium	open	Extra cost of fast speeds	Premium lists the surcharge for Fast and Ultrafast apart.
-t3.usage.prices	open	Prices from a list that updates	Prices per model come from the net and can be refreshed; state fresh, cached or unavailable. Cost reported by the provider goes first.
+t3.usage.premium	proven	Extra cost of fast speeds	Premium lists the surcharge for Fast and Ultrafast apart.
+t3.usage.prices	proven	Prices from a list that updates	Prices per model come from the net and can be refreshed; state fresh, cached or unavailable. Cost reported by the provider goes first.
 t3.usage.reset-credits	open	Use a banked reset	Codex and Claude accounts with saved resets show number, kind and end; Use reset asks, applies one and says the result. Never happens twice for the same credit.
-t3.usage.resume-at-reset	open	Go on when the limit is over	A banner says which window is used up and when it resets: Resume at reset, Resume now, Snooze until reset, cancel. Settings do it by themselves for all threads.
-t3.usage.retention	open	How long usage is kept	92 days, another number or unlimited.
-t3.usage.turn-cost	open	Tokens and cost of a turn	T3 keeps tokens per turn and shows them in the details of a run.
+t3.usage.resume-at-reset	proven	Go on when the limit is over	A banner says which window is used up and when it resets: Resume at reset, Resume now, Snooze until reset, cancel. Settings do it by themselves for all threads.
+t3.usage.retention	proven	How long usage is kept	92 days, another number or unlimited.
+t3.usage.turn-cost	proven	Tokens and cost of a turn	T3 keeps tokens per turn and shows them in the details of a run.
 t3.visual.large	open	Open a page large	A dialog shows the page over everything with zoom in, zoom out and reset.
 t3.visual.local-images	open	Local pictures in a shown page	Absolute paths of images are put into the page when it is published, so that it stays whole when the files go.
 t3.visual.path	open	Show a page from a file	html_render takes the path of an HTML file instead of its text.

@@ -135,7 +135,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 return .Upgrade { head: head_of(101, [("Connection", "Upgrade"), ("Upgrade", "noe-line")]) }
             }
             "agent" => return agent_call(world, config, lives, meta, req, second)
-            "auth" => if second != "logout" && second != "tools" {
+            "auth" => if second != "logout" && second != "tools" && second != "openrouter" {
                 let own = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_login")) ?? ""
                 return .Reply(auth_call(world, logins, config, req, second, query, own))
             }
@@ -196,6 +196,11 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             // Somebody comes back from the sign-in to an MCP server.
             let to = "/settings/tools"
             world.with_mutex { mut w => if w.workspace_ids().any({ id => w.rights_in(session, id).contains("accounts.manage") }) { to = w.connection_returned(user, query) } }
+            return .Reply(http.Response.empty(302).with_header("Location", to))
+        }
+        if first == "auth" && second == "openrouter" && meta.route_id != POST {
+            let to = "/settings/texts"
+            world.with_mutex { mut w => if w.workspace_ids().any({ id => w.rights_in(session, id).contains("accounts.manage") }) { to = w.openrouter_returned(user, query) } }
             return .Reply(http.Response.empty(302).with_header("Location", to))
         }
         // A link asks for the changing part of a page only, sometimes before anybody has clicked it. See `noe.js`.
@@ -273,6 +278,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             }
             // Encrypting runs a program, so it happens before the lock is taken.
             if makes_hook_secret(q.path) { make_hook_secret(mut q.sent) }
+            if !q.asked("grant").is_empty() { world.with_mutex { mut w => w.fill_grant(mut q) } }
             if carries_secret(q.path) || makes_hook_secret(q.path) { seal_fields(config.age_key, mut q.sent) }
             if carries_import(q.path) { seal_import(config.age_key, mut q.sent) }
             if carries_connections(q.path) { seal_connections(config.age_key, mut q.sent) }
@@ -446,6 +452,11 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             world.with_mutex { mut w => found = w.theme_picture(q) }
             let .Some(p) = found else { return .Reply(http.Response.status(404)) }
             return .Reply(image_response(File { id: p.id.clone(), mime: p.mime.clone(), data: p.data.clone() }))
+        }
+        if first == "export" && (second == "usage.csv" || second == "usage.jsonl") {
+            let file: Option<http.Response> = .None
+            world.with_mutex { mut w => file = w.export_usage(q) }
+            return .Reply(file ?? http.Response.status(404))
         }
         if first == "image" {
             let file: Option<File> = .None

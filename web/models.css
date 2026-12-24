@@ -19,3 +19,6 @@
   .model-switch { margin-left: auto; }
 }
 select.quiet optgroup { background: var(--card); color: var(--muted); }
+.model-order { display: inline-flex; flex: none; }
+.models-every { flex-wrap: nowrap; }
+.models-every input { max-width: 86px; min-height: 34px; }

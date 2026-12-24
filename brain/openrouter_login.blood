@@ -1,0 +1,70 @@
+/// Signing in to OpenRouter for small texts, in place of a key that somebody copies. OpenRouter sends the browser back
+/// with a code, a server turns it into a key, and the page then saves that key like one that was typed.
+namespace brain
+
+pub struct OpenRouterLogin { pub user: str, pub workspace: str, pub verifier: str, pub at: u64, pub key: str = "", pub error: str = "" }
+
+/// After this time a sign-in has to start again.
+priv const OPENROUTER_MS: u64 = 600_000
+
+/// Sends the person to OpenRouter.
+pub fn World.openrouter_start(mut w: World, q: Req) -> Reply needs { Change } {
+    let old: Vec<str> = []
+    w.openrouter.for_each({ state, l => if l.at + OPENROUTER_MS < now() { old.push(state.clone()) } })
+    for s in old { let _ = w.openrouter.remove(s) }
+    let state = random_hex(16)
+    let verifier = random_hex(32)
+    w.openrouter.insert(state.clone(), OpenRouterLogin { user: q.user.clone(), workspace: q.workspace.clone(), verifier: verifier.clone(), at: now() })
+    let url = "https://openrouter.ai/auth?code_challenge_method=S256&code_challenge=${std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad)}&callback_url="
+    std.url.encode_component(mut url, "${w.origin}/auth/openrouter?state=$state")
+    .Go(url)
+}
+
+/// The browser is back. A state works once, and only for the person who started. Answers with the page to open.
+pub fn World.openrouter_returned(mut w: World, user: str, query: Vec<(str, str)>) -> str needs { Change } {
+    let q = Req { user: user.clone(), path: [], query: query.clone(), sent: [] }
+    let state = q.asked("state")
+    let .Some(l) = w.openrouter.get_cloned(state) else { return "/settings/texts" }
+    if l.user != user || l.at + OPENROUTER_MS < now() { return "/settings/texts" }
+    let hosts = w.text_hosts("")
+    if q.asked("code").is_empty() { l.error = "The sign-in brought no code. Start again." }
+    else if hosts.is_empty() { l.error = "No server is connected that could finish the sign-in." }
+    else if !l.verifier.is_empty() { w.look(hosts[0].id, .Packs, .Compose { kind: "openrouter", url: "https://openrouter.ai/api/v1/auth/keys", key: q.asked("code"), model: l.verifier.clone() }, "openrouter:$state") }
+    l.verifier = ""
+    w.openrouter.insert(state.clone(), l)
+    "/settings/texts?grant=$state"
+}
+
+pub fn World.openrouter_said(mut w: World, part: str, answer: Answer) {
+    let state = part[11..part.len()].clone()
+    let _ = w.seen.remove(part)
+    let .Some(l) = w.openrouter.get_cloned(state) else { return }
+    l.key = answer.text.trim().clone()
+    l.error = answer.error.clone()
+    if l.key.is_empty() && l.error.is_empty() { l.error = "OpenRouter gave no key." }
+    w.openrouter.insert(state, l)
+}
+
+/// Before the key of a form is sealed: a form with a grant gets the key that came from OpenRouter.
+pub fn World.fill_grant(mut w: World, mut q: Req) {
+    if q.at(0) != "settings" || q.at(1) != "texts" || q.at(2) != "service" || q.asked("grant").is_empty() { return }
+    let .Some(l) = w.openrouter.get_cloned(q.asked("grant")) else { return }
+    if l.user != q.user || l.workspace != q.workspace || l.key.is_empty() { return }
+    q.sent = [("kind", "openrouter"), ("name", "OpenRouter"), ("value", l.key.clone())]
+    let _ = w.openrouter.remove(q.asked("grant"))
+}
+
+/// The page asks every second whether the key is there.
+pub fn World.openrouter_waits(w: World, q: Req) -> Reply {
+    let .Some(l) = w.openrouter.get_view(q.asked("grant")) else { return .Go("/settings/texts") }
+    if l.user != q.user { return .Missing }
+    if l.error.is_empty() { .Done } else { .Say("OpenRouter: ${l.error}") }
+}
+
+pub fn World.draw_grant(w: World, mut h: http.HtmlBuf, q: Req) {
+    let state = q.asked("grant")
+    let .Some(l) = w.openrouter.get_view(state) else { return }
+    if l.user != q.user { return }
+    if !l.error.is_empty() { kit.say(mut h, "wrong", "OpenRouter: ${l.error}"); return }
+    kit.elem(mut h, "div", [("class", "line notice"), ("role", "status"), ("data-on-interval__duration.1s", "@post('/settings/texts/service?grant=${state}')")], "OpenRouter has signed you in. Noe gets its key now.")
+}

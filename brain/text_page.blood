@@ -27,6 +27,7 @@ pub fn World.texts_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         select(mut h, "texts.place", "place", "Where these choices count", places, project)
         kit.end(mut h)
     }
+    w.draw_grant(mut h, q)
     let inherit = !project.is_empty()
     kit.form_open(mut h, "texts", "/settings/texts/save")
     hidden(mut h, "project", project)
@@ -51,6 +52,12 @@ pub fn World.texts_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.input(mut h, "texts", kit.Field { name: "rules.title", label: "Rules for titles", value: w.pref(at, "texts.rules.title"), kind: "area", hint: "For example: at most three words, always in English." })
     kit.end(mut h)
 
+    if !inherit {
+        kit.card(mut h, "Your next message", "After an answer, a small model says what you probably write next. It stands in the empty message, and Tab takes it.")
+        text_choice_field(mut h, "next", "Suggest it", [("on", "Yes"), ("off", "No")], w.pref(at, "texts.next"), false)
+        kit.end(mut h)
+    }
+
     kit.card(mut h, "Commits and pull requests", "")
     text_choice_field(mut h, "style", "Style", [("repository", "Like the latest commits of the repository"), ("conventional", "Conventional Commits"), ("own", "By the rules below")], w.pref(at, "texts.style"), inherit)
     kit.input(mut h, "texts", kit.Field { name: "rules.git", label: "Own rules", value: w.pref(at, "texts.rules.git"), kind: "area", hint: "They count with the style \"By the rules below\"." })
@@ -73,7 +80,7 @@ pub fn World.texts_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
 }
 
 /// The project of the page, if it belongs to this workspace.
-priv fn World.text_project(w: World, q: Req) -> str {
+pub fn World.text_project(w: World, q: Req) -> str {
     let id = if q.field("project").is_empty() { q.asked("project") } else { q.field("project") }
     match w.projects.find(id) { .Some(p) => if p.workspace == q.workspace { id } else { "" }, .None => "" }
 }
@@ -156,6 +163,7 @@ pub fn World.draw_text_services(w: World, workspace: str) -> http.SafeHtml needs
     kit.div(mut h, "line")
     kit.chip(mut h, "key/green")
     kit.elem(mut h, "h3", [("class", "grow")], "Services with a key")
+    kit.button(mut h, "texts.openrouter", "Sign in to OpenRouter", "", .Ghost, .Post("/settings/texts/openrouter"))
     kit.button(mut h, "texts.add-service", "Add a service", "plus", .Plain, .Here(service_opener(TextService {})))
     kit.end(mut h)
     kit.elem(mut h, "p", [("class", "hint")], "OpenAI, Anthropic, OpenRouter or a program on your network. They answer at once, because no coding agent starts for a title.")
@@ -250,6 +258,8 @@ pub fn World.service_answered(mut w: World, part: str, answer: Answer) needs { C
 pub fn World.texts_act(mut w: World, q: Req) -> Reply needs { Change } {
     let what = q.at(2)
     if what == "save" { return w.save_texts(q) }
+    if what == "openrouter" { return w.openrouter_start(q) }
+    if what == "service" && !q.asked("grant").is_empty() && q.sent.is_empty() { return w.openrouter_waits(q) }
     if what == "service" { return w.save_service(q) }
     let .Some(s) = w.text_service(q.workspace, q.at(3)) else { return .Missing }
     match what {
@@ -283,7 +293,7 @@ priv fn World.save_texts(mut w: World, q: Req) -> Reply needs { Change } {
         w.set_pref(of, "texts.model.$kind", model)
         w.set_pref(of, "texts.effort.$kind", w.fit_effort(q.workspace, model, effort))
     }
-    for (name, all) in [("style", "repository|conventional|own"), ("template", "on|off"), ("branch", "prefix|meaning|own")] {
+    for (name, all) in [("style", "repository|conventional|own"), ("template", "on|off"), ("next", "on|off"), ("branch", "prefix|meaning|own")] {
         let value = q.field(name)
         if !value.is_empty() && !all.split("|").contains(value) { return .Wrong { form: "texts", message: "Choose one of the options." } }
         w.set_pref(of, "texts.$name", value)

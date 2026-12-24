@@ -61,8 +61,12 @@ fn claude_models(answer: str) -> Vec<wire.Model> needs { std.sys.Env, std.sys.Fs
     let out: Vec<wire.Model> = []
     for (id, name) in [("haiku", "Latest Haiku"), ("sonnet", "Latest Sonnet"), ("opus", "Latest Opus"), ("fable", "Latest Fable")] {
         let alias = wire.Model { id: id.clone(), name: name.clone(), efforts: all_efforts() }
+        // A gateway can list old models first, so the newest one that is known goes before the first one of its family.
+        let newest = ""
+        for b in claude_built_in() { if b.id.starts_with("claude-$id") && exact.any({ m => m.id == b.id }) { newest = b.id.clone() } }
         for m in exact {
-            if !m.id.starts_with("claude-$id") { continue }
+            if !m.id.starts_with("claude-$id") || (newest != "" && m.id != newest) { continue }
+            alias.released = m.released
             alias.efforts = m.efforts.clone()
             alias.context = m.context
             break
@@ -70,6 +74,7 @@ fn claude_models(answer: str) -> Vec<wire.Model> needs { std.sys.Env, std.sys.Fs
         out.push(move alias)
     }
     for m in exact { if !out.any({ o => o.id == m.id }) { out.push(m.clone()) } }
+    for m in mut out { claude_choices(mut m) }
     out
 }
 
@@ -86,6 +91,10 @@ fn claude_listed(data: std.json.Value) -> Vec<wire.Model> {
         if word(m, "display_name") != "" { model.name = word(m, "display_name") }
         if model.name.starts_with("Claude ") { model.name = model.name[7..model.name.len()].clone() }
         if count(m, "max_input_tokens") > 0 { model.context = count(m, "max_input_tokens") }
+        if word(m, "created_at") != "" {
+            let then = std.time.parse_rfc3339(word(m, "created_at")) catch { std.Malformed { .. } => std.time.Timestamp { ns: 0 } }
+            if then.ns > 0 { model.released = (then.ns / 1_000_000).to_u64() }
+        }
         let effort = field(m, "capabilities.effort")
         if !effort.is_null() {
             model.efforts = []
@@ -143,7 +152,7 @@ fn codex_kept() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
 }
 
 /// `text` is the list that Codex keeps or prints: both have the same fields.
-fn codex_models(text: str) -> Vec<wire.Model> {
+fn codex_models(text: str, daybreak: bool) -> Vec<wire.Model> {
     let models = field(std.json.Value.parse(text) ?? .Null, "models")
     let out: Vec<wire.Model> = []
     for i in 0..models.len() {
@@ -156,7 +165,7 @@ fn codex_models(text: str) -> Vec<wire.Model> {
             let level = word(levels.at(j) ?? .Null, "effort")
             if level != "" { efforts.push(level) }
         }
-        out.push(wire.Model { id, name: word(m, "display_name"), efforts, context: count(m, "context_window") })
+        out.push(wire.Model { id, name: word(m, "display_name"), efforts, effort: word(m, "default_reasoning_level"), context: count(m, "context_window"), knobs: codex_choices(m, daybreak) })
     }
     out
 }
@@ -199,7 +208,7 @@ fn open_models(names: str, known: str) -> Vec<wire.Model> {
             ages.push(("$maker/${word(m, "family")}", count(m, "time.released"), found.len()))
         }
         about.insert(id.clone(), found.len())
-        found.push(wire.Model { id, name: word(m, "name"), efforts, context: count(m, "limit.context") })
+        found.push(wire.Model { id, name: word(m, "name"), efforts, context: count(m, "limit.context"), released: count(m, "time.released") })
     }
     ages.sort_by({ a, b => b.1.cmp(a.1) })
     let families: Set<str> = Set.new()
