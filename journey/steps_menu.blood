@@ -314,12 +314,21 @@ priv fn menu_older(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     w.write_talk([
         brain.Thread { id: "th_rosemary", title: "Herbs of last year", named: true, bot: "bo_rosemary", created: at, updated: at }
         brain.Thread { id: "th_basil", title: "Basil", named: true, bot: "bo_basil", created: later, updated: later }
-        brain.Thread { id: "th_sage", title: "Sage", named: true, bot: "bo_sage", created: at, updated: at }
+        brain.Thread { id: "th_sage", title: "Getting started", named: true, bot: "bo_sage", created: at, updated: at }
     ], [brain.Item { id: "it_sage", thread: "th_sage", text: "The basil is ready.", at }, brain.Item { id: "it_rosemary", thread: "th_rosemary", text: "The thyme needs less water.", at }])?
     w.start_brain()?
     b.open(w.origin)?
     b.pick("side.workspace", "Main", .Page("/t/th_sage"))?
     b.proves("ichor.workspace.oldest-god")
+
+    b.step("Search and the palette call the chat by the name of its God")?
+    b.click_for("palette.open", .Text("Find or open"))?
+    b.fill("palette.search", "Sage")?
+    b.pick("palette.thread", "Sage", .Page("/t/th_sage"))?
+    b.open("${w.origin}/t")?
+    b.see("Sage", "threads.open")?
+    b.gone("Getting started", "#main")?
+    b.proves("ichor.chat.name")
     b.open("${w.origin}/settings/workspaces/first")?
     b.see("From before")?
     b.see("Basil", "workspace.older")?

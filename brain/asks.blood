@@ -99,7 +99,7 @@ priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) need
     kit.div(mut h, "line")
     kit.badge(mut h, .Ask, "Needs you")
     if linked {
-        let title = match w.threads.find(a.thread) { .Some(t) => t.title.clone(), .None => "" }
+        let title = match w.threads.find(a.thread) { .Some(t) => w.chat_name(t), .None => "" }
         if !title.is_empty() { kit.elem(mut h, "a", [("class", "link grow"), ("href", "/t/${a.thread}"), ("data-c", "asks.thread")], title) }
     }
     if linked { w.draw_ask_place(mut h, a) }

@@ -214,7 +214,7 @@ priv fn World.thread_rows(w: World, mut h: http.HtmlBuf, project: str, bot: str,
     for t in rows {
         kit.open(mut h, "div", [("class", "line work-row"), ("data-menu", "/menu/t/${t.id}")])
         kit.dot(mut h, tone_of(t), word_of(t))
-        kit.elem(mut h, "a", [("class", "grow"), ("data-c", "threads.open"), ("href", "/t/${t.id}"), ("translate", "no")], t.title)
+        kit.elem(mut h, "a", [("class", "grow"), ("data-c", "threads.open"), ("href", "/t/${t.id}"), ("translate", "no")], w.chat_name(t))
         kit.end(mut h)
     }
     if rows.is_empty() { kit.say(mut h, "muted", "No threads here.") }

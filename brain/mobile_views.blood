@@ -26,7 +26,7 @@ pub fn World.share_into_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.close(mut h, "label")
     let choices: Vec<(str, str)> = [("", "New thread")]
     let recent = w.newest("", "", "", 20, q.workspace)
-    for t in recent { choices.push((t.id.clone(), t.title.clone())) }
+    for t in recent { choices.push((t.id.clone(), w.chat_name(t))) }
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Destination")
     select(mut h, "share-into.target", "target", "Destination thread", choices, "")

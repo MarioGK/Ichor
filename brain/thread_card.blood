@@ -14,7 +14,7 @@ pub fn World.card_act(w: World, q: Req) -> Reply needs { std.sys.Clock } {
     let s = w.status_of(t)
     let at = now()
     let h = http.HtmlBuf.new()
-    kit.elem(mut h, "b", [("translate", "no")], t.title)
+    kit.elem(mut h, "b", [("translate", "no")], w.chat_name(t))
     kit.div(mut h, "line card-state")
     kit.dot(mut h, s.tone, s.word)
     kit.elem(mut h, "span", [], if t.is_archived() { "Archived" } else if t.settled { "Settled" } else if s.tone == .Busy { "Working for ${kit.duration(at - s.since)}" } else { s.word })

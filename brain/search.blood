@@ -331,7 +331,7 @@ pub fn World.search_for(w: World, s: Search) -> Found {
             && (branch.is_empty() || plain_text(t.branch).contains(branch)) {
             let _ = threads.insert(id.clone())
             if s.author.is_empty() && t.updated >= s.since {
-                let title = plain_text(t.title)
+                let title = plain_text(w.chat_name(t))
                 if place_in(title, terms, phrases) is .Some(p) { hits.push(SearchHit { thread: id.clone(), at: t.updated, score: 100 + p.1 }) }
             }
         }
@@ -380,7 +380,7 @@ pub fn World.threads_with(w: World, text: str) -> Set<str> {
     let terms = words_of(text)
     if terms.is_empty() { return out }
     w.threads.rows.for_each({ id, t =>
-        let title = plain_text(t.title)
+        let title = plain_text(w.chat_name(t))
         if terms.all({ x => title.contains(x) }) { let _ = out.insert(id.clone()) }
     })
     let bits = w.search.said.texts_with(terms)
@@ -497,7 +497,7 @@ pub fn context_of(text: str, terms: Vec<str>) -> Vec<(str, bool)> {
 /// The text behind a hit.
 priv fn World.hit_text(w: World, x: SearchHit) -> str {
     if w.items.find(x.item) is .Some(i) { return text_of(i) }
-    if w.threads.find(x.thread) is .Some(t) { t.title.clone() } else { "" }
+    if w.threads.find(x.thread) is .Some(t) { w.chat_name(t) } else { "" }
 }
 
 priv fn World.author_of(w: World, i: Item) -> str {
@@ -590,7 +590,7 @@ priv fn World.draw_hits(w: World, mut h: http.HtmlBuf, q: Req, s: Search) needs 
         kit.elem(mut h, "span", [], kit.ago(x.at, now()))
         kit.end(mut h)
         kit.open(mut h, "b", [])
-        if x.item.is_empty() { draw_context(mut h, context_of(t.title, terms)) } else { h.text(t.title) }
+        if x.item.is_empty() { draw_context(mut h, context_of(w.chat_name(t), terms)) } else { h.text(w.chat_name(t)) }
         kit.close(mut h, "b")
         if w.items.find(x.item) is .Some(i) {
             kit.open(mut h, "p", [])
@@ -630,7 +630,7 @@ pub fn World.palette_hits(w: World, mut h: http.HtmlBuf, query: str, workspace: 
         kit.open(mut h, "a", [("class", "item"), ("data-c", "palette.message"), ("href", hit_link(x, query))])
         w.picture(mut h, .Workspace(t.workspace.clone()))
         kit.open(mut h, "span", [("class", "found")])
-        kit.elem(mut h, "span", [("translate", "no")], t.title)
+        kit.elem(mut h, "span", [("translate", "no")], w.chat_name(t))
         kit.open(mut h, "small", [])
         draw_context(mut h, context_of(w.hit_text(x), terms))
         kit.close(mut h, "small")
@@ -677,7 +677,7 @@ pub fn World.search_text(w: World, s: Search) -> str needs { std.sys.Clock } {
     let out: Vec<str> = []
     for x in found.hits {
         let .Some(t) = w.threads.find(x.thread) else { continue }
-        let line = "- thread ${t.id} \"${t.title}\", ${state_as_text(t)}"
+        let line = "- thread ${t.id} \"${w.chat_name(t)}\", ${state_as_text(t)}"
         if w.items.find(x.item) is .Some(i) {
             let words = ""
             for p in context_of(text_of(i), terms) { words.push(if p.1 { "**${p.0}**" } else { p.0 }) }
@@ -704,7 +704,7 @@ pub fn World.thread_meta_match(w: World, t: Thread, q_plain: str) -> (u64, str) 
     if q_plain.is_empty() { return (0, "") }
     let terms = words_of(q_plain)
     if terms.is_empty() { return (0, "") }
-    let title = plain_text(t.title)
+    let title = plain_text(w.chat_name(t))
     if terms.all({ x => title.contains(x) }) { return (100, "title") }
     let branch = plain_text(t.branch)
     if !branch.is_empty() && terms.all({ x => branch.contains(x) }) { return (90, "branch ${t.branch}") }
@@ -734,7 +734,7 @@ pub fn World.t3_thread_search(w: World, by: Caller, a: SearchThreadsTool) -> Res
         let m = w.thread_meta_match(t, q_plain)
         if m.0 > 0 {
             let _ = seen.insert(id.clone())
-            out.push((m.0, t.updated, "- ${t.id} \"${t.title}\" (${m.1}, ${state_as_text(t)})"))
+            out.push((m.0, t.updated, "- ${t.id} \"${w.chat_name(t)}\" (${m.1}, ${state_as_text(t)})"))
         }
     })
     let found = w.search_for(Search { text: query.clone(), workspace: .Some(by.thread.workspace.clone()), for_tool: true, bot, project: scope_project, best: true, limit })
@@ -743,7 +743,7 @@ pub fn World.t3_thread_search(w: World, by: Caller, a: SearchThreadsTool) -> Res
         let .Some(t) = w.threads.find(x.thread) else { continue }
         let _ = seen.insert(x.thread.clone())
         let snip = if w.items.find(x.item) is .Some(i) { short(one_line(text_of(i)), 140) } else { "" }
-        out.push((50 + x.score, x.at, "- ${t.id} \"${t.title}\" (message: $snip)"))
+        out.push((50 + x.score, x.at, "- ${t.id} \"${w.chat_name(t)}\" (message: $snip)"))
     }
     if out.is_empty() { return .Ok("No threads matched \"$query\".") }
     out.sort_by({ a, b => if a.0 != b.0 { newer_first(a.0, b.0) } else { newer_first(a.1, b.1) } })

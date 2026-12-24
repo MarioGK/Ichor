@@ -110,7 +110,7 @@ priv fn World.palette_places(w: World, mut found: Vec<PaletteRow>, q: Req, scope
         for t in threads {
             let room = w.is_room(t.id)
             let of = if w.projects.find(t.project) is .Some(p) { p.name.clone() } else if w.bots.find(t.bot) is .Some(b) { b.name.clone() } else { "" }
-            all.push(PaletteRow { control: if room { "palette.room" } else { "palette.thread" }, name: t.title.clone(), sign: if room { "chat/pink" } else { "chat/blue" }, note: if room { "Room" } else { of }, url: "/t/${t.id}", under: "Recent" })
+            all.push(PaletteRow { control: if room { "palette.room" } else { "palette.thread" }, name: w.chat_name(t), sign: if room { "chat/pink" } else { "chat/blue" }, note: if room { "Room" } else { of }, url: "/t/${t.id}", under: "Recent" })
         }
     }
     if scope != "#" {
