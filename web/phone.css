@@ -16,6 +16,8 @@
   .bar .open-side .btn svg { display: none; }
   .bar .open-side .btn::before { content: ''; width: 11px; height: 11px; transform: rotate(45deg); border-left: 2px solid; border-bottom: 2px solid; }
   #context-menu.context { bottom: max(8px, env(safe-area-inset-bottom)); }
+  #context-menu .context-title, #panel .panel-head, .dialog[popover] > header { touch-action: pan-x; }
+  #context-menu .context-title::before { content: ''; display: block; width: 36px; height: 4px; margin: 0 auto 10px; border-radius: 2px; background: var(--line-strong); }
   .app.panel-open > #panel { inset: auto 0 0; height: min(90dvh, var(--phone-height, 90dvh)); border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 0 0 100vmax var(--shade); }
   #toasts { bottom: calc(14px + env(safe-area-inset-bottom)); }
   #composer [name=text], #share-form textarea, #share-form select { font-size: 16px; }

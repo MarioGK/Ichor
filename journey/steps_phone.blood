@@ -445,7 +445,7 @@ priv fn touch_swipe(mut b: Browser, expr: str, dx: i64, dy: i64) needs { Drive }
     b.wait_for("touch target visible", "(() => { const el = ($expr); if (!el) return false; el.scrollIntoView({ block: 'center', inline: 'nearest' }); const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 })()")?
     let at = b.read("(() => { const r = ($expr).getBoundingClientRect(); return Math.round(r.left + r.width / 2) + ',' + Math.round(r.top + r.height / 2) })()")?
     let parts = at.split(",")
-    let sx: i64 = 16
+    let sx: i64 = if dy == 0 { 16 } else { std.num.parse_i64(parts[0]) ?? 195 }
     let sy = (std.num.parse_i64(parts[1]) ?? 200)
     b.drain()?
     let _ = b.call("Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":$sx,\"y\":$sy,\"id\":1}]}")?
@@ -545,7 +545,8 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
     // Long-press menus on 390px: message, markdown link, and file row.
     b.size(390, 844)?
     b.open("${w.origin}$second_thread")?
-    b.wait_for("message article present", "document.querySelector('#turns article[data-menu]') !== null")?
+    let message = "[...document.querySelectorAll('#turns article[data-menu]')].find(e => e.textContent.includes('mooring rules'))"
+    b.wait_for("the new message arrived", message)?
     let _ = b.read("""
         (() => {
             window.__haptics = []
@@ -553,17 +554,20 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
             return 'ok'
         })()
     """)?
-    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')", true)?
+    touch_hold(mut b, message, true)?
     b.wait_for("message long-press sheet open", "document.getElementById('context-menu')?.matches(':popover-open')")?
     let _ = b.shot("phone-actions-390")?
+    touch_swipe(mut b, "document.querySelector('#context-menu .context-title')", 0, 100)?
+    b.wait_for("the sheet slides away without leaving chat", "!document.getElementById('context-menu').matches(':popover-open') && location.pathname === ${quoted(chat)}")?
+    touch_hold(mut b, message, true)?
     b.click("msg.copy")?
     b.wait_for("copy triggered haptic", "window.__haptics.some(h => h.kind === 'copy')")?
-    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')", true)?
+    touch_hold(mut b, message, true)?
     b.click("msg.share")?
-    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')", true)?
+    touch_hold(mut b, message, true)?
     b.click("msg.cite")?
     b.wait_for("cited text inserted into composer", "document.querySelector('#composer [name=text]').value.includes('> See the')")?
-    touch_hold(mut b, "document.querySelector('#turns article[data-menu]')", true)?
+    touch_hold(mut b, message, true)?
     b.click("msg.speak")?
     b.wait_for("voice read-aloud bar open", "!document.getElementById('voice-bar').hidden")?
     b.click("voice.toggle")?
