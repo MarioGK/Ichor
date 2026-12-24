@@ -4,8 +4,8 @@ namespace journey
 /// The worker has its own accounts. Only a bot needs the sign-in shared between both servers.
 pub fn mcp_live_model(w: World) -> str fails { Fault } {
     if (try w.model(.Antigravity)) is .Ok(model) { return "antigravity/$model" }
-    if (try w.model(.Codex)) is .Ok(model) { return "codex/$model" }
-    "claude/${w.model(.Claude)?}"
+    if (try w.model(.Claude)) is .Ok(model) { return "claude/$model" }
+    "codex/${w.model(.Codex)?}"
 }
 
 pub fn mcp_bot_model(w: World) -> str fails { Fault } {

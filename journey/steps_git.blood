@@ -39,8 +39,8 @@ pub fn git_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
 }
 
 pub fn git_journey_model(w: World) -> str fails { Fault } {
-    if (try w.model(.Codex)) is .Ok(id) { return "codex/$id" }
-    "claude/${w.model(.Claude)?}"
+    if (try w.model(.Claude)) is .Ok(id) { return "claude/$id" }
+    "codex/${w.model(.Codex)?}"
 }
 
 priv fn git_run(folder: str, home: str, args: Vec<str>) -> str needs { Drive } fails { Fault } {

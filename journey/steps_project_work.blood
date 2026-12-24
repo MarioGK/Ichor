@@ -104,15 +104,15 @@ pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 }
 
 pub fn px_live_model(w: World) -> str fails { Fault } {
-    if (try w.model(.Codex)) is .Ok(id) { return "codex/$id" }
     if (try w.model(.Antigravity)) is .Ok(id) { return "antigravity/$id" }
-    "claude/${w.model(.Claude)?}"
+    if (try w.model(.Claude)) is .Ok(id) { return "claude/$id" }
+    "codex/${w.model(.Codex)?}"
 }
 
 /// A provider can disappear when the temporary worker reconnects. Check the actual menu again.
 pub fn px_offered(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
     let menu = "[data-c=\"picker.row\"]"
-    for (name, kind) in [("codex", wire.Provider.Codex), ("antigravity", wire.Provider.Antigravity), ("claude", wire.Provider.Claude)] {
+    for (name, kind) in [("antigravity", wire.Provider.Antigravity), ("claude", wire.Provider.Claude), ("codex", wire.Provider.Codex)] {
         let .Ok(id) = try w.model(kind) else { continue }
         let key = "$name/$id"
         let found = b.words_of("[...document.querySelectorAll('$menu')].find(o=>o.value===${quoted(key)} && !o.disabled && !o.textContent.includes('Limit reached'))?.value ?? ''")?

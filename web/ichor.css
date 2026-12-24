@@ -247,4 +247,4 @@ html[data-visiting] body::before { content: ""; position: fixed; inset: 0 0 auto
   input:not([type=checkbox]), textarea, select { font-size: 16px; }
   .wrap { padding: 16px 14px 48px; }
 }
-@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after, ::backdrop { animation: none !important; transition: none !important; } }

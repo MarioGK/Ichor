@@ -797,7 +797,7 @@ t3.diffs.turn	proven	Diff of one turn	Only what one turn changed, committed or r
 t3.diffs.uncommitted	proven	Diff of uncommitted changes	Everything in the working tree that is not committed, new files included, with files, lines and patches.
 t3.diffs.whitespace	proven	Hide whitespace changes	Switch in the diff and default in Settings (on).
 t3.diffs.wrap	proven	Wrap long lines	Switch in the diff; follows the setting for word wrap.
-t3.environments.add	open	Add a machine	Add environment takes an address and a code, or a full pairing link that fills both.
+t3.environments.add	proven	Add a machine	Add environment takes an address and a code, or a full pairing link that fills both.
 t3.environments.add-command	proven	Command that installs a machine	T3 prints one command (curl | sh, then t3 up or t3 connect --for <email>) that installs, starts the background service and connects.
 t3.environments.add-ssh	dropped	Add a machine over SSH	Remote link or SSH: choose a host from the SSH config or type user@host and port. T3 downloads its runtime to ~/.t3/runtime, starts or reuses a server, forwards the port and reconnects. Linux and Apple Silicon macOS.
 t3.environments.agent-macos	dropped	Machine that runs macOS	Hosts can be Linux, macOS (Apple Silicon, Intel through the desktop app) or Windows.
@@ -916,7 +916,7 @@ t3.git.commit-new-branch	proven	Commit on a new branch	On the default branch the
 t3.git.conflicts	open	Hand conflicts to an agent	A pull request with conflicts offers 'Resolve conflicts': an agent checks the branch out in a thread and gets the task as a draft.
 t3.git.default-branch-warning	open	Question before pushing to the default branch	'Commit & push to default branch?' with the way out 'Check out feature branch & continue'.
 t3.git.details-row	proven	Git actions beside the thread	The Git row can be shown or hidden in the thread details; hidden by default.
-t3.git.errors	open	Clear reasons when Git fails	Known failures have own texts: sign-in, unknown host key, rejected push, branch in use, hook failed, unreachable remote.
+t3.git.errors	proven	Clear reasons when Git fails	Known failures have own texts: sign-in, unknown host key, rejected push, branch in use, hook failed, unreachable remote.
 t3.git.one-click	open	Commit, push and pull request together	One button offers the next useful step: commit, push, pull request or all in a row, and after success the next one or 'Open PR'.
 t3.git.progress	proven	Progress with output of hooks	Shows branch, commit, push and pull request as steps, and the output of Git hooks while they run. A commit may take 10 minutes.
 t3.git.pull	proven	Pull the latest changes	'Sync' fast-forwards from upstream; a branch that diverged is refused with a hint.

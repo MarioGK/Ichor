@@ -87,7 +87,7 @@ html[data-density="compact"] .it { line-height: 1.5; }
 html[data-density="compact"] .mine { padding: 5px 11px; }
 html[data-density="compact"] .md > * { margin-bottom: 7px; }
 html:not([data-wrap="off"]) :is(.code pre, pre.out, .frame-source) { white-space: pre-wrap; overflow-wrap: anywhere; }
-html[data-motion="less"] * { animation: none !important; transition: none !important; }
+html[data-motion="less"] *, html[data-motion="less"] *::before, html[data-motion="less"] *::after { animation: none !important; transition: none !important; }
 @media (max-width: 860px) {
   .look-row { flex-wrap: wrap; gap: 6px; padding: 4px 0; }
   .look-control { width: 100%; justify-content: flex-start; }

@@ -61,6 +61,7 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     b.see("No project there has the repository of this thread.", "#move-over .move-server.off")?
     b.look("over-reason")?
     b.click_for("move-thread.close", .Any)?
+    let again = ""
     for name in ["Harbor there", "Harbor again"] {
         b.cookie(other.origin, "ichor_session", other.cookie)?
         b.open("${other.origin}/p")?
@@ -68,6 +69,7 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
         b.fill("project.name", name)?
         b.fill("project.url", "${w.folder}/harbor.git/")?
         b.click_for("project.save", .Page("/p/pr_"))?
+        again = b.where()?.split("/p/")[1].clone()
     }
     b.open(thread)?
     over_dialog(mut b)?
@@ -80,8 +82,7 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     let _ = move_shell(w, from, "printf 'four\\n' >> pier.txt; git commit -qam 'A longer pier'; printf 'five\\n' >> pier.txt; git add pier.txt; printf 'six\\n' >> pier.txt; printf 'bright\\n' >> lamp.txt; printf 'new\\n' > new.txt; mkdir -p deep; printf 'nest\\n' > deep/nest.txt; printf 'A=1\\n' > .env")?
     let before = move_shell(w, from, MOVE_STATE)?
     b.click("move.ichor")?
-    if b.read("document.querySelector('[data-c=\"move.project\"]').selectedOptions[0].text")? == "Harbor there" { b.choose("move.project", "Harbor again")? }
-    b.choose("move.project", "Harbor there")?
+    b.choose("move.project", "Harbor again")?
     b.click_for("move.save", .Sends("/move/start"))?
     b.see("This thread went on to Pier", "#turns .note")?
     b.see("Here it can only be read.", "#moving")?
@@ -96,6 +97,12 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     b.cookie(other.origin, "ichor_session", other.cookie)?
     b.open("${other.origin}/t/$there")?
     b.see("This thread came from the Ichor", "#turns .note")?
+    let placed = false
+    for d in other.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(d) ?? continue
+        if t.id == there && t.project == again { placed = true }
+    }
+    if !placed { fail Fault.Wrong("the thread is not in the project that was chosen there") }
     move_done(mut b)?
     move_say(mut b, "Which secret color did I tell you at the start of this conversation? Answer with that one word.")?
     if !std.text.lower(b.read(MOVE_ANSWER)?).contains("teal") { fail Fault.Wrong("the model there does not know the conversation: ${b.read(MOVE_ANSWER)?}") }
@@ -146,7 +153,7 @@ priv fn over_asked(mut b: Browser, w: World, mut pier: World, mut quay: World, m
     b.see("CHESTNUT", "#moving .move-card")?
     let count = pier.documents("threads")?.len()
     b.pick("move.ichor", "Pier", .Any)?
-    b.choose("move.project", "Harbor there")?
+    b.choose("move.project", "Harbor again")?
     b.click_for("move.save", .Text("The files go over"))?
     pier.stop_brain()?
     b.see("Pier does not answer right now. The move goes on as soon as it does.", "#moving")?

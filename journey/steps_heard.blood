@@ -170,7 +170,7 @@ priv fn heard_colors(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Talk 3", "#matches")?
     b.press("Escape")?
     b.wait_for("no theme, list or panel transition ran", "motions.length===0 && !document.getAnimations().some(a=>a.playState==='running')")?
-    b.wait_for("nothing moves", "[...document.querySelectorAll('*')].every(e => (s => s.animationName === 'none' && (s.transitionProperty === 'none' || parseFloat(s.transitionDuration) === 0))(getComputedStyle(e)))")?
+    b.wait_for("nothing moves", "[...document.querySelectorAll('*')].every(e => [null, '::before', '::after'].every(part => (s => s.animationName === 'none' && (s.transitionProperty === 'none' || parseFloat(s.transitionDuration) === 0))(getComputedStyle(e, part))))")?
     b.proves("t3.a11y.reduced-motion")
     b.media([("forced-colors", "active")])?
     b.wait_for("the colors of the system are on", "matchMedia('(forced-colors: active)').matches")?

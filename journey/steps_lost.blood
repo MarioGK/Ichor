@@ -89,7 +89,7 @@ priv fn lost_sign_in(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.fill("composer.text", "a message for later")?
     let during = w.command(by_cookie(w.cookie), "/api/configure_thread", "{\"thread\":\"$spare\",\"model\":\"$other\"}", "")?
     if during.status < 400 { fail Fault.Wrong("The provider changed while a question was open: ${during.text}") }
-    b.see("Which rope?", "form.questions")?
+    b.wait_for("the question is still open", "document.querySelector('form.questions')?.innerText.includes('Which rope?')")?
     if b.value("composer.text")? != "a message for later" { fail Fault.Wrong("The refused switch took the unsent message away") }
     let same = w.command(by_cookie(w.cookie), "/api/configure_thread", "{\"thread\":\"$spare\"}", "")?
     must_be("the model while the question is open", json_at(same.text, "model")?, model)?
