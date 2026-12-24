@@ -68,7 +68,7 @@ priv fn World.set_look(mut w: World, q: Req, a: SetLook) -> Result<str, str> nee
         w.use_theme(q, id, "")
         said.push("The theme $id is in use.")
     }
-    if said.is_empty() { return .Err("Say what should change: theme, file, mode or rows.") }
+    if said.is_empty() { return .Err("Say what should change: theme, file or mode.") }
     w.look_changed(q.user)
     .Ok("${std.text.join(said, " ")} The pages of the person show it already. Ask how it looks.")
 }

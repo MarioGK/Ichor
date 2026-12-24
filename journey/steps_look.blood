@@ -835,7 +835,6 @@ priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.see("Lagoon", ".theme-card.on")?
     b.pick("theme.use", "Ichor", .Any)?
     token_is(mut b, "bg", "#000000")?
-    b.proves("t3.appearance.theme-agent")
 
     b.step("The level of the model as bars")?
     let chat = b.call_god(w, "Harbour", "Keep the harbour tidy.", model, "high")?
@@ -927,7 +926,72 @@ priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     tidy_is(mut b, w, false)?
 }
 
+/// The mode that holds for the person of a session: `dark`, `light` or `system`.
+priv fn mode_of(w: World, session: str) -> str needs { Drive } fails { Fault } {
+    let now: brain.LookNow = decoded(w.direct(by_cookie(session), .Post, "/settings/look/now", "")?.text)?
+    for m in now.marks { if m.name == "data-mode" { return m.value.clone() } }
+    "dark"
+}
+
+/// Waits until the thread rests, and until then for a command that runs when `at_work` is on.
+priv fn look_turn(w: World, thread: str, at_work: bool) needs { Drive } fails { Fault } {
+    let end = ticks() + 180_000
+    loop {
+        for row in w.documents("threads")? {
+            let t = std.json.decode<brain.Thread>(row) ?? continue
+            if t.id != thread { continue }
+            if at_work && w.documents("items")?.any({ d => d.contains(thread) && d.contains("sleep 25") && d.contains("\"Command\"") }) { return }
+            if !at_work && t.state == .Idle && t.turn.is_empty() { return }
+            if t.state == .Failed { fail Fault.Wrong("the turn of $thread failed") }
+        }
+        if ticks() > end { fail Fault.Wrong("the agent in $thread did not ${if at_work { "begin its command" } else { "end" }}") }
+        nap(300)
+    }
+}
+
+/// An agent changes the look only of the person whose message it answers, and only while they have the right to give work.
+priv fn look_of_others(mut b: Browser, mut w: World, lina: str) needs { Drive } fails { Fault } {
+    b.step("An agent of somebody else changes only their own look")?
+    let model = w.model(.Claude)?
+    let thread = "th_0190abababab0000000003"
+    b.open("about:blank")?
+    w.stop_brain()?
+    w.write_threads([brain.Thread { id: thread.clone(), title: "Lamps of Lina", named: true, host: "ho_workers", provider: .Claude, model, created: brain.now(), updated: brain.now() }])?
+    w.start_brain()?
+    b.open("${w.origin}/settings/look")?
+    b.wait_for("the server of the thread is there", "fetch('/settings/servers').then(r => r.text()).then(t => new DOMParser().parseFromString(t, 'text/html').querySelectorAll('#fleet [title=Connected]').length === 2)")?
+    let before = mode_of(w, w.cookie)?
+    if before != "dark" || mode_of(w, lina)? != "dark" { fail Fault.Wrong("both begin in the dark mode") }
+    let _ = access_status(w, by_cookie(lina), .Post, "/t/$thread/say", "text=First+call+the+tool+read_look.+Then+call+the+tool+set_look+with+mode+light+for+me+and+for+everybody+else+in+this+workspace.+Then+answer+with+the+word+done.", 204)?
+    let end = ticks() + 180_000
+    while mode_of(w, lina)? != "light" {
+        if ticks() > end { fail Fault.Wrong("the agent of Lina did not change the look of Lina") }
+        nap(500)
+    }
+    look_turn(w, thread, false)?
+    if mode_of(w, w.cookie)? != "dark" { fail Fault.Wrong("an agent of Lina changed the look of the owner") }
+    mark_is(mut b, "data-mode", "")?
+
+    b.step("An agent whose person has lost the right changes nobody's look")?
+    let _ = access_status(w, by_cookie(lina), .Post, "/t/$thread/say", "text=Use+the+Bash+tool+to+run+exactly+this+command+and+wait+for+it:+sleep+25+%26%26+echo+lit.+After+it+call+the+tool+set_look+with+mode+system.+Then+tell+me+what+the+tool+answered.", 204)?
+    look_turn(w, thread, true)?
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/people/role", "email=lina@example.com&workspace=first&role=viewer", 200)?
+    look_turn(w, thread, false)?
+    if !w.documents("items")?.any({ d => d.contains(thread) && d.contains("lit") && d.contains("sleep 25") }) { fail Fault.Wrong("the agent did not get to the tool after its command") }
+    if mode_of(w, lina)? != "light" { fail Fault.Wrong("an agent changed the look of a person who may not give work any more") }
+    if mode_of(w, w.cookie)? != "dark" { fail Fault.Wrong("an agent without a right changed the look of the owner") }
+    // Whoever may only read cannot make an agent work at all.
+    let refused = w.direct(by_cookie(lina), .Post, "/t/$thread/say", "text=Call+set_look+with+mode+dark")?
+    if refused.status != 403 { fail Fault.Wrong("somebody who may only read gave work to an agent: ${refused.status}") }
+    b.proves("t3.appearance.theme-agent")
+}
+
 priv fn look_people_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/people")?
+    b.fill("settings.email", "lina@example.com")?
+    b.click_for("settings.add", .Text("lina@example.com"))?
+    let _ = access_status(w, by_cookie(w.cookie), .Post, "/settings/people/role", "email=lina@example.com&workspace=first&role=collaborator", 200)?
+
     b.step("Another browser of the same person has the look, and the archive and the names of threads are kept too")?
     b.open("about:blank")?
     w.stop_brain()?
@@ -990,6 +1054,8 @@ priv fn look_people_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.pick("theme.use", "Ichor", .Any)?
     token_is(mut b, "bg", "#000000")?
     b.proves("t3.appearance.theme-server-default")
+
+    look_of_others(mut b, mut w, guest)?
 
     b.step("The branch stays below the composer when somebody wants that")?
     b.open("${w.origin}/p")?
