@@ -107,6 +107,7 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
         nap(1000)
         continue
     }
+    b.proves("old.composer.refresh-models")
     b.open("${w.origin}/settings/models")?
     b.see("The servers looked just now.")?
     b.fill("models.every", "10")?
@@ -118,7 +119,6 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open("${w.origin}/settings/models")?
     if b.value("models.every")? != "0" { fail Fault.Wrong("The interval was not kept") }
     b.proves("t3.models.refresh")
-    b.proves("old.composer.refresh-models")
 
     b.step("Old and short names still find their model")?
     for name in ["claude/haiku-5.5", "claude/claude-haiku-5.5", "haiku-5.5", "claude/Claude-Haiku-5-5-20261007"] {
@@ -155,8 +155,6 @@ pub fn modelsets_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.press("Escape")?
     b.proves("t3.model.picker")
     b.proves("t3.models.picker")
-    b.proves("old.composer.model-filter")
-    b.proves("old.composer.model-gone")
 
     b.step("The public list completes what a server does not know about its models")?
     b.open("${w.origin}/settings/usage?view=prices")?

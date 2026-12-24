@@ -126,6 +126,26 @@ priv fn composer_ways(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 }
 
 priv fn composer_commands(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
+    b.step("The picker shows one provider or the favorites, and says when a model is gone")?
+    let shown = "[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility() && e.value).map(e => e.value)"
+    b.open(w.origin)?
+    b.click_for("composer.model", .Text("All models"))?
+    b.pick("picker.side", "claude/", .Any)?
+    b.wait_for("only Claude", "$shown.length > 2 && $shown.every(v => v.startsWith('claude/'))")?
+    let star = b.read("$shown[1]")?
+    b.pick("picker.star", star, .Sends("/settings/models/star"))?
+    b.pick("picker.side", "favorites", .Any)?
+    b.wait_for("the favorite alone", "$shown.join() === ${std.json.encode(star)}")?
+    b.pick("picker.star", star, .Sends("/settings/models/star"))?
+    b.press("Escape")?
+    b.proves("old.composer.model-filter")
+    b.open("${w.origin}/?model=claude/claude-gone-1")?
+    b.click_for("composer.model", .Text("All models"))?
+    b.wait_for("the model that is gone says so and asks for another", "(t => t.includes('Unavailable') && t.includes('No server offers it right now') && t.includes('Choose another one.'))(document.querySelector('[data-c=\"picker.row\"][value=\"claude/claude-gone-1\"]').innerText)")?
+    b.press("Escape")?
+    b.proves("old.composer.model-gone")
+    b.open(thread)?
+
     b.step("Commands after a slash")?
     b.open(thread)?
     composer_type(mut b, "/")?
