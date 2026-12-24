@@ -192,11 +192,22 @@ pub fn forgejo_timeline(p: ForgePlace, x: Pull) -> Result<PullTimeline, ForgeFau
             continue
         }
         let list = forge_get(p, "${fj_pull(x)}/reviews/$id/comments")?
-        for k in 0..list.len() { if list.at_view(k) is .Some(c) { fj_line_comment(p, c, id, mut out.threads) } }
+        for k in 0..list.len() { if list.at_view(k) is .Some(c) { fj_line_comment(p, c, id, mut out.threads, jtext(r, "commit_id")) } }
     }
+    let older: Map<str, Vec<str>> = Map.new()
     for t in mut out.threads {
         t.notes.sort_by({ a, b => a.at.cmp(b.at) })
         t.count = t.notes.len()
+        // Forgejo can recompute diff_hunk against the newest head, losing the text originally reviewed.
+        let sha = t.notes[0].sha.clone()
+        if !t.old && t.line > 0 && sha.len() == 40 && sha != x.head_sha {
+            let key = "$sha ${t.path}"
+            if !older.contains(key) && older.len() < 8 {
+                let lines: Vec<str> = match forgejo_text(p, x.repo, t.path, sha) { .Ok(body) => if body.len() <= FJ_LARGE { body.split("\n") } else { [] }, .Err(_) => [] }
+                older.insert(key.clone(), lines)
+            }
+            if older.get_view(key) is .Some(lines) { t.reviewed_line = lines.get_cloned(t.line - 1) }
+        }
         if t.notes.len() > FJ_REPLIES {
             t.notes.truncate(FJ_REPLIES)
             t.more = "all"
@@ -228,11 +239,12 @@ priv fn fj_note(p: ForgePlace, c: std.json.Value, kind: str) -> PullNote {
 }
 
 /// Comments on the same line are one conversation, whichever review they came with.
-priv fn fj_line_comment(p: ForgePlace, c: std.json.Value, review: str, mut threads: Vec<PullThread>) {
+priv fn fj_line_comment(p: ForgePlace, c: std.json.Value, review: str, mut threads: Vec<PullThread>, sha: str = "") {
     let old = jnumber(c, "position") == 0
     let line = if old { jnumber(c, "original_position") } else { jnumber(c, "position") }
     let path = jtext(c, "path")
     let note = fj_note(p, c, "line")
+    note.sha = sha.clone()
     let done = jpart(c, "resolver").is_object()
     for t in mut threads {
         if t.path == path && t.old == old && t.line == line {

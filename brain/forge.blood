@@ -346,6 +346,8 @@ pub struct PullThread {
     pub more: str = "",
     /// The lines around it when it was written.
     pub hunk: str = "",
+    /// Some hosts redraw the hunk after a push. Keep the line at the review commit in that case.
+    pub reviewed_line: Option<str> = Option.None,
 }
 
 /// Something else that happened: `closed`, `merged`, `labeled` and so on, as a sentence without the person.

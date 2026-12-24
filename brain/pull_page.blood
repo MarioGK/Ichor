@@ -632,12 +632,14 @@ pub fn thread_is_old(t: PullThread, s: PullSeen) -> bool {
     if s.kind == .GitHub { return false }
     let .Some(d) = s.diffs.get_view("") else { return false }
     if !d.more.is_empty() { return false }
-    let last = ""
-    for line in t.hunk.split("\n") { if !line.is_empty() { last = line.clone() } }
+    // A forge can include context after the line, too. Compare the line the reviewer saw.
+    let original = if t.reviewed_line.is_some() { t.reviewed_line.clone() } else { kit.line_of_patch(t.hunk, t.old, t.line) }
     for f in d.files {
         if f.path != t.path && f.old != t.path { continue }
         if f.held || f.binary { return false }
-        return match kit.line_of_patch(f.patch, t.old, t.line) { .Some(text) => !last.is_empty() && text != last[1..last.len()], .None => true }
+        let .Some(text) = kit.line_of_patch(f.patch, t.old, t.line) else { return true }
+        if original is .Some(was) { return text != was }
+        return false
     }
     true
 }
