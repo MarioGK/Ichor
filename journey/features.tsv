@@ -381,7 +381,7 @@ old.providers.pi	dead	The program Pi	Adapter for Pi.
 old.providers.pool	open	Several accounts of one provider	Accounts of the same provider work as one; a limit or error moves the work to the next.
 old.providers.quota-wait	open	Go on when the quota is back	A turn without quota waits and continues.
 old.providers.renew	open	Sign-ins renew by themselves	The access of a CLI account is renewed on the server before it ends; workers only get short access.
-old.providers.step-limit	open	Stop a turn that goes nowhere	Ends after 200 steps without a change or 2,000 steps, says which limit, and the next message goes on.
+old.providers.step-limit	proven	Stop a turn that goes nowhere	Ends after 200 steps without a change or 2,000 steps, says which limit, and the next message goes on.
 old.providers.switch	proven	Change the provider in a conversation	The conversation goes on with its history after a question.
 old.pwa.install	open	Install Ichor as an app	Card in Settings installs it, with a hint for iPhones.
 old.pwa.offline	proven	Page without a connection	Says so and tries again.
@@ -835,7 +835,7 @@ t3.environments.details-page	open	Page for one machine	Connection with routes, p
 t3.environments.filter-by-machine	open	Filter threads by machine	The thread list and settings can show one environment only.
 t3.environments.icon	open	Icon for a machine	Server, cloud, Linux, desktop or laptop; found automatically and can be changed. Shown wherever the machine is named.
 t3.environments.load-balance	proven	Choose the machine by free capacity	New threads of a project that exists on several machines start on the one with the most free CPU and memory.
-t3.environments.load-weights	open	Preference for each machine	Prefer, Normal, Less often or Manual only for each machine.
+t3.environments.load-weights	proven	Preference for each machine	Prefer, Normal, Less often or Manual only for each machine.
 t3.environments.local-off	open	Desktop app as remote only	Ichor itself runs no work and keeps no folder of a thread; it only drives its servers.
 t3.environments.machine-load	open	Load of the machine beside the thread	Thread details show CPU, memory and disk of the machine of the thread with bars, all disks, and warnings.
 t3.environments.map	proven	Map of machines and links	Machines as nodes with lines for links, zoom, fit, find by name, select several, drag from one plus to another to link, a legend, and full use by keyboard. The list is the other view.
@@ -1428,7 +1428,7 @@ t3.providers.image-generation	open	Images made by Codex	Pictures that Codex gene
 t3.providers.install-cli	proven	Install a CLI from the page	Set up installs Claude Code, Codex or Antigravity on the machine with progress in bytes, cancel, version and where it is; falls back to a managed copy (Antigravity needs 1.25 GB free). Remove downloaded runtime deletes it.
 t3.providers.keep-awake	open	Keep the machine awake while agents work	Holds a sleep inhibitor while a turn runs and lets go afterwards.
 t3.providers.kiro	dropped	Kiro	Runs kiro-cli (V3) with its models, reasoning, custom agents as a menu, hooks and steering, native fork, compaction. Modes Supervised and Full access.
-t3.providers.load-balancing	open	Choose the machine for new threads	New threads go to the machine with the most room when balancing is on; each machine is set to Prefer, Normal, Less often or Manual only (weight 0 to 100). Machines that are often offline come last.
+t3.providers.load-balancing	proven	Choose the machine for new threads	New threads go to the machine with the most room when balancing is on; each machine is set to Prefer, Normal, Less often or Manual only (weight 0 to 100). Machines that are often offline come last.
 t3.providers.muse	dropped	Muse Code	Runs muse with its login or META_API_KEY per instance; models from the host, Supervised, Auto and Full access; fork as text, no rewind.
 t3.providers.native-subagents	open	Show the provider's own subagents	Helpers that Claude, Codex, Antigravity, Grok Build, fx or Pi start appear as read-only child threads with name, model, state, time, steps and result, in a tab at the side; the parent can be written to.
 t3.providers.opencode	proven	OpenCode	Runs a private OpenCode server per machine (1.14.19+ and 2.0.18+), with models of all its services.
