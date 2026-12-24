@@ -307,6 +307,7 @@ pub fn collections() -> Vec<str> {
         "children",
         "programs",
         "bot_rules",
+        "board",
         "shares",
         "guest_proposals",
         "themes", "theme_pictures",
