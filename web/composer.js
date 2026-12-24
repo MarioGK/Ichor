@@ -536,7 +536,7 @@
     const more = kept(name + ':more', {})
     takeRecords(more.chips)
     // A link with a text for a new draft goes before what was written here earlier.
-    const words = new URLSearchParams(location.search), linked = words.has('prompt') || (words.has('draft') && !!form.dataset.thread)
+    const words = new URLSearchParams(location.search), linked = (words.has('prompt') && !!own) || (words.has('draft') && !!form.dataset.thread)
     let text = linked ? own : localStorage.getItem(name) || own
     // Another device can have a newer draft, or has sent the one that this device still remembers.
     const other = form.dataset.kept ? JSON.parse(form.dataset.kept) : null
