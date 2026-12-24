@@ -31,7 +31,8 @@ priv fn cfi_issue(p: ForgePlace, repo: str, v: std.json.Value) -> Issue {
 pub fn gitcafe_issues(p: ForgePlace, repo: str, ask: IssueAsk) -> Result<IssueList, ForgeFault> needs { Outside } {
     let path = "${cfi_base(p, repo)}/issues/?limit=$CFI_PAGE&sort=${ask.sort}&direction=desc"
     if ask.state != "all" { path.push("&statuses=${ask.state}") }
-    if !ask.text.is_empty() { path.push("&q=${url_part(ask.text)}") }
+    // It looks for the number of an issue only behind a `#`.
+    if !ask.text.is_empty() { path.push("&q=${url_part(if (std.num.parse_u64(ask.text) ?? 0) > 0 { "#${ask.text}" } else { ask.text })}") }
     if !ask.who.is_empty() {
         let me = jtext(forge_get(p, "${p.web}/api/auth/principal")?, "actorId")
         path.push("&${if ask.who == "authored" { "author" } else { "assignee" }}=${url_part(me)}")

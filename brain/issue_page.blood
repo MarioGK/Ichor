@@ -126,7 +126,7 @@ pub fn World.draw_issue(w: World, workspace: str, path: str, person: str, thread
         }
     }
     kit.end(mut h)
-    if x.rights.comment { issue_comment_form(mut h, x, act) } else if s.open { kit.say(mut h, "muted small", "Sign in to ${t.name} to answer or change this.") } else if !w.issue_writable(workspace, s.at) { kit.say(mut h, "muted small", "No project of this workspace has these issues, so this one can only be read.") }
+    if x.rights.comment { issue_comment_form(mut h, x, act) } else if !t.comment { kit.say(mut h, "muted small", "Issues of ${t.name} can only be read here.") } else if s.open { kit.say(mut h, "muted small", "Sign in to ${t.name} to answer or change this.") } else if !w.issue_writable(workspace, s.at) { kit.say(mut h, "muted small", "No project of this workspace has these issues, so this one can only be read.") }
     kit.end(mut h)
     h.finish()
 }

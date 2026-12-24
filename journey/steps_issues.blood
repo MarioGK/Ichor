@@ -473,7 +473,25 @@ priv fn issue_public_steps(mut b: Browser, w: World) needs { Drive } fails { Fau
     issue_public(mut b, w, "TanStack Query", "https://source.tanstack.com/@tanstack/query.git", "source.tanstack.com/tanstack/query/11371", "Docs deleted")?
     b.see("closed this", "#issue")?
 
-    b.step("Write to issues of GitHub, GitLab, Azure DevOps, GitCafe and TanStack Source")?
+    b.step("List, search and read issues of GitCafe, where nothing can be changed")?
+    issue_project(mut b, w, "T3 Code", "https://git.cafe/theo/t3code.git")?
+    b.open("${w.origin}/issues?host=git.cafe")?
+    b.patience_ms = 40_000
+    b.wait_for("the first part of the list", "$ISSUE_ROWS.length >= 50")?
+    b.patience_ms = 15_000
+    b.fill("issues.search", "203")?
+    b.click_for("issues.find", .Page("q=203"))?
+    b.click_for("issues.state.closed", .Page("state=closed"))?
+    issue_rows_are(mut b, "the one with this number", "Agent Client Protocol Support")?
+    b.pick("issues.open", "Agent Client Protocol Support", .Page("/issues/git.cafe/theo/t3code/203"))?
+    for text in ["ACP support would let you", "enhancement", "Completed", "Issues of GitCafe can only be read here."] { b.see(text, "#issue")? }
+    b.wait_for("its comments", "document.querySelectorAll('.iss-note').length >= 2")?
+    b.wait_for("nothing here changes it", "['issue.edit', 'issue.labels', 'issue.people', 'issue.state', 'issue.text', 'issue.sign', 'issue.add-sign'].every(c => !document.querySelector('[data-c=\"' + c + '\"]'))")?
+    b.open("${w.origin}/issues/new")?
+    b.wait_for("a new issue cannot go there", "(e => e && ![...e.options].some(o => o.text.includes('t3code')))(document.querySelector('[data-c=\"issue-new.place\"]'))")?
+    b.proves("t3.issue-trackers.gitcafe-issues")
+
+    b.step("Write to issues of GitHub, GitLab, Azure DevOps and TanStack Source")?
     fail Fault.Missing("There are no accounts and repositories for tests at these forges")
 }
 
