@@ -38,6 +38,10 @@ pub fn acts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let ranking = try acts_ranking(mut b, w)
     b.end_feature(move ranking)
 
+    b.feature("Choices of the composer by key")
+    let choices = try acts_choices(mut b, w, project)
+    b.end_feature(move choices)
+
     b.feature("Threads by key")
     let keys = try acts_keys(mut b, w)
     b.end_feature(move keys)
@@ -86,6 +90,43 @@ priv fn acts_ranking(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.threads.palette.ranking")
 }
 
+priv fn acts_choices(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {
+    b.step("Every choice of the composer has its keys")?
+    let focus = "document.activeElement.dataset.c"
+    b.open("${w.origin}/p/$project")?
+    // The first thread makes a worktree that the next one can take.
+    b.fill("composer.text", "Count the lamps")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let first = b.words_of("location.pathname.split('/').at(-1)")?
+    b.click_for("thread.stop", .Sends("/stop"))?
+    b.open("${w.origin}/p/$project")?
+    for go in [("Control+Shift+m", "composer.model"), ("Control+Shift+e", "composer.effort"), ("Control+Shift+a", "composer.mode"), ("Control+Shift+x", "composer.workspace-mode"), ("Control+Shift+g", "composer.base-branch")] {
+        b.press(go.0)?
+        b.wait_for("${go.0} goes to ${go.1}", "$focus === '${go.1}'")?
+        // Its list is open. Escape closes it and leaves the choice.
+        b.press("Escape")?
+    }
+    b.press("Control+Shift+l")?
+    b.wait_for("the worktree of the last thread is chosen", "document.querySelector('[data-c=\"composer.existing-worktree\"]').value === '$first'")?
+    let effort = "document.querySelector('#composer [name=effort]')"
+    b.choose("composer.model", "claude/haiku")?
+    b.wait_for("the message has the focus", "(e => (e.focus(), true))(document.querySelector('#composer [name=text]'))")?
+    b.wait_for("remember the effort", "(window.was = $effort.selectedIndex) >= 0")?
+    b.press("Control+Shift+.")?
+    b.wait_for("one step more", "$effort.selectedIndex === window.was + 1")?
+    b.press("Control+Shift+,")?
+    b.wait_for("and one less", "$effort.selectedIndex === window.was")?
+    b.open(w.origin)?
+    b.press("Control+Shift+h")?
+    b.wait_for("the server", "$focus === 'composer.host'")?
+    b.press("Escape")?
+    // Without a microphone it ends at once, so either sign that it began is enough.
+    b.wait_for("watch for the start of dictation", "(new MutationObserver(l => { if (l.some(m => m.target.classList?.contains('active')) || document.querySelector('#toasts').textContent.includes('Dictation stopped')) window.dictated = true }).observe(document.body, { subtree: true, childList: true, attributeFilter: ['class'] }), true)")?
+    b.press("Control+Shift+d")?
+    b.wait_for("dictation began", "window.dictated === true")?
+    b.proves("t3.keys.composer-pickers")
+}
+
 priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Copy the link of a thread or of its pull request, and the number")?
     b.open("${w.origin}/t/th_act_01")?
@@ -112,13 +153,20 @@ priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("unread", "document.querySelector('#side-th_act_03 .dot').title === 'New answer'")?
     b.press("Alt+u")?
     b.wait_for("read", "document.querySelector('#side-th_act_03 .dot').title !== 'New answer'")?
-    b.wait_for("a window is asked for", "(window.open = (url, name, how) => { window.opened = url + ' ' + how; return null }, true)")?
+    // The window really opens. This only writes down its address on the way.
+    b.wait_for("write down new windows", "(open => (window.open = (...how) => (window.opened = how[0] + ' ' + how[2], open.apply(window, how)), true))(window.open)")?
     b.press("Alt+o")?
     b.wait_for("the thread in a window of its own", "window.opened.startsWith('/t/th_act_03 popup')")?
     b.press("Alt+t")?
     b.wait_for("Noe was asked for a title", "document.querySelector('#toasts').childElementCount > 0")?
     b.press("Control+Shift+s")?
     b.wait_for("settled", "document.querySelector('#side-th_act_03')?.dataset.part !== 'active'")?
+
+    b.step("Open the folder in the editor")?
+    b.open("${w.origin}/t/th_act_shell")?
+    b.press("Control+o")?
+    b.wait_for("the address for the favorite editor went out", "/^\\w+:\\/\\//.test(window.noePhone.lastExternal ?? '')")?
+    b.proves("t3.keys.editor")
 
     b.step("Undo the last actions on threads, several of a kind too, and only for a moment")?
     b.open("${w.origin}/t/th_act_04")?

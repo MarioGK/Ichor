@@ -32,6 +32,10 @@ priv fn with_other(mut b: Browser, mut w: World, mut other: World) needs { Drive
     let agents = try noes_agents(mut b, w, other)
     b.end_feature(move agents)
 
+    b.feature("Pull requests with the sign-in of another Noe")
+    let pulls = try noes_pulls(mut b, w, other)
+    b.end_feature(move pulls)
+
     b.feature("The end of a link")
     let over = try noes_over(mut b, w, other)
     b.end_feature(move over)
@@ -223,6 +227,84 @@ priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fail
 priv fn noes_ask_there(mut b: Browser, other: World, model: str) needs { Drive } fails { Fault } {
     noes_ask(mut b, other, model, "Reply only with the word anchor.")?
     b.see("anchor", "#turns .it .md")?
+}
+
+priv fn noes_pulls(mut b: Browser, w: World, other: World) needs { Drive } fails { Fault } {
+    b.step("A forge that only the other Noe is signed in to")?
+    let was = b.patience_ms
+    let s = ForgeServer.start(w.folder, "forgejo")?
+    let home = s.folder.clone()
+    let done = try noes_forge(mut b, w, other, s)
+    s.stop()
+    std.sys.Fs.remove_tree(home) catch { e => fail Fault.Wrong("the forge left its folder: $e") }
+    b.patience_ms = was
+    done?
+}
+
+priv fn noes_forge(mut b: Browser, w: World, other: World, s: ForgeServer) needs { Drive } fails { Fault } {
+    let why = forge_ready(s.folder, s.port)
+    if !why.is_empty() { fail Fault.Wrong(why) }
+    b.patience_ms = 60_000
+    b.cookie(other.origin, "noe_session", other.cookie)?
+    b.open("${other.origin}/settings/secrets")?
+    for (name, value) in [("FORGEJO_HOST", s.web.clone()), ("FORGEJO_TOKEN", s.token("bob")?)] {
+        b.click_for("secrets.add", .Text("What it is for"))?
+        b.fill("secrets.name", name)?
+        b.fill("secrets.value", value)?
+        b.click_for("secrets.save", .Text(name.clone()))?
+    }
+    let line = noes_code(mut b, other, "full")?
+    b.open("${w.origin}/settings/links")?
+    b.fill("links.list", line)?
+    b.click_for("links.add", .Text("· Full ·"))?
+    // The repository is private, and this Noe has no sign-in for its forge.
+    b.wait_for("a thread to link it to", "fetch('/t', { method: 'POST', body: new URLSearchParams({ text: 'Store the wine' }) }).then(r => r.text()).then(() => true)")?
+    b.open(w.origin)?
+    b.pick("side.thread", "Store the wine", .Page("/t/th_"))?
+    let thread = b.where()?
+    take_action(mut b, "Link a pull request")?
+    b.fill("palette.search", "${s.web}/bob/cellar/pulls/1")?
+    b.press("Enter")?
+    b.wait_for("nobody here knows this forge", "!document.querySelector('#thread-state').dataset.pull")?
+
+    b.step("The other Noe lets this one read: its pull request is here, and nothing can be written")?
+    noes_pulls_choice(mut b, w, other, "read")?
+    b.open(thread)?
+    take_action(mut b, "Link a pull request")?
+    b.fill("palette.search", "${s.web}/bob/cellar/pulls/1")?
+    b.press("Enter")?
+    b.wait_for("it is linked", "document.querySelector('#thread-state').dataset.pull.startsWith('#1 ')")?
+    b.open("${thread}?panel=linked-items")?
+    b.see("Store the wine", "#panel")?
+    let model = w.model(.Claude)?
+    noes_review(mut b, w, model, s, "Corked47")?
+    b.see("only read pull requests", "#turns")?
+
+    b.step("With Read and act it can answer too, and Off takes everything back")?
+    noes_pulls_choice(mut b, w, other, "act")?
+    noes_review(mut b, w, model, s, "Bottled47")?
+    s.wait_for("bob", "/repos/bob/cellar/pulls/1/reviews", "Bottled47")?
+    if s.says("bob", "/repos/bob/cellar/pulls/1/reviews")?.contains("Corked47") { fail Fault.Wrong("a link that may only read has written") }
+    noes_pulls_choice(mut b, w, other, "off")?
+    noes_ask(mut b, w, model, "Use the Noe tool pull_request_read (find it with t3_tool_search and run it with tool_call when needed) for ${s.web}/bob/cellar/pulls/1. Tell me the exact words of the answer.")?
+    b.wait_for("the forge is out of reach again", "/does not know what|does not let|may not use/.test(document.querySelector('#turns').innerText)")?
+    b.proves("t3.links.pull-request-routing")
+}
+
+/// Chooses on the other Noe what the newest link may do with pull requests, and lets this one hear of it.
+priv fn noes_pulls_choice(mut b: Browser, w: World, other: World, what: str) needs { Drive } fails { Fault } {
+    b.cookie(other.origin, "noe_session", other.cookie)?
+    b.open("${other.origin}/settings/links")?
+    b.wait_for("every link gets the choice $what", "(async () => { for (const m of [...document.querySelectorAll('[data-c=\"links.pulls\"]')]) { const to = m.form.getAttribute('data-on:change').match(/@post\\('([^']+)/)[1]; await (await fetch(to, { method: 'POST', body: new URLSearchParams({ pulls: '$what' }) })).text() } return true })()")?
+    b.wait_for("the page shows it", "[...document.querySelectorAll('[data-c=\"links.pulls\"]')].every(m => m.value === '$what')")?
+    b.open("${w.origin}/settings/links")?
+    b.click_for("links.renew", .Text("Asking Pier."))?
+    b.wait_for("the answer is there", "new Promise(go => setTimeout(() => go(true), 1500))")?
+}
+
+priv fn noes_review(mut b: Browser, w: World, model: str, s: ForgeServer, word: str) needs { Drive } fails { Fault } {
+    noes_ask(mut b, w, model, "This is an isolated local test repository. Use the Noe tool pull_request_review (find it with t3_tool_search and run it with tool_call when needed) for ${s.web}/bob/cellar/pulls/1 with the verdict comment and the body $word. Then tell me the exact words of the answer.")?
+    b.wait_for("the turn is over", "document.querySelectorAll('#turns .it .md').length > 0 && !document.querySelector('[data-c=\"thread.stop\"]')")?
 }
 
 priv fn noes_over(mut b: Browser, w: World, other: World) needs { Drive } fails { Fault } {

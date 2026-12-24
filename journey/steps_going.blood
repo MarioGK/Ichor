@@ -322,7 +322,8 @@ priv fn going_palette(mut b: Browser, w: World, project: str) needs { Drive } fa
     b.proves("t3.threads.palette.open")
     b.fill("palette.search", "talk 9")?
     b.wait_for("the thread is found", "document.querySelector('#matches .item').textContent.includes('Talk 9')")?
-    b.wait_for("a new tab is asked for", "(window.open = (url, ...more) => { window.opened = url; return null }, true)")?
+    // The window really opens. This only writes down its address on the way.
+    b.wait_for("write down new windows", "(open => (window.open = (...how) => (window.opened = how[0], open.apply(window, how)), true))(window.open)")?
     b.press("Control+Enter")?
     b.wait_for("the result opens in another tab and the page stays", "window.opened === '/t/th_talk_09' && location.pathname !== '/t/th_talk_09'")?
     b.proves("old.nav.palette-new-tab")
