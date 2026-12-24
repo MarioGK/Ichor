@@ -711,7 +711,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /p/*/models", "threads.read")
         rule("POST /p", "settings.write", "Added a project")
         rule("POST /p/*", "settings.write", "Changed a project")
-        rule("POST /p/*/instructions|archive|grouping|attach|publish|model|provider|account|about|pin|unarchive|init|folder|add-folder", "settings.write", "Changed a project")
+        rule("POST /p/*/instructions|archive|grouping|attach|publish|worktrees|provider|account|about|unarchive|init|folder|add-folder", "settings.write", "Changed a project")
         rule("POST /p/*/detach|drop-folder|scripts/*", "settings.write", "Changed a project")
         rule("POST /p/*/clone/cancel|retry|remove", "settings.write", "Changed a project clone")
         rule("POST /p/*/icon/auto|emoji|file|letters|lucide|upload", "settings.write", "Changed a project icon")

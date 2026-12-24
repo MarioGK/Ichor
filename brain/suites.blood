@@ -41,28 +41,29 @@ pub fn World.suite_choices(w: World, id: str) -> Vec<str> {
 
 // --- Before the first message ---
 
-/// Where a new thread of a folder works, which branch it starts from, and which repositories it gets.
+/// A folder can choose the repositories and base branch for future worktrees.
 pub fn World.new_suite(w: World, p: Project) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "new-suite"), ("class", "line new-suite")])
-    w.compose_suite(mut h, p)
+    if !p.archived && !p.folder.is_empty() && !w.suite_choices(p.id).is_empty() {
+        kit.form_open(mut h, "worktrees", "/p/${p.id}/worktrees")
+        w.compose_suite(mut h, p)
+        kit.form_end(mut h, "worktrees", "Save for new worktrees")
+    }
     kit.end(mut h)
     h.finish()
 }
 
 priv fn World.compose_suite(w: World, mut h: http.HtmlBuf, p: Project) {
-    let usual = w.setting_of(p.id, "project.place")
-    let f = w.facts_of(p.id)
     let choices = w.suite_choices(p.id)
-    if !f.repo && choices.is_empty() { return }
-    select(mut h, "composer.place", "place", "Folder", [("tree", "New worktree"), ("here", "Project folder")], usual)
-    kit.open(mut h, "input", [("name", "base"), ("data-c", "composer.branch"), ("aria-label", "Start from branch"), ("title", "Start from branch"), ("autocomplete", "off"), ("spellcheck", "false"), ("class", "quiet base-branch"), ("placeholder", if p.base.is_empty() { "from the main branch" } else { "from ${p.base}" })])
-    if choices.is_empty() { return }
-    let all = choices.len() <= wire.SUITE_USUAL
-    kit.button(mut h, "composer.repositories", if all { "All ${choices.len()} repositories" } else { "No other repository" }, "fork", .Ghost, .Show("composer-repos"))
-    kit.dialog(mut h, "composer-repos", "Repositories of the thread")
-    kit.say(mut h, "muted small", "A new worktree has these on the branch of the thread. Others can be added later.")
-    hidden(mut h, "repos", "chosen")
+    let own = Whose.Project(p.id.clone())
+    let saved = w.pref(own, "suite.repos")
+    let selected = if saved.is_empty() && choices.len() <= wire.SUITE_USUAL { choices.clone() } else { std.json.decode<Vec<str>>(saved) ?? [] }
+    let count = choices.filter { c => selected.contains(c) }.len()
+    kit.open(mut h, "input", [("name", "base"), ("data-c", "composer.branch"), ("aria-label", "Start from branch"), ("title", "Start from branch"), ("autocomplete", "off"), ("spellcheck", "false"), ("class", "quiet base-branch"), ("value", w.pref(own, "suite.base")), ("placeholder", if p.base.is_empty() { "from the main branch" } else { "from ${p.base}" })])
+    kit.button(mut h, "composer.repositories", if count == choices.len() { "All $count repositories" } else if count == 0 { "No other repository" } else { "$count of ${choices.len()} repositories" }, "fork", .Ghost, .Show("composer-repos"))
+    kit.dialog(mut h, "composer-repos", "Repositories for new worktrees")
+    kit.say(mut h, "muted small", "Each new worktree includes the selected repositories. You can add others later in Changes.")
     kit.open(mut h, "input", [("type", "search"), ("data-c", "composer.find-repository"), ("placeholder", "Find a repository"), ("aria-label", "Find a repository"), ("autocomplete", "off"), ("data-on:input", "noe.findRepos(el)")])
     kit.div(mut h, "line")
     kit.button(mut h, "composer.all-repositories", "All", "", .Plain, .Here("noe.markRepos(el, true)"))
@@ -72,13 +73,31 @@ priv fn World.compose_suite(w: World, mut h: http.HtmlBuf, p: Project) {
     for c in choices {
         kit.open(mut h, "label", [("class", "check")])
         let a: Vec<(str, str)> = [("type", "checkbox"), ("name", "repo"), ("value", c.clone()), ("data-c", "composer.repository")]
-        if all { a.push(("checked", "")) }
+        if selected.contains(c) { a.push(("checked", "")) }
         kit.open(mut h, "input", a)
         kit.elem(mut h, "span", [], c)
         kit.close(mut h, "label")
     }
     kit.end(mut h)
     kit.end(mut h)
+}
+
+pub fn World.save_worktrees(mut w: World, p: Project, q: Req) -> Reply needs { Change } {
+    if p.archived || p.folder.is_empty() { return .Missing }
+    let base = q.field("base").trim()
+    if !base.is_empty() && !is_branch_name(base) { return .Wrong { form: "worktrees", message: "Enter a valid Git branch name." } }
+    let known = w.suite_choices(p.id)
+    let chosen: Vec<str> = []
+    for f in q.sent {
+        if f.0 != "repo" { continue }
+        if !known.contains(f.1) { return .Wrong { form: "worktrees", message: "The repositories changed. Reload and choose again." } }
+        if !chosen.contains(f.1) { chosen.push(f.1.clone()) }
+    }
+    let usual = if known.len() <= wire.SUITE_USUAL { known.len() } else { 0 }
+    let own = Whose.Project(p.id.clone())
+    w.set_pref(own, "suite.repos", if chosen.len() == usual { "" } else { std.json.encode(chosen) })
+    w.set_pref(own, "suite.base", base)
+    .Say("Saved for new worktrees.")
 }
 
 /// What the person chose for a new thread, before its first message. Returns why that is not possible.

@@ -72,9 +72,10 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The worker and a bot can both read the primary checkout and its companion")?
     b.open("${w.origin}/p")?
     b.pick("project.open", "Dock Yard", .Page("/p/pr_dock-yard-"))?
-    let model = px_offered(mut b, w)?
+    let model = px_live_model(w)?
     let read = "Call Noe's project_read tool for Dock Yard."
-    px_say(mut b, model, "$read Write the contents of engine/loose.txt followed by web/README.md into seen.txt in the project root. Do not change the repositories. Reply only DECKREADY.", "DECKREADY")?
+    let _ = b.start_thread(w, "Dock Yard", "$read Write the contents of engine/loose.txt followed by web/README.md into seen.txt in the project root. Do not change the repositories. Reply only DECKREADY.", model)?
+    px_reply(mut b, "DECKREADY")?
     open_work(mut b)?
     let _ = px_sh(w, "cat '$root/engine/loose.txt' '$root/web/README.md' | cmp - '$root/seen.txt'")?
     let both = "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('engine (primary)') && e.textContent.includes('web') && e.textContent.includes('file://$code/boat') && e.textContent.includes('$code/engine'))"

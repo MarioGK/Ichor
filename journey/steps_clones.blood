@@ -198,7 +198,7 @@ priv fn px_stalls(mut b: Browser, w: World, port: u16) needs { Drive } fails { F
     b.click_for("clone.remove", .Page("/p"))?
     px_host(w, "STOP")?
     px_clone(mut b, w, address, "${w.folder}/code/later")?
-    b.fill("composer.text", "Check the crane")?
+    let project = b.where()?
     let usual = b.patience_ms
     b.patience_ms = 40_000
     b.see("Stalled: Connecting", ".clone-card")?
@@ -210,7 +210,7 @@ priv fn px_stalls(mut b: Browser, w: World, port: u16) needs { Drive } fails { F
     b.click_for("clone.retry", .Gone("The clone was cancelled"))?
     b.patience_ms = 60_000
     b.see("Cloned into", ".clone-done")?
-    if b.value("composer.text")? != "Check the crane" { fail Fault.Wrong("The first message was lost during cloning") }
+    if b.where()? != project { fail Fault.Wrong("Retrying the clone changed its project") }
     b.patience_ms = usual
     let _ = px_sh(w, "test -f code/later/apps/crane/main.txt")?
 }

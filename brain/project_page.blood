@@ -30,6 +30,7 @@ pub fn World.project_settings(w: World, q: Req) -> Option<Page> needs { std.sys.
     }
     w.icon_card(mut h, p)
     h.safe(w.draw_project(p.id))
+    h.safe(w.new_suite(p))
     kit.card(mut h, "What counts for new work", "Without a choice of its own the project takes what counts for everything.")
     w.layered_rows(mut h, p.workspace, .OneProject(p.id.clone()))
     kit.end(mut h)
@@ -52,7 +53,7 @@ pub fn World.project_settings(w: World, q: Req) -> Option<Page> needs { std.sys.
     kit.end(mut h)
     kit.end(mut h)
     h.raw("</div></div>")
-    .Some(Page { title: "${p.name}, settings", on: ["project:${p.id}", "project-heading-icon:${p.id}"], main: h.finish() })
+    .Some(Page { title: "${p.name}, settings", on: ["project:${p.id}", "project-heading-icon:${p.id}", "new-suite:${p.id}"], main: h.finish() })
 }
 
 @derive(kit.Form)
@@ -184,6 +185,7 @@ pub fn World.project_more(mut w: World, q: Req) -> Option<Reply> needs { Change 
     let own: Whose = .Project(id.clone())
     .Some(match q.at(2) {
         "facts" => { w.renew_facts(p, false); .Done }
+        "worktrees" => w.save_worktrees(p, q)
         "grouping" => { w.ops_group_choice(own, q); w.touch("side"); .Go(to) }
         "icon" => w.icon_act(q, p)
         "publishing" => w.publishing_act(p, q)

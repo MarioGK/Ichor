@@ -107,7 +107,8 @@ pub fn px_checks(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("project.name", "Check results")?
     b.fill("project.url", "https://github.com/$repo.git")?
     b.click_for("project.save", .Page("/p/pr_"))?
-    px_say(mut b, model, "Write 'local' into check-local.txt. Call Noe's repo_status tool for revision $failed with wait false. Do not run Git. Reply only CHECKREAD.", "CHECKREAD")?
+    let _ = b.start_thread(w, "Check results", "Write 'local' into check-local.txt. Call Noe's repo_status tool for revision $failed with wait false. Do not run Git. Reply only CHECKREAD.", model)?
+    px_reply(mut b, "CHECKREAD")?
     open_work(mut b)?
     b.wait_for("local edits, a compiler error and a failed test in the result", "[...document.querySelectorAll('#turns details')].some(e=>{const t=e.textContent;return t.includes('Commit $failed') && t.includes('check-local.txt') && t.includes(': failure') && /:\\d+ [^\\n]*(compiler|error [A-Z]+\\d+)/i.test(t) && /:\\d+ [^\\n]*test[^\\n]*fail/i.test(t)})")?
     px_say(mut b, model, "Call Noe's repo_status tool for revision $deployed with wait true. Do not run Git. Reply only DEPLOYREAD.", "DEPLOYREAD")?
@@ -129,10 +130,9 @@ pub fn px_publish(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.click_for("project.settings", .Page("/settings"))?
     b.look("project-publishing")?
     b.click_and_answer("publishing.project", true, .Text("Disable for this project"), "")?
-    b.open(project)?
-    px_say(mut b, model, "Write a file unpublished.txt containing only the word first. Do not run git. Reply only FIRSTDONE.", "FIRSTDONE")?
+    let id = b.start_thread(w, "Publishing", "Write a file unpublished.txt containing only the word first. Do not run git. Reply only FIRSTDONE.", model)?
+    px_reply(mut b, "FIRSTDONE")?
     let thread = b.where()?
-    let id = thread.split("/t/")[1].split("?")[0].clone()
     let tree = px_sh(w, "find workers -path '*/$id/unpublished.txt' -printf '%h' | head -1")?
     if tree.is_empty() { fail Fault.Wrong("The worker did not write the first file") }
     let _ = px_sh(w, "! git -C code/publish.git cat-file -e main:unpublished.txt 2>/dev/null")?
@@ -229,8 +229,11 @@ pub fn px_say(mut b: Browser, model: str, message: str, reply: str) needs { Driv
     tools_model(mut b, model)?
     if b.value("composer.model")? != model { fail Fault.Missing("The approved model is not selected.") }
     b.fill("composer.text", message)?
-    if b.where()?.contains("/t/th_") { b.click_for("composer.send", .Sends("/say"))? }
-    else { b.click_for("composer.send", .Page("/t/th_"))? }
+    b.click_for("composer.send", .Sends("/say"))?
+    px_reply(mut b, reply)?
+}
+
+pub fn px_reply(mut b: Browser, reply: str) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
     b.patience_ms = 120_000
     defer { b.patience_ms = usual }
@@ -241,10 +244,8 @@ pub fn px_say(mut b: Browser, model: str, message: str, reply: str) needs { Driv
 pub fn px_personal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Start in an empty scratch folder and keep it as a project")?
     let model = px_live_model(w)?
-    b.open("${w.origin}/")?
-    if !b.value("composer.project")?.is_empty() { b.choose("composer.project", "No project")? }
-    px_say(mut b, model, "Write the single word 'seashell' into shell.txt in the current folder, then answer only SHELLDONE.", "SHELLDONE")?
-    let thread = b.where()?.split("/t/")[1].split("?")[0].clone()
+    let thread = b.start_thread(w, "-", "Write the single word 'seashell' into shell.txt in the current folder, then answer only SHELLDONE.", model)?
+    px_reply(mut b, "SHELLDONE")?
     let folder = px_sh(w, "find workers -type f -path '*/$thread/shell.txt' -printf '%h' | head -1")?
     if folder.is_empty() { fail Fault.Wrong("No file was made in the scratch folder") }
     let _ = px_sh(w, "grep -qx seashell $folder/shell.txt; test ! -e $folder/.git")?
@@ -269,8 +270,9 @@ pub fn px_personal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("seashell", "#head .title")?
     b.click_for("thread.menu", .Text("Turn into project"))?
     b.click_for("thread.to-project", .Sends("/project"))?
-    b.wait_for("the project in the menu", "[...document.querySelectorAll('[data-c=\"side.project\"]')].some(e=>e.textContent.includes('seashell'))")?
-    b.pick("side.project", "seashell", .Page("/p/pr_"))?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "seashell", .Page("/p/pr_"))?
+    let project = b.where()?
     b.click_for("project.settings", .Page("/settings"))?
     b.see(folder, ".path")?
     let _ = px_sh(w, "grep -qx seashell $folder/shell.txt")?
@@ -285,21 +287,19 @@ pub fn px_personal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     px_say(mut b, model, "Read shell.txt in the current folder. Reply with its exact content in uppercase.", "PEBBLE")?
     b.proves("t3.projects.change-folder")
     b.step("Archiving hides the project in pickers and retains its thread, files and settings")?
-    b.pick("side.project", "seashell", .Page("/p/pr_"))?
-    let project = b.where()?
+    b.open(project)?
     b.click_for("project.settings", .Page("/settings"))?
     px_set(mut b, "project.fetch", "Never", "off")?
     b.click_and_answer("about.archive", true, .Page("/p"))?
     b.gone("seashell", "project.open")?
-    b.gone("seashell", "side.project")?
-    for (page, picker) in [("/", "composer.project"), ("/t", "threads.project"), ("/search", "search.project")] {
+    for (page, picker) in [("/t", "threads.project"), ("/search", "search.project")] {
         b.open("${w.origin}$page")?
         b.wait_for("seashell is absent from $picker", "document.querySelector('[data-c=\"$picker\"]') && ![...document.querySelectorAll('[data-c=\"$picker\"] option')].some(o=>o.textContent.includes('seashell'))")?
     }
     b.open("$project/settings")?
     if b.value("setting.project-fetch")? != "off" { fail Fault.Wrong("The archived project lost its fetch setting") }
     b.click_for("about.unarchive", .Page("/p/pr_"))?
-    b.see("seashell", "side.project")?
+    b.see("seashell", ".bar")?
     b.open("${w.origin}/t/$thread")?
     b.see("PEBBLE", "#turns .it .md")?
     let _ = px_sh(w, "grep -qx pebble code/new-shell/shell.txt")?
@@ -311,8 +311,8 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     let model = px_live_model(w)?
     let to = "${w.folder}/code/by-model"
     let only = "Use Noe tools. If needed find each with t3_tool_search and invoke it using tool_call with name and arguments as JSON text. Do not use shell commands or any other tools."
-    b.open("${w.origin}/")?
-    if !b.value("composer.project")?.is_empty() { b.choose("composer.project", "No project")? }
+    let _ = b.start_thread(w, "-", "Reply only PADDLESTART. Do not use tools.", model)?
+    px_reply(mut b, "PADDLESTART")?
     px_say(mut b, model, "$only Call project_clone for repository file://${w.folder}/code/boat and destination $to. Then project_create with folder $to and title Paddle. Reply only CLONEDPADDLE.", "CLONEDPADDLE")?
     let _ = px_sh(w, "test -f code/by-model/README.md; test \"$$(git -C code/by-model remote get-url origin)\" = 'file://${w.folder}/code/boat'")?
     b.see("Paddle", "side.project")?
@@ -354,7 +354,8 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     let folder = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
     let _ = px_sh(w, "test -d '$folder/.git'; git -C '$folder' show HEAD:README.md | grep -q Starboard")?
     b.click_for("about.unarchive", .Page("/p/pr_"))?
-    px_say(mut b, model, "Do not use tools. Reply only BOARDREADY.", "BOARDREADY")?
+    let _ = b.start_thread(w, "Starboard", "Do not use tools. Reply only BOARDREADY.", model)?
+    px_reply(mut b, "BOARDREADY")?
     b.open(original)?
     px_say(mut b, model, "$only Call project_delete for Starboard without force. Stop after the refusal. Reply only BOARDKEPT.", "BOARDKEPT")?
     open_work(mut b)?
@@ -374,14 +375,15 @@ pub fn px_access(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     px_browse(mut b, w, "${w.folder}/code/access")?
     b.click_for("folder.save", .Page("/p/pr_"))?
     let project = b.where()?
-    let model = px_offered(mut b, w)?
+    let model = px_live_model(w)?
     let ask = "Use Noe tools to check access, including t3_tool_search if needed. If available, call browser_open with about:blank. Never use the shell. Reply only BROWSEROPENED if you could call browser_open, or NOBROWSER if that tool is not available."
-    px_say(mut b, model, ask, "NOBROWSER")?
+    let _ = b.start_thread(w, "access", ask, model)?
+    px_reply(mut b, "NOBROWSER")?
     b.step("Allow it again for the next session of one project")?
     b.open("$project/settings")?
     px_set(mut b, "access.browser", "Yes", "on")?
-    b.open(project)?
-    px_say(mut b, model, ask, "BROWSEROPENED")?
+    let _ = b.start_thread(w, "access", ask, model)?
+    px_reply(mut b, "BROWSEROPENED")?
     open_work(mut b)?
     b.wait_for("the browser call", "[...document.querySelectorAll('#turns .step')].some(e=>e.textContent.toLowerCase().replaceAll('_',' ').includes('browser open'))")?
     b.open("${w.origin}/settings/projects")?

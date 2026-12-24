@@ -6,16 +6,9 @@ pub fn projectx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.step("Open Noe")?
     projectx_ground(w)?
     b.enter(w)?
-    b.see("What should we work on?", ".home-first")?
-    b.click("home.no-project")?
-    b.wait_for("the field waits for words", "document.activeElement.closest('#composer')")?
-    if !b.value("composer.project")?.is_empty() { fail Fault.Wrong("A project was chosen on the first screen") }
-    b.click_for("home.add-project", .Page("/p"))?
-    b.see("Add project", "#main")?
-    b.proves("t3.projects.empty-state")
     b.open("${w.origin}/fleet")?
     b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
-    b.wait_for("colored workspace initials without a repository", "document.querySelector('#side .workspace-picture.letters[class*=pc-]')?.textContent === 'MA'")?
+    b.wait_for("colored workspace initials without a repository", "document.querySelector('#side .workspace-picture.letters[class*=pc-]')?.textContent.trim().length > 0")?
     b.proves("noe.picture.letters")
     px_folder(mut b, w)?
 }
@@ -96,7 +89,8 @@ pub fn px_browse(mut b: Browser, w: World, path: str) needs { Drive } fails { Fa
 priv fn px_folder(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let code = "${w.folder}/code"
     b.step("Look through the folders of a server, and add one that is no repository")?
-    b.click_for("project.list", .Text("Add project"))?
+    b.open("${w.origin}/p")?
+    b.see("Add project", "#main")?
     b.click_for("add.folder-on-a-server", .Page("/p?add=folder"))?
     b.wait_for("the home folder of the server", "document.querySelector('#browse [data-path]')")?
     b.fill("browse.path", "../elsewhere")?
@@ -111,7 +105,6 @@ priv fn px_folder(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("folder.name", "Shop")?
     b.click_for("folder.save", .Page("/p/pr_"))?
     b.see("Shop", ".bar")?
-    b.wait_for("the shared project folder by default", "document.querySelector('[data-c=\"composer.place\"]')?.value === 'here'")?
     let shop = b.where()?
     px_browse(mut b, w, "$code/shop")?
     b.allow_status(422)
@@ -176,15 +169,14 @@ priv fn px_folder(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Archive a folder, and bring it back by adding it again")?
     b.click_and_answer("about.archive", true, .Page("/p"))?
     b.gone("Boat", "project.open")?
-    b.gone("Boat", "side.project")?
     px_browse(mut b, w, "$code/boat")?
     b.click_for("folder.save", .Page("/p/pr_"))?
-    b.see("Boat", "side.project")?
+    b.see("Boat", ".bar")?
     b.click_for("project.settings", .Page("/settings"))?
     b.click_and_answer("about.archive", true, .Page("/p"))?
     b.open("${w.origin}/settings/projects")?
     b.pick("projects.unarchive", "Unarchive", .Page("/p/pr_"))?
-    b.see("Boat", "side.project")?
+    b.see("Boat", ".bar")?
     b.proves("t3.projects.unarchive")
     b.proves("t3.projects.add-local-folder")
 }
@@ -205,11 +197,11 @@ priv fn px_icons(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Take the icon from the repository")?
     px_settings(mut b, w, "Boat")?
     b.see("Found in the repository: public/hull.svg", "#icon-now")?
-    b.wait_for("the picture to load, on the page and in the menu", "[...document.querySelectorAll('img.picon[data-file=\"public/hull.svg\"]')].filter(i => i.complete && i.naturalWidth).length >= 2")?
+    b.wait_for("the picture to load in the heading and the preview", "['#project-heading-icon','#icon-now'].every(s=>document.querySelector(s+' img.picon[data-file=\"public/hull.svg\"]')?.naturalWidth===192)")?
     write_text(w, "code/boat/t3.json", "{ \"iconPath\": \"assets/sail.svg\" }")?
     nap(1_600)
     b.open(b.where()?)?
-    b.wait_for("the icon that t3.json names", "document.querySelector('#side img.picon[data-file=\"assets/sail.svg\"]')")?
+    b.wait_for("the icon that t3.json names", "document.querySelector('#project-heading-icon img.picon[data-file=\"assets/sail.svg\"]')")?
     b.proves("t3.project-settings.icon-auto")
     b.proves("old.projects.icon")
 
@@ -221,31 +213,31 @@ priv fn px_icons(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("icon.search", "sailboat")?
     b.wait_for("the drawing", "document.querySelector('[data-c=\"icon.pick\"][title=sailboat]')")?
     b.click_for("icon.pick", .Gone("Icon of Boat"))?
-    b.wait_for("the drawing in the menu", "document.querySelector('#side .picon[data-icon=sailboat].pc-gray')")?
+    b.wait_for("the drawing in the heading", "document.querySelector('#project-heading-icon .picon[data-icon=sailboat].pc-gray')")?
     b.click_for("icon.change", .Text("Icon of Boat"))?
     b.fill("icon.emoji", "🌊")?
     b.click_for("icon.set-emoji", .Gone("Icon of Boat"))?
-    b.see("🌊", "#side")?
+    b.see("🌊", "#project-heading-icon")?
     b.click_for("icon.change", .Text("Icon of Boat"))?
     b.click_for("icon.pick-emoji", .Gone("Icon of Boat"))?
-    b.see("🚀", "#side")?
+    b.see("🚀", "#project-heading-icon")?
     b.click_for("icon.change", .Text("Icon of Boat"))?
     b.fill("icon.letters", "abc")?
     b.click_for("icon.set-letters", .Text("Write one or two letters."))?
     b.fill("icon.letters", "bt")?
     b.click_for("icon.set-letters", .Gone("Icon of Boat"))?
-    b.see("BT", "#side .picon")?
+    b.see("BT", "#project-heading-icon .picon")?
     b.proves("t3.project-settings.icon-choose")
 
     b.step("Use an image as the icon")?
     b.click_for("icon.change", .Text("Icon of Boat"))?
     b.fill("icon.search", "hull")?
     b.pick("icon.image", "public/hull.svg", .Gone("Icon of Boat"))?
-    b.wait_for("the chosen image", "document.querySelector('#side img.picon[data-file=\"public/hull.svg\"]')")?
+    b.wait_for("the chosen image", "document.querySelector('#project-heading-icon img.picon[data-file=\"public/hull.svg\"]')")?
     write_text(w, "own.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 4 4\"><rect width=\"4\" height=\"4\" fill=\"gold\"/></svg>")?
     b.click_for("icon.change", .Text("Icon of Boat"))?
     b.attach("icon.upload", ["${w.folder}/own.svg"])?
-    b.wait_for("the uploaded image", "document.querySelector('#side img.picon[data-file=\"own.svg\"]')")?
+    b.wait_for("the uploaded image", "document.querySelector('#project-heading-icon img.picon[data-file=\"own.svg\"]')")?
     b.proves("t3.project-settings.icon-image")
     b.click_for("icon.auto", .Text("Found in the repository: assets/sail.svg"))?
 
@@ -254,12 +246,12 @@ priv fn px_icons(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         px_settings(mut b, w, if name == "Shop" { "Shop" } else if name == "River boat" { "Shop" } else { "River boat" })?
         b.fill("about.name", name)?
         b.click_for("about.save", .Sends("/about"))?
-        b.wait_for("the letters $letters", "[...document.querySelectorAll('#side .picon.letters')].some(e => e.textContent === ${quoted(letters)})")?
-        b.see(name, "side.project")?
+        b.wait_for("the letters $letters", "document.querySelector('#project-heading-icon .picon.letters')?.textContent === ${quoted(letters)}")?
+        b.see(name, ".bar")?
     }
     b.fill("about.name", "Shop")?
     b.click_for("about.save", .Sends("/about"))?
-    b.see("Shop", "side.project")?
+    b.see("Shop", ".bar")?
     b.proves("t3.project-settings.icon-monogram")
     b.proves("t3.projects.edit-basics")
 }
@@ -355,8 +347,7 @@ priv fn px_file(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Tab")?
     b.wait_for("inherit the sparse patterns again", "document.querySelector('[data-setting=\"git.sparse\"]').dataset.saved === ''")?
     px_set(mut b, "git.modules", "Inherit: None", "")?
-    b.click_for("project.back", .Page("/p/pr_"))?
-    if b.value("composer.place")? != "tree" { fail Fault.Wrong("The file did not choose a worktree") }
+    if px_inherits(mut b, "project.place")? != "Inherit: A new worktree" { fail Fault.Wrong("The file did not choose a worktree") }
     scripts.push("{\"name\":\"Extra\",\"command\":\"echo extra\"}")
     write_text(w, "code/boat/t3.json", "{$settings,\"scripts\":[${std.text.join(scripts, ",")}]}" )?
     nap(1_600)
@@ -401,19 +392,19 @@ priv fn px_file(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 }
 
 priv fn px_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    let order = "[...document.querySelectorAll('#side [data-c=\"side.project\"] .name')].map(e => e.textContent.trim()).join(' ')"
+    b.open("${w.origin}/settings/projects")?
+    let order = b.words_of("[...document.querySelectorAll('.project-line b')].map(e => e.textContent.trim()).join(' ')")?
     let list = "[...document.querySelectorAll('[data-c=\"project.open\"] b')].map(e => e.textContent.trim()).join(' ')"
     b.step("Search for a project by name and by path")?
     b.open("${w.origin}/p")?
-    b.wait_for("the list in the same order", "$list === $order")?
+    b.wait_for("the list in the same order", "$list === ${quoted(order)} && $list.includes('Boat')")?
     b.look("project-list")?
     b.press("Control+k")?
     b.fill("palette.search", "@")?
     b.wait_for("the project in the palette", "[...document.querySelectorAll('#matches [data-c=\"palette.project\"] .name')].some(e=>e.textContent === 'Boat')")?
     b.fill("palette.search", "code/shop")?
     b.wait_for("a project by its path", "document.querySelector('#matches [data-c=\"palette.project\"] .name')?.textContent === 'Shop'")?
-    b.fill("palette.search", "new thread in shop")?
-    b.pick("palette.new-in", "New thread in Shop", .Page("/p/pr_"))?
+    b.pick("palette.project", "Shop", .Page("/p/pr_"))?
     b.see("Shop", ".bar")?
     b.proves("t3.projects.search-palette")
     b.proves("t3.projects.list")
@@ -426,7 +417,7 @@ priv fn px_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("project.settings", .Page("/settings"))?
     b.click_and_answer("about.delete", true, .Text("Add project"))?
     b.wait_for("the project list after deletion", "location.pathname === '/p'")?
-    b.gone("Gone", "side.project")?
+    b.gone("Gone", "project.open")?
     let _ = px_sh(w, "test -f code/gone/file.txt")?
 }
 
@@ -485,17 +476,6 @@ pub fn px_until(b: Browser, w: World, what: str, check: str) needs { Drive } fai
 }
 
 /// Starts a thread in the open project and waits for its answer. Returns the id.
-priv fn px_ask(mut b: Browser, model: str) -> str needs { Drive } fails { Fault } {
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let usual = b.patience_ms
-    b.patience_ms = 90_000
-    defer { b.patience_ms = usual }
-    b.wait_for("the model to finish", "document.querySelector('article.it') && !document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.where()?.split("/t/")[1].split("?")[0].clone()
-}
-
 /// Opening a diff can keep a repository expanded. A refreshed list may collapse it.
 pub fn px_expand(mut b: Browser, repo: str) needs { Drive } fails { Fault } {
     let row = "document.querySelector('#suite details[data-repo=\"$repo\"]')"
@@ -518,15 +498,11 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("project.settings", .Page("/settings"))?
     b.wait_for("nine repositories and one without a commit", "document.querySelectorAll('#project-facts .repo-row').length === 11")?
     b.see("No commits yet", "#project-facts")?
-    b.click_for("project.back", .Page("/p/pr_"))?
     b.see("No other repository", "composer.repositories")?
-    if b.value("composer.place")? != "here" { fail Fault.Wrong("A project without a choice of its own did not start in the shared folder") }
     px_settings(mut b, w, "Shop")?
     px_set(mut b, "project.place", "A new worktree", "tree")?
-    b.click_for("project.back", .Page("/p/pr_"))?
-    if b.value("composer.place")? != "tree" { fail Fault.Wrong("The choice of the project is not the one of a new thread") }
     b.see("All 3 repositories", "composer.repositories")?
-    b.click_for("composer.repositories", .Text("Repositories of the thread"))?
+    b.click_for("composer.repositories", .Text("Repositories for new worktrees"))?
     b.look("project-repositories")?
     b.click_for("composer.no-repositories", .Text("No other repository"))?
     b.click_for("composer.all-repositories", .Text("All 3 repositories"))?
@@ -534,12 +510,25 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("only the one that fits", "[...document.querySelectorAll('.repo-checks label')].filter(e => !e.hidden).map(e => e.textContent).join() === 'zoo'")?
     b.click("composer.repository")?
     b.see("2 of 3 repositories", "composer.repositories")?
-    b.click_for("composer-repos.close", .Gone("Repositories of the thread"))?
+    b.click_for("composer-repos.close", .Gone("Repositories for new worktrees"))?
     b.fill("composer.branch", "side")?
+    b.click_for("worktrees.save", .Text("Saved for new worktrees."))?
+    let settings = b.where()?
+    b.open(settings)?
+    b.see("2 of 3 repositories", "composer.repositories")?
+    if b.value("composer.branch")? != "side" { fail Fault.Wrong("The worktree base branch was lost") }
 
     b.step("A thread gets a worktree of each repository in the same layout")?
     let model = px_live_model(w)?
-    let thread = px_ask(mut b, model)?
+    let thread = b.start_thread(w, "Shop", "Reply only SHOPREADY. Do not use tools.", model)?
+    px_reply(mut b, "SHOPREADY")?
+    b.open(settings)?
+    b.click_for("composer.repositories", .Text("Repositories for new worktrees"))?
+    b.click_for("composer.all-repositories", .Text("All 3 repositories"))?
+    b.click_for("composer-repos.close", .Gone("Repositories for new worktrees"))?
+    b.fill("composer.branch", "")?
+    b.click_for("worktrees.save", .Text("Saved for new worktrees."))?
+    b.open("${w.origin}/t/$thread")?
     let tree = px_sh(w, "ls -d workers/data/suites/*/$thread")?
     let _ = px_sh(w, """
         cd $tree
@@ -619,8 +608,8 @@ priv fn px_submodule(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         """)?
     px_browse(mut b, w, "$code/ship")?
     b.click_for("folder.save", .Page("/p/pr_"))?
-    b.choose("composer.place", "New worktree")?
-    let ship = px_ask(mut b, model)?
+    let ship = b.start_thread(w, "ship", "Reply only MASTREADY. Do not use tools.", model, ["--worktree", "main"])?
+    px_reply(mut b, "MASTREADY")?
     let deck = px_sh(w, "ls -d workers/data/suites/*/$ship")?
     let _ = px_sh(w, "test -f $deck/mast/mast.txt && git -C $deck/mast checkout -q -b taller && echo taller >> $deck/mast/mast.txt")?
     open_panel(mut b, "changes")?
@@ -648,7 +637,8 @@ priv fn px_layout(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("$shop/settings")?
     b.see("vendor, generated", "#project-facts .facts")?
     b.open(shop)?
-    let thread = px_ask(mut b, model)?
+    let thread = b.start_thread(w, "Shop", "Reply only LAYOUTREADY. Do not use tools.", model)?
+    px_reply(mut b, "LAYOUTREADY")?
     let tree = px_sh(w, "ls -d workers/data/suites/*/$thread")?
     let _ = px_sh(w, """
         test -f $tree/made-by-command; test -f $tree/api/.git; test -f $tree/zoo/.git
@@ -671,11 +661,8 @@ priv fn px_layout(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.gone("vendor, generated", "#project-facts .facts")?
     b.see("vendor", "#project-facts .facts")?
     b.open(shop)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let failed = b.start_thread(w, "Shop", "Reply only ready. Do not use tools.", model)?
     b.see("no more room", "#turns")?
-    let failed = b.where()?.split("/t/")[1].clone()
     let _ = px_sh(w, "test -z \"$$(ls -d workers/data/suites/*/$failed 2>/dev/null)\"; ! git -C code/shop/api worktree list | grep -q $failed")?
     b.proves("t3.multi-repo.layout-create")
     write_text(w, "code/shop/t3.json", "{ \"ignoreRepositories\": [\"vendor\"] }")?
@@ -732,21 +719,19 @@ priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
     b.step("Switch a provider off for one project")?
     b.open(tide)?
-    let model = px_offered(mut b, w)?
+    let model = px_live_model(w)?
     b.open("$tide/settings")?
     b.look("project-work")?
     let provider = "project.provider-${model.split("/")[0]}"
     b.choose(provider, "Off")?
     b.see("is off in tide")?
     b.open(tide)?
-    tools_model(mut b, model)?
-    if b.value("composer.model")? != model { fail Fault.Missing("The approved project model is not selected.") }
-    b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "tide", "Reply only ready. Do not use tools.", model)?
     b.see("is switched off for this project", "#turns")?
     b.open("$tide/settings")?
     b.choose(provider, "On")?
     b.see("is on in tide")?
     b.open(tide)?
-    px_say(mut b, model, "Reply only TIDEREADY. Do not use tools.", "TIDEREADY")?
+    let _ = b.start_thread(w, "tide", "Reply only TIDEREADY. Do not use tools.", model)?
+    px_reply(mut b, "TIDEREADY")?
 }

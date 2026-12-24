@@ -5,8 +5,7 @@ priv fn px_lost_send(mut b: Browser, model: str, name: str) needs { Drive } fail
     tools_model(mut b, model)?
     if b.value("composer.model")? != model { fail Fault.Missing("The approved project model is unavailable.") }
     b.fill("composer.text", "Reply only BLUE.")?
-    if b.where()?.contains("/t/") { b.click_for("composer.send", .Sends("/say"))? }
-    else { b.click_for("composer.send", .Page("/t/th_"))? }
+    b.click_for("composer.send", .Sends("/say"))?
     b.see("The folder of $name is gone", "#lost-folder")?
     b.wait_for("the failed project", "[...document.querySelectorAll('[data-c=\"side.project\"]')].some(a=>a.querySelector('.name')?.textContent===${quoted(name)} && a.querySelector('[title=Failed]'))")?
 }
@@ -19,9 +18,10 @@ pub fn px_recover(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("folder.name", "Beacon")?
     b.click_for("folder.save", .Page("/p/pr_"))?
     let project = b.where()?
-    let model = px_offered(mut b, w)?
+    let model = px_live_model(w)?
     let _ = px_sh(w, "mv code/beacon code/tower")?
-    px_lost_send(mut b, model, "Beacon")?
+    let _ = b.start_thread(w, "Beacon", "Reply only BLUE.", model)?
+    b.see("The folder of Beacon is gone", "#lost-folder")?
     let thread = b.where()?
     b.look("project-recovery")?
     b.fill("composer.text", "Reply only GREEN.")?
@@ -62,10 +62,7 @@ pub fn px_recover(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.patience_ms = 120_000
     defer { b.patience_ms = usual }
     b.open(project)?
-    tools_model(mut b, model)?
-    if b.value("composer.model")? != model { fail Fault.Missing("The approved project model is unavailable.") }
-    b.fill("composer.text", "First run `sleep 12` in the foreground. Then use Noe's ask_user tool to ask 'Which light?' with options Blue and Green and end your turn. When the answer comes reply only LIGHTDONE.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "Beacon", "First run `sleep 12` in the foreground. Then use Noe's ask_user tool to ask 'Which light?' with options Blue and Green and end your turn. When the answer comes reply only LIGHTDONE.", model)?
     let question = b.where()?
     let row = "[data-c=\"side.project\"][href=\"${project.replace(w.origin, "")}\"]"
     b.wait_for("Beacon is working", "document.querySelector('$row [title=Working]')")?

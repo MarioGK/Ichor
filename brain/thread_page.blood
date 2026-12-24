@@ -76,7 +76,6 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     if !room { w.sign_in_notes(mut h, workspace) }
     if !thread.is_empty() { note_place(mut h) }
     image_controls(mut h)
-    if w.projects.rows.get_cloned(project) is .Some(p) { if !p.folder.is_empty() { h.safe(w.new_suite(p)) } }
     if !project.is_empty() { hidden(mut h, "project", project) } else if thread.is_empty() && !shares {
         let who: Vec<(str, str)> = [("", "No bot")]
         for b in w.bots.rows.values() { if !b.archived && b.workspace == workspace { who.push((b.id.clone(), b.name.clone())) } }

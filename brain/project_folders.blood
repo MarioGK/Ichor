@@ -151,6 +151,11 @@ pub fn World.start_in_project(mut w: World, id: str) needs { Change } {
     let .Some(p) = w.projects.rows.get_cloned(t.project) else { return }
     if p.folder.is_empty() || !t.folder.is_empty() || (!t.bot.is_empty() && t.agent.is_empty()) { return }
     let here = t.task.is_empty() && w.setting_of(p.id, "project.place") == "here"
+    // A change in settings must not move a running thread to a different base or set of repositories.
+    for key in ["suite.base", "suite.repos"] {
+        let value = w.pref(.Project(p.id.clone()), key)
+        if !value.is_empty() { w.set_pref(.Thread(id.clone()), key, value) }
+    }
     let _ = w.threads.edit(id, { mut x =>
         // Only its server has the folder.
         x.host = p.host.clone()
