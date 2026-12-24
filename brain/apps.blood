@@ -45,7 +45,13 @@ pub fn World.app_level(w: World, session: str) -> str { w.pref(.Device(session.c
 
 /// The most that threads may do by themselves when this session starts them or writes to them. Only apps have a limit.
 pub fn World.app_ceiling(w: World, session: str) -> wire.Mode {
-    match w.app_level(session) { "read" | "supervised" => .Ask, "edits" => .Edits, "auto" => .Auto, _ => .Full }
+    match w.app_level(session) {
+        "full" | "person" => .Full
+        "edits" => .Edits
+        "auto" => .Auto
+        "" => match w.sessions.find(session) { .Some(s) => if s.kind == "agent" { .Ask } else { .Full }, .None => .Ask }
+        _ => .Ask
+    }
 }
 
 /// Why an app may not work with this thread, or empty. Otherwise it could do more through a thread than it may itself.
@@ -294,7 +300,7 @@ priv fn World.give_token(mut w: World, config: Config, form: Vec<(str, str)>) ->
     if get[0] == "authorization_code" {
         // A code works once, also when the rest is wrong.
         let .Some(c) = w.apps.codes.remove(sha256(get[1])) else { return oauth_error(400, "invalid_grant", "This code was used already or is too old.") }
-        let proven = std.enc.base64_str(std.crypto.sha256(get[3]), .UrlNoPad) == c.challenge
+        let proven = get[3].len() >= 43 && get[3].len() <= 128 && std.enc.base64_str(std.crypto.sha256(get[3]), .UrlNoPad) == c.challenge
         if !proven || c.client != sha256(get[2]) || (!get[4].is_empty() && get[4] != c.redirect) { return oauth_error(400, "invalid_grant", "This code belongs to another sign-in.") }
         return w.app_token(c.grant, c.name)
     }
@@ -321,12 +327,14 @@ priv fn World.give_token(mut w: World, config: Config, form: Vec<(str, str)>) ->
 }
 
 priv fn World.app_token(mut w: World, g: AppGrant, name: str) -> http.Response needs { Change } {
-    let ends = now() + APP_DAYS * 86_400_000
+    let at = now()
+    let ends = at + APP_DAYS * 86_400_000
     if g.ends > 0 { ends = std.num.min(ends, g.ends) }
+    if ends <= at || !w.users.has(g.user) { return oauth_error(400, "invalid_grant", "The approval has expired. Start again.") }
     let word = w.open_session(NewSession { user: g.user.clone(), kind: "agent", label: name.clone(), limited: true, rights: g.rights.clone(), within: g.within.clone(), days: APP_DAYS, ends })
     w.set_pref(.Device(sha256(word)), "app.level", g.level)
     w.touch("apps:${person_key(g.user)}")
-    api_json(200, "{\"access_token\":\"$word\",\"token_type\":\"Bearer\",\"expires_in\":${(ends - now()) / 1000},\"scope\":${std.json.encode(g.level)}}")
+    api_json(200, "{\"access_token\":\"$word\",\"token_type\":\"Bearer\",\"expires_in\":${(ends - at) / 1000},\"scope\":${std.json.encode(g.level)}}")
 }
 
 // --- Approving ---

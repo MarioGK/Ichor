@@ -718,6 +718,7 @@ pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sy
     let .Some(s) = w.sessions.rows.get_cloned(q.session) else { return .Some("You are not signed in.") }
     if s.kind == "maintenance" && rule.right != "maintenance" { return .Some("This token can only run maintenance commands.") }
     if w.person_of(q.session) != .Some(q.user.clone()) { return .Some("You are not signed in.") }
+    if s.kind == "agent" && app_level_named(w.app_level(q.session)).is_none() { return .Some("This app has no approved level. Connect it again.") }
     if s.kind == "guest" { return w.guest_refusal(s, q.path, post) }
     if !s.only.is_empty() && w.thread_at(q.path) != s.only { return .Some("This link shows one conversation only.") }
     if (q.at(0) == "port" && w.policy.denies("previewTunnel")) || (q.at(0) == "actions" && w.policy.denies("layoutCommands")) || (post && q.at(0) == "fleet" && q.at(1) == "add" && w.policy.denies("linkedEnvironments")) { return .Some("${w.policy.organization} has turned this feature off.") }

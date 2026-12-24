@@ -66,9 +66,29 @@ priv fn private_file(path: str) needs { std.sys.Process } fails { Trouble } {
 
 priv const MARK: str = "\nnoe-status:"
 
+priv fn noe_origin(address: str) -> bool {
+    let https = address.starts_with("https://")
+    if !https && !address.starts_with("http://") { return false }
+    let start: u64 = if https { 8 } else { 7 }
+    let host = address[start..].clone()
+    if host.is_empty() || host.contains("/") || host.contains("\\") || host.contains("@") || host.contains("?") || host.contains("#") { return false }
+    for i in 0..host.len() { if host.byte(i) <= 32 || host.byte(i) == 127 { return false } }
+    if https { return true }
+    for name in ["localhost", "127.0.0.1", "[::1]"] {
+        if host == name { return true }
+        if host.starts_with("$name:") {
+            let port = std.num.parse_u64(host[name.len() + 1..]) ?? 0
+            return port > 0 && port <= 65535
+        }
+    }
+    false
+}
+
 /// One request. `body` is JSON and empty for a GET.
 pub fn send(l: Login, method: str, path: str, body: str, seconds: u64 = 60, kind: str = "application/json") -> Answer needs { std.sys.Process } fails { Trouble } {
     if l.address.is_empty() { fail Trouble { text: "You are not signed in. Run: noe login <address>", code: 2 } }
+    if !noe_origin(l.address) { fail trouble("Use the HTTPS address of Noe, or HTTP on localhost.") }
+    if l.token.contains("\r") || l.token.contains("\n") { fail trouble("A token must fit on one line.") }
     let set = "url = \"${quoted("${l.address}$path")}\"\nrequest = \"$method\"\ngloboff\nsilent\nproto = \"=http,https\"\nconnect-timeout = 15\nmax-time = $seconds\nuser-agent = \"noe\"\nheader = \"Expect:\"\nheader = \"Accept: application/json\"\nwrite-out = \"\\nnoe-status:%{http_code}\"\n"
     if !l.token.is_empty() { set.push("header = \"Authorization: Bearer ${quoted(l.token)}\"\n") }
     if method != "GET" { set.push("header = \"Content-Type: $kind\"\ndata-binary = \"${quoted(if body.is_empty() { "{}" } else { body })}\"\n") }

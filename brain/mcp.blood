@@ -56,12 +56,12 @@ pub fn mcp_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, r
     let method = jtext(v, "method")
     let rpc = jpart(v, "id").encode()
     if method.is_empty() { return .Reply(api_json(400, mcp_bad(rpc, -32600, "This is no request."))) }
-    // A notice wants no answer.
-    if v.get_view("id").is_none() { return .Reply(http.Response.empty(202)) }
     let q = Req { user, session, path: ["mcp"], query: query.clone(), sent: [] }
     let denied: Option<str> = .None
     world.with_mutex { mut w => denied = w.refusal(q, true) }
     if denied is .Some(why) { return .Reply(api_json(403, mcp_bad(rpc, -32001, why))) }
+    // A notice wants no answer.
+    if v.get_view("id").is_none() { return .Reply(http.Response.empty(202)) }
     let few = http.Form.get_cloned(query, "tools") == .Some("short")
     let params = jpart(v, "params")
     match method {
