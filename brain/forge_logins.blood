@@ -183,14 +183,19 @@ priv fn World.vault_forge_web(w: World, workspace: str, kind: ForgeKind, host: s
     .Some(web)
 }
 
-/// A token of the vault goes only to the host that is named beside it, or else to the public one.
-priv fn World.vault_token(w: World, workspace: str, kind: ForgeKind, host: str) -> str {
-    let (name, place) = vault_names(kind)
-    if name.is_empty() { return "" }
+/// The host that the token of the vault for this kind belongs to.
+priv fn World.vault_host(w: World, workspace: str, kind: ForgeKind) -> str {
+    let place = vault_names(kind).1
     let named = if place.is_empty() { "" } else { w.vault_word(workspace, place).trim() }
     if named.contains("://") { named = forge_host(named) }
     while named.ends_with("/") { named = named[0..named.len() - 1].clone() }
-    if std.text.lower(if named.is_empty() { forge_traits(kind).home } else { named }) != host { return "" }
+    std.text.lower(if named.is_empty() { forge_traits(kind).home } else { named })
+}
+
+/// A token of the vault goes only to the host that is named beside it, or else to the public one.
+priv fn World.vault_token(w: World, workspace: str, kind: ForgeKind, host: str) -> str {
+    let name = vault_names(kind).0
+    if name.is_empty() || w.vault_host(workspace, kind) != host { return "" }
     let token = w.vault_word(workspace, name)
     if kind == .Bitbucket && token.is_empty() {
         for prefix in ["", "T3CODE_"] {
@@ -243,7 +248,10 @@ priv fn World.place_as(w: World, l: ForgeLogin) -> ForgePlace {
 /// Every host that this workspace can ask.
 pub fn World.forge_hosts(w: World, workspace: str) -> Vec<str> {
     let out: Vec<str> = ["github.com"]
-    for k in FORGE_KINDS { if !w.vault_token(workspace, k, forge_traits(k).home).is_empty() { out.push(forge_traits(k).home.clone()) } }
+    for k in FORGE_KINDS {
+        let host = w.vault_host(workspace, k)
+        if !out.contains(host) && !w.vault_token(workspace, k, host).is_empty() && w.forge_kind_at(workspace, host).is_some() { out.push(host) }
+    }
     for l in w.forge_logins_in(workspace) { if !out.contains(l.host) { out.push(l.host.clone()) } }
     for r in w.forge_repos_in(workspace) { if !out.contains(r.host) && w.forge_kind_at(workspace, r.host).is_some() { out.push(r.host.clone()) } }
     out

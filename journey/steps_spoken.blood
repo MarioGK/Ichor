@@ -55,6 +55,7 @@ pub fn spoken_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     if b.words_of("(document.activeElement.id || document.activeElement.localName)")? != focus { fail Fault.Wrong("the focus moved") }
     b.proves("t3.a11y.announce-background-threads")
 
+    b.end_feature(.Ok(()))
     b.feature("Sending by key")
     let sending = try spoken_sending(mut b, w, model)
     b.end_feature(move sending)
@@ -96,8 +97,9 @@ priv fn spoken_sending(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.press("Enter")?
     b.see("Remember the word willow.", "#queue")?
     b.press("Alt+ArrowUp")?
-    b.see("Remember the word willow.", "#edit-box")?
+    b.wait_for("the message is in the field again", "document.querySelector('#composer.changing [name=text]')?.value === 'Remember the word willow.'")?
     b.press("Escape")?
+    b.wait_for("and Escape lets it wait as it was", "!document.querySelector('#composer').classList.contains('changing') && !document.querySelector('#composer [name=text]').value")?
     b.press("Control+Shift+Enter")?
     b.see("Remember the word willow.", "#turns .mine")?
     b.gone("Remember the word willow.", "#queue")?

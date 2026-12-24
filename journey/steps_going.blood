@@ -185,8 +185,10 @@ priv fn going_turns(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Question 60 of talk 1", "#turn-card")?
     b.see("Answer 60 of talk 1.", "#turn-card")?
     b.look("going-rail")?
+    // The strips move along with the page, so the first one is another one afterwards.
+    let goal = b.words_of("document.querySelector('#turn-rail button').dataset.for")?
     b.click("turn.rail")?
-    b.wait_for("a click jumps there", "(e => e && e.id === document.querySelector('#turn-rail button').dataset.for && Math.abs(e.getBoundingClientRect().top - document.querySelector('#scroll').getBoundingClientRect().top - 14) < 3)(document.querySelector('.arrived'))")?
+    b.wait_for("a click jumps there", "(e => e && e.id === '$goal' && Math.abs(e.getBoundingClientRect().top - document.querySelector('#scroll').getBoundingClientRect().top - 14) < 3)(document.querySelector('.arrived'))")?
     b.proves("t3.keys.thread-turns")
     b.proves("t3.threads.navigation.turns")
 }
@@ -238,7 +240,8 @@ priv fn going_find(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("palette.search", "cite")?
     b.see("Cite the marked text", "#matches")?
     b.press("Enter")?
-    b.wait_for("the words are in the message", "document.querySelector('[data-c=\"composer.text\"]').value === '> Answer 70 of talk 1.\\n\\n'")?
+    b.wait_for("the words are in the message as a quote", "document.querySelector('#composer .chp[data-kind=cite]')?.textContent.includes('Answer 70 of talk 1.')")?
+    b.click_for("quote.cancel", .Gone("Enter saves, Ctrl+Enter sends"))?
     b.fill("composer.text", "")?
     b.proves("t3.keys.cite")
 }

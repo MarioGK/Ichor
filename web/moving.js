@@ -299,38 +299,12 @@
     return true
   }
 
-  // --- Sending ---
+  // --- Choices ---
 
-  // What happens once the brain has taken the message.
-  function sent(then) {
-    const form = byId('composer')
-    if (!form || !box()?.value.trim() && !document.querySelector('#images > *')) return false
-    const done = () => { clearTimeout(late); form.removeEventListener('sent', done); setTimeout(then) }
-    const late = setTimeout(() => form.removeEventListener('sent', done), 60_000)
-    form.addEventListener('sent', done)
-    form.requestSubmit()
-  }
-  const way = value => { const field = document.querySelector('#composer [name=way]'); if (field) field.value = value }
-  run.sendOther = () => { way('other'); return sent(() => way('')) }
-  run.sendBackground = () => {
-    way('background')
-    return sent(() => { way(''); noe.say('Started in the background.') })
-  }
-  run.sendNew = () => sent(() => run.new())
-  run.sendNext = () => {
-    // The thread stays when messages wait, because then somebody is not done here.
-    const stay = !!document.querySelector('#queue .queued')
-    return sent(() => { if (!stay) run.thread(1) })
-  }
+  // The ways to send and changing a waiting message are in `queue.js`, quoting is in `quotes.js`.
   const project = () => byId('main')?.dataset.project || ''
   run.pinProject = () => { noe.post(`/side/project/${project()}/pin`) }
   run.pinProject.can = () => !!project()
-  run.editWaiting = () => {
-    const all = document.querySelectorAll('#queue [data-c="queue.edit"]')
-    if (!all.length) return false
-    all[all.length - 1].click()
-  }
-  run.editWaiting.can = () => !!document.querySelector('#queue [data-c="queue.edit"]')
   run.effort = by => {
     const menu = document.querySelector('#composer select[name=effort]')
     const to = menu && menu.selectedIndex + +by
@@ -340,26 +314,6 @@
     noe.say('Effort: ' + menu.selectedOptions[0].text)
   }
   run.effort.can = by => !!document.querySelector('#composer select[name=effort]')
-
-  // --- Citing ---
-
-  let marked = null
-  document.addEventListener('selectionchange', () => {
-    const s = getSelection(), inside = s.anchorNode && byId('scroll')?.contains(s.anchorNode)
-    if (inside && !s.isCollapsed) marked = s.getRangeAt(0).cloneRange()
-    // The palette takes the selection away, and its commands still need it.
-    else if (!byId('palette')?.matches(':popover-open')) marked = null
-  })
-  run.cite = () => {
-    const area = box(), text = marked && (noe.chat.markdown(marked.cloneContents()) || marked.toString()).trim()
-    if (!area || !text) return false
-    const quote = text.split('\n').map(l => '> ' + l).join('\n') + '\n\n'
-    const before = area.value.slice(0, area.selectionStart)
-    area.focus()
-    area.setRangeText((before && !before.endsWith('\n') ? '\n\n' : '') + quote, area.selectionStart, area.selectionEnd, 'end')
-    area.dispatchEvent(new Event('input', { bubbles: true }))
-  }
-  run.cite.can = () => !!box() && !!marked
 
   // --- The panel ---
 

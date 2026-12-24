@@ -189,9 +189,13 @@ priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fail
     b.open("${w.origin}/settings/links")?
     b.fill("links.list", low)?
     b.click_for("links.add", .Text("· Read only ·"))?
-    noes_ask(mut b, w, model, "Which tools do you have whose name begins with pier__? List all of their names, then call pier__read_thread for the thread $foreign and tell me the word that the model answered there.")?
+    b.see("Reachable", "#noes")?
+    noes_ask(mut b, w, model, "Call the Noe tool pier__read_thread for the thread $foreign and tell me the word that the model answered there. Then call the Noe tool pier__start_thread with the text 'Walnut to start' and tell me the exact words of the answer.")?
     b.see("anchor", "#turns .it .md")?
-    b.wait_for("it has no tool that starts something", "!document.querySelector('#turns .it:last-of-type')?.innerText.includes('pier__start_thread')")?
+    b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.cookie(other.origin, "noe_session", other.cookie)?
+    b.open("${other.origin}/t")?
+    b.wait_for("the threads over there, without a new one", "(a => a.length > 0 && !a.some(e => e.textContent.includes('Walnut')))([...document.querySelectorAll('#main a[href^=\"/t/th_\"]')])")?
     b.proves("t3.links.link-agent-tools")
 
     b.step("A model asks for a link, and a card lets the person decline or choose")?

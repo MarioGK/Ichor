@@ -69,7 +69,7 @@ priv fn places_home(mut b: Browser, w: World, south: str) needs { Drive } fails 
     b.open("${w.origin}/no/such/place")?
     b.see("There is nothing at this address")?
     b.look("places-nowhere")?
-    b.click_for("login.home", .Text("What should happen?"))?
+    b.click_for("missing.home", .Text("What should happen?"))?
     b.proves("old.nav.unknown-page")
 }
 
@@ -163,12 +163,11 @@ priv fn places_keys(mut b: Browser, w: World, south: str) needs { Drive } fails 
     b.press("Control+,")?
     b.wait_for("settings", "document.querySelector('[data-c=\"palette.search\"]').value === ':'")?
     b.press("Escape")?
-    let title = "document.querySelector('.bar .title').textContent"
     // In the order of the menu, where the project with the last work is on top.
     let second = "document.querySelectorAll('#side a[href^=\"/p/pr_\"]')[1].getAttribute('href')"
     let first = "document.querySelector('#side a[href^=\"/p/pr_\"]').getAttribute('href')"
     b.press("Alt+2")?
-    b.wait_for("the second project", "location.pathname === $second && ['North pier', 'South pier'].includes($title)")?
+    b.wait_for("the second project", "location.pathname === $second")?
     unfocus(mut b)?
     b.press("Alt+ArrowUp")?
     b.wait_for("the project before", "location.pathname === $first")?

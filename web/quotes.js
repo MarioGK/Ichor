@@ -31,14 +31,22 @@
     else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); bar.hidden = true }
   }, true)
 
+  // The palette takes the selection away, and its command still needs it.
+  let last = null
+  document.addEventListener('selectionchange', () => {
+    const now = marked()
+    if (now) last = now
+    else if (!byId('palette')?.matches(':popover-open')) last = null
+  })
+
   const labelOf = q => {
     const text = q.text.replace(/\s+/g, ' '), short = text.length > 48 ? text.slice(0, 47) + '…' : text
     return `“${short}”${q.comment ? ' · ' + (q.comment.length > 48 ? q.comment.slice(0, 47) + '…' : q.comment).replace(/\s+/g, ' ') : ''}`
   }
   const chipOf = q => ({ kind: 'cite', label: labelOf(q), value: JSON.stringify(q, null, 1) })
   function take() {
-    const m = marked() ?? held
-    held = null
+    const m = marked() ?? held ?? last
+    held = last = null
     if (byId('sel-toolbar')) byId('sel-toolbar').hidden = true
     if (!m) return null
     getSelection().removeAllRanges()
@@ -51,7 +59,7 @@
     const all = composer().querySelectorAll('.chp[data-kind=cite]')
     write([...all].find(c => records.get(c.dataset.value)?.value === chipOf(q).value) ?? all[all.length - 1])
   }
-  noe.commands.cite = Object.assign(() => noe.cite(), { can: () => !!marked() })
+  noe.commands.cite = Object.assign(() => noe.cite(), { can: () => !!(marked() ?? last) })
 
   // --- The comment ---
 

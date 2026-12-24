@@ -242,10 +242,9 @@ priv fn acts_palette(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Actions of every part of Noe are in the palette, with their shortcuts, and do what they say")?
     let names = "[...document.querySelectorAll('#matches .name')].map(e => e.textContent)"
-    b.wait_for("a second project", "fetch('/p', { method: 'POST', body: new URLSearchParams({ name: 'Small dock', url: '${w.folder}/harbor', base: 'main' }) }).then(r => r.text()).then(() => true)")?
+    b.wait_for("a second project", "fetch('/p', { method: 'POST', body: new URLSearchParams({ name: 'Small dock', url: '${w.folder}/dock', base: 'main' }) }).then(r => r.text()).then(() => true)")?
     b.open("${w.origin}/p")?
     b.pick("project.open", "Small dock", .Page("/p/pr_"))?
-    let dock = b.words_of("location.pathname")?
     b.open("${w.origin}/t/th_act_work")?
     b.press("Control+k")?
     b.fill("palette.search", ">")?
@@ -266,10 +265,11 @@ priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault 
     take_action(mut b, "Search in the files")?
     b.wait_for("the field to search has the focus", "document.activeElement.dataset.c === 'files.search'")?
     let first = "document.querySelector('#side a[href^=\"/p/pr_\"]').getAttribute('href')"
-    b.open("${w.origin}$dock")?
-    b.wait_for("another project is first", "$first !== '$dock'")?
+    // Neither of them is pinned yet, so the one below moves.
+    let below = b.words_of("[...document.querySelectorAll('#side a[href^=\"/p/pr_\"]')].map(a => a.getAttribute('href')).find(p => p !== $first)")?
+    b.open("${w.origin}$below")?
     take_action(mut b, "Pin or unpin this project")?
-    b.wait_for("this one is first", "$first === '$dock'")?
+    b.wait_for("this one is first", "$first === '$below'")?
     take_action(mut b, "Clone a repository as a project")?
     at_page(mut b, "/p")?
     b.wait_for("the form for a clone", "location.search === '?add=clone' && !!document.querySelector('#main form [data-c=\"clone.address\"]')")?
@@ -314,7 +314,7 @@ priv fn acts_files(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the drawer", "!!document.querySelector('#drawer')")?
     b.press("Control+Shift+d")?
     b.wait_for("nothing is split from outside", "document.querySelectorAll('#drawer .console').length <= 1")?
-    if !b.controls()?.contains("terminal.keys") { b.click_for("terminal.open", .Any)? }
+    if !b.controls()?.contains("terminal.keys") { b.click_for("terminal.open", .Gone("No terminal yet"))? }
     shell_ready(mut b)?
     shell_run(mut b, "mkdir -p lights && echo 'the lamp is out' > lights/north-lamp.txt && echo ready")?
     b.see("ready", "#drawer")?
