@@ -68,14 +68,14 @@ jobs:
   agent:
     strategy:
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - *checkout
       - uses: ./.github/actions/blood
       - run: |
           mkdir -p out
-          if [ "$RUNNER_OS" = Linux ]; then blood build agent.main -o "out/ichor-agent-$BLOOD_HOST"; fi
+          blood build agent.main -o "out/ichor-agent-$BLOOD_HOST"
           blood build ichor.main -o "out/ichor-$BLOOD_HOST"
       - uses: actions/upload-artifact@v4
         with:
@@ -127,3 +127,22 @@ jobs:
           sha256sum ichor-* > SHA256SUMS
           gh release create "agent-$GITHUB_SHA" --target "$GITHUB_SHA" --title "Agent ${GITHUB_SHA:0:12}" \
             --notes "Ichor agents for $GITHUB_SHA" ichor-* SHA256SUMS ../THIRD_PARTY_NOTICES.md ../web/agent.sh ../install/ichor.sh
+
+  # The command line for a Mac comes later into the same release: a machine for it can take an hour, and no server waits for it.
+  mac:
+    needs: release
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - *checkout
+      - uses: ./.github/actions/blood
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out
+          blood build ichor.main -o "out/ichor-$BLOOD_HOST"
+          cd out
+          gh release download "agent-$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" -p SHA256SUMS
+          shasum -a 256 "ichor-$BLOOD_HOST" >> SHA256SUMS
+          gh release upload "agent-$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --clobber "ichor-$BLOOD_HOST" SHA256SUMS
