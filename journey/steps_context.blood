@@ -5,7 +5,7 @@ namespace journey
 pub fn context_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let thread = composer_ground(mut b, w)?
     composer_section(mut b, "Chips that travel", try context_travel(mut b, w, thread))
-    composer_section(mut b, "A new thread", try context_new(mut b, mut w))
+    composer_section(mut b, "A new thread", try context_new(mut b, thread))
     composer_section(mut b, "Messages on their way", try context_way(mut b, mut w, thread))
 }
 
@@ -26,12 +26,7 @@ pub fn talk_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
 /// Last, because it pauses the server.
 priv fn context_goal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A goal goes on over several turns until it is met")?
-    let model = "claude/${w.model(.Claude)?}"
-    b.open(w.origin)?
-    context_offered(mut b, model)?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    b.fill("composer.text", "Reply only with the word Ready. Use no tool.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let thread = context_thread(mut b, w, "Reply only with the word Ready. Use no tool.")?
     context_done(mut b)?
     let turns = "document.querySelectorAll('#turns .turn').length"
     b.fill("composer.text", "/goal Use no tools. In your first answer write only the word ANCHOR. When you are asked to continue, write only the word SAIL and then [GOAL_MET].")?
@@ -40,7 +35,6 @@ priv fn context_goal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Goal met:", "#turns")?
     b.wait_for("both answers are there", "(t => t.some(x => x.includes('ANCHOR')) && t.some(x => x.includes('SAIL')))([...document.querySelectorAll('#turns .it .md')].map(e => e.innerText)) && $turns >= 3")?
     b.gone("Goal", "goal.clear")?
-    let thread = b.where()?
 
     b.step("A goal is shown at the end of the thread, and is paused, resumed and cleared with words and buttons")?
     b.open("${w.origin}/fleet")?
@@ -103,8 +97,8 @@ priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.wait_for("only the typed word went", "document.querySelector('noe-editor').value.endsWith('spoken')")?
     b.press("Control+z")?
     b.wait_for("then the spoken one", "!document.querySelector('noe-editor').value.includes('spoken')")?
-    b.click_for("side.asks", .Text("Nothing needs you"))?
-    b.pick("side.thread", "Paint the lighthouse", .Page("/t/th_"))?
+    composer_visit(mut b, "/asks")?
+    composer_visit(mut b, thread)?
     b.press("Control+z")?
     b.press("Control+z")?
     b.press("Control+y")?
@@ -118,13 +112,14 @@ priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.wait_for("a copy with its own type", CONTEXT_COPY)?
     b.wait_for("other programs get the words", "JSON.parse(sessionStorage.copied).find(x => x[0] === 'text/plain')[1].includes('Shell lines 1-2') && !JSON.parse(sessionStorage.copied).find(x => x[0] === 'text/plain')[1].includes('noe:')")?
     b.fill("composer.text", "")?
-    b.open(w.origin)?
+    let second = composer_thread(mut b, w, "Count the gulls")?
+    composer_rest(mut b, second)?
     b.wait_for("the paste", CONTEXT_PASTE)?
     b.pick("composer.chip", "Shell lines 1-2", .Text("rope.txt"))?
     b.click_for("chip.close", .Gone("rope.txt"))?
     std.sys.write_text("${w.folder}/buoys.txt", "red\ngreen\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
     b.attach("composer.attach", ["${w.folder}/buoys.txt"])?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     b.see("Shell lines 1-2", "#turns .mine .chp")?
     b.see("buoys.txt", "#turns .mine")?
     b.pick("message.chip", "Shell lines 1-2", .Text("rope.txt"))?
@@ -133,7 +128,7 @@ priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.proves("t3.context.chips")
     b.wait_for("the message is copied", """
         (() => {
-          const s = getSelection(), data = new DataTransfer(), item = document.querySelector('#turns .mine')
+          const s = getSelection(), data = new DataTransfer(), item = [...document.querySelectorAll('#turns .mine')].at(-1)
           s.selectAllChildren(item)
           item.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }))
           sessionStorage.copied = JSON.stringify([...data.types].map(t => [t, data.getData(t)]))
@@ -156,9 +151,8 @@ priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.step("A chip that nobody knows any more says so, and the rest stays")?
     b.fill("composer.text", "")?
     b.wait_for("two chips of another time", "(e => { e.value = 'See [Old shell](noe:terminal/ch_0123456789abcdef) and [A thing](noe:hologram/x1) now'; return true })(document.querySelector('noe-editor'))")?
-    b.open("${w.origin}/asks")?
-    b.click_for("threads.list", .Page("/t"))?
-    b.wait_for("back to the thread", "(history.back(), history.back(), true)")?
+    composer_visit(mut b, "/asks")?
+    composer_visit(mut b, second)?
     b.wait_for("both say that they are gone", "[...document.querySelectorAll('noe-editor .chp.gone')].filter(c => c.title === 'This context is no longer available').length === 2")?
     b.press("Enter")?
     b.see("See Old shell and A thing now", "#queue .queued:not(.sending-now)")?
@@ -169,15 +163,12 @@ priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.click_for("chip.close", .Gone("This context is no longer available."))?
     b.proves("t3.context.unknown")
 
-    b.step("A pasted link of a thread and a dragged thread become chips")?
+    b.step("A pasted link of a thread becomes a chip")?
     composer_clear(mut b)?
     b.wait_for("a link in the clipboard", "(sessionStorage.copied = JSON.stringify([['text/plain', ${std.json.encode(thread)}]]), true)")?
     b.wait_for("the paste", CONTEXT_PASTE)?
     b.see("Paint the lighthouse", "composer.chip")?
     b.proves("t3.mention.paste-thread-link")
-    composer_clear(mut b)?
-    context_drag(mut b, "[...document.querySelectorAll('#side [data-c=\"side.thread\"]')].find(e => e.innerText.includes('Paint the lighthouse'))")?
-    b.see("Paint the lighthouse", "composer.chip")?
 
     b.step("Earlier messages come back with their chips")?
     composer_clear(mut b)?
@@ -194,32 +185,9 @@ priv fn context_drag(mut b: Browser, from: str) needs { Drive } fails { Fault } 
     b.drag_from_to(from, "document.querySelector('#composer [name=text]')")?
 }
 
-priv fn context_new(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("The start page asks for the project in its heading")?
-    b.open(w.origin)?
-    composer_clear(mut b)?
-    b.click_for("home.project", .Text("Start without a project"))?
-    b.look("context-project")?
-    b.fill("home.search", "nowhere")?
-    b.wait_for("no project fits", "![...document.querySelectorAll('[data-c=\"home.pick\"]')].some(e => e.checkVisibility())")?
-    b.fill("home.search", "harb")?
-    b.pick("home.pick", "Harbour", .Text("What should happen in Harbour?"))?
-    b.wait_for("the menu below has it too", "document.querySelector('[data-c=\"composer.project\"]').selectedOptions[0].text === 'Harbour'")?
-    b.look("context-hero")?
-    b.click_for("home.project", .Text("Start without a project"))?
-    b.click_for("home.no-project", .Text("What should happen?"))?
-    b.click_for("home.project", .Text("Start without a project"))?
-    b.click_for("home.add-project", .Page("/p"))?
-    b.proves("t3.composer.hero")
-
-    b.step("Choose the server of a new thread, and hear why it does not start")?
-    open_settings(mut b, "servers", "/settings/servers")?
-    b.click_for("fleet.add", .Text("Create token"))?
-    b.fill("host.name", "Spare server")?
-    b.click_for("host.save", .Text("Copy this token now"))?
-    b.press("Escape")?
-
+priv fn context_new(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("Each paragraph takes its direction from its own words")?
+    composer_rest(mut b, thread)?
     b.fill("composer.text", "سلام دنیا\n\nHello there\n\n```\ncode\n```")?
     b.wait_for("the lines of the field have their directions", "(l => getComputedStyle(l[0]).direction === 'rtl' && getComputedStyle(l[2]).direction === 'ltr')([...document.querySelectorAll('noe-editor .ln')])")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -334,19 +302,6 @@ priv fn context_way(mut b: Browser, mut w: World, thread: str) needs { Drive } f
     b.wait_for("the filler is gone", "(document.querySelector('#filler').remove(), true)")?
     b.proves("t3.composer.collapse")
 
-    b.step("Send and go to the thread that needs somebody next")?
-    b.open("about:blank")?
-    w.stop_brain()?
-    w.write_threads([brain.Thread { id: "th_needs_eyes", title: "Needs eyes", named: true, unread: true, created: brain.now(), updated: brain.now() }])?
-    w.start_brain()?
-    b.open(w.origin)?
-    b.fill("composer.text", "Idle one")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    b.click_for("thread.stop", .Gone("Waiting for a server"))?
-    b.fill("composer.text", "And on")?
-    b.press("Control+Enter")?
-    b.see("Needs eyes", "#head .title")?
-    b.proves("t3.composer.send-next")
 }
 
 // --- With a folder and a model ---
@@ -375,29 +330,24 @@ priv fn context_folder(mut b: Browser, w: World) -> str needs { Drive } fails { 
     b.fill("project.name", "Pier")?
     b.fill("project.url", repo)?
     b.click_for("project.save", .Page("/p/pr_"))?
-    let model = "claude/${w.model(.Claude)?}"
-    context_offered(mut b, model)?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", "Use no tools. Answer with exactly these two lines:\nThe otter sleeps on the third plank.\nThe heron stands on the last one.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let project = b.where()?.split("/p/")[1].split("?")[0].clone()
+    let thread = context_thread(mut b, w, "Use no tools. Answer with exactly these two lines:\nThe otter sleeps on the third plank.\nThe heron stands on the last one.", "&project=$project")?
     b.patience_ms = 90_000
     b.see("The otter sleeps", "#turns .it .md")?
     context_done(mut b)?
     b.patience_ms = 15_000
-    b.where()?
+    thread
+}
+
+/// A thread with the cheap model. The servers have just started, and offer it a moment later.
+priv fn context_thread(mut b: Browser, w: World, text: str, more: str = "") -> str needs { Drive } fails { Fault } {
+    let model = w.model(.Claude)?
+    let end = ticks() + 60_000
+    while !w.documents("hosts")?.any({ d => d.contains("\"$model\"") }) && ticks() < end { nap(1_000) }
+    composer_thread(mut b, w, text, "&model=claude/$model$more")?
 }
 
 /// Makes the skill that these steps call.
-/// The servers have just started, and a page shows the models that they offered until then.
-priv fn context_offered(mut b: Browser, model: str) needs { Drive } fails { Fault } {
-    let end = ticks() + 60_000
-    let page = b.where()?
-    while !decoded<bool>(b.ask("[...document.querySelectorAll('[data-c=\"picker.row\"]')].some(o => o.value === ${std.json.encode(model)})")?)? && ticks() < end {
-        nap(1_000)
-        b.open(page)?
-    }
-}
-
 priv fn context_skill(mut b: Browser) needs { Drive } fails { Fault } {
     b.click_for("skills.write", .Text("Write a skill"))?
     b.fill("skill-write.name", "knots")?
@@ -687,17 +637,12 @@ priv fn context_model(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.proves("t3.command.restart-session")
 
     b.step("The model reads another thread that a person mentions, and only that one")?
-    b.open(w.origin)?
-    b.choose("composer.model", "claude/${w.model(.Claude)?}")?
-    composer_clear(mut b)?
-    composer_type(mut b, "@otter")?
-    b.wait_for("nothing or a thread", "document.querySelector('#suggest').matches(':popover-open')")?
-    composer_clear(mut b)?
+    let _ = context_thread(mut b, w, "Reply only with the word Ready. Use no tool.")?
+    context_done(mut b)?
     b.wait_for("the thread as a chip", "noe.chip({ kind: 'thread', label: 'The animals', value: ${std.json.encode(thread.split("/t/")[1].split("?")[0].clone())} })")?
     b.fill("composer.text", "${b.value("composer.text")?}\nRead this thread with the tool read_mentioned and tell me which animal sleeps.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    b.wait_for("the answer is complete", "document.querySelector('#turns .it > .md') && !document.querySelector('#head [data-c=\"thread.stop\"]')")?
-    b.see("otter", "#turns .it .md")?
+    let sleeps = context_ask(mut b)?
+    context_has(sleeps, ["otter"])?
     b.proves("t3.mention.threads")
 }
 

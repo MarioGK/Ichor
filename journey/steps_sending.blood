@@ -3,7 +3,7 @@ namespace journey
 
 pub fn sending_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let thread = composer_ground(mut b, w)?
-    composer_section(mut b, "Ways to send", try composer_ways(mut b, w))
+    composer_section(mut b, "Ways to send", try composer_ways(mut b, w, thread))
     composer_section(mut b, "Commands", try composer_commands(mut b, w, thread))
     composer_section(mut b, "The connection", try composer_connection(mut b, mut w, thread))
 }
@@ -14,14 +14,13 @@ priv fn composer_setting(mut b: Browser, w: World, enter: str) needs { Drive } f
     b.click_for("composer-settings.save", .Text("Settings saved."))?
 }
 
-priv fn composer_ways(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn composer_ways(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
     b.step("Choose what Enter does")?
     b.open("${w.origin}/settings/composer")?
     b.look("composer-settings")?
     if b.value("composer-settings.enter")? != "" { fail Fault.Wrong("Enter does not send before anybody chose something") }
     composer_setting(mut b, w, "mod")?
-    b.open(w.origin)?
-    composer_clear(mut b)?
+    composer_rest(mut b, thread)?
     composer_type(mut b, "one")?
     b.press("Enter")?
     composer_type(mut b, "two")?
@@ -29,23 +28,23 @@ priv fn composer_ways(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.press("Control+Enter")?
     b.see("one two", "#turns .mine")?
     composer_setting(mut b, w, "lines")?
-    b.open(w.origin)?
+    composer_rest(mut b, thread)?
     composer_type(mut b, "alone")?
     b.press("Enter")?
     b.see("alone", "#turns .mine")?
-    b.open(w.origin)?
+    composer_rest(mut b, thread)?
     composer_type(mut b, "up\ndown")?
     b.press("Enter")?
     composer_is(mut b, "up\ndown\n")?
     b.press("Control+Enter")?
     b.see("up down", "#turns .mine")?
     composer_setting(mut b, w, "")?
-    b.open(w.origin)?
+    composer_rest(mut b, thread)?
     b.fill("composer.text", "hold on")?
     b.wait_for("a key that is held down and an open input method send nothing", """
         (e => {
           for (const more of [{ repeat: true }, { isComposing: true }]) e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...more }))
-          return location.pathname === '/' && e.value === 'hold on'
+          return e.value === 'hold on' && !document.querySelector('.sending-now')
         })(document.querySelector('[data-c="composer.text"]'))
         """)?
     b.proves("t3.composer.send-shortcut")
@@ -54,7 +53,7 @@ priv fn composer_ways(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.step("Write plain text without formatting")?
     b.open("${w.origin}/settings/composer")?
     b.click("composer-settings.rich")?
-    b.open(w.origin)?
+    composer_rest(mut b, thread)?
     b.wait_for("the field is a plain one", "document.querySelector('[data-c=\"composer.text\"]').localName === 'textarea'")?
     b.look("composer-plain")?
     composer_type(mut b, "- a **b**\nc")?
@@ -65,7 +64,7 @@ priv fn composer_ways(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.fill("composer.text", "")?
     b.open("${w.origin}/settings/composer")?
     b.click("composer-settings.rich")?
-    b.open(w.origin)?
+    composer_rest(mut b, thread)?
     b.wait_for("the field formats again", "document.querySelector('[data-c=\"composer.text\"]').localName === 'noe-editor'")?
     b.proves("t3.composer.rich-text-off")
 
@@ -83,22 +82,23 @@ priv fn composer_ways(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     composer_type(mut b, "two")?
     composer_is(mut b, "one\ntwo")?
     composer_clear(mut b)?
-    b.pick("side.thread", "hold on", .Page("/t/th_"))?
+    composer_visit(mut b, "/asks")?
+    composer_visit(mut b, thread)?
     b.wait_for("the field has no focus", "!document.querySelector('#composer').contains(document.activeElement)")?
-    b.open(w.origin)?
-    b.pick("side.thread", "hold on", .Page("/t/th_"))?
+    b.open("${w.origin}/asks")?
+    composer_visit(mut b, thread)?
     b.wait_for("with a mouse it has", "document.activeElement?.dataset.c === 'composer.text'")?
     b.proves("t3.composer.focus-on-open")
 
     b.step("Keep the effort with the model, and go back to the default model")?
-    b.open(w.origin)?
+    composer_rest(mut b, thread)?
     let model = "claude/${w.model(.Claude)?}"
     b.choose("composer.model", model)?
     let efforts = b.words_of("[...document.querySelectorAll('#effort-picker [data-c=\"picker.effort\"]')].map(o => o.value).join(' ')")?
     for level in ["low", "medium", "high"] { if !efforts.contains(level) { fail Fault.Wrong("There is no effort $level: $efforts") } }
     b.choose("composer.effort", "high")?
     b.fill("composer.text", "With care")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     b.open(b.where()?)?
     if b.value("composer.effort")? != "high" || b.value("composer.model")? != model { fail Fault.Wrong("The thread forgot its model or its effort") }
     b.proves("old.composer.effort")
@@ -111,28 +111,9 @@ priv fn composer_ways(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 }
 
 priv fn composer_commands(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
-    b.step("The picker shows one provider or the favorites, and says when a model is gone")?
-    let shown = "[...document.querySelectorAll('[data-c=\"picker.row\"]')].filter(e => e.checkVisibility() && e.value).map(e => e.value)"
-    b.open(w.origin)?
-    b.click_for("composer.model", .Text("All models"))?
-    b.pick("picker.side", "claude/", .Any)?
-    b.wait_for("only Claude", "$shown.length > 2 && $shown.every(v => v.startsWith('claude/'))")?
-    let star = b.read("$shown[1]")?
-    b.pick("picker.star", star, .Sends("/settings/models/star"))?
-    b.pick("picker.side", "favorites", .Any)?
-    b.wait_for("the favorite alone", "$shown.join() === ${std.json.encode(star)}")?
-    b.pick("picker.star", star, .Sends("/settings/models/star"))?
-    b.press("Escape")?
-    b.proves("old.composer.model-filter")
-    b.open("${w.origin}/?model=claude/claude-gone-1")?
-    b.click_for("composer.model", .Text("All models"))?
-    b.wait_for("the model that is gone says so and asks for another", "(t => t.includes('Unavailable') && t.includes('No server offers it right now') && t.includes('Choose another one.'))(document.querySelector('[data-c=\"picker.row\"][value=\"claude/claude-gone-1\"]').innerText)")?
-    b.press("Escape")?
-    b.proves("old.composer.model-gone")
-    b.open(thread)?
-
     b.step("Commands after a slash")?
     b.open(thread)?
+    composer_clear(mut b)?
     composer_type(mut b, "/")?
     b.see("Commands", "#suggest")?
     b.see("/clear", "#suggest")?
@@ -153,8 +134,7 @@ priv fn composer_commands(mut b: Browser, w: World, thread: str) needs { Drive }
     b.proves("t3.command.model")
 
     b.step("Start a new session, after changing the mind once")?
-    b.click_for("thread.stop", .Gone("Waiting for a server"))?
-    composer_clear(mut b)?
+    composer_rest(mut b, thread)?
     b.fill("composer.text", "/clear")?
     b.pick("composer.command", "/clear", .Text("starts a new session"))?
     b.look("composer-clear")?

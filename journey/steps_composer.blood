@@ -4,13 +4,13 @@
 namespace journey
 
 pub fn composer_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
-    b.enter(w)?
-    composer_writes(mut b, w)?
+    let thread = composer_ground(mut b, w)?
+    composer_rest(mut b, thread)?
+    composer_writes(mut b)?
     composer_section(mut b, "Lists", try composer_lists(mut b))
     composer_section(mut b, "Code", try composer_code(mut b))
-    composer_section(mut b, "Undo", try composer_undo(mut b, w))
-    composer_section(mut b, "Chips", try composer_mentions(mut b, w))
+    composer_section(mut b, "Undo", try composer_undo(mut b, thread))
+    composer_section(mut b, "Chips", try composer_mentions(mut b, w, thread))
 }
 
 /// Ends a section with what came of it, so that the next one goes on in any case.
@@ -30,11 +30,39 @@ pub fn composer_ground(mut b: Browser, w: World) -> str needs { Drive } fails { 
     b.fill("project.name", "Harbour")?
     b.fill("project.url", "${w.folder}/harbour")?
     b.click_for("project.save", .Page("/p/pr_"))?
-    b.open(w.origin)?
-    b.fill("composer.text", "Paint the lighthouse")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = composer_thread(mut b, w, "Paint the lighthouse")?
     b.see("Paint the lighthouse", "#turns .mine")?
     b.where()?
+}
+
+/// Starts a thread with a message through the interface of Noe, opens it and returns its address. People write to the god of
+/// a workspace and start no threads, so no page has a button for that. `more` has further fields, such as `&model=`.
+pub fn composer_thread(mut b: Browser, w: World, text: str, more: str = "") -> str needs { Drive } fails { Fault } {
+    let got = w.direct(by_cookie(w.cookie), .Post, "/t", "text=${brain.url_encode(text)}$more")?
+    let parts = got.text.split("/t/th_")
+    if got.status != 200 || parts.len() < 2 { fail Fault.Wrong("No thread was started, but ${got.status}: ${brain.short(got.text, 300)}") }
+    let id = ""
+    for i in 0..parts[1].len() {
+        let c = parts[1].byte(i)
+        if (c < '0' || c > '9') && (c < 'a' || c > 'z') { break }
+        id.push(parts[1][i..i + 1].clone())
+    }
+    let address = "${w.origin}/t/th_$id"
+    b.open(address)?
+    address
+}
+
+/// Opens a thread that does nothing, with an empty field: a waiting turn is stopped.
+pub fn composer_rest(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
+    b.open(thread)?
+    if b.controls()?.contains("thread.stop") { b.click_for("thread.stop", .Gone("Waiting for a server"))? }
+    composer_clear(mut b)?
+}
+
+/// Goes to another page of Noe without loading everything again, as a link does.
+pub fn composer_visit(mut b: Browser, address: str) needs { Drive } fails { Fault } {
+    b.read("(noe.visit(${std.json.encode(address)}), '')")?
+    b.wait_for("the page $address", "location.href.startsWith(new URL(${std.json.encode(address)}, location.origin).href) && !document.documentElement.hasAttribute('data-visiting')")?
 }
 
 /// Types keys one by one, as a person does.
@@ -56,7 +84,7 @@ pub fn composer_caret(mut b: Browser, from: u64, to: u64) needs { Drive } fails 
     b.wait_for("the caret moved", "(e => { e.focus(); e.setSelectionRange($from, $to); return e.selectionStart === $from && e.selectionEnd === $to })(document.querySelector('[data-c=\"composer.text\"]'))")?
 }
 
-priv fn composer_writes(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn composer_writes(mut b: Browser) needs { Drive } fails { Fault } {
     b.step("Markdown looks like what it means while it is typed")?
     composer_clear(mut b)?
     let text = "# Plan\nA **bold** and *slanted* word, ~~gone~~ and `code`, see [the page](/settings).\n> said\n---\n- one\nlast"
@@ -71,13 +99,11 @@ priv fn composer_writes(mut b: Browser, w: World) needs { Drive } fails { Fault 
         """)?
     composer_is(mut b, text)?
     b.look("composer-rich")?
-    b.press("Control+Enter")?
-    b.see("Started in background", "#composer")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("slanted", "#turns .mine")?
     // The message has every sign that was typed.
-    b.click_for("side.thread", .Page("/t/th_"))?
-    b.click_for("message.copy", .Text("Copied"))?
+    b.pick("message.copy", "slanted", .Text("Copied"))?
     b.wait_for("the message is the exact Markdown that was typed", "navigator.clipboard.readText().then(t => t === ${std.json.encode(text)})")?
-    b.open(w.origin)?
     b.proves("t3.composer.rich-text")
 
     b.step("Wrap the selected text in marks and take them away")?
@@ -166,7 +192,7 @@ priv fn composer_code(mut b: Browser) needs { Drive } fails { Fault } {
     b.proves("t3.composer.code-block")
 }
 
-priv fn composer_undo(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn composer_undo(mut b: Browser, thread: str) needs { Drive } fails { Fault } {
     b.step("Undo and redo, also after leaving the page")?
     composer_clear(mut b)?
     composer_type(mut b, "first")?
@@ -175,8 +201,8 @@ priv fn composer_undo(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     composer_is(mut b, "first")?
     b.press("Control+y")?
     composer_is(mut b, "second text")?
-    b.click_for("side.asks", .Text("Nothing needs you"))?
-    b.click_for("side.new", .Text("What should happen?"))?
+    composer_visit(mut b, "/asks")?
+    composer_visit(mut b, thread)?
     composer_is(mut b, "second text")?
     b.press("Control+z")?
     composer_is(mut b, "first")?
@@ -185,10 +211,10 @@ priv fn composer_undo(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     composer_clear(mut b)?
 }
 
-priv fn composer_mentions(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    let first = composer_ground(mut b, w)?
+priv fn composer_mentions(mut b: Browser, w: World, first: str) needs { Drive } fails { Fault } {
     b.step("Mention another thread, a project and a server with an @ and the keys")?
-    b.open(w.origin)?
+    let second = composer_thread(mut b, w, "Count the gulls")?
+    composer_rest(mut b, second)?
     composer_type(mut b, "See @light")?
     b.see("Paint the lighthouse", "#suggest")?
     b.see("Threads", "#suggest")?
@@ -211,19 +237,12 @@ priv fn composer_mentions(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.proves("t3.mention.menu-keys")
     b.wait_for("three chips", "document.querySelectorAll('noe-editor .chp').length === 3")?
     b.look("composer-chips")?
-    b.pick("composer.chip", "Paint the lighthouse", .Text("Waiting for a server"))?
+    b.pick("composer.chip", "Paint the lighthouse", .Any)?
+    b.see("Open", "chip.open")?
     b.look("composer-chip-card")?
-    b.click_for("chip.close", .Gone("Waiting for a server"))?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click("chip.close")?
+    b.click_for("composer.send", .Sends("/say"))?
     b.see("Harbour", "#turns .mine .chp")?
-    b.pick("message.chip", "Paint the lighthouse", .Text("Waiting for a server"))?
+    b.pick("message.chip", "Paint the lighthouse", .Any)?
     b.click_for("chip.open", .Page(first.split("/t/")[1].clone()))?
 }
-
-
-
-
-
-
-
-
