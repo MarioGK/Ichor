@@ -38,6 +38,9 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Thread transfers")
     let transfers = try tool_transfers(mut b, w, model)
     b.end_feature(move transfers)
+    b.feature("Linked issues")
+    let links = try tool_issue_links(mut b, w, model)
+    b.end_feature(move links)
     b.feature("Permissions of a turn")
     let access = try tool_session_steps(mut b, w, model)
     b.end_feature(move access)
@@ -67,6 +70,22 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.end_feature(move ci)
     b.feature("Local forge tools")
     tool_forge_steps(mut b, w, model)?
+}
+
+priv fn tool_issue_links(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("Link an issue, check its state and assignees beside the thread, and remove it")?
+    let _ = queue_start(mut b, w, model, "Use link_issue with key FRUIT-47, title Pick pears, state in_progress and assignees Ann, Bob. Then call list_thread_issues. Reply only LINKED47.")?
+    queue_says(mut b, "LINKED47")?
+    tool_heard(mut b, "FRUIT-47 [in_progress] Pick pears")?
+    b.click_for("thread.menu", .Text("Linked items"))?
+    b.click_for("thread.linked-items", .Page("panel=linked-items"))?
+    for text in ["FRUIT-47", "Pick pears", "In progress", "Assignees: Ann, Bob"] { b.see(text, ".linked-items-pane .linked-row")? }
+    queue_send(mut b, "Call unlink_issue with key FRUIT-47, then list_thread_issues. Reply only UNLINKED47.")?
+    queue_says(mut b, "UNLINKED47")?
+    tool_heard(mut b, "No issues are linked to this thread.")?
+    b.see("No issues linked yet.", ".linked-items-pane")?
+    b.gone("FRUIT-47", ".linked-items-pane")?
+    b.proves("t3.tools.issue-links")
 }
 
 /// Do not choose the first phone on a worker: it could belong to someone. Only a dedicated,
