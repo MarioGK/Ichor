@@ -47,6 +47,20 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.proves("old.ops.stuck-work")
     b.open(address)?
 
+    b.step("A worker that stopped while Ichor was away gets work again when both are back")?
+    b.open("about:blank")?
+    w.stop_brain()?
+    // Its goodbye finds nobody, and the next agent opens the same journal.
+    w.stop_workers()?
+    if !(std.sys.Fs.read_text("${w.folder}/workers/data/events.jsonl") ?? "").contains("Bye") { fail Fault.Wrong("The worker left no goodbye behind, so this step shows nothing") }
+    w.start_brain()?
+    w.start_workers()?
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("the worker is back", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    let _ = b.start_thread(w, "-", "Reply with only the word harbor.", model)?
+    b.wait_for("it works", "[...document.querySelectorAll('#turns .it > .md')].some(e => /^harbor/i.test(e.innerText.trim()))")?
+    b.open(address)?
+
     b.step("A running command survives repeated brain restarts exactly once")?
     b.fill("composer.text", "Run this exact command once: printf x >> marker.txt && sleep 65. When it finishes, reply only with the word coral.")?
     b.click_for("composer.send", .Sends("/say"))?

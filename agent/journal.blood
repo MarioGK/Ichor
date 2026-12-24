@@ -94,6 +94,8 @@ priv fn open_pages(folder: str) -> Pages needs { std.sys.Fs, std.sys.Clock, std.
         p.next = std.num.max(p.next, l.next)
         if l.event is .Some(e) {
             p.next = std.num.max(p.next, e.n + 1)
+            // The goodbye of the agent before. It would arrive after this one has connected, and then the server gets no work.
+            if e.body is .Bye { .. } { continue }
             p.waiting.push(Waiting { n: e.n, json: std.json.encode(e), key: key_of(e.body) })
         }
     }
