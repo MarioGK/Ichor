@@ -12,8 +12,8 @@ pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     live_end(mut b)?
     b.wait_for("its own conversation settles at the end of the turn", "document.querySelector('#head').dataset.part === 'settled'")?
     b.wait_for("the other one is pinned", "document.querySelector('#side-th_card_b')?.dataset.part === 'pinned'")?
-    settlepull_part(mut b, "harbor_9", "snoozed")?
-    settlepull_part(mut b, "harbor_6", "settled")?
+    outlook_state(mut b, "harbor_9", "snoozed")?
+    outlook_state(mut b, "harbor_6", "settled")?
     b.open("${w.origin}/settings/archive")?
     b.see("Orchard work 2", "archive.open")?
     b.open("${w.origin}/t/$own")?
@@ -26,7 +26,7 @@ pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.patience_ms = 60_000
     b.see("Card of the model", "side.thread")?
     // Some of them are behind "Show more" in the list, so their own pages are asked.
-    for id in ["card_b", "harbor_9", "orchard_2", "harbor_6"] { settlepull_part(mut b, id, "active")? }
+    for id in ["card_b", "harbor_9", "orchard_2", "harbor_6"] { outlook_state(mut b, id, "active")? }
     b.wait_for("its own title was looked for", "document.querySelector('.title-said')")?
     b.patience_ms = 15_000
     b.proves("t3.threads.settle.agent-tool")
@@ -94,9 +94,9 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     // The usual name can be a wrapper that needs the real home folder.
     let python = std.sys.Fs.resolve("out/journey/tools/python3") catch { _ => fail Fault.Missing("Python is not on this machine") }
     let actions: Vec<brain.Action> = [
-        brain.Action { id: "ac_dev", name: "Dev", command: "exec '$python' -m http.server 8734 --bind 127.0.0.1" }
-        brain.Action { id: "ac_clean", name: "Clean", command: "echo clean >> ../../cleaned.txt", settle: true }
-        brain.Action { id: "ac_watch", name: "Watch", command: "sleep 4321", stop: true }
+        brain.Action { id: "ac_dev", workspace: "first", name: "Dev", command: "exec '$python' -m http.server 8734 --bind 127.0.0.1" }
+        brain.Action { id: "ac_clean", workspace: "first", name: "Clean", command: "echo clean >> ../../cleaned.txt", settle: true }
+        brain.Action { id: "ac_watch", workspace: "first", name: "Watch", command: "sleep 4321", stop: true }
     ]
     w.write_rows(actions)?
     let routines: Vec<brain.Routine> = [brain.Routine { id: "ro_sail", name: "Look at the sail", instructions: "Write one line.", thread: "th_sail", same_thread: true, paused: true, created: brain.now() }]
@@ -232,10 +232,10 @@ pub fn outlook_family(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.patience_ms = 150_000
     b.see("PLANNED", "#turns .it .md")?
     b.open("${w.origin}/t/$own?panel=details")?
-    b.see("Pick a green", "[data-detail=lineage]")?
     b.wait_for("when it is done it is among the former ones", "document.querySelector('[data-c=\"details.former\"]')?.textContent === '1 former agent'")?
     b.patience_ms = 15_000
     b.click("details.former")?
+    b.see("Pick a green", "[data-detail=lineage]")?
     b.pick("details.thread", "Pick a green", .Page("/t/th_"))?
     b.see("works for", "[data-detail=lineage]")?
     b.click_for("details.thread", .Page("/t/$own"))?
@@ -431,7 +431,7 @@ pub fn outlook_triage(mut b: Browser, mut w: World) needs { Drive } fails { Faul
         if !facts.contains(words) { fail Fault.Wrong("The facts do not say \"$words\":\n$facts") }
     }
     let playbook = std.sys.Fs.read_text("$home/PLAYBOOK.md") ?? ""
-    for words in ["Get the source of this version", "Look for the same problem", "wait for a yes", "Never write anything to the outside without a yes", "gh issue create"] {
+    for words in ["Get the source of this version", "Look for the same problem", "wait for a yes", "Never write anything to the outside without a yes", "Write a report"] {
         if !playbook.contains(words) { fail Fault.Wrong("The playbook does not say \"$words\"") }
     }
     b.proves("t3.threads.triage.app")
@@ -454,4 +454,8 @@ pub fn outlook_triage(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.press("Control+c")?
     b.patience_ms = 15_000
     b.proves("t3.threads.triage.terminal")
+}
+
+priv fn outlook_state(mut b: Browser, thread: str, part: str) needs { Drive } fails { Fault } {
+    b.wait_for("$thread is $part", "fetch('/t/th_$thread').then(r => r.text()).then(t => new DOMParser().parseFromString(t, 'text/html').querySelector('#head').dataset.part === '$part')")?
 }

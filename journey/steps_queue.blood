@@ -697,7 +697,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
 
 pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let model = tools_open(mut b, w)?
-    b.step("A model starts threads of their own, also on a branch and for a pull request")?
+    b.step("A model starts threads of their own, also on a branch")?
     let repo = "${w.folder}/grove"
     make_folder(repo)?
     std.sys.write_text("$repo/main.txt", "OAK\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
@@ -708,34 +708,28 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     std.sys.write_text("$repo/side.txt", "HAZEL\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
     agent_git(w, repo, ["add", "."])?
     agent_git(w, repo, ["commit", "-q", "-m", "Side"])?
-    agent_git(w, repo, ["switch", "-q", "-c", "pulled", "main"])?
-    std.sys.write_text("$repo/pulled.txt", "ROWAN\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
-    agent_git(w, repo, ["add", "."])?
-    agent_git(w, repo, ["commit", "-q", "-m", "Pulled"])?
-    // As a forge keeps the head of a pull request.
-    agent_git(w, repo, ["update-ref", "refs/pull/7/head", "pulled"])?
     agent_git(w, repo, ["switch", "-q", "main"])?
     b.open("${w.origin}/p")?
     b.fill("project.name", "Grove")?
     b.fill("project.url", repo)?
     b.fill("project.setup", "echo READY47 > setup-proof")?
     b.click_for("project.save", .Page("/p/pr_"))?
-    let starter = queue_start(mut b, w, model, "Call the tool launch_threads once, with wake true and these three threads, all with the model $model. First: title \"Pine thread\", project none, task \"Reply only with the word PINE.\" Second: title \"Side thread\", project Grove, base side, task \"Run the shell command: cat side.txt. Then reply only with what it printed.\" Third: title \"Pull thread\", project Grove, pull_request 7, task \"Fetch it, then run the shell command: git show FETCH_HEAD:pulled.txt. Then reply only with what it printed.\" Then reply only with the word LAUNCHED and end your turn. When you hear that they are done, reply only with the word FINE.")?
+    let starter = queue_start(mut b, w, model, "Call the tool launch_threads once, with wake true and these two threads, both with the model $model. First: title \"Pine thread\", project none, task \"Reply only with the word PINE.\" Second: title \"Side thread\", project Grove, base side, task \"Run the shell command: cat side.txt. Then reply only with what it printed.\" Then reply only with the word LAUNCHED and end your turn. When you hear that they are done, reply only with the word FINE.")?
     queue_later(mut b, "LAUNCHED", "#turns .it .md")?
-    for name in ["Pine thread", "Side thread", "Pull thread"] {
+    for name in ["Pine thread", "Side thread"] {
         b.see(name, "#turns .about")?
         b.see(name, "#side")?
     }
     b.see("Created thread", "#turns .about")?
     b.see("Open chat", "about.open")?
-    for x in [("Pine thread", "PINE"), ("Side thread", "HAZEL"), ("Pull thread", "ROWAN")] {
+    for x in [("Pine thread", "PINE"), ("Side thread", "HAZEL")] {
         b.open(starter)?
         tools_follow(mut b, x.0)?
         b.gone("Subagent of", "#head")?
         queue_later(mut b, x.1, "#turns .it .md")?
     }
     b.open(starter)?
-    for name in ["Pine thread", "Side thread", "Pull thread"] { queue_later(mut b, "is done: $name", "#turns .note")? }
+    for name in ["Pine thread", "Side thread"] { queue_later(mut b, "is done: $name", "#turns .note")? }
     b.look("queue-launched")?
     queue_quiet(mut b)?
     b.proves("t3.threads.delegate.launch-thread")

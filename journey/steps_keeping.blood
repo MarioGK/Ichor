@@ -292,14 +292,10 @@ pub fn keeping_rows(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     rich.model = "haiku"
     rich.stand.tags = ["slow"]
     w.write_threads([rich])?
-    let pulls: Vec<brain.PullLink> = [brain.PullLink { id: "pk_rich", workspace: "first", thread: "th_rich", at: brain.PullRef { host: "forge.invalid", repo: "a/b", number: 12 }, title: "Mend the wall", heard: brain.now(), created: brain.now() }]
-    w.write_rows(pulls)?
-    let issues: Vec<brain.IssueLink> = [brain.IssueLink { id: "ik_rich", workspace: "first", thread: "th_rich", key: "ENG-42", title: "The wall leans", created: brain.now() }]
-    w.write_rows(issues)?
     w.start_brain()?
     b.open("${w.origin}/settings/list")?
-    let _ = said_to(mut b, "/settings/list/row", "{row: 'projectIcon,projectName|title,spacer,time|environment,branch,agents,pullRequest,issues,tags'}")?
-    b.wait_for("three lines with all of it", "(e => e && e.querySelector('.row-top')?.children.length === 2 && e.querySelector('.row-top').innerText.includes('Harbor') && ['Work server', 'noe/rich', 'haiku', '#12', 'ENG-42', 'slow'].every(x => e.querySelector('.row-bottom').innerText.includes(x)) && e.querySelector('.row-time'))(document.querySelector('#side-th_rich'))")?
+    let _ = said_to(mut b, "/settings/list/row", "{row: 'projectIcon,projectName|title,spacer,time|environment,branch,agents,tags'}")?
+    b.wait_for("three lines with all of it", "(e => e?.querySelector('.row-top')?.children.length === 2 && e.querySelector('.row-top').innerText.includes('Harbor') && ['Work server', 'noe/rich', 'haiku', 'slow'].every(x => e.querySelector('.row-bottom')?.innerText.includes(x)) && e.querySelector('.row-time'))(document.querySelector('#side-th_rich'))")?
     b.look("sidebar-rich-rows")?
     b.open("${w.origin}/settings/list")?
     b.click_for("row.reset", .Gone("Back to the usual row"))?

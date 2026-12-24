@@ -53,9 +53,6 @@ pub fn flows_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Agent validation")
     let validation = try flow_validation(mut b,w)
     b.end_feature(move validation)
-    b.feature("Forge steps")
-    let forge = try flow_forge_steps(mut b,w)
-    b.end_feature(move forge)
     b.feature("Workboard tools")
     let work = try flow_tools(mut b,w)
     b.end_feature(move work)
@@ -530,7 +527,6 @@ priv fn flow_events(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("New bulb", "#main")?
     b.see("lamp v1 · done", ".flow-related")?
     b.click_for("flows.related", .Page("/settings/flows/run/"))?
-    b.proves("t3.workflows.subject")
 
     b.step("A pull request needs the requested label and words; webhook retries start only one workflow")?
     flow_file(mut b,w,"repair","{version:1,trigger:{event:'pullRequests.opened',repo:'journey/harbor',label:'bug',text:'replace'}},async pr=>pr.number")?
@@ -860,61 +856,4 @@ priv fn flow_validation(mut b: Browser,w: World) needs { Drive } fails { Fault }
     b.click_for("flows.thread",.Page("/t/th_"))?
     b.wait_for("two correction prompts in one thread", "document.querySelector('#turns').innerText.split('Your result did not match the schema').length===3")?
     b.proves("t3.workflows.agent-step")
-}
-
-priv fn flow_forge_steps(mut b: Browser,w: World) needs { Drive } fails { Fault } {
-    b.step("Connect an isolated Forgejo repository to the workspace")?
-    w.vault()?
-    let s = ForgeServer.start(w.folder,"forgejo")?
-    let dir = s.folder.clone()
-    let result = try flow_forge_day(mut b,w,s)
-    s.stop()
-    std.sys.Fs.remove_tree(dir) catch { e => fail Fault.Wrong("Could not remove Forgejo: $e") }
-    result?
-}
-
-priv fn flow_forge_day(mut b: Browser,w: World,s: ForgeServer) needs { Drive } fails { Fault } {
-    let problem = forge_ready(s.folder,s.port)
-    if !problem.is_empty() { fail Fault.Wrong(problem) }
-    b.open("${w.origin}/settings/secrets")?
-    for (name,value) in [("FORGEJO_HOST",s.web.clone()),("FORGEJO_TOKEN",s.token("ann")?)] {
-        b.click_for("secrets.add",.Text("What it is for"))?
-        b.fill("secrets.name",name)?
-        b.fill("secrets.value",value)?
-        b.click_for("secrets.save",.Text(name.clone()))?
-        b.see(name,"#secretlist")?
-    }
-    b.open("${w.origin}/p")?
-    b.fill("project.name","Garden")?
-    b.fill("project.url","${s.web}/bob/garden.git")?
-    b.click_for("project.save",.Page("/p/pr_"))?
-    b.step("Read back issue changes, comments and pull request outcomes on Forgejo")?
-    flow_file(mut b,w,"garden","""
-        {version:1},async()=>{
-          const project='Garden'
-          const {number}=await issue('plant','create',{project,fields:{title:'Lilies'}})
-          const all=await issue('garden','list',{project})
-          const found=await issue('lilies','read',{project,number})
-          if(!all.some(x=>x.number===number)||found.title!=='Lilies') throw Error('Issue missing')
-          await issue('water','comment',{project,number,body:'Water before sunrise'})
-          await issue('planted','change',{project,number,fields:{state:'closed'}})
-          const rose=await pull('roses','read',{project,number:1})
-          await pull('prune','comment',{project,number:1,body:'Pruning confirmed'})
-          await pull('lawn','close',{project,number:2})
-          await pull('land','merge',{project,number:1,sha:rose.head_sha,how:'merge'})
-          await pull('arrived','wait',{project,number:1,timeout:100000})
-          return number
-        }
-        """)?
-    start_named_flow(mut b,"garden")?
-    wait_long(mut b,"workflow finished or needs attention", "['done','paused'].some(x=>document.querySelector('#flow-run h2')?.innerText.endsWith(x))")?
-    b.see("Result: 7", "#flow-run")?
-    b.see("arrived · done", "#flow-run")?
-    let repo = "/repos/bob/garden"
-    s.wait_for("bob","$repo/issues/7","\"state\":\"closed\"")?
-    s.wait_for("bob","$repo/issues/7/comments","Water before sunrise")?
-    s.wait_for("bob","$repo/issues/1/comments","Pruning confirmed")?
-    s.wait_for("bob","$repo/pulls/2","\"state\":\"closed\"")?
-    s.wait_for("bob","$repo/pulls/1","\"merged\":true")?
-    b.proves("t3.workflows.forge-steps")
 }

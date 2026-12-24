@@ -75,7 +75,7 @@ priv fn event_steps_outside(mut b: Browser, mut w: World, base: str, memory: std
 
     b.step("The kinds of events, and what happened since the last question")?
     let kinds = event_ask(w, token, "events/list", "{}")?
-    for name in ["thread.run_settled", "thread.needs_input", "thread.guest_request", "pr.watch_wake", "workflow.run_started", "workflow.run_ended"] { if !kinds.contains("\"$name\"") { fail Fault.Wrong("The kind $name is missing") } }
+    for name in ["thread.run_settled", "thread.needs_input", "thread.guest_request", "workflow.run_started", "workflow.run_ended"] { if !kinds.contains("\"$name\"") { fail Fault.Wrong("The kind $name is missing") } }
     let start = json_at(event_ask(w, token, "events/poll", "{\"name\":\"thread.run_settled\",\"cursor\":null}")?, "result.cursor")?
     let first = short_turn(w, token, "The first of three")?
     let news = event_ask(w, token, "events/poll", "{\"name\":\"thread.run_settled\",\"cursor\":\"$start\"}")?

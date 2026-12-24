@@ -3,7 +3,6 @@
 # Blood stops a test after 30 seconds unless it is told otherwise, and the journey takes minutes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# The tools part includes a real forge, its polling interval and up to two minutes per model turn.
 limit=900000
 if [[ " $* " == *" tools "* || $# == 0 ]]; then limit=1800000; fi
 export BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-$limit}"
@@ -60,56 +59,6 @@ if [[ -n $proxy && ! -x $cache/cli-proxy-api ]]; then
     rm -f "$part"
 fi
 if [[ -x $cache/cli-proxy-api ]]; then ln -sfn "$cache/cli-proxy-api" "$tools/cli-proxy-api"; else rm -f "$tools/cli-proxy-api"; fi
-kept="${XDG_CACHE_HOME:-$HOME/.cache}/noe"
-# Real forges for the steps with pull requests. They run on this machine only and are thrown away with the test.
-# forge NAME VERSION ADDRESS SHA256
-forge() {
-    local dir="${XDG_CACHE_HOME:-$HOME/.cache}/noe/$1-$2" part
-    if [[ -n $parts && $parts != *" pull"* && $parts != *" merge"* && $parts != *" issue"* && $parts != *" forges "* ]]; then
-        [[ $1 == forgejo && ( $parts == *" apps "* || $parts == *" tools "* || $parts == *" flows "* ) ]] || return 0
-    fi
-    if [[ ! -x $dir/$1 ]]; then
-        mkdir -p "$dir"
-        part=$(mktemp "$dir/part.XXXXXX")
-        if curl -fsSL --retry 3 --max-time 240 -o "$part" "$3" && echo "$4  $part" | sha256sum -c - >/dev/null; then chmod +x "$part"; mv "$part" "$dir/$1"; else rm -f "$part"; fi
-    fi
-    if [[ -x $dir/$1 ]]; then ln -sfn "$dir/$1" "$tools/$1"; else rm -f "$tools/$1"; fi
-}
-parts=${*:+" $* "}
-fj=https://codeberg.org/forgejo/forgejo/releases/download/v17.0.4/forgejo-17.0.4-linux
-# Runs the checks of the Gitea above, on this machine too.
-rn=https://gitea.com/gitea/runner/releases/download/v6.2.1/gitea-runner-6.2.1-linux
-gt=https://github.com/go-gitea/gitea/releases/download/v28.5.0/gitea-28.5.0-linux
-# Their programs for the command line, which a person signs in with on a server.
-# forge_tool NAME VERSION ADDRESS SHA256: from an archive
-forge_tool() {
-    local dir="${XDG_CACHE_HOME:-$HOME/.cache}/noe/$1-$2" part
-    if [[ ! -x $dir/$1 ]]; then
-        mkdir -p "$dir"
-        part=$(mktemp "$dir/part.XXXXXX")
-        # A server that ends the connection in the middle is asked again too.
-        if curl -fsSL --retry 5 --retry-all-errors --max-time 240 -o "$part" "$3" && echo "$4  $part" | sha256sum -c - >/dev/null; then
-            if [[ $3 == *.xz ]]; then xz -dc "$part" > "$part.out" && chmod +x "$part.out" && mv "$part.out" "$dir/$1"; else tar xzf "$part" -C "$dir" "$1"; fi
-        fi
-        rm -f "$part"
-    fi
-    if [[ -x $dir/$1 ]]; then ln -sfn "$dir/$1" "$tools/$1"; else rm -f "$tools/$1"; fi
-}
-if [[ $(uname -sm) == 'Linux x86_64' && ( -z $parts || $parts == *' forges '* ) ]]; then
-    forge_tool fj 0.7.0 https://codeberg.org/forgejo-contrib/forgejo-cli/releases/download/v0.7.0/forgejo-cli-x86_64-linux.tar.gz 6803c12eed17bfadb40ba95da2a6ab58f9b4a7dc10eabfe3512fce7e2fe6216f &
-    forge_tool gt 2.3.0 https://gitea.com/gitea/cli/releases/download/v2.3.0/gitea-cli-2.3.0-linux-amd64.xz 75ec6a309b9594c4aad0b36dfd64ebd0e8563ac0cdb51bc000371a247bcb2ef0 &
-fi
-case "$(uname -sm)" in
-    'Linux x86_64')
-        forge forgejo 17.0.4 $fj-amd64 729c637657b305cc8ad60feadeef1f9774cfee07399a6c3299558033d1e7249e &
-        forge gitea 28.5.0 $gt-amd64 0f42727ad4b1ead8183b4dc73e6c5163a8c95ecb4317e766e6548cd81dc2c78b &
-        forge gitea-runner 6.2.1 $rn-amd64 86e379c4b012f747c764a1e675e53dde6f6b9cccd728d570296f30287b71064e & ;;
-    'Linux aarch64')
-        forge forgejo 17.0.4 $fj-arm64 9062dfce31ef826341712e0200490cb4cf4a3b030f020c47dbc0aafe78470692 &
-        forge gitea 28.5.0 $gt-arm64 1823472792c101c23fb2c3241a62a1b49d1f18774762e6a8f3da522fa8090afe &
-        forge gitea-runner 6.2.1 $rn-arm64 d3da600a01553fb0cd26b9ff78768e7bf0d25e546d91a2c00a26964bf0b4a757 & ;;
-esac
-wait
 # Antigravity renews its sign-in only when it runs, and the copy for the agents cannot renew it.
 if [[ -z ${NOE_SKIP_MODELS:-} && -z ${NOE_JOURNEY_GATEWAY_ONLY:-} && " $* " != *" signins "* ]]; then timeout 60 agy models >/dev/null 2>&1 || true; fi
 NOE_JOURNEY=$(IFS=,; echo "$*")

@@ -3,96 +3,26 @@
 /// forge said a moment ago.
 namespace brain
 
-/// What a sign-in brings again after this time, while somebody looks. Without a sign-in GitHub allows 60 requests in an
-/// hour, so then only the button asks again.
-priv const FORGE_FRESH_MS: u64 = 45_000
-priv const FORGE_FRESH_OPEN_MS: u64 = 900_000
-/// A page says every 50 seconds that it is still open.
-pub const FORGE_LOOK_MS: u64 = 130_000
-/// What nobody looked at is forgotten after this time, or when there is too much.
-priv const FORGE_KEEP_MS: u64 = 3_600_000
-priv const FORGE_KEEP: u64 = 60
 priv const FORGE_JOB_MS: u64 = 180_000
-/// Rows of one list whose checks and reviews are asked for one by one.
-priv const FORGE_FILLS: u64 = 30
 
 pub struct ForgeState {
     pub devices: Map<str, HubDevice> = Map.new(),
+    /// Last refresh attempt for each expiring GitHub App login.
+    pub renewed: Map<str, u64> = Map.new(),
     pub jobs: Vec<ForgeJob> = [],
     /// Jobs that wait or run, by their key, and since when.
     pub busy: Map<str, u64> = Map.new(),
-    /// Jobs to do once more, because something changed while they ran.
-    pub again: Set<str> = Set.new(),
-    pub lists: Map<str, PullListed> = Map.new(),
-    pub pulls: Map<str, PullSeen> = Map.new(),
     /// Hosts that want no question before a time, with a workspace in front.
     pub paused: Map<str, (u64, str)> = Map.new(),
     /// How often in a row something went wrong there. See `rest_forge`.
     pub strikes: Map<str, u64> = Map.new(),
-    /// What each server has for forges, and tokens that are on their way from one.
-    pub servers: Map<str, ForgeServer> = Map.new(),
-    pub taking: Map<str, ForgeTaking> = Map.new(),
-    pub renewed: Map<str, u64> = Map.new(),
-    /// Who a token of the vault belongs to, by its SHA-256.
-    pub viewers: Map<str, str> = Map.new(),
-    /// The topics that pages listen to, with the time of their last sign of life and what they show.
-    pub open: Map<str, ForgeOpen> = Map.new(),
     /// The last thing to tell each person.
     pub said: Map<str, ForgeSaid> = Map.new(),
     pub count: u64 = 0,
-    /// How often a watched pull request is asked for, in milliseconds.
-    pub every: u64 = PULL_WATCH_MS,
-    /// Pull requests that are being opened, by their thread. See `pull_make.blood`.
-    pub making: Map<str, PullMaking> = Map.new(),
-    /// Pictures and videos that need a sign-in. See `pull_words.blood`.
-    pub media: Map<str, PullMedia> = Map.new(),
-    /// What came of the last thing that somebody did in the tab Pull requests, by the thread. See `pull_panel.blood`.
-    pub told: Map<str, PrsSaid> = Map.new(),
 }
-
-pub struct ForgeOpen { pub at: u64 = 0, pub limit: u64 = 0 }
 
 /// What came of something that a person did. `form` is the form that it belongs to: it is emptied when all went well.
 pub struct ForgeSaid { pub n: u64 = 0, pub form: str = "", pub good: bool = false, pub text: str = "", pub at: u64 = 0 }
-
-/// A list of one repository.
-pub struct PullListed { pub host: str, pub repo: str, pub ask: PullAsk, pub pulls: Vec<Pull> = [], pub more: str = "", pub at: u64 = 0, pub error: str = "", pub locked: bool = false }
-
-/// One pull request with everything that is known.
-pub struct PullSeen {
-    pub at: PullRef,
-    pub workspace: str,
-    pub kind: ForgeKind = ForgeKind.GitHub,
-    /// Without a sign-in.
-    pub open: bool = false,
-    pub viewer: str = "",
-    pub pull: Pull = Pull {},
-    pub time: PullTimeline = PullTimeline {},
-    pub checks: Vec<PullCheck> = [],
-    pub logs: Map<str, str> = Map.new(),
-    /// What decides about merging, and the stack that it belongs to, from the bottom to the top. See `merge_forge.blood`.
-    pub merging: PullMerging = PullMerging {},
-    pub stack: Vec<Pull> = [],
-    /// The commit that the readers see. The pull request itself can be further.
-    pub shown: str = "",
-    /// The changes by commit, and those of all under an empty name.
-    pub diffs: Map<str, PullDiffed> = Map.new(),
-    pub labels: Vec<ForgeLabel> = [],
-    pub people: Vec<PullReviewer> = [],
-    pub people_for: str = "",
-    pub matches: Vec<ForgeMatch> = [],
-    pub matches_for: str = "",
-    pub artifacts: Option<Vec<PullArtifact>> = Option.None,
-    pub artifact_error: str = "",
-    /// Files that the forge knows as looked at, and whether they changed since.
-    pub viewed: Vec<(str, bool)> = [],
-    pub heard: u64 = 0,
-    pub looked: u64 = 0,
-    pub error: str = "",
-    pub locked: bool = false,
-}
-
-pub struct PullDiffed { pub sha: str = "", pub files: Vec<PullFile> = [], pub more: str = "", pub error: str = "", pub heard: u64 = 0 }
 
 pub struct ForgeJob {
     pub workspace: str,
@@ -105,99 +35,20 @@ pub struct ForgeJob {
 pub enum ForgeWork {
     Device(HubDevice),
     Missed(DeliveryCheck),
-    Workflow(FlowForge),
-    /// `token` is readable, `login` has the sealed one unless `seal` says that it still has to be made.
-    SignIn { login: ForgeLogin, token: str, seal: bool },
-    /// Who a token of the vault belongs to.
-    Viewer { host: str },
-    List { host: str, repo: str, ask: PullAsk },
-    Fill { row: Pull },
-    Read { at: PullRef },
-    Files { at: PullRef, commit: str, more: str },
-    /// One file that the forge held back.
-    Held { at: PullRef, commit: str, path: str },
-    Labels { at: PullRef },
-    People { at: PullRef, term: str },
-    Matches { at: PullRef, sign: str, term: str },
-    Artifacts { at: PullRef },
-    JobLog { at: PullRef, key: str, check: PullCheck },
-    Media { at: PullRef, url: str },
-    Act { at: PullRef, act: PullAct },
-    /// What a watched pull request says now, for the link with this id.
-    Watch { at: PullRef, link: str },
-    /// Opens a pull request for a thread.
-    Open { host: str, repo: str, thread: str, pull: NewPull },
-    Companion { host: str, repo: str, thread: str },
-    /// Merges a stack when all of it is ready, for the link with this id.
-    TryStack { at: PullRef, link: str, how: str, clean: bool },
-    /// Looks for the open pull request of a branch, to link it to its thread.
-    Find { host: str, repo: str, branch: str, thread: str },
+    /// Only the sealed value on `login` is stored after GitHub identifies the account.
+    SignIn { login: ForgeLogin, token: str },
     /// Repositories with these words in their name, for the list with this key, and a new one. See `project_start.blood`.
     Repos { host: str, term: str, list: str },
     MakeRepo { plan: SendPlan },
-    /// A call of a model, see `pull_tools.blood`.
-    Tool(PullTool),
 }
 
-/// Something that a person or a model does to a pull request.
-pub enum PullAct {
-    Comment { text: str, close: bool },
-    EditNote { kind: str, id: str, text: str },
-    Reply { thread: str, text: str },
-    MoreReplies { thread: str },
-    Resolve { thread: str, on: bool },
-    /// `note` is empty for the text of the pull request itself.
-    React { note: str, what: str, on: bool },
-    Change(PullChange),
-    Labels { on: Vec<str>, off: Vec<str> },
-    /// Logins, with `team:` in front of a team.
-    Reviewers { on: Vec<str>, off: Vec<str> },
-    Review(PullVerdict),
-    Viewed { paths: Vec<str>, on: bool },
-    /// `clean` takes credits of agents out of the message.
-    Merge { wish: MergeWish, clean: bool },
-    /// The layer with the commit of the wish and every open one below it.
-    MergeStack { wish: MergeWish, clean: bool },
-    /// Rebases every branch of the stack, from the bottom to the top, at the forge.
-    RebaseStack,
-    StopAuto,
-    LeaveQueue,
-    UpdateBranch { rebase: bool },
-    DeleteBranch,
-    Revert,
-    ApproveRuns,
-    Rerun { check: str },
-}
-
-/// The same work is never done twice at the same time.
 priv fn job_key(j: ForgeJob) -> str {
     let what = match j.work {
         .Device(d) => "github-device ${d.id}"
-        .Workflow(f) => "workflow ${f.run} ${f.step}"
         .Missed(c) => "missed ${c.hook}"
         .SignIn { login, token, .. } => "sign ${login.host} ${j.user} ${sha256(token)}"
-        .Viewer { host } => "viewer $host"
-        .List { host, repo, ask } => "list $host/$repo ${std.json.encode(ask)}"
-        .Fill { row } => "fill ${row.at().path()}"
-        .Read { at } => "read ${at.path()}"
-        .Files { at, commit, more } => "files ${at.path()} $commit $more"
-        .Held { at, commit, path } => "held ${at.path()} $commit $path"
-        .Labels { at } => "labels ${at.path()}"
-        .People { at, term } => "people ${at.path()} $term"
-        .Matches { at, sign, term } => "match ${at.path()} $sign$term"
-        .Artifacts { at } => "artifacts ${at.path()}"
-        .JobLog { at, key, .. } => "job ${at.path()} $key"
-        .Open { thread, .. } => "open $thread"
-        .Companion { thread, .. } => "companion $thread"
         .Repos { host, term, list } => "repos $host $term $list"
         .MakeRepo { plan } => "repo ${plan.project}"
-        .Tool(t) => "tool ${t.call}"
-        .Find { thread, branch, .. } => "find $thread $branch"
-        .TryStack { link, .. } => "stack $link"
-        .Watch { at, link } => "watch ${at.path()} $link"
-        .Media { url, .. } => "media $url"
-        // Two comments with the same words are two comments.
-        .Act { at, .. } => return "act ${j.user} ${at.path()} ${j.form}"
     }
     "${j.workspace} $what"
 }
@@ -212,63 +63,6 @@ pub fn World.forge_want(mut w: World, move j: ForgeJob) -> bool needs { std.sys.
     true
 }
 
-/// The same, but what is on its way already may be too old, so then it is done once more.
-pub fn World.forge_want_new(mut w: World, move j: ForgeJob) needs { std.sys.Clock } {
-    let key = job_key(j)
-    if !w.forge_want(move j) { let _ = w.forging.again.insert(key) }
-}
-
-pub fn World.forge_busy(w: World, workspace: str, work: ForgeWork) -> bool { w.forging.busy.contains(job_key(ForgeJob { workspace: workspace.clone(), work: work.clone() })) }
-
-// --- What pages want ---
-
-pub fn list_key(workspace: str, host: str, repo: str, ask: PullAsk) -> str { "$workspace $host/$repo ${sha256(std.json.encode(PullAsk { more: "", ..ask.clone() }))[0..16]}" }
-pub fn pull_key(workspace: str, at: PullRef) -> str { "$workspace ${std.text.lower(at.path())}" }
-
-/// Whether something from a host is too old for a page that is open.
-priv fn World.forge_stale(w: World, workspace: str, host: str, repo: str, heard: u64) -> bool needs { std.sys.Clock } {
-    let signed = match w.forge_place(workspace, host, repo) { .Ok(p) => !p.token.is_empty(), .Err(_) => true }
-    heard + (if signed { FORGE_FRESH_MS } else { FORGE_FRESH_OPEN_MS }) < now()
-}
-
-/// Asks for the list of a repository when there is none or it is old. `force` asks in any case.
-pub fn World.want_list(mut w: World, workspace: str, host: str, repo: str, ask: PullAsk, force: bool) needs { std.sys.Clock } {
-    let have = match w.forging.lists.get_view(list_key(workspace, host, repo, ask)) { .Some(l) => l.at, .None => 0 }
-    if !force && have > 0 && ask.more.is_empty() && !w.forge_stale(workspace, host, repo, have) { return }
-    let j = ForgeJob { workspace: workspace.clone(), work: .List { host: host.clone(), repo: repo.clone(), ask: ask.clone() } }
-    if force { w.forge_want_new(move j) } else { let _ = w.forge_want(move j) }
-}
-
-/// Somebody has a pull request open. The first look after a while shows the newest commit. Later a new one is only
-/// announced, so that nothing moves under the eyes of a reader.
-pub fn World.look_at_pull(mut w: World, workspace: str, at: PullRef, force: bool) needs { std.sys.Clock } {
-    let key = pull_key(workspace, at)
-    let time = now()
-    let s = w.forging.pulls.remove(key) ?? PullSeen { at: at.clone(), workspace: workspace.clone() }
-    if s.looked + FORGE_LOOK_MS < time && !s.shown.is_empty() {
-        s.shown = s.pull.head_sha.clone()
-        let old = match s.diffs.get_view("") { .Some(d) => d.sha != s.shown, .None => false }
-        if old { let _ = s.diffs.remove("") }
-    }
-    s.looked = time
-    let stale = force || s.heard == 0 || w.forge_stale(workspace, at.host, at.repo, s.heard)
-    let bare = s.heard > 0 && s.error.is_empty() && !s.diffs.contains("")
-    w.forging.pulls.insert(key, move s)
-    if stale { let _ = w.forge_want(ForgeJob { workspace: workspace.clone(), work: .Read { at: at.clone() } }) }
-    if bare { let _ = w.forge_want(ForgeJob { workspace: workspace.clone(), work: .Files { at: at.clone(), commit: "", more: "" } }) }
-}
-
-pub fn World.pull_seen(w: World, workspace: str, at: PullRef) -> Option<PullSeen> { w.forging.pulls.get_cloned(pull_key(workspace, at)) }
-
-/// Changes what is known about a pull request and draws the pages that show it.
-pub fn World.edit_seen(mut w: World, workspace: str, at: PullRef, change: |mut PullSeen| -> ()) {
-    let key = pull_key(workspace, at)
-    let .Some(s) = w.forging.pulls.remove(key) else { return }
-    change(mut s)
-    w.forging.pulls.insert(key, move s)
-    w.touch_pull(workspace, at)
-}
-
 /// A name for something in a topic: topics are parts of an address, and `:` separates their words.
 pub fn topic_word(text: str) -> str { std.enc.base64_str(text, .UrlNoPad) }
 pub fn from_topic(word: str) -> str {
@@ -276,83 +70,15 @@ pub fn from_topic(word: str) -> str {
     std.bytes.to_str(raw) ?? ""
 }
 
-/// Draws the pages that show a pull request. `only` names one of its tabs.
-pub fn World.touch_pull(mut w: World, workspace: str, at: PullRef, only: str = "") {
-    for t in w.threads_of_pull(workspace, at) { w.touch("prs:${t.id}") }
-    let start = "pull:$workspace:${topic_word(at.path())}:$only"
-    let parts: Vec<str> = []
-    for t in w.forging.open.keys_view() { if t.starts_with(start) { parts.push(t.clone()) } }
-    for p in parts { w.touch(p) }
-}
-
-pub fn World.touch_pull_lists(mut w: World, workspace: str) {
-    let parts: Vec<str> = []
-    for t in w.forging.open.keys_view() { if t.starts_with("pulls:$workspace:") { parts.push(t.clone()) } }
-    for p in parts { w.touch(p) }
-}
-
-/// A page is open and shows this topic.
-pub fn World.note_open(mut w: World, topic: str, limit: u64) needs { std.sys.Clock } {
-    let old = match w.forging.open.get_view(topic) { .Some(o) => o.limit, .None => 0 }
-    w.forging.open.insert(topic.clone(), ForgeOpen { at: now(), limit: std.num.max(old, limit) })
-}
-
-/// Tells a person what came of something.
 pub fn World.forge_say(mut w: World, user: str, form: str, good: bool, text: str) needs { std.sys.Clock } {
-    if form.starts_with(PRS_FORM) {
-        w.prs_say(form[PRS_FORM.len()..form.len()].clone(), good, text)
-        return
-    }
     if user.is_empty() { return }
     w.forging.count += 1
     w.forging.said.insert(user.clone(), ForgeSaid { n: w.forging.count, form: form.clone(), good, text: text.clone(), at: now() })
     w.touch("forge-said:${person_key(user)}")
 }
 
-/// Something changed in a repository: a turn ended, somebody pushed, or a webhook said so. Pages that show it ask again.
-pub fn World.forge_changed(mut w: World, workspace: str, host: str, repo: str) needs { std.sys.Clock } {
-    for k in w.forging.lists.keys() {
-        let .Some(l) = w.forging.lists.remove(k) else { continue }
-        if k.starts_with("$workspace ") && l.host == host && std.text.lower(l.repo) == std.text.lower(repo) {
-            l.at = 0
-        }
-        w.forging.lists.insert(k.clone(), move l)
-    }
-    let time = now()
-    let shown: Vec<str> = []
-    for t in w.forging.open.keys() { if w.forging.open.get_view(t) is .Some(o) { if t.starts_with("pulls:$workspace:") && o.at + FORGE_LOOK_MS > time { shown.push(t.clone()) } } }
-    for t in shown { w.look_at_lists(t, host, repo) }
-    let pulls: Vec<PullRef> = []
-    for k in w.forging.pulls.keys() {
-        let .Some(s) = w.forging.pulls.remove(k) else { continue }
-        if s.workspace == workspace && s.at.host == host && std.text.lower(s.at.repo) == std.text.lower(repo) {
-            s.heard = std.num.min(s.heard, 1)
-            if s.looked + FORGE_LOOK_MS > time { pulls.push(s.at.clone()) }
-        }
-        w.forging.pulls.insert(k.clone(), move s)
-    }
-    for at in pulls { w.forge_want_new(ForgeJob { workspace: workspace.clone(), work: .Read { at: at.clone() } }) }
-}
-
-/// A turn can push or change a pull request with a tool of its own.
-pub fn World.forge_after_turn(mut w: World, thread: str) needs { std.sys.Clock } {
-    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    let .Some(p) = w.projects.rows.get_cloned(t.project) else { return }
-    if w.repo_at(p.workspace, p.url) is .Some(at) { w.forge_changed(p.workspace, at.0, at.1) }
-}
-
-/// Runs every second: forgets what nobody looks at.
 pub fn World.tick_forges(mut w: World) needs { std.sys.Clock } {
     w.poll_hub_devices()
-    let time = now()
-    let gone: Vec<str> = []
-    for t in w.forging.open.keys() { if w.forging.open.get_view(t) is .Some(o) { if o.at + FORGE_LOOK_MS * 5 < time { gone.push(t.clone()) } } }
-    for t in gone { let _ = w.forging.open.remove(t) }
-    let old: Vec<(u64, str)> = []
-    for k in w.forging.pulls.keys() { if w.forging.pulls.get_view(k) is .Some(s) { old.push((s.looked, k.clone())) } }
-    old.sort_by({ a, b => b.0.cmp(a.0) })
-    for i in 0..old.len() { if i >= FORGE_KEEP || old[i].0 + FORGE_KEEP_MS < time { let _ = w.forging.pulls.remove(old[i].1) } }
-    for k in w.forging.lists.keys() { if w.forging.lists.get_view(k) is .Some(l) { if l.at > 0 && l.at + FORGE_KEEP_MS < time { let _ = w.forging.lists.remove(k) } } }
 }
 
 // --- The tasks ---
@@ -361,242 +87,65 @@ pub fn World.tick_forges(mut w: World) needs { std.sys.Clock } {
 pub enum ForgeNews {
     Device(HubDevice),
     Deliveries(Vec<RecoveredEvent>),
-    Signed { who: ForgePerson, sealed: str },
-    Person(str),
-    Listed(PullList),
-    Row(Pull),
-    Whole { pull: Pull, time: PullTimeline, checks: Vec<PullCheck>, viewed: Vec<(str, bool)>, merging: PullMerging = PullMerging {}, stack: Vec<Pull> = [] },
-    Changed(PullFiles),
-    File(PullFile),
-    Names(Vec<ForgeLabel>),
-    Crowd(Vec<PullReviewer>),
-    Fits(Vec<ForgeMatch>),
-    Papers(Vec<PullArtifact>),
-    Media(PullMedia),
-    Thread(PullThread),
-    Now(PullNow),
-    Opened { pull: Pull, fresh: bool },
+    Signed(ForgePerson),
     Repos(Vec<ForgeRepo>),
     Repo(ForgeRepo),
-    Said(PullToolNews),
-    /// Done, with words of its own for the person.
-    Told(str),
-    Found(Option<Pull>),
-    Tried(StackTry),
-    Done,
 }
 
 /// Takes work from the world until Noe stops. Several of these run at the same time.
 pub fn serve_forges(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>) needs { Change, std.sys.Process } {
     provide { HaltWhen(stop) } {
         while !Halting.halting() {
-            let next: Option<(ForgeJob, Result<ForgePlace, ForgeFault>, Option<PullSeen>)> = .None
+            let next: Option<(ForgeJob, Result<ForgePlace, ForgeFault>)> = .None
             world.with_mutex { mut w =>
                 if w.forging.jobs.len() == 0 { return }
                 let j = w.forging.jobs.remove(0) catch { NotFound => return }
                 let place = w.place_for_job(j)
-                let seen = match at_of_work(j.work) { .Some(at) => w.pull_seen(j.workspace, at), .None => Option<PullSeen>.None }
-                next = .Some((j, place, seen))
+                next = .Some((j, place))
             }
             let .Some(n) = next else {
                 std.sys.Clock.sleep(std.time.millis(40))
                 continue
             }
-            let news = match n.1 { .Ok(p) => do_forge_job(config, p, n.0, n.2), .Err(f) => Result<ForgeNews, ForgeFault>.Err(f.clone()) }
+            let news = match n.1 { .Ok(p) => do_forge_job(config, p, n.0), .Err(f) => Result<ForgeNews, ForgeFault>.Err(f.clone()) }
             world.with_mutex { mut w =>
-                if n.1 is .Ok(p) && p.viewer.is_empty() && !p.token.is_empty() {
-                    if news is .Ok(.Now(x)) && !x.viewer.is_empty() { w.forging.viewers.insert(sha256(p.token), x.viewer.clone()) }
-                }
                 w.forge_heard(n.0, news)
             }
         }
     }
 }
 
-priv fn at_of_work(work: ForgeWork) -> Option<PullRef> {
-    match work {
-        .Read { at } | .Labels { at } | .Artifacts { at } | .JobLog { at, .. } => .Some(at.clone())
-        .Files { at, .. } | .Held { at, .. } | .People { at, .. } | .Matches { at, .. } | .Media { at, .. } | .Act { at, .. } | .Watch { at, .. } | .TryStack { at, .. } => .Some(at.clone())
-        _ => .None
-    }
-}
-
 priv fn World.place_for_job(w: World, j: ForgeJob) -> Result<ForgePlace, ForgeFault> needs { std.sys.Clock } {
     let (host, repo) = match j.work {
         .Device(_) => return .Ok(hub_device_place())
-        .Workflow(f) => (f.host.clone(), f.repo.clone())
         .Missed(c) => ("github.com", c.repo.clone())
         .SignIn { login, token, .. } => {
             if w.forge_rests(j.workspace, login.host) is .Some(p) { return .Err(.Limited { until: p.0, why: p.1.clone() }) }
             return .Ok(ForgePlace { kind: login.kind, host: login.host.clone(), web: login.web.clone(), api: login.api.clone(), token: token.clone() })
         }
-        .Viewer { host } => (host.clone(), "")
-        .List { host, repo, .. } | .Open { host, repo, .. } | .Find { host, repo, .. } => (host.clone(), repo.clone())
-        .Companion { host, repo, .. } => (host.clone(), repo.clone())
-        .Fill { row } => (row.host.clone(), row.repo.clone())
-        .Repos { host, .. } => (host.clone(), "")
+        .Repos { host, term, .. } => (host.clone(), if term.contains("/") { term.trim() } else { "" })
         .MakeRepo { plan } => (plan.host.clone(), "${plan.owner}/${plan.name}")
-        .Tool(t) => (t.host.clone(), t.repo.clone())
-        other => match at_of_work(other) { .Some(at) => (at.host.clone(), at.repo.clone()), .None => ("", "") }
     }
     if w.forge_rests(j.workspace, host) is .Some(p) { return .Err(.Limited { until: p.0, why: p.1.clone() }) }
     w.forge_place(j.workspace, host, repo)
 }
 
-priv fn seen_pull(p: ForgePlace, at: PullRef, seen: Option<PullSeen>) -> Result<Pull, ForgeFault> needs { Outside } {
-    if seen is .Some(s) { if s.heard > 0 { return .Ok(s.pull.clone()) } }
-    forge_pull(p, at.repo, at.number)
-}
-
-priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<PullSeen>) -> Result<ForgeNews, ForgeFault> needs { Outside } {
+priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob) -> Result<ForgeNews, ForgeFault> needs { Outside } {
     match j.work {
         .Device(d) => .Ok(.Device(hub_device_request(config, d)?))
-        .Workflow(f) => .Ok(.Told(flow_forge_call(p, f)?))
         .Missed(c) => .Ok(.Deliveries(missed_deliveries(p, c)?))
-        .SignIn { login, token, seal: raw } => {
+        .SignIn { .. } => {
             let who = forge_me(p)?
             if who.login.is_empty() { return .Err(.Broken("${p.host} did not say who this token belongs to. Is the address right?")) }
-            let sealed = if raw { match seal(config.age_key, token) { .Ok(s) => s.clone(), .Err(why) => return .Err(.Broken(why)) } } else { login.sealed.clone() }
-            .Ok(.Signed { who, sealed })
+            .Ok(.Signed(who))
         }
-        .Viewer { .. } => .Ok(.Person(forge_me(p)?.login.clone()))
-        .List { repo, ask, .. } => .Ok(.Listed(forge_pulls(p, repo, ask)?))
-        .Fill { row } => .Ok(.Row(forge_fill(p, row)?))
-        .Read { at } => {
-            let x = forge_pull(p, at.repo, at.number)?
-            if p.read_only { x.rights = PullRights {} }
-            let time = forge_timeline(p, x)?
-            let merging = forge_merging(p, x, time)?
-            // Without a sign-in every question counts, and nobody can merge.
-            let stack: Vec<Pull> = if p.token.is_empty() || x.state != .Open { [] } else { forge_stack(p, x)? }
-            .Ok(.Whole { time, checks: forge_checks_of(p, x)?, viewed: forge_viewed(p, x)?, merging, stack, pull: x })
-        }
-        .Files { at, commit, more } => .Ok(.Changed(forge_files(p, seen_pull(p, at, seen)?, commit, more)?))
-        .Held { at, commit, path } => .Ok(.File(read_held(p, seen_pull(p, at, seen)?, seen, commit, path)?))
-        .Labels { at } => .Ok(.Names(forge_labels(p, at.repo)?))
-        .People { at, term } => .Ok(.Crowd(forge_reviewers(p, seen_pull(p, at, seen)?, term)?))
-        .Matches { at, sign, term } => .Ok(.Fits(forge_matches(p, at.repo, sign, term)?))
-        .Media { url, .. } => .Ok(.Media(fetch_media(p, url)?))
-        .Artifacts { at } => .Ok(.Papers(forge_artifacts(p, seen_pull(p, at, seen)?)?))
-        .JobLog { at, check, .. } => .Ok(.Told(other_log(p, seen_pull(p, at, seen)?, check, 200)?))
-        .Act { at, act } => do_pull_act(p, seen_pull(p, at, seen)?, seen, act)
-        .Companion { repo, .. } => .Ok(.Told(tanstack_companion(p, repo)?))
-        .Open { repo, pull, .. } => {
-            // Two pull requests for one branch help nobody.
-            if p.kind == .TanStack {
-                let matches = forge_get(p, "${ts_repo(repo)}/pulls?state=open&head=${url_part(pull.head)}")?
-                for old in jeach(jpart(matches, "items"), { v => ts_row(p, repo, v) }) {
-                    if old.head == pull.head && old.private == pull.private && (old.head_repo.is_empty() || old.private) { return .Ok(.Opened { pull: old.clone(), fresh: false }) }
-                }
-            } else if forge_pull_of_branch(p, repo, pull.head)? is .Some(old) { return .Ok(.Opened { pull: old, fresh: false }) }
-            .Ok(.Opened { pull: forge_open_pull(p, repo, pull)?, fresh: true })
-        }
-        .TryStack { at, how, clean, .. } => .Ok(.Tried(try_stack(p, forge_pull(p, at.repo, at.number)?, how, clean)?))
-        .Find { repo, branch, .. } => .Ok(.Found(forge_pull_of_branch(p, repo, branch)?))
         .Repos { term, .. } => .Ok(.Repos(forge_repos(p, term)?))
         .MakeRepo { plan } => .Ok(.Repo(forge_make_repo(p, plan.owner, plan.name, plan.private)?))
-        .Tool(t) => .Ok(.Said(do_pull_tool(p, t)?))
-        .Watch { at, .. } => {
-            // A vault credential may not have visited the sign-in page. The author of the
-            // pull request can be someone else, whose comments must wake the reviewer.
-            let viewer = p.viewer.clone()
-            if viewer.is_empty() && !p.token.is_empty() {
-                if forge_me(p) is .Ok(who) { viewer = who.login.clone() }
-            }
-            let x = forge_pull(p, at.repo, at.number)?
-            let time = forge_timeline(p, x)?
-            let merging = forge_merging(p, x, time)?
-            .Ok(.Now(PullNow { checks: forge_checks_of(p, x)?, time, merging, viewer, pull: x }))
-        }
     }
 }
-
-/// A file that was too large to come along: both sides are read and compared here.
-priv fn read_held(p: ForgePlace, x: Pull, seen: Option<PullSeen>, commit: str, path: str) -> Result<PullFile, ForgeFault> needs { Outside } {
-    let .Some(s) = seen else { return .Err(.Missing("Load the changes first.")) }
-    let .Some(d) = s.diffs.get_cloned(commit) else { return .Err(.Missing("Load the changes first.")) }
-    for f in d.files {
-        if f.path != path { continue }
-        let out = f.clone()
-        let new_sha = if commit.is_empty() { x.head_sha.clone() } else { commit.clone() }
-        let old_sha = if commit.is_empty() { x.base_sha.clone() } else { "$commit~1" }
-        let before = if f.status == "added" { "" } else { forge_text(p, x.repo, if f.old.is_empty() { f.path } else { f.old }, old_sha)? }
-        let after = if f.status == "removed" { "" } else { forge_text(p, if p.kind == .TanStack { x.head_place() } else { x.repo }, f.path, new_sha)? }
-        out.patch = kit.patch_of(before, after)
-        out.held = false
-        return .Ok(out)
-    }
-    .Err(.Missing("This file is not part of the changes any more."))
-}
-
-priv fn do_pull_act(p: ForgePlace, x: Pull, seen: Option<PullSeen>, act: PullAct) -> Result<ForgeNews, ForgeFault> needs { Outside } {
-    let time = match seen { .Some(s) => s.time.clone(), .None => PullTimeline {} }
-    match act {
-        .Comment { text, close } => {
-            if !text.trim().is_empty() { forge_comment(p, x, text)? }
-            if close { forge_change(p, x, .Close)? }
-        }
-        .EditNote { kind, id, text } => forge_edit_note(p, x, kind, id, text)?
-        .Reply { thread, text } => forge_reply(p, x, thread_named(time, thread)?, text)?
-        .MoreReplies { thread } => return .Ok(.Thread(forge_more_replies(p, x, thread_named(time, thread)?)?))
-        .Resolve { thread, on } => forge_resolve(p, x, thread_named(time, thread)?, on)?
-        .React { note, what, on } => {
-            let to: Option<PullNote> = .None
-            for n in time.notes { if n.id == note { to = .Some(n.clone()) } }
-            for t in time.threads { for n in t.notes { if n.id == note { to = .Some(n.clone()) } } }
-            if to.is_none() && !note.is_empty() { return .Err(.Missing("This comment is gone.")) }
-            forge_react(p, x, to, what, on)?
-        }
-        .Change(change) => forge_change(p, x, change)?
-        .Labels { on, off } => {
-            let all = forge_labels(p, x.repo)?
-            if !on.is_empty() { forge_set_labels(p, x, all.filter { l => on.contains(l.name) }, true)? }
-            if !off.is_empty() { forge_set_labels(p, x, all.filter { l => off.contains(l.name) }, false)? }
-        }
-        .Reviewers { on, off } => {
-            for part in [(on.clone(), true), (off.clone(), false)] {
-                if part.0.is_empty() { continue }
-                let list: Vec<PullReviewer> = []
-                for name in part.0 {
-                    let team = name.starts_with("team:")
-                    list.push(PullReviewer { who: ForgePerson { login: if team { name[5..name.len()].clone() } else { name.clone() } }, team })
-                }
-                forge_ask_reviewers(p, x, list, part.1)?
-            }
-        }
-        .Review(v) => forge_review(p, x, v)?
-        .Viewed { paths, on } => forge_mark_viewed(p, x, paths, on)?
-        .Merge { wish, clean } => merge_one(p, forge_pull(p, x.repo, x.number)?, wish, clean)?
-        .MergeStack { wish, clean } => return .Ok(.Told(merge_stack(p, forge_pull(p, x.repo, x.number)?, wish.sha, wish.how, clean)?))
-        .RebaseStack => return .Ok(.Told(rebase_stack(p, forge_pull(p, x.repo, x.number)?)?))
-        .StopAuto => forge_stop_auto(p, x)?
-        .LeaveQueue => forge_leave_queue(p, x)?
-        .UpdateBranch { rebase } => forge_update_branch(p, x, rebase)?
-        .DeleteBranch => forge_delete_branch(p, forge_pull(p, x.repo, x.number)?)?
-        .Revert => return .Ok(.Told("Opened #${forge_revert(p, x)?}, which takes this one back."))
-        .ApproveRuns => {
-            let n = forge_approve_runs(p, x)?
-            return .Ok(.Told(if n == 1 { "The workflow runs now." } else { "$n workflows run now." }))
-        }
-        .Rerun { check } => {
-            let out: Vec<str> = []
-            for r in forge_rerun(p, x, check)? { out.push(if r.1.is_empty() { "${r.0} runs again." } else { "${r.0}: ${r.1}" }) }
-            return .Ok(.Told(std.text.join(out, " ")))
-        }
-    }
-    .Ok(.Done)
-}
-
-priv fn thread_named(time: PullTimeline, id: str) -> Result<PullThread, ForgeFault> {
-    for t in time.threads { if t.id == id { return .Ok(t.clone()) } }
-    .Err(.Missing("This conversation is gone."))
-}
-
-// --- What came back ---
 
 priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, ForgeFault>) needs { Change } {
     let _ = w.forging.busy.remove(job_key(j))
-    if w.forging.again.remove(job_key(j)) { let _ = w.forge_want(j.clone()) }
     if j.work is .Device(d) { w.hub_device_answer(d, news); return }
     if news is .Err(f) {
         w.forge_failed(j, f)
@@ -605,181 +154,21 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
     let .Ok(got) = news else { return }
     let ws = j.workspace.clone()
     w.forge_well(ws, host_of_job(j))
-    let time = now()
     match j.work {
         .Device(_) => {}
-        .Workflow(f) => if got is .Told(text) { w.flow_forge_heard(f, text, "") }
         .Missed(c) => if got is .Deliveries(list) { w.recovered(c, list, "") }
-        .SignIn { login, token, .. } => if got is .Signed { who, sealed } {
-            let l = login.clone()
-            l.sealed = sealed.clone()
-            let host = l.host.clone()
-            let _ = w.keep_forge_login(move l, who, token)
+        .SignIn { login, token } => if got is .Signed(who) {
+            let host = login.host.clone()
+            let _ = w.keep_forge_login(login.clone(), who, token)
             w.forge_say(j.user, j.form, true, "Signed in to $host as ${who.login}.")
-            w.forget_host(ws, host)
         }
-        .Viewer { host } => if got is .Person(login) {
-            if w.forge_place(ws, host, "") is .Ok(p) { w.forging.viewers.insert(sha256(p.token), login.clone()) }
-            w.touch("forges:$ws")
-        }
-        .List { host, repo, ask } => if got is .Listed(l) {
-            let key = list_key(ws, host, repo, ask)
-            let old = w.forging.lists.remove(key) ?? PullListed { host: host.clone(), repo: repo.clone(), ask: PullAsk { more: "", ..ask.clone() } }
-            let rows = l.pulls.clone()
-            // What was asked for each row stays until it is asked again.
-            for r in mut rows {
-                for o in old.pulls {
-                    if o.number != r.number { continue }
-                    if r.checks == .Unknown && o.head_sha == r.head_sha { r.checks = o.checks }
-                    if r.decision == .Unknown { r.decision = o.decision; if o.decision != .Unknown { r.wants_me = o.wants_me } }
-                    if !r.counted && o.counted { r.counted = true; r.added = o.added; r.removed = o.removed; r.files = o.files }
-                }
-            }
-            if !ask.more.is_empty() {
-                let known: Set<u64> = Set.new()
-                for r in rows { known.insert(r.number) }
-                let all = old.pulls.filter { o => !known.contains(o.number) }
-                all.append_move(move rows)
-                old.pulls = move all
-            } else { old.pulls = move rows }
-            old.more = l.more.clone()
-            old.at = time
-            old.error = ""
-            old.locked = false
-            let fills: Vec<Pull> = []
-            let slow = match w.forge_kind_at(ws, host) { .Some(k) => k != .GitHub, .None => false }
-            if slow { for r in old.pulls { if r.state == .Open && fills.len() < FORGE_FILLS { fills.push(r.clone()) } } }
-            w.forging.lists.insert(key, move old)
-            for r in fills { let _ = w.forge_want(ForgeJob { workspace: ws.clone(), work: .Fill { row: r.clone() } }) }
-            w.touch_pull_lists(ws)
-        }
-        .Fill { .. } => if got is .Row(x) { w.put_row(ws, x) }
-        .Read { at } => if got is .Whole { pull, time: story, checks, viewed, merging, stack } {
-            let place = w.forge_place(ws, at.host, at.repo)
-            let bare = false
-            w.edit_seen(ws, at) { mut s =>
-                if place is .Ok(p) {
-                    s.kind = p.kind
-                    s.open = p.token.is_empty()
-                    s.viewer = p.viewer.clone()
-                }
-                if s.pull.head_sha != pull.head_sha { s.artifacts = .None; s.artifact_error = ""; s.logs.clear() }
-                s.pull = pull.clone()
-                if place is .Ok(p) && p.read_only { s.pull.rights = PullRights {} }
-                s.time = story.clone()
-                s.checks = checks.clone()
-                s.merging = merging.clone()
-                s.stack = stack.clone()
-                s.viewed = viewed.clone()
-                if s.shown.is_empty() { s.shown = pull.head_sha.clone() }
-                s.heard = time
-                s.error = ""
-                s.locked = false
-                bare = !s.diffs.contains("")
-            }
-            if bare { let _ = w.forge_want(ForgeJob { workspace: ws.clone(), work: .Files { at: at.clone(), commit: "", more: "" } }) }
-            w.put_row(ws, pull)
-            w.links_hear(ws, pull)
-        }
-        .Files { at, commit, more } => if got is .Changed(f) {
-            w.edit_seen(ws, at) { mut s =>
-                let d = if more.is_empty() { PullDiffed {} } else { s.diffs.get_cloned(commit) ?? PullDiffed {} }
-                if more.is_empty() { d.sha = if commit.is_empty() { s.pull.head_sha.clone() } else { commit.clone() } }
-                d.files.append_cloned(f.files)
-                d.more = f.more.clone()
-                d.heard = time
-                if commit.is_empty() && more.is_empty() { s.shown = d.sha.clone() }
-                s.diffs.insert(commit.clone(), move d)
-            }
-        }
-        .Held { at, commit, path } => if got is .File(f) {
-            w.edit_seen(ws, at) { mut s =>
-                let d = s.diffs.get_cloned(commit) ?? PullDiffed {}
-                for x in mut d.files { if x.path == path { x.patch = f.patch.clone(); x.held = false } }
-                s.diffs.insert(commit.clone(), move d)
-            }
-        }
-        .Labels { at } => if got is .Names(l) { w.edit_seen(ws, at) { mut s => s.labels = l.clone() } }
-        .People { at, term } => if got is .Crowd(l) { w.edit_seen(ws, at) { mut s => s.people = l.clone(); s.people_for = term.clone() } }
-        .Matches { at, sign, term } => if got is .Fits(l) { w.edit_seen(ws, at) { mut s => s.matches = l.clone(); s.matches_for = "$sign$term" } }
-        .Open { thread, .. } => if got is .Opened { pull, fresh } { w.pull_opened(thread, pull, fresh) }
-        .Companion { thread, .. } => if got is .Told(url) { w.private_push(thread, url) }
-        .TryStack { link, .. } => if got is .Tried(x) { w.stack_tried(link, x) }
-        .Find { thread, .. } => if got is .Found(one) { if one is .Some(x) { let _ = w.link_pull(thread, x.at(), "branch", x.url) } }
         .Repos { list, .. } => if got is .Repos(all) { w.repos_found(list, .Ok(all.clone())) }
         .MakeRepo { plan } => if got is .Repo(r) { w.repo_made(plan, .Ok(r.clone())) }
-        .Tool(t) => if got is .Said(n) {
-            if n.pull is .Some(x) {
-                w.links_hear(ws, x)
-                w.put_row(ws, x)
-            }
-            w.finish_pull_call(t.call, t.turn, true, n.text)
-        }
-        .Watch { link, .. } => if got is .Now(x) {
-            w.links_hear(ws, x.pull)
-            w.put_row(ws, x.pull)
-            w.watch_heard(link, x)
-        }
-        .Media { at, url } => if got is .Media(m) {
-            w.keep_media(ws, url, m.clone())
-            w.touch_pull(ws, at)
-        }
-        .Artifacts { at } => if got is .Papers(l) { w.edit_seen(ws, at) { mut s => s.artifacts = .Some(l.clone()); s.artifact_error = "" } }
-        .JobLog { at, key, .. } => if got is .Told(text) { w.forge_log_heard(ws, at, key, text) }
-        .Act { at, act } => {
-            if got is .Thread(t) {
-                w.edit_seen(ws, at) { mut s => for x in mut s.time.threads { if x.id == t.id { x.notes = t.notes.clone(); x.count = t.count; x.more = t.more.clone() } } }
-                return
-            }
-            if act is .Review(_) { w.clear_notes(j.user, ws, at) }
-            w.forge_say(j.user, j.form, true, match got { .Told(text) => text.clone(), _ => act_word(act) })
-            // The list and the page show it as soon as the forge says so itself.
-            w.forge_want_new(ForgeJob { workspace: ws.clone(), work: .Read { at: at.clone() } })
-            if act is .Change(_) || act is .Comment { close: true, .. } { w.forge_changed(ws, at.host, at.repo) }
-        }
     }
-}
-
-priv fn act_word(act: PullAct) -> str {
-    match act {
-        .Comment { close, .. } => if close { "Closed." } else { "Comment sent." }
-        .EditNote { .. } => "Saved."
-        .Reply { .. } => "Answer sent."
-        .Resolve { on, .. } => if on { "Resolved." } else { "Opened again." }
-        .Review(v) => match v.verdict { "approve" => "Approved.", "changes" => "Changes requested.", _ => "Review sent." }
-        .Labels { .. } => "Labels changed."
-        .Merge { wish, .. } => if wish.auto { "Merges by itself when the checks pass." } else { "Merged." }
-        .StopAuto => "Does not merge by itself any more."
-        .LeaveQueue => "Out of the merge queue."
-        .UpdateBranch { .. } => "The branch is up to date."
-        .DeleteBranch => "Deleted the branch."
-        .Reviewers { on, .. } => if on.is_empty() { "Request taken back." } else { "Asked for a review." }
-        .Change(c) => match c { .Close => "Closed.", .Reopen => "Opened again.", .Ready => "Ready for review.", .Draft => "This is a draft now.", .Merge { .. } => "Merged.", _ => "Saved." }
-        _ => ""
-    }
-}
-
-/// A row that is known better now takes the place of the old one in every list.
-priv fn World.put_row(mut w: World, workspace: str, x: Pull) {
-    for k in w.forging.lists.keys() {
-        if !k.starts_with("$workspace ${x.host}/") { continue }
-        let .Some(l) = w.forging.lists.remove(k) else { continue }
-        if std.text.lower(l.repo) == std.text.lower(x.repo) {
-            for r in mut l.pulls { if r.number == x.number { r = x.clone() } }
-            // It belongs to another list now.
-            let state = l.ask.state.clone()
-            l.pulls.retain({ r => state == "all" || state == "open" && r.state == .Open || state == "closed" && r.state == .Closed || state == "merged" && r.state == .Merged })
-        }
-        w.forging.lists.insert(k.clone(), move l)
-    }
-    w.touch_pull_lists(workspace)
 }
 
 priv fn host_of_job(j: ForgeJob) -> str {
-    if j.work is .Companion { host, .. } { return host.clone() }
-    if j.work is .Missed(_) { return "github.com" }
-    if j.work is .Workflow(f) { return f.host.clone() }
-    match j.work { .SignIn { login, .. } => login.host.clone(), .Viewer { host } | .List { host, .. } | .Open { host, .. } | .Find { host, .. } => host.clone(), .Fill { row } => row.host.clone(), .Tool(t) => t.host.clone(), .Repos { host, .. } => host.clone(), .MakeRepo { plan } => plan.host.clone(), other => match at_of_work(other) { .Some(at) => at.host.clone(), .None => "" } }
+    match j.work { .SignIn { login, .. } => login.host.clone(), .Repos { host, .. } => host.clone(), .MakeRepo { plan } => plan.host.clone(), _ => "github.com" }
 }
 
 priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Change } {
@@ -802,59 +191,14 @@ priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Cha
         }
     }
     // A sign-in that stopped working says so on its page.
-    if locked && !(j.work is .SignIn { .. }) { if w.forge_place(ws, host, match at_of_work(j.work) { .Some(at) => at.repo.clone(), .None => "" }) is .Ok(p) { if !p.login.is_empty() {
-        // A sign-in of a program may only be old. Then its server has a new one.
-        if !w.renew_forge(p.login) { let _ = w.forge_logins.edit(p.login, { mut l => l.problem = why.clone() }) }
+    if locked && !(j.work is .SignIn { .. }) { if w.forge_place(ws, host, "") is .Ok(p) { if !p.login.is_empty() {
+        let _ = w.forge_logins.edit(p.login, { mut l => l.problem = why.clone() })
         w.touch("forges:$ws")
     } } }
-    let time = now()
     match j.work {
-        .SignIn { .. } | .Act { .. } => {
-            w.forge_say(j.user, j.form, false, why)
-            // The page shows what the reader does not know yet.
-            if f is .Moved(_) { if at_of_work(j.work) is .Some(at) { let _ = w.forge_want(ForgeJob { workspace: ws, work: .Read { at } }) } }
-        }
-        .List { host: at, repo, ask } => {
-            let key = list_key(ws, at, repo, ask)
-            let l = w.forging.lists.remove(key) ?? PullListed { host: at.clone(), repo: repo.clone(), ask: PullAsk { more: "", ..ask.clone() } }
-            l.error = why.clone()
-            l.locked = locked
-            l.at = time
-            w.forging.lists.insert(key, move l)
-            w.touch_pull_lists(ws)
-        }
-        .Read { at } => w.edit_seen(ws, at) { mut s =>
-            s.error = why.clone()
-            s.locked = locked
-            s.heard = std.num.max(s.heard, 1)
-        }
-        .Files { at, commit, .. } => w.edit_seen(ws, at) { mut s =>
-            let d = s.diffs.get_cloned(commit) ?? PullDiffed {}
-            d.error = why.clone()
-            s.diffs.insert(commit.clone(), move d)
-        }
-        .Watch { link, .. } => w.watch_failed(link, why)
-        .Open { thread, .. } | .Companion { thread, .. } => w.pull_not_opened(thread, why)
         .Repos { list, .. } => w.repos_found(list, .Err(why))
         .MakeRepo { plan } => w.repo_made(plan, .Err(why))
-        .Tool(t) => w.finish_pull_call(t.call, t.turn, false, why)
-        .Find { .. } => {}
-        .TryStack { link, .. } => w.stack_failed(link, f)
-        .Workflow(x) => w.flow_forge_heard(x, "", why)
         .Missed(c) => w.recovered(c, [], why)
-        .Media { at, url } => {
-            w.keep_media(ws, url, PullMedia { error: why.clone() })
-            w.touch_pull(ws, at)
-        }
-        .Artifacts { at } => w.edit_seen(ws, at) { mut s => s.artifact_error = why.clone() }
-        .JobLog { at, key, .. } => w.forge_log_heard(ws, at, key, why)
         _ => w.forge_say(j.user, j.form, false, why)
     }
-}
-
-/// After a sign-in everything from this host is asked again.
-pub fn World.forget_host(mut w: World, workspace: str, host: str) needs { std.sys.Clock } {
-    for k in w.forging.lists.keys() { if k.starts_with("$workspace $host/") { let _ = w.forging.lists.remove(k) } }
-    for k in w.forging.pulls.keys() { if k.starts_with("$workspace $host/") { let _ = w.forging.pulls.remove(k) } }
-    w.touch_pull_lists(workspace)
 }

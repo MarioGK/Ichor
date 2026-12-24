@@ -24,9 +24,6 @@ pub struct Link {
     pub error: str = "",
     /// The other side ended it, or it was not used for 30 days.
     pub over: bool = false,
-    /// Legacy stored fields. Linked installations no longer share forge sign-ins.
-    pub forges: Vec<str> = [],
-    pub acts: bool = false,
 }
 
 /// Only in memory.

@@ -9,21 +9,15 @@ pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if repo.split("/").len() != 2 || !repo.starts_with("$user/") || std.text.lower(user) == "mariogk" || brain.project_repo_name(user) != user { fail Fault.Wrong("Publishing needs a repository belonging to the dedicated test user.") }
     w.vault()?
     b.open("${w.origin}/settings/source")?
-    b.click_for("forges.add", .Text("Sign in to a forge"))?
+    b.click_for("forges.add", .Text("Sign in to GitHub"))?
     b.fill("forge.value", token)?
     b.click_for("forge.save", .Text("Signed in to github.com as $user."))?
     b.step("Make a private hosted repository when creating a project")?
     let _ = px_sh(w, "test ! -e workers/.git-credentials; test ! -e workers/.gitconfig")?
-    defer {
-        let _ = try std.sys.Fs.remove("${w.folder}/workers/.git-credentials")
-        let _ = try std.sys.Fs.remove("${w.folder}/workers/.gitconfig")
-    }
-    w.write("workers/.gitconfig", "[credential]\n\thelper = store\n")?
-    w.write("workers/.git-credentials", "https://$user:$token@github.com\n")?
     let name = "noe-journey-${brain.random_hex(8)}"
     b.open("${w.origin}/p?add=new")?
     b.fill("newproject.name", name)?
-    b.choose("newproject.forge", "github.com")?
+    b.choose("newproject.forge", "GitHub, github.com")?
     b.click_for("newproject.save", .Page("/p/pr_"))?
     b.click_for("project.settings", .Page("/settings"))?
     b.see("Published. The branch main is pushed.", "#project-facts")?
@@ -42,7 +36,7 @@ pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if b.value("publish.way")? != "https" { b.choose("publish.way", "HTTPS")? }
     b.click_for("publish.save", .Sends("/publish"))?
     b.see("Published. The branch harvest is pushed.", "#project-facts")?
-    let _ = px_sh(w, "test \"$$(git -C '$vine' remote get-url origin)\" = 'https://github.com/$user/$name-vine.git'; test \"$$(git -C '$vine' rev-parse origin/harvest)\" = '$tip'; rm workers/.git-credentials")?
+    let _ = px_sh(w, "test \"$$(git -C '$vine' remote get-url origin)\" = 'https://github.com/$user/$name-vine.git'; test \"$$(git -C '$vine' rev-parse origin/harvest)\" = '$tip'")?
     b.step("Publish a local project and keep its remote on a refused push")?
     b.open("${w.origin}/p?add=new")?
     b.fill("newproject.name", "Meadow")?
@@ -69,7 +63,7 @@ pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let other = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_SECOND_USER") ?? fail Fault.Missing("No second GitHub test user.")
     if other == user || std.text.lower(other) == "mariogk" { fail Fault.Wrong("Choose two dedicated test accounts.") }
     b.open("${w.origin}/settings/source")?
-    b.click_for("forges.add", .Text("Sign in to a forge"))?
+    b.click_for("forges.add", .Text("Sign in to GitHub"))?
     b.fill("forge.value", second)?
     b.click_for("forge.save", .Text("Signed in to github.com as $other."))?
     b.open("${w.origin}/p")?

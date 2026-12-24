@@ -57,33 +57,12 @@ pub fn ops_sleep_lock(w: World) -> str needs { Drive } fails { Fault } {
 }
 
 pub fn ops_sleep_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("A check watch holds the worker sleep lock and releases it when unwatched")?
-    b.open("about:blank")?
-    w.stop_brain()?
-    let at = brain.now()
-    let id = "th_ops_watch"
-    let pr = brain.PullRef { host: "github.com", repo: "journey/shore", number: 27 }
-    // Resume a pending watch in the temporary database. Its next forge check
-    // is not due for two minutes; stop watching before it contacts a forge.
-    let key = brain.sha256("$id ${pr.path()}")
-    let thread = brain.Thread { id: id.clone(), title: "Pending checks", named: true, host: "ho_workers", created: at, updated: at }
-    w.write_more([thread], [], [brain.PullLink { id: "pk_${key[0..24]}", thread: id.clone(), at: pr, url: "https://github.com/journey/shore/pull/27", title: "Shore", created: at, watch: brain.PullWatch { on: true, since: at, asked: at } }], [])?
-    w.start_brain()?
-    b.open("${w.origin}/t/$id?panel=linked-items")?
-    b.see("Watching")?
+    b.step("The worker releases the sleep lock when the turn ends")?
     b.open("${w.origin}/settings/background/ho_workers")?
     b.wait_for("the worker keeps its default sleep setting", "document.querySelector('[data-c=\"background.awake\"]').checked")?
     b.click_for("background.save", .Sends("/save"))?
-    let by = ticks() + 25_000
-    while ops_sleep_lock(w)?.is_empty() && ticks() < by { nap(250) }
-    let held = !ops_sleep_lock(w)?.is_empty()
-    b.click_for("background.refresh", .Sends("/settings/background/ho_workers"))?
-    let state = b.read("document.querySelector('#main').innerText.match(/Keep awake: [^.]+/)?.[0] || 'No report'")?
-    b.open("${w.origin}/t/$id?panel=linked-items")?
-    b.click_for("pull.unwatch", .Gone("Watching"))?
-    if !held { fail Fault.Missing("No logind sleep lock observed for the worker during checks. $state") }
     let end = ticks() + 22_000
-    while !ops_sleep_lock(w)?.is_empty() { if ticks() > end { fail Fault.Wrong("The check watch kept the worker awake after unwatch") }; nap(250) }
+    while !ops_sleep_lock(w)?.is_empty() { if ticks() > end { fail Fault.Wrong("The worker stayed awake after its turn ended") }; nap(250) }
     if !w.saw_turn_lock { fail Fault.Missing("No sleep lock observed during a live turn") }
     b.proves("t3.service.keep-awake")
 }

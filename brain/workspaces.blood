@@ -109,7 +109,6 @@ priv fn World.workspace_at(w: World, path: Vec<str>) -> Option<str> {
     let next = path.get_cloned(2) ?? ""
     match path.get_cloned(0) ?? "" {
         "api" if id == "work-items" => match w.tasks.find(next) { .Some(t) => if t.mission.is_empty() { .Some(t.workspace.clone()) } else { w.workspace_of_mission(t.mission) }, .None => .None }
-        "prs" => w.workspace_of_thread(id)
         "t" | "suite" | "changes" | "git" | "files" | "terminal" | "actions" | "ports" | "browser" | "attach" | "rooms" => w.workspace_of_thread(id)
         "api" if id == "threads" => w.workspace_of_thread(next)
         "e" => w.workspace_of_thread(next)
@@ -161,9 +160,8 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
         "endpoints" => .Some(workspace_id(id))
         "reports" | "events" | "models" | "texts" | "limits" | "connectionlist" | "skilllist" | "cleaned" => .Some(id.clone())
         "flows" => .Some(id.clone())
-        "forges" | "pulls" | "pull" => .Some(id.clone())
+        "forges" => .Some(id.clone())
         "flow-run" => match w.flow_runs.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
-        "issues" | "issue" | "issue-new" | "trackers" => .Some(id.clone())
         "bases" => w.workspace_of_project(id)
         "connection" => w.workspace_of_connection(id)
         "skill" => w.workspace_of_skill(id)
@@ -172,8 +170,7 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
             "home" => .Some(more.clone()), "bot" => w.workspace_of_bot(more), "project" => w.workspace_of_project(more)
             "mission" => w.workspace_of_mission(more), "thread" => w.workspace_of_thread(more), _ => .None
         }
-        "prs" => w.workspace_of_thread(id)
-        "thread" | "browser" | "shell" | "room" | "roomset" | "team" | "beside" | "guest" | "linked-items" => w.workspace_of_thread(id)
+        "thread" | "browser" | "shell" | "room" | "roomset" | "team" | "beside" | "guest" => w.workspace_of_thread(id)
         "strip" => w.workspace_of_project(id)
         "project" | "clone" | "new-suite" | "ignored" => w.workspace_of_project(id)
         "routine" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
@@ -279,8 +276,7 @@ pub fn World.draw_shared(w: World, part: str) -> Option<Drawn> needs { std.sys.C
 
 /// Whether somebody may listen to a topic. What is not known here is refused, so a new kind of topic needs a line.
 pub fn World.may_hear(w: World, user: str, topic: str) -> bool {
-    if w.hears_pulls(user, topic) is .Some(yes) { return yes }
-    if w.hears_issues(user, topic) is .Some(yes) { return yes }
+    if topic.starts_with("forge-said:") { return topic == "forge-said:${person_key(user)}" }
     let (kind, rest) = split_part(topic)
     let (id, _) = split_part(rest)
     match kind {

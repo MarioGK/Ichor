@@ -286,9 +286,9 @@ old.ops.restore	proven	Restore and rehearse a restore	noe restore into an empty 
 old.ops.stuck-work	proven	Lost work starts again by itself	At the start and every 30 seconds Noe looks for messages whose turn never started and reports nobody read, and starts them.
 old.ops.two-listeners	proven	Separate door for webhooks	Webhooks and shared pages have their own port, the rest only the private one.
 old.ops.vpn	proven	NetBird network for nodes	Lists peers of NetBird and makes keys for sandboxes.
-old.policy.auto-merge	dead	Merge pull requests with evidence	Checks, QA and review give evidence for one commit; when all pass Noe merges, one at a time per branch.
-old.policy.freeze	dead	Freeze automatic merges	An owner stops all automatic merges at once; unfreezing needs the password.
-old.policy.pow	dead	Proof for the pull request in the title	The page of the bot shows the pull request, commit and checks passed.
+old.policy.auto-merge	dropped	Merge pull requests with evidence	Checks, QA and review give evidence for one commit; when all pass Noe merges, one at a time per branch.
+old.policy.freeze	dropped	Freeze automatic merges	An owner stops all automatic merges at once; unfreezing needs the password.
+old.policy.pow	dropped	Proof for the pull request in the title	The page of the bot shows the pull request, commit and checks passed.
 old.policy.protected	dropped	Protected paths	Agents may not write files such as .github/workflows, CODEOWNERS, .noe and deploy; publishing them is refused.
 old.policy.rules	dead	Rules for a repository in a file	.noe/policy.toml with required checks, merge method, protected paths and limits, read only from the main branch.
 old.prefs.density	proven	Spacing, times and badges	Comfortable or compact messages, show or hide times, show or hide states of projects.
@@ -334,10 +334,10 @@ old.pwa.share-link	proven	Share a link with the device	Opens the share menu of t
 old.pwa.shortcuts	proven	Shortcuts of the app icon	Inbox, Models and Fleet in the menu of the icon.
 old.reviews.errors	open	Clear words for GitHub problems	Not connected, not GitHub, limit reached with the time when it goes on.
 old.reviews.github-connect	open	Sign in to GitHub	Device code with copy; connect again, disconnect for the workspace after a question.
-old.reviews.issues	open	List of issues	Open, closed or all with labels and time; links to GitHub.
-old.reviews.pull-detail	open	Checks of a pull request	Opens in the list with text, checks and their result, and links to GitHub.
-old.reviews.pulls	open	List of pull requests	Open, closed or all, with author, branches, labels, draft and time; per project and repository, with refresh.
-old.reviews.stacks	dead	Stacked pull requests	Chains of pull requests that depend on each other.
+old.reviews.issues	dropped	List of issues	Open, closed or all with labels and time; links to GitHub.
+old.reviews.pull-detail	dropped	Checks of a pull request	Opens in the list with text, checks and their result, and links to GitHub.
+old.reviews.pulls	dropped	List of pull requests	Open, closed or all, with author, branches, labels, draft and time; per project and repository, with refresh.
+old.reviews.stacks	dropped	Stacked pull requests	Chains of pull requests that depend on each other.
 old.routines.after-reply	proven	Run after every reply	Trigger when the bot finished a turn.
 old.routines.after-worker	proven	Run when a worker finished	Trigger on the end of delegated work, for example to review it.
 old.routines.examples	proven	Routines from examples	Morning summary, dependency check, review of finished work.
@@ -609,10 +609,10 @@ t3.checkpoints.capture	proven	Snapshot of files at every turn	Before and after e
 t3.checkpoints.no-git	proven	Changed files without a repository	Folders without Git have no snapshots; edits reported by the provider are still shown.
 t3.checkpoints.revert-files	proven	Undo files with a rewind	Going back to an earlier message offers 'Revert repositories too', which puts all files back to that point and also undoes own edits made since; without it files stay.
 t3.checkpoints.revert-report	proven	Report what was not put back	Repositories without a snapshot and plain files are kept, and the result names them.
-t3.ci.checks	open	See the checks	All checks with state (pending, action required, success, failure, skipped, neutral, cancelled), description, required mark and link; a summary counts them.
-t3.ci.fix	proven	Fix failing checks	'Fix failing checks' puts the failed checks into the message of this or a new thread.
-t3.ci.logs	open	Read logs of a failed job	ci_logs gives the last lines (1 to 2000) of failing checks or of one by name. GitHub, GitLab, Bitbucket, GitCafe, TanStack Source.
-t3.ci.rerun	open	Run checks again	ci_rerun starts the failing checks or one by name again. GitHub, GitLab, Bitbucket, GitCafe, TanStack Source.
+t3.ci.checks	dropped	See the checks	All checks with state (pending, action required, success, failure, skipped, neutral, cancelled), description, required mark and link; a summary counts them.
+t3.ci.fix	dropped	Fix failing checks	'Fix failing checks' puts the failed checks into the message of this or a new thread.
+t3.ci.logs	dropped	Read logs of a failed job	ci_logs gives the last lines (1 to 2000) of failing checks or of one by name. GitHub, GitLab, Bitbucket, GitCafe, TanStack Source.
+t3.ci.rerun	dropped	Run checks again	ci_rerun starts the failing checks or one by name again. GitHub, GitLab, Bitbucket, GitCafe, TanStack Source.
 t3.cli.auth	proven	t3 auth pairing, session, connect-device	Create, list and revoke one-time pairing codes (--ttl, --label, --base-url), issue, list and revoke bearer sessions with scopes, approve and revoke waiting devices.
 t3.cli.browser	proven	t3 browser open and setup	open shows a URL in the browser of the thread (used as BROWSER in terminals of threads); setup prepares sandbox, libraries and fonts on Linux once.
 t3.cli.doctor	proven	t3 doctor	Checks database size and settings files, names an unreadable file, reclaims space; --dry-run shows, --fix repairs without asking.
@@ -809,7 +809,7 @@ t3.feedback.mode	proven	Agent feedback: off, on request, automatic	Setting per m
 t3.feedback.provider-feedback	open	Send feedback to OpenAI	/feedback <text> in a Codex thread uploads the conversation and the Codex logs to OpenAI and answers with an id.
 t3.feedback.report-card	proven	Agent feedback with a preview card	Asked for it, the agent files a report: kind (bug, confusing, missing_capability, wrong_docs, other), subject, expected, actual, workaround (300 characters each). A card shows exactly what is sent; Send or Decline; 'Include the conversation' adds up to 16 KB of text instead of an outline. Names, paths, remotes and secrets are removed first.
 t3.feedback.report-list	proven	List of reports that were sent	t3 feedback list, also as JSON; a copy of each stays on the machine.
-t3.feedback.star	open	Ask for a star	A card asks once for a star on GitHub, stars with the own account, and can be dismissed for all devices.
+t3.feedback.star	dropped	Ask for a star	A card asks once for a star on GitHub, stars with the own account, and can be dismissed for all devices.
 t3.feedback.triage	proven	Let an agent look into a problem	Triage an issue in the palette opens a thread without project with a playbook: read logs and state, look at the source of the installed version, search known issues, draft an issue; asks before it changes or posts anything.
 t3.feedback.triage-terminal	proven	Triage when the app does not start	t3 triage starts Claude Code, Codex or Antigravity in the terminal with the same playbook.
 t3.files.breadcrumbs	proven	Path with menus	Each part of the path opens a menu with the files beside it.
@@ -831,33 +831,33 @@ t3.files.tabs	proven	Several files as tabs	Files stay open as tabs beside browse
 t3.find.bar	proven	Find in the thread	Ctrl/Cmd+F opens a bar that searches all messages and plans, up to 200 characters, also turns that are not loaded. It shows 3/17, Enter and Shift+Enter step, and Escape closes.
 t3.find.reveal	proven	Find opens what is folded	Matches inside folded messages, plans, details and hidden steps are opened and marked.
 t3.find.visuals	proven	Find text inside visuals	Text of a shown page is saved when published and can be found; the frame gets an outline.
-t3.forge-azure.projects	open	Clone from and publish to Azure	project/repository, SSH first; SSH, web and visualstudio.com addresses count as the same repository.
-t3.forge-azure.pull-requests	open	Azure DevOps pull requests	Read with diff, merge (3 methods), auto-complete, ready, draft, close, reopen, edit text, request reviewers by id. No comments, reviews or search.
-t3.forge-azure.sign-in	open	Azure DevOps sign-in	Azure CLI with the azure-devops extension and az login.
-t3.forge-bitbucket.projects	open	Clone from and publish to Bitbucket	workspace/repository, SSH first; publishing needs repository:admin.
-t3.forge-bitbucket.pull-requests	open	Bitbucket pull requests	Merge (3 methods), decline, comments on one line, replies, resolve, verdicts, reviewers with search. No draft switch, reopen, reactions, labels or auto-merge.
-t3.forge-bitbucket.sign-in	open	Bitbucket sign-in	Access token of a repository, project or workspace, or Atlassian email with API token; a link opens Atlassian's page with nine scopes and 30 days chosen. Also by T3CODE_BITBUCKET_* variables.
-t3.forge-forgejo.projects	proven	Clone from and publish to Forgejo	owner/repo on the signed-in server, HTTPS first.
-t3.forge-forgejo.pull-requests	open	Forgejo and Gitea pull requests	Merge (4 methods), auto-merge, update by merge or rebase, draft, labels, reactions, reviewers, comments on lines, verdicts. No replies, resolve or search.
-t3.forge-forgejo.sign-in	proven	Forgejo and Gitea sign-in	fj 0.6 or gt 2.0, fj first; several servers, also below a path; Codeberg is the public one.
-t3.forge-gitcafe.projects	open	Clone from and publish to GitCafe	owner/repo on git.cafe, SSH first.
-t3.forge-gitcafe.pull-requests	open	GitCafe pull requests	Merge (3 methods), restack, stacks with their own merge, replies, resolve, verdicts, reactions, labels, search. No comments on lines.
-t3.forge-gitcafe.sign-in	open	GitCafe sign-in	Saved token, CAFE_TOKEN with CAFE_HOST, or cafe auth login.
+t3.forge-azure.projects	dropped	Clone from and publish to Azure	project/repository, SSH first; SSH, web and visualstudio.com addresses count as the same repository.
+t3.forge-azure.pull-requests	dropped	Azure DevOps pull requests	Read with diff, merge (3 methods), auto-complete, ready, draft, close, reopen, edit text, request reviewers by id. No comments, reviews or search.
+t3.forge-azure.sign-in	dropped	Azure DevOps sign-in	Azure CLI with the azure-devops extension and az login.
+t3.forge-bitbucket.projects	dropped	Clone from and publish to Bitbucket	workspace/repository, SSH first; publishing needs repository:admin.
+t3.forge-bitbucket.pull-requests	dropped	Bitbucket pull requests	Merge (3 methods), decline, comments on one line, replies, resolve, verdicts, reviewers with search. No draft switch, reopen, reactions, labels or auto-merge.
+t3.forge-bitbucket.sign-in	dropped	Bitbucket sign-in	Access token of a repository, project or workspace, or Atlassian email with API token; a link opens Atlassian's page with nine scopes and 30 days chosen. Also by T3CODE_BITBUCKET_* variables.
+t3.forge-forgejo.projects	dropped	Clone from and publish to Forgejo	owner/repo on the signed-in server, HTTPS first.
+t3.forge-forgejo.pull-requests	dropped	Forgejo and Gitea pull requests	Merge (4 methods), auto-merge, update by merge or rebase, draft, labels, reactions, reviewers, comments on lines, verdicts. No replies, resolve or search.
+t3.forge-forgejo.sign-in	dropped	Forgejo and Gitea sign-in	fj 0.6 or gt 2.0, fj first; several servers, also below a path; Codeberg is the public one.
+t3.forge-gitcafe.projects	dropped	Clone from and publish to GitCafe	owner/repo on git.cafe, SSH first.
+t3.forge-gitcafe.pull-requests	dropped	GitCafe pull requests	Merge (3 methods), restack, stacks with their own merge, replies, resolve, verdicts, reactions, labels, search. No comments on lines.
+t3.forge-gitcafe.sign-in	dropped	GitCafe sign-in	Saved token, CAFE_TOKEN with CAFE_HOST, or cafe auth login.
 t3.forge-github.accounts	proven	Several GitHub accounts	Choose the login for a host, an owner or a repository; hosts can be switched off. Repository wins over owner, host and active login.
 t3.forge-github.app-sign-in	open	Sign in with the GitHub app	Device code: copy it, approve on GitHub, done; gives a higher limit. Shows where the app is not installed with 'Install on …', manage and sign out.
 t3.forge-github.projects	open	Clone from and publish to GitHub	Look up, clone (HTTPS first) and create repositories under your account or an organization.
-t3.forge-github.pull-requests	open	GitHub pull requests	Everything: merge (3 methods), queue, auto-merge, update, delete branch, revert, approve workflows, range comments, viewed files on the host, artifacts, stacks, labels, reviewers with search, maintainer edits.
+t3.forge-github.pull-requests	dropped	GitHub pull requests	Everything: merge (3 methods), queue, auto-merge, update, delete branch, revert, approve workflows, range comments, viewed files on the host, artifacts, stacks, labels, reviewers with search, maintainer edits.
 t3.forge-github.sign-in	open	GitHub sign-in	Saved token, GH_TOKEN (GH_ENTERPRISE_TOKEN with GH_HOST), or gh 2.81.0 or newer. Enterprise Server and ghe.com work.
-t3.forge-github.star	open	Ask for a star	A small prompt offers to star T3 Code once and can be dismissed.
-t3.forge-gitlab.merge-requests	open	GitLab merge requests	Merge, squash, rebase, auto-merge, rebase onto base, revert, delete branch, range comments, overview threads, reactions, labels, reviewers; viewed files on the server.
-t3.forge-gitlab.projects	open	Clone from and publish to GitLab	group/project, SSH first.
-t3.forge-gitlab.sign-in	open	GitLab sign-in	glab auth login; own servers and nested groups work, also SSH over altssh.gitlab.com.
-t3.forge-origin.projects	open	Clone from and publish to Origin	Private repositories over HTTPS at origin.cursor.com.
-t3.forge-origin.pull-requests	open	Cursor Origin pull requests	Merge or squash, ready, draft, close, reopen, comments on lines, replies, resolve, verdicts, edit. No search, reactions, reviewers, labels or viewed files. Repositories mirrored to GitHub keep their pull requests there.
-t3.forge-origin.sign-in	open	Cursor Origin sign-in	origin auth login, and origin auth setup-git when push asks for a password.
-t3.forge-tanstack.projects	open	Clone from and publish to TanStack Source	owner/repo over HTTPS at source.tanstack.com.
-t3.forge-tanstack.pull-requests	open	TanStack Source pull requests	Merge or squash (layers below land too), auto-merge, update, revert, range comments, replies, resolve, labels, search, live CI logs, and private pull requests on public repositories.
-t3.forge-tanstack.sign-in	open	TanStack Source sign-in	Saved token, SRC_TOKEN or src auth login --web. Private beta: the host is only offered when its flag is on.
+t3.forge-github.star	dropped	Ask for a star	A small prompt offers to star T3 Code once and can be dismissed.
+t3.forge-gitlab.merge-requests	dropped	GitLab merge requests	Merge, squash, rebase, auto-merge, rebase onto base, revert, delete branch, range comments, overview threads, reactions, labels, reviewers; viewed files on the server.
+t3.forge-gitlab.projects	dropped	Clone from and publish to GitLab	group/project, SSH first.
+t3.forge-gitlab.sign-in	dropped	GitLab sign-in	glab auth login; own servers and nested groups work, also SSH over altssh.gitlab.com.
+t3.forge-origin.projects	dropped	Clone from and publish to Origin	Private repositories over HTTPS at origin.cursor.com.
+t3.forge-origin.pull-requests	dropped	Cursor Origin pull requests	Merge or squash, ready, draft, close, reopen, comments on lines, replies, resolve, verdicts, edit. No search, reactions, reviewers, labels or viewed files. Repositories mirrored to GitHub keep their pull requests there.
+t3.forge-origin.sign-in	dropped	Cursor Origin sign-in	origin auth login, and origin auth setup-git when push asks for a password.
+t3.forge-tanstack.projects	dropped	Clone from and publish to TanStack Source	owner/repo over HTTPS at source.tanstack.com.
+t3.forge-tanstack.pull-requests	dropped	TanStack Source pull requests	Merge or squash (layers below land too), auto-merge, update, revert, range comments, replies, resolve, labels, search, live CI logs, and private pull requests on public repositories.
+t3.forge-tanstack.sign-in	dropped	TanStack Source sign-in	Saved token, SRC_TOKEN or src auth login --web. Private beta: the host is only offered when its flag is on.
 t3.forges.offer	proven	Choose which hosts are offered	A switch for each host when adding or publishing; only GitHub is on at first.
 t3.forges.rate-limit	open	Wait when a host limits requests	Requests are bundled and cached, and pause until the time the host names; failures wait longer each time up to 15 minutes.
 t3.forges.settings-page	proven	Page for source control	Lists Git and every host with version, account, sign-in state and how to install; Rescan looks again.
@@ -869,15 +869,15 @@ t3.generate.branch	proven	Branch names	A worktree gets a branch named after the 
 t3.generate.commit	proven	Commit messages	The message of a commit is written from the changes, by the rules of the repository or own instructions.
 t3.generate.model	proven	Choose the model for small texts	One setting for titles, branch names and other generated text; source control and voice can have their own.
 t3.generate.providers	proven	Text generators by API	OpenAI, Anthropic, OpenRouter or any compatible address with a key, with Test and Show models. When one is removed the default takes over.
-t3.generate.pull-request	open	Title and text of a pull request	Written from the changes, following the template of the repository.
+t3.generate.pull-request	dropped	Title and text of a pull request	Written from the changes, following the template of the repository.
 t3.generate.title	proven	Title of a thread	A text model names a new thread after its first message.
 t3.generate.title-again	proven	Find a new title	A menu entry or shortcut asks for a new title from the whole conversation.
 t3.generate.title-rules	proven	Own rules for titles	Instructions for titles, for everything or one project.
 t3.generated-text.model	open	Own model for these texts	A separate model writes commits, pull requests and branch names; without one the general text model is used.
-t3.generated-text.pr-text	open	Title and text of a pull request	Generated from commits, diff and up to 16 kB of the conversation of the thread.
+t3.generated-text.pr-text	dropped	Title and text of a pull request	Generated from commits, diff and up to 16 kB of the conversation of the thread.
 t3.generated-text.small-api	open	Small model by API for short texts	OpenAI, Anthropic, OpenRouter or a compatible address (Ollama, LM Studio) writes short texts, with Test and list of models.
 t3.generated-text.style	open	Style of commits and pull requests	Repository conventions (from the history), Conventional Commits, or own instructions; default for the environment and override for a project.
-t3.generated-text.template	open	Use the template of the repository	The pull request template of the repository is filled in; a switch turns this off. GitHub, GitLab, Azure DevOps and Forgejo.
+t3.generated-text.template	dropped	Use the template of the repository	The pull request template of the repository is filled in; a switch turns this off. GitHub, GitLab, Azure DevOps and Forgejo.
 t3.git.askpass	open	Keep a helper for Git sign-in	T3CODE_GIT_PRESERVE_ASKPASS=1 lets background fetches use GIT_ASKPASS.
 t3.git.cancel	proven	Cancel a push	Cancel stops a running push or commit; finished commits stay.
 t3.git.commit	proven	Commit with a message	Commits all changes of the folder after a dialog that shows branch and files.
@@ -898,29 +898,29 @@ t3.history.recall-mentions	open	Recalled prompts keep their mentions	Thread and 
 t3.install.add-to-path	native	Put the command on the path	About, t3 command installs, removes or adds the command to PATH.
 t3.install.mobile-qr	proven	Links to the mobile app	Store links with QR codes on About and on the Welcome page.
 t3.install.one-line	proven	Install with one command	curl -fsSL .../install.sh | sh or PowerShell; channel or version by variable; also npx, Homebrew, winget, Scoop, deb, AppImage, AUR, Nix.
-t3.issue-trackers.azure-items	open	Azure DevOps work items	Read, create, edit, comment, labels, assignees, linked pull requests; reactions on comments only, no templates.
-t3.issue-trackers.forgejo-issues	open	Forgejo and Gitea issues	All features, templates included.
-t3.issue-trackers.gitcafe-issues	proven	GitCafe issues, read only	List, search and read; nothing can be changed.
-t3.issue-trackers.github-issues	open	GitHub issues	All features: templates and forms, reactions, linked pull requests, events, issue statuses on github.com.
-t3.issue-trackers.gitlab-issues	open	GitLab issues	All features, incidents and work items included.
-t3.issue-trackers.jira-connect	open	Connect Jira Cloud	Site, email and API token, several sites; bind Jira projects to projects.
-t3.issue-trackers.jira-features	open	Jira issues	Read, create (as Task), edit, comment, labels, assignees, workflow transitions, search. No reactions and no linked pull requests.
-t3.issue-trackers.jira-service	open	Internal notes in Jira Service Management	A comment is an internal note unless switched to 'Reply to customer'; an agent must ask for public.
-t3.issue-trackers.linear-connect	open	Connect Linear	API key in Settings, several accounts; bind one or more teams to each project. New issues go to the first team unless another is named.
-t3.issue-trackers.linear-features	open	Linear issues	Read, create, edit, comment, labels, assignees, reactions, templates (rich ones open on Linear), workflow states, linked pull requests, search. An issue with full address needs no binding.
-t3.issue-trackers.tanstack-issues	open	TanStack Source issues	Read, create, edit, comment, labels, assignees, linked pull requests; no reactions or templates.
-t3.issues.comment	open	Comment on an issue	Markdown, dictation and reactions.
-t3.issues.create	proven	File an issue	By an agent with title, text, labels and assignees; templates of the repository are a start (forms become text). The web has no form of its own.
-t3.issues.edit	open	Change title, text, labels, assignees	Only what the tracker and your rights allow; people are searched on the host when the list is not complete.
-t3.issues.filters	proven	Filter, search and sort issues	Open, closed, all; assigned to me, opened by me, mentioning me; tracker, project (also hide some), labels, assignee; text of up to 200 characters; by update or creation.
-t3.issues.link-thread	proven	Link an issue to a thread	'Link to this thread' beside a thread or for another one; shown in linked items and thread details; the issue lists its threads.
-t3.issues.open-links	proven	Open issue links inside	Links to issues of a known tracker open in the app and show a preview on hover.
-t3.issues.page	proven	Page with all issues	Issues of all projects and trackers with key, title, state, author, assignees, labels, number of comments and time; up to 200 per tracker scope and more on request.
-t3.issues.read	proven	Read an issue	Text, comments with older pages, events (closed, labelled, assigned, renamed, mentioned), reactions, linked pull requests and which one closes it.
-t3.issues.saved-views	proven	Save a set of issue filters	Named views on the device; 'Issues Assigned to Me' comes ready.
-t3.issues.scope	proven	Remote changes need a permission	Changing issues and pull requests from a remote device needs source-control:write.
-t3.issues.state	open	Move an issue to another state	The states of the tracker itself are offered: open and closed, or the columns of Linear and the transitions of Jira.
-t3.issues.tools	proven	Agents work with issues	list_issues, read_issue, create_issue, comment_on_issue, set_issue_state, link_issue, unlink_issue, list_thread_issues; by address or key.
+t3.issue-trackers.azure-items	dropped	Azure DevOps work items	Read, create, edit, comment, labels, assignees, linked pull requests; reactions on comments only, no templates.
+t3.issue-trackers.forgejo-issues	dropped	Forgejo and Gitea issues	All features, templates included.
+t3.issue-trackers.gitcafe-issues	dropped	GitCafe issues, read only	List, search and read; nothing can be changed.
+t3.issue-trackers.github-issues	dropped	GitHub issues	All features: templates and forms, reactions, linked pull requests, events, issue statuses on github.com.
+t3.issue-trackers.gitlab-issues	dropped	GitLab issues	All features, incidents and work items included.
+t3.issue-trackers.jira-connect	dropped	Connect Jira Cloud	Site, email and API token, several sites; bind Jira projects to projects.
+t3.issue-trackers.jira-features	dropped	Jira issues	Read, create (as Task), edit, comment, labels, assignees, workflow transitions, search. No reactions and no linked pull requests.
+t3.issue-trackers.jira-service	dropped	Internal notes in Jira Service Management	A comment is an internal note unless switched to 'Reply to customer'; an agent must ask for public.
+t3.issue-trackers.linear-connect	dropped	Connect Linear	API key in Settings, several accounts; bind one or more teams to each project. New issues go to the first team unless another is named.
+t3.issue-trackers.linear-features	dropped	Linear issues	Read, create, edit, comment, labels, assignees, reactions, templates (rich ones open on Linear), workflow states, linked pull requests, search. An issue with full address needs no binding.
+t3.issue-trackers.tanstack-issues	dropped	TanStack Source issues	Read, create, edit, comment, labels, assignees, linked pull requests; no reactions or templates.
+t3.issues.comment	dropped	Comment on an issue	Markdown, dictation and reactions.
+t3.issues.create	dropped	File an issue	By an agent with title, text, labels and assignees; templates of the repository are a start (forms become text). The web has no form of its own.
+t3.issues.edit	dropped	Change title, text, labels, assignees	Only what the tracker and your rights allow; people are searched on the host when the list is not complete.
+t3.issues.filters	dropped	Filter, search and sort issues	Open, closed, all; assigned to me, opened by me, mentioning me; tracker, project (also hide some), labels, assignee; text of up to 200 characters; by update or creation.
+t3.issues.link-thread	dropped	Link an issue to a thread	'Link to this thread' beside a thread or for another one; shown in linked items and thread details; the issue lists its threads.
+t3.issues.open-links	dropped	Open issue links inside	Links to issues of a known tracker open in the app and show a preview on hover.
+t3.issues.page	dropped	Page with all issues	Issues of all projects and trackers with key, title, state, author, assignees, labels, number of comments and time; up to 200 per tracker scope and more on request.
+t3.issues.read	dropped	Read an issue	Text, comments with older pages, events (closed, labelled, assigned, renamed, mentioned), reactions, linked pull requests and which one closes it.
+t3.issues.saved-views	dropped	Save a set of issue filters	Named views on the device; 'Issues Assigned to Me' comes ready.
+t3.issues.scope	dropped	Remote changes need a permission	Changing issues and pull requests from a remote device needs source-control:write.
+t3.issues.state	dropped	Move an issue to another state	The states of the tracker itself are offered: open and closed, or the columns of Linear and the transitions of Jira.
+t3.issues.tools	dropped	Agents work with issues	list_issues, read_issue, create_issue, comment_on_issue, set_issue_state, link_issue, unlink_issue, list_thread_issues; by address or key.
 t3.keys.change	proven	Change, add and remove shortcuts	Press the wanted keys to set them, several bindings per command, Unassign, Reset to default. Conflicts with other commands are named; the last matching rule wins.
 t3.keys.cite	proven	Cite selection by key	chat.citeSelection, without a default.
 t3.keys.composer-pickers	proven	Composer choices by key	Model mod+shift+m, host mod+shift+h, effort mod+shift+e and one step ctrl+shift+, and ., permissions mod+shift+a, workspace mod+shift+x, branch mod+shift+g, previous worktree mod+shift+l, dictation mod+shift+d.
@@ -939,7 +939,7 @@ t3.keys.palette-actions	proven	Run any action from the palette	Actions besides p
 t3.keys.palette-toggle	proven	Open the palette by key	commandPalette.toggle, mod+k.
 t3.keys.panel-toggle	proven	Panel by key	rightPanel.toggle mod+alt+b, threadPanel.toggle mod+shift+b, rightPanel.new mod+t, rightPanel.close mod+w, maximize mod+alt+e.
 t3.keys.panels-by-key	proven	Diff, preview and terminal by key	diff.toggle mod+d, preview.toggle mod+shift+j, terminal.toggle mod+j.
-t3.keys.pr-number	proven	Copy pull request number by key	pullRequest.copyNumber mod+shift+k.
+t3.keys.pr-number	dropped	Copy pull request number by key	pullRequest.copyNumber mod+shift+k.
 t3.keys.preview-keys	open	Drive the browser tab by key	preview.refresh mod+r, focusUrl mod+l, zoomIn, zoomOut, resetZoom, find mod+f.
 t3.keys.reopen	proven	Reopen the last closed tab	view.reopenClosed, mod+shift+t: files, diffs, pull requests, browsers, devices in order.
 t3.keys.scripts	proven	Shortcuts for project scripts	script.<id>.run starts a script of the project.
@@ -990,7 +990,7 @@ t3.markdown.line-breaks	proven	Line breaks stay in messages	A single line break 
 t3.markdown.link-external	proven	Links to web pages	An outside link shows the icon of its site and opens in a new tab or the built-in browser. Its menu copies it or links it to the thread.
 t3.markdown.link-files	proven	File links open the file	Paths in links, in code and in plain text, with :line or #L4, become chips that open the file at that line in a dialog or in the panel (setting).
 t3.markdown.link-menu	proven	Menu of a file link	Right-click: copy full or relative path, copy the file, open the diff, open in an editor, show in the file manager, open in the browser.
-t3.markdown.link-prs	proven	Pull request and issue links are chips	#123 and links to pull requests or issues show state and title and open in the app.
+t3.markdown.link-prs	dropped	Pull request and issue links are chips	#123 and links to pull requests or issues show state and title and open in the app.
 t3.markdown.link-threads	proven	Thread links are chips	A link to a thread shows its title and state and opens it, beside the chat if wanted. Hovering shows a card.
 t3.markdown.math	proven	Math	$…$, $$…$$, \(…\), \[…\] and math fences are typeset. Setting per device, off by default. Copying gives TeX.
 t3.markdown.mermaid	proven	Mermaid diagrams	A mermaid fence becomes a drawing in the colors of the theme. When it cannot be drawn, the message and source show with Retry.
@@ -1041,7 +1041,7 @@ t3.mention.menu-keys	proven	Work the suggestion list by keyboard	Arrow keys move
 t3.mention.models	proven	Mention a model	@opus or @opus:opencode offers models that are ready and inserts a chip, for example for delegation. The model of the thread stays.
 t3.mention.paste-thread-link	open	A pasted thread link becomes a chip	A copied thread link pasted into any composer turns into a thread chip.
 t3.mention.projects	proven	Mention a project	@ and part of a project name inserts the full path of its folder on the machine of the thread.
-t3.mention.pull-requests	proven	Mention a pull request with #	# lists up to 12 of the recent pull requests, linked ones first; digits match by number and words by text after 180 ms. The chip shows state, branches and title.
+t3.mention.pull-requests	dropped	Mention a pull request with #	# lists up to 12 of the recent pull requests, linked ones first; digits match by number and words by text after 180 ms. The chip shows state, branches and title.
 t3.mention.threads	open	Mention another thread	@ and part of a title offers threads here and on linked machines, newest first and settled ones too. The chip carries a reference that the agent reads when it wants.
 t3.message.copy	proven	Copy a message	A button under each message and answer copies its Markdown. An answer can be copied once it is complete.
 t3.message.copy-prompt-link	proven	Copy a sent message as a prompt link	A button copies a link that opens a new draft with this text.
@@ -1202,83 +1202,83 @@ t3.ports.open	proven	Open a dev server with one click	Opens it in the browser ta
 t3.ports.open-on-device	proven	Open a dev server on the phone	'Open on this device' loads a localhost page natively on the phone through the tunnel.
 t3.ports.stop	proven	Stop a dev server	'Stop' ends the program (macOS and Linux).
 t3.ports.tunnel	native	Page of a remote server at home speed	A tab opened for a remote machine loads on your computer, while requests to localhost go through a tunnel, so tools work locally. Can be switched off on the host.
-t3.pr-create.create	proven	Open a pull request from a thread	Commits if needed, pushes and opens the pull request against the base branch with generated or typed title and text; when one is open for the branch it is opened instead. Refused with a reason: no branch, detached HEAD, head is base, nothing pushed, unpushed commits, head moved.
-t3.pr-create.draft-private	open	Draft or private pull request	Agents can open it as draft, and as private where the host has that (TanStack Source); labels can be given at once.
-t3.pr-create.fork-head	proven	Pull requests from forks	Head repository of a fork is recognized; checking one out makes a local branch with the right upstream.
-t3.pr-detail.artifacts	open	Artifacts tab	GitHub artifacts of the head commit that hold Markdown or HTML are listed and shown rendered or as source.
-t3.pr-detail.ask-agent	proven	Ask an agent about it	Asks a question in a thread; 'Fix findings' puts failed checks, open comments and conflicts into the message of this or a new thread; single comments go with 'Add to chat'. Nothing is sent until you send.
-t3.pr-detail.breakdown	proven	Lines by kind of file	Splits the lines into code, tests, mocks, generated and docs.
-t3.pr-detail.checkout	proven	Check a pull request out	In a separate worktree with its own thread (runs the setup action), or in the repository itself; says when local work kept it from the newest commit. Copy the checkout command.
-t3.pr-detail.comment	proven	Write and edit comments	Comment with Markdown up to 65,536 characters, edit own ones, 'Close with comment'.
-t3.pr-detail.completions	open	Complete people and numbers	@ searches users of the host, # and ! search issues and pull requests while writing.
-t3.pr-detail.copy	proven	Copy link, number and branch	mod+shift+c copies the address, mod+shift+k the number; branch name and commit ids are copied with a click.
-t3.pr-detail.edit	proven	Change title and description	Title and text can be edited where allowed, with Write and Preview.
-t3.pr-detail.labels	open	Change labels	Searchable list of labels; up to 25 at once; needs triage access.
-t3.pr-detail.media	proven	Images and videos of private repositories	Files uploaded to a private pull request are fetched with the server's sign-in and shown.
-t3.pr-detail.new-commits	proven	Notice of new commits	When the branch moved while you read, 'Load new commits' must be pressed before a review or merge.
-t3.pr-detail.open	proven	Read a pull request	Beside the thread or on its page: title, state, private mark, author, branches, dates, description, reviewers, labels, lines. Tabs Summary, Timeline, Code, Artifacts and Guide.
-t3.pr-detail.open-links-inside	proven	Open pull request links inside	Links to pull requests open in the app; a setting turns this off, and mod+click goes to the browser. Hovering shows a small preview.
-t3.pr-detail.reactions	open	Reactions	Eight reactions on the text and on comments, with names of people.
-t3.pr-detail.reviewers	open	Request reviewers	People and teams from a searchable list; take a request back. Azure DevOps and TanStack Source take a typed name.
+t3.pr-create.create	dropped	Open a pull request from a thread	Commits if needed, pushes and opens the pull request against the base branch with generated or typed title and text; when one is open for the branch it is opened instead. Refused with a reason: no branch, detached HEAD, head is base, nothing pushed, unpushed commits, head moved.
+t3.pr-create.draft-private	dropped	Draft or private pull request	Agents can open it as draft, and as private where the host has that (TanStack Source); labels can be given at once.
+t3.pr-create.fork-head	dropped	Pull requests from forks	Head repository of a fork is recognized; checking one out makes a local branch with the right upstream.
+t3.pr-detail.artifacts	dropped	Artifacts tab	GitHub artifacts of the head commit that hold Markdown or HTML are listed and shown rendered or as source.
+t3.pr-detail.ask-agent	dropped	Ask an agent about it	Asks a question in a thread; 'Fix findings' puts failed checks, open comments and conflicts into the message of this or a new thread; single comments go with 'Add to chat'. Nothing is sent until you send.
+t3.pr-detail.breakdown	dropped	Lines by kind of file	Splits the lines into code, tests, mocks, generated and docs.
+t3.pr-detail.checkout	dropped	Check a pull request out	In a separate worktree with its own thread (runs the setup action), or in the repository itself; says when local work kept it from the newest commit. Copy the checkout command.
+t3.pr-detail.comment	dropped	Write and edit comments	Comment with Markdown up to 65,536 characters, edit own ones, 'Close with comment'.
+t3.pr-detail.completions	dropped	Complete people and numbers	@ searches users of the host, # and ! search issues and pull requests while writing.
+t3.pr-detail.copy	dropped	Copy link, number and branch	mod+shift+c copies the address, mod+shift+k the number; branch name and commit ids are copied with a click.
+t3.pr-detail.edit	dropped	Change title and description	Title and text can be edited where allowed, with Write and Preview.
+t3.pr-detail.labels	dropped	Change labels	Searchable list of labels; up to 25 at once; needs triage access.
+t3.pr-detail.media	dropped	Images and videos of private repositories	Files uploaded to a private pull request are fetched with the server's sign-in and shown.
+t3.pr-detail.new-commits	dropped	Notice of new commits	When the branch moved while you read, 'Load new commits' must be pressed before a review or merge.
+t3.pr-detail.open	dropped	Read a pull request	Beside the thread or on its page: title, state, private mark, author, branches, dates, description, reviewers, labels, lines. Tabs Summary, Timeline, Code, Artifacts and Guide.
+t3.pr-detail.open-links-inside	dropped	Open pull request links inside	Links to pull requests open in the app; a setting turns this off, and mod+click goes to the browser. Hovering shows a small preview.
+t3.pr-detail.reactions	dropped	Reactions	Eight reactions on the text and on comments, with names of people.
+t3.pr-detail.reviewers	dropped	Request reviewers	People and teams from a searchable list; take a request back. Azure DevOps and TanStack Source take a typed name.
 t3.pr-detail.routing	dropped	Read through another machine	A machine without sign-in can read or act through another one of the same account when both allow 'Read PRs' or 'Read and act'. Off by default; the sign-in never leaves its machine.
-t3.pr-detail.terms	proven	Words of each host	GitLab shows merge request and MR, others pull request and PR.
-t3.pr-detail.timeline	open	Timeline of everything	Commits with lines, comments, reviews, resolved threads and state changes in order; bot comments, resolved and outdated ones can be hidden; sort both ways.
-t3.pr-guides.comment	open	Comment and ask in a guide	Lines of a stop take review comments, and a stop can be sent to an agent as a question.
-t3.pr-guides.read	proven	Read the guide	Stops with summary, code excerpts, notes, questions and what to look at closely (tradeoff, contract, product, risk, accessibility); read stops are marked, the last one leads to the review.
-t3.pr-guides.rewrite	open	Write the guide again	A guide of an older commit says so and can be written again.
-t3.pr-guides.settings	proven	Instructions and model for guides	Own instructions and a coding agent as model, for the machine or a project.
-t3.pr-guides.tools	open	Agents write and read guides	write_pull_request_guides starts up to 20; read_pull_request_guide returns guide and state.
-t3.pr-guides.write	proven	Review guide by an agent	Switched on in Settings; 'Write guide' lets Claude or Codex read the pull request in a temporary read-only checkout and make an ordered tour. It takes minutes; a notice says when it is ready or failed.
-t3.pr-links.auto	open	Link pull requests to threads	One opened by the app, by an agent's tool, by gh pr create or glab mr create, or found for the branch is linked by itself; an unlinked one does not come back.
-t3.pr-links.badge	open	Pull request beside the thread	Thread list and details show number and color of state; the row offers merge, fix checks, resolve conflicts, ready for review.
-t3.pr-links.context	open	Pull request as context	Typing # or dragging a row adds a pull request to the message as a chip.
-t3.pr-links.linked-threads	proven	Threads of a pull request	The pull request lists the threads that link it.
-t3.pr-links.manual	open	Link and unlink by hand	By address or number from Linked items, the palette, or the menu of a link in the thread. Several, also of other repositories.
-t3.pr-links.panel	open	Tab with linked items	Lists linked pull requests and issues with state, how they were linked, stack order and sort.
-t3.pr-links.settle	proven	Settle when merged or closed	A thread settles when its pull request is merged or closed; a setting keeps threads with one from settling for inactivity.
-t3.pr-links.tools	open	Agents link pull requests	link_pull_request(s), unlink_pull_request(s) by state, list_thread_pull_requests.
-t3.pr-list.errors	proven	Hosts that cannot be read	Each host or project that fails is named with its reason, and what to install or where to sign in; the rest is still shown.
-t3.pr-list.filters	proven	More filters	Drafts only or hidden; review approved, changes requested, required, none; checks passing or failing; labels (groups, also excluded); author ('me' works); project; host; provider; machine.
-t3.pr-list.groups	proven	Groups on the page	Sections: Review requested, Authored, Others; or merge readiness.
-t3.pr-list.live	proven	List follows changes	Turns, pushes and own actions refresh what they touch; a button refreshes all.
+t3.pr-detail.terms	dropped	Words of each host	GitLab shows merge request and MR, others pull request and PR.
+t3.pr-detail.timeline	dropped	Timeline of everything	Commits with lines, comments, reviews, resolved threads and state changes in order; bot comments, resolved and outdated ones can be hidden; sort both ways.
+t3.pr-guides.comment	dropped	Comment and ask in a guide	Lines of a stop take review comments, and a stop can be sent to an agent as a question.
+t3.pr-guides.read	dropped	Read the guide	Stops with summary, code excerpts, notes, questions and what to look at closely (tradeoff, contract, product, risk, accessibility); read stops are marked, the last one leads to the review.
+t3.pr-guides.rewrite	dropped	Write the guide again	A guide of an older commit says so and can be written again.
+t3.pr-guides.settings	dropped	Instructions and model for guides	Own instructions and a coding agent as model, for the machine or a project.
+t3.pr-guides.tools	dropped	Agents write and read guides	write_pull_request_guides starts up to 20; read_pull_request_guide returns guide and state.
+t3.pr-guides.write	dropped	Review guide by an agent	Switched on in Settings; 'Write guide' lets Claude or Codex read the pull request in a temporary read-only checkout and make an ordered tour. It takes minutes; a notice says when it is ready or failed.
+t3.pr-links.auto	dropped	Link pull requests to threads	One opened by the app, by an agent's tool, by gh pr create or glab mr create, or found for the branch is linked by itself; an unlinked one does not come back.
+t3.pr-links.badge	dropped	Pull request beside the thread	Thread list and details show number and color of state; the row offers merge, fix checks, resolve conflicts, ready for review.
+t3.pr-links.context	dropped	Pull request as context	Typing # or dragging a row adds a pull request to the message as a chip.
+t3.pr-links.linked-threads	dropped	Threads of a pull request	The pull request lists the threads that link it.
+t3.pr-links.manual	dropped	Link and unlink by hand	By address or number from Linked items, the palette, or the menu of a link in the thread. Several, also of other repositories.
+t3.pr-links.panel	dropped	Tab with linked items	Lists linked pull requests and issues with state, how they were linked, stack order and sort.
+t3.pr-links.settle	dropped	Settle when merged or closed	A thread settles when its pull request is merged or closed; a setting keeps threads with one from settling for inactivity.
+t3.pr-links.tools	dropped	Agents link pull requests	link_pull_request(s), unlink_pull_request(s) by state, list_thread_pull_requests.
+t3.pr-list.errors	dropped	Hosts that cannot be read	Each host or project that fails is named with its reason, and what to install or where to sign in; the rest is still shown.
+t3.pr-list.filters	dropped	More filters	Drafts only or hidden; review approved, changes requested, required, none; checks passing or failing; labels (groups, also excluded); author ('me' works); project; host; provider; machine.
+t3.pr-list.groups	dropped	Groups on the page	Sections: Review requested, Authored, Others; or merge readiness.
+t3.pr-list.live	dropped	List follows changes	Turns, pushes and own actions refresh what they touch; a button refreshes all.
 t3.pr-list.offline	dropped	Read pull requests offline	The phone app keeps lists, details, guides and diffs for reading without a connection.
-t3.pr-list.page	proven	Page with all pull requests	Pull requests of all projects, machines and hosts on one page with state, title, number, author, branches, labels, lines, checks, review and conflicts; loads 100 projects at most and more on request.
-t3.pr-list.row-actions	proven	Merge or close from the list	Holding Shift shows merge, close, ready and reopen on each GitHub row; they run at once. Dragging over rows closes several, Esc cancels.
-t3.pr-list.saved-views	proven	Save a set of filters	Save, update and delete named views; 'PRs Requesting My Review' comes ready. Kept on the device.
-t3.pr-list.search	proven	Search pull requests	Free text of up to 200 characters, number, author or branch, and words such as label:bug; hosts with a search are asked, the others are searched in what is loaded.
-t3.pr-list.sort	proven	Sort the list	Merge readiness, blocked on me, recently updated, newest, oldest, largest, smallest.
-t3.pr-list.state-tabs	proven	Filter by state and involvement	Open, closed, merged or all; anyone, your review, yours.
-t3.pr-merge.agent-credits	proven	Remove agent credits when merging	Takes recognized lines such as co-author and 'generated by' of agents out of merge and squash messages; people stay. GitHub; not for queues and stacks.
-t3.pr-merge.approve-workflows	open	Approve workflows of forks	Shows how many runs wait for approval and approves them after a second click. GitHub.
-t3.pr-merge.auto-merge	open	Merge when ready	Switch auto-merge on and off with a method. GitHub, GitLab, Azure DevOps, Forgejo and TanStack Source.
-t3.pr-merge.delete-branch	proven	Delete the branch after merging	GitHub and GitLab, where you may.
-t3.pr-merge.maintainer-edits	open	Allow edits from maintainers	Switch in the menu with a warning about secrets in workflows. GitHub and GitLab.
-t3.pr-merge.merge	open	Merge	Merge commit, squash, rebase or fast-forward, as repository and host allow; refused when the head is not the one you saw. The first click asks again.
-t3.pr-merge.method-default	proven	Remember the merge method	The last used method is kept for each repository; a default can be set for machine and project.
-t3.pr-merge.queue	open	Merge queue	Shows place and state in the queue, removes from it, and says why it was thrown out.
-t3.pr-merge.revert	open	Open a revert	Makes a pull request that undoes a merged one. GitHub, GitLab, TanStack Source.
-t3.pr-merge.state-actions	proven	Ready, draft, close, reopen	Changes the state; Bitbucket cannot reopen a declined one.
-t3.pr-merge.update-branch	proven	Update the branch with its base	Shows how many commits it is behind and updates by merge or rebase.
-t3.pr-review.code-tab	open	Read the changes	Diff of all commits or one, stacked or split, with file tree, folding, wrap, whitespace, test files and search; more pages load while scrolling (GitHub gives 300 files at most); files that were too large load singly.
-t3.pr-review.inline-comments	proven	Comment on lines	Comments on a line or range are drafts on your side until the review is sent; they can be edited and dropped and survive a reload.
-t3.pr-review.submit	open	Send a review	Comment, approve or request changes, with a summary and all drafts; refused when the head moved. A note says when an approval does not count.
-t3.pr-review.threads	open	Reply to and resolve conversations	Threads show in the code and the timeline with outdated and resolved marks; reply, resolve, open again, load more replies.
-t3.pr-review.viewed	open	Mark files as viewed	Ticks fold a file and are counted; after a push a changed file opens again as 'Changed'. On GitHub the ticks are those of GitHub, elsewhere the server keeps them. Up to 500 at once.
-t3.pr-stacks.auto-merge	open	Auto-merge for a stack	Switch on and off for a layer and those below. GitHub.
-t3.pr-stacks.merge	proven	Merge a stack	Merges the chosen layer and every open one below; all must be open and ready and their heads unchanged.
-t3.pr-stacks.rebase	open	Rebase a stack	Updates the remote branches from bottom to top without touching your checkout.
-t3.pr-stacks.show	proven	See the stack	Position in the stack and all layers with state; click goes to a layer. GitHub, GitCafe, TanStack Source.
-t3.pr-stacks.tree-in-list	proven	Stacks in lists	Layers of a stack are joined in lists and in the linked items of a thread.
-t3.pr-tools.agent-env	open	Agents act as the chosen login	Agent sessions get GH_TOKEN of the login chosen for owner or repository on github.com and ghe.com, unless they set their own.
-t3.pr-tools.create-update	open	Agent opens and changes them	pull_request_create pushes, opens and links (head, base, draft, private, labels, stack); pull_request_update changes title, text, labels, reviewers, state and ready.
-t3.pr-tools.merge	open	Agent merges	pull_request_merge with method, auto and stack; refused when the head moved.
-t3.pr-tools.read	open	Agent reads pull requests	pull_request_read (state, checks, comments, open threads, diff parts, artifacts) and pull_request_list (state, involvement, text, up to 100).
-t3.pr-tools.respond-review	open	Agent answers and reviews	pull_request_respond replies, resolves or comments; pull_request_review sends a verdict with line comments and needs the head it read to approve.
-t3.pr-watch.limits	open	Watch ends by itself	Ends at merge or close, Stop, settle or archive, after 10 wakes with only comments and after 8 failed reads; says when no check reported within 15 minutes.
-t3.pr-watch.review-bots	proven	Understands review bots	Failed pre-merge checks in a CodeRabbit comment wake once and not at each edit.
-t3.pr-watch.tools	open	Agent starts and ends a watch	watch_pull_request (until checks or merged) and unwatch_pull_request.
-t3.pr-watch.watch	open	Watch a pull request	A person (eye icon) or agent lets the server look every 2 minutes, and every 30 seconds at running checks where the host has no live updates. It wakes the agent for: failed check, all required checks passed, check waits for approval, comment or review of others, conflict, thrown out of the queue, merged or closed.
-t3.pr-watch.working	proven	Watched threads count as working	The thread stays in 'Working' while checks run and is not settled by itself.
+t3.pr-list.page	dropped	Page with all pull requests	Pull requests of all projects, machines and hosts on one page with state, title, number, author, branches, labels, lines, checks, review and conflicts; loads 100 projects at most and more on request.
+t3.pr-list.row-actions	dropped	Merge or close from the list	Holding Shift shows merge, close, ready and reopen on each GitHub row; they run at once. Dragging over rows closes several, Esc cancels.
+t3.pr-list.saved-views	dropped	Save a set of filters	Save, update and delete named views; 'PRs Requesting My Review' comes ready. Kept on the device.
+t3.pr-list.search	dropped	Search pull requests	Free text of up to 200 characters, number, author or branch, and words such as label:bug; hosts with a search are asked, the others are searched in what is loaded.
+t3.pr-list.sort	dropped	Sort the list	Merge readiness, blocked on me, recently updated, newest, oldest, largest, smallest.
+t3.pr-list.state-tabs	dropped	Filter by state and involvement	Open, closed, merged or all; anyone, your review, yours.
+t3.pr-merge.agent-credits	dropped	Remove agent credits when merging	Takes recognized lines such as co-author and 'generated by' of agents out of merge and squash messages; people stay. GitHub; not for queues and stacks.
+t3.pr-merge.approve-workflows	dropped	Approve workflows of forks	Shows how many runs wait for approval and approves them after a second click. GitHub.
+t3.pr-merge.auto-merge	dropped	Merge when ready	Switch auto-merge on and off with a method. GitHub, GitLab, Azure DevOps, Forgejo and TanStack Source.
+t3.pr-merge.delete-branch	dropped	Delete the branch after merging	GitHub and GitLab, where you may.
+t3.pr-merge.maintainer-edits	dropped	Allow edits from maintainers	Switch in the menu with a warning about secrets in workflows. GitHub and GitLab.
+t3.pr-merge.merge	dropped	Merge	Merge commit, squash, rebase or fast-forward, as repository and host allow; refused when the head is not the one you saw. The first click asks again.
+t3.pr-merge.method-default	dropped	Remember the merge method	The last used method is kept for each repository; a default can be set for machine and project.
+t3.pr-merge.queue	dropped	Merge queue	Shows place and state in the queue, removes from it, and says why it was thrown out.
+t3.pr-merge.revert	dropped	Open a revert	Makes a pull request that undoes a merged one. GitHub, GitLab, TanStack Source.
+t3.pr-merge.state-actions	dropped	Ready, draft, close, reopen	Changes the state; Bitbucket cannot reopen a declined one.
+t3.pr-merge.update-branch	dropped	Update the branch with its base	Shows how many commits it is behind and updates by merge or rebase.
+t3.pr-review.code-tab	dropped	Read the changes	Diff of all commits or one, stacked or split, with file tree, folding, wrap, whitespace, test files and search; more pages load while scrolling (GitHub gives 300 files at most); files that were too large load singly.
+t3.pr-review.inline-comments	dropped	Comment on lines	Comments on a line or range are drafts on your side until the review is sent; they can be edited and dropped and survive a reload.
+t3.pr-review.submit	dropped	Send a review	Comment, approve or request changes, with a summary and all drafts; refused when the head moved. A note says when an approval does not count.
+t3.pr-review.threads	dropped	Reply to and resolve conversations	Threads show in the code and the timeline with outdated and resolved marks; reply, resolve, open again, load more replies.
+t3.pr-review.viewed	dropped	Mark files as viewed	Ticks fold a file and are counted; after a push a changed file opens again as 'Changed'. On GitHub the ticks are those of GitHub, elsewhere the server keeps them. Up to 500 at once.
+t3.pr-stacks.auto-merge	dropped	Auto-merge for a stack	Switch on and off for a layer and those below. GitHub.
+t3.pr-stacks.merge	dropped	Merge a stack	Merges the chosen layer and every open one below; all must be open and ready and their heads unchanged.
+t3.pr-stacks.rebase	dropped	Rebase a stack	Updates the remote branches from bottom to top without touching your checkout.
+t3.pr-stacks.show	dropped	See the stack	Position in the stack and all layers with state; click goes to a layer. GitHub, GitCafe, TanStack Source.
+t3.pr-stacks.tree-in-list	dropped	Stacks in lists	Layers of a stack are joined in lists and in the linked items of a thread.
+t3.pr-tools.agent-env	dropped	Agents act as the chosen login	Agent sessions get GH_TOKEN of the login chosen for owner or repository on github.com and ghe.com, unless they set their own.
+t3.pr-tools.create-update	dropped	Agent opens and changes them	pull_request_create pushes, opens and links (head, base, draft, private, labels, stack); pull_request_update changes title, text, labels, reviewers, state and ready.
+t3.pr-tools.merge	dropped	Agent merges	pull_request_merge with method, auto and stack; refused when the head moved.
+t3.pr-tools.read	dropped	Agent reads pull requests	pull_request_read (state, checks, comments, open threads, diff parts, artifacts) and pull_request_list (state, involvement, text, up to 100).
+t3.pr-tools.respond-review	dropped	Agent answers and reviews	pull_request_respond replies, resolves or comments; pull_request_review sends a verdict with line comments and needs the head it read to approve.
+t3.pr-watch.limits	dropped	Watch ends by itself	Ends at merge or close, Stop, settle or archive, after 10 wakes with only comments and after 8 failed reads; says when no check reported within 15 minutes.
+t3.pr-watch.review-bots	dropped	Understands review bots	Failed pre-merge checks in a CodeRabbit comment wake once and not at each edit.
+t3.pr-watch.tools	dropped	Agent starts and ends a watch	watch_pull_request (until checks or merged) and unwatch_pull_request.
+t3.pr-watch.watch	dropped	Watch a pull request	A person (eye icon) or agent lets the server look every 2 minutes, and every 30 seconds at running checks where the host has no live updates. It wakes the agent for: failed check, all required checks passed, check waits for approval, comment or review of others, conflict, thrown out of the queue, merged or closed.
+t3.pr-watch.working	dropped	Watched threads count as working	The thread stays in 'Working' while checks run and is not settled by itself.
 t3.previews.archive	proven	Look into archives	zip, jar, tar, gz, tgz and dmg (HFS+) as folders; text and images inside open up to 10 MB.
 t3.previews.audio-video	proven	Sound and video	Players with position; formats of the browser.
 t3.previews.code	proven	Code with colors and lines	Syntax colors, line numbers, wrap, for up to 256 MB and 5 million rows; only the visible part is drawn.
@@ -1656,9 +1656,9 @@ t3.threads.home.page	dropped	Home page	Opens the empty draft of the last project
 t3.threads.import.conversations	proven	Continue conversations from the CLIs	Imports those of the last 30 days as threads: first prompt and the newest messages, 200 in all, no tool calls and files; title from the CLI; the next message resumes the real session of the provider. 100 conversations and 4 GB for each project in one pass; a second pass goes on; imported ones are skipped, broken ones counted
 t3.threads.import.scan	proven	Find old projects and conversations	Scans the folders of Claude Code, Codex and Pi, also from Settings, Projects. Repositories used in the last 30 days with at least 3 conversations are preselected; "Review all"; home, temp and Downloads are never offered. Up to 5,000 files a source; worktrees count to their main checkout
 t3.threads.limits.resume	open	Go on after a usage limit	Status Limited with the reset time. "Resume now", "Resume at reset", "Snooze until reset", "Cancel auto-resume" in a banner. Settings to do both by default. When a resume is refused without a new time, it retries after 2, 5 and 15 minutes
-t3.threads.link.issues	proven	Issues of a thread	Issues are linked by hand or by agents and show with key, title, state and assignees in the details card and "Linked items"; the issue page lists its threads
-t3.threads.link.pull-request	proven	Pull requests of a thread	Open pull requests of the thread's branch are linked by themselves. Right click on a link in the chat: "Link to thread" or "Unlink from thread"; also from the palette and the pull request page. The thread shows them with state, checks, conflicts and stack in the details card and in a tab "Linked items"; a list row shows a badge
-t3.threads.link.pull-request-tools	proven	Agent links and watches pull requests	link_pull_request, link_pull_requests, list_thread_pull_requests, unlink; watch_pull_request keeps the thread waiting and wakes it for checks, reviews, comments, conflicts and merge; unwatch. A thread launched for a review names its pull request and settles with it
+t3.threads.link.issues	dropped	Issues of a thread	Issues are linked by hand or by agents and show with key, title, state and assignees in the details card and "Linked items"; the issue page lists its threads
+t3.threads.link.pull-request	dropped	Pull requests of a thread	Open pull requests of the thread's branch are linked by themselves. Right click on a link in the chat: "Link to thread" or "Unlink from thread"; also from the palette and the pull request page. The thread shows them with state, checks, conflicts and stack in the details card and in a tab "Linked items"; a list row shows a badge
+t3.threads.link.pull-request-tools	dropped	Agent links and watches pull requests	link_pull_request, link_pull_requests, list_thread_pull_requests, unlink; watch_pull_request keeps the thread waiting and wakes it for checks, reviews, comments, conflicts and merge; unwatch. A thread launched for a review names its pull request and settles with it
 t3.threads.mention.thread	proven	Mention a thread in a message	"@" and part of a title, a pasted thread link, or dragging from the sidebar puts a chip into the message. The agent gets only the reference and reads the thread with its tool; a thread of an unlinked machine goes as a transcript file. Chips open the thread and show a card
 t3.threads.migration.recovery	open	Backup and recovery of threads	No export: stop the server and copy the data folder; the document gives SQL to list threads and print a transcript from the copy
 t3.threads.migration.v1	open	Threads of an older version	The first start of version 2 copies the old database and brings title, project, model, modes, branch, archive, settle, snooze and pin state, linked pull request, messages and files; not sessions, checkpoints, tool calls, approvals and plans. The first message starts a new session with the handoff budget
@@ -1709,7 +1709,7 @@ t3.threads.popout.window	dropped	Pop a thread out into its own window	Labs setti
 t3.threads.prompt-link.app-choice	native	Choose app or browser for links	The hosted page asks: desktop or mobile app, this browser, or download; "Remember my choice"
 t3.threads.prompt-link.create	proven	Copy a prompt link	From the composer: "Copy prompt link", also with repository and model; from a sent message: button. Address …/new?prompt=… with prompt (8,000 characters), repo, provider, model, pr
 t3.threads.prompt-link.open	proven	Open a prompt link	Opens a filled draft and never sends or changes mode or branch. repo: the last project with it, else "Clone" or "Use without project". Unknown provider or model: default with a notice. Invisible characters are taken out with a warning
-t3.threads.prompt-link.pull-request	proven	Link that opens a pull request	pr=owner/name/123 opens the thread linked to it, or after "Check out" makes a worktree draft on its branch with the setup script
+t3.threads.prompt-link.pull-request	dropped	Link that opens a pull request	pr=owner/name/123 opens the thread linked to it, or after "Check out" makes a worktree draft on its branch with the setup script
 t3.threads.prompt-link.thread	proven	Prompt link for one thread	/<environment>/<thread>?prompt=… fills the composer of that thread and asks before replacing a draft
 t3.threads.queue.agent-tool	proven	Agent manages waiting messages	t3_queue: list in send order, read, edit text, cancel, reorder, promote to the running turn, for its own or another thread
 t3.threads.queue.background-send	dropped	Send in the background	In a new thread Ctrl/Cmd+Enter sends and at once opens another draft with the same workspace choice; in an idle thread it sends and opens the next thread of the list
@@ -1741,7 +1741,7 @@ t3.threads.search.messages	proven	Search inside messages	Messages of people and 
 t3.threads.search.threads	proven	Search threads from the sidebar	A field above the list searches title, branch, project, environment, pull request and message text; results replace the list; arrows and Enter; the last searches are offered and can be cleared
 t3.threads.settle.agent-tool	proven	Agent settles, pins, snoozes, archives threads	t3_thread_organize: pin, unpin, snooze until a time or without end, wake, settle, reopen, archive, unarchive, mark unread, for any thread. For its own thread settling and archiving happen at the end of the turn; a failed turn or waiting message cancels it
 t3.threads.settle.auto-days	proven	Settle quiet threads by themselves	After 7 days without activity by default, any number of days or never, for each environment and project. Blocked by running work, open questions and approvals, waiting background work, a watched pull request, a waiting guest message, a pin, or "never" on the thread. Reopening by hand keeps it open. Runs without any open app
-t3.threads.settle.auto-pr	proven	Settle when the pull request merges or closes	Default on for merged, always for closed. Only a pull request that the thread opened, checked out, linked by hand or reviews, merged or closed after the last message; stacks count together; an open linked one blocks it. Setting to keep threads with a pull request out of the day rule
+t3.threads.settle.auto-pr	dropped	Settle when the pull request merges or closes	Default on for merged, always for closed. Only a pull request that the thread opened, checked out, linked by hand or reviews, merged or closed after the last message; stacks count together; an open linked one blocks it. Setting to keep threads with a pull request out of the day rule
 t3.threads.settle.cleanup	open	Settling frees resources	Closes idle terminals of the thread, stops actions marked stopOnSettle, and runs an action marked runOnSettle in the worktree (for example cargo clean) once, when no other open thread uses that worktree
 t3.threads.settle.drag-range	proven	Settle several rows by dragging	Press the Settle, Un-settle or Wake button of a row and drag up or down: the touched rows are marked and all change on release; Escape cancels
 t3.threads.settle.opt-out	proven	Never settle this thread	"Auto-settle behavior": Follow settings or Never, in the title menu
@@ -1826,7 +1826,7 @@ t3.tools-settings.skills-hidden	proven	Hide skills from agents	Names of skills t
 t3.tools.analytics	proven	Counts of tool use and errors	Each tool call is counted with name, result and error code when usage data is on.
 t3.tools.background-wait	proven	Tool: keep the thread working	t3_background_wait marks up to 20 background shells or monitors that the agent waits for; the thread stays Working and wakes when they end. needsUserAction says that a person must finish it.
 t3.tools.capabilities	proven	Tool: list providers and models	orchestrator_capabilities gives accounts, models with their options and defaults, favorites, usable modes and features; search finds models outside of the short list, refresh asks the providers again.
-t3.tools.ci	open	Tool: logs and reruns of checks	ci_logs gives the last 1 to 2000 lines (200) of the failed or a named check; ci_rerun starts them again.
+t3.tools.ci	dropped	Tool: logs and reruns of checks	ci_logs gives the last 1 to 2000 lines (200) of the failed or a named check; ci_rerun starts them again.
 t3.tools.create-threads	proven	Tool: start several threads at once	create_threads makes 1 to 20 threads in the same checkout, each with prompt, title, model and mode.
 t3.tools.delegate	proven	Tool: delegate a task to a child	delegate_task with only the task text: other account, model and options, title, role (implementation, research, review, design, test, general), async or wait up to 45 seconds. The result wakes the parent once.
 t3.tools.delegate-remote	proven	Tool: child on another machine	target.environmentId runs the child on a linked machine in the project with the same repository.
@@ -1838,18 +1838,18 @@ t3.tools.feedback	open	Tool: report a problem of T3	t3_feedback with kind, subje
 t3.tools.home-widgets	native	Tool: phone widgets	t3_widget_set, t3_widget_list and t3_widget_delete make widgets for the home screen of a phone with text, gauges, lists, counters and buttons that open a page, write to the thread or run a task.
 t3.tools.html-preview	proven	Tool: check an HTML page first	html_preview renders it unseen and gives a picture, the height and console messages for a width of 240 to 1600 and light or dark; names missing images.
 t3.tools.html-render	proven	Tool: show an HTML page in the thread	html_render with a file or text up to 512,000 characters, title up to 200, height 80 to 2000 (grows to 20,000), light and dark colors of the viewer, local images put inline.
-t3.tools.issue-links	proven	Tool: link issues to a thread	link_issue, unlink_issue and list_thread_issues; the issue shows beside the thread.
-t3.tools.issues	open	Tool: read and write issues	list_issues, read_issue, create_issue, comment_on_issue (internal or public for Jira Service Management) and set_issue_state in the tracker of the project.
+t3.tools.issue-links	dropped	Tool: link issues to a thread	link_issue, unlink_issue and list_thread_issues; the issue shows beside the thread.
+t3.tools.issues	dropped	Tool: read and write issues	list_issues, read_issue, create_issue, comment_on_issue (internal or public for Jira Service Management) and set_issue_state in the tracker of the project.
 t3.tools.launch-thread	proven	Tool: start a new top-level thread	t3_thread_launch with title, message, project or an empty folder, model, mode, up to 8 attachments, workspace: root, existing worktree or new worktree from a base (also fresh from the remote). notifyOnCompletion wakes the caller once; clientRequestId makes a retry safe.
 t3.tools.mcp-servers	proven	Tool: read and change MCP servers	t3_mcp_servers_read and t3_mcp_server_update add, replace, remove or switch a server for the machine or a project, secrets only by reference.
 t3.tools.pending-request	proven	Tool: answer questions of a thread	t3_pending_request lists, reads and answers open questions of another thread when the answer follows from the person's words; never approvals.
-t3.tools.pr-create	proven	Tool: open and edit a pull request	pull_request_create pushes the branch and opens or returns the request (base, draft, labels, private, stack) and links it; pull_request_update changes title, text, labels, reviewers, ready, open or closed.
-t3.tools.pr-guides	open	Tool: guides for reviews	write_pull_request_guides starts a guided tour for up to 20 pull requests; read_pull_request_guide reads it and says when it is old.
-t3.tools.pr-link	proven	Tool: link pull requests to a thread	link_pull_request, link_pull_requests, unlink_pull_request, unlink_pull_requests by state, list_thread_pull_requests with state and stack order.
-t3.tools.pr-merge	proven	Tool: merge a pull request	pull_request_merge with the expected commit, method, auto-merge and a whole stack.
-t3.tools.pr-read	proven	Tool: read pull requests	pull_request_read gives state, checks, mergeability and on request text, threads, comments, diff and artifacts; pull_request_list filters by state, involvement and words.
-t3.tools.pr-review	proven	Tool: review and answer	pull_request_review approves, requests changes or comments with up to 50 line comments and refuses when the head moved; pull_request_respond replies to, resolves or reopens a thread.
-t3.tools.pr-watch	proven	Tool: watch a pull request	watch_pull_request wakes the thread for failed checks, passed required checks, new comments and reviews, conflicts, merge and close, until checks end or it is merged; unwatch_pull_request ends it.
+t3.tools.pr-create	dropped	Tool: open and edit a pull request	pull_request_create pushes the branch and opens or returns the request (base, draft, labels, private, stack) and links it; pull_request_update changes title, text, labels, reviewers, ready, open or closed.
+t3.tools.pr-guides	dropped	Tool: guides for reviews	write_pull_request_guides starts a guided tour for up to 20 pull requests; read_pull_request_guide reads it and says when it is old.
+t3.tools.pr-link	dropped	Tool: link pull requests to a thread	link_pull_request, link_pull_requests, unlink_pull_request, unlink_pull_requests by state, list_thread_pull_requests with state and stack order.
+t3.tools.pr-merge	dropped	Tool: merge a pull request	pull_request_merge with the expected commit, method, auto-merge and a whole stack.
+t3.tools.pr-read	dropped	Tool: read pull requests	pull_request_read gives state, checks, mergeability and on request text, threads, comments, diff and artifacts; pull_request_list filters by state, involvement and words.
+t3.tools.pr-review	dropped	Tool: review and answer	pull_request_review approves, requests changes or comments with up to 50 line comments and refuses when the head moved; pull_request_respond replies to, resolves or reopens a thread.
+t3.tools.pr-watch	dropped	Tool: watch a pull request	watch_pull_request wakes the thread for failed checks, passed required checks, new comments and reviews, conflicts, merge and close, until checks end or it is merged; unwatch_pull_request ends it.
 t3.tools.presentation	proven	Own look for calls of T3 tools	Calls of delegation, browser, secrets and others show with a title, icon and link to the thread, page or file instead of raw JSON.
 t3.tools.preview-act	proven	Tool: act in a page	preview_act: click (button, 1 to 3 times), type, hover, select, drag, upload, press with modifiers, scroll.
 t3.tools.preview-close	proven	Tool: close a tab	t3_preview_close closes a tab that the thread opened.
@@ -1972,7 +1972,7 @@ t3.workflows.author-skill	proven	Skill that writes workflows	A ready skill teach
 t3.workflows.cleanup	proven	Clean up when a run ends	onEnd runs once after the end, stop or cancel, with several tries.
 t3.workflows.editor	proven	Edit workflow files in the page	Files with their workflows and problems by line; create, save, delete. A broken file does not replace the last good one, and the page says what runs.
 t3.workflows.engine	proven	Durable scripts with many steps	TypeScript files in a folder define workflows. Each step is stored, so a restart goes on where it was; failed code steps try again after 5, 20 and 80 minutes, failed agents wait for a person. Off by default (Labs).
-t3.workflows.forge-steps	proven	Issues and pull requests in steps	List, read, comment, create and change issues, and read, comment, merge, close or wait for pull requests from code steps.
+t3.workflows.forge-steps	dropped	Issues and pull requests in steps	List, read, comment, create and change issues, and read, comment, merge, close or wait for pull requests from code steps.
 t3.workflows.inbox	proven	Questions one after the other	Needs you shows open questions with their run; answer by number and Enter, reason, J and K move, L opens the linked item, then the next one. Filter by kind, workflow, oldest first.
 t3.workflows.invoke	proven	Workflows start other workflows	invoke waits for a child run and gets its result, start does not wait, cancel stops another run; cancelling the parent cancels the child.
 t3.workflows.keep-skipped	proven	How many skipped runs are kept	Up to 500 for each workflow, changeable.
@@ -1980,7 +1980,7 @@ t3.workflows.parallel-limits	proven	Limits for things at the same time	concurren
 t3.workflows.run-page	proven	One run with its steps	Steps in order with time, tries, result and errors, parallel ones side by side, child runs, threads to watch live, items it touched; Resume and Cancel with a reason.
 t3.workflows.runs-list	proven	List of runs	All runs with state, title, step now, progress, tags and linked item; filters, skipped ones hidden, live updates.
 t3.workflows.store	proven	Values kept between runs	A store with keys, atomic changes and transactions, also readable and writable by command.
-t3.workflows.subject	proven	Runs beside their issue or pull request	A run names what it is about; the view of that item lists its runs.
+t3.workflows.subject	dropped	Runs beside their issue or pull request	A run names what it is about; the view of that item lists its runs.
 t3.workflows.triggers	proven	Start by time, webhook, issue, pull request	every, daily, webhook, issues.opened and pullRequests.opened with labels and words; a repeated delivery starts one run.
 t3.workflows.versions	proven	Old runs keep their version	Versions of a workflow stay beside each other until their runs end; a run whose version is gone is marked and waits.
 t3.workflows.wait-signal	proven	Wait for a signal or time	wait() and sleep() for days, woken by a signal to a run or a channel; signals that come early are kept 7 days; signalAll wakes all.
@@ -1988,7 +1988,7 @@ t3.worktree-cleanup.artifacts-logs	proven	Remove old captures and logs	Browser c
 t3.worktree-cleanup.inactive	proven	Remove worktrees after days without activity	Worktrees go when their threads were inactive for N days. Off by default; runs at start, on change and hourly. Branch and history stay.
 t3.worktree-cleanup.keep-rule	proven	What counts as work to keep	Keep worktrees with uncommitted changes (default: tracked edits and untracked files), any local files (also ignored ones except node_modules) or only edited tracked files. Active and shared ones are never removed.
 t3.worktree-cleanup.low-disk	proven	Warning when the disk is full	A notice says that agents fail soon and points to removing worktrees.
-t3.worktree-cleanup.merged	proven	Remove merged worktrees	When the pull request is merged and its commits are in the default branch, squash and rebase merges on GitHub included.
+t3.worktree-cleanup.merged	dropped	Remove merged worktrees	When the pull request is merged and its commits are in the default branch, squash and rebase merges on GitHub included.
 t3.worktree-cleanup.on-delete	open	Remove with the last deleted thread	When the last thread of a worktree is deleted, a safe worktree goes too; without the rule the app asks 'Delete the worktree too?'.
 t3.worktree-cleanup.per-project	proven	Own cleanup rules for a project	Inherit, off or custom rules for each project.
 t3.worktree-cleanup.run-now	proven	Clean up now with a report	'Delete now' runs the rules and lists what was removed, kept and why, and folders without a thread (never removed); up to 200 entries, sizes included.

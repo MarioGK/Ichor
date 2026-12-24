@@ -4,7 +4,7 @@
 namespace brain
 
 pub struct FoundRule {
-    /// When it counts, for example "when you open a pull request". Empty is always.
+    /// When it counts, for example "when you make a commit". Empty is always.
     pub when: str = "",
     pub text: str = "",
     /// The same for two ways to say the same.

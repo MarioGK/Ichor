@@ -8,7 +8,7 @@
 namespace brain
 
 /// What an operation answers: words for people and models, and the same as JSON for programs.
-pub struct Told { pub text: str, pub data: str = "{}", pub pending: Option<(str, Caller)> = Option.None }
+pub struct Told { pub text: str, pub data: str = "{}" }
 
 pub enum ApiFault {
     /// The session may not do this.
@@ -49,7 +49,6 @@ pub fn api_ops() -> Vec<ApiOp> {
     all.push(api_op("show_theme", ApiShowTheme.entry(), "threads.read"))
     all.push(api_op("set_theme", ApiSetTheme.entry(), "settings.write", "Changed the default theme"))
     all.push(api_op("workflow", WorkflowTool.entry(), "settings.write", "Used a workflow"))
-    all.append_move(api_source_ops())
     all.push(api_op("ledger_effects", ApiEffects.entry(), "servers.manage"))
     all.push(api_op("resolve_effect", ApiResolveEffect.entry(), "servers.manage", "Recorded the outcome of an unconfirmed order"))
     all
@@ -78,7 +77,7 @@ priv fn World.api_do(mut w: World, q: Req, name: str, args: str, way: str) -> Re
         return .Ok(Told { text, data })
     }
     if name == "ledger_effects" || name == "resolve_effect" { return w.api_ledger(args, name == "resolve_effect") }
-    w.api_source(q, name, args)
+    .Err("Unknown operation: $name.")
 }
 
 /// The lines for `access_rules`, so that the rights of an operation are looked up where all others are.
@@ -355,7 +354,6 @@ pub fn api_call(world: std.sync.Shared<std.sync.Mutex<World>>, q: Req, req: http
             }
         } }
         let done = w.api_run(q, name, wait.args, "api")
-        if w.await_source(conn, wait, done) { return }
         let (status, text) = api_outcome(done)
         w.api_keep(q.session, id, status, text)
         answer = .Some(api_json(status, text))
@@ -383,14 +381,6 @@ pub struct ApiWait {
     /// A call to an MCP server that runs in the background, and the thread that it is for. See `mcp_thread_call`.
     pub call: str = "",
     pub by: Option<Caller> = Option.None,
-}
-
-pub fn World.await_source(mut w: World, conn: u64, wait: ApiWait, done: Result<Told, ApiFault>) -> bool needs { std.sys.Clock } {
-    let .Ok(told) = done else { return false }
-    let .Some(pending) = told.pending else { return false }
-    let q = Req { path: ["api", wait.name.clone()], workspace: pending.1.thread.workspace.clone(), ..wait.q.clone() }
-    w.api_waits.insert(conn, ApiWait { q, until: now() + 300_000, call: pending.0.clone(), by: .Some(pending.1.clone()), ..wait.clone() })
-    true
 }
 
 /// Writes the answer of a call that waits, once there is one. `.None` when this connection waits for nothing.

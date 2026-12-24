@@ -124,7 +124,6 @@ priv fn mcp_run(world: std.sync.Shared<std.sync.Mutex<World>>, q: Req, name: str
             return
         } }
         let done = w.api_run(q, name, args, "mcp")
-        if w.await_source(conn, ApiWait { q: q.clone(), name: name.clone(), args: args.clone(), rpc: rpc.clone(), way: "mcp", until: 0 }, done) { return }
         text = .Some(mcp_result(rpc, done))
     }
     match text { .Some(t) => .Reply(api_json(200, t)), .None => json_stream() }

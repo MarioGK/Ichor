@@ -83,8 +83,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if w.notify_page(q) is .Some(p) { return .Some(p) }
     if w.phone_page(q) is .Some(p) { return .Some(p) }
     if w.events_page(q) is .Some(p) { return .Some(p) }
-    if w.pull_pages(q) is .Some(p) { return .Some(p) }
-    if w.issue_pages(q) is .Some(p) { return .Some(p) }
+    if q.at(0) == "settings" && q.at(1) == "source" { return .Some(w.forge_page(q)) }
     if w.connection_pages(q) is .Some(p) { return .Some(p) }
     match q.at(0) {
         "" => match w.workspace_chat(q.workspace) {
@@ -158,13 +157,11 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.notify_act(q) is .Some(r) { return r }
     if w.phone_act(q) is .Some(r) { return r }
     if w.events_act(q) is .Some(r) { return r }
-    if w.pull_acts(q) is .Some(r) { return r }
-    if w.issue_acts(q) is .Some(r) { return r }
+    if q.at(0) == "settings" && q.at(1) == "source" { return w.forge_act(q) }
     if w.connection_acts(q) is .Some(r) { return r }
     match q.at(0) {
         "t" => w.thread_act_once(q)
         "welcome" => w.welcome_act(q)
-        "new" => w.prompt_link_act(q)
         "share-into" => w.share_into_act(q)
         "p" => match w.project_more(q) { .Some(r) => r, .None => w.project_act(q) }
         "projects" => w.projects_act(q)
@@ -201,7 +198,6 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
         "menu" => w.menu_act(q)
         "linked" => w.linked_act(q)
         "links" => w.text_links_act(q)
-        "prs" => w.prs_act(q)
         "palette" => w.palette_act(q)
         "m" => w.mission_act(q)
         "fleet" => w.fleet_act(q)
@@ -233,8 +229,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     if w.draw_guest_part(kind, id) is .Some(d) { return .Some(d) }
     if kind == "around" { return .Some(Drawn { topic: part.clone(), html: w.draw_around(id) }) }
     if w.events_draw(kind, id) is .Some(d) { return .Some(d) }
-    if w.draw_pull_part(kind, id) is .Some(d) { return .Some(d) }
-    if w.draw_issue_part(kind, id) is .Some(d) { return .Some(d) }
+    if w.draw_forge_part(kind, id) is .Some(d) { return .Some(d) }
     if w.draw_connection_part(kind, id) is .Some(d) { return .Some(d) }
     match kind {
         "commit-text" => .Some(w.draw_commit_text(id))
@@ -288,8 +283,6 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "beside" => .Some(Drawn { topic: "beside:$id", html: w.draw_beside(id) })
         "team" => .Some(Drawn { topic: "team:$id", html: w.draw_team(id) })
         "plan-saved" => w.draw_plan_saved(part)
-        "linked-items" => w.draw_links_part(id)
-        "prs" => .Some(Drawn { topic: "prs:$id", html: w.draw_prs(id) })
         "machine" => match w.threads.rows.get_cloned(id) { .Some(t) => .Some(Drawn { topic: "thread:$id", html: w.draw_thread_machine(t) }), .None => .None }
         "away" => match w.threads.rows.get_cloned(id) { .Some(t) => .Some(Drawn { topic: "thread:$id", html: w.draw_away(t) }), .None => .None }
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
@@ -306,12 +299,11 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("sessions:") { return [topic.clone(), "links:${split_part(topic).1}"] }
     if topic.starts_with("cleaned:") || topic.starts_with("bases:") { return [topic.clone()] }
     if topic.starts_with("mine:") { return ["signin:${split_part(split_part(topic).1).1}"] }
-    if is_pull_topic(topic) { return [topic.clone()] }
+    if topic.starts_with("forges:") || topic.starts_with("forge-said:") || topic.starts_with("forge-device:") { return [topic.clone()] }
     if topic.starts_with("sidelist:") || topic.starts_with("details:") || topic.starts_with("archive:") { return [topic.clone()] }
     if topic == "providers" || topic == "updates" || topic.starts_with("providerone:") || topic.starts_with("endpoints:") { return [topic.clone()] }
     if topic.starts_with("apps:") || topic.starts_with("reports:") || topic.starts_with("chat-import:") { return [topic.clone()] }
     if topic == "providers" || topic == "updates" || topic.starts_with("providerone:") { return [topic.clone()] }
-    if is_issue_topic(topic) { return [topic.clone()] }
     if topic == "elastic" || topic.starts_with("host:") || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("look:") || topic.starts_with("notice:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("noes:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic.starts_with("widget:") || topic.starts_with("widgets:") { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
@@ -345,8 +337,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("texts:") || topic.starts_with("limits:") { return [topic.clone()] }
     if topic.starts_with("shell:") { return ["shells:${topic[6..topic.len()]}", "ports:${topic[6..topic.len()]}"] }
     if topic.starts_with("welcome:") { return [topic.clone(), "welcome-footer:${topic[8..topic.len()]}"] }
-    if topic.starts_with("prs:") { return [topic.clone()] }
-    if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("beside:") || topic.starts_with("strip:") || topic.starts_with("linked-items:") || topic.starts_with("import:") { return [topic.clone()] }
+    if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("beside:") || topic.starts_with("strip:") || topic.starts_with("import:") { return [topic.clone()] }
     if topic == "fleet" { return ["fleet", "fleetmap", "ways", "empty-machine"] }
     if topic.starts_with("joins:") { return [topic.clone()] }
     if topic.starts_with("screen:") {

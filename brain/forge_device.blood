@@ -146,8 +146,13 @@ pub fn World.hub_device_answer(mut w: World, old: HubDevice, answer: Result<Forg
         let _ = w.forging.devices.remove(d.topic)
         w.touch(d.topic)
         w.forge_say(d.user, "", true, "Signed in to github.com as ${d.who.login}.")
-        w.forget_host(d.workspace, p.host)
     }
+}
+
+priv fn time_text(ms: u64) -> str {
+    if ms == 0 { return "never" }
+    let t = std.time.format_rfc3339(std.time.Timestamp { ns: ms.to_i64() * 1_000_000 })
+    "${t[0..10]} ${t[11..16]} UTC"
 }
 
 pub fn World.draw_hub_device(w: World, topic: str, workspace: str) -> http.SafeHtml {

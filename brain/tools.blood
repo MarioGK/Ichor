@@ -29,7 +29,6 @@ pub struct ShowPage {
 /// The tools for this caller.
 pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock } {
     if is_tidy(by.thread) { return w.allowed_tools(by, [ReadBoard.entry(), EditBoard.entry()]) }
-    if is_guide_thread(by.thread) { return w.allowed_tools(by, [GiveReviewGuide.entry()]) }
     if !by.thread.room.is_empty() && w.is_room(by.thread.room) && is_at_home(by.thread) {
         let room = w.room_tools(by)
         if w.quest_request(by) is .Some(i) && i.author == .Person { room.push(StartMission.entry()) }
@@ -51,9 +50,6 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     list.append_move(noe_tools())
     list.append_move(host_tools())
     list.append_move(w.organize_tools(by))
-    list.append_move(w.pull_tools(by))
-    list.append_move(w.guide_tools(by))
-    list.append_move(w.issue_tools(by))
     list.append_move(project_tools())
     if !by.thread.project.is_empty() {
         list.push(RepoStatus.entry())
@@ -89,8 +85,6 @@ priv fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result
         if w.use_mission_tool(by, name, args) is .Some(done) { return done }
         return .Err("Use the tools for your role in this Quest.")
     }
-    if w.guide_tool(by, name, args) is .Some(done) { return done }
-    if is_guide_thread(by.thread) { return .Err("Only give_review_guide works here.") }
     if w.extra_tools(by).any({ entry => tool_name(entry) == name }) { return w.extra_tool(by, name, args) }
     if w.thread_tool(by, name, args) is .Some(done) { return done }
     if w.care_tool(by, name, args) is .Some(done) { return done }
@@ -259,8 +253,6 @@ pub fn World.any_tool(mut w: World, by: Caller, name: str, args: str, session: s
     }
     // Only tools of MCP servers have this in their names.
     if name.contains("__") { return w.call_connection(by, name, w.mask(args)) }
-    if w.pull_call(by, name, w.mask(args)) is .Some(done) { return done }
-    if w.issue_call(by, name, w.mask(args)) is .Some(done) { return done }
     if w.project_call(by, name, w.mask(args)) is .Some(done) { return done }
     w.tool_wait = ""
     let previous = std.mem.replace(mut w.tool_session, session.clone())
@@ -285,4 +277,15 @@ pub fn World.caller(w: World, token: str) -> Option<Caller> {
         }
     })
     found
+}
+
+pub fn World.open_call(mut w: World, by: Caller) -> str needs { Change } {
+    let id = new_id("ca")
+    w.connecting.open.insert(id.clone(), by.turn.clone())
+    id
+}
+
+pub fn World.finish_worker_call(mut w: World, call: str, turn: str, good: bool, text: str) needs { std.sys.Clock } {
+    let _ = w.connecting.open.remove(call)
+    w.connecting.results.insert(call.clone(), ConnectionResult { called: wire.Called { text: w.mask(text), failed: !good }, turn: turn.clone(), at: now() })
 }

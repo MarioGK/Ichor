@@ -197,15 +197,15 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
             let _ = crew.turns.tell(turn, .Stop)
             end_programs(thread)
         }
-        .Ask { place, what } => {
+        .Ask { place, what, git } => {
             // What is stopped waits in the same line, so this does not queue.
             if what is .Program(.SetUp { provider, what: how, .. }) && how == "cancel" { crew.programs.with { mut p => let _ = p.cancelled.insert(provider.clone()) } }
             if what is .Copy { .. } { announce_copy(crew.setup, place) }
             if what is .Agent(.Git(work)) && is_long(work) {
                 // It would hold up the pages of everybody.
-                if crew.work.try_send(.Ask { order: id.clone(), place: place.clone(), what: what.clone() }) is .Ok(_) { return }
+                if crew.work.try_send(.Ask { order: id.clone(), place: place.clone(), what: what.clone(), git: git.clone() }) is .Ok(_) { return }
             }
-            queue_question(crew, id, .Ask { order: id.clone(), place: place.clone(), what: what.clone() })
+            queue_question(crew, id, .Ask { order: id.clone(), place: place.clone(), what: what.clone(), git: git.clone() })
         }
         .Forget { place } => {
             queue_question(crew, id, .Forget { order: id.clone(), place: place.clone() })

@@ -388,11 +388,6 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             let .Some(doc) = found else { return .Reply(http.Response.status(404)) }
             return .Reply(http.Response.text(200, doc.1).with_content_type("text/plain; charset=utf-8").with_header("Content-Disposition", "attachment; filename=\"${doc.0}\"").with_header("Cache-Control", "no-store"))
         }
-        if first == "new" {
-            let existing: Option<str> = .None
-            world.with_mutex { mut w => existing = w.prompt_link_existing_pr(q) }
-            if existing is .Some(to) { return .Reply(http.Response.empty(302).with_header("Location", to)) }
-        }
         if first == "export" && second == "audit" {
             let lines = ""
             world.with_mutex { mut w => lines = w.audit_export(q) }
@@ -440,13 +435,6 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             world.with_mutex { mut w => file = w.files.rows.get_cloned(second) }
             let .Some(f) = file else { return .Reply(http.Response.status(404)) }
             return .Reply(image_response(f))
-        }
-        if first == "pulls" && (second == "media" || second == "paper") {
-            let found: Option<PullFileReply> = .None
-            world.with_mutex { mut w => found = w.pull_file(q) }
-            let .Some(f) = found else { return .Reply(http.Response.status(404)) }
-            let own = http.Response.bytes(200, f.bytes.clone()).with_content_type(f.mime)
-            return .Reply(if f.framed { own.with_header("Content-Security-Policy", kit.frame_csp()) } else { own })
         }
         if first == "icon" || first == "picture" {
             let icon: Option<wire.ProjectIcon> = .None

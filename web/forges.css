@@ -1,17 +1,2 @@
-/* Settings, Source control: what is offered, and the programs on the servers. */
-.forge-offers { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 28px; }
-.forge-offer { min-height: 34px; }
-.forge-program { padding: 8px 0; border-top: 1px solid var(--line); }
-.forge-program:first-of-type { border-top: 0; }
-.forge-program code { font-size: 12px; }
-.forge-program p { margin: 4px 0 0; overflow-wrap: anywhere; }
-.forge-account { min-height: 34px; }
-.forge-missing summary { cursor: pointer; min-height: 28px; padding: 4px 0; color: var(--muted); }
-#form-forge [hidden] { display: none; }
-#form-forge [data-c="forge.make"] { display: inline-flex; align-items: center; min-height: 28px; }
-.forge-account span, .forge-program code { overflow-wrap: anywhere; }
-.forge-program > .line { flex-wrap: wrap; }
-.forge-program > .line .grow { flex-basis: 9rem; }
-.forge-glab summary, .forge-job summary { cursor: pointer; min-height: 28px; padding-block: 4px; }
-.forge-glab[open] { flex-basis: 100%; }
-.forge-job pre { max-height: 22rem; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.forge-login img { border-radius: 50%; }
+.forge-login { flex-wrap: wrap; overflow-wrap: anywhere; }

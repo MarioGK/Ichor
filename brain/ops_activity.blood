@@ -12,6 +12,7 @@ priv fn World.background_send(mut w: World, host: str) needs { Change } {
     let repos: Vec<str> = []
     let plan = w.activity_plan(host)
     plan.pull_bases.clear()
+    let logins: Vec<wire.Pair> = []
     for seen in w.watching.values() {
         if seen.until <= at { continue }
         active = true
@@ -21,16 +22,16 @@ priv fn World.background_send(mut w: World, host: str) needs { Change } {
         if w.pref(.Project(t.project.clone()), "fetch") == "off" { continue }
         if w.projects.find(t.project) is .Some(p) && !p.archived && !repos.contains(p.url) && repos.len() < 8 {
             repos.push(p.url.clone())
+            logins.append_move(w.git_login(p.workspace, p.url))
             let pull = w.pref(.Project(p.id.clone()), "auto-pull") == "on" && !w.projects.rows.values().any({ other => other.id != p.id && !other.archived && other.url == p.url })
             plan.pull_bases.push(if pull { p.base.clone() } else { "" })
         }
     }
-    let watching = w.pull_links.rows.values().any({ link => link.watch.works() && (match w.threads.find(link.thread) { .Some(t) => t.host == host && !t.settled && !t.is_archived(), .None => false }) })
     if !w.policy.updates { plan.checks = false }
     let part = "background:$host"
     let busy = false
     w.looks.for_each({ _, x => if x.part == part { busy = true } })
-    if !busy { w.look(host, .Packs, .Agent(.Background { plan, active, watching, repos }), part) }
+    if !busy { w.look(host, .Packs, .Agent(.Background { plan, active, repos }), part, logins) }
     w.activity_due.insert(host.clone(), at + 15_000)
 }
 
@@ -64,7 +65,7 @@ pub fn World.background_page(w: World, q: Req) -> Option<Page> needs { std.sys.C
     kit.input(mut h, "background", kit.field("${plan.git}", "git", "Fetch interval in seconds", "0 turns it off. Otherwise 15 to 3600.", "number", "", true))
     kit.input(mut h, "background", kit.field("${plan.providers}", "providers", "Provider checks in minutes", "1 to 60.", "number", "", true))
     kit.input(mut h, "background", kit.field(plan.metered, "metered", "Treat this connection as metered", "Only download agent releases on request, even if the network reports no limit.", "", "", false))
-    for (key, label, value) in [("locked", "Pause when locked", plan.locked), ("low", "Pause on low power", plan.low), ("battery", "Pause on battery", plan.battery), ("awake", "Keep awake during turns and pull request checks", plan.awake), ("checks", "Look for provider updates", plan.checks)] {
+    for (key, label, value) in [("locked", "Pause when locked", plan.locked), ("low", "Pause on low power", plan.low), ("battery", "Pause on battery", plan.battery), ("awake", "Keep awake during turns", plan.awake), ("checks", "Look for provider updates", plan.checks)] {
         kit.input(mut h, "background", kit.field(value, key, label, "", "", "", false))
     }
     kit.form_end(mut h, "background", "Save custom settings")

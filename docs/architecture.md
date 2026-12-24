@@ -298,104 +298,22 @@ events that belong together become one message.
   `GITHUB_TOKEN` the brain also asks GitHub: every minute without a webhook, every ten minutes with one.
 - A routine can have a check, a command on a worker. When it prints nothing, no model starts.
 
-## Forges
+## Repository hosts
 
-A forge keeps repositories, pull requests and issues. The brain asks it with a sign-in of the workspace. No worker gets that
-sign-in, and nothing that a forge said is stored: it is in memory while somebody looks at it.
+Settings → Source control connects a workspace to GitHub with a token or a GitHub App device code.
+The device code goes only to the browser session that requested it. `brain/forge_device.blood` polls
+for approval and discards late answers after cancellation. Login and refresh tokens are encrypted with `age`.
+`brain/forge_logins.blood` selects an account by repository, owner, then host. The workspace vault can supply
+`GH_TOKEN` or `GITHUB_TOKEN` for github.com, or `GH_ENTERPRISE_TOKEN` for the server named by `GH_HOST`.
 
-| File | What is in it |
-|---|---|
-| `brain/forge.blood` | The types that all forges share (`Pull`, `PullTimeline`, `PullThread`, `PullFile`, `PullCheck`, `PullVerdict`), one function for each thing that a forge can do (`forge_me`, `forge_pulls`, `forge_pull`, `forge_timeline`, `forge_files`, `forge_checks`, `forge_review` and more), what each one can do (`forge_traits`), and the requests with their faults (`forge_json`, `forge_do`, `ForgeFault`) |
-| `brain/forge_github.blood`, `forge_gitlab`, `forge_forgejo`, `forge_bitbucket`, `forge_azure`, `forge_gitcafe`, `forge_tanstack`, `forge_origin` | How one forge does it. That of Forgejo also speaks for Gitea |
-| `brain/forge_logins.blood` | The sign-ins, whose token counts for a repository (`World.forge_place`), and which repository belongs to a project (`World.repo_at`) |
-| `brain/forge_work.blood` | The tasks that wait for the network, and what they brought |
-
-**Asking.** A function `forge_...` waits for the network, so it never runs while the world is locked. A feature puts a `ForgeJob` into
-the world with `World.forge_want`. One of six tasks does the work, and `World.forge_heard` keeps the answer and draws the pages
-that show it. The same job is never on its way twice. A new kind of work is one name in `ForgeWork` with an arm in `do_forge_job`
-and in `forge_heard`, a new change of a pull request one in `PullAct` or `PullChange`.
-
-**A new forge** is a name in `ForgeKind`, a line in `forge_traits`, its address in `forge_api`, its way to show the token in
-`forge_send`, and a file with its functions. What it cannot do is false in its traits, and the pages leave it out.
-`pull_of_rest`, `person_of`, `label_of` and `judge` read what most forges write in the same way. The readers `jtext`, `jnumber`,
-`jpart` and `jdeep` take a missing field and `null` as empty.
-
-**Whose token counts.** The choice for the repository, then for its owner, then for the host, then the first sign-in for the host, then
-`GITHUB_TOKEN` of the vault. Without any only public things are read. GitHub allows 60 requests in an hour for that, so then a page
-asks again only after 15 minutes or when somebody presses the button. A token is sent to the address of its own forge and nowhere else, also
-when an answer points to another place.
-
-**GitHub Apps.** In Settings, Source control, enter the public client ID and the name from the app's address. Device Flow
-must be enabled for that app on GitHub. `brain/forge_device.blood` gives only the initiating browser the code to copy.
-Each poll is a separate forge job. Cancelling removes the pending request, so an answer already on its way cannot sign
-the person in. The device code stays in memory. The access and refresh tokens are encrypted with the key of the vault.
-
-**Names of a repository.** Each repository has one name in Noe, however its address is written. `repo_address` knows the other hosts for SSH,
-the `@` of TanStack Source, and the four ways in which Azure DevOps writes `organization/project/repository`. A project of GitLab can lie in
-several groups, so a path may have more than two parts.
-
-**Faults.** `Locked` wants a sign-in, `Refused` may not, `Moved` means new commits, and `Limited` says until when nobody may ask. A
-limited host is left alone until then.
-
-**One limit.** A forge that wants fewer questions, or does not answer, is left alone by everybody: the pages, the watches and the waits
-of events (`World.rest_forge`). It names the time, or Noe waits 30 seconds, then twice as long each time, up to 15 minutes. What a
-person does right now goes through.
-
-**Programs on the servers.** `agent/forge_programs.blood` finds `git`, `gh`, `glab`, `fj`, `gt`, `az`, `cafe`, `src` and `origin`, their
-versions and who is signed in with them. A person can take such a sign-in over: the token goes from that server to the brain, is
-encrypted there like any other, and reaches no other server. When it ends, Noe asks its server for the new one.
-
-**What is offered.** `World.forge_places_offered` says which forges somebody can choose for a new project. At first that is GitHub.
-
-**New commits.** `PullSeen.shown` is the commit that a reader sees. When the branch moves on, the page only says so. Reviews
-and merges name the commit that was read and are refused when it is not the newest one.
-
-## Issues
-
-Forges keep issues, and Linear and Jira keep nothing else. Both are asked in the same way: a page or a tool puts an `IssueJob` into the
-world, one of four tasks waits for the tracker, and `World.issue_heard` keeps the answer and draws the pages. Nothing that a tracker said
-is stored, only the links between issues and threads.
-
-| File | What is in it |
-|---|---|
-| `brain/tracker.blood` | The types that all trackers share (`Issue`, `IssueNote`, `IssueEvent`, `IssueStep`, `IssueAsk`), one function for each thing that a tracker can do (`tracker_issues`, `tracker_issue`, `tracker_create`, `tracker_move` and more), and what each one can do (`tracker_traits`) |
-| `brain/tracker_<name>.blood` | How one tracker does it. `tracker_others.blood` has GitCafe and TanStack Source |
-| `brain/tracker_text.blood` | Forms of issue templates as text, and the documents of Jira to and from Markdown |
-| `brain/tracker_logins.blood` | The sign-ins of Linear and Jira, which teams belong to a project (`World.places_of`), and the issue that an address or a key names (`World.read_issue_name`) |
-| `brain/issue_work.blood`, `brain/issues.blood` | The tasks, and the links to threads |
-| `brain/issue_list.blood`, `brain/issue_page.blood`, `brain/tracker_page.blood`, `brain/issue_tools.blood` | The list, one issue, Settings, Issues, and the tools of models |
-
-- **A place** is where issues are: a repository, a team of Linear (`ENG`), or a project of Jira or Azure DevOps. Bound teams come first, then the
-  repository of the project. New issues go to the first place.
-- **Whose token counts.** A forge uses its sign-in from Source control. Linear and Jira have their own, encrypted in the same way.
-- **What may be changed.** Only issues of a place that a project has, and those of a connected Linear. All others can be read. What the
-  tracker allows this person is in `IssueRights`, and the page leaves out the rest.
-- **After a change** the issue is read again. When a read is on its way already, another one follows it, because the first may not know the change.
-- **States** are those of the tracker. An issue of Jira moves only along the steps that its workflow offers.
-- **Customers.** A comment on an issue of Jira Service Management is an internal note unless somebody says otherwise, and Noe asks Jira each time
-  which kind of project it is. When Jira does not say, nothing is sent.
-- **Text from outside** reaches models only as a quote, see `outside`.
-- **A new tracker** is a name in `TrackerKind`, a line in `tracker_traits`, an arm in each function of `tracker.blood`, and a file.
-
-## Pull requests of a thread
-
-| File | What is in it |
-|---|---|
-| `brain/pull_links.blood` | `PullLink`: which pull requests belong to a thread, what the forge said last, and settling when all are over |
-| `brain/pull_watch.blood` | `judge_watch` compares what a forge says now with what the model was told, and changes nothing itself |
-| `brain/pull_make.blood` | Opening one: a server commits and pushes (`agent/publish.blood`), a model writes what is missing, the forge opens it |
-| `brain/merge_forge.blood` | What a forge can do around merging (`merge_traits`), logs of checks, required checks, credits of agents |
-| `brain/pull_stack.blood` | Stacks, found by their branches at every forge: merging, rebasing, and merging when all is ready |
-| `brain/pull_tools.blood` | The tools of models. A call that needs a forge gets an id, and the agent fetches the answer |
-| `brain/pull_panel.blood`, `brain/pull_context.blood` | The tab Pull requests, the chip after `#`, and the choices in Settings, Threads |
-
-**The watch** belongs to a link and goes on after each message. Noe asks every two minutes, and every 30 seconds while checks run
-(`NOE_PULL_WATCH_SECONDS` changes both). It ends at a merge or close, with Stop, settling or archiving, after ten messages in a row
-with nothing but comments, and after eight answers that did not come. A link that somebody took away is kept with `gone`, so that Noe
-does not find it again.
-
-**Pushing** uses the sign-in to Git of the server. The sign-in to the forge stays in the brain. Only when a workspace switches it on in
-Settings, Threads, agents get it as `GH_TOKEN`, and only for github.com and ghe.com.
+`brain/forge.blood` defines the operations a repository host provides: identify the account, find repositories
+and create a repository. `brain/forge_github.blood` implements those operations. A future Cloudflare Artifacts
+implementation can add a `ForgeKind` and supply these operations without changing the worker Git protocol. `brain/forge_work.blood`
+runs network requests outside the world lock and shares rate limits with GitHub webhook recovery.
+Workers perform clones, fetches and pushes. For HTTPS, `agent/git.blood` configures a credential helper
+for each selected repository. Git operations and full-access project turns with Git write permission outside plan mode receive credentials
+in their process environment. Only use trusted workers and projects. The remote URL and Git configuration
+on disk contain no token. SSH uses the worker’s own key.
 
 ## Organizing threads
 
@@ -413,9 +331,7 @@ everywhere, and the last change can be undone for a minute.
 | `brain/pressure.blood`, `agent/pressure.blood` | The sign of a server without strength, and which threads use it. `NOE_PRESSURE` is the percentage from which it shows, 90 as usual |
 | `brain/triage.blood`, `agent/triage.blood` | A thread that looks into a problem of Noe, also from a terminal with `noe-agent triage` |
 
-Quiet threads settle after seven days, unless somebody opened them again by hand, pinned them or said never. A thread also settles when
-all of its pull requests are over. The one that ended last decides: closed always counts, merged unless that is switched off, and only
-when nobody wrote after it.
+Quiet threads settle after seven days, unless somebody opened them again by hand, pinned them or said never.
 
 ## Pages from models
 
@@ -572,10 +488,10 @@ own server ── HTTP inside Tailscale's encryption ── noe-brain
 sandbox or machine outside of Tailscale ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── noe-brain
 noe-brain ── curl ── HTTPS ── MCP servers with an address
 noe-brain ── curl ── HTTPS ── another Noe that is linked
-noe-brain ── curl ── HTTPS ── forges: GitHub, Forgejo and others, and the trackers Linear and Jira
+noe-brain ── curl ── HTTPS ── GitHub API
 ```
 
-Blood programs never open a TLS connection themselves. The brain calls MCP servers and forges with the program `curl`.
+Blood programs never open a TLS connection themselves. The brain calls MCP servers and GitHub with the program `curl`.
 
 Secrets of the vault, and the tokens of MCP servers, are encrypted with [`age`](https://github.com/FiloSottile/age) before they reach TerraScale. The key is only on beta, in the folder of the brain.
 

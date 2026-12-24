@@ -9,7 +9,6 @@ pub fn World.menu_act(mut w: World, q: Req) -> Reply needs { Change } {
         "p" => w.project_menu(q)
         "setting" => w.setting_menu(q)
         "g" => w.group_menu(q)
-        "prs" => w.prs_menu(q)
         "side" => w.side_menu(q)
         "msg" => w.message_menu(q)
         "file" => w.file_menu(q)

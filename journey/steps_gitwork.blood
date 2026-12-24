@@ -339,6 +339,7 @@ priv fn gitwork_model(mut b: Browser, w: World, tree: str) needs { Drive } fails
     let fourth = gitwork_written(mut b, w, tree, "docs/oars.md", "Oars hang on the wall.\n")?
     if fourth.starts_with("SHIPLOG") || !fourth.starts_with("Add ") { fail Fault.Wrong("The history says \"Add ...\", and the message is: $fourth") }
     b.proves("t3.generated-text.style")
+    b.proves("t3.textgen.style")
 
     b.step("The files change on the page while the model works, and a taken branch leads to its folder")?
     b.open("${w.origin}/t/th_work?panel=changes")?

@@ -155,7 +155,9 @@ priv fn World.request_collection(mut w: World, n: CollectionRequest) -> Reply ne
     if w.looks.values().any({ l => l.part == part }) { return .Say("The server is still preparing the repositories.") }
     if !w.reachable(n.host) { return .Say("The work server is offline.") }
     w.seen.insert("collection-plan:$key", Answer { text: std.json.encode(n) })
-    w.look(n.host, .Packs, .Agent(.Projects(.Repositories(n.plan.clone()))), part)
+    let git: Vec<wire.Pair> = []
+    for s in n.plan.sources { git.append_move(w.git_login(n.workspace, s.address)) }
+    w.look(n.host, .Packs, .Agent(.Projects(.Repositories(n.plan.clone()))), part, git)
     if w.seen.get_cloned(part) is .Some(a) { w.collection_answer(part, a); return .Done }
     if n.project.is_empty() { w.making_says(key, "Preparing the repositories…", "") }
     .Done

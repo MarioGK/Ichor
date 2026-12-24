@@ -38,7 +38,7 @@ pub struct ManageMcpServer {
 }
 
 pub fn World.extra_tools(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock } {
-    if is_tidy(by.thread) || is_guide_thread(by.thread) || !by.thread.room.is_empty() { return [] }
+    if is_tidy(by.thread) || !by.thread.room.is_empty() { return [] }
     let list: Vec<str> = [ReadServer.entry(), ManageServer.entry(), ForgetLink.entry(), ManageProject.entry(), ManageMcpServer.entry()]
     if by.thread.bot.is_empty() {
         list.push(ListToolsAndSkills.entry())
@@ -148,16 +148,16 @@ pub fn World.project_initialized(mut w: World, part: str, answer: Answer) needs 
     let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
     let .Some(t) = w.threads.rows.get_cloned(x.thread) else { return }
     if t.turn != turn { return }
-    if !answer.error.is_empty() { w.finish_pull_call(id, turn, false, answer.error); return }
+    if !answer.error.is_empty() { w.finish_worker_call(id, turn, false, answer.error); return }
     let by = Caller { thread: t, turn: turn.clone() }
     if !answer.text.starts_with("/") || !answer.text.ends_with("/origins/$id.git") || !w.turn_rights(x, by.thread).contains("git.write") || w.allowed_tools(by, [ManageProject.entry()]).is_empty() {
-        w.finish_pull_call(id, turn, false, "Could not register this repository.")
+        w.finish_worker_call(id, turn, false, "Could not register this repository.")
         return
     }
     let previous = std.mem.replace(mut w.tool_session, x.tool_session.clone())
     let result = w.manage_project(by, ManageProject { url: answer.text.clone(), ..a })
     w.tool_session = previous
-    match result { .Ok(text) => w.finish_pull_call(id, turn, true, text), .Err(why) => w.finish_pull_call(id, turn, false, why) }
+    match result { .Ok(text) => w.finish_worker_call(id, turn, true, text), .Err(why) => w.finish_worker_call(id, turn, false, why) }
 }
 
 priv fn World.manage_mcp_server(mut w: World, by: Caller, a: ManageMcpServer) -> Result<str, str> needs { Change } {

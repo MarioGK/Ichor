@@ -41,8 +41,6 @@ pub fn chip_kinds() -> Vec<(str, str, str)> {
         ("model", "spark/violet", "Model"),
         ("server", "server/sky", "Server"),
         ("skill", "book/pink", "Skill"),
-        ("pull", "fork/green", "Pull request"),
-        ("issue", "issue/green", "Issue"),
         ("terminal", "terminal/slate", "Terminal"),
         ("review", "diff/green", "Comment on lines"),
         ("element", "code/violet", "Element of a page"),
@@ -219,7 +217,6 @@ priv fn World.chip_says(w: World, t: Thread, s: ChipSpot, value: str) -> Option<
             let h = w.hosts.rows.get_cloned(value)?
             .Some(ChipSays { here: "the server \"${h.name}\"", below: "The server \"${h.name}\" has the id ${h.id} and runs ${h.system}. It is ${if t.host == h.id { "the one you work on" } else { "another one than you work on" }}." })
         }
-        "issue" => w.issue_says(t.workspace, value, s.label)
         "cite" => {
             let c = std.json.decode<Cited>(value) catch { std.json.Bad { .. } => return .None }
             let own = if c.comment.is_empty() { "" } else { "\nWhat the person says about it: ${c.comment}" }
@@ -241,7 +238,6 @@ priv fn World.chip_says(w: World, t: Thread, s: ChipSpot, value: str) -> Option<
         }
         // It has the lines in a fence of its own, and the words of the person after them.
         "review" => .Some(ChipSays { here: "my comment on ${s.label}", below: "### Comment on $value" })
-        "pull" => w.pull_says(t, value)
         "element" | "annotation" if value.starts_with("{") => {
             let lines: Vec<str> = []
             for p in web_parts(s.kind, value)? { lines.push(if p.1.contains("\n") || p.0 == "HTML" || p.0 == "Styles" { "${p.0}:\n${fenced_text(p.1)}" } else { "${p.0}: ${p.1}" }) }
@@ -448,17 +444,12 @@ priv fn World.chip_card(w: World, mut h: http.HtmlBuf, q: Req, kind: str, value:
             let .Some(x) = w.hosts.find(value) else { return false }
             kit.say(mut h, "", "${x.system}. ${if w.online(value) { "Connected." } else { "Not connected." }}")
         }
-        "issue" => {
-            kit.say(mut h, "mono", value)
-            kit.button(mut h, "chip.open", "Open", "out", .Plain, .Go("/issues/${url_path(value)}"))
-        }
         "repo" => {
             let .Some(x) = w.repo_of_chip(q.workspace, value) else { return false }
             kit.say(mut h, "", "In the project ${x.0.name}")
             for line in [x.1.path.clone(), x.1.branch.clone(), x.1.remote.clone()] { if !line.is_empty() { kit.say(mut h, "mono small", line) } }
         }
         "skill" => return w.skill_card(mut h, q, value)
-        "pull" => return w.pull_chip_card(mut h, q.workspace, value)
         "element" | "annotation" if value.starts_with("{") => {
             let .Some(parts) = web_parts(kind, value) else { return false }
             if w.files.find(picture_of(kind, value)) is .Some(f) { kit.open(mut h, "img", [("class", "attachment"), ("src", Shelf { kind: "f", id: f.id.clone() }.raw("")), ("alt", "What was marked")]) }

@@ -1,60 +1,43 @@
 /// The project forms and the forge use the same host, including a path on a private server.
 namespace brain
 
-/// Azure needs an organization even for the short project/repository form.
-priv const AZURE_ORG: str = "forge.azure.organization"
-
-pub fn World.azure_repo_name(w: World, workspace: str, host: str, name: str) -> str {
-    if host != "dev.azure.com" || name.split("/").len() != 2 { return name.clone() }
-    let org = w.pref(.Workspace(workspace.clone()), AZURE_ORG)
-    if org.is_empty() { name.clone() } else { "$org/$name" }
+/// Pair the selected credential with its repository URL for the worker's Git helper.
+pub fn World.git_login(w: World, workspace: str, url: str) -> Vec<wire.Pair> {
+    if !url.starts_with("https://") || project_has_login(url) || url.contains("?") || url.contains("#") { return [] }
+    let .Some((host, repo)) = w.repo_at(workspace, url) else { return [] }
+    let .Ok(place) = w.forge_place(workspace, host, repo) else { return [] }
+    if place.token.is_empty() || !url.starts_with("${place.web}/") { return [] }
+    [wire.Pair { name: url.clone(), value: place.token.clone() }]
 }
 
-pub fn World.azure_org_form(w: World, mut h: http.HtmlBuf, workspace: str) {
-    kit.form_open(mut h, "azure-org", "/settings/source/azure-org")
-    kit.input(mut h, "azure-org", kit.Field { name: "organization", label: "Azure DevOps organization", value: w.pref(.Workspace(workspace.clone()), AZURE_ORG), hint: "Used for project/repository when cloning or publishing. Leave empty to enter organization/project/repository each time." })
-    kit.form_end(mut h, "azure-org", "Save organization")
+pub fn World.git_for_place(w: World, place: wire.Place) -> Vec<wire.Pair> {
+    let .Project { project, url, suite, .. } = place else { return [] }
+    let .Some(p) = w.projects.find(project) else { return [] }
+    if suite.folder.is_empty() { return w.git_login(p.workspace, url) }
+    w.git_for_project(p, suite)
 }
 
-pub fn World.azure_org_act(mut w: World, q: Req) -> Reply needs { Change } {
-    let name = q.field("organization").trim()
-    if name.len() > 50 || name.starts_with("-") || name.ends_with("-") { return .Wrong { form: "azure-org", message: "Enter the organization name from dev.azure.com." } }
-    for c in name.chars() {
-        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') { return .Wrong { form: "azure-org", message: "Use only letters, digits and dashes." } }
+pub fn World.git_for_project(w: World, p: Project, suite: wire.Suite = wire.Suite {}) -> Vec<wire.Pair> {
+    let all: Vec<wire.Pair> = []
+    for r in w.facts_of(p.id).repos {
+        if suite.one && r.path != suite.repo { continue }
+        if suite.chosen && !suite.repos.contains(r.path) { continue }
+        if !r.module { all.append_move(w.git_login(p.workspace, r.remote)) }
     }
-    w.set_pref(.Workspace(q.workspace.clone()), AZURE_ORG, name)
-    w.touch("forges:${q.workspace}")
-    .Say("Organization saved.")
-}
-
-pub fn World.forge_ssh_first(w: World, workspace: str, host: str) -> bool {
-    let .Some(kind) = w.forge_kind_at(workspace, host) else { return false }
-    forge_traits(kind).ssh
+    if all.is_empty() && !suite.one { return w.git_login(p.workspace, p.url) }
+    all
 }
 
 /// A name typed in the clone form, as opposed to an address pasted from Git.
 pub fn World.forge_short_url(w: World, workspace: str, host: str, name: str) -> Option<str> {
     if !w.forge_places_offered(workspace).any({ x => x.1 == host }) { return .None }
     let .Ok(place) = w.forge_place(workspace, host, name) else { return .None }
-    if place.kind == .Azure {
-        let repo = w.azure_repo_name(workspace, host, name).replace(" ", "%20")
-        if repo.split("/").len() != 3 { return .None }
-        return .Some(azure_web(place.web, repo))
-    }
     .Some("${place.web}/$name")
 }
 
 /// The clone endpoints for the normalized repository key. Only the web address is stored with the project.
-pub fn forge_clone_urls(kind: Option<ForgeKind>, scheme: str, host: str, repo: str) -> (str, str) {
-    match kind {
-        .Some(.Azure) => (azure_web("https://dev.azure.com", repo), "git@ssh.dev.azure.com:v3/$repo")
-        .Some(.Origin) => ("https://origin.cursor.com/$repo.git", "")
-        .Some(.TanStack) => ("https://source.tanstack.com/@$repo.git", "")
-        .Some(.GitCafe) => ("https://git.cafe/$repo", "ssh@git.cafe:$repo.git")
-        _ => {
-            let bare = host[0..host.find("/") ?? host.len()].clone()
-            let ssh = if bare.contains(":") { "" } else { "git@$bare:$repo.git" }
-            ("$scheme://$host/$repo.git", ssh)
-        }
-    }
+pub fn forge_clone_urls(scheme: str, host: str, repo: str) -> (str, str) {
+    let bare = host[0..host.find("/") ?? host.len()].clone()
+    let ssh = if bare.contains(":") { "" } else { "git@$bare:$repo.git" }
+    ("$scheme://$host/$repo.git", ssh)
 }

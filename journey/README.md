@@ -32,12 +32,7 @@ The report is printed and written to `out/journey/report.txt`. Pictures of every
 `NOE_TOOLS_PROVIDER=antigravity` to run the provider-independent steps with the approved Antigravity model.
 The Claude helper and cross-provider steps still need Haiku. The browser and MCP parts cover recording and bot tools.
 
-The tools part starts a disposable Forgejo on loopback for pull requests. On Linux, `run.sh` downloads the pinned
-binary and checks its checksum. Two other steps need explicitly designated test resources:
-
-- `NOE_TEST_GITHUB_REPO` (`owner/name`), `NOE_TEST_GITHUB_TOKEN`, `NOE_TEST_GITHUB_CI_PULL` (number) and
-  `NOE_TEST_GITHUB_CI_CHECK` (exact job name) select a failed GitHub Actions job. The step reads the end of its log
-  and **reruns the job**. Use a disposable repository and a token scoped to that repository alone.
+### GitHub repositories
 
 When a resource is absent, the journey reports the corresponding step as missing.
 
@@ -50,16 +45,13 @@ and a `NOE_TEST_GITHUB_TOKEN` for that account. These steps create three private
 starting with `noe-journey-` and leave them in the disposable account. The account switch also requires
 `NOE_TEST_GITHUB_SECOND_USER` and `NOE_TEST_GITHUB_SECOND_TOKEN`. Never use a personal account for these steps.
 
-### Pull requests
-
-`journey/run.sh pulls pullread pullcode pullguide pullhub` runs the list, conversation, reviews, guides and GitHub
-steps. Forgejo and Gitea run on loopback with new users and repositories for each part. The GitHub and GitLab public
-steps only read. For GitHub writes, use `NOE_TEST_GITHUB_REPO` and `NOE_TEST_GITHUB_TOKEN` only for a disposable
-test repository. The journey makes a branch, comments on and reviews a pull request, closes it and deletes the branch.
-The closed pull request stays on GitHub. `NOE_TEST_GITHUB_APP_CLIENT` and `NOE_TEST_GITHUB_APP_SLUG` select a
-separate GitHub App with Device Flow enabled. The journey requests and cancels a code. Approval needs a person.
+`journey/run.sh github` checks public lookup and cloning without credentials. For private cloning set
+`NOE_TEST_GITHUB_REPO` and `NOE_TEST_GITHUB_TOKEN` for a disposable private test repository. To check
+account selection, `NOE_TEST_GITHUB_SECOND_TOKEN` must identify a second dedicated test account.
+`NOE_TEST_GITHUB_APP_CLIENT` and `NOE_TEST_GITHUB_APP_SLUG` select a separate GitHub App with Device Flow
+enabled. The journey requests and cancels a code. Approval needs a person.
 With `NOE_TEST_GITHUB_APP_APPROVAL=yes` it waits up to five minutes for approval by the test account instead.
-`NOE_TEST_GITHUB_ARTIFACT_PULL` selects a pull request with HTML and Markdown artifacts. Publishing requires both
+Publishing requires both
 `NOE_TEST_GITHUB_PUBLISH_USER` (the owner of the disposable repository) and `NOE_TEST_GITHUB_PUBLISH_ORG`.
 This creates two private `noe-journey-…` repositories in those dedicated test spaces. They remain there after the run.
 

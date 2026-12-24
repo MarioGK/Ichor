@@ -1,5 +1,5 @@
 /// Publishing an owner's edits is confined to an individual thread worktree. Both approvals
-/// bind the same project and exact remote. No vault value is sent to the Git process.
+/// bind the same project and exact remote. HTTPS uses the project's selected account.
 namespace agent
 
 priv struct Publication { thread: str, place: wire.Place, token: str, publish_to: str }
@@ -125,7 +125,7 @@ pub fn publish_finished(setup: Setup, turn: wire.Turn, f: Folder, mut end: wire.
     let request = Publication { thread: turn.thread.clone(), place: turn.place.clone(), token: turn.token.clone(), publish_to: turn.publish_to.clone() }
     let note = match (try publish_edits(setup, request, f)) {
         .Ok(sha) => { if sha.is_empty() { return }; end.commit = sha.clone(); "Published $sha to main." }
-        .Err(e) => "Not published. ${wire.hide_known(e.text, turn.secrets)}"
+        .Err(e) => "Not published. ${wire.hide_known(wire.hide_known(e.text, turn.git), turn.secrets)}"
     }
     Report.say(.Item { turn: turn.id.clone(), item: wire.Item { id: "publish", kind: .Notice, text: note } })
 }

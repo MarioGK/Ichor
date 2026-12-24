@@ -18,7 +18,7 @@ Settings, Other apps shows the address and the steps for each app. A sign-in las
 | Own threads | Also starts threads and goes on with them. It cannot write to threads that it did not start |
 | Full access | Also projects, routines, missions and the pages |
 
-An app below full access changes things through the named operations. `/mcp?tools=short` offers `search_tool`, `explain_tool` and `execute_tool`. Each search page contains up to 15 tools. Forge operations require the Noe `thread` id for the project. Use `review_thread` to identify a conversation on the pull request itself.
+An app below full access changes things through the named operations. `/mcp?tools=short` offers `search_tool`, `explain_tool` and `execute_tool`. Each search page contains up to 15 tools.
 
 **Events** use the extension `io.modelcontextprotocol/events`: `events/list`, `events/poll`, `events/stream` and `events/subscribe`. A webhook needs a public address with HTTPS, receives signed messages (Standard Webhooks), and has a lease of at most one hour. The last 1,000 events are kept in memory. Features publish these events with `World.outside_milestone`.
 

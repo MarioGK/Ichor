@@ -1,12 +1,9 @@
 namespace brain
 
-priv const PROJECT_SWITCHES: [(str, str); 8] = [
+priv const PROJECT_SWITCHES: [(str, str); 5] = [
     ("auto-pull", "Fast-forward the clean local default branch on background fetch"),
     ("origin", "Start new worktrees from origin instead of a local base"),
     ("submodules", "Initialize submodules recursively in new worktrees"),
-    ("pulls.settle", "Settle after all pull requests close"),
-    ("pulls.keep", "Keep threads with open pull requests"),
-    ("pulls.no-credits", "Remove agent credits when merging"),
     ("stream", "Show replies as they arrive"),
     ("fetch", "Allow background fetches on this project"),
 ]
@@ -20,9 +17,6 @@ pub fn World.ops_project_fields(w: World, mut h: http.HtmlBuf, p: Project) {
         select(mut h, "project.$name", name, label, [("", "Use default"), ("on", "On"), ("off", "Off")], w.pref(owner, name))
         kit.close(mut h, "label")
     }
-    menu_field(mut h, "Default merge method")
-    select(mut h, "project.merge", "merge", "Default merge method", [("", "Use default"), ("merge", "Merge"), ("squash", "Squash"), ("rebase", "Rebase"), ("fast-forward", "Fast-forward")], w.pref(owner, "pulls.merge"))
-    kit.close(mut h, "label")
     kit.input(mut h, "project", kit.field(w.pref(owner, "threads.days"), "quiet", "Settle after days", "Zero keeps quiet threads open.", "number", "", false))
     kit.input(mut h, "project", kit.field(w.pref(owner, "storage.keep"), "keep", "Keep inactive worktrees for at least this many days", "Zero prevents cleanup. A project can extend the server’s retention period.", "number", "", false))
     kit.input(mut h, "project", kit.Field { name: "dictionary", kind: "area", label: "Dictation spellings", hint: "One word or name per line. Keeps the capitalization you enter.", value: w.pref(owner, "dictionary") })
@@ -41,10 +35,7 @@ pub fn World.ops_save_project(mut w: World, q: Req, id: str) -> bool needs { sto
         let raw = q.field(name)
         if raw != "" && raw != "on" && raw != "off" { return false }
     }
-    let method = q.field("merge")
-    if !method.is_empty() && !among(["merge", "squash", "rebase", "fast-forward"], method) { return false }
     for (name, _) in PROJECT_SWITCHES { w.set_pref(owner, name, q.field(name)) }
-    w.set_pref(owner, "pulls.merge", method)
     w.set_pref(owner, "threads.days", q.field("quiet"))
     w.set_pref(owner, "storage.keep", q.field("keep"))
     w.set_pref(owner, "dictionary", short(q.field("dictionary").replace("\r", "").trim(), 2000))

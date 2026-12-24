@@ -3,7 +3,7 @@ namespace agent
 
 pub enum Work {
     Turn(wire.Turn),
-    Ask { order: str, place: wire.Place, what: wire.Question },
+    Ask { order: str, place: wire.Place, what: wire.Question, git: Vec<wire.Pair> },
     Forget { order: str, place: wire.Place },
     Terminal { order: str, id: str, place: wire.Place, cols: u16, rows: u16 },
 }
@@ -62,8 +62,8 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
                     if note is .Reply { order, .. } { Report.say(.Answer { order: order.clone(), error: "This turn is over." }) }
                 }
             }
-            .Ask { order, place, what } => {
-                let a = try { wire.Said.Answer { order: order.clone(), text: if what is .Agent(.Background { plan, active, watching, repos }) { background_report(crew, plan, active, watching, repos) } else if what is .Agent(.Service { action, version, mirror }) { ops_service(crew, action, version, mirror)? } else if what is .Agent(.Git(work)) { git_work(crew.setup, crew.stopping, order, place, work)? } else if what is .Think { .. } { think(crew, order, what)? } else if asks_programs(what) { ask_programs(crew, what)? } else if what is .Program(.Probe) { probe_again(crew) } else if what is .Program(.SetUp { provider, what: how, binary }) { if how == "cancel" { "" } else { set_up(crew, provider, how, binary)? } } else { answer(crew.setup, crew.stopping, place, what)? } } } catch {
+            .Ask { order, place, what, git } => {
+                let a = try { wire.Said.Answer { order: order.clone(), text: if what is .Agent(.Background { plan, active, repos }) { background_report(crew, plan, active, repos, git) } else if what is .Agent(.Service { action, version, mirror }) { ops_service(crew, action, version, mirror)? } else if what is .Agent(.Git(work)) { git_work(git_setup(crew.setup, git), crew.stopping, order, place, work)? } else if what is .Think { .. } { think(crew, order, what)? } else if asks_programs(what) { ask_programs(crew, what)? } else if what is .Program(.Probe) { probe_again(crew) } else if what is .Program(.SetUp { provider, what: how, binary }) { if how == "cancel" { "" } else { set_up(crew, provider, how, binary)? } } else { answer(git_setup(crew.setup, git), crew.stopping, place, what)? } } } catch {
                     Refused { text } => wire.Said.Answer { order: order.clone(), error: text }
                 }
                 if what is .Agent(.Diagnostics { .. }) || what is .Agent(.Background { .. }) { Report.show(a) } else { Report.say(a) }
@@ -79,7 +79,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
             }
             .Terminal { order, id, place, .. } => {
                 let error = try {
-                    if place is .Login { provider, way, home, shadow, binary, .. } { run_login(crew, me, id, provider, way, home, shadow, binary)? }
+                    if place is .Login { provider, home, shadow, binary, .. } { run_login(crew, me, id, provider, home, shadow, binary)? }
                     ""
                 } catch { Refused { text } => text }
                 crew.terminals.leave(id)
@@ -114,7 +114,7 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     crew.turns.start(turn.id, me)
     if turn.expects && is_gone(crew.setup, turn.place) { return wire.End { result: .Failed, error: "The folder of this thread is gone.", missing: true } }
     if !turn.expects { forget_place(crew.setup, turn.place) }
-    let folder = folder_of(crew.setup, turn.place)?
+    let folder = folder_of(git_setup(crew.setup, turn.git), turn.place)?
     note_used(crew.setup, turn.place)
     if !turn.quest.url.is_empty() || turn.quest.scratch {
         if !(turn.place is .Project { .. }) && !(turn.quest.scratch && turn.place is .Scratch { .. }) { fail Refused { text: "A quest needs a worker folder." } }
@@ -142,7 +142,7 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     let view = mcp_google_view(crew.setup.data, turn, google)?
     defer { if !view.is_empty() { let _ = try std.sys.Fs.remove_tree(view) } }
     mcp_google_rules(mut told)
-    let env = crew.setup.env.clone()
+    let env = if turn.plan { crew.setup.env.clone() } else { git_environment(crew.setup.env, turn.git) }
     for s in turn.secrets {
         if is_env_name(s.name) && !s.value.contains("\0") { env = with_env(env, s.name, s.value) }
     }
@@ -175,7 +175,7 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     if !turn.commit.is_empty() && !folder.base.is_empty() { commit_turn(crew.setup, folder, turn, mut end) }
     list_files(crew.setup, folder, turn, before, mut end)
     if turn.place is .Project { .. } { end.branch = branch_now(crew.setup, folder.path) }
-    publish_finished(crew.setup, turn, folder, mut end)
+    publish_finished(git_setup(crew.setup, turn.git), turn, folder, mut end)
     if crew.is_stopping() && end.result == .Stopped && end.error.is_empty() {
         end.error = "The server stopped while this ran. Write a message to continue."
         end.cut_off = true
@@ -186,6 +186,7 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
 /// The values that must not be in a commit: those of the turn itself, and all others of the vault.
 priv fn known_to(turn: wire.Turn) -> Vec<wire.Pair> {
     let all = turn.secrets.clone()
+    all.append_cloned(turn.git)
     for h in turn.hide { if !all.contains(h) { all.push(wire.Pair { name: h.name.clone(), value: h.value.clone() }) } }
     all
 }

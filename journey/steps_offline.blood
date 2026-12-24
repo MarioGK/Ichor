@@ -204,8 +204,8 @@ priv fn offline_pages(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.see("datastar.js did not load", "#broken")?
     b.see("can have names of files", "#broken")?
     b.see("/_noe/version", "#broken")?
+    b.click_for("broken.version", .Any)?
     b.look("connection-start")?
-    b.click_for("broken.report", .Any)?
     let _ = b.call("Network.setBlockedURLs", "{\"urls\":[]}")?
     let _ = b.call("Network.setCacheDisabled", "{\"cacheDisabled\":false}")?
     b.click_for("broken.reload", .Gone("Noe did not start"))?

@@ -2,7 +2,7 @@
 /// its link and its code, and sends back what the person pastes. Only the owner can do that, because the account counts.
 namespace brain
 
-pub struct SignIn { pub provider: wire.Provider, pub url: str = "", pub code: str = "", pub over: bool = false, pub way: str = "", pub profile: str = "", pub shadow_key: str = "" }
+pub struct SignIn { pub provider: wire.Provider, pub url: str = "", pub code: str = "", pub over: bool = false, pub profile: str = "", pub shadow_key: str = "" }
 
 pub fn title_of(p: wire.Provider) -> str { p.title() }
 
@@ -48,7 +48,6 @@ pub fn World.login_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock 
     let provider: Option<wire.Provider> = .None
     if w.terminals.get_view(id) is .Some(term) { if term.user == q.user && term.host == host.id { if term.login is .Some(l) { provider = .Some(l.provider.clone()) } } }
     if provider is .Some(p) {
-        if p.name().starts_with("forge-") { return .Some(w.forge_browser_page(host, q, p)) }
         title = "Sign in to ${title_of(p)} on ${host.name}"
     }
     bar(mut h, title)
@@ -93,9 +92,7 @@ pub fn World.draw_login(w: World, id: str) -> http.SafeHtml {
     let done = if !l.shadow_key.is_empty() { w.pref(.Host(term.host.clone()), l.shadow_key) == "ready" } else { match w.offer_of(term.host, l.provider) { .Some(o) => o.signed_in, .None => false } }
     kit.open(mut h, "div", [("id", "login-$id"), ("class", if l.over { "stack signin over" } else { "stack signin" })])
     let name = title_of(l.provider)
-    if l.over && l.provider.name().starts_with("forge-") {
-        kit.say(mut h, "muted", "The program finished. In Source control, choose Look again to check the account, then Use in Noe.")
-    } else if l.over {
+    if l.over {
         kit.div(mut h, "line")
         kit.badge(mut h, if done { .Good } else { .Bad }, if done { "Signed in" } else { "Not signed in" })
         kit.elem(mut h, "span", [("class", "grow")], if done { "$name is ready on this server." } else { "The program ended before the sign-in was complete." })
@@ -105,7 +102,7 @@ pub fn World.draw_login(w: World, id: str) -> http.SafeHtml {
         kit.button(mut h, "login.again", if done { "Sign in with another account" } else { "Try again" }, "", .Plain, if done { .Sure { url, question: "Change the sign-in on $machine? Threads using it stop and keep their history." } } else { .Post(url) })
         kit.end(mut h)
     } else if l.url.is_empty() {
-        kit.say(mut h, "muted", if by_keys(l.provider) && !l.provider.name().starts_with("forge-") { "Choose a service below. When it has a page to sign in, the link appears here." } else { "Starting the sign-in on the server…" })
+        kit.say(mut h, "muted", if by_keys(l.provider) { "Choose a service below. When it has a page to sign in, the link appears here." } else { "Starting the sign-in on the server…" })
     } else {
         kit.div(mut h, "line")
         kit.open(mut h, "a", [("class", "btn main"), ("href", l.url.clone()), ("target", "_blank"), ("rel", "noopener noreferrer"), ("data-c", "login.open")])
@@ -135,8 +132,8 @@ pub fn World.login_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(3)
     if provider_of(id) is .Some(provider) {
         if !w.policy.allows(provider) { return .Say("${w.policy.organization} has disabled ${provider.title()}.") }
-        let login = SignIn { provider: provider.clone(), way: q.asked("way") }
-        let place = wire.Place.Login { provider: provider.clone(), way: q.asked("way") }
+        let login = SignIn { provider: provider.clone() }
+        let place = wire.Place.Login { provider: provider.clone() }
         if !q.asked("profile").is_empty() {
             let .Some(a) = w.account_profile(q.workspace, q.asked("profile")) else { return .Missing }
             if !q.can(EVERYTHING) || a.provider != .Codex || provider != .Codex || a.shadow.is_empty() || w.policy.fixed(provider) || !w.may_use_servers(q.workspace) { return .Missing }
@@ -161,7 +158,7 @@ pub fn World.login_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(4) == "resize" { return .Done }
     let .Some(term) = w.terminals.get_cloned(id) else { return .Say("This sign-in is over.") }
     let .Some(l) = term.login.clone() else { return .Missing }
-    if term.user != q.user || term.host != host || l.over || l.provider.name().starts_with("forge-") { return .Missing }
+    if term.user != q.user || term.host != host || l.over { return .Missing }
     let text = match q.at(4) {
         "code" => {
             let code = q.field("code").trim()
@@ -171,7 +168,7 @@ pub fn World.login_act(mut w: World, q: Req) -> Reply needs { Change } {
         "write" => q.field("text")
         _ => return .Missing
     }
-    let _ = w.order(host, .Terminal { id, place: .Login { provider: l.provider.clone(), way: l.way.clone() }, what: .Write { text } })
+    let _ = w.order(host, .Terminal { id, place: .Login { provider: l.provider.clone() }, what: .Write { text } })
     .Done
 }
 

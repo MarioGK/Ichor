@@ -40,7 +40,7 @@ pub fn start_clone(setup: Setup, id: str, url: str, to: str) -> str needs { std.
     // Linux shells without a controlling terminal can ignore `set -m`.
     let cmd = std.sys.command("sh")
     cmd.args = ["-c", "if command -v setsid >/dev/null; then setsid sh -c \"$$0\" clone \"$$@\" > /dev/null 2>&1 < /dev/null & else set -m; sh -c \"$$0\" clone \"$$@\" > /dev/null 2>&1 < /dev/null & fi", CLONE_SCRIPT, notes.clone(), url.clone(), clone_part(whole, id)]
-    let env = with_env(with_env(setup.env, "GIT_TERMINAL_PROMPT", "0"), "LC_ALL", "C")
+    let env = with_env(with_env(git_environment(setup.env, setup.git_logins), "GIT_TERMINAL_PROMPT", "0"), "LC_ALL", "C")
     // Without this a new host makes SSH ask a question that nobody hears.
     cmd.env = .Some(if env.any({ e => e.starts_with("GIT_SSH_COMMAND=") }) { env.clone() } else { with_env(env, "GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new") })
     let ran = std.sys.Process.run_status(cmd) catch { e => fail refused(e) }

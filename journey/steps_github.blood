@@ -1,0 +1,187 @@
+namespace journey
+
+pub fn github_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Check the GitHub sign-in choices and switch repository lookup off and on")?
+    b.enter(w)?
+    b.patience_ms = 90_000
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers are connected before cloning", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.open("${w.origin}/settings/source")?
+    b.see("github.com", "#forge-list")?
+    b.see("Sign in for private repositories", "#forge-list")?
+    b.click_for("forges.add", .Text("Sign in to GitHub"))?
+    b.wait_for("a password field for the token", "document.querySelector('[data-c=\"forge.value\"]').type === 'password'")?
+    b.press("Escape")?
+    b.see("Sign in with a GitHub App", "#github-device")?
+    b.proves("t3.forges.settings-page")
+    b.click_for("forges.switch", .Text("Switch on"))?
+    b.open("${w.origin}/p?add=clone")?
+    b.wait_for("GitHub is absent from the clone form", "document.querySelector('[name=forge]')?.value === ''")?
+    b.open("${w.origin}/settings/source")?
+    b.click_for("forges.switch", .Text("Switch off"))?
+    b.open("${w.origin}/p?add=clone")?
+    b.wait_for("GitHub is offered again", "document.querySelector('[name=forge]')?.value === 'github.com'")?
+    b.proves("t3.forges.offer")
+    b.end_feature(.Ok(()))
+    b.feature("Public clone")
+    b.end_feature(try hub_clone_steps(mut b, w))
+    b.feature("GitHub App")
+    b.end_feature(try hub_device_steps(mut b, w))
+    b.feature("Private clone and publishing")
+    b.end_feature(try hub_signed_steps(mut b, w))
+}
+
+priv fn hub_publish_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Publish private repositories for a test account and its test organization")?
+    let (repo, _) = hub_test()?
+    let user = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_PUBLISH_USER") ?? fail Fault.Missing("No test account for publishing.")
+    let org = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_PUBLISH_ORG") ?? fail Fault.Missing("No test organization for publishing.")
+    if user != repo.split("/")[0] || user == org || brain.project_repo_name(org) != org || std.text.lower(org) == "mariogk" { fail Fault.Wrong("Publishing needs a test repository under the test user and a separate test organization.") }
+    for owner in [user.clone(), org] {
+        let name = "noe-journey-${brain.random_hex(8)}"
+        b.open("${w.origin}/p?add=new")?
+        b.fill("newproject.name", name)?
+        if owner == user { b.choose("newproject.forge", "GitHub, github.com")? }
+        b.click_for("newproject.save", .Page("/p/pr_"))?
+        b.click_for("project.settings", .Page("/settings"))?
+        if owner == user {
+            b.see("Published. The branch main is pushed.", "#project-facts")?
+            b.see("$owner/$name", "#project-facts")?
+            b.proves("t3.projects.new-with-remote")
+            continue
+        }
+        b.click_for("project.publish", .Text("Publish $name"))?
+        b.wait_for("private, GitHub and HTTPS by default", "document.querySelector('[data-c=\"publish.private\"]').checked && document.querySelector('[data-c=\"publish.host\"]').value === 'github.com' && document.querySelector('[data-c=\"publish.way\"]').value === 'https'")?
+        b.fill("publish.repo", "$owner/$name")?
+        if b.value("publish.remote")? != "origin" { fail Fault.Wrong("Wrong default remote") }
+        b.click_for("publish.save", .Sends("/publish"))?
+        b.see("Published. The branch", "#project-facts")?
+        b.see("$owner/$name", "#project-facts")?
+    }
+    b.proves("t3.forge-github.projects")
+}
+
+priv fn hub_clone_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Find a public repository and clone it with HTTPS by default")?
+    b.open("${w.origin}/p?add=clone")?
+    b.fill("clone.address", "octocat/Hello-World")?
+    hub_answers(mut b, "the public repository", "document.querySelector('[data-c=\"clone.repository\"]')")?
+    b.click("clone.repository")?
+    if b.value("clone.address")? != "https://github.com/octocat/Hello-World.git" { fail Fault.Wrong("The selected address is wrong.") }
+    let to = "${w.folder}/hello-world"
+    b.fill("clone.to", to)?
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    b.see("Cloned into", ".clone-done")?
+    let c = std.sys.command("git")
+    c.args = ["-C", to, "remote", "get-url", "origin"]
+    let origin = std.sys.Process.run(c) catch { _ => fail Fault.Wrong("Could not read the clone's remote") }
+    if origin.stdout.trim() != "https://github.com/octocat/Hello-World.git" { fail Fault.Wrong("The default GitHub clone did not use HTTPS") }
+    b.proves("t3.projects.clone-from-forge")
+}
+
+priv fn hub_device_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A GitHub App asks the person to approve a device code")?
+    b.open("${w.origin}/settings/source")?
+    b.click_for("github-app.open", .Text("Client ID"))?
+    b.wait_for("the app settings open on GitHub", "document.querySelector('[data-c=\"github-app.settings\"]').href === 'https://github.com/settings/apps'")?
+    b.fill("github-app.client", "not an ID")?
+    b.fill("github-app.slug", "noe-test")?
+    b.click_for("github-app.save", .Text("Enter the public client ID"))?
+    let client = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_APP_CLIENT") ?? fail Fault.Missing("No GitHub App client ID for tests (NOE_TEST_GITHUB_APP_CLIENT).")
+    let slug = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_APP_SLUG") ?? fail Fault.Missing("No GitHub App name for tests (NOE_TEST_GITHUB_APP_SLUG).")
+    w.vault()?
+    b.fill("github-app.client", client)?
+    b.fill("github-app.slug", slug)?
+    b.click_for("github-app.save", .Text("Open GitHub"))?
+    b.wait_for("the approval link and code", "document.querySelector('[data-c=\"github-app.approve\"]').href === 'https://github.com/login/device' && document.querySelector('[data-c=\"github-app.copy\"]').dataset.copy.length > 5")?
+    b.click_for("github-app.copy", .Text("Copied:"))?
+    if std.sys.Env.var("NOE_TEST_GITHUB_APP_APPROVAL") == .Some("yes") {
+        let patience = b.patience_ms
+        b.patience_ms = 300_000
+        let done = try b.see(", with the app", ".forge-login")
+        b.patience_ms = patience
+        done?
+        b.wait_for("management on GitHub", "document.querySelector('[data-c=\"github-app.manage\"]')?.href === 'https://github.com/settings/installations'")?
+        b.click_and_answer("forges.remove", true, .Gone(", with the app"))?
+        b.wait_for("the app was removed", "!document.querySelector('[data-c=\"github-app.manage\"]')")?
+        b.proves("t3.forge-github.app-sign-in")
+        return
+    }
+    b.click_for("github-app.cancel", .Gone("Open GitHub"))?
+    fail Fault.Missing("A person with a dedicated test account must approve the app to verify installation, management and sign-out.")
+}
+
+priv fn hub_answers(mut b: Browser, what: str, there: str) needs { Drive } fails { Fault } {
+    let patience = b.patience_ms
+    b.patience_ms = 45_000
+    let done = try b.wait_for(what, "$there || document.body.innerText.includes('was asked too often')")
+    b.patience_ms = patience
+    done?
+    if b.sees("was asked too often")? { fail Fault.Missing("GitHub was asked too often from this address. Try again in an hour.") }
+}
+
+priv fn hub_test() -> (str, str) needs { std.sys.Env } fails { Fault } {
+    let repo = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_REPO") ?? ""
+    let token = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_TOKEN") ?? ""
+    if repo.is_empty() || token.is_empty() { fail Fault.Missing("NOE_TEST_GITHUB_REPO and NOE_TEST_GITHUB_TOKEN are not set. They name a repository and a token that are made for tests.") }
+    let parts = repo.split("/")
+    if parts.len() != 2 || std.text.lower(parts[0]) == "mariogk" { fail Fault.Wrong("Only an owner/name under a dedicated test account is allowed.") }
+    for part in parts { if part.is_empty() || part == "." || part == ".." || brain.project_repo_name(part) != part { fail Fault.Wrong("Invalid test repository name.") } }
+    (repo, token)
+}
+
+priv fn hub_signed_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Sign in with a token, and clone the dedicated test repository")?
+    let (repo, token) = hub_test()?
+    w.vault()?
+    b.open("${w.origin}/settings/source")?
+    b.click_for("forges.add", .Text("Sign in to GitHub"))?
+    b.fill("forge.value", token)?
+    b.click_for("forge.save", .Text("Signed in to github.com as"))?
+    b.wait_for("the account name and avatar", "document.querySelector('.forge-login img')?.naturalWidth > 0 && document.querySelector('.forge-login .grow').innerText.length > 0")?
+    let login = b.words_of("document.querySelector('.forge-login .grow').innerText")?
+    b.open("${w.origin}/settings/source")?
+    b.see(login, ".forge-login")?
+    if !b.value("forge.value")?.is_empty() { fail Fault.Wrong("The page returned the token") }
+    b.proves("t3.forges.tokens")
+    b.open("${w.origin}/p?add=clone")?
+    b.fill("clone.address", repo)?
+    b.wait_for("the test repository", "document.querySelector('[data-c=\"clone.repository\"]')")?
+    b.click("clone.repository")?
+    b.fill("clone.to", "${w.folder}/signed")?
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    b.see("Cloned into", ".clone-done")?
+    let _ = px_sh(w, "test \"$$(git -C signed remote get-url origin)\" = https://github.com/$repo.git")?
+    b.proves("t3.forge-github.sign-in")
+    if std.text.lower(login) != std.text.lower(repo.split("/")[0]) { fail Fault.Wrong("The publishing token must belong to the dedicated test user.") }
+    b.end_feature(.Ok(()))
+    b.feature("GitHub accounts")
+    b.end_feature(try hub_accounts(mut b, w, login))
+    b.feature("Publish projects")
+    hub_publish_steps(mut b, w)?
+}
+
+priv fn hub_accounts(mut b: Browser, w: World, first: str) needs { Drive } fails { Fault } {
+    b.step("A project can override the account chosen for the host")?
+    let second = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_SECOND_TOKEN") ?? fail Fault.Missing("A second dedicated GitHub test account is needed.")
+    b.click_for("project.settings", .Page("/settings"))?
+    let project = b.where()?
+    b.see("Now: $first")?
+    b.open("${w.origin}/settings/source")?
+    b.click_for("forges.add", .Text("Sign in to GitHub"))?
+    b.fill("forge.value", second)?
+    b.click_for("forge.save", .Text("Signed in to github.com as"))?
+    b.wait_for("two distinct accounts", "document.querySelectorAll('.forge-login').length === 2")?
+    let next = b.words_of("document.querySelectorAll('.forge-login .grow')[1].innerText")?
+    b.choose("forges.choice", first)?
+    b.see("Saved.")?
+    b.open(project)?
+    b.choose("project.account", next)?
+    b.see("Now: $next")?
+    b.open(project)?
+    b.see("Now: $next")?
+    b.proves("t3.project-settings.source-control-account")
+    b.choose("project.account", "Like the rest of github.com")?
+    b.see("Now: $first")?
+    b.proves("t3.forge-github.accounts")
+}

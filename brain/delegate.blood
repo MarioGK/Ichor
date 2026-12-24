@@ -67,12 +67,12 @@ pub struct LaunchOrder {
     pub checkout: str = "", pub files: Vec<str> = [],
     /// Id or name. `none` is no project, and empty the one of the thread that asks.
     pub project: str = "",
-    pub base: str = "", pub pull_request: u64 = 0,
+    pub base: str = "",
     pub plan: bool = false,
 }
 impl kit.ArgValue for LaunchOrder {
     fn json_type() -> str {
-        r#""type":"object","required":["task"],"properties":{"task":{"type":"string","description":"First message"},"title":{"type":"string"},"model":{"type":"string","description":"provider/model"},"effort":{"type":"string"},"plan":{"type":"boolean"},"checkout":{"type":"string","description":"shared for this folder, a thread id to share its checkout, or new for a fresh one. A batch defaults to shared."},"files":{"type":"array","items":{"type":"string"},"maxItems":8},"project":{"type":"string","description":"Project id or name, none for an empty folder, omitted for yours"},"base":{"type":"string","description":"Starting branch"},"pull_request":{"type":"integer","description":"Pull request to review"}}"#
+        r#""type":"object","required":["task"],"properties":{"task":{"type":"string","description":"First message"},"title":{"type":"string"},"model":{"type":"string","description":"provider/model"},"effort":{"type":"string"},"plan":{"type":"boolean"},"checkout":{"type":"string","description":"shared for this folder, a thread id to share its checkout, or new for a fresh one. A batch defaults to shared."},"files":{"type":"array","items":{"type":"string"},"maxItems":8},"project":{"type":"string","description":"Project id or name, none for an empty folder, omitted for yours"},"base":{"type":"string","description":"Starting branch"}}"#
     }
 }
 
@@ -317,7 +317,7 @@ pub fn World.launch_thread(mut w: World, by: Thread, o: LaunchOrder) -> Result<s
         provider = m.0.clone()
         model = m.1.clone()
     }
-    if project.is_empty() && (!o.base.trim().is_empty() || o.pull_request > 0) { return .Err("A branch and a pull request need a project.") }
+    if project.is_empty() && !o.base.trim().is_empty() { return .Err("A branch needs a project.") }
     if o.base.trim().starts_with("-") || o.base.contains(" ") { return .Err("This is no name of a branch: ${o.base}") }
     let plan = if o.plan || w.plans(by) { "on" } else { "" }
     if !o.files.is_empty() {
@@ -336,7 +336,7 @@ pub fn World.launch_thread(mut w: World, by: Thread, o: LaunchOrder) -> Result<s
     w.group_with(by.id, id)
     if !o.base.trim().is_empty() { w.set_pref(.Thread(id.clone()), "start.base", o.base.trim()) }
     let _ = w.tell_about(by.id, id)
-    let task = if o.pull_request == 0 { o.task.trim().clone() } else { "Review pull request #${o.pull_request}. Get it with `git fetch origin pull/${o.pull_request}/head` and look at `FETCH_HEAD`.\n\n${o.task.trim()}" }
+    let task = o.task.trim().clone()
     w.commit_tool_files(files)
     w.say(id, .Bot, by.id, task, files)
     .Ok(id)

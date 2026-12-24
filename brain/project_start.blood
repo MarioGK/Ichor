@@ -1,5 +1,5 @@
 /// Projects from nothing but a name, and the way of a repository to a host: a new private repository, its address as the
-/// remote, and the first push. The server pushes with its own sign-in. The one of the workspace only makes the repository.
+/// remote, and the first push. HTTPS uses the selected account for both creation and the push.
 namespace brain
 
 /// A project that is being made, until the server and the host are done.
@@ -97,8 +97,8 @@ pub fn World.send_card(w: World, mut h: http.HtmlBuf, p: Project, f: wire.Projec
     kit.input(mut h, "publish", kit.field("origin", "remote", "Name of the remote", "", "text", "", true))
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Push with")
-    select(mut h, "publish.way", "way", "Push with", [("", "Automatic"), ("https", "HTTPS"), ("ssh", "SSH")], "")
-    kit.elem(mut h, "small", [], "The server uses its own sign-in of Git.")
+    select(mut h, "publish.way", "way", "Push with", [("https", "HTTPS"), ("ssh", "SSH")], "https")
+    kit.elem(mut h, "small", [], "HTTPS uses your workspace account. SSH uses the key on the worker.")
     kit.close(mut h, "label")
     kit.form_end(mut h, "publish", "Publish")
     kit.end(mut h)
@@ -117,11 +117,11 @@ pub fn project_repo_name(name: str) -> str {
 
 pub fn World.publish_act(mut w: World, q: Req, p: Project) -> Reply needs { Change } {
     if p.folder.is_empty() || !w.making_hosts(p.workspace).any({ x => x.0 == q.field("host") }) { return .Missing }
-    let whole = w.azure_repo_name(p.workspace, q.field("host"), q.field("repo").trim())
+    let whole = q.field("repo").trim()
     let cut = whole.rfind("/") ?? 0
     let plan = SendPlan {
         host: q.field("host"), owner: whole[0..cut].clone(), name: whole[if cut == 0 { 0 } else { cut + 1 }..whole.len()].clone(),
-        private: q.field("private") == "on", remote: q.field("remote").trim(), ssh: q.field("way") == "ssh" || q.field("way").is_empty() && w.forge_ssh_first(p.workspace, q.field("host")), project: p.id.clone(),
+        private: q.field("private") == "on", remote: q.field("remote").trim(), ssh: q.field("way") == "ssh", project: p.id.clone(),
     }
     if plan.name.is_empty() || plan.name != project_repo_name(plan.name) { return .Wrong { form: "publish", message: "Use letters, digits, dots, dashes and underscores for the name." } }
     if plan.remote.is_empty() || plan.remote != project_repo_name(plan.remote) { return .Wrong { form: "publish", message: "This is no name for a remote." } }
@@ -153,7 +153,8 @@ pub fn World.repo_made(mut w: World, plan: SendPlan, made: Result<ForgeRepo, str
         .Err(why) => w.sent_says(p.id, "", why)
         .Ok(r) => {
             w.sent_says(p.id, "Pushing to ${r.web}…", "")
-            w.look(p.host, .Packs, .Agent(.Projects(.Send { folder: p.folder.clone(), remote: plan.remote.clone(), url: if plan.ssh && !r.ssh.is_empty() { r.ssh.clone() } else { r.clone.clone() } })), "send-project:${p.id}")
+            let url = if plan.ssh && !r.ssh.is_empty() { r.ssh.clone() } else { r.clone.clone() }
+            w.look(p.host, .Packs, .Agent(.Projects(.Send { folder: p.folder.clone(), remote: plan.remote.clone(), url: url.clone() })), "send-project:${p.id}", w.git_login(p.workspace, url))
         }
     }
 }
@@ -173,7 +174,7 @@ pub fn World.start_answered(mut w: World, part: str, answer: Answer) needs { Cha
                 .Ok(made) => {
                     if !m.wrong.is_empty() { w.sent_says(made, "", "The project is there, but its first commit was not made. ${m.wrong}") }
                     else if !n.forge.is_empty() { if w.projects.rows.get_cloned(made) is .Some(p) {
-                        let why = w.send_repo(p, SendPlan { host: n.forge.clone(), name: last_name(p.folder), project: made.clone(), ssh: w.forge_ssh_first(p.workspace, n.forge) }, n.user)
+                        let why = w.send_repo(p, SendPlan { host: n.forge.clone(), name: last_name(p.folder), project: made.clone() }, n.user)
                         if !why.is_empty() { w.sent_says(made, "", why) }
                     } }
                     w.making_says(id, "/p/$made", "")

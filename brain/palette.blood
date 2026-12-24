@@ -75,7 +75,7 @@ priv fn World.palette_matches(w: World, q: Req) -> http.SafeHtml needs { std.sys
         if scope.is_empty() || scope == ">" { w.palette_actions(mut found, q.field("at")) }
         if scope == ":" || (scope.is_empty() && term.len() > 2) { w.settings_found(mut found, q) }
     }
-    let kept = if q.field("menu") == "link-pull" { found.clone() } else { rank_found(move found, term, w.visits.rows.get_cloned(q.user) ?? Visits { id: "" }, now()) }
+    let kept = rank_found(move found, term, w.visits.rows.get_cloned(q.user) ?? Visits { id: "" }, now())
     let h = http.HtmlBuf.with_capacity(16_384)
     kit.open(mut h, "div", [("id", "matches"), ("role", "listbox"), ("aria-label", "Results")])
     if scope == ":" && !term.is_empty() { kit.elem(mut h, "div", [("class", "matches-title"), ("role", "status")], if kept.len() == 1 { "1 match in Settings" } else { "${kept.len()} matches in Settings" }) }
@@ -161,15 +161,6 @@ priv fn World.palette_list(w: World, q: Req, name: str) -> Vec<PaletteRow> {
             for id in w.workspace_ids() { if w.may_enter(q.user, id) { out.push(PaletteRow { control: "palette.workspace", name: w.workspace_name(id), sign: if id == q.workspace { "check" } else { "layers/teal" }, act: "post:/settings/workspaces/${workspace_key(id)}/open", under: "Workspaces" }) } }
         }
         "views" => w.saved_views(mut out, q)
-        "link-pull" => {
-            let text = q.field("term").trim()
-            let at = q.field("at")
-            if at.starts_with("/t/") && !text.is_empty() {
-                let coded = ""
-                std.url.encode_component(mut coded, text)
-                out.push(PaletteRow { control: "palette.link-pull", name: "Link $text", sign: "fork/green", act: "post:$at/pull?text=$coded", under: "Link a pull request" })
-            }
-        }
         "panel" => {
             for t in panel_tabs() { out.push(PaletteRow { control: "palette.panel", name: t.1.clone(), sign: kit.sign_of(t.1), act: "panel:${t.0}", under: "Panel" }) }
         }

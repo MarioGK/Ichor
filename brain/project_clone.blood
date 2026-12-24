@@ -46,7 +46,7 @@ pub fn project_has_login(text: str) -> bool {
     host.contains("@") && !(text.starts_with("ssh://") && host.starts_with("git@") && host.split("@").len() == 2)
 }
 
-/// The repository behind an address: one that Git can clone, or a page inside of it, such as a file or a pull request.
+/// A clone URL or a page in a repository.
 pub fn World.clone_from(w: World, workspace: str, text: str) -> Option<CloneFrom> {
     let t = text.trim().clone()
     for sign in ["?", "#"] { t = t[0..t.find(sign) ?? t.len()].clone() }
@@ -57,26 +57,24 @@ pub fn World.clone_from(w: World, workspace: str, text: str) -> Option<CloneFrom
     let parts = path.split("/").filter { x => !x.is_empty() }.map { x => x.clone() }
     if parts.len() < 2 { return .None }
     let kind = w.forge_kind_at(workspace, host)
-    // GitLab has groups in groups, and everything after `/-/` is a page. The others have an owner and a name.
-    let end = parts.find_index({ x => x == "-" }) ?? if kind == .Some(ForgeKind.GitLab) || kind is .None { parts.len() } else { 2 }
-    if kind == .Some(ForgeKind.Azure) { end = parts.len() }
-    if kind is .None { for i in 2..parts.len() { if i < end && ["tree", "blob", "pull", "pulls", "issues", "src", "commit", "commits", "merge_requests"].any({ x => x == parts[i] }) { end = i } } }
+    let end = if kind.is_some() { 2 } else { parts.len() }
+    if kind is .None { for i in 2..parts.len() { if i < end && ["tree", "blob", "src", "commit", "commits"].any({ x => x == parts[i] }) { end = i } } }
     if end < 2 { return .None }
     let repo = std.text.join(parts.slice(0, end), "/")
     if repo.is_empty() || repo.ends_with("/") { return .None }
     let scheme = if t.starts_with("http://") { "http" } else { "https" }
-    let (https, ssh) = forge_clone_urls(kind, scheme, host, repo)
+    let (https, ssh) = forge_clone_urls(scheme, host, repo)
     let f = CloneFrom { https, ssh, name: last_name(repo), host, repo }
     // An own server can have another port for SSH, and what somebody wrote is right.
     if !f.ssh.is_empty() && (t.starts_with("ssh://") || !t.contains("://") && t.contains("@")) { f.ssh = t }
-    else if t.starts_with("http") && t.ends_with(".git") && kind != .Some(ForgeKind.Azure) { f.https = t }
+    else if t.starts_with("http") && t.ends_with(".git") { f.https = t }
     .Some(f)
 }
 
 /// The order in which the addresses are tried. An explicit choice and an address with a sign-in never try the other one.
-pub fn clone_order(f: CloneFrom, way: str, text: str, prefer_ssh: bool = false) -> (str, str) {
+pub fn clone_order(f: CloneFrom, way: str, text: str) -> (str, str) {
     if f.ssh.is_empty() { return (f.https.clone(), "") }
-    let ssh_first = prefer_ssh || text.trim().starts_with("git@") || text.trim().starts_with("ssh@") || text.trim().starts_with("ssh://")
+    let ssh_first = text.trim().starts_with("git@") || text.trim().starts_with("ssh@") || text.trim().starts_with("ssh://")
     match way {
         "ssh" => (f.ssh.clone(), "")
         "https" => (f.https.clone(), "")
@@ -181,7 +179,7 @@ pub fn World.find_repo(mut w: World, q: Req) -> Reply needs { Change } {
     let _ = w.seen.remove("repos:$key")
     // An address needs nobody to look for it.
     if text.len() < 2 || text.contains(":") || text.starts_with("/") || !w.forge_places_offered(q.workspace).any({ x => x.1 == q.field("forge") }) { w.touch("repos:$key"); return .Done }
-    let term = w.azure_repo_name(q.workspace, q.field("forge"), text)
+    let term = text.clone()
     let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), work: .Repos { host: q.field("forge"), term, list: key } })
     .Done
 }
@@ -209,7 +207,7 @@ pub fn World.clone_act(mut w: World, q: Req) -> Reply needs { Change } {
     let sub = q.field("sub").trim().clone()
     while sub.starts_with("/") { sub = sub[1..sub.len()].clone() }
     if sub.split("/").any({ x => x == ".." || std.text.lower(x) == ".git" }) { return .Wrong { form: "clone", message: "The folder has to be in the repository." } }
-    let order = clone_order(f, q.field("way"), text, w.forge_ssh_first(q.workspace, f.host))
+    let order = clone_order(f, q.field("way"), text)
     let s = CloneState { url: order.0, other: order.1, to: q.field("to").trim(), sub }
     for x in q.sent { if x.0 == "ignored" && !s.files.contains(x.1) { s.files.push(x.1.clone()) } }
     if !s.files.is_empty() {
@@ -247,7 +245,7 @@ priv fn World.begin_clone(mut w: World, project: str, s: CloneState) needs { Cha
     let c = CloneState { id: new_id("cl"), wrong: "", ..s.clone() }
     let _ = w.seen.remove("cloning:$project")
     w.keep_clone(project, .Some(c.clone()))
-    w.look(p.host, .Packs, .Agent(.Projects(.Clone { id: c.id.clone(), url: c.url.clone(), to: c.to.clone() })), "clone-began:$project:${c.id}")
+    w.look(p.host, .Packs, .Agent(.Projects(.Clone { id: c.id.clone(), url: c.url.clone(), to: c.to.clone() })), "clone-began:$project:${c.id}", w.git_login(p.workspace, c.url))
     if w.seen.get_cloned("clone-began:$project:${c.id}") is .Some(a) { w.clone_answered("clone-began:$project:${c.id}", a) }
 }
 

@@ -3,9 +3,9 @@
 namespace brain
 
 /// Every item that a row can show, with its name.
-pub const ROW_ITEMS: [(str, str); 13] = [
+pub const ROW_ITEMS: [(str, str); 11] = [
     ("title", "Title"), ("projectIcon", "Picture of the project"), ("projectName", "Project"), ("environment", "Server"), ("branch", "Branch"), ("terminals", "Open terminals"),
-    ("pullRequest", "Pull request"), ("issues", "Issues"), ("agents", "Model"), ("subagents", "Agents at work"), ("tags", "Tags"), ("time", "Time and state"), ("spacer", "Space"),
+    ("agents", "Model"), ("subagents", "Agents at work"), ("tags", "Tags"), ("time", "Time and state"), ("spacer", "Space"),
 ]
 
 /// The items of each line. Those that are on no line are hidden.
@@ -77,8 +77,6 @@ pub fn World.row_item(w: World, mut h: http.HtmlBuf, item: str, t: Thread, s: St
         }
         "agents" => kit.elem(mut h, "small", [], short_model(t))
         "tags" => for tag in t.stand.tags { kit.elem(mut h, "small", [("class", "row-tag")], tag) }
-        "pullRequest" => w.row_pull(mut h, t)
-        "issues" => w.row_issues(mut h, t)
         "time" => w.row_time(mut h, t, s, part)
         "spacer" => h.raw("<span class=\"grow\"></span>")
         _ => ()
@@ -94,31 +92,6 @@ priv fn row_count(mut h: http.HtmlBuf, sign: str, n: u64, what: str) {
 
 /// "claude/haiku" as people say it.
 pub fn short_model(t: Thread) -> str { if t.model.is_empty() { name_of(t.provider) } else { t.model.clone() } }
-
-/// Pull request badges in sidebar rows and thread hover cards.
-pub fn World.row_pull(w: World, mut h: http.HtmlBuf, t: Thread) {
-    let links = w.links_of(t.id)
-    if links.is_empty() { return }
-    for l in links {
-        let label = "#${l.at.number}"
-        let extra = pull_checks_word(l.checks)
-        let tip = "${pull_link_state_word(l)}${if extra.is_empty() { "" } else { " · $extra" }}${if l.fit == .Conflicts { " · Conflicts" } else { "" }}"
-        kit.open(mut h, "small", [("class", "row-tag pr-badge"), ("title", tip), ("data-state", std.text.lower(link_sign(l).1))])
-        kit.icon(mut h, link_sign(l).0)
-        h.text(label)
-        kit.close(mut h, "small")
-    }
-}
-
-/// Issue badges in sidebar rows and thread hover cards.
-pub fn World.row_issues(w: World, mut h: http.HtmlBuf, t: Thread) {
-    let list = w.issues_of(t.id)
-    if list.is_empty() { return }
-    for x in list {
-        let tip = "${x.key}${if x.title.is_empty() { "" } else { " — ${x.title}" }} (${x.word()})"
-        kit.elem(mut h, "small", [("class", "row-tag issue-badge"), ("title", tip)], x.shown())
-    }
-}
 
 pub fn World.terminals_of(w: World, thread: str) -> u64 {
     w.shells_of(thread).len()
@@ -172,23 +145,6 @@ pub fn World.card_act(w: World, q: Req) -> Reply needs { std.sys.Clock } {
         kit.div(mut h, "card-fact")
         kit.icon(mut h, f.0)
         kit.elem(mut h, "span", [], f.1)
-        kit.end(mut h)
-    }
-    for l in w.links_of(t.id) {
-        let detail = "#${l.at.number} · ${pull_link_state_word(l)}"
-        let cw = pull_checks_word(l.checks)
-        if !cw.is_empty() { detail.push(" · $cw") }
-        if l.fit == .Conflicts { detail.push(" · Conflicts") }
-        kit.div(mut h, "card-fact")
-        kit.icon(mut h, "fork")
-        kit.elem(mut h, "span", [], detail)
-        kit.end(mut h)
-    }
-    for x in w.issues_of(t.id) {
-        let who = if x.assignees.is_empty() { "" } else { " · ${std.text.join(x.assignees, ", ")}" }
-        kit.div(mut h, "card-fact")
-        kit.icon(mut h, "tag")
-        kit.elem(mut h, "span", [], "${x.key} (${x.word()})${if x.title.is_empty() { "" } else { " — ${x.title}" }}$who")
         kit.end(mut h)
     }
     .Draw(h.finish().into_str())

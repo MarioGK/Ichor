@@ -140,7 +140,6 @@ pub fn World.take_step(mut w: World, id: str, step: Step) -> str needs { Change 
     })
     if step is .Archive { w.stop_guest(id) }
     if step is .Archive || step is .Unarchive { w.touch("archive:${workspace_key(t.workspace)}") }
-    if step is .Archive { w.unwatch_all(id) }
     if step is .Settle { w.after_settling(id) }
     w.touch("head:$id")
     w.touch("queue:$id")
@@ -150,7 +149,6 @@ pub fn World.take_step(mut w: World, id: str, step: Step) -> str needs { Change 
 
 /// Settling frees what the thread holds.
 pub fn World.after_settling(mut w: World, thread: str) needs { Change } {
-    w.unwatch_all(thread)
     // A terminal in which something runs goes on.
     for s in w.shells_of(thread) {
         let busy = match w.shell_states.get_view(s.id) { .Some(x) => x.busy, .None => false }
@@ -219,7 +217,7 @@ pub fn World.may_settle(w: World, t: Thread) -> bool {
     if t.settled || t.is_archived() || t.is_pinned() || t.is_asleep() || t.stand.open || t.stand.never { return false }
     // An answer that nobody has read is not quiet.
     if t.unread || t.state != .Idle || !t.turn.is_empty() || !t.queue.is_empty() || !t.task.is_empty() { return false }
-    if !w.open_asks(t.id).is_empty() || w.waits_for_event(t.id) || w.pull_keeps_open(t) { return false }
+    if !w.open_asks(t.id).is_empty() || w.waits_for_event(t.id) { return false }
     match w.bots.find(t.bot) { .Some(b) => b.main != t.id, .None => true }
 }
 

@@ -1,9 +1,9 @@
-/// Commands that act on something: threads, pull requests, files, terminals and actions of a project. The threads are in the
+/// Commands that act on something: threads, files, terminals and actions of a project. The threads are in the
 /// database from the start and one of them is on the server for work, so no model runs here.
 namespace journey
 
 pub fn acts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("A project and threads, one with a pull request, and what this person opened before")?
+    b.step("A project and threads, and what this person opened before")?
     b.enter(w)?
     let _ = move_shell(w, w.folder, "git init -q -b main harbor && git -C harbor commit -q --allow-empty -m start")?
     b.wait_for("a project", "fetch('/p', { method: 'POST', body: new URLSearchParams({ name: 'Harbor map', url: '${w.folder}/harbor', base: 'main' }) }).then(r => r.text()).then(() => true)")?
@@ -19,7 +19,6 @@ pub fn acts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     list.push(brain.Thread { id: "th_act_work", title: "Work on the pier", named: true, project: project.clone(), host: "ho_workers", folder: "", created: at, updated: at })
     let shell = brain.Thread { id: "th_act_shell", title: "Shell of the pier", named: true, host: "ho_workers", created: at, updated: at }
     list.push(shell)
-    let pull = brain.PullLink { id: "pk_act", thread: "th_act_02", at: brain.PullRef { host: "git.example.org", repo: "harbor/lamps", number: 12 }, url: "https://git.example.org/harbor/lamps/pulls/12", title: "Longer lamps", created: at }
     let seen = brain.Visits { id: PERSON, places: [
         brain.Visit { url: "/t/th_act_06", heat: 1000, at: at },
         brain.Visit { url: "/t/th_act_05", heat: 4000, at: at - 56 * 86_400_000 },
@@ -29,7 +28,7 @@ pub fn acts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
         brain.Item { id: "it_act_1", thread: "th_act_03", turn: "tu_act_1", n: 1, author: .Person, text: "Is the lamp on?", at },
         brain.Item { id: "it_act_2", thread: "th_act_03", turn: "tu_act_1", n: 2, text: "Yes, since dusk.", at },
     ]
-    w.write_more(list, said, [pull], [seen], [brain.Turn { id: "tu_act_1", thread: "th_act_03", state: .Finished, host: "ho_workers", queued: at, started: at, ended: at }])?
+    w.write_more(list, said, [seen], [brain.Turn { id: "tu_act_1", thread: "th_act_03", state: .Finished, host: "ho_workers", queued: at, started: at, ended: at }])?
     w.start_brain()?
     b.patience_ms = 30_000
     b.open("${w.origin}/fleet")?
@@ -154,18 +153,12 @@ priv fn acts_choices(mut b: Browser, w: World, project: str) needs { Drive } fai
 }
 
 priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Copy the link of a thread or of its pull request, and the number")?
+    b.step("Copy the link of a thread")?
     b.open("${w.origin}/t/th_act_01")?
     b.press("Control+Shift+c")?
     b.see("Link copied.", "#toasts")?
     b.wait_for("the address of the thread", "navigator.clipboard.readText().then(t => t === '${w.origin}/t/th_act_01')")?
     b.open("${w.origin}/t/th_act_02")?
-    b.press("Control+Shift+c")?
-    b.see("Link of #12 copied.", "#toasts")?
-    b.wait_for("the address of the pull request", "navigator.clipboard.readText().then(t => t === 'https://git.example.org/harbor/lamps/pulls/12')")?
-    b.press("Control+Shift+k")?
-    b.wait_for("the number", "navigator.clipboard.readText().then(t => t === '#12')")?
-    b.proves("t3.keys.pr-number")
 
     b.step("Pin, mark unread, settle, and a new title")?
     write_keys(mut b, w, r#"[{"key":"alt+u","command":"thread.toggleRead"},{"key":"alt+t","command":"thread.regenerateTitle"}]"#)?
@@ -192,12 +185,11 @@ priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     // Nobody chose an editor yet, so the key leads to that choice.
     at_page(mut b, "/settings/files")?
     b.click("editors.zed")?
-    b.fill("editors.ssh", "me@quay")?
     b.click_for("editors.save", .Text("Settings saved."))?
     b.open("${w.origin}/t/th_act_shell")?
     b.wait_for("watch the links", "(addEventListener('click', e => { const a = e.target.closest('#noe-open-in'); if (a) { e.preventDefault(); window.sent = a.href } }), true)")?
     b.press("Control+o")?
-    b.wait_for("the favorite editor gets the folder of the thread", "window.sent?.startsWith('zed://ssh/me@quay/') && window.sent.includes('th_act_shell')")?
+    b.wait_for("the favorite editor gets the folder of the thread", "window.sent?.startsWith('zed://file/') && window.sent.includes('th_act_shell')")?
 
     b.step("Undo the last actions on threads, several of a kind too, and only for a moment")?
     b.open("${w.origin}/t/th_act_04")?
@@ -227,7 +219,7 @@ priv fn acts_palette(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/t/th_act_02")?
     b.press("Control+k")?
     b.fill("palette.search", ">")?
-    b.wait_for("all actions of a thread", "['Pin or unpin', 'Settle or open again', 'Snooze', 'Put into a group', 'Mark read or unread', 'Rename', 'Find a new title', 'Fork from here', 'Start with a fresh memory', 'Archive', 'Delete', 'Copy the link', 'Copy the number of the pull request', 'Find in this thread', 'Go to a file', 'Search in the files', 'Open in its own window', 'Usage of this thread', 'Agents of this thread', 'Link a pull request', 'Continue on another server'].every(n => [...document.querySelectorAll('#matches .name')].some(e => e.textContent === n))")?
+    b.wait_for("all actions of a thread", "['Pin or unpin', 'Settle or open again', 'Snooze', 'Put into a group', 'Mark read or unread', 'Rename', 'Find a new title', 'Fork from here', 'Start with a fresh memory', 'Archive', 'Delete', 'Copy the link', 'Find in this thread', 'Go to a file', 'Search in the files', 'Usage of this thread', 'Agents of this thread', 'Continue on another server'].every(n => [...document.querySelectorAll('#matches .name')].some(e => e.textContent === n))")?
     b.look("acts-palette")?
     b.press("Escape")?
     take_action(mut b, "Rename")?
@@ -239,10 +231,6 @@ priv fn acts_palette(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     take_action(mut b, "Put into a group")?
     b.wait_for("the groups", "!!document.querySelector('#context-menu:popover-open')")?
     b.press("Escape")?
-    take_action(mut b, "Link a pull request")?
-    b.fill("palette.search", "https://github.com/harbor-example/lamps/pull/7")?
-    b.pick("palette.link-pull", "harbor-example/lamps/pull/7", .Text("Linked"))?
-    b.wait_for("it is the one of the thread now", "document.querySelector('#thread-state').dataset.pull.startsWith('#7 ')")?
     take_action(mut b, "Agents of this thread")?
     b.wait_for("they are in the panel", "document.querySelector('#panel [data-c=\"panel.subagents\"][aria-current=page]')")?
     take_action(mut b, "Fork from here")?
@@ -288,7 +276,7 @@ priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault 
     take_action(mut b, "Clone a repository as a project")?
     at_page(mut b, "/p")?
     b.wait_for("the form for a clone", "location.search === '?add=clone' && !!document.querySelector('#main form [data-c=\"clone.address\"]')")?
-    for go in [("Pull requests", "/pulls"), ("Issues", "/issues"), ("Forwarded ports", "/ports"), ("Usage", "/settings/usage"), ("Settings · Workflows", "/settings/flows"), ("Settings", "/settings")] {
+    for go in [("Forwarded ports", "/ports"), ("Usage", "/settings/usage"), ("Settings · Workflows", "/settings/flows"), ("Settings", "/settings")] {
         b.press("Control+k")?
         b.fill("palette.search", go.0.clone())?
         b.wait_for("${go.0} is in the palette", "$names.includes(${std.json.encode(go.0)})")?
@@ -301,7 +289,7 @@ priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.see("Ocean", "#matches")?
     b.press("Escape")?
     b.press("Escape")?
-    // The links, a linked pull request, files and new threads of a project are in the steps before and in the part `going`.
+    // The links, files and new threads of a project are in the steps before and in the part `going`.
     b.proves("t3.keys.palette-actions")
 }
 

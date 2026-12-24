@@ -21,8 +21,6 @@ pub struct Writing {
     pub live: bool = false,
     /// Where the blocks of the text send what a person wants of them, such as `/t/<thread>`. Empty leaves those buttons out.
     pub act: str = "",
-    /// The page of the repository on the web, where `#12` leads to. Empty leaves it alone.
-    pub repo: str = "",
     /// How deep this text is inside of others.
     pub depth: u64 = 0,
 }

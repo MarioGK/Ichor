@@ -115,7 +115,6 @@ pub fn World.delete_thread(mut w: World, id: str, tree: bool) needs { Change } {
         w.drop_pack(copy)
         w.safe_copies.drop(id)
     }
-    w.drop_issue_links(id)
     // What it cost stays in the sums of its bot and project until the next start.
     w.threads.drop(id)
     w.tidy_group(t.stand.group)

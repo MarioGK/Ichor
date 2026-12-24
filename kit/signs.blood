@@ -27,11 +27,10 @@ pub fn sign_of(name: str) -> str {
         "Details" | "Details of a thread" => "list/blue"
         "Changes" | "Diffs" => "diff/green"
         "Files" => "files/sky"
-        "Pull requests" | "Source control" => "pull/green"
-        "Issues" => "issue/green"
+        "Source control" => "fork/green"
         "Summary" => "book/sky"
         "Artifacts" => "files/pink"
-        "Guide" | "Review guides" => "map/violet"
+        "Guide" => "map/violet"
         "Terminal" | "Terminals" => "terminal/slate"
         "Actions" => "play/green"
         "Ports" | "Forwarded ports" => "out/sky"
@@ -116,8 +115,7 @@ pub fn sign_of(name: str) -> str {
 /// The sign that fits a sentence such as "No missions yet".
 priv fn sign_in(text: str) -> str {
     let low = std.text.lower(text)
-    let words: [(str, str); 31] = [
-        ("pull request", "Pull requests"), ("issue", "Issues"), ("tracker", "Issues"),
+    let words: [(str, str); 28] = [
         ("action", "Actions"), ("terminal", "Terminal"),
         ("playbook", "Playbooks"), ("mission", "Missions"), ("task", "Missions"), ("needs you", "Questions"), ("review", "Memory reviews"), ("room", "Rooms"),
         ("bot", "Bots"), ("agent", "Bots"), ("routine", "Routines"), ("runs", "Routines"), ("rule", "Events"), ("webhook", "Events"), ("event", "Events"),

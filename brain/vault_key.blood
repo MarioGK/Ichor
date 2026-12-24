@@ -49,7 +49,7 @@ priv fn World.sealed_texts(w: World) -> Vec<(str, str, str)> {
     w.connections.rows.for_each({ id, x => out.push(("connection", id.clone(), x.auth.sealed.clone())) })
     w.push_keys.rows.for_each({ id, x => out.push(("push", id.clone(), x.sealed.clone())) })
     w.forge_logins.rows.for_each({ id, x => out.push(("forge", id.clone(), x.sealed.clone())) })
-    w.tracker_logins.rows.for_each({ id, x => out.push(("tracker", id.clone(), x.sealed.clone())) })
+    w.forge_logins.rows.for_each({ id, x => out.push(("github-renew", id.clone(), x.renew.clone())) })
     w.endpoints.rows.for_each({ id, x => out.push(("endpoint", id.clone(), x.sealed.clone())) })
     for id in w.hosts.rows.keys() { out.push(("opencode", id.clone(), w.pref(.Host(id.clone()), "programs.opencode-sealed"))) }
     w.links.rows.for_each({ id, x => out.push(("link", id.clone(), x.sealed.clone())) })
@@ -66,7 +66,7 @@ priv fn World.reseal(mut w: World, kind: str, id: str, was: str, text: str) need
         "connection" => { let _ = w.connections.edit(id, { mut x => if x.auth.sealed == was { x.auth.sealed = text.clone() } }) }
         "push" => { let _ = w.push_keys.edit(id, { mut x => if x.sealed == was { x.sealed = text.clone() } }) }
         "forge" => { let _ = w.forge_logins.edit(id, { mut x => if x.sealed == was { x.sealed = text.clone() } }) }
-        "tracker" => { let _ = w.tracker_logins.edit(id, { mut x => if x.sealed == was { x.sealed = text.clone() } }) }
+        "github-renew" => { let _ = w.forge_logins.edit(id, { mut x => if x.renew == was { x.renew = text.clone() } }) }
         "endpoint" => { let _ = w.endpoints.edit(id, { mut x => if x.sealed == was { x.sealed = text.clone() } }) }
         "opencode" => {
             let of = Whose.Host(id.clone())

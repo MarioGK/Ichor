@@ -9,7 +9,6 @@ priv const STOP_PATIENCE: u64 = 10_000
 
 /// A person pressed Stop.
 pub fn World.stop_all(mut w: World, thread: str, agents: bool = false) needs { Change } {
-    w.unwatch_all(thread)
     w.stop_team(thread, agents)
     w.stop(thread)
     if w.threads.find(thread) is .Some(t) { if t.turn.is_empty() { return } }

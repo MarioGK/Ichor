@@ -93,7 +93,7 @@ scout/
 - **Tidy-up at night.** After a day with new threads, a run without the tools of Noe merges duplicates, shortens the index, moves details into topics and puts what is over into the archive. It works on a branch and opens a *memory review*.
 - **Memory review.** The page shows each change with the reason and the thread behind it. You accept, edit or reject each file. Undo is a revert commit. The bot continues with its old memory until you decide.
 - **Fork a bot.** A fork is a branch with its own worktree. Give both the same task on the page Compare. Their results, time, tokens and cost stand side by side. The changes of the fork can be taken over there, all at once.
-- **Where it is stored.** Only on beta. A mirror is not built. The first candidate is Cloudflare Artifacts. Its limits are 1 GB per repository, 64 MiB per push and 32 MiB per file. [TanStack Source](https://source.tanstack.com) is the second candidate, for project code with pull requests and webhooks. It has a waiting list.
+- **Where it is stored.** Only on beta. A mirror is not built. The first candidate is Cloudflare Artifacts. Its limits are 1 GB per repository, 64 MiB per push and 32 MiB per file.
 
 Until a mirror exists, a broken disk on beta loses the bots. It has 190 GB free. A server with less than 5 GB free takes no new work and says so on the page of servers. What runs goes on.
 
@@ -107,7 +107,7 @@ Missions become the center of Noe. Today a mission is a checklist. It becomes a 
 
 - what "done" means, as a check that a machine or another agent can make
 - an owner: an agent, another bot, or you
-- its threads, commits, pull requests and files
+- its threads, commits and files
 - its evidence, attempts, time and cost
 
 **States**
@@ -187,7 +187,7 @@ Each release ends with a green journey and a deployment.
 | **R1 Threads** | Projects, threads with all four providers, live Markdown and HTML, queue, steer, stop, fork, worktrees, titles, settle |
 | **R2 Bots** | Bots with repository, soul, memory, skills and agents. They delegate, correct and ask. Beta runs only bots |
 | **R3 Missions** | The map, evidence, second agent, waits, budgets, questions, playbooks |
-| **R4 Daily work** | Tidy-up and memory reviews, bot forks, undo, diffs with comments, pull requests, terminal, browser, files, MCP, routines, push |
+| **R4 Daily work** | Tidy-up and memory reviews, bot forks, undo, diffs with comments, terminal, browser, files, MCP, routines, push |
 | **R5 Reach** | GitHub events, webhooks, Telegram, group rooms, look around, templates, Cloudflare mirror |
 
 ### R0 Ground
@@ -265,4 +265,4 @@ Not planned, listed so that they are not forgotten.
 - **Ask the past.** "Why did we choose this?" answered from threads, commits and memory, with links.
 - **Shared library.** A skill that one bot wrote can be offered to the others, through the same review page.
 - **Rehearsal.** Run a routine once against a copy before it runs for real.
-- **Cost per result.** What a merged change or a closed issue costs, per bot and model.
+- **Cost per result.** What a completed task costs, per bot and model.

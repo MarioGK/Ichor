@@ -152,7 +152,7 @@ priv fn row_open(mut h: http.HtmlBuf, control: str, icon_name: str, later: str =
     } else { elem(mut h, "span", [("class", "server-sign ${server_color(server)}"), ("data-server", server.clone()), ("title", server.clone())], std.text.upper(server[0..server.floor_char_boundary(1)].clone())) }
 }
 
-/// `mcp__noe__github__create_issue` is a tool of `github`, which Noe passes on.
+/// `mcp__noe__github__list_repositories` is a tool of `github`, which Noe passes on.
 pub fn server_of(name: str) -> str {
     let own = own_name(name)
     let rest = if own.starts_with("mcp__") { own[5..own.len()].clone() } else { own }

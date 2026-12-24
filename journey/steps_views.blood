@@ -283,8 +283,8 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
     let proj_url = decoded<str>(b.ask("location.pathname")?)?
     let proj_id = proj_url.replace("/p/", "")
 
-    let res1 = views_status(w, by_cookie(w.cookie), .Post, "/t", "project=$proj_id&text=Please+review+**bold**+and+%60code%60+here.", 200)?
-    let th1 = extract_thread_id(res1.text)
+    let res1 = w.command(by_cookie(w.cookie), "/api/start_thread", "{\"project\":\"$proj_id\",\"branch\":\"copy-alpha\",\"base\":\"main\",\"message\":\"Please review **bold** and `code` here.\"}", "")?
+    let th1 = json_at(res1.text, "id")?
     if !th1.starts_with("th_") { fail Fault.Wrong("missing th1: ${res1.text}") }
     let res2 = views_status(w, by_cookie(w.cookie), .Post, "/t", "project=$proj_id&text=Mention+target+beta+thread", 200)?
     let th2 = extract_thread_id(res2.text)
@@ -325,7 +325,7 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
     if !sel_copy.contains("<strong>bold</strong>") || !sel_copy.contains("**bold**") || !sel_copy.contains("`code`") { fail Fault.Wrong("selection copy did not provide both HTML and Markdown: $sel_copy") }
     b.proves("t3.threads.copy.message")
 
-    // Copy thread link from thread menu and via Ctrl+Shift+C without a PR.
+    // Copy thread link from thread menu and via Ctrl+Shift+C.
     let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
     b.click_for("thread.menu", .Text("Copy link"))?
     b.click_for("thread.copy-link", .Text("Copied."))?
@@ -336,15 +336,8 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
     b.press("Control+Shift+C")?
     b.wait_for("toast link copied", "document.getElementById('toasts').innerText.includes('Link copied.')")?
     let ref_link = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
-    if ref_link != "${w.origin}/t/$th1" { fail Fault.Wrong("Ctrl+Shift+C without PR copied '$ref_link'") }
+    if ref_link != "${w.origin}/t/$th1" { fail Fault.Wrong("Ctrl+Shift+C copied '$ref_link'") }
 
-    // Link PR #42 to th1 and confirm Ctrl+Shift+C copies the PR URL.
-    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/pull?text=https://github.com/acme/demo/pull/42", "", 200)?
-    b.open("${w.origin}/t/$th1")?
-    b.press("Control+Shift+C")?
-    b.wait_for("toast PR copied", "document.getElementById('toasts').innerText.includes('Link of #42 copied.')")?
-    let ref_pr = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
-    if ref_pr != "https://github.com/acme/demo/pull/42" { fail Fault.Wrong("Ctrl+Shift+C with PR copied '$ref_pr'") }
     b.proves("t3.threads.copy.reference")
 
     b.step("Download transcript and mention a thread via paste, @ completion, chip card and unlinked transcript")?
@@ -423,7 +416,7 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
     b.click_for("composer.prompt-link", .Text("Copy with repository and model"))?
     b.click_for("prompt-link.copy-full", .Text("Copied."))?
     let comp_full = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
-    if !comp_full.contains("repo=") || !comp_full.contains("pr=") { fail Fault.Wrong("prompt-link.copy-full gave '$comp_full'") }
+    if !comp_full.contains("repo=") { fail Fault.Wrong("prompt-link.copy-full gave '$comp_full'") }
 
     let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
     b.click_for("composer.more", .Text("Copy prompt link"))?
@@ -451,40 +444,28 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
     b.see("Review before sending")?
     b.proves("t3.threads.prompt-link.open")
 
-    b.step("PR prompt link opens existing thread or checks out a new worktree draft, and Copy other copies id, branch and path")?
-    b.open("${w.origin}/new?pr=acme/demo/42")?
-    b.wait_for("redirected to linked PR thread", "location.pathname === '/t/$th1'")?
-
-    b.open("${w.origin}/new?pr=acme/demo/99&prompt=Inspect+PR+99")?
-    b.see("acme/demo/99")?
-    b.click_for("prompt-link.checkout", .Page("/t/"))?
-    let pr_path = decoded<str>(b.ask("location.pathname")?)?
-    let pr_tid = pr_path.replace("/t/", "")
-    if pr_tid == th1 || !pr_tid.starts_with("th_") { fail Fault.Wrong("PR #99 checkout did not create a new thread: '$pr_path'") }
-    b.see("PR #99")?
-    b.proves("t3.threads.prompt-link.pull-request")
-
-    // On this checked-out PR thread (which has branch pr-99 and a worktree path), test Copy -> Id, Branch, Path, Link!
+    b.step("Copy the ID, branch, path and link of a project thread")?
+    b.open("${w.origin}/t/$th1")?
     let _ = b.ask("document.getElementById('toasts').replaceChildren(); document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
     b.wait_for("context menu id", "!!document.querySelector('[data-c=\"thread.copy\"]')")?
     b.click_for("thread.copy", .Text("Branch"))?
     b.click_for("copy.id", .Text("Copied."))?
     let copied_id = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
-    if copied_id != pr_tid { fail Fault.Wrong("copy.id copied '$copied_id' instead of '$pr_tid'") }
+    if copied_id != th1 { fail Fault.Wrong("copy.id copied '$copied_id' instead of '$th1'") }
 
     let _ = b.ask("document.getElementById('toasts').replaceChildren(); document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
     b.wait_for("context menu branch", "!!document.querySelector('[data-c=\"thread.copy\"]')")?
     b.click_for("thread.copy", .Text("Branch"))?
     b.click_for("copy.branch", .Text("Copied."))?
     let copied_branch = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
-    if copied_branch != "pr-99" { fail Fault.Wrong("copy.branch copied '$copied_branch'") }
+    if copied_branch != "copy-alpha" { fail Fault.Wrong("copy.branch copied '$copied_branch'") }
 
     let _ = b.ask("document.getElementById('toasts').replaceChildren(); document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
     b.wait_for("context menu path", "!!document.querySelector('[data-c=\"thread.copy\"]')")?
     b.click_for("thread.copy", .Text("Path"))?
     b.click_for("copy.path", .Text("Copied."))?
     let copied_path = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
-    if !copied_path.contains(pr_tid) { fail Fault.Wrong("copy.path copied '$copied_path'") }
+    if !copied_path.contains(th1) { fail Fault.Wrong("copy.path copied '$copied_path'") }
 
     let _ = b.ask("document.getElementById('toasts').replaceChildren(); document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
     b.wait_for("context menu link", "!!document.querySelector('[data-c=\"thread.copy\"]')")?
@@ -557,15 +538,14 @@ priv fn views_search_and_new_thread_steps(mut b: Browser, mut w: World) needs { 
     b.step("Search threads from the sidebar with arrows, Enter, and recent search history")?
     b.fill("side.search", "Nebula Archive")?
     b.wait_for("side search results", "document.getElementById('side-search-results').innerText.includes('Nebula Archive Thread')")?
-    // Search by PR number (#42) as well.
-    b.fill("side.search", "#42")?
-    b.wait_for("side search matched PR", "document.getElementById('side-search-results').innerText.includes('Copy Alpha Thread')")?
+    b.fill("side.search", "Copy Alpha")?
+    b.wait_for("side search matched the title", "document.getElementById('side-search-results').innerText.includes('Copy Alpha Thread')")?
     b.press("ArrowDown")?
     b.press("Enter")?
     b.wait_for("opened thread from sidebar search", "document.getElementById('head').innerText.includes('Copy Alpha Thread')")?
-    // Focus empty side.search -> shows recent search "#42", click it, click hit, then clear recent searches.
+    // Focus empty side.search -> shows recent search "Copy Alpha", click it, click hit, then clear recent searches.
     let _ = b.ask("document.querySelector('[data-c=\"side.search\"]').focus()")?
-    b.wait_for("recent search shown", "document.getElementById('side-search-recent').innerText.includes('#42')")?
+    b.wait_for("recent search shown", "document.getElementById('side-search-recent').innerText.includes('Copy Alpha')")?
     b.click_for("side.search-recent", .Text("Copy Alpha Thread"))?
     b.click_for("side.search-hit", .Page("/t/"))?
     let _ = b.ask("const i = document.querySelector('[data-c=\"side.search\"]'); i.value = ''; i.focus(); i.dispatchEvent(new Event('input', { bubbles: true }))")?
@@ -693,7 +673,7 @@ priv fn views_mobile_and_links_steps(mut b: Browser, mut w: World) needs { Drive
     b.step("Arrange threads without dragging using the Arrange threads sheet and Move up/down")?
     b.enter(w)?
     // Create two clean threads to arrange and swipe.
-    let m1_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=Mobile+arrange+one+https://github.com/acme/demo/pull/77", 200)?
+    let m1_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=Mobile+arrange+one", 200)?
     let th_m1 = extract_thread_id(m1_res.text)
     let m2_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "text=Mobile+arrange+two", 200)?
     let th_m2 = extract_thread_id(m2_res.text)
@@ -776,67 +756,6 @@ priv fn views_mobile_and_links_steps(mut b: Browser, mut w: World) needs { Drive
     }
     b.proves("t3.threads.tools.per-thread")
 
-    b.step("Link pull requests and issues via right-click, Linked items panel, hover card and issue page")?
-    b.open("${w.origin}/t/$th_m1")?
-    // Right-click the PR URL inside chat -> Link to thread, then Unlink from thread.
-    let _ = b.ask("document.querySelector('#main a[href*=\"/pull/77\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }))")?
-    b.wait_for("chat PR menu", "!!document.querySelector('[data-c=\"chat-pr.link\"]')")?
-    b.click_for("chat-pr.link", .Text("Linked github.com/acme/demo/77"))?
-    let _ = b.ask("document.querySelector('#main a[href*=\"/pull/77\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }))")?
-    b.wait_for("chat PR unlink menu", "!!document.querySelector('[data-c=\"chat-pr.unlink\"]')")?
-    b.click_for("chat-pr.unlink", .Text("Unlinked github.com/acme/demo/77"))?
-
-    // Open Linked items tab from thread menu, link PR #77, watch/unwatch, and link issue ENG-42.
-    b.click_for("thread.menu", .Text("Linked items"))?
-    b.click_for("thread.linked-items", .Page("panel=linked-items"))?
-    b.look("linked-items")?
-    b.fill("pull.add-input", "https://github.com/acme/demo/pull/77")?
-    b.click_for("pull.add-save", .Text("#77"))?
-    b.click_for("pull.watch", .Text("Watching"))?
-    b.click_for("pull.unwatch", .Gone("Watching"))?
-
-    b.fill("issue.add-key", "ENG-42")?
-    b.fill("issue.add-title", "Fix mobile layout jitter")?
-    b.choose("issue.add-state", "in_progress")?
-    b.fill("issue.add-assignees", "Alice, Bob")?
-    b.click_for("issue.add-save", .Text("ENG-42"))?
-    b.see("Fix mobile layout jitter")?
-    b.see("Alice, Bob")?
-
-    // Check thread hover card API includes both PR #77 and issue ENG-42 with details.
-    let card_res = views_status(w, by_cookie(w.cookie), .Post, "/card/t/$th_m1", "", 200)?
-    if !card_res.text.contains("#77") || !card_res.text.contains("ENG-42") || !card_res.text.contains("Alice, Bob") {
-        fail Fault.Wrong("hover card missing PR or issue details: ${card_res.text}")
-    }
-    // Open issue page /issues/ENG-42 -> lists linked thread Arrange One -> click back.
-    b.click_for("issue.open", .Page("/issues/ENG-42"))?
-    b.see("Fix mobile layout jitter")?
-    b.see("Alice, Bob")?
-    b.click_for("issue.open-thread", .Page("/t/$th_m1"))?
-    // Unlink PR #77 and issue ENG-42 from the panel.
-    b.open("${w.origin}/t/$th_m1?panel=linked-items")?
-    b.click_for("pull.unlink", .Text("Unlinked"))?
-    b.click_for("issue.unlink", .Text("Unlinked issue ENG-42"))?
-    b.proves("t3.threads.link.pull-request")
-    b.proves("t3.threads.link.issues")
-
-    b.step("Agent links and watches pull requests and links issues using its tools")?
-    let model = views_model(w)
-    if !model.is_empty() {
-        open_settings(mut b, "servers", "/settings/servers")?
-        b.pick("fleet.pause", "Resume", .Text("Pause"))?
-        b.pick("fleet.pause", "Resume", .Gone("Resume"))?
-        let saved_patience = b.patience_ms
-        b.patience_ms = 60_000
-        let pr_res = views_status(w, by_cookie(w.cookie), .Post, "/t", "model=${brain.url_encode(model)}&text=Call+link_pull_request+with+pulls+%5B%22https%3A%2F%2Fgithub.com%2Facme%2Fdemo%2Fpull%2F88%22%5D+and+review+true%2C+then+call+watch_pull_request+for+that+pull+request%2C+then+call+link_issue+with+key+%22ENG-99%22+and+title+%22Review+PR+88%22%2C+then+reply+DONE_LINKING.", 200)?
-        let th_pr = extract_thread_id(pr_res.text)
-        b.open("${w.origin}/t/$th_pr?panel=linked-items")?
-        b.wait_for("agent linked PR #88 and issue ENG-99", "document.getElementById('panel').innerText.includes('#88') && document.getElementById('panel').innerText.includes('ENG-99')")?
-        b.see("Review", "#panel")?
-        b.see("Watching", "#panel")?
-        b.proves("t3.threads.link.pull-request-tools")
-        b.patience_ms = saved_patience
-    }
 }
 
 priv fn views_post_json_auth(w: World, cookie: str, path: str, body: str) -> Answered needs { Drive } fails { Fault } {

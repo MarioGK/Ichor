@@ -69,9 +69,9 @@ priv fn World.clone_for_model(mut w: World, by: Caller, a: ProjectClone) -> wire
     let address = if text.contains(":") || text.starts_with("/") { text.clone() } else { w.forge_short_url(workspace, a.host, text) ?? return wire.Called { text: "Choose an offered host and a full repository name.", failed: true } }
     let .Some(f) = w.clone_from(workspace, address) else { return wire.Called { text: "This is no repository.", failed: true } }
     if !f.host.is_empty() && w.forge_off(workspace, f.host) { return wire.Called { text: "This host is disabled.", failed: true } }
-    let (url, other) = clone_order(f, a.protocol, text, w.forge_ssh_first(workspace, f.host))
+    let (url, other) = clone_order(f, a.protocol, text)
     let call = w.open_call(by)
-    w.look(host, .Packs, .Agent(.Projects(.ToolClone { id: call.clone(), url, other, to: a.destination.trim() })), "tool-clone:$call")
+    w.look(host, .Packs, .Agent(.Projects(.ToolClone { id: call.clone(), url, other, to: a.destination.trim() })), "tool-clone:$call", w.git_login(workspace, f.https))
     if w.seen.get_view("tool-clone:$call") is .Some(x) { let why = x.error.clone(); let _ = w.connecting.open.remove(call); return wire.Called { text: why, failed: true } }
     wire.Called { text: "", wait: call }
 }
@@ -80,8 +80,8 @@ pub fn World.tool_cloned(mut w: World, part: str, answer: Answer) needs { Change
     let _ = w.seen.remove(part)
     let call = split_part(part).1
     let .Some(turn) = w.connecting.open.get_cloned(call) else { return }
-    if answer.error.is_empty() { w.finish_pull_call(call, turn, true, "Cloned into ${answer.text}.") }
-    else { w.finish_pull_call(call, turn, false, w.mask(answer.error)) }
+    if answer.error.is_empty() { w.finish_worker_call(call, turn, true, "Cloned into ${answer.text}.") }
+    else { w.finish_worker_call(call, turn, false, w.mask(answer.error)) }
 }
 
 pub fn project_tools() -> Vec<str> { [ProjectList.entry(), ProjectRead.entry(), ProjectCreate.entry(), ProjectClone.entry(), ProjectUpdate.entry(), ProjectDelete.entry()] }
@@ -370,33 +370,33 @@ pub fn World.project_called(mut w: World, part: str, answer: Answer) needs { Cha
     let by = Caller { thread: t.clone(), turn: c.turn.clone() }
     let entry = if c.original.is_empty() { ProjectCreate.entry() } else { ProjectUpdate.entry() }
     if t.turn != c.turn || t.workspace != c.workspace || w.allowed_tools(by, [entry]).is_empty() {
-        w.finish_pull_call(c.call, c.turn, false, "The turn no longer has access to change projects.")
+        w.finish_worker_call(c.call, c.turn, false, "The turn no longer has access to change projects.")
         return
     }
     let made = std.json.decode<wire.Made>(answer.text) ?? wire.Made {}
     let b = if made.folder.path.is_empty() { std.json.decode<wire.Browsed>(answer.text) ?? wire.Browsed {} } else { made.folder.clone() }
-    if !answer.error.is_empty() || b.path.is_empty() { w.finish_pull_call(c.call, c.turn, false, if answer.error.is_empty() { "The server did not answer." } else { answer.error.clone() }); return }
+    if !answer.error.is_empty() || b.path.is_empty() { w.finish_worker_call(c.call, c.turn, false, if answer.error.is_empty() { "The server did not answer." } else { answer.error.clone() }); return }
     if !c.original.is_empty() {
         if !(w.projects.find(c.update.project) is .Some(p) && p.host == c.host && p.folder == c.original && p.workspace == c.workspace) {
-            w.finish_pull_call(c.call, c.turn, false, "The project changed while checking the folder. Read it again.")
+            w.finish_worker_call(c.call, c.turn, false, "The project changed while checking the folder. Read it again.")
             return
         }
         match w.update_for_model(by, c.update, c.tracking, b) {
-            .Ok(text) => w.finish_pull_call(c.call, c.turn, true, text)
-            .Err(why) => w.finish_pull_call(c.call, c.turn, false, why)
+            .Ok(text) => w.finish_worker_call(c.call, c.turn, true, text)
+            .Err(why) => w.finish_worker_call(c.call, c.turn, false, why)
         }
         return
     }
-    let more = match tracked_folders(b.path, c.create.tracked) { .Ok(list) => list.clone(), .Err(why) => { w.finish_pull_call(c.call, c.turn, false, why); return } }
+    let more = match tracked_folders(b.path, c.create.tracked) { .Ok(list) => list.clone(), .Err(why) => { w.finish_worker_call(c.call, c.turn, false, why); return } }
     if w.projects.rows.values().any({ p => p.workspace == c.workspace && p.host == c.host && p.folder == b.path }) {
-        w.finish_pull_call(c.call, c.turn, false, "This folder is already registered. Use project_list with archived enabled.")
+        w.finish_worker_call(c.call, c.turn, false, "This folder is already registered. Use project_list with archived enabled.")
         return
     }
     match w.add_folder(c.workspace, c.host, b, c.name, more) {
         .Ok(id) => {
             w.initial_project_choices(id, c.create)
-            w.finish_pull_call(c.call, c.turn, true, "Created ${c.name} ($id) in ${b.path} on ${w.server_name(c.host)}.${if made.wrong.is_empty() { "" } else { " Its first commit was not made: ${made.wrong}" }}")
+            w.finish_worker_call(c.call, c.turn, true, "Created ${c.name} ($id) in ${b.path} on ${w.server_name(c.host)}.${if made.wrong.is_empty() { "" } else { " Its first commit was not made: ${made.wrong}" }}")
         }
-        .Err(why) => w.finish_pull_call(c.call, c.turn, false, why)
+        .Err(why) => w.finish_worker_call(c.call, c.turn, false, why)
     }
 }

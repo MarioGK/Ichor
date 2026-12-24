@@ -607,7 +607,6 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /put/*/*", "files.write", "Uploaded a file")
         rule("POST /attach/*", "threads.write")
         rule("POST /t", "threads.write", "Started a thread")
-        rule("POST /new/checkout", "threads.write", "Started a thread from link")
         rule("POST /share-into/go", "threads.write", "Shared into a thread")
         rule("POST /api/threads", "threads.write", "Started a thread via API")
         rule("POST /api/threads/*/tools", "threads.write", "Changed tools via API")
@@ -822,7 +821,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /menu/t/*/snooze|group|copy", "threads.read")
         rule("POST /menu/g/*/snooze", "threads.read")
         rule("POST /menu/h/*/thread/*", "threads.read")
-        rule("POST /menu/prs|msg/*/*", "threads.read")
+        rule("POST /menu/msg/*/*", "threads.read")
         rule("POST /menu/side/order|projects|servers", "threads.read")
         rule("POST /card/t/*", "threads.read")
         rule("POST /side/project/*/move|pin", "threads.write")
@@ -882,16 +881,11 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /share/send|cancel", "threads.write")
         rule("POST /phone/refresh", OWN)
 
-        // Git hosts.
-        rule("POST /settings/source/token", "accounts.manage", "Signed in to a forge")
-        rule("POST /settings/source/remove/*", "accounts.manage", "Signed out of a forge")
-        rule("POST /settings/source/install/*/*", EVERYTHING, "Installed a forge program")
-        rule("POST /settings/source/browser/*/*", EVERYTHING, "Started a forge sign-in on a server")
-        rule("POST /settings/source/git/*/*/*/*", EVERYTHING, "Configured Git for a forge on a server")
-        rule("POST /settings/source/choose|device|look|scan", "accounts.manage", "Changed the sign-ins to forges")
+        rule("POST /settings/source/token", "accounts.manage", "Signed in to GitHub")
+        rule("POST /settings/source/remove/*", "accounts.manage", "Signed out of GitHub")
+        rule("POST /settings/source/choose|device", "accounts.manage", "Changed the GitHub settings")
         rule("POST /settings/source/device/cancel", "accounts.manage", "Cancelled a forge sign-in")
-        rule("POST /settings/source/offer|switch/*", "accounts.manage", "Changed the sign-ins to forges")
-        rule("POST /settings/source/take/*/*/*/*", "accounts.manage", "Changed the sign-ins to forges")
+        rule("POST /settings/source/switch/*", "accounts.manage", "Changed the GitHub settings")
         rule("POST /connection/look", OWN)
         rule("POST /api/fleet/spend", "settings.write", "Sent charges of another program")
         // New lines go above this one.
@@ -1002,7 +996,7 @@ priv fn topic_right(kind: str) -> str {
         "linked" | "overview" | "sidelist" | "details" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" | "bases" => "threads.read"
         "forge-said" => OWN
         "forges" => "diagnostics.read"
-        "quest" | "board" | "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "linked-items" | "welcome" | "import" => "threads.read"
+        "quest" | "board" | "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "welcome" | "import" => "threads.read"
         "widget" | "widgets" => "threads.read"
         "bot" | "bot-skills" | "bot-rules" | "bot-agents" | "bot-note" | "bot-face" | "bot-trials" => "threads.read"
         _ => DENIED

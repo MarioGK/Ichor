@@ -514,10 +514,10 @@ pub fn World.check_recovery(w: World, name: str, marker: str, value: str) needs 
 pub fn World.write_threads(w: World, threads: Vec<brain.Thread>) needs { Drive } fails { Fault } { w.write_talk(threads, [])? }
 
 /// The same with what was said in them.
-pub fn World.write_talk(w: World, threads: Vec<brain.Thread>, items: Vec<brain.Item>) needs { Drive } fails { Fault } { w.write_more(threads, items, [], [])? }
+pub fn World.write_talk(w: World, threads: Vec<brain.Thread>, items: Vec<brain.Item>) needs { Drive } fails { Fault } { w.write_more(threads, items, [])? }
 
-/// The same with the pull requests of threads, and where a person was.
-pub fn World.write_more(w: World, threads: Vec<brain.Thread>, items: Vec<brain.Item>, pulls: Vec<brain.PullLink>, visits: Vec<brain.Visits>, turns: Vec<brain.Turn> = []) needs { Drive } fails { Fault } {
+/// The same with where a person was.
+pub fn World.write_more(w: World, threads: Vec<brain.Thread>, items: Vec<brain.Item>, visits: Vec<brain.Visits>, turns: Vec<brain.Turn> = []) needs { Drive } fails { Fault } {
     let key = w.key()?
     provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
         provide { http.ClientFetch(LOCAL) } {
@@ -529,8 +529,6 @@ pub fn World.write_more(w: World, threads: Vec<brain.Thread>, items: Vec<brain.I
                     for i in items { said.put(i.clone()) }
                     let ran: store.Table<brain.Turn> = store.Table.new()
                     for t in turns { ran.put(t.clone()) }
-                    let links: store.Table<brain.PullLink> = store.Table.new()
-                    for l in pulls { links.put(l.clone()) }
                     let places: store.Table<brain.Visits> = store.Table.new()
                     for v in visits { places.put(v.clone()) }
                     while store.Db.send()? > 0 {}
@@ -937,6 +935,10 @@ priv fn World.start_agent(w: World, role: str, token: str) -> Program needs { Dr
             if provider == .Claude || provider == .Codex || provider == .Antigravity { keys.push("${provider.name()}/$model") }
         }
         env.push("NOE_ALLOWED_MODELS=${std.text.join(keys, ",")}")
+    }
+    // Keep publishing tests away from the OS account's SSH keys even with a disposable HOME.
+    if !env.any({ e => e.starts_with("GIT_SSH_COMMAND=") }) {
+        env.push("GIT_SSH_COMMAND=ssh -F /dev/null -o IdentityAgent=none -o IdentityFile=none -o BatchMode=yes -o UserKnownHostsFile=${w.folder}/$role/known_hosts -o StrictHostKeyChecking=accept-new")
     }
     // The home folder of an agent is empty here, so it would download its own.
     if chromium() is .Some(program) { env.push("NOE_BROWSER_PROGRAM=$program") }

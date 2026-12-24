@@ -51,14 +51,8 @@ pub struct World {
     pub links: store.Table<Link>,
     pub chips: store.Table<Chip>,
     pub forge_logins: store.Table<ForgeLogin>,
-    pub pull_desks: store.Table<PullDesk>,
-    pub pull_guides: store.Table<PullGuide>,
-    pub pull_links: store.Table<PullLink>,
-    pub tracker_logins: store.Table<TrackerLogin>,
-    pub issue_links: store.Table<IssueLink>,
     /// What forges said a moment ago, and what is asked of them. See `forge_work.blood`.
     pub forging: ForgeState = ForgeState {},
-    pub issuing: IssueState = IssueState {},
     /// Roles, and who changed what. See `access.blood` and `audit.blood`.
     pub members: store.Table<Member>,
     pub audit: store.Table<AuditEntry>,
@@ -299,10 +293,7 @@ pub fn collections() -> Vec<str> {
         "visits",
         "noe_links",
         "chips",
-        "forge_logins", "pull_desks", "pull_guides",
-        "pull_links",
-        "tracker_logins",
-        "issue_links",
+        "forge_logins",
         "members", "audit",
         "moves", "safe_copies",
         "thread_groups",
@@ -344,10 +335,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         visits: store.Table.load()?,
         links: store.Table.load()?,
         chips: store.Table.load()?,
-        forge_logins: store.Table.load()?, pull_desks: store.Table.load()?, pull_guides: store.Table.load()?,
-        pull_links: store.Table.load()?,
-        tracker_logins: store.Table.load()?,
-        issue_links: store.Table.load()?,
+        forge_logins: store.Table.load()?,
         members: store.Table.load()?, audit: store.Table.load()?,
         moves: store.Table.load()?, safe_copies: store.Table.load()?,
         thread_groups: store.Table.load()?,
@@ -530,7 +518,7 @@ pub fn World.setting(w: World) -> Settings { w.settings.rows.get_cloned("noe") ?
 /// Asks the agent of a server to look at or change a folder. The answer lands in `w.seen` under `part`, the part is
 /// drawn again, and `World.on_answer` runs. A page cannot send orders while it is drawn, so it does this:
 /// `data-init="@post('/look/...')"`.
-pub fn World.look(mut w: World, host: str, move place: wire.Place, move what: wire.Question, part: str) needs { std.sys.Clock, std.sys.Random } {
+pub fn World.look(mut w: World, host: str, move place: wire.Place, move what: wire.Question, part: str, login: Vec<wire.Pair> = []) needs { std.sys.Clock, std.sys.Random } {
     if host.is_empty() || !w.online(host) || !(w.host_ready(host) || what is .Park) {
         let why = w.why_away(host, "The server with these files is not connected.")
         w.seen.insert(part.clone(), Answer { error: why, at: now() })
@@ -544,6 +532,7 @@ pub fn World.look(mut w: World, host: str, move place: wire.Place, move what: wi
     }
     // Nothing from the vault may get into the repository of a bot, whoever asks for the commit.
     let asked: wire.Question = if place is .Bot { .. } && what is .Commit { message, .. } { .Commit { message: message.clone(), without: w.vault_pairs() } } else { move what }
-    let order = w.order(host, .Ask { place, what: asked })
+    let git = if login.is_empty() { w.git_for_place(place) } else { login.clone() }
+    let order = w.order(host, .Ask { place, what: asked, git })
     w.looks.insert(order, Look { part: part.clone(), host: host.clone() })
 }

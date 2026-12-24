@@ -23,7 +23,6 @@ priv struct Drawing {
     key: str,
     /// Where the page of the text takes what its blocks ask for, such as `/t/<thread>`.
     act: str = "",
-    repo: str = "",
     depth: u64 = 0,
     /// The block of code at the end is still being written.
     open_fence: bool = false,
@@ -42,7 +41,7 @@ priv fn render(mut h: http.HtmlBuf, text: str, ways: Writing) {
     let (shown, open_fence) = if ways.live { settle(text) } else { (text.clone(), false) }
     let l = lift(if ways.links.page.is_empty() { shown } else { with_dots(shown) }, ways)
     let out = md.to_html_with(l.text, md.Options.gfm())
-    let d = Drawing { links: ways.links.clone(), pieces: l.pieces.clone(), key: l.key.clone(), act: ways.act.clone(), repo: ways.repo.clone(), depth: ways.depth, open_fence, heads: heading_names(out), out: move out }
+    let d = Drawing { links: ways.links.clone(), pieces: l.pieces.clone(), key: l.key.clone(), act: ways.act.clone(), depth: ways.depth, open_fence, heads: heading_names(out), out: move out }
     let at: u64 = 0
     while at < d.out.len() {
         let lt = find(d.out, "<", at)
@@ -56,41 +55,16 @@ priv fn render(mut h: http.HtmlBuf, text: str, ways: Writing) {
 /// Text between tags, which `md` has escaped, with the finished pieces in the places of their marks.
 priv fn put_text(mut h: http.HtmlBuf, d: Drawing, text: str) {
     if !text.contains(MARK_FROM) {
-        if d.in_link { h.raw(text) } else { text_with_links(mut h, d, text) }
+        if d.in_link { h.raw(text) } else { text_with_files(mut h, d.links, text) }
         return
     }
     let parts = text.split(MARK_FROM)
-    if d.in_link { h.raw(parts[0]) } else { text_with_links(mut h, d, parts[0]) }
+    if d.in_link { h.raw(parts[0]) } else { text_with_files(mut h, d.links, parts[0]) }
     for i in 1..parts.len() {
         let end = find(parts[i], MARK_TO, 0)
         if piece_of(d, parts[i]) is .Some(p) { h.raw(p.html) }
         if end + MARK_TO.len() < parts[i].len() { h.raw(parts[i][end + MARK_TO.len()..parts[i].len()].clone()) }
     }
-}
-
-/// Words with paths and with numbers of pull requests and issues, such as `#12`.
-priv fn text_with_links(mut h: http.HtmlBuf, d: Drawing, text: str) {
-    if d.repo.is_empty() || !text.contains("#") {
-        text_with_files(mut h, d.links, text)
-        return
-    }
-    let from: u64 = 0
-    let at = find(text, "#", 0)
-    while at < text.len() {
-        let end = at + 1
-        while end < text.len() && text.byte(end) >= '0' && text.byte(end) <= '9' { end += 1 }
-        // `&#39;` is an escape, and `a#1` a place in a file.
-        let free = at == 0 || is_gap(text.byte(at - 1))
-        let over = end == text.len() || !(is_tex_letter(text.byte(end)) || text.byte(end) == '-' || text.byte(end) == '_')
-        if free && over && end > at + 1 && end - at < 9 {
-            text_with_files(mut h, d.links, text[from..at].clone())
-            open(mut h, "a", [("href", "${d.repo}/issues/${text[at + 1..end]}"), ("target", "_blank"), ("rel", "noopener noreferrer")])
-            h.raw("${text[at..end]}</a>")
-            from = end
-        }
-        at = find(text, "#", end)
-    }
-    text_with_files(mut h, d.links, text[from..text.len()].clone())
 }
 
 /// The piece whose number `text` begins with.

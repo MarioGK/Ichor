@@ -165,7 +165,6 @@ pub fn World.status_of(w: World, t: Thread) -> Status needs { std.sys.Clock } {
     if t.stand.fresh { return Status { tone: .Good, word: "Woke from snooze", since: t.stand.woke } }
     if w.has_guest_request(t.id) { return Status { tone: .Ask, word: "Request", since } }
     if t.unread { return Status { tone: .Good, word: "New answer", since } }
-    if w.pull_works(t.id) { return Status { tone: .Busy, word: "Watching checks", since } }
     if w.waits_for_event(t.id) { return Status { tone: .Wait, word: "Waiting for an event", since } }
     if w.has_agents_at_work(t) { return Status { tone: .Wait, word: "Waiting for its agents", since } }
     Status { tone: .Idle, word: "Idle", since }
@@ -208,7 +207,7 @@ pub fn World.side_lists(w: World, v: SideView) -> SideLists needs { std.sys.Cloc
             else if groups && w.thread_groups.has(t.stand.group) { l.active.push((id.clone(), place)) }
             // Bots and rooms have places of their own.
             else if t.bot.is_empty() && t.agent.is_empty() && !w.is_room(id) {
-                let busy = v.working && t.state != .Asking && (match w.turns.find(t.turn) { .Some(x) => x.queued + SIDE_GRACE_MS <= at, .None => w.waits_for_event(id) || w.pull_works(id) })
+                let busy = v.working && t.state != .Asking && (match w.turns.find(t.turn) { .Some(x) => x.queued + SIDE_GRACE_MS <= at, .None => w.waits_for_event(id) })
                 if busy { l.working.push((id.clone(), place)) } else { l.active.push((id.clone(), place)) }
             }
         }

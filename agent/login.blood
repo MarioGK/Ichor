@@ -12,10 +12,9 @@ priv const HEARD: u64 = 200_000
 /// How to start a sign-in: the command first, then its arguments.
 struct Launch { words: Vec<str>, env: Vec<wire.Pair> = [] }
 
-pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str, config: str, shadow: str, binary: str)
+pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, config: str, shadow: str, binary: str)
     needs { Report, Outbox, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, pty.PtySys, std.os.Libc } fails { Refused } {
     crew.terminals.start(id, me)
-    let forge = provider.name().starts_with("forge-")
     let start = Launch { words: [] }
     match provider {
         .Claude => { start.words = ["claude", "auth", "login"] }
@@ -23,8 +22,7 @@ pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str
         .Antigravity => { start.words = ["agy"] }
         .OpenCode => { start.words = ["opencode", "--standalone", "auth", "login"] }
         .Other { .. } => {
-            if !forge { fail Refused { text: provider.gone() } }
-            start = forge_login_launch(provider.name()[6..], way)?
+            fail Refused { text: provider.gone() }
         }
     }
     let base = crew.setup.env.clone()
@@ -90,12 +88,12 @@ pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str
                 std.sys.Clock.sleep(ms(300))
                 type_in(mut p, "\r")
             }
-            let found = (login_link(provider, text), if forge { forge_device_code(text) } else if provider == .Codex { device_code(text) } else { "" })
+            let found = (login_link(provider, text), if provider == .Codex { device_code(text) } else { "" })
             if found != shown && !found.0.is_empty() {
                 shown = (found.0.clone(), found.1.clone())
                 Report.show(.Login { terminal: id.clone(), url: found.0, code: found.1 })
             }
-            if !forge { Report.show(.Screen { terminal: id.clone(), html: picture(screen) }) }
+            Report.show(.Screen { terminal: id.clone(), html: picture(screen) })
         }
         // Antigravity goes on to its own prompt after the sign-in.
         if provider == .Antigravity && now > looked + 1_000_000_000 {
@@ -115,7 +113,6 @@ pub fn run_login(crew: Crew, me: u64, id: str, provider: wire.Provider, way: str
         if checked.status is .Code(0) { Report.show(.Login { terminal: id.clone(), url: "", ready: true }) }
         return
     }
-    if forge { return }
     if provider == .Antigravity {
         if std.sys.Fs.exists(antigravity_path()) ?? false { let _ = try std.sys.Fs.remove("${antigravity_path()}.before") }
         else { let _ = try std.sys.Fs.rename("${antigravity_path()}.before", antigravity_path()) }

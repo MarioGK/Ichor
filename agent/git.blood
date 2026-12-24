@@ -1,6 +1,27 @@
 /// Runs the `git` program. Arguments never pass through a shell.
 namespace agent
 
+pub fn git_setup(setup: Setup, git: Vec<wire.Pair>) -> Setup {
+    Setup { git_logins: git.clone(), ..setup.clone() }
+}
+
+/// Git matches the URL before invoking the helper. Reset inherited helpers for that URL so
+/// the credential cannot be saved by a worker's credential store. No token in arguments or files.
+pub fn git_environment(env: Vec<str>, git: Vec<wire.Pair>) -> Vec<str> {
+    if git.is_empty() { return env.clone() }
+    let out = with_env(env, "GIT_CONFIG_COUNT", "${git.len() * 2}")
+    for i in 0..git.len() {
+        let key = "credential.${git[i].name}.helper"
+        let n = i * 2
+        out.push("GIT_CONFIG_KEY_$n=$key")
+        out.push("GIT_CONFIG_VALUE_$n=")
+        out.push("GIT_CONFIG_KEY_${n + 1}=$key")
+        out.push("GIT_CONFIG_VALUE_${n + 1}=!f() { if test \"$$1\" = get; then printf 'username=x-access-token\\npassword=%s\\n' \"$$NOE_GIT_PASSWORD_$i\"; fi; }; f")
+        out.push("NOE_GIT_PASSWORD_$i=${git[i].value}")
+    }
+    out
+}
+
 /// Runs Git in a folder and returns what it wrote, or fails with what it complained about.
 pub fn git(setup: Setup, folder: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Refused } {
     let out = git_raw(setup, folder, args, "")?
@@ -36,7 +57,7 @@ pub fn git_env(setup: Setup, index: str) -> Vec<str> {
     if !index.is_empty() { env.push("GIT_INDEX_FILE=$index") }
     // The hook in the repository of a bot lets only Noe commit.
     env.push("NOE_GIT=1")
-    env
+    git_environment(env, setup.git_logins)
 }
 
 /// The parts of an answer in which Git ends each name with a zero byte.

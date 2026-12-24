@@ -475,7 +475,7 @@ priv fn World.write_title(mut w: World, t: Thread, talk: str, before: str, part:
     w.write_text(TextJob { workspace: t.workspace.clone(), project: t.project.clone(), host: t.host.clone(), prefer: .Some(t.provider.clone()), usual: t.model.clone(), prompt, part: part.clone() })
 }
 
-/// What was said in a thread, for a title or a pull request, and how many turns answered. A long conversation keeps its
+/// What was said in a thread, for a title, and how many turns answered. A long conversation keeps its
 /// beginning and its end.
 pub fn World.talk_of(w: World, thread: str) -> (str, u64) {
     let turns: Set<str> = Set.new()
@@ -535,5 +535,4 @@ pub fn World.watch_threads(mut w: World) needs { Change } {
         if days > 0 && quiet_since(t) + days * 86_400_000 < at && w.may_settle(t) { quiet.push(id.clone()) }
     })
     for id in quiet { let _ = w.take_step(id, .Settle) }
-    w.settle_pulls()
 }

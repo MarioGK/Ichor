@@ -33,7 +33,7 @@ pub enum Do {
     /// The addresses of Noe that the service of the agent uses, the best one first.
     Routes { urls: Vec<str> },
     /// Look at or change the folder of a thread. The answer is an `Event.Answer`.
-    Ask { place: Place, what: Question },
+    Ask { place: Place, what: Question, git: Vec<Pair> = [] },
     /// Open, write to, resize or close a terminal.
     Terminal { id: str, place: Place, what: Key },
     /// A terminal of a thread. See `shell.blood`.
@@ -65,8 +65,8 @@ pub enum Place {
     Bot { bot: str, branch: str },
     /// An empty folder.
     Scratch { thread: str },
-    /// No folder: the sign-in of a provider, only for `Do.Terminal`. `way` is the kind of sign-in at a forge.
-    Login { provider: Provider, account: str = "", way: str = "", home: str = "", shadow: str = "", binary: str = "" },
+    /// No folder: the sign-in of a provider, only for `Do.Terminal`.
+    Login { provider: Provider, account: str = "", home: str = "", shadow: str = "", binary: str = "" },
     /// What people attached to a thread, beside its folder and outside of Git.
     Beside { thread: str },
     /// Folders that were packed for a download. They go away after an hour.
@@ -78,6 +78,7 @@ pub enum Place {
 @derive(std.Json)
 pub struct Turn {
     pub quest: QuestWork = QuestWork {},
+    pub git: Vec<Pair> = [],
     pub local_documents: bool = false,
     pub id: str,
     pub thread: str,
@@ -182,14 +183,9 @@ pub enum AgentTask {
     ReadHistory { thread: str, offset: u64 },
     Service { action: str, version: str = "", mirror: str = "" },
     Theme { thread: str, port: u64, fingerprint: str },
-    Background { plan: ActivityPlan, active: bool, watching: bool, repos: Vec<str> },
+    Background { plan: ActivityPlan, active: bool, repos: Vec<str> },
     /// One decision of a workflow, with a single-use token for its calls.
     Workflow { token: str, data: str },
-    Forges,
-    ForgeInstall { program: str },
-    ForgeGit { program: str, web: str, user: str },
-    PrivatePublish { ask: Publish, url: str },
-    ForgeToken { program: str, web: str, user: str = "" },
     /// The models that an address like OpenAI names. The answer is `Vec<str>`.
     EndpointModels { endpoint: Endpoint },
     ScanSessions { root: str = "" },
@@ -291,8 +287,6 @@ pub enum Question {
     /// Snapshots of the files, and two states of them side by side. See `snapshots.blood`.
     Snapshots { work: SnapshotWork },
     Compare { ask: Compare },
-    /// Commits, pushes and collects what a pull request is made of. The answer is `Published`. See `publish.blood`.
-    Publish { ask: Publish },
 }
 
 pub const AT_WORK: str = "The bot works in this folder."
@@ -479,7 +473,6 @@ pub struct Load {
     /// Percentage of time some task stalled over the last ten seconds. Empty when the OS doesn't report it.
     pub cpu_pressure: str = "", pub memory_pressure: str = "", pub io_pressure: str = "",
 }
-
 
 /// How much of a plan is used up, as the program of the provider says it without calling a model.
 @derive(std.Json, std.Eq)

@@ -7,31 +7,20 @@ pub fn World.forge_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.button(mut h, "forges.add", "Sign in", "plus", .Plain, .Show("forge-add"))
     kit.end(mut h)
     settings_frame(mut h, "Source control")
-    kit.say(mut h, "muted", "Noe reads and writes pull requests with these sign-ins. They belong to this workspace, and no server gets them.")
-    h.safe(w.draw_forge_settings(q.workspace))
-    // Servers that nobody has asked yet.
-    if q.can("accounts.manage") { kit.open(mut h, "span", [("hidden", ""), ("data-init", "@post('/settings/source/look')")]); kit.close(mut h, "span") }
+    kit.say(mut h, "muted", "This workspace uses GitHub to clone and publish projects. Workers use the selected account for Git over HTTPS.")
+    forge_said(mut h)
+    h.safe(w.draw_forges(q.workspace))
     let device = "forge-device:${q.workspace}:${sha256(q.session)}"
     if q.can("accounts.manage") { h.safe(w.draw_hub_device(device, q.workspace)) }
-    w.pull_reading(mut h, q)
-    w.guide_settings(mut h, q.workspace, q.asked("project"))
     kit.end(mut h)
     kit.end(mut h)
-    kit.dialog(mut h, "forge-add", "Sign in to a forge")
+    kit.dialog(mut h, "forge-add", "Sign in to GitHub")
     // The token leaves the page as soon as it is sent.
     kit.open(mut h, "form", [("class", "form"), ("id", "form-forge"), ("data-on:submit__prevent", "@post('/settings/source/token', {contentType: 'form'}); evt.target.querySelector('[name=value]').value = ''")])
-    kit.open(mut h, "label", [("class", "field")])
-    kit.elem(mut h, "span", [("class", "label")], "Forge")
-    let kinds: Vec<(str, str)> = []
-    for k in FORGE_KINDS { kinds.push((forge_traits(k).key, forge_traits(k).name)) }
-    select(mut h, "forge.kind", "kind", "Forge", kinds, "github")
-    kit.close(mut h, "label")
-    forge_form_help(mut h)
-    kit.input(mut h, "forge", kit.Field { name: "address", label: "Address", value: "", hint: "Only for an own server, such as https://git.example.com or https://example.com/git. Empty is the public one." })
+    kit.input(mut h, "forge", kit.Field { name: "address", label: "GitHub Enterprise address", value: "", hint: "Leave empty for github.com." })
     kit.input(mut h, "forge", kit.Field { name: "value", label: "Token", value: "", kind: "secret", required: true, hint: "It is checked at once, kept encrypted and never shown again." })
     kit.form_end(mut h, "forge", "Sign in")
     kit.end(mut h)
-    pull_said(mut h)
     Page { title: "Source control", on: ["forges:${q.workspace}", "forge-said:${person_key(q.user)}", device], main: h.finish() }
 }
 
@@ -43,7 +32,7 @@ pub fn World.draw_forges(w: World, workspace: str) -> http.SafeHtml needs { std.
         let off = w.forge_off(workspace, host)
         kit.card(mut h, "", "")
         kit.div(mut h, "line")
-        kit.chip(mut h, "pull/green")
+        kit.chip(mut h, "fork/green")
         kit.elem(mut h, "h3", [("class", "grow")], host)
         kit.badge(mut h, .Idle, forge_traits(kind).name)
         kit.button(mut h, "forges.switch", if off { "Switch on" } else { "Switch off" }, "", .Plain, .Post("/settings/source/switch/${topic_word(host)}"))
@@ -53,11 +42,12 @@ pub fn World.draw_forges(w: World, workspace: str) -> http.SafeHtml needs { std.
             kit.end(mut h)
             continue
         }
+        if w.forge_rests(workspace, host) is .Some(rest) { kit.say(mut h, "wrong", "${rest.1} Try again in ${rest_words(rest.0 - std.num.min(rest.0, now()))}.") }
         let own = w.forge_logins_in(workspace).filter { l => l.host == host }
         for l in own {
             kit.div(mut h, "line forge-login")
-            kit.dot(mut h, if l.problem.is_empty() { .Good } else { .Bad }, if l.problem.is_empty() { "Signed in" } else { "Does not work" })
-            kit.elem(mut h, "span", [("class", "grow")], "${l.name}${if l.from == "app" { ", with the app" } else if l.from.starts_with("gh:") { ", from gh on ${l.from[3..l.from.len()]}" } else { "" }}")
+            if l.picture.starts_with("https://") { kit.open(mut h, "img", [("src", l.picture.clone()), ("alt", ""), ("width", "24"), ("height", "24"), ("referrerpolicy", "no-referrer")]) }
+            kit.elem(mut h, "span", [("class", "grow")], if l.from == "app" { "${l.name}, with the app" } else { l.name.clone() })
             if !l.problem.is_empty() { kit.elem(mut h, "span", [("class", "wrong small")], l.problem) }
             kit.button(mut h, "forges.remove", "Sign out ${l.name}", "x", .Icon, .Sure { url: "/settings/source/remove/${l.id}", question: "Sign ${l.name} out of $host? Noe forgets the token." })
             kit.end(mut h)
@@ -66,7 +56,7 @@ pub fn World.draw_forges(w: World, workspace: str) -> http.SafeHtml needs { std.
         if own.is_empty() {
             let place = w.forge_place(workspace, host, "")
             let vault = match place { .Ok(p) => !p.token.is_empty(), .Err(_) => false }
-            kit.say(mut h, "muted small", if vault { "Noe uses the token of the vault." } else if forge_traits(kind).open { "Not signed in. Public repositories can be read, but less often." } else { "Not signed in." })
+            kit.say(mut h, "muted small", if vault { "Noe uses the token of the vault." } else { "Sign in for private repositories and publishing." })
         }
         if own.len() > 1 { w.forge_choices(mut h, workspace, host, own) }
         kit.end(mut h)
@@ -102,7 +92,6 @@ priv fn World.forge_choices(w: World, mut h: http.HtmlBuf, workspace: str, host:
 
 pub fn World.forge_act(mut w: World, q: Req) -> Reply needs { Change } {
     let ws = q.workspace.clone()
-    if w.forge_hosts_act(q) is .Some(r) { return r }
     match q.at(2) {
         "device" => w.hub_device_act(q)
         "token" => w.forge_sign_in(q)
@@ -112,11 +101,6 @@ pub fn World.forge_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.set_pref(.Workspace(ws.clone()), "$FORGE_CHOICE$host", if w.forge_off(ws, host) { "" } else { "off" })
             w.touch("forges:$ws")
             .Done
-        }
-        "guides" => w.guide_settings_act(q)
-        "reading" => {
-            w.set_pref(.Person(q.user.clone()), "pulls.links", if q.field("inside") == "on" { "" } else { "out" })
-            .Say("Saved.")
         }
         "remove" => {
             let .Some(l) = w.forge_logins.rows.get_cloned(q.at(3)) else { return .Missing }
@@ -142,28 +126,19 @@ pub fn World.forge_act(mut w: World, q: Req) -> Reply needs { Change } {
 priv fn World.forge_sign_in(mut w: World, q: Req) -> Reply needs { Change } {
     let wrong = value_problem(q)
     if !wrong.is_empty() { return .Wrong { form: "forge", message: wrong } }
-    let .Some(kind) = forge_kind(q.field("kind")) else { return .Wrong { form: "forge", message: "Choose a forge." } }
+    let kind = ForgeKind.GitHub
     let home = forge_traits(kind).home
     let web = match forge_address(if q.field("address").trim().is_empty() { home } else { q.field("address") }) {
         .Ok(x) => x.clone()
         .Err(why) => return .Wrong { form: "forge", message: why.clone() }
     }
-    if forge_traits(kind).only_home && web != "https://$home" { return .Wrong { form: "forge", message: "Choose $home for ${forge_traits(kind).name}." } }
-    // An API token of Atlassian belongs to an email, and both together are the sign-in.
-    let mail = if kind == .Bitbucket { q.field("mail").trim() } else { "" }
-    if !mail.is_empty() {
-        if !mail.contains("@") || mail.contains(":") || mail.contains(" ") { return .Wrong { form: "forge", message: "Write the email of your Atlassian account." } }
-        let both = ForgeLogin { id: "", workspace: q.workspace.clone(), kind, host: forge_host(web), api: forge_api(kind, web), web: web.clone() }
-        let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), form: "forge", work: .SignIn { login: both, token: "$mail:${q.field("value")}", seal: true } })
-        return .Wrong { form: "forge", message: "Asking ${forge_host(web)}…" }
-    }
     let login = ForgeLogin { id: "", workspace: q.workspace.clone(), kind, host: forge_host(web), api: forge_api(kind, web), web: web.clone(), sealed: q.field("sealed") }
-    let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), form: "forge", work: .SignIn { login, token: q.field("value"), seal: false } })
+    let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), form: "forge", work: .SignIn { login, token: q.field("value") } })
     .Wrong { form: "forge", message: "Asking ${forge_host(web)}…" }
 }
 
-/// The place where the page hears what came of something. `web/pulls.js` puts it into the form or shows it.
-pub fn pull_said(mut h: http.HtmlBuf) { h.raw("<div id=\"forge-said\" hidden></div>") }
+/// The result of a sign-in arrives after the form was submitted.
+pub fn forge_said(mut h: http.HtmlBuf) { h.raw("<div id=\"forge-said\" hidden></div>") }
 
 pub fn World.draw_forge_said(w: World, key: str) -> Option<Drawn> {
     let user = w.person_by_key(key)
@@ -173,11 +148,11 @@ pub fn World.draw_forge_said(w: World, key: str) -> Option<Drawn> {
     .Some(Drawn { topic: "forge-said:$key", html: h.finish() })
 }
 
-/// What a person chooses for themselves about links.
-priv fn World.pull_reading(w: World, mut h: http.HtmlBuf, q: Req) {
-    kit.card(mut h, "Links to pull requests", "")
-    kit.open(mut h, "form", [("class", "form"), ("data-on:change", "@post('/settings/source/reading', {contentType: 'form'}); noe.pullLinks(evt.target.checked)")])
-    kit.input(mut h, "pulls-links", kit.Field { name: "inside", label: "Open them in Noe", value: if w.pref(.Person(q.user.clone()), "pulls.links") == "out" { "" } else { "on" }, kind: "switch", hint: "With Ctrl or Cmd a click always opens the page of the forge." })
-    kit.close(mut h, "form")
-    kit.end(mut h)
+pub fn World.draw_forge_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
+    match kind {
+        "forges" => .Some(Drawn { topic: "forges:$id", html: w.draw_forges(id) })
+        "forge-said" => w.draw_forge_said(id)
+        "forge-device" => .Some(Drawn { topic: "forge-device:$id", html: w.draw_hub_device("forge-device:$id", split_part(id).0) })
+        _ => .None
+    }
 }

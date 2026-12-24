@@ -296,18 +296,10 @@
     const project = byId('main')?.dataset.project
     noe.visit(project ? '/p/' + project : '/')
   }
-  // The pull request of the open thread, as `#12` and its address.
-  const pull = () => byId('thread-state')?.dataset.pull?.split(' ') ?? ['']
   functions.copyLink = async () => {
-    const [number, url] = pull()
-    await navigator.clipboard.writeText(number && url ? url : location.origin + location.pathname)
-    noe.say(number && url ? `Link of ${number} copied.` : 'Link copied.')
+    await navigator.clipboard.writeText(location.origin + location.pathname)
+    noe.say('Link copied.')
   }
-  functions.copyPull = async () => {
-    await navigator.clipboard.writeText(pull()[0])
-    noe.say(`${pull()[0]} copied.`)
-  }
-  functions.copyPull.can = () => !!pull()[0]
   // `sidebar` is in `side.js`, with the width of the menu.
   noe.say = words => {
     const note = document.createElement('div')

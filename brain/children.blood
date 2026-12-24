@@ -280,7 +280,7 @@ pub fn World.child_was_read(mut w: World, child: str) needs { Change } {
 pub fn World.child_pending(w: World, child: str) -> bool {
     let .Some(t) = w.threads.find(child) else { return false }
     if !t.turn.is_empty() || !t.queue.is_empty() || t.state == .Running || t.state == .Asking { return true }
-    if w.links_of(child).any({ l => l.watch.on }) || w.watches.rows.values().any({ x => x.thread == child }) { return true }
+    if w.watches.rows.values().any({ x => x.thread == child }) { return true }
     w.children_of(child).any({ c => w.child_pending(c.id) })
 }
 
@@ -292,7 +292,6 @@ pub fn World.cancel_child(mut w: World, child: str) needs { Change } {
         return
     }
     w.stop_team(child)
-    w.unwatch_all(child)
     let waits: Vec<str> = []
     w.watches.rows.for_each({ id, x => if x.thread == child { waits.push(id.clone()) } })
     for id in waits { w.watches.drop(id) }

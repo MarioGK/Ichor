@@ -3,7 +3,7 @@ namespace brain
 
 /// The tabs of the right panel: the word in the address, and the name. A new tab is one line here and one line in
 /// `World.work_panel`.
-pub fn panel_tabs() -> Vec<(str, str)> { [("details", "Details"), ("missions", "Quests"), ("changes", "Changes"), ("prs", "Pull requests"), ("files", "Files"), ("terminal", "Terminal"), ("browser", "Browser"), ("subagents", "Subagents")] }
+pub fn panel_tabs() -> Vec<(str, str)> { [("details", "Details"), ("missions", "Quests"), ("changes", "Changes"), ("files", "Files"), ("terminal", "Terminal"), ("browser", "Browser"), ("subagents", "Subagents")] }
 
 /// What the panel is about: `home`, a `bot`, a `project` or a `thread`.
 pub struct About { pub kind: str, pub id: str = "", pub thread: Option<Thread> = Option.None }
@@ -23,7 +23,7 @@ pub fn World.about(w: World, q: Req) -> Option<About> {
     }
 }
 
-priv fn is_panel_tab(name: str) -> bool { name == "linked" || name == "thread" || name == "linked-items" || panel_tabs().any({ t => t.0 == name }) }
+priv fn is_panel_tab(name: str) -> bool { name == "linked" || panel_tabs().any({ t => t.0 == name }) }
 
 /// The tab to show: the one in the address, or the last one of this browser.
 priv fn panel_tab(q: Req) -> str {
@@ -79,11 +79,6 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
         links.push((t.1.clone(), "?panel=${t.0}"))
         if t.0 == tab { name = t.1.clone() }
     }
-    // The tab "Pull requests" lists the same things and more, so this one is only there while somebody has it open.
-    if tab == "linked-items" {
-        links.push(("Linked items", "?panel=linked-items"))
-        if tab == "linked-items" { name = "Linked items" }
-    }
     kit.div(mut h, "panel-head")
     // `panel.js` adds the open files and keeps the order.
     h.raw("<div id=\"panel-strip\">")
@@ -94,9 +89,7 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
     h.raw("</button>")
     kit.end(mut h)
     kit.div(mut h, "panel-body")
-    if tab == "linked-items" && a.thread is .Some(t) { w.linked_items_panel(mut h, t, mut on) }
-    else if tab == "prs" && a.thread is .Some(t) { w.prs_panel(mut h, t, mut on) }
-    else if tab == "details" && a.thread is .Some(t) { w.details_panel(mut h, t, q, mut on) }
+    if tab == "details" && a.thread is .Some(t) { w.details_panel(mut h, t, q, mut on) }
     else if tab == "missions" { w.missions_panel(mut h, a, q, mut on) }
     else if tab == "subagents" && a.thread is .Some(t) { w.team_panel(mut h, q, t, mut on) }
     else if tab == "linked" { w.linked_panel(mut h, q, mut on) }

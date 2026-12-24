@@ -9,7 +9,7 @@ pub fn settings_pages() -> Vec<(str, str)> {
         ("Other programs", ""), ("Other apps", "/settings/apps"), ("Reports", "/settings/reports"), ("Import", "/settings/import"),
         ("What agents get", ""), ("Tools", "/settings/tools"), ("Skills", "/settings/skills"), ("Secrets", "/settings/secrets"), ("Memory reviews", "/settings/reviews"),
         ("Workflows", "/settings/flows"),
-        ("Source control", "/settings/source"), ("Issues", "/settings/issues"),
+        ("Source control", "/settings/source"),
         ("How work runs", ""), ("Projects", "/settings/projects"), ("Threads", "/settings/threads"), ("Composer", "/settings/composer"), ("Side list", "/settings/list"), ("Archive", "/settings/archive"), ("Worktrees", "/settings/worktrees"), ("Texts", "/settings/texts"), ("Terminal", "/settings/terminal"), ("Actions", "/settings/actions"), ("Files", "/settings/files"), ("Diffs", "/settings/diffs"), ("Routines", "/settings/routines"), ("Events", "/settings/events"),
         ("Maintenance", ""), ("Diagnostics", "/settings/diagnostics"), ("Storage", "/settings/storage"), ("Backups", "/settings/backups"), ("Updates", "/settings/updates"), ("About", "/settings/about"),
     ]

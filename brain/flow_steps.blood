@@ -40,7 +40,6 @@ pub fn World.flow_apply(mut w: World, mut r: FlowRun, call: FlowStep, revision: 
     let limit = if o.ms > 0 { o.ms } else { o.timeout }
     if limit > 0 { s.due = s.started + std.num.min(limit, 31_536_000_000) }
     match s.kind {
-        "issue" | "pull" => w.flow_forge(r.workspace, r.id, mut s)
         "code" | "store" => {
             if !s.error.is_empty() {
                 if s.tries <= 3 {
@@ -146,7 +145,6 @@ pub fn World.flow_watch(mut w: World, mut r: FlowRun, at: u64) needs { Change } 
             if !s.ask.is_empty() { w.asks.drop(s.ask); w.touch_asks("") }
             if s.kind == "agent" { w.stop(s.thread); s.error = "Agent timed out." } else { flow_step_done(mut s, "null"); advanced = true; continue }
         } else { match s.kind {
-            "issue" | "pull" => if s.ended <= at { w.flow_forge(r.workspace, r.id, mut s) }
             "wait" => {
                 let mut_id = ""
                 let oldest = at + 1

@@ -24,7 +24,7 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 | Feature | What it does | From | Noe today | Release |
 |---|---|---|---|---|
 | Waiting with a reason | CI, review, deployment, time, other task | Orca | time, quota, dependencies, checks of GitHub and webhooks | R3 |
-| Comments, files and links on a task | Threads, commits, pull requests with live state | Orca | worker and check threads, evidence links | R3 |
+| Comments, files and links on a task | Threads, commits | Orca | worker and check threads, evidence links | R3 |
 | Snooze, stale, search, bulk | Keeps the list short | Orca | timed waits on individual tasks | R3 |
 | Several questions in one request | Answer all from one card | Orca | separate cards and answers per question | R3 |
 | Workflows with branches and resume | Durable multi-step runs | T3 | parallel dependencies and resume, no conditional branches | R3 |
@@ -43,7 +43,7 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 
 | Feature | What it does | From | Noe today | Release |
 |---|---|---|---|---|
-| Mentions of threads, projects, bots, pull requests | Context as chips | T3 | file paths only | R1 |
+| Mentions of threads, projects, bots | Context as chips | T3 | file paths only | R1 |
 | Suggested next prompt | After a turn | T3 | none | R5 |
 | Quote with a comment, stash with files | Exact feedback | both | local text drafts only | R4 |
 | Prompt links | URL opens a filled composer | T3 | none | Later |
@@ -53,7 +53,7 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 | Feature | What it does | From | Noe today | Release |
 |---|---|---|---|---|
 | Images and videos in replies | Inline, with zoom | T3 | Markdown images, no video or zoom | R1 |
-| Links to files, threads and pull requests | Open inside Noe | T3 | internal thread and file URLs, external PRs | R1 |
+| Links to files, and threads | Open inside Noe | T3 | internal thread and file URLs | R1 |
 | Every tool call, inspectable | Input, output, exit code, time | T3 | inputs and outputs, command success or failure only | R1 |
 | How much activity to show | Preference | T3 | none | R1 |
 | Files changed per turn | Summary with diff | Orca | a list of the files, each opens in the panel | R4 |
@@ -71,16 +71,10 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 | Diff per turn, thread and branch | See exactly what changed | both | working tree and individual edit patches | R4 |
 | Setup scripts and run buttons | Install, dev, test | both | one setup command before first turn, no run buttons | R4 |
 | Settings file in the repository | Shared through Git | both | none | R4 |
-| Create, review and merge pull requests | From Noe, with generated text | both | none | R4 |
-| Watch a pull request | Wakes the agent for CI, reviews and conflicts | both | none | R4 |
-| CI logs, rerun, "fix it" | From the failed job | both | none | R4 |
 | Generated commit messages | One click | both | none | R4 |
 | Amend, discard, conflict view | More Git actions | Orca | commit, push and revert only | R4 |
 | Clean up worktrees | By rule and by hand | both | none | R4 |
-| Issues: read, create, start work | GitHub first | both | none | R5 |
-| Linear and Jira | Same page | both | none | Later |
-| Other forges | GitLab, Forgejo, TanStack Source | both | none | Later |
-| Review guides, stacks, line attribution | Large reviews | both | none | Later |
+| Line attribution | Identify the author of a line | both | none | Later |
 
 ## Terminal, browser, files
 
@@ -95,7 +89,7 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 
 | Feature | What it does | From | Noe today | Release |
 |---|---|---|---|---|
-| Telegram, Slack, Discord, Linear, Google | Ask from where you are | Orca | none | R5 and later |
+| Telegram, Slack, Discord, Google | Ask from where you are | Orca | none | R5 and later |
 | Noe as an MCP server, CLI for scripts | Other agents use Noe | T3 | internal MCP bridge for active turns only | R5 |
 | Who can ask, asker recorded | Needed before outsiders reach a bot | Orca | workspace allowlist and message author only | R5, with connectors |
 

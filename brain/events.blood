@@ -155,7 +155,7 @@ priv fn World.hook_refused(mut w: World, k: Hook, status: u16, why: str) -> (u16
     load.refused += 1
     load.refused_at = now()
     load.why = why.clone()
-    if load.recent.len() >= 20 { let _ = try load.recent.remove(0) }
+    if load.recent.len() >= 20 { load.recent = load.recent.slice(load.recent.len() - 19, load.recent.len()) }
     load.recent.push((load.refused_at, "$status · $why"))
     w.hook_loads.insert(k.id.clone(), load)
     w.touch("events-hooks:${k.workspace}")

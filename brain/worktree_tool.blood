@@ -55,7 +55,7 @@ pub fn World.worktree_answer(mut w: World, part: str, answer: Answer) needs { Ch
         if !ok { w.set_pref(of, "worktree.next", "") }
     }
     let text = if !ok { answer.error.clone() } else if !t.folder.is_empty() { "Shared with ${t.folder}. ${answer.text}" } else if w.pref(of, "start.mode") == "local" { "Shared local checkout: ${answer.text}" } else { "Own worktree: ${answer.text}" }
-    w.finish_pull_call(id, turn, ok, text)
+    w.finish_worker_call(id, turn, ok, text)
 }
 
 /// Leave the old checkout in place through the last snapshot. A stopped turn never resumes itself.

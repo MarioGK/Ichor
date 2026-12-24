@@ -130,6 +130,7 @@ html[data-dragging], html[data-dragging] * { cursor: grabbing !important; user-s
 .row-token.dragged { opacity: .5; }
 .row-sample.side { position: static; display: block; width: var(--side); max-width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 8px; transform: none; }
 .archive-row .link { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archive-row .link, [data-c="host.thread"] { min-height: 24px; line-height: 24px; }
 
 /* The line above the composer of a thread that is put away */
 .stand-line { max-width: 860px; margin: 0 auto 8px; padding: 6px 8px 6px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--muted); font-size: 13px; }

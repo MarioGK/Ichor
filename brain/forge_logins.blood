@@ -1,8 +1,8 @@
 /// Who Noe is at each forge. A workspace has its own sign-ins, as it has its own accounts of models. A token is encrypted
-/// with `age` like a secret of the vault and is readable only in memory. No worker gets one from here.
+/// with `age` like a secret of the vault. Git receives credentials only for the selected host.
 ///
 /// The nearest choice wins: that of the repository, of its owner, of the host. Without one the first sign-in for the host
-/// counts, then the token of the vault, such as `GITHUB_TOKEN` or `GITLAB_TOKEN`. Without any only public things are read.
+/// counts, then the token of the vault. Without any only public repositories can be read.
 namespace brain
 
 @derive(std.Json, store.Doc)
@@ -20,7 +20,7 @@ pub struct ForgeLogin {
     pub picture: str = "",
     /// The token, encrypted.
     pub sealed: str = "",
-    /// `token`, `app`, or `gh` with the server that it was taken from.
+    /// `token` or `app`.
     pub from: str = "token",
     /// For the app of GitHub: what renews the token, encrypted, and when the token ends.
     pub renew: str = "",
@@ -44,14 +44,6 @@ pub fn forge_api(kind: ForgeKind, web: str) -> str {
             else if host.ends_with(".ghe.com") { "https://api.$host" }
             else { "$web/api/v3" }
         }
-        .Forgejo | .Gitea => "$web/api/v1"
-        .GitLab => "$web/api/v4"
-        .Bitbucket => "https://api.bitbucket.org/2.0"
-        // The address may name an organization. The interface begins above it.
-        .Azure => "https://dev.azure.com"
-        .GitCafe => "$web/api"
-        .TanStack => "$web/api/v1"
-        .Origin => "https://api.cursor.com/v1/origin"
     }
 }
 
@@ -88,47 +80,17 @@ pub fn repo_address(url: str) -> Option<(str, str)> {
     }
     if host.contains("@") { host = host[(host.find("@") ?? 0) + 1..host.len()].clone() }
     while rest.ends_with("/") { rest = rest[0..rest.len() - 1].clone() }
-    // The place of Azure keeps such an end as a part of the name.
-    if rest.ends_with(".git") && !is_azure(std.text.lower(host)) { rest = rest[0..rest.len() - 4].clone() }
+    if rest.ends_with(".git") { rest = rest[0..rest.len() - 4].clone() }
     if host.is_empty() || !rest.contains("/") || rest.starts_with("/") || rest.contains("..") || rest.contains(" ") { return .None }
     plain_address(std.text.lower(host), rest)
 }
 
-priv fn is_azure(host: str) -> bool { host == "dev.azure.com" || host.ends_with(".dev.azure.com") || host.ends_with(".visualstudio.com") }
-
-/// Some forges have several names for one place, most of all for SSH. In Noe each repository has one.
 priv fn plain_address(host: str, path: str) -> Option<(str, str)> {
-    if is_azure(host) { return azure_address(host, path) }
     match host {
-        "altssh.gitlab.com" => .Some(("gitlab.com", path.clone()))
         "ssh.github.com" => .Some(("github.com", path.clone()))
-        "ssh.bitbucket.org" | "altssh.bitbucket.org" => .Some(("bitbucket.org", path.clone()))
-        "source.tanstack.com" => {
-            // The pages write the owner with an `@`. A private branch lies beside the repository that it belongs to.
-            let t = if path.starts_with("@") { path[1..path.len()].clone() } else if path.starts_with("%40") { path[3..path.len()].clone() } else { path.clone() }
-            .Some((host.clone(), if t.ends_with(".private") { t[0..t.len() - 8].clone() } else { t }))
-        }
-        // The pages of Origin are at another place than its repositories.
-        "cursor.com" | "www.cursor.com" => if path.starts_with("codebase/") { .Some(("origin.cursor.com", path[9..path.len()].clone())) } else { .None }
         _ => .Some((host.clone(), path.clone()))
     }
 }
-
-/// `organization/project/repository` at `dev.azure.com`, from each way in which Azure writes it.
-priv fn azure_address(host: str, path: str) -> Option<(str, str)> {
-    let parts = path.split("/").filter { p => !p.is_empty() && std.text.lower(p) != "defaultcollection" }
-    let home = "dev.azure.com"
-    // git@ssh.dev.azure.com:v3/organization/project/repository
-    if parts.len() == 4 && parts[0] == "v3" { return .Some((home, "${parts[1]}/${parts[2]}/${parts[3]}")) }
-    // An older address has the organization in the host.
-    if host.ends_with(".visualstudio.com") { if (try parts.insert(0, host[0..host.len() - 17].clone())).is_err() { return .None } }
-    // A project with one repository of the same name leaves the project out.
-    if parts.len() == 3 && parts[1] == "_git" { return .Some((home, "${parts[0]}/${parts[2]}/${parts[2]}")) }
-    if parts.len() == 4 && parts[2] == "_git" { return .Some((home, "${parts[0]}/${parts[1]}/${parts[3]}")) }
-    .None
-}
-
-// --- Whose token ---
 
 pub fn World.forge_logins_in(w: World, workspace: str) -> Vec<ForgeLogin> {
     w.forge_logins.rows.values().filter { l => l.workspace == workspace }
@@ -138,9 +100,6 @@ pub fn World.forge_logins_in(w: World, workspace: str) -> Vec<ForgeLogin> {
 pub fn World.forge_kind_at(w: World, workspace: str, host: str) -> Option<ForgeKind> {
     for l in w.forge_logins_in(workspace) { if l.host == host { return .Some(l.kind) } }
     for k in FORGE_KINDS { if forge_traits(k).home == host { return .Some(k) } }
-    for k in [ForgeKind.Forgejo, ForgeKind.Gitea] { if w.vault_forge_web(workspace, k, host).is_some() { return .Some(k) } }
-    // An own GitLab is mostly called so. Somebody who signs in says it for sure.
-    if std.text.lower(host[0..host.find(":") ?? host.len()]).split(".").contains("gitlab") { return .Some(.GitLab) }
     if host.ends_with(".ghe.com") || (!host.is_empty() && host == w.vault_host(workspace, .GitHub)) { return .Some(.GitHub) }
     .None
 }
@@ -157,30 +116,7 @@ priv fn World.vault_word(w: World, workspace: str, name: str) -> str {
 priv fn vault_names(kind: ForgeKind) -> (str, str) {
     match kind {
         .GitHub => ("GH_ENTERPRISE_TOKEN", "GH_HOST")
-        .GitLab => ("GITLAB_TOKEN", "GITLAB_HOST")
-        .Forgejo => ("FORGEJO_TOKEN", "FORGEJO_HOST")
-        .Gitea => ("GITEA_TOKEN", "GITEA_INSTANCE_URL")
-        .Bitbucket => ("BITBUCKET_ACCESS_TOKEN", "")
-        .Azure => ("AZURE_DEVOPS_EXT_PAT", "")
-        .GitCafe => ("CAFE_TOKEN", "CAFE_HOST")
-        .TanStack => ("SRC_TOKEN", "SRC_HOST")
-        _ => ("", "")
     }
-}
-
-/// A private Forgejo or Gitea can be configured in the workspace vault. Only the address
-/// saved there may select HTTP on loopback, never a URL supplied by a project or tool.
-priv fn World.vault_forge_web(w: World, workspace: str, kind: ForgeKind, host: str) -> Option<str> {
-    if kind != .Forgejo && kind != .Gitea { return .None }
-    let named = w.vault_word(workspace, vault_names(kind).1).trim()
-    if named.is_empty() || named.contains("?") { return .None }
-    let .Ok(web) = forge_address(named) else { return .None }
-    if forge_host(web) != host || std.text.lower(host_of_url(web)) != host { return .None }
-    if web.starts_with("http://") {
-        let local = host.split(":")[0].clone()
-        if local != "localhost" && local != "127.0.0.1" && host != "[::1]" && !host.starts_with("[::1]:") { return .None }
-    }
-    .Some(web)
 }
 
 /// The host that the token of the vault for this kind belongs to.
@@ -194,7 +130,7 @@ priv fn World.vault_host(w: World, workspace: str, kind: ForgeKind) -> str {
 
 /// A token of the vault goes only to the host that is named beside it, or else to the public one.
 priv fn World.vault_token(w: World, workspace: str, kind: ForgeKind, host: str) -> str {
-    if kind == .GitHub && (host == "github.com" || host.ends_with(".ghe.com")) {
+    if kind == .GitHub && host == "github.com" {
         let token = w.vault_word(workspace, "GH_TOKEN")
         return if token.is_empty() { w.vault_word(workspace, "GITHUB_TOKEN") } else { token }
     }
@@ -202,15 +138,6 @@ priv fn World.vault_token(w: World, workspace: str, kind: ForgeKind, host: str) 
     if name.is_empty() || w.vault_host(workspace, kind) != host { return "" }
     let token = w.vault_word(workspace, name)
     if kind == .GitHub && token.is_empty() { return w.vault_word(workspace, "GITHUB_ENTERPRISE_TOKEN") }
-    if kind == .Bitbucket && token.is_empty() {
-        for prefix in ["", "T3CODE_"] {
-            let access = w.vault_word(workspace, "${prefix}BITBUCKET_ACCESS_TOKEN")
-            if !access.is_empty() { return access }
-            let mail = w.vault_word(workspace, "${prefix}BITBUCKET_EMAIL")
-            let key = w.vault_word(workspace, "${prefix}BITBUCKET_API_TOKEN")
-            if !mail.is_empty() && !key.is_empty() { return "$mail:$key" }
-        }
-    }
     token
 }
 
@@ -225,14 +152,11 @@ pub fn World.forge_place(w: World, workspace: str, host: str, repo: str) -> Resu
         if id.is_empty() { continue }
         for l in all { if l.id == id && w.values.contains(l.id) { return .Ok(w.place_as(l)) } }
     }
-    // Explicit choices take precedence. For the same server prefer fj to gt regardless of scan order.
-    for l in all { if l.from.starts_with("fj:") && w.values.contains(l.id) && l.problem.is_empty() { return .Ok(w.place_as(l)) } }
     for l in all { if w.values.contains(l.id) && l.problem.is_empty() { return .Ok(w.place_as(l)) } }
     for l in all { if w.values.contains(l.id) { return .Ok(w.place_as(l)) } }
-    let web = w.vault_forge_web(workspace, kind, host) ?? forge_web(kind, host)
+    let web = forge_web(kind, host)
     let p = ForgePlace { kind, host: host.clone(), api: forge_api(kind, web), web }
     p.token = w.vault_token(workspace, kind, host)
-    if !p.token.is_empty() { p.viewer = w.forging.viewers.get_cloned(sha256(p.token)) ?? "" }
     .Ok(p)
 }
 
@@ -331,7 +255,6 @@ pub fn World.keep_forge_login(mut w: World, move l: ForgeLogin, who: ForgePerson
 pub fn World.drop_forge_login(mut w: World, id: str) needs { Change } {
     let .Some(l) = w.forge_logins.rows.get_cloned(id) else { return }
     w.forge_logins.drop(id)
-    w.forget_host(l.workspace, l.host)
     if l.from == "app" { for key in ["client", "slug", "installed"] { w.set_pref(.Workspace(l.workspace.clone()), "github.$key.$id", "") } }
     let _ = w.values.remove(id)
     for p in w.prefs_from(.Workspace(l.workspace.clone()), FORGE_CHOICE) { if p.value == id { w.set_pref(.Workspace(l.workspace.clone()), p.name, "") } }

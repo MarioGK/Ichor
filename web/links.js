@@ -1,15 +1,14 @@
 'use strict'
-// Links in the texts of a thread: titles and states of threads and pull requests, the icon of a site, where a link opens, and
+// Links in the texts of a thread: titles and states of threads, the icon of a site, where a link opens, and
 // its menu. The brain draws links to files, see `kit/file_links.blood`.
 {
   const root = document.documentElement
-  const known = new Map(), asked = new Map()
+  const known = new Map(), asked = new Set()
   const threadOf = () => location.pathname.match(/^\/t\/([\w-]+)$/)?.[1]
   const outside = a => /^https?:$/.test(a.protocol) && a.origin !== location.origin
-  const FORGE = /^https?:\/\/[^/]+\/.+\/(pulls?|merge_requests|pull-requests|pullrequest|issues?|work_items|browse|edit)\/[\w-]+/
 
   function sign(name, color) {
-    const paths = { thread: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', pull: 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9', issue: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 8v4M12 16h.01', globe: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20' }
+    const paths = { thread: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', globe: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20' }
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
     svg.setAttribute('viewBox', '0 0 24 24')
     svg.setAttribute('aria-hidden', 'true')
@@ -23,12 +22,12 @@
     if (a.dataset.about === about.title + about.state) return
     const own = a.dataset.label ??= a.textContent
     // A label that somebody chose stays, and the title goes behind it.
-    const bare = own.trim() === a.getAttribute('href') || own.trim() === a.href || /^#\d+$/.test(own.trim())
+    const bare = own.trim() === a.getAttribute('href') || own.trim() === a.href
     a.dataset.about = about.title + about.state
     a.classList.add('about-link')
     const title = document.createElement('span')
     title.textContent = bare ? about.title : own
-    a.replaceChildren(sign(about.kind, { thread: 'h-blue', pull: 'h-green', issue: 'h-orange' }[about.kind]), title)
+    a.replaceChildren(sign('thread', 'h-blue'), title)
     if (about.state) {
       const dot = document.createElement('span')
       dot.className = `dot ${about.tone}`
@@ -37,10 +36,9 @@
       dot.setAttribute('aria-label', about.state)
       a.append(dot)
     }
-    // The others have a card of their own when the pointer rests on them.
-    if (about.kind === 'thread') a.title = [about.title, about.state, about.more].filter(Boolean).join('\n')
+    a.title = [about.title, about.state, about.more].filter(Boolean).join('\n')
     if (about.go) a.href = about.go
-    if (about.kind === 'thread') a.removeAttribute('target')
+    a.removeAttribute('target')
   }
 
   // The icon of a site comes from the site itself, without telling it which page asks. A site without one gets a globe.
@@ -72,15 +70,8 @@
     const answer = await fetch('/links', { method: 'POST', body }).catch(() => null)
     if (!answer?.ok) return
     for (const about of await answer.json()) known.set(about.url, about)
-    let again = false
-    for (const url of urls) {
-      const n = (asked.get(url) ?? 0) + 1
-      asked.set(url, n)
-      // The forge answers a moment later.
-      if (!known.has(url) && FORGE.test(url) && n < 6) { waiting.add(url); again = true }
-    }
+    for (const url of urls) asked.add(url)
     look()
-    if (again && !timer) timer = setTimeout(ask, 2000)
   }
 
   function look() {
@@ -88,10 +79,10 @@
       if (a.closest('.fnref, .footnotes .back')) continue
       const href = a.getAttribute('href')
       if (href.startsWith('#')) continue
-      const thread = a.origin === location.origin && /^\/t\/th_/.test(a.pathname), forge = outside(a) && FORGE.test(a.href)
+      const thread = a.origin === location.origin && /^\/t\/th_/.test(a.pathname)
       const url = thread ? a.pathname + a.search + a.hash : a.href
       if (known.has(url)) dress(a, known.get(url))
-      else if ((thread || forge) && (asked.get(url) ?? 0) < 1) { waiting.add(url); if (!timer) timer = setTimeout(ask, 50) }
+      else if (thread && !asked.has(url)) { waiting.add(url); if (!timer) timer = setTimeout(ask, 50) }
       if (outside(a) && !known.has(url)) icon(a)
       if (outside(a) && threadOf() && !a.dataset.menu) a.dataset.menu = `/menu/link/${threadOf()}`
     }

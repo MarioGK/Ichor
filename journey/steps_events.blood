@@ -343,7 +343,7 @@ priv fn rule_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fai
     b.choose("rule.hold", "Keep the event for up to 24 hours")?
     b.click_for("rule.save", .Page("/settings/events"))?
     // Both servers are paused, so nobody can take the work.
-    expect_status(github.send("workflow_run", "d-no-worker", workflow_body(43))?, 202, "a workflow without a server")?
+    expect_status(github.send("workflow_run", "d-offline", workflow_body(45))?, 202, "a workflow without a server")?
     b.see("Held until a server is there, for 24 hours at most", "#eventlog")?
     b.pick("events.open-rule", "Broken deploy", .Page("/settings/events/rule/ru_"))?
     b.choose("rule.hold", "Skip the event")?

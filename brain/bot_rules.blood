@@ -9,7 +9,7 @@ namespace brain
 pub struct BotRule {
     pub id: str,
     pub bot: str = "",
-    /// When it counts, such as "when you open a pull request". Empty is always.
+    /// When it counts, such as "when you make a commit". Empty is always.
     pub when: str = "",
     pub text: str = "",
     pub key: str = "",
@@ -125,7 +125,7 @@ pub fn World.draw_bot_rules(w: World, bot: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "bot-rules"), ("class", "stack")])
     let list = w.rules_of(bot)
-    if list.is_empty() { kit.empty(mut h, "No standing rules yet", "For example: Always write tests first. When you open a pull request, add a short summary.") }
+    if list.is_empty() { kit.empty(mut h, "No standing rules yet", "For example: Always write tests first. When you make a commit, add a short summary.") }
     else {
         kit.div(mut h, "list")
         for r in list {

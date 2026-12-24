@@ -24,7 +24,6 @@
     if (opts.repo) params.set('repo', opts.repo)
     if (opts.provider) params.set('provider', opts.provider)
     if (opts.model) params.set('model', opts.model)
-    if (opts.pr) params.set('pr', opts.pr)
     return `${location.origin}/new?${params.toString()}`
   }
 
@@ -53,8 +52,7 @@
       let repo = wrap?.dataset?.repo || ''
       const projSelect = form?.elements?.project
       if (!repo && projSelect?.selectedOptions?.[0]?.dataset?.repo) repo = projSelect.selectedOptions[0].dataset.repo
-      const pr = wrap?.dataset?.pr || ''
-      url = buildPromptUrl(text, { repo, provider, model, pr })
+      url = buildPromptUrl(text, { repo, provider, model })
     } else {
       url = buildPromptUrl(text)
     }
@@ -66,19 +64,19 @@
     const form = byId('composer')
     const wrap = form?.querySelector('.prompt-link-wrap')
     const { provider, model } = currentModelParts(form)
-    return buildPromptUrl(text.trim(), { repo: wrap?.dataset?.repo || '', provider, model, pr: wrap?.dataset?.pr || '' })
+    return buildPromptUrl(text.trim(), { repo: wrap?.dataset?.repo || '', provider, model })
   }
 
   // --- Transcript attachment fallback when a thread cannot be read directly ---
 
   noe.attachTranscript = async (threadId, label) => {
     const form = byId('composer')
-    if (!form?.attachText) return false
+    if (!form?.attachFiles) return false
     const res = await fetch(`/t/${encodeURIComponent(threadId)}/transcript`).catch(() => null)
     if (!res?.ok) return false
     const text = await res.text()
     const stem = (label || threadId).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || threadId
-    form.attachText(`transcript-${stem}`, text)
+    form.attachFiles([new File([text], `transcript-${stem}.txt`, { type: 'text/plain' })])
     return true
   }
 
@@ -87,13 +85,13 @@
     const area = e.target?.closest?.('#composer [name=text]')
     if (!area || e.defaultPrevented) return
     const form = area.form || byId('composer')
-    if (!form?.attachText) return
+    if (!form?.attachFiles) return
     const raw = (e.clipboardData?.getData('text') || '').trim()
     const m = raw.match(/^(https?:\/\/[^/\s]+)\/t\/(th_[\w-]+)(?:[?#]\S*)?$/)
     if (!m || m[1] === location.origin) return
     e.preventDefault()
     const text = `# External thread transcript\nSource: ${raw}\nThread: ${m[2]}\nNote: This thread belongs to an unlinked server and was attached as a transcript reference.\n`
-    form.attachText(`thread-${m[2]}`, text)
+    form.attachFiles([new File([text], `thread-${m[2]}.txt`, { type: 'text/plain' })])
     noe.say?.('Attached unlinked thread as a transcript file.')
   })
 

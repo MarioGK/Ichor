@@ -183,8 +183,3 @@ priv fn links_document(mut b: Browser, thread: str) needs { Drive } fails { Faul
     b.see("tags: tea", "#panel")?
     b.proves("t3.markdown.task-toggle")
 }
-
-/// Rests on the chip `n` like a pointer does, because only then the page asks which forges open in Noe, and clicks it.
-pub fn links_follow(n: u64) -> str {
-    "(async () => { const a = document.querySelectorAll('#turns .it .md a.about-link')[$n]; for (const e of ['pointerover', 'mouseover']) a.dispatchEvent(new MouseEvent(e, {bubbles: true})); await new Promise(r => setTimeout(r, 1500)); a.click(); return true })()"
-}

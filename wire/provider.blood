@@ -6,8 +6,7 @@ namespace wire
 @derive(std.Eq, std.Show)
 pub enum Provider {
     Claude, Codex, Antigravity, OpenCode,
-    /// A word that is none of them: a provider that Noe had before, in an old thread, or a sign-in to something else, such
-    /// as a forge. No turn runs with it.
+    /// A provider from an old thread. No turn runs with it.
     Other { id: str },
 }
 

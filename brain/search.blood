@@ -689,9 +689,9 @@ pub fn World.search_text(w: World, s: Search) -> str needs { std.sys.Clock } {
     "${std.text.join(out, "\n")}\n\nread_thread with the thread and `around` set to the message shows what was said there."
 }
 
-/// Agent tool `t3_thread_search`: searches title, branch, linked pull requests, project, then messages in current or all projects.
+/// Agent tool `t3_thread_search`: searches title, branch, project, then messages in current or all projects.
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "t3_thread_search", about: "Search threads by title, branch, pull request, project, and message text, in this project or all projects.")
+@kit.Args(tool: "t3_thread_search", about: "Search threads by title, branch, project, and message text, in this project or all projects.")
 pub struct SearchThreadsTool {
     @kit.Args(about: "Words or exact phrase in quotes", required: true) pub query: str = "",
     @kit.Args(about: "Set true to search across all projects in this workspace") pub all_projects: bool = false,
@@ -699,7 +699,7 @@ pub struct SearchThreadsTool {
     @kit.Args(about: "Maximum results (default 15, up to 50)") pub limit: u64 = 15,
 }
 
-/// Scores a thread's metadata (title, branch, PRs, project, server) against a folded query.
+/// Scores a thread's metadata (title, branch, project, server) against a folded query.
 pub fn World.thread_meta_match(w: World, t: Thread, q_plain: str) -> (u64, str) {
     if q_plain.is_empty() { return (0, "") }
     let terms = words_of(q_plain)
@@ -708,10 +708,6 @@ pub fn World.thread_meta_match(w: World, t: Thread, q_plain: str) -> (u64, str) 
     if terms.all({ x => title.contains(x) }) { return (100, "title") }
     let branch = plain_text(t.branch)
     if !branch.is_empty() && terms.all({ x => branch.contains(x) }) { return (90, "branch ${t.branch}") }
-    for l in w.links_of(t.id) {
-        let pr_text = plain_text("#${l.at.number} ${l.at.path()} ${l.title} ${l.url}")
-        if terms.all({ x => pr_text.contains(x) }) { return (85, "PR #${l.at.number}") }
-    }
     if w.projects.find(t.project) is .Some(p) {
         let pn = plain_text(p.name)
         if terms.all({ x => pn.contains(x) }) { return (75, "project ${p.name}") }
@@ -756,7 +752,7 @@ pub fn World.t3_thread_search(w: World, by: Caller, a: SearchThreadsTool) -> Res
     .Ok(std.text.join(lines, "\n"))
 }
 
-/// `POST /side/search`: searches threads from the sidebar by title, branch, project, server, PR and message text.
+/// `POST /side/search`: searches threads from the sidebar by title, branch, project, server and message text.
 pub fn World.side_search(w: World, q: Req) -> Reply needs { std.sys.Clock } {
     let query = q.field("q").trim()
     let h = http.HtmlBuf.new()

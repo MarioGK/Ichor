@@ -6,7 +6,7 @@ namespace agent
 priv const CALL_MS: u64 = 600_000
 priv const PERSON_MS: u64 = 3_660_000
 /// Programs show only the names of tools until a model asks for more, so this has to be said where every model reads it.
-priv const MORE_TOOLS: str = "Noe has more tools than this list shows. When somebody names a tool that you do not see, or you need one for threads, projects, servers, queues or issues, call the tool t3_tool_search of this server with its name, and then run it with tool_call. Where these two are missing, they are called search_tool and execute_tool. A search of your own program does not find those tools."
+priv const MORE_TOOLS: str = "Noe has more tools than this list shows. When somebody names a tool that you do not see, or you need one for threads, projects, servers or queues, call the tool t3_tool_search of this server with its name, and then run it with tool_call. Where these two are missing, they are called search_tool and execute_tool. A search of your own program does not find those tools."
 
 /// `browser` is the port of the agent for the tools of the browser. Empty when there is none.
 pub struct Bridge { pub brain: str, pub token: str, pub browser: str = "" }

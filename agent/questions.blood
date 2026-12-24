@@ -38,10 +38,6 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
         copy_folder(setup, place, from, committed)?
         return ""
     }
-    if what is .Agent(.Forges) { return std.json.encode(forge_programs(setup)) }
-    if what is .Agent(.ForgeInstall { program }) { return forge_install(setup, program)? }
-    if what is .Agent(.ForgeGit { program, web, user }) { return forge_setup_git(setup, program, web, user)? }
-    if what is .Agent(.ForgeToken { program, web, user }) { return forge_token(setup, program, web, user)? }
     if what is .StopPort { thread, port } {
         let folder = if std.os.target() is .MacOs { folder_of(setup, place)?.path } else { "" }
         return stop_port(thread, port, folder)?
@@ -120,16 +116,9 @@ priv fn about_git(setup: Setup, f: Folder, what: wire.Question) -> str needs { s
             if made.commit.is_empty() { fail Refused { text: "There is nothing to commit." } }
             made.commit
         }
-        .Publish { ask } => std.json.encode(publish(setup, f, ask)?)
-        .Agent(.PrivatePublish { ask, url }) => {
-            if !tanstack_private_remote(url) { fail Refused { text: "Missing private repository. Nothing was pushed." } }
-            check_url(url)?
-            std.json.encode(publish(setup, f, ask, url)?)
-        }
         .Push => {
             if !git_ok(setup, f.path, ["remote", "get-url", "origin"]) { fail Refused { text: "This repository has no server to push to." } }
-            let target = (publish_fork(setup, f.path, f.branch)?) ?? ("origin", f.branch.clone())
-            let _ = git(setup, f.path, ["push", "--quiet", target.0.clone(), "HEAD:refs/heads/${target.1}"])?
+            let _ = git(setup, f.path, ["push", "--quiet", "origin", "HEAD:refs/heads/${f.branch}"])?
             head(setup, f.path)?
         }
         .Revert { commit } => {

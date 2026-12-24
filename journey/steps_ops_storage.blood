@@ -112,7 +112,7 @@ pub fn ops_tree_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     if !(std.sys.Fs.exists("$home/trees/th_ops_clean/tide") ?? false) { fail Fault.Wrong("The server ignored the project exception") }
     b.open("${w.origin}/p/$project")?
     b.click_for("project.edit", .Text("Edit project"))?
-    b.click_for("project.overrides", .Text("Default merge method"))?
+    b.click_for("project.overrides", .Text("Settle after days"))?
     b.fill("project.keep", "")?
     b.choose("project.fetch", "")?
     b.click_for("project.save", .Gone("Edit project"))?

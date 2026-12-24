@@ -10,7 +10,7 @@ pub struct UpdateThread {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "arrange_rows", about: "Chooses what each row in the person's list of threads shows, when they ask for that. Items: title, projectIcon, projectName, environment, branch, terminals, pullRequest, issues, agents, subagents, tags, time, spacer. Write them with commas between them. What you leave out is hidden, and the title always stays. Without any line it only says what is chosen now.")
+@kit.Args(tool: "arrange_rows", about: "Chooses what each row in the person's list of threads shows, when they ask for that. Items: title, projectIcon, projectName, environment, branch, terminals, agents, subagents, tags, time, spacer. Write them with commas between them. What you leave out is hidden, and the title always stays. Without any line it only says what is chosen now.")
 pub struct ArrangeRows {
     @kit.Args(about: "Items above the title") pub top: str = "",
     @kit.Args(about: "Items in the line of the title, usually title,spacer,time") pub middle: str = "",

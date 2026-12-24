@@ -284,6 +284,6 @@ pub fn World.draw_answer(w: World, mut h: http.HtmlBuf, i: Item) {
     let here = match w.threads.find(i.thread) { .Some(t) => !t.host.is_empty(), .None => false }
     kit.markdown_with(mut h, i.text, kit.Writing {
         links: if here { s.links() } else { kit.FileLinks {} },
-        repo: w.web_repo(i.thread), key: i.id.clone(), act: if here { "/t/${i.thread}" } else { "" },
+        key: i.id.clone(), act: if here { "/t/${i.thread}" } else { "" },
     })
 }

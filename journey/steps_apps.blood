@@ -258,35 +258,5 @@ pub fn outside_claude_steps(mut b: Browser, w: World) needs { Drive } fails { Fa
     if nobody.status != 401 { fail Fault.Wrong("Without a session it answered ${nobody.status}") }
     b.proves("old.api.mcp-endpoint")
 
-    b.step("An outside app manages tasks, issues and pull requests in a local Forgejo project")?
-    w.vault()?
-    let server = ForgeServer.start(w.folder, "forgejo")?
-    let worked = try app_forge_changes(mut b, w, token, server, model)
-    server.stop()
-    worked?
     b.proves("t3.outside.mcp-server")
-}
-
-priv fn app_forge_changes(mut b: Browser, w: World, token: str, server: ForgeServer, model: str) needs { Drive } fails { Fault } {
-    let why = forge_ready(server.folder, server.port)
-    if !why.is_empty() { fail Fault.Wrong(why) }
-    b.open("${w.origin}/settings/source")?
-    forge_sign_in(mut b, server, "ann")?
-    let project = json_at(app_tool(w, token, "add_project", "{\"name\":\"Garden\",\"url\":\"${server.web}/bob/garden.git\"}")?, "result.structuredContent.id")?
-    let started = app_tool(w, token, "start_thread", "{\"project\":\"$project\",\"message\":\"Answer only READY.\",\"model\":\"claude/$model\"}")?
-    let thread = json_at(started, "result.structuredContent.id")?
-    if !thread.starts_with("th_") { fail Fault.Wrong("Could not start a project thread: $started") }
-    let _ = app_tool(w, token, "wait_thread", "{\"thread\":\"$thread\",\"seconds\":60}")?
-    let refused = app_tool(w, token, "create_issue", "{\"title\":\"Without a project\"}")?
-    must_be("Missing thread refused", json_at(refused, "result.isError")?, "true")?
-    let issue = app_tool(w, token, "create_issue", "{\"thread\":\"$thread\",\"title\":\"Water the tulips\"}")?
-    if json_at(issue, "result.isError")? == "true" { fail Fault.Wrong("Creating an issue: $issue") }
-    server.wait_for("ann", "/repos/bob/garden/issues?type=issues", "Water the tulips")?
-    let changed = app_tool(w, token, "pull_request_update", "{\"thread\":\"$thread\",\"number\":1,\"title\":\"Plant roses beside the tulips\"}")?
-    if json_at(changed, "result.isError")? == "true" { fail Fault.Wrong("Updating a pull request: $changed") }
-    server.wait_for("ann", "/repos/bob/garden/pulls/1", "Plant roses beside the tulips")?
-    let mission = json_at(w.command(by_cookie(w.cookie), "/api/do/m", "{\"goal\":\"Plan a garden\",\"project\":\"$project\",\"model\":\"claude/$model\"}", "")?.text, "url")?.replace("/m/", "")
-    let task = app_tool(w, token, "manage_task", "{\"mission\":\"$mission\",\"action\":\"add\",\"title\":\"Choose the bulbs\",\"done_when\":\"Bulbs identified\",\"who\":\"you\"}")?
-    if !app_tool(w, token, "show_mission", "{\"mission\":\"$mission\"}")?.contains("Choose the bulbs") { fail Fault.Wrong("Could not add the task: $task") }
-    let _ = w.command(by_cookie(w.cookie), "/api/do/m/$mission/stop", "{}", "")?
 }

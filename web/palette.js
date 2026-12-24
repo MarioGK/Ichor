@@ -4,7 +4,7 @@
   const box = document.getElementById('palette')
   if (box) {
     const field = box.querySelector('input'), back = document.getElementById('palette-in')
-    const usual = field.placeholder, HINTS = { 'link-pull': 'Address or number of the pull request', 'new-in': 'Project', workspaces: 'Workspace', views: 'View' }
+    const usual = field.placeholder, HINTS = { 'new-in': 'Project', workspaces: 'Workspace', views: 'View' }
     let menu = '', asking = null, before = null, marked = null
     const matches = () => box.querySelector('#matches')
     const open = () => box.matches(':popover-open')

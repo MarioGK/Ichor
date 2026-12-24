@@ -193,7 +193,6 @@ priv fn World.suite_row(w: World, mut h: http.HtmlBuf, id: str, r: wire.SuiteRep
     if r.ahead > 0 { kit.elem(mut h, "small", [("title", "Commits that ${r.base} does not have")], "↑${r.ahead}") }
     if r.behind > 0 { kit.elem(mut h, "small", [("title", "Commits of ${r.base} that are missing here")], "↓${r.behind}") }
     if r.files > 0 { kit.elem(mut h, "small", [("title", "Files that are not committed")], "${r.files} ${if r.files == 1 { "file" } else { "files" }} +${r.added} −${r.removed}") }
-    for x in w.suite_pulls(id, r) { kit.badge(mut h, .Good, x) }
     kit.close(mut h, "summary")
     kit.div(mut h, "stack")
     if r.module { kit.say(mut h, "muted small", "A submodule. The repository around it shows the commit that it points to.") }
@@ -206,18 +205,9 @@ priv fn World.suite_row(w: World, mut h: http.HtmlBuf, id: str, r: wire.SuiteRep
     kit.div(mut h, "line")
     kit.button(mut h, "suite.diff", "Changes", "diff", .Plain, .Go(diff_page(id, "working", r.at, "", "")))
     if r.ahead > 0 && !r.remote.is_empty() && !r.pushed && !r.branch.is_empty() { kit.button(mut h, "suite.push", "Push", "", .Plain, .Post("/suite/$id/push/$i")) }
-    if r.ahead > 0 && !r.module && w.repo_at(w.workspace_of_thread(id) ?? "", r.remote) is .Some(at) { if w.forge_kind_at(w.workspace_of_thread(id) ?? "", at.0) is .Some(_) { kit.button(mut h, "suite.pull", "Open pull request", "", .Plain, .Post("/suite/$id/pull/$i")) } }
     kit.end(mut h)
     kit.end(mut h)
     kit.close(mut h, "details")
-}
-
-/// Pull requests of the thread in this repository, such as "#12".
-priv fn World.suite_pulls(w: World, id: str, r: wire.SuiteRepo) -> Vec<str> {
-    let out: Vec<str> = []
-    let .Some(at) = w.repo_at(w.workspace_of_thread(id) ?? "", r.remote) else { return out }
-    for l in w.links_of(id) { if l.at.host == at.0 && l.at.repo == at.1 { out.push("#${l.at.number}") } }
-    out
 }
 
 /// `POST /suite/<thread>/<what>/<number of the repository>`
@@ -246,10 +236,6 @@ pub fn World.suite_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.look(t.host, w.place_in(t, r.path), .Commit { message: q.field("message").trim() }, "suite-act:$id")
         }
         "push" => w.look(t.host, w.place_in(t, r.path), .Push, "suite-act:$id")
-        "pull" => {
-            let why = w.make_pull(PullMaking { thread: id.clone(), user: q.user.clone(), repo: .Some((r.path.clone(), r.remote.clone())) })
-            return .Say(if why.is_empty() { "Opening a pull request for ${repo_title(r)}…" } else { why })
-        }
         _ => return .Missing
     }
     .Done

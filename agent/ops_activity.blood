@@ -2,17 +2,16 @@ namespace agent
 
 pub struct Background {
     pub plan: wire.ActivityPlan = wire.ActivityPlan {}, pub received: bool = false,
-    pub fetched: u64 = 0, pub checked: u64 = 0, pub watching_until: u64 = 0,
+    pub fetched: u64 = 0, pub checked: u64 = 0,
     pub sleep: str = "Idle", pub last_fetch: str = "No fetch yet",
 }
 
-pub fn background_report(crew: Crew, plan: wire.ActivityPlan, active: bool, watching: bool, repos: Vec<str>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+pub fn background_report(crew: Crew, plan: wire.ActivityPlan, active: bool, repos: Vec<str>, logins: Vec<wire.Pair>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let at = wall_ms()
     if save_clone_defaults(crew.setup, plan).is_err() { return "Could not save the project folder. Check the agent data directory." }
     let state = crew.programs.with({ mut p =>
         p.background.plan = plan.clone()
         p.background.received = true
-        p.background.watching_until = if watching { at + 45_000 } else { 0 }
         p.background.clone()
     })
     let power = wire.Diagnosis {}
@@ -41,7 +40,8 @@ pub fn background_report(crew: Crew, plan: wire.ActivityPlan, active: bool, watc
             let held = open_lock(crew.setup, key, .ExclusiveNonBlocking, wire.AT_WORK) catch { Refused { .. } => continue }
             defer std.sys.Fs.close_quiet(move held)
             if (git(crew.setup, repo, ["remote", "get-url", "origin"]) ?? "").trim() != url { continue }
-            if (try fetch(crew.setup, repo)).is_err() { failed += 1; continue }
+            let setup = git_setup(crew.setup, logins.filter { pair => pair.name == url })
+            if (try fetch(setup, repo)).is_err() { failed += 1; continue }
             count += 1
             let base = plan.pull_bases.get_cloned(i) ?? ""
             if !base.is_empty() && (try ops_pull(crew, relative, key, base)).is_err() { failed += 1 }
@@ -73,8 +73,7 @@ priv fn ops_pull(crew: Crew, relative: str, key: str, base: str) needs { std.sys
 
 priv fn wants_awake(crew: Crew) -> bool needs { std.sys.Clock } {
     let busy = !crew.turns.names().is_empty()
-    let at = wall_ms()
-    !crew.is_stopping() && crew.programs.with({ mut p => p.background.plan.awake && (busy || p.background.watching_until > at) })
+    !crew.is_stopping() && crew.programs.with({ mut p => p.background.plan.awake && busy })
 }
 
 /// logind's idle inhibitor prevents automatic suspend, keeping explicit sleep
@@ -89,7 +88,7 @@ pub fn hold_awake(crew: Crew) needs { std.sys.Process, std.sys.Clock, std.sys.Fs
         // On a Mac `caffeinate` ends with the agent, because the pipe of `cat` closes.
         let mac = std.os.target() is .MacOs
         let cmd = std.sys.command(if mac { "caffeinate" } else { "systemd-inhibit" })
-        cmd.args = if mac { ["-i", "cat"] } else { ["--no-ask-password", "--what=idle", "--mode=block", "--who=Noe $pid", "--why=Turn or pull request checks in progress", "cat"] }
+        cmd.args = if mac { ["-i", "cat"] } else { ["--no-ask-password", "--what=idle", "--mode=block", "--who=Noe $pid", "--why=Turn in progress", "cat"] }
         let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => {
             crew.programs.with { mut p => p.background.sleep = "Unavailable" }
             retry = wall_ms() + 60_000

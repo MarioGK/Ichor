@@ -1,12 +1,9 @@
-/// Links in the texts of a thread. A link to a thread or to a pull request shows what it leads to, and every link to a file
+/// Links in the texts of a thread. A link to a thread shows what it leads to, and every link to a file
 /// or a page has a menu. `web/links.js` asks for the titles after a text is on the page, because they change and the text
 /// does not.
 namespace brain
 
-/// How long the state of a link counts before the forge is asked again, while somebody looks at it.
-priv const LINK_FRESH: u64 = 300_000
-
-/// What a link leads to. `go` is the better address for it, when there is one.
+/// What a link leads to. `go` is the page of Noe for it, when there is one.
 @derive(std.Json)
 priv struct LinkAbout { url: str, kind: str, title: str, state: str = "", tone: str = "", go: str = "", more: str = "" }
 
@@ -18,7 +15,7 @@ pub fn World.text_links_act(mut w: World, q: Req) -> Reply needs { Change } {
         if f.0 != "url" { continue }
         seen += 1
         if seen > 100 { break }
-        if w.thread_link(q, f.1) is .Some(a) { out.push(move a) } else if w.pull_link(q, f.1) is .Some(a) { out.push(move a) }
+        if w.thread_link(q, f.1) is .Some(a) { out.push(move a) }
     }
     .Data(std.json.encode(out))
 }
@@ -36,52 +33,6 @@ priv fn World.thread_link(w: World, q: Req, url: str) -> Option<LinkAbout> needs
 }
 
 priv fn model_words(t: Thread) -> str { if t.model.is_empty() { "Default model" } else { t.model.clone() } }
-
-/// Only forges and trackers that this workspace knows are asked, so that a text cannot make Noe call any address.
-priv fn World.pull_link(mut w: World, q: Req, url: str) -> Option<LinkAbout> needs { std.sys.Clock } {
-    if !url.starts_with("https://") && !url.starts_with("http://") { return .None }
-    // `#12` in a text is written as an issue. It can be both, so a pull request is looked for first.
-    let at = match w.issue_of_url(q.workspace, url) {
-        .Some(x) => {
-            let number = std.num.parse_u64(x.key) ?? 0
-            if number == 0 || w.forge_kind_at(q.workspace, x.host) is .None { return w.issue_link(q, url, x) }
-            PullRef { host: x.host.clone(), repo: x.scope.clone(), number }
-        }
-        .None => w.read_pull(q.workspace, "", url).ok()?
-    }
-    let _ = w.forge_kind_at(q.workspace, at.host)?
-    let s = match w.pull_seen(q.workspace, at) { .Some(x) => x, .None => {
-        w.look_at_pull(q.workspace, at, false)
-        return .None
-    } }
-    if s.heard == 0 && s.error.is_empty() { return .None }
-    // Clicks, cards and the choice to stay in Noe are in `pulls.js` and `issues.js`, so the link keeps its address.
-    if s.heard + LINK_FRESH < now() { w.look_at_pull(q.workspace, at, false) }
-    if s.pull.number == 0 { return w.issue_link(q, url, IssueRef { host: at.host.clone(), scope: at.repo.clone(), key: "${at.number}" }) }
-    let (state, tone) = if s.pull.draft { ("Draft", "idle") } else { match s.pull.state { .Open => ("Open", "good"), .Merged => ("Merged", "busy"), .Closed => ("Closed", "bad") } }
-    .Some(LinkAbout { url: url.clone(), kind: "pull", title: "${s.pull.title} #${at.number}", state, tone, go: w.pull_address(q.workspace, at), more: "${at.repo}#${at.number}" })
-}
-
-priv fn World.issue_link(mut w: World, q: Req, url: str, at: IssueRef) -> Option<LinkAbout> needs { std.sys.Clock } {
-    let s = match w.issue_seen(q.workspace, at) { .Some(x) => x, .None => {
-        w.look_at_issue(q.workspace, at, false)
-        return .None
-    } }
-    if s.heard == 0 && s.error.is_empty() { return .None }
-    if s.heard + LINK_FRESH < now() { w.look_at_issue(q.workspace, at, false) }
-    let x = s.whole.issue.clone()
-    if x.title.is_empty() { return .Some(LinkAbout { url: url.clone(), kind: "issue", title: "${at.scope}#${at.key}" }) }
-    .Some(LinkAbout { url: url.clone(), kind: "issue", title: "${x.title} ${x.shown}", state: x.step.name.clone(), tone: if x.step.closed { "busy" } else { "good" }, more: "${at.scope} ${x.shown}" })
-}
-
-/// The page of the repository of a thread on the web, for `#12` in its texts.
-pub fn World.web_repo(w: World, thread: str) -> str {
-    let .Some(t) = w.threads.find(thread) else { return "" }
-    let .Some(p) = w.projects.find(t.project) else { return "" }
-    let .Some(r) = w.repo_at(p.workspace, p.url) else { return "" }
-    if w.forge_kind_at(p.workspace, r.0) is .None { return "" }
-    match w.forge_place(p.workspace, r.0, r.1) { .Ok(x) => "${x.web}/${r.1}", .Err(_) => "https://${r.0}/${r.1}" }
-}
 
 // --- Menus ---
 
@@ -131,9 +82,5 @@ pub fn World.web_link_menu(w: World, q: Req) -> Option<http.SafeHtml> {
         kit.Choice { control: "link-menu.browser", label: "Open in the browser of the thread", sign: "globe/blue", act: .Here("noe.links.inPanel($word)"), off: if t.host.is_empty() { "This thread has no server yet" } else { "" } }
         kit.Choice { control: "link-menu.copy", label: "Copy link", sign: "files", act: .Here("noe.links.copy($word, 'Link copied')") }
     ]
-    if w.read_pull(t.workspace, t.project, url) is .Ok(at) {
-        list.push(if w.link_of(t.id, at).is_some() { kit.Choice { control: "chat-pr.unlink", label: "Take it away from this thread", sign: "x", act: .Post("/t/${t.id}/pull/unlink?text=${url_part(url)}"), apart: true } }
-            else { kit.Choice { control: "chat-pr.link", label: "Link to this thread", sign: "pull/green", act: .Post("/t/${t.id}/pull?text=${url_part(url)}"), apart: true } })
-    }
     .Some(kit.choices(short(url, 60), "", list, []))
 }

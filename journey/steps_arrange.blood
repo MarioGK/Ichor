@@ -330,7 +330,7 @@ pub fn arrange_groups(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.right_click("side.group", "Summer launch")?
     b.click_for("group.snooze", .Text("Until you wake it"))?
     b.pick("snooze.at", "In 3 hours", .Text("Snoozed until"))?
-    for id in ["orchard_1", "harbor_7", "loose_1", "orchard_2"] { settlepull_part(mut b, id, "snoozed")? }
+    for id in ["orchard_1", "harbor_7", "loose_1", "orchard_2"] { outlook_state(mut b, id, "snoozed")? }
     from_menu(mut b, "Loose talk 3", "thread.group", .Text("Summer launch"))?
     b.pick("group.join", "Summer launch", .Any)?
     unfold(mut b, "Snoozed", "snoozed")?

@@ -68,7 +68,6 @@ priv const FLOW_DRIVER: str = """
         const signal=(key,channel,value,run='')=>call('signal',key,{channel,value,run}), signalAll=(key,channel,value)=>call('signalAll',key,{channel,value});
         const invoke=(key,flow,payload)=>call('invoke',key,{flow,payload}), start=(key,flow,payload)=>call('start',key,{flow,payload}), cancel=(key,run,why)=>call('cancel',key,{run,why});
         const transaction=(key,fn)=>call('store',key,{},fn);
-        const issue=(key,action,options)=>call('issue',key,{...options,action}), pull=(key,action,options)=>call('pull',key,{...options,action});
         const store={transaction,get:(key,k)=>transaction(key,db=>db[k]),set:(key,k,v)=>transaction(key,db=>db[k]=v),update:(key,k,fn)=>transaction(key,db=>db[k]=fn(db[k]))};
         const stop=reason=>{final.stopped=String(reason);return forever()};
         const skip=reason=>{final.skipped=String(reason||'Skipped');return forever()};
