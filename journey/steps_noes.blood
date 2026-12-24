@@ -116,17 +116,17 @@ priv fn noes_several(mut b: Browser, w: World, other: World) needs { Drive } fai
 
 priv fn noes_ask(mut b: Browser, w: World, model: str, text: str) needs { Drive } fails { Fault } {
     b.open(w.origin)?
-    b.choose("composer.model", "claude/$model")?
+    b.choose("composer.model", model)?
     b.fill("composer.text", text)?
     b.click_for("composer.send", .Page("/t/th_"))?
 }
 
 priv fn noes_agents(mut b: Browser, w: World, other: World) needs { Drive } fails { Fault } {
-    let model = w.model(.Claude)?
+    let model = if std.sys.Env.var("NOE_TOOLS_PROVIDER") == .Some("antigravity") { "antigravity/${w.model(.Antigravity)?}" } else { "claude/${w.model(.Claude)?}" }
     let was = b.patience_ms
     b.patience_ms = 150_000
     b.step("A model starts a thread on the linked Noe, waits for it, and writes into it")?
-    noes_ask(mut b, w, model, "Call the Noe tool list_linked_noes. Then call pier__start_thread with the text 'Reply only with the word lantern.' and the model claude/$model. Then call pier__wait_for_thread for it. Then call pier__send_message for the same thread with the text 'Reply only with the word beacon.' and wait for it again. At the end tell me both words that you got.")?
+    noes_ask(mut b, w, model, "Call the Noe tool list_linked_noes. Then call pier__start_thread with the text 'Reply only with the word lantern.' and the model $model. Then call pier__wait_for_thread for it. Then call pier__send_message for the same thread with the text 'Reply only with the word beacon.' and wait for it again. At the end tell me both words that you got.")?
     b.see("lantern", "#turns .it .md")?
     b.see("beacon", "#turns .it .md")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?

@@ -45,7 +45,7 @@ pub fn helper_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     queue_native(mut b, w, model)?
 }
 pub fn delegate_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    let model = queue_open(mut b, w)?
+    let model = tools_open(mut b, w)?
     queue_tools(mut b, w, model)?
 }
 
@@ -470,9 +470,11 @@ priv fn queue_send(mut b: Browser, text: str) needs { Drive } fails { Fault } {
 
 priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A model gives a part of its work to a subagent, and hears the result")?
-    let parent = queue_start(mut b, w, model, "Do exactly this. Call the tool list_models with the search haiku. Then call the tool delegate_task once, with the title \"Find a color\", the model $model and this task: \"Run the shell command: sleep 12. Then reply with exactly this sentence: The color is teal.\" Then reply only with the word STARTED and end your turn. When the result arrives, reply only with the color in capital letters.")?
+    let chosen = model.split("/")[1].clone()
+    let parent = queue_start(mut b, w, model, "Do exactly this. Call the tool list_models with refresh true and the search $chosen. Then call the tool delegate_task once, with the title \"Find a color\", role research, the model $model and this task: \"Run the shell command: sleep 12. Then reply with exactly this sentence: The color is teal.\" Then reply only with the word STARTED and end your turn. When the result arrives, reply only with the color in capital letters.")?
     queue_later(mut b, "STARTED", "#turns .it .md")?
     queue_tool(mut b, "list models", model)?
+    queue_tool(mut b, "list models", "Refresh requested.")?
     b.see("Find a color", "#turns .about")?
     b.see("1 subagent works", "#queue")?
     b.gone("Find a color", "#side")?
@@ -480,6 +482,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.wait_for("the delegation has its own icon and title", "[...document.querySelectorAll('#turns summary')].some(e=>e.querySelector('svg') && e.textContent.includes('Delegate task') && e.textContent.includes('Find a color'))")?
     b.click_for("item.destination", .Page("/t/th_"))?
     queue_later(mut b, "sleep 12", "item.command")?
+    b.proves("t3.tools.presentation")
     queue_shows(mut b, "composer.text", true)?
     // It got the task and nothing of the conversation, and says whose work it is.
     b.wait_for("the task names the thread that gave it", "document.querySelector('#turns .mine [data-c=\"item.from\"]')?.getAttribute('href') === ${std.json.encode(parent.replace(w.origin, ""))}")?
@@ -511,6 +514,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     queue_send(mut b, "Do exactly this. Call the tool delegate_task once, with the title \"Eat the fruit\", folder shared, the model $model, wait 45 and the task \"Run the shell command: echo PEEL > fruit.txt. Then reply only with the word EATEN.\" Then run the shell command: cat fruit.txt. Then reply only with REST= and what cat printed, without a space.")?
     queue_says(mut b, "REST=PEEL")?
     b.proves("t3.threads.delegate.start")
+    b.proves("t3.tools.delegate")
 
     b.step("A result as data fits its schema, and wrong data is refused with the reason")?
     queue_send(mut b, "Call the tool delegate_task once, with the title \"Count to three\", the model $model, the schema {\"type\":\"object\",\"properties\":{\"count\":{\"type\":\"integer\"}},\"required\":[\"count\"]} and this task: \"Call the tool submit_result with the data {\\\"count\\\":\\\"three\\\"}. It is refused. Then call it again with the data {\\\"count\\\":3}. Then reply with the word sent.\" Then reply only with the word GIVEN and end your turn. When the result arrives, reply only with the text COUNT= and the number, without a space.")?
@@ -526,7 +530,11 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     open_panel(mut b, "subagents")?
     queue_later(mut b, "Waits for subagents", "#team")?
     b.see("1 of 1 at work", "#team")?
-    queue_until(mut b, "the command of the digger runs", "true")?
+    let deadline = ticks() + QUEUE_MS
+    while !runs_sleep(953)? {
+        if ticks() >= deadline { fail Fault.Wrong("The grandchild never started its command.") }
+        nap(100)
+    }
     queue_send(mut b, "Call the tool task_status for your subagent. Then call the tool cancel_task for it. Then reply only with the word FIRED.")?
     queue_later(mut b, "FIRED", "#turns .it .md")?
     queue_tool(mut b, "task status", "waits for 1 subagents of its own")?
@@ -535,6 +543,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     if runs_sleep(953)? { fail Fault.Wrong("the command of the grandchild still runs") }
     b.gone("is done: Foreman", "#turns .note")?
     b.proves("t3.threads.delegate.status-cancel")
+    b.proves("t3.tools.task-cancel")
     close_panel(mut b)?
 
     b.step("A question of a subagent can be answered where it was started")?
@@ -563,7 +572,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     queue_send(mut b, "Call the tool delegate_task once, with the title \"Asker\", the model $model, the mode ask and this task: \"Run the shell command: touch asked.txt. Then reply only with the word TOUCHED.\" Then reply only with the word SENT and end your turn. When the result arrives, reply only with the word FINAL.")?
     queue_later(mut b, "Needs approval", "#team")?
     b.see("touch asked.txt", "#asks")?
-    b.see("haiku", "#team")?
+    b.see(chosen, "#team")?
     b.click_for("approval.allow", .Sends("/allow"))?
     queue_says(mut b, "FINAL")?
     b.proves("t3.threads.delegate.panel")
@@ -573,7 +582,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
 // --- Threads that reach each other ---
 
 pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    let model = queue_open(mut b, w)?
+    let model = tools_open(mut b, w)?
     b.step("A model starts threads of their own, also on a branch and for a pull request")?
     let repo = "${w.folder}/grove"
     make_folder(repo)?
@@ -616,6 +625,7 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.look("queue-launched")?
     queue_quiet(mut b)?
     b.proves("t3.threads.delegate.launch-thread")
+    b.proves("t3.tools.launch-thread")
 
     b.step("A model finds a thread, reads it with its tool calls, and changes its effort")?
     b.open(starter)?
@@ -648,6 +658,7 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     queue_send(mut b, "Do exactly this. Call the tool wait_for_thread for the thread $side with 45 seconds. Then call the tool message_thread for it with mode fresh and the text \"Run the shell command sleep 939 in the foreground.\" Then run the shell command: sleep 8. Then call the tool stop_thread for it. Then reply only with the word HALTED.")?
     queue_says(mut b, "HALTED")?
     queue_tool(mut b, "wait for thread", "PEAR")?
+    b.proves("t3.tools.thread-wait")
     b.open("${w.origin}/t/$side")?
     b.see("The model starts with a fresh memory here.", "#turns")?
     queue_quiet(mut b)?
@@ -664,6 +675,7 @@ pub fn peers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.proves("t3.tools.thread-send")
     b.open("${w.origin}/t/$side")?
     queue_says(mut b, "DRINK=COFFEE")?
+    b.proves("t3.tools.pending-request")
     b.proves("t3.threads.delegate.read-send")
 
     b.step("A model manages the messages that wait")?

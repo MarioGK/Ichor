@@ -1826,24 +1826,24 @@ t3.tools.pr-watch	open	Tool: watch a pull request	watch_pull_request wakes the t
 t3.tools.presentation	open	Own look for calls of T3 tools	Calls of delegation, browser, secrets and others show with a title, icon and link to the thread, page or file instead of raw JSON.
 t3.tools.preview-act	open	Tool: act in a page	preview_act: click (button, 1 to 3 times), type, hover, select, drag, upload, press with modifiers, scroll.
 t3.tools.preview-close	open	Tool: close a tab	t3_preview_close closes a tab that the thread opened.
-t3.tools.preview-dialog	open	Tool: answer dialogs of a page	preview_dialog accepts or dismisses alert, confirm and prompt with a text; an HTTP sign-in is only for the person.
+t3.tools.preview-dialog	proven	Tool: answer dialogs of a page	preview_dialog accepts or dismisses alert, confirm and prompt with a text; an HTTP sign-in is only for the person.
 t3.tools.preview-evaluate-wait	open	Tool: run JavaScript and wait	preview_evaluate returns up to 64 KB; preview_wait_for waits for an element, selector, text and address together.
 t3.tools.preview-open	open	Tool: open a page in the browser	preview_open and preview_navigate with a web address or a port of the machine, in the shown tab, a background tab or a new one; preview_status and t3_preview_list say what is open.
 t3.tools.preview-read	open	Tool: read a page	preview_snapshot gives address, title, elements with references also in frames, console and network errors, and a picture when asked; can save it as a file.
-t3.tools.preview-recording	open	Tool: record the browser	preview_recording_start and preview_recording_stop make a video file of a tab, up to 50 MB.
+t3.tools.preview-recording	proven	Tool: record the browser	preview_recording_start and preview_recording_stop make a video file of a tab, up to 50 MB.
 t3.tools.preview-size-look	open	Tool: size and dark mode of a page	preview_resize fills, sets a size or a device preset with orientation; preview_set_appearance sets dark, light or system.
 t3.tools.projects	open	Tool: manage projects	t3_project_list, t3_project_read, t3_project_create (a folder, or a new repository from a title), t3_project_update, t3_project_delete (force when not empty; files stay) and t3_project_clone.
 t3.tools.queue	open	Tool: manage waiting messages	t3_queue lists, reads, edits, cancels, reorders and steers waiting messages of a thread.
 t3.tools.request-secret	open	Tool: ask for a secret	request_secret with label, reason, link, placeholder, several fields, delivery as reference or file, time limit, or keeping a value that was pasted in the thread.
 t3.tools.run-scheduled	open	Tool: run a scheduled task now	run_scheduled_task_now starts one and gives its thread.
 t3.tools.schedule	open	Tool: schedule a task	schedule_task creates or changes a task (interval, time, once, webhook), bound to this thread or a new one per run; list_scheduled_tasks and delete_scheduled_task.
-t3.tools.send-to-user	open	Tool: show a message at once	send_to_user shows Markdown up to 4000 characters in the thread before the turn ends, for drafts or what a question is about.
+t3.tools.send-to-user	proven	Tool: show a message at once	send_to_user shows Markdown up to 4000 characters in the thread before the turn ends, for drafts or what a question is about.
 t3.tools.structured-output	proven	Tool: answer as data	A message can carry a JSON Schema; the agent answers with t3_submit_output, wrong data is refused with the reason, and the caller reads it as output.
 t3.tools.task-cancel	open	Tool: cancel a delegated task	task_cancel stops the child, its waiting turns, its own children and watches; a finished one keeps its result.
 t3.tools.task-status	open	Tool: state of a delegated task	task_status gives state, open question or approval, last result and whether children still work.
 t3.tools.theme	open	Tool: restyle the app	t3_theme_read and t3_theme_set publish a theme with colors, CSS and background, choose light or dark and arrange the thread rows, only when asked.
 t3.tools.thread-configure	open	Tool: change the model of a thread	t3_thread_configure reads or sets account, model and options of this or another thread.
-t3.tools.thread-group	open	Tool: group threads	t3_thread_group puts a thread into a group with name, icon and color, or takes it out.
+t3.tools.thread-group	proven	Tool: group threads	t3_thread_group puts a thread into a group with name, icon and color, or takes it out.
 t3.tools.thread-handoff	proven	Tool: move this thread to another machine	t3_thread_handoff asks the person with a card; after yes the conversation, branch, uncommitted work and next steps go to the other machine, which takes them in with t3_thread_import (only for linked machines; a retry gives the same thread).
 t3.tools.thread-interrupt	open	Tool: stop a thread	t3_thread_interrupt stops the running turn, or like the Stop button also holds the queue and ends helpers. t3_thread_force_stop kills a run that ignores it (outside callers).
 t3.tools.thread-list	open	Tool: list threads	t3_thread_list by project or all, state, title, settled, snoozed, archived, subagents, page by page; each with model, pull requests, group, waiting state and a link to cite.

@@ -57,8 +57,13 @@ fn Live.agy_update(mut l: Live, u: std.json.Value) needs { Report } {
         let id = word(u, "toolCallId")
         let kind = word(u, "kind")
         // ACP also reports an MCP call as execute. Keep its tool identity, input and server badge.
-        let cmd = if kind == "execute" && !word(u, "title").starts_with("MCP Tool ") { word(u, "title") } else { "" }
-        l.begin(id, word(u, "title"), field(u, "rawInput"), cmd, kind == "edit")
+        let title = word(u, "title")
+        let mcp = title.starts_with("MCP Tool ")
+        let cmd = if kind == "execute" && !mcp { title.clone() } else { "" }
+        let name = if mcp { title[9..].trim() } else { title.clone() }
+        let input = field(u, "rawInput")
+        if mcp && !field(input, "Arguments").is_null() { input = field(input, "Arguments") }
+        l.begin(id, name, input, cmd, kind == "edit")
         if word(u, "name") == "invoke_subagent" && word(u, "status") != "failed" {
             l.helper_begins(wire.Subagent { id: id.clone(), title: word(u, "rawInput.Role"), task: word(u, "rawInput.Prompt"), model: l.model.clone() })
         }

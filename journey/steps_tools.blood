@@ -8,6 +8,24 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click("list-groups.groups")?
     b.click_for("list-groups.save", .Text("Settings saved."))?
     b.patience_ms = 120_000
+    b.end_feature(.Ok(()))
+    b.feature("Immediate messages, groups and usage")
+    let messages = try tool_messages(mut b, w, model)
+    b.end_feature(move messages)
+    b.feature("Routine tools")
+    let scheduled = try tool_schedules(mut b, w, model)
+    b.end_feature(move scheduled)
+    b.feature("Private preview and published page")
+    let pages = try tool_pages(mut b, w, model)
+    b.end_feature(move pages)
+    b.feature("Thread launch and attachments")
+    let threads = try tool_launches(mut b, w, model)
+    b.end_feature(move threads)
+    b.feature("Workflow control")
+    tool_workflows(mut b, w, model)?
+}
+
+priv fn tool_messages(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A draft is visible in full before the agent finishes")?
     b.open(w.origin)?
     b.choose("composer.model", model)?
@@ -34,12 +52,24 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.see("REJECTED", "#turns .it .md")?
     b.open("${w.origin}/settings/usage")?
     b.wait_for("one success and one failure", "['ok','failed'].every(code=>[...document.querySelectorAll('.work-row')].some(r=>r.textContent.includes('send_to_user') && r.querySelector('.badge')?.textContent === code && r.querySelector('.num')?.textContent === '1'))")?
-    b.proves("t3.tools.analytics")
+    b.open("${w.origin}/settings/telemetry")?
+    b.click_for("usage.off", .Text("This browser: off"))?
     b.open("${w.origin}/t/$id")?
-
-    b.step("An agent starts a scheduled task and receives a link to the actual run")?
-    b.fill("composer.text", "Use Noe create_routine to make a routine named Lemon tally with schedule 0 9 * * 1, model $model, same_conversation false, instructions 'Reply only YUZU47'. Use run_routine with its id to start it once now. Delete the routine with delete_routine after it starts. Reply only HARVESTED.")?
+    b.fill("composer.text", "Use send_to_user to show **Plum** then reply only PURPLE.")?
     b.press("Enter")?
+    b.see("PURPLE", "#turns .it .md")?
+    b.wait_for("the new message is shown", "[...document.querySelectorAll('#turns strong')].some(s=>s.textContent==='Plum')")?
+    b.open("${w.origin}/settings/usage")?
+    b.wait_for("collection stopped", "[...document.querySelectorAll('.work-row')].some(r=>r.textContent.includes('send_to_user') && r.querySelector('.badge')?.textContent === 'ok' && r.querySelector('.num')?.textContent === '1')")?
+    b.proves("t3.tools.analytics")
+}
+
+priv fn tool_schedules(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("An agent starts a scheduled task and receives a link to the actual run")?
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Use Noe create_routine to make a routine named Lemon tally with schedule 0 9 * * 1, model $model, same_conversation false, instructions 'Reply only YUZU47'. Use run_routine with its id to start it once now. Delete the routine with delete_routine after it starts. Reply only HARVESTED.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
     tool_heard(mut b, "Started /t/th_")?
     b.see("HARVESTED", "#turns .it .md")?
     tool_heard(mut b, "Deleted Lemon tally")?
@@ -47,11 +77,24 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.open("${w.origin}/t/$run")?
     b.see("YUZU47", "#turns .it .md")?
     b.proves("t3.tools.run-scheduled")
-
-    b.step("An agent checks a local page in a hidden browser before publishing it")?
-    b.open("${w.origin}/t/$id")?
-    b.fill("composer.text", "Write bench.html here with this exact content: <style>body{height:920px}</style><img src='missing-local.png'><script>console.log('WIDTH='+innerWidth+',DARK='+matchMedia('(prefers-color-scheme: dark)').matches)</script>. Call Noe html_preview on that file (path bench.html) at width 390 appearance light and again at width 800 appearance dark. Do not use show_page. Then reply only INSPECTED.")?
+    b.step("An interval brings the agent back to the very same thread")?
+    let here = b.where()?
+    b.fill("composer.text", "Use Noe create_routine named Early fruit with model $model, schedule every 1, same_conversation true, instructions 'Use list_routines to find Early fruit and delete_routine to delete it. Reply only LEMONTIME.' Reply only EXPECTING now and end your turn.")?
     b.press("Enter")?
+    b.see("EXPECTING", "#turns .it .md")?
+    tool_heard(mut b, "Created routine ro_")?
+    b.see("LEMONTIME", "#turns .it .md")?
+    tool_heard(mut b, "Deleted Early fruit.")?
+    if b.where()? != here { fail Fault.Wrong("The routine continued in a different conversation.") }
+    b.proves("t3.tools.wake-later")
+}
+
+priv fn tool_pages(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("An agent checks a local page in a hidden browser before publishing it")?
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Write bench.html here with this exact content: <style>body{height:920px}</style><img src='missing-local.png'><script>console.log('WIDTH='+innerWidth+',DARK='+matchMedia('(prefers-color-scheme: dark)').matches)</script>. Call Noe html_preview on that file (path bench.html) at width 390 appearance light and again at width 800 appearance dark. Do not use show_page. Then reply only INSPECTED.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
     b.see("INSPECTED", "#turns .it .md")?
     tool_heard(mut b, "WIDTH=390,DARK=false")?
     tool_heard(mut b, "WIDTH=800,DARK=true")?
@@ -67,10 +110,15 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.pick("item.page.source", "Tall fruit", .Sends("source=1"))?
     b.see("data:image/png;base64,iVBOR", ".frame-source")?
     b.proves("t3.tools.html-render")
+}
 
+priv fn tool_launches(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Two independent threads share their caller's checkout and a retry returns the same threads")?
+    b.open(w.origin)?
+    b.choose("composer.model", model)?
     b.fill("composer.text", "Make a local file fruit.txt with one word MANDARIN. Then call Noe launch_threads once with request_id pair47, wake false, threads with titles First picker and Second picker, each model $model and mode full, shared checkout. The first task is 'Read fruit.txt, reply with its contents followed by FIRST'. The second is 'Read fruit.txt, reply with its contents followed by SECOND'. Repeat the identical launch_threads call with the same request_id. Call wait_for_thread with seconds 45 for each id and read each result. Then reply only PICKED.")?
-    b.press("Enter")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let id = b.read("location.pathname.split('/').pop()")?
     b.see("PICKED", "#turns .it .md")?
     b.wait_for("one pair, two calls and both waiting results", "(()=>{const rows=[...document.querySelectorAll('#turns details')].map(e=>e.textContent);return rows.filter(t=>t.includes('started [First picker]')&&t.includes('started [Second picker]')).length===2 && document.querySelectorAll('#turns .about').length===2 && ['FIRST','SECOND'].every(word=>rows.some(t=>t.includes('last answer:')&&t.includes('MANDARIN')&&t.includes(word)))})()")?
     for title in ["First picker", "Second picker"] {
@@ -94,6 +142,40 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.see("note.txt", "#turns .mine")?
     b.see("ATTACHED=CLEMENTINE", "#turns .it .md")?
     b.proves("t3.tools.thread-send-files")
+}
+
+priv fn tool_workflows(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
+    b.step("A worker validates a workflow, and two starts with the same request id make one run")?
+    let list = "${w.origin}/settings/flows"
+    b.open(list)?
+    b.click_for("flows.enable", .Text("New file"))?
+    b.click_for("flows.new", .Page("/settings/flows/edit/new"))?
+    b.fill("flows.file", "fruit.ts")?
+    b.fill("flows.source", "workflow('fruit',{version:1},async()=>{await ask('variety',{title:'Which variety?',choices:['Red','Yellow'],timeout:300000});return await wait('basket','picked',300000)})")?
+    b.click_for("flows.save", .Text("Active: fruit v1"))?
+    let source = queue_start(mut b, w, model, "Use Noe t3_tool_search to discover workflow then tool_call to call it. Start workflow fruit with request_id firstfruit, repeat that exact start, then list runs. Use store_set with key 'bins' and value '43', then store to read it. End with just GROWING.")?
+    b.see("GROWING", "#turns .it .md")?
+    tool_heard(mut b, "Started /settings/flows/run/fr_")?
+    b.open(list)?
+    b.see("bins: 43", "#flows")?
+    b.wait_for("one run for both starts", "document.querySelectorAll('#flows a[href*=\"/run/fr_\"]').length===1")?
+    let run = b.read("document.querySelector('#flows a[href*=\"/run/fr_\"]').href")?
+    b.open(run)?
+    b.see("Which variety?", "#flow-run")?
+    let id = run.replace("$list/run/", "")
+    b.open(source)?
+    b.step("Withdraw a workflow question and deliver a signal to its waiting run")?
+    b.fill("composer.text", "Use tool_call for workflow throughout. Call questions for run $id. Withdraw question variety using withdraw with run $id and wait variety. Send signal to run $id with channel picked and value '47'. Call store_delete for bins. Finally read run $id. End with only PICKED47.")?
+    b.press("Enter")?
+    b.see("PICKED47", "#turns .it .md")?
+    tool_heard(mut b, "Which variety?")?
+    tool_heard(mut b, "Signal sent.")?
+    b.open(run)?
+    b.see("v1 · done", "#flow-run")?
+    b.gone("Which variety?", "#flow-run")?
+    b.see("47", "#flow-run")?
+    b.open(list)?
+    b.gone("bins: 43", "#flows")?
 }
 
 pub fn tools_open(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
