@@ -55,9 +55,6 @@ pub fn World.start_mission(mut w: World, user: str, n: NewMission) -> str needs 
         playbook: n.playbook.clone(), checker: n.checker.clone(), asked_in: n.asked_in.clone(), created: now(),
     })
     if w.playbooks.has(n.playbook) { let _ = w.playbooks.edit(n.playbook, { mut p => p.used += 1 }) }
-    for chat in [n.asked_in.clone(), n.room.clone()] {
-        if w.threads.has(chat) { w.add_item(Item { id: new_id("it"), thread: chat.clone(), turn: "quest-$id", n: w.next_n(chat), author: .Noe, kind: .Notice, tool: "quest-card", from: id.clone(), text: n.goal.clone(), at: now() }) }
-    }
     w.note(id, "", "state", user, "The quest started.")
     w.mission_milestone(id, "mission.started", "started", n.goal)
     w.milestone_mission(id, "workflow.run_started", [])
@@ -169,9 +166,11 @@ pub fn World.count_turn(mut w: World, thread: str, turn: str) needs { Change } {
 
 /// Runs every second.
 pub fn World.run_missions(mut w: World) needs { Change } {
+    w.match_notices()
     let ids: Vec<str> = []
     w.missions.rows.for_each({ id, m => if (m.state == .Planning || m.state == .Running) && w.is_open(m.workspace) { ids.push(id.clone()) } })
     for id in ids {
+        if w.missions.find(id) is .Some(open) && open.assignment == "open" { continue }
         for t in w.tasks_of(id) { w.settle(t) }
         let .Some(m) = w.missions.rows.get_cloned(id) else { continue }
         w.start_ready(m)

@@ -11,6 +11,7 @@ pub fn World.quest_read_only(w: World, t: Thread) -> bool {
 @derive(std.Json)
 pub struct QuestPost {
     pub bot: str,
+    pub leader: str = "",
     pub words: str,
     pub result: str,
     pub done_when: str,
@@ -39,6 +40,8 @@ pub struct QuestState {
     pub id: str, pub bot: str, pub workspace: str, pub title: str, pub state: str,
     pub words: str, pub result: str, pub done_when: str, pub requester: str, pub notes: Vec<str>,
     pub leader: PartyMember, pub party: Vec<PartyMember> = [],
+    pub assignment: str = "", pub claimed_at: u64 = 0,
+    pub partner: Option<PartyMember> = .None, pub first_part: str = "", pub second_part: str = "",
     pub done: u64 = 0, pub total: u64 = 0, pub needs_go: bool = false,
     pub problem: str = "", pub report: str = "", pub proof: Vec<Evidence> = [], pub commit: str = "",
     pub revision: u64 = 0, pub changed: u64 = 0, pub sequence: u64 = 0,
@@ -63,11 +66,7 @@ pub fn World.assign_quest(mut w: World, p: QuestPost) -> Result<str, str> needs 
             if (!p.notes.is_empty() && old.notes == p.notes) || (p.notes.is_empty() && !p.requested_by_turn.is_empty() && old.requested_by_turn == p.requested_by_turn) { return .Ok(old.id.clone()) }
         }
     }
-    .Ok(w.start_mission(b.id, NewMission {
-        bot: b.id.clone(), project: p.project.clone(), goal: p.result.trim(), original: p.words.clone(), done_when: p.done_when.trim(),
-        notes: p.notes.clone(), asked_in: chat, requested_by_turn: p.requested_by_turn.clone(), large: p.large,
-        room: p.room.clone(), requester: p.requester.clone(), model: model_key(home.provider, home.model), checker: p.checker.clone(),
-    }))
+    w.post_notice(p, home)
 }
 
 /// Append owner notes exactly once. Invalidate the old receipt before the Leader hears the update.
@@ -76,8 +75,9 @@ pub fn World.update_quest(mut w: World, bot: str, id: str, notes: Vec<str>, word
     if bot.is_empty() || m.bot != bot || m.state == .Done || m.state == .Dropped { return .Err("No such open Quest.") }
     if words.trim().is_empty() { return .Err("Include the owner’s exact words.") }
     if !notes.is_empty() && notes.all({ key => m.notes.contains(key) }) { return .Ok(()) }
-    let .Some(lead) = w.threads.rows.get_cloned(m.thread) else { return .Err("No Leader for this Quest.") }
-    if lead.is_archived() { return .Err("The Leader’s conversation is archived.") }
+    let lead = w.threads.rows.get_cloned(m.thread)
+    if m.assignment != "open" && lead.is_none() { return .Err("No Leader for this Quest.") }
+    if lead is .Some(t) && t.is_archived() { return .Err("The Leader’s conversation is archived.") }
     w.revise(id, "", bot, "Changed the request: $words")
     let _ = w.missions.edit(id, { mut x =>
         for key in notes { if !x.notes.contains(key) { x.notes.push(key.clone()) } }
@@ -85,8 +85,10 @@ pub fn World.update_quest(mut w: World, bot: str, id: str, notes: Vec<str>, word
         x.goal.push("\n$words")
         if m.state == .Planning { x.state = .Planning }
     })
-    w.say(m.thread, .Bot, bot, "The owner changed the request. Update the plan and its checks: $words", [])
-    if !lead.turn.is_empty() && w.threads.rows.get_cloned(m.thread) is .Some(t) && t.queue.len() > lead.queue.len() { w.steer(t.id, t.queue[t.queue.len() - 1].id) }
+    if lead is .Some(before) {
+        w.say(m.thread, .Bot, bot, "The owner changed the request. Update the plan and its checks: $words", [])
+        if !before.turn.is_empty() && w.threads.rows.get_cloned(m.thread) is .Some(t) && t.queue.len() > before.queue.len() { w.steer(t.id, t.queue[t.queue.len() - 1].id) }
+    }
     w.touch_mission(id)
     .Ok(())
 }
@@ -127,6 +129,7 @@ pub fn World.quest_state(w: World, id: str) -> Option<QuestState> {
         .Running => "running"
     }
     let x = QuestState { id: id.clone(), bot: m.bot.clone(), workspace: m.workspace.clone(), title: m.title.clone(), state,
+        assignment: m.assignment.clone(), claimed_at: m.claimed_at, first_part: m.first_part.clone(), second_part: m.second_part.clone(),
         words: m.original.clone(), result: m.goal.clone(), done_when: m.done_when.clone(), requester: m.requester.clone(), notes: m.notes.clone(),
         leader: w.party_member(PartyMember {
             thread: m.thread.clone(), id: m.leader.clone(), role: "Leader", name: "Leader", title: m.title.clone(),

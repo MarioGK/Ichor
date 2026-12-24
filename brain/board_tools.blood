@@ -19,6 +19,7 @@ pub struct EditBoard {
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "post_quest", about: "Give a Leader one Quest from note/task IDs, or send changes to a running Quest. Owner words go automatically.")
 pub struct PostQuest {
+    @kit.Args(about: "Leave empty to post open for free Leaders. To assign directly give the Leader’s name or ID, or auto for the God’s choice.") pub leader: str = "",
     @kit.Args(required: true) pub ids: Vec<str> = [],
     @kit.Args(about: "Observable acceptance criteria for the Judge") pub done_when: str = "",
     @kit.Args(about: "True for large, expensive, risky or ambiguous work. Show the plan and wait for the owner's go.") pub large: bool = false,
@@ -156,13 +157,14 @@ pub fn World.post_quest(mut w: World, by: Caller, a: PostQuest) -> Result<str, s
             }
         }
         id = w.assign_quest(QuestPost {
-            bot: bot.clone(), project, asked_in: by.thread.id.clone(), requested_by_turn: by.turn.clone(), notes: keys.clone(),
+            bot: bot.clone(), leader: a.leader.trim(), project, asked_in: by.thread.id.clone(), requested_by_turn: by.turn.clone(), notes: keys.clone(),
             requester: w.name_from(notes[0].from), words: words.clone(), result: a.goal.trim(), large: a.large,
             done_when: if a.done_when.trim().is_empty() { a.goal.trim() } else { a.done_when.trim() },
         })?
     } else {
         let .Some(m) = w.missions.rows.get_cloned(id) else { return .Err("Unknown Quest.") }
         if m.bot != bot || m.workspace != by.thread.workspace || m.state == .Done || m.state == .Dropped { return .Err("No such open Quest.") }
+        if !a.leader.trim().is_empty() { w.assign_notice(m.id, a.leader.trim())? }
         if entries.all({ e => e.missions.contains(id) }) { return .Ok("Already linked to $id.") }
         w.update_quest(bot, id, keys, words)?
     }

@@ -520,6 +520,13 @@ pub enum MissionState { Planning, Running, Paused, Done, Dropped }
 pub struct Mission {
     pub id: str,
     pub leader: str = "",
+    /// Empty on older Quests. Open notices have no Leader thread until the first claim.
+    pub assignment: str = "",
+    pub claimed_at: u64 = 0,
+    pub partner: str = "",
+    pub partner_thread: str = "",
+    pub first_part: str = "",
+    pub second_part: str = "",
     /// These IDs refer to the combined task for one revision of the plan.
     pub handoff: str = "",
     pub offer: str = "",

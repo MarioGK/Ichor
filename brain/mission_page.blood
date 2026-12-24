@@ -26,6 +26,7 @@ pub fn World.mission_state(w: World, m: Mission, c: Tally) -> (kit.Tone, str) {
         .Planning | .Running => {
             if !m.problem.is_empty() && m.push_request.is_empty() { return (.Bad, "Failed") }
             if c.asks > 0 || !m.problem.is_empty() || !w.open_ask_of(m).is_empty() { return (.Ask, "Needs you") }
+            if m.assignment == "open" { return (.Wait, "Posted") }
             if m.state == .Planning { return (.Busy, "Planning") }
             if m.large && !m.approved { return (.Ask, "Waiting for go") }
             if c.busy == 0 && w.budget_used(m) >= 100 { return (.Ask, "Budget used up") }
@@ -310,7 +311,7 @@ priv fn World.draw_mission_head(w: World, m: Mission) -> http.SafeHtml needs { s
     kit.open(mut h, "header", [("id", "mission-head")])
     bar(mut h, m.title, "Quests")
     kit.badge(mut h, s.0, s.1)
-    kit.button(mut h, "mission.lead", "Leader", "chat", .Plain, .Go("/t/${m.thread}"))
+    if !m.thread.is_empty() { kit.button(mut h, "mission.lead", "Leader", "chat", .Plain, .Go("/t/${m.thread}")) }
     match m.state {
         .Planning | .Running => kit.button(mut h, "mission.pause", "Pause", "pause", .Plain, .Post("/m/$id/pause"))
         .Paused | .Dropped => kit.button(mut h, "mission.resume", "Go on", "play", .Main, .Post("/m/$id/resume"))

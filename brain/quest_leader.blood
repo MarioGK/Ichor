@@ -1,20 +1,43 @@
 /// A Leader belongs to a workspace team. Each assignment uses a fresh thread and working folder.
 namespace brain
 
-pub fn World.quest_leader(mut w: World, n: NewMission) -> str needs { Change } {
+pub fn World.busy_leaders(w: World, bot: str) -> Set<str> {
     let busy: Set<str> = Set.new()
-    w.missions.rows.for_each({ _, m => if m.bot == n.bot && m.state != .Done && m.state != .Dropped { let _ = busy.insert(m.leader.clone()) } })
+    w.missions.rows.for_each({ _, m => if m.bot == bot && m.state != .Done && m.state != .Dropped {
+        let _ = busy.insert(m.leader.clone())
+        let _ = busy.insert(m.partner.clone())
+    } })
+    w.threads.rows.for_each({ _, t => if t.bot == bot && !t.agent.is_empty() && (!t.turn.is_empty() || !t.queue.is_empty()) { let _ = busy.insert(t.agent.clone()) } })
+    busy
+}
+
+pub fn World.leader_fit(w: World, a: Agent, goal: str, project: str) -> u64 {
+    let words: Set<str> = Set.new()
+    for word in std.text.lower(goal).replace(".", " ").replace(",", " ").replace("\n", " ").split(" ") {
+        if word.len() >= 4 && !among(["that", "with", "this", "from", "when", "file", "work", "task", "check", "verify", "scratch"], word) { let _ = words.insert(word.clone()) }
+    }
+    let score: u64 = 1
+    for skill in a.skills {
+        for word in std.text.lower(skill).split(" ") { if words.contains(word) { score += 4 } }
+    }
+    for id in a.history {
+        let .Some(old) = w.missions.find(id) else { continue }
+        if !project.is_empty() && old.project == project { score += 6 }
+        if std.text.lower(old.goal).split(" ").any({ word => words.contains(word) }) { score += 1 }
+    }
+    score
+}
+
+pub fn World.quest_leader(mut w: World, n: NewMission, exclude: str = "") -> str needs { Change } {
+    let busy = w.busy_leaders(n.bot)
     let best = ""
     let score: u64 = 0
-    let goal = std.text.lower(n.goal)
     let count: u64 = 0
     for a in w.agents.rows.values() {
         if a.bot != n.bot { continue }
         count += 1
-        if a.archived || busy.contains(a.id) { continue }
-        let fit: u64 = 1
-        for skill in a.skills { for word in std.text.lower(skill).split(" ") { if word.len() >= 4 && goal.contains(word) { fit += 1 } } }
-        for id in a.history { if w.missions.find(id) is .Some(old) && !n.project.is_empty() && old.project == n.project { fit += 2 } }
+        if a.archived || a.id == exclude || busy.contains(a.id) { continue }
+        let fit = w.leader_fit(a, n.goal, n.project)
         if fit > score { best = a.id.clone(); score = fit }
     }
     if !best.is_empty() { return best }

@@ -1,0 +1,91 @@
+/// A post, its claim and its thread are recorded by the same serialized World writer.
+/// Only the winner gets a turn. A restart can pick up any unclaimed notices on the next tick.
+namespace brain
+
+priv fn open_to(w: World, bot: str, name: str) -> Result<str, str> {
+    if name.is_empty() || name == "open" || name == "auto" { return .Ok("") }
+    let .Some(a) = w.agent_named(bot, name) else { return .Err("Unknown Leader. Use list_agents or leave the Quest open.") }
+    if w.busy_leaders(bot).contains(a.id) { return .Err("${a.name} is busy. Choose a free Leader or leave the Quest open.") }
+    .Ok(a.id.clone())
+}
+
+pub fn World.post_notice(mut w: World, p: QuestPost, home: Thread) -> Result<str, str> needs { Change } {
+    let wanted = open_to(w, p.bot, p.leader.trim())?
+    let id = new_id("mi")
+    let at = now()
+    let open = wanted.is_empty() && p.leader.trim() != "auto"
+    w.missions.put(Mission {
+        id: id.clone(), bot: p.bot.clone(), workspace: home.workspace.clone(), project: p.project.clone(), thread: "", assignment: "open",
+        title: short_title(p.result), goal: p.result.trim(), original: p.words.clone(), done_when: p.done_when.trim(),
+        notes: p.notes.clone(), asked_in: home.id.clone(), requested_by_turn: p.requested_by_turn.clone(), large: p.large,
+        room: p.room.clone(), requester: p.requester.clone(), checker: p.checker.clone(), created: at, progress: at,
+    })
+    for chat in [home.id.clone(), p.room.clone()] {
+        if w.threads.has(chat) { w.add_item(Item { id: new_id("it"), thread: chat.clone(), turn: "quest-$id", n: w.next_n(chat), author: .Noe, kind: .Notice, tool: "quest-card", from: id.clone(), text: p.result.clone(), at }) }
+    }
+    w.note(id, "", "posted", p.bot, if open { "Posted for all free Leaders." } else { "Posted for direct assignment." })
+    w.mission_milestone(id, "mission.started", "started", p.result)
+    w.milestone_mission(id, "workflow.run_started", [])
+    if !open { w.assign_notice(id, p.leader.trim())? }
+    else {
+        let busy = w.busy_leaders(p.bot)
+        // There is no point waiting for an idle team when everyone is occupied.
+        if !w.agents.rows.values().any({ a => a.bot == p.bot && !a.archived && !busy.contains(a.id) }) { w.assign_notice(id, "auto")? }
+    }
+    .Ok(id)
+}
+
+pub fn World.assign_notice(mut w: World, id: str, name: str) -> Result<(),str> needs { Change } {
+    let .Some(m) = w.missions.rows.get_cloned(id) else { return .Err("Unknown Quest.") }
+    if m.assignment != "open" || !m.leader.is_empty() || m.state != .Planning { return .Err("This Quest is no longer open.") }
+    let leader = open_to(w, m.bot, name)?
+    if leader.is_empty() { leader = w.quest_leader(NewMission { bot: m.bot.clone(), goal: m.goal.clone(), project: m.project.clone() }) }
+    w.claim_notice(id, leader, true)
+}
+
+priv fn World.claim_notice(mut w: World, id: str, leader: str, assigned: bool) -> Result<(), str> needs { Change } {
+    let .Some(m) = w.missions.rows.get_cloned(id) else { return .Err("Unknown Quest.") }
+    if m.assignment != "open" || m.state != .Planning || !m.leader.is_empty() || !m.thread.is_empty() { return .Err("Another Leader already took this Quest.") }
+    let .Some(a) = w.agents.rows.get_cloned(leader) else { return .Err("Unknown Leader.") }
+    if a.archived || a.bot != m.bot || w.busy_leaders(m.bot).contains(leader) { return .Err("The Leader is unavailable.") }
+    let .Some(home) = w.threads.rows.get_cloned(m.asked_in) else { return .Err("The workspace chat is missing.") }
+    let kind = if assigned { "assigned" } else { "taken" }
+    let thread = w.create_thread(NewThread { title: m.title.clone(), bot: m.bot.clone(), agent: a.id.clone(), project: m.project.clone(), provider: .Some(home.provider.clone()), model: home.model.clone() })
+    let _ = w.missions.edit(id, { mut x => x.leader = a.id.clone(); x.thread = thread.clone(); x.assignment = kind.clone(); x.claimed_at = now() })
+    w.note(id, "", kind, a.id, if assigned { "The God assigned this Quest to ${a.name}." } else { "${a.name} took this Quest." })
+    w.say(thread, .Bot, m.bot, "Original words:\n${m.original}\n\nYour Quest only: ${m.goal}\nDone when: ${m.done_when}\nForm your Party. Noe handles any required approval before tasks start.", [])
+    .Ok(())
+}
+
+priv struct Bid { pub quest: str, pub leader: str, pub score: u64, pub posted: u64 }
+
+/// Rank the available matches across the entire board. Each Leader gets its best remaining
+/// Quest, with older notices first on equal fit. Only scores and IDs are needed, never a prompt.
+pub fn World.match_notices(mut w: World) needs { Change } {
+    let open: Vec<Mission> = []
+    w.missions.rows.for_each({ _, m => if m.assignment == "open" && m.state == .Planning && m.problem.is_empty() && w.is_open(m.workspace) { open.push(m.clone()) } })
+    if open.is_empty() { return }
+    let bids: Vec<Bid> = []
+    for m in open {
+        let busy = w.busy_leaders(m.bot)
+        for a in w.agents.rows.values() {
+            if a.bot != m.bot || a.archived || busy.contains(a.id) { continue }
+            let score = w.leader_fit(a, m.goal, m.project)
+            bids.push(Bid { quest: m.id.clone(), leader: a.id.clone(), score, posted: m.created })
+            w.note(m.id, "", "looked_at", a.id, "${a.name} looked at the Quest.")
+        }
+    }
+    bids.sort_by({ a,b => if a.score == b.score { a.posted.cmp(b.posted) } else { b.score.cmp(a.score) } })
+    let taken: Set<str> = Set.new()
+    let busy: Set<str> = Set.new()
+    for bid in bids {
+        if taken.contains(bid.quest) || busy.contains(bid.leader) { continue }
+        if w.claim_notice(bid.quest, bid.leader, false).is_ok() {
+            let _ = taken.insert(bid.quest.clone())
+            let _ = busy.insert(bid.leader.clone())
+        }
+    }
+    for m in open {
+        if !taken.contains(m.id) && w.assign_notice(m.id, "auto") is .Err(why) { w.set_problem(m.id, why) }
+    }
+}

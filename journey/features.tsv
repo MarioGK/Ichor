@@ -1,4 +1,8 @@
 # id	state	name	what exactly happens
+noe.quest.open	open	Open Quest	The God posts a Quest for all free Leaders, with the owner's words and a visible posting event.
+noe.quest.take	open	Claim a Quest	Free Leaders consider open work by skills and history. Only one takes each Quest.
+noe.quest.assign	open	Assign a Quest	The God assigns a named Leader or supplies one within seconds when nobody is free.
+noe.quest.join	open	Share a Quest	Two Leaders plan separate parts of one Quest, checked together before a single delivery.
 noe.quest.chat	proven	Separate wishes	A God posts a Quest for each independent wish in ordinary chat and keeps the original message.
 noe.quest.review	proven	Review the delivery	The God returns a Leader’s incomplete report and accepts a corrected delivery only after a new combined check.
 noe.quest.leader	proven	Lasting Leader	The Leader delivers the Judge’s verified result to the God and gains a level after delivery.

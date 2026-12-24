@@ -18,7 +18,7 @@ pub fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let words = "Create beacon.txt containing NORTH in a scratch worktree and verify it with cat. One small task, start now."
     b.fill("composer.text", words)?
     b.click_for("composer.send", .Sends("/say"))?
-    b.wait_for("a Party member started work", "document.querySelector('.quest-card .quest-agents, .quest-card .quest-proof')")?
+    b.see("Verified ·", ".quest-card .quest-proof")?
     let m = guild_post(w, words)?
     let workers: Vec<str> = []
     for raw in w.documents("tasks")? {
@@ -33,8 +33,49 @@ pub fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         if workers.contains(t.thread) { first = std.num.min(first, t.started) }
         if m.thread == t.thread { planning = std.num.min(planning, t.started) }
     }
-    if first == std.u64.MAX || planning == std.u64.MAX || first < planning || planning < m.created { fail Fault.Wrong("Missing Leader or Party start acknowledgement.") }
+    if first == std.u64.MAX || planning == std.u64.MAX || first < planning || planning < m.created { fail Fault.Wrong("Missing start acknowledgement: post=${m.created} Leader=$planning first=$first workers=${workers.len()}.") }
     b.say("$model · ${m.id} posted ${m.created}; Leader started after ${planning - m.created} ms; first Party work after ${first - m.created} ms.")
+    let events = guild_events(w,m.id)?
+    if events.is_empty() || events[0].kind != "posted" || !events[0].text.contains("all free Leaders") { fail Fault.Wrong("The first notice was not posted open") }
+    if m.assignment != "assigned" || m.claimed_at < m.created || m.claimed_at - m.created > 2000 || !events.any({ e => e.kind == "assigned" && e.by == m.leader }) { fail Fault.Wrong("The God did not supply a Leader within two seconds") }
+    b.see("beacon.txt", ".quest-card")?
+    b.proves("noe.quest.open")
+    b.step("Assign an independent Quest to a named Leader")?
+    queue_quiet(mut b)?
+    let direct = "Assign this Quest directly to a new Leader named Maris. Use create_agent if needed and post_quest with leader Maris. In its own scratch worktree create jetty.txt containing SOUTH and verify with cat."
+    b.fill("composer.text",direct)?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("Maris has an assigned Quest", "[...document.querySelectorAll('.quest-card')].some(e=>e.innerText.includes('Maris') && e.innerText.includes('jetty.txt') && e.querySelector('.quest-proof'))")?
+    let named = guild_post(w,direct)?
+    if named.assignment != "assigned" || named.leader == m.leader || !guild_events(w,named.id)?.any({ e => e.kind == "assigned" && e.by == named.leader && e.text.contains("Maris") }) { fail Fault.Wrong("The named Leader did not get the assignment") }
+    b.proves("noe.quest.assign")
+    b.step("Both free Leaders look at the next notice and only the matching Leader takes it")?
+    b.wait_for("both deliveries", "document.querySelectorAll('.quest-card .quest-proof').length===2")?
+    queue_quiet(mut b)?
+    let next = "Post this Quest open to all Leaders, with no named assignment: create beacon.txt containing WEST in a new scratch worktree and verify it with cat."
+    b.fill("composer.text",next)?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("a third Quest has a Leader", "document.querySelectorAll('.quest-card[data-leader]:not([data-leader=\"\"])').length===3 && document.querySelectorAll('.quest-card .quest-proof').length===3")?
+    let taken = guild_post(w,next)?
+    let looks: Set<str> = Set.new()
+    let claims: u64 = 0
+    for e in guild_events(w,taken.id)? {
+        if e.kind == "looked_at" { let _ = looks.insert(e.by.clone()) }
+        if e.kind == "taken" || e.kind == "assigned" { claims += 1 }
+    }
+    if !looks.contains(m.leader) || !looks.contains(named.leader) || claims != 1 || taken.assignment != "taken" || taken.leader != m.leader { fail Fault.Wrong("Expected both free Leaders to look and the previous beacon Leader alone to claim the Quest") }
+    b.look("guild-taken")?
+    b.proves("noe.quest.take")
+}
+
+priv fn guild_events(w: World, quest: str) -> Vec<brain.TaskEvent> needs { Drive } fails { Fault } {
+    let events: Vec<brain.TaskEvent> = []
+    for raw in w.documents("task_events")? {
+        let e = std.json.decode<brain.TaskEvent>(raw) ?? continue
+        if e.mission == quest { events.push(e.clone()) }
+    }
+    events.sort_by({ a,b => a.sequence.cmp(b.sequence) })
+    events
 }
 
 priv fn guild_post(w: World, words: str) -> brain.Mission needs { Drive } fails { Fault } {
