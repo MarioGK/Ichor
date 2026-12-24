@@ -24,6 +24,17 @@ Decided by the owner on 2026-12-24, in answers to questions. Where another docum
 - **Repositories, team, memory, routines and files of the bot** are in the settings of the workspace.
 - No workspace is special. The first one, "Main", goes away when it is empty.
 
+## Rooms, for several people
+
+The owner likes the rooms and wants them for working together with other people ("multiplayer, multi user").
+
+- A room is a chat with several people and one or more bots, also bots of different workspaces. Rooms stand in the menu below the workspaces.
+- The owner invites people with a link or by email address. Each one signs in, has an own name and picture, and sees only the rooms and workspaces that
+  he or she was let into. A person in a room sees the room, not the workspace behind the bot.
+- Everybody sees live who is there, who is typing and what the bots do. `@name` calls a person or a bot, and calls a person also by notification.
+- What somebody asks a bot in a room becomes a quest in the workspace of that bot, with the name of who asked. Its card is in the room and in the chat
+  of the workspace. Rules for pushing and the "go" for a plan belong to the owner of the workspace, not to guests.
+
 ## Quests
 
 1. The owner writes to the bot. Several wishes in one message become several quests. A question or a small talk is no quest.
@@ -52,4 +63,4 @@ Rule for pushing at the start: `bryta`, `terrascale` and `ts-orchestrator` push 
 - **Pictures**: Noe finds logos and icons in the repositories of a workspace, takes the best one for the workspace and its bot, and shows the others to
   choose from. Without one it takes the picture of the GitHub organization, and then letters. Each repository shows its own.
 - **Removed**: the list of threads with pins, snoozing, tags, groups, order by hand and bulk actions; split view; side chats; new threads and new bots
-  by hand; the workspace Main. **Kept**: search in everything, history, rooms, copies of a bot.
+  by hand; the workspace Main. **Kept**: search in everything, history, rooms for several people, copies of a bot.
