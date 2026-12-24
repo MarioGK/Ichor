@@ -39,16 +39,13 @@ priv fn model_chat(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("The workspace god reads and changes the routing instructions in chat")?
     let key = "claude/${w.model(.Claude)?}"
     workspace_model(mut b, w, key)?
+    let chat = b.call_god(w, "Orchard", "Maintain the orchard. Follow the owner's instructions.", key)?
+    workspace_model(mut b, w, key)?
     let before = b.value("workspace-model.rules")?
     let previous = if before.is_empty() { "Automatic" } else { before.clone() }
     let after = "Haiku for code and benchmarks."
-    let _ = b.call_god(w, "Orchard", "Maintain the orchard. Follow the owner's instructions.")?
-    let usual = b.patience_ms
-    b.patience_ms = 120_000
-    let done = try b.wait_for("the workspace god to finish setup", "document.querySelector('.turn-cost') && !document.querySelector('[data-c=\"thread.stop\"]')")
-    b.patience_ms = usual
-    done?
-    b.wait_for("the selected model is running", "document.querySelector('[data-model=\"$key\"]')")?
+    b.open(chat)?
+    b.wait_for("the approved model is selected", "document.querySelector('.god-controls .picker-model')?.value === '$key'")?
     mcp_bot_say(mut b, "Call model_rules to read the instructions and limits. Replace all routing instructions by calling model_rules with change=true and text exactly ${quoted(after)}. Answer the note with edit_board.", "SAVED")?
     b.see("Which model for what changed.", "#turns")?
     b.see("Before: $previous", "#turns")?

@@ -7,8 +7,7 @@ pub fn World.workspace_model_form(w: World, mut h: http.HtmlBuf, q: Req) needs {
     if w.in_all(q.user) { w.workspace_identity(mut h, q.workspace, true) }
     let own = Whose.Workspace(q.workspace.clone())
     let purpose = w.pref(own, "god.purpose")
-    for b in w.bots.rows.values() {
-        if b.workspace != q.workspace || !b.fork_of.is_empty() || b.archived { continue }
+    if w.god_of(q.workspace) is .Some(b) {
         purpose = b.purpose.clone()
         if !b.main.is_empty() {
             kit.open(mut h, "div", [("class", "god-controls"), ("data-workspace", q.workspace.clone()), ("data-thread", b.main.clone())])
@@ -16,7 +15,6 @@ pub fn World.workspace_model_form(w: World, mut h: http.HtmlBuf, q: Req) needs {
             kit.elem(mut h, "span", [("class", "god-state"), ("role", "status")], if b.paused { "Paused" } else { "Active" })
             kit.close(mut h, "div")
         }
-        break
     }
     kit.form_open(mut h, "workspace-model", "/settings/models/workspace")
     hidden(mut h, "workspace", q.workspace)
@@ -47,11 +45,9 @@ pub fn World.save_workspace_model(mut w: World, q: Req) -> Reply needs { Change 
     w.set_pref(own, "models.rules", words)
     w.set_pref(own, "god.purpose", purpose)
     w.set_pref(own, "god.instructions", instructions)
-    let ids: Vec<str> = []
-    for b in w.bots.rows.values() { if b.workspace == q.workspace && b.fork_of.is_empty() && !b.archived { ids.push(b.id.clone()) } }
-    for id in ids {
-        let _ = w.bots.edit(id, { mut b => b.purpose = purpose.clone() })
-        w.note_bot(id)
+    if w.god_of(q.workspace) is .Some(god) {
+        let _ = w.bots.edit(god.id, { mut b => b.purpose = purpose.clone() })
+        w.note_bot(god.id)
     }
     .Say("Workspace model settings saved.")
 }
@@ -59,7 +55,7 @@ pub fn World.save_workspace_model(mut w: World, q: Req) -> Reply needs { Change 
 /// A change takes effect between turns. Never redirect an in-flight worker or change the model of a past turn.
 pub fn World.apply_bot_model(mut w: World, thread: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    if !w.at_board(t) || (!t.turn.is_empty() && t.state != .Queued) { return }
+    if !w.at_board(t) || w.workspace_chat(t.workspace) != .Some(t.id.clone()) || (!t.turn.is_empty() && t.state != .Queued) { return }
     let (provider, model) = w.default_model(t.workspace)
     let pick = w.god_pick(t.workspace)
     let profile = profile_choice(pick.key).0

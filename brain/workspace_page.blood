@@ -222,8 +222,11 @@ pub fn World.call_god(mut w: World, workspace: str) -> str needs { Change } {
     let (provider, model) = w.default_model(workspace)
     let id = new_id("bo")
     // Without a server yet it waits. The first one that connects takes it.
-    let host = w.host_for_bot(id, workspace, provider, w.pref(.Workspace(workspace.clone()), "account.for.default")) ?? ""
-    let god = Bot { id: id.clone(), workspace: workspace.clone(), name: name.clone(), purpose: "God of the workspace $name", provider, model, host, created: now() }
+    let own = Whose.Workspace(workspace.clone())
+    let profile = w.pref(own, "account.for.default")
+    let host = w.host_for_bot(id, workspace, provider, profile) ?? ""
+    let god = Bot { id: id.clone(), workspace: workspace.clone(), name: name.clone(), purpose: w.pref_or(own, "god.purpose", "God of the workspace $name"), provider, model, effort: w.god_pick(workspace).effort, host, created: now() }
+    if !profile.is_empty() { w.set_pref(own, "account.for.$id", profile) }
     w.bots.put(god.clone())
     if !god.host.is_empty() { w.keep_bot(god) }
     let chat = w.create_thread(NewThread { title: name, workspace: workspace.clone(), bot: id.clone() })

@@ -15,7 +15,7 @@ pub fn World.god_pick(w: World, workspace: str) -> ModelPick {
 pub fn World.god_controls(w: World, mut h: http.HtmlBuf, q: Req, thread: str) needs { std.sys.Clock } {
     if !w.controls_god(q) { return }
     let .Some(t) = w.threads.find(thread) else { return }
-    if t.workspace != q.workspace || !w.at_board(t) { return }
+    if t.workspace != q.workspace || !w.at_board(t) || w.workspace_chat(q.workspace) != .Some(t.id.clone()) { return }
     let .Some(b) = w.bots.find(t.bot) else { return }
     if b.archived || !b.fork_of.is_empty() { return }
     kit.open(mut h, "span", [("class", "god-controls"), ("data-workspace", q.workspace.clone()), ("data-thread", thread.clone())])
@@ -38,7 +38,7 @@ fn god_pause(mut h: http.HtmlBuf, paused: bool) {
 pub fn World.chat_choice(mut w: World, q: Req) -> Reply needs { Change } {
     if !w.controls_god(q) || q.field("workspace") != q.workspace { return .Missing }
     let .Some(t) = w.threads.rows.get_cloned(q.field("thread")) else { return .Missing }
-    if !w.at_board(t) || t.workspace != q.workspace { return .Missing }
+    if !w.at_board(t) || t.workspace != q.workspace || w.workspace_chat(q.workspace) != .Some(t.id.clone()) { return .Missing }
     let .Some(b) = w.bots.rows.get_cloned(t.bot) else { return .Missing }
     if b.archived || !b.fork_of.is_empty() || b.workspace != q.workspace { return .Missing }
     if q.field("action") == "pause" {
@@ -64,19 +64,18 @@ pub fn World.set_god_pick(mut w: World, workspace: str, key: str, effort: str) -
         if key.is_empty() || (account.is_empty() && !w.menu_models(workspace).any({ m => m.key == base })) || w.model_named(workspace, key) is .Err(_) { return "Choose an enabled model for the workspace God." }
     }
     if !effort.is_empty() && !w.efforts_of(workspace, key).contains(effort) { return "Choose a level that this model supports." }
-    let bots: Vec<str> = []
-    for b in w.bots.rows.values() {
-        if b.workspace != workspace || !b.fork_of.is_empty() || b.archived { continue }
+    let god = w.god_of(workspace)
+    if god is .Some(b) {
         if key != before.key && split_model(key) is .Some(m) {
             let check = Thread { id: "", workspace: workspace.clone(), provider: m.0.clone() }
             if w.hosts.find(b.host) is .Some(host) && !w.profile_available(host, check, account) { return "${m.0.title()} is unavailable on ${host.name}. Check Settings, Accounts." }
         }
-        bots.push(b.id.clone())
     }
     if key != before.key { w.set_default_model(workspace, key) }
     w.set_pref(.Workspace(workspace.clone()), "god.level", if effort.is_empty() { "auto" } else { effort.clone() })
     let first = w.default_model(workspace)
-    for id in bots {
+    if god is .Some(current) {
+        let id = current.id.clone()
         let _ = w.bots.edit(id, { mut b =>
             b.provider = first.0.clone()
             b.model = first.1.clone()
@@ -84,13 +83,8 @@ pub fn World.set_god_pick(mut w: World, workspace: str, key: str, effort: str) -
         })
         w.set_pref(.Workspace(workspace.clone()), "account.for.$id", account)
         w.touch("bot:$id")
+        if w.threads.find(current.main) is .Some(t) && t.state == .Queued { w.apply_bot_model(current.main) }
     }
-    let queued: Vec<str> = []
-    for t in w.threads.rows.values() {
-        if t.workspace == workspace && t.state == .Queued && bots.contains(t.bot) && w.at_board(t) { queued.push(t.id.clone()) }
-    }
-    for id in queued { w.apply_bot_model(id) }
-    if !queued.is_empty() { w.dispatch() }
     ""
 }
 

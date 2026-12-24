@@ -41,7 +41,11 @@ pub fn Browser.call_god(mut b: Browser, w: World, name: str, purpose: str, model
     b.fill("workspace-model.purpose", purpose)?
     if !pick.is_empty() { b.wait_for("the model $pick is offered", "[...document.querySelectorAll('[data-c=\"picker.row\"]')].some(o => o.value === ${std.json.encode(pick)})")? }
     if !pick.is_empty() && b.value("workspace-model.model")? != pick { b.choose("workspace-model.model", pick)? }
-    if !effort.is_empty() { b.choose("workspace-model.effort", effort)? }
+    if !effort.is_empty() && b.read("document.querySelector('.picker-model').dataset.effort")? != effort {
+        b.click_for("workspace-model.model", .Text("All models"))?
+        b.pick("god.level", effort, .Any)?
+        b.wait_for("the requested level", "document.querySelector('.picker-model').dataset.effort === ${quoted(effort)}")?
+    }
     b.click_for("workspace-model.save", .Text("Workspace model settings saved."))?
     b.open(chat)?
     chat
