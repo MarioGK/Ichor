@@ -6,19 +6,15 @@ pub fn moving_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let model = move_begin(mut b, mut w)?
     defer move_patience(mut b, usual)
     let project = move_project(mut b, w)?
-    move_threads(mut b, mut w, project, [("th_big", "A large file", true), ("th_loose", "A folder of its own", false)])?
-    moving_restart(mut b, mut w)?
-    moving_scratch(mut b, w)?
+    moving_restart(mut b, mut w, model)?
+    moving_scratch(mut b, w, model)?
     moving_pending(mut b, w, project, model)?
     moving_asked(mut b, w, project, model)?
 }
 
 priv fn moving_pending(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
     b.step("A move waits for the running turn, and a message keeps the thread here")?
-    b.open(project)?
-    move_model(mut b, model)?
-    b.fill("composer.text", "Run the shell command sleep 25 now, and do nothing else. Then reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, project.split("/p/")[1], "Run the shell command sleep 25 now, and do nothing else. Then reply with the word maple in capital letters only.", model)?
     b.see("sleep 25", "item.command")?
     move_start(mut b, false)?
     b.see("when this turn ends. Sending a message keeps it here instead.", "#moving")?
@@ -40,11 +36,11 @@ priv fn moving_pending(mut b: Browser, w: World, project: str, model: str) needs
     b.proves("t3.threads.move.when-turn-ends")
 }
 
-priv fn moving_restart(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn moving_restart(mut b: Browser, mut w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A move goes on after the brain and the new server restarted in the middle")?
-    let way = move_first_way()
-    let id = "th_big"
-    b.open("${w.origin}/t/$id")?
+    let id = b.start_thread(w, "Harbor", "Reply only READY. No tools.", model)?
+    px_reply(mut b, "READY")?
+    let way = move_way(w, id)
     let from = move_tree(w, way.from, id)?
     let _ = move_shell(w, from, "head -c 45000000 /dev/urandom > big.bin; git add big.bin; git commit -qm big")?
     let thread = b.where()?
@@ -61,11 +57,11 @@ priv fn moving_restart(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.threads.move.recovery")
 }
 
-priv fn moving_scratch(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+priv fn moving_scratch(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A thread without a project takes its folder along")?
-    let way = move_first_way()
-    let id = "th_loose"
-    b.open("${w.origin}/t/$id")?
+    let id = b.start_thread(w, "-", "Reply only READY. No tools.", model)?
+    px_reply(mut b, "READY")?
+    let way = move_way(w, id)
     let from = "${w.folder}/${way.from}/data/scratch/$id"
     let to = "${w.folder}/${way.to}/data/scratch/$id"
     let _ = move_shell(w, from, "printf 'hello\\n' > note.txt; mkdir -p a/b node_modules/x; printf 1 > a/b/deep.txt; printf 2 > node_modules/x/i.js; printf 'S=1' > .env; printf 'S=2' > .env.local; printf '*.log\\n' > .gitignore; printf 3 > run.log; ln -s note.txt link")?
@@ -96,10 +92,7 @@ priv fn moving_scratch(mut b: Browser, w: World) needs { Drive } fails { Fault }
 
 priv fn moving_asked(mut b: Browser, w: World, project: str, model: str) needs { Drive } fails { Fault } {
     b.step("A model asks for a move, and a person decides on a card")?
-    b.open(project)?
-    move_model(mut b, model)?
-    b.fill("composer.text", "Call the tool list_servers of ichor. Then call the tool ask_to_move of ichor with this prompt and without a server: Reply with the word walnut in capital letters only. After that, end your turn with the word asked.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, project.split("/p/")[1], "Call the tool list_servers of ichor. Then call the tool ask_to_move of ichor with this prompt and without a server: Reply with the word walnut in capital letters only. After that, end your turn with the word asked.", model)?
     b.see("Move this thread to another server?", "#moving .move-card")?
     b.see("Reply with the word walnut", "#moving .move-card")?
     move_done(mut b)?

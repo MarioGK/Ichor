@@ -4,11 +4,11 @@ namespace journey
 pub fn toolviews_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Open Ichor")?
     b.enter(w)?
-    render_models(mut b, w)?
     let model = "claude/${w.model(.Claude)?}"
+    workspace_model(mut b, w, model)?
 
     b.step("The output of a command arrives while it runs, and the row shows its newest part")?
-    let _ = render_ask(mut b, w, model, "Call the Bash tool once, in the foreground, with exactly this command: for i in $$(seq 1 700); do echo \"line $$i of an output that is much longer than a page\"; sleep 0.02; done   Then reply with only the word Done.")?
+    let _ = b.start_thread(w, "-", "Call the Bash tool once, in the foreground, with exactly this command: for i in $$(seq 1 700); do echo \"line $$i of an output that is much longer than a page\"; sleep 0.02; done   Then reply with only the word Done.", model)?
     let usual = b.patience_ms
     b.patience_ms = 60_000
     b.wait_for("the row of the command", "document.querySelector('[data-c=\"item.command\"]')")?
@@ -28,7 +28,10 @@ pub fn toolviews_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.pick("item.command", "seq 1 700", .Text("Exit code 0"))?
     b.see("line 700 of", ".step[open] .out")?
     b.gone("line 1 of", ".step[open] .out")?
-    b.wait_for("the output can be made higher", "(e => { const was = e.offsetHeight; e.style.height = '600px'; return getComputedStyle(e).resize === 'vertical' && e.offsetHeight > was })(document.querySelector('.step[open] .out'))")?
+    b.wait_for("the resize handle is visible", "(e => { e.scrollIntoView({block:'center'}); window.outputHeight = e.offsetHeight; return getComputedStyle(e).resize === 'vertical' && e.getBoundingClientRect().bottom < innerHeight - 70 })(document.querySelector('.step[open] .out'))")?
+    let handle = "(dy => ({getBoundingClientRect: () => {const r=document.querySelector('.step[open] .out').getBoundingClientRect(); return new DOMRect(r.right-5,r.bottom-5+dy,0,0)}}))"
+    b.drag_from_to("$handle(0)", "$handle(60)")?
+    b.wait_for("dragging makes the output higher", "document.querySelector('.step[open] .out').offsetHeight >= window.outputHeight + 40")?
     b.click_for("item.log", .Text("Copied"))?
     let log = b.read("navigator.clipboard.readText()")?
     let kept = std.sys.Fs.read_text(log) catch { _ => fail Fault.Wrong("the log $log cannot be read") }
@@ -38,7 +41,7 @@ pub fn toolviews_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.wait_for("the output is on the clipboard", "(async () => { const t = await navigator.clipboard.readText(); return t.includes('line 1 of') && t.includes('line 700 of') })()")?
 
     b.step("The colors of a terminal are in the output")?
-    let _ = render_ask(mut b, w, model, "Call the Bash tool once with exactly this command: printf '\\033[31mcherry\\033[0m plain\\n'   Then reply with only the word Done.")?
+    let _ = b.start_thread(w, "-", "Call the Bash tool once with exactly this command: printf '\\033[31mcherry\\033[0m plain\\n'   Then reply with only the word Done.", model)?
     render_wait_end(mut b)?
     open_work(mut b)?
     b.click("item.command")?
@@ -52,11 +55,13 @@ priv fn toolviews_files(mut b: Browser, w: World, model: str) needs { Drive } fa
     b.step("Read files, hits and edits look like files, hits and edits")?
     b.open("${w.origin}/p")?
     b.fill("project.name", "Tea house")?
-    b.fill("project.url", render_repo(w, "teahouse")?)?
+    let repo = render_repo(w, "teahouse")?
+    w.write("teahouse/menu.txt", "Tea\nkettle green\nkettle black\n")?
+    let _ = agent_git(w, repo, ["add", "menu.txt"])?
+    let _ = agent_git(w, repo, ["commit", "-m", "List kettles"])?
+    b.fill("project.url", repo)?
     b.click_for("project.save", .Page("/p/pr_"))?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Do exactly these steps, one after the other, each with the tool that I name. 1: the Write tool creates the file tea/kettle.ts with exactly three lines: const kettle = 1 / const cup = 2 / const spoon = 3. 2: the Read tool reads that file. 3: the Edit tool replaces cup by mug in it. 4: the Bash tool runs: grep -rn kettle tea   Then reply with only the word Done.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "Tea house", "Do exactly these steps in order. 1: Write tea/kettle.ts with exactly three lines: const kettle = 1 / const cup = 2 / const spoon = 3. 2: Read that file. 3: Edit it replacing cup by mug. 4: Use Bash to run exactly: grep -rn kettle tea menu.txt\n5: Use Bash separately to run exactly: echo steeping; exit 7\nThis failure is expected. Then reply only Done.", model)?
     render_wait_end(mut b)?
     open_work(mut b)?
     b.see("changed 1 file", "turn.work")?
@@ -68,10 +73,16 @@ priv fn toolviews_files(mut b: Browser, w: World, model: str) needs { Drive } fa
     close_panel(mut b)?
     b.proves("t3.tool.file-read")
     open_work(mut b)?
-    b.pick("item.command", "grep -rn kettle", .Text("1 hit in 1 file"))?
-    b.wait_for("the hit stands under its file with its line", "(e => e && e.querySelector('.file-link').innerText.includes('kettle.ts') && e.querySelector('.hit-line .num').innerText === '1' && e.querySelector('.hit-line code').innerText.includes('const kettle'))(document.querySelector('.step[open] .hit-file'))")?
+    b.pick("item.command", "grep -rn kettle", .Text("3 hits in 2 files"))?
+    b.wait_for("each hit stands under its own file and line", """
+        (() => {
+          const files = [...document.querySelectorAll('.step[open] .hit-file')]
+          const hits = name => [...files.find(e=>e.querySelector('.file-link').innerText.includes(name)).querySelectorAll('.hit-line')].map(e=>e.querySelector('.num').innerText+':'+e.querySelector('code').innerText).join('|')
+          return files.length===2 && hits('kettle.ts')==='1:const kettle = 1' && hits('menu.txt')==='2:kettle green|3:kettle black'
+        })()
+        """)?
     b.look("search-hits")?
-    b.click_for("item.hit", .Page("line=1"))?
+    b.pick("item.hit", "const kettle", .Page("line=1"))?
     b.see("const kettle = 1", "#panel")?
     close_panel(mut b)?
     b.proves("t3.tool.search-results")
@@ -84,6 +95,15 @@ priv fn toolviews_files(mut b: Browser, w: World, model: str) needs { Drive } fa
     close_panel(mut b)?
     b.proves("t3.tool.file-edit")
     b.proves("t3.threads.activity.open-diff")
+    open_work(mut b)?
+    b.wait_for("each tool and command has a label and an icon, and the failed command is marked", """
+        (() => {
+          const rows = [...document.querySelectorAll('.turn-work-body :is([data-c="item.tool"],[data-c="item.command"])')]
+          return rows.length >= 3 && rows.every(e=>e.querySelector('svg,img') && e.innerText.trim()) && rows.some(e=>e.innerText.includes('steeping') && e.innerText.includes('exit 7') && e.querySelector('.bad'))
+        })()
+        """)?
+    b.pick("item.command", "steeping", .Text("Exit code 7"))?
+    b.wait_for("the same row shows the command, its output, exit status and elapsed time", "[...document.querySelectorAll('.step[open]')].some(e=>e.querySelector('.cmdline')?.innerText.includes('echo steeping') && e.querySelector('.out')?.innerText.trim()==='steeping' && /Exit code 7 .*ran /.test(e.querySelector('.step-foot').innerText))")?
     b.proves("t3.threads.activity.tool-calls")
     b.proves("t3.tool.rows")
     b.end_feature(.Ok(()))
@@ -94,8 +114,9 @@ priv fn toolviews_files(mut b: Browser, w: World, model: str) needs { Drive } fa
 /// Of the cheap models only the one of Antigravity says what it thinks.
 priv fn toolviews_thoughts(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Thoughts show while they are written, and fold afterwards")?
-    b.open("${w.origin}/")?
     let model = "antigravity/${w.model(.Antigravity)?}"
+    let _ = b.start_thread(w, "-", "Reply only READY, without using tools.", model)?
+    px_reply(mut b, "READY")?
     // A thought can be short, so the page itself keeps what it showed.
     let _ = b.ask("(() => { window.thinking = []; new MutationObserver(() => { const e = document.querySelector('#turns .it.live [data-c=\"item.thought\"]'); if (e?.checkVisibility()) window.thinking.push(e.innerText.replace(/\\s+/g, ' ').trim()) }).observe(document.body, { childList: true, subtree: true, characterData: true }) })()")?
     // It decides by itself whether it says what it thinks, so it gets more than one occasion.
@@ -107,7 +128,9 @@ priv fn toolviews_thoughts(mut b: Browser, w: World) needs { Drive } fails { Fau
     ]
     for task in tasks {
         if b.read("String(window.thinking.length)")? != "0" { break }
-        let _ = render_ask(mut b, w, model, task)?
+        b.fill("composer.text", task)?
+        b.click_for("composer.send", .Sends("/say"))?
+        b.wait_for("this turn is running", "document.querySelector('#turns .turn.runs') || window.thinking.length")?
         render_wait_end(mut b)?
     }
     if b.read("String(window.thinking.length)")? == "0" { fail Fault.Missing("The model of Antigravity did not say what it thought in ${tasks.len()} turns.") }

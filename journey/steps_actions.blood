@@ -2,9 +2,6 @@
 /// palette and a key, and those that run by themselves.
 namespace journey
 
-priv const DOCK_ONE: str = "th_0190aaaaaaaa0000000011"
-priv const DOCK_TWO: str = "th_0190aaaaaaaa0000000012"
-
 /// Opens the form of a new action and fills in what every action has.
 priv fn new_action(mut b: Browser, name: str, command: str) needs { Drive } fails { Fault } {
     b.click_for("action.add", .Text("The agent waits until it is done"))?
@@ -31,30 +28,24 @@ pub fn action_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.fill("project.base", "main")?
     b.click_for("project.save", .Page("/p/pr_"))?
     let project = b.where()?.split("/p/")[1].split("?")[0].clone()
-    b.open("about:blank")?
-    w.stop_brain()?
-    let now = brain.now()
-    let threads: Vec<brain.Thread> = []
-    for t in [(DOCK_ONE.clone(), "First pier"), (DOCK_TWO.clone(), "Second pier")] {
-        threads.push(brain.Thread { id: t.0.clone(), title: t.1.clone(), named: true, host: "ho_workers", project: project.clone(), branch: "ichor/${t.0}", created: now, updated: now })
-    }
-    w.write_threads(threads)?
-    w.start_brain()?
-    b.open("${w.origin}/fleet")?
-    b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    let model = "claude/${w.model(.Claude)?}"
+    let first = b.start_thread(w, project, "Reply only FIRST. No tools.", model, ["--title", "First pier"])?
+    px_reply(mut b, "FIRST")?
+    let second = b.start_thread(w, project, "Reply only SECOND. No tools.", model, ["--title", "Second pier"])?
+    px_reply(mut b, "SECOND")?
 
     b.end_feature(.Ok(()))
     b.feature("Run and edit project actions")
-    let manual = try { shared_actions(mut b, w, project)?; own_actions(mut b, w, project)? }
+    let manual = try { shared_actions(mut b, w, project, first)?; own_actions(mut b, w, project, first)? }
     b.end_feature(move manual)
     b.feature("Action previews and settling")
-    let auto = try { pages_of_actions(mut b, w, project)?; settled_actions(mut b, w, project)? }
+    let auto = try { pages_of_actions(mut b, w, project, first)?; settled_actions(mut b, w, project, first, second)? }
     b.end_feature(move auto)
     b.feature("Actions for a new worktree")
     setup_actions(mut b, w, project)?
 }
 
-priv fn shared_actions(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {
+priv fn shared_actions(mut b: Browser, w: World, project: str, first: str) needs { Drive } fails { Fault } {
     b.step("Actions for all projects")?
     open_settings(mut b, "actions", "/settings/actions")?
     b.see("No actions yet")?
@@ -80,12 +71,12 @@ priv fn shared_actions(mut b: Browser, w: World, project: str) needs { Drive } f
     b.see("Tides", ".action-row")?
 
     b.step("Run an action from the head of a thread")?
-    b.open("${w.origin}/t/$DOCK_ONE?panel=off")?
+    b.open("${w.origin}/t/$first?panel=off")?
     b.see("Tides", "action.run")?
     b.look("action-head")?
     b.click_for("action.run", .Sends("/run/"))?
     b.wait_for("the drawer with its terminal", "document.querySelector('#drawer .terms') && ${action_tab("Tides")}")?
-    shell_says(mut b, "tides-of-$DOCK_ONE")?
+    shell_says(mut b, "tides-of-$first")?
     b.see("Done", "#drawer .console-head")?
 
     b.step("And with its keys")?
@@ -93,11 +84,11 @@ priv fn shared_actions(mut b: Browser, w: World, project: str) needs { Drive } f
     let before = b.read("document.querySelector('#drawer .console').id")?
     b.press("Control+Alt+y")?
     b.wait_for("a new run in the place of the old one", "document.querySelectorAll('#drawer .console').length === 1 && document.querySelector('#drawer .console').id !== '$before'")?
-    shell_says(mut b, "tides-of-$DOCK_ONE")?
+    shell_says(mut b, "tides-of-$first")?
     b.proves("t3.scripts.shortcut")
 }
 
-priv fn own_actions(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {
+priv fn own_actions(mut b: Browser, w: World, project: str, first: str) needs { Drive } fails { Fault } {
     b.step("A list of its own for one project")?
     b.open("${w.origin}/p/$project/actions")?
     b.click_for("action.own", .Text("This project has its own actions."))?
@@ -117,7 +108,7 @@ priv fn own_actions(mut b: Browser, w: World, project: str) needs { Drive } fail
     if b.sees("Own tides", "#main")? || b.sees("Ropes", "#main")? { fail Fault.Wrong("The project changed the list for all projects") }
 
     b.step("The menu, the palette, and the last one on the button")?
-    b.open("${w.origin}/t/$DOCK_ONE?panel=off")?
+    b.open("${w.origin}/t/$first?panel=off")?
     b.see("Own tides", "action.run")?
     b.click_for("action.menu", .Text("Edit actions"))?
     b.look("action-menu")?
@@ -144,10 +135,11 @@ priv fn own_actions(mut b: Browser, w: World, project: str) needs { Drive } fail
     if b.sees("Own tides", "#main")? { fail Fault.Wrong("The own action is still there") }
     b.see("Tides", ".action-row")?
     b.click_for("action.back", .Page("/p/$project"))?
+    b.proves("t3.scripts.edit")
     b.proves("t3.scripts.default-actions")
 }
 
-priv fn pages_of_actions(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {
+priv fn pages_of_actions(mut b: Browser, w: World, project: str, first: str) needs { Drive } fails { Fault } {
     let python = real_python()?
     b.step("An action opens its page when it starts")?
     let port = free_port()?
@@ -156,7 +148,7 @@ priv fn pages_of_actions(mut b: Browser, w: World, project: str) needs { Drive }
     if b.controls()?.contains("action.shared") { b.click_and_answer("action.shared", true, .Text("These are the actions for all projects."))? }
     if b.controls()?.contains("action.own") { b.click_for("action.own", .Text("This project has its own actions."))? }
     // It takes a moment, as a real dev server does.
-    new_action(mut b, "Serve", "sleep 2; exec $python ${w.folder}/dock.py $port")?
+    new_action(mut b, "Serve", "sleep 2; $python ${w.folder}/dock.py $port & child=$$!; echo $$$$ $$child > ${w.folder}/serve.pids; wait $$child")?
     b.fill("action.url", "localhost:$port")?
     b.click_for("action.save", .Text("The page needs http:// or https:// in front."))?
     b.fill("action.url", "http://localhost:$port/pier?boat=1")?
@@ -165,12 +157,12 @@ priv fn pages_of_actions(mut b: Browser, w: World, project: str) needs { Drive }
     save_action(mut b, "Serve")?
     b.see("Opens its page", ".action-row")?
     b.see("Ends when settled", ".action-row")?
-    b.open("${w.origin}/t/$DOCK_ONE?panel=off")?
+    b.open("${w.origin}/t/$first?panel=off")?
     b.click_for("action.menu", .Text("Edit actions"))?
     b.pick("action.pick", "Serve", .Page("panel=browser"))?
     b.wait_for("the page of the action", "document.querySelector('[data-c=\"browser.url\"]')?.value === 'http://localhost:$port/pier?boat=1'")?
     b.see("Dock", "#browser-state")?
-    b.open("${w.origin}/t/$DOCK_ONE?panel=terminal")?
+    b.open("${w.origin}/t/$first?panel=terminal")?
     b.see("http://localhost:$port/pier?boat=1", "#ports")?
     b.proves("t3.scripts.preview-url")
 
@@ -180,13 +172,13 @@ priv fn pages_of_actions(mut b: Browser, w: World, project: str) needs { Drive }
     let _ = run_here("cd ${w.folder} && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -keyout dock.key -out dock.crt 2>/dev/null")?
     std.sys.write_text("${w.folder}/secure.py", "import http.server, ssl\ns = http.server.ThreadingHTTPServer(('127.0.0.1', $secure), http.server.SimpleHTTPRequestHandler)\nc = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain('${w.folder}/dock.crt', '${w.folder}/dock.key')\ns.socket = c.wrap_socket(s.socket, server_side=True)\ns.serve_forever()\n") catch { e => fail Fault.Wrong("cannot write the program: $e") }
     b.open("${w.origin}/p/$project/actions")?
-    new_action(mut b, "Secure", "exec $python ${w.folder}/secure.py")?
+    new_action(mut b, "Secure", "echo $$$$ > ${w.folder}/secure.pid; exec $python ${w.folder}/secure.py")?
     b.fill("action.url", "https://localhost:$secure/")?
     save_action(mut b, "Secure")?
     new_action(mut b, "Silent", "true")?
     b.fill("action.url", "http://localhost:$silent/never")?
     save_action(mut b, "Silent")?
-    b.open("${w.origin}/t/$DOCK_ONE?panel=terminal")?
+    b.open("${w.origin}/t/$first?panel=terminal")?
     b.see("http://localhost:$port/pier?boat=1", "#ports")?
     if b.sees("https://localhost:$secure/", "#ports")? { fail Fault.Wrong("An address is in the list before its program runs") }
     b.click_for("action.menu", .Text("Edit actions"))?
@@ -204,7 +196,7 @@ priv fn pages_of_actions(mut b: Browser, w: World, project: str) needs { Drive }
     b.open("${w.origin}$base")?
     let remove = b.read("[...document.querySelectorAll('.action-row')].filter(r => r.querySelector('b').innerText.startsWith('Pier')).map(r => new URL(r.querySelector('[data-c=\"action.edit\"]').href).searchParams.get('edit')).join(',')")?.split(",")
     if remove.len() != 30 { fail Fault.Wrong("Expected thirty additional previews") }
-    b.open("${w.origin}/t/$DOCK_ONE?panel=terminal")?
+    b.open("${w.origin}/t/$first?panel=terminal")?
     b.wait_for("29 more previews, with the last address outside the limit", "[...document.querySelectorAll('#ports .port-name')].filter(x => x.textContent.includes('/extra/')).length === 29")?
     for id in remove {
         let deleted = w.direct(by_cookie(w.cookie), .Post, "$base/delete/$id", "")?
@@ -213,27 +205,33 @@ priv fn pages_of_actions(mut b: Browser, w: World, project: str) needs { Drive }
     b.proves("t3.ports.configured")
 }
 
-priv fn settled_actions(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {
+priv fn settled_actions(mut b: Browser, w: World, project: str, first: str, second: str) needs { Drive } fails { Fault } {
     b.step("Settling ends one action and runs others, one after the other")?
     let log = "${w.folder}/sweep.log"
     b.open("${w.origin}/p/$project/actions")?
     new_action(mut b, "Sweep", "echo start $$(basename $$PWD) >> $log; sleep 2; echo end $$(basename $$PWD) >> $log")?
     b.click("action.settle")?
     save_action(mut b, "Sweep")?
-    new_action(mut b, "Knots", "echo knots-in-$$(basename $$PWD); test $$(basename $$PWD) = $DOCK_ONE")?
+    new_action(mut b, "Knots", "echo knots-in-$$(basename $$PWD); test $$(basename $$PWD) = $first")?
     b.click("action.settle")?
     save_action(mut b, "Knots")?
     // The second thread needs its folder.
-    b.open("${w.origin}/t/$DOCK_TWO?panel=terminal")?
+    b.open("${w.origin}/t/$second?panel=terminal")?
     open_terminal(mut b)?
-    b.open("${w.origin}/t/$DOCK_ONE?panel=terminal")?
+    b.open("${w.origin}/t/$first?panel=terminal")?
     b.wait_for("the server of the action", action_tab("Serve"))?
-    b.open("${w.origin}/t")?
-    for title in ["First pier", "Second pier"] {
-        b.mouse_at("document.querySelector('[data-c=\"threads.select\"][aria-label=\"$title\"]')")?
-        b.wait_for("the box of $title", "document.querySelector('[data-c=\"threads.select\"][aria-label=\"$title\"]').checked")?
+    let pids = run_here("cat ${w.folder}/serve.pids")?.split(" ")
+    let secure = std.num.parse_u64(run_here("cat ${w.folder}/secure.pid")?) ?? fail Fault.Wrong("No Secure process")
+    if pids.len() != 2 { fail Fault.Wrong("Serve did not record its two processes") }
+    let parent = std.num.parse_u64(pids[0]) ?? fail Fault.Wrong("No Serve process")
+    let child = std.num.parse_u64(pids[1]) ?? fail Fault.Wrong("No Serve child")
+    let _ = run_here("kill -0 $parent $child $secure && test $$(ps -o ppid= -p $child) = $parent")?
+    for id in [first.clone(), second.clone()] {
+        b.open("${w.origin}/t/$id")?
+        b.click_for("thread.menu", .Text("Settle"))?
+        b.click_for("thread.settle", .Sends("/t/$id/settle"))?
+        b.wait_for("the thread is settled", "document.querySelector('[data-c=\"thread.settle\"]').textContent.includes('Open again')")?
     }
-    b.click_for("threads.apply", .Any)?
     let end = ticks() + 40_000
     while run_here("grep -c end $log 2>/dev/null || true")? != "2" {
         if ticks() > end { fail Fault.Wrong("The action did not run for both threads: ${run_here("cat $log || true")?}") }
@@ -241,14 +239,15 @@ priv fn settled_actions(mut b: Browser, w: World, project: str) needs { Drive } 
     }
     let lines = run_here("cut -d' ' -f1 $log | tr '\\n' ' '")?
     if lines != "start end start end" { fail Fault.Wrong("They ran at the same time: $lines") }
-    b.open("${w.origin}/t/$DOCK_ONE?panel=terminal")?
+    b.open("${w.origin}/t/$first?panel=terminal")?
     b.wait_for("the server ended, and what worked closed itself", "document.querySelector('.terms') && !${action_tab("Serve")} && !${action_tab("Sweep")} && !${action_tab("Knots")}")?
     b.wait_for("other programs go on", action_tab("Secure"))?
+    let _ = run_here("kill -0 $secure && ! kill -0 $parent 2>/dev/null && ! kill -0 $child 2>/dev/null")?
     b.proves("t3.scripts.stop-on-settle")
-    b.open("${w.origin}/t/$DOCK_TWO?panel=terminal")?
+    b.open("${w.origin}/t/$second?panel=terminal")?
     b.wait_for("what failed is still open", action_tab("Knots"))?
     b.mouse_at(action_tab("Knots"), "click")?
-    b.see("knots-in-$DOCK_TWO", ".terms-page:not([hidden])")?
+    b.see("knots-in-$second", ".terms-page:not([hidden])")?
     b.see("Exit 1", ".terms-page:not([hidden])")?
     b.look("action-failed")?
     b.proves("t3.scripts.run-on-settle")
@@ -259,7 +258,6 @@ priv fn settled_actions(mut b: Browser, w: World, project: str) needs { Drive } 
         b.click_and_answer("action.delete", true, .Sends("/delete/"), name)?
         b.wait_for("$name is gone", "![...document.querySelectorAll('.action-row b')].some(x => x.textContent === '$name')")?
     }
-    b.proves("t3.scripts.edit")
 }
 
 priv fn setup_actions(mut b: Browser, w: World, project: str) needs { Drive } fails { Fault } {
@@ -275,10 +273,7 @@ priv fn setup_actions(mut b: Browser, w: World, project: str) needs { Drive } fa
     save_action(mut b, "Watch")?
     b.see("Before the agent", ".action-row")?
     b.see("New folder", ".action-row")?
-    b.open("${w.origin}/p/$project")?
-    terminal_model(mut b, w)?
-    b.fill("composer.text", "Run the shell command `cat wood.txt` and wait for it. Then reply with exactly one fenced code block with the language sh. The block has one line: echo bench-of- directly followed by the word that is in wood.txt. Change no files.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, project, "Run the shell command `cat wood.txt` and wait for it. Then reply with exactly one fenced code block with the language sh. The block has one line: echo bench-of- directly followed by the word that is in wood.txt. Change no files.", "claude/${w.model(.Claude)?}")?
     let thread = b.where()?.split("?")[0].clone()
     b.open("$thread?panel=terminal")?
     b.wait_for("both terminals", "${action_tab("Install")} && ${action_tab("Watch")}")?
@@ -305,10 +300,7 @@ priv fn setup_actions(mut b: Browser, w: World, project: str) needs { Drive } fa
     b.pick("action.edit", "Install", .Text("Edit action"))?
     b.fill("action.command", "echo no-planks-left; exit 3")?
     save_action(mut b, "Install")?
-    b.open("${w.origin}/p/$project")?
-    terminal_model(mut b, w)?
-    b.fill("composer.text", "Reply only with ready.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, project, "Reply only with ready.", "claude/${w.model(.Claude)?}")?
     b.see("Install exited with 3.", "#turns")?
     b.see("no-planks-left", "#turns")?
     b.see("Failed", "#head")?

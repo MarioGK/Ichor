@@ -128,7 +128,7 @@ old.chat.quote	proven	Quote selected text	Selecting text in the conversation sho
 old.chat.read-aloud	open	Read a message aloud	A button reads the answer with the voice of the browser and stops it again.
 old.chat.retry	proven	Send the last message again after a failure	A failed answer has Retry, which sends the message of the person again.
 old.chat.stream	proven	Answers appear while they are written	Text arrives in small pieces at most every 80 ms, in all open windows.
-old.chat.suggestions	proven	Suggested first questions	An empty conversation offers four prompts, for example to summarize the latest changes.
+old.chat.suggestions	dropped	Suggested first questions	An empty conversation offers four prompts, for example to summarize the latest changes.
 old.chat.thinking	proven	Line that says what happens now	"Thinking" shows while nothing is written yet.
 old.chat.tool-groups	proven	Finished steps folded into one row	Two or more tool steps in a row become "Ran 7 actions - 3 files" with duration, kinds and time. It opens to the single steps.
 old.chat.turn-jump	proven	Jump between turns	Alt+Shift+Up and Down, or a menu, go to the previous or next message of the person.
@@ -409,7 +409,7 @@ old.threads.tree	dropped	Threads below each project in the menu	Opens on demand,
 old.threads.unread	proven	Mark as read or unread	New answers have a mark; a menu changes it.
 old.tools.delegate	proven	Bot starts workers	delegate_task with title and task up to 8,000 characters, any number at once.
 old.tools.files	proven	File tools for models	read_file, list_files, search, write_file, edit_file (up to 50 replacements, all or none), delete_file, inside of the folder only.
-old.tools.model-set	proven	Bot changes its own model	model.get, model.set with provider, model and effort; models.refresh.
+old.tools.model-set	dropped	Bot changes its own model	model.get, model.set with provider, model and effort; models.refresh.
 old.tools.project	proven	Bot reads project and threads	project.get, threads.list, chat.recent.
 old.tools.repeat-guard	proven	No repeated tool with effects after a crash	A call that had started is not run again; the model hears that the result is unknown.
 old.tools.settings	proven	Bot reads settings, usage, events and audit	settings.get, analytics.get, events.list, audit.list (owner), models.list.

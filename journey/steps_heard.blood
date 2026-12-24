@@ -191,6 +191,8 @@ priv fn heard_translated(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.fill("rename.title", "A new name")?
     b.click_for("rename.save", .Sends("/rename"))?
     b.see("A new name", "#head .title")?
+    b.open_thread("A new name")?
+    b.see("Words after the translation", "#turns .mine")?
     b.proves("t3.a11y.page-translation")
 }
 

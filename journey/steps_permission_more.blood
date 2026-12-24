@@ -85,13 +85,19 @@ pub fn permission_waits(mut b: Browser, w: World) needs { Drive } fails { Fault 
     let thread_id = b.read("location.pathname.split('/')[2]")?
     outside_change(w, news, "thread.needs_input", thread_id, "kind", "user_input")?
     place_says(mut b, "Main", "Asks you something")?
+    b.go("/p")?
+    b.wait_for("one question for Hedge", "[...document.querySelectorAll('[data-c=\"project.open\"]')].some(e=>e.querySelector('b').textContent==='Hedge' && e.querySelector('.badge.ask')?.innerText==='1 request')")?
     b.go("/asks")?
     b.wait_for("kind, urgency, project and answers", "(t => ['Question', 'A model waits', 'Hedge', 'Low', 'High'].every(x => t.includes(x)))(document.querySelector('#asklist section').innerText)")?
+    b.wait_for("one open question", "document.querySelectorAll('#asklist section').length === 1")?
     b.look("question-in-the-list")?
     b.pick("question.pick", "High", .Text("Nothing needs you"))?
     outside_change(w, news, "thread.input_resolved", thread_id, "resolution", "resolved")?
     b.open("${w.origin}/t/$thread_id")?
     asked_long(mut b, "the model has the answer", model_says("/high/i"))?
+    b.go("/p")?
+    b.wait_for("the project and workspace stop asking", "[...document.querySelectorAll('[data-c=\"project.open\"]')].some(e=>e.querySelector('b').textContent==='Hedge' && !e.querySelector('.badge.ask')) && !document.querySelector('[data-c=\"side.workspace\"] .dot.ask')")?
+    b.proves("old.decisions.count")
     b.proves("old.decisions.inbox")
 }
 

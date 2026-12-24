@@ -34,7 +34,7 @@ pub fn projects_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     let _ = project_git(w, ["init", "-b", "main"])?
     let _ = project_git(w, ["add", "docs/guide.md"])?
     let _ = project_git(w, ["commit", "-m", "First guide"])?
-    b.go("/p")?
+    b.open("${w.origin}/p")?
     b.see("Add project")?
     b.look("projects")?
     b.fill("project.name", "Rivers")?
@@ -53,8 +53,7 @@ pub fn projects_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("project.edit", .Text("Edit project"))?
     b.fill("project.name", "Waterways")?
     b.click_for("project.save", .Text("Waterways"))?
-    b.go("/p")?
-    b.see("Add project")?
+    b.open("${w.origin}/p")?
     b.pick("project.open", "Waterways", .Page("/p/pr_"))?
     b.see("Waterways", ".bar")?
 
@@ -65,7 +64,8 @@ pub fn projects_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("project.edit", .Text("Edit project"))?
     b.click_and_answer("project.archive", true, .Text("Add project"))?
     b.gone("Waterways", "project.open")?
-    b.gone("Waterways", "side.project")?
+    b.open("${w.origin}/p")?
+    b.gone("Waterways", "project.open")?
     b.click_for("side.settings", .Text("Tidy hour"))?
     b.allow_status(401)
     b.click_for("settings.logout", .Text("Sign in with TerraScale"))?
@@ -96,7 +96,6 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.step("Choose Claude and start a project thread")?
     let key = "claude/$model"
     workspace_model(mut b, w, key)?
-    b.open_project("Waterways")?
     let thread = b.start_thread(w, "Waterways", "Reply only with ready. Do not change files or use tools.", key)?
     let usual = b.patience_ms
     b.patience_ms = 60_000
@@ -207,5 +206,6 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.click_for("settings.usage", .Text("Saved by the cache"))?
     b.see("Waterways", ".wrap")?
     b.see(model, ".wrap")?
-    b.open_project("Waterways")?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "Waterways", .Page("/p/pr_"))?
 }

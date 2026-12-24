@@ -168,10 +168,7 @@ priv fn ways_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A model looks at the servers, changes one, and asks before it adds or removes")?
     let model = "claude/${w.model(.Claude)?}"
     b.patience_ms = 120_000
-    b.open(w.origin)?
-    fleet_model(mut b, model)?
-    b.fill("composer.text", "This is a test of your ichor tools. Do exactly these three calls, in this order, and nothing else: fleet_status. Then read_server with server \"Quay\". Then set_server with server \"Quay\", name \"Old quay\" threads \"less\", background \"battery\", checks \"off\", checkout \"local\", from_origin \"off\" and writing \"conventional\". Apply these workspace defaults too. Afterwards write the word lantern.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "This is a test of your ichor tools. Do exactly these three calls, in this order, and nothing else: fleet_status. Then read_server with server \"Quay\". Then set_server with server \"Quay\", name \"Old quay\" threads \"less\", background \"battery\", checks \"off\", checkout \"local\", from_origin \"off\" and writing \"conventional\". Apply these workspace defaults too. Afterwards write the word lantern.", model)?
     let thread = b.where()?
     move_word(mut b, "lantern")?
     b.wait_for("what the tools said", "(t => ['CPU', 'free', 'processors', 'Pressure', 'Linux', 'Version:', 'Background:', 'Workspace defaults:'].every(word => t.includes(word)))(document.querySelector('#turns').textContent)")?
@@ -183,8 +180,10 @@ priv fn ways_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let host = b.read("location.pathname.split('/').at(-1)")?
     b.open("${w.origin}/settings/background/$host")?
     b.wait_for("battery profile and no provider checks", "document.querySelector('[data-c=\"background.battery\"]').checked && !document.querySelector('[data-c=\"background.checks\"]').checked && document.querySelector('[data-c=\"background.git\"]').value === '0'")?
-    b.open("${w.origin}/settings/threads")?
-    if b.value("thread-settings.workspace-mode")? != "local" || b.value("thread-settings.from-origin")? != "off" { fail Fault.Wrong("the model did not change both thread defaults") }
+    b.open(thread)?
+    move_say(mut b, "Call read_server again for Old quay. Report the current workspace defaults.")?
+    open_work(mut b)?
+    b.wait_for("the updated checkout defaults come back from the server", "[...document.querySelectorAll('#turns .turn-work[open] .turn-work-body')].some(e=>e.textContent.includes('Workspace defaults: checkout local, start from origin off,'))")?
     b.open("${w.origin}/settings/texts")?
     if b.value("texts.style")? != "conventional" { fail Fault.Wrong("the model did not set the commit style") }
     b.proves("t3.environments.agent-set-preferences")

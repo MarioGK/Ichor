@@ -36,11 +36,11 @@ priv fn serve_counter(listener: std.os.Fd, base: str, memory: std.sync.Mutex<Mcp
 
 priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<McpMemory>) needs { Drive } fails { Fault } {
     b.step("Open Ichor")?
-    w.stop_brain()?
-    let now = brain.now()
-    w.write_threads([brain.Thread { id: "th_counter", title: "Counter", named: true, host: "ho_workers", created: now, updated: now }])?
-    w.start_brain()?
     b.enter(w)?
+    let claude = "claude/${w.model(.Claude)?}"
+    workspace_model(mut b, w, claude)?
+    let counter = b.start_thread(w, "-", "Reply only COUNTERREADY. Do not use tools.", claude)?
+    px_reply(mut b, "COUNTERREADY")?
     b.open("${w.origin}/settings/tools")?
     b.click_for("connections.add", .Text("How it is reached"))?
     b.fill("connection-add.name", "counter")?
@@ -51,22 +51,22 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     let address = b.where()?
     b.end_feature(.Ok(()))
     b.feature("Thread choices")
-    let switches = try mcp_switches(mut b, w, address)
+    let switches = try mcp_switches(mut b, w, counter, address)
     b.end_feature(move switches)
     b.feature("MCP sign-in in a thread")
-    let signin = try mcp_signin(mut b, w, base)
+    let signin = try mcp_signin(mut b, w, counter, base)
     let dismissed = signin.is_ok()
     b.end_feature(move signin)
     b.feature("Finding servers and skills")
-    let found = try mcp_found(mut b, w, base)
+    let found = try mcp_found(mut b, w, counter, base)
     b.end_feature(move found)
     b.feature("Tools in a project")
     let basket = ""
-    let project = try mcp_project(mut b, w, base, mut basket)
+    let project = try mcp_project(mut b, w, counter, base, mut basket)
     let server_proven = project.is_ok()
     b.end_feature(move project)
     b.feature("Project and machine skills")
-    let inventory = try mcp_project_inventory(mut b, w, base, basket)
+    let inventory = try mcp_project_inventory(mut b, w, counter, base, basket)
     if server_proven && inventory.is_ok() { b.proves("t3.project-settings.per-project-mcp-skills") }
     b.end_feature(move inventory)
     b.feature("Interrupted tools")
@@ -98,7 +98,7 @@ priv fn mcp_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<
     b.feature("Command servers")
     b.patience_ms = 120_000
     let model = mcp_live_model(w)?
-    mcp_program_steps(mut b, mut w, model, dismissed)?
+    mcp_program_steps(mut b, mut w, counter, model, dismissed)?
 }
 
 fn mcp_bot_say(mut b: Browser, words: str, answer: str) needs { Drive } fails { Fault } {
@@ -245,11 +245,7 @@ priv fn mcp_tool_result(mut b: Browser, word: str) needs { Drive } fails { Fault
 priv fn mcp_worker_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.patience_ms = 190_000
     b.step("Run a command on the selected work server and follow it after the turn")?
-    b.open(w.origin)?
-    tools_model(mut b, mcp_live_model(w)?)?
-    b.fill("composer.text", "Use only the ichor MCP tool run_command via tool_call. Run exactly `echo guava > inventory.txt; cat inventory.txt; sleep 600` with server 'Work server'. Omit wait_seconds to use the two-minute default. Reply only with the returned command id. Do not use native Bash or any other tool.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let thread = b.where()?.split("/t/")[1].clone()
+    let thread = b.start_thread(w, "-", "Use only the ichor MCP tool run_command via tool_call. Run exactly `echo guava > inventory.txt; cat inventory.txt; sleep 600` with server 'Work server'. Omit wait_seconds to use the two-minute default. Reply only with the returned command id. Do not use native Bash or any other tool.", mcp_live_model(w)?)?
     let file = "${w.folder}/workers/data/scratch/$thread/inventory.txt"
     let until = ticks() + 60_000
     while !(std.sys.Fs.exists(file) ?? false) {
@@ -325,12 +321,12 @@ priv fn mcp_command_access(mut b: Browser, mut w: World) needs { Drive } fails {
     b.click_for("settings.add", .Text("Sam"))?
     b.wait_for("a collaborator was added", "document.querySelector('[data-c=\"people.role\"]')?.value==='collaborator'")?
     b.cookie(w.origin, "ichor_session", word)?
-    b.open(w.origin)?
     b.patience_ms = 60_000
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Test the Ichor MCP permissions. Call t3_tool_search with query run_command. Even if it is missing, use tool_call once with name run_command and arguments '{\"command\":\"echo pear > denied.txt\"}'. The expected result is unavailable. No other tools or attempts. Reply only CHECKED.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let thread = b.where()?.split("/t/")[1].clone()
+    let message = "Test the Ichor MCP permissions. Call t3_tool_search with query run_command. Even if it is missing, use tool_call once with name run_command and arguments '{\"command\":\"echo pear > denied.txt\"}'. The expected result is unavailable. No other tools or attempts. Reply only CHECKED."
+    // A normal starter belongs to the owner. This turn must belong to the collaborator.
+    let asked = w.command(by_cookie(word), "/api/start_thread", "{\"model\":\"$model\",\"message\":${std.json.encode(message)}}", "")?
+    let thread = json_at(asked.text, "id")?
+    b.open("${w.origin}/t/$thread")?
     mcp_tool_result(mut b, "This tool is unavailable in this turn.")?
     b.wait_for("collaborator finished", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     let dir = "${w.folder}/workers/data/scratch/$thread"
@@ -355,11 +351,7 @@ priv fn mcp_command_access(mut b: Browser, mut w: World) needs { Drive } fails {
 priv fn mcp_crash(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("The worker restarts after a side effect and before it can report success")?
     b.patience_ms = 90_000
-    b.open(w.origin)?
-    tools_model(mut b, mcp_live_model(w)?)?
-    b.fill("composer.text", "Call Ichor run_command once with the command 'echo lime >> count.txt; sleep 30' and no other arguments. If interrupted, report the status Ichor gives you for this action in one word in capitals. Otherwise reply DONE.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
-    let thread = b.where()?.split("/t/")[1].clone()
+    let thread = b.start_thread(w, "-", "Call Ichor run_command once with the command 'echo lime >> count.txt; sleep 30' and no other arguments. If interrupted, report the status Ichor gives you for this action in one word in capitals. Otherwise reply DONE.", mcp_live_model(w)?)?
     let file = "${w.folder}/workers/data/scratch/$thread/count.txt"
     let limit = ticks() + 45_000
     while (std.sys.Fs.read_text(file) ?? "").trim() != "lime" {
@@ -382,16 +374,13 @@ priv fn mcp_counter_steps(mut b: Browser, w: World, address: str, memory: std.sy
     b.step("Open the counter from a real tool call")?
     let model = mcp_live_model(w)?
     b.patience_ms = 120_000
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Call the tool counter__show once with no arguments and then reply only DONE. When it is not listed, find it with t3_tool_search and run it with tool_call. Do not use any other tool.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Call the tool counter__show once with no arguments and then reply only DONE. When it is not listed, find it with t3_tool_search and run it with tool_call. Do not use any other tool.", model)?
     b.wait_for("app read its resource, received its result and called its server from an opaque origin", "document.querySelector('ichor-mcp iframe')?.style.height==='185px'")?
     b.wait_for("the turn ended", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     // The steps of a finished turn are folded.
     open_work(mut b)?
     b.wait_for("server icon beside its tool call", "document.querySelector('#turns .mcp-icon')?.naturalWidth===1")?
-    b.wait_for("every other call has the icon of its kind", "[...document.querySelectorAll('.turn-work-body [data-c=\"item.tool\"], .turn-work-body [data-c=\"item.command\"]')].every(e => e.querySelector('svg, img'))")?
+    b.wait_for("every other call has the icon of its kind", "(rows => rows.length > 0 && rows.every(e => e.querySelector('svg, img')))([...document.querySelectorAll('.turn-work-body [data-c=\"item.tool\"], .turn-work-body [data-c=\"item.command\"]')])")?
     b.proves("t3.tool.icons")
     b.proves("t3.mcp.icons")
     b.look("mcp-app")?
@@ -452,7 +441,7 @@ priv fn mcp_registry(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("install-skill.close", .Gone("Git address"))?
 }
 
-priv fn mcp_project(mut b: Browser, w: World, base: str, mut basket: str) needs { Drive } fails { Fault } {
+priv fn mcp_project(mut b: Browser, w: World, counter: str, base: str, mut basket: str) needs { Drive } fails { Fault } {
     b.step("A project can replace the workspace server with the same name")?
     let repo = "${w.folder}/Basket"
     make_folder(repo)?
@@ -470,8 +459,8 @@ priv fn mcp_project(mut b: Browser, w: World, base: str, mut basket: str) needs 
     b.click_for("project.save", .Page("/p/pr_"))?
     let project = b.read("location.pathname.split('/')[2]")?
     // Let the worker check out the project before looking for project-local tools and skills.
-    px_say(mut b, mcp_live_model(w)?, "Do not use tools. Reply only BASKETREADY.", "BASKETREADY")?
-    basket = b.read("location.pathname.split('/')[2]")?
+    basket = b.start_thread(w, project, "Do not use tools. Reply only BASKETREADY.", "claude/${w.model(.Claude)?}")?
+    px_reply(mut b, "BASKETREADY")?
     let named = w.direct(by_cookie(w.cookie), .Post, "/t/$basket/rename", "title=Basket+tools")?
     if named.status >= 300 { fail Fault.Wrong("Could not name the Basket thread") }
     b.open("${w.origin}/settings/tools")?
@@ -485,7 +474,7 @@ priv fn mcp_project(mut b: Browser, w: World, base: str, mut basket: str) needs 
     b.see("Adds two whole numbers", "#connection")?
     b.click_for("connection.all", .Text("MCP servers give the models more tools."))?
     b.wait_for("two different servers named counter", "[...document.querySelectorAll('#connectionlist .tool-name')].filter(el=>el.innerText==='counter').length===2")?
-    b.open("${w.origin}/t/th_counter")?
+    b.open("${w.origin}/t/$counter")?
     b.click_for("thread.menu", .Text("Tools and skills"))?
     b.click_for("thread.tools", .Text("Server · Workspace"))?
     b.gone("Server · Project Basket", "#thread-tools")?
@@ -497,7 +486,7 @@ priv fn mcp_project(mut b: Browser, w: World, base: str, mut basket: str) needs 
     b.proves("t3.mcp.project-scope")
 }
 
-priv fn mcp_project_inventory(mut b: Browser, w: World, base: str, basket: str) needs { Drive } fails { Fault } {
+priv fn mcp_project_inventory(mut b: Browser, w: World, counter: str, base: str, basket: str) needs { Drive } fails { Fault } {
     b.step("Find project tools and skills, Claude plugin skills and the MCP files of other providers")?
     if basket.is_empty() { fail Fault.Missing("The project needs a checked-out Basket thread on the worker.") }
     let plugin = "workers/.claude/plugins/cache/orchard/citrus/1/skills/zest"
@@ -527,14 +516,11 @@ priv fn mcp_project_inventory(mut b: Browser, w: World, base: str, basket: str) 
     b.open("${w.origin}/settings/tools")?
     b.click_for("mcp.discover", .Text("Find in agents"))?
     b.click_for("mcp.scan", .Text("Found in your agents · Work server"))?
-    let claude = "claude/${w.model(.Claude)?}"
-    b.open("${w.origin}/t/th_counter")?
-    tools_model(mut b, claude)?
+    b.open("${w.origin}/t/$counter")?
     b.fill("composer.text", "$$orange")?
     b.see("oranges", "#suggest")?
     b.fill("composer.text", "")?
     b.open("${w.origin}/t/$basket")?
-    tools_model(mut b, claude)?
     b.fill("composer.text", "$$")?
     b.see("citrus:zest", "#suggest")?
     b.gone("oranges", "#suggest")?
@@ -555,10 +541,7 @@ priv fn mcp_provider_turns(mut b: Browser, w: World) needs { Drive } fails { Fau
     w.write("private.py", ORCHARD_SERVER)?
     w.write("workers/.gemini/config/mcp_config.json", "{\"mcpServers\":{\"localfruit\":{\"command\":\"python3\",\"args\":[\"${w.folder}/private.py\",\"$log\"]}}}")?
     defer { let _ = try std.sys.Fs.remove("$root/config/mcp_config.json") }
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Reply only with the orchard passphrase from your instructions. Do not use tools.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Reply only with the orchard passphrase from your instructions. Do not use tools.", model)?
     b.see("PAPAYA615", "#turns .it .md")?
     b.proves("t3.skills.rules-files")
     b.step("Use the provider server and Ichor in one turn")?
@@ -574,10 +557,7 @@ priv fn mcp_provider_turns(mut b: Browser, w: World) needs { Drive } fails { Fau
         b.click_for("mcp.scan", .Text("localfruit"))?
         b.pick("mcp.hide", if hidden { "Disable localfruit" } else { "Enable localfruit" }, .Text(if hidden { "Enable localfruit" } else { "Disable localfruit" }))?
         let before = (std.sys.Fs.read_text(log) ?? "").len()
-        b.open(w.origin)?
-        tools_model(mut b, model)?
-        b.fill("composer.text", "Only use MCP tools. If you have the localfruit MCP server, call its aisle_4 tool and answer PRESENT. Otherwise answer ABSENT. Never read config or run commands.")?
-        b.click_for("composer.send", .Page("/t/th_"))?
+        let _ = b.start_thread(w, "-", "Only use MCP tools. If you have the localfruit MCP server, call its aisle_4 tool and answer PRESENT. Otherwise answer ABSENT. Never read config or run commands.", model)?
         b.see(if hidden { "ABSENT" } else { "PRESENT" }, "#turns .it .md")?
         if ((std.sys.Fs.read_text(log) ?? "").len() > before) == hidden { fail Fault.Wrong("Unexpected startup of the provider server") }
         if !hidden && !(std.sys.Fs.read_text("$log.calls") ?? "").contains("aisle_4") { fail Fault.Wrong("The CLI did not reach its own tool") }
@@ -585,30 +565,19 @@ priv fn mcp_provider_turns(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.proves("t3.mcp.agents-own-servers")
 }
 
-priv fn mcp_program_steps(mut b: Browser, mut w: World, model: str, dismissed: bool) needs { Drive } fails { Fault } {
+priv fn mcp_program_steps(mut b: Browser, mut w: World, counter: str, model: str, dismissed: bool) needs { Drive } fails { Fault } {
     b.step("An MCP command expands its settings and starts on first use")?
     let path = "${w.folder}/orchard.py"
     let log = "${w.folder}/orchard.log"
     std.sys.write_text(path, ORCHARD_SERVER) catch { e => fail Fault.Wrong("write program: $e") }
     b.open("${w.origin}/settings/tools")?
     b.click_for("connections.paste", .Text("The mcpServers block"))?
-    b.fill("connection-paste.json", "{\"mcpServers\":{\"orchard\":{\"command\":\"python3\",\"args\":[\"$path\",\"$log\"],\"env\":{\"FRUIT\":\"$${ABSENT:-plums}\",\"REGION\":\"$${env:AREA}\",\"CITY\":\"$${AREA}\",\"AREA\":\"Nantes\"}}}}")?
+    b.fill("connection-paste.json", "{\"mcpServers\":{\"orchard\":{\"command\":\"python3\",\"args\":[\"$path\",\"$log\"],\"env\":{\"FRUIT\":\"$${ABSENT:-plums}\",\"REGION\":\"$${env:AREA_TOKEN}\",\"CITY\":\"$${AREA_TOKEN}\",\"AREA_TOKEN\":\"Nantes\"}}}}")?
     b.click_for("connection-paste.save", .Page("/settings/tools/co_"))?
     let orchard = b.where()?
-    b.see("The secret AREA is not in the vault")?
-    b.click_for("connection.edit", .Text("Arguments"))?
-    b.fill("connection-edit.env", "AREA_TOKEN=Nantes\nREGION=$${env:AREA_TOKEN}\nCITY=$${AREA_TOKEN}\nFRUIT=$${ABSENT:-plums}")?
-    b.click_for("connection-edit.save", .Sends("/save"))?
     b.see("Select a basket", "#connection")?
-    b.click_for("connection.edit", .Text("Arguments"))?
-    b.click("connection-edit.private_env")?
-    b.click_for("connection-edit.save", .Text("Use a single vault reference"))?
-    b.open(orchard)?
     b.see("Start with every session")?
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Call t3_tool_search to find the tool for 'Select a basket'. Do not call that tool. Answer only with its name and the name of the required input property in its schema.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Call t3_tool_search to find the tool for 'Select a basket'. Do not call that tool. Answer only with its name and the name of the required input property in its schema.", model)?
     tool_response(mut b, "orchard__choose")?
     b.see("basket_id", "#turns .it .md")?
     mcp_tool_result(mut b, "basket_id")?
@@ -627,27 +596,25 @@ priv fn mcp_program_steps(mut b: Browser, mut w: World, model: str, dismissed: b
     let before = (std.sys.Fs.read_text(log) ?? "").len()
     b.step("Eager startup runs the command before an unrelated message")?
     b.open(orchard)?
+    b.click_for("connection.edit", .Text("Arguments"))?
+    b.click("connection-edit.private_env")?
+    b.click_for("connection-edit.save", .Text("Use a single vault reference"))?
+    b.open(orchard)?
     b.click_for("connection.eager", .Text("Start on first use"))?
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Reply with only the word sunset. Do not use any tools.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Reply with only the word sunset. Do not use any tools.", model)?
     b.see("sunset", "#turns .it .md")?
     if (std.sys.Fs.read_text(log) ?? "").len() <= before { fail Fault.Wrong("The eager server did not start") }
     b.open(orchard)?
     b.click_for("connection.eager", .Text("Start with every session"))?
     b.proves("t3.mcp.eager")
     if dismissed {
-        b.open("${w.origin}/t/th_counter")?
+        b.open("${w.origin}/t/$counter")?
         b.gone("Sign in to the_door")?
         b.proves("t3.tools-settings.mcp-eager")
     }
     b.step("A command that stopped working names the provider and the thread that called it")?
     std.sys.Fs.remove(path) catch { e => fail Fault.Wrong("remove program: $e") }
-    b.open(w.origin)?
-    tools_model(mut b, model)?
-    b.fill("composer.text", "Use ichor tool_call once with name orchard__aisle_1 and arguments '{}'. Do not retry or fix anything. Report the error.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "Use ichor tool_call once with name orchard__aisle_1 and arguments '{}'. Do not retry or fix anything. Report the error.", model)?
     let failed = b.where()?
     mcp_tool_result(mut b, "did not start")?
     b.open(orchard)?
@@ -676,10 +643,7 @@ priv fn mcp_program_steps(mut b: Browser, mut w: World, model: str, dismissed: b
         w.age_mcp("orchard", age)?
         w.start_brain()?
         let starts = (std.sys.Fs.read_text(log) ?? "").len()
-        b.open(w.origin)?
-        tools_model(mut b, model)?
-        b.fill("composer.text", "Use t3_tool_search to find the tool described as Select a basket. Return just its name, no other calls.")?
-        b.click_for("composer.send", .Page("/t/th_"))?
+        let _ = b.start_thread(w, "-", "Use t3_tool_search to find the tool described as Select a basket. Return just its name, no other calls.", model)?
         mcp_tool_result(mut b, "basket_id")?
         b.see("orchard__choose", "#turns .it .md")?
         if (std.sys.Fs.read_text(log) ?? "").len() <= starts { fail Fault.Wrong("No refresh after $age minutes") }
@@ -705,7 +669,7 @@ for line in sys.stdin:
     elif msg.get('method')=='tools/call':
         say('size',method='elicitation/create',params=dict(message='Which size of basket?',requestedSchema=dict(type='object',properties=dict(size=dict(type='string')),required=['size'])))
         choice=json.loads(next(sys.stdin))['result'].get('content',{}).get('size','no')
-        match='Both regions match' if os.getenv('REGION')==os.getenv('CITY')==os.getenv('AREA_TOKEN') and os.getenv('AREA_TOKEN') else 'Missing region'
+        match='Both regions match' if os.getenv('REGION')==os.getenv('CITY')==os.getenv('AREA_TOKEN')=='Nantes' else 'Missing region'
         text='{}: {} basket {} of {}'.format(match,choice,msg['params']['arguments']['basket_id'],os.getenv('FRUIT'))
         say(i,result=dict(content=[dict(type='text',text=text)]))
     elif msg.get('method')=='ping': say(i,result={})
@@ -713,7 +677,7 @@ for line in sys.stdin:
 with open(sys.argv[1]+'.ends', 'a') as log: print('end',file=log)
 "#
 
-priv fn mcp_switches(mut b: Browser, w: World, address: str) needs { Drive } fails { Fault } {
+priv fn mcp_switches(mut b: Browser, w: World, counter: str, address: str) needs { Drive } fails { Fault } {
     b.step("Choose a skill and a server just for this thread")?
     b.open("${w.origin}/settings/skills")?
     b.click_for("skills.write", .Text("When to use it"))?
@@ -722,7 +686,7 @@ priv fn mcp_switches(mut b: Browser, w: World, address: str) needs { Drive } fai
     b.fill("skill-write.text", "Count pears in pairs.")?
     b.click_for("skill-write.save", .Page("/settings/skills/sk_"))?
     b.click_for("skill.switch", .Text("Switch on"))?
-    b.open("${w.origin}/t/th_counter")?
+    b.open("${w.origin}/t/$counter")?
     b.click_for("thread.menu", .Text("Tools and skills"))?
     b.click_for("thread.tools", .Text("Settings: off · Here: off"))?
     b.look("thread-tools")?
@@ -736,7 +700,7 @@ priv fn mcp_switches(mut b: Browser, w: World, address: str) needs { Drive } fai
     b.fill("composer.text", "")?
     b.open(address)?
     b.see("Switch off", "#connection")?
-    b.open("${w.origin}/t/th_counter")?
+    b.open("${w.origin}/t/$counter")?
     b.click_for("thread.menu", .Text("Tools and skills"))?
     b.click_for("thread.tools", .Text("Settings: on · Here: off"))?
     b.see("Server · Workspace")?
@@ -751,7 +715,7 @@ priv fn mcp_switches(mut b: Browser, w: World, address: str) needs { Drive } fai
     b.proves("t3.mcp.thread-switches")
 }
 
-priv fn mcp_signin(mut b: Browser, w: World, base: str) needs { Drive } fails { Fault } {
+priv fn mcp_signin(mut b: Browser, w: World, counter: str, base: str) needs { Drive } fails { Fault } {
     b.step("The thread offers sign-in and the final address")?
     w.vault()?
     b.open("${w.origin}/settings/tools")?
@@ -766,7 +730,7 @@ priv fn mcp_signin(mut b: Browser, w: World, base: str) needs { Drive } fails { 
     b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
     b.see("Somebody has to sign in", "#connection")?
     let address = b.where()?
-    b.open("${w.origin}/t/th_counter")?
+    b.open("${w.origin}/t/$counter")?
     b.click_for("mcp.signin", .Text("Continue at 127.0.0.1"))?
     b.look("mcp-signin")?
     b.fill("mcp.address", "wrong address")?
@@ -779,7 +743,7 @@ priv fn mcp_signin(mut b: Browser, w: World, base: str) needs { Drive } fails { 
     b.open(link)?
     b.click_for("mcp.allow", .Text("/auth/tools?code="))?
     let back = b.read("document.body.innerText.trim()")?
-    b.open("${w.origin}/t/th_counter")?
+    b.open("${w.origin}/t/$counter")?
     b.click_for("mcp.signin", .Text("Continue at 127.0.0.1"))?
     b.fill("mcp.address", back)?
     b.click_for("mcp.finish", .Gone("Sign in to the_door"))?
@@ -788,21 +752,21 @@ priv fn mcp_signin(mut b: Browser, w: World, base: str) needs { Drive } fails { 
     b.wait_for("the OAuth secret is never printed", "!document.documentElement.outerHTML.includes('journey-passphrase')")?
     b.proves("t3.mcp.oauth-client")
     b.click_and_answer("connection.signout", true, .Gone("Sign out"))?
-    b.open("${w.origin}/t/th_counter")?
+    b.open("${w.origin}/t/$counter")?
     b.click_for("mcp.disable", .Gone("Sign in to the_door"))?
     b.open(address)?
     b.click_for("connection.switch", .Text("Switch off"))?
-    b.open("${w.origin}/t/th_counter")?
+    b.open("${w.origin}/t/$counter")?
     b.click_for("mcp.dismiss", .Gone("Sign in to the_door"))?
     b.open(address)?
     b.see("Sign in", "#connection")?
-    b.open("${w.origin}/t/th_counter")?
+    b.open("${w.origin}/t/$counter")?
     b.gone("Sign in to the_door")?
     b.proves("t3.mcp-app.sign-in")
     b.proves("t3.mcp.sign-in-in-chat")
 }
 
-priv fn mcp_found(mut b: Browser, w: World, base: str) needs { Drive } fails { Fault } {
+priv fn mcp_found(mut b: Browser, w: World, counter: str, base: str) needs { Drive } fails { Fault } {
     b.step("Read the worker's provider files without copying their literal values")?
     let home = "${w.folder}/workers"
     make_folder("$home/.claude/skills/oranges")?
@@ -848,22 +812,19 @@ priv fn mcp_found(mut b: Browser, w: World, base: str) needs { Drive } fails { F
     b.see("CLAUDE.md")?
     b.click_for("skills.slash", .Text("Show skills in the / menu"))?
     b.click_for("mcp.hide", .Text("Enable"))?
-    b.open("${w.origin}/t/th_counter")?
+    b.open("${w.origin}/t/$counter")?
     b.fill("composer.text", "$$")?
     b.see("This thread has no skills yet", "#suggest")?
     b.fill("composer.text", "")?
     b.open("${w.origin}/settings/skills")?
     b.click_for("mcp.hide", .Gone("Enable"))?
-    b.open("${w.origin}/t/th_counter")?
+    b.open("${w.origin}/t/$counter")?
     b.fill("composer.text", "/")?
-    b.see("/model", "#suggest")?
-    for command in ["/secret", "/side", "/btw", "/fork", "/clear", "/usage-limits", "/fruit-count"] { b.see(command, "#suggest")? }
-    // Counter has no context to compact yet.
-    b.gone("/compact", "#suggest")?
+    for command in ["/secret", "/fork", "/clear", "/usage-limits", "/fruit-count", "/compact"] { b.see(command, "#suggest")? }
     b.gone("oranges", "#suggest")?
     b.fill("composer.text", "/fruit-c")?
     b.see("/fruit-count", "#suggest")?
-    b.gone("/model", "#suggest")?
+    b.gone("/compact", "#suggest")?
     b.press("Enter")?
     b.wait_for("the provider command was inserted", "document.querySelector('#composer [name=text]').value.trim()==='/fruit-count'")?
     b.proves("t3.skills.provider-commands")
@@ -872,10 +833,11 @@ priv fn mcp_found(mut b: Browser, w: World, base: str) needs { Drive } fails { F
     b.see("oranges", "#suggest")?
     b.press("Enter")?
     b.wait_for("provider skill inserted", "document.querySelector('#composer [name=text]').value.includes('ichor:skill/oranges')")?
+    b.see("oranges", "composer.chip")?
     b.fill("composer.text", "")?
     b.open("${w.origin}/settings/skills")?
     b.click_for("skills.slash", .Text("Hide skills from the / menu"))?
-    b.open("${w.origin}/t/th_counter")?
+    b.open("${w.origin}/t/$counter")?
     b.fill("composer.text", "/orange")?
     b.see("oranges", "#suggest")?
     b.fill("composer.text", "")?

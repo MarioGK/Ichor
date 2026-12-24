@@ -126,20 +126,14 @@ priv fn scope_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let model = "claude/${w.model(.Claude)?}"
     b.open("${w.origin}/fleet")?
     b.pick("fleet.pause", "Work server", .Any)?
-    b.open(project)?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
     // The lengths say which ones are there, and the last word would be a value.
-    b.fill("composer.text", "This is a test. Run exactly this one command in the shell, and then reply only with the line that it prints: echo \"here $${#LANTERN} $${#ONLY_LIGHTS} $$LANTERN\"")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, project.split("/p/")[1], "This is a test. Run exactly this one command in the shell, and then reply only with the line that it prints: echo \"here $${#LANTERN} $${#ONLY_LIGHTS} $$LANTERN\"", model)?
     let inside = b.where()?
     let usual = b.patience_ms
     b.patience_ms = 180_000
     b.see("here ${PLAIN.len()} 20 [LANTERN]", "article.it")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.open(w.origin)?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    b.fill("composer.text", "This is a test. Run exactly this one command in the shell, and then reply only with the line that it prints: echo \"there $${#LANTERN} $${#ONLY_LIGHTS} end\"")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", "This is a test. Run exactly this one command in the shell, and then reply only with the line that it prints: echo \"there $${#LANTERN} $${#ONLY_LIGHTS} end\"", model)?
     b.see("there ${PLAIN.len()} 0 end", "article.it")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     b.patience_ms = usual
@@ -156,6 +150,8 @@ priv fn scope_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.look("secrets-used")?
     b.proves("old.vault.used-by")
     b.open(inside)?
+    open_work(mut b)?
+    b.pick("item.command", "LANTERN", .Text("Exit code 0"))?
     b.wait_for("the command with what it printed", "[...document.querySelectorAll('#turns details')].some(e => e.textContent.includes('LANTERN') && e.textContent.includes('here ${PLAIN.len()}') && !e.textContent.includes('$PLAIN'))")?
     b.open("${w.origin}/settings/audit?q=ran+a+command")?
     b.wait_for("the command in the log", "[...document.querySelectorAll('.audit > div')].some(e => /A model ran a command .*LANTERN[^]*Done/.test(e.innerText))")?

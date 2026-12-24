@@ -7,22 +7,26 @@ pub fn lost_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let model = move_begin(mut b, mut w)?
     defer move_patience(mut b, usual)
     let project = move_project(mut b, w)?
-    lost_sign_in(mut b, mut w, model)?
+    lost_sign_in(mut b, w, model)?
 
     b.step("After a turn another server keeps a safe copy")?
-    b.open(project)?
-    fleet_model(mut b, model)?
-    b.fill("composer.text", "The secret color is teal. Run exactly this shell command once: printf 'saved\\n' > saved.txt; printf 'four\\n' >> pier.txt; git add pier.txt; git commit -m 'Four'; printf 'five\\n' >> pier.txt\nThen reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let id = b.start_thread(w, project.split("/p/")[1], "The secret color is teal. Run exactly this shell command once: printf 'saved\\n' > saved.txt; printf 'four\\n' >> pier.txt; git add pier.txt; git commit -m 'Four'; printf 'five\\n' >> pier.txt\nThen reply with the word maple in capital letters only.", model)?
     move_word(mut b, "maple")?
     move_done(mut b)?
-    let id = move_id(mut b)?
     let thread = b.where()?
     let way = move_way(w, id)
     let from = move_tree(w, way.from, id)?
     let before = move_shell(w, from, "git status --porcelain; git log --format=%s; cat pier.txt saved.txt")?
     let limit = ticks() + 40_000
-    while move_shell(w, w.folder, "ls ${way.to}/data/safe 2>/dev/null | grep -c bundle || true")? != "1" {
+    loop {
+        let saved = false
+        for row in w.documents("safe_copies")? {
+            let copy = std.json.decode<brain.SafeCopy>(row) ?? continue
+            if copy.id == id && copy.problem.is_empty() && !copy.luggage.pack.is_empty() {
+                saved = std.sys.Fs.exists("${w.folder}/${way.to}/data/safe/${copy.luggage.pack}") ?? false
+            }
+        }
+        if saved { break }
         if ticks() > limit { fail Fault.Wrong("there is no safe copy on ${way.to_name}") }
         nap(300)
     }
@@ -64,35 +68,22 @@ pub fn lost_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
 }
 
 /// The second server has no sign-in of Antigravity, so nothing that needs it goes there.
-priv fn lost_sign_in(mut b: Browser, mut w: World, model: str) needs { Drive } fails { Fault } {
+priv fn lost_sign_in(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
     b.step("A server without the sign-in of a provider takes neither its threads nor a change to it")?
     let other = "antigravity/${w.model(.Antigravity)?}"
-    b.open("about:blank")?
-    w.stop_brain()?
-    let spare = ""
-    for d in w.documents("hosts")? { if (try std.json.decode<brain.Host>(d)) is .Ok(h) { if h.name == "Spare server" { spare = h.id.clone() } } }
-    let at = brain.now()
-    let name = model.replace("claude/", "")
-    w.write_threads([
-        brain.Thread { id: "th_on_spare", title: "On the spare", named: true, model: name, host: spare, created: at, updated: at },
-        brain.Thread { id: "th_of_google", title: "Of Google", named: true, provider: .Antigravity, model: other.replace("antigravity/", ""), host: "ho_workers", created: at, updated: at },
-    ])?
-    w.seed(Seeds { items: [brain.Item { id: "it_on_spare", thread: "th_on_spare", turn: "tu_on_spare", n: 1, author: .Person, text: "Hello there.", at }] })?
-    w.start_brain()?
     b.open("${w.origin}/fleet")?
-    b.wait_for("all servers are back", "document.querySelectorAll('#fleet [title=Connected]').length === 3")?
-    b.open("${w.origin}/t/th_on_spare")?
-    move_model(mut b, other)?
-    b.fill("composer.text", "Is anybody there?")?
-    b.click_for("composer.send", .Sends("/say"))?
-    b.wait_for("the server says why not", "document.querySelector('#toasts .toast')")?
-    let said = b.read("document.querySelector('#toasts').innerText")?
-    if !said.contains("Antigravity is not signed in on Spare server, where the files of this thread are.") { fail Fault.Wrong("the message was refused with other words: $said") }
-    b.gone("Is anybody there?", "#turns")?
-    // The composer keeps the choice with the draft, so the document says what the thread has.
-    if !w.documents("threads")?.any({ d => d.contains("\"id\":\"th_on_spare\"") && d.contains("\"provider\":\"Claude\"") }) { fail Fault.Wrong("the thread did not stay with its provider") }
+    b.pick("fleet.pause", "Work server", .Text("Resume"))?
+    let spare = b.start_thread(w, "-", "Reply only SPARE. No tools.", model)?
+    px_reply(mut b, "SPARE")?
+    b.open("${w.origin}/fleet")?
+    b.pick("fleet.pause", "Work server", .Gone("Resume"))?
+    let refused = w.command(by_cookie(w.cookie), "/api/configure_thread", "{\"thread\":\"$spare\",\"model\":\"$other\"}", "")?
+    if refused.status < 400 || !refused.text.contains("Antigravity is not signed in on Spare server, where the files of this thread are.") { fail Fault.Wrong("The unavailable switch did not give the expected refusal: ${refused.text}") }
+    let kept = w.command(by_cookie(w.cookie), "/api/configure_thread", "{\"thread\":\"$spare\"}", "")?
+    if json_at(kept.text, "model")? != model { fail Fault.Wrong("the thread did not stay with its provider") }
     b.proves("t3.threads.context.refused-switch")
-    b.open("${w.origin}/t/th_of_google")?
+    let _ = b.start_thread(w, "-", "Reply only PRESENT. No tools.", other)?
+    px_reply(mut b, "PRESENT")?
     b.click_for("thread.menu", .Text("Continue on another server"))?
     b.click_for("thread.continue", .Text("Antigravity is not signed in there."))?
     b.click_for("move-thread.close", .Any)?

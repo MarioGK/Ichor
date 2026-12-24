@@ -36,10 +36,7 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     b.patience_ms = 120_000
 
     b.step("The dialog says why a linked Ichor cannot take the thread")?
-    b.open(project)?
-    fleet_model(mut b, model)?
-    b.fill("composer.text", "The secret color is teal. Do not read or run anything. Reply with the word maple in capital letters only.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, project.split("/p/")[1], "The secret color is teal. Do not read or run anything. Reply with the word maple in capital letters only.", model)?
     move_word(mut b, "maple")?
     move_done(mut b)?
     let thread = b.where()?
@@ -66,9 +63,11 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     b.click_for("move-thread.close", .Any)?
     for name in ["Harbor there", "Harbor again"] {
         b.cookie(other.origin, "ichor_session", other.cookie)?
-        b.open(other.origin)?
+        b.open("${other.origin}/p")?
         // The same repository, written in another way.
-        b.fill_project(name, "${w.folder}/harbor.git/")?
+        b.fill("project.name", name)?
+        b.fill("project.url", "${w.folder}/harbor.git/")?
+        b.click_for("project.save", .Page("/p/pr_"))?
     }
     b.open(thread)?
     over_dialog(mut b)?

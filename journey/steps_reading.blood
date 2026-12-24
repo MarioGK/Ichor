@@ -228,14 +228,7 @@ priv fn reading_keys(mut b: Browser, thread: str) needs { Drive } fails { Fault 
 
 /// With a real model, because text has to arrive.
 priv fn reading_live(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("A new thread offers something to begin with")?
-    render_models(mut b, w)?
-    b.wait_for("four of them", "document.querySelectorAll('[data-c=\"home.suggest\"]').length === 4")?
-    b.look("home-ideas")?
-    b.pick("home.suggest", "Find a bug", .Any)?
-    if !b.value("composer.text")?.contains("Look for a real bug") { fail Fault.Wrong("the draft did not get the words") }
-    b.proves("old.chat.suggestions")
-
+    b.step("Start a conversation with a published page and a folded sentence")?
     let model = "claude/${w.model(.Claude)?}"
     let thread = render_ask(mut b, w, model, "First write one sentence with the word Quillwort. Then call the tool show_page of Ichor with the title Swatch and the HTML <p>Zephyrine</p>. Then reply with only the word Finale.")?
     render_wait_end(mut b)?
