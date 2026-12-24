@@ -62,6 +62,7 @@ pub fn World.ops_doctor(w: World, q: Req) -> Page needs { std.sys.Clock } {
     settings_tabs(mut h, "Diagnostics")
     w.uncertain_orders(mut h)
     w.checkup_card(mut h)
+    w.speech_card(mut h, q)
     let report = w.ops_checks(q.workspace, false)
     kit.card(mut h, "Installation checks", "These checks use the latest reports for this workspace. Optional services are checked separately.")
     kit.div(mut h, "ops-actions")

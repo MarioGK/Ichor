@@ -41,6 +41,7 @@ pub fn api_ops() -> Vec<ApiOp> {
     all.append_move(api_work_ops())
     all.append_move(api_access_ops())
     all.append_move(api_check_ops())
+    all.push(api_op("speech_health", SpeechHealth.entry(), "servers.manage", "Checked the speech proxy"))
     all.append_move(api_trace_ops())
     all.append_move(api_link_ops())
     all.append_move(api_event_ops())
@@ -62,6 +63,7 @@ priv fn World.api_do(mut w: World, q: Req, name: str, args: str, way: str) -> Re
     if w.api_work_do(q, name, args) is .Some(done) { return done }
     if w.api_access_do(q, name, args) is .Some(done) { return done }
     if w.api_check_do(name) is .Some(done) { return done }
+    if name == "speech_health" { return w.api_speech(q, args) }
     if w.api_trace_do(name, args) is .Some(done) { return done }
     if w.api_link_do(q, name, args) is .Some(done) { return done }
     if w.api_event_do(q, name, args) is .Some(done) { return done }

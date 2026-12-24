@@ -366,6 +366,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /api/diagnostics/recoverability", EVERYTHING)
         rule("POST /settings/checks/repair", EVERYTHING, "Repaired workspace settings")
         rule("POST /settings/checks/cleanup", EVERYTHING, "Removed expired and orphaned records")
+        rule("POST /settings/checks/speech", EVERYTHING, "Checked the speech proxy")
         rule("POST /settings/checks/review/*/*", EVERYTHING, "Reviewed an unconfirmed operation")
         rule("GET /settings/updates", EVERYTHING)
         rule("POST /settings/updates/*", EVERYTHING, "Requested an agent update")

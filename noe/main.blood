@@ -34,6 +34,8 @@ pub enum Top {
     Ledger { cmd: LedgerCommand },
     @cli.Command(help: "Prepare or open the browser of a thread")
     Browser { cmd: BrowserCommand },
+    @cli.Command(help: "Check the speech service")
+    Voice { cmd: VoiceCommand },
     @cli.Command(help: "Missions: a goal, its tasks and its report")
     Mission { cmd: MissionCommand },
     @cli.Command(help: "Routines: work at certain times")
@@ -127,6 +129,7 @@ priv fn command(c: Top) -> u8 needs { std.sys.Host } fails { Trouble } {
         .Repo { cmd } => repo(cmd)?
         .Ledger { cmd } => ledger(cmd)?
         .Browser { cmd } => browser(cmd)?
+        .Voice { cmd } => voice(cmd)?
         .Mission { cmd } => mission(cmd)?
         .Routine { cmd } => routine(cmd)?
         .Events { cmd } => events(cmd)?

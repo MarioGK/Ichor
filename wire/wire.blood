@@ -187,6 +187,8 @@ pub enum AgentTask {
     ScanSessions { root: str = "" },
     /// Conversations from Claude Code, Codex and Pi outside Noe. See `chats.blood`.
     Chats { work: ChatWork },
+    /// An owner-requested health check only. Speech and credentials stay out of this request.
+    SpeechHealth { origin: str, seconds: u64 },
     ImportSessions { root: str = "", projects: Vec<str> = [], already: Vec<str> = [] },
 }
 

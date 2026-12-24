@@ -110,6 +110,7 @@ pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(1) == "updates" { return w.ops_update_request(q.at(2)) }
     if q.at(1) == "checks" && q.at(2) == "repair" { return w.ops_repair(q) }
     if q.at(1) == "checks" && q.at(2) == "cleanup" { let _ = w.remove_leftovers(); return .Go("/settings/checks") }
+    if q.at(1) == "checks" && q.at(2) == "speech" { let _ = w.speech_check(q, 10); return .Go("/settings/checks") }
     if q.at(1) == "checks" && q.at(2) == "review" { return w.review_order(q) }
     if q.at(1) == "exports" { return w.ops_export_act(q) }
     if q.at(1) == "telemetry" { return w.usage_action(q) }

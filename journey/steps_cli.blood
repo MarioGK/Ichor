@@ -51,6 +51,29 @@ pub fn cli_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.feature("Unconfirmed operations from scripts")
     let effects = try ops_unknown_steps(mut b, mut w, true)
     b.end_feature(move effects)
+
+    b.feature("Speech proxy health")
+    let speech = try cli_speech_steps(mut b, w)
+    b.end_feature(move speech)
+}
+
+priv fn cli_speech_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("An optional speech service has no address until one is configured")?
+    let _ = w.noe_ends(1, ["voice", "test-proxy", "--timeout", "121"])?
+    let off = w.noe(["voice", "test-proxy", "--json"])?
+    if off.code != 1 || json_at(off.out, "status")? != "unconfigured" { fail Fault.Wrong("Unexpected speech proxy status: ${off.out}") }
+    b.open("${w.origin}/settings/checks")?
+    b.click_for("checks.speech", .Text("Speech proxy: unconfigured"))?
+    b.step("A worker checks the speech service without exposing the address or key")?
+    let .Some(origin) = std.sys.Env.var_non_empty("NOE_JOURNEY_STT_PROXY_URL") else { fail Fault.Missing("No dedicated speech proxy address for the journey") }
+    let .Some(key) = std.sys.Env.var_non_empty("NOE_JOURNEY_STT_PROXY_TOKEN") else { fail Fault.Missing("No dedicated speech proxy key for the journey") }
+    w.vault()?
+    let _ = w.noe_ends(0, ["secret", "set", "NOE_STT_PROXY_URL"], origin)?
+    let _ = w.noe_ends(0, ["secret", "set", "NOE_STT_PROXY_TOKEN"], key)?
+    let live = w.noe(["voice", "test-proxy", "--json"])?
+    if live.out.contains(origin) || live.out.contains(key) || live.err.contains(key) || live.err.contains(origin) { fail Fault.Wrong("Private speech settings appeared in the result") }
+    if live.code != 0 || json_at(live.out, "healthy")? != "true" { fail Fault.Wrong("The test speech service did not answer successfully") }
+    b.proves("old.cli.voice")
 }
 
 priv fn cli_folder_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {

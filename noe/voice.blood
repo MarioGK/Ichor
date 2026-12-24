@@ -1,0 +1,26 @@
+namespace noe
+
+@derive(cli.Command)
+pub enum VoiceCommand {
+    @cli.Command(help: "Check the speech proxy from a worker without sending any audio")
+    TestProxy { @cli.Command(default: "10") timeout: u64, json: bool },
+}
+
+pub fn voice(c: VoiceCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
+    let (timeout, json) = match c { .TestProxy { timeout, json } => (timeout, json) }
+    if timeout == 0 || timeout > 120 { fail trouble("Choose a timeout between 1 and 120 seconds.") }
+    let l = known_login()
+    let reply = run(l, "speech_health", "{\"seconds\":$timeout}")?
+    let end = std.sys.Clock.now() + (timeout + 5) * 1_000_000_000
+    loop {
+        let status = text_of(std.json.Value.parse(reply) ?? .Null, "status")
+        if status != "checking" {
+            let _ = say(if json { reply } else { "Speech proxy: $status" })?
+            return if status == "healthy" { 0 } else { 1 }
+        }
+        if std.sys.Clock.now() >= end { fail trouble("The worker did not answer in time.") }
+        std.sys.Clock.sleep(std.time.millis(500))
+        reply = run(l, "speech_health", "{\"result\":true}")?
+        continue
+    }
+}
