@@ -40,12 +40,13 @@ pub fn projectx_more(mut b: Browser, mut w: World, name: str) needs { Drive } fa
         "Agent access in projects" => px_access(mut b, w)?
         "Project checks" => px_checks(mut b, w)?
         "Imported projects" => import_project_sessions(mut b, w)?
+        "Project layout commands" => px_layout(mut b, w)?
         "Projects on two servers" => px_servers(mut b, mut w)?
         _ => px_many(mut b, w)?
     }
 }
 pub fn projectx_features() -> Vec<str> {
-    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns", "Clone protocols", "Project commands", "Named repositories", "Git addresses", "Recover a project", "Agent access in projects", "Project checks", "Imported projects", "Projects on two servers"]
+    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Project layout commands", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns", "Clone protocols", "Project commands", "Named repositories", "Git addresses", "Recover a project", "Agent access in projects", "Project checks", "Imported projects", "Projects on two servers"]
 }
 
 pub fn px_sh(w: World, script: str) -> str needs { Drive } fails { Fault } {
@@ -504,7 +505,6 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     px_settings(mut b, w, "Shop")?
     px_set(mut b, "project.place", "A new worktree", "tree")?
     b.click_for("project.back", .Page("/p/pr_"))?
-    let shop = b.where()?
     if b.value("composer.place")? != "tree" { fail Fault.Wrong("The choice of the project is not the one of a new thread") }
     b.see("All 3 repositories", "composer.repositories")?
     b.click_for("composer.repositories", .Text("Repositories of the thread"))?
@@ -599,15 +599,18 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("suite.commit", .Text("Done."))?
     b.wait_for("the new commit in the submodule, and the new pin in the repository around it", "document.querySelector('#suite [data-repo=mast] summary')?.textContent.includes('↑1') && document.querySelector('#suite [data-repo=\"\"] summary')?.textContent.includes('1 file')")?
     b.proves("t3.multi-repo.submodule-repos")
-    b.open(shop)?
-    px_layout(mut b, w, model, shop)?
 }
 
-priv fn px_layout(mut b: Browser, w: World, model: str, shop: str) needs { Drive } fails { Fault } {
+priv fn px_layout(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Approve the commands that lay out folders")?
+    let model = px_live_model(w)?
+    px_settings(mut b, w, "Shop")?
+    if b.value("setting.project-place")? != "tree" { px_set(mut b, "project.place", "A new worktree", "tree")? }
+    let shop = b.where()?.replace("/settings", "")
     let create = "env | grep '^T3_' | sort > layout.env; echo \"$$T3_WORKTREE_REPOSITORIES\" | while read r; do git -C \"$$r\" worktree add -q -b \"$$T3_WORKTREE_BRANCH\" \"$$T3_WORKTREE_ROOT/$${r#$$T3_PROJECT_ROOT/}\"; done; touch \"$$T3_WORKTREE_ROOT/made-by-command\""
     let remove = "ls \"$$T3_WORKTREE_ROOT\" > removed.txt"
     write_text(w, "code/shop/t3.json", "{ \"ignoreRepositories\": [\"vendor\"], \"worktreeLayout\": { \"create\": ${std.json.encode(create)}, \"remove\": ${std.json.encode(remove)} } }")?
+    nap(1_600)
     b.open("$shop/settings")?
     b.see("Approve how folders are laid out", ".layout-card")?
     b.see(create, ".layout-text")?
@@ -620,6 +623,12 @@ priv fn px_layout(mut b: Browser, w: World, model: str, shop: str) needs { Drive
     let _ = px_sh(w, "test ! -e code/shop/layout.env; test -z \"$$(ls -d workers/data/suites/*/$refused 2>/dev/null)\"")?
     // A token of a program never can.
     b.open("$shop/settings")?
+    let made = w.direct(by_cookie(w.cookie), .Post, "/settings/devices/token", "label=Layout+reader&days=1&preset=chosen&right=settings.write&right=threads.read")?
+    let token = extract_noe_token(made.text)
+    if made.status != 200 || token.is_empty() { fail Fault.Wrong("Could not create the layout test token") }
+    let mark = b.read("document.querySelector('.layout-card input[name=layout]').value")?
+    let answer = w.direct(.Token(token), .Post, "${shop.replace(w.origin, "")}/layout/approve", "layout=$mark")?
+    if answer.status != 403 { fail Fault.Wrong("A program's approval request returned ${answer.status} instead of 403") }
     b.look("project-layout")?
     b.click_for("layout.save", .Text("Take the approval back"))?
     b.open(shop)?
@@ -634,7 +643,7 @@ priv fn px_layout(mut b: Browser, w: World, model: str, shop: str) needs { Drive
     b.right_click("side.thread", b.words_of("document.querySelector('#side [aria-current=page][data-c=\"side.thread\"]').innerText.trim().split('\\n')[0]")?)?
     b.click_for("thread.delete", .Text("Delete the worktree too?"))?
     b.click("delete.tree")?
-    b.click_for("delete.save", .Page("/"))?
+    b.click_for("delete.save", .Sends("/threads/forget"))?
     px_until(b, w, "The command before the folder goes", "grep -q made-by-command code/shop/removed.txt 2>/dev/null && test ! -e $tree")?
     b.proves("t3.multi-repo.layout-remove")
 
