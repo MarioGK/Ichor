@@ -93,7 +93,7 @@ pub fn compact_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     open_work(mut b)?
     b.click("item.command")?
     b.see("--autocompact 150000", ".step[open] .out")?
-    b.see("precomputeCompactionEnabled", ".step[open] .out")?
+    b.see("\"precomputeCompactionEnabled\":true", ".step[open] .out")?
     b.click_for("thread.menu", .Text("Usage"))?
     b.click_for("thread.usage", .Text("Claude shortens its memory by itself at 150k tokens."))?
     b.see("Memory of the model", "#thread-usage")?
@@ -102,11 +102,36 @@ pub fn compact_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     for word in ["Input", "cache", "Output"] { b.see(word, "#thread-usage")? }
     b.look("usage-limit")?
     b.proves("t3.tokens.compact-limit")
-    b.proves("t3.labs.background-compaction")
     b.proves("t3.tokens.meter")
     b.proves("t3.context.auto-compact-limit")
     b.proves("t3.context.context-meter")
     b.proves("t3.threads.context.meter")
+
+    b.step("Claude shortens a full context in the middle of a turn, and the turn goes on to its end")?
+    b.open("${w.origin}/settings/threads")?
+    b.fill("compact.limit", "100000")?
+    b.click_for("compact.save", .Text("Settings saved."))?
+    let _ = render_ask(mut b, w, model, "Reply with only the word Ready.")?
+    render_wait_end(mut b)?
+    let id = b.read("location.pathname.split('/').at(-1)")?
+    // Each of them has about 30,000 tokens, so all of them together do not fit.
+    let _ = move_shell(w, "${w.folder}/workers/data/scratch/$id", "for k in 1 2 3 4; do seq -f \"plank$$k%g\" 1 5600 | paste -d ' ' - - - - - - - - > part$$k.txt; done")?
+    let turns = b.read("String(document.querySelectorAll('#turns .turn').length)")?
+    b.fill("composer.text", "Read the files part1.txt to part4.txt completely with the Read tool, strictly one after the other, one call in each step. After the last one reply with only the word Harbor.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.patience_ms = 240_000
+    b.wait_for("the last word of the turn", "[...document.querySelectorAll('#turns .it .md')].some(e => /^Harbor/i.test(e.innerText.trim())) && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    b.patience_ms = usual
+    b.wait_for("the context was shortened in this one turn, before its answer", "document.querySelectorAll('#turns .turn').length === $turns + 1 && $COMPACT_LINE >= 1 && [...document.querySelectorAll('#turns .turn:last-of-type .thread-mark')].some(m => [...document.querySelectorAll('#turns .turn:last-of-type .it .md')].some(e => /^Harbor/i.test(e.innerText.trim()) && m.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING))")?
+    // What Claude itself wrote down: it began by itself, with the tokens before and after.
+    let own = move_shell(w, "${w.folder}/workers", "cat .claude/projects/*${id.replace("_", "-")}*/*.jsonl | grep '\"subtype\":\"compact_boundary\"' | grep -m1 '\"trigger\":\"auto\"' | grep -oE '\"(pre|post)Tokens\":[0-9]+' | cut -d: -f2 | tr '\\n' ' '")?.trim().split(" ")
+    if own.len() != 2 { fail Fault.Wrong("Claude reports no context that it shortened by itself") }
+    let before = std.num.parse_u64(own[0]) ?? 0
+    let after = std.num.parse_u64(own[1]) ?? 0
+    if after == 0 || before < 40_000 || after * 2 > before { fail Fault.Wrong("the context went from $before to $after tokens") }
+    b.see("Memory shortened · ${kit.tokens(before)} → ${kit.tokens(after)} tokens", "#turns .turn:last-of-type .thread-mark")?
+    b.look("compact-in-turn")?
+    b.proves("t3.labs.background-compaction")
     b.open(thread)?
 }
 
