@@ -192,9 +192,13 @@ priv fn World.vault_token(w: World, workspace: str, kind: ForgeKind, host: str) 
     if std.text.lower(if named.is_empty() { forge_traits(kind).home } else { named }) != host { return "" }
     let token = w.vault_word(workspace, name)
     if kind == .Bitbucket && token.is_empty() {
-        let mail = w.vault_word(workspace, "BITBUCKET_EMAIL")
-        let key = w.vault_word(workspace, "BITBUCKET_API_TOKEN")
-        if !mail.is_empty() && !key.is_empty() { return "$mail:$key" }
+        for prefix in ["", "T3CODE_"] {
+            let access = w.vault_word(workspace, "${prefix}BITBUCKET_ACCESS_TOKEN")
+            if !access.is_empty() { return access }
+            let mail = w.vault_word(workspace, "${prefix}BITBUCKET_EMAIL")
+            let key = w.vault_word(workspace, "${prefix}BITBUCKET_API_TOKEN")
+            if !mail.is_empty() && !key.is_empty() { return "$mail:$key" }
+        }
     }
     token
 }
@@ -214,6 +218,8 @@ pub fn World.forge_place(w: World, workspace: str, host: str, repo: str) -> Resu
         if id.is_empty() { continue }
         for l in all { if l.id == id && w.values.contains(l.id) { return .Ok(w.place_as(l)) } }
     }
+    // Explicit choices take precedence. For the same server prefer fj to gt regardless of scan order.
+    for l in all { if l.from.starts_with("fj:") && w.values.contains(l.id) && l.problem.is_empty() { return .Ok(w.place_as(l)) } }
     for l in all { if w.values.contains(l.id) && l.problem.is_empty() { return .Ok(w.place_as(l)) } }
     for l in all { if w.values.contains(l.id) { return .Ok(w.place_as(l)) } }
     let web = w.vault_forge_web(workspace, kind, host) ?? forge_web(kind, host)
@@ -256,15 +262,29 @@ pub fn World.forge_repos_in(w: World, workspace: str) -> Vec<ProjectRepo> {
 /// port for its pages than for SSH.
 pub fn World.repo_at(w: World, workspace: str, url: str) -> Option<(str, str)> {
     let (host, repo) = repo_address(url)?
-    for l in w.forge_logins_in(workspace) {
-        if l.host == host { return .Some((host, repo)) }
-        if l.host.starts_with("$host/") {
-            let below: str = l.host[host.len() + 1..l.host.len()].clone()
-            if repo.starts_with("$below/") { return .Some((l.host.clone(), repo[below.len() + 1..repo.len()].clone())) }
+    let mounted = w.forge_mount(workspace, host, repo)
+    if mounted.0 != host { return .Some(mounted) }
+    if !url.contains("://") || url.starts_with("ssh://") {
+        let logins = w.forge_logins_in(workspace)
+        if !logins.any({ l => l.host == host }) {
+            for l in logins { if l.host.starts_with("$host:") { return .Some((l.host.clone(), repo)) } }
         }
-        if !url.contains("://") || url.starts_with("ssh://") { if l.host.starts_with("$host:") { return .Some((l.host.clone(), repo)) } }
     }
     .Some((host, repo))
+}
+
+/// Pages, actions and remotes all use the most specific mount in this workspace.
+pub fn World.forge_mount(w: World, workspace: str, host: str, repo: str) -> (str, str) {
+    let best = host.clone()
+    let path = repo.clone()
+    for l in w.forge_logins_in(workspace) {
+        if !l.host.starts_with("$host/") || l.host.len() <= best.len() { continue }
+        let below: str = l.host[host.len() + 1..l.host.len()].clone()
+        if !std.text.lower(repo).starts_with("$below/") || !repo.is_char_boundary(below.len() + 1) { continue }
+        let rest: str = repo[below.len() + 1..repo.len()].clone()
+        if rest.contains("/") { best = l.host.clone(); path = rest }
+    }
+    (best, path)
 }
 
 // --- Signing in ---

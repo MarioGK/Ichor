@@ -155,7 +155,7 @@ priv fn job_key(j: ForgeJob) -> str {
     let what = match j.work {
         .Workflow(f) => "workflow ${f.run} ${f.step}"
         .Missed(c) => "missed ${c.hook}"
-        .SignIn { login, .. } => "sign ${login.host} ${sha256(login.sealed)}"
+        .SignIn { login, token, .. } => "sign ${login.host} ${j.user} ${sha256(token)}"
         .Viewer { host } => "viewer $host"
         .List { host, repo, ask } => "list $host/$repo ${std.json.encode(ask)}"
         .Fill { row } => "fill ${row.at().path()}"
@@ -395,8 +395,7 @@ priv fn World.place_for_job(w: World, j: ForgeJob) -> Result<ForgePlace, ForgeFa
         .Tool(t) => (t.host.clone(), t.repo.clone())
         other => match at_of_work(other) { .Some(at) => (at.host.clone(), at.repo.clone()), .None => ("", "") }
     }
-    // What a person does right now goes through. The forge itself says when that is too much.
-    if !(j.work is .Act { .. }) { if w.forge_rests(j.workspace, host) is .Some(p) { return .Err(.Limited { until: p.0, why: p.1.clone() }) } }
+    if w.forge_rests(j.workspace, host) is .Some(p) { return .Err(.Limited { until: p.0, why: p.1.clone() }) }
     w.forge_place(j.workspace, host, repo)
 }
 

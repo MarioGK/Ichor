@@ -46,7 +46,7 @@ pub fn forge_programs(setup: Setup) -> Vec<wire.ForgeProgram> needs { std.sys.Pr
     let whose: Vec<(u64, bool)> = []
     for t in forge_tools() {
         out.push(wire.ForgeProgram { name: t.name.clone() })
-        let .Some(path) = std.sys.which(t.name, .BinaryOnly) else { continue }
+        let .Some(path) = find_cli(setup.env, t.name) else { continue }
         asks.push(forge_command(setup, path, t.version))
         whose.push((out.len() - 1, false))
         if t.status.is_empty() { continue }
@@ -65,6 +65,12 @@ pub fn forge_programs(setup: Setup) -> Vec<wire.ForgeProgram> needs { std.sys.Pr
         read_accounts(mut out[n], said[i].stdout, said[i].stderr, good)
     }
     for p in mut out {
+        let least = match p.name { "fj" => "0.6", "gt" => "2.0", "gh" => "2.81", _ => "" }
+        if !least.is_empty() && !p.version.is_empty() && version_rank(p.version) < version_rank(least) {
+            p.problem = "Noe needs ${p.name} $least or newer."
+            p.accounts.clear()
+            continue
+        }
         if p.name == "fj" && !p.version.is_empty() { fj_accounts(setup, mut p) }
         // Another program can have the same short name, as `gt` does.
         if missing.contains(p.name) { p = wire.ForgeProgram { name: p.name.clone(), problem: "The program `${p.name}` here is another one, or it does not start." } }
@@ -192,7 +198,7 @@ pub fn forge_token(setup: Setup, program: str, web: str, user: str) -> str needs
     let host = web[(web.find("://") ?? fail Refused { text: "This is no address of a forge." }) + 3..web.len()].clone()
     // Both go into a command, and neither may look like an option.
     if host.is_empty() || host.starts_with("-") || user.starts_with("-") || host.contains(" ") || host.contains("\n") || user.contains("\n") { fail Refused { text: "This sign-in cannot be asked for." } }
-    let .Some(path) = std.sys.which(program, .BinaryOnly) else { fail Refused { text: "The program $program is not on this server." } }
+    let .Some(path) = find_cli(setup.env, program) else { fail Refused { text: "The program $program is not on this server." } }
     let who: Vec<str> = if user.is_empty() { [] } else { ["--user", user.clone()] }
     let args: Vec<str> = match program {
         "gh" => ["auth", "token", "--hostname", host.clone()]
@@ -225,7 +231,7 @@ pub fn forge_token(setup: Setup, program: str, web: str, user: str) -> str needs
         said = found
     }
     // The words of a program may have the token in them, so none of them are passed on.
-    if !(out.status is .Code { code: 0 }) || said.is_empty() || said.contains("\n") { fail Refused { text: "$program gives no token for $host. Sign in with it again on the server." } }
+    if !(out.status is .Code { code: 0 }) || said.is_empty() || said.contains("\n") { fail Refused { text: "$program gives no token for $host. Use Sign in in Settings, Source control." } }
     said
 }
 

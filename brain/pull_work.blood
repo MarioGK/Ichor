@@ -11,7 +11,7 @@ priv fn pull_words_for_agent(x: Pull) -> str { "pull request #${x.number} of ${x
 
 /// `/pulls/work/<word>/ask`, `fix`, `one` and `checkout`. Each one opens a thread with a draft that nobody has sent yet.
 pub fn World.pull_work(mut w: World, q: Req) -> Reply needs { Change } {
-    let .Some(at) = w.pull_of_word(q.at(2)) else { return .Missing }
+    let .Some(at) = w.pull_of_word(q.workspace, q.at(2)) else { return .Missing }
     let .Some(s) = w.pull_seen(q.workspace, at) else { return .Say("Load the pull request first.") }
     if s.heard < 2 { return .Say("Load the pull request first.") }
     let x = s.pull.clone()

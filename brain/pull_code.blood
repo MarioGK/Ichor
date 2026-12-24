@@ -291,7 +291,7 @@ pub fn World.pull_viewed(mut w: World, q: Req, at: PullRef) -> Reply needs { Cha
 
 /// `/pulls/desk/<word>/...`: what belongs to the person and not to the forge.
 pub fn World.pull_desk_act(mut w: World, q: Req) -> Reply needs { Change } {
-    let .Some(at) = w.pull_of_word(q.at(2)) else { return .Missing }
+    let .Some(at) = w.pull_of_word(q.workspace, q.at(2)) else { return .Missing }
     let l = PullLook { workspace: q.workspace.clone(), user: q.user.clone(), at: at.clone() }
     match q.at(3) {
         "story" => return w.pull_story_act(q)

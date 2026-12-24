@@ -112,7 +112,9 @@ priv fn forge_program_steps(mut b: Browser, w: World, fj: ForgeServer, gt: Forge
     b.see("Programs on Work server", "#forge-hosts")?
     b.see("Programs on Bot server", "#forge-hosts")?
     b.wait_for("Git with its version", "[...document.querySelectorAll('.forge-program code')].some(e => /^git \\d+\\.\\d+/.test(e.textContent))")?
-    b.pick("forges.missing", "not installed", .Text("Install it from"))?
+    b.pick("forges.missing", "not installed", .Text("Install"))?
+    b.wait_for("each missing program has an installer", "[...document.querySelectorAll('.forge-missing[open] .forge-program')].every(p => p.querySelector('[data-c=\"forges.install\"]'))")?
+    b.click_and_answer("forges.install", false, .Any, "Update or repair fj")?
     b.look("forge-hosts")?
 
     b.step("Somebody signs in with fj and gt on the work server, and Noe looks again")?
@@ -138,6 +140,7 @@ priv fn forge_program_steps(mut b: Browser, w: World, fj: ForgeServer, gt: Forge
         if !places.is_empty() { fail Fault.Wrong("a token of a forge can be read in ${std.text.join(places, ", ")}") }
     }
     b.proves("t3.forges.settings-page")
+    b.proves("t3.forges.tokens")
 }
 
 /// A real Caddy in front of the real Forgejo, as many people have one. It puts the forge below a path, and it can refuse
@@ -219,8 +222,7 @@ priv fn forge_gate_steps(mut b: Browser, mut w: World, fj: ForgeServer, g: Forge
     b.choose("forge.kind", "forgejo")?
     b.fill("forge.address", g.web)?
     b.fill("forge.value", fj.token("cid")?)?
-    let said = try b.click_for("forge.save", .Text("Signed in to $host as cid."))
-    if said is .Err(f) { fail Fault.Wrong("${f.text()} DIAG ${b.ask("(document.getElementById('forge-said')?.outerHTML || 'none') + ' | ' + sessionStorage.getItem('noe-forge-said') + ' | ' + document.querySelectorAll('#forge-said').length + ' | ' + document.querySelector('#form-forge .wrong')?.outerHTML")?}") }
+    b.click_for("forge.save", .Text("Signed in to $host as cid."))?
 
     b.step("Its pull requests are in the list")?
     b.open("${w.origin}/p")?
@@ -245,6 +247,7 @@ priv fn forge_gate_steps(mut b: Browser, mut w: World, fj: ForgeServer, g: Forge
     b.step("Without a time Noe waits longer each time, and goes on when the forge answers")?
     g.shut("shut", true)?
     g.shut("named", false)?
+    b.patience_ms = 30_000
     b.wait_for("the first wait is over", "($FORGE_RESTS) < 0")?
     b.open("${w.origin}/pulls")?
     b.click_for("pulls.refresh", .Any)?

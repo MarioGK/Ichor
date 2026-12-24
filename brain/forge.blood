@@ -87,7 +87,7 @@ pub fn forge_traits(kind: ForgeKind) -> ForgeTraits {
             token_page: "/-/user_settings/personal_access_tokens?name=Noe&scopes=api", token_needs: "api", program: "glab", program_login: "glab auth login",
         }
         .Bitbucket => ForgeTraits {
-            key: "bitbucket", name: "Bitbucket", home: "bitbucket.org", reactions: false, maintainer_edits: false, drafts: false, reopen: false, labels: false, only_home: true, ssh: true,
+            key: "bitbucket", name: "Bitbucket", home: "bitbucket.org", range: false, reactions: false, maintainer_edits: false, drafts: false, reopen: false, labels: false, only_home: true, ssh: true,
             path: "workspace/repository", token_page: BITBUCKET_TOKEN_PAGE, token_needs: "read and write for repositories, pull requests and pipelines, and admin for repositories to publish new ones",
         }
         .Azure => ForgeTraits {
@@ -106,7 +106,7 @@ pub fn forge_traits(kind: ForgeKind) -> ForgeTraits {
         }
         .Origin => ForgeTraits {
             key: "origin", name: "Cursor Origin", home: "origin.cursor.com", open: false, reactions: false, range: false, maintainer_edits: false, labels: false, people: false, search: false, only_home: true,
-            token_page: "https://cursor.com/docs/origin/cli", token_needs: "the token that `origin auth token` prints", program: "origin", program_login: "origin auth login",
+            token_page: "https://cursor.com/docs/origin/cli", token_needs: "access to your Cursor Origin repositories", program: "origin", program_login: "origin auth login",
         }
     }
 }

@@ -21,7 +21,7 @@ pub fn PullLook.act(l: PullLook, what: str) -> str { "/pulls/do/${l.word()}/$wha
 pub fn World.look_of_topic(w: World, topic: str) -> Option<PullLook> {
     let words = topic.split(":")
     if words.len() != 5 || words[0] != "pull" { return .None }
-    let at = w.pull_of_word(words[2])?
+    let at = w.pull_of_word(words[1], words[2])?
     let tab = words[3].clone()
     let commit = ""
     if (try tab.find("~")).ok() is .Some(cut) {
@@ -89,16 +89,11 @@ priv fn World.pull_tabs(w: World, l: PullLook, seen: Option<PullSeen>) -> Vec<(s
 pub fn World.pull_at(w: World, workspace: str, path: Vec<str>) -> Option<PullRef> {
     if path.len() < 5 { return .None }
     let all = std.text.join(path.slice(1, path.len()), "/")
-    let at = read_pull_path(all)?
-    for l in w.forge_logins_in(workspace) {
-        if l.host.contains("/") && std.text.lower(all).starts_with("${l.host}/") {
-            let rest: str = all[l.host.len() + 1..all.len()].clone()
-            let cut = rest.rfind("/") ?? return .None
-            return .Some(PullRef { host: l.host.clone(), repo: rest[0..cut].clone(), number: at.number })
-        }
-    }
-    // The browser may write the sign between host and port in another way.
-    at.host = std.text.lower(at.host.replace("%3A", ":").replace("%3a", ":"))
+    let at = read_pull_path(all.replace("%3A", ":").replace("%3a", ":"))?
+    at.host = std.text.lower(at.host)
+    let (host, repo) = w.forge_mount(workspace, at.host, at.repo)
+    at.host = host
+    at.repo = repo
     .Some(at)
 }
 
@@ -754,7 +749,7 @@ pub fn World.pull_file(w: World, q: Req) -> Option<PullFileReply> {
         if m.bytes.is_empty() || m.workspace != q.workspace { return .None }
         return .Some(PullFileReply { bytes: m.bytes.clone(), mime: m.mime.clone() })
     }
-    let s = w.pull_seen(q.workspace, w.pull_of_word(q.at(2))?)?
+    let s = w.pull_seen(q.workspace, w.pull_of_word(q.workspace, q.at(2))?)?
     for a in s.artifacts? {
         if a.id != q.at(3) || !a.html { continue }
         if q.asked("source") == "1" { return .Some(PullFileReply { bytes: std.bytes.of_str(a.text), mime: "text/plain; charset=utf-8", framed: true }) }
@@ -769,7 +764,7 @@ pub fn World.pull_file(w: World, q: Req) -> Option<PullFileReply> {
 pub fn World.pull_see(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(2) == "hosts" { return .Data("{\"hosts\":${json_list(w.forge_hosts(q.workspace))},\"inside\":${w.pref(.Person(q.user.clone()), "pulls.links") != "out"}}") }
     if q.at(2) == "card" { return w.pull_card(q) }
-    let .Some(at) = w.pull_of_word(q.at(2)) else { return .Missing }
+    let .Some(at) = w.pull_of_word(q.workspace, q.at(2)) else { return .Missing }
     let ws = q.workspace.clone()
     if w.forge_kind_at(ws, at.host).is_none() && q.at(3) != "look" { return .Missing }
     match q.at(3) {
@@ -852,7 +847,7 @@ priv fn World.pull_card(mut w: World, q: Req) -> Reply needs { Change } {
 
 /// `/pulls/do/<word>/...`: a change at the forge. The answer comes a moment later, see `World.forge_say`.
 pub fn World.pull_do(mut w: World, q: Req) -> Reply needs { Change } {
-    let .Some(at) = w.pull_of_word(q.at(2)) else { return .Missing }
+    let .Some(at) = w.pull_of_word(q.workspace, q.at(2)) else { return .Missing }
     let ws = q.workspace.clone()
     if w.forge_kind_at(ws, at.host).is_none() { return .Missing }
     let seen = w.pull_seen(ws, at)
@@ -937,7 +932,7 @@ priv fn World.pull_picked(mut w: World, q: Req, at: PullRef, row: Option<Pull>) 
 
 /// `/pulls/desk/<word>/story/<name>`: what a person hides in the timeline.
 pub fn World.pull_story_act(mut w: World, q: Req) -> Reply needs { Change } {
-    let .Some(at) = w.pull_of_word(q.at(2)) else { return .Missing }
+    let .Some(at) = w.pull_of_word(q.workspace, q.at(2)) else { return .Missing }
     if !STORY_CHOICES.any({ c => c.0 == q.at(4) }) { return .Missing }
     let of = Whose.Person(q.user.clone())
     w.set_pref(of, "pulls.time.${q.at(4)}", if w.story_choice(q.user, q.at(4)) { "" } else { "1" })

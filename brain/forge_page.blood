@@ -144,6 +144,7 @@ priv fn World.forge_sign_in(mut w: World, q: Req) -> Reply needs { Change } {
         .Ok(x) => x.clone()
         .Err(why) => return .Wrong { form: "forge", message: why.clone() }
     }
+    if forge_traits(kind).only_home && web != "https://$home" { return .Wrong { form: "forge", message: "Choose $home for ${forge_traits(kind).name}." } }
     // An API token of Atlassian belongs to an email, and both together are the sign-in.
     let mail = if kind == .Bitbucket { q.field("mail").trim() } else { "" }
     if !mail.is_empty() {

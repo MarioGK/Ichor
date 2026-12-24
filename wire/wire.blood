@@ -151,6 +151,7 @@ pub enum AgentTask {
     /// One decision of a workflow, with a single-use token for its calls.
     Workflow { token: str, data: str },
     Forges,
+    ForgeInstall { program: str },
     ForgeToken { program: str, web: str, user: str = "" },
     Registry { fresh: bool = false },
     ScanSessions { root: str = "" },
