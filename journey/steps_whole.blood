@@ -153,5 +153,4 @@ priv fn whole_pi(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A whole conversation with Pi")?
     whole(mut b, w, model)?
     b.proves("t3.providers.pi")
-    b.proves("old.providers.pi")
 }

@@ -21,6 +21,7 @@
 .parent-line .muted { flex: none; }
 .parent-line:hover .name { text-decoration: underline; }
 .team-row { flex-wrap: nowrap; }
+.team-below { margin-inline-start: 18px; padding-inline-start: 10px; border-inline-start: 1px solid var(--line); }
 .team-row a { display: grid; min-width: 0; }
 .team-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .team-row a:hover .name { text-decoration: underline; }

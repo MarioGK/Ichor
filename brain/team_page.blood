@@ -101,7 +101,10 @@ pub fn World.draw_team(w: World, thread: str) -> http.SafeHtml needs { std.sys.C
         if busy > 0 { kit.button(mut h, "team.stop-all", "Stop all", "stop", .Ghost, .Sure { url: "/t/$thread/stop-team", question: "Stop all of them?" }) }
         kit.end(mut h)
         kit.div(mut h, "list")
-        for i in 0..std.num.min(all.len(), TEAM_FIRST) { w.team_row(mut h, thread, all[i]) }
+        for i in 0..std.num.min(all.len(), TEAM_FIRST) {
+            w.team_row(mut h, thread, all[i])
+            w.team_below(mut h, all[i])
+        }
         kit.end(mut h)
         if all.len() > TEAM_FIRST {
             // It opens in place and stays open while the list is drawn again.
@@ -134,7 +137,18 @@ pub fn World.draw_team(w: World, thread: str) -> http.SafeHtml needs { std.sys.C
     h.finish()
 }
 
-priv fn World.team_row(w: World, mut h: http.HtmlBuf, parent: str, t: Thread) needs { std.sys.Clock } {
+/// The agents of a workflow, or what a subagent started itself, below its row. The provider leads them, so they stop with it.
+priv fn World.team_below(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sys.Clock } {
+    if !w.is_helper(t.id) { return }
+    let below = w.team(t.id)
+    if below.is_empty() { return }
+    kit.open(mut h, "div", [("class", "list team-below"), ("role", "group"), ("aria-label", "Agents of ${t.title}")])
+    for i in 0..std.num.min(below.len(), TEAM_FIRST) { w.team_row(mut h, t.id, below[i], false) }
+    if below.len() > TEAM_FIRST { kit.say(mut h, "muted small", "And ${below.len() - TEAM_FIRST} more") }
+    kit.end(mut h)
+}
+
+priv fn World.team_row(w: World, mut h: http.HtmlBuf, parent: str, t: Thread, stops: bool = true) needs { std.sys.Clock } {
     kit.open(mut h, "div", [("class", "line team-row"), ("id", "team-${t.id}")])
     kit.dot(mut h, w.team_tone(t), w.team_word(t))
     kit.open(mut h, "a", [("class", "grow"), ("href", "?panel=subagents&agent=${t.id}"), ("data-main-href", "/t/${t.id}"), ("data-side-link", "1"), ("data-c", "team.open")])
@@ -142,7 +156,7 @@ priv fn World.team_row(w: World, mut h: http.HtmlBuf, parent: str, t: Thread) ne
     kit.elem(mut h, "span", [("class", "muted small")], "${w.team_word(t)} · ${w.team_facts(t)}")
     kit.close(mut h, "a")
     kit.button(mut h, "team.main", "Open in the main view", "out", .Icon, .Go("/t/${t.id}"))
-    if w.is_at_work(t.id) { kit.button(mut h, "team.stop", "Stop", "stop", .Icon, .Post("/t/$parent/stop-child/${t.id}")) }
+    if stops && w.is_at_work(t.id) { kit.button(mut h, "team.stop", "Stop", "stop", .Icon, .Post("/t/$parent/stop-child/${t.id}")) }
     kit.end(mut h)
 }
 
