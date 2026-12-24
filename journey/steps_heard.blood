@@ -151,6 +151,8 @@ priv fn heard_lists(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv fn heard_swipe(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("On a phone a swipe from the edge brings the menu, and another one takes it away")?
     b.size(390, 844)?
+    // The menu slides away first, and until then the finger would touch one of its rows.
+    b.wait_for("the menu is out of the window", "document.querySelector('#side').getBoundingClientRect().right <= 0")?
     b.swipe_page(6, 260)?
     b.wait_for("the menu is there", "document.querySelector('.side-open #side')?.getBoundingClientRect().left === 0")?
     b.swipe_page(380, 150)?
