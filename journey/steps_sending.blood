@@ -284,6 +284,6 @@ priv fn composer_connection(mut b: Browser, mut w: World, thread: str) needs { D
     b.fill("composer.text", "Back again")?
     b.press("Enter")?
     // The live connection brings it, so that one is open again too.
-    b.see("Back again", "#queue .queued:not(.sending-now)")?
+    b.see("Back again", "#turns .mine")?
     b.proves("t3.composer.not-connected")
 }

@@ -49,7 +49,7 @@ priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.look("context-chip")?
     b.click_for("chip.close", .Gone("rope.txt"))?
     b.wait_for("spoken words are a step of their own", "(e => { e.setSelectionRange(e.value.length); e.dictate('spoken'); return e.value.endsWith('spoken') })(document.querySelector('noe-editor'))")?
-    composer_type(mut b, "typed")?
+    b.type_text("typed")?
     b.press("Control+z")?
     b.wait_for("only the typed word went", "document.querySelector('noe-editor').value.endsWith('spoken')")?
     b.press("Control+z")?
@@ -218,7 +218,7 @@ priv fn context_way(mut b: Browser, mut w: World, thread: str) needs { Drive } f
     b.step("A message is there at once and says that it is on its way")?
     b.open(thread)?
     composer_clear(mut b)?
-    b.wait_for("the answer of Noe takes a while", "(f => { window.slow = f; window.fetch = (to, o) => `$${to}`.endsWith('/say') ? new Promise(ok => { window.letGo = how => ok(how ? f(to, o) : Promise.reject(new TypeError('lost'))) }) : f(to, o); return true })(window.fetch)")?
+    b.wait_for("the answer of Noe takes a while", "(f => { window.slow = f; window.fetch = (to, o) => `$${to}`.endsWith('/say') ? new Promise(ok => { window.letGo = how => ok(how === 503 ? new Response('', { status: 503 }) : how ? f(to, o) : Promise.reject(new TypeError('lost'))) }) : f(to, o); return true })(window.fetch)")?
     b.fill("composer.text", "Mind the gap")?
     b.press("Enter")?
     b.see("Mind the gap", ".sending-now")?
@@ -232,16 +232,26 @@ priv fn context_way(mut b: Browser, mut w: World, thread: str) needs { Drive } f
     b.proves("t3.composer.optimistic")
 
     b.step("A message that failed comes back, and never over the next one")?
+    // Noe refuses it.
     b.fill("composer.text", "Lost one")?
+    b.press("Enter")?
+    b.see("Lost one", ".sending-now")?
+    b.wait_for("Noe refuses it", "(letGo(503), true)")?
+    composer_is(mut b, "Lost one")?
+    b.see("Noe did not take this.", "#toasts")?
+    // The connection breaks. A message with a file cannot wait in the browser, so both come back.
+    b.attach("composer.attach", ["${w.folder}/buoys.txt"])?
     b.press("Enter")?
     b.see("Lost one", ".sending-now")?
     b.wait_for("the connection breaks", "(letGo(false), true)")?
     composer_is(mut b, "Lost one")?
+    b.see("buoys.txt", "#images")?
     b.see("This message was not sent", "#composer-notes")?
+    b.click_for("composer.remove", .Gone("buoys.txt"))?
     b.press("Enter")?
     b.see("Lost one", ".sending-now")?
     composer_type(mut b, "the next")?
-    b.wait_for("the connection breaks", "(letGo(false), true)")?
+    b.wait_for("Noe refuses it", "(letGo(503), true)")?
     b.see("Your last message was not sent.", "#composer-notes")?
     composer_is(mut b, "the next")?
     b.look("context-failed")?

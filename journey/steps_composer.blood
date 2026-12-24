@@ -59,7 +59,7 @@ pub fn composer_caret(mut b: Browser, from: u64, to: u64) needs { Drive } fails 
 priv fn composer_writes(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Markdown looks like what it means while it is typed")?
     composer_clear(mut b)?
-    let text = "# Plan\nA **bold** and *slanted* word, ~~gone~~ and `code`, see [the page](https://example.com).\n> said\n---\n- one\nlast"
+    let text = "# Plan\nA **bold** and *slanted* word, ~~gone~~ and `code`, see [the page](/settings).\n> said\n---\n- one\nlast"
     composer_type(mut b, "# Plan\nA **bold**")?
     b.wait_for("the marks show while the caret is in the bold word", "document.querySelector('noe-editor .b.on .mk')?.checkVisibility()")?
     composer_type(mut b, " x")?

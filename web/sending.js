@@ -236,7 +236,7 @@
     box.addEventListener('beforetoggle', e => { if (e.newState === 'open') { search.value = ''; search.oninput() } })
     box.addEventListener('toggle', e => { if (e.newState === 'open') search.focus() })
     box.addEventListener('click', e => {
-      const row = e.target.closest('[data-project]')
+      const row = e.target.closest('.item[data-project]')
       if (!row) return
       list.value = row.dataset.project
       list.dispatchEvent(new Event('change', { bubbles: true }))
