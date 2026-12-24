@@ -1,10 +1,10 @@
-/// `noe-agent` runs on every server that does work. It connects to the brain, takes orders and reports what happens.
+/// `ichor-agent` runs on every server that does work. It connects to the brain, takes orders and reports what happens.
 /// Whether it takes bots or workers is decided by the brain, which knows the server by its token.
 namespace agent
 
-/// Runs work for Noe on this machine.
+/// Runs work for Ichor on this machine.
 @derive(cli.Command)
-@cli.Command(name: "noe-agent")
+@cli.Command(name: "ichor-agent")
 pub enum Cli {
     @cli.Command(help: "Connect to the brain and take orders")
     Run {
@@ -15,7 +15,7 @@ pub enum Cli {
         @cli.Command(help: "Folder for projects, bots and the journal")
         data: str,
     },
-    @cli.Command(help: "Give a model the tools of Noe, over standard input and output")
+    @cli.Command(help: "Give a model the tools of Ichor, over standard input and output")
     Tools,
     @cli.Command(help: "Hold a terminal of a thread. The agent starts this itself")
     Hold {
@@ -27,16 +27,16 @@ pub enum Cli {
         @cli.Command(help: "Address of the page")
         url: str,
     },
-    @cli.Command(help: "Hand the input to the first reader of a pipe. The tools of Noe use this")
+    @cli.Command(help: "Hand the input to the first reader of a pipe. The tools of Ichor use this")
     Once { path: str },
-    @cli.Command(help: "Look into a problem of Noe with a model in this terminal, also when Noe does not start")
+    @cli.Command(help: "Look into a problem of Ichor with a model in this terminal, also when Ichor does not start")
     Triage {
         @cli.Command(help: "claude, codex or antigravity. Without it you are asked")
         agent: str = "",
         @cli.Command(help: "The model to use")
         model: str = "",
         @cli.Command(help: "Folder with the data of the agent")
-        data: str = "/var/lib/noe",
+        data: str = "/var/lib/ichor",
         @cli.Command(help: "Address of the brain")
         brain: str = "",
     },
@@ -66,9 +66,9 @@ pub fn main() -> u8 {
                     give_once(path)
                     0
                 }
-                .Triage { agent, model, data, brain } => triage_here(agent, model, data, if brain.is_empty() { std.sys.Env.var("NOE_BRAIN") ?? "" } else { brain })?
+                .Triage { agent, model, data, brain } => triage_here(agent, model, data, if brain.is_empty() { std.sys.Env.var("ICHOR_BRAIN") ?? "" } else { brain })?
                 .Tools => {
-                    let bridge = Bridge { brain: std.sys.Env.var("NOE_BRAIN") ?? "", token: std.sys.Env.var("NOE_TOKEN") ?? "", browser: std.sys.Env.var("NOE_BROWSER") ?? "" }
+                    let bridge = Bridge { brain: std.sys.Env.var("ICHOR_BRAIN") ?? "", token: std.sys.Env.var("ICHOR_TOKEN") ?? "", browser: std.sys.Env.var("ICHOR_BROWSER") ?? "" }
                     provide { http.Client.Reactor(near_brain()) } { serve_tools(bridge) }
                     0
                 }
@@ -86,7 +86,7 @@ pub fn main() -> u8 {
                     let alone = std.sys.Fs.open("${setup.data}/lock", .ReadWriteCreate)?
                     defer std.sys.Fs.close_quiet(move alone)
                     try { std.sys.Fs.lock(alone, .ExclusiveNonBlocking)? } catch {
-                        _ => fail Refused { text: "Another agent already uses ${setup.data}. Open Servers in Noe to use it, or choose a separate data folder and token." }
+                        _ => fail Refused { text: "Another agent already uses ${setup.data}. Open Servers in Ichor to use it, or choose a separate data folder and token." }
                     }
                     // Before the first task, so that every thread leaves the signals to this watcher.
                     let signals = std.sys.Signals.open([.Term, .Int])?
@@ -136,7 +136,7 @@ priv fn prepare(brain: str, token_file: str, data: str) -> Setup needs { std.sys
     for e in env { if e.starts_with("PATH=") { path = "$path:${e[5..e.len()]}" } }
     env = with_env(env, "PATH", path)
     let address = if brain.ends_with("/") { clip(brain, brain.len() - 1) } else { brain.clone() }
-    Setup { brain: address, token: token.trim().clone(), data: full, program, version: std.sys.Env.var("NOE_VERSION") ?? VERSION, update_file: std.sys.Env.var("NOE_UPDATE_FILE") ?? "", env }
+    Setup { brain: address, token: token.trim().clone(), data: full, program, version: std.sys.Env.var("ICHOR_VERSION") ?? VERSION, update_file: std.sys.Env.var("ICHOR_UPDATE_FILE") ?? "", env }
 }
 
 priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)

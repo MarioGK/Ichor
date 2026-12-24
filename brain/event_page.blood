@@ -49,7 +49,7 @@ pub fn World.events_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work events\">")
     settings_tabs(mut h, "Events")
-    kit.say(mut h, "muted", "GitHub and other services tell Noe what happened. A rule says what starts then. No model runs before that.")
+    kit.say(mut h, "muted", "GitHub and other services tell Ichor what happened. A rule says what starts then. No model runs before that.")
     h.raw("<div id=\"hook-secret\"></div>")
     h.safe(w.draw_hooks(q.workspace))
     kit.div(mut h, "line")
@@ -69,7 +69,7 @@ pub fn World.events_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     kit.elem(mut h, "span", [("class", "label")], "Where it comes from")
     select(mut h, "hook.kind", "kind", "Where it comes from", [("github", "GitHub"), ("signed", "Something that signs like GitHub"), ("token", "Something that sends a token")], "github")
     kit.close(mut h, "label")
-    kit.input(mut h, "hook", kit.Field { name: "value", label: "Secret", value: "", kind: "secret", hint: "Leave it empty and Noe makes one." })
+    kit.input(mut h, "hook", kit.Field { name: "value", label: "Secret", value: "", kind: "secret", hint: "Leave it empty and Ichor makes one." })
     kit.div(mut h, "stack event-signature")
     kit.input(mut h, "hook", kit.Field { name: "header", label: "Signature header", value: "X-Hub-Signature-256" })
     kit.input(mut h, "hook", kit.Field { name: "prefix", label: "Prefix before the signature", value: "sha256=" })
@@ -133,7 +133,7 @@ priv fn World.draw_hooks(w: World, workspace: str) -> http.SafeHtml needs { std.
         if k.reconcile { kit.say(mut h, "small muted wraps", "${k.github_repo} · ${k.checked}") }
         kit.end(mut h)
     }
-    if none { kit.empty(mut h, "No webhooks yet", "A webhook is an address in Noe that GitHub or another service writes to.") }
+    if none { kit.empty(mut h, "No webhooks yet", "A webhook is an address in Ichor that GitHub or another service writes to.") }
     kit.end(mut h)
     h.finish()
 }
@@ -199,7 +199,7 @@ priv fn World.draw_events(w: World, workspace: str) -> http.SafeHtml needs { std
     let at = now()
     kit.open(mut h, "div", [("id", "eventlog"), ("class", "stack")])
     let all = w.newest_deliveries(workspace, LOG_SHOWN)
-    if !all.is_empty() { kit.button(mut h, "events.csv", "Download CSV", "", .Ghost, .Here("noe.eventCSV()")) }
+    if !all.is_empty() { kit.button(mut h, "events.csv", "Download CSV", "", .Ghost, .Here("ichor.eventCSV()")) }
     if all.is_empty() { kit.empty(mut h, "No events yet", "The last ones are listed here with what they started.") }
     for d in all {
         kit.open(mut h, "div", [("class", "event"), ("data-id", d.id.clone()), ("data-kind", d.event.name.clone()), ("data-hook", d.hook.clone()), ("data-at", "${d.at}")])
@@ -245,7 +245,7 @@ priv fn World.draw_events(w: World, workspace: str) -> http.SafeHtml needs { std
 priv fn World.hook_answer(w: World, id: str, kind: HookKind, secret: str, place: str) -> Reply {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", place.clone()), ("class", "card")])
-    kit.elem(mut h, "p", [], "Copy both now. Noe does not show the secret again.")
+    kit.elem(mut h, "p", [], "Copy both now. Ichor does not show the secret again.")
     kit.elem(mut h, "span", [("class", "label")], "Address")
     // The page knows its own origin.
     kit.elem(mut h, "pre", [("class", "token wraps address"), ("data-init", "el.textContent = (${std.json.encode(w.ingress)} || location.origin) + el.textContent")], "/hook/$id")

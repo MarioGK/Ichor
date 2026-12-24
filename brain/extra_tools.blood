@@ -24,7 +24,7 @@ pub struct ManageServer {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "forget_link", about: "End a link to another Noe explicitly named by the person.")
+@kit.Args(tool: "forget_link", about: "End a link to another Ichor explicitly named by the person.")
 pub struct ForgetLink { @kit.Args(required: true) pub name: str = "" }
 
 @derive(std.Json, kit.Args)
@@ -186,7 +186,7 @@ priv fn World.manage_mcp_server(mut w: World, by: Caller, a: ManageMcpServer) ->
     if old.is_some() && a.action == "add" { return .Err("That name is in use.") }
     if old.is_none() && a.action != "add" { return .Err("No such server.") }
     let c = old ?? Connection { id: new_id("co"), workspace: here, created: now(), wide: true }
-    if !c.link.is_empty() || !c.proposed.is_empty() { return .Err("Linked Noes and proposals have their own settings.") }
+    if !c.link.is_empty() || !c.proposed.is_empty() { return .Err("Linked Ichors and proposals have their own settings.") }
     match a.action {
         "remove" => w.drop_connection(c.id)
         "enable" | "disable" => {

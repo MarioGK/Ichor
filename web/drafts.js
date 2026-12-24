@@ -1,7 +1,7 @@
 'use strict'
 // Drafts: their files, the copy for other devices, the list in the menu, what was put aside, and links that open a draft.
 {
-  const { form: composer, field, records, recordsOf, takeRecords, say, kept, keep, post, plain } = noe.composer
+  const { form: composer, field, records, recordsOf, takeRecords, say, kept, keep, post, plain } = ichor.composer
   const byId = id => document.getElementById(id)
   const DAY = 86400000
   const changed = area => { if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true })) }
@@ -14,7 +14,7 @@
 
   let opened
   const store = () => opened ??= new Promise((ok, no) => {
-    const ask = indexedDB.open('noe', 1)
+    const ask = indexedDB.open('ichor', 1)
     ask.onupgradeneeded = () => ask.result.createObjectStore('files')
     ask.onsuccess = () => ok(ask.result)
     ask.onerror = () => no(ask.error)
@@ -35,11 +35,11 @@
       form.attachAgain(f.file, f.text)
     }
     if (!old.length) return
-    noe.note({ id: 'expired', tone: 'ask', text: `${old.join(', ')} ${old.length === 1 ? 'was' : 'were'} kept for 24 hours and ${old.length === 1 ? 'is' : 'are'} gone.`, actions: [{ control: 'note.attach', text: 'Attach again', run: () => { byId('attach').click(); noe.unnote('expired') } }] })
+    ichor.note({ id: 'expired', tone: 'ask', text: `${old.join(', ')} ${old.length === 1 ? 'was' : 'were'} kept for 24 hours and ${old.length === 1 ? 'is' : 'are'} gone.`, actions: [{ control: 'note.attach', text: 'Attach again', run: () => { byId('attach').click(); ichor.unnote('expired') } }] })
   }
   // Old files leave, and only their names stay.
   async function tidy() {
-    const known = new Set(kept('noe.stash', []).map(s => s.id))
+    const known = new Set(kept('ichor.stash', []).map(s => s.id))
     for (const key of await files('getAllKeys') ?? []) {
       if (key.startsWith('stash:') && !known.has(key)) { await files('delete', key); continue }
       const list = await files('get', key)
@@ -72,7 +72,7 @@
   // --- The copy for other devices ---
 
   let wait = 0
-  addEventListener('noe-draft', ({ detail: { name, text, chips } }) => {
+  addEventListener('ichor-draft', ({ detail: { name, text, chips } }) => {
     clearTimeout(wait)
     // An empty field is told at once, because the message was usually sent.
     wait = setTimeout(async () => {
@@ -84,7 +84,7 @@
 
   // --- Put aside ---
 
-  const STASH = 'noe.stash', MOST = 100
+  const STASH = 'ichor.stash', MOST = 100
   const stashed = () => kept(STASH, [])
   function count() {
     const button = document.querySelector('[data-c="composer.stashed"]'), n = stashed().length
@@ -93,7 +93,7 @@
     button.querySelector('span').textContent = n
     button.title = button.ariaLabel = n === 1 ? '1 draft that you put aside' : `${n} drafts that you put aside`
   }
-  noe.stash = async () => {
+  ichor.stash = async () => {
     const form = composer(), area = field(form), text = area.value, list = listOf(form)
     byId('composer-menu')?.hidePopover()
     const all = stashed()
@@ -104,7 +104,7 @@
     }
     if (all.length >= MOST) return say(`You put ${MOST} drafts aside. Take one back or delete one first.`)
     const safe = await post('/composer/check', { text: text + '\n' + JSON.stringify(recordsOf(text)) }).then(a => a.json()).catch(() => null)
-    if (safe === null) return say('Noe does not answer. The draft stays here.')
+    if (safe === null) return say('Ichor does not answer. The draft stays here.')
     if (!safe) return say('There is a key in this draft, so it is not put aside. Send it or take the key out.')
     const id = 'stash:' + Date.now().toString(36)
     if (list.length && await files('put', list, id) === undefined) return say('This browser has no room for the files. The draft stays here.')
@@ -151,14 +151,14 @@
   document.addEventListener('beforetoggle', e => { if (e.target.id === 'stash' && e.newState === 'open') list() }, true)
 
   // The palette copies links with the prompt, see copy_links.js.
-  noe.commands.promptLink = Object.assign(how => noe.copyPromptLink(how || 'basic'), { can: () => !!composer() && !!noe.copyPromptLink })
+  ichor.commands.promptLink = Object.assign(how => ichor.copyPromptLink(how || 'basic'), { can: () => !!composer() && !!ichor.copyPromptLink })
 
   // The page before may have closed while its draft was not copied yet.
-  noe.features.main.push(root => {
+  ichor.features.main.push(root => {
     const form = root?.querySelector('#composer'), name = form && nameOf(form), text = form && field(form).value, more = form && kept(name + ':more', null)
-    if (text && more && !more.copied) dispatchEvent(new CustomEvent('noe-draft', { detail: { form, name, text, chips: recordsOf(text) } }))
+    if (text && more && !more.copied) dispatchEvent(new CustomEvent('ichor-draft', { detail: { form, name, text, chips: recordsOf(text) } }))
   })
-  for (const f of noe.features.main.slice(-1)) f(byId('main'))
+  for (const f of ichor.features.main.slice(-1)) f(byId('main'))
   follow(byId('main'), [])
-  noe.features.main.push(follow)
+  ichor.features.main.push(follow)
 }

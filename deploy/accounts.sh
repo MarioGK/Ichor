@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Runs the accounts of Noe: one CLIProxyAPI for each workspace, each with its own folder, port and key, so that no
+# Runs the accounts of Ichor: one CLIProxyAPI for each workspace, each with its own folder, port and key, so that no
 # workspace can use an account of another one. The brain says which workspaces there are. See docs/deploy.md.
 # The journey runs this script too, with other folders.
 set -u
 say() { echo "$(date '+%F %T') $*"; }
-data=${NOE_DATA:-/data}
-run=${NOE_RUN:-/dev/shm/noe}
+data=${ICHOR_DATA:-/data}
+run=${ICHOR_RUN:-/dev/shm/ichor}
 umask 077
 mkdir -p "$data" "$run"
-secret=$(head -n1 "${NOE_ACCOUNTS_KEY_FILE:-/secrets/key}" | tr -d '[:space:]')
+secret=$(head -n1 "${ICHOR_ACCOUNTS_KEY_FILE:-/secrets/key}" | tr -d '[:space:]')
 [[ $secret =~ ^[0-9a-f]{64}$ ]] || { say 'The key must be 64 hexadecimal digits.'; exit 1; }
 # The brain makes the same keys from the same secret, so nobody has to send or store them.
 derive() { printf '%s' "$secret:$1" | sha256sum | cut -d' ' -f1; }
@@ -43,13 +43,13 @@ end() {
 }
 trap 'for id in "${!pids[@]}"; do kill -TERM "${pids[$id]}" 2>/dev/null; done; kill "$door" 2>/dev/null; exit 0' TERM INT
 
-NOE_MODELS_KEY=$(derive models) NOE_MANAGE_KEY=$secret caddy run --adapter caddyfile --config "${NOE_CADDYFILE:-/app/accounts.Caddyfile}" &
+ICHOR_MODELS_KEY=$(derive models) ICHOR_MANAGE_KEY=$secret caddy run --adapter caddyfile --config "${ICHOR_CADDYFILE:-/app/accounts.Caddyfile}" &
 door=$!
 printf 'header = "Authorization: Bearer %s"\n' "$secret" >"$run/brain.curl"
 while :; do
     kill -0 "$door" 2>/dev/null || { say 'Caddy ended'; kill "${pids[@]}" 2>/dev/null; exit 1; }
     # Without an answer everything stays as it is: a brain that restarts must not end the accounts.
-    if list=$(curl -s -f -m 5 -K "$run/brain.curl" "$NOE_BRAIN/agent/pools"); then
+    if list=$(curl -s -f -m 5 -K "$run/brain.curl" "$ICHOR_BRAIN/agent/pools"); then
         declare -A want=()
         while read -r port id strategy; do
             [[ $port =~ ^[0-9]{4,5}$ && $id =~ ^[A-Za-z0-9_]{1,60}$ ]] && want[$id]="$port ${strategy:-fill-first}"

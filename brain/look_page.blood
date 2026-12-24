@@ -15,7 +15,7 @@ pub fn look_tag(mut h: http.HtmlBuf, look: LookNow) {
     kit.open(mut h, "html", attrs)
 }
 
-/// The styles of the person, after those of Noe. They hold only what differs from Noe itself.
+/// The styles of the person, after those of Ichor. They hold only what differs from Ichor itself.
 pub fn look_styles(mut h: http.HtmlBuf, look: LookNow) {
     h.raw("<style id=\"look-style\">${look.style}</style><style id=\"theme-style\">${look.theme}</style>")
 }
@@ -146,7 +146,7 @@ priv fn World.theme_cards(w: World, mut h: http.HtmlBuf, q: Req) {
     }
     kit.end(mut h)
     kit.div(mut h, "line")
-    kit.button(mut h, "theme.new", "Create theme", "plus", .Plain, .Here("noe.theme.edit('')"))
+    kit.button(mut h, "theme.new", "Create theme", "plus", .Plain, .Here("ichor.theme.edit('')"))
     kit.button(mut h, "theme.import", "Import", "down", .Plain, .Show("theme-import"))
     kit.end(mut h)
     kit.end(mut h)
@@ -174,7 +174,7 @@ priv fn World.theme_half(w: World, mut h: http.HtmlBuf, t: Theme, light: bool, o
 priv fn World.theme_menu(w: World, mut h: http.HtmlBuf, q: Req, t: Theme) {
     let mine = !is_own_theme(t.id)
     kit.menu(mut h, "theme-menu-${t.id}")
-    if mine { kit.button(mut h, "theme.edit", "Edit", "edit", .Item, .Here("noe.theme.edit('${t.id}')")) }
+    if mine { kit.button(mut h, "theme.edit", "Edit", "edit", .Item, .Here("ichor.theme.edit('${t.id}')")) }
     kit.button(mut h, "theme.copy", "Duplicate", "files", .Item, .Post("/settings/look/theme/${t.id}/copy"))
     kit.open(mut h, "a", [("class", "item"), ("data-c", "theme.export"), ("href", "/settings/look/export/${t.id}"), ("download", "${theme_word(t.name)}.json"), ("data-on:click", "el.closest('[popover]').hidePopover()")])
     kit.icon(mut h, "down")
@@ -183,19 +183,19 @@ priv fn World.theme_menu(w: World, mut h: http.HtmlBuf, q: Req, t: Theme) {
     let place: Whose = .Workspace(q.workspace.clone())
     let usual = w.pref(place, "look.theme") == t.id
     if !mine { kit.button(mut h, "theme.default", if usual { "No longer the default for all" } else { "Make it the default for all" }, "star", .Item, .Post("/settings/look/theme/${t.id}/default")) }
-    if mine { kit.button(mut h, "theme.remove", "Remove", "trash", .Item, .Sure { url: "/settings/look/theme/${t.id}/remove", question: "Remove this theme? The page goes back to Noe." }) }
+    if mine { kit.button(mut h, "theme.remove", "Remove", "trash", .Item, .Sure { url: "/settings/look/theme/${t.id}/remove", question: "Remove this theme? The page goes back to Ichor." }) }
     kit.end(mut h)
 }
 
 priv fn import_dialog(mut h: http.HtmlBuf) {
     kit.dialog(mut h, "theme-import", "Import themes")
     kit.div(mut h, "form")
-    kit.elem(mut h, "p", [("class", "hint")], "Themes of Noe, T3 Code or VS Code, as files or as text. You can drop several files here.")
+    kit.elem(mut h, "p", [("class", "hint")], "Themes of Ichor, T3 Code or VS Code, as files or as text. You can drop several files here.")
     kit.open(mut h, "input", [("type", "file"), ("multiple", ""), ("accept", ".json,.jsonc,application/json"), ("data-c", "theme-import.files"), ("aria-label", "Theme files"), ("id", "theme-files")])
     kit.elem(mut h, "textarea", [("rows", "6"), ("class", "code"), ("data-c", "theme-import.text"), ("aria-label", "Theme as text"), ("placeholder", "Or paste the text of a theme"), ("spellcheck", "false"), ("id", "theme-text")], "")
     h.raw("<div id=\"theme-results\" class=\"stack\" role=\"status\"></div>")
     kit.div(mut h, "form-foot")
-    kit.button(mut h, "theme-import.add", "Import", "", .Main, .Here("noe.theme.read()"))
+    kit.button(mut h, "theme-import.add", "Import", "", .Main, .Here("ichor.theme.read()"))
     kit.end(mut h)
     kit.end(mut h)
     kit.end(mut h)
@@ -217,8 +217,8 @@ priv fn theme_word(name: str) -> str {
 /// The form in which a theme travels: as a file, from the import and from the editor.
 @derive(std.Json)
 pub struct ThemeFile {
-    /// Marks a file as a theme of Noe.
-    pub noe_theme: u64 = 1,
+    /// Marks a file as a theme of Ichor.
+    pub ichor_theme: u64 = 1,
     pub name: str = "",
     pub light: ThemeSide = ThemeSide {},
     pub dark: ThemeSide = ThemeSide {},
@@ -357,7 +357,7 @@ priv fn World.theme_act(mut w: World, q: Req) -> Reply needs { Change } {
             made.owner = q.user.clone()
             made.workspace = q.workspace.clone()
             made.made = now()
-            // The palette of Noe itself, as a start.
+            // The palette of Ichor itself, as a start.
             if made.light.is_plain() && made.dark.is_plain() {
                 made.light.page = w.look.own_value("bg", true)
                 made.dark.page = w.look.own_value("bg", false)

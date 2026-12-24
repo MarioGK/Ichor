@@ -2,7 +2,7 @@
 /// runs somewhere else can take the place of the private one.
 namespace agent
 
-priv fn endpoint_variable(id: str) -> str { "NOE_ENDPOINT_${std.text.upper(id.replace("-", "_"))}" }
+priv fn endpoint_variable(id: str) -> str { "ICHOR_ENDPOINT_${std.text.upper(id.replace("-", "_"))}" }
 
 /// The part `provider` of the settings of OpenCode, or nothing.
 fn endpoint_settings(list: Vec<wire.Endpoint>) -> str {

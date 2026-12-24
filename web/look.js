@@ -46,7 +46,7 @@ function apply(look) {
   // The brain writes times and numbers for a region, so the page comes again.
   clearTimeout(again)
   if (region !== regionNow()) again = setTimeout(() => location.reload(), 400)
-  dispatchEvent(new CustomEvent('noe-look'))
+  dispatchEvent(new CustomEvent('ichor-look'))
 }
 const regionNow = () => `${root.dataset.clock ?? ''} ${root.dataset.region ?? ''}`
 const region = regionNow()
@@ -83,9 +83,9 @@ async function choose(name, value, usual) {
 }
 // The name of this browser. It says nothing about the person and only leads to choices of the look.
 function nameBrowser() {
-  if (/noe_device=/.test(document.cookie)) return
+  if (/ichor_device=/.test(document.cookie)) return
   const name = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('')
-  document.cookie = `noe_device=${name}; path=/; max-age=34560000; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}`
+  document.cookie = `ichor_device=${name}; path=/; max-age=34560000; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}`
 }
 // A choice that holds only in this browser.
 async function here(name, value) {
@@ -134,7 +134,7 @@ addEventListener('change', async e => {
   } else if (el.matches?.('[data-look-own]')) {
     if (el.checked) nameBrowser()
     apply(await ask('own', { value: valueOf(el) }))
-    noe.visit(location.href)
+    ichor.visit(location.href)
   }
 })
 addEventListener('click', e => {
@@ -160,19 +160,19 @@ const useTheme = (id, mode = '') => ask(`theme/${id}/use?from=palette&mode=${mod
   apply(look)
   // Drawing the page again would shut the palette, so the cards wait for that.
   if (byId('palette')?.matches(':popover-open')) fresh = true
-  else if (location.pathname === '/settings/look') noe.visit(location.href)
+  else if (location.pathname === '/settings/look') ichor.visit(location.href)
 })
 document.addEventListener('click', e => {
   const circle = e.target.closest?.('[data-theme-use]')
   if (circle) useTheme(...circle.dataset.themeUse.split('/'))
 })
 // What `brain/commands.blood` calls.
-Object.assign(noe.commands ??= {}, {
-  themes: () => noe.palette('', 'themes'),
+Object.assign(ichor.commands ??= {}, {
+  themes: () => ichor.palette('', 'themes'),
   theme: id => useTheme(id),
   appearance: () => nextMode(),
   private: () => choose('look.private', root.dataset.private === 'on' ? 'off' : 'on'),
-  // The theme that holds, or a new one when it is one of Noe, which nobody can change.
+  // The theme that holds, or a new one when it is one of Ichor, which nobody can change.
   themeEditor: async () => editor() ? closeEditor() : edit((await ask('mine'))?.id ?? ''),
 })
 
@@ -265,7 +265,7 @@ function fileOf(form) {
     }
     return out
   }
-  return { noe_theme: 1, name: form.elements.name.value, light: side('light'), dark: side('dark'), css: form.elements.css.value }
+  return { ichor_theme: 1, name: form.elements.name.value, light: side('light'), dark: side('dark'), css: form.elements.css.value }
 }
 async function preview() {
   const form = editor(), mine = ++shownTurn
@@ -369,7 +369,7 @@ document.addEventListener('submit', async e => {
   if (done?.error) return void (byId('theme-wrong').textContent = done.error)
   await (await post(`theme/${done.id}/use`)).text()
   closeEditor()
-  if (location.pathname === '/settings/look') noe.visit(location.href)
+  if (location.pathname === '/settings/look') ichor.visit(location.href)
 }, true)
 // Tab writes spaces in the own rules, and Shift+Tab takes them away. Escape gives Tab back to the page.
 document.addEventListener('keydown', e => {
@@ -501,7 +501,7 @@ for (const name of ['input', 'change', 'toggle']) document.addEventListener(name
 document.addEventListener('toggle', e => {
   if (e.newState !== 'closed' || !/^(theme-import|palette)$/.test(e.target.id) || !fresh) return
   fresh = false
-  if (location.pathname === '/settings/look') noe.visit(location.href)
+  if (location.pathname === '/settings/look') ichor.visit(location.href)
 }, true)
 async function readThemes(files) {
   const box = byId('theme-results'), { themesFrom } = await reader()
@@ -524,6 +524,6 @@ for (const name of ['dragover', 'drop']) document.addEventListener(name, e => {
   e.stopPropagation()
   if (name === 'drop') readThemes([...e.dataTransfer.files])
 }, true)
-noe.theme = { edit, read: () => readThemes() }
-noe.look = { apply, refresh, choose, ask, here, busy: () => waits.size > 0 }
+ichor.theme = { edit, read: () => readThemes() }
+ichor.look = { apply, refresh, choose, ask, here, busy: () => waits.size > 0 }
 }

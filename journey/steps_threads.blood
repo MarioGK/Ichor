@@ -2,7 +2,7 @@
 namespace journey
 
 pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe and find the servers on a phone")?
+    b.step("Open Ichor and find the servers on a phone")?
     b.enter(w)?
     b.look("home")?
     b.size(390, 844)?
@@ -19,7 +19,7 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.fill("host.name", "Spare server")?
     b.choose("host.role", "bots")?
     b.click_for("host.save", .Text("Copy this token now"))?
-    b.see("noe_", "#new-token")?
+    b.see("ichor_", "#new-token")?
     b.click_for("add-host.close", .Gone("Create token"))?
     b.see("Spare server", "#fleet")?
     b.wait_for("the new server runs bots", "[...document.querySelectorAll('#fleet .line')].some(e => e.innerText.includes('Spare server') && e.innerText.includes('Bots'))")?
@@ -285,14 +285,14 @@ priv fn bot_turn(mut b: Browser, w: World, model: str) needs { Drive } fails { F
     b.look("file-mentions")?
     b.pick("composer.file", "BOT.md", .Any)?
     b.gone("BOT.md", "#suggest")?
-    if b.value("composer.text")? != "Look at [BOT.md](noe:file/BOT.md) " { fail Fault.Wrong("The file was not inserted into the draft") }
+    if b.value("composer.text")? != "Look at [BOT.md](ichor:file/BOT.md) " { fail Fault.Wrong("The file was not inserted into the draft") }
     b.fill("composer.text", "")?
     inspect_thought(mut b)?
 }
 
 priv fn restart_turn(mut b: Browser, mut w: World, model: str) needs { Drive } fails { Fault } {
     b.step("Restart the brain during a command and see the answer on the same thread")?
-    let _ = b.start_thread(w, "-", "First run shell command: echo red > tint.txt && sleep 10. Then Read tint.txt and use Edit to replace red with blue. Call Noe show_page with title Swatch and HTML <b>Azure</b>. Finally reply with Painted followed by the numbers 1 through 40 in words.", model)?
+    let _ = b.start_thread(w, "-", "First run shell command: echo red > tint.txt && sleep 10. Then Read tint.txt and use Edit to replace red with blue. Call Ichor show_page with title Swatch and HTML <b>Azure</b>. Finally reply with Painted followed by the numbers 1 through 40 in words.", model)?
     b.see("sleep 10", "item.command")?
     b.see("Working", "#head")?
     let thread = b.where()?

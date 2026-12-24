@@ -295,7 +295,7 @@ priv fn draw_editor(mut h: http.HtmlBuf, b: Bot, path: str, seen: Option<Answer>
         // What the agent puts into every turn, see `own_words` there.
         if path == "SOUL.md" { attrs.push(("data-most", "$SOUL_MOST")) }
         if path == "memory/INDEX.md" { attrs.push(("data-most-lines", "200")) }
-        if path == "SOUL.md" && text.trim().len() < 20 { kit.button(mut h, "files.template", "Fill in a template", "", .Ghost, .Here("noe.fillText('files.text', ${std.json.encode(SOUL_TEMPLATE)})")) }
+        if path == "SOUL.md" && text.trim().len() < 20 { kit.button(mut h, "files.template", "Fill in a template", "", .Ghost, .Here("ichor.fillText('files.text', ${std.json.encode(SOUL_TEMPLATE)})")) }
         kit.elem(mut h, "small", [("class", "length-line")], "")
         kit.open(mut h, "textarea", attrs)
         // HTML drops the first line break of a text area.

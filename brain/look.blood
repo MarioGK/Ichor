@@ -1,4 +1,4 @@
-/// How Noe looks and reads for one person: the choices, where they are kept, and what of them reaches the page.
+/// How Ichor looks and reads for one person: the choices, where they are kept, and what of them reaches the page.
 ///
 /// Every choice is a line in `look_choices` and a value in `prefs.blood`, named `look.<name>`. A person has
 /// one set. A browser can have its own set on top, see `Req.device`. The page gets them in two forms: attributes of
@@ -45,8 +45,8 @@ pub struct LookChoice {
 pub fn look_choices() -> Vec<LookChoice> {
     [
         LookChoice { name: "look.mode", label: "Mode", kind: .Pick, usual: "dark", options: [("dark", "Dark"), ("light", "Light"), ("system", "System")], mark: "data-mode", part: "Colors" },
-        LookChoice { name: "look.theme.light", kind: .Hidden, usual: "noe" },
-        LookChoice { name: "look.theme.dark", kind: .Hidden, usual: "noe" },
+        LookChoice { name: "look.theme.light", kind: .Hidden, usual: "ichor" },
+        LookChoice { name: "look.theme.dark", kind: .Hidden, usual: "ichor" },
         LookChoice { name: "look.contrast", label: "Contrast", hint: "Of text, colors and borders", kind: .Slide, usual: "100", low: 50.0, high: 200.0, step: 5.0, unit: "%", part: "Colors" },
         LookChoice { name: "look.glass", label: "Solid menus and dialogs", hint: "Less lets the page shine through", kind: .Slide, usual: "100", low: 40.0, high: 100.0, step: 5.0, unit: "%", part: "Colors" },
 

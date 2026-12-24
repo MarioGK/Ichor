@@ -49,7 +49,7 @@ priv struct UsageSums {
 
 priv fn empty_usage() -> UsageSums { UsageSums { sum: CostSum {}, before: CostSum {}, bars: Map.new(), models: Map.new(), providers: Map.new(), bots: Map.new(), projects: Map.new(), speeds: Map.new(), slots: [], sessions: Set.new(), nameless: Map.new() } }
 
-/// The fleet table compares Noe with programs whose expenses were reported separately.
+/// The fleet table compares Ichor with programs whose expenses were reported separately.
 priv fn World.usage_charges(w: World, mut h: http.HtmlBuf, q: Req, all: bool) needs { std.sys.Clock } {
     let threads = w.usage_threads(q, all)
     let total = CostSum {}
@@ -73,9 +73,9 @@ priv fn World.usage_charges(w: World, mut h: http.HtmlBuf, q: Req, all: bool) ne
         days[i] += others[i]
         chart.slots.push(CostSum { micros: days[i] })
     }
-    chart.bars.insert("Noe", own)
+    chart.bars.insert("Ichor", own)
     chart.bars.insert("Other programs", extra)
-    kit.card(mut h, "All programs", "Noe and the charges above, by day in UTC")
+    kit.card(mut h, "All programs", "Ichor and the charges above, by day in UTC")
     kit.say(mut h, "muted small num trend", trend_words(sum_of_days(days, 23, 30), sum_of_days(days, 16, 23)))
     draw_stack(mut h, "Cost in the last 30 days", chart, true, 30)
     kit.end(mut h)
@@ -134,7 +134,7 @@ priv fn World.usage_sums(w: World, q: Req, v: UsageView) -> UsageSums needs { st
             put_tally(mut s.projects, match w.projects.find(x.project) { .Some(p) => p.name.clone(), .None => "No project" }, whole)
         }
     })
-    // Work outside of Noe belongs to the servers, and with them to the first workspace.
+    // Work outside of Ichor belongs to the servers, and with them to the first workspace.
     if q.workspace.is_empty() || (v.all && w.may_enter(q.user, "")) {
         for r in w.outside_rows() {
             // A day of a conversation counts at its last word, so that the last 24 hours are right too.
@@ -157,8 +157,8 @@ priv fn World.usage_sums(w: World, q: Req, v: UsageView) -> UsageSums needs { st
             if t.unpriced > 0 { put_tally(mut s.nameless, name, CostSum { unpriced: t.unpriced }) }
             put_tally(mut s.providers, who, t)
             put_tally(mut s.speeds, if r.speed == "fast" { "Fast" } else { "Standard" }, t)
-            put_tally(mut s.bots, "Outside of Noe", t)
-            put_tally(mut s.projects, "Outside of Noe", t)
+            put_tally(mut s.bots, "Outside of Ichor", t)
+            put_tally(mut s.projects, "Outside of Ichor", t)
         }
     }
     s
@@ -409,7 +409,7 @@ priv fn World.draw_limits_view(w: World, mut h: http.HtmlBuf, q: Req) needs { st
     kit.close(mut h, "form")
     kit.open(mut h, "form", [("data-on:change", "@post('/settings/usage/every', {contentType: 'form'})")])
     let every = "${w.limits_every()}"
-    select(mut h, "limits.every", "every", "How often Noe asks", [("5", "Ask every 5 minutes"), ("10", "Ask every 10 minutes"), ("30", "Ask every 30 minutes"), ("60", "Ask every hour"), ("0", "Ask only by hand")], every)
+    select(mut h, "limits.every", "every", "How often Ichor asks", [("5", "Ask every 5 minutes"), ("10", "Ask every 10 minutes"), ("30", "Ask every 30 minutes"), ("60", "Ask every hour"), ("0", "Ask only by hand")], every)
     kit.close(mut h, "form")
     kit.open(mut h, "form", [("data-on:change", "@post('/settings/usage/resume', {contentType: 'form'})")])
     select(mut h, "limits.resume", "resume", "When a limit starts again", [("auto", "Threads go on by themselves"), ("ask", "Threads wait for me")], if w.goes_on_after_limit(q.workspace) { "auto" } else { "ask" })
@@ -426,9 +426,9 @@ priv fn World.draw_limits_view(w: World, mut h: http.HtmlBuf, q: Req) needs { st
 priv fn World.draw_prices_view(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
     let own = w.setting().prices
     let list = w.public_prices()
-    kit.card(mut h, "Prices", "US dollars per million tokens: input, cache reads, output and optional cache writes. Server prices take priority over prices for all servers. Without your own price, Noe uses the reported cost or the public list, then the list from $PRICES_READ.")
+    kit.card(mut h, "Prices", "US dollars per million tokens: input, cache reads, output and optional cache writes. Server prices take priority over prices for all servers. Without your own price, Ichor uses the reported cost or the public list, then the list from $PRICES_READ.")
     kit.div(mut h, "line")
-    let state = if w.seen.contains("usage-prices") { "A server reads the public list…" } else if !list.error.is_empty() { "The public list cannot be read: ${list.error}${if list.at > 0 { " Noe uses the one of ${ago(list.at, now())}." } else { "" }}" }
+    let state = if w.seen.contains("usage-prices") { "A server reads the public list…" } else if !list.error.is_empty() { "The public list cannot be read: ${list.error}${if list.at > 0 { " Ichor uses the one of ${ago(list.at, now())}." } else { "" }}" }
         else if list.at == 0 { "The public list was not read yet." } else { "${list.list.len()} prices of the public list, ${if now() - std.num.min(list.at, now()) < 172_800_000 { "fresh" } else { "from the cache" }}, read ${ago(list.at, now())}." }
     kit.elem(mut h, "span", [("class", "grow muted small"), ("id", "price-state")], state)
     kit.button(mut h, "price.fetch", "Read again", "reload", .Ghost, .Post("/settings/usage/fetch"))
@@ -447,7 +447,7 @@ priv fn World.draw_prices_view(w: World, mut h: http.HtmlBuf, q: Req) needs { st
     kit.button(mut h, "price.open", "Set a price", "edit", .Plain, .Show("price-form"))
     h.raw("<details class=\"day-table\"><summary data-c=\"price.list\">List prices</summary><table><thead><tr><th>Model</th><th>Input</th><th>Cache</th><th>Output</th></tr></thead><tbody>")
     for p in LIST {
-        // The public list goes before the one that came with Noe.
+        // The public list goes before the one that came with Ichor.
         let r = w.rates.get_cloned(p.0) ?? Rate { input: p.1, cached: p.2, output: p.3 }
         if r.own { r = Rate { input: p.1, cached: p.2, output: p.3 } }
         h.raw("<tr>")
@@ -455,7 +455,7 @@ priv fn World.draw_prices_view(w: World, mut h: http.HtmlBuf, q: Req) needs { st
         h.raw("</tr>")
     }
     h.raw("</tbody></table></details>")
-    kit.say(mut h, "muted small", "Some models cost more for long prompts: Claude Code and OpenCode count that themselves, and Noe takes their sum. For the others it counts the price of short prompts.")
+    kit.say(mut h, "muted small", "Some models cost more for long prompts: Claude Code and OpenCode count that themselves, and Ichor takes their sum. For the others it counts the price of short prompts.")
     kit.end(mut h)
     kit.dialog(mut h, "price-form", "Set a price")
     kit.form_open(mut h, "price", "/settings/usage/price")
@@ -519,7 +519,7 @@ pub fn World.export_usage(w: World, q: Req) -> Option<http.Response> needs { std
         }
     }
     .Some(http.Response.bytes(200, std.bytes.Bytes.into_vec(move out)).with_content_type(if lines { "application/x-ndjson; charset=utf-8" } else { "text/csv; charset=utf-8" })
-        .with_header("Content-Disposition", "attachment; filename=\"noe-usage.${if lines { "jsonl" } else { "csv" }}\""))
+        .with_header("Content-Disposition", "attachment; filename=\"ichor-usage.${if lines { "jsonl" } else { "csv" }}\""))
 }
 
 /// A cell of a table. A program for tables would run a text that begins like a formula.

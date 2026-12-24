@@ -31,7 +31,7 @@ pub fn World.mcp_tool_logo(w: World, i: Item) -> str {
     if !i.tool.contains("__") { return "" }
     let .Some(t) = w.threads.find(i.thread) else { return "" }
     for c in w.connections.rows.values() {
-        if i.tool.replace("mcp__noe__", "").starts_with("${wire.tool_prefix(c.name)}__") && w.mcp_in_scope(t, c) { return if c.icon.starts_with("data:image/") { c.icon.clone() } else { "" } }
+        if i.tool.replace("mcp__ichor__", "").starts_with("${wire.tool_prefix(c.name)}__") && w.mcp_in_scope(t, c) { return if c.icon.starts_with("data:image/") { c.icon.clone() } else { "" } }
     }
     ""
 }

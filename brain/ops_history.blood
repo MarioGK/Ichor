@@ -11,11 +11,11 @@ pub fn World.history_choices(w: World, mut h: http.HtmlBuf, q: Req) needs { std.
     }
     if list.len() < 2 { return }
     kit.card(mut h, "Import older conversations", "In Files on a scratch thread, upload a closed T3 state.sqlite copy, its attachments folder and optionally settings.json. The worker reads it without changing it. Each conversation can contain up to 1,000 messages and 1 MiB including PNG, JPEG or WebP images. Other file types stay in the original folder.")
-    kit.say(mut h, "hint", "Noe copies messages to this workspace and imports the restart preference if unset. No accounts, tools, live sessions or approvals are transferred.")
+    kit.say(mut h, "hint", "Ichor copies messages to this workspace and imports the restart preference if unset. No accounts, tools, live sessions or approvals are transferred.")
     menu_field(mut h, "Source")
     select(mut h, "history.source", "source", "Source", list, "")
     kit.close(mut h, "label")
-    kit.button(mut h, "history.start", "Import conversations", "", .Plain, .Here("noe.importHistory(el)"))
+    kit.button(mut h, "history.start", "Import conversations", "", .Plain, .Here("ichor.importHistory(el)"))
     h.raw("<p role=\"status\" id=\"history-progress\"></p></div>")
 }
 

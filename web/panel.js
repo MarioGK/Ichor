@@ -55,8 +55,8 @@
   }
   // One menu for everything that opens at a control or at the pointer. Each item is [control, words, code, sign].
   function menu(at, items, label) {
-    byId('noe-menu')?.remove()
-    const box = el('div', { id: 'noe-menu', class: 'menu free', role: 'menu', popover: 'auto', 'aria-label': label })
+    byId('ichor-menu')?.remove()
+    const box = el('div', { id: 'ichor-menu', class: 'menu free', role: 'menu', popover: 'auto', 'aria-label': label })
     for (const [c, words, run, sign, off] of items) {
       if (!words) { box.append(el('hr')); continue }
       box.append(el('button', { c, class: 'item', role: 'menuitem', disabled: off, onclick: () => { box.hidePopover(); run() } }, sign ? icon(...sign) : null, el('span', {}, words)))
@@ -97,13 +97,13 @@
   const read = (key, usual) => { try { return JSON.parse(localStorage.getItem(key)) ?? usual } catch { return usual } }
   const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* The browser is full. */ } }
   // Tabs of this page: `list` in their order, `gone` for kinds that somebody closed, `last` for closed ones to bring back.
-  const load = () => ({ list: [], gone: [], last: [], ...read('noe-tabs:' + page(), {}) })
+  const load = () => ({ list: [], gone: [], last: [], ...read('ichor-tabs:' + page(), {}) })
   function save(state) {
-    write('noe-tabs:' + page(), { ...state, last: state.last.slice(-20) })
+    write('ichor-tabs:' + page(), { ...state, last: state.last.slice(-20) })
     // Only the newest pages are remembered.
-    const all = [...new Set([page(), ...read('noe-tabs', [])])]
-    for (const old of all.splice(200)) localStorage.removeItem('noe-tabs:' + old)
-    write('noe-tabs', all)
+    const all = [...new Set([page(), ...read('ichor-tabs', [])])]
+    for (const old of all.splice(200)) localStorage.removeItem('ichor-tabs:' + old)
+    write('ichor-tabs', all)
   }
   const words = () => new URLSearchParams(location.search)
   const FILE_VIEWS = ['view', 'read', 'edit', 'manage']
@@ -144,14 +144,14 @@
     }
     if (current.includes(':') || current.includes('#') || (q.has('panel') && current !== 'files')) {
       const own = new URLSearchParams()
-      for (const name of noe.PANEL_WORDS) if (q.get(name)) own.set(name, q.get(name))
+      for (const name of ichor.PANEL_WORDS) if (q.get(name)) own.set(name, q.get(name))
       // Settings of a file are a visit and not a place to come back to.
       if (own.get('mode') !== 'manage') tab.a = '?' + own
       if (q.get('mode') === 'edit') delete tab.passing
     }
   }
 
-  const draftOf = path => localStorage.getItem(`noe-draft:t:${page().split('/')[2]}:${path}`) !== null
+  const draftOf = path => localStorage.getItem(`ichor-draft:t:${page().split('/')[2]}:${path}`) !== null
   const nameOf = tab => tab.n || (tab.k.startsWith('file:') ? leaf(tab.k.slice(5)) : tab.k.startsWith('sent:') ? (tab.t || 'Attachment') : (kinds.get(tab.k.split('#')[0])?.getAttribute('aria-label') ?? tab.k) + (tab.k.includes('#') ? ' ' + tab.k.split('#')[1] : ''))
 
   function draw(state) {
@@ -199,7 +199,7 @@
         const i = s.list.findIndex(t => t.k === k)
         if (i < 0) continue
         s.last.push({ ...s.list[i], at: i })
-        noe.closed(location.pathname + addressOf(s.list[i]))
+        ichor.closed(location.pathname + addressOf(s.list[i]))
         s.list.splice(i, 1)
         if (kinds.has(k)) s.gone.push(k)
       }
@@ -208,10 +208,10 @@
     // The tab beside it, or no panel when nothing is left.
     const at = before.findIndex(t => t.k === current)
     const next = state.list[Math.min(Math.max(0, at - before.slice(0, at).filter(t => keys.includes(t.k)).length), state.list.length - 1)]
-    noe.visit(next ? addressOf(next) : '?panel=off')
+    ichor.visit(next ? addressOf(next) : '?panel=off')
   }
   const addressOf = tab => tab.a ?? `?panel=${tab.k}`
-  const reopen = () => { noe.commands.reopen() }
+  const reopen = () => { ichor.commands.reopen() }
   const keep = key => change(s => { const t = s.list.find(t => t.k === key); if (t) delete t.passing })
   function rename(key) {
     const own = strip.querySelector(`[data-key="${CSS.escape(key)}"]`), label = own?.querySelector('span')
@@ -241,7 +241,7 @@
     while (load().list.some(t => t.k === `${kind}#${n}`)) n++
     q.set('tab', n)
     change(s => { s.list.splice(s.list.findIndex(t => t.k === key) + 1, 0, { k: `${kind}#${n}`, a: '?' + q }) })
-    noe.visit('?' + q)
+    ichor.visit('?' + q)
   }
 
   // Everything about one tab, and about the panel. `at` is a button or the place of the pointer.
@@ -249,7 +249,7 @@
     const state = load(), tab = state.list.find(t => t.k === key), i = state.list.indexOf(tab)
     const all = state.list.map(t => t.k)
     const items = []
-    for (const [kind, link] of kinds) if (state.gone.includes(kind)) items.push(['panel.open', 'Open ' + link.title, () => noe.visit(`?panel=${kind}`), null])
+    for (const [kind, link] of kinds) if (state.gone.includes(kind)) items.push(['panel.open', 'Open ' + link.title, () => ichor.visit(`?panel=${kind}`), null])
     if (items.length) items.push([])
     if (tab) {
       if (!key.includes(':')) items.push(['panel.again', 'Open another one', () => again(key)])
@@ -261,9 +261,9 @@
         ['panel.close-right', 'Close to the right', () => close(all.slice(i + 1)), null, i === all.length - 1],
         ['panel.close-all', 'Close all', () => close(all)], [])
     }
-    items.push(['panel.reopen', 'Open the last closed tab', reopen, null, !noe.can('view.reopenClosed')],
-      ['panel.wide', app().classList.contains('panel-wide') ? 'Back to its size' : 'Wide panel', () => noe.commands.panelWide()],
-      ['panel.full', app().classList.contains('panel-over') ? 'Back beside the page' : 'Fill the window', () => noe.commands.panelFull()])
+    items.push(['panel.reopen', 'Open the last closed tab', reopen, null, !ichor.can('view.reopenClosed')],
+      ['panel.wide', app().classList.contains('panel-wide') ? 'Back to its size' : 'Wide panel', () => ichor.commands.panelWide()],
+      ['panel.full', app().classList.contains('panel-over') ? 'Back beside the page' : 'Fill the window', () => ichor.commands.panelFull()])
     menu(at, items, 'Tabs of the panel')
   }
   async function copy(text, note) {
@@ -371,18 +371,18 @@
     bar.addEventListener('dblclick', back)
   }
   // What the list of commands calls, see `brain/commands.blood`.
-  const command = (name, can, run) => { noe.commands[name] = run; run.can = can }
+  const command = (name, can, run) => { ichor.commands[name] = run; run.can = can }
   // A tab that belongs to the panel itself, such as Changes, closes the panel. A file closes only its own tab.
-  command('closePanel', () => !!byId('panel')?.getClientRects().length, () => { if (strip?.isConnected && /[:#]/.test(current)) close([current]); else noe.visit('?panel=off') })
+  command('closePanel', () => !!byId('panel')?.getClientRects().length, () => { if (strip?.isConnected && /[:#]/.test(current)) close([current]); else ichor.visit('?panel=off') })
 
-  noe.parts = { el, icon, fileIcon, leaf, menu, say, copy, sash, read, write, command, isMac: noe.keys.mac }
+  ichor.parts = { el, icon, fileIcon, leaf, menu, say, copy, sash, read, write, command, isMac: ichor.keys.mac }
   // A file has another name now, or none.
   const moved = (from, to) => change(s => { for (const t of s.list) if (t.k === 'file:' + from) { t.k = 'file:' + to; t.a = `?panel=files&mode=view&path=${encodeURIComponent(to)}`; delete t.passing } })
   const gone = path => change(s => { s.list = s.list.filter(t => t.k !== 'file:' + path) })
   // Whether a view of the panel still has its tab, for the list of closed ones in `moving.js`.
   const has = to => load().list.some(t => /[:#]/.test(t.k) && t.k === keyOf(new URLSearchParams(to.split('?')[1])))
-  noe.tabs = { keep, moved, gone, has, draw: () => { if (strip?.isConnected) draw(load()) }, named: (key, name) => change(s => { const t = s.list.find(t => t.k === key); if (t) t.t = name }) }
+  ichor.tabs = { keep, moved, gone, has, draw: () => { if (strip?.isConnected) draw(load()) }, named: (key, name) => change(s => { const t = s.list.find(t => t.k === key); if (t) t.t = name }) }
   const start = root => { if (root) tabs(root) }
-  noe.features.panel.push(start)
+  ichor.features.panel.push(start)
   start(byId('panel'))
 }

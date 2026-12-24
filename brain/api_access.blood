@@ -12,7 +12,7 @@ pub struct ApiMakeLink {
     @kit.Args(about: "What the device is called") pub label: str = "",
     @kit.Args(about: "Minutes until it ends, from 1 to 1440. Without it 10.") pub minutes: u64 = 10,
     @kit.Args(about: "Without it `usual`.", choices: "usual|read") pub rights: str = "usual",
-    @kit.Args(about: "Another address of this Noe for the link") pub address: str = "",
+    @kit.Args(about: "Another address of this Ichor for the link") pub address: str = "",
 }
 
 @derive(std.Json, kit.Args)

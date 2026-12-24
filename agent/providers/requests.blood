@@ -77,7 +77,7 @@ fn Live.claude_control(mut l: Live, job: Job, v: std.json.Value) needs { Report 
     let id = word(v, "request_id")
     let r = field(v, "request")
     if word(r, "subtype") != "can_use_tool" {
-        l.send("{\"type\":\"control_response\",\"response\":{\"subtype\":\"error\",\"request_id\":${quoted(id)},\"error\":\"Noe does not know this request.\"}}")
+        l.send("{\"type\":\"control_response\",\"response\":{\"subtype\":\"error\",\"request_id\":${quoted(id)},\"error\":\"Ichor does not know this request.\"}}")
         return
     }
     let tool = word(r, "tool_name")
@@ -171,7 +171,7 @@ fn Live.codex_request(mut l: Live, job: Job, v: std.json.Value) -> bool needs { 
             }
         }
         _ => {
-            l.send("{\"id\":${id.encode()},\"error\":{\"code\":-32601,\"message\":\"Noe does not know this request.\"}}")
+            l.send("{\"id\":${id.encode()},\"error\":{\"code\":-32601,\"message\":\"Ichor does not know this request.\"}}")
             return true
         }
     }
@@ -221,7 +221,7 @@ fn Live.agy_request(mut l: Live, job: Job, v: std.json.Value) -> bool needs { Re
         }
         if request.questions.is_empty() { l.agy_result(id, "{\"action\":\"cancel\"}"); return true }
     } else {
-        l.send("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"error\":{\"code\":-32601,\"message\":\"Noe does not know this request.\"}}")
+        l.send("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"error\":{\"code\":-32601,\"message\":\"Ichor does not know this request.\"}}")
         return true
     }
     l.ask(request, v)

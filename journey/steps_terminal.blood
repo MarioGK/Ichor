@@ -13,14 +13,14 @@ pub fn terminal_day(mut b: Browser, mut w: World) needs { Drive } {
     b.end_feature(move ready)
     if !fine { return }
     for part in ["shell", "copy", "scroll", "links", "tabs", "restarts", "drawer", "look", "phone", "watch", "ports", "actions", "model"] {
-        // For work on one of them: NOE_TERMINAL_PARTS=tabs,links
-        let only = std.sys.Env.var("NOE_TERMINAL_PARTS") ?? ""
+        // For work on one of them: ICHOR_TERMINAL_PARTS=tabs,links
+        let only = std.sys.Env.var("ICHOR_TERMINAL_PARTS") ?? ""
         if !only.is_empty() && !only.split(",").contains(part) { continue }
         b.feature("Terminals: $part")
         let done = try terminal_part(mut b, mut w, part)
         b.patience_ms = 15_000
         let _ = try b.size(1280, 800)
-        let _ = try b.cookie(w.origin, "noe_session", w.cookie)
+        let _ = try b.cookie(w.origin, "ichor_session", w.cookie)
         b.end_feature(move done)
     }
 }
@@ -275,7 +275,7 @@ priv fn copy_and_find(mut b: Browser) needs { Drive } fails { Fault } {
     shell_menu_do(mut b, "chat", .Text(" lines "))?
     b.wait_for("a chip with the name and the lines", "(m => m && m[2] - m[1] === 2)(document.querySelector('#composer .chp[data-kind=terminal]')?.textContent.match(/^\\S.* lines (\\d+)-(\\d+)$$/))")?
     b.look("terminal-chip")?
-    b.wait_for("the chip has these lines", "noe.composer.recordsOf(document.querySelector('#composer [name=text]').value)[0]?.value.endsWith('\\n\\nwave 198\\nwave 199\\nwave 200')")?
+    b.wait_for("the chip has these lines", "ichor.composer.recordsOf(document.querySelector('#composer [name=text]').value)[0]?.value.endsWith('\\n\\nwave 198\\nwave 199\\nwave 200')")?
     b.pick("composer.chip", " lines ", .Text("wave 199"))?
     b.click_for("chip.close", .Any)?
     b.fill("composer.text", "")?
@@ -332,8 +332,8 @@ priv fn follow_links(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Prepare Chromium in the panel, then check the same worker from a script")?
     b.open(thread_address(w, "browser"))?
     b.click_for("browser.setup", .Text("The browser is ready."))?
-    let _ = w.noe_ends(0, ["login", w.origin.clone(), "--token"], "${cli_token(w, "Terminal browser", "usual")?}\n")?
-    let ready = w.noe_ends(0, ["browser", "setup", "--thread", w.shell_id.clone(), "--json"])?
+    let _ = w.ichor_ends(0, ["login", w.origin.clone(), "--token"], "${cli_token(w, "Terminal browser", "usual")?}\n")?
+    let ready = w.ichor_ends(0, ["browser", "setup", "--thread", w.shell_id.clone(), "--json"])?
     must_be("The worker browser", json_at(ready, "ready")?, "true")?
 
     b.step("An address opens in the browser of the thread, or in a new tab")?
@@ -368,7 +368,7 @@ priv fn follow_links(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     open_panel(mut b, "browser")?
     b.wait_for("the page of the command", "document.querySelector('[data-c=\"browser.url\"]').value === '$page'")?
     let direct = "http://localhost:$port/tides.txt?from=cli"
-    let _ = w.noe_ends(0, ["browser", "open", direct.clone()], "", "", ["NOE_THREAD=${w.shell_id}"])?
+    let _ = w.ichor_ends(0, ["browser", "open", direct.clone()], "", "", ["ICHOR_THREAD=${w.shell_id}"])?
     b.wait_for("the CLI page in the same browser", "document.querySelector('[data-c=\"browser.url\"]').value === '$direct' && document.querySelector('#browser-image')?.naturalWidth > 0")?
     b.proves("t3.cli.browser")
     // Whoever chose a browser keeps it.
@@ -522,7 +522,7 @@ priv fn outlive_restarts(mut b: Browser, mut w: World) needs { Drive } fails { F
     b.open("about:blank")?
     w.stop_workers()?
     let kill = std.sys.command("pkill")
-    kill.args = ["-9", "-f", "--", "noe-agent hold --folder ${w.folder}/workers/data/terminals/"]
+    kill.args = ["-9", "-f", "--", "ichor-agent hold --folder ${w.folder}/workers/data/terminals/"]
     let stopped = std.sys.Process.run_status(kill) catch { _ => fail Fault.Wrong("Could not stop the temporary terminal holder") }
     if !(stopped.status is .Code(0)) { fail Fault.Wrong("The terminal holder was not running") }
     w.start_workers()?
@@ -703,7 +703,7 @@ priv fn watch_somebody(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.fill("settings.email", "guest@example.com")?
     b.choose("settings.role", "viewer")?
     b.click_for("settings.add", .Text("guest@example.com"))?
-    b.cookie(w.origin, "noe_session", w.guest)?
+    b.cookie(w.origin, "ichor_session", w.guest)?
     b.open(thread_address(w, "terminal"))?
     shell_says(mut b, "from-the-owner")?
     b.see("Journey writes", ".terms .console")?
@@ -715,7 +715,7 @@ priv fn watch_somebody(mut b: Browser, w: World) needs { Drive } fails { Fault }
     // The page sends nothing, and the brain would refuse it.
     b.allow_status(403)
     b.wait_for("a refusal", "fetch(document.querySelector('.terms-box').dataset.terms + '/' + document.querySelector('.console').dataset.shell + '/hands', { method: 'POST', body: new URLSearchParams({ hands: '[]' }) }).then(r => r.status === 403)")?
-    b.cookie(w.origin, "noe_session", w.cookie)?
+    b.cookie(w.origin, "ichor_session", w.cookie)?
     b.open(thread_address(w, "terminal"))?
     shell_ready(mut b)?
     if b.sees("written-by-guest", ".terms .screen")? { fail Fault.Wrong("Another person wrote into the terminal") }
@@ -745,7 +745,7 @@ priv fn model_terminal(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.open(w.origin)?
     if !b.value("composer.project")?.is_empty() { b.choose("composer.project", "No project")? }
     terminal_model(mut b, w)?
-    b.fill("composer.text", "Use only the Noe MCP tool run_command via tool_call, exactly once. The command is `echo tide-in; until test -f $release; do sleep 1; done; echo tide-out`. Wait for the result. The test creates that file. Reply only FINISHED.")?
+    b.fill("composer.text", "Use only the Ichor MCP tool run_command via tool_call, exactly once. The command is `echo tide-in; until test -f $release; do sleep 1; done; echo tide-out`. Wait for the result. The test creates that file. Reply only FINISHED.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let url = b.where()?
     b.open("${url.split("?")[0]}?panel=terminal")?

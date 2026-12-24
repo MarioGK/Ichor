@@ -47,7 +47,7 @@ pub fn World.worktrees_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let places: Vec<(str, str)> = [("", "All projects")]
     for p in w.projects.rows.values() { if p.workspace == q.workspace && !p.archived { places.push((p.id.clone(), p.name.clone())) } }
     kit.elem(mut h, "span", [("class", "muted")], "Applies to")
-    kit.open(mut h, "span", [("data-on:change", "noe.visit('/settings/worktrees?project=' + encodeURIComponent(evt.target.value))")])
+    kit.open(mut h, "span", [("data-on:change", "ichor.visit('/settings/worktrees?project=' + encodeURIComponent(evt.target.value))")])
     select(mut h, "trees.scope", "scope", "Applies to", places, project)
     h.raw("</span></div>")
 
@@ -104,7 +104,7 @@ priv fn World.cleanup_card(w: World, mut h: http.HtmlBuf, q: Req, project: str, 
     kit.input(mut h, "clean", kit.field(w.pref(of, "trees.settled"), "settled", "After days since the thread was settled", "0 takes the next round. Empty never does.", "number", "", false))
     clean_switch(mut h, "merged", "When the work is merged", "Also after a squash or a rebase.", w.pref(of, "trees.merged"))
     clean_switch(mut h, "unchanged", "When a settled thread has no commits of its own", "", w.pref(of, "trees.unchanged"))
-    clean_switch(mut h, "deleted", "With the last deleted thread", "Else Noe asks.", w.pref(of, "trees.deleted"))
+    clean_switch(mut h, "deleted", "With the last deleted thread", "Else Ichor asks.", w.pref(of, "trees.deleted"))
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Always keep folders with")
     select(mut h, "clean.keep", "keep", "Always keep folders with", [("", "Changes and new files"), ("any", "Any file that Git does not have"), ("tracked", "Edited files only")], w.pref(of, "trees.keep"))

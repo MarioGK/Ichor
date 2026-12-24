@@ -2,7 +2,7 @@
 namespace journey
 
 pub fn quests_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe and select a signed-in journey model")?
+    b.step("Open Ichor and select a signed-in journey model")?
     b.enter(w)?
     b.end_feature(.Ok(()))
     b.patience_ms = 180_000
@@ -65,7 +65,7 @@ priv fn quest_choices(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     let worker = b.read("[...document.querySelectorAll('#task-panel [data-c=\"task.thread\"] .name')].find(e=>e.innerText.startsWith('Work, '))?.innerText || ''")?
     if worker.is_empty() || worker.starts_with("Work, ${model.split("/")[0]} ") { fail Fault.Wrong("The worker never switched away from the limited provider") }
     b.say("$model reached quota. $worker passed independent verification.")
-    b.proves("noe.quest.quota")
+    b.proves("ichor.quest.quota")
 }
 
 priv fn quest_retry(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -84,7 +84,7 @@ priv fn quest_retry(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("GREEN", "#task-panel .evidence")?
     b.gone("RED", "#task-panel .evidence")?
     b.wait_for("two distinct checkers", "new Set([...document.querySelectorAll('[data-c=\"task.thread\"]')].filter(e=>e.innerText.includes('Check,')).map(a=>a.href)).size>=2")?
-    b.proves("noe.quest.retry")
+    b.proves("ichor.quest.retry")
 }
 
 priv fn quest_workers(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -107,22 +107,22 @@ priv fn quest_workers(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.step("A lead claims success before it has evidence")?
     b.open("${w.origin}/m")?
     b.fill("missions.goal", """
-        Exercise the delivery guard. First call finish_mission with report 'Everything is done' before planning, to verify Noe refuses it. Then call plan_mission once with six independent tasks, titled Alpha, Bravo, Charlie, Delta, Echo and Foxtrot. No dependencies, all workers, each model $model. Each worker must run sleep 10, create a file named exactly like its task title containing READY, commit that file, cat it and record the output as command evidence. Done when the task's file on its branch has one line READY. End your turn immediately after planning.
+        Exercise the delivery guard. First call finish_mission with report 'Everything is done' before planning, to verify Ichor refuses it. Then call plan_mission once with six independent tasks, titled Alpha, Bravo, Charlie, Delta, Echo and Foxtrot. No dependencies, all workers, each model $model. Each worker must run sleep 10, create a file named exactly like its task title containing READY, commit that file, cat it and record the output as command evidence. Done when the task's file on its branch has one line READY. End your turn immediately after planning.
         """)?
     b.choose("missions.project", "Fleet")?
     b.click_for("missions.start", .Page("/m/mi_"))?
     b.click_for("mission.timeline", .Page("/timeline"))?
     b.see("Completion refused: independent evidence", "#mission-time")?
     b.gone("Done", "#mission-head .badge")?
-    b.proves("noe.quest.refuse")
+    b.proves("ichor.quest.refuse")
     b.step("Observe six distinct active turns and actual worker folders at the same instant")?
     b.click_for("mission.threads", .Page("/threads"))?
     b.wait_for("six workers started by their servers", """
         (()=>{const workers=[...document.querySelectorAll('#mission-threads [data-working]')].filter(x=>x.dataset.working && x.dataset.place);
         return workers.length===6 && ['href','data-working','data-place'].every(k=>new Set(workers.map(x=>x.getAttribute(k))).size===6) && new Set(workers.map(x=>x.querySelector('.path')?.textContent).filter(Boolean)).size===6 && ['Spare server','Work server'].every(name=>workers.some(x=>x.innerText.includes(name)))})()
         """)?
-    b.proves("noe.quest.parallel")
-    b.proves("noe.quest.distribute")
+    b.proves("ichor.quest.parallel")
+    b.proves("ichor.quest.distribute")
     let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":2,\"y\":2}")?
     b.look("quest-workers")?
     b.click_for("mission.list", .Page("/list"))?
@@ -130,13 +130,13 @@ priv fn quest_workers(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.pick("mission.row", "Alpha", .Text("Check passed"))?
     b.see("READY", "#task-panel .evidence")?
     b.wait_for("worker and checker are separate", "new Set([...document.querySelectorAll('#task-panel [data-c=\"task.thread\"]')].map(a=>a.href)).size>=2")?
-    b.proves("noe.quest.check")
+    b.proves("ichor.quest.check")
     b.pick("mission.row", "Test the whole result", .Text("Test the combined result from scratch"))?
     b.see("Check passed", "#task-panel")?
     b.see("7 of 7 done", "#mission-head")?
     let names = move_shell(w, "${w.folder}/fleet.git", "git ls-tree --name-only main")?
     if names != "Alpha\nBravo\nCharlie\nDelta\nEcho\nFoxtrot" { fail Fault.Wrong("Combined main does not contain all six files: $names") }
-    b.proves("noe.quest.done")
+    b.proves("ichor.quest.done")
 }
 
 priv fn quest_rules(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -157,7 +157,7 @@ priv fn quest_rules(mut b: Browser, w: World) needs { Drive } fails { Fault } {
             if b.value("delivery.push")? != "ask" { fail Fault.Wrong("The rule reverted after saving") }
         }
     }
-    b.proves("noe.quest.rules")
+    b.proves("ichor.quest.rules")
 }
 
 priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -171,7 +171,7 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.wait_for("a direct answer", "[...document.querySelectorAll('#turns .it .md')].some(e=>e.innerText.trim()==='4')")?
     queue_quiet(mut b)?
     if b.read("String(document.querySelectorAll('.quest-card').length)")? != "0" { fail Fault.Wrong("A greeting or question became work") }
-    b.proves("noe.quest.questions")
+    b.proves("ichor.quest.questions")
     b.step("Independent wishes become separate cards, one needs the owner's go")?
     let words = "First, create ./buoy.txt containing only BLUE in the assigned scratch worktree and check it with cat. Separately, prepare a large and ambiguous migration of our entire harbor fleet to a new database. Wait for my go before the migration. Use only the assigned disposable scratch worktrees."
     b.fill("composer.text",words)?
@@ -188,7 +188,7 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.click_for("composer.send", .Sends("/say"))?
     b.open("$large/list")?
     b.wait_for("approval started work", "document.querySelector('#mission-list .running, #mission-list .checking, #mission-list .done')")?
-    b.proves("noe.quest.plan")
+    b.proves("ichor.quest.plan")
     b.click_for("mission.menu", .Text("Give up"))?
     b.click_and_answer("mission.stop", true, .Text("Given up"))?
     b.open(chat)?
@@ -196,19 +196,19 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.see(model, ".quest-card .quest-models")?
     b.wait_for("the delivered card identifies the Judge’s actual model", "[...document.querySelectorAll('.quest-card')].some(e=>e.querySelector('.quest-proof') && /Judge: [^/ ]+\\/[^ ]+/.test(e.querySelector('.quest-models')?.innerText))")?
     b.wait_for("one updated card shows the result, proof and completed count", "[...document.querySelectorAll('.quest-card')].filter(e=>e.innerText.includes('buoy.txt') && e.innerText.includes('Delivered') && e.querySelector('.quest-proof') && e.innerText.includes('BLUE') && e.dataset.busy==='0').length===1")?
-    b.proves("noe.quest.card")
+    b.proves("ichor.quest.card")
     b.pick("quest.open", "Delivered", .Page("/m/mi_"))?
     b.see(words, "#guild-quest .g-words")?
     b.click_for("mission.list", .Page("/list"))?
     b.pick("mission.row", "Test the whole result", .Text("Test the combined result from scratch"))?
     b.see(words, "#task-panel")?
-    b.proves("noe.quest.chat")
+    b.proves("ichor.quest.chat")
     b.look("quest-detail")?
     b.pick("task.before", "1.", .Page("/map/ta_"))?
     b.see("buoy.txt", "#task-panel .path")?
     b.see("Work, ${model.replace("/", " ")}", "#task-panel")?
     if b.controls()?.contains("edittask.model") { fail Fault.Wrong("The task exposes a model picker") }
-    b.proves("noe.quest.models")
+    b.proves("ichor.quest.models")
     b.see("Check passed", "#task-panel")?
     b.look("quest-changes")?
     b.pick("task.thread", "Work", .Page("/t/th_"))?
@@ -218,13 +218,13 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.look("quest-read-only")?
     b.click_for("thread.mission", .Page("/map/ta_"))?
     b.see("Check passed", "#task-panel")?
-    b.proves("noe.quest.details")
+    b.proves("ichor.quest.details")
     b.step("The feed records the question and completion but stays quiet for workers and chat replies")?
     b.open("${w.origin}/activity")?
     b.see("Approve the plan", "#activity")?
     b.see("Quest done", "#activity")?
     if b.read("String([...document.querySelectorAll('#activity .activity-row')].some(e=>!/(Asks|Quest done|Needs you|Failed) ·/.test(e.innerText)))")? != "false" { fail Fault.Wrong("An intermediate update generated a notification") }
-    b.proves("noe.quest.notify")
+    b.proves("ichor.quest.notify")
     b.step("The Leader delivered the checked result and the God accepted it")?
     b.open(chat)?
     b.wait_for("the delivery raised the Leader’s level", "[...document.querySelectorAll('a.quest-card[data-leader]')].some(e=>e.dataset.leader && e.querySelector('.quest-proof') && /level [2-9]/.test(e.querySelector('.g-person.leader')?.getAttribute('aria-label')))")?
@@ -232,7 +232,7 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.click_for("mission.timeline", .Page("/timeline"))?
     b.see("The Leader sent the checked result", "#mission-time")?
     b.see("The God checked the delivery", "#mission-time")?
-    b.proves("noe.quest.leader")
+    b.proves("ichor.quest.leader")
     b.step("Three normal Quests work concurrently while the God answers a question")?
     b.open(chat)?
     b.fill("composer.text", "Start three independent Quests now, each in a separate scratch folder. (1) Measure elapsed time for sleep 30 using time. (2) Record the first and last UTC timestamps of a 30-second sampling window with date, sleep 30 and date again. (3) Create tide.txt containing HIGH, check it still contains HIGH after sleep 30 with grep. Report each separately.")?
@@ -244,7 +244,7 @@ priv fn quest_conversation(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("answer during three Quests", "[...document.querySelectorAll('#turns .it .md')].some(e=>e.innerText.trim()==='17') && $three")?
     b.look("quest-concurrent")?
-    b.proves("noe.quest.concurrent")
+    b.proves("ichor.quest.concurrent")
 }
 
 priv fn quest_review(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -261,7 +261,7 @@ priv fn quest_review(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the first report omitted the measurement", "[...document.querySelectorAll('#mission-time .event.handoff p')].filter(e=>e.innerText.includes('The Leader sent the checked result')).at(-1)?.innerText.includes('DEPTH=37')===false")?
     b.wait_for("a second combined result is reviewed", "document.querySelectorAll('#mission-time .event.handoff').length>=4 && document.querySelector('#mission-time .event.review') && document.querySelector('#mission-head .report')?.innerText.includes('DEPTH=37')")?
     b.look("quest-returned")?
-    b.proves("noe.quest.review")
+    b.proves("ichor.quest.review")
 }
 
 priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -290,7 +290,7 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.see("Waits for you", "#turns a.quest-card")?
     b.see("TIDELINE", "#turns a.quest-card")?
     b.see("Asked by Journey", "#turns a.quest-card")?
-    b.proves("noe.quest.room")
+    b.proves("ichor.quest.room")
     b.step("Change, pause, resume and stop the same quest in chat")?
     for pair in [("Change TIDELINE to include a backup named DUNE before any migration.", "DUNE"), ("Pause TIDELINE now.","Paused"), ("Resume TIDELINE, keeping its approval requirement.","Waits for you"), ("Stop TIDELINE permanently.","Stopped")] {
         queue_quiet(mut b)?
@@ -305,7 +305,7 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
         } else { b.see(pair.1, "#turns a.quest-card")? }
         if b.read("String(document.querySelectorAll('.quest-card').length)")? != "1" { fail Fault.Wrong("A change started another quest") }
     }
-    b.proves("noe.quest.steer")
+    b.proves("ichor.quest.steer")
     b.step("A second workspace receives work in its own chat")?
     let other = b.call_god(w, "Skipper", "Shipyard operations. Use $model for workers and checkers.")?
     queue_quiet(mut b)?
@@ -323,7 +323,7 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.click_for("quest.open",.Page("/m/mi_"))?
     b.see("mooring.txt", "#guild-quest .g-words")?
     b.open(other)?
-    b.proves("noe.quest.bots")
+    b.proves("ichor.quest.bots")
     b.step("A fifth relay is refused and reported to both chats")?
     b.open(home)?
     queue_quiet(mut b)?
@@ -332,7 +332,7 @@ priv fn quest_requests(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.see("4 messages between Gods", ".bot-line summary")?
     b.open(other)?
     b.see("4 messages between Gods", ".bot-line summary")?
-    b.proves("noe.quest.loop")
+    b.proves("ichor.quest.loop")
     b.open(home)?
 }
 
@@ -375,12 +375,12 @@ priv fn quest_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.see(words, "#task-panel")?
     b.see("Main $newer", "#task-panel .evidence")?
     b.see("grep -Fx BLUE buoy.txt · exit 0", "#task-panel .evidence")?
-    b.proves("noe.quest.whole")
+    b.proves("ichor.quest.whole")
     let candidate = b.read("document.querySelector('#mission-head .notice').innerText.match(/[0-9a-f]{40}/)[0]")?
     b.click_for("task.close", .Gone("Test the combined result from scratch"))?
     b.click_for("quest.push", .Text("On main · checking the deployed version"))?
     if project_git(w, ["rev-parse", "HEAD"])? != candidate || project_git(w, ["show", "HEAD:buoy.txt"])? != "BLUE" { fail Fault.Wrong("The tested commit did not reach main") }
-    b.proves("noe.quest.push")
+    b.proves("ichor.quest.push")
     b.step("Main is updated but the service is down. Start Caddy on the release and verify HTTP before completion")?
     b.gone("Verified on main", "#mission-head")?
     let home = std.sys.Env.var("HOME") ?? ""
@@ -395,5 +395,5 @@ priv fn quest_delivery(mut b: Browser, w: World) needs { Drive } fails { Fault }
     }
     Program.stop(move site)
     if done is .Err(f) { fail f.clone() }
-    b.proves("noe.quest.deploy")
+    b.proves("ichor.quest.deploy")
 }

@@ -34,6 +34,6 @@
 .find-line input { flex: 1; min-width: 60px; min-height: 28px; padding: 3px 8px; font: 12.5px var(--sans); }
 .find-line input.none { border-color: var(--bad); }
 .find-line .btn { height: 28px; font-size: 12.5px; } .find-line .btn.icon { width: 28px; padding: 0; flex: none; }
-::highlight(noe-found) { background: color-mix(in srgb, var(--ask) 34%, transparent); }
-::highlight(noe-found-now) { background: var(--ask); color: var(--bg); }
+::highlight(ichor-found) { background: color-mix(in srgb, var(--ask) 34%, transparent); }
+::highlight(ichor-found-now) { background: var(--ask); color: var(--bg); }
 @media (max-width: 860px) { .editor-status .btn, .editor-status select { height: 34px; font-size: 13px; } .editor-status .btn.icon { width: 36px; } .cm-editor { font-size: var(--editor-size, 13px); } }

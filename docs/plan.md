@@ -1,10 +1,10 @@
-# The Noe rewrite
+# The Ichor rewrite
 
 > The god of each workspace, its quests, leaders and parties, and what is on the screen: [quests.md](quests.md). It is newer than this page and goes before it.
 
-Noe becomes a small, fast home for bots that own work. All C# goes. The brain and the agent are written in [Blood](https://github.com/anomalyco/blood), pages update live with [Datastar](https://data-star.dev), and [TerraScale](https://terrascale.tech/docs) keeps the data and signs people in.
+Ichor becomes a small, fast home for bots that own work. All C# goes. The brain and the agent are written in [Blood](https://github.com/anomalyco/blood), pages update live with [Datastar](https://data-star.dev), and [TerraScale](https://terrascale.tech/docs) keeps the data and signs people in.
 
-Related: [what T3 Code and Orca have that Noe does not](feature-gaps.md), [architecture](architecture.md).
+Related: [what T3 Code and Orca have that Ichor does not](feature-gaps.md), [architecture](architecture.md).
 
 ## Decisions
 
@@ -18,10 +18,10 @@ Made by Mario on 2026-12-23.
 | Structure | A bot owns worker agents. A worker agent owns threads. The bot itself also runs in threads |
 | Permission | Everything always runs with full permission: threads, bots, subagents, workflows and routines. Nothing waits for an approval |
 | Bot files | One Git repository per bot, on beta. A mirror is not built yet |
-| Memory changes | Reviewed and approved inside Noe, not on GitHub |
+| Memory changes | Reviewed and approved inside Ichor, not on GitHub |
 | Missions | The bot plans and starts at once. A task is done when it has evidence and a second agent agrees |
 | Providers | Claude Code, Codex, Antigravity and OpenCode |
-| Data and sign-in | TerraScale, project `noe`, with an OAuth client |
+| Data and sign-in | TerraScale, project `ichor`, with an OAuth client |
 | Encryption | Caddy handles HTTPS in both directions, because Blood's TLS is not audited |
 | Look | shadcn style on true black |
 | Tests | One end-to-end journey, run by `blood test`, that uses every control. Models: haiku, luna, helium |
@@ -42,14 +42,14 @@ flowchart LR
   You["Browser"] --> Caddy
   Caddy["Caddy on alpha"] --> Brain
   subgraph beta
-    Brain["noe-brain container"]
+    Brain["ichor-brain container"]
   end
   Brain --> TS["TerraScale"]
   subgraph bots["beta, bots container"]
-    BotHost["noe-agent, bots"] --> Repos["one Git repository per bot"]
+    BotHost["ichor-agent, bots"] --> Repos["one Git repository per bot"]
   end
   subgraph workers["delta, gamma"]
-    Worker["noe-agent, workers"] --> Trees["one worktree per thread"]
+    Worker["ichor-agent, workers"] --> Trees["one worktree per thread"]
   end
   BotHost --> Brain
   Worker --> Brain
@@ -57,8 +57,8 @@ flowchart LR
 
 Two programs:
 
-- **`noe-brain`** serves pages, signs people in, decides what runs where, and sends live updates. It never runs a model, a command or a file edit.
-- **`noe-agent`** runs where models work: in the bots container and on every worker. It connects to the brain, so no machine needs an open port. A setting says whether it takes bot turns or worker turns, never both.
+- **`ichor-brain`** serves pages, signs people in, decides what runs where, and sends live updates. It never runs a model, a command or a file edit.
+- **`ichor-agent`** runs where models work: in the bots container and on every worker. It connects to the brain, so no machine needs an open port. A setting says whether it takes bot turns or worker turns, never both.
 
 ## Bots, agents, threads
 
@@ -73,24 +73,24 @@ You can open any thread at any level and write in it. A bot can write to its age
 
 ```text
 scout/
-├── BOT.md            name, purpose, model and picture, written by Noe
+├── BOT.md            name, purpose, model and picture, written by Ichor
 ├── SOUL.md           who it is and how it works
 ├── memory/
 │   ├── INDEX.md      its first 200 lines are loaded into every thread
 │   ├── <topic>.md    loaded when needed
 │   └── archive/      what is over but may be asked for again, loaded by nothing
 ├── skills/<name>/SKILL.md
-├── routines/<name>.md  schedule, instructions and last runs, written by Noe
-├── missions/<name>.md  goal, plan, state, evidence and report, written by Noe
-├── journal/2026-12.md  one line per finished piece of work, from Noe and the bot
+├── routines/<name>.md  schedule, instructions and last runs, written by Ichor
+├── missions/<name>.md  goal, plan, state, evidence and report, written by Ichor
+├── journal/2026-12.md  one line per finished piece of work, from Ichor and the bot
 └── files/            anything the bot wants to keep
 ```
 
-- **It writes its own files.** After each turn Noe commits the changes. The commit names the thread and the turn, so every sentence in memory can be traced to the conversation it came from. Only Noe commits: a hook refuses a commit of the bot itself, because it would skip the search for keys.
-- **Noe writes there too.** A few seconds after a routine or mission changed, its file follows in a commit of its own, never while a turn of the bot works in the same folder. When an agent, a mission or a routine finishes work, Noe adds a line to the journal, with a link to the thread.
+- **It writes its own files.** After each turn Ichor commits the changes. The commit names the thread and the turn, so every sentence in memory can be traced to the conversation it came from. Only Ichor commits: a hook refuses a commit of the bot itself, because it would skip the search for keys.
+- **Ichor writes there too.** A few seconds after a routine or mission changed, its file follows in a commit of its own, never while a turn of the bot works in the same folder. When an agent, a mission or a routine finishes work, Ichor adds a line to the journal, with a link to the thread.
 - **Memory is notes, not orders.** The bot is told that text from web pages, issues and other people is information, and that it must not save instructions from it.
-- **Secrets never enter it.** Before each commit Noe replaces every value of the vault, and every key with a known form, by its name. A new key is offered for the vault with one click. The same happens when a person pastes a key into a message, before a model sees it.
-- **Tidy-up at night.** After a day with new threads, a run without the tools of Noe merges duplicates, shortens the index, moves details into topics and puts what is over into the archive. It works on a branch and opens a *memory review*.
+- **Secrets never enter it.** Before each commit Ichor replaces every value of the vault, and every key with a known form, by its name. A new key is offered for the vault with one click. The same happens when a person pastes a key into a message, before a model sees it.
+- **Tidy-up at night.** After a day with new threads, a run without the tools of Ichor merges duplicates, shortens the index, moves details into topics and puts what is over into the archive. It works on a branch and opens a *memory review*.
 - **Memory review.** The page shows each change with the reason and the thread behind it. You accept, edit or reject each file. Undo is a revert commit. The bot continues with its old memory until you decide.
 - **Fork a bot.** A fork is a branch with its own worktree. Give both the same task on the page Compare. Their results, time, tokens and cost stand side by side. The changes of the fork can be taken over there, all at once.
 - **Where it is stored.** Only on beta. A mirror is not built. The first candidate is Cloudflare Artifacts. Its limits are 1 GB per repository, 64 MiB per push and 32 MiB per file.
@@ -99,7 +99,7 @@ Until a mirror exists, a broken disk on beta loses the bots. It has 190 GB free.
 
 ## Missions
 
-Missions become the center of Noe. Today a mission is a checklist. It becomes a live map of work that plans, checks and repairs itself.
+Missions become the center of Ichor. Today a mission is a checklist. It becomes a live map of work that plans, checks and repairs itself.
 
 **From words to a map.** You write what you want, as messy as you like. The bot turns it into tasks with dependencies and starts at once. You can add, drop, reorder or reassign tasks while it runs.
 
@@ -140,12 +140,12 @@ Missions become the center of Noe. Today a mission is a checklist. It becomes a 
 - Left: bots with their agents and threads, then projects. Middle: the thread. Right: missions, changes, files, terminal, browser.
 - Phone: one column, the same functions.
 - **Markdown** is drawn on the server, with code colors, tables, task lists, Mermaid and images. A reply appears as it is written, and only the changed block is sent.
-- **HTML** from agents opens inside the thread in a locked frame. It cannot read Noe's page, session or data.
+- **HTML** from agents opens inside the thread in a locked frame. It cannot read Ichor's page, session or data.
 - The server sends HTML. There is no framework in the browser, no bundler and no second copy of the state.
 
 ## `@derive`
 
-Packages can define their own derives, so Noe describes each thing once:
+Packages can define their own derives, so Ichor describes each thing once:
 
 | Derive | Generates |
 |---|---|
@@ -168,13 +168,13 @@ Example: a new setting is one field. The form, the check and the stored value fo
 
 ## Sign-in
 
-"Sign in with TerraScale": authorization code with PKCE. Noe never sees a password. Only people on the list can enter, and the owner, whose email address is in `NOE_OWNER`.
+"Sign in with TerraScale": authorization code with PKCE. Ichor never sees a password. Only people on the list can enter, and the owner, whose email address is in `ICHOR_OWNER`.
 
 ## Servers
 
 - Agents connect to the brain over Tailscale. A machine outside of it uses HTTPS through its own Caddy.
 - Placement: a bot turn goes to a bot host. A worker turn goes to the worker with the most free memory and processor time, and stays where its worktree is.
-- When all workers are full, new turns wait. Noe does not start servers by itself.
+- When all workers are full, new turns wait. Ichor does not start servers by itself.
 - Release files exist for Linux. An agent updates itself after its running turns end.
 
 ## Releases
@@ -183,7 +183,7 @@ Each release ends with a green journey and a deployment.
 
 | | What you can do afterwards |
 |---|---|
-| **R0 Ground** | C# is gone. Sign in, see an empty Noe in the new look, and see each server connect |
+| **R0 Ground** | C# is gone. Sign in, see an empty Ichor in the new look, and see each server connect |
 | **R1 Threads** | Projects, threads with all four providers, live Markdown and HTML, queue, steer, stop, fork, worktrees, titles, settle |
 | **R2 Bots** | Bots with repository, soul, memory, skills and agents. They delegate, correct and ask. Beta runs only bots |
 | **R3 Missions** | The map, evidence, second agent, waits, budgets, questions, playbooks |
@@ -193,7 +193,7 @@ Each release ends with a green journey and a deployment.
 ### R0 Ground
 
 1. Back up the old database from alpha and check that the copy opens.
-2. Workspace `noe` with packages `brain`, `agent`, `wire`, `store`, `kit` and `journey`.
+2. Workspace `ichor` with packages `brain`, `agent`, `wire`, `store`, `kit` and `journey`.
 3. `store.Doc` with create, read, change, delete and query.
 4. Theme, page frame and shadcn parts.
 5. Sign-in, sessions and the list of people.
@@ -236,9 +236,9 @@ See the release column in [feature-gaps.md](feature-gaps.md).
 
 One test, `blood test journey`, starts the real brain and two real agents, one for bots and one for workers, against a fresh TerraScale database. It opens Chromium and controls it from Blood over the DevTools protocol.
 
-1. **It lives a day in Noe.** Sign in, add a project, run threads with haiku, luna and helium, create a bot, let it delegate, run a mission to the end, answer its question, review a memory change, restart the brain in the middle of a turn.
+1. **It lives a day in Ichor.** Sign in, add a project, run threads with haiku, luna and helium, create a bot, let it delegate, run a mission to the end, answer its question, review a memory change, restart the brain in the middle of a turn.
 2. **It uses every control.** All buttons, links and fields come from the parts library, which gives each a name. The test visits every page and uses each one. It fails if a control has no effect, answers with an error or writes an error to the console.
-3. **It compares lists.** Controls that Noe can draw, minus controls that were used, must be empty. A new button without a journey step fails the test.
+3. **It compares lists.** Controls that Ichor can draw, minus controls that were used, must be empty. A new button without a journey step fails the test.
 4. **It looks at pages** in desktop and phone size, and fails on overflow, overlap and unreadable contrast.
 
 A missing sign-in for a model is reported as missing. It is never replaced by a fake. GitHub's machines have no model sign-in, so CI runs the parts without models, and the full journey runs on gamma before each push.
@@ -250,7 +250,7 @@ A missing sign-in for a model is reported as missing. It is never replaced by a 
 | Blood is 11 days old, changes without notice and has open compiler bugs | Pin the exact version. Update on purpose, with the journey as the gate. Keep a list of workarounds |
 | Its memory safety has known gaps, and a trap ends the whole process | Brain and agents are separate programs. A supervisor restarts them in a second, and turns continue from the local file |
 | Its TLS and cryptography are not audited | Caddy for HTTPS, `age` for secrets, TerraScale for passwords |
-| The live Noe loses features between R0 and R3 | Accepted. The old image and a backup stay available |
+| The live Ichor loses features between R0 and R3 | Accepted. The old image and a backup stay available |
 | Bots have full permission, and text from strangers can mislead a model | Until R5 only you can wake a bot. After that, only people on its list. Each command is recorded |
 | TerraScale is unreachable | Running turns continue and are stored later. New sign-ins and new turns wait, and the page says so |
 | beta is a single disk without a copy | Accepted until Cloudflare Artifacts. Below 5 GB free the server takes no new work, and the page of servers says so |

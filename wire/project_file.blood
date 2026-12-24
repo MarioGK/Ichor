@@ -10,7 +10,7 @@ pub struct FileScript {
     pub open: bool = false, pub create: bool = false, pub wait: bool = false, pub settle: bool = false, pub stop: bool = false,
 }
 
-/// `noe.json` or `t3.json` in the folder of a project. `wrong` says why nothing in it counts.
+/// `ichor.json` or `t3.json` in the folder of a project. `wrong` says why nothing in it counts.
 pub struct ProjectFile {
     pub name: str = "", pub wrong: str = "",
     pub icon: str = "",

@@ -24,7 +24,7 @@ pub fn connections_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.
 pub fn drop_memory(move m: std.sync.Mutex<McpMemory>) { let _ = std.sync.Mutex.into_inner(move m) }
 
 priv fn connection_day(mut b: Browser, mut w: World, base: str, memory: std.sync.Mutex<McpMemory>) needs { Drive } fails { Fault } {
-    b.step("A signed-in person opens Noe")?
+    b.step("A signed-in person opens Ichor")?
     b.enter(w)?
     b.end_feature(.Ok(()))
 
@@ -172,7 +172,7 @@ priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails 
     b.click_for("connections.switch", .Any)?
     b.gone("Switch on", "#connectionlist")?
 
-    b.step("No value can be read in what Noe wrote down")?
+    b.step("No value can be read in what Ichor wrote down")?
     for secret in [MCP_KEY, WEATHER_KEY] {
         let places = w.places_with(secret)?
         if places.len() > 0 { fail Fault.Wrong("$secret can be read in ${std.text.join(places, ", ")}") }
@@ -198,7 +198,7 @@ priv fn mcp_login_steps(mut b: Browser, mut w: World, base: str, memory: std.syn
     b.step("Sign in at its own page and come back")?
     b.click_for("connection.signin", .Text("Go on at 127.0.0.1"))?
     b.look("connection-sign-in")?
-    b.click_for("connection.signin-open", .Text("Noe wants to read your letters."))?
+    b.click_for("connection.signin-open", .Text("Ichor wants to read your letters."))?
     b.click_for("mcp.allow", .Page("/settings/tools/co_"))?
     b.see("Works", "#connection")?
     b.see("first.letter", "#connection")?
@@ -356,7 +356,7 @@ priv fn skill_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 /// One turn proves it all: a tool of the server that the brain calls, one of the program on the worker, a long result
 /// and a skill.
 priv const TOOLS_ORDER: str = """
-    This is a test of your tools from the server `noe`. Do these four things, then stop. Write no files.
+    This is a test of your tools from the server `ichor`. Do these four things, then stop. Write no files.
     1. Call `numbers__add` with a 20 and b 22.
     2. Call `weather__forecast`.
     3. Call `numbers__everything`.

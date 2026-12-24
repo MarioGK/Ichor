@@ -3,13 +3,13 @@
 namespace journey
 
 pub fn projectx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     projectx_ground(w)?
     b.enter(w)?
     b.open("${w.origin}/fleet")?
     b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.wait_for("colored workspace initials without a repository", "document.querySelector('#side .workspace-picture.letters[class*=pc-]')?.textContent.trim().length > 0")?
-    b.proves("noe.picture.letters")
+    b.proves("ichor.picture.letters")
     px_folder(mut b, w)?
 }
 
@@ -358,7 +358,7 @@ priv fn px_file(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.t3json.read")
 
     b.step("Take over the scripts of the file, one and then the rest")?
-    write_text(w, "code/boat/noe.json", """
+    write_text(w, "code/boat/ichor.json", """
         {
           // The same words as in t3.json.
           "iconPath": "assets/sail.svg", "defaultThreadEnvMode": "local", "worktreeSubmodules": "top-level", "worktreeSparsePatternsPath": "sparse.txt",
@@ -371,7 +371,7 @@ priv fn px_file(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         """)?
     nap(1_600)
     b.open(boat)?
-    b.see("From noe.json", "#project-facts")?
+    b.see("From ichor.json", "#project-facts")?
     for words in ["assets/sail.svg", "The folder of the project", "Only those of the project", "sparse.txt"] { b.see(words, "#project-facts .facts")? }
     b.look("project-file")?
     b.click_for("script.add", .Text("Added"))?
@@ -533,8 +533,8 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let _ = px_sh(w, """
         cd $tree
         test -f api/.git; test -f packages/ui/.git; test ! -e zoo; test ! -e vendor; test -L NOTES.md
-        test "$$(git -C api branch --show-current)" = "noe/$thread"
-        test "$$(git -C packages/ui branch --show-current)" = "noe/$thread"
+        test "$$(git -C api branch --show-current)" = "ichor/$thread"
+        test "$$(git -C packages/ui branch --show-current)" = "ichor/$thread"
         # Only one of them has the branch side, and the other one starts from its own main branch.
         test -f api/SIDE.md; test ! -e packages/ui/SIDE.md
         echo more >> NOTES.md
@@ -563,7 +563,7 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     open_panel(mut b, "changes")?
     b.see("2 repositories changed", "#suite")?
     px_expand(mut b, "api")?
-    b.see("noe/$thread", "#suite [data-repo=api]")?
+    b.see("ichor/$thread", "#suite [data-repo=api]")?
     b.see("1 file +1 −0", "#suite [data-repo=\"api\"]")?
     b.look("thread-repositories")?
     b.pick("suite.diff", "Changes", .Page("repo=api"))?
@@ -582,7 +582,7 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("suite.commit", .Text("↑1"))?
     px_expand(mut b, "api")?
     b.click_for("suite.push", .Sends("/push/"))?
-    px_until(b, w, "The push", "test \"$$(git -C code/api.git log -1 --format=%s noe/$thread 2>/dev/null)\" = 'Change the interface'")?
+    px_until(b, w, "The push", "test \"$$(git -C code/api.git log -1 --format=%s ichor/$thread 2>/dev/null)\" = 'Change the interface'")?
     let _ = px_sh(w, "test -z \"$$(git -C $tree/packages/ui log --format=%s main..HEAD)\"")?
     b.proves("t3.multi-repo.repo-sections")
 
@@ -590,7 +590,7 @@ priv fn px_many(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("suite.others", .Text("Other repositories"))?
     b.look("thread-other-repositories")?
     b.pick("suite.join", "zoo", .Any)?
-    px_until(b, w, "The new worktree", "test -f $tree/zoo/.git && test \"$$(git -C $tree/zoo branch --show-current)\" = noe/$thread")?
+    px_until(b, w, "The new worktree", "test -f $tree/zoo/.git && test \"$$(git -C $tree/zoo branch --show-current)\" = ichor/$thread")?
     b.wait_for("the repository to be in the thread", "[...document.querySelectorAll('[data-c=\"suite.part\"]')].some(e => e.title.includes('zoo'))")?
     if !b.sees("Other repositories", "#suite-others")? { b.click_for("suite.others", .Text("Other repositories"))? }
     b.pick("suite.part", "zoo", .Any)?
@@ -642,7 +642,7 @@ priv fn px_layout(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let tree = px_sh(w, "ls -d workers/data/suites/*/$thread")?
     let _ = px_sh(w, """
         test -f $tree/made-by-command; test -f $tree/api/.git; test -f $tree/zoo/.git
-        for v in "T3_PROJECT_ROOT=${w.folder}/code/shop" "T3_WORKTREE_ROOT=${w.folder}/$tree" "T3_WORKTREE_PROJECT_PATH=${w.folder}/$tree" "T3_WORKTREE_BRANCH=noe/$thread" T3_WORKTREE_BASE= "T3_WORKTREE_REPOSITORIES=${w.folder}/code/shop/api"; do grep -qxF "$$v" code/shop/layout.env; done
+        for v in "T3_PROJECT_ROOT=${w.folder}/code/shop" "T3_WORKTREE_ROOT=${w.folder}/$tree" "T3_WORKTREE_PROJECT_PATH=${w.folder}/$tree" "T3_WORKTREE_BRANCH=ichor/$thread" T3_WORKTREE_BASE= "T3_WORKTREE_REPOSITORIES=${w.folder}/code/shop/api"; do grep -qxF "$$v" code/shop/layout.env; done
         """)?
     b.step("Run the command that removes the folder")?
     b.wait_for("the row of the thread", "document.querySelector('#side [aria-current=page][data-c=\"side.thread\"]')")?

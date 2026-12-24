@@ -1,5 +1,5 @@
 // The first line is the encrypted manifest. Each following line is one encrypted page.
-noe.importBackup = () => {
+ichor.importBackup = () => {
   const input = document.createElement('input')
   input.type = 'file'
   input.accept = '.jsonl'
@@ -32,15 +32,15 @@ noe.importBackup = () => {
       const finish = await fetch(`/settings/backups/upload/${id}/finish`, {method: 'POST'})
       if (!finish.ok || await finish.json() !== true) throw Error()
     } catch (error) {
-      window.noeReportError?.(error)
+      window.ichorReportError?.(error)
       if (/^[0-9a-f]{24}$/.test(id)) await fetch(`/settings/backups/upload/${id}/cancel`, {method: 'POST'}).then(r => r.text()).catch(() => {})
-      noe.say('Import failed. Choose an encrypted Noe backup and try again.')
+      ichor.say('Import failed. Choose an encrypted Ichor backup and try again.')
     }
   }
   input.click()
 }
 
-noe.settingsFile = open => {
+ichor.settingsFile = open => {
   const area = document.querySelector('#form-preferences textarea')
   if (!area) return
   if (open) {
@@ -59,8 +59,8 @@ noe.settingsFile = open => {
         area.value = text
         area.dispatchEvent(new Event('input', {bubbles: true}))
         area.focus()
-        noe.say('Review the changes before applying settings.')
-      } catch { noe.say(`Cannot read ${file.name}. Choose a JSON object up to 64 KiB.`) }
+        ichor.say('Review the changes before applying settings.')
+      } catch { ichor.say(`Cannot read ${file.name}. Choose a JSON object up to 64 KiB.`) }
     }
     input.click()
     return
@@ -70,10 +70,10 @@ noe.settingsFile = open => {
   link.download = 'settings.json'
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 60000)
-  noe.say('Downloaded saved settings.json.')
+  ichor.say('Downloaded saved settings.json.')
 }
 
-noe.backup = async (id, pages) => {
+ichor.backup = async (id, pages) => {
   const parts = []
   try {
     for (let i = 0; i <= pages; i++) {
@@ -84,11 +84,11 @@ noe.backup = async (id, pages) => {
     }
     const link = document.createElement('a')
     link.href = URL.createObjectURL(new Blob(parts, {type: 'application/octet-stream'}))
-    link.download = `noe-${id}.jsonl`
+    link.download = `ichor-${id}.jsonl`
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 60000)
-    noe.say('Encrypted backup downloaded.')
-  } catch { noe.say('Download failed. Verify the backup and try again.') }
+    ichor.say('Encrypted backup downloaded.')
+  } catch { ichor.say('Download failed. Verify the backup and try again.') }
 }
 
 document.addEventListener('input', e => {
@@ -99,19 +99,19 @@ document.addEventListener('input', e => {
   document.getElementById('ops-empty').hidden = rows.some(r => !r.hidden)
 })
 
-noe.copyInstall = async () => {
+ichor.copyInstall = async () => {
   const line = document.getElementById('install-line')
-  try { await navigator.clipboard.writeText(line.textContent); noe.say('Install command copied.') }
-  catch { getSelection()?.selectAllChildren(line); noe.say('Copy the selected command.') }
+  try { await navigator.clipboard.writeText(line.textContent); ichor.say('Install command copied.') }
+  catch { getSelection()?.selectAllChildren(line); ichor.say('Copy the selected command.') }
 }
-noe.copyService = async () => {
+ichor.copyService = async () => {
   const details = document.querySelector('#main .card .ops-wrap')
   if (!details) return
-  try { await navigator.clipboard.writeText(details.innerText); noe.say('Service details copied.') }
-  catch { noe.say('Select the service details to copy them.') }
+  try { await navigator.clipboard.writeText(details.innerText); ichor.say('Service details copied.') }
+  catch { ichor.say('Select the service details to copy them.') }
 }
 
-noe.checkRelease = async () => {
+ichor.checkRelease = async () => {
   const status = document.getElementById('ops-release')
   status.textContent = 'Checking the release folder…'
   try {
@@ -122,7 +122,7 @@ noe.checkRelease = async () => {
     status.textContent = current === available ? 'Up to date.' : `Available: ${available}`
     if (notes) status.append(document.createElement('br'), `${notes} · ${Math.max(0, Math.floor((Date.now() / 1000 - seconds) / 3600))} h ago · `)
     const link = document.createElement('a')
-    link.href = `https://github.com/MarioGK/Noe/commit/${available}`
+    link.href = `https://github.com/MarioGK/Ichor/commit/${available}`
     link.rel = 'noopener noreferrer'
     link.target = '_blank'
     link.textContent = 'View release commit'
@@ -132,9 +132,9 @@ noe.checkRelease = async () => {
 }
 
 // The composer persists drafts on input. Keep an unsaved settings form intact.
-if (document.body.dataset.noeVersion) {
-  const current = document.body.dataset.noeVersion
-  if (sessionStorage.getItem('noe.reload') === current) sessionStorage.removeItem('noe.reload')
+if (document.body.dataset.ichorVersion) {
+  const current = document.body.dataset.ichorVersion
+  if (sessionStorage.getItem('ichor.reload') === current) sessionStorage.removeItem('ichor.reload')
   let checking = false
   let later = 0
   let pending = null
@@ -155,13 +155,13 @@ if (document.body.dataset.noeVersion) {
     postpone.dataset.c = 'updates.later'
     postpone.textContent = 'Later'
     const clear = () => { clearInterval(pending); pending = null; box.remove() }
-    postpone.onclick = () => { later = Date.now() + 15 * 60_000; clear(); noe.say('Reload postponed for 15 minutes.') }
+    postpone.onclick = () => { later = Date.now() + 15 * 60_000; clear(); ichor.say('Reload postponed for 15 minutes.') }
     let seconds = 8
     const tick = () => {
       if (editing() || document.hidden) return clear()
       if (seconds > 0) { label.textContent = `New version ready. Reloading in ${seconds--} s.`; return }
       clear()
-      sessionStorage.setItem('noe.reload', version)
+      sessionStorage.setItem('ichor.reload', version)
       location.reload()
     }
     box.append(label, postpone)
@@ -173,10 +173,10 @@ if (document.body.dataset.noeVersion) {
     if (checking || document.hidden || pending || later > Date.now()) return
     checking = true
     try {
-      const response = await fetch('/_noe/version', {cache: 'no-store'})
+      const response = await fetch('/_ichor/version', {cache: 'no-store'})
       if (!response.ok) return
       const {version} = await response.json()
-      if (!version || version === current || sessionStorage.getItem('noe.reload') === version) return
+      if (!version || version === current || sessionStorage.getItem('ichor.reload') === version) return
       if (!editing() && !await updating()) offerReload(version)
     } catch { /* A restarting brain can be offline briefly. */ }
     finally { checking = false }
@@ -186,14 +186,14 @@ if (document.body.dataset.noeVersion) {
   addEventListener('online', checkBuild)
 }
 
-noe.onMain((root, ending) => {
+ichor.onMain((root, ending) => {
   if (!root.querySelector('.settings-nav')) return
   const memory = root.querySelector('#brain-memory')
   if (memory) fetch('/api/diagnostics/memory').then(r => r.json()).then(kib => {
     memory.textContent = kib > 0 ? `Brain resident memory · ${Math.ceil(kib / 1024)} MiB` : 'Resident memory unavailable on this platform.'
   }).catch(() => { memory.textContent = 'Could not read resident memory.' })
   if (root.querySelector('[data-storage-busy], [data-archive-busy], [data-service-busy]')) {
-    const timer = setTimeout(() => noe.visit(location.pathname + location.search), 900)
+    const timer = setTimeout(() => ichor.visit(location.pathname + location.search), 900)
     ending.push(() => clearTimeout(timer))
   }
   const target = new URLSearchParams(location.search).get('setting')
@@ -268,7 +268,7 @@ noe.onMain((root, ending) => {
   // Revealing a reset button on blur would move Save between pointerdown and click.
   root.addEventListener('input', refresh)
   root.addEventListener('change', refresh)
-  root.addEventListener('noe-reading-filled', refresh)
-  ending.push(() => { root.removeEventListener('input', refresh); root.removeEventListener('change', refresh); root.removeEventListener('noe-reading-filled', refresh) })
+  root.addEventListener('ichor-reading-filled', refresh)
+  ending.push(() => { root.removeEventListener('input', refresh); root.removeEventListener('change', refresh); root.removeEventListener('ichor-reading-filled', refresh) })
   refresh()
 })

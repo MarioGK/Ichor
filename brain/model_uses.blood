@@ -67,5 +67,5 @@ pub fn World.restarted(mut w: World, thread: str, turn: str) needs { Change } {
     if w.pref(of, "restart.turn") != turn { return }
     w.set_pref(of, "restart.turn", "")
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    if t.turn.is_empty() { w.start_turn(thread, .Noe, "", "You were started anew in the middle of your work, so that new tools, skills and sign-ins count. Go on where you stopped. A command that ran may have been cut off, so look before you repeat it.", []) }
+    if t.turn.is_empty() { w.start_turn(thread, .Ichor, "", "You were started anew in the middle of your work, so that new tools, skills and sign-ins count. Go on where you stopped. A command that ran may have been cut off, so look before you repeat it.", []) }
 }

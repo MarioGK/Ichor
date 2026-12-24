@@ -272,7 +272,7 @@ priv fn World.offer_skills(mut w: World, who: Asking, term: str, way: str) -> Of
     out
 }
 
-/// The commands of Noe: the word, its sign, what it does, whether it works in the middle of a message, and whether it needs
+/// The commands of Ichor: the word, its sign, what it does, whether it works in the middle of a message, and whether it needs
 /// a thread that exists.
 pub fn slash_commands() -> Vec<(str, str, str, bool, bool)> {
     [
@@ -311,7 +311,7 @@ priv fn World.offer_commands(w: World, who: Asking, term: str, start: bool) -> O
         for c in w.provider_commands(who) {
             let fit = fits_word(c.name, term)
             if fit == 0 && plain_text(c.about).contains(term) { fit = 1 }
-            // Those of Noe come first among equals.
+            // Those of Ichor come first among equals.
             if fit > 0 { found.push((fit, Offered { control: "composer.provider-command", sign: "terminal/slate", name: "/${c.name}", about: if c.hint.is_empty() { c.about.clone() } else { "${c.hint} · ${c.about}" }, text: "/${c.name} " })) }
         }
     }

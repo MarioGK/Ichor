@@ -1,16 +1,16 @@
 /// The colors of a theme. A theme is made of two colors, the page and the accent, for each mode, and single colors that
-/// somebody chose. All others follow from the ones of Noe at the top of `web/noe.css`: a gray stays at its place between
+/// somebody chose. All others follow from the ones of Ichor at the top of `web/ichor.css`: a gray stays at its place between
 /// the page and the words, and every other color keeps its hue and gets as light or dark as it must be to be read.
 namespace brain
 
-/// One name of `web/noe.css` with its value on white and on black.
+/// One name of `web/ichor.css` with its value on white and on black.
 pub struct ColorName { pub name: str, pub light: str, pub dark: str }
 
 /// Red, green and blue from 0 to 255.
 @derive(Copy)
 pub struct Rgb { pub r: f64, pub g: f64, pub b: f64 }
 
-/// What the look needs in memory: the colors of `noe.css`, the name of a test version from `NOE_STAGE`, and how often the
+/// What the look needs in memory: the colors of `ichor.css`, the name of a test version from `ICHOR_STAGE`, and how often the
 /// look of each person changed since the start.
 pub struct LookState {
     pub palette: Vec<ColorName> = [],
@@ -23,7 +23,7 @@ pub struct LookState {
     pub calls_above: u64 = 1_073_741_824,
 }
 
-/// Colors that `noe.css` makes from others. A theme can still set them.
+/// Colors that `ichor.css` makes from others. A theme can still set them.
 priv const MADE_COLORS: [(str, str); 7] = [
     ("code-bg", "var(--card)"), ("code-text", "var(--text)"), ("screen-bg", "var(--card)"), ("screen-text", "var(--text)"), ("mine", "color-mix(in srgb, var(--accent) 15%, var(--bg))"),
     ("mine-line", "color-mix(in srgb, var(--accent) 32%, var(--bg))"), ("mine-text", "var(--text)"),
@@ -110,7 +110,7 @@ priv fn is_quiet(name: str) -> bool {
 }
 priv fn is_line(name: str) -> bool { name.starts_with("line") || name.starts_with("wire") || name == "edge" }
 
-/// Every color of one side of a theme: name and value. An empty side is the one of Noe.
+/// Every color of one side of a theme: name and value. An empty side is the one of Ichor.
 pub fn LookState.colors_of(l: LookState, side: ThemeSide, light: bool) -> Vec<wire.Pair> {
     let base = Rgb { r: 0.0, g: 0.0, b: 0.0 }
     let words = Rgb { r: 255.0, g: 255.0, b: 255.0 }
@@ -123,7 +123,7 @@ pub fn LookState.colors_of(l: LookState, side: ThemeSide, light: bool) -> Vec<wi
     let own = !side.page.is_empty() && page.hex() != base.hex()
     let given: Map<str, str> = Map.new()
     for c in side.colors { given.insert(c.name.clone(), c.value.clone()) }
-    // Words take a little of the page, as those of Noe do.
+    // Words take a little of the page, as those of Ichor do.
     let ink = read_color(given.lookup("text") ?? "") ?? if own { mix_colors(words, page, 0.04) } else { words }
     let accent = read_color(side.accent)
     let span = words.g - base.g
@@ -197,7 +197,7 @@ priv fn with_contrast(list: Vec<wire.Pair>, contrast: f64) -> Vec<wire.Pair> {
     out
 }
 
-/// The variables for the page, or nothing when all is as `noe.css` says.
+/// The variables for the page, or nothing when all is as `ichor.css` says.
 pub fn LookState.style_of(l: LookState, light: ThemeSide, dark: ThemeSide, contrast: f64) -> str {
     if light.is_plain() && dark.is_plain() && contrast == 100.0 { return "" }
     let a = with_contrast(l.colors_of(light, true), contrast)
@@ -216,7 +216,7 @@ pub fn LookState.style_of(l: LookState, light: ThemeSide, dark: ThemeSide, contr
 
 pub fn made_colors() -> Vec<str> { [m.0.clone() for m in MADE_COLORS] }
 
-/// The value of Noe itself.
+/// The value of Ichor itself.
 pub fn LookState.own_value(l: LookState, name: str, light: bool) -> str {
     for c in l.palette { if c.name == name { return (read_color(if light { c.light } else { c.dark }) ?? Rgb { r: 0.0, g: 0.0, b: 0.0 }).hex() } }
     ""

@@ -1,21 +1,21 @@
-/// Reports of agents about Noe, which stay inside of it.
+/// Reports of agents about Ichor, which stay inside of it.
 namespace journey
 
 pub fn report_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A report from a script, and the list as text and JSON")?
-    let args: Vec<str> = ["feedback", "send", "--kind", "confusing", "--subject", "noe thread start", "--expected", "The title", "--actual", "Only the id of /home/ann/secret/plan.md, says ann@example.com", "--workaround", "Asked again"]
-    let _ = w.noe_says(args, "re_")?
-    let list = w.noe_ends(0, ["feedback", "list", "--json"])?
+    let args: Vec<str> = ["feedback", "send", "--kind", "confusing", "--subject", "ichor thread start", "--expected", "The title", "--actual", "Only the id of /home/ann/secret/plan.md, says ann@example.com", "--workaround", "Asked again"]
+    let _ = w.ichor_says(args, "re_")?
+    let list = w.ichor_ends(0, ["feedback", "list", "--json"])?
     must_be("The kind", json_at(list, "0.kind")?, "confusing")?
     must_be("The text without the folder and the address", json_at(list, "0.actual")?, "Only the id of [path] says [address]")?
-    let _ = w.noe_says(["feedback", "list"], "expected: The title")?
-    let long = w.noe_ends(1, ["feedback", "send", "--kind", "bug", "--subject", "general", "--expected", "0123456789".repeat(31), "--actual", "x"])?
+    let _ = w.ichor_says(["feedback", "list"], "expected: The title")?
+    let long = w.ichor_ends(1, ["feedback", "send", "--kind", "bug", "--subject", "general", "--expected", "0123456789".repeat(31), "--actual", "x"])?
     if !long.contains("300 characters") { fail Fault.Wrong("A long text was taken: $long") }
 
     b.step("Settings, Reports has it, with the choice for agents")?
     b.open("${w.origin}/")?
     open_settings(mut b, "reports", "/settings/reports")?
-    b.see("noe thread start", "#reports")?
+    b.see("ichor thread start", "#reports")?
     b.see("From a script", "#reports")?
     if b.value("reports.mode")? != "asked" { fail Fault.Wrong("The usual choice is not When I ask") }
     b.look("reports")?
@@ -24,29 +24,29 @@ pub fn report_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
     b.step("Asked for it, an agent shows a report before anything is filed")?
     let model = w.model(.Claude)?
-    let id = w.noe_ends(0, ["thread", "start", "-", "-", "--model", "claude/$model", "--title", "A report"], "I ask you to file a report about Noe. Call the tool report_problem of noe once with asked true, kind bug, subject list_projects, expected 'All projects', actual 'Nothing in /home/ann/work/map', workaround 'none'. Then say FILED.")?
+    let id = w.ichor_ends(0, ["thread", "start", "-", "-", "--model", "claude/$model", "--title", "A report"], "I ask you to file a report about Ichor. Call the tool report_problem of ichor once with asked true, kind bug, subject list_projects, expected 'All projects', actual 'Nothing in /home/ann/work/map', workaround 'none'. Then say FILED.")?
     b.open("${w.origin}/t/$id")?
-    b.wait_model("the card with the report", "/File this report about Noe[^]*Bug[^]*list_projects[^]*All projects[^]*Nothing in .path./.test(document.querySelector('#asks').innerText)")?
-    if w.noe_ends(0, ["feedback", "list"])?.contains("list_projects") { fail Fault.Wrong("The report was filed before anybody allowed it") }
+    b.wait_model("the card with the report", "/File this report about Ichor[^]*Bug[^]*list_projects[^]*All projects[^]*Nothing in .path./.test(document.querySelector('#asks').innerText)")?
+    if w.ichor_ends(0, ["feedback", "list"])?.contains("list_projects") { fail Fault.Wrong("The report was filed before anybody allowed it") }
     b.click_for("report.outline", .Text("characters"))?
     b.look("report-card")?
-    let _ = w.noe_ends(0, ["thread", "wait", id.clone()])?
-    let _ = w.noe_ends(0, ["thread", "send", id.clone(), "A later message must stay private: AFTERCARD. Reply only with OK.", "--wait"])?
+    let _ = w.ichor_ends(0, ["thread", "wait", id.clone()])?
+    let _ = w.ichor_ends(0, ["thread", "send", id.clone(), "A later message must stay private: AFTERCARD. Reply only with OK.", "--wait"])?
     b.click_for("report.talk", .Text("Person: I ask you to file a report"))?
     b.wait_for("only the offered text is attached", "!document.querySelector('.report-preview').innerText.includes('AFTERCARD')")?
-    b.click_for("report.send", .Gone("File this report about Noe?"))?
-    let filed = w.noe_ends(0, ["feedback", "list", "--json"])?
+    b.click_for("report.send", .Gone("File this report about Ichor?"))?
+    let filed = w.ichor_ends(0, ["feedback", "list", "--json"])?
     must_be("The subject", json_at(filed, "0.subject")?, "list_projects")?
     if !json_at(filed, "0.conversation")?.contains("I ask you to file a report") { fail Fault.Wrong("The conversation did not go along") }
     if filed.contains("AFTERCARD") || filed.contains("/home/ann") { fail Fault.Wrong("The report included private or later text") }
-    let _ = w.noe_ends(0, ["thread", "wait", id.clone()])?
+    let _ = w.ichor_ends(0, ["thread", "wait", id.clone()])?
 
     b.step("A report can be declined")?
-    let _ = w.noe_ends(0, ["thread", "send", id.clone(), "Please call report_problem again with asked true, subject read_thread and the same other details as in your earlier report."])?
+    let _ = w.ichor_ends(0, ["thread", "send", id.clone(), "Please call report_problem again with asked true, subject read_thread and the same other details as in your earlier report."])?
     b.wait_model("another card", "document.querySelector('#asks').innerText.includes('read_thread')")?
-    b.click_for("report.decline", .Gone("File this report about Noe?"))?
-    if w.noe_ends(0, ["feedback", "list"])?.contains("read_thread") { fail Fault.Wrong("A declined report was filed") }
-    let _ = w.noe_ends(0, ["thread", "wait", id.clone()])?
+    b.click_for("report.decline", .Gone("File this report about Ichor?"))?
+    if w.ichor_ends(0, ["feedback", "list"])?.contains("read_thread") { fail Fault.Wrong("A declined report was filed") }
+    let _ = w.ichor_ends(0, ["thread", "wait", id.clone()])?
     b.proves("t3.feedback.report-card")
     b.proves("t3.feedback.agent-report")
 
@@ -56,15 +56,15 @@ pub fn report_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("reports.talk", .Text("I ask you to file a report"))?
     b.choose("reports.mode", "alone")?
     b.see("Agents may file reports by themselves.")?
-    let _ = w.noe_ends(0, ["thread", "send", id.clone(), "Call report_problem once with asked false, kind other, subject show_page, expected 'Blue whale', actual 'Red fox', workaround ''. Then say DONE.", "--wait"])?
-    let alone = w.noe_ends(0, ["feedback", "list", "--json"])?
+    let _ = w.ichor_ends(0, ["thread", "send", id.clone(), "Call report_problem once with asked false, kind other, subject show_page, expected 'Blue whale', actual 'Red fox', workaround ''. Then say DONE.", "--wait"])?
+    let alone = w.ichor_ends(0, ["feedback", "list", "--json"])?
     must_be("The subject", json_at(alone, "0.subject")?, "show_page")?
     must_be("The text", "${json_at(alone, "0.expected")?}${json_at(alone, "0.actual")?}${json_at(alone, "0.conversation")?}", "")?
 
     b.step("Not more than ten in an hour")?
     let n: u64 = 0
     loop {
-        let more = w.noe(["feedback", "send", "--kind", "other", "--subject", "general", "--expected", "a", "--actual", "b"])?
+        let more = w.ichor(["feedback", "send", "--kind", "other", "--subject", "general", "--expected", "a", "--actual", "b"])?
         if more.code != 0 {
             if !more.err.contains("10 reports were filed in the last hour") { fail Fault.Wrong("It said: ${more.err}") }
             break
@@ -77,7 +77,7 @@ pub fn report_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Switched off, the tool is gone and scripts are refused")?
     b.choose("reports.mode", "off")?
     b.see("Agents file no reports.")?
-    let off = w.noe_ends(1, ["feedback", "send", "--kind", "bug", "--subject", "general", "--expected", "a", "--actual", "b"])?
+    let off = w.ichor_ends(1, ["feedback", "send", "--kind", "bug", "--subject", "general", "--expected", "a", "--actual", "b"])?
     if !off.contains("switched off") { fail Fault.Wrong("It said: $off") }
     let tools = w.command(by_cookie(w.cookie), "/api/threads/$id/mcp", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search_tool\",\"arguments\":{\"query\":\"report\"}}}", "")?
     if tools.text.contains("report_problem") { fail Fault.Wrong("The tool is still there: ${tools.text}") }

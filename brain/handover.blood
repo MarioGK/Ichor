@@ -68,7 +68,7 @@ pub fn harmless(text: str) -> str {
 
 pub fn World.entry_of(w: World, t: Thread, i: Item) -> Option<Entry> {
     if !is_said(i) || i.kind == .Thinking { return .None }
-    let head = match i.author { .Person => "The person", .Model => "You", .Bot => w.name_from(i.from), .Noe => "Noe" }
+    let head = match i.author { .Person => "The person", .Model => "You", .Bot => w.name_from(i.from), .Ichor => "Ichor" }
     let rank: EntryKind = if i.author != .Model { .Ask } else {
         match i.kind { .Plan => .Plan, .Command => .Command, .Edit => .Edit, .Tool | .Page => .Mention, _ => .Answer }
     }
@@ -142,9 +142,9 @@ pub fn select_history(all: Vec<Entry>, budget: u64) -> (Vec<Entry>, Vec<u64>) {
 
 // --- Marks in the conversation ---
 
-/// A row between two turns that Noe draws itself. `tool` says which kind, see `draw_context_row`.
+/// A row between two turns that Ichor draws itself. `tool` says which kind, see `draw_context_row`.
 priv fn World.add_mark(mut w: World, thread: str, turn: str, tool: str, text: str, input: str, output: str) needs { Change } {
-    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "$turn-${new_id("no")}", n: w.next_n(thread), author: .Noe, kind: .Notice, tool: tool.clone(), text: text.clone(), input: input.clone(), output: output.clone(), at: now() })
+    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "$turn-${new_id("no")}", n: w.next_n(thread), author: .Ichor, kind: .Notice, tool: tool.clone(), text: text.clone(), input: input.clone(), output: output.clone(), at: now() })
     w.touch("turns:$thread")
 }
 

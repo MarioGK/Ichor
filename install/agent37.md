@@ -1,6 +1,6 @@
 # Machines at Agent 37
 
-Noe starts and deletes machines at [Agent 37](https://www.agent37.com/docs/llms-full.txt) by itself, only through their
+Ichor starts and deletes machines at [Agent 37](https://www.agent37.com/docs/llms-full.txt) by itself, only through their
 API. Nothing has to be installed by hand. A person needs a key and one page: Settings, Agent 37.
 
 1. Make a key in the dashboard of Agent 37 and save it on the page. It is encrypted like every secret.
@@ -24,7 +24,7 @@ The first time Agent 37 builds the image, which takes about five minutes.
 ## How work is saved
 
 `agent/park.blood` makes one commit of everything that Git does not ignore, without touching the folder, and pushes it to
-`refs/noe/parked/<thread>` at the server of the project. That is no branch, so no check runs. The next machine starts
+`refs/ichor/parked/<thread>` at the server of the project. That is no branch, so no check runs. The next machine starts
 there and takes the commit back, so what was not committed is not committed there either. The machine stays, and the page
 says why, when there is a key in a file, an ignored `.env`, a stash, another branch with commits that were not pushed, or
 a folder without a project. It also stays while it has files that people attached, because those are outside of Git and
@@ -36,7 +36,7 @@ routines never use a machine.
 
 ## The image
 
-`web/worker/` has its two files. Agent 37 builds it as `noe-worker` when these files change, once a day when Claude Code,
+`web/worker/` has its two files. Agent 37 builds it as `ichor-worker` when these files change, once a day when Claude Code,
 Codex or OpenCode have a new version, and once a month in any case. New machines use the old image until then, and go
 back to it when machines with the new one do not connect. The first machine with an image is copied before it gets its
 token, and the next ones start from that copy.
@@ -54,14 +54,14 @@ Machines of the type `default` with 2 CPU, 4 GB and 4 GB disk, in the United Sta
 | A command | 0.5 to 0.7 s from Brazil |
 | Sleep, wake, stop, start | 1.5 s, 0.9 s, 1.3 s, 1.3 s |
 | A command right after falling asleep | 11 s, because the sleep has to finish first |
-| After a wake until the agent is connected | 5 s when Noe asks for it, about 47 s by itself |
+| After a wake until the agent is connected | 5 s when Ichor asks for it, about 47 s by itself |
 | Build of the image | 5 to 6 minutes |
 | A stream with a sign of life every 15 seconds | not interrupted in 20 minutes |
 
 - Sleep keeps running programs. Stop does not. Both keep all files. Connections are dead after a sleep.
 - Their own images have Debian 12. Our agent needs glibc 2.38 or newer, so it only starts on our image with Debian 13.
 - There is no systemd. `web/worker/boot.sh` runs the agent instead.
-- Their automatic sleep only counts what comes in. A machine that works would fall asleep, so Noe says every 8 minutes
+- Their automatic sleep only counts what comes in. A machine that works would fall asleep, so Ichor says every 8 minutes
   that it is needed. A brain that is gone for 30 minutes therefore costs only the disks.
 - Chromium works, also with its own sandbox. Docker does not, it needs the type `vm` for 2.5 times the price.
 

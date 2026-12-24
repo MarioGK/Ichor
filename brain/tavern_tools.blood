@@ -54,12 +54,12 @@ priv fn World.post_tavern(mut w: World, workspace: str, by: str, quest: str, a: 
         if a.kind == "answer" && feed.any({ p => p.reply == a.reply && p.by == by && p.kind == "answer" }) { return .Ok("You already answered this message.") }
     } else if a.kind == "answer" { return .Err("Give the message ID in reply.") }
     if to.is_empty() && among(["question", "join", "handover"], a.kind) { return .Err("Name the other Leader or Quest in to.") }
-    if a.kind == "question" && feed.filter({ p => p.quest == to && p.by != "noe" }).len() >= TAVERN_LIMIT {
+    if a.kind == "question" && feed.filter({ p => p.quest == to && p.by != "ichor" }).len() >= TAVERN_LIMIT {
         return .Err("That Quest has reached its message limit. No Leader was woken.")
     }
     if !quest.is_empty() {
         if quest == to && recipient == by { return .Err("Choose another Leader.") }
-        let mine = feed.filter { p => p.quest == quest && p.by != "noe" }
+        let mine = feed.filter { p => p.quest == quest && p.by != "ichor" }
         if mine.len() >= TAVERN_LIMIT { return .Err("Quest message limit reached. Continue the work without more posts.") }
         if a.kind == "question" && feed.any({ p => p.kind == "question" && ((p.quest == quest && p.to == to) || (p.quest == to && p.to == quest)) }) {
             return .Err("These Leaders already exchanged a question. Read the Tavern; no further wake-up.")
@@ -72,7 +72,7 @@ priv fn World.post_tavern(mut w: World, workspace: str, by: str, quest: str, a: 
     if a.kind == "change" && !quest.is_empty() { w.tavern_claim(quest, files, false) }
     if a.kind == "question" {
         let wake = "A Tavern question names you. Answer $id once using tavern kind=answer, reply=$id. Do not ask another question."
-        if w.missions.rows.get_cloned(to) is .Some(m) && !m.partner_thread.is_empty() && m.partner == recipient { w.say(m.partner_thread, .Noe, "", wake, []) }
+        if w.missions.rows.get_cloned(to) is .Some(m) && !m.partner_thread.is_empty() && m.partner == recipient { w.say(m.partner_thread, .Ichor, "", wake, []) }
         else { w.tell_lead(to, wake) }
     }
     .Ok("Posted $id.")

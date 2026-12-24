@@ -23,7 +23,7 @@
     cite.onclick = () => {
       const text = getSelection()?.toString().trim()
       toolbar.hidden = true
-      if (text) noe.cite()
+      if (text) ichor.cite()
     }
     const copy = document.createElement('button')
     copy.type = 'button'
@@ -36,8 +36,8 @@
       const range = getSelection()?.rangeCount ? getSelection().getRangeAt(0) : null
       toolbar.hidden = true
       if (!range) return
-      await navigator.clipboard.writeText(noe.chat.markdown(range.cloneContents()).trim() || range.toString())
-      noe.chat.toast('Copied.')
+      await navigator.clipboard.writeText(ichor.chat.markdown(range.cloneContents()).trim() || range.toString())
+      ichor.chat.toast('Copied.')
     }
     toolbar.append(copy, cite)
     document.body.append(toolbar)
@@ -71,10 +71,10 @@
     bar.style.top = Math.max(8, rect.top - bar.offsetHeight - 8) + 'px'
   }
   document.addEventListener('selectionchange', () => setTimeout(updateSelectionToolbar, 10))
-  addEventListener('noe-page', () => { if (toolbar) toolbar.hidden = true })
+  addEventListener('ichor-page', () => { if (toolbar) toolbar.hidden = true })
 
-  if (window.noe?.slash) {
-    noe.slash.goal = form => {
+  if (window.ichor?.slash) {
+    ichor.slash.goal = form => {
       const area = form.elements.text
       if (!area) return
       const rest = area.value.trim()

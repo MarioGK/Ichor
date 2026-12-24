@@ -125,7 +125,7 @@ priv layer Aside(heard: std.sync.Mutex<str>): Report {
     fn show(said: wire.Said) {}
 }
 
-/// Asks a model once, in an empty folder and without the tools of Noe.
+/// Asks a model once, in an empty folder and without the tools of Ichor.
 pub fn think(crew: Crew, order: str, what: wire.Question) -> str
     needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
     let setup: view Setup = crew.setup
@@ -141,7 +141,7 @@ pub fn think(crew: Crew, order: str, what: wire.Question) -> str
     }
     let google = gate_google(setup, turn)?
     defer drop_google(google)
-    let env = provider_environment(turn, gate_env(setup, turn, if gate { with_env(setup.env, "NOE_TOKEN", token) } else { setup.env.clone() })?)
+    let env = provider_environment(turn, gate_env(setup, turn, if gate { with_env(setup.env, "ICHOR_TOKEN", token) } else { setup.env.clone() })?)
     env = endpoint_env(env, endpoints)
     let line = std.sync.Channel.new<Note>(1)
     defer std.sync.Channel.release(move line)

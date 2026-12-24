@@ -4,7 +4,7 @@ namespace journey
 /// monitoring is disabled and the OTLP receiver binds only to loopback.
 pub fn ops_collector(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("An environment endpoint cannot initiate or redirect an export")?
-    let exe = find_program("NOE_OTELCOL", ["otelcol", "otelcol-contrib"], []) ?? fail Fault.Missing("OpenTelemetry Collector is not installed")
+    let exe = find_program("ICHOR_OTELCOL", ["otelcol", "otelcol-contrib"], []) ?? fail Fault.Missing("OpenTelemetry Collector is not installed")
     let port = free_port()?
     let url = "http://127.0.0.1:$port"
     let config = "${w.folder}/otelcol.yaml"
@@ -33,7 +33,7 @@ pub fn ops_collector(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     collector.wait_for_port(port, 15_000)?
     w.stop_workers()?
     let original = w.agent_env.clone()
-    w.agent_env.append_cloned(["OTEL_EXPORTER_OTLP_ENDPOINT=$url", "OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf", "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL=http/json", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=$url/v1/logs", "OTEL_EXPORTER_OTLP_HEADERS=x-noe-journey=local"])
+    w.agent_env.append_cloned(["OTEL_EXPORTER_OTLP_ENDPOINT=$url", "OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf", "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL=http/json", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=$url/v1/logs", "OTEL_EXPORTER_OTLP_HEADERS=x-ichor-journey=local"])
     let started = try w.start_workers()
     w.agent_env = original
     started?
@@ -46,7 +46,7 @@ pub fn ops_collector(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.open("${w.origin}/settings/exports/ho_workers")?
     b.fill("otlp.logs", "${w.origin}/v1/logs")?
     b.pick("otlp.test", "Test logs", .Text("Locked by OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"))?
-    if (std.sys.Fs.read_text(log) ?? "").contains("noe-agent") { fail Fault.Wrong("The agent sent data without consent") }
+    if (std.sys.Fs.read_text(log) ?? "").contains("ichor-agent") { fail Fault.Wrong("The agent sent data without consent") }
     b.step("Test and save each destination, then check all three real measurements in the collector")?
     for name in ["traces", "metrics", "logs"] {
         let protocol = if name == "metrics" { "http/json" } else { "http/protobuf" }
@@ -56,7 +56,7 @@ pub fn ops_collector(mut b: Browser, mut w: World) needs { Drive } fails { Fault
         b.click_and_answer("otlp.save", true, .Sends("/save"), "Save $name")?
         b.see("Saved. Restart the exporter", "[data-otlp=$name]")?
     }
-    if (std.sys.Fs.read_text(log) ?? "").contains("noe-agent") { fail Fault.Wrong("A saved destination sent measurements before restart") }
+    if (std.sys.Fs.read_text(log) ?? "").contains("ichor-agent") { fail Fault.Wrong("A saved destination sent measurements before restart") }
     for name in ["traces", "metrics", "logs"] {
         b.pick("otlp.restart", "Restart $name exporter", .Sends("/restart"))?
         b.see("Exporter restarted.", "[data-otlp=$name]")?
@@ -64,7 +64,7 @@ pub fn ops_collector(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let end = ticks() + 15_000
     loop {
         let captured = std.sys.Fs.read_text(log) ?? ""
-        if captured.contains("read process memory") && captured.contains("process.memory.usage") && captured.contains("Resident memory:") && captured.contains("noe-agent") { break }
+        if captured.contains("read process memory") && captured.contains("process.memory.usage") && captured.contains("Resident memory:") && captured.contains("ichor-agent") { break }
         if ticks() > end { fail Fault.Wrong("The local collector did not decode all three measurements") }
         nap(100)
         continue

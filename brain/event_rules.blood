@@ -28,7 +28,7 @@ pub struct Rule {
     pub label: str = "",
     pub text: str = "",
     pub result: str = "",
-    // For events inside of Noe: only these, and work of agents and subagents too.
+    // For events inside of Ichor: only these, and work of agents and subagents too.
     pub of_project: str = "",
     pub of_thread: str = "",
     pub of_mission: str = "",
@@ -268,14 +268,14 @@ priv fn World.fire_rule(mut w: World, rule: Rule, b: Bunch) -> HookOutcome needs
         }
         "mission" => {
             if !r.bot.is_empty() { if w.bots.find(r.bot) is .Some(o) { if o.archived { return not_started("${o.name} is archived") } } else { return not_started("Its God is gone") } }
-            let id = w.start_mission("noe", NewMission { goal: "$title\n\n${r.instructions}\n\n$info", workspace: r.workspace.clone(), bot: r.bot.clone(), project: r.project.clone() })
+            let id = w.start_mission("ichor", NewMission { goal: "$title\n\n${r.instructions}\n\n$info", workspace: r.workspace.clone(), bot: r.bot.clone(), project: r.project.clone() })
             HookOutcome { text: "Started a quest", link: "/m/$id", good: true }
         }
         _ => {
             let .Some(o) = w.bots.rows.get_cloned(r.bot) else { return not_started("Its God is gone") }
             if o.archived { return not_started("${o.name} is archived") }
             let thread = if r.apart { w.rule_thread(r, b.subject, title) } else { w.main_thread(r.bot) }
-            w.say(thread, .Noe, "", "**$title**\n\n${r.instructions}\n\n$info", [])
+            w.say(thread, .Ichor, "", "**$title**\n\n${r.instructions}\n\n$info", [])
             HookOutcome { text: "Wrote to ${o.name}", link: "/t/$thread", good: true }
         }
     }
@@ -357,7 +357,7 @@ pub fn World.rule_then(w: World, r: Rule) -> str {
 // --- Tools for bots ---
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "create_rule", about: "Makes a rule: when an event such as a GitHub issue, a failed check or a webhook arrives, Noe writes to you, starts one of your routines or starts a quest. Nothing runs until then. Only people of the repository can start it.")
+@kit.Args(tool: "create_rule", about: "Makes a rule: when an event such as a GitHub issue, a failed check or a webhook arrives, Ichor writes to you, starts one of your routines or starts a quest. Nothing runs until then. Only people of the repository can start it.")
 pub struct CreateRule {
     @kit.Args(about: "A short name", required: true) pub name: str = "",
     @kit.Args(about: "What has to happen", choices: "issue.opened|issue.labeled|issue.closed|comment.written|pull_request.opened|pull_request.updated|pull_request.labeled|pull_request.merged|pull_request.closed|review.given|push|workflow.finished|check.finished|webhook|thread.done|thread.asks|thread.answered|mission.started|mission.asks|mission.ended", required: true) pub event: str = "",

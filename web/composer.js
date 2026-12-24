@@ -2,9 +2,9 @@
 // The composer around its field: chips, the list after `@`, `/`, `$`, `#` and `:`, drafts, and sending.
 //
 // Other features join here:
-//   noe.chip({kind, label, value})   adds a chip where the caret is. True when there is a composer. `brain/chips.blood` has the kinds.
-//   noe.slash.<name> = form => …  what a command of `slash_commands` does.
-//   noe.note({id, text, tone, actions, dismiss})   a notice on top of the composer. `noe.unnote(id)` takes it away.
+//   ichor.chip({kind, label, value})   adds a chip where the caret is. True when there is a composer. `brain/chips.blood` has the kinds.
+//   ichor.slash.<name> = form => …  what a command of `slash_commands` does.
+//   ichor.note({id, text, tone, actions, dismiss})   a notice on top of the composer. `ichor.unnote(id)` takes it away.
 //   #composer-extra                  a place in the row below the text for small controls.
 {
   const MOST = 120000
@@ -28,11 +28,11 @@
 
   // Long values by their id, until the message with them is sent. Undo can bring a chip back, so nothing leaves early.
   const records = new Map()
-  const everyChip = text => [...text.matchAll(new RegExp(noe.CHIP, 'g'))]
+  const everyChip = text => [...text.matchAll(new RegExp(ichor.CHIP, 'g'))]
   const recordsOf = text => everyChip(text).map(m => records.get(decodeURIComponent(m[3]))).filter(Boolean)
   const takeRecords = list => { for (const r of list ?? []) if (/^ch_[a-z0-9]+$/.test(r.id)) records.set(r.id, r) }
 
-  noe.chipText = ({ kind, label, value }) => {
+  ichor.chipText = ({ kind, label, value }) => {
     const clean = `${label || kind}`.replace(/\s+/g, ' ').trim().replaceAll('[', '(').replaceAll(']', ')').replaceAll('\\', '/')
     let link = `${value}`
     if (link.length > SHORT_VALUE || link.includes('\n')) {
@@ -40,13 +40,13 @@
       records.set(id, { id, kind, label: clean.slice(0, 200), value: link })
       link = id
     }
-    return `[${clean.slice(0, 200)}](noe:${kind}/${coded(link)})`
+    return `[${clean.slice(0, 200)}](ichor:${kind}/${coded(link)})`
   }
-  noe.chip = what => {
+  ichor.chip = what => {
     const form = composer(), area = field(form)
     if (!area) { say('Open a thread first. A chip goes into its message.'); return false }
     if (everyChip(area.value).length >= 200) { say('A message takes up to 200 chips.'); return false }
-    put(area, area.selectionStart, area.selectionEnd, noe.chipText(what))
+    put(area, area.selectionStart, area.selectionEnd, ichor.chipText(what))
     return true
   }
   // Puts something into the text with a space on both sides.
@@ -62,9 +62,9 @@
     return { icon: sign?.firstElementChild.cloneNode(true), name: sign?.title }
   }
   // The chip in the editor. The one in a sent message comes from the brain.
-  noe.drawChip = ({ src, label, sort, value }) => {
+  ichor.drawChip = ({ src, label, sort, value }) => {
     const el = document.createElement('span'), { icon, name } = signOf(sort), text = document.createElement('span')
-    const gone = !icon || (/^ch_/.test(value) && !records.has(value) && noe.lost?.has(value))
+    const gone = !icon || (/^ch_/.test(value) && !records.has(value) && ichor.lost?.has(value))
     el.className = gone ? 'chp gone' : 'chp'
     el.src = src
     el.contentEditable = 'false'
@@ -98,7 +98,7 @@
     const { kind, value } = chip.dataset, record = records.get(value)
     const thread = composer()?.dataset.thread ?? ''
     const answer = await post('/composer/chip', { kind, value: record?.value ?? value, label: chip.textContent, thread }).catch(() => null)
-    if (!answer?.ok) return say('Noe does not answer. Try again in a moment.', true)
+    if (!answer?.ok) return say('Ichor does not answer. Try again in a moment.', true)
     byId('chip-card')?.remove()
     const page = new DOMParser().parseFromString(await answer.text(), 'text/html')
     const card = page.body.firstElementChild
@@ -109,9 +109,9 @@
 
   // --- Copy and paste ---
 
-  const OWN = 'application/x-noe'
-  const plain = text => text.replace(new RegExp(noe.CHIP, 'g'), '$1')
-  noe.copyWords = (into, text) => {
+  const OWN = 'application/x-ichor'
+  const plain = text => text.replace(new RegExp(ichor.CHIP, 'g'), '$1')
+  ichor.copyWords = (into, text) => {
     into.setData('text/plain', plain(text))
     into.setData(OWN, JSON.stringify({ text, chips: recordsOf(text) }))
   }
@@ -128,14 +128,14 @@
     lines.append(part)
     document.body.append(lines)
     const words = lines.innerText.trim()
-    for (const c of chips) c.replaceChildren(noe.chipLink(c))
+    for (const c of chips) c.replaceChildren(ichor.chipLink(c))
     const text = lines.innerText.trim()
     lines.remove()
     e.preventDefault()
     e.clipboardData.setData('text/plain', words)
     e.clipboardData.setData(OWN, JSON.stringify({ text, chips: recordsOf(text), files: files.map(f => ({ id: f.dataset.file, name: f.title })) }))
   })
-  noe.chipLink = chip => `[${chip.textContent.replaceAll('[', '(').replaceAll(']', ')')}](noe:${chip.dataset.kind}/${coded(chip.dataset.value)})`
+  ichor.chipLink = chip => `[${chip.textContent.replaceAll('[', '(').replaceAll(']', ')')}](ichor:${chip.dataset.kind}/${coded(chip.dataset.value)})`
 
   async function paste(e) {
     const area = e.target.closest?.('#composer [name=text]')
@@ -162,7 +162,7 @@
     e.preventDefault()
     const [from, to] = [area.selectionStart, area.selectionEnd]
     const title = await post('/composer/title', { id: m[2] }).then(a => a.ok ? a.json() : '').catch(() => '')
-    if (title) put(area, from, to, noe.chipText({ kind: 'thread', label: title, value: m[2] }))
+    if (title) put(area, from, to, ichor.chipText({ kind: 'thread', label: title, value: m[2] }))
     else area.setRangeText(link, from, to, 'end')
   }
   // `files.js` looks first: it turns files and long texts into files of the message.
@@ -263,19 +263,19 @@
       if (run) {
         put0(this.area, from, to, '')
         const [name, rest] = run.split(':')
-        return noe.slash[name]?.(this.form, rest)
+        return ichor.slash[name]?.(this.form, rest)
       }
       if (option.dataset.expand) {
-        const whole = await noe.skillText(option.dataset.expand)
+        const whole = await ichor.skillText(option.dataset.expand)
         if (whole != null) put0(this.area, from, to, whole)
         return
       }
       if (contents) {
-        const whole = await noe.fileText(value)
-        if (whole != null) put0(this.area, from, to, noe.chipText({ kind: 'contents', label, value: `${value}\n\n${whole}` }) + ' ')
+        const whole = await ichor.fileText(value)
+        if (whole != null) put0(this.area, from, to, ichor.chipText({ kind: 'contents', label, value: `${value}\n\n${whole}` }) + ' ')
         return
       }
-      put0(this.area, from, to, text ?? noe.chipText({ kind, label, value }) + ' ')
+      put0(this.area, from, to, text ?? ichor.chipText({ kind, label, value }) + ' ')
     }
     key(e) {
       if (!this.open) return false
@@ -304,15 +304,15 @@
     if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true }))
   }
 
-  noe.slash = {
+  ichor.slash = {
     async fork(form) { apply(await post(`/t/${form.dataset.thread}/fork`, { done: '1' }).catch(() => null)) },
-    'usage-limits'() { noe.visit('/settings/usage') },
+    'usage-limits'() { ichor.visit('/settings/usage') },
   }
 
   // --- Notices ---
 
   // Everything that a person should know before they write is one stack, with the same form.
-  noe.note = ({ id, text, tone = '', actions = [], dismiss = true }) => {
+  ichor.note = ({ id, text, tone = '', actions = [], dismiss = true }) => {
     const box = composer()?.querySelector('#composer-notes')
     if (!box) return
     const row = document.createElement('div'), words = document.createElement('span')
@@ -346,13 +346,13 @@
     else box.append(row)
     return row
   }
-  noe.unnote = id => composer()?.querySelector(`#composer-notes [data-note="${CSS.escape(id)}"]`)?.remove()
+  ichor.unnote = id => composer()?.querySelector(`#composer-notes [data-note="${CSS.escape(id)}"]`)?.remove()
 
   // --- Sending ---
 
   // Does what Datastar does with an answer of the brain: HTML goes to the place that it names.
   async function apply(answer) {
-    if (!answer?.ok) { say(answer ? 'Noe did not take this. Reload the page and try again.' : 'Noe does not answer. Try again in a moment.', true); return '' }
+    if (!answer?.ok) { say(answer ? 'Ichor did not take this. Reload the page and try again.' : 'Ichor does not answer. Try again in a moment.', true); return '' }
     const html = answer.status === 204 ? '' : await answer.text(), to = answer.headers.get('datastar-selector')
     const parts = [...new DOMParser().parseFromString(html, 'text/html').body.children]
     for (const part of parts) {
@@ -361,7 +361,7 @@
     }
     return html
   }
-  noe.apply = apply
+  ichor.apply = apply
 
   const way = (form, value) => { if (form.elements.way) form.elements.way.value = value }
   // The page of a new thread can hold several drafts. The address names the ones that wait in the menu.
@@ -390,24 +390,24 @@
   async function send(form, button, queue = false) {
     const area = field(form), text = area.value
     if (form.busy || length(form)) return
-    if (noe.away && !queue) return
+    if (ichor.away && !queue) return
     form.elements.chips.value = JSON.stringify(recordsOf(text))
     const body = new URLSearchParams(new FormData(form, button?.form === form ? button : undefined))
-    if (form.reply) body.set('text', noe.chipText(form.reply) + '\n\n' + text)
+    if (form.reply) body.set('text', ichor.chipText(form.reply) + '\n\n' + text)
     const box = form.querySelector('#images'), files = [...box.children]
     const aside = !!form.elements.aside.value, fresh = !!form.elements.fresh.value
     // randomUUID requires HTTPS, but a private LAN installation can also serve plain HTTP.
     body.set('once', crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join(''))
     function keepHere(taken) {
-      if (files.length || !text.trim() || !noe.letters?.take(form, body)) return false
+      if (files.length || !text.trim() || !ichor.letters?.take(form, body)) return false
       form.taken = taken
       form.dispatchEvent(new Event('sent'))
-      noe.unnote('failed')
-      dispatchEvent(new CustomEvent('noe-sent', { detail: { form, aside, fresh, text } }))
+      ichor.unnote('failed')
+      dispatchEvent(new CustomEvent('ichor-sent', { detail: { form, aside, fresh, text } }))
       return true
     }
     if (queue) {
-      if (!keepHere(false)) noe.note({ id: 'failed', tone: 'bad', text: files.length ? 'Wait for a connection to send files.' : 'Could not save the message here. Your draft is still in the field.' })
+      if (!keepHere(false)) ichor.note({ id: 'failed', tone: 'bad', text: files.length ? 'Wait for a connection to send files.' : 'Could not save the message here. Your draft is still in the field.' })
       return
     }
     const row = form.dataset.thread ? sending(form, text) : null
@@ -425,8 +425,8 @@
     const html = answer?.ok ? await answer.clone().text().catch(() => '') : ''
     if (isAccepted(html)) {
       form.taken = !!row
-      noe.unnote('failed')
-      dispatchEvent(new CustomEvent('noe-sent', { detail: { form, aside, fresh, text } }))
+      ichor.unnote('failed')
+      dispatchEvent(new CustomEvent('ichor-sent', { detail: { form, aside, fresh, text } }))
       // The live connection brings the stored message. It takes this one away, or makes the stored one out of it.
       if (row) setTimeout(() => { if (row.classList.contains('sending-now')) row.remove() }, 4000)
       await apply(answer)
@@ -435,7 +435,7 @@
     row?.remove()
     if ((!answer || [502, 503, 504].includes(answer.status)) && keepHere(!!row)) return
     if (row) back(form, area, text, files, answer)
-    else if (!answer) noe.note({ id: 'failed', tone: 'bad', text: 'This message was not sent, because Noe does not answer. It is still here.' })
+    else if (!answer) ichor.note({ id: 'failed', tone: 'bad', text: 'This message was not sent, because Ichor does not answer. It is still here.' })
     if (answer) await apply(answer)
   }
   // The message comes back into the field, unless somebody writes the next one already.
@@ -445,18 +445,18 @@
       area.setRangeText(text, 0, 0)
       if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true }))
       form.querySelector('#images').append(...files)
-      if (!answer) noe.note({ id: 'failed', tone: 'bad', text: 'This message was not sent, because Noe does not answer. It is in the field again.' })
+      if (!answer) ichor.note({ id: 'failed', tone: 'bad', text: 'This message was not sent, because Ichor does not answer. It is in the field again.' })
       return
     }
-    noe.note({ id: 'failed', tone: 'bad', text: 'Your last message was not sent. What you write now stays here.', actions: [{ control: 'note.copy', text: 'Copy message', run: async e => {
+    ichor.note({ id: 'failed', tone: 'bad', text: 'Your last message was not sent. What you write now stays here.', actions: [{ control: 'note.copy', text: 'Copy message', run: async e => {
       await navigator.clipboard.writeText(text)
       e.target.textContent = 'Copied'
     } }] })
   }
   function length(form) {
     const over = field(form).value.length - MOST
-    if (over > 0) noe.note({ id: 'length', tone: 'bad', text: `This message is ${over.toLocaleString('en')} characters too long. It may have 120,000.`, dismiss: false })
-    else noe.unnote('length')
+    if (over > 0) ichor.note({ id: 'length', tone: 'bad', text: `This message is ${over.toLocaleString('en')} characters too long. It may have 120,000.`, dismiss: false })
+    else ichor.unnote('length')
     form.over = over > 0
     ready(form)
     return over > 0
@@ -466,8 +466,8 @@
   function ready(form) {
     const button = form?.querySelector('[data-c="composer.send"]')
     if (!button) return
-    button.disabled = form.over || !!noe.away
-    button.title = noe.away ? 'Not connected' : ''
+    button.disabled = form.over || !!ichor.away
+    button.title = ichor.away ? 'Not connected' : ''
   }
 
   // --- The keys ---
@@ -475,10 +475,10 @@
   // Settings, Composer: Enter sends, or only while there is one line, or never.
   const entersSend = form => document.documentElement.dataset.sendModifier !== 'yes' && form.dataset.enter !== 'mod' && !(form.dataset.enter === 'lines' && field(form).value.includes('\n'))
   const fine = matchMedia('(pointer: fine)')
-  // With selected text these keys format it. This is asked before the shortcuts of Noe, which use some of them too.
+  // With selected text these keys format it. This is asked before the shortcuts of Ichor, which use some of them too.
   addEventListener('keydown', e => {
     const area = e.target
-    if (area.localName !== 'noe-editor' || e.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || area.selectionStart === area.selectionEnd) return
+    if (area.localName !== 'ichor-editor' || e.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || area.selectionStart === area.selectionEnd) return
     const key = e.key.toLowerCase(), marks = e.shiftKey ? { x: '~~' }[key] : { b: '**', i: '*', e: '`' }[key]
     if (!marks) return
     e.preventDefault()
@@ -486,7 +486,7 @@
     area.wrap(marks)
   }, true)
   function keys(e, form, menu) {
-    const area = e.currentTarget, rich = area.localName === 'noe-editor'
+    const area = e.currentTarget, rich = area.localName === 'ichor-editor'
     if (e.isComposing || e.keyCode === 229 || area.isWriting) return
     if (menu.key(e)) { e.preventDefault(); e.stopPropagation(); return }
     const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase()
@@ -519,8 +519,8 @@
     if (!form) return
     let area = form.querySelector('textarea[name=text]')
     const name = drafts(form), own = area.value
-    if (localStorage.getItem('noe.rich') !== 'off') {
-      const rich = document.createElement('noe-editor')
+    if (localStorage.getItem('ichor.rich') !== 'off') {
+      const rich = document.createElement('ichor-editor')
       for (const a of area.attributes) if (!['rows', 'placeholder', 'required'].includes(a.name)) rich.setAttribute(a.name, a.value)
       rich.placeholder = area.placeholder
       if (!fine.matches) rich.removeAttribute('autofocus')
@@ -577,7 +577,7 @@
       const chips = recordsOf(area.value)
       const before = kept(name + ':more', {}), files = [...form.querySelectorAll('#images .fchip, #images .chip')].map(c => c.file?.name).filter(Boolean)
       keep(name + ':more', area.value || files.length || !form.dataset.thread ? { ...before, chips, fields, files, at: Date.now(), updatedAt: Date.now(), copied: false } : null)
-      dispatchEvent(new CustomEvent('noe-draft', { detail: { form, name, text: area.value, chips } }))
+      dispatchEvent(new CustomEvent('ichor-draft', { detail: { form, name, text: area.value, chips } }))
     }
     const onStorage = e => {
       if (!form.isConnected) return
@@ -619,15 +619,15 @@
     missing(area)
   }
   // Chips whose long value this browser does not have: the brain knows the ones that were sent, and the others are gone.
-  noe.lost = new Set()
+  ichor.lost = new Set()
   async function missing(area) {
-    const ids = [...new Set(everyChip(area.value).map(m => decodeURIComponent(m[3])).filter(id => /^ch_/.test(id) && !records.has(id) && !noe.lost.has(id)))]
+    const ids = [...new Set(everyChip(area.value).map(m => decodeURIComponent(m[3])).filter(id => /^ch_/.test(id) && !records.has(id) && !ichor.lost.has(id)))]
     if (!ids.length) return
     const gone = await post('/composer/lost', { ids: ids.join(' ') }).then(a => a.json()).catch(() => [])
-    for (const id of gone) noe.lost.add(id)
+    for (const id of gone) ichor.lost.add(id)
     if (gone.length) area.repaint?.()
   }
-  noe.composer = { form: composer, field, records, recordsOf, takeRecords, say, kept, keep, post, ready, entersSend, put, plain, fine, queue: form => send(form, null, true) }
+  ichor.composer = { form: composer, field, records, recordsOf, takeRecords, say, kept, keep, post, ready, entersSend, put, plain, fine, queue: form => send(form, null, true) }
   start(byId('main'), [])
-  noe.features.main.push(start)
+  ichor.features.main.push(start)
 }

@@ -8,7 +8,7 @@
     for (const row of list.querySelectorAll('.key-row')) row.hidden = !words.every(w => row.dataset.find.includes(w))
     for (const group of list.querySelectorAll('.key-group')) group.hidden = !group.querySelector('.key-row:not([hidden])')
   }
-  noe.onMain((root, later) => {
+  ichor.onMain((root, later) => {
     if (!root.querySelector('#keys-list')) return
     // The list is drawn again when a shortcut changes, also on another device.
     const changes = new MutationObserver(filter)
@@ -26,7 +26,7 @@
     e.preventDefault()
     e.stopImmediatePropagation()
     if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey) { field.value = ''; last = { at: 0, keys: '' }; return clash(field) }
-    const keys = noe.keys.written(e)
+    const keys = ichor.keys.written(e)
     if (!keys || e.repeat) return
     const plain = k => !/(^|\+)(mod|ctrl|alt|meta)\+/.test(k) && k.length === 1
     // Two plain keys one after the other belong together, such as "g h".

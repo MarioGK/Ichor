@@ -52,10 +52,10 @@ pub fn World.message_menu(w: World, q: Req) -> Option<http.SafeHtml> {
     let preview = short(one_line(item.text), 80)
     let title = if preview.is_empty() { "Message" } else { preview }
     let list: Vec<kit.Choice> = [
-        kit.Choice { control: "msg.copy", label: "Copy text", sign: "copy", act: .Here("noe.copyText(${kit.js(item.text)})") }
-        kit.Choice { control: "msg.share", label: "Share quote", sign: "out", act: .Here("noePhone.share({title:'Message from Noe',text:${kit.js(short(item.text, 500))},url:location.origin+'/t/$thread#i-$item_id'})") }
-        kit.Choice { control: "msg.speak", label: "Read aloud", sign: "pulse", act: .Here("noePhone.speak(${kit.js(item.text)})") }
-        kit.Choice { control: "msg.cite", label: "Cite in reply", sign: "chat", act: .Here("noePhone.cite(${kit.js(short(item.text, 240))})") }
+        kit.Choice { control: "msg.copy", label: "Copy text", sign: "copy", act: .Here("ichor.copyText(${kit.js(item.text)})") }
+        kit.Choice { control: "msg.share", label: "Share quote", sign: "out", act: .Here("ichorPhone.share({title:'Message from Ichor',text:${kit.js(short(item.text, 500))},url:location.origin+'/t/$thread#i-$item_id'})") }
+        kit.Choice { control: "msg.speak", label: "Read aloud", sign: "pulse", act: .Here("ichorPhone.speak(${kit.js(item.text)})") }
+        kit.Choice { control: "msg.cite", label: "Cite in reply", sign: "chat", act: .Here("ichorPhone.cite(${kit.js(short(item.text, 240))})") }
     ]
     .Some(kit.choices(title, "", list, []))
 }
@@ -72,9 +72,9 @@ pub fn World.file_menu(w: World, q: Req) -> Option<http.SafeHtml> {
     let list: Vec<kit.Choice> = [
         kit.Choice { control: "fmenu.open", label: "Open file", sign: "eye", act: .Go(s.page("view", path)) }
         kit.Choice { control: "fmenu.download", label: "Download", sign: "down", act: .Go(raw.clone()) }
-        kit.Choice { control: "fmenu.copy", label: "Copy file", sign: "copy", act: .Here("noePhone.copyFile(${kit.js(raw)},${kit.js(path)})") }
-        kit.Choice { control: "fmenu.share", label: "Share file", sign: "out", act: .Here("noePhone.share({title:${kit.js(path)},fileUrl:${kit.js(raw)},fileName:${kit.js(path)},url:location.href})") }
-        kit.Choice { control: "fmenu.editor", label: w.editor_label(q.user), sign: "code", act: .Here("noePhone.openExternal(${kit.js(editor_link)})") }
+        kit.Choice { control: "fmenu.copy", label: "Copy file", sign: "copy", act: .Here("ichorPhone.copyFile(${kit.js(raw)},${kit.js(path)})") }
+        kit.Choice { control: "fmenu.share", label: "Share file", sign: "out", act: .Here("ichorPhone.share({title:${kit.js(path)},fileUrl:${kit.js(raw)},fileName:${kit.js(path)},url:location.href})") }
+        kit.Choice { control: "fmenu.editor", label: w.editor_label(q.user), sign: "code", act: .Here("ichorPhone.openExternal(${kit.js(editor_link)})") }
     ]
     .Some(kit.choices(short(path, 60), "", list, []))
 }

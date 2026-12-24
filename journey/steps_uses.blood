@@ -14,7 +14,7 @@ pub fn uses_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     use_far(mut b, w)?
 }
 
-/// A thread as the database can still have it, of a provider that Noe does not work with any more.
+/// A thread as the database can still have it, of a provider that Ichor does not work with any more.
 priv fn use_before(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A thread whose provider is gone can be read, and goes on with the default model")?
     b.open("about:blank")?
@@ -27,12 +27,12 @@ priv fn use_before(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     w.start_brain()?
     b.open("${w.origin}/t/$id")?
     b.see("The harbor master is called Ines.", "#turns")?
-    b.see("Noe does not work with Pi any more. The next message goes on with the model of the workspace.", "#head")?
+    b.see("Ichor does not work with Pi any more. The next message goes on with the model of the workspace.", "#head")?
     b.look("provider-gone")?
     b.fill("composer.text", "Use no tools. What is the harbor master called? Reply with only the name.")?
     b.click_for("composer.send", .Sends("/say"))?
     turn_says(mut b, "the answer from the old conversation", "Ines", 90)?
-    b.gone("Noe does not work with Pi any more", "#head")?
+    b.gone("Ichor does not work with Pi any more", "#head")?
 }
 
 priv fn use_fallback(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {

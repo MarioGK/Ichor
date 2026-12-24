@@ -4,7 +4,7 @@ namespace brain
 priv fn tool_counter_name(i: wire.Item) -> str {
     if i.kind == .Command { return "command" }
     if i.kind == .Edit { return "edit" }
-    let name = i.tool.replace("mcp__noe__", "")
+    let name = i.tool.replace("mcp__ichor__", "")
     if name == "tool_call" { name = (try std.json.Cursor.new(i.input).str_or("name", "tool_call")).ok() ?? "tool_call" }
     if name.is_empty() || name.len() > 64 || name.contains("__") { return "other" }
     for c in name.chars() {

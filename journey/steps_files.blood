@@ -1,4 +1,4 @@
-/// Files: attached to messages, previews that cannot run anything in Noe, and the files of a thread and of a bot.
+/// Files: attached to messages, previews that cannot run anything in Ichor, and the files of a thread and of a bot.
 namespace journey
 
 priv const BOATS: u64 = 50_000
@@ -273,7 +273,7 @@ priv fn preview_safely(mut b: Browser, thread: str) needs { Drive } fails { Faul
     b.step("A page with a script stays in its frame")?
     open_path(mut b, thread, "view", "page.html")?
     b.wait_for("the frame has a height of its own", "document.querySelector('.frame iframe')?.style.height")?
-    b.wait_for("nothing reached Noe", "window.escaped === undefined && document.title !== 'escaped' && document.querySelector('.frame iframe').getAttribute('sandbox') === 'allow-scripts'")?
+    b.wait_for("nothing reached Ichor", "window.escaped === undefined && document.title !== 'escaped' && document.querySelector('.frame iframe').getAttribute('sandbox') === 'allow-scripts'")?
     ask_page(mut b, "the page has the rules of the frame", """
         const answer = await fetch(document.querySelector('.frame iframe').src), rules = answer.headers.get('content-security-policy')
         await answer.text()
@@ -422,8 +422,8 @@ priv fn files_of_bot(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.click_for("shelf.undo", .Page("/files/files/pier.md"))?
     b.see("Pier", ".drawn")?
     b.open("$home/history")?
-    b.see("Add files/pier.md in Noe")?
-    b.see("Bring back files/pier.md in Noe")?
+    b.see("Add files/pier.md in Ichor")?
+    b.see("Bring back files/pier.md in Ichor")?
     b.open("$home/files/files")?
     b.see("pier.md", "files.file")?
     b.attach("shelf.upload", sample_paths(w, ["harbour.png"]))?

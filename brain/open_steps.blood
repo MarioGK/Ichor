@@ -31,7 +31,7 @@ pub fn World.draw_open_steps(w: World, mut h: http.HtmlBuf, turn: Turn) {
 pub fn World.continue_steps(mut w: World, t: Thread) -> Reply needs { Change } {
     let .Some(turn) = w.last_turn(t.id) else { return .Missing }
     if !t.turn.is_empty() || w.open_steps(turn).0 == 0 { return .Say("No steps are open.") }
-    w.start_turn(t.id, .Noe, "", "Go on with the steps that are still open, and keep the list up to date. When one of them is not needed any more, say why.", [])
+    w.start_turn(t.id, .Ichor, "", "Go on with the steps that are still open, and keep the list up to date. When one of them is not needed any more, say why.", [])
     .Done
 }
 

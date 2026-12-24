@@ -30,7 +30,7 @@ pub struct WordIndex {
 }
 
 pub struct SearchIndex {
-    /// What people, bots, models and Noe wrote.
+    /// What people, bots, models and Ichor wrote.
     pub said: WordIndex,
     /// Thoughts and tool calls.
     pub work: WordIndex,
@@ -286,7 +286,7 @@ pub struct Search {
     pub session: str = "",
     pub bot: str = "",
     pub project: str = "",
-    /// person, model, bot or noe.
+    /// person, model, bot or ichor.
     pub author: str = "",
     /// open, settled, working, asks or failed.
     pub state: str = "",
@@ -312,7 +312,7 @@ pub fn fits_state(t: Thread, state: str) -> bool {
 }
 
 priv fn fits_author(a: Author, word: str) -> bool {
-    match word { "person" => a == .Person, "model" => a == .Model, "bot" => a == .Bot, "noe" => a == .Noe, _ => true }
+    match word { "person" => a == .Person, "model" => a == .Model, "bot" => a == .Bot, "ichor" => a == .Ichor, _ => true }
 }
 
 priv fn newer_first(a: u64, b: u64) -> std.Ordering { if a > b { .Less } else if a < b { .Greater } else { .Equal } }
@@ -503,7 +503,7 @@ priv fn World.hit_text(w: World, x: SearchHit) -> str {
 priv fn World.author_of(w: World, i: Item) -> str {
     match i.author {
         .Model => if w.threads.find(i.thread) is .Some(t) && !t.bot.is_empty() { w.voice_of(t) } else { "Model" }
-        .Noe => "Noe"
+        .Ichor => "Ichor"
         _ => w.name_from(i.from)
     }
 }
@@ -551,7 +551,7 @@ pub fn World.search_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     for p in w.projects.rows.values() { if p.workspace == q.workspace && !p.archived { projects.push((p.id.clone(), p.name.clone())) } }
     select(mut h, "search.bot", "bot", "God", bots, s.bot)
     select(mut h, "search.project", "project", "Project", projects, s.project)
-    select(mut h, "search.author", "author", "Who wrote it", [("", "Everybody"), ("person", "People"), ("model", "Models"), ("bot", "Gods to Leaders"), ("noe", "Noe")], s.author)
+    select(mut h, "search.author", "author", "Who wrote it", [("", "Everybody"), ("person", "People"), ("model", "Models"), ("bot", "Gods to Leaders"), ("ichor", "Ichor")], s.author)
     select(mut h, "search.state", "state", "State of the thread", [("", "Any state"), ("open", "Open"), ("settled", "Settled"), ("working", "Working"), ("asks", "Needs you"), ("failed", "Failed")], s.state)
     select(mut h, "search.time", "time", "Time", [("", "Any time"), ("1", "Last day"), ("7", "Last 7 days"), ("30", "Last 30 days"), ("365", "Last year")], q.asked("time"))
     select(mut h, "search.sort", "sort", "Order", [("", "Newest first"), ("best", "Best first")], q.asked("sort"))

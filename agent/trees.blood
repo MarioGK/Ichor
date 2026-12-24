@@ -223,7 +223,7 @@ pub fn prepare_tree(setup: Setup, place: wire.Place, plan: wire.TreePlan) -> str
 
 // --- A safe copy ---
 
-pub fn kept_ref(thread: str) -> str { "refs/noe/kept/$thread" }
+pub fn kept_ref(thread: str) -> str { "refs/ichor/kept/$thread" }
 
 /// Puts back what `keep_rest` saved when the worktree was removed. What does not fit any more stays saved.
 priv fn bring_kept(setup: Setup, home: str, repo: str, path: str, wish: TreeWish) needs { std.sys.Process, std.sys.Fs } {

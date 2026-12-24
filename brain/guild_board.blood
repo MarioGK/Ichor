@@ -57,12 +57,12 @@ pub fn World.board_beside(w: World, mut h: http.HtmlBuf, q: Req, bot: str) needs
     kit.open(mut h, "aside", [("class", "g-beside"), ("id", "guild-beside"), ("aria-label", "Quest board")])
     kit.div(mut h, "line")
     kit.open(mut h, "div", [("class", "g-two grow"), ("role", "tablist"), ("aria-label", "Beside the chat")])
-    for x in [("quests", "Quest board"), ("tavern", "Tavern")] { kit.elem(mut h, "button", [("type", "button"), ("role", "tab"), ("data-c", "board.tab-${x.0}"), ("data-tab", x.0.clone()), ("aria-selected", if x.0 == "quests" { "true" } else { "false" }), ("data-on:click", "noe.boardTab('${x.0}')")], x.1) }
+    for x in [("quests", "Quest board"), ("tavern", "Tavern")] { kit.elem(mut h, "button", [("type", "button"), ("role", "tab"), ("data-c", "board.tab-${x.0}"), ("data-tab", x.0.clone()), ("aria-selected", if x.0 == "quests" { "true" } else { "false" }), ("data-on:click", "ichor.boardTab('${x.0}')")], x.1) }
     kit.end(mut h)
     kit.open(mut h, "a", [("class", "btn ghost icon"), ("href", "/m/board"), ("data-c", "board.page"), ("title", "On its own page"), ("aria-label", "On its own page")])
     kit.icon(mut h, "out")
     kit.close(mut h, "a")
-    kit.button(mut h, "board.close", "Close the board", "x", .Icon, .Here("noe.board(false)"))
+    kit.button(mut h, "board.close", "Close the board", "x", .Icon, .Here("ichor.board(false)"))
     kit.end(mut h)
     kit.open(mut h, "div", [("class", "g-pane"), ("data-pane", "quests")])
     h.safe(w.draw_board_of(bot))
@@ -77,7 +77,7 @@ pub fn World.board_beside(w: World, mut h: http.HtmlBuf, q: Req, bot: str) needs
 /// In the head of the chat. The number is what waits for the owner.
 pub fn World.board_button(w: World, mut h: http.HtmlBuf, bot: str) {
     let n = w.god_needs(bot)
-    kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost g-open-board"), ("data-c", "board.open"), ("aria-controls", "guild-beside"), ("title", "Quest board"), ("data-on:click", "noe.board()")])
+    kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost g-open-board"), ("data-c", "board.open"), ("aria-controls", "guild-beside"), ("title", "Quest board"), ("data-on:click", "ichor.board()")])
     kit.icon(mut h, "map")
     kit.elem(mut h, "span", [], "Board")
     if n > 0 { kit.badge(mut h, .Ask, "$n") }

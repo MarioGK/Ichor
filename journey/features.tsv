@@ -1,60 +1,60 @@
 # id	state	name	what exactly happens
-noe.quest.open	proven	Open Quest	The God posts a Quest for all free Leaders, with the owner's words and a visible posting event.
-noe.quest.title	open	Public Quest title	A short result names the Quest in the room and workspace. Paths and overlong titles are refused, and the Leader keeps the complete brief.
-noe.quest.take	proven	Claim a Quest	Free Leaders consider open work by skills and history. Only one takes each Quest.
-noe.quest.assign	proven	Assign a Quest	The God assigns a named Leader or supplies one within seconds when nobody is free.
-noe.quest.join	proven	Share a Quest	Two Leaders plan separate parts of one Quest, checked together before a single delivery.
-noe.models.chat	open	Change model instructions in chat	The god calls model_rules for an owner, reports the previous and new instructions in chat and persists the change in this workspace.
-noe.models.handover	open	Continue a task at a provider limit	A real task hits a workspace budget, continues on another provider in the same thread and recalls what it said before the handover.
-noe.models.workspace	proven	Choose the workspace God’s model	The searchable keyboard picker and Which model for what survive reopening workspace settings. Ordinary threads have no model, effort or comparison choices.
-noe.god.level	proven	Change how hard the God thinks	Chat and workspace settings share one model and level. Keyboard selection keeps an unsent draft.
-noe.god.handover	open	Change the God during a reply	The current turn finishes on its original provider. The next answer in the same chat uses the selected provider and recalls earlier messages.
-noe.god.pause	open	Pause and resume the God	A note sent while paused waits for the chosen level and is answered after resuming from workspace settings.
-noe.god.identity	proven	Set the God’s identity	The workspace name and picture appear in chat. Purpose and owner instructions survive reopening the workspace.
-noe.quest.chat	proven	Separate wishes	A God posts a Quest for each independent wish in ordinary chat and keeps the original message.
-noe.quest.review	proven	Review the delivery	The God returns a Leader’s incomplete report and accepts a corrected delivery only after a new combined check.
-noe.quest.leader	proven	Lasting Leader	The Leader delivers the Judge’s verified result to the God and gains a level after delivery.
-noe.quest.questions	proven	Conversation	Questions and small talk create no quest.
-noe.quest.plan	proven	Plan approval	Large or ambiguous changes wait for the workspace owner's go after showing a plan. Ordinary tasks start immediately.
-noe.quest.parallel	proven	Independent tasks	Six Party members run simultaneously with separate threads and folders when capacity allows.
-noe.quest.distribute	proven	Server placement	Independent tasks use available capacity on multiple servers.
-noe.quest.dependencies	proven	Task dependencies	The plan has acceptance tests and dependent work waits for verified predecessors.
-noe.quest.concurrent	proven	Concurrent Quests	Three different Leaders have active Parties at once and the God continues the conversation.
-noe.quest.models	proven	Model selection	The Leader chooses an available task model, shown on the card and in Party details without a task model picker.
-noe.quest.model-rules	open	Models by role	The owner writes “Helium for tests, Haiku for everything else”. A Leader sends the Tester to Helium and the other Party members to Haiku, and the card names both.
-noe.quest.quota	open	Provider limit	A task switches to another enabled provider when it reaches quota.
-noe.quest.check	proven	Independent check	A separate Judge checks each Party member's evidence and records findings.
-noe.quest.retry	proven	Failed check	A failed check returns findings to the Party and requires new evidence before retrying.
-noe.quest.whole	proven	Combined test	The combined result is tested on the latest main against the owner's original words.
-noe.quest.rules	proven	Repository settings	Bryta, TerraScale and ts-orchestrator push automatically. Workspace and new repositories ask. The owner can change each rule.
-noe.quest.push	proven	Push to main	Only the verified revision is pushed after any required owner consent and main is checked afterwards.
-noe.quest.deploy	proven	Verify rollout	Self-deploying projects wait for the running version to match the delivered commit.
-noe.quest.refuse	proven	Refuse false completion	A real Leader claiming completion without evidence is refused and the Quest remains open.
-noe.quest.manual	proven	No manual completion	A person's answer leaves work unverified until an independent check passes.
-noe.quest.done	proven	Verified completion	Noe closes a Quest only after all tasks, combined checks and applicable delivery have passed.
-noe.quest.steer	proven	Control in chat	The owner can change, pause, resume and stop an active Quest by writing to the God.
-noe.quest.card	proven	Live progress	One card per Quest shows the goal, progress, active Party and final result with proof.
-noe.quest.details	proven	Inspect work	Open the task checks, changes and read-only Party threads from a card at desktop and phone widths.
-noe.quest.bots	proven	Workspace conversations	Gods exchange questions and work across workspaces with an expandable line in both chats and requester attribution.
-noe.quest.loop	proven	Bound conversations	Gods stop and report after a few exchanges without a result.
-noe.quest.room	proven	Room request	A room request keeps its author and appears in both chats without giving guests approval rights.
-noe.room.link	open	Join by link	A single-use invitation signs a second person into a real room without replacing the owner.
-noe.room.email	open	Join by email	An invitation grants access only to the addressed verified account. The recipient can chat without workspace access.
-noe.room.oauth	open	First email sign-in	A new participant signs in through TerraScale with the invited email and joins the room.
-noe.room.attachments	proven	Shared composer	An invited person attaches an image and a file, the other browser sees the files and the sender can open both in the room.
-noe.room.media	proven	Sound and film	A room participant can send audio and video and play both inline.
-noe.room.running	proven	Running Quest	The workspace owner approves the plan and the invited person sees a worker running on the live Quest card.
-noe.room.alignment	proven	Message sides	The owner sees the guest and their picture on the left and the owner’s reply on the right. The other browser reverses the sides.
-noe.room.public	proven	Public Quest updates	The complete guest page and live stream show the Party’s progress without private paths, thread identifiers or server names.
-noe.room.identity	open	Room identity	Each participant has a distinct name and can set a picture that appears beside their messages in both browsers.
-noe.room.access	open	Room boundaries	A room invitation grants no access to other conversations, live topics, files, settings or invitation management.
-noe.room.presence	open	Live presence	Both participants see who is present, see typing without draft contents and see it clear after sending.
-noe.room.mentions	proven	Mention a person	An @name message reaches the other person with a targeted notification in each direction.
-noe.room.remove	proven	Remove a person	Removal cuts off live updates and denies further reading and writing in that room.
-noe.room.gods	proven	Gods from different workspaces	An owner brings Gods from two workspaces into one room and both people see the addressed God working.
-noe.room.quest	proven	A guest requests work	A wish addressed to a God becomes a Quest credited to its author in the room and the correct workspace chat.
-noe.room.owner	proven	Owner control	A guest cannot open the workspace behind the God, approve a plan or push. The plan still awaits its owner.
-noe.quest.notify	proven	Quiet progress	Only completed quests, questions and failures notify the owner.
+ichor.quest.open	proven	Open Quest	The God posts a Quest for all free Leaders, with the owner's words and a visible posting event.
+ichor.quest.title	open	Public Quest title	A short result names the Quest in the room and workspace. Paths and overlong titles are refused, and the Leader keeps the complete brief.
+ichor.quest.take	proven	Claim a Quest	Free Leaders consider open work by skills and history. Only one takes each Quest.
+ichor.quest.assign	proven	Assign a Quest	The God assigns a named Leader or supplies one within seconds when nobody is free.
+ichor.quest.join	proven	Share a Quest	Two Leaders plan separate parts of one Quest, checked together before a single delivery.
+ichor.models.chat	open	Change model instructions in chat	The god calls model_rules for an owner, reports the previous and new instructions in chat and persists the change in this workspace.
+ichor.models.handover	open	Continue a task at a provider limit	A real task hits a workspace budget, continues on another provider in the same thread and recalls what it said before the handover.
+ichor.models.workspace	proven	Choose the workspace God’s model	The searchable keyboard picker and Which model for what survive reopening workspace settings. Ordinary threads have no model, effort or comparison choices.
+ichor.god.level	proven	Change how hard the God thinks	Chat and workspace settings share one model and level. Keyboard selection keeps an unsent draft.
+ichor.god.handover	open	Change the God during a reply	The current turn finishes on its original provider. The next answer in the same chat uses the selected provider and recalls earlier messages.
+ichor.god.pause	open	Pause and resume the God	A note sent while paused waits for the chosen level and is answered after resuming from workspace settings.
+ichor.god.identity	proven	Set the God’s identity	The workspace name and picture appear in chat. Purpose and owner instructions survive reopening the workspace.
+ichor.quest.chat	proven	Separate wishes	A God posts a Quest for each independent wish in ordinary chat and keeps the original message.
+ichor.quest.review	proven	Review the delivery	The God returns a Leader’s incomplete report and accepts a corrected delivery only after a new combined check.
+ichor.quest.leader	proven	Lasting Leader	The Leader delivers the Judge’s verified result to the God and gains a level after delivery.
+ichor.quest.questions	proven	Conversation	Questions and small talk create no quest.
+ichor.quest.plan	proven	Plan approval	Large or ambiguous changes wait for the workspace owner's go after showing a plan. Ordinary tasks start immediately.
+ichor.quest.parallel	proven	Independent tasks	Six Party members run simultaneously with separate threads and folders when capacity allows.
+ichor.quest.distribute	proven	Server placement	Independent tasks use available capacity on multiple servers.
+ichor.quest.dependencies	proven	Task dependencies	The plan has acceptance tests and dependent work waits for verified predecessors.
+ichor.quest.concurrent	proven	Concurrent Quests	Three different Leaders have active Parties at once and the God continues the conversation.
+ichor.quest.models	proven	Model selection	The Leader chooses an available task model, shown on the card and in Party details without a task model picker.
+ichor.quest.model-rules	open	Models by role	The owner writes “Helium for tests, Haiku for everything else”. A Leader sends the Tester to Helium and the other Party members to Haiku, and the card names both.
+ichor.quest.quota	open	Provider limit	A task switches to another enabled provider when it reaches quota.
+ichor.quest.check	proven	Independent check	A separate Judge checks each Party member's evidence and records findings.
+ichor.quest.retry	proven	Failed check	A failed check returns findings to the Party and requires new evidence before retrying.
+ichor.quest.whole	proven	Combined test	The combined result is tested on the latest main against the owner's original words.
+ichor.quest.rules	proven	Repository settings	Bryta, TerraScale and ts-orchestrator push automatically. Workspace and new repositories ask. The owner can change each rule.
+ichor.quest.push	proven	Push to main	Only the verified revision is pushed after any required owner consent and main is checked afterwards.
+ichor.quest.deploy	proven	Verify rollout	Self-deploying projects wait for the running version to match the delivered commit.
+ichor.quest.refuse	proven	Refuse false completion	A real Leader claiming completion without evidence is refused and the Quest remains open.
+ichor.quest.manual	proven	No manual completion	A person's answer leaves work unverified until an independent check passes.
+ichor.quest.done	proven	Verified completion	Ichor closes a Quest only after all tasks, combined checks and applicable delivery have passed.
+ichor.quest.steer	proven	Control in chat	The owner can change, pause, resume and stop an active Quest by writing to the God.
+ichor.quest.card	proven	Live progress	One card per Quest shows the goal, progress, active Party and final result with proof.
+ichor.quest.details	proven	Inspect work	Open the task checks, changes and read-only Party threads from a card at desktop and phone widths.
+ichor.quest.bots	proven	Workspace conversations	Gods exchange questions and work across workspaces with an expandable line in both chats and requester attribution.
+ichor.quest.loop	proven	Bound conversations	Gods stop and report after a few exchanges without a result.
+ichor.quest.room	proven	Room request	A room request keeps its author and appears in both chats without giving guests approval rights.
+ichor.room.link	open	Join by link	A single-use invitation signs a second person into a real room without replacing the owner.
+ichor.room.email	open	Join by email	An invitation grants access only to the addressed verified account. The recipient can chat without workspace access.
+ichor.room.oauth	open	First email sign-in	A new participant signs in through TerraScale with the invited email and joins the room.
+ichor.room.attachments	proven	Shared composer	An invited person attaches an image and a file, the other browser sees the files and the sender can open both in the room.
+ichor.room.media	proven	Sound and film	A room participant can send audio and video and play both inline.
+ichor.room.running	proven	Running Quest	The workspace owner approves the plan and the invited person sees a worker running on the live Quest card.
+ichor.room.alignment	proven	Message sides	The owner sees the guest and their picture on the left and the owner’s reply on the right. The other browser reverses the sides.
+ichor.room.public	proven	Public Quest updates	The complete guest page and live stream show the Party’s progress without private paths, thread identifiers or server names.
+ichor.room.identity	open	Room identity	Each participant has a distinct name and can set a picture that appears beside their messages in both browsers.
+ichor.room.access	open	Room boundaries	A room invitation grants no access to other conversations, live topics, files, settings or invitation management.
+ichor.room.presence	open	Live presence	Both participants see who is present, see typing without draft contents and see it clear after sending.
+ichor.room.mentions	proven	Mention a person	An @name message reaches the other person with a targeted notification in each direction.
+ichor.room.remove	proven	Remove a person	Removal cuts off live updates and denies further reading and writing in that room.
+ichor.room.gods	proven	Gods from different workspaces	An owner brings Gods from two workspaces into one room and both people see the addressed God working.
+ichor.room.quest	proven	A guest requests work	A wish addressed to a God becomes a Quest credited to its author in the room and the correct workspace chat.
+ichor.room.owner	proven	Owner control	A guest cannot open the workspace behind the God, approve a plan or push. The plan still awaits its owner.
+ichor.quest.notify	proven	Quiet progress	Only completed quests, questions and failures notify the owner.
 old.access.accept-invite	proven	Accept an invitation	/auth/invite takes the token, a handle and a new password, creates the account and opens a session.
 old.access.bootstrap-link	proven	One-time sign-in link	The host prints a link with a code behind #c=. Opening it once signs the owner in on this browser. Used or old codes show a message.
 old.access.change-role	proven	Change the role of a member	Owner sets another role (HTTP only, no page).
@@ -82,9 +82,9 @@ old.agents.stop	proven	Stop an agent	Stop ends the running turn and the commands
 old.agents.strip	proven	Working agents above the composer	Up to 8 active agents of the open project stand above the composer with what each does now. A click opens one.
 old.agents.task-banner	proven	Show the task above the conversation	The goal that the agent got stays above its conversation and folds.
 old.agents.working-count	proven	Number of working agents in the menu	The menu entry Agents shows how many work right now.
-old.api.health	proven	Health and version addresses	/_noe/livez, /_noe/readyz and /_noe/version answer without a session.
-old.api.http-commands	proven	HTTP commands for scripts	Every change of the web was also a POST to /cmd/... with the session cookie and the header X-Noe-Csrf, with a clientCommandId so that a repeat does nothing.
-old.api.mcp-endpoint	proven	Noe as an MCP server for others	POST /api/threads/{id}/mcp speaks MCP JSON-RPC (initialize, tools/list, tools/call) with a signed-in session, 64 KiB per request, and offers search_tool, explain_tool and execute_tool for that thread.
+old.api.health	proven	Health and version addresses	/_ichor/livez, /_ichor/readyz and /_ichor/version answer without a session.
+old.api.http-commands	proven	HTTP commands for scripts	Every change of the web was also a POST to /cmd/... with the session cookie and the header X-Ichor-Csrf, with a clientCommandId so that a repeat does nothing.
+old.api.mcp-endpoint	proven	Ichor as an MCP server for others	POST /api/threads/{id}/mcp speaks MCP JSON-RPC (initialize, tools/list, tools/call) with a signed-in session, 64 KiB per request, and offers search_tool, explain_tool and execute_tool for that thread.
 old.api.rest	proven	JSON interface for projects	With a session: read the checklist, add, triage and start work items, attach and remove repositories, thread tree and start, soul, rules, routines, skills, subscriptions, model defaults, fleet snapshot.
 old.api.search	proven	Search over HTTP	GET /api/search?q= gives up to 50 projects, threads and settings as JSON.
 old.audit.commands	open	Every shell command recorded	Agent threads and the audit log keep each command with its result. The chat of the bot leaves them out.
@@ -108,7 +108,7 @@ old.bot.takeover	proven	Take over a conversation from the bot	A person takes ove
 old.bot.template	proven	Start guidance from a template	When SOUL.md or INSTRUCTIONS.md is empty, one click fills in a good starting text.
 old.browser.history	open	Back, forward and reload	Buttons go through the addresses opened here and load again.
 old.browser.new-tab	open	Open the preview in a new tab	A button opens the same address in the browser of the person.
-old.browser.preview-url	open	Open an https page beside the chat	A typed https address opens in a locked frame, only after a click. Addresses of Noe, of this machine and of the local network are refused.
+old.browser.preview-url	open	Open an https page beside the chat	A typed https address opens in a locked frame, only after a click. Addresses of Ichor, of this machine and of the local network are refused.
 old.browser.sandbox-previews	dead	List of published previews	Shows previews of the sandbox with state and commit to load.
 old.browser.widths	open	Desktop, tablet and phone width	Three buttons change the width of the preview.
 old.chat.cached	dropped	Last messages while reconnecting	After a restart the last 60 messages of a conversation show at once with a note until the connection is back.
@@ -133,32 +133,32 @@ old.chat.thinking	proven	Line that says what happens now	"Thinking" shows while 
 old.chat.tool-groups	proven	Finished steps folded into one row	Two or more tool steps in a row become "Ran 7 actions - 3 files" with duration, kinds and time. It opens to the single steps.
 old.chat.turn-jump	proven	Jump between turns	Alt+Shift+Up and Down, or a menu, go to the previous or next message of the person.
 old.chat.worker-report	proven	Result of a worker in the chat	When the workers of a request are done, the bot gets one report, reads it and writes a summary, also after failures.
-old.cli.account	proven	Create the owner or reset a password	noe auth create-owner, bootstrap-code (one-time sign-in link) and reset-passphrase, which ends all sessions.
-old.cli.authority	dead	Move the authority to another node	noe authority status, transfer, force-recover, unfreeze, voters.
-old.cli.config-file	proven	All settings in one file	noe.toml with checks and clear errors for listeners, storage, budgets, sandboxes, sharing and more; NOE_ variables override it.
-old.cli.demo	proven	Demo without a login	noe up --demo starts with sample data on this machine only.
-old.cli.events	open	Look at and send events	noe events catalog, handlers, runs, emit custom.*, replay.
-old.cli.image	proven	Images for sandboxes	noe image list, build, promote, verify-lock. build only did a dry run.
-old.cli.init	proven	Set up a node with a wizard	noe init writes noe.toml, folders and keys for a role.
-old.cli.ledger	proven	Look at uncertain effects	noe ledger effects, show, quarantined, resolve.
-old.cli.mcp	proven	MCP servers	noe mcp list, add, remove, matrix (which program supports what).
-old.cli.mission	proven	Missions: list and add	noe mission list, add a goal to the checklist of a project.
-old.cli.none	proven	A command line for people and scripts	The program noe has groups of commands, each with --json, exit codes and secrets hidden in error messages.
-old.cli.peer	dead	Peers of the mesh	noe peer list, show, invite, approve, revoke and noe join.
-old.cli.project	proven	Projects: list, show, archive	noe project list, show, archive.
-old.cli.repo	proven	Repositories: list, attach, remove	noe repo list, attach <project> <alias> <address>, remove.
-old.cli.routine	proven	Routines: list and run	noe routine list, run.
-old.cli.sandbox	proven	Sandboxes and budget	noe sandbox list, wake, sleep, delete, budget.
-old.cli.secret	proven	Secrets from standard input	noe secret list, set (value only from standard input), delete, rotate, grants, revoke-grant.
-old.cli.share	proven	Share links	noe share create for a thread (the link is printed once), list, revoke.
-old.cli.skill	proven	Skills with approval by digest	noe skill list, approve a version by its SHA-256, verify all.
-old.cli.soul	proven	Guidance of a bot	noe soul show, add-rule.
-old.cli.team	proven	Models of a workspace	noe team list, create, models.
-old.cli.up	proven	Start, stop and look at the server	noe up (--bind, --port, --public-port, --role, --open-browser), noe down (--timeout-seconds, default 15), noe status.
-old.cli.voice	open	Test the speech service	noe voice test-proxy.
-old.cli.worker	proven	Run work for Noe on this machine	noe worker --url --key-file connects a machine that runs models and commands. Linux and macOS.
+old.cli.account	proven	Create the owner or reset a password	ichor auth create-owner, bootstrap-code (one-time sign-in link) and reset-passphrase, which ends all sessions.
+old.cli.authority	dead	Move the authority to another node	ichor authority status, transfer, force-recover, unfreeze, voters.
+old.cli.config-file	proven	All settings in one file	ichor.toml with checks and clear errors for listeners, storage, budgets, sandboxes, sharing and more; ICHOR_ variables override it.
+old.cli.demo	proven	Demo without a login	ichor up --demo starts with sample data on this machine only.
+old.cli.events	open	Look at and send events	ichor events catalog, handlers, runs, emit custom.*, replay.
+old.cli.image	proven	Images for sandboxes	ichor image list, build, promote, verify-lock. build only did a dry run.
+old.cli.init	proven	Set up a node with a wizard	ichor init writes ichor.toml, folders and keys for a role.
+old.cli.ledger	proven	Look at uncertain effects	ichor ledger effects, show, quarantined, resolve.
+old.cli.mcp	proven	MCP servers	ichor mcp list, add, remove, matrix (which program supports what).
+old.cli.mission	proven	Missions: list and add	ichor mission list, add a goal to the checklist of a project.
+old.cli.none	proven	A command line for people and scripts	The program ichor has groups of commands, each with --json, exit codes and secrets hidden in error messages.
+old.cli.peer	dead	Peers of the mesh	ichor peer list, show, invite, approve, revoke and ichor join.
+old.cli.project	proven	Projects: list, show, archive	ichor project list, show, archive.
+old.cli.repo	proven	Repositories: list, attach, remove	ichor repo list, attach <project> <alias> <address>, remove.
+old.cli.routine	proven	Routines: list and run	ichor routine list, run.
+old.cli.sandbox	proven	Sandboxes and budget	ichor sandbox list, wake, sleep, delete, budget.
+old.cli.secret	proven	Secrets from standard input	ichor secret list, set (value only from standard input), delete, rotate, grants, revoke-grant.
+old.cli.share	proven	Share links	ichor share create for a thread (the link is printed once), list, revoke.
+old.cli.skill	proven	Skills with approval by digest	ichor skill list, approve a version by its SHA-256, verify all.
+old.cli.soul	proven	Guidance of a bot	ichor soul show, add-rule.
+old.cli.team	proven	Models of a workspace	ichor team list, create, models.
+old.cli.up	proven	Start, stop and look at the server	ichor up (--bind, --port, --public-port, --role, --open-browser), ichor down (--timeout-seconds, default 15), ichor status.
+old.cli.voice	open	Test the speech service	ichor voice test-proxy.
+old.cli.worker	proven	Run work for Ichor on this machine	ichor worker --url --key-file connects a machine that runs models and commands. Linux and macOS.
 old.cli.worker-mac	dropped	Worker on a Mac	The worker and its report also run on macOS as a launchd agent.
-old.cli.workspace	proven	Workspaces and members	noe workspace list, create, members, invite, revoke-member.
+old.cli.workspace	proven	Workspaces and members	ichor workspace list, create, members, invite, revoke-member.
 old.composer.aside	proven	Write to people without waking the bot	A message marked aside is shown muted and never reaches the bot; it could be promoted later. HTTP and saved in the chat, no button in the last version.
 old.composer.attach-contents	open	Attach the contents of a project file	In the @ menu, Tab or a button adds the text of the file to the message, up to 256 KiB, not when it looks like a secret.
 old.composer.compact	proven	Summarize the memory by hand	Compact makes a summary of the conversation, keeps recent turns and goes on with less.
@@ -219,11 +219,11 @@ old.events.emit	proven	Send your own event	custom.* events with a JSON payload f
 old.events.enable	proven	Switch a handler on and off	Enable, disable and approve a handler (HTTP).
 old.events.export	proven	Download recent events	CSV with id, type, source, routing, summary and time.
 old.events.filter	proven	Filter events by fields	Up to 128 fields of the payload decide without running code.
-old.events.gap-check	open	Ask GitHub for missed deliveries	After a start or a gap Noe reads missing deliveries once. Button "reconcile" answered 503.
+old.events.gap-check	open	Ask GitHub for missed deliveries	After a start or a gap Ichor reads missing deliveries once. Button "reconcile" answered 503.
 old.events.github	proven	Receive GitHub webhooks	Signed deliveries up to 25 MB are stored before the answer 202; repeats are ignored for 30 days.
 old.events.page	proven	Events with handlers and recent events	Counts of handlers, runs per hour, failed and switched-off ones; list of recent events with copy of the id.
 old.events.replay	proven	Send an event again	Replay a recorded run or delivery.
-old.events.scripts	dead	Event handlers in TypeScript	Files in .noe/events with on(type, filter, callback) and calls such as dispatch, comment, label, merge request, wait and ask; run in a sandbox with limits.
+old.events.scripts	dead	Event handlers in TypeScript	Files in .ichor/events with on(type, filter, callback) and calls such as dispatch, comment, label, merge request, wait and ask; run in a sandbox with limits.
 old.events.wait	proven	Wait for an event with a limit	A handler sleeps until an event or a time.
 old.fleet.add	dropped	Register a server	Name, kind of network (Tailscale, NetBird, SSH), host, user and port.
 old.fleet.monitor-only	proven	Only watch a server	A server can report load without running work.
@@ -297,11 +297,11 @@ old.nav.unknown-page	open	Friendly page for wrong addresses	A page that says wha
 old.notify.badge	open	Number on the app icon	The installed app shows how many requests are open.
 old.notify.escalate	dead	Remind when nobody answers	A request that is open after 3 minutes is pushed again as urgent; an answer cancels it.
 old.notify.live-title	proven	Toasts for results	Short messages for success, warning and error.
-old.notify.push	dead	Push while Noe is closed	Web Push with VAPID for each device.
+old.notify.push	dead	Push while Ichor is closed	Web Push with VAPID for each device.
 old.notify.tab-alert	open	Notification while a tab is open	A new request shows a system notification from an open tab, after the person allowed it; switch in Settings.
 old.ops.auto-refresh	proven	Pages load a new version by themselves	Open tabs notice a new version within 60 seconds and reload without losing a draft.
-old.ops.backup	proven	Backup with check	noe backup create, list, verify: a consistent copy with hashes. The buttons in the web answered 503.
-old.ops.doctor	proven	Check the whole installation	noe doctor and /api/doctor check settings, storage, vault, certificates, GitHub, providers, sandboxes and more, with a hint for each; --strict and --json.
+old.ops.backup	proven	Backup with check	ichor backup create, list, verify: a consistent copy with hashes. The buttons in the web answered 503.
+old.ops.doctor	proven	Check the whole installation	ichor doctor and /api/doctor check settings, storage, vault, certificates, GitHub, providers, sandboxes and more, with a hint for each; --strict and --json.
 old.ops.ledger	proven	Effects with unknown result	After a crash an action with unknown result is not repeated; it is checked, or a person decides.
 old.ops.logs	proven	Warnings and errors of the server	Settings, Logs lists them with details for the administrator; kept 14 days or 20 MB.
 old.ops.logs-api	proven	Read logs over HTTP	GET /api/diagnostics/logs?all=true.
@@ -311,15 +311,15 @@ old.ops.orca-plugin	open	Page for servers and quota in Orca	A plugin for the pro
 old.ops.recoverability	proven	Page with recovery checks	Tiles for database, vault, chat provider, mesh, Agent 37, GitHub and uncertain effects.
 old.ops.restart-turns	proven	Turns go on after a restart	Running turns continue after a planned or sudden restart of the server, up to 8 crashes; a tool with effects is never repeated.
 old.ops.restart-worker	proven	Turns go on when a worker dies	The turn continues on another server or after the worker is back.
-old.ops.restore	proven	Restore and rehearse a restore	noe restore into an empty folder in quarantine; noe drill tries it without effects.
-old.ops.stuck-work	proven	Lost work starts again by itself	At the start and every 30 seconds Noe looks for messages whose turn never started and reports nobody read, and starts them.
+old.ops.restore	proven	Restore and rehearse a restore	ichor restore into an empty folder in quarantine; ichor drill tries it without effects.
+old.ops.stuck-work	proven	Lost work starts again by itself	At the start and every 30 seconds Ichor looks for messages whose turn never started and reports nobody read, and starts them.
 old.ops.two-listeners	proven	Separate door for webhooks	Webhooks and shared pages have their own port, the rest only the private one.
 old.ops.vpn	proven	NetBird network for nodes	Lists peers of NetBird and makes keys for sandboxes.
-old.policy.auto-merge	dropped	Merge pull requests with evidence	Checks, QA and review give evidence for one commit; when all pass Noe merges, one at a time per branch.
+old.policy.auto-merge	dropped	Merge pull requests with evidence	Checks, QA and review give evidence for one commit; when all pass Ichor merges, one at a time per branch.
 old.policy.freeze	dropped	Freeze automatic merges	An owner stops all automatic merges at once; unfreezing needs the password.
 old.policy.pow	dropped	Proof for the pull request in the title	The page of the bot shows the pull request, commit and checks passed.
-old.policy.protected	dropped	Protected paths	Agents may not write files such as .github/workflows, CODEOWNERS, .noe and deploy; publishing them is refused.
-old.policy.rules	dead	Rules for a repository in a file	.noe/policy.toml with required checks, merge method, protected paths and limits, read only from the main branch.
+old.policy.protected	dropped	Protected paths	Agents may not write files such as .github/workflows, CODEOWNERS, .ichor and deploy; publishing them is refused.
+old.policy.rules	dead	Rules for a repository in a file	.ichor/policy.toml with required checks, merge method, protected paths and limits, read only from the main branch.
 old.prefs.density	proven	Spacing, times and badges	Comfortable or compact messages, show or hide times, show or hide states of projects.
 old.prefs.message-time	proven	Time of each message	Messages show when they were written, in the time zone of the browser.
 old.prefs.motion	proven	Reduce motion	Follow the device or always reduce.
@@ -340,7 +340,7 @@ old.projects.state	proven	State of a project in the menu	Working, waiting or fai
 old.providers.antigravity	open	Sign in to Antigravity	Google sign-in with code or address.
 old.providers.api-keys	open	API keys of five model services	Key with link to where it is made; the check lists the models without a model call.
 old.providers.balance	open	Choose how accounts share the work	By quota, in turn, or fill the first; with priority and weight 1 to 100 for each account.
-old.providers.claude	open	Sign in to Claude	Opens the page of Claude; the code goes back into Noe.
+old.providers.claude	open	Sign in to Claude	Opens the page of Claude; the code goes back into Ichor.
 old.providers.codex	open	Sign in to Codex	Device code of OpenAI shown with copy and link; several accounts.
 old.providers.custom-endpoint	proven	Own endpoint that speaks like OpenAI	Address, optional key, model names, Responses or Chat Completions.
 old.providers.defaults	dropped	Default models for three uses	One for bots, one for coding, one for summaries.
@@ -357,7 +357,7 @@ old.providers.quota-wait	open	Go on when the quota is back	A turn without quota 
 old.providers.renew	open	Sign-ins renew by themselves	The access of a CLI account is renewed on the server before it ends; workers only get short access.
 old.providers.step-limit	proven	Stop a turn that goes nowhere	Ends after 200 steps without a change or 2,000 steps, says which limit, and the next message goes on.
 old.providers.switch	proven	Change the provider in a conversation	The conversation goes on with its history after a question.
-old.pwa.install	proven	Install Noe as an app	Card in Settings installs it, with a hint for iPhones.
+old.pwa.install	proven	Install Ichor as an app	Card in Settings installs it, with a hint for iPhones.
 old.pwa.offline	proven	Page without a connection	Says so and tries again.
 old.pwa.share-link	proven	Share a link with the device	Opens the share menu of the device, or copies the link.
 old.pwa.shortcuts	proven	Shortcuts of the app icon	Inbox, Models and Fleet in the menu of the icon.
@@ -375,7 +375,7 @@ old.routines.instructions	proven	Long instructions in an editor	Full-height Mark
 old.routines.list	proven	Routines with next run in words	Name, schedule in words, next run, last result, switch.
 old.routines.run-now	proven	Run a routine now	Button, also as a tool for the bot.
 old.routines.schedule	proven	Schedule with simple choices	Every hour, day, work days, week, month or five cron fields, in the time zone of the browser.
-old.sandbox.auto	open	Machines at Agent 37 when work waits	After 15 seconds of waiting Noe starts machines with 4 cores and 16 GB; they sleep after 10 minutes and go after 24 hours.
+old.sandbox.auto	open	Machines at Agent 37 when work waits	After 15 seconds of waiting Ichor starts machines with 4 cores and 16 GB; they sleep after 10 minutes and go after 24 hours.
 old.sandbox.budget	proven	Limit for a month	New machines stop at the limit; warning at 80 percent.
 old.sandbox.export	proven	Download the list of machines	CSV.
 old.sandbox.key	proven	Key for Agent 37 in Settings	Stored in the vault, no restart.
@@ -393,7 +393,7 @@ old.terminal.copy-clear	proven	Copy the output and clear	Buttons for selection o
 old.terminal.find	proven	Find in the terminal	Ctrl+Shift+F with count, next and previous.
 old.terminal.mobile-keys	proven	Keys for phones	Row with Esc, Tab, Ctrl, arrows, slash, dash and pipe.
 old.terminal.open	proven	Terminal on the server of the project	Interactive shell in the folder, with colors and mouse; owners write, others watch.
-old.terminal.persist	proven	Terminals survive restarts	They stay open without a page, while Noe restarts and while the worker is updated; end after 14 days without a viewer.
+old.terminal.persist	proven	Terminals survive restarts	They stay open without a page, while Ichor restarts and while the worker is updated; end after 14 days without a viewer.
 old.terminal.reconnect	proven	Connect again	Button when the connection failed.
 old.terminal.scrollback	proven	Scroll back in the output	Earlier lines stay readable.
 old.terminal.split	proven	Split a terminal	Right or down, up to 4 in a tab.
@@ -436,7 +436,7 @@ old.voice.browser	dropped	Recognition by the browser	Used when the model takes n
 old.voice.dictate	open	Speak a message	Microphone button with live level, time, cancel and stop; the text goes into the composer.
 old.voice.model-audio	open	Send the recording to the model	When the model understands audio it gets the recording itself; it can be played in the chat.
 old.voice.order	dropped	Choose the way of recognition	Automatic or one of the three, for this browser.
-old.voice.proxy	open	Own speech service	Recordings up to 25 MB go to an address that speaks like OpenAI, set with NOE_STT_PROXY_URL; Settings tests it with the time it took.
+old.voice.proxy	open	Own speech service	Recordings up to 25 MB go to an address that speaks like OpenAI, set with ICHOR_STT_PROXY_URL; Settings tests it with the time it took.
 old.workspace.cards	proven	Workspaces with members and projects	Cards with the number of members and projects and your role.
 old.workspace.create	open	Create and switch workspaces	Menu on top, form with a name, g c and g 1 to 9; remembered after a restart of the browser.
 old.workspace.rename	proven	Rename a workspace	Settings, General (HTTP).
@@ -2045,42 +2045,42 @@ t3.worktrees.start-from-origin	open	Start from the newest remote state	Fetches a
 t3.worktrees.status-tool	open	Agent asks about its worktree	t3_worktree_status gives path, branch and project root; t3_worktree_list lists branches with their folders.
 t3.worktrees.subfolder-project	proven	Projects inside another repository	A folder inside a repository that is not committed to it cannot start a worktree; the message names the root of that repository.
 t3.worktrees.submodules	open	Submodules in new worktrees	Recursive by default, top level only, or skip; by environment, project or t3.json.
-noe.picture.letters	proven	Initials without a picture	A workspace without a picture or an organization avatar uses colored letters from its name.
-noe.picture.discovery	proven	Find repository pictures	The worker finds logos, favicons, app icons and local images named in README, package metadata, web manifests and t3.json. Badges, screenshots, dependencies and unsafe files stay out.
-noe.picture.ranking	proven	Compare pictures across repositories	Each repository keeps its own picture. A square project-named vector logo beats wide logos and favicons across the workspace.
-noe.picture.choose	proven	Choose a workspace picture	The workspace settings offer other repository images, upload and automatic selection. A selection survives a reload and leaves the repository pictures alone.
-noe.picture.refresh	proven	Follow edits to picture files	A worker picks up a changed image without another commit or an explicit refresh and the menu gets the new version.
-noe.picture.app	proven	Use the picture for the installed app	The authenticated web manifest names the current workspace picture and the browser loads a fixed 192 pixel square image.
-noe.picture.bot	proven	Shared workspace and bot picture	The bot card and the workspace use the same picture.
-noe.picture.organization	proven	Use the GitHub organization picture	A repository with no logo or icon uses its GitHub organization avatar when available.
-noe.menu.empty	open	First screen without a workspace	Nothing but the offer to make the first workspace. An empty Main never shows. Search and Settings are there.
-noe.menu.workspaces	open	Menu like a messenger	Workspaces with picture and name, the one used last on top. A click opens the one chat with its God. Rooms stand below, then search and Settings.
-noe.menu.dots	open	Dots in the menu	Amber while a workspace asks a person something, until somebody answers.
-noe.menu.phone	open	The menu on a phone	At 390 px the menu is the first screen, each line is at least 44 px high, and the way back from a chat leads to it.
-noe.workspace.create	open	Make a workspace	A name and repositories are enough. The God and the chat come with it, and a wrong address or a second one with the same name is refused.
-noe.workspace.one-god	open	One God for each workspace	No page and no address makes a second God or a thread by hand.
-noe.workspace.settings	open	Settings of a workspace	One page with tabs for the workspace, its repositories, the God, Leaders, rules, files, history and routines. A new name is also the one of the God and the chat.
-noe.workspace.repositories	open	Repositories of a workspace	Add, take out and bring back a repository.
-noe.workspace.older	open	Older data stays readable	Bots and threads from before stand in the workspace Main and open for reading.
-noe.workspace.call-god	open	Call a God	A workspace from before without a God can call one.
-noe.board.prompt	proven	Short God prompt	The fixed prompt fits 1,200 characters and tells the God to give work to Leaders immediately.
-noe.board.fast	proven	Quick Quest	A small fix becomes a Quest in seconds with the owner's exact words and the board link.
-noe.board.burst	proven	Ten requests in a minute	Ten loose messages sent during work each leave exactly one durable note with a disposition. Related wishes reach one Leader, a question gets an answer and a retraction has a reason.
-noe.board.steer	proven	Live intake	A new message reaches the running turn and keeps its own note ID.
-noe.board.restart	proven	Keep the board through a restart	Repeat the burst across a brain restart and a discarded provider session. Earlier and later requests survive together.
-noe.board.offline	proven	Write while offline	A message sent with no server available is already open and persists across restart.
-noe.board.tasks	proven	Keep the board in order	Add, combine and change tasks, retaining source words, order and dependencies. A removal keeps its reason.
-noe.board.reminders	proven	Bounded reminders	Two reminders leave an unhandled note visibly open without further turns.
-noe.board.tidy	proven	Nightly board maintenance	Tidy up combines duplicate tasks and drops obsolete tasks with reasons.
-noe.tavern.overlap	open	Shared file coordination	Two active Quests for one repository change the same file. Ichor flags the overlap and both changes reach main in order.
-noe.tavern.exchange	open	A Leader answers another	A named question and its answer are linked, with two different Leaders on the workspace feed.
-noe.tavern.owner	open	Owner participates	The owner posts to the Tavern and a Leader uses the instruction in the delivered result.
-noe.tavern.cost	open	Measure Tavern context	Record live input tokens for Leader turns with and without Tavern messages.
-noe.look.card	open	Living quest card	One card in the chat shows title, state, the way that fills up, the leader and party with portraits and a sign of what each one does, one line of news, and at the end the result with proof. Updates keep the same element.
-noe.look.god	open	God with a ring	The picture of the god in the chat shows whether it listens, thinks or waits for the owner.
-noe.look.board	open	Quest board	Notes, tasks and quests by state stand beside the chat on a wide screen, over it on a phone, and on a page of their own. Closed stays closed. Only the newest deliveries are open.
-noe.look.quest	open	Page of a quest	The owner's words, the party with role, model and what everybody does, tasks with who waits for whom, the trials with evidence, the changes and the delivery. Party threads are one step further and only for reading. Fits a phone.
-noe.look.team	open	Team with portraits	Leaders have a painted portrait, no two the same, with name, level, skills and delivered quests. The owner can choose another free portrait and it stays.
-noe.look.tavern	open	Tavern	The owner reads the messages of the leaders beside the chat and on a page, and can write a note or answer. A note starts no turn.
-noe.look.calm	open	Calm and readable	With reduced motion nothing of the guild moves, and the way, the portraits and the god have words for screen readers.
-noe.look.quiet	open	Quiet chat with the god	The chat shows the owner's messages, the answers of the god, quest cards and questions, and while it works one line in plain words that goes away. Steps, messages of the system, ids and costs are in Details. The chat has the name of its god.
+ichor.picture.letters	proven	Initials without a picture	A workspace without a picture or an organization avatar uses colored letters from its name.
+ichor.picture.discovery	proven	Find repository pictures	The worker finds logos, favicons, app icons and local images named in README, package metadata, web manifests and t3.json. Badges, screenshots, dependencies and unsafe files stay out.
+ichor.picture.ranking	proven	Compare pictures across repositories	Each repository keeps its own picture. A square project-named vector logo beats wide logos and favicons across the workspace.
+ichor.picture.choose	proven	Choose a workspace picture	The workspace settings offer other repository images, upload and automatic selection. A selection survives a reload and leaves the repository pictures alone.
+ichor.picture.refresh	proven	Follow edits to picture files	A worker picks up a changed image without another commit or an explicit refresh and the menu gets the new version.
+ichor.picture.app	proven	Use the picture for the installed app	The authenticated web manifest names the current workspace picture and the browser loads a fixed 192 pixel square image.
+ichor.picture.bot	proven	Shared workspace and bot picture	The bot card and the workspace use the same picture.
+ichor.picture.organization	proven	Use the GitHub organization picture	A repository with no logo or icon uses its GitHub organization avatar when available.
+ichor.menu.empty	open	First screen without a workspace	Nothing but the offer to make the first workspace. An empty Main never shows. Search and Settings are there.
+ichor.menu.workspaces	open	Menu like a messenger	Workspaces with picture and name, the one used last on top. A click opens the one chat with its God. Rooms stand below, then search and Settings.
+ichor.menu.dots	open	Dots in the menu	Amber while a workspace asks a person something, until somebody answers.
+ichor.menu.phone	open	The menu on a phone	At 390 px the menu is the first screen, each line is at least 44 px high, and the way back from a chat leads to it.
+ichor.workspace.create	open	Make a workspace	A name and repositories are enough. The God and the chat come with it, and a wrong address or a second one with the same name is refused.
+ichor.workspace.one-god	open	One God for each workspace	No page and no address makes a second God or a thread by hand.
+ichor.workspace.settings	open	Settings of a workspace	One page with tabs for the workspace, its repositories, the God, Leaders, rules, files, history and routines. A new name is also the one of the God and the chat.
+ichor.workspace.repositories	open	Repositories of a workspace	Add, take out and bring back a repository.
+ichor.workspace.older	open	Older data stays readable	Bots and threads from before stand in the workspace Main and open for reading.
+ichor.workspace.call-god	open	Call a God	A workspace from before without a God can call one.
+ichor.board.prompt	proven	Short God prompt	The fixed prompt fits 1,200 characters and tells the God to give work to Leaders immediately.
+ichor.board.fast	proven	Quick Quest	A small fix becomes a Quest in seconds with the owner's exact words and the board link.
+ichor.board.burst	proven	Ten requests in a minute	Ten loose messages sent during work each leave exactly one durable note with a disposition. Related wishes reach one Leader, a question gets an answer and a retraction has a reason.
+ichor.board.steer	proven	Live intake	A new message reaches the running turn and keeps its own note ID.
+ichor.board.restart	proven	Keep the board through a restart	Repeat the burst across a brain restart and a discarded provider session. Earlier and later requests survive together.
+ichor.board.offline	proven	Write while offline	A message sent with no server available is already open and persists across restart.
+ichor.board.tasks	proven	Keep the board in order	Add, combine and change tasks, retaining source words, order and dependencies. A removal keeps its reason.
+ichor.board.reminders	proven	Bounded reminders	Two reminders leave an unhandled note visibly open without further turns.
+ichor.board.tidy	proven	Nightly board maintenance	Tidy up combines duplicate tasks and drops obsolete tasks with reasons.
+ichor.tavern.overlap	open	Shared file coordination	Two active Quests for one repository change the same file. Ichor flags the overlap and both changes reach main in order.
+ichor.tavern.exchange	open	A Leader answers another	A named question and its answer are linked, with two different Leaders on the workspace feed.
+ichor.tavern.owner	open	Owner participates	The owner posts to the Tavern and a Leader uses the instruction in the delivered result.
+ichor.tavern.cost	open	Measure Tavern context	Record live input tokens for Leader turns with and without Tavern messages.
+ichor.look.card	open	Living quest card	One card in the chat shows title, state, the way that fills up, the leader and party with portraits and a sign of what each one does, one line of news, and at the end the result with proof. Updates keep the same element.
+ichor.look.god	open	God with a ring	The picture of the god in the chat shows whether it listens, thinks or waits for the owner.
+ichor.look.board	open	Quest board	Notes, tasks and quests by state stand beside the chat on a wide screen, over it on a phone, and on a page of their own. Closed stays closed. Only the newest deliveries are open.
+ichor.look.quest	open	Page of a quest	The owner's words, the party with role, model and what everybody does, tasks with who waits for whom, the trials with evidence, the changes and the delivery. Party threads are one step further and only for reading. Fits a phone.
+ichor.look.team	open	Team with portraits	Leaders have a painted portrait, no two the same, with name, level, skills and delivered quests. The owner can choose another free portrait and it stays.
+ichor.look.tavern	open	Tavern	The owner reads the messages of the leaders beside the chat and on a page, and can write a note or answer. A note starts no turn.
+ichor.look.calm	open	Calm and readable	With reduced motion nothing of the guild moves, and the way, the portraits and the god have words for screen readers.
+ichor.look.quiet	open	Quiet chat with the god	The chat shows the owner's messages, the answers of the god, quest cards and questions, and while it works one line in plain words that goes away. Steps, messages of the system, ids and costs are in Details. The chat has the name of its god.

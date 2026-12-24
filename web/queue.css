@@ -2,9 +2,9 @@
 .when-running, .when-stopped { display: none; }
 .composer-foot > :is(.when-running, .when-stopped) { margin-left: auto; }
 /* An empty composer has nothing to send, so its button stops what runs or goes on with what was stopped. */
-.thread-foot:has(> #queue[data-running]) .composer:not(.changing):has(:is(textarea[name=text]:placeholder-shown, noe-editor[data-empty])):has(#images:empty) .when-running,
-.thread-foot:has(> #queue[data-stopped]) .composer:not(.changing):has(:is(textarea[name=text]:placeholder-shown, noe-editor[data-empty])):has(#images:empty) .when-stopped { display: block; }
-.thread-foot:has(> :is(#queue[data-running], #queue[data-stopped])) .composer:not(.changing):has(:is(textarea[name=text]:placeholder-shown, noe-editor[data-empty])):has(#images:empty) [data-c="composer.send"] { display: none; }
+.thread-foot:has(> #queue[data-running]) .composer:not(.changing):has(:is(textarea[name=text]:placeholder-shown, ichor-editor[data-empty])):has(#images:empty) .when-running,
+.thread-foot:has(> #queue[data-stopped]) .composer:not(.changing):has(:is(textarea[name=text]:placeholder-shown, ichor-editor[data-empty])):has(#images:empty) .when-stopped { display: block; }
+.thread-foot:has(> :is(#queue[data-running], #queue[data-stopped])) .composer:not(.changing):has(:is(textarea[name=text]:placeholder-shown, ichor-editor[data-empty])):has(#images:empty) [data-c="composer.send"] { display: none; }
 .queue-bar { min-height: 36px; padding: 4px 4px 4px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--soft); font-size: 13px; }
 .queue-bar.line { flex-wrap: nowrap; }
 .queue-bar.warn { border-color: color-mix(in srgb, var(--ask) 40%, var(--bg)); }

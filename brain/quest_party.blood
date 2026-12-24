@@ -1,4 +1,4 @@
-/// Shared interface for the board and conversation. All IDs refer to existing Noe documents.
+/// Shared interface for the board and conversation. All IDs refer to existing Ichor documents.
 namespace brain
 
 pub fn World.quest_read_only(w: World, t: Thread) -> bool {

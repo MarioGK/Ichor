@@ -44,7 +44,7 @@ pub fn phone_manifest(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
         ManifestShortcut { name: "Servers", short_name: "Fleet", url: "/settings/servers", description: "Manage connected servers" },
     ]
     let picture = ""
-    let cookie = http.Cookie.get(req.header("cookie") ?? "", config.cookie("noe_session")) ?? ""
+    let cookie = http.Cookie.get(req.header("cookie") ?? "", config.cookie("ichor_session")) ?? ""
     if !cookie.is_empty() {
         world.with_mutex { mut w =>
             if w.session_with(cookie, false) is .Some(sid) {
@@ -70,11 +70,11 @@ pub fn phone_manifest(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
         }
     }
     let m = AppManifest {
-        id: "/", name: "Noe", short_name: "Noe", description: "Your workspaces, rooms and quests.",
+        id: "/", name: "Ichor", short_name: "Ichor", description: "Your workspaces, rooms and quests.",
         start_url: "/", scope: "/", display: "standalone", background_color: "#000000", theme_color: "#000000",
         handle_links: "preferred",
         launch_handler: ManifestLaunch { client_mode: ["navigate-existing", "auto"] },
-        protocol_handlers: [ManifestProtocol { protocol: "web+noe", url: "/open?url=%s" }],
+        protocol_handlers: [ManifestProtocol { protocol: "web+ichor", url: "/open?url=%s" }],
         share_target: ManifestShareTarget {
             action: "/share", method: "POST", enctype: "multipart/form-data",
             params: ManifestShareParams {
@@ -93,12 +93,12 @@ pub fn phone_manifest(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
     http.Response.text(200, std.json.encode(m)).with_content_type("application/manifest+json").with_header("Cache-Control", "private, no-cache")
 }
 
-/// Resolves a deep link (`web+noe://...`, `t3code://...`, or same-origin `https://...`) to a safe internal Noe path.
+/// Resolves a deep link (`web+ichor://...`, `t3code://...`, or same-origin `https://...`) to a safe internal Ichor path.
 pub fn resolve_deep_link(raw: str, origin: str) -> str {
     let s = raw.trim()
     if s.is_empty() { return "/" }
     let rest = ""
-    if s.starts_with("web+noe://") { rest = "/${s["web+noe://".len()..s.len()]}" }
+    if s.starts_with("web+ichor://") { rest = "/${s["web+ichor://".len()..s.len()]}" }
     else if s.starts_with("t3code://") { rest = "/${s[9..s.len()]}" }
     else if !origin.is_empty() && s.starts_with(origin) { rest = s[origin.len()..s.len()].clone() }
     else if s.starts_with("/") && !s.starts_with("//") { rest = s.clone() }
@@ -106,7 +106,7 @@ pub fn resolve_deep_link(raw: str, origin: str) -> str {
     if rest.is_empty() { return "/" }
     if !rest.starts_with("/") { rest = "/$rest" }
     if rest.starts_with("//") || rest.contains("\\") { return "/" }
-    // Allow prompt links like web+noe://prompt?text=... -> /share?text=...
+    // Allow prompt links like web+ichor://prompt?text=... -> /share?text=...
     if rest.starts_with("/prompt") {
         let q = if (try rest.find("?")).ok() is .Some(i) { rest[i..rest.len()].clone() } else { "" }
         return "/share$q"

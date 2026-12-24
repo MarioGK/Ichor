@@ -1,4 +1,4 @@
-/// The page of one server: its connection, its load, its version, its programs, its threads, and how Noe uses it. The page
+/// The page of one server: its connection, its load, its version, its programs, its threads, and how Ichor uses it. The page
 /// with all of them is in `fleet.blood`.
 namespace brain
 
@@ -10,7 +10,7 @@ priv const HOST_KINDS: str = "automatic|server|cloud|linux|desktop|laptop"
 pub struct HostFields {
     @kit.Form(hint: "Up to 64 characters. Empty takes the name of the machine.") pub name: str = "",
     @kit.Form(label: "Icon", choices: "automatic|server|cloud|linux|desktop|laptop") pub icon: str = "automatic",
-    @kit.Form(label: "New threads", choices: "Prefer|Normal|Less often|Manual only", hint: "Noe gives a new thread to the server with the most free room. With Manual only it goes there when somebody chooses this server.") pub weight: str = "Normal",
+    @kit.Form(label: "New threads", choices: "Prefer|Normal|Less often|Manual only", hint: "Ichor gives a new thread to the server with the most free room. With Manual only it goes there when somebody chooses this server.") pub weight: str = "Normal",
     @kit.Form(label: "Turns at the same time", hint: "0 lets its load decide") pub limit: u64 = 0,
     @kit.Form(label: "Warn when memory is used to", hint: "In percent. 0 warns when programs have to wait for memory") pub memory: u64 = 0,
     @kit.Form(label: "Warn when the processors are busy to", hint: "In percent. 0 warns when work waits and almost nothing is idle") pub cpu: u64 = 0,
@@ -101,16 +101,16 @@ pub fn World.load_bars(w: World, mut h: http.HtmlBuf, id: str, all: bool) needs 
 /// What there is to say about the version of an agent: the words, and whether somebody has to do something.
 pub fn World.version_words(w: World, x: Host) -> (str, bool) needs { std.sys.Clock } {
     if w.version.len() != 64 || x.version.len() != 64 { return ("", false) }
-    if x.version == w.version { return ("It has the version of this Noe.", false) }
+    if x.version == w.version { return ("It has the version of this Ichor.", false) }
     let asked = w.asked_update.get_cloned(x.id) ?? 0
-    if !w.online(x.id) { return ("It is behind this Noe, and updates when it is back.", false) }
+    if !w.online(x.id) { return ("It is behind this Ichor, and updates when it is back.", false) }
     if x.about.os.is_empty() || x.about.updates {
-        if asked == 0 { return if w.drains(x.id) { ("It is behind this Noe. It takes no new work until what runs has ended, and then it updates.", false) } else { ("It is behind this Noe, and updates as soon as nothing runs there.", false) } }
-        if asked + 180_000 > now() { return ("It installs the version of this Noe now.", false) }
+        if asked == 0 { return if w.drains(x.id) { ("It is behind this Ichor. It takes no new work until what runs has ended, and then it updates.", false) } else { ("It is behind this Ichor, and updates as soon as nothing runs there.", false) } }
+        if asked + 180_000 > now() { return ("It installs the version of this Ichor now.", false) }
         let why = if x.about.problem.is_empty() { "" } else { " ${x.about.problem}" }
-        return ("The update did not work ${ago(asked, now())}.$why Noe tries again every ten minutes, and Update now tries at once.", true)
+        return ("The update did not work ${ago(asked, now())}.$why Ichor tries again every ten minutes, and Update now tries at once.", true)
     }
-    ("It is behind this Noe and cannot update by itself. Repair installs the right version.", true)
+    ("It is behind this Ichor and cannot update by itself. Repair installs the right version.", true)
 }
 
 /// A server that is always busy would never update. After half an hour it takes no new work, until it has.
@@ -152,7 +152,7 @@ priv fn World.count_online(mut w: World, id: str) needs { Change } {
     let day = now() / 86_400_000
     let days = w.online_days(id)
     let on: u64 = if w.online(id) { 1 } else { 0 }
-    // Days in which this Noe itself did not run say nothing, so only days that it saw are here.
+    // Days in which this Ichor itself did not run say nothing, so only days that it saw are here.
     if days.find_index({ d => d.0 == day }) is .Some(i) { days[i] = (day, std.num.min(288, days[i].1 + on)) } else { days.push((day, on)) }
     let from = if days.len() > DAYS_KEPT { days.len() - DAYS_KEPT } else { 0 }
     let words: Vec<str> = []
@@ -222,7 +222,7 @@ pub fn World.draw_host(w: World, id: str) -> http.SafeHtml needs { std.sys.Clock
     kit.elem(mut h, "h3", [("class", "grow")], s.word())
     kit.badge(mut h, .Idle, if x.role == .Bots { "Gods" } else { "Workers" })
     kit.button(mut h, "host.pin", if w.is_pinned_host(id) { "Take off the top" } else { "Keep on top" }, "pin", .Icon, .Post("/fleet/$id/pin"))
-    kit.button(mut h, "host.why", "Details of the connection", "pulse", .Icon, .Here("noe.diagnose({host: ${kit.js(id)}})"))
+    kit.button(mut h, "host.why", "Details of the connection", "pulse", .Icon, .Here("ichor.diagnose({host: ${kit.js(id)}})"))
     kit.end(mut h)
     kit.say(mut h, "", words)
     if !help.is_empty() { kit.say(mut h, "muted small", help) }
@@ -230,7 +230,7 @@ pub fn World.draw_host(w: World, id: str) -> http.SafeHtml needs { std.sys.Clock
     fact(mut h, "Machine", "${w.host_kind(x)}, ${if x.system.is_empty() { "nothing known yet" } else { x.system.clone() }}${if x.about.arch.is_empty() { "" } else { ", ${x.about.arch}" }}")
     if w.loads.get_view(id) is .Some(l) { if s == .Connected && l.strain.up > 0 { fact(mut h, "Runs since", up_words(l.strain.up)) } }
     if !x.about.addresses.is_empty() { fact(mut h, "Addresses", std.text.join(x.about.addresses, ", ")) }
-    if !x.about.route.is_empty() { fact(mut h, "Reaches Noe at", x.about.route) }
+    if !x.about.route.is_empty() { fact(mut h, "Reaches Ichor at", x.about.route) }
     let (about_version, wrong) = w.version_words(x)
     if !x.version.is_empty() { fact(mut h, "Version", "${short_version(x.version)}. $about_version".trim()) }
     if wrong { kit.badge(mut h, .Bad, "Needs an update") }
@@ -307,7 +307,7 @@ priv fn World.host_settings(w: World, mut h: http.HtmlBuf, x: Host) {
     let weight = w.host_weight(x.id)
     let name = "Normal"
     for y in WEIGHTS { if y.1 == weight { name = y.0.clone() } }
-    kit.card(mut h, "How Noe uses it", "")
+    kit.card(mut h, "How Ichor uses it", "")
     kit.form(mut h, "host-set", "/fleet/${x.id}/save", HostFields {
         name: x.name.clone(), icon: w.pref_or(of, "fleet.icon", "automatic"), weight: name, limit: x.limit,
         memory: w.warn_at(x.id, "memory"), cpu: w.warn_at(x.id, "cpu"), disk: w.warn_at(x.id, "disk"),
@@ -320,7 +320,7 @@ pub fn host_command_row(mut h: http.HtmlBuf, name: str, command: str) {
     kit.div(mut h, "command")
     kit.elem(mut h, "span", [("class", "muted small")], name)
     kit.elem(mut h, "code", [], command)
-    kit.button(mut h, "command.copy", "Copy", "files", .Icon, .Here("noe.copyCommand(el)"))
+    kit.button(mut h, "command.copy", "Copy", "files", .Icon, .Here("ichor.copyCommand(el)"))
     kit.end(mut h)
 }
 
@@ -359,8 +359,8 @@ pub fn World.host_act(mut w: World, q: Req, id: str) -> Option<Reply> needs { Ch
         "ways" => .Some(w.routes_act(q, x))
         "update" => {
             if !w.policy.updates { return .Some(.Say("Updates disabled by ${w.policy.organization}.")) }
-            if w.version.len() != 64 || x.version == w.version { return .Some(.Say("It has the version of this Noe.")) }
-            if !w.online(id) { return .Some(.Say("The server is offline. Noe will try when it reconnects.")) }
+            if w.version.len() != 64 || x.version == w.version { return .Some(.Say("It has the version of this Ichor.")) }
+            if !w.online(id) { return .Some(.Say("The server is offline. Ichor will try when it reconnects.")) }
             w.release_queue.insert(id.clone(), now())
             w.send_queued_updates(now())
             w.touch("host:$id")

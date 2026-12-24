@@ -14,7 +14,7 @@ priv fn ops_request(origin: str, token: str, path: str, post: bool = false) -> O
 
 priv fn ops_doctor_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Client, std.sys.Stdio, std.sys.Clock } {
     let id = ""
-    let usage = "Usage: noe-brain doctor [--json] [--strict] [--dry-run] [--remove-backup ID [--fix]]"
+    let usage = "Usage: ichor-brain doctor [--json] [--strict] [--dry-run] [--remove-backup ID [--fix]]"
     for i in 1..args.len() {
         if args[i - 1] == "--remove-backup" { continue }
         match args[i] {
@@ -55,7 +55,7 @@ priv fn ops_doctor_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { ht
 pub fn ops_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Client, std.sys.Stdio, std.sys.Clock } {
     let local = origin.starts_with("http://127.0.0.1:") || origin.starts_with("http://localhost:")
     if token.is_empty() || !wire.otlp_address(origin) || (!local && !origin.starts_with("https://")) || origin.split("://")[1].contains("/") {
-        std.sys.Stdio.eprintln("Use NOE_ORIGIN (HTTPS or local) and NOE_TOKEN_FILE with a token from Settings, Backups.")
+        std.sys.Stdio.eprintln("Use ICHOR_ORIGIN (HTTPS or local) and ICHOR_TOKEN_FILE with a token from Settings, Backups.")
         return 2
     }
     if args[0] == "doctor" { return ops_doctor_cli(args, origin, token) }
@@ -68,7 +68,7 @@ pub fn ops_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Clien
         "drill" | "restore" => !backup && args.len() == 2 && backup_id(id)
         _ => false
     }
-    if !ok { std.sys.Stdio.eprintln("Usage: noe-brain backup list | backup create | backup verify ID | restore ID | drill ID"); return 2 }
+    if !ok { std.sys.Stdio.eprintln("Usage: ichor-brain backup list | backup create | backup verify ID | restore ID | drill ID"); return 2 }
     ops_backup_cli(job, id, origin, token)
 }
 

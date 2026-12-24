@@ -1,13 +1,13 @@
-/// The command line `noe` as a person or a script uses it: the real program, with a home folder of its own.
+/// The command line `ichor` as a person or a script uses it: the real program, with a home folder of its own.
 namespace journey
 
-pub struct NoeRan { pub code: i64, pub out: str, pub err: str }
+pub struct IchorRan { pub code: i64, pub out: str, pub err: str }
 
-/// Runs `noe` with this input. `extra` are more variables of its environment.
-pub fn World.noe(w: World, args: Vec<str>, input: str = "", folder: str = "", extra: Vec<str> = []) -> NoeRan needs { Drive } fails { Fault } {
+/// Runs `ichor` with this input. `extra` are more variables of its environment.
+pub fn World.ichor(w: World, args: Vec<str>, input: str = "", folder: str = "", extra: Vec<str> = []) -> IchorRan needs { Drive } fails { Fault } {
     let home = "${w.folder}/person"
     make_folder("$home/tmp")?
-    let c = std.sys.command(std.sys.Fs.resolve("out/journey/bin/noe-noe") catch { _ => fail Fault.Wrong("The program noe was not built") })
+    let c = std.sys.command(std.sys.Fs.resolve("out/journey/bin/ichor-ichor") catch { _ => fail Fault.Wrong("The program ichor was not built") })
     c.args = args.clone()
     c.cwd = if folder.is_empty() { home.clone() } else { folder.clone() }
     let env = bare_env(home)
@@ -22,20 +22,20 @@ pub fn World.noe(w: World, args: Vec<str>, input: str = "", folder: str = "", ex
         // A command that does not read its input may be over before.
         let _ = try child.write_all(std.bytes.of_str(input).view_of())
         child.close()?
-    } catch { e => fail Fault.Wrong("noe does not start: $e") }
-    NoeRan { code: match out.status { .Code { code } => code.to_i64(), _ => -1 }, out: out.stdout.trim(), err: (std.sys.Fs.read_text(errors) ?? "").trim() }
+    } catch { e => fail Fault.Wrong("ichor does not start: $e") }
+    IchorRan { code: match out.status { .Code { code } => code.to_i64(), _ => -1 }, out: out.stdout.trim(), err: (std.sys.Fs.read_text(errors) ?? "").trim() }
 }
 
-/// Runs `noe` and wants this status. Returns what it printed.
-pub fn World.noe_ends(w: World, code: i64, args: Vec<str>, input: str = "", folder: str = "", extra: Vec<str> = []) -> str needs { Drive } fails { Fault } {
-    let r = w.noe(args, input, folder, extra)?
-    if r.code != code { fail Fault.Wrong("noe ${std.text.join(args, " ")} ended with ${r.code} and not $code.\n${r.out}\n${r.err}") }
+/// Runs `ichor` and wants this status. Returns what it printed.
+pub fn World.ichor_ends(w: World, code: i64, args: Vec<str>, input: str = "", folder: str = "", extra: Vec<str> = []) -> str needs { Drive } fails { Fault } {
+    let r = w.ichor(args, input, folder, extra)?
+    if r.code != code { fail Fault.Wrong("ichor ${std.text.join(args, " ")} ended with ${r.code} and not $code.\n${r.out}\n${r.err}") }
     if code == 0 { r.out.clone() } else { r.err.clone() }
 }
 
-pub fn World.noe_says(w: World, args: Vec<str>, want: str, input: str = "", folder: str = "") -> str needs { Drive } fails { Fault } {
-    let out = w.noe_ends(0, args, input, folder)?
-    if !out.contains(want) { fail Fault.Wrong("noe ${std.text.join(args, " ")} does not say \"$want\":\n${brain.short(out, 1500)}") }
+pub fn World.ichor_says(w: World, args: Vec<str>, want: str, input: str = "", folder: str = "") -> str needs { Drive } fails { Fault } {
+    let out = w.ichor_ends(0, args, input, folder)?
+    if !out.contains(want) { fail Fault.Wrong("ichor ${std.text.join(args, " ")} does not say \"$want\":\n${brain.short(out, 1500)}") }
     out
 }
 
@@ -53,15 +53,15 @@ pub fn json_at(text: str, path: str) -> str fails { Fault } {
 
 pub fn must_be(what: str, have: str, want: str) fails { Fault } { if have != want { fail Fault.Wrong("$what is \"${brain.short(have, 300)}\" and not \"$want\"") } }
 
-/// The real Claude Code of this machine with Noe as its only MCP server, and nothing of the person who runs the test.
-pub fn World.claude_with_noe(w: World, model: str, token: str, prompt: str) -> str needs { Drive } fails { Fault } {
+/// The real Claude Code of this machine with Ichor as its only MCP server, and nothing of the person who runs the test.
+pub fn World.claude_with_ichor(w: World, model: str, token: str, prompt: str) -> str needs { Drive } fails { Fault } {
     let home = "${w.folder}/outside"
     make_folder("$home/tmp")?
     let config = "$home/mcp.json"
-    std.sys.write_text(config, "{\"mcpServers\":{\"noe\":{\"type\":\"http\",\"url\":\"${w.origin}/mcp\",\"headers\":{\"Authorization\":\"Bearer $token\"}}}}") catch { e => fail Fault.Wrong("cannot write the settings: $e") }
+    std.sys.write_text(config, "{\"mcpServers\":{\"ichor\":{\"type\":\"http\",\"url\":\"${w.origin}/mcp\",\"headers\":{\"Authorization\":\"Bearer $token\"}}}}") catch { e => fail Fault.Wrong("cannot write the settings: $e") }
     let program = std.sys.Fs.resolve("out/journey/tools/claude") catch { _ => fail Fault.Missing("Claude Code is not installed") }
     let c = std.sys.command(program)
-    c.args = ["-p", "--model", model.clone(), "--mcp-config", config, "--strict-mcp-config", "--allowedTools", "mcp__noe", "--output-format", "text"]
+    c.args = ["-p", "--model", model.clone(), "--mcp-config", config, "--strict-mcp-config", "--allowedTools", "mcp__ichor", "--output-format", "text"]
     c.cwd = home.clone()
     let env = bare_env(home)
     env.append_cloned(w.claude_settings()?)

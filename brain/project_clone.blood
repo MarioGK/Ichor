@@ -152,10 +152,10 @@ pub fn World.draw_ignored(w: World, project: str) -> http.SafeHtml {
             kit.elem(mut h, "b", [], "Files that Git ignores")
             kit.say(mut h, "muted small", "The chosen ones are copied after the clone. Folders that are ignored as a whole are left out.")
             kit.div(mut h, "dialog repo-list")
-            kit.open(mut h, "input", [("type", "search"), ("data-c", "clone.find-ignored"), ("placeholder", "Find a file"), ("aria-label", "Find a file"), ("autocomplete", "off"), ("data-on:input", "noe.findRepos(el)")])
+            kit.open(mut h, "input", [("type", "search"), ("data-c", "clone.find-ignored"), ("placeholder", "Find a file"), ("aria-label", "Find a file"), ("autocomplete", "off"), ("data-on:input", "ichor.findRepos(el)")])
             kit.div(mut h, "line")
-            kit.button(mut h, "clone.all-ignored", "All", "", .Plain, .Here("noe.markRepos(el, true)"))
-            kit.button(mut h, "clone.no-ignored", "None", "", .Plain, .Here("noe.markRepos(el, false)"))
+            kit.button(mut h, "clone.all-ignored", "All", "", .Plain, .Here("ichor.markRepos(el, true)"))
+            kit.button(mut h, "clone.no-ignored", "None", "", .Plain, .Here("ichor.markRepos(el, false)"))
             kit.end(mut h)
             kit.div(mut h, "repo-checks")
             for f in list {

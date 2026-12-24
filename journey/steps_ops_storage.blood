@@ -93,8 +93,8 @@ pub fn ops_tree_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     for name in ["clean", "edits", "ahead", "locked", "recent", "shared"] {
         let id = "th_ops_$name"
         let at = brain.now() - (if name == "recent" { 0 } else { 172_800_000 })
-        rows.push(brain.Thread { id: id.clone(), title: "Checkout $name", named: true, host: "ho_workers", created: at, updated: at, settled: true, stand: brain.Stand { settled: at }, project: project.clone(), branch: "noe/$id" })
-        let _ = move_shell(w, home, "git --git-dir=repo.git worktree add -b noe/$id trees/$id main")?
+        rows.push(brain.Thread { id: id.clone(), title: "Checkout $name", named: true, host: "ho_workers", created: at, updated: at, settled: true, stand: brain.Stand { settled: at }, project: project.clone(), branch: "ichor/$id" })
+        let _ = move_shell(w, home, "git --git-dir=repo.git worktree add -b ichor/$id trees/$id main")?
     }
     rows.push(brain.Thread { id: "th_ops_beside", title: "Beside", named: true, host: "ho_workers", created: brain.now(), updated: brain.now(), folder: "th_ops_shared", project: project.clone() })
     rows.push(brain.Thread { id: "th_ops_base", title: "Local branch", named: true, host: "ho_workers", created: brain.now(), updated: brain.now(), project: project.clone() })
@@ -124,7 +124,7 @@ pub fn ops_tree_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     for name in ["clean", "edits", "ahead", "locked", "recent", "shared"] {
         if (std.sys.Fs.exists("$home/trees/th_ops_$name/tide") ?? false) != (name != "clean") { fail Fault.Wrong("Incorrect retention of $name") }
     }
-    let _ = move_shell(w, home, "git --git-dir=repo.git show-ref --verify refs/heads/noe/th_ops_clean")?
+    let _ = move_shell(w, home, "git --git-dir=repo.git show-ref --verify refs/heads/ichor/th_ops_clean")?
     b.look("worktree-report")?
     b.proves("t3.storage.cleanup-now")
     b.fill("storage.trees", "")?

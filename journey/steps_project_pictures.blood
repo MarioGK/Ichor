@@ -31,7 +31,7 @@ pub fn px_pictures(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     picture_picker(mut b)?
     for path in ["marine-logo.svg", "marine-logo-wide.svg", "app-icon.svg", "favicon.svg", "whale.svg", "buoy.svg", "flag.svg", "antenna.svg"] { b.see(path, ".picture-picker")? }
     for path in ["vendor/", "badge", "screenshot", "broken"] { b.gone(path, ".picture-picker")? }
-    b.proves("noe.picture.discovery")
+    b.proves("ichor.picture.discovery")
     let active = "document.querySelector('.picture-choice[aria-pressed=true]')"
     let preview = "document.querySelector('.workspace-preview')"
     let menu = "document.querySelector('#side img.workspace-picture')"
@@ -53,10 +53,10 @@ pub fn px_pictures(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     picture_picker(mut b)?
     b.click_for("picture.auto", .Sends("/picture/auto"))?
     b.wait_for("automatic selection restored", "$preview?.src === ${quoted(auto)} && $menu?.src === $preview.src")?
-    b.proves("noe.picture.choose")
+    b.proves("ichor.picture.choose")
     b.step("Install with the selected picture")?
     b.wait_for("a 192 pixel app icon matching the current picture", "fetch('/web/app.webmanifest').then(r=>r.json()).then(m=>m.icons.some(i=>i.src===$preview.getAttribute('src') && i.type==='image/svg+xml') && $preview.naturalWidth===192 && $preview.naturalHeight===192)")?
-    b.proves("noe.picture.app")
+    b.proves("ichor.picture.app")
     b.step("Rediscover changed files while the page stays open")?
     let usual = b.patience_ms
     b.patience_ms = 75_000
@@ -66,11 +66,11 @@ pub fn px_pictures(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/workspaces")?
     picture_picker(mut b)?
     b.wait_for("the square named logo beats the wide logo and the favicon", "$active?.textContent.includes('marine-logo.svg') && $menu.src === $preview.src")?
-    b.proves("noe.picture.ranking")
+    b.proves("ichor.picture.ranking")
     let before = b.words_of("$menu.src")?
     picture_fixture(w, "marine/marine-logo", "coral")?
     b.wait_for("the changed logo without a page reload", "$menu?.src !== ${quoted(before)} && $menu?.naturalWidth === 192")?
-    b.proves("noe.picture.refresh")
+    b.proves("ichor.picture.refresh")
 }
 
 pub fn px_org_picture(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -82,12 +82,12 @@ pub fn px_org_picture(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.wait_for("worker facts", "document.querySelector('#project-facts .repo-row')")?
     if b.words_of("document.querySelector('.repo-row img')?.dataset.file ?? ''")? != "GitHub · github" { fail Fault.Missing("The worker did not obtain a GitHub organization picture.") }
     b.wait_for("the organization avatar", "document.querySelector('.repo-row img')?.naturalWidth === 192")?
-    b.proves("noe.picture.organization")
+    b.proves("ichor.picture.organization")
 }
 
 /// Optional read-only copies of real brand assets supplied for a local run.
 pub fn px_brands(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    let .Some(root) = std.sys.Env.var_non_empty("NOE_TEST_PROJECT_PICTURES") else { return }
+    let .Some(root) = std.sys.Env.var_non_empty("ICHOR_TEST_PROJECT_PICTURES") else { return }
     for (name, image) in [("bryta", "docs/brand/logo_B_amarelo.svg"), ("TerraScale", "logo-icon-blue.svg")] {
         b.step("Find $image in $name")?
         px_browse(mut b, w, "$root/$name")?

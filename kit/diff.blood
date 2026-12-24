@@ -74,7 +74,7 @@ pub fn patch(mut h: http.HtmlBuf, control: str, patch: str, line_control: str = 
 
 /// One switch for all patches of the page. The browser tells the brain, so that it stays.
 pub fn split_button(mut h: http.HtmlBuf, control: str) {
-    button(mut h, "$control.split", "Side by side", "", .Ghost, .Here("noe.diffs.turn('split')"))
+    button(mut h, "$control.split", "Side by side", "", .Ghost, .Here("ichor.diffs.turn('split')"))
 }
 
 /// Only the files, for a page that has a frame of its own around them.

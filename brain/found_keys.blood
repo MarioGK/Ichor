@@ -170,7 +170,7 @@ priv fn pasted_call(world: std.sync.Shared<std.sync.Mutex<World>>, key_file: str
 /// The dialog of `/secret`, beside the composer.
 pub fn add_key_dialog(mut h: http.HtmlBuf) {
     kit.dialog(mut h, "add-key", "Add a secret")
-    kit.open(mut h, "form", [("class", "form"), ("autocomplete", "off"), ("data-on:submit__prevent", "noe.addKey(el)")])
+    kit.open(mut h, "form", [("class", "form"), ("autocomplete", "off"), ("data-on:submit__prevent", "ichor.addKey(el)")])
     kit.input(mut h, "add-key", kit.Field { name: "name", label: "Name", value: "", hint: "For example GITHUB_TOKEN. The message only has this.", required: true })
     kit.input(mut h, "add-key", kit.Field { name: "value", label: "Value", value: "", kind: "secret", hint: "The vault keeps it encrypted. The model gets it as an environment variable.", required: true })
     kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert")], "")
@@ -276,8 +276,8 @@ pub fn World.draw_offer(w: World, mut h: http.HtmlBuf, a: Ask) -> bool {
 /// Accepts an offer. `.None` means that this is another kind of answer.
 pub fn World.offer_act(mut w: World, q: Req, move a: Ask) -> Option<Reply> needs { Change } {
     if q.at(2) != "keep" || a.found.is_empty() { return .None }
-    let .Some(value) = w.found_keys.get_cloned(a.id) else { return .Some(.Say("Noe restarted and cannot read this key any more. Add it to the vault yourself.")) }
-    if a.found.len() < 2 { return .Some(.Say("Secrets need a key. Set NOE_AGE_KEY_FILE to a key made with age-keygen, then restart Noe.")) }
+    let .Some(value) = w.found_keys.get_cloned(a.id) else { return .Some(.Say("Ichor restarted and cannot read this key any more. Add it to the vault yourself.")) }
+    if a.found.len() < 2 { return .Some(.Say("Secrets need a key. Set ICHOR_AGE_KEY_FILE to a key made with age-keygen, then restart Ichor.")) }
     let (bot, workspace): (str, str) = match w.threads.find(a.thread) { .Some(t) => (t.bot.clone(), t.workspace.clone()), .None => ("", q.workspace.clone()) }
     // Somebody may have used the name since then.
     let name = a.secret.clone()

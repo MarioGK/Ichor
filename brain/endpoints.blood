@@ -75,7 +75,7 @@ pub struct EndpointForm {
     @kit.Form(required: true, label: "Address", hint: "Such as https://api.example.com/v1") pub url: str = "",
     @kit.Form(label: "Speaks", choices: "Chat Completions|Responses") pub api: str = "Chat Completions",
     @kit.Form(label: "Key", kind: "secret", hint: "Leave it empty when there is none, or to keep the one that is there.") pub value: str = "",
-    @kit.Form(label: "Models", kind: "area", hint: "One in each line. Leave it empty, and Noe asks the address for them.") pub models: str = "",
+    @kit.Form(label: "Models", kind: "area", hint: "One in each line. Leave it empty, and Ichor asks the address for them.") pub models: str = "",
 }
 
 pub fn World.endpoints_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
@@ -251,7 +251,7 @@ pub fn World.draw_program_choices(w: World, mut h: http.HtmlBuf, x: Host, p: wir
     }
     if p == .OpenCode {
         let at = w.pref(of, "programs.opencode-url")
-        kit.card(mut h, "OpenCode server", if at.is_empty() { "" } else { "Turns use the server at $at, with its own settings and sign-ins. The tools and skills of Noe are not there." })
+        kit.card(mut h, "OpenCode server", if at.is_empty() { "" } else { "Turns use the server at $at, with its own settings and sign-ins. The tools and skills of Ichor are not there." })
         kit.form(mut h, "opencode", "$url/server", OpenCodeForm { url: at.clone() }, "Save")
         if at.starts_with("http://127.0.0.1:") || at.starts_with("http://[::1]:") {
             kit.div(mut h, "line")

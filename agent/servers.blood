@@ -172,7 +172,7 @@ priv fn start_local(call: wire.LocalCall, errors: std.sys.Stream) -> Result<Loca
         let name = e.key.to_str() catch { _ => continue }
         let value = e.value.to_str() catch { _ => continue }
         // Tokens of the turn and values that were not meant for this server stay out.
-        if name.starts_with("NOE_") || call.hide.contains(name) { continue }
+        if name.starts_with("ICHOR_") || call.hide.contains(name) { continue }
         env.push("$name=$value")
     }
     for p in call.env { if is_env_name(p.name) && !p.value.contains("\0") { env = with_env(env, p.name, p.value) } }

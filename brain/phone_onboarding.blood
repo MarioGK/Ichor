@@ -16,7 +16,7 @@ pub fn World.draw_empty_machine(w: World) -> http.SafeHtml needs { std.sys.Clock
         kit.end(mut h)
         kit.elem(mut h, "pre", [("class", "mono empty-cmd"), ("id", "empty-connect-cmd")], cmd)
         kit.div(mut h, "line")
-        kit.button(mut h, "empty.copy-cmd", "Copy command", "copy", .Plain, .Here("noe.copyText(document.getElementById('empty-connect-cmd')?.textContent || ''); el.textContent = 'Copied'"))
+        kit.button(mut h, "empty.copy-cmd", "Copy command", "copy", .Plain, .Here("ichor.copyText(document.getElementById('empty-connect-cmd')?.textContent || ''); el.textContent = 'Copied'"))
         kit.button(mut h, "empty.add-server", "Add a server", "server", .Main, .Go("/settings/servers"))
         kit.end(mut h)
         kit.end(mut h)

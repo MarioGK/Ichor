@@ -1,5 +1,5 @@
 // Draws `data-qr` as a QR code (ISO 18004): bytes, error correction L, versions 1 to 5. Those have one block of data, and
-// up to 106 bytes are more than any link of Noe. The picture is made here, so no link leaves the browser.
+// up to 106 bytes are more than any link of Ichor. The picture is made here, so no link leaves the browser.
 (() => {
   const DATA = [0, 19, 34, 55, 80, 108], CHECK = [0, 7, 10, 15, 20, 26]
   const exp = new Uint8Array(512), log = new Uint8Array(256)

@@ -22,7 +22,7 @@ pub struct ProjectCreate {
     @kit.Args(about: "A whole path on the server, such as ~/projects/app") pub folder: str = "",
     @kit.Args(about: "Create the named folder if it does not exist") pub create_folder: bool = false,
     @kit.Args(about: "Additional absolute folder paths on the same worker") pub tracked: Vec<str> = [],
-    @kit.Args(about: "Initial actions as a JSON list like scripts in noe.json") pub scripts: str = "",
+    @kit.Args(about: "Initial actions as a JSON list like scripts in ichor.json") pub scripts: str = "",
     @kit.Args(about: "An address that Git can clone") pub address: str = "",
     @kit.Args(about: "The name of the server. Empty is the one of this conversation") pub server: str = "",
 }
@@ -35,13 +35,13 @@ pub struct ProjectUpdate {
     @kit.Args(about: "Move the project to an existing folder on the same worker. Shared threads follow; private worktrees stay in place") pub folder: str = "",
     @kit.Args(about: "Settings as name=value, such as project.pull=on. An empty value takes the choice back") pub settings: Vec<str> = [],
     @kit.Args(about: "The icon: lucide:rocket:teal, emoji:🚀, letters:RB:blue, file:assets/logo.svg, or auto") pub icon: str = "",
-    @kit.Args(about: "Replace the project's actions with a JSON list like scripts in noe.json. Use [] to clear them") pub scripts: str = "",
+    @kit.Args(about: "Replace the project's actions with a JSON list like scripts in ichor.json. Use [] to clear them") pub scripts: str = "",
     @kit.Args(about: "Replace the additional folders with these absolute paths on the worker. Use [] to clear them") pub tracked: Vec<str> = [],
     @kit.Args(about: "on or off: out of the lists, with everything kept") pub archive: str = "",
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "project_delete", about: "Deletes a project from Noe. The folder or repository stays. With threads it is refused unless force is true, and then they are deleted too. Only do this when the person asked for it.")
+@kit.Args(tool: "project_delete", about: "Deletes a project from Ichor. The folder or repository stays. With threads it is refused unless force is true, and then they are deleted too. Only do this when the person asked for it.")
 pub struct ProjectDelete {
     @kit.Args(about: "The id, or the exact name", required: true) pub project: str = "",
     @kit.Args(about: "Also delete its threads") pub force: bool = false,
@@ -158,7 +158,7 @@ priv fn World.read_for_model(w: World, by: Caller, a: ProjectRead) -> Result<str
     for l in layered() {
         let v = w.layer_value(p.id, p.host, p.workspace, l.name, l.usual)
         let options: Vec<str> = if l.name == "git.sparse" { ["path in repository"] } else { l.options.map { o => o.0.clone() } }
-        s.push("\n- ${l.name} = ${if v.value.is_empty() { "usual" } else { v.value.clone() }}  (from ${match v.layer { "project" => "the project", "host" => "the server", "workspace" => "the workspace", "file" => "the file", _ => "Noe" }}; ${l.label}: ${std.text.join(options, ", ")})")
+        s.push("\n- ${l.name} = ${if v.value.is_empty() { "usual" } else { v.value.clone() }}  (from ${match v.layer { "project" => "the project", "host" => "the server", "workspace" => "the workspace", "file" => "the file", _ => "Ichor" }}; ${l.label}: ${std.text.join(options, ", ")})")
     }
     .Ok(s)
 }

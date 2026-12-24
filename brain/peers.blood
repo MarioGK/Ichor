@@ -375,7 +375,7 @@ priv fn World.peer_line(mut w: World, sender: str, receiver: str, text: str) nee
     let line = "${w.name_from(sender)} → ${w.name_from(receiver)} · ${short(one_line(text), 80)}"
     for bot in [sender.clone(), receiver.clone()] {
         let thread = w.main_thread(bot)
-        w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: new_id("note"), n: w.next_n(thread), author: .Noe, kind: .Notice, tool: "bot-line", purpose: line.clone(), text: text.clone(), at: now() })
+        w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: new_id("note"), n: w.next_n(thread), author: .Ichor, kind: .Notice, tool: "bot-line", purpose: line.clone(), text: text.clone(), at: now() })
     }
 }
 
@@ -412,7 +412,7 @@ priv fn World.bot_messages(mut w: World, by: Caller, a: BotMessages) -> Result<s
     let lines: Vec<str> = []
     for id in w.shown_items(talk) {
         let .Some(i) = w.items.find(id) else { continue }
-        if i.kind != .Text || i.author == .Noe { continue }
+        if i.kind != .Text || i.author == .Ichor { continue }
         lines.push("**${if i.author == .Bot { "You" } else { b.name.clone() }}**: ${short(i.text, 3000)}")
     }
     let from: u64 = if lines.len() > 10 { lines.len() - 10 } else { 0 }

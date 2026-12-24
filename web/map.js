@@ -12,7 +12,7 @@
     win.style.setProperty('--zoom', scale); win.style.setProperty('--left', x + 'px'); win.style.setProperty('--top', y + 'px')
     win.style.setProperty('--handle', 1 / scale)
   }
-  noe.map = {
+  ichor.map = {
     zoom(by) { scale = Math.min(2.5, Math.max(.25, scale * (by > 0 ? 1.25 : .8))); place() },
     fit() {
       const w = box()?.clientWidth ?? 0, all = nodes().map(at)
@@ -37,15 +37,15 @@
   function startMap(root, later) {
     const win = root.querySelector('#map-window')
     if (!win) return
-    noe.map.fit()
-    const size = new ResizeObserver(() => noe.map.fit())
+    ichor.map.fit()
+    const size = new ResizeObserver(() => ichor.map.fit())
     size.observe(win)
     // The brain draws the map again, and it keeps its place.
     const chosen = new Set()
     // A drag only fills in the address. The shared linking page still requires a code and permission.
     const plus = win.querySelector('[data-c="map.connect"]')
     let drag, suppress = false
-    const connect = n => noe.visit('/settings/links' + (n ? '?address=' + encodeURIComponent(n.dataset.address) : ''))
+    const connect = n => ichor.visit('/settings/links' + (n ? '?address=' + encodeURIComponent(n.dataset.address) : ''))
     plus?.addEventListener('click', e => {
       if (suppress && e.detail) return
       const links = nodes().filter(n => n.dataset.address && chosen.has(n.dataset.id))
@@ -100,13 +100,13 @@
     win.addEventListener('keydown', e => {
       if (e.target === plus) return
       if (e.key.startsWith('Arrow')) { const n = next(e.target.closest('a.map-node'), e.key); if (n) { e.preventDefault(); n.focus() } }
-      else if (e.key === '+' || e.key === '=') noe.map.zoom(1)
-      else if (e.key === '-') noe.map.zoom(-1)
-      else if (e.key === '0') noe.map.fit()
+      else if (e.key === '+' || e.key === '=') ichor.map.zoom(1)
+      else if (e.key === '-') ichor.map.zoom(-1)
+      else if (e.key === '0') ichor.map.fit()
       else if (e.key === ' ' || e.code === 'Space') toggle(e)
       else if (e.key === 'Escape') { chosen.clear(); selection() }
     })
-    win.addEventListener('wheel', e => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); noe.map.zoom(-e.deltaY) } }, { passive: false })
+    win.addEventListener('wheel', e => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); ichor.map.zoom(-e.deltaY) } }, { passive: false })
     let grip = null
     win.addEventListener('pointerdown', e => { if (!e.target.closest('a')) { grip = [e.clientX - x, e.clientY - y]; win.setPointerCapture(e.pointerId) } })
     win.addEventListener('pointermove', e => { if (grip) { x = e.clientX - grip[0]; y = e.clientY - grip[1]; place() } })
@@ -121,13 +121,13 @@
         document.querySelector(`#fleet-map [data-to="${n.dataset.id}"]`)?.toggleAttribute('data-off', !hit)
         if (event && hit && word && first) { first = false; const p = at(n); x = -p[0] * scale; y = -p[1] * scale }
       }
-      if (event) { if (word) place(); else noe.map.fit() }
+      if (event) { if (word) place(); else ichor.map.fit() }
     }
     field.addEventListener('input', find)
   }
   const initial = []
   if (box()) startMap(document.getElementById('main'), initial)
-  noe.features.main.push((root, later) => {
+  ichor.features.main.push((root, later) => {
     for (const stop of initial.splice(0)) stop()
     startMap(root, later)
   })

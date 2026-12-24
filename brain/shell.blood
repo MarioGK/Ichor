@@ -1,6 +1,6 @@
 /// The frame around every page: the head, the menu, the main part, the right panel and the live connections.
 ///
-/// A link does not load a new document. `noe.js` asks for the page with the header `Noe-Part`, and puts in place what
+/// A link does not load a new document. `ichor.js` asks for the page with the header `Ichor-Part`, and puts in place what
 /// has the ids `live`, `main`, `panel` and `panel-toggle`. The menu stays where it is, with its own live connection.
 namespace brain
 
@@ -18,7 +18,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str, look: LookNow = Lo
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("connection.js", files))], "")
     kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", files))], "")
     // Nothing is painted before this ran: it puts the draft into its field and a thread at its end.
-    kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("noe.js", files))], "")
+    kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("ichor.js", files))], "")
     // The field for messages is made by these, so they come before the first picture too.
     for name in ["editor.js", "composer.js"] { kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address(name, files))], "") }
     // The choices of this device are set before the first picture too.
@@ -56,7 +56,7 @@ priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str, room: bool, look
     kit.open(mut h, "link", [("rel", "stylesheet"), ("href", file_address("all.css", files))])
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("connection.js", files))], "")
     kit.elem(mut h, "script", [("type", "module"), ("src", file_address("datastar.js", files))], "")
-    kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("noe.js", files))], "")
+    kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("ichor.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("blocking", "render"), ("src", file_address("chat.js", files))], "")
     if room {
         for name in ["editor.js", "composer.js", "keys.js", "phone.js", "sending.js", "panel.js", "mark_picture.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
@@ -68,7 +68,7 @@ priv fn guest_head(mut h: http.HtmlBuf, title: str, files: str, room: bool, look
 
 pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.with_capacity(65_536)
-    let title = if p.title.is_empty() { "Noe" } else { "${p.title} · Noe" }
+    let title = if p.title.is_empty() { "Ichor" } else { "${p.title} · Ichor" }
     if q.is_guest {
         let room = w.is_room(q.only)
         guest_head(mut h, title, w.web_files, room, if room { w.look_now(q) } else { LookNow {} })
@@ -107,12 +107,12 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     w.phone_body_attrs(q, mut body)
     if q.can("servers.manage") { body.push(("data-manages-servers", "")) }
     w.limits_of(mut body, q)
-    body.push(("data-noe-version", w.version.clone()))
+    body.push(("data-ichor-version", w.version.clone()))
     body.push(("data-local-usage", w.usage_level(q.session)))
     kit.open(mut h, "body", body)
     // The first thing that Tab reaches.
     kit.elem(mut h, "a", [("class", "skip"), ("href", "#main"), ("data-c", "skip")], "Skip to the content")
-    kit.open(mut h, "div", [("class", class), ("data-class", "{'side-open': $$side}"), ("data-on:noe-page__window", "$$side = false")])
+    kit.open(mut h, "div", [("class", class), ("data-class", "{'side-open': $$side}"), ("data-on:ichor-page__window", "$$side = false")])
     if !q.part {
         h.safe(w.draw_commands(q.user))
         h.safe(w.draw_notice_state(q.user))
@@ -149,8 +149,8 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     h.finish()
 }
 
-/// Opens a page from code: `noe.js` changes the main part, like for a link.
-pub fn visit_code(url: str) -> str { "noe.visit(${std.json.encode(url)})" }
+/// Opens a page from code: `ichor.js` changes the main part, like for a link.
+pub fn visit_code(url: str) -> str { "ichor.visit(${std.json.encode(url)})" }
 
 /// The address of the stream for topics, which `connection.js` keeps open. The mark says how far the page is drawn, so the
 /// brain sends only what the page does not have.

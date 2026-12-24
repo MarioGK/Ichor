@@ -69,8 +69,8 @@ priv fn context_goal_says(mut b: Browser, text: str) needs { Drive } fails { Fau
 priv fn context_patience(mut b: Browser, patience: u64) { b.patience_ms = patience }
 
 /// Copies everything in the composer and pastes it where the caret is, with real clipboard events.
-priv const CONTEXT_COPY: str = "(() => { const e = document.querySelector('noe-editor'); e.focus(); e.select(); const data = new DataTransfer(); e.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true })); window.copied = data; sessionStorage.copied = JSON.stringify([...data.types].map(t => [t, data.getData(t)])); return data.types.length > 1 })()"
-priv const CONTEXT_PASTE: str = "(() => { const data = new DataTransfer(); for (const [t, v] of JSON.parse(sessionStorage.copied)) data.setData(t, v); const e = document.querySelector('noe-editor'); e.focus(); e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); return true })()"
+priv const CONTEXT_COPY: str = "(() => { const e = document.querySelector('ichor-editor'); e.focus(); e.select(); const data = new DataTransfer(); e.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true })); window.copied = data; sessionStorage.copied = JSON.stringify([...data.types].map(t => [t, data.getData(t)])); return data.types.length > 1 })()"
+priv const CONTEXT_PASTE: str = "(() => { const data = new DataTransfer(); for (const [t, v] of JSON.parse(sessionStorage.copied)) data.setData(t, v); const e = document.querySelector('ichor-editor'); e.focus(); e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); return true })()"
 
 priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
     b.step("A chip goes with undo, moves and is deleted like a letter")?
@@ -78,12 +78,12 @@ priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fa
     composer_clear(mut b)?
     composer_type(mut b, "ab")?
     composer_caret(mut b, 1, 1)?
-    b.wait_for("a chip where the caret is", "noe.chip({ kind: 'terminal', label: 'Shell lines 1-2', value: 'ls\\nrope.txt' })")?
-    b.wait_for("it stands between the letters", "/^a \\[Shell lines 1-2\\]\\(noe:terminal\\/ch_[a-f0-9]+\\) b$$/.test(document.querySelector('noe-editor').value)")?
+    b.wait_for("a chip where the caret is", "ichor.chip({ kind: 'terminal', label: 'Shell lines 1-2', value: 'ls\\nrope.txt' })")?
+    b.wait_for("it stands between the letters", "/^a \\[Shell lines 1-2\\]\\(ichor:terminal\\/ch_[a-f0-9]+\\) b$$/.test(document.querySelector('ichor-editor').value)")?
     b.press("ArrowLeft")?
     b.press("ArrowLeft")?
     composer_type(mut b, "x")?
-    b.wait_for("the caret went over it in one step", "/^a x\\[Shell/.test(document.querySelector('noe-editor').value)")?
+    b.wait_for("the caret went over it in one step", "/^a x\\[Shell/.test(document.querySelector('ichor-editor').value)")?
     b.press("ArrowRight")?
     b.press("Backspace")?
     composer_is(mut b, "a x b")?
@@ -91,12 +91,12 @@ priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.pick("composer.chip", "Shell lines 1-2", .Text("rope.txt"))?
     b.look("context-chip")?
     b.click_for("chip.close", .Gone("rope.txt"))?
-    b.wait_for("spoken words are a step of their own", "(e => { e.setSelectionRange(e.value.length); e.dictate('spoken'); return e.value.endsWith('spoken') })(document.querySelector('noe-editor'))")?
+    b.wait_for("spoken words are a step of their own", "(e => { e.setSelectionRange(e.value.length); e.dictate('spoken'); return e.value.endsWith('spoken') })(document.querySelector('ichor-editor'))")?
     b.type_text("typed")?
     b.press("Control+z")?
-    b.wait_for("only the typed word went", "document.querySelector('noe-editor').value.endsWith('spoken')")?
+    b.wait_for("only the typed word went", "document.querySelector('ichor-editor').value.endsWith('spoken')")?
     b.press("Control+z")?
-    b.wait_for("then the spoken one", "!document.querySelector('noe-editor').value.includes('spoken')")?
+    b.wait_for("then the spoken one", "!document.querySelector('ichor-editor').value.includes('spoken')")?
     composer_visit(mut b, "/asks")?
     composer_visit(mut b, thread)?
     b.press("Control+z")?
@@ -110,7 +110,7 @@ priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fa
 
     b.step("Copied text keeps its chips, into another thread and from a sent message")?
     b.wait_for("a copy with its own type", CONTEXT_COPY)?
-    b.wait_for("other programs get the words", "JSON.parse(sessionStorage.copied).find(x => x[0] === 'text/plain')[1].includes('Shell lines 1-2') && !JSON.parse(sessionStorage.copied).find(x => x[0] === 'text/plain')[1].includes('noe:')")?
+    b.wait_for("other programs get the words", "JSON.parse(sessionStorage.copied).find(x => x[0] === 'text/plain')[1].includes('Shell lines 1-2') && !JSON.parse(sessionStorage.copied).find(x => x[0] === 'text/plain')[1].includes('ichor:')")?
     b.fill("composer.text", "")?
     let second = composer_thread(mut b, w, "Count the gulls")?
     composer_rest(mut b, second)?
@@ -150,10 +150,10 @@ priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fa
 
     b.step("A chip that nobody knows any more says so, and the rest stays")?
     b.fill("composer.text", "")?
-    b.wait_for("two chips of another time", "(e => { e.value = 'See [Old shell](noe:terminal/ch_0123456789abcdef) and [A thing](noe:hologram/x1) now'; return true })(document.querySelector('noe-editor'))")?
+    b.wait_for("two chips of another time", "(e => { e.value = 'See [Old shell](ichor:terminal/ch_0123456789abcdef) and [A thing](ichor:hologram/x1) now'; return true })(document.querySelector('ichor-editor'))")?
     composer_visit(mut b, "/asks")?
     composer_visit(mut b, second)?
-    b.wait_for("both say that they are gone", "[...document.querySelectorAll('noe-editor .chp.gone')].filter(c => c.title === 'This context is no longer available').length === 2")?
+    b.wait_for("both say that they are gone", "[...document.querySelectorAll('ichor-editor .chp.gone')].filter(c => c.title === 'This context is no longer available').length === 2")?
     b.press("Enter")?
     b.see("See Old shell and A thing now", "#queue .queued:not(.sending-now)")?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
@@ -173,7 +173,7 @@ priv fn context_travel(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.step("Earlier messages come back with their chips")?
     composer_clear(mut b)?
     b.press("ArrowUp")?
-    b.wait_for("the last message", "document.querySelectorAll('noe-editor .chp').length === 2")?
+    b.wait_for("the last message", "document.querySelectorAll('ichor-editor .chp').length === 2")?
     b.press("ArrowUp")?
     b.see("Shell lines 1-2", "composer.chip")?
     composer_clear(mut b)?
@@ -189,7 +189,7 @@ priv fn context_new(mut b: Browser, thread: str) needs { Drive } fails { Fault }
     b.step("Each paragraph takes its direction from its own words")?
     composer_rest(mut b, thread)?
     b.fill("composer.text", "سلام دنیا\n\nHello there\n\n```\ncode\n```")?
-    b.wait_for("the lines of the field have their directions", "(l => getComputedStyle(l[0]).direction === 'rtl' && getComputedStyle(l[2]).direction === 'ltr')([...document.querySelectorAll('noe-editor .ln')])")?
+    b.wait_for("the lines of the field have their directions", "(l => getComputedStyle(l[0]).direction === 'rtl' && getComputedStyle(l[2]).direction === 'ltr')([...document.querySelectorAll('ichor-editor .ln')])")?
     b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("so has the message", """
         (p => {
@@ -212,7 +212,7 @@ priv fn context_new(mut b: Browser, thread: str) needs { Drive } fails { Fault }
     b.fill("language.search", "pyth")?
     b.pick("language.pick", "Python", .Gone("TypeScript"))?
     composer_is(mut b, "```py\nx = 1\n```")?
-    b.wait_for("the block says it", "document.querySelector('noe-editor .lang').innerText === 'py'")?
+    b.wait_for("the block says it", "document.querySelector('ichor-editor .lang').innerText === 'py'")?
     b.proves("t3.composer.code-language")
     composer_clear(mut b)?
 }
@@ -221,7 +221,7 @@ priv fn context_way(mut b: Browser, mut w: World, thread: str) needs { Drive } f
     b.step("A message is there at once and says that it is on its way")?
     b.open(thread)?
     composer_clear(mut b)?
-    b.wait_for("the answer of Noe takes a while", "(f => { window.slow = f; window.fetch = (to, o) => `$${to}`.endsWith('/say') ? new Promise(ok => { window.letGo = how => ok(how === 500 ? new Response('', { status: 500 }) : how ? f(to, o) : Promise.reject(new TypeError('lost'))) }) : f(to, o); return true })(window.fetch)")?
+    b.wait_for("the answer of Ichor takes a while", "(f => { window.slow = f; window.fetch = (to, o) => `$${to}`.endsWith('/say') ? new Promise(ok => { window.letGo = how => ok(how === 500 ? new Response('', { status: 500 }) : how ? f(to, o) : Promise.reject(new TypeError('lost'))) }) : f(to, o); return true })(window.fetch)")?
     b.fill("composer.text", "Mind the gap")?
     b.press("Enter")?
     b.see("Mind the gap", ".sending-now")?
@@ -235,13 +235,13 @@ priv fn context_way(mut b: Browser, mut w: World, thread: str) needs { Drive } f
     b.proves("t3.composer.optimistic")
 
     b.step("A message that failed comes back, and never over the next one")?
-    // Noe refuses it.
+    // Ichor refuses it.
     b.fill("composer.text", "Lost one")?
     b.press("Enter")?
     b.see("Lost one", ".sending-now")?
-    b.wait_for("Noe refuses it", "(letGo(500), true)")?
+    b.wait_for("Ichor refuses it", "(letGo(500), true)")?
     composer_is(mut b, "Lost one")?
-    b.see("Noe did not take this.", "#toasts")?
+    b.see("Ichor did not take this.", "#toasts")?
     // The connection breaks. A message with a file cannot wait in the browser, so both come back.
     b.attach("composer.attach", ["${w.folder}/buoys.txt"])?
     b.press("Enter")?
@@ -255,7 +255,7 @@ priv fn context_way(mut b: Browser, mut w: World, thread: str) needs { Drive } f
     b.press("Enter")?
     b.see("Lost one", ".sending-now")?
     composer_type(mut b, "the next")?
-    b.wait_for("Noe refuses it", "(letGo(500), true)")?
+    b.wait_for("Ichor refuses it", "(letGo(500), true)")?
     b.see("Your last message was not sent.", "#composer-notes")?
     composer_is(mut b, "the next")?
     b.look("context-failed")?
@@ -293,10 +293,10 @@ priv fn context_way(mut b: Browser, mut w: World, thread: str) needs { Drive } f
     b.wait_for("the thread is at its end", "new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok(true))))")?
     b.wait_for("somebody scrolls up", "(document.querySelector('#scroll').scrollTop -= 700, true)")?
     b.see("Half a thought", "composer.open")?
-    b.wait_for("one row, and Stop is still there", "document.querySelector('#composer').clientHeight < 64 && !document.querySelector('noe-editor').checkVisibility()")?
+    b.wait_for("one row, and Stop is still there", "document.querySelector('#composer').clientHeight < 64 && !document.querySelector('ichor-editor').checkVisibility()")?
     let _ = b.shot("context-resting")?
     b.click_for("composer.open", .Any)?
-    b.wait_for("it is open and has the focus", "document.querySelector('noe-editor').checkVisibility() && document.activeElement.localName === 'noe-editor'")?
+    b.wait_for("it is open and has the focus", "document.querySelector('ichor-editor').checkVisibility() && document.activeElement.localName === 'ichor-editor'")?
     b.size(1280, 800)?
     composer_clear(mut b)?
     b.wait_for("the filler is gone", "(document.querySelector('#filler').remove(), true)")?
@@ -384,10 +384,10 @@ priv fn context_files(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.see("docs/deep/tide-table.md", "composer.file")?
     b.look("context-files")?
     b.press("Enter")?
-    b.wait_for("a chip with the path", "(c => c?.dataset.value === 'docs/deep/tide-table.md' && c.title === 'docs/deep/tide-table.md' && c.querySelector('svg'))(document.querySelector('noe-editor .chp'))")?
+    b.wait_for("a chip with the path", "(c => c?.dataset.value === 'docs/deep/tide-table.md' && c.title === 'docs/deep/tide-table.md' && c.querySelector('svg'))(document.querySelector('ichor-editor .chp'))")?
     composer_type(mut b, "and @deep")?
     b.pick("composer.file", "docs/deep", .Any)?
-    b.wait_for("a folder too", "document.querySelector('noe-editor .chp[data-kind=folder]')?.dataset.value === 'docs/deep'")?
+    b.wait_for("a folder too", "document.querySelector('ichor-editor .chp[data-kind=folder]')?.dataset.value === 'docs/deep'")?
     b.proves("t3.mention.files")
     composer_type(mut b, "@env")?
     b.wait_for("a file with secrets is not offered", "document.querySelector('#suggest').matches(':popover-open') && ![...document.querySelectorAll('[data-c=\"composer.file\"]')].some(o => o.dataset.value === '.env')")?
@@ -411,10 +411,10 @@ priv fn context_files(mut b: Browser, w: World, thread: str) needs { Drive } fai
     composer_clear(mut b)?
     composer_type(mut b, "before after")?
     context_drag(mut b, "[...document.querySelectorAll('#panel a')].find(a => a.title === 'README.md')")?
-    b.wait_for("a chip of the file", "document.querySelector('noe-editor .chp[data-kind=file]')?.dataset.value === 'README.md'")?
+    b.wait_for("a chip of the file", "document.querySelector('ichor-editor .chp[data-kind=file]')?.dataset.value === 'README.md'")?
     composer_clear(mut b)?
     context_drag(mut b, "[...document.querySelectorAll('#panel a')].find(a => a.title === 'docs/deep')")?
-    b.wait_for("a chip of the folder", "document.querySelector('noe-editor .chp[data-kind=folder]')?.dataset.value === 'docs/deep'")?
+    b.wait_for("a chip of the folder", "document.querySelector('ichor-editor .chp[data-kind=folder]')?.dataset.value === 'docs/deep'")?
     b.proves("t3.mention.drag-files")
     close_panel(mut b)?
 
@@ -424,16 +424,16 @@ priv fn context_files(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.see("README.md", "composer.file")?
     context_listed(mut b)?
     b.click("composer.contents")?
-    b.wait_for("the chip holds the text", "document.querySelector('noe-editor .chp[data-kind=contents]')")?
+    b.wait_for("the chip holds the text", "document.querySelector('ichor-editor .chp[data-kind=contents]')")?
     b.pick("composer.chip", "README.md", .Text("walnut"))?
     b.click_for("chip.close", .Gone("walnut"))?
     composer_clear(mut b)?
-    b.wait_for("a file with secrets stays out", "noe.fileText('.env').then(t => t === undefined)")?
+    b.wait_for("a file with secrets stays out", "ichor.fileText('.env').then(t => t === undefined)")?
     b.see(".env looks like a file with secrets", "#toasts")?
     composer_type(mut b, "@README")?
     b.see("README.md", "composer.file")?
     b.press("Shift+Enter")?
-    b.wait_for("the keys do it too", "document.querySelector('noe-editor .chp[data-kind=contents]')")?
+    b.wait_for("the keys do it too", "document.querySelector('ichor-editor .chp[data-kind=contents]')")?
     b.fill("composer.text", "${b.value("composer.text")?}\nUse no tools. Of which wood is the secret plank?")?
     let wood = context_ask(mut b)?
     context_has(wood, ["walnut"])?
@@ -477,9 +477,9 @@ priv fn context_files(mut b: Browser, w: World, thread: str) needs { Drive } fai
     composer_type(mut b, ":kno")?
     b.see("How to tie a rope", "composer.skill")?
     b.press("Enter")?
-    b.wait_for("its text without the head", "(v => v.length > 5 && !v.includes('name: knots') && !v.includes(':kno'))(document.querySelector('noe-editor').value)")?
+    b.wait_for("its text without the head", "(v => v.length > 5 && !v.includes('name: knots') && !v.includes(':kno'))(document.querySelector('ichor-editor').value)")?
     composer_clear(mut b)?
-    b.wait_for("a skill that cannot be read changes nothing", "noe.skillText('no-such-skill').then(t => t === null)")?
+    b.wait_for("a skill that cannot be read changes nothing", "ichor.skillText('no-such-skill').then(t => t === null)")?
     b.see("cannot be read. Your message did not change.", "#toasts")?
     composer_clear(mut b)?
     composer_type(mut b, ":plank")?
@@ -515,7 +515,7 @@ priv fn context_quotes(mut b: Browser, w: World, thread: str) needs { Drive } fa
 
     b.step("Go from a quote to its passage")?
     b.wait_for("the passage is out of view", "(() => { const s = document.querySelector('#scroll'), f = document.createElement('div'); f.style.cssText = 'height:3000px;flex:none'; s.append(f); s.scrollTop = s.scrollHeight; return document.querySelector('#turns .it').getBoundingClientRect().bottom < 0 })()")?
-    b.wait_for("a click on the chip", "(document.querySelector('noe-editor .chp').click(), true)")?
+    b.wait_for("a click on the chip", "(document.querySelector('ichor-editor .chp').click(), true)")?
     b.wait_for("the passage is marked and in view", "(e => e && e.getBoundingClientRect().top > 0 && e.getBoundingClientRect().top < innerHeight && CSS.highlights.has('cited'))(document.querySelector('.it[data-cited]'))")?
     let _ = b.shot("context-passage")?
 
@@ -581,9 +581,9 @@ priv fn context_model(mut b: Browser, w: World, thread: str) needs { Drive } fai
     composer_type(mut b, "model @haiku:claude")?
     b.see("Models", "#suggest")?
     b.press("Enter")?
-    b.wait_for("four chips", "[...document.querySelectorAll('noe-editor .chp')].map(c => c.dataset.kind).join(' ') === 'skill project server model'")?
-    b.wait_for("a terminal and an element of a page", "noe.chip({ kind: 'terminal', label: 'Shell line 7', value: 'Shell, line 7\\n\\nsaffron-crab' }) && noe.chip({ kind: 'element', label: 'button.buy', value: JSON.stringify({ page: 'http://localhost/shop', tag: 'button', selector: 'main > button.buy', html: '<button class=buy>teal-lantern</button>', styles: 'color: red', component: 'BuyButton', source: 'src/buy.tsx' }) })")?
-    let named = b.read("document.querySelector('noe-editor .chp[data-kind=model]').dataset.value")?
+    b.wait_for("four chips", "[...document.querySelectorAll('ichor-editor .chp')].map(c => c.dataset.kind).join(' ') === 'skill project server model'")?
+    b.wait_for("a terminal and an element of a page", "ichor.chip({ kind: 'terminal', label: 'Shell line 7', value: 'Shell, line 7\\n\\nsaffron-crab' }) && ichor.chip({ kind: 'element', label: 'button.buy', value: JSON.stringify({ page: 'http://localhost/shop', tag: 'button', selector: 'main > button.buy', html: '<button class=buy>teal-lantern</button>', styles: 'color: red', component: 'BuyButton', source: 'src/buy.tsx' }) })")?
+    let named = b.read("document.querySelector('ichor-editor .chp[data-kind=model]').dataset.value")?
     b.fill("composer.text", "${b.value("composer.text")?}\nUse no tools. List in one line each, from what I added: the name of the skill, the path of the repository of the project, the system of the server, the name of the model exactly as my message writes it, with its slash, the odd word in the terminal line, the odd word in the HTML of the element.")?
     b.look("context-many")?
     let said = context_ask(mut b)?
@@ -639,7 +639,7 @@ priv fn context_model(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.step("The model reads another thread that a person mentions, and only that one")?
     let _ = context_thread(mut b, w, "Reply only with the word Ready. Use no tool.")?
     context_done(mut b)?
-    b.wait_for("the thread as a chip", "noe.chip({ kind: 'thread', label: 'The animals', value: ${std.json.encode(thread.split("/t/")[1].split("?")[0].clone())} })")?
+    b.wait_for("the thread as a chip", "ichor.chip({ kind: 'thread', label: 'The animals', value: ${std.json.encode(thread.split("/t/")[1].split("?")[0].clone())} })")?
     b.fill("composer.text", "${b.value("composer.text")?}\nRead this thread with the tool read_mentioned and tell me which animal sleeps.")?
     let sleeps = context_ask(mut b)?
     context_has(sleeps, ["otter"])?
@@ -650,14 +650,14 @@ priv fn context_memory(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.step("After an answer the empty composer suggests the next message")?
     b.open(thread)?
     composer_clear(mut b)?
-    b.wait_for("a suggestion in gray", "document.querySelector('noe-editor[data-next]') && document.querySelector('#next-prompt').dataset.words.length > 2")?
+    b.wait_for("a suggestion in gray", "document.querySelector('ichor-editor[data-next]') && document.querySelector('#next-prompt').dataset.words.length > 2")?
     b.look("context-next")?
     let next = b.read("document.querySelector('#next-prompt').dataset.words")?
     b.press("Tab")?
     composer_is(mut b, next)?
     composer_clear(mut b)?
     b.press("Escape")?
-    b.wait_for("it is gone for this turn", "!document.querySelector('noe-editor[data-next]') && document.querySelector('noe-editor').placeholder === 'Write a message'")?
+    b.wait_for("it is gone for this turn", "!document.querySelector('ichor-editor[data-next]') && document.querySelector('ichor-editor').placeholder === 'Write a message'")?
     b.press("Tab")?
     composer_is(mut b, "")?
     b.proves("t3.suggest.next-prompt")
@@ -683,7 +683,7 @@ priv fn context_memory(mut b: Browser, w: World, thread: str) needs { Drive } fa
     b.proves("t3.command.menu")
 
     b.step("A question that arrives while somebody types waits, and the draft stays")?
-    b.fill("composer.text", "Call the tool ask_user of noe once with the question \"Which color, سلام?\" and the options Blue and Green. Then end your turn.")?
+    b.fill("composer.text", "Call the tool ask_user of ichor once with the question \"Which color, سلام?\" and the options Blue and Green. Then end your turn.")?
     b.press("Enter")?
     b.see("Which color", "#turns .mine")?
     composer_type(mut b, "half ")?
@@ -695,7 +695,7 @@ priv fn context_memory(mut b: Browser, w: World, thread: str) needs { Drive } fa
     }
     b.wait_for("it is not visible yet", "!document.querySelector('#asks .comes-late').checkVisibility()")?
     b.see("Which color", "#asks")?
-    b.wait_for("the draft is still there", "document.querySelector('noe-editor').value.startsWith('half ')")?
+    b.wait_for("the draft is still there", "document.querySelector('ichor-editor').value.startsWith('half ')")?
     b.wait_for("words of the question have their own direction", "[...document.querySelectorAll('#asks .btn, #asks p, #asks .choice, #asks legend, #asks .ask-text')].some(e => getComputedStyle(e).unicodeBidi === 'plaintext')")?
     b.proves("t3.composer.typing-guard")
     b.proves("t3.composer.right-to-left")

@@ -259,12 +259,12 @@ pub fn World.composer_more(w: World, mut h: http.HtmlBuf, thread: str, project: 
     kit.button(mut h, "composer.more", "More for this message", "more", .Icon, .Show("composer-menu"))
     kit.menu(mut h, "composer-menu")
     for x in [("composer.insert-mention", "Mention a file, thread or project", "chat/blue", "@"), ("composer.insert-command", "Commands", "bolt/orange", "/"), ("composer.insert-skill", "Skills", "book/pink", "$")] {
-        kit.button(mut h, x.0, x.1, x.2, .Item, .Here("noe.insert('${x.3.replace("$", "\\u0024").replace("@", "\\u0040")}')"))
+        kit.button(mut h, x.0, x.1, x.2, .Item, .Here("ichor.insert('${x.3.replace("$", "\\u0024").replace("@", "\\u0040")}')"))
     }
-    if !thread.is_empty() && !room { kit.button(mut h, "composer.aside", "Write only to people", "users/pink", .Item, .Here("noe.slash.aside()")) }
-    kit.button(mut h, "composer.stash", "Put the draft aside", "layers/slate", .Item, .Here("noe.stash()"))
+    if !thread.is_empty() && !room { kit.button(mut h, "composer.aside", "Write only to people", "users/pink", .Item, .Here("ichor.slash.aside()")) }
+    kit.button(mut h, "composer.stash", "Put the draft aside", "layers/slate", .Item, .Here("ichor.stash()"))
     if !room { w.draw_prompt_link_controls(mut h, thread, project) }
-    kit.button(mut h, "composer.expand", "Large composer", "frame/slate", .Item, .Here("noe.expand()"))
+    kit.button(mut h, "composer.expand", "Large composer", "frame/slate", .Item, .Here("ichor.expand()"))
     kit.end(mut h)
     kit.dialog(mut h, "stash", "Drafts that you put aside")
     h.raw("<div id=\"stash-list\" class=\"list\"></div>")

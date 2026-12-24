@@ -485,7 +485,7 @@ priv fn World.draw_timeline(w: World, m: Mission) -> http.SafeHtml needs { std.s
 }
 
 priv fn World.name_by(w: World, by: str) -> str {
-    match by { "lead" => "Leader", "worker" => "Party member", "check" => "Judge", "noe" => "Noe", _ => w.name_from(by) }
+    match by { "lead" => "Leader", "worker" => "Party member", "check" => "Judge", "ichor" => "Ichor", _ => w.name_from(by) }
 }
 
 priv fn World.draw_mission_threads(w: World, m: Mission) -> http.SafeHtml needs { std.sys.Clock } {
@@ -827,7 +827,7 @@ priv fn World.save_task(mut w: World, m: Mission, old: Option<Task>, q: Req) -> 
 priv fn World.task_act(mut w: World, m: Mission, q: Req) -> Reply needs { Change } {
     let .Some(t) = w.tasks.rows.get_cloned(q.at(3)) else { return .Missing }
     if t.mission != m.id { return .Missing }
-    if t.integration && q.at(4) != "answer" && q.at(4) != "check" { return .Say("Noe manages the final check.") }
+    if t.integration && q.at(4) != "answer" && q.at(4) != "check" { return .Say("Ichor manages the final check.") }
     if t.state == .Done && q.at(4) != "again" { return .Missing }
     match q.at(4) {
         "edit" => return w.save_task(m, .Some(t.clone()), q)

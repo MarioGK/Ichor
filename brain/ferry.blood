@@ -112,7 +112,7 @@ pub fn World.tick_ferry(mut w: World) needs { Change } {
 pub fn ferry_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.sync.Mutex<Relays>, host: str, id: str, bring: bool, mut body: std.bytes.Bytes) -> Option<http.Response> {
     if !id.starts_with("ferry-") { return .None }
     let fits = false
-    // A piece of a thread that goes to a linked Noe, or comes from one.
+    // A piece of a thread that goes to a linked Ichor, or comes from one.
     let over = false
     world.with_mutex { mut w => over = w.over_piece_of(host, id, bring) }
     if over {

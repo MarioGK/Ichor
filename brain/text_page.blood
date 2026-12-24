@@ -24,7 +24,7 @@ pub fn World.texts_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let places: Vec<(str, str)> = [("", "All of ${w.workspace_name(q.workspace)}")]
     for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace { places.push((p.id.clone(), "Only ${p.name}")) } }
     if places.len() > 1 {
-        kit.open(mut h, "div", [("class", "line"), ("data-on:change", "noe.visit('/settings/texts?project=' + evt.target.value)")])
+        kit.open(mut h, "div", [("class", "line"), ("data-on:change", "ichor.visit('/settings/texts?project=' + evt.target.value)")])
         select(mut h, "texts.place", "place", "Where these choices count", places, project)
         kit.end(mut h)
     }
@@ -33,7 +33,7 @@ pub fn World.texts_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.form_open(mut h, "texts", "/settings/texts/save")
     hidden(mut h, "project", project)
 
-    kit.card(mut h, "Who writes", "Without a choice, Noe takes the cheapest model of the provider that the thread uses.")
+    kit.card(mut h, "Who writes", "Without a choice, Ichor takes the cheapest model of the provider that the thread uses.")
     for (kind, label, hint) in TEXT_USES {
         let model = w.pref(at, "texts.model.$kind")
         menu_field(mut h, label)
@@ -66,7 +66,7 @@ pub fn World.texts_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
 
     kit.card(mut h, "Names of branches", "A short part of the thread ID keeps names unique.")
     text_choice_field(mut h, "branch", "Name", [("thread", "Thread ID"), ("prefix", "A fixed beginning and the task"), ("meaning", "The kind of work and the task, such as fix/login-error"), ("own", "By the rules below")], w.pref(at, "texts.branch"), inherit)
-    kit.input(mut h, "texts", kit.Field { name: "prefix", label: "Fixed beginning", value: w.pref(at, "texts.prefix"), hint: "Empty is ${if inherit { "the one of the workspace" } else { "noe" }}. A single - is none." })
+    kit.input(mut h, "texts", kit.Field { name: "prefix", label: "Fixed beginning", value: w.pref(at, "texts.prefix"), hint: "Empty is ${if inherit { "the one of the workspace" } else { "ichor" }}. A single - is none." })
     kit.input(mut h, "texts", kit.Field { name: "rules.branch", label: "Own rules", value: w.pref(at, "texts.rules.branch"), kind: "area", hint: "For example: the number of the ticket, then two words." })
     kit.end(mut h)
     kit.form_end(mut h, "texts", "Save")

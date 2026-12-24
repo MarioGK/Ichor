@@ -3,7 +3,7 @@
 namespace journey
 
 /// Starts a thread in a project (`-`: in none), opens it and returns its id. `model` is `provider/name`; without one
-/// the thread has the default model of the workspace. `more` are other arguments of `noe thread start`.
+/// the thread has the default model of the workspace. `more` are other arguments of `ichor thread start`.
 pub fn Browser.start_thread(mut b: Browser, w: World, project: str, message: str, model: str = "", more: Vec<str> = []) -> str needs { Drive } fails { Fault } {
     let id = w.start_thread(project, message, model, more)?
     b.open("${w.origin}/t/$id")?
@@ -15,14 +15,14 @@ pub fn World.start_thread(w: World, project: str, message: str, model: str = "",
     let args: Vec<str> = ["thread", "start", project.clone(), message.clone()]
     if !model.is_empty() { args.append_move(["--model", model.clone()]) }
     args.append_cloned(more)
-    w.noe_ends(0, args, "", "", ["XDG_CONFIG_HOME=${w.starter()?}"])?
+    w.ichor_ends(0, args, "", "", ["XDG_CONFIG_HOME=${w.starter()?}"])?
 }
 
 /// A sign-in of its own, so that the steps about signing in find a command line that nobody has used.
 fn World.starter(w: World) -> str needs { Drive } fails { Fault } {
     let folder = "${w.folder}/starter"
-    if std.sys.Fs.exists("$folder/noe/login.json") catch { _ => false } { return folder }
+    if std.sys.Fs.exists("$folder/ichor/login.json") catch { _ => false } { return folder }
     make_folder(folder)?
-    let _ = w.noe_ends(0, ["login", w.origin.clone(), "--token"], "${cli_token(w, "Threads of the journey", "usual")?}\n", "", ["XDG_CONFIG_HOME=$folder"])?
+    let _ = w.ichor_ends(0, ["login", w.origin.clone(), "--token"], "${cli_token(w, "Threads of the journey", "usual")?}\n", "", ["XDG_CONFIG_HOME=$folder"])?
     folder
 }

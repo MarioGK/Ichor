@@ -1,4 +1,4 @@
-/// `noe-agent tools`: gives a model the tools of Noe. It speaks MCP over standard input and output and only passes on:
+/// `ichor-agent tools`: gives a model the tools of Ichor. It speaks MCP over standard input and output and only passes on:
 /// the brain knows the tools and carries them out.
 namespace agent
 
@@ -6,7 +6,7 @@ namespace agent
 priv const CALL_MS: u64 = 600_000
 priv const PERSON_MS: u64 = 3_660_000
 /// Programs show only the names of tools until a model asks for more, so this has to be said where every model reads it.
-priv const MORE_TOOLS: str = "Noe has more tools than this list shows. When somebody names a tool that you do not see, or you need one for threads, projects, servers or queues, call the tool t3_tool_search of this server with its name, and then run it with tool_call. Where these two are missing, they are called search_tool and execute_tool. A search of your own program does not find those tools."
+priv const MORE_TOOLS: str = "Ichor has more tools than this list shows. When somebody names a tool that you do not see, or you need one for threads, projects, servers or queues, call the tool t3_tool_search of this server with its name, and then run it with tool_call. Where these two are missing, they are called search_tool and execute_tool. A search of your own program does not find those tools."
 
 /// `browser` is the port of the agent for the tools of the browser. Empty when there is none.
 pub struct Bridge { pub brain: str, pub token: str, pub browser: str = "" }
@@ -82,7 +82,7 @@ priv fn respond(bridge: Bridge, line: str, locals: std.sync.Mutex<Locals>) -> st
                 break
             }
             let version = if c.opt_field("params")? is .Some(p) { p.opt_str("protocolVersion")? ?? "2025-06-18" } else { "2025-06-18" }
-            result(id, "{\"protocolVersion\":${std.json.encode(version)},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"noe\",\"version\":\"$VERSION\"},\"instructions\":${std.json.encode(MORE_TOOLS)}}")
+            result(id, "{\"protocolVersion\":${std.json.encode(version)},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"ichor\",\"version\":\"$VERSION\"},\"instructions\":${std.json.encode(MORE_TOOLS)}}")
         }
         "ping" => result(id, "{}")
         "tools/list" => match ask_brain(bridge, http.ClientRequest.get("${bridge.brain}/agent/tools")) {
@@ -102,14 +102,14 @@ priv fn respond(bridge: Bridge, line: str, locals: std.sync.Mutex<Locals>) -> st
             if browser_tool(bridge, call.name, call.args) is .Some(done) { return result(id, done) }
             if worktree_tool(call.name, call.args) is .Some(done) { return result(id, done) }
             let said = match ask_brain(bridge, http.ClientRequest.post("${bridge.brain}/agent/tool").with_json(call)) {
-                .Ok(text) => std.json.decode<wire.Called>(text) ?? wire.Called { text: "Noe sent an answer that cannot be read.", failed: true }
+                .Ok(text) => std.json.decode<wire.Called>(text) ?? wire.Called { text: "Ichor sent an answer that cannot be read.", failed: true }
                 .Err(why) => wire.Called { text: why, failed: true }
             }
             let done = finish_call(bridge, said, locals)
             let content = if done.content.is_empty() { "[{\"type\":\"text\",\"text\":${std.json.encode(done.text)}}]" } else { one_line(done.content) }
             result(id, "{\"content\":$content,\"isError\":${done.failed}}")
         }
-        _ => failure(id, -32601, "Noe does not know $method.")
+        _ => failure(id, -32601, "Ichor does not know $method.")
     }
 }
 
@@ -127,7 +127,7 @@ priv fn finish_call(bridge: Bridge, first: wire.Called, locals: std.sync.Mutex<L
         pause = std.num.min(pause * 2, 500)
         match ask_brain(bridge, http.ClientRequest.get("${bridge.brain}/agent/call?id=${said.wait}").with_max_response_bytes(16_000_000)) {
             .Ok(text) => {
-                said = std.json.decode<wire.Called>(text) ?? wire.Called { text: "Noe sent an answer that cannot be read.", failed: true }
+                said = std.json.decode<wire.Called>(text) ?? wire.Called { text: "Ichor sent an answer that cannot be read.", failed: true }
                 silent = 0
             }
             .Err(why) => {
@@ -154,11 +154,11 @@ pub fn ask_brain(bridge: Bridge, move req: http.ClientRequest) -> Result<str, st
         let ready = (move req).with_bearer(bridge.token)?
             .with_timeout(http.ClientTimeout { connect_ms: 10_000, headers_ms: CALL_MS, total_ms: CALL_MS, idle_ms: CALL_MS })
         let resp = http.Client.execute(ready)?
-        if !resp.is_ok() { return .Err("Noe answered with status ${resp.status}.") }
+        if !resp.is_ok() { return .Err("Ichor answered with status ${resp.status}.") }
         .Ok(resp.text()?)
     } catch {
-        http.ClientError.Request { kind, .. } => .Err("Noe cannot be reached: $kind")
-        http.ClientError.Response { kind, .. } => .Err("Noe sent an answer that cannot be read: $kind")
+        http.ClientError.Request { kind, .. } => .Err("Ichor cannot be reached: $kind")
+        http.ClientError.Response { kind, .. } => .Err("Ichor sent an answer that cannot be read: $kind")
         _ => .Err("The token of this turn is not valid.")
     }
 }

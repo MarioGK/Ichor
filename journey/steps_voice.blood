@@ -17,9 +17,9 @@ pub fn voice_flags(sound: str) -> Vec<str> {
 }
 
 pub fn voice_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    let speech_file = "${std.sys.Env.var("HOME") ?? ""}/.config/noe/speech.json"
+    let speech_file = "${std.sys.Env.var("HOME") ?? ""}/.config/ichor/speech.json"
     if !(std.sys.Fs.exists(speech_file) ?? false) { fail Fault.Missing("$speech_file is missing") }
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     voice_microphone(w, "voice.wav")?
     b.enter(w)?
     let patience = b.patience_ms
@@ -54,7 +54,7 @@ fn voice_microphone(w: World, name: str) needs { Drive } fails { Fault } {
 
 /// Waits until this much was recorded.
 fn voice_speak(mut b: Browser, seconds: u64) needs { Drive } fails { Fault } {
-    b.wait_for("$seconds seconds are recorded", "(noe.voice.now?.count ?? 0) >= ${seconds * 16_000}")?
+    b.wait_for("$seconds seconds are recorded", "(ichor.voice.now?.count ?? 0) >= ${seconds * 16_000}")?
 }
 
 /// Opens Settings, Voice and waits until the microphone section is drawn.
@@ -90,7 +90,7 @@ fn voice_dictates(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click("voice.stop")?
     b.wait_for("the text is at the caret", "/^Start: .*$VOICE_SAID.* end$$/is.test($VOICE_TEXT)")?
     b.wait_for("nothing was sent", "!document.querySelector('#turns .mine') && !document.querySelector('.dictate-bar')")?
-    let live_ms = b.read("String(noe.voice.lastLatencyMs)")?
+    let live_ms = b.read("String(ichor.voice.lastLatencyMs)")?
     std.sys.Stdio.eprintln("voice: live stop-to-composer latency = ${live_ms} ms")
     b.proves("old.voice.dictate")
 }
@@ -115,16 +115,16 @@ fn voice_shortcut(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Control+Shift+d")?
     voice_speak(mut b, 1)?
     b.press("Escape")?
-    b.wait_for("Escape discards", "!noe.voice.now && !document.querySelector('.dictate-bar') && $VOICE_TEXT === ''")?
+    b.wait_for("Escape discards", "!ichor.voice.now && !document.querySelector('.dictate-bar') && $VOICE_TEXT === ''")?
     b.press("Control+Shift+d")?
     voice_speak(mut b, 4)?
     b.press("Control+Shift+d")?
-    b.wait_for("the second tap ends it", "noe.voice.now?.phase !== 'recording'")?
+    b.wait_for("the second tap ends it", "ichor.voice.now?.phase !== 'recording'")?
     b.wait_for("the text comes", "/garden/i.test($VOICE_TEXT)")?
     b.proves("t3.voice.dictate")
     b.fill("composer.text", "")?
     voice_hold(mut b)?
-    b.wait_for("letting go ends it", "noe.voice.now?.phase !== 'recording'")?
+    b.wait_for("letting go ends it", "ichor.voice.now?.phase !== 'recording'")?
     b.wait_for("the text comes again", "/garden|plan|apple/i.test($VOICE_TEXT)")?
 
     b.step("Hold and Toggle are choices")?
@@ -133,20 +133,20 @@ fn voice_shortcut(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.choose("voice.mode", "toggle")?
     b.wait_for("the choice is kept", "document.querySelector('[data-c=\"voice.mode\"]')?.value === 'toggle'")?
     b.open("${w.origin}/t/$VOICE_THREAD")?
-    b.wait_for("the toggle plan is loaded", "noe.voice?.currentPlan?.mode === 'toggle' && !!document.querySelector('[data-c=\"composer.dictate\"]')")?
+    b.wait_for("the toggle plan is loaded", "ichor.voice?.currentPlan?.mode === 'toggle' && !!document.querySelector('[data-c=\"composer.dictate\"]')")?
     voice_hold(mut b)?
     nap(300)
-    b.wait_for("letting go does not end it", "noe.voice.now?.phase === 'recording'")?
+    b.wait_for("letting go does not end it", "ichor.voice.now?.phase === 'recording'")?
     b.press("Escape")?
-    b.wait_for("it is over", "!noe.voice.now")?
+    b.wait_for("it is over", "!ichor.voice.now")?
     voice_settings(mut b, w)?
     b.choose("voice.mode", "hold")?
     b.wait_for("the choice is kept", "document.querySelector('[data-c=\"voice.mode\"]')?.value === 'hold'")?
     b.open("${w.origin}/t/$VOICE_THREAD")?
-    b.wait_for("the hold plan is loaded", "noe.voice?.currentPlan?.mode === 'hold' && !!document.querySelector('[data-c=\"composer.dictate\"]')")?
+    b.wait_for("the hold plan is loaded", "ichor.voice?.currentPlan?.mode === 'hold' && !!document.querySelector('[data-c=\"composer.dictate\"]')")?
     b.press("Control+Shift+d")?
     nap(400)
-    b.wait_for("a tap ends at once", "!noe.voice.now || noe.voice.now.phase === 'error'")?
+    b.wait_for("a tap ends at once", "!ichor.voice.now || ichor.voice.now.phase === 'error'")?
     b.proves("t3.voice.hold-toggle")
     b.proves("t3.voice-settings.shortcut-mode")
     voice_settings(mut b, w)?
@@ -160,7 +160,7 @@ fn voice_streaming(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the button is there", "!!document.querySelector('[data-c=\"composer.dictate\"]')")?
     b.fill("composer.text", "")?
     b.click_for("composer.dictate", .Text("/ 5:00"))?
-    b.wait_for("words appear during the recording", "noe.voice.now?.phase === 'recording' && /plan|garden|apple/i.test(document.querySelector('.voice-live')?.innerText ?? '')")?
+    b.wait_for("words appear during the recording", "ichor.voice.now?.phase === 'recording' && /plan|garden|apple/i.test(document.querySelector('.voice-live')?.innerText ?? '')")?
     b.look("voice-live")?
     b.click_for("voice.cancel", .Gone("/ 5:00"))?
 
@@ -169,14 +169,14 @@ fn voice_streaming(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if b.read("String(document.querySelector('[data-c=\"voice.live\"]').checked)")? != "true" { fail Fault.Wrong("writing while speaking is not on by default") }
     voice_switch_to(mut b, "voice.live", false)?
     b.open("${w.origin}/t/$VOICE_THREAD")?
-    b.wait_for("the non-live plan is loaded", "noe.voice?.currentPlan?.live === false && !!document.querySelector('[data-c=\"composer.dictate\"]')")?
+    b.wait_for("the non-live plan is loaded", "ichor.voice?.currentPlan?.live === false && !!document.querySelector('[data-c=\"composer.dictate\"]')")?
     b.fill("composer.text", "")?
     b.click_for("composer.dictate", .Text("/ 5:00"))?
     voice_speak(mut b, 5)?
     if !(b.read("document.querySelector('.voice-live')?.innerText ?? ''")?.trim().is_empty()) { fail Fault.Wrong("live text appeared while live streaming was off") }
     b.click("voice.stop")?
-    b.wait_for("the whole clip is transcribed on Stop", "!noe.voice.now && /apple trees/i.test($VOICE_TEXT)")?
-    let clip_ms = b.read("String(noe.voice.lastLatencyMs)")?
+    b.wait_for("the whole clip is transcribed on Stop", "!ichor.voice.now && /apple trees/i.test($VOICE_TEXT)")?
+    let clip_ms = b.read("String(ichor.voice.lastLatencyMs)")?
     std.sys.Stdio.eprintln("voice: full-clip end-of-speaking to composer latency = ${clip_ms} ms")
     b.proves("t3.voice.streaming")
     b.proves("t3.voice-settings.streaming")
@@ -210,7 +210,7 @@ fn voice_sends(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.look("voice-away")?
     voice_speak(mut b, 4)?
     b.click("voice.stop")?
-    b.wait_for("it is written down", "!noe.voice.now && !document.querySelector('.dictate-bar')")?
+    b.wait_for("it is written down", "!ichor.voice.now && !document.querySelector('.dictate-bar')")?
     b.open(thread)?
     b.wait_for("the text waits in the draft", "/garden/i.test($VOICE_TEXT)")?
     b.fill("composer.text", "")?
@@ -224,7 +224,7 @@ fn voice_sends(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     voice_settings(mut b, w)?
     voice_switch_to(mut b, "voice.send", true)?
     b.open("${w.origin}/new")?
-    b.wait_for("the send plan is loaded", "noe.voice?.currentPlan?.send === true && !!document.querySelector('[data-c=\"composer.dictate\"]')")?
+    b.wait_for("the send plan is loaded", "ichor.voice?.currentPlan?.send === true && !!document.querySelector('[data-c=\"composer.dictate\"]')")?
     b.click_for("composer.dictate", .Text("/ 5:00"))?
     voice_speak(mut b, 4)?
     b.click_for("voice.stop", .Page("/t/th_"))?

@@ -51,7 +51,7 @@ priv fn composer_drafts(mut b: Browser, w: World, thread: str) needs { Drive } f
     composer_type(mut b, "Look at @gulls")?
     b.press("Enter")?
     b.see("Count the gulls", "composer.chip")?
-    b.wait_for("a long chip", "noe.chip({ kind: 'terminal', label: 'Shell 1-3', value: 'first line\\nsecond line\\nthird line' })")?
+    b.wait_for("a long chip", "ichor.chip({ kind: 'terminal', label: 'Shell 1-3', value: 'first line\\nsecond line\\nthird line' })")?
     std.sys.write_text("${w.folder}/list.txt", "ropes\n") catch { e => fail Fault.Wrong("cannot write a file: $e") }
     b.attach("composer.attach", ["${w.folder}/list.txt"])?
     b.see("list.txt", "#images")?
@@ -75,7 +75,7 @@ priv fn composer_drafts(mut b: Browser, w: World, thread: str) needs { Drive } f
     b.pick("composer.chip", "Shell 1-3", .Text("second line"))?
     b.click_for("chip.close", .Gone("second line"))?
     b.fill("composer.text", "The key is ghp_k3Jq9ZtR7wXb2LmN8vCy5HsD1fGa4PeU6oTi")?
-    b.wait_for("no copy of a draft with a key", "fetch('/composer/draft', { method: 'POST', body: new URLSearchParams({ name: document.querySelector('#composer').dataset.draft, text: document.querySelector('noe-editor').value, chips: '[]' }) }).then(a => a.json()).then(a => a.kept === false)")?
+    b.wait_for("no copy of a draft with a key", "fetch('/composer/draft', { method: 'POST', body: new URLSearchParams({ name: document.querySelector('#composer').dataset.draft, text: document.querySelector('ichor-editor').value, chips: '[]' }) }).then(a => a.json()).then(a => a.kept === false)")?
     if w.places_with("k3Jq9ZtR7wXb2LmN8vCy5HsD1fGa4PeU6oTi")?.len() > 0 { fail Fault.Wrong("A key from a draft was stored") }
     b.proves("old.composer.draft")
     b.press("Enter")?
@@ -127,7 +127,7 @@ priv fn composer_aside(mut b: Browser, w: World, thread: str) needs { Drive } fa
     composer_clear(mut b)?
     b.wait_for("a day passes", """
         new Promise(ok => {
-          const ask = indexedDB.open('noe', 1)
+          const ask = indexedDB.open('ichor', 1)
           ask.onsuccess = () => {
             const store = ask.result.transaction('files', 'readwrite').objectStore('files')
             store.getAllKeys().onsuccess = e => {

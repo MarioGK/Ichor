@@ -43,13 +43,13 @@ fn Live.claude_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys
     if t.system != "" { cmd.args.push("--append-system-prompt"); cmd.args.push(t.system.clone()) }
     if job.tools.len() > 0 {
         cmd.args.push("--mcp-config")
-        cmd.args.push("{\"mcpServers\":{\"noe\":{\"command\":${quoted(job.tools[0])},\"args\":${tool_args(job)}}}}")
+        cmd.args.push("{\"mcpServers\":{\"ichor\":{\"command\":${quoted(job.tools[0])},\"args\":${tool_args(job)}}}}")
     }
     if !job.logs.is_empty() { cmd.env = .Some(with_env(job.env, "CLAUDE_CODE_TMPDIR", Live.claude_folder(job))) }
     // Claude Code reads `.claude/skills` in every folder that it may use.
     if !job.skills.is_empty() { cmd.args.push("--add-dir"); cmd.args.push(job.skills.clone()) }
     // The result of a resumed conversation counts all of it. This tells what it had used before, without a model.
-    if t.session != "" { l.send("{\"type\":\"control_request\",\"request_id\":\"noe-usage\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}") }
+    if t.session != "" { l.send("{\"type\":\"control_request\",\"request_id\":\"ichor-usage\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}") }
     let prompt = t.prompt.clone()
     let media = claude_media(job)
     l.claude_message(if media == "" { quoted(prompt) } else { "[{\"type\":\"text\",\"text\":${quoted(prompt)}}$media]" })
@@ -173,7 +173,7 @@ fn Live.claude_event(mut l: Live, v: std.json.Value) needs { Report, std.sys.Clo
         l.claude_helper(v, helper)
         return
     }
-    if ty == "control_response" && word(v, "response.request_id") == "noe-usage" { l.claude_before(field(v, "response.response.session.model_usage")) }
+    if ty == "control_response" && word(v, "response.request_id") == "ichor-usage" { l.claude_before(field(v, "response.response.session.model_usage")) }
     if ty == "stream_event" {
         let e = field(v, "event")
         if helper != "" {

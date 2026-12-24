@@ -165,7 +165,7 @@ pub fn World.wait_result(mut w: World, by: Caller, id: str) -> Option<wire.Calle
     if id.starts_with("background_") { return .Some(w.background_result(by, id)) }
     if id.starts_with("workers_") { return .Some(w.mcp_wait_result(by, id)) }
     if !id.starts_with("wait_") { return .None }
-    let .Some(x) = w.tool_waits.get_cloned(id) else { return .Some(wire.Called { text: "Noe restarted while this call waited. Ask again.", failed: true }) }
+    let .Some(x) = w.tool_waits.get_cloned(id) else { return .Some(wire.Called { text: "Ichor restarted while this call waited. Ask again.", failed: true }) }
     if x.turn != by.turn { return .Some(wire.Called { text: "This call belongs to another turn.", failed: true }) }
     let busy = w.is_at_work(x.thread)
     let asks = !w.open_asks(x.thread).is_empty()
@@ -380,7 +380,7 @@ pub fn World.wake_starter(mut w: World, thread: str, turn: str) needs { Change }
     if !w.threads.has(to) { return }
     let answer = w.last_answer(thread, turn)
     let previous = std.mem.replace(mut w.tool_session, x.tool_session.clone())
-    w.say(to, .Noe, thread, "**Thread** $what: ${link_to(t)}${if answer.is_empty() { "" } else { "\n\n${quoted(short(answer, 6000))}" }}", [])
+    w.say(to, .Ichor, thread, "**Thread** $what: ${link_to(t)}${if answer.is_empty() { "" } else { "\n\n${quoted(short(answer, 6000))}" }}", [])
     w.tool_session = previous
 }
 
@@ -435,5 +435,5 @@ priv fn World.manage_queue(mut w: World, by: Caller, a: ManageQueue) -> Result<s
 }
 
 pub fn World.waiting_from(w: World, q: Waiting) -> str {
-    match q.author { .Person => "a person", .Noe if q.from.is_empty() => "Noe", _ => w.name_from(q.from) }
+    match q.author { .Person => "a person", .Ichor if q.from.is_empty() => "Ichor", _ => w.name_from(q.from) }
 }

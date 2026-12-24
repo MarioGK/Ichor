@@ -24,7 +24,7 @@
     else if (steps(form).every(answered)) form.requestSubmit()
     else show(form, steps(form).findIndex(e => !answered(e)), true)
   }
-  noe.question = (button, by) => show(button.closest('form'), at(button.closest('form')) + by, true)
+  ichor.question = (button, by) => show(button.closest('form'), at(button.closest('form')) + by, true)
 
   const chosen = input => {
     const form = input.form
@@ -41,7 +41,7 @@
   addEventListener('keydown', e => {
     const digit = e.code.match(/^(?:Digit|Numpad)([1-9])$/)?.[1]
     if (digit && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.isComposing) {
-      const writing = e.target.matches?.('noe-editor, textarea, select, [contenteditable], input:not([type=radio], [type=checkbox])')
+      const writing = e.target.matches?.('ichor-editor, textarea, select, [contenteditable], input:not([type=radio], [type=checkbox])')
       const own = e.target.closest?.('form.questions')
       const form = own ?? (e.target.closest?.('#asks') || !writing ? forms()[0] : null)
       if (!form || (writing && !(own && e.altKey)) || document.querySelector(':popover-open')) return
@@ -67,7 +67,7 @@
   async function attach(box, files) {
     const form = box.closest('form'), send = form.querySelector('[data-c="question.send"]')
     const here = [...form.querySelectorAll('.question-files .chip')].length
-    if (here + files.length > MOST) return noeToast(`Attach up to ${MOST} files to these answers.`)
+    if (here + files.length > MOST) return ichorToast(`Attach up to ${MOST} files to these answers.`)
     const chips = files.map(file => {
       const chip = document.createElement('span'), name = document.createElement('span'), away = document.createElement('button')
       chip.className = 'chip line'
@@ -89,11 +89,11 @@
       for (let from = 0; from < files.length; from += 20) {
         const some = files.slice(from, from + 20)
         const answer = await fetch('/attach/' + form.dataset.thread, { method: 'POST', body: new URLSearchParams({ files: JSON.stringify(some.map(f => ({ name: f.name, mime: f.type, size: f.size }))) }) })
-        if (!answer.ok) throw Error('Noe did not take the files. Reload the page and try again.')
+        if (!answer.ok) throw Error('Ichor did not take the files. Reload the page and try again.')
         const said = await answer.json()
         if (said.error) throw Error(said.error)
         for (const [i, file] of some.entries()) {
-          await noePut(`/put/f/${said.ids[i]}?path=`, file, false, () => {})
+          await ichorPut(`/put/f/${said.ids[i]}?path=`, file, false, () => {})
           const id = document.createElement('input')
           id.type = 'hidden'
           id.name = 'file-' + box.dataset.files
@@ -103,7 +103,7 @@
       }
     } catch (problem) {
       for (const chip of chips) if (!chip.querySelector('input')) chip.remove()
-      noeToast(noeProblem(problem))
+      ichorToast(ichorProblem(problem))
     }
     form.busy--
     send.disabled = form.busy > 0
@@ -132,10 +132,10 @@
     watch.observe(root, { childList: true, subtree: true })
     later?.push(() => watch.disconnect())
   }
-  noe.features.main.push(begin)
+  ichor.features.main.push(begin)
 
   // Copies a plan, or keeps it as a file with this name.
-  noe.plan = (id, what) => {
+  ichor.plan = (id, what) => {
     const text = document.querySelector(`#${id} .plan-text`).content.textContent
     document.querySelector('.menu:popover-open')?.hidePopover()
     const tell = words => {

@@ -92,7 +92,7 @@ pub enum ForgeNews {
     Repo(ForgeRepo),
 }
 
-/// Takes work from the world until Noe stops. Several of these run at the same time.
+/// Takes work from the world until Ichor stops. Several of these run at the same time.
 pub fn serve_forges(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>) needs { Change, std.sys.Process } {
     provide { HaltWhen(stop) } {
         while !Halting.halting() {

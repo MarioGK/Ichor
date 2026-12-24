@@ -1,10 +1,10 @@
 'use strict'
 // The conversation: the choices of this device, the clock of a running turn, details that come when they are opened,
-// and what can be done with a message. `noe.chat` has what the buttons of a message call.
+// and what can be done with a message. `ichor.chat` has what the buttons of a message call.
 {
   const root = document.documentElement
   const USUAL = { activity: 'all', stream: 'words', begin: 'place', files: 'panel', web: 'tab' }
-  const chosen = { ...USUAL, ...JSON.parse(localStorage.getItem('noe-chat') || '{}') }
+  const chosen = { ...USUAL, ...JSON.parse(localStorage.getItem('ichor-chat') || '{}') }
   const wear = () => { for (const name in chosen) root.dataset[name] = chosen[name] }
   wear()
 
@@ -187,13 +187,13 @@
   function prompt() {
     document.getElementById('message-menu')?.hidePopover()
     // A text that is too long says so itself.
-    const text = source(picked).then(words => noe.promptLinkOf(words) ?? Promise.reject(null))
+    const text = source(picked).then(words => ichor.promptLinkOf(words) ?? Promise.reject(null))
     return put(text).then(() => toast('Copied.'), error => { if (error) { console.warn(error); toast('That did not work. Try again.') } })
   }
 
   function mission() {
     document.getElementById('message-menu')?.hidePopover()
-    noe.act(`post:/t/${picked.dataset.thread}/mission/${picked.dataset.message}`)
+    ichor.act(`post:/t/${picked.dataset.thread}/mission/${picked.dataset.message}`)
   }
 
   // The voice of the browser reads one message at a time.
@@ -229,11 +229,11 @@
     const name = e.target.dataset?.chat
     if (!name) return
     chosen[name] = e.target.value
-    localStorage.setItem('noe-chat', JSON.stringify(chosen))
+    localStorage.setItem('ichor-chat', JSON.stringify(chosen))
     wear()
   })
   // Another window of this device chose something.
-  addEventListener('storage', e => { if (e.key === 'noe-chat') { Object.assign(chosen, USUAL, JSON.parse(e.newValue || '{}')); wear() } })
+  addEventListener('storage', e => { if (e.key === 'ichor-chat') { Object.assign(chosen, USUAL, JSON.parse(e.newValue || '{}')); wear() } })
 
   function chat(main, later) {
     if (!main) return
@@ -249,8 +249,8 @@
     news.observe(turns, { childList: true, subtree: true, characterData: true })
     later.push(() => { news.disconnect(); if (reading) silence() })
   }
-  noe.features.main.push(chat)
-  noe.chat = { copy, link, prompt, mission, speak, fetchDetails, reveal, earlier, toast }
+  ichor.features.main.push(chat)
+  ichor.chat = { copy, link, prompt, mission, speak, fetchDetails, reveal, earlier, toast }
   // The first page has begun before this script ran.
   if (document.getElementById('main')) chat(document.getElementById('main'), [])
 }

@@ -47,7 +47,7 @@ priv fn can_start(path: str) -> bool needs { std.sys.Fs } {
 /// The command of a program with its full path, or its name when nobody finds it.
 pub fn cli(env: Vec<str>, name: str) -> str needs { std.sys.Fs } { find_cli(env, name) ?? name.clone() }
 
-/// The environment of a program. Tokens of Noe stay out, except in a turn.
+/// The environment of a program. Tokens of Ichor stay out, except in a turn.
 pub fn program_env(env: Vec<str>, more: Vec<wire.Pair>) -> Vec<str> {
     let out = env.clone()
     for p in more { if is_env_name(p.name) && !p.value.contains("\0") { out = with_env(out, p.name, p.value) } }
@@ -183,12 +183,12 @@ pub fn run_tool(setup: Setup, words: Vec<str>, why: str) -> str needs { std.sys.
 
 // What they offer.
 
-/// How long a program has to answer. `NOE_<PROVIDER>_PROBE_TIMEOUT_MS` gives a slow server more time.
+/// How long a program has to answer. `ICHOR_<PROVIDER>_PROBE_TIMEOUT_MS` gives a slow server more time.
 pub fn probe_ms(env: Vec<str>, provider: wire.Provider, usual: u64) -> u64 {
     let name = std.bytes.Bytes.new()
     let id = std.text.upper(provider.name())
     for i in 0..id.len() { name.push_byte(if is_letter(id.byte(i)) || is_digit(id.byte(i)) { id.byte(i) } else { '_' }) }
-    let head = "NOE_${name.to_str() ?? ""}_PROBE_TIMEOUT_MS="
+    let head = "ICHOR_${name.to_str() ?? ""}_PROBE_TIMEOUT_MS="
     for e in env {
         if !e.starts_with(head) { continue }
         let n = std.num.parse_u64(e[head.len()..e.len()].trim()) ?? 0

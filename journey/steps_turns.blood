@@ -150,18 +150,18 @@ priv fn turn_limits(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.step("A turn that changes nothing for too long ends, and the next message goes on")?
     let haiku = "claude/${w.model(.Claude)?}"
     w.stop_agents()?
-    w.agent_env = ["NOE_IDLE_STEPS=4", "NOE_STEPS=9"]
+    w.agent_env = ["ICHOR_IDLE_STEPS=4", "ICHOR_STEPS=9"]
     w.start_agents_again()?
     b.open("${w.origin}/settings/providers")?
     provider_shows(mut b, "Work server", "Claude", "Ready", 90)?
     turn_begin(mut b, w, haiku, "Remember the word quartz. Then run these commands one after the other, each in a call of its own and never two in one message: echo 1, echo 2, echo 3, echo 4, echo 5, echo 6, echo 7, echo 8, echo 9, echo 10, echo 11, echo 12.")?
-    provider_wait(mut b, "which limit it was", "document.querySelector('#turns').innerText.includes('Noe stopped this turn. It made 4 steps in a row that changed nothing.')", 120)?
+    provider_wait(mut b, "which limit it was", "document.querySelector('#turns').innerText.includes('Ichor stopped this turn. It made 4 steps in a row that changed nothing.')", 120)?
     b.look("turn-limit")?
     b.fill("composer.text", "Use no tools. Which word did I ask you to remember? Reply with only that word in capital letters.")?
     b.click_for("composer.send", .Sends("/say"))?
     provider_wait(mut b, "the memory of the stopped turn", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('QUARTZ'))", 90)?
     turn_begin(mut b, w, haiku, "Write the files 1.txt to 12.txt one after the other with the Write tool, each in a call of its own and never two in one message, with the text hi. Reply only: ready.")?
-    provider_wait(mut b, "the limit for a whole turn", "document.querySelector('#turns').innerText.includes('Noe stopped this turn. It made 9 steps, which is the limit for one turn.')", 120)?
+    provider_wait(mut b, "the limit for a whole turn", "document.querySelector('#turns').innerText.includes('Ichor stopped this turn. It made 9 steps, which is the limit for one turn.')", 120)?
     b.proves("old.providers.step-limit")
 }
 

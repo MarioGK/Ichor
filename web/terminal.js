@@ -19,7 +19,7 @@
   const post = (url, fields) => fetch(url, { method: 'POST', body: new URLSearchParams(fields) })
   async function ask(url, fields) {
     const answer = await post(url, fields)
-    if (!answer.ok) throw Error('Noe did not take that. Reload the page.')
+    if (!answer.ok) throw Error('Ichor did not take that. Reload the page.')
     const text = await answer.text()
     return text.startsWith('{') ? JSON.parse(text) : {}
   }
@@ -292,7 +292,7 @@
       if (outside) return window.open(to, '_blank', 'noopener')
       const thread = threadOf(t.box)
       const answer = await post(`/browser/${thread}/open`, { url: to })
-      if (answer.ok) noe.visit(`/t/${thread}?panel=browser`)
+      if (answer.ok) ichor.visit(`/t/${thread}?panel=browser`)
       return
     }
     const el = consoleOf(t), [, path, line] = to.match(/^(.*?)(?::(\d+))?(?::\d+)?$/)
@@ -304,7 +304,7 @@
     }
     const full = '/' + steps.join('/')
     if (!root || !full.startsWith(root + '/')) return toast('This file is not in the folder of the thread.')
-    noe.visit(`/t/${threadOf(t.box)}?panel=files&mode=read&path=${encodeURIComponent(full.slice(root.length + 1))}${line ? '&line=' + line : ''}`)
+    ichor.visit(`/t/${threadOf(t.box)}?panel=files&mode=read&path=${encodeURIComponent(full.slice(root.length + 1))}${line ? '&line=' + line : ''}`)
   }
 
   // --- Keys, mouse and paste ---
@@ -501,7 +501,7 @@
       if (!w?.text) return toast(`Select something in ${label(t)} first.`)
       const lines = w.first === w.last ? 'line ' + w.first : `lines ${w.first}-${w.last}`
       if (w.text.length > 64000) toast('Only the last 64,000 characters go into the message.')
-      noe.chip({ kind: 'terminal', label: `${label(t)} ${lines}`, value: `${label(t)}, ${lines}\n\n${w.text.slice(-64000)}` })
+      ichor.chip({ kind: 'terminal', label: `${label(t)} ${lines}`, value: `${label(t)}, ${lines}\n\n${w.text.slice(-64000)}` })
       return
     } else if (what === 'find') return finder(t)
     else if (what === 'clear') await ask(t.url + '/clear', {}).catch(() => lost(t))
@@ -579,7 +579,7 @@
   // --- Tabs ---
 
   const tabsOf = box => [...box.querySelectorAll('.terms-tab')]
-  const memory = box => 'noe-term:' + threadOf(box)
+  const memory = box => 'ichor-term:' + threadOf(box)
   function choose(box, tab, focus) {
     sessionStorage.setItem(memory(box), tab)
     sync(box)
@@ -632,14 +632,14 @@
       if (list.some(m => !m.target.closest?.('.screen, [id^=feed-], .term-find'))) sync(box)
     }).observe(box, { childList: true, subtree: true, attributeFilter: ['hidden', 'aria-selected', 'data-busy'] })
     const keys = { copy: mac ? '⌘C' : 'Ctrl+Shift+C', paste: mac ? '⌘V' : 'Ctrl+V', all: mac ? '⌘A' : 'Ctrl+Shift+A' }
-    for (const [what, id] of [['find', 'terminal.find'], ['right', 'terminal.split'], ['down', 'terminal.splitVertical']]) { const k = noe.keys.of(id).at(mac ? 0 : -1); if (k) keys[what] = noe.keys.label(k) }
+    for (const [what, id] of [['find', 'terminal.find'], ['right', 'terminal.split'], ['down', 'terminal.splitVertical']]) { const k = ichor.keys.of(id).at(mac ? 0 : -1); if (k) keys[what] = ichor.keys.label(k) }
     for (const b of box.querySelectorAll('[data-do]')) b.querySelector('kbd').textContent = keys[b.dataset.do] || ''
     sync(box)
     const asked = new URLSearchParams(location.search).get('panel') === 'terminal' || box.closest('#drawer')
     if (asked && box.dataset.focus !== 'off' && matchMedia('(pointer: fine)').matches) inTab(box, openTab(box) ?? '')[0]?.screen.focus()
   }
   function scan() { for (const box of boxes()) mount(box) }
-  addEventListener('noe-page', () => { drawer(); scan() })
+  addEventListener('ichor-page', () => { drawer(); scan() })
   setInterval(() => {
     if (document.hidden) return
     for (const t of all()) {
@@ -717,12 +717,12 @@
     const open = e.target.closest?.('[data-port-open]'), copy = e.target.closest?.('[data-port-copy]')
     if (open) {
       const id = threadOf(open.closest('.terms-box')), answer = await post(`/browser/${id}/open`, { url: open.dataset.portOpen })
-      if (answer.ok) noe.visit(`/t/${id}?panel=browser`)
+      if (answer.ok) ichor.visit(`/t/${id}?panel=browser`)
     }
     if (copy) {
       // Whoever opens the address needs it to exist.
       const answer = await post(copy.dataset.portShare, {})
-      if (!answer.ok) return toast('Noe did not take that. Reload the page.')
+      if (!answer.ok) return toast('Ichor did not take that. Reload the page.')
       await navigator.clipboard.writeText(copy.dataset.portCopy)
       toast('Copied the address.')
     }
@@ -786,13 +786,13 @@
   // --- The drawer below the chat ---
 
   const thread = () => document.querySelector('#main')?.dataset.view?.match(/^\/t\/([^/&]+)/)?.[1]
-  const wanted = () => localStorage.getItem('noe-drawer') === 'open'
+  const wanted = () => localStorage.getItem('ichor-drawer') === 'open'
   async function drawer(focus) {
     const id = thread(), main = document.querySelector('#main')
     let el = document.getElementById('drawer')
     // The same terminals are never in two places.
     if (!id || !wanted() || document.querySelector('#panel .terms-box')) {
-      if (el) { el.remove(); noe.connection.refresh() }
+      if (el) { el.remove(); ichor.connection.refresh() }
       return
     }
     if (el) return
@@ -800,7 +800,7 @@
     el.id = 'drawer'
     el.className = 'drawer'
     el.setAttribute('aria-label', 'Terminals')
-    el.style.height = (Number(localStorage.getItem('noe-drawer-height')) || 300) + 'px'
+    el.style.height = (Number(localStorage.getItem('ichor-drawer-height')) || 300) + 'px'
     el.innerHTML = '<div class="drawer-edge" role="separator" aria-orientation="horizontal" aria-label="Height of the terminals" tabindex="0" data-c="terminal.height"></div><button type="button" class="btn ghost icon drawer-close" data-c="terminal.hide" title="Hide" aria-label="Hide the terminals">×</button><div class="drawer-body"></div>'
     main.append(el)
     el.querySelector('.drawer-close').onclick = () => toggle()
@@ -810,7 +810,7 @@
     const html = await answer.text()
     if (!focus) el.querySelector('.drawer-body').dataset.quiet = ''
     el.querySelector('.drawer-body').innerHTML = html
-    noe.connection.refresh()
+    ichor.connection.refresh()
     for (const box of el.querySelectorAll('.terms-box')) { if (!focus) box.dataset.focus = 'off'; mount(box) }
     return el.querySelector('.terms-box')
   }
@@ -820,7 +820,7 @@
     if (here) return here.contains(document.activeElement) ? composer?.focus() : here.focus()
     if (!thread()) return
     const open = !wanted()
-    localStorage.setItem('noe-drawer', open ? 'open' : 'closed')
+    localStorage.setItem('ichor-drawer', open ? 'open' : 'closed')
     const box = await drawer(true)
     if (!open) composer?.focus()
     else if (box && !box.querySelector('.console')) box.querySelector('[data-c="terminal.open"]')?.focus()
@@ -829,7 +829,7 @@
   async function inDrawer(then) {
     let box = document.querySelector('.terms-box')
     if (!box) {
-      localStorage.setItem('noe-drawer', 'open')
+      localStorage.setItem('ichor-drawer', 'open')
       box = await drawer(true)
     }
     if (box) then(box)
@@ -840,7 +840,7 @@
     const set = h => {
       h = Math.round(Math.max(140, Math.min(h, innerHeight * .75)))
       el.style.height = h + 'px'
-      localStorage.setItem('noe-drawer-height', h)
+      localStorage.setItem('ichor-drawer-height', h)
     }
     edge.onpointerdown = e => { edge.setPointerCapture(e.pointerId); edge.onpointermove = m => set(el.getBoundingClientRect().bottom - m.clientY) }
     edge.onpointerup = () => { edge.onpointermove = null }
@@ -857,13 +857,13 @@
     try {
       const r = await ask(url, {})
       if (r.error) return toast(r.error)
-      if (r.page) await noe.visit(r.page)
+      if (r.page) await ichor.visit(r.page)
       inDrawer(box => { box.want = r.tab; box.wantId = r.id; sync(box) })
     } catch (e) { toast(e.message) }
   }
   const PLAIN = ['Tab', 'Escape', 'Enter']
   addEventListener('keydown', e => {
-    const field = e.target.closest?.('[data-shortcut]'), keys = noe.keys.written(e)
+    const field = e.target.closest?.('[data-shortcut]'), keys = ichor.keys.written(e)
     if (!keys || PLAIN.includes(e.key)) return
     if (!field) return
     e.preventDefault()
@@ -873,9 +873,9 @@
 
   // What `brain/commands.blood` calls `run:drawer`, `run:terminal:<what>` and `run:action:<address>`.
   const front = (box = [...boxes()].find(b => b.offsetParent)) => box && (current?.box === box && shown(current) ? current : inTab(box, openTab(box) ?? '')[0])
-  noe.commands.drawer = () => { toggle() }
-  noe.commands.drawer.can = () => !!thread()
-  noe.commands.terminal = what => {
+  ichor.commands.drawer = () => { toggle() }
+  ichor.commands.drawer.can = () => !!thread()
+  ichor.commands.terminal = what => {
     const t = front(), box = t?.box ?? [...boxes()].find(b => b.offsetParent)
     if (what === 'new') return inDrawer(b => fresh(b))
     if (!t) return false
@@ -883,15 +883,15 @@
     else if (what === 'close') close(t)
     else run(what, t)
   }
-  noe.commands.terminal.can = what => what === 'new' ? !!thread() : !!front()
-  noe.commands.action = url => { start(url) }
+  ichor.commands.terminal.can = what => what === 'new' ? !!thread() : !!front()
+  ichor.commands.action = url => { start(url) }
   // The keys of an action are a command like any other, `script.<id>.run`. It works where the thread has the action.
   const script = id => document.querySelector(`[data-run$="/run/${CSS.escape(id)}"]`)
-  noe.commands.script = id => { start(script(id).dataset.run) }
-  noe.commands.script.can = id => !!script(id)
+  ichor.commands.script = id => { start(script(id).dataset.run) }
+  ichor.commands.script.can = id => !!script(id)
 
-  window.noe.drawer = toggle
-  window.noe.terminals = inDrawer
+  window.ichor.drawer = toggle
+  window.ichor.terminals = inDrawer
   drawer()
   scan()
 })()

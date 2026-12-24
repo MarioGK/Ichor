@@ -134,7 +134,7 @@ pub fn World.send_repo(mut w: World, p: Project, plan: SendPlan, user: str) -> s
     if !w.forge_places_offered(p.workspace).any({ x => x.1 == plan.host }) { return "Enable this host in Settings, Source control first." }
     match w.forge_place(p.workspace, plan.host, "${plan.owner}/${plan.name}") {
         .Err(f) => return f.text()
-        .Ok(place) => if place.token.is_empty() { return "Noe is not signed in to ${plan.host}." }
+        .Ok(place) => if place.token.is_empty() { return "Ichor is not signed in to ${plan.host}." }
     }
     w.sent_says(p.id, "Making the repository at ${plan.host}…", "")
     if !w.forge_want(ForgeJob { workspace: p.workspace.clone(), user: user.clone(), work: .MakeRepo { plan: plan.clone() } }) { return "This is on its way already." }

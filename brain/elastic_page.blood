@@ -50,7 +50,7 @@ pub fn World.elastic_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let may = w.in_all(q.user)
     bar(mut h, "Settings")
     if may && !w.cloud.key.is_empty() {
-        kit.open(mut h, "a", [("class", "btn"), ("href", "/export/machines"), ("data-c", "elastic.export"), ("download", "noe-machines.csv")])
+        kit.open(mut h, "a", [("class", "btn"), ("href", "/export/machines"), ("data-c", "elastic.export"), ("download", "ichor-machines.csv")])
         kit.elem(mut h, "span", [], "Export as CSV")
         kit.close(mut h, "a")
     }
@@ -64,7 +64,7 @@ pub fn World.elastic_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         kit.end(mut h)
         return Page { title: "Agent 37", main: h.finish() }
     }
-    kit.say(mut h, "muted", "Noe can start machines at Agent 37 when your own servers have enough to do. They sleep when nothing runs and are deleted later.")
+    kit.say(mut h, "muted", "Ichor can start machines at Agent 37 when your own servers have enough to do. They sleep when nothing runs and are deleted later.")
     h.safe(w.draw_elastic())
     w.key_card(mut h)
     kit.end(mut h)
@@ -77,12 +77,12 @@ pub fn World.elastic_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
 
 priv fn World.key_card(w: World, mut h: http.HtmlBuf) {
     let has = !w.elastic().key.is_empty()
-    kit.card(mut h, "Key", if has { "A key is set. Noe never shows it again. A new one replaces it." } else { "Make a key in the dashboard of Agent 37, under API keys." })
+    kit.card(mut h, "Key", if has { "A key is set. Ichor never shows it again. A new one replaces it." } else { "Make a key in the dashboard of Agent 37, under API keys." })
     kit.open(mut h, "form", [("class", "form"), ("id", "form-elastic-key"), ("data-on:submit__prevent", "@post('/settings/elastic/key', {contentType: 'form'}); evt.target.querySelector('[name=value]').value = ''")])
     kit.input(mut h, "elastic", kit.Field { name: "value", label: "Key of Agent 37", value: "", kind: "secret", required: true })
     kit.div(mut h, "form-foot")
     kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("elastic-key"))], "")
-    if has { kit.button(mut h, "elastic.forget", "Remove key", "", .Danger, .Sure { url: "/settings/elastic/forget", question: "Remove the key? Noe can then not start machines any more." }) }
+    if has { kit.button(mut h, "elastic.forget", "Remove key", "", .Danger, .Sure { url: "/settings/elastic/forget", question: "Remove the key? Ichor can then not start machines any more." }) }
     kit.button(mut h, "elastic.key-save", "Save key", "", .Main, .Submit)
     kit.end(mut h)
     kit.close(mut h, "form")
@@ -248,7 +248,7 @@ pub fn World.elastic_act(mut w: World, q: Req) -> Reply needs { Change } {
             reply = .Go("/settings/elastic")
         }
         "forget" => {
-            if w.machines.len() > 0 { return .Say("Delete all machines first. Without the key Noe cannot do that.") }
+            if w.machines.len() > 0 { return .Say("Delete all machines first. Without the key Ichor cannot do that.") }
             e.key = ""
             w.elastics.put(e)
             w.hold_cloud_key("")

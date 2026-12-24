@@ -41,7 +41,7 @@ pub fn World.draw_cut(w: World, mut h: http.HtmlBuf, turn: Turn) {
 pub fn World.go_on_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change } {
     let .Some(turn) = w.cut_turn(t) else { return .Say("There is no turn to go on with.") }
     if q.at(2) == "go-on" {
-        w.start_turn(t.id, .Noe, "", GO_ON, [])
+        w.start_turn(t.id, .Ichor, "", GO_ON, [])
         return .Done
     }
     // The same message once more, in its place. What it began is put away, like with "Send again".
@@ -76,7 +76,7 @@ pub fn World.note_cut(mut w: World, turn: str) needs { Change } {
     if !w.can_continue(t, x.host) { return }
     let times = std.num.parse_u64(w.pref(.Thread(t.id.clone()), "go-on.times")) ?? 0
     if times >= GO_ON_TIMES - 1 {
-        w.tell_thread(t.id, "The server stopped $GO_ON_TIMES times while this ran, so Noe does not go on by itself. Press Go on when it should try once more.")
+        w.tell_thread(t.id, "The server stopped $GO_ON_TIMES times while this ran, so Ichor does not go on by itself. Press Go on when it should try once more.")
         w.set_pref(.Thread(t.id.clone()), "go-on.times", "")
         return
     }
@@ -129,7 +129,7 @@ pub fn World.tick_go_on(mut w: World) needs { Change } {
             word.push(" Ended with it: ${std.text.join(ended.split("\n"), ", ")}.")
         }
         w.tell_thread(id, word)
-        w.start_turn(id, .Noe, "", order, [], .Some(previous.tool_session.clone()))
+        w.start_turn(id, .Ichor, "", order, [], .Some(previous.tool_session.clone()))
     }
 }
 

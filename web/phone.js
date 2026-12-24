@@ -25,15 +25,15 @@
   function hapticsOn() { return document.body?.dataset.haptics === 'on' }
   function haptic(ms = 8, kind = 'action') {
     if (!hapticsOn()) return false
-    window.dispatchEvent(new CustomEvent('noe-haptic', { detail: { ms, kind } }))
+    window.dispatchEvent(new CustomEvent('ichor-haptic', { detail: { ms, kind } }))
     if (navigator.userActivation?.hasBeenActive) { try { navigator.vibrate?.(ms) } catch {} }
     return true
   }
 
   // Hook copyText for haptic feedback when haptics are enabled.
-  const origCopy = window.noe?.copyText
+  const origCopy = window.ichor?.copyText
   if (origCopy) {
-    window.noe.copyText = async text => {
+    window.ichor.copyText = async text => {
       haptic(10, 'copy')
       return origCopy(text)
     }
@@ -83,7 +83,7 @@
 
   // --- Sharing out (navigator.share with clipboard fallback) ---
 
-  async function share({ title = 'Noe', text = '', url = '', fileUrl = '', fileName = '' } = {}) {
+  async function share({ title = 'Ichor', text = '', url = '', fileUrl = '', fileName = '' } = {}) {
     haptic(8, 'share')
     try {
       if (fileUrl && navigator.share && navigator.canShare) {
@@ -108,14 +108,14 @@
       if (e?.name === 'AbortError') return false
     }
     const fallback = url || text || location.href
-    if (window.noe?.copyText) await window.noe.copyText(fallback)
+    if (window.ichor?.copyText) await window.ichor.copyText(fallback)
     else {
       try { await navigator.clipboard.writeText(fallback); toast('Copied.') } catch { toast('Could not share or copy.', true) }
     }
     return false
   }
 
-  // --- Share into Noe (/share) ---
+  // --- Share into Ichor (/share) ---
 
   async function sharedFiles(root) {
     return Promise.all($$('[data-share-file]', root).map(async row => {
@@ -171,7 +171,7 @@
     e.preventDefault()
     e.stopImmediatePropagation()
     haptic(8, 'back')
-    noe.visit('/')
+    ichor.visit('/')
   }, true)
 
   // A sheet only drags from its heading. Scrolling the file list or the terminal stays local.
@@ -202,7 +202,7 @@
 
   // --- Long-press preview for links inside `.md` and file rows (`data-path`) ---
 
-  document.addEventListener('noe-menu', e => {
+  document.addEventListener('ichor-menu', e => {
     const row = e.target.closest?.('[data-menu^="/menu/file/"]')
     if (row?.dataset.path) e.detail.fields.set('path', row.dataset.path)
   })
@@ -237,7 +237,7 @@
       form.append(
         title,
         mk('link.open', 'Open link', () => window.open(href, '_blank', 'noopener,noreferrer')),
-        mk('link.copy', 'Copy link', () => window.noe?.copyText?.(href)),
+        mk('link.copy', 'Copy link', () => window.ichor?.copyText?.(href)),
         mk('link.share', 'Share link', () => share({ title: link.textContent || href, url: href })),
       )
       box.append(form)
@@ -303,7 +303,7 @@
       return false
     }
   }
-  if (window.noe?.commands) window.noe.commands.pastePlain = pastePlain
+  if (window.ichor?.commands) window.ichor.commands.pastePlain = pastePlain
 
   // --- Voice dictation & Read aloud bar + Microphone enumeration ---
 
@@ -498,7 +498,7 @@
         return toast(`Copied ${name}.`)
       }
     } catch {}
-    window.noe?.copyText?.(new URL(rawUrl, location.origin).href)
+    window.ichor?.copyText?.(new URL(rawUrl, location.origin).href)
   }
 
   // Dropping a folder on the sidebar opens /p?new=<folder>
@@ -509,14 +509,14 @@
     if (!dir) return
     e.preventDefault()
     e.stopPropagation()
-    window.noe?.visit?.('/p?new=' + encodeURIComponent(dir.name))
+    window.ichor?.visit?.('/p?new=' + encodeURIComponent(dir.name))
   }, true)
 
   // --- External editor URI ---
 
   function openExternal(uri) {
-    window.noePhone.lastExternal = uri
-    window.dispatchEvent(new CustomEvent('noe-external-editor', { detail: { uri } }))
+    window.ichorPhone.lastExternal = uri
+    window.dispatchEvent(new CustomEvent('ichor-external-editor', { detail: { uri } }))
     const a = document.createElement('a')
     a.href = uri
     a.click()
@@ -534,9 +534,9 @@
 
   let lastBeat = Date.now()
   async function onWake(reason) {
-    window.dispatchEvent(new CustomEvent('noe-wake', { detail: { reason } }))
+    window.dispatchEvent(new CustomEvent('ichor-wake', { detail: { reason } }))
     try {
-      const res = await fetch('/_noe/livez')
+      const res = await fetch('/_ichor/livez')
       await res.text()
       if (res.ok && !document.querySelector('.guest-shell')) await fetch('/phone/refresh', { method: 'POST', body: new URLSearchParams() }).then(r => r.text()).catch(() => {})
     } catch {}
@@ -556,18 +556,18 @@
 
   function applyZoom(val) {
     const clamped = Math.round(Math.max(0.7, Math.min(1.5, val)) * 100) / 100
-    localStorage.setItem('noe-zoom', String(clamped))
+    localStorage.setItem('ichor-zoom', String(clamped))
     document.documentElement.style.zoom = clamped === 1 ? '' : String(clamped)
     const btn = document.querySelector('[data-c="phone.zoom-reset"]')
     if (btn) btn.textContent = Math.round(clamped * 100) + '%'
     return clamped
   }
   function zoom(delta) {
-    const cur = Number(localStorage.getItem('noe-zoom') || '1') || 1
+    const cur = Number(localStorage.getItem('ichor-zoom') || '1') || 1
     return applyZoom(delta === 0 ? 1 : cur + delta)
   }
   {
-    const saved = Number(localStorage.getItem('noe-zoom') || '1')
+    const saved = Number(localStorage.getItem('ichor-zoom') || '1')
     if (saved && saved !== 1) applyZoom(saved)
   }
   addEventListener('keydown', e => {
@@ -585,16 +585,16 @@
     initComposerExtras(root)
     watchStreamHaptics(root, later)
     fillMicList(root)
-    const saved = Number(localStorage.getItem('noe-zoom') || '1')
+    const saved = Number(localStorage.getItem('ichor-zoom') || '1')
     const btn = root.querySelector('[data-c="phone.zoom-reset"]')
     if (btn) btn.textContent = Math.round((saved || 1) * 100) + '%'
   }
 
-  if (window.noe) {
-    window.noe.share = share
-    window.noe.features.main.push(onMain)
+  if (window.ichor) {
+    window.ichor.share = share
+    window.ichor.features.main.push(onMain)
   }
-  window.noePhone = {
+  window.ichorPhone = {
     share, shareRetry, haptic,
     dictate, speak, cite,
     startQrScan, useQrPaste, copyFile,

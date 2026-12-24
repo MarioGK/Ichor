@@ -1,5 +1,5 @@
 /// HTML pages written by agents. They run in a sandboxed frame without `allow-same-origin`, so their scripts cannot
-/// read Noe's page, session or data. The brain serves `wrap_frame(html)` from a path of its own with `frame_csp()`, and
+/// read Ichor's page, session or data. The brain serves `wrap_frame(html)` from a path of its own with `frame_csp()`, and
 /// the source as `text/plain` when the query has `source=1`.
 namespace kit
 
@@ -8,7 +8,7 @@ pub fn frame_csp() -> str {
     "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: https:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
 }
 
-/// A card with the page at `src`, a path of Noe. `id` must be unique on the page.
+/// A card with the page at `src`, a path of Ichor. `id` must be unique on the page.
 pub fn frame(mut h: http.HtmlBuf, control: str, id: str, title: str, src: str, height: u64 = 240) {
     let ok = src.starts_with("/") && !src.starts_with("//") && !src.starts_with("/\\")
     // Only a person opens it large or looks at the source. Live updates leave that alone.
@@ -21,7 +21,7 @@ pub fn frame(mut h: http.HtmlBuf, control: str, id: str, title: str, src: str, h
     if !ok {
         say(mut h, "diff-note", "This page cannot be shown.")
     } else {
-        open(mut h, "iframe", [("sandbox", "allow-scripts"), ("src", src.clone()), ("title", title.clone()), ("loading", "lazy"), ("referrerpolicy", "no-referrer"), ("data-noe-frame", ""), ("style", "height:${std.num.clamp(height, 80, 2000)}px"), ("data-preserve-attr", "style")])
+        open(mut h, "iframe", [("sandbox", "allow-scripts"), ("src", src.clone()), ("title", title.clone()), ("loading", "lazy"), ("referrerpolicy", "no-referrer"), ("data-ichor-frame", ""), ("style", "height:${std.num.clamp(height, 80, 2000)}px"), ("data-preserve-attr", "style")])
         close(mut h, "iframe")
         let mark = if src.contains("?") { "&" } else { "?" }
         open(mut h, "pre", [("class", "frame-source"), ("data-src", "$src${mark}source=1"), ("hidden", ""), ("data-ignore-morph", "")])
@@ -33,7 +33,7 @@ pub fn frame(mut h: http.HtmlBuf, control: str, id: str, title: str, src: str, h
 /// The page that the frame loads: the HTML of the agent, and a script that tells the parent its height. The script
 /// comes first, so that nothing unfinished in the HTML can swallow it.
 pub fn wrap_frame(html: str) -> str {
-    let script = "<script>addEventListener('DOMContentLoaded',()=>{const page=document.documentElement;let last=0;const send=()=>{const height=Math.ceil(page.getBoundingClientRect().height);if(height!==last){last=height;parent.postMessage({noe:'height',height},'*')}};new ResizeObserver(send).observe(page);addEventListener('load',send);send()})</script>"
+    let script = "<script>addEventListener('DOMContentLoaded',()=>{const page=document.documentElement;let last=0;const send=()=>{const height=Math.ceil(page.getBoundingClientRect().height);if(height!==last){last=height;parent.postMessage({ichor:'height',height},'*')}};new ResizeObserver(send).observe(page);addEventListener('load',send);send()})</script>"
     let start = html.trim()
     let head = std.text.lower(start[0..start.floor_char_boundary(if start.len() > 15 { 15 } else { start.len() })].clone())
     if head.starts_with("<!doctype") || head.starts_with("<html") {

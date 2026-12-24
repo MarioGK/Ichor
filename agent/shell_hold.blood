@@ -1,4 +1,4 @@
-/// `noe-agent hold`: the program that holds one terminal. It is not a child of the agent any more, so the shell goes on
+/// `ichor-agent hold`: the program that holds one terminal. It is not a child of the agent any more, so the shell goes on
 /// while the agent restarts or updates. It has a folder with its start, a socket that only this user can open, and the
 /// lines above the screen, for when the machine itself restarts.
 ///
@@ -61,7 +61,7 @@ pub fn shell_socket(folder: str) -> str {
     if path.len() < 100 { return path }
     let sum = std.bytes.Bytes.new()
     for b in std.crypto.sha256(folder) { sum.push_hex(b.to_u64(), 2, .Lower) }
-    "/tmp/noe-${clip(sum.to_str() ?? "", 32)}"
+    "/tmp/ichor-${clip(sum.to_str() ?? "", 32)}"
 }
 
 priv fn hold_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
@@ -457,7 +457,7 @@ priv fn halves(html: str, count: u64) -> (str, str) {
 /// Ends the shell and everything that was started in it, also what does not belong to the terminal any more.
 priv fn end_marked(folder: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let id = std.path.normalize(folder).split("/")
-    let mark = "\0NOE_TERMINAL=${id[id.len() - 1]}\0"
+    let mark = "\0ICHOR_TERMINAL=${id[id.len() - 1]}\0"
     let own = std.sys.Fs.read_link("/proc/self") ?? ""
     let signals: [i32; 2] = [15, 9]
     for sig in signals {

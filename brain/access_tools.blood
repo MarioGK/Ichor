@@ -18,7 +18,7 @@ pub fn tool_right(name: str) -> Option<str> {
         "fleet_status" | "list_machines" => .Some("diagnostics.read")
         "manage_server" | "set_server" | "add_server" | "remove_server" => .Some("servers.manage")
         "forget_link" | "ask_for_link" => .Some("access.write")
-        "list_linked_noes" => .Some("access.read")
+        "list_linked_ichors" => .Some("access.read")
         "manage_mcp_server" => .Some("accounts.manage")
         "prepare_attachment" | "worktree" | "list_files" | "read_file" | "search" => .Some("files.read")
         "write_file" | "edit_file" | "delete_file" => .Some("files.write")

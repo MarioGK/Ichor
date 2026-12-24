@@ -1,4 +1,4 @@
-/// The page on which a person approves an app, and Settings, Other apps: the address of Noe for them, how each one is
+/// The page on which a person approves an app, and Settings, Other apps: the address of Ichor for them, how each one is
 /// connected, and which ones are.
 namespace brain
 
@@ -14,7 +14,7 @@ pub fn app_notice(config: Config, title: str, text: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     app_frame(mut h, config, title)
     kit.elem(mut h, "p", [], text)
-    kit.button(mut h, "connect.home", "Open Noe", "", .Plain, .Go("/"))
+    kit.button(mut h, "connect.home", "Open Ichor", "", .Plain, .Go("/"))
     h.raw("</main></body></html>")
     h.finish()
 }
@@ -52,7 +52,7 @@ priv fn World.connect_page(w: World, config: Config, a: AppAsk, session: str) ->
     let h = http.HtmlBuf.new()
     let user = w.person_of(session) ?? ""
     app_frame(mut h, config, "Connect ${a.name}?")
-    kit.elem(mut h, "p", [], if a.device.is_empty() { "${a.name} wants to use this Noe. After your answer you go back to ${place_of_redirect(a.redirect)}." } else { "${a.name} wants to use this Noe. It shows the code ${shown_code(a.word)}. Compare it." })
+    kit.elem(mut h, "p", [], if a.device.is_empty() { "${a.name} wants to use this Ichor. After your answer you go back to ${place_of_redirect(a.redirect)}." } else { "${a.name} wants to use this Ichor. It shows the code ${shown_code(a.word)}. Compare it." })
     kit.elem(mut h, "p", [("class", "connect-care")], "Approve only what you have just started yourself.")
     kit.open(mut h, "form", [("class", "form connect-form"), ("id", "form-connect"), ("data-on:submit__prevent", "@post('/connect/${a.id}', {contentType: 'form'})")])
     if user.is_empty() {
@@ -168,11 +168,11 @@ priv fn known_apps(url: str) -> Vec<KnownApp> {
     let u = ""
     std.url.encode_component(mut u, url)
     [
-        KnownApp { id: "claude-code", name: "Claude Code", commands: ["claude mcp add --transport http noe $url", "claude mcp login noe"], steps: ["Run both commands where Claude Code runs. On a computer without a browser add --no-browser to the second one."] }
-        KnownApp { id: "codex", name: "Codex", commands: ["codex mcp add noe --url $url", "codex mcp login noe"], steps: ["Run both commands where Codex runs."] }
-        KnownApp { id: "claude", name: "Claude", link: "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Noe&connectorUrl=$u", steps: ["The link opens Claude with the address filled in. Choose Add, then Connect."] }
+        KnownApp { id: "claude-code", name: "Claude Code", commands: ["claude mcp add --transport http ichor $url", "claude mcp login ichor"], steps: ["Run both commands where Claude Code runs. On a computer without a browser add --no-browser to the second one."] }
+        KnownApp { id: "codex", name: "Codex", commands: ["codex mcp add ichor --url $url", "codex mcp login ichor"], steps: ["Run both commands where Codex runs."] }
+        KnownApp { id: "claude", name: "Claude", link: "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Ichor&connectorUrl=$u", steps: ["The link opens Claude with the address filled in. Choose Add, then Connect."] }
         KnownApp { id: "chatgpt", name: "ChatGPT", link: "https://chatgpt.com/plugins", steps: ["Choose + and then Add custom MCP server.", "Paste the address and choose OAuth.", "Create it as a plugin and install it."] }
-        KnownApp { id: "poke", name: "Poke", link: "https://poke.com/integrations/new?name=Noe&url=$u", steps: ["The link opens Poke with the address filled in. Add the integration."] }
+        KnownApp { id: "poke", name: "Poke", link: "https://poke.com/integrations/new?name=Ichor&url=$u", steps: ["The link opens Poke with the address filled in. Add the integration."] }
         KnownApp { id: "other", name: "Another app", steps: ["Add a remote MCP server with the address above and OAuth. It needs no client id and no secret."] }
     ]
 }
@@ -185,7 +185,7 @@ pub fn World.apps_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Other apps")
-    kit.say(mut h, "muted", "Claude Code, Codex, ChatGPT and every other program that speaks MCP can read your projects and threads, start work in Noe and wait for it. You say what each one may do.")
+    kit.say(mut h, "muted", "Claude Code, Codex, ChatGPT and every other program that speaks MCP can read your projects and threads, start work in Ichor and wait for it. You say what each one may do.")
     kit.card(mut h, "Address for MCP", "")
     kit.div(mut h, "form")
     copy_field(mut h, "apps.address", "Address for MCP", url)
@@ -196,9 +196,9 @@ pub fn World.apps_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     h.safe(w.draw_apps(q.user))
     if app_reachable(w.origin) {
         kit.open(mut h, "details", [])
-        kit.elem(mut h, "summary", [("data-c", "apps.cli")], "Install the Noe command line")
-        kit.say(mut h, "muted", "For a Linux computer or Apple silicon Mac without Noe. The installer checks the download and installs it for your account. Approve the sign-in here using the code it shows.")
-        copy_field(mut h, "apps.install", "Install and sign in", "curl -qfsSL https://github.com/MarioGK/Noe/releases/latest/download/noe.sh | bash && \"$$HOME/.local/bin/noe\" login '${w.origin.replace("'", "'\\''")}'")
+        kit.elem(mut h, "summary", [("data-c", "apps.cli")], "Install the Ichor command line")
+        kit.say(mut h, "muted", "For a Linux computer or Apple silicon Mac without Ichor. The installer checks the download and installs it for your account. Approve the sign-in here using the code it shows.")
+        copy_field(mut h, "apps.install", "Install and sign in", "curl -qfsSL https://github.com/MarioGK/Ichor/releases/latest/download/ichor.sh | bash && \"$$HOME/.local/bin/ichor\" login '${w.origin.replace("'", "'\\''")}'")
         kit.close(mut h, "details")
     }
     kit.end(mut h)
@@ -226,11 +226,11 @@ pub fn app_reachable(origin: str) -> bool { (origin.starts_with("https://") || o
 pub fn copy_field(mut h: http.HtmlBuf, control: str, label: str, text: str) {
     kit.div(mut h, "form line copy-field")
     kit.open(mut h, "input", [("readonly", ""), ("class", "grow mono"), ("aria-label", label.clone()), ("data-c", "$control.text"), ("value", text.clone())])
-    kit.button(mut h, "$control.copy", "Copy", "files", .Plain, .Here("noe.copy(el)"))
+    kit.button(mut h, "$control.copy", "Copy", "files", .Plain, .Here("ichor.copy(el)"))
     kit.end(mut h)
 }
 
-/// Every app and every `noe` that is signed in as this person.
+/// Every app and every `ichor` that is signed in as this person.
 pub fn World.draw_apps(w: World, user: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     let at = now()
@@ -278,7 +278,7 @@ pub fn World.apps_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
     h.raw("<ol>")
     for s in a.steps { kit.elem(mut h, "li", [], s) }
-    kit.elem(mut h, "li", [], "A page of Noe asks what the app may do. In a browser where you are not signed in, enter this code there. It gives $level.")
+    kit.elem(mut h, "li", [], "A page of Ichor asks what the app may do. In a browser where you are not signed in, enter this code there. It gives $level.")
     h.raw("</ol>")
     copy_field(mut h, "guide.code", "One-time code", shown_code(code))
     kit.open(mut h, "p", [("class", "muted small")])

@@ -8,7 +8,7 @@ namespace brain
 @store.Doc(name: "port_shares")
 pub struct PortShare { pub id: str, pub thread: str = "", pub port: u64 = 0, pub user: str = "", pub at: u64 = 0 }
 
-/// Lets one browser in, once: whoever has a session of Noe gets it on the way to the address of a port.
+/// Lets one browser in, once: whoever has a session of Ichor gets it on the way to the address of a port.
 pub struct PortTicket { pub name: str, pub session: str, pub to: str, pub until: u64 }
 /// What the cookie of such an address stands for. Only in memory: after a restart the browser fetches a new one by itself.
 pub struct PortKey { pub name: str, pub session: str }
@@ -36,7 +36,7 @@ pub fn read_port_name(name: str) -> Option<(u64, str)> {
     .Some((port, "th_${two[1]}"))
 }
 
-/// Where people open a port. Empty when this Noe has no addresses for them.
+/// Where people open a port. Empty when this Ichor has no addresses for them.
 pub fn World.port_address(w: World, name: str) -> str { w.ports_at.replace("*", name) }
 
 pub fn World.ports_seen(mut w: World, host: str, view: wire.PortView) {
@@ -115,8 +115,8 @@ priv fn path_of_url(url: str) -> str {
     rest[rest.find("/") ?? rest.len()..rest.len()].clone()
 }
 
-/// The link leads through Noe, which gives the browser its cookie. What is copied is the address itself: whoever opens it is
-/// asked to sign in to Noe.
+/// The link leads through Ichor, which gives the browser its cookie. What is copied is the address itself: whoever opens it is
+/// asked to sign in to Ichor.
 priv fn port_links(mut h: http.HtmlBuf, address: str, name: str, path: str) {
     let to = if path.is_empty() || path == "/" { "" } else { "?to=${encoded(path)}" }
     kit.open(mut h, "a", [("class", "btn ghost icon"), ("data-c", "port.address"), ("href", "/port/$name$to"), ("target", "_blank"), ("rel", "noopener"), ("title", "Open on this device"), ("aria-label", "Open on this device")])
@@ -136,11 +136,11 @@ pub fn World.ports_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     if w.ports_at.is_empty() {
-        kit.empty(mut h, "No addresses for ports", "This Noe has no domain for forwarded ports. You can still open a running program in the thread’s browser.")
+        kit.empty(mut h, "No addresses for ports", "This Ichor has no domain for forwarded ports. You can still open a running program in the thread’s browser.")
         h.raw("</div></div>")
         return Page { title: "Forwarded ports", main: h.finish() }
     }
-    kit.say(mut h, "muted", "Each port of a server gets an address of its own. Every device can open it, after signing in to Noe.")
+    kit.say(mut h, "muted", "Each port of a server gets an address of its own. Every device can open it, after signing in to Ichor.")
     let threads: Vec<(str, str)> = []
     let list: Vec<Thread> = []
     w.threads.rows.for_each({ _, t => if t.workspace == q.workspace && !t.host.is_empty() && !t.settled && t.room.is_empty() && !w.ports_off(t.host) { list.push(t.clone()) } })
@@ -260,7 +260,7 @@ pub fn World.port_stopped(mut w: World, part: str, answer: Answer) needs { Chang
 
 // Who gets in.
 
-/// `GET /port/<name>`: a signed-in person on the way to the address of a port. Only a click inside of Noe gives a port an
+/// `GET /port/<name>`: a signed-in person on the way to the address of a port. Only a click inside of Ichor gives a port an
 /// address. A link from anywhere else opens one that has it already.
 pub fn port_door(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, q: Req, from: str) -> http.Response needs { Change } {
     let name = q.at(1)
@@ -269,7 +269,7 @@ pub fn port_door(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, 
     let why = ""
     world.with_mutex { mut w =>
         let ticket = w.port_ticket(q, name, if to.starts_with("/") && !to.starts_with("//") && !to.contains("\\") { to } else { "/" }, from == "same-origin")
-        match ticket { .Ok(word) => url = "${w.port_address(name)}/_noe/enter?ticket=$word", .Err(text) => why = text.clone() }
+        match ticket { .Ok(word) => url = "${w.port_address(name)}/_ichor/enter?ticket=$word", .Err(text) => why = text.clone() }
     }
     if url.is_empty() { return http.Response.html(404, login_page(config, why)) }
     http.Response.empty(302).with_header("Location", url).with_header("Referrer-Policy", "no-referrer")
@@ -282,7 +282,7 @@ priv fn World.port_ticket(mut w: World, q: Req, name: str, to: str, click: bool)
     if at.is_none() || !w.may_enter(q.user, at ?? "") { return .Err("There is nothing at this address, or it is in a workspace that you may not enter.") }
     if !w.port_enabled(thread) { return .Err("Addresses are switched off for this server. Open the page in the browser of the thread.") }
     if !w.port_shares.has(name) {
-        if !click { return .Err("This port has no address any more. Open it from its thread in Noe.") }
+        if !click { return .Err("This port has no address any more. Open it from its thread in Ichor.") }
         w.share_port(thread, port, q.user)
     }
     let time = now()

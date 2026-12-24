@@ -74,7 +74,7 @@ pub fn World.finish_handoff(mut w: World, turn: Turn, resume: bool) needs { Chan
     w.set_pref(of, "start.base", a.base)
     if w.has_setup(t.project) && !a.skip_setup { w.set_pref(of, "move.setup", "1") }
     let text = if a.instructions.is_empty() { "Continue the current task in your new worktree on ${a.branch}." } else { a.instructions.clone() }
-    let q = Waiting { id: new_id("wa"), author: .Noe, text, tool_session: turn.tool_session.clone(), fresh_memory: true }
+    let q = Waiting { id: new_id("wa"), author: .Ichor, text, tool_session: turn.tool_session.clone(), fresh_memory: true }
     let _ = w.threads.edit(t.id, { mut x =>
         x.folder = ""
         x.branch = a.branch.clone()

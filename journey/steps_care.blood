@@ -12,7 +12,7 @@ priv const SECRET: str = "blue-heron-lake-42x"
 priv const CARE_MS: u64 = 120_000
 
 pub fn care_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("A signed-in person opens Noe")?
+    b.step("A signed-in person opens Ichor")?
     b.enter(w)?
     b.end_feature(.Ok(()))
 
@@ -36,7 +36,7 @@ pub fn care_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let questions = try question_steps(mut b, w, bots[0])
     b.end_feature(move questions)
 
-    b.feature("While Noe is off")
+    b.feature("While Ichor is off")
     let restart = try restart_steps(mut b, mut w, bots[0])
     b.end_feature(move restart)
 
@@ -145,7 +145,7 @@ priv fn secret_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 /// What the bot is told. All calls are in one message, so one turn is enough. The command prints the secret from two
 /// halves, which are no secret for the model, and the length of the variable that only the vault can have set.
 priv const ORDERS: str = """
-    This is a test of your tools. Make these five calls to the server `noe`, all at once in one message, each exactly one time:
+    This is a test of your tools. Make these five calls to the server `ichor`, all at once in one message, each exactly one time:
     1. `create_routine` with the name `Weekly look`, the instructions `Reply only with the word done.`, the schedule `0 6 * * 1` and the zone `Europe/Berlin`
     2. `ask_secret` with these exact arguments: `{"name":"JOURNEY_KEY","why":"The journey needs it"}`
     3. `ask_user` with the question `Which color do you like?` and the options `Blue` and `Green`
@@ -248,7 +248,7 @@ priv fn question_steps(mut b: Browser, w: World, talk: str) needs { Drive } fail
         b.choose("asks.scope", "Everybody")?
         b.fill("asks.secret", SECRET)?
         b.click_for("asks.save", .Sends("/secret"))?
-        // With the comma it is the message of Noe. It waits in the queue while the turn is still ending.
+        // With the comma it is the message of Ichor. It waits in the queue while the turn is still ending.
         b.see("JOURNEY_KEY is set,")?
     } else { b.click_for("asks.dismiss", .Sends("/dismiss"))? }
     b.wait_for("three questions are left", cards("#asks", 3))?
@@ -291,7 +291,7 @@ priv fn question_steps(mut b: Browser, w: World, talk: str) needs { Drive } fail
 
 /// The brain is off while the models still write, and a routine comes due in that time.
 priv fn restart_steps(mut b: Browser, mut w: World, talk: str) needs { Drive } fails { Fault } {
-    b.step("A routine comes due while Noe is off, and runs once")?
+    b.step("A routine comes due while Ichor is off, and runs once")?
     let due = (brain.now() + 20_000) / 60_000 + 1
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name", "On the minute")?
@@ -435,7 +435,7 @@ priv fn wait_long(mut b: Browser, what: str, condition: str) needs { Drive } fai
     if done is .Err(f) { fail f.clone() }
 }
 
-/// The date in two days, `hours` away from UTC, as Noe writes it. Of the next three runs of a daily routine, one is
+/// The date in two days, `hours` away from UTC, as Ichor writes it. Of the next three runs of a daily routine, one is
 /// always on that day.
 priv fn in_two_days(hours: i64) -> str needs { std.sys.Clock } {
     let seconds = (brain.now() / 1000).to_i64() + hours * 3600 + 2 * 86_400

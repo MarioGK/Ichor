@@ -64,7 +64,7 @@ pub fn World.has_provider(w: World, workspace: str, provider: wire.Provider) -> 
     false
 }
 
-/// Whether turns of this provider use the accounts in Noe on this server.
+/// Whether turns of this provider use the accounts in Ichor on this server.
 pub fn World.goes_through(w: World, host: str, workspace: str, provider: wire.Provider) -> bool {
     match w.hosts.find(host) { .Some(h) => h.gate && w.pool_offer(workspace, provider).is_some(), .None => false }
 }
@@ -592,7 +592,7 @@ pub fn World.draw_sign_in(w: World, workspace: str, user: str) -> http.SafeHtml 
             h.text("Open the sign-in page")
             kit.close(mut h, "a")
             kit.elem(mut h, "span", [("class", "muted small grow")], host_in(s.url))
-            kit.button(mut h, "sign-in.copy", "Copy link", "copy", .Ghost, .Here("noe.copyText(el.parentElement.querySelector('a').href)"))
+            kit.button(mut h, "sign-in.copy", "Copy link", "copy", .Ghost, .Here("ichor.copyText(el.parentElement.querySelector('a').href)"))
             kit.button(mut h, "sign-in.cancel", "Cancel", "", .Ghost, .Post("/settings/accounts/cancel"))
             kit.end(mut h)
             kit.say(mut h, "muted", "Waiting for $name. The link lasts five minutes.")

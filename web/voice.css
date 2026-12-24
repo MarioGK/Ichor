@@ -34,7 +34,7 @@ html:not([data-read]) [data-c="message.read"] { display: none; }
 [data-c="message.read"].on { color: var(--accent); }
 #read-from { position: fixed; z-index: 50; box-shadow: 0 6px 20px var(--shade); }
 #sel-toolbar #read-from { position: static; box-shadow: none; }
-::highlight(noe-reads) { background-color: color-mix(in srgb, var(--accent) 14%, transparent); }
-::highlight(noe-word) { background-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+::highlight(ichor-reads) { background-color: color-mix(in srgb, var(--accent) 14%, transparent); }
+::highlight(ichor-word) { background-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 .sent-sound { display: grid; gap: 4px; max-width: 100%; }
 .sent-sound audio { width: min(320px, 100%); height: 36px; }

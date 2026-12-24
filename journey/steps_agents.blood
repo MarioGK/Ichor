@@ -3,7 +3,7 @@
 namespace journey
 
 pub fn agents_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Noe knows threads from before")?
+    b.step("Ichor knows threads from before")?
     b.enter(w)?
     b.open("${w.origin}/fleet")?
     b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
@@ -73,7 +73,7 @@ priv fn agent_seeds(model: str) -> Seeds needs { std.sys.Clock } {
     // A mission that waits, with a thread for one of its phases.
     s.threads.push(brain.Thread { id: "th_lead", title: "Lead the harvest", named: true, provider: .Claude, model: model.clone(), created: at, updated: at })
     s.threads.push(brain.Thread { id: "th_phase", title: "Pick the apples", named: true, provider: .Claude, model: model.clone(), task: "ta_pick", parent: "th_lead", created: at, updated: at })
-    s.items.push(agent_words("note_lead", "th_lead", 1, .Noe, "", "The plan is ready.", at))
+    s.items.push(agent_words("note_lead", "th_lead", 1, .Ichor, "", "The plan is ready.", at))
     s.missions.push(brain.Mission { id: "mi_harvest", title: "Bring in the harvest", goal: "Bring in the harvest.\n\nThe secret line of the goal is about barrels.", outcome: "Every apple is in a barrel.", thread: "th_lead", state: .Paused, created: at })
     s.tasks.push(brain.Task { id: "ta_pick", mission: "mi_harvest", n: 1, title: "Pick the apples", detail: "All of them, also the small ones.", state: .Done, thread: "th_phase", place: 1 })
     s.tasks.push(brain.Task { id: "ta_press", mission: "mi_harvest", n: 2, title: "Press the juice", state: .Planned, place: 2 })
@@ -255,7 +255,7 @@ priv fn agents_folder(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.proves("old.agents.start")
     queue_later(mut b, "Prepares the folder", "#cards")?
     queue_later(mut b, "watering-the-trees", "#cards .aside-output")?
-    for word in ["Orchard", "Work server", "noe/$thread", "main", "trees/$thread", "sleep 947"] { b.see(word, "#cards .card-facts")? }
+    for word in ["Orchard", "Work server", "ichor/$thread", "main", "trees/$thread", "sleep 947"] { b.see(word, "#cards .card-facts")? }
     b.look("card-setup")?
 
     b.step("The agents of the project stand on its page")?

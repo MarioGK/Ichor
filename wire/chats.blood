@@ -1,4 +1,4 @@
-/// Conversations that the programs of providers keep on a server, made outside of Noe. A person can bring them in.
+/// Conversations that the programs of providers keep on a server, made outside of Ichor. A person can bring them in.
 namespace wire
 
 @derive(std.Json)

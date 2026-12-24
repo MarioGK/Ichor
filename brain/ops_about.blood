@@ -13,17 +13,17 @@ pub fn World.about_settings(w: World, q: Req) -> Page needs { std.sys.Clock } {
         "licenses" => ops_notices(mut h, w.notices)
         "privacy" => {
             kit.card(mut h, "Privacy", managed)
-            kit.elem(mut h, "p", [], "Noe keeps conversations and settings in TerraScale. Files stay on your servers. A provider receives the conversation and tools it needs when you run a model. Noe sends no usage reports to its developers.")
+            kit.elem(mut h, "p", [], "Ichor keeps conversations and settings in TerraScale. Files stay on your servers. A provider receives the conversation and tools it needs when you run a model. Ichor sends no usage reports to its developers.")
             kit.end(mut h)
         }
         "terms" => {
             kit.card(mut h, "Terms of use", managed)
-            kit.elem(mut h, "p", [], "Use only the workspaces and machines you have permission to access. The owner controls access and can review activity. Each connected provider applies its own terms. Noe is distributed under the MIT license, without warranty.")
+            kit.elem(mut h, "p", [], "Use only the workspaces and machines you have permission to access. The owner controls access and can review activity. Each connected provider applies its own terms. Ichor is distributed under the MIT license, without warranty.")
             kit.end(mut h)
         }
         "welcome" => { w.ops_welcome(mut h, q.workspace); w.ops_mobile(mut h) }
         _ => {
-            kit.card(mut h, "About Noe", managed)
+            kit.card(mut h, "About Ichor", managed)
             kit.say(mut h, "ops-wrap", "Version ${w.version}")
             if q.can(EVERYTHING) {
                 kit.div(mut h, "ops-actions")
@@ -49,8 +49,8 @@ pub fn World.about_settings(w: World, q: Req) -> Page needs { std.sys.Clock } {
 }
 
 priv fn World.ops_mobile(w: World, mut h: http.HtmlBuf) {
-    kit.card(mut h, "Noe on your phone", "Scan to open this installation and sign in. To install it, choose Add to Home Screen in your browser.")
-    kit.open(mut h, "div", [("class", "qr"), ("role", "img"), ("aria-label", "Open Noe on your phone"), ("data-qr", "${w.origin}/settings/notifications")])
+    kit.card(mut h, "Ichor on your phone", "Scan to open this installation and sign in. To install it, choose Add to Home Screen in your browser.")
+    kit.open(mut h, "div", [("class", "qr"), ("role", "img"), ("aria-label", "Open Ichor on your phone"), ("data-qr", "${w.origin}/settings/notifications")])
     kit.end(mut h)
     kit.button(mut h, "about.install", "Install on this device", "", .Plain, .Go("/settings/notifications"))
     kit.end(mut h)

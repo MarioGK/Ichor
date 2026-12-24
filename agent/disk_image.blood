@@ -25,7 +25,7 @@ pub struct Disk {
 
 priv struct DiskName { id: u64, above: u64, name: str, folder: bool, at: u64, fork: Fork }
 
-priv fn damaged_disk() -> Refused { Refused { text: "This disk image is damaged or of a kind that Noe cannot read." } }
+priv fn damaged_disk() -> Refused { Refused { text: "This disk image is damaged or of a kind that Ichor cannot read." } }
 
 /// A number of 1 to 8 bytes, the highest first.
 priv fn disk_number(data: [u8], at: u64, bytes: u64) -> u64 fails { Refused } {
@@ -61,7 +61,7 @@ pub fn Disk.open(path: str, size: u64) -> Disk needs { std.sys.Fs } fails { Refu
         if good is .Ok(true) { return d }
         d.close()
     }
-    fail Refused { text: "There is no HFS+ volume in this disk image. Noe can only look into those." }
+    fail Refused { text: "There is no HFS+ volume in this disk image. Ichor can only look into those." }
 }
 
 pub fn Disk.close(move d: Disk) {
@@ -104,7 +104,7 @@ priv fn piece_table(table: Vec<u8>, data: u64) -> Vec<DiskPiece> fails { Refused
             0 | 2 => .Empty
             1 => .Plain
             0x8000_0005 => .Deflate
-            _ => fail Refused { text: "This disk image is packed in a way that Noe cannot read." }
+            _ => fail Refused { text: "This disk image is packed in a way that Ichor cannot read." }
         }
         let start = place_number(table, at + 8)?
         let len = place_number(table, at + 16)?

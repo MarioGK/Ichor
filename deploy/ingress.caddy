@@ -1,6 +1,6 @@
 # Publish only this listener to webhook senders and readers of frozen copies.
 # The upstream still verifies signatures, expiry and revocation.
-(noe-ingress) {
+(ichor-ingress) {
 	@hook {
 		method POST
 		path_regexp hook ^/hook/hk_[a-zA-Z0-9_-]+$
@@ -12,7 +12,7 @@
 	handle @hook {
 		reverse_proxy {args[0]} {
 			header_up -Cookie
-			header_up -X-Noe-*
+			header_up -X-Ichor-*
 			header_down -Set-Cookie
 		}
 	}
@@ -20,7 +20,7 @@
 		reverse_proxy {args[0]} {
 			header_up -Cookie
 			header_up -Authorization
-			header_up -X-Noe-*
+			header_up -X-Ichor-*
 			header_down -Set-Cookie
 		}
 	}

@@ -1,4 +1,4 @@
-/// Nothing asks for permission, whatever a server, a repository or an older Noe wanted. Then what works for a thread, and
+/// Nothing asks for permission, whatever a server, a repository or an older Ichor wanted. Then what works for a thread, and
 /// questions of the other providers.
 namespace journey
 
@@ -28,7 +28,7 @@ pub fn permission_full(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.wait_for("nobody was asked", NOBODY_ASKED)?
 }
 
-/// What an older Noe has stored: a thread that asks first, and a command that nobody has allowed yet.
+/// What an older Ichor has stored: a thread that asks first, and a command that nobody has allowed yet.
 pub fn permission_old(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A thread that asked first, and what it waited for, go on with full permission")?
     let _ = w.model(.Claude)?
@@ -53,7 +53,7 @@ pub fn permission_old(mut b: Browser, mut w: World) needs { Drive } fails { Faul
 pub fn permission_child_plans(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("What a thread starts while it plans only plans too")?
     let model = "claude/${w.model(.Claude)?}"
-    begin_plan(mut b, w, model, "Call the tool delegate_task of the server noe with the title Planning child and the task: Plan how to add the file moss.txt, in one step, and present it with ExitPlanMode. Then reply only with the word started. Present no plan yourself.")?
+    begin_plan(mut b, w, model, "Call the tool delegate_task of the server ichor with the title Planning child and the task: Plan how to add the file moss.txt, in one step, and present it with ExitPlanMode. Then reply only with the word started. Present no plan yourself.")?
     asked_long(mut b, "the subagent", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Planning child'))")?
     b.pick("about.open", "Planning child", .Page("/t/th_"))?
     b.wait_for("it plans", "document.querySelector('[name=plan]').checked")?
@@ -80,7 +80,7 @@ pub fn permission_browser(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.step("Without the browser a model has no tools for it")?
     let model = "claude/${w.model(.Claude)?}"
     let project = permission_project(mut b, w, "Meadow")?
-    let look = "Call the tool browser_open of the server noe with the url about:blank. When you have no tool with that name, reply only with the words no browser here."
+    let look = "Call the tool browser_open of the server ichor with the url about:blank. When you have no tool with that name, reply only with the words no browser here."
     b.open("${w.origin}/settings/tools")?
     b.look("browser-of-agents")?
     b.pick("browser-for.project", "Meadow", .Text("Switch on"))?

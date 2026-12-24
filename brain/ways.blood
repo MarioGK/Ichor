@@ -1,22 +1,22 @@
-/// How Noe is reached: from outside, and by its servers. Every address is tried on purpose and only then called good.
+/// How Ichor is reached: from outside, and by its servers. Every address is tried on purpose and only then called good.
 ///
-/// Noe knows its own addresses (Settings, Devices). It tells them to a server, the server tries each one, and keeps those
-/// that answer as this Noe. The first that answers is used, and when it fails the next one, see `web/agent.sh`.
+/// Ichor knows its own addresses (Settings, Devices). It tells them to a server, the server tries each one, and keeps those
+/// that answer as this Ichor. The first that answers is used, and when it fails the next one, see `web/agent.sh`.
 namespace brain
 
-/// The answer of `/_noe/who`: a word that only this Noe has, without telling anything about it.
-pub fn World.who_am_i(w: World) -> str { sha256("noe ${w.origin} ${w.pref(.Host("noe"), "ways.word")}")[0..32].clone() }
+/// The answer of `/_ichor/who`: a word that only this Ichor has, without telling anything about it.
+pub fn World.who_am_i(w: World) -> str { sha256("ichor ${w.origin} ${w.pref(.Host("ichor"), "ways.word")}")[0..32].clone() }
 
 /// Makes the word at the first start.
 pub fn World.open_ways(mut w: World) needs { store.Db, std.sys.Random } {
-    if w.pref(.Host("noe"), "ways.word").is_empty() { w.set_pref(.Host("noe"), "ways.word", random_hex(16)) }
+    if w.pref(.Host("ichor"), "ways.word").is_empty() { w.set_pref(.Host("ichor"), "ways.word", random_hex(16)) }
 }
 
 /// What a check of the ways found. Only in memory.
 pub struct WayFound { pub name: str, pub good: bool, pub words: str, pub help: str = "" }
 pub struct WaysState { pub busy: bool = false, pub wanted: bool = false, pub at: u64 = 0, pub list: Vec<WayFound> = [] }
 
-/// Waits for somebody who presses the button, and tries every address from outside of Noe. It runs beside the world.
+/// Waits for somebody who presses the button, and tries every address from outside of Ichor. It runs beside the world.
 pub fn check_ways(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>) needs { Outside, Change } {
     while !stop.load(.Relaxed) {
         std.sys.Clock.sleep(std.time.millis(300))
@@ -32,12 +32,12 @@ pub fn check_ways(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config,
         let list: Vec<WayFound> = []
         for url in urls {
             let secure = url.starts_with("https://")
-            let answer = curl(CurlAsk { url: "$url/_noe/who", post: false, limit_ms: 15_000 })
+            let answer = curl(CurlAsk { url: "$url/_ichor/who", post: false, limit_ms: 15_000 })
             list.push(match answer {
-                .Err(why) => WayFound { name: url.clone(), good: false, words: why.clone(), help: if is_loopback(url) { "Only the machine of Noe itself opens this address." } else { "Look whether the name leads to the machine of Noe, and whether its port is open." } }
-                .Ok(a) if a.status != 200 => WayFound { name: url.clone(), good: false, words: "Something answers with status ${a.status}.", help: "Whatever stands before Noe there does not pass requests on." }
+                .Err(why) => WayFound { name: url.clone(), good: false, words: why.clone(), help: if is_loopback(url) { "Only the machine of Ichor itself opens this address." } else { "Look whether the name leads to the machine of Ichor, and whether its port is open." } }
+                .Ok(a) if a.status != 200 => WayFound { name: url.clone(), good: false, words: "Something answers with status ${a.status}.", help: "Whatever stands before Ichor there does not pass requests on." }
                 .Ok(a) if a.body.trim() != who => WayFound { name: url.clone(), good: false, words: "Another program answers at this address.", help: "Take the address out of the list in Settings, Devices." }
-                .Ok(_) => WayFound { name: url.clone(), good: true, words: if is_loopback(url) { "It answers, but only on the machine of Noe." } else if secure { "It answers, and the way is encrypted." } else { "It answers without encryption, so use it only inside of a private network." } }
+                .Ok(_) => WayFound { name: url.clone(), good: true, words: if is_loopback(url) { "It answers, but only on the machine of Ichor." } else if secure { "It answers, and the way is encrypted." } else { "It answers without encryption, so use it only inside of a private network." } }
             })
         }
         world.with_mutex { mut w =>
@@ -60,11 +60,11 @@ pub fn World.draw_ways(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     kit.open(mut h, "div", [("id", "ways"), ("class", "card")])
     kit.div(mut h, "line")
     kit.chip(mut h, "globe/sky")
-    kit.elem(mut h, "h3", [("class", "grow")], "Ways to this Noe")
+    kit.elem(mut h, "h3", [("class", "grow")], "Ways to this Ichor")
     kit.button(mut h, "ways.check", if s.busy { "Checking…" } else { "Check now" }, "", .Plain, .Post("/fleet/ways/check"))
     kit.end(mut h)
     let bad = s.list.filter { x => !x.good }
-    if s.at == 0 { kit.say(mut h, "muted", "Noe tries every address of its own, and says whether webhooks and notifications can work.") }
+    if s.at == 0 { kit.say(mut h, "muted", "Ichor tries every address of its own, and says whether webhooks and notifications can work.") }
     else if bad.is_empty() { kit.say(mut h, "muted", "Everything answered ${ago(s.at, now())}.") }
     else { kit.say(mut h, "wrong", "${bad[0].name}: ${bad[0].words} ${bad[0].help}".trim()) }
     if !s.list.is_empty() {
@@ -101,13 +101,13 @@ pub fn World.host_routes(w: World, x: Host) -> Vec<str> {
     if own.is_empty() { x.about.routes.clone() } else { own }
 }
 
-/// Where an address came from: from Noe itself, or from a person.
+/// Where an address came from: from Ichor itself, or from a person.
 priv fn World.route_source(w: World, url: str) -> str { if w.addresses().any({ a => a.url == url }) { "Found by itself" } else { "Added by hand" } }
 
 pub fn World.draw_routes(w: World, mut h: http.HtmlBuf, x: Host) needs { std.sys.Clock } {
     if !x.about.reaches || x.about.routes.is_empty() { return }
     let list = w.host_routes(x)
-    kit.card(mut h, "Ways to Noe", "The first address that answers is used. When it fails the next one takes over, and the first one is used again when it is back.")
+    kit.card(mut h, "Ways to Ichor", "The first address that answers is used. When it fails the next one takes over, and the first one is used again when it is back.")
     kit.open(mut h, "ol", [("class", "routes"), ("id", "routes")])
     for i in 0..list.len() {
         let url = list[i].clone()
@@ -129,7 +129,7 @@ pub fn World.draw_routes(w: World, mut h: http.HtmlBuf, x: Host) needs { std.sys
     kit.close(mut h, "ol")
     kit.div(mut h, "line")
     kit.open(mut h, "form", [("class", "line grow"), ("data-on:submit__prevent", "@post('/fleet/${x.id}/ways/add', {contentType: 'form'}); evt.target.reset()")])
-    kit.open(mut h, "input", [("name", "url"), ("data-c", "route.url"), ("aria-label", "Another address of this Noe"), ("placeholder", "https://noe.example.com"), ("class", "grow"), ("autocomplete", "off")])
+    kit.open(mut h, "input", [("name", "url"), ("data-c", "route.url"), ("aria-label", "Another address of this Ichor"), ("placeholder", "https://ichor.example.com"), ("class", "grow"), ("autocomplete", "off")])
     kit.button(mut h, "route.add", "Add", "plus", .Plain, .Submit)
     kit.close(mut h, "form")
     kit.button(mut h, "route.find", "Find more", "search", .Plain, .Post("/fleet/${x.id}/ways/find"))
@@ -143,7 +143,7 @@ pub fn World.routes_act(mut w: World, q: Req, x: Host) -> Reply needs { Change }
     let at = list.find_index({ u => u == url })
     match q.at(3) {
         "find" => {
-            // The server tries what Noe knows. Those that answer as this Noe join the list by themselves.
+            // The server tries what Ichor knows. Those that answer as this Ichor join the list by themselves.
             for a in w.addresses() { if !list.contains(a.url) { w.try_route(x.id, a.url) } }
             for u in list { w.try_route(x.id, u) }
             return .Done
@@ -151,11 +151,11 @@ pub fn World.routes_act(mut w: World, q: Req, x: Host) -> Reply needs { Change }
         "add" => {
             let good = url.trim()
             while good.ends_with("/") { good = good[0..good.len() - 1].clone() }
-            if !(good.starts_with("https://") || good.starts_with("http://")) || !plain_host_address(good.replace("https://", "").replace("http://", "")) { return .Say("Write the whole address, such as https://noe.example.com.") }
+            if !(good.starts_with("https://") || good.starts_with("http://")) || !plain_host_address(good.replace("https://", "").replace("http://", "")) { return .Say("Write the whole address, such as https://ichor.example.com.") }
             if list.contains(good) { return .Say("This address is in the list already.") }
             w.set_pref(.Host(x.id.clone()), "ways.asked", good)
             w.try_route(x.id, good)
-            return .Say("${x.name} tries this address. It joins the list when this Noe answers there.")
+            return .Say("${x.name} tries this address. It joins the list when this Ichor answers there.")
         }
         "remove" => { if list.len() > 1 { list = list.filter { u => u != url } } }
         "up" | "down" => if at is .Some(i) {
@@ -174,7 +174,7 @@ priv fn World.try_route(mut w: World, host: str, url: str) needs { Change } {
     w.look(host, .Scratch { thread: "none" }, .Agent(.TryRoute { url: url.clone(), who: w.who_am_i() }), "route:$host $url")
 }
 
-/// A server tried an address: the answer is empty when this Noe answered there.
+/// A server tried an address: the answer is empty when this Ichor answered there.
 pub fn World.route_tried(mut w: World, part: str, answer: Answer) needs { Change } {
     let rest = part[6..part.len()].clone()
     let words = rest.split(" ")

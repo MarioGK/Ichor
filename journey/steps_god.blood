@@ -29,7 +29,7 @@ pub fn god_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.look("god-choice")?
     b.click_for("god.settings", .Page("/settings/workspaces"))?
     b.wait_for("the level persisted", "document.querySelector('.picker-model')?.dataset.effort === 'medium'")?
-    b.proves("noe.god.level")
+    b.proves("ichor.god.level")
 
     b.step("Share the workspace name, purpose, instructions and picture with the God")?
     b.fill("workspaces.name", "West orchard")?
@@ -49,7 +49,7 @@ pub fn god_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.look("god-workspace")?
     b.open(home)?
     b.wait_for("the same name and picture in chat", "document.querySelector('.god-settings').title.includes('West orchard') && document.querySelector('.god-settings img')?.src === ${quoted(src)}")?
-    b.proves("noe.god.identity")
+    b.proves("ichor.god.identity")
 
     b.step("Pause at the composer, keep a waiting note and resume from settings")?
     b.click_for("god.pause", .Sends("/settings/models/chat"))?
@@ -65,7 +65,7 @@ pub fn god_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.open(home)?
     b.see("Zephyr", "#turns .it .md")?
     queue_quiet(mut b)?
-    b.proves("noe.god.pause")
+    b.proves("ichor.god.pause")
 
     b.step("Change providers during an answer without losing the conversation")?
     let next = "antigravity/${w.model(.Antigravity)?}"
@@ -86,7 +86,7 @@ pub fn god_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     queue_quiet(mut b)?
     let end = god_thread(w, id)?
     if b.where()? != home || brain.model_key(end.provider, end.model) != next { fail Fault.Wrong("The answer used a different conversation or model") }
-    b.proves("noe.god.handover")
+    b.proves("ichor.god.handover")
 }
 
 priv fn god_thread(w: World, id: str) -> brain.Thread needs { Drive } fails { Fault } {

@@ -1,5 +1,5 @@
 // Turns the sound of a microphone into 16-bit samples, 16,000 in a second, in pieces of a tenth of a second.
-class NoeCapture extends AudioWorkletProcessor {
+class IchorCapture extends AudioWorkletProcessor {
   constructor() {
     super()
     this.step = sampleRate / 16000
@@ -39,4 +39,4 @@ class NoeCapture extends AudioWorkletProcessor {
     return true
   }
 }
-registerProcessor('noe-capture', NoeCapture)
+registerProcessor('ichor-capture', IchorCapture)

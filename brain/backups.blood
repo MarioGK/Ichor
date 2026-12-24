@@ -58,7 +58,7 @@ pub fn World.backup_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     w.archive_choices(mut h)
     w.history_choices(mut h, q)
     kit.card(mut h, "Command line", "For automation, issue a one-hour token for backup, restore, rehearsal and installation checks only. Revoke it under Devices.")
-    kit.elem(mut h, "p", [("class", "hint ops-wrap")], "Set NOE_ORIGIN and NOE_TOKEN_FILE for noe-brain. Run backup list, backup create, backup verify ID, drill ID, restore ID or doctor --strict --json. Preview removal with doctor --remove-backup ID --dry-run. Use --fix to apply it.")
+    kit.elem(mut h, "p", [("class", "hint ops-wrap")], "Set ICHOR_ORIGIN and ICHOR_TOKEN_FILE for ichor-brain. Run backup list, backup create, backup verify ID, drill ID, restore ID or doctor --strict --json. Preview removal with doctor --remove-backup ID --dry-run. Use --fix to apply it.")
     kit.div(mut h, "form")
     h.raw("<div id=\"form-maintenance\">")
     kit.button(mut h, "backup.token", "Issue maintenance token", "", .Plain, .Sure { question: "Allow a program to check this installation and manage all database backups for an hour?", url: "/settings/backups/token" })
@@ -73,7 +73,7 @@ pub fn World.draw_backups(w: World) -> http.SafeHtml {
     let b = w.backups
     if !b.status.is_empty() { kit.elem(mut h, "p", [("role", "status")], b.status) }
     if b.job.is_empty() { kit.button(mut h, "backup.create", "Create backup", "", .Main, .Post("/settings/backups/create")) }
-    if b.job.is_empty() { kit.button(mut h, "backup.import", "Import encrypted backup", "", .Plain, .Here("noe.importBackup()")) }
+    if b.job.is_empty() { kit.button(mut h, "backup.import", "Import encrypted backup", "", .Plain, .Here("ichor.importBackup()")) }
     if !b.copies.is_empty() { kit.say(mut h, "hint", "Restore keeps a separate database in quarantine. Rehearse deletes it after checking the documents. Neither starts any work.") }
     let rank: u64 = 0
     for c in b.copies {
@@ -86,7 +86,7 @@ pub fn World.draw_backups(w: World) -> http.SafeHtml {
             kit.button(mut h, "backup.verify", "Verify", "", .Plain, .Post("/settings/backups/verify/${c.id}"))
             kit.button(mut h, "backup.drill", "Rehearse", "", .Plain, .Post("/settings/backups/drill/${c.id}"))
             kit.button(mut h, "backup.restore", "Restore", "", .Plain, .Sure { question: "Create a separate database in quarantine? This keeps the current database unchanged.", url: "/settings/backups/restore/${c.id}" })
-            kit.button(mut h, "backup.download", "Download", "", .Ghost, .Here("noe.backup('${c.id}',${c.hashes.len()})"))
+            kit.button(mut h, "backup.download", "Download", "", .Ghost, .Here("ichor.backup('${c.id}',${c.hashes.len()})"))
             if rank > 2 {
                 kit.button(mut h, "backup.prune", "Remove old backup", "", .Danger, .Sure { question: "Verify the newest backup, then permanently remove the encrypted copy from ${w.stamp("UTC", c.at)} UTC (${c.bytes} bytes of data)? The two most recent copies stay.", url: "/settings/backups/prune/${c.id}" })
             }
@@ -284,7 +284,7 @@ priv fn Recovery.fill(mut r: Recovery, world: std.sync.Shared<std.sync.Mutex<Wor
         let text = backup_read("$dir/${i + 1}.age", config.age_key, c.hashes[i])?
         let part = std.json.decode<BackupPart>(text) catch { _ => fail backup_fault("A backup page cannot be read.") }
         let name = part.collection
-        if !names.contains(name) { fail backup_fault("This version of Noe cannot restore one of the collections.") }
+        if !names.contains(name) { fail backup_fault("This version of Ichor cannot restore one of the collections.") }
         if !r.target.is_empty() {
             backup_progress(world, "Restoring $name in quarantine · step ${i + 1} of ${c.hashes.len() * 2} · $count documents")
             if name != last {

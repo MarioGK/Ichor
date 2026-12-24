@@ -115,7 +115,7 @@ pub fn World.message_buttons(w: World, mut h: http.HtmlBuf, i: Item) {
         kit.button(mut h, "message.fork", "Fork before this message", "fork", .Icon, .Post("/t/${t.id}/fork/${i.id}"))
     } else if i.author == .Model {
         // Only shown to people who chose a voice, see `speak.js`.
-        kit.button(mut h, "message.read", "Read aloud", "sound", .Icon, .Here("noe.readAloud(el)"))
+        kit.button(mut h, "message.read", "Read aloud", "sound", .Icon, .Here("ichor.readAloud(el)"))
         kit.button(mut h, "message.reply", "Reply to this answer", "chat", .Icon, .Here("0"))
         kit.button(mut h, "message.fork", "Fork after this answer", "fork", .Icon, .Post("/t/${t.id}/fork/${i.id}"))
     }
@@ -284,12 +284,12 @@ pub fn World.fetch_files(mut w: World, thread: str) needs { Change } {
     w.seen.insert(part.clone(), Answer {})
     let from = w.place_of(old, w.own_branch(old))
     let committed = w.pref(.Thread(thread.clone()), "delegate.committed") == "on"
-    w.look(t.host, w.place_of(t, "noe/$thread"), .Copy { from, committed }, part)
+    w.look(t.host, w.place_of(t, "ichor/$thread"), .Copy { from, committed }, part)
 }
 
-/// A note of Noe between two turns. `kind` marks what the model forgets, see `World.memory_at`.
+/// A note of Ichor between two turns. `kind` marks what the model forgets, see `World.memory_at`.
 pub fn World.tell_thread(mut w: World, thread: str, text: str) needs { Change } {
-    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "note-${new_id("no")}", n: w.next_n(thread), author: .Noe, kind: .Notice, text: text.clone(), at: now() })
+    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "note-${new_id("no")}", n: w.next_n(thread), author: .Ichor, kind: .Notice, text: text.clone(), at: now() })
     w.touch("turns:$thread")
 }
 
@@ -362,7 +362,7 @@ pub fn World.fresh_memory(mut w: World, thread: str, empty: bool = false) needs 
         x.context = 0
     })
     let text = if empty { "This routine starts with empty memory. No earlier messages were included." } else { "The model starts with a fresh memory here. It gets the beginning and the end of the conversation above and can look up the rest." }
-    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "fresh-${now()}", n: w.next_n(thread), author: .Noe, kind: .Notice, text, at: now() })
+    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "fresh-${now()}", n: w.next_n(thread), author: .Ichor, kind: .Notice, text, at: now() })
     w.touch("turns:$thread")
 }
 
@@ -483,7 +483,7 @@ pub fn World.talk_of(w: World, thread: str) -> (str, u64) {
     let all = ""
     for id in w.shown_items(thread) {
         let .Some(i) = w.items.find(id) else { continue }
-        if i.kind != .Text || i.author == .Noe || i.text.trim().is_empty() { continue }
+        if i.kind != .Text || i.author == .Ichor || i.text.trim().is_empty() { continue }
         if i.author == .Model { let _ = turns.insert(i.turn.clone()) }
         all.push("${if i.author == .Model { "Model" } else { "Person" }}: ${short(i.text.trim(), 3000)}\n\n")
     }

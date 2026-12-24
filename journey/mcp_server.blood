@@ -49,11 +49,11 @@ pub layer McpDoors(memory: std.sync.Mutex<McpMemory>, base: str): http.Exchange 
             5 => .Reply(json_reply("{\"resource\":\"$base/door/mcp\",\"authorization_servers\":[\"$base\"],\"scopes_supported\":[\"read\"]}"))
             6 => .Reply(json_reply("{\"issuer\":\"$base\",\"authorization_endpoint\":\"$base/authorize\",\"token_endpoint\":\"$base/token\",\"registration_endpoint\":\"$base/register\",\"code_challenge_methods_supported\":[\"S256\"],\"response_types_supported\":[\"code\"]}"))
             7 => {
-                let id = "client-of-noe"
+                let id = "client-of-ichor"
                 memory.with({ mut m => m.client = id.clone() })
                 .Reply(json_reply("{\"client_id\":\"$id\",\"token_endpoint_auth_method\":\"none\"}"))
             }
-            8 => .Reply(http.Response.html(200, http.SafeHtml.raw_trusted("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Sign in</title><link rel=\"icon\" href=\"data:,\"></head><body><p>Noe wants to read your letters.</p><a href=\"/allow?${query.replace("\"", "")}\" data-c=\"mcp.allow\" style=\"display: inline-block; padding: 12px\">Allow</a></body></html>")))
+            8 => .Reply(http.Response.html(200, http.SafeHtml.raw_trusted("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Sign in</title><link rel=\"icon\" href=\"data:,\"></head><body><p>Ichor wants to read your letters.</p><a href=\"/allow?${query.replace("\"", "")}\" data-c=\"mcp.allow\" style=\"display: inline-block; padding: 12px\">Allow</a></body></html>")))
             9 => {
                 let form = http.Form.parse(query)
                 let back = http.Form.get_cloned(form, "redirect_uri") ?? ""
@@ -88,7 +88,7 @@ pub layer McpDoors(memory: std.sync.Mutex<McpMemory>, base: str): http.Exchange 
 
 pub fn json_reply(move text: str) -> http.Response { http.Response.text(200, move text).with_content_type("application/json") }
 
-/// Tokens last one second, so that Noe has to renew them, and every renewal key works once.
+/// Tokens last one second, so that Ichor has to renew them, and every renewal key works once.
 priv fn token_reply(mut m: McpMemory, form: Vec<(str, str)>) -> http.Response {
     let kind = http.Form.get_cloned(form, "grant_type") ?? ""
     let verifier = http.Form.get_cloned(form, "code_verifier") ?? ""
@@ -161,7 +161,7 @@ pub const MCP_PROGRAM: str = """
         case $$line in
             *'"method":"initialize"'*) out='{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"weather","version":"1"}}' ;;
             *'"method":"tools/list"'*) out='{"tools":[{"name":"forecast","description":"Says the weather of today","inputSchema":{"type":"object","properties":{}}}]}' ;;
-            *'"method":"tools/call"'*) out="{\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"$$CITY has sun, key of $${#WEATHER_KEY}, turn token $${NOE_TOKEN:-hidden}.\\"}]}" ;;
+            *'"method":"tools/call"'*) out="{\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"$$CITY has sun, key of $${#WEATHER_KEY}, turn token $${ICHOR_TOKEN:-hidden}.\\"}]}" ;;
             *) out='{}' ;;
         esac
         printf '{"jsonrpc":"2.0","id":%s,"result":%s}\\n' "$$id" "$$out"

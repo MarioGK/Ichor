@@ -1,14 +1,14 @@
-/// `noe`: Noe on the command line, for people and scripts. It signs in at the brain and asks it. It runs no work itself.
+/// `ichor`: Ichor on the command line, for people and scripts. It signs in at the brain and asks it. It runs no work itself.
 ///
 /// Every command has `--json`. The status is 0 when it worked, 1 when it failed and 2 when a person has to do something.
-namespace noe
+namespace ichor
 
 @derive(cli.Command)
-@cli.Command(name: "noe", about: "Noe on the command line", after_help: "Every command takes --json for scripts. It ends with 0 when it worked, 1 when it failed, and 2 when a person has to do something.")
+@cli.Command(name: "ichor", about: "Ichor on the command line", after_help: "Every command takes --json for scripts. It ends with 0 when it worked, 1 when it failed, and 2 when a person has to do something.")
 pub enum Top {
-    @cli.Command(help: "Sign in to a Noe. It shows an address and a code, and a person approves it in a browser")
+    @cli.Command(help: "Sign in to an Ichor. It shows an address and a code, and a person approves it in a browser")
     Login {
-        @cli.Command(positional: true, help: "Address of Noe, such as https://noe.example.com")
+        @cli.Command(positional: true, help: "Address of Ichor, such as https://ichor.example.com")
         address: str,
         @cli.Command(help: "Read a token from standard input instead. Settings, Devices makes one")
         token: bool,
@@ -16,13 +16,13 @@ pub enum Top {
     },
     @cli.Command(help: "Sign out on this computer and end the token")
     Logout { json: bool },
-    @cli.Command(help: "Show which Noe this is, its version and who is signed in")
+    @cli.Command(help: "Show which Ichor this is, its version and who is signed in")
     Status { json: bool },
-    @cli.Command(help: "Start a read-only demo on this computer with the local noe-brain installation")
+    @cli.Command(help: "Start a read-only demo on this computer with the local ichor-brain installation")
     Up { demo: bool, bind: Option<str>, @cli.Command(default: "0") port: u64, json: bool },
     @cli.Command(help: "Show a link and a QR code that sign one more device in, once")
     Pair { @cli.Command(help: "How long it works, such as 10m", default: "10m") ttl: str, @cli.Command(help: "What the device is called") label: Option<str>, json: bool },
-    @cli.Command(help: "Take the newest release of noe")
+    @cli.Command(help: "Take the newest release of ichor")
     Update { @cli.Command(help: "Only say whether there is a newer one") check: bool, json: bool },
     @cli.Command(help: "Links that work once, tokens, and programs that wait for a sign-in")
     Auth { cmd: AuthCommand },
@@ -58,7 +58,7 @@ pub enum Top {
     God { cmd: BotCommand },
     @cli.Command(help: "Workspaces, their people and their models")
     Workspace { cmd: WorkspaceCommand },
-    @cli.Command(help: "The name of this Noe, and links to other Noes")
+    @cli.Command(help: "The name of this Ichor, and links to other Ichors")
     Environment { cmd: EnvironmentCommand },
     @cli.Command(help: "Machines at Agent 37")
     Sandbox { cmd: SandboxCommand },
@@ -81,17 +81,17 @@ pub enum Top {
         @cli.Command(help: "Repair without asking") fix: bool,
         json: bool,
     },
-    @cli.Command(help: "Let an agent of this computer look into a problem with Noe, also when Noe does not start")
+    @cli.Command(help: "Let an agent of this computer look into a problem with Ichor, also when Ichor does not start")
     Triage {
-        @cli.Command(help: "claude, codex or antigravity. Without it noe asks when there are several") agent: Option<str>,
+        @cli.Command(help: "claude, codex or antigravity. Without it ichor asks when there are several") agent: Option<str>,
         @cli.Command(help: "Model for the agent") model: Option<str>,
         @cli.Command(positional: true, help: "What went wrong") words: Vec<str>,
     },
-    @cli.Command(help: "How long requests to Noe take")
+    @cli.Command(help: "How long requests to Ichor take")
     Trace { cmd: TraceCommand },
-    @cli.Command(help: "Reports about Noe itself, for its owner")
+    @cli.Command(help: "Reports about Ichor itself, for its owner")
     Feedback { cmd: FeedbackCommand },
-    @cli.Command(help: "MCP: the address of Noe for other apps, and the servers that agents use")
+    @cli.Command(help: "MCP: the address of Ichor for other apps, and the servers that agents use")
     Mcp { cmd: McpCommand },
     @cli.Command(help: "Do any operation. Without a name it lists them")
     Api {
@@ -116,7 +116,7 @@ pub fn main() -> u8 {
             command(cli.parse<Top>(args)?)?
         } catch {
             Trouble { text, code } => {
-                std.sys.Stdio.eprintln("noe: ${hide_tokens(text)}")
+                std.sys.Stdio.eprintln("ichor: ${hide_tokens(text)}")
                 code
             }
             u => cli.report(u)
@@ -198,7 +198,7 @@ pub fn read_input() -> str needs { std.sys.Stdio } fails { Trouble } {
 /// JSON as it came, or a line for each entry with some of its fields.
 pub fn show(body: str, json: bool, fields: [str]) -> u8 needs { std.sys.Stdio } fails { Trouble } {
     if json { return say(body)? }
-    let v = std.json.Value.parse(body) catch { _ => fail trouble("Noe sent an answer that noe cannot read.") }
+    let v = std.json.Value.parse(body) catch { _ => fail trouble("Ichor sent an answer that ichor cannot read.") }
     let lines: Vec<str> = []
     match v {
         .List { items } => { for i in 0..items.len() { lines.push(row(items[i], fields)) } }
@@ -219,7 +219,7 @@ pub fn row(v: std.json.Value, fields: [str]) -> str {
 priv fn login(address: str, by_token: bool, json: bool) -> u8 needs { std.sys.Host } fails { Trouble } {
     let l = Login { address: clean_address(address) }
     l.token = if by_token { read_input()?.trim().clone() } else { ask_browser(l)? }
-    if l.token.is_empty() { fail trouble("There is no token on the standard input. Make one in Noe under Settings, Devices, New token.") }
+    if l.token.is_empty() { fail trouble("There is no token on the standard input. Make one in Ichor under Settings, Devices, New token.") }
     let places = run(l, "list_workspaces", "")?
     keep_login(l)?
     if json { say("{\"address\":${std.json.encode(l.address)},\"workspaces\":$places}")? } else { say("Signed in to ${l.address}.")? }
@@ -228,9 +228,9 @@ priv fn login(address: str, by_token: bool, json: bool) -> u8 needs { std.sys.Ho
 /// A person approves this program in a browser, which can be on another computer.
 priv fn ask_browser(l: Login) -> str needs { std.sys.Host } fails { Trouble } {
     let host = std.sys.Env.var_non_empty("HOSTNAME") ?? "a computer"
-    let began = std.json.Value.parse(post_form(l, "/oauth/device", "client_name=noe%20on%20${form_word(host)}")?.body) ?? .Null
+    let began = std.json.Value.parse(post_form(l, "/oauth/device", "client_name=ichor%20on%20${form_word(host)}")?.body) ?? .Null
     let secret = text_of(began, "device_code")
-    if secret.is_empty() { fail trouble("This is no Noe, or it is older than this program.") }
+    if secret.is_empty() { fail trouble("This is no Ichor, or it is older than this program.") }
     std.sys.Stdio.eprintln("Open ${text_of(began, "verification_uri_complete")}\nand compare the code ${text_of(began, "user_code")}. Waiting…")
     loop {
         std.sys.Clock.sleep(std.time.millis(1500))
@@ -258,7 +258,7 @@ priv fn logout(json: bool) -> u8 needs { std.sys.Host } fails { Trouble } {
 
 priv fn status(json: bool) -> u8 needs { std.sys.Host } fails { Trouble } {
     let l = known_login()
-    let version = text_of(std.json.Value.parse(send(l, "GET", "/_noe/version", "")?.body) ?? .Null, "version")
+    let version = text_of(std.json.Value.parse(send(l, "GET", "/_ichor/version", "")?.body) ?? .Null, "version")
     let places = run(l, "list_workspaces", "")?
     if json { return say("{\"address\":${std.json.encode(l.address)},\"version\":${std.json.encode(version)},\"workspaces\":$places}")? }
     say("${l.address}\nVersion $version\nWorkspaces:")?

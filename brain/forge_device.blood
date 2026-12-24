@@ -48,7 +48,7 @@ pub fn World.poll_hub_devices(mut w: World) needs { std.sys.Clock } {
             w.forge_say(d.user, "", false, "The GitHub code expired. Sign in again.")
         } else { let _ = w.forge_want(ForgeJob { workspace: d.workspace.clone(), user: d.user.clone(), work: .Device(d.clone()) }) }
     }
-    // A refresh token returned by device flow belongs to a public client. It can only be opened by this Noe.
+    // A refresh token returned by device flow belongs to a public client. It can only be opened by this Ichor.
     let renewing: Vec<HubDevice> = []
     for l in w.forge_logins.rows.values() {
         if l.from != "app" || l.until == 0 || l.until > time + 300_000 || l.renew.is_empty() || !l.problem.is_empty() { continue }
@@ -161,7 +161,7 @@ pub fn World.draw_hub_device(w: World, topic: str, workspace: str) -> http.SafeH
     if w.forging.devices.get_view(topic) is .Some(d) {
         kit.card(mut h, "Sign in with the GitHub App", "")
         if d.code.is_empty() { kit.say(mut h, "muted", "Asking GitHub for a code…") } else {
-            kit.say(mut h, "muted", "Copy this code and approve the app on GitHub before ${time_text(d.end)}. Noe will finish here.")
+            kit.say(mut h, "muted", "Copy this code and approve the app on GitHub before ${time_text(d.end)}. Ichor will finish here.")
             kit.div(mut h, "line")
             kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "github-app.copy"), ("data-copy", d.code.clone())], "Copy ${d.code}")
             hub_app_link(mut h, "approve", "Open GitHub", "https://github.com/login/device")

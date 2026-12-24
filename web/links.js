@@ -42,7 +42,7 @@
   }
 
   // The icon of a site comes from the site itself, without telling it which page asks. A site without one gets a globe.
-  const none = new Set(JSON.parse(sessionStorage.getItem('noe-no-icon') || '[]'))
+  const none = new Set(JSON.parse(sessionStorage.getItem('ichor-no-icon') || '[]'))
   function icon(a) {
     if (a.dataset.icon || a.querySelector('img, svg') || !a.textContent.trim()) return
     a.dataset.icon = '1'
@@ -54,7 +54,7 @@
     img.className = 'site-icon'
     img.loading = 'lazy'
     img.referrerPolicy = 'no-referrer'
-    img.onerror = () => { none.add(host); sessionStorage.setItem('noe-no-icon', JSON.stringify([...none])); img.replaceWith(sign('globe', 'h-slate')) }
+    img.onerror = () => { none.add(host); sessionStorage.setItem('ichor-no-icon', JSON.stringify([...none])); img.replaceWith(sign('globe', 'h-slate')) }
     img.src = `https://${host}/favicon.ico`
     a.prepend(img)
   }
@@ -91,7 +91,7 @@
   const plan = () => { if (!planned) planned = requestAnimationFrame(() => { planned = 0; look() }) }
   new MutationObserver(plan).observe(document.body, { childList: true, subtree: true })
   plan()
-  document.addEventListener('noe-menu', e => { const a = e.target.closest?.('a[data-menu^="/menu/link/"]'); if (a) e.detail.fields.set('url', a.href) })
+  document.addEventListener('ichor-menu', e => { const a = e.target.closest?.('a[data-menu^="/menu/link/"]'); if (a) e.detail.fields.set('url', a.href) })
   // States change while a page is open.
   setInterval(() => { if (document.hidden) return; const seen = [...document.querySelectorAll('.md .about-link')]; if (seen.length) { for (const [url] of known) { waiting.add(url) } if (!timer) timer = setTimeout(ask, 50) } }, 30_000)
 
@@ -100,7 +100,7 @@
   async function inPanel(url) {
     const thread = threadOf()
     if (!thread) return window.open(url, '_blank', 'noopener')
-    await noe.visit('?panel=browser')
+    await ichor.visit('?panel=browser')
     await fetch(`/browser/${thread}/open`, { method: 'POST', body: new URLSearchParams({ url }) })
   }
   document.addEventListener('click', e => {
@@ -112,9 +112,9 @@
 
   // --- What the menus do ---
 
-  const say = words => noe.chat.toast(words)
+  const say = words => ichor.chat.toast(words)
   const shut = () => document.getElementById('context-menu')?.hidePopover()
-  noe.links = {
+  ichor.links = {
     inPanel: url => { shut(); return inPanel(url) },
     copy: async (text, words) => { shut(); await navigator.clipboard.writeText(text); say(words) },
     copyFile: async url => {

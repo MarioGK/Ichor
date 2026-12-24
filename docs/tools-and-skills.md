@@ -13,12 +13,12 @@ the same name in that project. In a conversation, **Tools and skills** shows the
 effective choice. **Reset** removes the choice for that thread.
 
 Use **Find servers, skills and rules in your agents** to scan connected machines or a project's checkout. The worker
-reads the provider files without starting their commands. **Disable** applies to Noe sessions on that machine or in
+reads the provider files without starting their commands. **Disable** applies to Ichor sessions on that machine or in
 that project. **Add** opens a draft; enter literal values and command arguments again. SSE entries cannot be imported.
 
 ## MCP servers: one way for all providers
 
-Every turn already has one MCP server, the bridge `noe-agent tools`. The tools of all other servers join its list, so
+Every turn already has one MCP server, the bridge `ichor-agent tools`. The tools of all other servers join its list, so
 Claude Code, Codex, Antigravity and OpenCode need no settings of their own.
 
 | Kind | Who calls it | Why |
@@ -27,14 +27,14 @@ Claude Code, Codex, Antigravity and OpenCode need no settings of their own.
 | A command | The bridge, beside the turn on the worker | The brain never runs work, and such a program often needs the folder of the turn |
 
 - **Startup.** A command starts on the first call and ends with the turn. Select **Start with every session** to start
-  it earlier. At session start Noe refreshes a cached command list older than 15 minutes in the background. It waits
+  it earlier. At session start Ichor refreshes a cached command list older than 15 minutes in the background. It waits
   for a new list after a change or after four hours. **Check again** requests a fresh list.
 - **Search.** For large lists the model gets a few common tools and `t3_tool_search`. It can find a tool by name or
-  purpose, read the schema and use `tool_call`. Noe checks access again at the call.
+  purpose, read the schema and use `tool_call`. Ichor checks access again at the call.
 - **Calls.** `POST /agent/tool` answers at once. For an address it gives a number, and the bridge asks for the result. For
   a command it gives the command and its values, and the bridge makes the call.
 - **Names.** A model sees `server__tool`. Server names start with a lowercase letter and can contain lowercase letters,
-  digits, dashes and underscores, up to 48 characters. `t3-code` is reserved. Noe shortens long or ambiguous names
+  digits, dashes and underscores, up to 48 characters. `t3-code` is reserved. Ichor shortens long or ambiguous names
   and adds a suffix to the name the model sees.
 - **Long results** are cut after 40 kB, with a note that says how much is missing.
 - **HTTPS.** Blood's TLS is not audited, so the brain uses `curl`. Its settings, with tokens, go to its input and never on
@@ -44,7 +44,7 @@ Claude Code, Codex, Antigravity and OpenCode need no settings of their own.
 ### Secrets
 
 Write `${NAME}` or `${env:NAME}` in a header, a variable or an address to use a secret of the vault. `${NAME:-default}`
-supplies a fallback. Mark private values **Secret**. When a value looks like a secret, Noe
+supplies a fallback. Mark private values **Secret**. When a value looks like a secret, Ichor
 puts it into the vault before anything is stored. It then belongs to that server only, and no turn gets it as a variable.
 A setting such as `CITY=Lisbon` stays readable. Arguments of a command cannot hold secrets, because everybody on a machine
 can read them.
@@ -55,19 +55,19 @@ A command gets its own variables and the usual ones of the worker, but not the t
 
 ### Signing in
 
-When a server asks for it, the page shows Sign in. The brain finds the place to sign in, registers Noe as a client, uses
+When a server asks for it, the page shows Sign in. The brain finds the place to sign in, registers Ichor as a client, uses
 PKCE and gets the code at `/auth/tools`. Tokens are encrypted with the key of the vault and renewed by the brain. A server
 that takes no new clients needs a client id from its own settings page, with `/auth/tools` as the address to return to.
 
-You can also start from a sign-in card in a thread. If the browser cannot return to Noe, paste the final address in
+You can also start from a sign-in card in a thread. If the browser cannot return to Ichor, paste the final address in
 the dialog. **Don't ask again** hides the card. Signing out of one server leaves a shared grant in place for the
 other definitions that use it.
 
 ### Interactive apps
 
-An MCP tool may show an app below its call. The app runs in a sandbox with an opaque origin. Noe sends it the tool
+An MCP tool may show an app below its call. The app runs in a sandbox with an opaque origin. Ichor sends it the tool
 input and result over a channel tied to that document. The app can request resources and enabled app tools from its
-own server. Noe asks before a change, a message, an external link or a download (25 MB total per request).
+own server. Ichor asks before a change, a message, an external link or a download (25 MB total per request).
 The app can supply context for a message in the same thread and browser session. Closing the app or leaving its
 page disconnects it. **Show app** starts a fresh view. Escape exits full screen.
 
@@ -77,7 +77,7 @@ A skill is a folder with `SKILL.md` and up to 200 files or 2 MB. A worker fetche
 the brain keeps the files. A worker fetches the files of each version once.
 
 Type `$` in the composer to choose a skill for the selected provider. **Settings → Skills** also lets you include
-skills in the `/` menu, alongside the provider's commands and Noe's own commands.
+skills in the `/` menu, alongside the provider's commands and Ichor's own commands.
 
 Before a turn, the agent copies its skills into `<data>/skills/threads/<thread>`. That is outside of every repository, so
 nothing can be committed by mistake. After the turn the copy goes.
@@ -86,7 +86,7 @@ nothing can be committed by mistake. After the turn the copy goes.
 |---|---|
 | Claude Code | `--add-dir` with that folder. It reads `.claude/skills` there |
 | Codex | The request `skills/extraRoots/set` of its app server, before the conversation starts |
-| OpenCode | `skills.paths` in the settings file that Noe writes for each turn |
+| OpenCode | `skills.paths` in the settings file that Ichor writes for each turn |
 | Antigravity | `additionalDirectories` of the session with `.agents/skills`, and a list in its instructions |
 
 ## Proposals
@@ -97,9 +97,9 @@ with a link to look at it first. Until they agree it does nothing. A bot has at 
 ## Worker tools
 
 `run_command` runs Bash on a worker for a message from an owner. Its default wait is two minutes.
-The command can keep running after that. `command_status` and `command_stop` use its id in the same thread. Noe
+The command can keep running after that. `command_status` and `command_stop` use its id in the same thread. Ichor
 keeps the output for three days after exit. Each call checks the person's current access.
 
 A bot can give a worker an assignment of up to 8,000 characters. Workers in the same project receive recent messages
 as background. `task_wait` waits for all workers or the first result for up to 30 minutes. A new message from a person
-ends the wait. After an interruption, Noe tells the model which actions have unknown results so it can check first.
+ends the wait. After an interruption, Ichor tells the model which actions have unknown results so it can check first.

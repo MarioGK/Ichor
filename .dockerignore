@@ -62,7 +62,7 @@ Thumbs.db
 *.log
 *.swp
 *.swo
-.noe/
+.ichor/
 .dotnet/
 .nuget/
 __pycache__/

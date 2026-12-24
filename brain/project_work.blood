@@ -34,7 +34,7 @@ priv fn World.account_card(w: World, mut h: http.HtmlBuf, p: Project) {
     let .Some(at) = w.repo_at(p.workspace, url) else { return }
     let logins = w.forge_logins_in(p.workspace).filter { l => l.host == at.0 }
     if logins.is_empty() { return }
-    kit.card(mut h, "Account at ${at.0}", "Noe asks about ${at.1} as this account.")
+    kit.card(mut h, "Account at ${at.0}", "Ichor asks about ${at.1} as this account.")
     kit.open(mut h, "form", [("class", "line"), ("data-on:change__debounce.350ms", "@post('/p/${p.id}/account', {contentType: 'form'})"), ("data-on:submit__prevent", "0")])
     let options: Vec<(str, str)> = [("", "Like the rest of ${at.0}")]
     for l in logins { options.push((l.id.clone(), l.name.clone())) }

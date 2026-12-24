@@ -86,7 +86,7 @@ fn signins_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
 
 /// The browser never fills a real callback or reads it back. An approved return must belong to this attempt.
 priv fn signin_approval(mut b: Browser, name: str) needs { Drive } fails { Fault } {
-    b.step("Finish $name approval in Noe and check the workspace account")?
+    b.step("Finish $name approval in Ichor and check the workspace account")?
     let kind = if name == "Codex" { "full localhost address" } else { "code or final address" }
     if b.read("String(!!document.querySelector('#account-sign-in [name=address]')?.value && !document.querySelector('#account-sign-in [name=address]').value.includes('state=another'))")? != "true" {
         fail Fault.Missing("t3.accounts.sign-in-browser, t3.accounts.sign-in-paste-code: approve $name and paste the $kind in Accounts.")
@@ -271,7 +271,7 @@ priv fn signin_install(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.open("${w.origin}/settings/providers")?
     b.wait_for("both servers back", "document.querySelectorAll('#providers [title=Connected]').length===2")?
     provider_open(mut b, w, "Work server", "Codex")?
-    b.see("Noe can install the official program on Work server")?
+    b.see("Ichor can install the official program on Work server")?
     b.open(w.origin)?
     if b.controls()?.contains("accounts.start") {
         b.click_for("accounts.start", .Page("/settings/accounts"))?
@@ -411,16 +411,16 @@ priv fn signin_updates(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     let releases = "${w.folder}/releases"
     let stable = brain.sha256("journey stable")
     let nightly = brain.sha256("journey nightly")
-    let mirror = "https://updates.example.org/noe"
+    let mirror = "https://updates.example.org/ichor"
     let settings = "${w.origin}/settings/accounts?policy=1"
     let updates = "${w.origin}/settings/updates"
     cli_run("""
         mkdir -p '$releases/$nightly'
         cd '$releases'
-        ln -s '${here("out/journey/bin/noe-brain")?}' '$nightly/noe-brain'
-        ln -s '${here("out/journey/bin/noe-agent")?}' '$nightly/noe-agent'
+        ln -s '${here("out/journey/bin/ichor-brain")?}' '$nightly/ichor-brain'
+        ln -s '${here("out/journey/bin/ichor-agent")?}' '$nightly/ichor-agent'
         ln -s '${here("web")?}' '$nightly/web'
-        echo noe-docs-v1 > '$nightly/data-format'
+        echo ichor-docs-v1 > '$nightly/data-format'
         echo '$nightly' > nightly
         """, "Prepare a compatible nightly track")?
     b.open(settings)?
@@ -428,9 +428,9 @@ priv fn signin_updates(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("policy.save", .Text("Managed by Marina"))?
     b.open("about:blank")?
     w.stop_agents()?
-    w.brain_env.push("NOE_RELEASES=$releases")
-    w.brain_env.push("NOE_VERSION=$stable")
-    w.agent_env = ["NOE_VERSION=$nightly", "NOE_UPDATE_FILE=$$ROLE/update"]
+    w.brain_env.push("ICHOR_RELEASES=$releases")
+    w.brain_env.push("ICHOR_VERSION=$stable")
+    w.agent_env = ["ICHOR_VERSION=$nightly", "ICHOR_UPDATE_FILE=$$ROLE/update"]
     w.restart_brain()?
     w.start_agents_again()?
     b.open("${w.origin}/settings/servers")?
@@ -679,7 +679,7 @@ priv fn signin_remote_policy(mut b: Browser, mut w: World) needs { Drive } fails
     b.click("policy.json")?
     b.wait_for("exported JSON has the locked setting", "exportsSeen.some(s=>s.startsWith('{') && JSON.parse(s).settings.tidyHour.locked)")?
     b.click("policy.mac")?
-    b.wait_for("macOS profile includes the policy", "exportsSeen.some(s=>s.includes('<key>Policy</key>') && s.includes('Beacon') && s.includes('app.noe'))")?
+    b.wait_for("macOS profile includes the policy", "exportsSeen.some(s=>s.includes('<key>Policy</key>') && s.includes('Beacon') && s.includes('app.ichor'))")?
     b.click("policy.win")?
     b.wait_for("Windows policy definition and resources", "exportsSeen.some(s=>s.includes('<policyDefinitions ') && s.includes('Beacon')) && exportsSeen.some(s=>s.includes('<policyDefinitionResources '))")?
     b.fill("policy.url", url)?
@@ -708,7 +708,7 @@ priv fn signin_remote_policy(mut b: Browser, mut w: World) needs { Drive } fails
     let site = Program.start("Policy site", caddy, ["run", "--config", "Caddyfile", "--adapter", "caddyfile"], bare_env(folder), folder, "$folder/caddy.log")?
     let ready = try site.wait_for_port(port, 15_000)
     let saved = w.brain_env.clone()
-    w.brain_env.push("NOE_POLICY_FILE=$folder/pointer.json")
+    w.brain_env.push("ICHOR_POLICY_FILE=$folder/pointer.json")
     w.brain_env.push("CURL_CA_BUNDLE=$folder/server.crt")
     let loaded = try {
         ready?
@@ -728,7 +728,7 @@ priv fn signin_remote_policy(mut b: Browser, mut w: World) needs { Drive } fails
     b.open("about:blank")?
     w.stop_brain()?
     std.sys.Fs.remove("${w.folder}/brain/data/policy-${brain.sha256(url)}.jwt") catch { _ => fail Fault.Wrong("Missing verified policy cache") }
-    if (try w.start_brain()).is_ok() { fail Fault.Wrong("The required policy was missing but Noe started") }
+    if (try w.start_brain()).is_ok() { fail Fault.Wrong("The required policy was missing but Ichor started") }
     if !(std.sys.Fs.read_text("${w.folder}/brain.log") ?? "").contains("No signed policy") { fail Fault.Wrong("The brain stopped for another reason") }
     w.stop_brain()?
     std.sys.write_text("$folder/pointer.json", pointer.replace("\"publicKeys\":", "\"required\":false,\"publicKeys\":")) catch { _ => fail Fault.Wrong("Cannot make the remote policy optional") }
@@ -741,7 +741,7 @@ priv fn signin_remote_policy(mut b: Browser, mut w: World) needs { Drive } fails
     b.step("Refuse invalid or conflicting policy sources at startup")?
     b.open("about:blank")?
     w.stop_brain()?
-    w.brain_env.push("NOE_POLICY_FILE=$folder/local.json")
+    w.brain_env.push("ICHOR_POLICY_FILE=$folder/local.json")
     std.sys.write_text("$folder/local.json", "{}") catch { _ => fail Fault.Wrong("Cannot write the local policy") }
     if (try w.start_brain()).is_ok() || !(std.sys.Fs.read_text("${w.folder}/brain.log") ?? "").contains("Invalid managed policy") { fail Fault.Wrong("Invalid policy did not stop startup") }
     w.stop_brain()?
@@ -970,7 +970,7 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.pick("profile.edit", "Codex Workspace", .Text("Remove account"))?
     b.click_and_answer("profile.remove", true, .Text("Account removed."))?
     b.gone("Codex Workspace")?
-    b.step("Reject launch flags that would replace what Noe sets")?
+    b.step("Reject launch flags that would replace what Ichor sets")?
     b.click_for("profile.add", .Text("Choose a program"))?
     b.pick("profile.driver", "Codex", .Text("Add Codex"))?
     b.fill("profile.id", "codex-args")?
@@ -1044,7 +1044,7 @@ priv fn signin_policy(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.open("${w.origin}/settings/accounts?policy=1")?
     b.fill("policy.document", r#"{"schemaVersion":1,"organization":"North","limits":{"clients":["local-browser"],"webhookTasks":false,"previewTunnel":false,"linkedEnvironments":false,"connect":false,"mcpGateway":false,"telemetry":false,"browserCookieImport":false,"worktreeLayoutCommands":false,"updates":{"mode":"off"}}}"#)?
     b.click_for("policy.save", .Text("Managed by North"))?
-    for (path, text, control) in [("/settings/tools", "North has disabled the MCP gateway", "connections.add"), ("/ports", "North has disabled port forwarding", "ports.add"), ("/settings/links", "North has disabled links to other Noes", "links.code"), ("/settings/telemetry", "Locked by North", "usage.full"), ("/settings/updates", "Updates disabled by North", "updates.idle")] {
+    for (path, text, control) in [("/settings/tools", "North has disabled the MCP gateway", "connections.add"), ("/ports", "North has disabled port forwarding", "ports.add"), ("/settings/links", "North has disabled links to other Ichors", "links.code"), ("/settings/telemetry", "Locked by North", "usage.full"), ("/settings/updates", "Updates disabled by North", "updates.idle")] {
         b.open("${w.origin}$path")?
         b.see(text)?
         b.wait_for("$control unavailable", "!document.querySelector('[data-c=\"$control\"]')")?

@@ -164,10 +164,10 @@ pub fn organization_picture(owner: str) -> wire.ProjectIcon needs { http.Client 
     if owner.is_empty() || owner.len() > 39 { return wire.ProjectIcon {} }
     for c in owner.chars() { if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') { return wire.ProjectIcon {} } }
     let result = try {
-        let req = http.ClientRequest.get("https://api.github.com/orgs/$owner").with_header("User-Agent", "Noe")?.with_timeout(http.ClientTimeout { total_ms: 5000 }).with_max_response_bytes(64_000)
+        let req = http.ClientRequest.get("https://api.github.com/orgs/$owner").with_header("User-Agent", "Ichor")?.with_timeout(http.ClientTimeout { total_ms: 5000 }).with_max_response_bytes(64_000)
         let res = http.Client.execute(req)?.filter_status_ok()?
         let id = std.json.Cursor.new(res.bytes()).field("id")?.as_u64()?
-        let avatar = http.ClientRequest.get("https://avatars.githubusercontent.com/u/$id?s=192").with_header("User-Agent", "Noe")?.with_timeout(http.ClientTimeout { total_ms: 5000 }).with_max_response_bytes(wire.ICON_BYTES)
+        let avatar = http.ClientRequest.get("https://avatars.githubusercontent.com/u/$id?s=192").with_header("User-Agent", "Ichor")?.with_timeout(http.ClientTimeout { total_ms: 5000 }).with_max_response_bytes(wire.ICON_BYTES)
         let image = http.Client.execute(avatar)?.filter_status_ok()?
         std.enc.base64_str(image.bytes(), .Standard)
     } catch { _ => return wire.ProjectIcon {} }

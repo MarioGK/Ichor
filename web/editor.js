@@ -1,7 +1,7 @@
 'use strict'
 // The field in which people write messages: Markdown that looks like what it means while it is typed.
 //
-// `<noe-editor>` behaves like a text area for everybody else: it has `value`, `selectionStart`, `setSelectionRange`,
+// `<ichor-editor>` behaves like a text area for everybody else: it has `value`, `selectionStart`, `setSelectionRange`,
 // `setRangeText`, `select`, `required` and a `name`, and sends `input`. Its value is always the exact Markdown.
 //
 // The text itself is one string. The page shows one `div.ln` for each line of it, and the characters in there are those of
@@ -11,7 +11,7 @@
 // takes over what it wrote.
 {
   const PAD = '\u200b'
-  const CHIP = /\[([^\[\]\\\n]{1,200})\]\(noe:([a-z][a-z0-9-]{0,39})\/([\w%.~!*'-]+)\)/
+  const CHIP = /\[([^\[\]\\\n]{1,200})\]\(ichor:([a-z][a-z0-9-]{0,39})\/([\w%.~!*'-]+)\)/
   const FENCE = /^([ \t]*(?:>[ \t]?)*)(`{3,}|~{3,})[ \t]*([^`\n]*)$/
   const ITEM = /^([ \t]*(?:>[ \t]?)*)(?:([-*+])([ \t]+)(\[[ xX]\](?:[ \t]+|$))?|(\d{1,9})([.)])([ \t]+)(\[[ xX]\](?:[ \t]+|$))?)?/
   // A line that is longer than this stays plain, so that typing stays fast.
@@ -489,7 +489,7 @@
         if (typeof kid === 'string') { if (kid) { into.append(kid); text = true } continue }
         if (kid.kind === 'chip') {
           if (!text) pad()
-          into.append(noe.drawChip(kid))
+          into.append(ichor.drawChip(kid))
           pad()
           text = true
           continue
@@ -647,7 +647,7 @@
       const [from, to] = this.selection
       if (from === to) return
       if (e.type !== 'dragstart') e.preventDefault()
-      noe.copyWords(into, this.#text.slice(from, to))
+      ichor.copyWords(into, this.#text.slice(from, to))
     }
   }
 
@@ -670,6 +670,6 @@
     return lines.join('\n')
   }
 
-  noe.CHIP = CHIP
-  customElements.define('noe-editor', Editor)
+  ichor.CHIP = CHIP
+  customElements.define('ichor-editor', Editor)
 }

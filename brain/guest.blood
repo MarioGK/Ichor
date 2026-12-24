@@ -226,7 +226,7 @@ priv fn World.draw_guest_body(w: World, t: Thread, link: str, note: str = "") ->
     if !link.is_empty() {
         kit.div(mut h, "line")
         kit.elem(mut h, "code", [("id", "guest-url"), ("class", "grow mono share-addr")], link.clone())
-        kit.button(mut h, "guest.copy", "Copy", "files", .Plain, .Here("noe.copyText(${std.json.encode(link)})"))
+        kit.button(mut h, "guest.copy", "Copy", "files", .Plain, .Here("ichor.copyText(${std.json.encode(link)})"))
         kit.end(mut h)
         kit.say(mut h, "muted small", "Works once, in one browser, for 24 hours. Making another link or pressing Stop sharing ends it at once.")
     } else if !note.is_empty() {
@@ -405,7 +405,7 @@ pub fn guest_entry_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: C
     }
     let answer = http.Response.json(200, said)
     if word.is_empty() { answer } else {
-        let cookie = http.Cookie.format(config.cookie("noe_session"), word, config.cookie_options(max_age)) ?? ""
+        let cookie = http.Cookie.format(config.cookie("ichor_session"), word, config.cookie_options(max_age)) ?? ""
         answer.with_header("Set-Cookie", cookie)
     }
 }
@@ -539,7 +539,7 @@ priv fn World.draw_guest_turn(w: World, mut h: http.HtmlBuf, thread: str, turn: 
 
 priv fn World.draw_guest_item(w: World, mut h: http.HtmlBuf, i: Item) {
     if !i.shows.is_empty() || !i.about.is_empty() { return }
-    let class = match i.author { .Person => "mine", .Bot => "mine bot", .Noe => "note", .Model => "it" }
+    let class = match i.author { .Person => "mine", .Bot => "mine bot", .Ichor => "note", .Model => "it" }
     kit.open(mut h, "article", [("class", class), ("id", dom_id(i.id))])
     if i.author == .Person && i.from.starts_with("guest:") {
         kit.say(mut h, "muted small from-guest", "${i.from[6..i.from.len()]} (guest)")

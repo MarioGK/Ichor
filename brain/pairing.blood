@@ -3,10 +3,10 @@
 ///
 /// - **A device**: another browser of the same person, with the rights that they chose. Ten minutes.
 /// - **An invitation**: a new person, with a role in one workspace. 1 to 72 hours.
-/// - **A start link**: `noe-brain link` on the machine of the brain prints one for the owner. It is a file in the data
+/// - **A start link**: `ichor-brain link` on the machine of the brain prints one for the owner. It is a file in the data
 ///   folder, because that program and the running brain share nothing else.
 ///
-/// Noe keeps only the SHA-256 of a code. A used or old link stays known for a day, so that the page can say what happened.
+/// Ichor keeps only the SHA-256 of a code. A used or old link stays known for a day, so that the page can say what happened.
 namespace brain
 
 @derive(std.Json, store.Doc)
@@ -116,7 +116,7 @@ pub fn pair_page(config: Config) -> http.SafeHtml {
     h.raw("<body><main class=\"login pair\">")
     brand_mark(mut h, config.files, 64, true)
     kit.elem(mut h, "h1", [("id", "pair-title")], "Sign in with a link")
-    kit.elem(mut h, "p", [("class", "muted"), ("id", "pair-about")], "Paste the code that another device or an owner of this Noe shows you.")
+    kit.elem(mut h, "p", [("class", "muted"), ("id", "pair-about")], "Paste the code that another device or an owner of this Ichor shows you.")
     h.raw("<ul id=\"pair-facts\" class=\"pair-facts\" hidden></ul>")
     h.raw("<form id=\"pair\" class=\"form\" autocomplete=\"off\">")
     kit.open(mut h, "input", [("name", "code"), ("data-c", "pair.code"), ("aria-label", "Code"), ("placeholder", "ABCD EFGH JKLM"), ("autocapitalize", "characters"), ("spellcheck", "false"), ("maxlength", "40"), ("required", ""), ("class", "mono")])
@@ -127,11 +127,11 @@ pub fn pair_page(config: Config) -> http.SafeHtml {
     kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "pair.other"), ("id", "pair-other"), ("hidden", "")], "Use another code")
     h.raw("</form>")
     kit.dialog(mut h, "qr-scanner", "Scan pairing QR code")
-    h.raw("<div class=\"stack\"><video id=\"qr-video\" class=\"qr-video\" playsinline muted hidden></video><p id=\"qr-status\" class=\"muted small\">Point the camera at a Noe pairing QR code, or paste the pairing address below.</p>")
+    h.raw("<div class=\"stack\"><video id=\"qr-video\" class=\"qr-video\" playsinline muted hidden></video><p id=\"qr-status\" class=\"muted small\">Point the camera at an Ichor pairing QR code, or paste the pairing address below.</p>")
     kit.open(mut h, "input", [("type", "text"), ("id", "qr-paste"), ("name", "code"), ("data-c", "pair.paste-url"), ("placeholder", "Paste https://…/pair#c=… or code"), ("autocomplete", "off")])
     kit.div(mut h, "line")
-    kit.button(mut h, "pair.scan-start", "Start camera", "eye", .Plain, .Here("noePhone.startQrScan()"))
-    kit.button(mut h, "pair.scan-use", "Use pasted link", "check", .Main, .Here("noePhone.useQrPaste()"))
+    kit.button(mut h, "pair.scan-start", "Start camera", "eye", .Plain, .Here("ichorPhone.startQrScan()"))
+    kit.button(mut h, "pair.scan-use", "Use pasted link", "check", .Main, .Here("ichorPhone.useQrPaste()"))
     kit.end(mut h)
     h.raw("</div>")
     kit.end(mut h)
@@ -161,7 +161,7 @@ pub fn pair_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, 
         if until > 0 {
             if until < now() {
                 std.sys.Fs.remove(file) ?? ()
-                return http.Response.json(401, pair_error("This link is too old. Make a new one with noe-brain link."))
+                return http.Response.json(401, pair_error("This link is too old. Make a new one with ichor-brain link."))
             }
             start = !use || (try std.sys.Fs.remove(file)).is_ok()
         }
@@ -218,7 +218,7 @@ priv fn World.pair_look(w: World, code: str, old: str) -> PairSaid needs { std.s
         let place = workspace_id(p.workspace)
         if !w.is_open(place) { return pair_error("The workspace of this invitation is gone. Ask for a new one.") }
         return PairSaid {
-            title: "Join $who in Noe", ask_name: true
+            title: "Join $who in Ichor", ask_name: true
             facts: ["$who invites you as ${std.text.lower(p.rank.label())} to the workspace ${w.workspace_name(place)}.", "You need no account and no password. This browser stays signed in while you use it."]
         }
     }
@@ -229,7 +229,7 @@ priv fn World.pair_look(w: World, code: str, old: str) -> PairSaid needs { std.s
         facts.push("Only in ${std.text.join(names, ", ")}.")
     }
     facts.push("Go on only if you or somebody you trust made this link.")
-    PairSaid { title: "Sign this browser in to Noe", facts }
+    PairSaid { title: "Sign this browser in to Ichor", facts }
 }
 
 /// Uses a code that `pair_look` found good. Returns the cookie, or puts the reason into `said`.
@@ -304,10 +304,10 @@ priv fn World.start_owner(mut w: World, config: Config, agent: str, ip: str) -> 
     word
 }
 
-/// `noe-brain link`: prints a link that signs the owner in on one browser.
+/// `ichor-brain link`: prints a link that signs the owner in on one browser.
 pub fn print_start_link(data: str, origin: str, owner: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
     if !owner.contains("@") {
-        std.sys.Stdio.eprintln("NOE_OWNER is not an email address, so this Noe has no owner to sign in.")
+        std.sys.Stdio.eprintln("ICHOR_OWNER is not an email address, so this Ichor has no owner to sign in.")
         return 1
     }
     let code = new_code()
@@ -318,32 +318,32 @@ pub fn print_start_link(data: str, origin: str, owner: str) -> u8 needs { std.sy
         0
     } catch {
         std.sys.IoError { kind, .. } => {
-            std.sys.Stdio.eprintln("The link cannot be written to $data/links: $kind. Set NOE_DATA to the folder of the brain.")
+            std.sys.Stdio.eprintln("The link cannot be written to $data/links: $kind. Set ICHOR_DATA to the folder of the brain.")
             1
         }
     }
 }
 
-// Where people reach this Noe.
+// Where people reach this Ichor.
 
-/// Another address than `NOE_ORIGIN` for the same Noe, for example in a private network.
+/// Another address than `ICHOR_ORIGIN` for the same Ichor, for example in a private network.
 @derive(std.Json)
 pub struct Address { pub url: str, pub hidden: bool = false }
 
 priv const ADDRESSES: str = "addresses"
 priv const ADDRESS_USUAL: str = "address.usual"
 
-/// All addresses, the one of `NOE_ORIGIN` first.
+/// All addresses, the one of `ICHOR_ORIGIN` first.
 pub fn World.addresses(w: World) -> Vec<Address> {
-    let out: Vec<Address> = [Address { url: w.origin.clone(), hidden: w.pref(.Host("noe"), "address.hidden") == "1" }]
+    let out: Vec<Address> = [Address { url: w.origin.clone(), hidden: w.pref(.Host("ichor"), "address.hidden") == "1" }]
     let tail = w.tail_address()
     if !tail.is_empty() { out.push(Address { url: tail.clone() }) }
-    for a in std.json.decode<Vec<Address>>(w.pref_or(.Host("noe"), ADDRESSES, "[]")) ?? [] { if a.url != w.origin { out.push(a.clone()) } }
+    for a in std.json.decode<Vec<Address>>(w.pref_or(.Host("ichor"), ADDRESSES, "[]")) ?? [] { if a.url != w.origin { out.push(a.clone()) } }
     out
 }
 
 pub fn World.usual_address(w: World) -> str {
-    let usual = w.pref(.Host("noe"), ADDRESS_USUAL)
+    let usual = w.pref(.Host("ichor"), ADDRESS_USUAL)
     for a in w.addresses() { if a.url == usual && !a.hidden { return usual } }
     w.origin.clone()
 }
@@ -356,9 +356,9 @@ pub fn World.read_address(w: World, text: str) -> Result<str, str> {
     let url = std.text.ascii_lower_str(text.trim())
     while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
     let secure = url.starts_with("https://")
-    if !secure && !url.starts_with("http://") { return .Err("Write the whole address, such as https://noe.example.com.") }
-    // The cookie of a Noe with HTTPS is refused by browsers elsewhere.
-    if w.origin.starts_with("https://") && !secure { return .Err("This Noe uses HTTPS, so its other addresses need it too.") }
+    if !secure && !url.starts_with("http://") { return .Err("Write the whole address, such as https://ichor.example.com.") }
+    // The cookie of an Ichor with HTTPS is refused by browsers elsewhere.
+    if w.origin.starts_with("https://") && !secure { return .Err("This Ichor uses HTTPS, so its other addresses need it too.") }
     let host = url[if secure { 8 } else { 7 }..url.len()].clone()
     if host.is_empty() || host.len() > 200 { return .Err("The address has no name of a machine.") }
     for i in 0..host.len() {
@@ -388,16 +388,16 @@ pub fn World.address_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         "remove" => { list = list.filter { a => a.url != url } }
         "hide" => {
-            if url == w.origin { w.set_pref(.Host("noe"), "address.hidden", if w.pref(.Host("noe"), "address.hidden") == "1" { "" } else { "1" }) }
+            if url == w.origin { w.set_pref(.Host("ichor"), "address.hidden", if w.pref(.Host("ichor"), "address.hidden") == "1" { "" } else { "1" }) }
             for a in mut list { if a.url == url { a.hidden = !a.hidden } }
         }
         "usual" => {
             if !w.knows_origin(url) { return .Missing }
-            w.set_pref(.Host("noe"), ADDRESS_USUAL, url)
+            w.set_pref(.Host("ichor"), ADDRESS_USUAL, url)
         }
         _ => return .Missing
     }
-    w.set_pref(.Host("noe"), ADDRESSES, if list.is_empty() { "" } else { std.json.encode(list) })
+    w.set_pref(.Host("ichor"), ADDRESSES, if list.is_empty() { "" } else { std.json.encode(list) })
     .Go("/settings/devices")
 }
 
@@ -444,12 +444,12 @@ priv fn shown_link(mut h: http.HtmlBuf, control: str, title: str, hint: str, add
     kit.elem(mut h, "b", [], title)
     kit.say(mut h, "muted", hint)
     if is_loopback(address) {
-        kit.say(mut h, "muted small no-picture", "There is no picture to scan: $address works only on the machine of this Noe. Add another address below the list of devices.")
+        kit.say(mut h, "muted small no-picture", "There is no picture to scan: $address works only on the machine of this Ichor. Add another address below the list of devices.")
     } else { kit.open(mut h, "div", [("class", "qr"), ("role", "img"), ("aria-label", "The link as a picture to scan"), ("data-qr", link.clone())]); kit.end(mut h) }
     kit.div(mut h, "line")
     kit.open(mut h, "input", [("readonly", ""), ("class", "grow mono"), ("aria-label", "Link"), ("data-c", "$control.shown"), ("value", link.clone())])
-    kit.button(mut h, "$control.copy", "Copy", "files", .Main, .Here("noe.copy(el)"))
-    kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "$control.share"), ("data-share", ""), ("hidden", ""), ("data-on:click", "noe.share(el)")], "Share")
+    kit.button(mut h, "$control.copy", "Copy", "files", .Main, .Here("ichor.copy(el)"))
+    kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "$control.share"), ("data-share", ""), ("hidden", ""), ("data-on:click", "ichor.share(el)")], "Share")
     kit.end(mut h)
     kit.div(mut h, "line")
     kit.elem(mut h, "span", [("class", "muted small")], "Or type this code at $address/pair")
@@ -488,7 +488,7 @@ pub fn World.address_card(w: World, mut h: http.HtmlBuf, q: Req) {
     let usual = w.usual_address()
     kit.open(mut h, "details", [("class", "card")])
     kit.elem(mut h, "summary", [("data-c", "address.more")], "Addresses for links")
-    kit.say(mut h, "muted", "Links use the usual address, and you can choose another one when you make a link. An address that you add must lead to this Noe already, for example through Tailscale Serve.")
+    kit.say(mut h, "muted", "Links use the usual address, and you can choose another one when you make a link. An address that you add must lead to this Ichor already, for example through Tailscale Serve.")
     for a in all {
         kit.open(mut h, "form", [("class", "line address")])
         hidden(mut h, "url", a.url)
@@ -501,7 +501,7 @@ pub fn World.address_card(w: World, mut h: http.HtmlBuf, q: Req) {
         h.raw("</form>")
     }
     kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/settings/devices/address/add', {contentType: 'form'})")])
-    kit.open(mut h, "input", [("name", "url"), ("data-c", "address.url"), ("aria-label", "Another address of this Noe"), ("placeholder", "https://noe.tail1234.ts.net"), ("required", ""), ("class", "grow")])
+    kit.open(mut h, "input", [("name", "url"), ("data-c", "address.url"), ("aria-label", "Another address of this Ichor"), ("placeholder", "https://ichor.tail1234.ts.net"), ("required", ""), ("class", "grow")])
     kit.button(mut h, "address.add", "Add", "plus", .Plain, .Submit)
     kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("address"))], "")
     h.raw("</form>")
@@ -524,8 +524,8 @@ pub fn World.link_dialog(w: World, mut h: http.HtmlBuf, q: Req, me: Session) {
     for a in w.addresses() { if !a.hidden { options.push((a.url.clone(), a.url.clone())) } }
     if options.len() > 1 {
         kit.open(mut h, "label", [("class", "field")])
-        kit.elem(mut h, "span", [("class", "label")], "Reach this Noe at")
-        select(mut h, "link.address", "address", "Reach this Noe at", options, usual)
+        kit.elem(mut h, "span", [("class", "label")], "Reach this Ichor at")
+        select(mut h, "link.address", "address", "Reach this Ichor at", options, usual)
         kit.close(mut h, "label")
     }
     kit.form_end(mut h, "link", "Make link")

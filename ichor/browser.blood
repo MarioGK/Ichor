@@ -1,5 +1,5 @@
 /// The worker prepares Chromium on demand, the same way it does for the browser panel.
-namespace noe
+namespace ichor
 
 @derive(cli.Command)
 pub enum BrowserCommand {
@@ -19,8 +19,8 @@ pub fn browser(c: BrowserCommand) -> u8 needs { std.sys.Host } fails { Trouble }
         }
         .Setup { thread, json } => { a.flag("wait", true); (thread.clone(), "setup", json) }
     }
-    let id = thread ?? (std.sys.Env.var_non_empty("NOE_THREAD") ?? "")
-    if !id.starts_with("th_") || id.contains("/") || id.contains("?") || id.contains("#") || id.contains("%") { fail trouble("Give --thread ID or run in a thread with NOE_THREAD.") }
+    let id = thread ?? (std.sys.Env.var_non_empty("ICHOR_THREAD") ?? "")
+    if !id.starts_with("th_") || id.contains("/") || id.contains("?") || id.contains("#") || id.contains("%") { fail trouble("Give --thread ID or run in a thread with ICHOR_THREAD.") }
     let login = known_login()
     let answer = act(login, "/browser/$id/$action", a)?
     let why = text_of(std.json.Value.parse(answer) ?? .Null, "message")

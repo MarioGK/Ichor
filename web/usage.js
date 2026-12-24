@@ -14,14 +14,14 @@ document.addEventListener('keydown', e => {
 {
   const draw = async () => {
     const box = document.getElementById('thread-usage-parts')
-    if (!box || noe.connection.lost) return
+    if (!box || ichor.connection.lost) return
     const answer = await fetch(`/t/${box.dataset.of}/usage`, { method: 'POST' }).catch(() => null)
     if (answer?.ok) {
       const html = await answer.text()
       if (box.isConnected) box.outerHTML = html
     }
   }
-  noe.usageParts = async parts => {
+  ichor.usageParts = async parts => {
     await fetch('/settings/usage/parts?parts=' + encodeURIComponent(parts), { method: 'POST' })
     await draw()
   }

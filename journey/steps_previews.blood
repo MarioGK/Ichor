@@ -20,7 +20,7 @@ priv fn preview_command(command: str) needs { Drive } fails { Fault } {
 
 priv fn preview_open(mut b: Browser, d: Desk, name: str) needs { Drive } fails { Fault } {
     editor_open(mut b, d, "view", name)?
-    b.wait_for("nothing of a file runs in Noe", "window.escaped === undefined")?
+    b.wait_for("nothing of a file runs in Ichor", "window.escaped === undefined")?
 }
 
 pub fn previews_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -79,10 +79,10 @@ priv fn preview_words(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.see("1 of 2", ".file-find-bar")?
     b.press("Enter")?
     b.see("2 of 2", ".file-find-bar")?
-    b.wait_for("the matches are marked in the page", "CSS.highlights.get('noe-found')?.size === 2 && CSS.highlights.get('noe-found-now')?.size === 1")?
+    b.wait_for("the matches are marked in the page", "CSS.highlights.get('ichor-found')?.size === 2 && CSS.highlights.get('ichor-found-now')?.size === 1")?
     b.look("previews-find")?
     b.press("Escape")?
-    b.wait_for("the bar is closed", "!document.querySelector('.file-find-bar') && !CSS.highlights.get('noe-found')?.size")?
+    b.wait_for("the bar is closed", "!document.querySelector('.file-find-bar') && !CSS.highlights.get('ichor-found')?.size")?
 
     b.step("A page, a drawing, JSON and tables, each with its source")?
     editor_write("${d.folder}/page.html", "<p id=\"said\">Locked page</p><script>try { top.escaped = 1 } catch { document.getElementById('said').textContent = 'Locked in' }</script>")?
@@ -233,13 +233,13 @@ priv fn preview_rich(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     std.sys.Fs.write("${d.folder}/sans.ttf", font) catch { e => fail Fault.Wrong("$e") }
     preview_open(mut b, d, "sans.ttf")?
     b.see("The quick brown fox", ".font-sample")?
-    b.wait_for("the sample has the font of the file", "[...document.fonts].some(f => f.family === 'noe-sample' && f.status === 'loaded') && getComputedStyle(document.querySelector('.font-sample p')).fontFamily.includes('noe-sample')")?
+    b.wait_for("the sample has the font of the file", "[...document.fonts].some(f => f.family === 'ichor-sample' && f.status === 'loaded') && getComputedStyle(document.querySelector('.font-sample p')).fontFamily.includes('ichor-sample')")?
     b.fill("font.text", "Red whale")?
     b.see("Red whale", ".font-sample")?
     b.look("previews-font")?
     preview_command("head -c 11000000 /dev/zero > '${d.folder}/huge.ttf'")?
     preview_open(mut b, d, "huge.ttf")?
-    b.see("Noe shows fonts up to 10 MB.", ".viewer")?
+    b.see("Ichor shows fonts up to 10 MB.", ".viewer")?
     b.proves("t3.previews.font")
 }
 
@@ -386,7 +386,7 @@ priv fn preview_long(mut b: Browser, d: Desk) needs { Drive } fails { Fault } {
     b.proves("t3.previews.large-remote")
     preview_command("rm '${d.folder}/huge.log' && truncate -s 270000000 '${d.folder}/giant.log'")?
     editor_open(mut b, d, "read", "giant.log")?
-    b.see("Noe shows files of this kind up to", ".viewer")?
+    b.see("Ichor shows files of this kind up to", ".viewer")?
     preview_command("awk 'BEGIN { for (i = 1; i <= 5000001; i++) print \"let n=\" i }' > '${d.folder}/rows.js'")?
     editor_open(mut b, d, "read", "rows.js")?
     b.click_for("viewer.load", .Text("5,000,000 lines"))?

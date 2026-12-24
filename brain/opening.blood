@@ -105,7 +105,7 @@ priv fn World.flow_opening(w: World, mut h: http.HtmlBuf, r: FlowRun, thread: st
 /// The message with which a routine starts a turn: its name with a link, the text folded, and what a person can do with the
 /// routine without leaving the thread. False for every other message.
 pub fn World.draw_routine_message(w: World, mut h: http.HtmlBuf, i: Item) -> bool {
-    if i.author != .Noe || i.kind != .Text { return false }
+    if i.author != .Ichor || i.kind != .Text { return false }
     let .Some(r) = w.routines.find(i.from) else { return false }
     kit.div(mut h, "line routine-line")
     kit.icon(mut h, "clock/teal")

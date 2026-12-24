@@ -3,7 +3,7 @@ namespace journey
 
 /// Each group is a feature of its own, so that one mistake does not hide the others.
 pub fn look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
     look_ground(mut b, mut w)?
     b.end_feature(.Ok(()))
@@ -57,11 +57,11 @@ pub fn look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.end_feature(move done11)
     look_again(mut b, w)?
     b.feature("The end")
-    b.step("Noe is as usual again")?
+    b.step("Ichor is as usual again")?
     b.open("${w.origin}/")?
 }
 
-/// Whatever the group before left: no dialog, the usual size, and the look of Noe.
+/// Whatever the group before left: no dialog, the usual size, and the look of Ichor.
 priv fn look_again(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.patience_ms = 15_000
     b.size(1280, 800)?
@@ -116,7 +116,7 @@ priv fn look_brand_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
 }
 
 priv fn look_mode_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Noe is black until somebody wants something else")?
+    b.step("Ichor is black until somebody wants something else")?
     b.open("${w.origin}/")?
     style_is(mut b, "a black page", "body", "backgroundColor", "rgb(0, 0, 0)")?
     token_is(mut b, "text", "#f6f6f8")?
@@ -210,8 +210,8 @@ priv fn look_text_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.wait_for("the terminal no longer follows code", "!document.querySelector('#look-style').textContent.includes('--screen-size')")?
     b.wait_for("the terminal has its own", "fetch('/settings/terminal').then(r => r.text()).then(t => t.includes('Liberation Mono') && t.includes('value=\"20\"'))")?
     b.open("${w.origin}/t/$LOOK_THREAD")?
-    style_is(mut b, "the composer has its size", "noe-editor", "fontSize", "18px")?
-    b.wait_for("and its font", "getComputedStyle(document.querySelector('noe-editor')).fontFamily.startsWith('\"DejaVu Serif\"')")?
+    style_is(mut b, "the composer has its size", "ichor-editor", "fontSize", "18px")?
+    b.wait_for("and its font", "getComputedStyle(document.querySelector('ichor-editor')).fontFamily.startsWith('\"DejaVu Serif\"')")?
     b.open("${w.origin}/settings/look")?
     b.click("look.fonts")?
     mark_is(mut b, "data-fonts", "")?
@@ -237,7 +237,7 @@ priv fn look_text_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
 
 priv fn look_theme_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Themes with both modes, and another one for each mode")?
-    b.wait_for("the themes of Noe", "['Noe', 'Berry', 'Grove', 'Ocean', 'Ember', 'Iris'].every(n => [...document.querySelectorAll('.theme-card .name')].some(e => e.textContent === n))")?
+    b.wait_for("the themes of Ichor", "['Ichor', 'Berry', 'Grove', 'Ocean', 'Ember', 'Iris'].every(n => [...document.querySelectorAll('.theme-card .name')].some(e => e.textContent === n))")?
     b.pick("theme.use", "Ocean", .Any)?
     token_is(mut b, "bg", "#09141d")?
     for name in ["code-bg", "screen-bg", "code-comment"] {
@@ -343,22 +343,22 @@ priv fn look_editor_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     token_is(mut b, "bg", "#102030")?
     b.proves("t3.appearance.theme-editor")
 
-    b.step("Copy a theme, and make one of Noe the default for all")?
+    b.step("Copy a theme, and make one of Ichor the default for all")?
     b.pick("theme.menu", "Harbour", .Text("Duplicate"))?
     b.click_for("theme.copy", .Text("Harbour 2"))?
     b.pick("theme.menu", "Ocean", .Text("Make it the default for all"))?
     b.click_for("theme.default", .Any)?
     b.see("Ocean", ".theme-card.on")?
-    b.pick("theme.use", "Noe", .Any)?
-    b.see("Noe", ".theme-card.on")?
+    b.pick("theme.use", "Ichor", .Any)?
+    b.see("Ichor", ".theme-card.on")?
     b.open("${w.origin}/settings/look")?
-    b.see("Noe", ".theme-card.on")?
+    b.see("Ichor", ".theme-card.on")?
     b.pick("theme.menu", "Ocean", .Text("No longer the default for all"))?
     b.click_for("theme.default", .Any)?
-    b.see("Noe", ".theme-card.on")?
+    b.see("Ichor", ".theme-card.on")?
     b.proves("t3.appearance.theme-server-default")
 
-    b.step("Remove a theme, and what used it goes back to Noe")?
+    b.step("Remove a theme, and what used it goes back to Ichor")?
     b.pick("theme.use", "Harbour 2", .Any)?
     b.see("Harbour 2", ".theme-card.on")?
     b.pick("theme.menu", "Harbour 2", .Text("Remove"))?
@@ -366,7 +366,7 @@ priv fn look_editor_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.see("Harbour 2", ".theme-grid")?
     // The menu is still open.
     b.click_and_answer("theme.remove", true, .Gone("Harbour 2"))?
-    b.see("Noe", ".theme-card.on")?
+    b.see("Ichor", ".theme-card.on")?
     token_is(mut b, "bg", "#000000")?
     b.proves("t3.appearance.theme-remove")
 }
@@ -438,11 +438,11 @@ priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     look_kept(mut b)?
     mark_is(mut b, "data-density", "compact")?
     b.click_for("look.own", .Any)?
-    b.wait_for("the browser has a name", "document.cookie.includes('noe_device=')")?
+    b.wait_for("the browser has a name", "document.cookie.includes('ichor_device=')")?
     b.choose("look.density", "Comfortable")?
     look_kept(mut b)?
     mark_is(mut b, "data-density", "")?
-    b.wait_for("another browser of the person still has the other one", "(document.cookie = 'noe_device=; path=/; max-age=0', fetch('/settings/look/now', { method: 'POST' }).then(r => r.json()).then(l => l.marks.some(m => m.name === 'data-density' && m.value === 'compact')))")?
+    b.wait_for("another browser of the person still has the other one", "(document.cookie = 'ichor_device=; path=/; max-age=0', fetch('/settings/look/now', { method: 'POST' }).then(r => r.json()).then(l => l.marks.some(m => m.name === 'data-density' && m.value === 'compact')))")?
     b.open("${w.origin}/settings/look")?
     mark_is(mut b, "data-density", "compact")?
     b.choose("look.density", "Comfortable")?
@@ -458,7 +458,7 @@ priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
 
     b.step("A test version is told apart from the real one")?
     b.wait_for("the real one has no mark", "!document.querySelector('.stage-mark')")?
-    w.brain_env = ["NOE_STAGE_NAME=rehearsal"]
+    w.brain_env = ["ICHOR_STAGE_NAME=rehearsal"]
     b.open("about:blank")?
     w.restart_brain()?
     b.open("${w.origin}/settings/look")?
@@ -478,19 +478,19 @@ priv fn look_place_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     w.restart_brain()?
 }
 
-/// Switches the deletion of old tool calls on or off, whatever it was, and waits until Noe keeps it.
+/// Switches the deletion of old tool calls on or off, whatever it was, and waits until Ichor keeps it.
 priv fn tidy_is(mut b: Browser, w: World, on: bool) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/storage")?
     if b.read("String(document.getElementById('in-storage.tidy').checked)")? != "$on" { b.click_for("storage.tidy", .Sends("/settings/look/all"))? }
     look_kept(mut b)?
-    b.wait_for("Noe keeps it", "fetch('/settings/storage').then(r => r.text()).then(t => new DOMParser().parseFromString(t, 'text/html').getElementById('in-storage.tidy').hasAttribute('checked') === $on)")?
+    b.wait_for("Ichor keeps it", "fetch('/settings/storage').then(r => r.text()).then(t => new DOMParser().parseFromString(t, 'text/html').getElementById('in-storage.tidy').hasAttribute('checked') === $on)")?
 }
 
 priv const LOOK_THREAD: str = "th_0190bbbbbbbb0000000001"
 priv const LOOK_LINE: str = "let tides = harbour.read_all_the_tides_of_the_year(from: january, to: december, with: moon, and: sun, also: wind) // a line that is longer than the page is wide, so that it has to wrap or to scroll"
 
-/// Waits until Noe has every choice of the look. A choice by arrow keys waits a moment for the next key.
-pub fn look_kept(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("the choice is kept", "!noe.look.busy()")? }
+/// Waits until Ichor has every choice of the look. A choice by arrow keys waits a moment for the next key.
+pub fn look_kept(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("the choice is kept", "!ichor.look.busy()")? }
 
 /// The thread that most steps look at.
 priv fn look_ground(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -615,14 +615,14 @@ priv fn look_thread_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.step("Panels slide when somebody wants that, and never with less motion")?
     let slides = "document.querySelector('.app').getAnimations().some(a => a.effect.getKeyframes().some(k => k.gridTemplateColumns))"
     b.open("${w.origin}/t/$LOOK_THREAD?panel=missions")?
-    b.wait_for("count what moves", "(window.moved = 0, new MutationObserver(() => { if ($slides) moved++ }).observe(document.querySelector('.app'), { attributes: true }), addEventListener('noe-page', () => setTimeout(() => { if ($slides) moved++ })), true)")?
+    b.wait_for("count what moves", "(window.moved = 0, new MutationObserver(() => { if ($slides) moved++ }).observe(document.querySelector('.app'), { attributes: true }), addEventListener('ichor-page', () => setTimeout(() => { if ($slides) moved++ })), true)")?
     b.click_for("panel.toggle", .Page("panel=off"))?
     b.wait_for("nothing moves usually", "moved === 0")?
     b.click_for("side.settings", .Page("/settings"))?
     b.click_for("settings.appearance", .Page("/settings/look"))?
     b.set_time("look.panel.ms", "400")?
     b.wait_for("the speed is there", "getComputedStyle(document.documentElement).getPropertyValue('--panel-ms').trim() === '400ms'")?
-    b.wait_for("back to the thread", "(noe.visit('/t/$LOOK_THREAD'), true)")?
+    b.wait_for("back to the thread", "(ichor.visit('/t/$LOOK_THREAD'), true)")?
     b.see("The same.", "#turns")?
     b.click_for("panel.toggle", .Page("panel=missions"))?
     b.wait_for("the panel slides in", "moved > 0")?
@@ -709,14 +709,14 @@ priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     let model = "claude/${w.model(.Claude)?}"
     b.open("${w.origin}/t/$LOOK_THREAD")?
     take_model(mut b, model)?
-    b.fill("composer.text", "Give Noe itself a new look. First call the tool read_look. Then call the tool set_look once with file set to this JSON and mode set to dark: {\"name\":\"Lagoon\",\"dark\":{\"page\":\"#002b36\",\"accent\":\"#2aa198\"}}. Then answer with the word done.")?
+    b.fill("composer.text", "Give Ichor itself a new look. First call the tool read_look. Then call the tool set_look once with file set to this JSON and mode set to dark: {\"name\":\"Lagoon\",\"dark\":{\"page\":\"#002b36\",\"accent\":\"#2aa198\"}}. Then answer with the word done.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.patience_ms = 180_000
     token_is(mut b, "bg", "#002b36")?
     b.patience_ms = 15_000
     b.open("${w.origin}/settings/look")?
     b.see("Lagoon", ".theme-card.on")?
-    b.pick("theme.use", "Noe", .Any)?
+    b.pick("theme.use", "Ichor", .Any)?
     token_is(mut b, "bg", "#000000")?
     b.proves("t3.appearance.theme-agent")
 
@@ -739,13 +739,13 @@ priv fn look_agent_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.proves("t3.appearance.effort-display")
 }
 
-/// Threads that rest for weeks, in a Noe whose limit is very small.
+/// Threads that rest for weeks, in an Ichor whose limit is very small.
 priv fn look_old_calls(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Old tool calls go unless a workspace says no, and everything that was said stays")?
     b.open("${w.origin}/settings/storage")?
     b.wait_for("it is on at first", "document.getElementById('in-storage.tidy').checked")?
     tidy_is(mut b, w, false)?
-    w.brain_env = ["NOE_TIDY_ABOVE_KB=1"]
+    w.brain_env = ["ICHOR_TIDY_ABOVE_KB=1"]
     b.open("about:blank")?
     w.stop_brain()?
     let day: u64 = 86_400_000
@@ -812,15 +812,15 @@ priv fn look_people_steps(mut b: Browser, mut w: World) needs { Drive } fails { 
     b.choose("look.width", "Wide")?
     look_kept(mut b)?
     b.open("about:blank")?
-    b.cookie(w.origin, "noe_session", phone)?
+    b.cookie(w.origin, "ichor_session", phone)?
     b.open("${w.origin}/")?
     mark_is(mut b, "data-width", "wide")?
     b.open("about:blank")?
-    b.cookie(w.origin, "noe_session", w.cookie)?
+    b.cookie(w.origin, "ichor_session", w.cookie)?
     b.open("${w.origin}/settings/look")?
     b.choose("look.width", "Comfortable")?
     look_kept(mut b)?
-    b.pick("theme.use", "Noe", .Any)?
+    b.pick("theme.use", "Ichor", .Any)?
     b.proves("old.prefs.synced")
 
     b.step("The branch stays below the composer when somebody wants that")?

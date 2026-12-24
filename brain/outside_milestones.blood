@@ -231,7 +231,7 @@ pub fn World.events_ask(mut w: World, q: Req, method: str, params: std.json.Valu
             if w.events_out.leases.remove(id).is_none() { return .Some(event_bad(rpc, -32023, "There is no subscription like that.", "\"kind\":\"subscription\"")) }
             .Some(mcp_good(rpc, "{}"))
         }
-        _ => .Some(mcp_bad(rpc, -32601, "Noe does not know ${short(method, 60)}."))
+        _ => .Some(mcp_bad(rpc, -32601, "Ichor does not know ${short(method, 60)}."))
     }
 }
 
@@ -293,7 +293,7 @@ priv fn hook_signs(secrets: Vec<str>, id: str, at: u64, body: str) -> str {
     std.text.join(out, " ")
 }
 
-/// An address that may get events: https and public, or one that `NOE_WEBHOOK_HOSTS` names for a test. Returns the
+/// An address that may get events: https and public, or one that `ICHOR_WEBHOOK_HOSTS` names for a test. Returns the
 /// address of the machine, so that the request goes exactly there, whatever the name means a moment later.
 priv fn hook_place(config: Config, url: str) -> Result<str, str> needs { http.HostLookup } {
     if check_address(url) is .Err(why) { return .Err(why) }
@@ -412,7 +412,7 @@ priv fn World.next_hook(mut w: World) -> Option<HookJob> needs { std.sys.Clock }
     .None
 }
 
-/// Sends events to webhooks until Noe stops. What fails is tried again after 30 seconds, then later, five times.
+/// Sends events to webhooks until Ichor stops. What fails is tried again after 30 seconds, then later, five times.
 pub fn serve_hooks_out(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>) needs { Change, std.sys.Process, http.HostLookup } {
     provide { HaltWhen(stop) } { send_hooks_out(world, config) }
 }

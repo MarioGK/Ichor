@@ -23,9 +23,9 @@ pub fn World.ops_export_page(w: World, q: Req) -> Option<Page> {
         kit.open(mut h, "form", [("data-otlp", signal.clone()), ("data-host", host.clone()), ("class", "ops-export form"), ("method", "post")])
         kit.input(mut h, "otlp", kit.field(address, signal, "Endpoint for $signal", "http://localhost:4318/v1/$signal", "text", "", false))
         kit.div(mut h, "ops-actions")
-        kit.button(mut h, "otlp.test", "Test $signal", "", .Plain, .Here("noe.otlp('$signal','test')"))
+        kit.button(mut h, "otlp.test", "Test $signal", "", .Plain, .Here("ichor.otlp('$signal','test')"))
         kit.button(mut h, "otlp.save", "Save $signal", "", .Main, .Submit)
-        kit.button(mut h, "otlp.restart", "Restart $signal exporter", "", .Plain, .Here("noe.otlp('$signal','restart')"))
+        kit.button(mut h, "otlp.restart", "Restart $signal exporter", "", .Plain, .Here("ichor.otlp('$signal','restart')"))
         kit.end(mut h)
         let last = w.seen.get_cloned("otlp:$host:$signal") ?? Answer {}
         let pending = w.pref(.Host(host.clone()), "ops.otlp.pending.$signal") == "yes"

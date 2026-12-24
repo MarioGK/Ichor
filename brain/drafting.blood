@@ -57,7 +57,7 @@ priv struct KeptDraft { text: str, chips: str, at: u64 }
 /// The next message starts a new conversation with the model. It knows nothing of what is above, and people still see it.
 pub fn World.new_session(mut w: World, thread: str) needs { Change } {
     w.forget_session(thread)
-    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "clear-${now()}", n: w.next_n(thread), author: .Noe, kind: .Notice, tool: "divider", text: "New session", at: now() })
+    w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: "clear-${now()}", n: w.next_n(thread), author: .Ichor, kind: .Notice, tool: "divider", text: "New session", at: now() })
     w.touch("turns:$thread")
 }
 
@@ -91,7 +91,7 @@ pub fn World.promote_aside(mut w: World, thread: str, user: str, id: str) needs 
     if i.thread != thread || !i.aside { return }
     let text = i.text.clone()
     let files = i.files.clone()
-    i.author = .Noe
+    i.author = .Ichor
     i.kind = .Notice
     i.text = "A message that was only for people went to the model. It follows below."
     i.files = []
@@ -174,7 +174,7 @@ pub fn World.composer_settings(w: World, q: Req) -> Page {
     kit.card(mut h, "This device", "")
     kit.open(mut h, "label", [("class", "field switch")])
     kit.elem(mut h, "span", [("class", "label")], "Format text while you write")
-    kit.open(mut h, "input", [("type", "checkbox"), ("data-c", "composer-settings.rich"), ("data-init", "el.checked = localStorage.getItem('noe.rich') !== 'off'"), ("data-on:change", "el.checked ? localStorage.removeItem('noe.rich') : localStorage.setItem('noe.rich', 'off'); noe.say(el.checked ? 'The composer formats your text.' : 'The composer shows plain text.')")])
+    kit.open(mut h, "input", [("type", "checkbox"), ("data-c", "composer-settings.rich"), ("data-init", "el.checked = localStorage.getItem('ichor.rich') !== 'off'"), ("data-on:change", "el.checked ? localStorage.removeItem('ichor.rich') : localStorage.setItem('ichor.rich', 'off'); ichor.say(el.checked ? 'The composer formats your text.' : 'The composer shows plain text.')")])
     kit.elem(mut h, "small", [], "Shows Markdown as it will look, continues lists and wraps selected text. Without it you write plain text. The model gets the same either way.")
     kit.close(mut h, "label")
     kit.end(mut h)

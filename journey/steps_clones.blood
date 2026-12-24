@@ -160,7 +160,7 @@ priv fn px_protocol_isolated(mut b: Browser, w: World) needs { Drive } fails { F
     let _ = px_sh(w, "test \"$$(git -C code/by-itself remote get-url origin)\" = https://github.com/octocat/Hello-World.git")?
     // GitHub asks for a login for an unknown repository. With no sign-in the
     // automatic retry reaches the real SSH server, which refuses the empty key list.
-    let absent = "https://github.com/octocat/noe-journey-${brain.random_hex(12)}.git"
+    let absent = "https://github.com/octocat/ichor-journey-${brain.random_hex(12)}.git"
     b.open("${w.origin}/p?add=clone")?
     b.fill("clone.address", absent)?
     b.choose("clone.way", "HTTPS")?
@@ -206,7 +206,7 @@ priv fn px_stalls(mut b: Browser, w: World, port: u16) needs { Drive } fails { F
     b.patience_ms = usual
     b.look("project-clone-stalled")?
     b.click_for("clone.cancel", .Text("The clone was cancelled"))?
-    px_until(b, w, "Leaving nothing behind", "test -z \"$$(ls -d code/.noe-* 2>/dev/null)\" && test ! -e code/later")?
+    px_until(b, w, "Leaving nothing behind", "test -z \"$$(ls -d code/.ichor-* 2>/dev/null)\" && test ! -e code/later")?
     px_host(w, "CONT")?
     b.click_for("clone.retry", .Gone("The clone was cancelled"))?
     b.patience_ms = 60_000

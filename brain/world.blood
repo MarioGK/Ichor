@@ -109,7 +109,7 @@ pub struct World {
     pub by_thread: Map<str, Vec<str>>,
     /// Text that is being written: item id to the text so far. It is only stored when the item is finished.
     pub partial: Map<str, Partial>,
-    /// See `compact.blood`: from how many tokens on, how long Claude keeps them, and when Noe looked last.
+    /// See `compact.blood`: from how many tokens on, how long Claude keeps them, and when Ichor looked last.
     pub compact_from: u64 = COMPACT_FROM,
     pub compact_kept: u64 = COMPACT_KEPT,
     pub compact_at: u64 = 0,
@@ -150,7 +150,7 @@ pub struct World {
     pub born: u64 = 0,
     pub sent: u64 = 0,
     pub sent_to: Map<str, u64> = Map.new(),
-    /// Where people reach this Noe. No browser of a thread may open it.
+    /// Where people reach this Ichor. No browser of a thread may open it.
     pub origin: str = "",
     pub network: NetworkAccess = NetworkAccess {},
     pub ingress: str = "",
@@ -165,7 +165,7 @@ pub struct World {
     /// What goes on with MCP servers and skills right now. See `connections.blood` and `skills.blood`.
     pub connecting: ConnectionState = ConnectionState {},
     pub fetching: Map<str, SkillFetch> = Map.new(),
-    /// Codes, tokens and work of links to other Noes. See `links.blood`.
+    /// Codes, tokens and work of links to other Ichors. See `links.blood`.
     pub linking: LinkState = LinkState {},
     /// Bots whose repository has to be written, with the time to do it, and what was sent. See `bot_notes.blood`.
     pub bot_due: Map<str, u64> = Map.new(),
@@ -251,13 +251,13 @@ pub struct World {
     pub asides: Map<str, AsideWork> = Map.new(),
     /// Colors, languages and what else the look of a page needs. See `look.blood`.
     pub look: LookState = LookState {},
-    /// Threads on their way to and from linked Noes. See `moves_over.blood`.
+    /// Threads on their way to and from linked Ichors. See `moves_over.blood`.
     pub over: OverState = OverState {},
     /// How the servers are connected. See `host_state.blood`.
     pub fleet: FleetState = FleetState {},
-    /// What agents say about Noe itself. See `reports.blood`.
+    /// What agents say about Ichor itself. See `reports.blood`.
     pub reports: store.Table<Report>,
-    /// Noe for other programs: the operations, the last answers, and calls that wait, by connection. See `api.blood`.
+    /// Ichor for other programs: the operations, the last answers, and calls that wait, by connection. See `api.blood`.
     pub api: Vec<ApiOp> = api_ops(),
     pub api_done: ApiDone = ApiDone {},
     pub api_waits: Map<u64, ApiWait> = Map.new(),
@@ -295,7 +295,7 @@ pub fn collections() -> Vec<str> {
         "push_keys", "push_devices", "hooks", "deliveries", "rules", "watches", "connections", "skills", "skill_files",
         "machine_pools", "machines", "elastic", "prefs",
         "visits",
-        "noe_links",
+        "ichor_links",
         "chips",
         "forge_logins",
         "members", "audit",
@@ -365,7 +365,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
     w.items.rows.for_each({ id, item => pairs.push((item.thread.clone(), id.clone(), item.n)) })
     pairs.sort_by({ a, b => a.2.cmp(b.2) })
     for p in pairs { index_item(mut w, p.0, p.1) }
-    // Noe may have stopped before the last changes were in the repositories.
+    // Ichor may have stopped before the last changes were in the repositories.
     for id in w.bots.rows.keys() { w.note_bot(id) }
     w
 }
@@ -523,7 +523,7 @@ pub fn World.online(w: World, host: str) -> bool needs { std.sys.Clock } {
     match w.heard.get_view(host) { .Some(at) => at + 40_000 > now(), .None => false }
 }
 
-pub fn World.setting(w: World) -> Settings { w.settings.rows.get_cloned("noe") ?? Settings { id: "noe" } }
+pub fn World.setting(w: World) -> Settings { w.settings.rows.get_cloned("ichor") ?? Settings { id: "ichor" } }
 
 /// Asks the agent of a server to look at or change a folder. The answer lands in `w.seen` under `part`, the part is
 /// drawn again, and `World.on_answer` runs. A page cannot send orders while it is drawn, so it does this:
@@ -536,7 +536,7 @@ pub fn World.look(mut w: World, host: str, move place: wire.Place, move what: wi
         return
     }
     if what is .Agent(.Git(_)) && !(match w.hosts.find(host) { .Some(h) => h.git, .None => false }) {
-        w.seen.insert(part.clone(), Answer { error: "This server still has to install the new version of Noe. Try again in a few minutes.", at: now() })
+        w.seen.insert(part.clone(), Answer { error: "This server still has to install the new version of Ichor. Try again in a few minutes.", at: now() })
         w.touch(part)
         return
     }

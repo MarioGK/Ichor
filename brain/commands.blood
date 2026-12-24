@@ -9,7 +9,7 @@
 /// - `show:workspace-model.model` goes to a field and opens its list.
 /// - `panel:files` shows this tab of the right panel, or closes the panel when the tab is open.
 /// - `menu:projects` opens this list inside the palette, see `World.palette_list`.
-/// - `run:back` calls `noe.commands.back` in the browser. A script adds its own functions there.
+/// - `run:back` calls `ichor.commands.back` in the browser. A script adds its own functions there.
 namespace brain
 
 pub struct Command {
@@ -55,7 +55,7 @@ pub fn commands() -> Vec<Command> {
         Command { id: "go.missions", group: "Go to", name: "Quests", keys: [("g m", "")], act: "go:/m", words: "missions workflows", sign: "quest/orange" },
         Command { id: "go.ports", group: "Go to", name: "Forwarded ports", act: "go:/ports", words: "tunnel localhost address dev server", sign: "out/sky" },
         Command { id: "chats.import", group: "Go to", name: "Import conversations", act: "go:/settings/import", words: "claude codex sessions history bring in chats", sign: "down/teal" },
-        Command { id: "apps.connect", group: "Go to", name: "Use Noe in another app", act: "go:/settings/apps?connect=1", words: "mcp claude codex chatgpt connect outside agent", sign: "layers/teal" },
+        Command { id: "apps.connect", group: "Go to", name: "Use Ichor in another app", act: "go:/settings/apps?connect=1", words: "mcp claude codex chatgpt connect outside agent", sign: "layers/teal" },
         Command { id: "go.settings", group: "Go to", name: "Settings", keys: [("g s", "")], act: "go:/settings", sign: "gear/slate" },
         Command { id: "usage.open", group: "Usage", name: "Usage", keys: [("mod+u", FREE), ("g a", "")], act: "go:/settings/usage", words: "cost tokens limits money analytics", sign: "chart/green" },
         Command { id: "usage.cost", group: "Usage", name: "Show cost", keys: [("c", "usagePageOpen")], act: "click:usage.cost", quiet: true },
@@ -235,7 +235,7 @@ pub fn World.key_note(w: World, user: str, id: str) -> str {
 }
 
 /// All shortcuts of a person. The last one that fits wins. A command that they changed has only their keys, and every
-/// other one the usual keys, also those that a new version of Noe brings.
+/// other one the usual keys, also those that a new version of Ichor brings.
 pub fn World.key_rules(w: World, user: str, all: Vec<Command>) -> Vec<KeyRule> {
     let own = w.own_key_rules(user)
     let changed: Set<str> = Set.new()

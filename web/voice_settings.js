@@ -7,15 +7,15 @@
   const button = (control, label, run, look = 'btn') => { const b = make('button', { type: 'button', className: look, textContent: label, onclick: run }); b.dataset.c = control; return b }
 
   async function mics(box) {
-    const list = await noe.voice.ranked()
+    const list = await ichor.voice.ranked()
     const rows = list.map((d, i) => {
       const row = make('div', { className: 'voice-row' }, make('div', { className: 'grow' }, make('div', { className: 'strong', textContent: `${i + 1}. ${d.label}` }), make('div', { className: 'muted small', textContent: d.here ? (list.findIndex(x => x.here) === i ? 'This one is used' : 'Connected') : 'Not connected' })))
-      if (i) { const up = button('voice.mic-up', 'Move up', () => { const all = [...list]; all.splice(i - 1, 0, ...all.splice(i, 1)); noe.voice.rank(all); mics(box) }); up.setAttribute('aria-label', `Move ${d.label} up`); row.append(up) }
-      if (!d.here) row.append(button('voice.mic-forget', 'Forget', () => { noe.voice.rank(list.filter(x => x !== d)); mics(box) }))
+      if (i) { const up = button('voice.mic-up', 'Move up', () => { const all = [...list]; all.splice(i - 1, 0, ...all.splice(i, 1)); ichor.voice.rank(all); mics(box) }); up.setAttribute('aria-label', `Move ${d.label} up`); row.append(up) }
+      if (!d.here) row.append(button('voice.mic-forget', 'Forget', () => { ichor.voice.rank(list.filter(x => x !== d)); mics(box) }))
       return row
     })
     if (!rows.length || list.some(d => !d.label || /^Microphone \d+$/.test(d.label))) rows.push(make('div', { className: 'line' }, make('span', { className: 'muted small grow', textContent: 'The browser names the microphones after you allowed it to use one.' }), button('voice.mic-allow', 'Allow the microphone', async () => {
-      try { (await noe.voice.capture(() => {}, () => {})).end() } catch { said(box, 'This browser does not let Noe use a microphone.') }
+      try { (await ichor.voice.capture(() => {}, () => {})).end() } catch { said(box, 'This browser does not let Ichor use a microphone.') }
       mics(box)
     })))
     let tests = box.querySelector('.voice-tests')
@@ -38,7 +38,7 @@
     const over = new Promise(done => { running = done })
     try {
       let count = 0
-      mic = await noe.voice.capture((samples, level) => {
+      mic = await ichor.voice.capture((samples, level) => {
         chunks.push(samples)
         count += samples.length
         meter.value = Math.min(1, Math.sqrt(level) * 1.9)
@@ -48,7 +48,7 @@
       }, () => running?.())
       b.textContent = 'Stop'
       await over
-    } catch (e) { said(box, e.name === 'NotAllowedError' ? 'This browser does not let Noe use the microphone.' : 'No microphone could be opened.'); return null }
+    } catch (e) { said(box, e.name === 'NotAllowedError' ? 'This browser does not let Ichor use the microphone.' : 'No microphone could be opened.'); return null }
     finally { mic?.end(); running = null; b.textContent = label; meter.value = 0 }
     return { chunks, loud, label: mic.label }
   }
@@ -57,12 +57,12 @@
     if (!r) return
     if (r.loud < .002) return said(box, `${r.label || 'The microphone'} hears nothing. Is it muted?`)
     said(box, `You hear ${r.label || 'the microphone'} now.`)
-    const audio = new Audio(URL.createObjectURL(noe.voice.wav(r.chunks)))
+    const audio = new Audio(URL.createObjectURL(ichor.voice.wav(r.chunks)))
     audio.onended = () => { URL.revokeObjectURL(audio.src); said(box, 'The microphone works.') }
     audio.play().catch(() => said(box, 'The microphone works, but this browser did not play the sound.'))
   }
   async function testModel(box) {
-    const plan = await noe.voice.plan(true)
+    const plan = await ichor.voice.plan(true)
     if (!plan?.ready) return said(box, 'Configure the speech service above first.')
     const r = await record(box, 'voice.model-test', 10)
     if (!r) return
@@ -72,7 +72,7 @@
     for (const c of r.chunks) { pcm.set(c, at); at += c.length }
     const stub = { target: {}, stopper: new AbortController() }
     try {
-      const begin = performance.now(), text = await noe.voice.sendWav(stub, pcm, { raw: 1 })
+      const begin = performance.now(), text = await ichor.voice.sendWav(stub, pcm, { raw: 1 })
       said(box, text ? `“${text}” in ${((performance.now() - begin) / 1000).toFixed(1)} s` : 'No speech heard')
     } catch (e) { said(box, e.message) }
   }
@@ -80,9 +80,9 @@
   async function deviceVoices(root) {
     const list = root.querySelector('[data-c="voice.read-voice"]')
     if (!list || root.querySelector('[data-c="voice.read"]')?.value !== 'system') return
-    for (const v of await noe.deviceVoices()) list.add(new Option(`${v.name} (${v.lang})`, v.voiceURI))
-    list.value = localStorage.getItem('noe.read.voice') ?? ''
-    list.addEventListener('change', e => { e.stopPropagation(); localStorage.setItem('noe.read.voice', list.value) })
+    for (const v of await ichor.deviceVoices()) list.add(new Option(`${v.name} (${v.lang})`, v.voiceURI))
+    list.value = localStorage.getItem('ichor.read.voice') ?? ''
+    list.addEventListener('change', e => { e.stopPropagation(); localStorage.setItem('ichor.read.voice', list.value) })
   }
 
   function open(root, ending) {
@@ -96,5 +96,5 @@
     fetch('/settings/voice/look', { method: 'POST', body: new URLSearchParams() }).catch(() => {})
   }
   document.addEventListener('DOMContentLoaded', () => open(byId('main'), []))
-  noe.features.main.push(open)
+  ichor.features.main.push(open)
 }

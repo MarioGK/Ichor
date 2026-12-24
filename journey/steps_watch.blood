@@ -1,4 +1,4 @@
-/// What Noe says about its servers without being asked: a server that is away, one that is out of room, the threads that
+/// What Ichor says about its servers without being asked: a server that is away, one that is out of room, the threads that
 /// weigh most, and who came in. And who gets new work.
 namespace journey
 
@@ -166,7 +166,7 @@ priv fn watch_away(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("thread.away", .Text("The connection"))?
     b.wait_for("the first step that fails is the server, with what helps", "(s => s.innerText.includes('The server $name') && /last heard/i.test(s.innerText))(document.querySelector('.way-step[data-first]')) && [...document.querySelectorAll('.way-step')].at(-1).innerText.includes('Nobody knows before the server answers')")?
     b.look("watch-why")?
-    b.wait_for("the text for somebody else", "['Cause: The server $name', 'Route: http', '→ $name', 'Version of the server: ', 'Version of Noe: ', 'Attempts: ', 'HTTP status: ', 'Next try: ', 'Trace: '].every(t => noe.connection.report().includes(t))")?
+    b.wait_for("the text for somebody else", "['Cause: The server $name', 'Route: http', '→ $name', 'Version of the server: ', 'Version of Ichor: ', 'Attempts: ', 'HTTP status: ', 'Next try: ', 'Trace: '].every(t => ichor.connection.report().includes(t))")?
     b.click_for("connection.copy", .Any)?
     b.proves("t3.connection.diagnosis-copy")
     b.click_for("connection.close", .Any)?
@@ -269,7 +269,7 @@ pub fn watch_sign_in(mut b: Browser, w: World, agent: str) -> str needs { Drive 
     open_settings(mut b, "devices", "/settings/devices")?
     let code = watch_link(mut b)?
     let done = w.direct_as(agent, .Post, "/pair/use", "{\"code\":\"$code\"}")?
-    let cookie = done.cookie.split(";")[0].replace("noe_session=", "")
+    let cookie = done.cookie.split(";")[0].replace("ichor_session=", "")
     if done.status != 200 || cookie.is_empty() { fail Fault.Wrong("the link did not sign in the other browser: ${done.status}") }
     cookie
 }

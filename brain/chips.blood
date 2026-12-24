@@ -1,11 +1,11 @@
 /// Chips: things that a person puts into a message besides words, such as a file, another thread or lines of a terminal.
 ///
-/// In the text a chip is a Markdown link, `[label](noe:kind/value)`, so a message stays plain Markdown everywhere: in
+/// In the text a chip is a Markdown link, `[label](ichor:kind/value)`, so a message stays plain Markdown everywhere: in
 /// drafts, in the queue, in forks and in the search. A short value, such as the id of a thread, stands in the link itself.
-/// A long one, such as the output of a terminal, is a `Chip` of its own, and the link has its id: `noe:terminal/ch_…`.
+/// A long one, such as the output of a terminal, is a `Chip` of its own, and the link has its id: `ichor:terminal/ch_…`.
 ///
 /// A new kind needs a line in `chip_kinds`, what a model reads in `World.chip_says`, and what a person sees after a click
-/// in `World.chip_card`. The page adds a chip with `noe.chip({kind, label, value})`, see `web/composer.js`.
+/// in `World.chip_card`. The page adds a chip with `ichor.chip({kind, label, value})`, see `web/composer.js`.
 namespace brain
 
 @derive(std.Json, store.Doc)
@@ -59,7 +59,7 @@ pub fn chips_in(text: str) -> Vec<ChipSpot> {
     let out: Vec<ChipSpot> = []
     let at: u64 = 0
     loop {
-        let mid = text.find_from("](noe:", at) catch { NotFound => break }
+        let mid = text.find_from("](ichor:", at) catch { NotFound => break }
         at = mid + 6
         let end = text.find_from(")", at) catch { NotFound => break }
         let from = mid
@@ -97,17 +97,17 @@ priv fn chips_replaced(text: str, spots: Vec<ChipSpot>, instead: Vec<str>) -> st
 
 /// The text with the labels of its chips, for titles, lists and the search.
 pub fn chips_as_words(text: str) -> str {
-    if !text.contains("](noe:") { return text.clone() }
+    if !text.contains("](ichor:") { return text.clone() }
     let spots = chips_in(text)
     let words: Vec<str> = []
     for s in spots { words.push(s.label.clone()) }
     chips_replaced(text, spots, words)
 }
 
-/// A chip as Markdown, for text that Noe itself writes.
+/// A chip as Markdown, for text that Ichor itself writes.
 pub fn chip_text(kind: str, label: str, value: str) -> str {
     let clean = one_line(label).replace("[", "(").replace("]", ")").replace("\\", "/")
-    "[${short(if clean.is_empty() { kind.clone() } else { clean }, CHIP_LABEL)}](noe:$kind/${encoded(value).replace("(", "%28").replace(")", "%29")})"
+    "[${short(if clean.is_empty() { kind.clone() } else { clean }, CHIP_LABEL)}](ichor:$kind/${encoded(value).replace("(", "%28").replace(")", "%29")})"
 }
 
 // --- What a person sends ---
@@ -159,7 +159,7 @@ pub struct ChipSays { pub here: str, pub below: str = "" }
 
 /// The message as a model gets it: a name in the place of each chip, and below what the chips hold.
 pub fn World.spell(w: World, t: Thread, text: str) -> str {
-    if !text.contains("](noe:") { return text.clone() }
+    if !text.contains("](ichor:") { return text.clone() }
     let spots = chips_in(text)
     let here: Vec<str> = []
     let below: Vec<str> = []
@@ -186,14 +186,14 @@ priv fn World.repo_of_chip(w: World, workspace: str, value: str) -> Option<(Proj
     .None
 }
 
-/// What each kind means for a model. None when Noe does not know it, or when what it names is gone.
+/// What each kind means for a model. None when Ichor does not know it, or when what it names is gone.
 priv fn World.chip_says(w: World, t: Thread, s: ChipSpot, value: str) -> Option<ChipSays> {
     match s.kind {
         "file" | "folder" => .Some(ChipSays { here: if value.contains(" ") { "@\"$value\"" } else { "@$value" } })
         "thread" => {
             let other = w.threads.rows.get_cloned(value)?
             if other.workspace != t.workspace { return .None }
-            .Some(ChipSays { here: "the thread \"${other.title}\"", below: "The thread \"${other.title}\" has the id ${other.id}. Read it with the tool `read_mentioned` of Noe when you need it." })
+            .Some(ChipSays { here: "the thread \"${other.title}\"", below: "The thread \"${other.title}\" has the id ${other.id}. Read it with the tool `read_mentioned` of Ichor when you need it." })
         }
         "project" => {
             let p = w.projects.rows.get_cloned(value)?
@@ -320,7 +320,7 @@ pub fn World.read_mentioned(w: World, by: Caller, a: ReadMentioned) -> Result<st
     for id in w.shown_items(by.thread.id) {
         if named { break }
         let .Some(i) = w.items.find(id) else { continue }
-        if i.author != .Person || !i.text.contains("](noe:thread/") { continue }
+        if i.author != .Person || !i.text.contains("](ichor:thread/") { continue }
         for s in chips_in(i.text) { if s.kind == "thread" && s.value == a.thread { named = true } }
     }
     let .Some(other) = w.threads.rows.get_cloned(a.thread) else { return .Err("There is no thread with this id.") }
@@ -333,8 +333,8 @@ pub fn World.read_mentioned(w: World, by: Caller, a: ReadMentioned) -> Result<st
 
 // --- What people see ---
 
-/// Where a chip stands while Markdown becomes HTML, because it only lets addresses of Noe and the web through.
-priv const CHIP_PLACE: str = "/noe-chip/"
+/// Where a chip stands while Markdown becomes HTML, because it only lets addresses of Ichor and the web through.
+priv const CHIP_PLACE: str = "/ichor-chip/"
 
 /// A message of a person, with its chips.
 pub fn World.draw_words(w: World, mut h: http.HtmlBuf, workspace: str, text: str, thread: str = "") {
@@ -345,12 +345,12 @@ pub fn World.draw_words(w: World, mut h: http.HtmlBuf, workspace: str, text: str
         ways.links = s.links()
         ways.links.raw = ""
     }
-    if !text.contains("](noe:") {
+    if !text.contains("](ichor:") {
         kit.markdown_with(mut h, text, ways)
         return
     }
     let own = http.HtmlBuf.new()
-    kit.markdown_with(mut own, text.replace("](noe:", "](${CHIP_PLACE}"), ways)
+    kit.markdown_with(mut own, text.replace("](ichor:", "](${CHIP_PLACE}"), ways)
     let html = own.finish().into_str()
     let start = "<a href=\"${CHIP_PLACE}"
     let at: u64 = 0

@@ -1,4 +1,4 @@
-/// The browser as tools for models. `noe-agent tools` runs beside the provider and passes these calls to the agent on the
+/// The browser as tools for models. `ichor-agent tools` runs beside the provider and passes these calls to the agent on the
 /// same machine, because the brain never runs a browser. The token of the turn says which thread calls.
 namespace agent
 
@@ -86,7 +86,7 @@ pub struct BrowserSaid { pub text: str, pub failed: bool = false, pub picture: s
 
 // --- In the program beside the provider ---
 
-/// Adds the tools of the browser to those of the brain. A turn without tools of Noe gets none here either.
+/// Adds the tools of the browser to those of the brain. A turn without tools of Ichor gets none here either.
 pub fn with_browser_tools(bridge: Bridge, tools: str) -> str {
     let list = tools.trim()
     if bridge.browser.is_empty() || list.len() < 3 || !list.ends_with("]") { return list }

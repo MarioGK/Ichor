@@ -13,13 +13,13 @@ Everything that a thread says is in two places: TerraScale, and for the last cha
 ## When a server is gone
 
 1. Open the thread. The dialog **Continue on another server** says from when its safe copy is.
-2. Choose a server and press **Move**. After 15 minutes without the old server Noe does this by itself for threads that wait or run. Settings, Threads changes the time.
+2. Choose a server and press **Move**. After 15 minutes without the old server Ichor does this by itself for threads that wait or run. Settings, Threads changes the time.
 
-The files are in `safe/` in the data folder of the server that keeps them. A `.bundle` is a Git bundle: `git clone <file>` does not need Noe. A `.tar` is a plain archive.
+The files are in `safe/` in the data folder of the server that keeps them. A `.bundle` is a Git bundle: `git clone <file>` does not need Ichor. A `.tar` is a plain archive.
 
 ## When the brain is gone
 
-Start a new brain with the same database and the same `age` key. It reads all documents at its start. When its old disk still exists, put `NOE_DATA/db` in place first: its journal has what TerraScale did not get yet.
+Start a new brain with the same database and the same `age` key. It reads all documents at its start. When its old disk still exists, put `ICHOR_DATA/db` in place first: its journal has what TerraScale did not get yet.
 
 ## Old folders
 

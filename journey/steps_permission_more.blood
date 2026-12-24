@@ -134,7 +134,7 @@ pub fn permission_bot_lists(mut b: Browser, w: World) needs { Drive } fails { Fa
     b.click_for("team-ask.save", .Page("/asks"))?
     let _ = b.call_god(w, "Pip", "Answer in one short line.", model)?
     asked_long(mut b, "the first turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
-    b.fill("composer.text", "Call the tool list_decisions of the server noe. Then reply only with the last word of the question that somebody asked there.")?
+    b.fill("composer.text", "Call the tool list_decisions of the server ichor. Then reply only with the last word of the question that somebody asked there.")?
     b.click_for("composer.send", .Sends("/say"))?
     asked_long(mut b, "it knows the question", model_says("/birdhouse/i"))?
     b.open("${w.origin}/asks")?

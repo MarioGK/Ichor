@@ -1,4 +1,4 @@
-/// Signing in to MCP servers with OAuth: finding the place, registering Noe as a client, the code with PKCE, and
+/// Signing in to MCP servers with OAuth: finding the place, registering Ichor as a client, the code with PKCE, and
 /// renewing the token. All of it happens in the brain. The tokens are encrypted like secrets and never leave it.
 namespace brain
 
@@ -120,10 +120,10 @@ priv fn plan_login(config: Config, ready: Result<(McpPlace, Connection, str), st
     } else {
         if at.registration_endpoint.is_empty() { return .Err("This server does not take new clients by itself. Register one there with the address ${connection_return(config)} and write its id into the settings of this server.") }
         check_login_url(at.registration_endpoint, near)?
-        let body = "{\"client_name\":\"Noe\",\"redirect_uris\":[${std.json.encode(connection_return(config))}],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"none\"}"
+        let body = "{\"client_name\":\"Ichor\",\"redirect_uris\":[${std.json.encode(connection_return(config))}],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"none\"}"
         let said = curl(CurlAsk { url: at.registration_endpoint.clone(), headers: [("Content-Type", "application/json"), ("Accept", "application/json")], body })?
         let made = std.json.decode<NewClient>(said.body) ?? NewClient {}
-        if said.status >= 300 || made.client_id.is_empty() { return .Err("The server did not accept Noe as a client. It answered with the status ${said.status}.") }
+        if said.status >= 300 || made.client_id.is_empty() { return .Err("The server did not accept Ichor as a client. It answered with the status ${said.status}.") }
         auth.client = made.client_id.clone()
         known = made.client_secret.clone()
         auth.method = if known.is_empty() { "none" } else if made.token_endpoint_auth_method == "client_secret_basic" { "client_secret_basic" } else { "client_secret_post" }

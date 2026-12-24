@@ -11,8 +11,8 @@ priv const FLOW_STARTER: str = """
 
 pub const FLOW_SKILL: str = """
     ---
-    name: noe-workflows
-    description: Write, test and debug Noe TypeScript workflows and interpret a run's saved steps.
+    name: ichor-workflows
+    description: Write, test and debug Ichor TypeScript workflows and interpret a run's saved steps.
     ---
     In Settings, Workflows, create a .ts file with one workflow(name, options, async (payload, runId) => {...}). Use a positive integer version. A worker checks the file; on error inspect the line and correct it. The last valid definition remains live.
     Use deterministic control flow. Each operation needs a unique key, including the iteration number in loops. Await step(key, () => result) for computations and Promise.all for parallel calls. Return JSON only. No imports or machine APIs. Inspect each saved result on the run page before resuming. Bump the version before changing steps. Test with a small JSON payload and an ask before work with side effects.

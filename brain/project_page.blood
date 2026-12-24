@@ -48,7 +48,7 @@ pub fn World.project_settings(w: World, q: Req) -> Option<Page> needs { std.sys.
     else { kit.button(mut h, "about.archive", "Archive", "archive", .Plain, .Sure { url: "$base/archive", question: "Archive this project? Its threads stay available." }) }
     let (n, mark) = w.threads_mark(p.id)
     kit.button(mut h, "about.delete", "Delete", "trash", .Danger, .Sure {
-        url: "$base/delete/$mark", question: "Delete ${p.name} from Noe?${if n == 0 { "" } else { " Its $n ${if n == 1 { "thread" } else { "threads" }} will be deleted too." }} ${if p.folder.is_empty() { "The repository stays where it is." } else { "The folder on the server stays." }}",
+        url: "$base/delete/$mark", question: "Delete ${p.name} from Ichor?${if n == 0 { "" } else { " Its $n ${if n == 1 { "thread" } else { "threads" }} will be deleted too." }} ${if p.folder.is_empty() { "The repository stays where it is." } else { "The folder on the server stays." }}",
     })
     kit.end(mut h)
     kit.end(mut h)
@@ -122,7 +122,7 @@ priv fn World.project_cards(w: World, mut h: http.HtmlBuf, p: Project) needs { s
     let file = w.project_file(p.id)
     kit.card(mut h, "File in the repository", "")
     if file.name.is_empty() {
-        kit.say(mut h, "muted", "There is no noe.json or t3.json. With one, everybody who opens the repository gets the same icon, scripts and way to work.")
+        kit.say(mut h, "muted", "There is no ichor.json or t3.json. With one, everybody who opens the repository gets the same icon, scripts and way to work.")
     } else if !file.wrong.is_empty() {
         kit.open(mut h, "div", [("class", "wrong"), ("role", "alert")])
         h.text("${file.name} cannot be used, so everything in it is ignored. ${file.wrong}")

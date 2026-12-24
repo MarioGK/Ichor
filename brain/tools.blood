@@ -1,4 +1,4 @@
-/// The tools that models get from Noe. `GET /agent/tools` lists them and `POST /agent/tool` calls one. The token belongs
+/// The tools that models get from Ichor. `GET /agent/tools` lists them and `POST /agent/tool` calls one. The token belongs
 /// to one turn, so a tool always knows who is asking.
 ///
 /// A tool is a struct with `@derive(std.Json, kit.Args)` and a function `fn World.<tool>(mut w: World, by: Caller, a: <Struct>) -> Result<str, str>`.
@@ -49,7 +49,7 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     list.append_move(event_tools(by))
     list.append_move(move_tools())
     if !by.thread.bot.is_empty() && w.may_use_servers(by.thread.workspace) { list.push(ListMachines.entry()) }
-    list.append_move(noe_tools())
+    list.append_move(ichor_tools())
     list.append_move(host_tools())
     list.append_move(w.organize_tools(by))
     list.append_move(project_tools())
@@ -95,7 +95,7 @@ priv fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result
     if w.event_tool(by, name, args) is .Some(done) { return done }
     if w.organize_tool(by, name, args) is .Some(done) { return done }
     if w.move_tool(by, name, args) is .Some(done) { return done }
-    if w.noe_tool(by, name, args) is .Some(done) { return done }
+    if w.ichor_tool(by, name, args) is .Some(done) { return done }
     if w.host_tool(by, name, args) is .Some(done) { return done }
     if w.connection_tool(by, name, args) is .Some(done) { return done }
     if w.delegate_tool(by, name, args) is .Some(done) { return done }

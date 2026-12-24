@@ -197,9 +197,9 @@ pub fn Browsers.within(b: Browsers, thread: str, code: str, by_value: bool = tru
     loop {
         let f = b.front(thread)?
         let (value, wrong) = try {
-            let world = b.call(f.session, "Page.createIsolatedWorld", "{\"frameId\":${std.json.encode(f.target)},\"worldName\":\"noe\"}")?
+            let world = b.call(f.session, "Page.createIsolatedWorld", "{\"frameId\":${std.json.encode(f.target)},\"worldName\":\"ichor\"}")?
             let context = try { std.json.Cursor.new(world).field("executionContextId")?.as_u64()? } catch { _ => 0 }
-            let script = "(globalThis.__noe ??= $BROWSER_SCRIPT(${f.loads})).$code"
+            let script = "(globalThis.__ichor ??= $BROWSER_SCRIPT(${f.loads})).$code"
             let json = b.call(f.session, "Runtime.evaluate", "{\"contextId\":$context,\"returnByValue\":$by_value,\"awaitPromise\":true,\"userGesture\":true,\"expression\":${std.json.encode(script)}}")?
             browser_value(json, by_value)
         } catch { Refused { text } => ("", text) }
@@ -296,7 +296,7 @@ pub fn browser_address(b: Browsers, text: str) -> str fails { Refused } {
     if !low.starts_with("http://") && !low.starts_with("https://") { fail Refused { text: "Only addresses with http and https can be opened. Serve files with a small web server." } }
     let host = browser_host(url)
     let sites = b.state.with({ mut s => s.sites.clone() })
-    for site in sites { if host == site || host == "$site:443" || host == "$site:80" { fail Refused { text: "This browser cannot open Noe itself." } } }
+    for site in sites { if host == site || host == "$site:443" || host == "$site:80" { fail Refused { text: "This browser cannot open Ichor itself." } } }
     url
 }
 

@@ -1,4 +1,4 @@
-/// The usage of the programs outside of Noe, for example in a terminal. They write their conversations into files, and
+/// The usage of the programs outside of Ichor, for example in a terminal. They write their conversations into files, and
 /// each file says how many tokens it took. Only the numbers leave this machine, and only for programs that a person
 /// allowed.
 namespace agent

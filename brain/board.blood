@@ -68,6 +68,6 @@ pub fn World.remind_board(mut w: World, turn: Turn) needs { Change } {
         let _ = w.board.edit(e.id, { mut x => x.reminders += 1 })
     }
     if !ids.is_empty() {
-        w.start_turn(t.id, .Noe, "", "Still open: ${std.text.join(ids, ", ")}. Use post_quest or edit_board for each now. Record the actual answer for questions.", [], .Some(turn.tool_session.clone()))
+        w.start_turn(t.id, .Ichor, "", "Still open: ${std.text.join(ids, ", ")}. Use post_quest or edit_board for each now. Record the actual answer for questions.", [], .Some(turn.tool_session.clone()))
     }
 }

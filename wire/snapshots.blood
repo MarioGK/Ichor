@@ -1,5 +1,5 @@
 /// Snapshots of the files of a thread, and comparing two states of them. Every turn keeps one before and one after it, by
-/// the names `<turn>-before` and `<turn>-after`. The server has them, and Noe knows only the names.
+/// the names `<turn>-before` and `<turn>-after`. The server has them, and Ichor knows only the names.
 namespace wire
 
 @derive(std.Json, std.Eq)

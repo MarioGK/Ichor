@@ -1,5 +1,5 @@
 /// What tools gave back, in the form that people read it in: a file as code with its line numbers, and hits of a search under
-/// the names of their files. Both open the file in Noe.
+/// the names of their files. Both open the file in Ichor.
 namespace kit
 
 priv const HITS_MOST: u64 = 300

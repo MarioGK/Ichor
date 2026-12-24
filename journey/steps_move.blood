@@ -10,7 +10,7 @@ pub fn move_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let way = move_healthy(mut b, mut w, project, model)?
     move_back(mut b, w, way)?
     move_reasons(mut b, w, way)?
-    noes_helper_holds(mut b)?
+    ichors_helper_holds(mut b)?
 }
 
 /// Signs in, starts the second server and waits until both can work. Returns the cheap model of Claude.
@@ -78,7 +78,7 @@ pub fn connect_spare(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.wait_for("the spare server to connect", "document.querySelectorAll('#fleet [title=Connected]').length === 3")?
 }
 
-/// A project whose server nobody may write to: everything has to go through Noe.
+/// A project whose server nobody may write to: everything has to go through Ichor.
 pub fn move_project(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
     let repo = "${w.folder}/harbor.git"
     make_folder("${w.folder}/seed-harbor")?
@@ -98,7 +98,7 @@ pub fn move_say(mut b: Browser, text: str) needs { Drive } fails { Fault } {
     move_done(mut b)?
 }
 
-/// What the model wrote after the last message of a person or of Noe that started a turn.
+/// What the model wrote after the last message of a person or of Ichor that started a turn.
 priv const MOVE_ANSWER: str = "(all => all.slice(all.findLastIndex(e => e.matches('.mine')) + 1).map(e => e.querySelector(':scope > .md')?.innerText ?? '').join(' ').trim())([...document.querySelectorAll('#turns .turn article:not(.note)')])"
 
 pub fn move_done(mut b: Browser) needs { Drive } fails { Fault } { b.wait_for("the answer is there", "$MOVE_ANSWER && !document.querySelector('[data-c=\"thread.stop\"]')")? }

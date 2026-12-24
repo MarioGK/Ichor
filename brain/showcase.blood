@@ -31,7 +31,7 @@ pub fn showcase_page() -> Page {
         kit.tool(mut h, "showcase", kit.ToolRow { title: "Ask the lamp server", name: "lamps", input: "{\"lamp\":\"north\"}", output: "No answer after 10 seconds", failed: true })
     })
     showcase_part(mut h, "A page that the model made", { mut h => kit.frame(mut h, "showcase.page", "showcase-page", "Lights of tonight", "/page/showcase") })
-    showcase_part(mut h, "A plan, a note of Noe, and a failure", { mut h =>
+    showcase_part(mut h, "A plan, a note of Ichor, and a failure", { mut h =>
         kit.open(mut h, "article", [("class", "it")])
         kit.markdown(mut h, "### Plan\n1. Find the sunset\n2. Replace the timer\n3. Test it for a whole year")
         kit.close(mut h, "article")

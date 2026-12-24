@@ -294,7 +294,7 @@ priv fn World.work_items(w: World, thread: str, turn: str) -> Vec<Item> {
 
 /// Many tools are behind one that finds them and one that calls them. People see the tool that was really called.
 pub fn called(i: Item) -> Item {
-    if i.kind != .Tool || i.tool.replace("mcp__noe__", "") != "tool_call" { return i.clone() }
+    if i.kind != .Tool || i.tool.replace("mcp__ichor__", "") != "tool_call" { return i.clone() }
     let wrapper = std.json.Value.parse(i.input) ?? .Null
     let name = jtext(wrapper, "name")
     if name.is_empty() { return i.clone() }

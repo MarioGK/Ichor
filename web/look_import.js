@@ -1,4 +1,4 @@
-// Reads themes of Noe, T3 Code and VS Code, and finds and unpacks the ones of Open VSX. `look.js` loads it when somebody
+// Reads themes of Ichor, T3 Code and VS Code, and finds and unpacks the ones of Open VSX. `look.js` loads it when somebody
 // imports or searches. Everything here is only text and numbers: nothing of a package runs.
 
 // JSON as VS Code writes it, with comments and commas at the end.
@@ -34,19 +34,19 @@ const light = c => c.map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + 
 const contrast = (a, b) => (Math.max(light(a), light(b)) + .05) / (Math.min(light(a), light(b)) + .05)
 
 const side = () => ({ page: '', accent: '', colors: [] })
-const theme = name => ({ noe_theme: 1, name: String(name || 'Theme').trim().slice(0, 48), light: side(), dark: side(), css: '' })
+const theme = name => ({ ichor_theme: 1, name: String(name || 'Theme').trim().slice(0, 48), light: side(), dark: side(), css: '' })
 
 /** One theme from the text of a file. The name of the file helps when the theme has none. */
 export function themesFrom(text, file = '') {
   const value = loose(text)
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('This is not a theme.')
-  if (value.noe_theme) return { ...theme(value.name), light: { ...side(), ...value.light }, dark: { ...side(), ...value.dark }, css: String(value.css ?? '') }
+  if (value.ichor_theme) return { ...theme(value.name), light: { ...side(), ...value.light }, dark: { ...side(), ...value.dark }, css: String(value.css ?? '') }
   if (value.version === 1 || (value.appearance && (value.canvas || value.colors))) return fromT3(value)
   if (value.tokenColors || Object.keys(value.colors ?? {}).some(k => k.includes('.'))) return fromCode(value, value.displayName || value.name || file.replace(/(-color-theme)?\.jsonc?$/i, ''))
-  throw Error('This file has no colors that Noe knows.')
+  throw Error('This file has no colors that Ichor knows.')
 }
 
-// The roles of T3 Code by the names of Noe.
+// The roles of T3 Code by the names of Ichor.
 const ROLES = {
   sidebar: 'side-bg', surface: 'card', surfaceRaised: 'raised', accentSurface: 'active', border: 'line', input: 'line-strong', text: 'text', textMuted: 'muted', placeholder: 'faint',
   accentForeground: 'accent-ink', messageActionHover: 'accent-hover', errorForeground: 'bad', warningForeground: 'ask', updateForeground: 'busy', messageSurface: 'mine', messageForeground: 'mine-text',

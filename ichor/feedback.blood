@@ -1,12 +1,12 @@
-/// `noe feedback`.
-namespace noe
+/// `ichor feedback`.
+namespace ichor
 
 @derive(cli.Command)
 pub enum FeedbackCommand {
-    @cli.Command(help: "File a report. It stays inside of Noe")
+    @cli.Command(help: "File a report. It stays inside of Ichor")
     Send {
         @cli.Command(help: "bug, confusing, missing_capability, wrong_docs or other") kind: str,
-        @cli.Command(help: "Name of the tool, a command of noe, or general") subject: str,
+        @cli.Command(help: "Name of the tool, a command of ichor, or general") subject: str,
         @cli.Command(help: "What you expected, at most 300 characters") expected: str,
         @cli.Command(help: "What happened, at most 300 characters") actual: str,
         @cli.Command(help: "What you did instead") workaround: Option<str>,

@@ -1,4 +1,4 @@
-# The four containers of Noe on beta: builder, brain, bots and accounts. See docs/deploy.md.
+# The four containers of Ichor on beta: builder, brain, bots and accounts. See docs/deploy.md.
 FROM docker.io/library/debian:trixie-slim AS base
 # The mirror in Brazil is a hundred times faster on beta. A stalled download starts again instead of waiting for minutes.
 RUN sed -i 's,http://deb.debian.org/debian$,http://ftp.br.debian.org/debian,' /etc/apt/sources.list.d/debian.sources && printf 'Acquire::Retries "10";\nAcquire::http::Timeout "8";\nAcquire::http::Pipeline-Depth "0";\n' > /etc/apt/apt.conf.d/90-stalls
@@ -26,11 +26,11 @@ COPY builder.sh /app/builder.sh
 CMD ["/app/builder.sh"]
 
 FROM base AS brain
-RUN apt-get update && apt-get install -y --no-install-recommends age openssl && rm -rf /var/lib/apt/lists/* && useradd --uid 1654 --home-dir /data noe
+RUN apt-get update && apt-get install -y --no-install-recommends age openssl && rm -rf /var/lib/apt/lists/* && useradd --uid 1654 --home-dir /data ichor
 COPY Caddyfile agent37.caddy ports.caddy ingress.caddy brain.sh release.sh /app/
 CMD ["/app/brain.sh"]
 
-# The sign-ins of Claude, Codex and Antigravity. No model and no code of Noe runs here.
+# The sign-ins of Claude, Codex and Antigravity. No model and no code of Ichor runs here.
 FROM base AS accounts
 RUN set -eu; cd /tmp; \
     curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 https://github.com/router-for-me/CLIProxyAPI/releases/download/v8.1.37/CLIProxyAPI_8.1.37_linux_aarch64_no-plugin.tar.gz -o proxy.tgz; \
@@ -43,12 +43,12 @@ CMD ["/app/accounts.sh"]
 FROM base AS bots
 RUN apt-get update && apt-get install -y --no-install-recommends age fd-find file gh less openssh-client python3 python3-venv ripgrep sudo unzip vim-tiny wget \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --uid 1654 --home-dir /data/home --shell /bin/bash noe \
-    && echo 'noe ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/noe
+    && useradd --uid 1654 --home-dir /data/home --shell /bin/bash ichor \
+    && echo 'ichor ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ichor
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
 # The browser of the bots, see agent/browser.blood. It runs without its own sandbox when this machine does not allow one.
 RUN apt-get update && apt-get install -y --no-install-recommends chromium chromium-sandbox fonts-dejavu-core fonts-liberation fonts-noto-color-emoji && rm -rf /var/lib/apt/lists/*
-ENV NOE_BROWSER_SANDBOX=optional
+ENV ICHOR_BROWSER_SANDBOX=optional
 RUN set -eu; cd /tmp; v=v24.12.0; \
     curl -fsSLO --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 10 "https://nodejs.org/dist/$v/node-$v-linux-arm64.tar.xz"; curl -fsSLO "https://nodejs.org/dist/$v/SHASUMS256.txt"; \
     grep " node-$v-linux-arm64.tar.xz$" SHASUMS256.txt | sha256sum -c -; \

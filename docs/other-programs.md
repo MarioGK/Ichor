@@ -1,4 +1,4 @@
-# Noe for other programs
+# Ichor for other programs
 
 Three doors lead to the same operations (`brain/api.blood`). Each call goes through `World.refusal`, as every change of a page does.
 
@@ -6,7 +6,7 @@ Three doors lead to the same operations (`brain/api.blood`). Each call goes thro
 |---|---|---|
 | `/mcp` | Claude Code, Codex, ChatGPT and every other MCP client | OAuth. A page asks which level the app gets |
 | `/api/<operation>` | Scripts | A token from Settings, Devices |
-| `noe` | People and scripts on any computer | `noe login <address>`, approved in a browser |
+| `ichor` | People and scripts on any computer | `ichor login <address>`, approved in a browser |
 
 ## Apps over MCP
 
@@ -34,33 +34,33 @@ A new operation is a struct with `@kit.Args`, a function that returns `Told`, a 
 
 ## The command line
 
-With a local installation of the brain and its web files, `noe up --demo` prints a loopback address for the read-only Harbor lights example. It uses no sign-in, database, agents or external services. The same example is available in a signed-in browser at `/p/demo/showcase`.
+With a local installation of the brain and its web files, `ichor up --demo` prints a loopback address for the read-only Harbor lights example. It uses no sign-in, database, agents or external services. The same example is available in a signed-in browser at `/p/demo/showcase`.
 
-In an empty browser panel, **Prepare browser** checks Chromium on the worker. `noe browser setup --thread ID` waits for the same check. On Linux the worker can unpack missing fonts and libraries from the Debian package index into its own data directory. It uses the host’s sandbox policy. `noe browser open URL --thread ID` opens the address there. A terminal in the thread sets `BROWSER` unless the user already chose one.
+In an empty browser panel, **Prepare browser** checks Chromium on the worker. `ichor browser setup --thread ID` waits for the same check. On Linux the worker can unpack missing fonts and libraries from the Debian package index into its own data directory. It uses the host’s sandbox policy. `ichor browser open URL --thread ID` opens the address there. A terminal in the thread sets `BROWSER` unless the user already chose one.
 
 In **Settings → Devices**, the installation owner can sign out everywhere and cancel unused device and app codes. Password changes belong to TerraScale. Make sure you can sign back in before ending all sessions.
 
-The Linux and Apple silicon Mac releases include `noe` and `install/noe.sh`. The client uses `curl` to contact the brain. Scripts can request `--json` on data commands. Exit status 0 means success, 1 means failure and 2 means a person has to act.
+The Linux and Apple silicon Mac releases include `ichor` and `install/ichor.sh`. The client uses `curl` to contact the brain. Scripts can request `--json` on data commands. Exit status 0 means success, 1 means failure and 2 means a person has to act.
 
-`noe god list` finds the workspace God. `noe quest list` shows Quests, newest first. Existing scripts can still use `noe bot` and `noe mission`. JSON fields and MCP operation names stay the same.
+`ichor god list` finds the workspace God. `ichor quest list` shows Quests, newest first. Existing scripts can still use `ichor bot` and `ichor mission`. JSON fields and MCP operation names stay the same.
 
 ```sh
-noe login https://noe.example.com
-id=$(noe thread start my-project "Find why the tests are slow")
-noe thread send "$id" "Now fix it" --wait
-printf %s "$TOKEN" | noe secret set GITHUB_TOKEN
+ichor login https://ichor.example.com
+id=$(ichor thread start my-project "Find why the tests are slow")
+ichor thread send "$id" "Now fix it" --wait
+printf %s "$TOKEN" | ichor secret set GITHUB_TOKEN
 ```
 
-`NOE_URL` and `NOE_API_TOKEN` go before the file with the sign-in. Shells and turns of a thread have `NOE_THREAD` and `NOE_FOLDER`.
+`ICHOR_URL` and `ICHOR_API_TOKEN` go before the file with the sign-in. Shells and turns of a thread have `ICHOR_THREAD` and `ICHOR_FOLDER`.
 
-Settings, Installation checks and `noe doctor` show expired records and offer cleanup. `noe ledger quarantined` lists interrupted operations. After checking an outcome, `noe ledger resolve <id> --outcome succeeded --reason "..."` proposes the result and exits with status 2. Confirm it in Settings, Installation checks. The operation stays unconfirmed until then. Recording the result never repeats the operation.
+Settings, Installation checks and `ichor doctor` show expired records and offer cleanup. `ichor ledger quarantined` lists interrupted operations. After checking an outcome, `ichor ledger resolve <id> --outcome succeeded --reason "..."` proposes the result and exits with status 2. Confirm it in Settings, Installation checks. The operation stays unconfirmed until then. Recording the result never repeats the operation.
 
-The optional speech proxy check uses the workspace secrets `NOE_STT_PROXY_URL` (an HTTP or HTTPS origin) and `NOE_STT_PROXY_TOKEN`. Settings, Installation checks and `noe voice test-proxy --json` ask an available worker to read `/health`. The check sends no audio or key. It reports reachability, not transcription quality.
+The optional speech proxy check uses the workspace secrets `ICHOR_STT_PROXY_URL` (an HTTP or HTTPS origin) and `ICHOR_STT_PROXY_TOKEN`. Settings, Installation checks and `ichor voice test-proxy --json` ask an available worker to read `/health`. The check sends no audio or key. It reports reachability, not transcription quality.
 
-The workspace default theme is in Settings, Appearance. `noe theme set` accepts the id of a theme of Noe, such as `ocean`. `noe theme clear` removes the default. Projects can link related repositories in Edit project or with `noe repo attach`. Detaching keeps the related project and its threads.
+The workspace default theme is in Settings, Appearance. `ichor theme set` accepts the id of a theme of Ichor, such as `ocean`. `ichor theme clear` removes the default. Projects can link related repositories in Edit project or with `ichor repo attach`. Detaching keeps the related project and its threads.
 
-`noe share create --thread <id>` prints a URL that anyone can read until it expires. `noe share list` omits the secret URL. Revoking the share in Settings, Shared links or with `noe share revoke <id>` ends access.
+`ichor share create --thread <id>` prints a URL that anyone can read until it expires. `ichor share list` omits the secret URL. Revoking the share in Settings, Shared links or with `ichor share revoke <id>` ends access.
 
-## Reports about Noe
+## Reports about Ichor
 
-An agent can file a report about Noe itself with `report_problem`. The card previews the report and optionally the redacted conversation. The default is the current turn; `turns` may request up to 80. Messages arriving after the card appeared are excluded. Conversation text is capped at 16 KB. Automatic reports contain only the category, subject and model. Reports stay in Noe, under Settings, Reports, for the owner.
+An agent can file a report about Ichor itself with `report_problem`. The card previews the report and optionally the redacted conversation. The default is the current turn; `turns` may request up to 80. Messages arriving after the card appeared are excluded. Conversation text is capped at 16 KB. Automatic reports contain only the category, subject and model. Reports stay in Ichor, under Settings, Reports, for the owner.

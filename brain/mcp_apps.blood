@@ -205,8 +205,8 @@ pub fn World.mcp_context(w: World, t: Thread, user: str, session: str) -> str ne
 }
 
 pub fn draw_mcp_app(mut h: http.HtmlBuf, i: Item) {
-    kit.open(mut h, "noe-mcp", [("data-ignore-morph", ""), ("id", "app-${i.id}"), ("data-thread", i.thread.clone()), ("data-server", i.text.clone()), ("data-input", i.input.clone()), ("data-result", i.mcp.result.clone())])
-    kit.close(mut h, "noe-mcp")
+    kit.open(mut h, "ichor-mcp", [("data-ignore-morph", ""), ("id", "app-${i.id}"), ("data-thread", i.thread.clone()), ("data-server", i.text.clone()), ("data-input", i.input.clone()), ("data-result", i.mcp.result.clone())])
+    kit.close(mut h, "ichor-mcp")
 }
 
 /// Only this document holds the receiving end. A navigation cannot inherit the port, even to another opaque origin.

@@ -214,7 +214,7 @@ priv fn World.error_card(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.s
     if x.error.contains(wire.WORKSPACE_LIMIT) {
         kit.elem(mut h, "span", [("id", "admin-request"), ("hidden", "")], ADMIN_REQUEST)
         kit.div(mut h, "line")
-        kit.button(mut h, "error.admin", "Copy a message for the admin", "", .Plain, .Here("navigator.clipboard.writeText(document.getElementById('admin-request').textContent).then(() => noe.say('Copied. Send it to the admin of your workspace.'))"))
+        kit.button(mut h, "error.admin", "Copy a message for the admin", "", .Plain, .Here("navigator.clipboard.writeText(document.getElementById('admin-request').textContent).then(() => ichor.say('Copied. Send it to the admin of your workspace.'))"))
         kit.end(mut h)
     }
     kit.close(mut h, "section")

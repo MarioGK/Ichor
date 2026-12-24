@@ -1,5 +1,5 @@
 /// The journey first proves its own eyes: small pages that each have one kind of mistake, and one page without any that
-/// is made of the parts of Noe. If the driver missed a mistake here, a green journey would mean nothing.
+/// is made of the parts of Ichor. If the driver missed a mistake here, a green journey would mean nothing.
 namespace journey
 
 /// Path of the page, and what the driver has to say about it. Nothing means that the page is right.
@@ -63,7 +63,7 @@ priv fn sample_body(name: str) -> str {
 
 priv fn sample_page(name: str) -> str {
     let h = http.HtmlBuf.new()
-    h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Sample</title><link rel=\"stylesheet\" href=\"/noe.css\">")
+    h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Sample</title><link rel=\"stylesheet\" href=\"/ichor.css\">")
     if name == "right" { h.raw("<script type=\"module\" src=\"/datastar.js\"></script>") }
     h.raw("</head><body><div class=\"wrap\">")
     if name == "right" { right_body(mut h) } else { h.raw(sample_body(name)) }
@@ -93,7 +93,7 @@ priv fn right_body(mut h: http.HtmlBuf) {
 
 priv layer SampleRoutes: http.Exchange needs { std.sys.Fs } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(.Get, "/noe.css", 1)?
+        b.add(.Get, "/ichor.css", 1)?
         b.add(.Get, "/datastar.js", 2)?
         b.add(.Get, "/samples/{name}", 3)?
         b.add(.Post, "/samples/again", 4)?
@@ -102,7 +102,7 @@ priv layer SampleRoutes: http.Exchange needs { std.sys.Fs } {
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         .Reply(match meta.route_id {
-            1 => http.Response.text(200, std.sys.Fs.read_text("web/noe.css") ?? "").with_content_type("text/css")
+            1 => http.Response.text(200, std.sys.Fs.read_text("web/ichor.css") ?? "").with_content_type("text/css")
             2 => http.Response.text(200, std.sys.Fs.read_text("web/datastar.js") ?? "").with_content_type("text/javascript")
             3 => {
                 let name = req.param(0) ?? ""

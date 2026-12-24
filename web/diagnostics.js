@@ -1,5 +1,5 @@
 // Only the current page owns samples. Remove the timer and outstanding fetch on navigation.
-noe.onMain((root, ending) => {
+ichor.onMain((root, ending) => {
   const view = root.querySelector('#ops-monitor')
   if (!view) return
   const $ = s => view.querySelector(s)
@@ -121,20 +121,20 @@ noe.onMain((root, ending) => {
     }
   }
   period.onchange = process.onchange = graph
-  noe.refreshMonitor = refresh
-  noe.exportMonitor = () => {
+  ichor.refreshMonitor = refresh
+  ichor.exportMonitor = () => {
     const link = node('a')
-    link.download = 'noe-resources.json'
+    link.download = 'ichor-resources.json'
     link.href = URL.createObjectURL(new Blob([JSON.stringify(history)], {type: 'application/json'}))
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 60000)
-    noe.say(`Exported ${history.length} samples.`)
+    ichor.say(`Exported ${history.length} samples.`)
   }
-  ending.push(() => { abort.abort(); clearTimeout(timer); delete noe.refreshMonitor; delete noe.exportMonitor })
+  ending.push(() => { abort.abort(); clearTimeout(timer); delete ichor.refreshMonitor; delete ichor.exportMonitor })
   refresh()
 })
 
-noe.onMain((root, ending) => {
+ichor.onMain((root, ending) => {
   const view = root.querySelector('#ops-logs')
   if (!view) return
   const status = view.querySelector('[role=status]'), list = view.querySelector('section')
@@ -170,11 +170,11 @@ noe.onMain((root, ending) => {
     copy.dataset.c = 'logs.copy'
     copy.title = s.trace
     copy.onclick = async () => {
-      try { await navigator.clipboard.writeText(s.trace); noe.say('Trace ID copied.') }
+      try { await navigator.clipboard.writeText(s.trace); ichor.say('Trace ID copied.') }
       catch { copy.textContent = s.trace }
     }
   }
-  noe.readLogs = async () => {
+  ichor.readLogs = async () => {
     status.textContent = 'Reading the log…'
     try {
       const host = view.dataset.host
@@ -210,15 +210,15 @@ noe.onMain((root, ending) => {
       for (const s of slow.slice(0, 10)) occurrence(s)
     } catch { status.textContent = 'Could not read the log. Refresh to retry.' }
   }
-  noe.exportLogs = () => {
+  ichor.exportLogs = () => {
     const link = document.createElement('a')
-    link.download = 'noe-diagnostics.json'
+    link.download = 'ichor-diagnostics.json'
     link.href = URL.createObjectURL(new Blob([JSON.stringify(spans)], {type: 'application/json'}))
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 60000)
-    noe.say(`Exported ${spans.length} operations.`)
+    ichor.say(`Exported ${spans.length} operations.`)
   }
-  noe.logFiles = async () => {
+  ichor.logFiles = async () => {
     const files = view.querySelector('#ops-files')
     try {
       const response = await fetch('/api/diagnostics/files', {cache: 'no-store'})
@@ -245,17 +245,17 @@ noe.onMain((root, ending) => {
       }
     } catch { status.textContent = 'Could not open log files.' }
   }
-  ending.push(() => { delete noe.readLogs; delete noe.exportLogs; delete noe.logFiles })
-  noe.readLogs()
+  ending.push(() => { delete ichor.readLogs; delete ichor.exportLogs; delete ichor.logFiles })
+  ichor.readLogs()
 })
 
 document.addEventListener('submit', event => {
   const signal = event.target.dataset.otlp
   if (!signal) return
   event.preventDefault()
-  noe.otlp(signal, 'save')
+  ichor.otlp(signal, 'save')
 })
-noe.otlp = async (signal, action) => {
+ichor.otlp = async (signal, action) => {
   const form = document.querySelector(`form[data-otlp="${signal}"]`)
   const endpoint = form.elements.namedItem(signal).value.trim()
   if (action === 'save' && endpoint && !confirm(`Send ${signal} from this agent to ${endpoint} every minute?`)) return

@@ -280,7 +280,7 @@ pub fn World.resume_mission(mut w: World, id: str, by: str) needs { Change } {
     let .Some(m) = w.missions.rows.get_cloned(id) else { return }
     if w.is_busy(m.thread) { return }
     if w.last_turn(m.thread) is .Some(t) && (t.state == .Stopped || t.state == .Quota) {
-        w.tell_lead(id, if planned { "Go on with the quest. Noe starts the open tasks by itself. `read_mission` shows the plan. Change it if something is wrong, or end your turn." } else { "Go on with the quest. There is no plan yet. Call `plan_mission` now." })
+        w.tell_lead(id, if planned { "Go on with the quest. Ichor starts the open tasks by itself. `read_mission` shows the plan. Change it if something is wrong, or end your turn." } else { "Go on with the quest. There is no plan yet. Call `plan_mission` now." })
     }
 }
 

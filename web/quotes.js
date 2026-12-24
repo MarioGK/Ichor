@@ -2,7 +2,7 @@
 // Quoting an answer: marking text in it, a comment on the quote, the way back to the passage, and replying to a whole
 // answer. A quote is a chip of the kind `cite`. Its value is JSON: the thread, the item, the text and the comment.
 {
-  const { form: composer, field, records, say, plain } = noe.composer
+  const { form: composer, field, records, say, plain } = ichor.composer
   const byId = id => document.getElementById(id)
   const MOST_TEXT = 8000
   const changed = area => { if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true })) }
@@ -53,13 +53,13 @@
     if (m.long) say('Only the first 8,000 characters are quoted.')
     return { thread: thread(), item: m.item, text: m.text, comment: '' }
   }
-  noe.cite = () => {
+  ichor.cite = () => {
     const q = take()
-    if (!q || !noe.chip(chipOf(q))) return
+    if (!q || !ichor.chip(chipOf(q))) return
     const all = composer().querySelectorAll('.chp[data-kind=cite]')
     write([...all].find(c => records.get(c.dataset.value)?.value === chipOf(q).value) ?? all[all.length - 1])
   }
-  noe.commands.cite = Object.assign(() => noe.cite(), { can: () => !!(marked() ?? last) })
+  ichor.commands.cite = Object.assign(() => ichor.cite(), { can: () => !!(marked() ?? last) })
 
   // --- The comment ---
 
@@ -76,8 +76,8 @@
     const box = make('div', { id: 'cite-note', className: 'dialog cite-note', popover: 'manual', role: 'dialog', ariaLabel: 'Comment on this quote' }, make('div', { className: 'muted small cite-text', textContent: q.text }), text, make('div', { className: 'line' }, make('span', { className: 'grow muted small', textContent: 'Enter saves, Ctrl+Enter sends' }), no, save))
     const close = () => { done = true; box.remove(); field(composer())?.focus() }
     const keep = send => {
-      const area = field(composer()), old = [...area.value.matchAll(new RegExp(noe.CHIP, 'g'))].find(m => m[2] === 'cite' && decodeURIComponent(m[3]) === id)
-      const next = noe.chipText(chipOf({ ...q, comment: text.value.trim() }))
+      const area = field(composer()), old = [...area.value.matchAll(new RegExp(ichor.CHIP, 'g'))].find(m => m[2] === 'cite' && decodeURIComponent(m[3]) === id)
+      const next = ichor.chipText(chipOf({ ...q, comment: text.value.trim() }))
       done = true
       if (old) { area.setRangeText(next, old.index, old.index + old[0].length, 'end'); area.setSelectionRange(area.value.length); changed(area) }
       close()
@@ -110,15 +110,15 @@
   }, true)
   async function find(chip) {
     let q = quoteOf(chip.dataset.value)
-    if (!q?.item) q = await noe.composer.post('/composer/value', { kind: 'cite', value: chip.dataset.value }).then(a => a.json()).then(v => JSON.parse(v)).catch(() => null)
+    if (!q?.item) q = await ichor.composer.post('/composer/value', { kind: 'cite', value: chip.dataset.value }).then(a => a.json()).then(v => JSON.parse(v)).catch(() => null)
     if (!q?.item) return say('This quote is no longer available.')
     if (show(q)) return
     // An older turn, or another thread. The address loads it.
     waits = q
-    noe.visit(`/t/${q.thread}?at=${encodeURIComponent(q.item)}#i-${encodeURIComponent(q.item)}`)
+    ichor.visit(`/t/${q.thread}?at=${encodeURIComponent(q.item)}#i-${encodeURIComponent(q.item)}`)
   }
   let waits = null
-  addEventListener('noe-page', () => {
+  addEventListener('ichor-page', () => {
     const q = waits
     waits = null
     if (q && !show(q)) say('This passage is gone. The conversation went another way.')
@@ -155,8 +155,8 @@
     if (!button || !form) return
     const item = button.closest('.it'), words = item.querySelector('.md').innerText.replace(/\s+/g, ' ').trim(), start = words.length > 60 ? words.slice(0, 59) + '…' : words
     form.reply = { kind: 'reply', label: start, value: item.id.slice(2) }
-    noe.note({ id: 'reply', text: `Replying to “${start}”`, dismiss: false, actions: [{ control: 'composer.no-reply', text: 'Cancel reply', run: () => { form.reply = null; noe.unnote('reply'); field(form).focus() } }] })
+    ichor.note({ id: 'reply', text: `Replying to “${start}”`, dismiss: false, actions: [{ control: 'composer.no-reply', text: 'Cancel reply', run: () => { form.reply = null; ichor.unnote('reply'); field(form).focus() } }] })
     field(form).focus()
   })
-  addEventListener('noe-sent', ({ detail: { form } }) => { form.reply = null; noe.unnote('reply') })
+  addEventListener('ichor-sent', ({ detail: { form } }) => { form.reply = null; ichor.unnote('reply') })
 }

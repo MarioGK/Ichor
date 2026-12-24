@@ -17,18 +17,18 @@ fn Live.codex_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys.
     }
     if job.tools.len() > 0 {
         cmd.args.push("-c")
-        cmd.args.push("mcp_servers.noe.command=${quoted(job.tools[0])}")
+        cmd.args.push("mcp_servers.ichor.command=${quoted(job.tools[0])}")
         cmd.args.push("-c")
-        cmd.args.push("mcp_servers.noe.args=${tool_args(job)}")
+        cmd.args.push("mcp_servers.ichor.args=${tool_args(job)}")
         cmd.args.push("-c")
-        cmd.args.push("mcp_servers.noe.env_vars=[\"NOE_BRAIN\",\"NOE_TOKEN\",\"NOE_BROWSER\"]")
+        cmd.args.push("mcp_servers.ichor.env_vars=[\"ICHOR_BRAIN\",\"ICHOR_TOKEN\",\"ICHOR_BROWSER\"]")
         // A tool of an MCP server can take longer than the minute that Codex waits.
         cmd.args.push("-c")
-        cmd.args.push("mcp_servers.noe.tool_timeout_sec=3700")
+        cmd.args.push("mcp_servers.ichor.tool_timeout_sec=3700")
     }
     if !job.models.is_empty() { cmd.args.append_move(gate_codex(job.models)) }
     else if !job.turn.launch.endpoint.is_empty() { cmd.args.append_move(gate_codex(job.turn.launch.endpoint, "OPENAI_API_KEY")) }
-    l.rpc(1, "initialize", r#"{"clientInfo":{"name":"noe","title":"Noe","version":"1"},"capabilities":{"experimentalApi":true}} "#)
+    l.rpc(1, "initialize", r#"{"clientInfo":{"name":"ichor","title":"Ichor","version":"1"},"capabilities":{"experimentalApi":true}} "#)
     cmd
 }
 
@@ -38,7 +38,7 @@ fn Live.codex_open(mut l: Live, job: Job) {
     let args = "{\"approvalPolicy\":\"never\",\"sandbox\":\"danger-full-access\",\"cwd\":${quoted(job.folder)}"
     if t.system != "" { args.push(",\"developerInstructions\":${quoted(t.system)}") }
     if t.model != "" { args.push(",\"model\":${quoted(t.model)}") }
-    if !job.models.is_empty() || !t.launch.endpoint.is_empty() { args.push(",\"modelProvider\":\"noe\"") }
+    if !job.models.is_empty() || !t.launch.endpoint.is_empty() { args.push(",\"modelProvider\":\"ichor\"") }
     if t.fork != "" {
         args.push(",\"threadId\":${quoted(t.fork)}")
         if t.mark != "" { args.push(",\"lastTurnId\":${quoted(t.mark)}") }

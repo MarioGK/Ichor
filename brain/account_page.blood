@@ -18,7 +18,7 @@ pub fn World.account_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     fact(mut h, "Role here", (w.rank_in(q.user, q.workspace) ?? Rank.Viewer).label())
     if u.since > 0 { fact(mut h, "Here since", audit_time(u.since)[0..10].clone()) }
     fact(mut h, "This device", "${me.name()}, signed in until ${audit_time(me.until)[0..10]}")
-    // The password and the second factor belong to the account there, and Noe never sees them.
+    // The password and the second factor belong to the account there, and Ichor never sees them.
     if !invited {
         kit.open(mut h, "a", [("class", "btn"), ("href", "https://terrascale.tech/account"), ("target", "_blank"), ("rel", "noreferrer"), ("data-c", "account.terrascale")])
         kit.icon(mut h, "out")
@@ -50,7 +50,7 @@ pub fn World.account_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
             else { kit.elem(mut h, "span", [("class", "grow")], x.name) }
             let heard = w.host_heard(x)
             kit.elem(mut h, "span", [("class", "muted small")], if heard == 0 { "Never connected" } else { "Heard ${ago(heard, now())}" })
-            if q.can("servers.manage") { kit.button(mut h, "account.deregister", "Remove", "trash", .Icon, .Sure { url: "/fleet/${x.id}/mend/remove", question: "Remove ${x.name} from this Noe? Its agent can no longer connect." }) }
+            if q.can("servers.manage") { kit.button(mut h, "account.deregister", "Remove", "trash", .Icon, .Sure { url: "/fleet/${x.id}/mend/remove", question: "Remove ${x.name} from this Ichor? Its agent can no longer connect." }) }
             kit.end(mut h)
         }
         kit.end(mut h)

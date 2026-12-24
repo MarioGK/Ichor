@@ -1,6 +1,6 @@
 /// A QR code for the terminal (ISO 18004): bytes, error correction L, versions 1 to 5, as `web/qr.js` makes it for pages.
-/// 106 bytes are more than any link of Noe.
-namespace noe
+/// 106 bytes are more than any link of Ichor.
+namespace ichor
 
 priv const QR_DATA: [u64; 6] = [0, 19, 34, 55, 80, 108]
 priv const QR_CHECK: [u64; 6] = [0, 7, 10, 15, 20, 26]

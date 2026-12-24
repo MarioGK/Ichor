@@ -1,4 +1,4 @@
-/// Brings conversations of Claude Code and Codex, made outside of Noe, in as threads. A server lists what it has, by
+/// Brings conversations of Claude Code and Codex, made outside of Ichor, in as threads. A server lists what it has, by
 /// folder. Each one becomes a thread with all of its messages, and a model goes on with it as with every thread that it
 /// has not led itself. One that is here already is skipped.
 namespace brain
@@ -15,7 +15,7 @@ pub fn World.import_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Import")
-    kit.say(mut h, "muted", "Bring in conversations from Claude Code and Codex on a server. You can continue them as threads. Noe leaves the original files untouched and skips conversations already here.")
+    kit.say(mut h, "muted", "Bring in conversations from Claude Code and Codex on a server. You can continue them as threads. Ichor leaves the original files untouched and skips conversations already here.")
     kit.div(mut h, "line")
     let some = false
     for x in w.hosts.rows.values() {
@@ -46,7 +46,7 @@ pub fn World.draw_import(w: World, workspace: str) -> http.SafeHtml needs { std.
         }
         let folders = std.json.decode<Vec<wire.ChatFolder>>(a.text) ?? []
         kit.elem(mut h, "h2", [], x.name)
-        if folders.is_empty() { kit.say(mut h, "muted", "No conversations from Claude Code or Codex were found outside Noe.") }
+        if folders.is_empty() { kit.say(mut h, "muted", "No conversations from Claude Code or Codex were found outside Ichor.") }
         for i in 0..folders.len() {
             let f = folders[i].clone()
             let new = f.chats.filter { c => !w.threads.has(imported_id(c.provider, c.id)) }.len()

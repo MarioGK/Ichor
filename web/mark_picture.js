@@ -1,6 +1,6 @@
 // Mark a picture from the Files panel. Keep only strokes in the history. The original remains untouched.
 {
-  const {el, say} = noe.parts
+  const {el, say} = ichor.parts
   function markPicture(image) {
     const composer = byId('composer')
     if (!composer?.attachFiles || !image?.naturalWidth) return say('Open a picture in a thread to mark it.', true)
@@ -134,5 +134,5 @@
     paint()
     canvas.focus()
   }
-  noe.markPicture = markPicture
+  ichor.markPicture = markPicture
 }

@@ -7,7 +7,7 @@ namespace brain
 /// The name of a provider for people.
 pub fn World.provider_title(w: World, p: wire.Provider) -> str { p.title() }
 
-/// Every provider of Noe.
+/// Every provider of Ichor.
 pub fn World.providers(w: World) -> Vec<wire.Provider> { all_providers() }
 
 /// Whether a person switched a provider off on a server.
@@ -238,7 +238,7 @@ priv fn World.provider_setup(w: World, mut h: http.HtmlBuf, x: Host, s: Provider
     let o = s.offer ?? wire.Offer { provider: s.provider.clone() }
     let failed = match w.seen.get_view(setup_part(x.id, s.provider)) { .Some(a) => a.error.clone(), .None => "" }
     let old = !o.newest.is_empty() && !o.path.is_empty() && is_newer(o.newest, o.version)
-    kit.card(mut h, "Program", if o.path.is_empty() { "Noe can install the official program on ${x.name}. It checks the download, and keeps it in its own folder." } else { "" })
+    kit.card(mut h, "Program", if o.path.is_empty() { "Ichor can install the official program on ${x.name}. It checks the download, and keeps it in its own folder." } else { "" })
     if !failed.is_empty() && o.busy.is_empty() { kit.elem(mut h, "p", [("class", "wrong wraps"), ("role", "alert")], failed) }
     if !o.busy.is_empty() {
         kit.div(mut h, "line")
@@ -254,14 +254,14 @@ priv fn World.provider_setup(w: World, mut h: http.HtmlBuf, x: Host, s: Provider
         else if o.newest.is_empty() { kit.say(mut h, "muted small", "The newest version is not known yet.") }
         else { kit.say(mut h, if old { "" } else { "muted small" }, if old { "Version ${plain_version(o.newest)} is out. This server has ${plain_version(o.version)}." } else { "This is the newest version." }) }
         if old && !o.updates {
-            kit.say(mut h, "muted small", "Noe cannot run its updater here.")
+            kit.say(mut h, "muted small", "Ichor cannot run its updater here.")
             if !o.update.is_empty() { kit.elem(mut h, "code", [("class", "wraps")], o.update) }
-            if !pool_provider(s.provider).is_empty() { kit.say(mut h, "muted small", "Repair installs the current release for Noe and leaves the system copy in place.") }
+            if !pool_provider(s.provider).is_empty() { kit.say(mut h, "muted small", "Repair installs the current release for Ichor and leaves the system copy in place.") }
         }
         kit.div(mut h, "line")
         if o.path.is_empty() { kit.button(mut h, "provider.install", "Install", "plus", .Main, .Post("$url/install")) }
         else if old && o.updates { kit.button(mut h, "provider.update", "Update now", "reload", .Main, .Post("$url/update")) }
-        if !o.path.is_empty() && !pool_provider(s.provider).is_empty() { kit.button(mut h, "provider.repair", "Repair", "tool", .Plain, .Sure { url: "$url/repair", question: "Install a fresh copy of ${s.provider.title()} for Noe on ${x.name}? Sign-ins and history stay in place." }) }
+        if !o.path.is_empty() && !pool_provider(s.provider).is_empty() { kit.button(mut h, "provider.repair", "Repair", "tool", .Plain, .Sure { url: "$url/repair", question: "Install a fresh copy of ${s.provider.title()} for Ichor on ${x.name}? Sign-ins and history stay in place." }) }
         if o.managed { kit.button(mut h, "provider.uninstall", "Remove the program", "trash", .Plain, .Sure { url: "$url/uninstall", question: "Remove ${w.provider_title(s.provider)} from ${x.name}? Its sign-in and its conversations stay." }) }
         kit.end(mut h)
         if old && o.updates { kit.say(mut h, "muted small", "Turns that run now keep the version that they have.") }
@@ -352,7 +352,7 @@ pub fn World.providers_act(mut w: World, q: Req) -> Reply needs { Change } {
 /// Asks a server to install, update or remove a program. Its answer comes when that is done.
 pub fn World.set_up_provider(mut w: World, host: Host, p: wire.Provider, what: str) -> Reply needs { Change } {
     if !among(["cancel", "sign-out", "remove"], what) && (!w.policy.updates || !w.policy.allows(p)) { return .Say("Program changes disabled by ${w.policy.organization}.") }
-    if host.programs.is_empty() || !w.online(host.id) { return .Say("${host.name} is not connected, or runs an older version of Noe.") }
+    if host.programs.is_empty() || !w.online(host.id) { return .Say("${host.name} is not connected, or runs an older version of Ichor.") }
     let part = if what == "cancel" { "setup-cancel:${host.id}" } else { setup_part(host.id, p) }
     let _ = w.seen.remove(part)
     w.look(host.id, .Packs, .Program(.SetUp { provider: p.name(), what: what.clone() }), part)
@@ -362,7 +362,7 @@ pub fn World.set_up_provider(mut w: World, host: Host, p: wire.Provider, what: s
 
 pub fn World.check_providers(mut w: World, host: Host) -> Reply needs { Change } {
     if !w.online(host.id) { return .Say("${host.name} is not connected.") }
-    if host.programs.is_empty() { return .Say("${host.name} runs an older version of Noe. It checks by itself every five minutes.") }
+    if host.programs.is_empty() { return .Say("${host.name} runs an older version of Ichor. It checks by itself every five minutes.") }
     w.look(host.id, .Packs, .Program(.Probe), "probe:${host.id}")
     .Say("Checking ${host.name}…")
 }

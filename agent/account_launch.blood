@@ -44,7 +44,7 @@ pub fn provider_environment(t: wire.Turn, base: Vec<str>) -> Vec<str> {
     }
     for v in t.launch.vars {
         if t.gate && among_gate_names(v.name) { continue }
-        if !is_env_name(v.name) || v.name.starts_with("NOE_") || v.value.contains("\0") { continue }
+        if !is_env_name(v.name) || v.name.starts_with("ICHOR_") || v.value.contains("\0") { continue }
         let home = v.name == "CODEX_HOME" || v.name == "CLAUDE_CONFIG_DIR" || v.name == "GEMINI_HOME" || v.name == "PI_CODING_AGENT_DIR"
         env = with_env(env, v.name, if home { provider_path(v.value, base) } else { v.value.clone() })
     }

@@ -1,15 +1,15 @@
-/// The gate to the ports of threads. It listens on a port of its own, and Caddy sends the host names of `NOE_PORTS` there.
+/// The gate to the ports of threads. It listens on a port of its own, and Caddy sends the host names of `ICHOR_PORTS` there.
 ///
 /// ```text
-/// browser ── Caddy ── gate ── line ── noe-agent ── program on the worker
+/// browser ── Caddy ── gate ── line ── ichor-agent ── program on the worker
 /// ```
 ///
 /// The brain opens no connection to a server: agents open lines to `/agent/line`, and the gate joins a request with one.
 /// What comes back is from a program that anybody can have written, so it never shares an origin, a cookie or a connection
-/// with Noe or with another port:
+/// with Ichor or with another port:
 ///
 /// - Every port has its own host name. Its cookie is only good there, and stands for the session of a person.
-/// - The program never sees this cookie. An answer cannot set cookies for other hosts or delete those of Noe.
+/// - The program never sees this cookie. An answer cannot set cookies for other hosts or delete those of Ichor.
 /// - One connection carries one request. So Caddy never gives a request of somebody else to the program of the one before.
 /// - A page of another site, also of another port, can only link here. Its requests and WebSockets are refused.
 namespace brain
@@ -174,7 +174,7 @@ priv fn GateVisit.turn(mut v: GateVisit, world: std.sync.Shared<std.sync.Mutex<W
     if v.phase is .Asks {
         match kit.read_head(v.from_browser) {
             .Wait => if now > v.since + GATE_HEAD_MS { v.over = true }
-            .Broken => v.answer("400 Bad Request", "This request cannot be read", "The browser sent something that Noe does not understand.")
+            .Broken => v.answer("400 Bad Request", "This request cannot be read", "The browser sent something that Ichor does not understand.")
             .Head { head, size } => {
                 v.from_browser.consume(size)
                 v.ask(world, config, head, now)
@@ -212,20 +212,20 @@ priv fn GateVisit.turn(mut v: GateVisit, world: std.sync.Shared<std.sync.Mutex<W
 /// Who asks for what. Nothing of a request goes to a server before this is known.
 priv fn GateVisit.ask(mut v: GateVisit, world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, move head: kit.WebHead, now: u64) needs { Change } {
     let words = head.first.split(" ")
-    if words.len() != 3 || !words[2].starts_with("HTTP/1.") || !words[1].starts_with("/") { return v.answer("400 Bad Request", "This request cannot be read", "The browser sent something that Noe does not understand.") }
+    if words.len() != 3 || !words[2].starts_with("HTTP/1.") || !words[1].starts_with("/") { return v.answer("400 Bad Request", "This request cannot be read", "The browser sent something that Ichor does not understand.") }
     let cut = config.ports.find("*") ?? 0
     let scheme = config.ports[0..cut].clone()
     let after = config.ports[cut + 1..config.ports.len()].clone()
     let hosts = head.fields.filter { f => f.0.eq_ignore_ascii_case("host") }
     let host = if hosts.len() == 1 { std.text.ascii_lower_str(hosts[0].1) } else { "" }
     v.name = if host.ends_with(after) { host[0..host.len() - after.len()].clone() } else { "" }
-    if read_port_name(v.name).is_none() { return v.answer("404 Not Found", "There is nothing at this address", "Open the port from its thread in Noe.") }
+    if read_port_name(v.name).is_none() { return v.answer("404 Not Found", "There is nothing at this address", "Open the port from its thread in Ichor.") }
     let own = "$scheme$host"
     let (method, target) = (words[0].clone(), words[1].clone())
     let reads = method == "GET" || method == "HEAD"
-    let cookie = if config.ports.starts_with("https://") { "__Host-noe_port" } else { "noe_port" }
-    if target.starts_with("/_noe/enter?") {
-        let ticket = http.Form.get_cloned(http.Form.parse(target["/_noe/enter?".len()..target.len()]), "ticket") ?? ""
+    let cookie = if config.ports.starts_with("https://") { "__Host-ichor_port" } else { "ichor_port" }
+    if target.starts_with("/_ichor/enter?") {
+        let ticket = http.Form.get_cloned(http.Form.parse(target["/_ichor/enter?".len()..target.len()]), "ticket") ?? ""
         let entered: Option<(str, str)> = .None
         world.with_mutex { mut w => entered = w.port_enter(v.name, ticket) }
         let .Some((value, to)) = entered else { return v.redirect("${config.origin}/port/${v.name}", []) }
@@ -236,13 +236,13 @@ priv fn GateVisit.ask(mut v: GateVisit, world: std.sync.Shared<std.sync.Mutex<Wo
     let found: Option<(str, u64)> = .None
     world.with_mutex { mut w => found = w.port_host(v.name, v.key) }
     let .Some((server, port)) = found else {
-        // A page goes through Noe, which knows whether somebody is signed in. Everything else cannot follow that.
+        // A page goes through Ichor, which knows whether somebody is signed in. Everything else cannot follow that.
         if method == "GET" && (head.get("sec-fetch-mode") == "navigate" || head.get("accept").contains("text/html")) {
             let to = ""
             std.url.encode_component(mut to, target)
             return v.redirect("${config.origin}/port/${v.name}?to=$to", [])
         }
-        return v.answer("401 Unauthorized", "Sign in to Noe first", "Then load this page again.")
+        return v.answer("401 Unauthorized", "Sign in to Ichor first", "Then load this page again.")
     }
     // Every port is on the same site as the others, so the browser sends its cookie along with requests of their pages.
     v.upgrade = head.get("upgrade").eq_ignore_ascii_case("websocket")
@@ -261,7 +261,7 @@ priv fn GateVisit.ask(mut v: GateVisit, world: std.sync.Shared<std.sync.Mutex<Wo
     for c in head.get("cookie").split(";") { if !c.trim().is_empty() && !c.trim().starts_with("$cookie=") { left.push(c.trim()) } }
     let referer = head.get("referer")
     head.drop(["host", "cookie", "connection", "origin", "referer", "forwarded", "via", "x-real-ip", "keep-alive", "proxy-connection", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port", "x-forwarded-server"])
-    head.fields = head.fields.filter { f => !std.text.ascii_lower_str(f.0).starts_with("x-noe-") }
+    head.fields = head.fields.filter { f => !std.text.ascii_lower_str(f.0).starts_with("x-ichor-") }
     // Programs for development only trust pages from localhost, so for them it looks like one.
     head.fields.push(("Host", near.clone()))
     if !left.is_empty() { head.fields.push(("Cookie", std.text.join(left, "; "))) }
@@ -312,12 +312,12 @@ priv fn GateVisit.join(mut v: GateVisit, world: std.sync.Shared<std.sync.Mutex<W
         return
     }
     close_fd(move mine)
-    if now > v.since + GATE_LINE_MS { v.answer("504 Gateway Timeout", "The server does not answer", "It may be offline, or it still has an older version of Noe.") }
+    if now > v.since + GATE_LINE_MS { v.answer("504 Gateway Timeout", "The server does not answer", "It may be offline, or it still has an older version of Ichor.") }
 }
 
 priv fn close_fd(move fd: Option<std.os.Fd>) needs { std.sys.Net } { match move fd { .Some(x) => std.sys.Net.close_quiet(move x), .None => {} } }
 
-/// The head of the answer. What a program could use against Noe or another port is taken out.
+/// The head of the answer. What a program could use against Ichor or another port is taken out.
 priv fn GateVisit.hear(mut v: GateVisit, config: Config) {
     loop {
         let (head, size) = match kit.read_head(v.from_line) {
@@ -360,11 +360,11 @@ priv fn GateVisit.hear(mut v: GateVisit, config: Config) {
     }
 }
 
-/// A cookie of the program, only for its own host. The one of Noe cannot be replaced.
+/// A cookie of the program, only for its own host. The one of Ichor cannot be replaced.
 priv fn own_cookie(text: str) -> Option<str> {
     let parts = text.split(";")
     let name = parts[0][0..parts[0].find("=") ?? parts[0].len()].clone().trim()
-    if name.is_empty() || std.text.ascii_lower_str(name).contains("noe_") { return .None }
+    if name.is_empty() || std.text.ascii_lower_str(name).contains("ichor_") { return .None }
     let out: Vec<str> = []
     for p in parts { if !std.text.ascii_lower_str(p.trim()).starts_with("domain") { out.push(p.trim()) } }
     .Some(std.text.join(out, "; "))

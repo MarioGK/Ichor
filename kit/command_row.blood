@@ -50,7 +50,7 @@ priv fn command_body(mut h: http.HtmlBuf, control: str, c: CommandRow, shown: st
         if more && !c.all.is_empty() {
             div(mut h, "step-foot")
             elem(mut h, "span", [("class", "grow")], "Earlier output is not shown.")
-            button(mut h, "$control.earlier", "Show it", "", .Ghost, .Here("noe.chat.earlier(el, ${js(c.all)})"))
+            button(mut h, "$control.earlier", "Show it", "", .Ghost, .Here("ichor.chat.earlier(el, ${js(c.all)})"))
             end(mut h)
         }
         output_of(mut h, c.output, if c.whole { 1_000_000 } else { OUTPUT_LINES }, !more)

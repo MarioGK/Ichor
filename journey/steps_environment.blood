@@ -1,4 +1,4 @@
-/// The name of a Noe and its links, from a script. The second Noe is a real one with its own brain and database.
+/// The name of an Ichor and its links, from a script. The second Ichor is a real one with its own brain and database.
 namespace journey
 
 pub fn environment_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
@@ -9,42 +9,42 @@ pub fn environment_steps(mut b: Browser, mut w: World) needs { Drive, http.HostL
 }
 
 priv fn environment_with(mut b: Browser, w: World, mut other: World) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
-    b.step("Name this Noe")?
+    b.step("Name this Ichor")?
     w.vault()?
-    let _ = w.noe_says(["login", w.origin.clone(), "--token"], "Signed in to", "${cli_token(w, "Laptop", "usual")?}\n")?
-    let _ = w.noe_says(["environment", "name", "Harbor office"], "Harbor office")?
-    must_be("The name", w.noe_ends(0, ["environment", "name"])?, "Harbor office")?
+    let _ = w.ichor_says(["login", w.origin.clone(), "--token"], "Signed in to", "${cli_token(w, "Laptop", "usual")?}\n")?
+    let _ = w.ichor_says(["environment", "name", "Harbor office"], "Harbor office")?
+    must_be("The name", w.ichor_ends(0, ["environment", "name"])?, "Harbor office")?
     b.open("${w.origin}/settings/links")?
     if b.value("links.name")? != "Harbor office" { fail Fault.Wrong("The page shows another name") }
 
-    b.step("Link a second Noe with a code from there")?
+    b.step("Link a second Ichor with a code from there")?
     make_folder(other.folder)?
     other.lay_ground()?
     other.origin = "http://127.0.0.1:${free_port()?}"
     other.start_brain()?
-    let _ = other.noe_says(["login", other.origin.clone(), "--token"], "Signed in to", "${cli_token(other, "Laptop", "usual")?}\n")?
-    let _ = other.noe_says(["environment", "name", "Pier"], "Pier")?
-    let wrong = w.noe_ends(1, ["environment", "link", other.origin.clone(), "--code", "AAAA-BBBB-CCCC-DDDD"])?
+    let _ = other.ichor_says(["login", other.origin.clone(), "--token"], "Signed in to", "${cli_token(other, "Laptop", "usual")?}\n")?
+    let _ = other.ichor_says(["environment", "name", "Pier"], "Pier")?
+    let wrong = w.ichor_ends(1, ["environment", "link", other.origin.clone(), "--code", "AAAA-BBBB-CCCC-DDDD"])?
     if !wrong.contains("Not linked.") { fail Fault.Wrong("A wrong code was taken: $wrong") }
-    let made = other.noe_ends(0, ["environment", "code", "--json"])?
+    let made = other.ichor_ends(0, ["environment", "code", "--json"])?
     must_be("The usual level", json_at(made, "level")?, "read")?
-    let _ = w.noe_says(["environment", "link", other.origin.clone(), "--code", json_at(made, "code")?], "Linked.")?
-    let list = w.noe_ends(0, ["environment", "list", "--json"])?
+    let _ = w.ichor_says(["environment", "link", other.origin.clone(), "--code", json_at(made, "code")?], "Linked.")?
+    let list = w.ichor_ends(0, ["environment", "list", "--json"])?
     must_be("The name of the other one", json_at(list, "0.name")?, "Pier")?
     must_be("Its level", json_at(list, "0.level")?, "read")?
     must_be("Whether it answers", json_at(list, "0.answers")?, "true")?
     b.open("${w.origin}/settings/links")?
-    b.see("Pier", "#noes")?
+    b.see("Pier", "#ichors")?
 
     b.step("The list says when the other one does not answer now")?
     other.stop_brain()?
-    must_be("Whether it answers", json_at(w.noe_ends(0, ["environment", "list", "--json"])?, "0.answers")?, "false")?
+    must_be("Whether it answers", json_at(w.ichor_ends(0, ["environment", "list", "--json"])?, "0.answers")?, "false")?
     other.start_brain()?
 
     b.step("End the link")?
-    let _ = w.noe_says(["environment", "unlink", "pier"], "The link is over.")?
-    let _ = w.noe_says(["environment", "list"], "Nothing here.")?
-    let _ = w.noe_says(["environment", "name", "--reset"], "127.0.0.1")?
+    let _ = w.ichor_says(["environment", "unlink", "pier"], "The link is over.")?
+    let _ = w.ichor_says(["environment", "list"], "Nothing here.")?
+    let _ = w.ichor_says(["environment", "name", "--reset"], "127.0.0.1")?
     b.proves("t3.cli.environment")
 }
 

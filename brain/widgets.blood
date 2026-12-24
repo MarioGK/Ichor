@@ -565,7 +565,7 @@ priv struct WidgetManifest {
 
 /// Serves `GET /w/<id>/manifest.webmanifest` so each widget can be added to the phone home screen as its own full-size web app.
 pub fn widget_manifest_response(world: std.sync.Shared<std.sync.Mutex<World>>, id: str) -> http.Response {
-    let title = "Noe Widget"
+    let title = "Ichor Widget"
     world.with_mutex { mut w =>
         if w.widget_for(id) is .Some(wg) { title = wg.title.clone() }
     }
@@ -593,7 +593,7 @@ pub fn World.widget_standalone_html(w: World, q: Req, id: str) -> Option<http.Sa
     if wg.workspace != q.workspace { return .None }
     let h = http.HtmlBuf.with_capacity(16_384)
     h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"color-scheme\" content=\"dark\"><meta name=\"theme-color\" content=\"#000\"><title>")
-    h.text("${wg.title} · Noe")
+    h.text("${wg.title} · Ichor")
     h.raw("</title>")
     kit.open(mut h, "link", [("rel", "manifest"), ("crossorigin", "use-credentials"), ("href", "/w/${wg.id}/manifest.webmanifest")])
     kit.open(mut h, "link", [("rel", "icon"), ("href", file_address("icon.svg", w.web_files))])

@@ -1,4 +1,4 @@
-/// Looking into a problem of Noe with a model: the palette opens a page for it, and a model gets a playbook and
+/// Looking into a problem of Ichor with a model: the palette opens a page for it, and a model gets a playbook and
 /// the facts of the machine. The agent writes both into the folder of the thread, see `agent/triage.blood`.
 namespace brain
 
@@ -21,7 +21,7 @@ pub fn World.triage_facts(w: World, t: Thread) -> str needs { std.sys.Clock } {
 
 pub fn World.triage_system(w: World, t: Thread) -> str {
     if !w.is_triage(t.id) { return "" }
-    "The person has a problem with Noe itself. Your folder has `noe-triage/PLAYBOOK.md` and `noe-triage/FACTS.md`. Read both first and follow the playbook. Repair nothing and write nothing to the outside before the person said yes."
+    "The person has a problem with Ichor itself. Your folder has `ichor-triage/PLAYBOOK.md` and `ichor-triage/FACTS.md`. Read both first and follow the playbook. Repair nothing and write nothing to the outside before the person said yes."
 }
 
 /// `/triage`: somebody says what is wrong, and a model looks into it.

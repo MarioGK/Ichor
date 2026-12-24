@@ -12,7 +12,7 @@ priv const SOUL: str = "# Who I am\n\nI count what people give me.\n"
 priv const TASK: str = "Call the tool start_thread once, with the agent \"Chooser\", the title \"Pick a number\" and this task: \"Call the tool ask_user with the question 'Which number?' and the options 7 and 8, then end your turn. When the answer arrives, write exactly: The number is N. Put the answer in place of N.\" Then end your turn. When the result arrives, only repeat it. Change no files."
 
 pub fn bots_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("A signed-in person opens Noe")?
+    b.step("A signed-in person opens Ichor")?
     b.enter(w)?
     // A bot starts to work as soon as it exists, so everything else needs a model.
     let model = w.model(.Claude)?
@@ -72,11 +72,11 @@ priv fn edit_files(mut b: Browser, home: str) needs { Drive } fails { Fault } {
 priv fn undo_commit(mut b: Browser, home: str) needs { Drive } fails { Fault } {
     b.step("The history leads to commits and to the conversation behind them")?
     go(mut b, "bot.tab.history")?
-    b.see("Edit SOUL.md in Noe")?
+    b.see("Edit SOUL.md in Ichor")?
     b.look("bots-history")?
     b.click_for("history.thread", .Page("/t/"))?
     b.open("$home/history")?
-    go(mut b, "history.commit", "Edit SOUL.md in Noe")?
+    go(mut b, "history.commit", "Edit SOUL.md in Ichor")?
     b.see("I count what people give me.", ".patch")?
     b.look("bots-commit")?
     b.click("history.patch.split")?
@@ -86,10 +86,10 @@ priv fn undo_commit(mut b: Browser, home: str) needs { Drive } fails { Fault } {
     go(mut b, "history.back")?
 
     b.step("Undo a commit")?
-    go(mut b, "history.commit", "Edit SOUL.md in Noe")?
+    go(mut b, "history.commit", "Edit SOUL.md in Ichor")?
     go_and_answer(mut b, "history.undo")?
     b.see("Undone with a new commit.")?
-    b.see("Revert \"Edit SOUL.md in Noe\"")?
+    b.see("Revert \"Edit SOUL.md in Ichor\"")?
     go(mut b, "bot.tab.files")?
     go(mut b, "files.file", "SOUL.md")?
     b.wait_for("the file is shown", "document.querySelector('.file-view')")?

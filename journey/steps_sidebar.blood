@@ -55,7 +55,7 @@ pub fn old_thread(id: str, title: str, project: str, age: u64) -> brain.Thread n
     brain.Thread { id: "th_$id", title: title.clone(), named: true, project: project.clone(), created: at, updated: at }
 }
 
-/// Two repositories of the workspace Main and their threads, as somebody has them who used Noe before.
+/// Two repositories of the workspace Main and their threads, as somebody has them who used Ichor before.
 priv fn sidebar_ground(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Two repositories with many threads")?
     b.enter(w)?
@@ -115,7 +115,7 @@ priv fn sidebar_menu(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 
     let seen = try sidebar_menu_viewer(mut b, mut w)
     // Whatever happened, the rest belongs to the owner again.
-    b.cookie(w.origin, "noe_session", w.cookie)?
+    b.cookie(w.origin, "ichor_session", w.cookie)?
     seen?
     b.open("${w.origin}/t")?
     b.proves("t3.threads.sidebar.context-menu")
@@ -132,7 +132,7 @@ priv fn sidebar_menu_viewer(mut b: Browser, mut w: World) needs { Drive } fails 
     b.fill("settings.email", "lena@example.com")?
     b.choose("settings.role", "viewer")?
     b.click_for("settings.add", .Text("Lena Moor"))?
-    b.cookie(w.origin, "noe_session", "lena-side-journey")?
+    b.cookie(w.origin, "ichor_session", "lena-side-journey")?
     b.open("${w.origin}/t/th_harbor_3")?
     b.right_click("thread.menu")?
     b.see("Harbor work 3", ".context-title")?

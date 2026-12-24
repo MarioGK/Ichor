@@ -8,7 +8,7 @@ priv fn last_lines(text: str, most: u64) -> str {
 }
 
 pub fn service_step(crew: Crew, what: wire.ServiceStep) needs { Report, Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Env } {
-    let home = std.sys.Env.var("NOE_SERVICE_HOME") ?? ""
+    let home = std.sys.Env.var("ICHOR_SERVICE_HOME") ?? ""
     Report.say(.Bye { why: if what == .Remove { "remove" } else { "restart" } })
     let end = std.sys.Clock.now() / 1_000_000 + 4_000
     while Outbox.count() > 0 && std.sys.Clock.now() / 1_000_000 < end { std.sys.Clock.sleep(ms(50)) }
@@ -24,8 +24,8 @@ pub fn service_step(crew: Crew, what: wire.ServiceStep) needs { Report, Outbox, 
 }
 
 pub fn service_log() -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
-    let home = std.sys.Env.var("NOE_SERVICE_HOME") ?? ""
+    let home = std.sys.Env.var("ICHOR_SERVICE_HOME") ?? ""
     let file = if home.is_empty() { "" } else { std.sys.Fs.read_text("$home/agent.log") ?? "" }
-    let text = if file.is_empty() { output("journalctl", ["--user", "-u", "noe-agent", "-n", "200", "--no-pager", "-o", "short-iso"]) } else { file }
+    let text = if file.is_empty() { output("journalctl", ["--user", "-u", "ichor-agent", "-n", "200", "--no-pager", "-o", "short-iso"]) } else { file }
     if text.trim().is_empty() { "This agent writes no log that it can read." } else { last_lines(text, 200) }
 }

@@ -5,7 +5,7 @@
 /// 2. Answer that address in `World.menu_act` with `kit.choices(title, back, list)`.
 ///
 /// A line with `Act.Menu(url)` shows another menu in the same place. The same `Act` on a button of a page opens the menu
-/// below that button. Fields that a script added to the request (see `noe-menu` in `menu.js`), such as the selected rows,
+/// below that button. Fields that a script added to the request (see `ichor-menu` in `menu.js`), such as the selected rows,
 /// come along with every `Post` and `Sure` of the menu.
 namespace kit
 

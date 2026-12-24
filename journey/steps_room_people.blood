@@ -58,7 +58,7 @@ priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } f
     let private_file = b.read("document.querySelector('#turns .sent-files img').getAttribute('src')")?
     let room = room_create(mut b, w, "Harbor planning")?
     room_invited(mut b, mut guest, room, "Mira", "${w.folder}/room-second")?
-    b.proves("noe.room.link")
+    b.proves("ichor.room.link")
     b.step("Direct browser requests cannot cross room boundaries")?
     room_denied(mut guest, private_file)?
     // The same invitation action that just admitted Mira is owner-only.
@@ -70,7 +70,7 @@ priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } f
     for url in ["/t/$private_room", "/api/threads/$private_room", "/settings/accounts", "/files/$room", "/b", "/m", "/p", "/search"] { room_denied(mut guest, url)? }
     for url in ["/rooms/$private_room/message", "/rooms/$room/invite", "/t/$room/say", "/rooms/$room/stop", "/rooms/$room/add", "/attach/$private_room", "/rooms/$private_room/suggest", "/composer/suggest"] { room_denied(mut guest, url, true)? }
     for topic in ["thread:$room", "gather:$private_room", "here:$private_room"] { room_denied(mut guest, "/live?on=$topic", false, 403)? }
-    b.proves("noe.room.access")
+    b.proves("ichor.room.access")
     b.step("Mira updates her own picture. Both browsers see typing and the submitted message")?
     let picture = "web/leaders/small/006.webp"
     guest.click_for("room.profile", .Text("Your picture"))?
@@ -102,7 +102,7 @@ priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } f
     guest.see("I’ll bring the tide chart.", "#shared-messages")?
     b.wait_for("my reply has my picture", "document.querySelector('#turns .room-own .from img.room-face')?.naturalWidth===80")?
     guest.wait_for("the incoming message has the owner's picture", "document.querySelector('.shared-message:not(.room-own) img.room-face')?.naturalWidth===80")?
-    b.proves("noe.room.identity")
+    b.proves("ichor.room.identity")
     b.wait_for("Mira is on the left with her photo and only my reply is on the right", """
         (() => {
             const rows = [...document.querySelectorAll('#turns .mine[data-author]')]
@@ -123,11 +123,11 @@ priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } f
               own.getBoundingClientRect().left > other.getBoundingClientRect().right
         })()
         """)?
-    b.proves("noe.room.alignment")
+    b.proves("ichor.room.alignment")
     guest.gone("is typing", "#room-here")?
-    b.proves("noe.room.presence")
+    b.proves("ichor.room.presence")
     guest.see("Journey mentioned you", ".room-alert")?
-    b.proves("noe.room.mentions")
+    b.proves("ichor.room.mentions")
     b.step("Send a picture and a document from the same composer as the owner")?
     let document = "${w.folder}/tide.txt"
     std.sys.write_text(document, "High water at noon.") catch { _ => fail Fault.Wrong("Cannot prepare attachment") }
@@ -147,7 +147,7 @@ priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } f
     guest.pick("room.download", "tide.txt", .Any)?
     let raw = guest.read("document.querySelector('a[title=\"tide.txt\"]').pathname")?
     room_denied(mut guest, "$raw?pack=1")?
-    b.proves("noe.room.attachments")
+    b.proves("ichor.room.attachments")
     guest.look("shared-room")?
     b.look("owner-room")?
     b.step("Send sound and film with the room composer, then play both in the room")?
@@ -164,7 +164,7 @@ priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } f
         guest.press(" ")?
         guest.wait_for("the $kind plays", "$player.played.length > 0 && $player.currentTime > 0")?
     }
-    b.proves("noe.room.media")
+    b.proves("ichor.room.media")
     b.step("Remove Mira while her room is still open")?
     b.click_for("room.open", .Text("Invite someone"))?
     guest.allow_status(401)
@@ -174,7 +174,7 @@ priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } f
     room_denied(mut guest, "/t/$room", false, 401)?
     room_denied(mut guest, raw, false, 401)?
     room_denied(mut guest, "/rooms/$room/message", true, 401)?
-    b.proves("noe.room.remove")
+    b.proves("ichor.room.remove")
     b.include_device(mut guest)?
     b.click_for("room-set.close", .Gone("Invite someone"))?
 }
@@ -196,7 +196,7 @@ priv fn room_email(mut b: Browser, mut w: World) needs { Drive, http.HostLookup 
     w.start_brain()?
     let guest = Browser.start("${w.folder}/room-email", "${b.shots}/room-email")?
     defer Browser.stop(move guest)
-    guest.cookie(w.origin, "noe_session", word)?
+    guest.cookie(w.origin, "ichor_session", word)?
     let room = room_create(mut b, w, "Evening crew")?
     b.click_for("room.open", .Text("Invite someone"))?
     b.fill("room.email", "invitee@example.org")?
@@ -217,7 +217,7 @@ priv fn room_email(mut b: Browser, mut w: World) needs { Drive, http.HostLookup 
     b.see("Evening shift confirmed.", "#turns")?
     b.see("Dara", "#turns .from")?
     room_denied(mut guest, "/settings/accounts")?
-    b.proves("noe.room.email")
+    b.proves("ichor.room.email")
     b.step("A mention in another invited room opens it and the profile lists both rooms")?
     let second = room_create(mut b, w, "Morning crew")?
     b.click_for("room.open", .Text("Invite someone"))?
@@ -317,7 +317,7 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     for target in ["Beacon", "Mariner"] { guest.see(target, "#room-here")? }
     guest.see("Answers", "#room-here [data-call=Mariner]")?
     b.see("Answers", "#room-here [data-call=Mariner]")?
-    b.proves("noe.room.gods")
+    b.proves("ichor.room.gods")
     b.step("The same attributed Quest appears in the room and Mariner’s workspace")?
     guest.patience_ms = 180_000
     guest.see("Waiting for the workspace owner", "#shared-messages article.quest-card")?
@@ -346,7 +346,7 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     b.open("${w.origin}${homes[1]}")?
     b.see(title, "#turns a.quest-card .g-title")?
     b.see("Asked by Rae", "#turns a.quest-card")?
-    b.proves("noe.room.quest")
+    b.proves("ichor.room.quest")
     b.step("Rae cannot approve work or a push from the room")?
     let quest = b.read("document.querySelector('#turns a.quest-card').pathname")?
     room_denied(mut guest, quest)?
@@ -358,7 +358,7 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     b.open("${w.origin}${homes[1]}")?
     b.see("Read the plan and write", "#turns a.quest-card")?
     b.see("Waits for you", "#turns a.quest-card")?
-    b.proves("noe.room.owner")
+    b.proves("ichor.room.owner")
     b.step("Only the owner’s go starts the approved plan in the disposable scratch folder")?
     b.fill("composer.text", "go")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -376,11 +376,11 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     let _ = guest.shot("room-running-people-390")?
     guest.click_for("room.people", .Gone("Active Quests"))?
     guest.size(1280, 800)?
-    b.proves("noe.room.running")
+    b.proves("ichor.room.running")
     b.step("The guest page and the whole live stream contain no private paths, thread IDs or server names")?
     room_check_public(mut guest, w, room, true)?
     let _ = guest.read("roomStream.reader.cancel().then(()=>'closed')")?
-    b.proves("noe.room.public")
+    b.proves("ichor.room.public")
     b.include_device(mut guest)?
     b.open("${w.origin}${homes[0]}")?
     b.patience_ms = 15_000

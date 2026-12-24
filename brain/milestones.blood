@@ -1,4 +1,4 @@
-/// What happens inside of Noe as events, so that a rule can start something when a thread is done, asks, or a mission ends.
+/// What happens inside of Ichor as events, so that a rule can start something when a thread is done, asks, or a mission ends.
 /// Nothing is stored for them unless a rule takes one. They go the same way as the events of GitHub, see `event_rules.blood`.
 ///
 /// Work of subagents and agents says nothing unless the rule wants it. A bot does not hear of its own conversations, because
@@ -6,7 +6,7 @@
 namespace brain
 
 /// The hook that these events come from. It is no document.
-pub fn inside_hook(workspace: str) -> str { "noe-${workspace_key(workspace)}" }
+pub fn inside_hook(workspace: str) -> str { "ichor-${workspace_key(workspace)}" }
 
 priv const INSIDE_KEPT: u64 = 200
 
@@ -28,7 +28,7 @@ pub fn World.mission_milestone(mut w: World, mission: str, name: str, result: st
 }
 
 priv fn World.inside_event(mut w: World, workspace: str, move e: HookEvent) needs { Change } {
-    let k = Hook { id: inside_hook(workspace), workspace: workspace.clone(), name: "Noe" }
+    let k = Hook { id: inside_hook(workspace), workspace: workspace.clone(), name: "Ichor" }
     if !w.rules.rows.values().any({ r => rule_wants(r, k, e) }) { return }
     let d = Delivery { id: new_id("de"), hook: k.id.clone(), event: move e, at: now() }
     // The log keeps the last ones.
@@ -46,7 +46,7 @@ priv fn World.inside_event(mut w: World, workspace: str, move e: HookEvent) need
 /// The hook of an event that is in the log already.
 pub fn World.inside_of(w: World, e: HookEvent) -> Hook {
     let at = match w.threads.find(e.thread) { .Some(t) => t.workspace.clone(), .None => match w.missions.find(e.mission) { .Some(m) => m.workspace.clone(), .None => "" } }
-    Hook { id: inside_hook(at), workspace: at, name: "Noe" }
+    Hook { id: inside_hook(at), workspace: at, name: "Ichor" }
 }
 
 /// After each turn: how it ended.

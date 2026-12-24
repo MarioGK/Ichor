@@ -1,14 +1,14 @@
-# What T3 Code and Orca have that Noe still lacks
+# What T3 Code and Orca have that Ichor still lacks
 
-This comparison covers T3 Code [`97fe394`](https://github.com/pingdotgg/t3code/commit/97fe3948ddd0131c37abc6635d200630d41afdba), Orca [`1370853`](https://github.com/stablyai/orca/commit/1370853a45e615df07ebed15e7f3a86847ddf3bc) and Noe in Blood at `38ba52fb`.
+This comparison covers T3 Code [`97fe394`](https://github.com/pingdotgg/t3code/commit/97fe3948ddd0131c37abc6635d200630d41afdba), Orca [`1370853`](https://github.com/stablyai/orca/commit/1370853a45e615df07ebed15e7f3a86847ddf3bc) and Ichor in Blood at `38ba52fb`.
 
-Each remaining row is open. **Noe today** names the part you can use, or **none** if there is no reachable implementation. **Built** lists features with a working path from a page or model tool to a handler. The 2026-12-23 review traced the Blood code and [journey steps](../journey/) without running the products. The [thirteen parts](next.md) of the same day are built and no longer listed here.
+Each remaining row is open. **Ichor today** names the part you can use, or **none** if there is no reachable implementation. **Built** lists features with a working path from a page or model tool to a handler. The 2026-12-23 review traced the Blood code and [journey steps](../journey/) without running the products. The [thirteen parts](next.md) of the same day are built and no longer listed here.
 
 **Release** keeps the [plan](plan.md) labels. *Later* is unscheduled. *No* records a decision against the feature.
 
 ## Bots
 
-| Feature | What it does | From | Noe today | Release |
+| Feature | What it does | From | Ichor today | Release |
 |---|---|---|---|---|
 | Uploaded picture | Avatar from a file | Orca | an emoji or letters on a color | Later |
 | Look around | A scheduled read-only run suggests next work | Orca | scheduled prompts without read-only mode | R5 |
@@ -21,7 +21,7 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 
 ## Missions, tasks and items
 
-| Feature | What it does | From | Noe today | Release |
+| Feature | What it does | From | Ichor today | Release |
 |---|---|---|---|---|
 | Waiting with a reason | CI, review, deployment, time, other task | Orca | time, quota, dependencies, checks of GitHub and webhooks | R3 |
 | Comments, files and links on a task | Threads, commits | Orca | worker and check threads, evidence links | R3 |
@@ -32,7 +32,7 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 
 ## Threads
 
-| Feature | What it does | From | Noe today | Release |
+| Feature | What it does | From | Ichor today | Release |
 |---|---|---|---|---|
 | Undo files with a rewind | Files go back too | both | an earlier message can be edited or sent again, and files stay as they are | R4 |
 | Rename, archive and delete for everybody | Shared instead of personal | T3 | shared rename, settle and reopen | R1 |
@@ -41,7 +41,7 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 
 ## Composer
 
-| Feature | What it does | From | Noe today | Release |
+| Feature | What it does | From | Ichor today | Release |
 |---|---|---|---|---|
 | Mentions of threads, projects, bots | Context as chips | T3 | file paths only | R1 |
 | Suggested next prompt | After a turn | T3 | none | R5 |
@@ -50,10 +50,10 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 
 ## Rendering
 
-| Feature | What it does | From | Noe today | Release |
+| Feature | What it does | From | Ichor today | Release |
 |---|---|---|---|---|
 | Images and videos in replies | Inline, with zoom | T3 | Markdown images, no video or zoom | R1 |
-| Links to files, and threads | Open inside Noe | T3 | internal thread and file URLs | R1 |
+| Links to files, and threads | Open inside Ichor | T3 | internal thread and file URLs | R1 |
 | Every tool call, inspectable | Input, output, exit code, time | T3 | inputs and outputs, command success or failure only | R1 |
 | How much activity to show | Preference | T3 | none | R1 |
 | Files changed per turn | Summary with diff | Orca | a list of the files, each opens in the panel | R4 |
@@ -65,7 +65,7 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 
 ## Code, Git and review
 
-| Feature | What it does | From | Noe today | Release |
+| Feature | What it does | From | Ichor today | Release |
 |---|---|---|---|---|
 | Undo a turn | Restores the files to before it | both | revert a commit only | R4 |
 | Diff per turn, thread and branch | See exactly what changed | both | working tree and individual edit patches | R4 |
@@ -78,7 +78,7 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 
 ## Terminal, browser, files
 
-| Feature | What it does | From | Noe today | Release |
+| Feature | What it does | From | Ichor today | Release |
 |---|---|---|---|---|
 | Pick an element, draw on the page | Sends it to the agent | both | none | R5 |
 | Recording of a check | Video as evidence | T3 | none | R5 |
@@ -87,15 +87,15 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 
 ## Routines, events, connections
 
-| Feature | What it does | From | Noe today | Release |
+| Feature | What it does | From | Ichor today | Release |
 |---|---|---|---|---|
 | Telegram, Slack, Discord, Google | Ask from where you are | Orca | none | R5 and later |
-| Noe as an MCP server, CLI for scripts | Other agents use Noe | T3 | internal MCP bridge for active turns only | R5 |
+| Ichor as an MCP server, CLI for scripts | Other agents use Ichor | T3 | internal MCP bridge for active turns only | R5 |
 | Who can ask, asker recorded | Needed before outsiders reach a bot | Orca | workspace allowlist and message author only | R5, with connectors |
 
 ## Notifications, appearance, access
 
-| Feature | What it does | From | Noe today | Release |
+| Feature | What it does | From | Ichor today | Release |
 |---|---|---|---|---|
 | Actions in the command palette | Everything by keyboard | T3 | search and navigation only | R1 |
 | Shortcuts that sync | All devices | T3 | none | R4 |
@@ -108,7 +108,7 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 | Backup and diagnostics pages | Trust | T3 | fleet health only | R5 |
 | Dictation with clean-up, better voices | Voice | both | none | R5 |
 | More CLIs: Cursor, Kiro, Grok and others | Choice | both | Claude, Codex, Antigravity and OpenCode | No: the owner wants these four only |
-| Several installations linked | Threads of another Noe | T3 | none | Later |
+| Several installations linked | Threads of another Ichor | T3 | none | Later |
 | Plugins | Panels and commands by others | Orca | none | Later |
 
 ## Needs a native app

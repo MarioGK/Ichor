@@ -237,7 +237,7 @@ pub fn bounded_credits(list: Vec<wire.Credit>) -> Vec<wire.Credit> {
     out
 }
 
-/// The tokens of a turn by model. Turns from before Noe kept them by model have only sums, and Codex counted what came
+/// The tokens of a turn by model. Turns from before Ichor kept them by model have only sums, and Codex counted what came
 /// from the cache as input too.
 pub fn used_in(t: Turn) -> Vec<wire.Used> {
     if !t.used.is_empty() { return t.used.clone() }
@@ -291,7 +291,7 @@ pub fn World.tally_turn(w: World, turn: Turn) -> CostSum {
 pub fn World.count_costs(mut w: World) {
     w.rates = Map.new()
     for p in LIST { w.rates.insert(p.0.clone(), Rate { input: p.1, cached: p.2, output: p.3 }) }
-    // The public list is newer than the one in Noe. What it does not know stays.
+    // The public list is newer than the one in Ichor. What it does not know stays.
     w.public_models = Map.new()
     for p in w.public_list() { w.public_models.insert(p.model.clone(), p.clone()) }
     for p in w.public_list() { w.rates.insert(p.model.clone(), Rate { input: p.input, cached: if p.cached == 0 { p.input } else { p.cached }, output: p.output, written: p.written, fast: p.fast, ultrafast: p.ultrafast }) }
@@ -465,7 +465,7 @@ priv fn part_word(name: str) -> str { match name { "memory" => "Memory", "limits
 priv fn parts_code(shown: Vec<str>, away: Vec<str>) -> str {
     let all = shown.clone()
     for a in away { all.push("-$a") }
-    "noe.usageParts(${std.json.encode(std.text.join(all, ","))})"
+    "ichor.usageParts(${std.json.encode(std.text.join(all, ","))})"
 }
 
 pub const SUBSCRIPTION: str = "With a subscription you do not pay this. It is what the same tokens would have cost at list prices."

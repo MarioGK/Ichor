@@ -5,7 +5,7 @@
 // Nothing in a document is trusted: its XML is only read, and what is shown are own elements with text, pictures from the file
 // and links to the web that open elsewhere. Macros, scripts and styles of a document are never looked at.
 {
-  const { el } = noe.parts, { bytesOf, askPassword, pictureFrom, typeOf, inflate, quiet } = noe.viewing
+  const { el } = ichor.parts, { bytesOf, askPassword, pictureFrom, typeOf, inflate, quiet } = ichor.viewing
   const text = bytes => new TextDecoder(bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8').decode(bytes)
   function xml(words) {
     const doc = new DOMParser().parseFromString(words, 'application/xml')
@@ -69,7 +69,7 @@
   async function openPack(box, src, size) {
     const url = new URL(src, location.href), [, , kind, id] = url.pathname.split('/')
     const answer = await fetch(`/shelf/${kind}/${id}/inside?path=${encodeURIComponent(url.searchParams.get('path') ?? '')}`, { method: 'POST' })
-    if (!answer.ok) throw Error('Noe does not answer. Try again in a moment.')
+    if (!answer.ok) throw Error('Ichor does not answer. Try again in a moment.')
     const { error, answer: found } = await answer.json()
     if (!error) {
       const pack = served(src, found.map(f => f.name))
@@ -135,7 +135,7 @@
         files[name] = joined(...parts).subarray(0, size)
       }
     }
-    if (!files.EncryptionInfo || !files.EncryptedPackage) throw Error('This is a file of an old Office version. Noe shows docx, xlsx and pptx.')
+    if (!files.EncryptionInfo || !files.EncryptedPackage) throw Error('This is a file of an old Office version. Ichor shows docx, xlsx and pptx.')
     return files
   }
 
@@ -150,7 +150,7 @@
       const doc = xml(text(info.subarray(8))), data = all(doc, 'keyData')[0], key = all(doc, 'encryptedKey')[0]
       const read = n => ({ hash: { SHA1: 'SHA-1', SHA256: 'SHA-256', SHA384: 'SHA-384', SHA512: 'SHA-512' }[at(n, 'hashAlgorithm')], bytes: Number(at(n, 'keyBits')) / 8, salt: plain64(at(n, 'saltValue')) })
       const d = read(data), k = read(key), turns = Number(at(key, 'spinCount'))
-      if (!d.hash || !k.hash || at(data, 'cipherAlgorithm') !== 'AES' || at(data, 'cipherChaining') !== 'ChainingModeCBC' || ![16, 24, 32].includes(d.bytes) || !(turns <= 1e6)) throw Error('This document is locked in a way that Noe does not know.')
+      if (!d.hash || !k.hash || at(data, 'cipherAlgorithm') !== 'AES' || at(data, 'cipherChaining') !== 'ChainingModeCBC' || ![16, 24, 32].includes(d.bytes) || !(turns <= 1e6)) throw Error('This document is locked in a way that Ichor does not know.')
       const fill = (h, n) => { const out = new Uint8Array(n).fill(0x36); out.set(h.subarray(0, n)); return out }
       return askPassword(box, async words => {
         const secret = await spin(k.hash, k.salt, words, turns)
@@ -166,7 +166,7 @@
         return local(out)
       })
     }
-    if (minor !== 2) throw Error('This document is locked in a way that Noe does not know.')
+    if (minor !== 2) throw Error('This document is locked in a way that Ichor does not know.')
     const p = 12 + v.getUint32(8, true), bits = v.getUint32(28, true), salt = info.subarray(p + 4, p + 20)
     return askPassword(box, async words => {
       const h = await hashed('SHA-1', await spin('SHA-1', salt, words, 50000), number4(0))
@@ -186,7 +186,7 @@
       if (!lock) continue
       const how = kid(lock, 'algorithm'), key = kid(lock, 'key-derivation'), start = kid(lock, 'start-key-generation')
       const bits = /aes(128|192|256)-cbc$/.exec(at(how, 'algorithm-name') ?? '')?.[1]
-      if (!bits || !/pbkdf2$/i.test(at(key, 'key-derivation-name') ?? '')) throw Error('This document is locked in a newer way that Noe does not know. Save it with a password in the ODF 1.2 format, or download it.')
+      if (!bits || !/pbkdf2$/i.test(at(key, 'key-derivation-name') ?? '')) throw Error('This document is locked in a newer way that Ichor does not know. Save it with a password in the ODF 1.2 format, or download it.')
       parts.push({ name: at(e, 'full-path'), size: Number(at(e, 'size')), bits: Number(bits), iv: plain64(at(how, 'initialisation-vector')), salt: plain64(at(key, 'salt')), turns: Number(at(key, 'iteration-count')),
         first: /sha256$/i.test(at(start, 'start-key-generation-name') ?? '') ? 'SHA-256' : 'SHA-1', check: /sha256/i.test(at(lock, 'checksum-type') ?? '') ? 'SHA-256' : 'SHA-1', sum: plain64(at(lock, 'checksum')) })
     }
@@ -572,7 +572,7 @@
           } else if (s.localName === 'graphicFrame') {
             const t = all(s, 'tbl')[0]
             if (t) into.append(el('div', { style: place }, el('table', { class: 'paper-table' }, ...kids(t, 'tr').map(r => el('tr', {}, ...kids(r, 'tc').map(c => el('td', { colspan: at(c, 'gridSpan'), style: css({ background: paint(kid(c, 'tcPr')) }) }, ...write(kid(c, 'txBody'), null, []))))))))
-            else into.append(el('div', { class: 'no-chart', style: place }, 'A chart, which Noe cannot draw'))
+            else into.append(el('div', { class: 'no-chart', style: place }, 'A chart, which Ichor cannot draw'))
           } else {
             const shape = at(kid(s, 'spPr', 'prstGeom'), 'prst'), line = kid(s, 'spPr', 'ln'), fill = kid(s, 'spPr', 'noFill') ? null : paint(kid(s, 'spPr')), stroke = line && !kid(line, 'noFill') && paint(line), props = chain.map(c => kid(c, 'txBody', 'bodyPr')).filter(Boolean), anchor = props.map(c => at(c, 'anchor')).find(Boolean) ?? (ph && /title/i.test(ph.type) ? 'ctr' : 't')
             const box = el('div', { class: 'shape', style: place + (css({ background: fill, border: stroke && `${Math.max(px(at(line, 'w')) || 1, 1)}px solid ${stroke}`, 'border-radius': shape === 'ellipse' ? '50%' : shape === 'roundRect' && '12px', 'justify-content': { ctr: 'center', b: 'flex-end' }[anchor] }) ?? '') })
@@ -708,8 +708,8 @@
     })
   }
 
-  noe.viewers.office = async (box, { src, name, size }) => {
-    if (size > 52.4e6) throw Error('Noe shows office files up to 50 MB. Download this one.')
+  ichor.viewers.office = async (box, { src, name, size }) => {
+    if (size > 52.4e6) throw Error('Ichor shows office files up to 50 MB. Download this one.')
     const kind = name.split('.').pop().toLowerCase(), pack = await openPack(box, src, size)
     const root = await (kind === 'docx' ? word(pack) : kind === 'xlsx' ? excel(pack) : kind === 'pptx' ? power(pack) : open(pack, kind))
     box.replaceChildren(root)
@@ -720,8 +720,8 @@
   // --- Books ---
 
   const KEPT = new Set('p h1 h2 h3 h4 h5 h6 em strong i b u s sub sup blockquote ul ol li table thead tbody tr td th div span section article aside br hr pre code figure figcaption dl dt dd small ruby rt rp cite q'.split(' '))
-  noe.viewers.book = async (box, { src, size }) => {
-    if (size > 52.4e6) throw Error('Noe shows books up to 50 MB. Download this one.')
+  ichor.viewers.book = async (box, { src, size }) => {
+    if (size > 52.4e6) throw Error('Ichor shows books up to 50 MB. Download this one.')
     const pack = await openPack(box, src, size), locked = await pack.text('META-INF/encryption.xml')
     // Some books only hide their fonts. Everything else is a copy protection.
     if (locked && all(xml(locked), 'EncryptedData').some(d => !/embedding|pdf\/enc#RC/.test(at(all(d, 'EncryptionMethod')[0], 'Algorithm') ?? ''))) throw Error('This book has a copy protection. Open it with the program of its shop.')
@@ -733,17 +733,17 @@
     if (nav) for (const a of all(xml(await pack.text(nav.to)), 'a')) { const to = path(nav.to.slice(0, nav.to.lastIndexOf('/') + 1), decodeURIComponent((at(a, 'href') ?? '').split('#')[0])); if (!names.has(to)) names.set(to, a.textContent.trim()) }
     else if (ncx) for (const p of all(xml(await pack.text(ncx.to)), 'navPoint')) { const to = path(ncx.to.slice(0, ncx.to.lastIndexOf('/') + 1), decodeURIComponent((at(kid(p, 'content'), 'src') ?? '').split('#')[0])); if (!names.has(to)) names.set(to, kid(p, 'navLabel')?.textContent.trim()) }
     for (const [i, c] of chapters.entries()) c.title = names.get(c.part) || `Chapter ${i + 1}`
-    const key = 'noe-book:' + src, sizes = [80, 90, 100, 115, 130, 150, 175, 200]
-    let now = Math.min(noe.parts.read(key, 0), chapters.length - 1), big = noe.parts.read('noe-book-size', 100)
+    const key = 'ichor-book:' + src, sizes = [80, 90, 100, 115, 130, 150, 175, 200]
+    let now = Math.min(ichor.parts.read(key, 0), chapters.length - 1), big = ichor.parts.read('ichor-book-size', 100)
     const page = el('div', { class: 'book-page', tabindex: '0' }), about = el('span', { class: 'muted small num', role: 'status' })
     const list = el('select', { c: 'book.chapter', 'aria-label': 'Chapter' }, ...chapters.map((c, i) => new Option(c.title, i)))
     list.addEventListener('change', () => go(Number(list.value)))
     const button = (c, sign, label, run) => el('button', { c, class: 'btn ghost', title: label, 'aria-label': label, onclick: run }, sign)
     const before = button('book.before', '←', 'Chapter before', () => go(now - 1)), next = button('book.next', '→', 'Next chapter', () => go(now + 1))
-    const resize = by => { big = sizes[Math.min(Math.max(sizes.indexOf(big) + by, 0), sizes.length - 1)]; noe.parts.write('noe-book-size', big); page.style.fontSize = big + '%' }
+    const resize = by => { big = sizes[Math.min(Math.max(sizes.indexOf(big) + by, 0), sizes.length - 1)]; ichor.parts.write('ichor-book-size', big); page.style.fontSize = big + '%' }
     async function go(i, anchor) {
       now = i
-      noe.parts.write(key, i)
+      ichor.parts.write(key, i)
       list.value = i
       before.disabled = !i
       next.disabled = i === chapters.length - 1

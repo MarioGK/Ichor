@@ -61,7 +61,7 @@ pub fn vault_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 priv fn rotate_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Change the key of the vault")?
     let before = secret_named(w, "LANTERN")?
-    b.click_for("vault.more", .Text("Noe encrypts every value with one key"))?
+    b.click_for("vault.more", .Text("Ichor encrypts every value with one key"))?
     b.click_and_answer("vault.rotate", true, .Text("Is it you?"))?
     b.look("proof")?
     b.fill("proof.password", "wrong password")?

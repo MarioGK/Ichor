@@ -1,5 +1,5 @@
 /// MCP servers. The brain keeps them once for a workspace, and every thread on every server gets the ones that apply to
-/// it. A model sees their tools beside those of Noe, in the same `noe` bridge, for every provider.
+/// it. A model sees their tools beside those of Ichor, in the same `ichor` bridge, for every provider.
 ///
 /// A server with an address is called by the brain, so its tokens never reach a worker. A server with a command runs
 /// beside the turn: the bridge starts it when the model calls it first. See `docs/tools-and-skills.md`.
@@ -38,7 +38,7 @@ pub struct Connection {
     /// The client that a person registered by hand, when the server does not take new ones by itself.
     pub client: str = "",
     pub client_secret: str = "",
-    /// The other Noe that this is, see `links.blood`. Its address and token come from there.
+    /// The other Ichor that this is, see `links.blood`. Its address and token come from there.
     pub link: str = "",
     /// The bot that proposed it, why, and the question about it. It does nothing until a person accepts it.
     pub proposed: str = "",
@@ -177,7 +177,7 @@ pub fn World.call_result(mut w: World, by: Caller, id: str) -> wire.Called {
         }
     }
     if w.connecting.open.get_cloned(id) == .Some(by.turn.clone()) { return wire.Called { text: "", wait: id.clone() } }
-    wire.Called { text: "Noe restarted while this call ran. It may have been carried out. Look before you call again.", failed: true }
+    wire.Called { text: "Ichor restarted while this call ran. It may have been carried out. Look before you call again.", failed: true }
 }
 
 /// Everything that an agent needs to run a server. The values travel with the call and are never written down.
@@ -289,7 +289,7 @@ pub struct ConnectionVault { pub server: str, pub name: str, pub value: str, pub
 /// Checks a draft, and takes every secret value out of it. `${NAME}` stays in its place.
 pub fn clean_draft(mut d: ConnectionDraft, mut vault: Vec<ConnectionVault>) -> Result<(), str> {
     if !mcp_name(d.name) { return .Err("Start with a letter and use up to 48 small letters, digits, dashes or underscores.") }
-    if d.name == "noe" || d.name == "t3-code" || d.name == "t3-code-direct" { return .Err("The name ${d.name} is reserved.") }
+    if d.name == "ichor" || d.name == "t3-code" || d.name == "t3-code-direct" { return .Err("The name ${d.name} is reserved.") }
     if d.kind == .Address {
         d.command = ""
         d.args = []
@@ -335,7 +335,7 @@ pub fn clean_draft(mut d: ConnectionDraft, mut vault: Vec<ConnectionVault>) -> R
     for i in 0..d.env.len() {
         let name = d.env[i].name.clone()
         if !is_variable(name) { return .Err("$name is not a name for a variable.") }
-        if name.starts_with("NOE_") || name.starts_with("LD_") || name.starts_with("DYLD_") { return .Err("The variable $name is used by the system.") }
+        if name.starts_with("ICHOR_") || name.starts_with("LD_") || name.starts_with("DYLD_") { return .Err("The variable $name is used by the system.") }
         d.env[i].value = hide_value(d.name, name, d.env[i].value, d.private_env || is_private(name, d.env[i].value), mut vault)?
     }
     .Ok(())
@@ -995,7 +995,7 @@ pub fn World.close_proposal(mut w: World, ask: str, yes: bool, what: str) needs 
     w.asks.put(a.clone())
     w.show_asking(a.thread)
     w.touch_asks(a.thread)
-    w.say(a.thread, .Noe, "", if yes { "A person added $what that you proposed." } else { "A person does not want $what that you proposed." }, [])
+    w.say(a.thread, .Ichor, "", if yes { "A person added $what that you proposed." } else { "A person does not want $what that you proposed." }, [])
 }
 
 /// Where a person can look at a proposal before they answer, for the card of the question.

@@ -94,7 +94,7 @@ priv fn port_answers(port: u64) -> bool needs { std.sys.Clock, std.sys.Net } {
     if port == 0 || port > 65535 { return false }
     let .Some(fd) = dial_here(port.to_u16()) else { return false }
     let said = std.bytes.Bytes.new()
-    let _ = try std.sys.Net.send(fd, "HEAD / HTTP/1.1\r\nHost: localhost:$port\r\nConnection: close\r\nUser-Agent: Noe\r\n\r\n")
+    let _ = try std.sys.Net.send(fd, "HEAD / HTTP/1.1\r\nHost: localhost:$port\r\nConnection: close\r\nUser-Agent: Ichor\r\n\r\n")
     std.sys.Net.set_nonblocking(fd, true) ?? ()
     let end = hold_ms() + 1_500
     while said.len() < 5 && hold_ms() < end {
@@ -128,7 +128,7 @@ priv fn url_answers(url: str) -> bool needs { std.sys.Process } {
     code >= 200 && code < 500
 }
 
-priv const SHELLS: [str; 6] = ["sh", "bash", "zsh", "fish", "dash", "noe-agent"]
+priv const SHELLS: [str; 6] = ["sh", "bash", "zsh", "fish", "dash", "ichor-agent"]
 
 /// Ends the program that listens on a port, with what belongs to it. Only a program that this thread started.
 pub fn stop_port(thread: str, port: u64, folder: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Refused } {

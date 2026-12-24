@@ -114,7 +114,7 @@ pub fn World.tick_prices(mut w: World) needs { Change } {
 }
 
 /// What the public list says about models of which a server only knows the name: context and levels of effort. So a new
-/// model has its options without a new version of Noe.
+/// model has its options without a new version of Ichor.
 pub fn World.add_public_facts(w: World, mut out: Vec<ModelRow>) {
     if w.public_models.len() == 0 { return }
     for i in 0..out.len() {

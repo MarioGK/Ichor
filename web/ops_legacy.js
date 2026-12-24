@@ -1,7 +1,7 @@
 // Browser profiles and origins are separate. Only import an owner-selected
 // storage export; never copy cookies, sessions, upload handles or client ids.
 (() => {
-  const key = 'noe.recovered-drafts.v1'
+  const key = 'ichor.recovered-drafts.v1'
   const decode = value => {
     if (typeof value !== 'string') return value
     try { return JSON.parse(value) } catch { return value }
@@ -28,7 +28,7 @@
       use.onclick = () => {
         if (localStorage.getItem('draft::')?.trim()) return status('Keep or discard the current new thread draft first.')
         localStorage.setItem('draft::', text)
-        noe.visit('/')
+        ichor.visit('/')
       }
       const remove = document.createElement('button')
       remove.className = 'btn ghost'
@@ -43,7 +43,7 @@
       list.append(item)
     }
   }
-  noe.importDevice = () => {
+  ichor.importDevice = () => {
     if (localStorage.getItem(key) != null) return status('Already imported on this browser. Existing drafts and settings are unchanged.')
     const input = document.createElement('input')
     input.type = 'file'
@@ -59,26 +59,26 @@
         const add = value => { if (typeof value === 'string' && value.trim()) texts.add(value) }
         const records = decode(store['t3code:composer-drafts:v1'])?.state?.draftsByThreadKey
         for (const draft of Object.values(records ?? {})) add(draft?.prompt)
-        for (const [name, value] of Object.entries(data.sessionStorage ?? {})) if (name.startsWith('noe-draft:')) add(value)
+        for (const [name, value] of Object.entries(data.sessionStorage ?? {})) if (name.startsWith('ichor-draft:')) add(value)
         for (const [name, value] of Object.entries(store)) if (/^draft:[\w-]*:[\w-]*$/.test(name)) add(value)
-        const width = decode(store.chat_thread_sidebar_width) ?? decode(store['noe-side-width'])?.width
+        const width = decode(store.chat_thread_sidebar_width) ?? decode(store['ichor-side-width'])?.width
         const layout = Number.isInteger(width) && width >= 180 && width <= 600
-        const theme = decode(store['t3code:theme-appearance-mode'] ?? store['t3code:theme']) ?? decode(store['noe.reading'])?.appearance
+        const theme = decode(store['t3code:theme-appearance-mode'] ?? store['t3code:theme']) ?? decode(store['ichor.reading'])?.appearance
         const appearance = ['', 'system', 'dark', 'light'].includes(theme)
         if (!texts.size && !layout && !appearance) throw Error()
         if (!confirm(`Import ${texts.size} drafts and missing display preferences once on this browser?`)) return
         if (localStorage.getItem(key) != null) return show()
-        if (layout && localStorage.getItem('noe-side-width') == null) localStorage.setItem('noe-side-width', JSON.stringify({width, hidden:false}))
+        if (layout && localStorage.getItem('ichor-side-width') == null) localStorage.setItem('ichor-side-width', JSON.stringify({width, hidden:false}))
         // The mode of the older browser is for this browser only, and a choice that is already here stays.
-        if (appearance && !document.documentElement.dataset.mode) await noe.look.here('look.mode', theme || 'dark')
+        if (appearance && !document.documentElement.dataset.mode) await ichor.look.here('look.mode', theme || 'dark')
         localStorage.setItem(key, JSON.stringify([...texts]))
         location.reload()
       } catch { status('Choose a browser storage JSON export up to 2 MiB and check the available space on this device.') }
     }
     input.click()
   }
-  noe.onMain(show)
-  noe.importHistory = async button => {
+  ichor.onMain(show)
+  ichor.importHistory = async button => {
     const progress = document.getElementById('history-progress')
     const thread = document.querySelector('[data-c="history.source"]').value
     if (!thread) { progress.textContent = 'Choose a scratch thread first.'; return }
@@ -102,11 +102,11 @@
         if (!Number.isSafeInteger(total) || total < 0) throw Error()
         if (offset >= total) break
         progress.textContent = `Restoring conversations: ${++offset} of ${total}`
-        if (offset === 1 || offset % 25 === 0) noe.say(progress.textContent)
+        if (offset === 1 || offset % 25 === 0) ichor.say(progress.textContent)
         if (offset === total) break
       } while (button.isConnected)
       progress.textContent = `Import complete. ${offset} ${offset === 1 ? 'conversation' : 'conversations'} checked. Existing threads were left unchanged.`
-      noe.say('Conversation import complete.')
+      ichor.say('Conversation import complete.')
     } catch { progress.textContent = `Stopped after ${offset} conversations. Check the worker and retry to continue.` }
     finally { button.disabled = false }
   }

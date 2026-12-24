@@ -51,8 +51,8 @@ pub fn ops_clone_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 
 pub fn ops_sleep_lock(w: World) -> str needs { Drive } fails { Fault } {
     move_shell(w, w.folder, """
-        pid=$$(pgrep -f '^[^ ]*/noe-agent run .*--data ${w.folder}/workers/data$$')
-        systemd-inhibit --list --json=short | jq -r --arg who "Noe $$pid" '.[] | select(.who == $$who and .what == "idle" and .mode == "block") | .pid'
+        pid=$$(pgrep -f '^[^ ]*/ichor-agent run .*--data ${w.folder}/workers/data$$')
+        systemd-inhibit --list --json=short | jq -r --arg who "Ichor $$pid" '.[] | select(.who == $$who and .what == "idle" and .mode == "block") | .pid'
         """)?
 }
 

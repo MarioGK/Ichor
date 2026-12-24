@@ -17,6 +17,6 @@
 #form-rule:has([name="action"] option[value="wake"]:checked) label:has([name="instructions"]),
 #form-rule:not(:has([name="action"] option[value="bot"]:checked)) label:has([name="apart"]) { display: none; }
 #form-routines:has([name="repeat"] option[value="never"]:checked) .time { display: none; }
-/* What happens inside of Noe has no repository and no author, and other events have no thread. */
+/* What happens inside of Ichor has no repository and no author, and other events have no thread. */
 #form-rule:not(:has([name="event"] option:is([value^="thread."], [value^="mission."]):checked)) .rule-inside,
 #form-rule:has([name="event"] option:is([value^="thread."], [value^="mission."]):checked) :is(.rule-hook, .rule-who, label:has(:is([name="repo"], [name="branch"], [name="label"], [name="names"]))) { display: none; }

@@ -290,7 +290,7 @@ priv fn run_command(setup: Setup, stopping: std.sync.Atomic<bool>, folder: str, 
     cmd.args = ["-c", command.clone()]
     cmd.cwd = folder.clone()
     // Only the brain asks for commands, and some of them commit.
-    cmd.env = .Some(with_env(setup.env, "NOE_GIT", "1"))
+    cmd.env = .Some(with_env(setup.env, "ICHOR_GIT", "1"))
     let limit = std.num.clamp(seconds, 1, 3600)
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .MergeStdout

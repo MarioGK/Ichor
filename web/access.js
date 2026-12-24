@@ -1,7 +1,7 @@
 // Turns off what this person or this device may not do, and says why. The brain refuses it in any case: it sends the
 // same rules that it uses itself, and only when some right is missing.
 (() => {
-  noe.copy = async el => {
+  ichor.copy = async el => {
     const field = el.closest('.form').querySelector('input[readonly]')
     field.focus()
     field.select()
@@ -12,7 +12,7 @@
     } catch { label.textContent = 'Press Ctrl+C' }
   }
 
-  noe.share = el => navigator.share({ title: 'Noe', url: el.closest('.form').querySelector('input[readonly]').value }).catch(() => {})
+  ichor.share = el => navigator.share({ title: 'Ichor', url: el.closest('.form').querySelector('input[readonly]').value }).catch(() => {})
 
   // An old page can still show a button for something that was taken away since.
   const tell = why => {

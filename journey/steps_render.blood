@@ -2,7 +2,7 @@
 namespace journey
 
 pub fn render_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
     render_models(mut b, w)?
     render_markdown(mut b, w)?

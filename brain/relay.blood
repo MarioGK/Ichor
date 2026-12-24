@@ -308,7 +308,7 @@ priv fn Passage.step(mut p: Passage, world: std.sync.Shared<std.sync.Mutex<World
             if answer.error.is_empty() {
                 world.with_mutex { mut w =>
                     if !p.ready.is_empty() { let _ = w.files.edit(p.ready, { mut f => f.ready = true }) }
-                    if !p.added.is_empty() { w.commit_shelf(p.added, "Add ${p.path} in Noe", "Added ${p.path}.") }
+                    if !p.added.is_empty() { w.commit_shelf(p.added, "Add ${p.path} in Ichor", "Added ${p.path}.") }
                 }
             }
             out.push_str(std.json.encode(PutAnswer { error: answer.error.clone() }))

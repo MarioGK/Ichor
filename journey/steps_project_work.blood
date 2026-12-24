@@ -3,9 +3,9 @@ namespace journey
 
 pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Connect a disposable GitHub publishing account")?
-    let user = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_PUBLISH_USER") ?? fail Fault.Missing("Publishing needs a disposable GitHub test account.")
-    let repo = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_REPO") ?? ""
-    let token = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_TOKEN") ?? fail Fault.Missing("The GitHub publishing test account needs a test token.")
+    let user = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_PUBLISH_USER") ?? fail Fault.Missing("Publishing needs a disposable GitHub test account.")
+    let repo = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_REPO") ?? ""
+    let token = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_TOKEN") ?? fail Fault.Missing("The GitHub publishing test account needs a test token.")
     if repo.split("/").len() != 2 || !repo.starts_with("$user/") || std.text.lower(user) == "mariogk" || brain.project_repo_name(user) != user { fail Fault.Wrong("Publishing needs a repository belonging to the dedicated test user.") }
     w.vault()?
     b.open("${w.origin}/settings/source")?
@@ -14,7 +14,7 @@ pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("forge.save", .Text("Signed in to github.com as $user."))?
     b.step("Make a private hosted repository when creating a project")?
     let _ = px_sh(w, "test ! -e workers/.git-credentials; test ! -e workers/.gitconfig")?
-    let name = "noe-journey-${brain.random_hex(8)}"
+    let name = "ichor-journey-${brain.random_hex(8)}"
     b.open("${w.origin}/p?add=new")?
     b.fill("newproject.name", name)?
     b.choose("newproject.forge", "GitHub, github.com")?
@@ -59,8 +59,8 @@ pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Check the sign-in in Settings, Source control", "#project-facts")?
     b.proves("t3.projects.publish")
     b.step("Choose a different GitHub account for one repository")?
-    let second = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_SECOND_TOKEN") ?? fail Fault.Missing("A second GitHub test account is needed for the project account switch.")
-    let other = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_SECOND_USER") ?? fail Fault.Missing("No second GitHub test user.")
+    let second = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_SECOND_TOKEN") ?? fail Fault.Missing("A second GitHub test account is needed for the project account switch.")
+    let other = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_SECOND_USER") ?? fail Fault.Missing("No second GitHub test user.")
     if other == user || std.text.lower(other) == "mariogk" { fail Fault.Wrong("Choose two dedicated test accounts.") }
     b.open("${w.origin}/settings/source")?
     b.click_for("forges.add", .Text("Sign in to GitHub"))?
@@ -97,9 +97,9 @@ pub fn px_offered(mut b: Browser, w: World) -> str needs { Drive } fails { Fault
 /// Public, read-only checks in a disposable repository. No sign-in or push is needed.
 pub fn px_checks(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Read compiler and test annotations, then wait for a completed deployment")?
-    let repo = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_REPO") ?? fail Fault.Missing("Project checks need a public disposable NOE_TEST_GITHUB_REPO.")
-    let failed = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_FAILED_SHA") ?? ""
-    let deployed = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_DEPLOYED_SHA") ?? ""
+    let repo = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_REPO") ?? fail Fault.Missing("Project checks need a public disposable ICHOR_TEST_GITHUB_REPO.")
+    let failed = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_FAILED_SHA") ?? ""
+    let deployed = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_DEPLOYED_SHA") ?? ""
     if repo.split("/").len() != 2 || repo.contains("..") || failed == deployed || failed.len() != 40 || deployed.len() != 40 { fail Fault.Missing("Project checks need distinct failed and deployed test commits.") }
     for c in "$failed$deployed".chars() { if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { fail Fault.Wrong("Invalid test commit ID.") } }
     let model = px_live_model(w)?
@@ -107,11 +107,11 @@ pub fn px_checks(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("project.name", "Check results")?
     b.fill("project.url", "https://github.com/$repo.git")?
     b.click_for("project.save", .Page("/p/pr_"))?
-    let _ = b.start_thread(w, "Check results", "Write 'local' into check-local.txt. Call Noe's repo_status tool for revision $failed with wait false. Do not run Git. Reply only CHECKREAD.", model)?
+    let _ = b.start_thread(w, "Check results", "Write 'local' into check-local.txt. Call Ichor's repo_status tool for revision $failed with wait false. Do not run Git. Reply only CHECKREAD.", model)?
     px_reply(mut b, "CHECKREAD")?
     open_work(mut b)?
     b.wait_for("local edits, a compiler error and a failed test in the result", "[...document.querySelectorAll('#turns details')].some(e=>{const t=e.textContent;return t.includes('Commit $failed') && t.includes('check-local.txt') && t.includes(': failure') && /:\\d+ [^\\n]*(compiler|error [A-Z]+\\d+)/i.test(t) && /:\\d+ [^\\n]*test[^\\n]*fail/i.test(t)})")?
-    px_say(mut b, model, "Call Noe's repo_status tool for revision $deployed with wait true. Do not run Git. Reply only DEPLOYREAD.", "DEPLOYREAD")?
+    px_say(mut b, model, "Call Ichor's repo_status tool for revision $deployed with wait true. Do not run Git. Reply only DEPLOYREAD.", "DEPLOYREAD")?
     open_work(mut b)?
     b.wait_for("successful checks and deployment of the right commit", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('Commit $deployed') && e.textContent.includes(': success') && e.textContent.includes('Deployment: success') && !e.textContent.includes(': running'))")?
     b.proves("old.projects.ci-status")
@@ -136,7 +136,7 @@ pub fn px_publish(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let tree = px_sh(w, "find workers -path '*/$id/unpublished.txt' -printf '%h' | head -1")?
     if tree.is_empty() { fail Fault.Wrong("The worker did not write the first file") }
     let _ = px_sh(w, "! git -C code/publish.git cat-file -e main:unpublished.txt 2>/dev/null")?
-    px_say(mut b, model, "Call Noe's repo_status tool with wait false. Do not run Git yourself. Reply only STATUSDONE.", "STATUSDONE")?
+    px_say(mut b, model, "Call Ichor's repo_status tool with wait false. Do not run Git yourself. Reply only STATUSDONE.", "STATUSDONE")?
     if b.controls()?.contains("thread.end") { b.click("thread.end")?; b.wait_for("the scroll button to leave the tool group", "document.querySelector('#to-end').hidden")? }
     open_work(mut b)?
     b.wait_for("unpublished edits and no public checks for this local repository", "[...document.querySelectorAll('#turns details')].some(e => e.textContent.includes('Local edits:') && e.textContent.includes('unpublished.txt') && e.textContent.includes('CI and deployment unavailable'))")?
@@ -149,7 +149,7 @@ pub fn px_publish(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let _ = px_sh(w, "git -C code/publish.git show main:unpublished.txt | grep -qx first; git -C code/publish.git show main:published.txt | grep -qx second")?
     b.proves("old.projects.publish-setting")
     b.step("Publish early through the owner-only repository tool")?
-    px_say(mut b, model, "Write 'before' to early.txt. Call Noe's repo_publish tool with ready true to publish now. Do not run Git yourself. After the tool returns reply only EARLYDONE.", "EARLYDONE")?
+    px_say(mut b, model, "Write 'before' to early.txt. Call Ichor's repo_publish tool with ready true to publish now. Do not run Git yourself. After the tool returns reply only EARLYDONE.", "EARLYDONE")?
     open_work(mut b)?
     let early = px_sh(w, "git -C code/publish.git show main:early.txt | grep -qx before; git -C code/publish.git rev-parse main")?
     b.wait_for("the tool returned the exact published revision", "[...document.querySelectorAll('#turns details')].some(e => e.textContent.includes('Published $early to main.'))")?
@@ -175,7 +175,7 @@ pub fn px_publish(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.see("Resolve the conflicts in Changes", "#turns")?
     let _ = px_sh(w, "grep -q '^<<<<<<<' $tree/ship.txt; test $$(git -C code/publish.git rev-parse main) = $before")?
     px_say(mut b, model, "Resolve the conflict by replacing all of ship.txt with the single word beach and a newline. Do not run git. Reply only BEACHDONE.", "BEACHDONE")?
-    let _ = px_sh(w, "git -C code/publish.git merge-base --is-ancestor $before main; git -C code/publish.git show main:ship.txt | grep -qx beach; test $$(git -C $tree branch --show-current) = noe/$id")?
+    let _ = px_sh(w, "git -C code/publish.git merge-base --is-ancestor $before main; git -C code/publish.git show main:ship.txt | grep -qx beach; test $$(git -C $tree branch --show-current) = ichor/$id")?
     b.proves("old.projects.publish")
     b.step("A workspace secret in a change prevents the whole push")?
     w.vault()?
@@ -310,7 +310,7 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.step("Use the project tools to clone into a fresh folder and register it")?
     let model = px_live_model(w)?
     let to = "${w.folder}/code/by-model"
-    let only = "Use Noe tools. If needed find each with t3_tool_search and invoke it using tool_call with name and arguments as JSON text. Do not use shell commands or any other tools."
+    let only = "Use Ichor tools. If needed find each with t3_tool_search and invoke it using tool_call with name and arguments as JSON text. Do not use shell commands or any other tools."
     let _ = b.start_thread(w, "-", "Reply only PADDLESTART. Do not use tools.", model)?
     px_reply(mut b, "PADDLESTART")?
     px_say(mut b, model, "$only Call project_clone for repository file://${w.folder}/code/boat and destination $to. Then project_create with folder $to and title Paddle. Reply only CLONEDPADDLE.", "CLONEDPADDLE")?
@@ -376,7 +376,7 @@ pub fn px_access(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("folder.save", .Page("/p/pr_"))?
     let project = b.where()?
     let model = px_live_model(w)?
-    let ask = "Use Noe tools to check access, including t3_tool_search if needed. If available, call browser_open with about:blank. Never use the shell. Reply only BROWSEROPENED if you could call browser_open, or NOBROWSER if that tool is not available."
+    let ask = "Use Ichor tools to check access, including t3_tool_search if needed. If available, call browser_open with about:blank. Never use the shell. Reply only BROWSEROPENED if you could call browser_open, or NOBROWSER if that tool is not available."
     let _ = b.start_thread(w, "access", ask, model)?
     px_reply(mut b, "NOBROWSER")?
     b.step("Allow it again for the next session of one project")?

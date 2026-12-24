@@ -17,7 +17,7 @@ pub fn World.mcp_interrupted(mut w: World, turn: Turn) needs { Change } {
         let name = match i.kind {
             .Command => "shell command"
             .Edit => "file edit"
-            .Tool => short(one_line(i.tool.replace("mcp__noe__", "")), 128)
+            .Tool => short(one_line(i.tool.replace("mcp__ichor__", "")), 128)
             _ => continue
         }
         if name == "tool_call" {

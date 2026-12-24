@@ -132,7 +132,7 @@ pub fn World.shelf_changed(mut w: World, c: ShelfChange) needs { std.sys.Clock, 
         "back" => ("Bring back ${c.path}", "${c.path} is back.")
         _ => return
     }
-    w.commit_shelf(c.shelf.id, "$word in Noe", past)
+    w.commit_shelf(c.shelf.id, "$word in Ichor", past)
 }
 
 pub fn World.commit_shelf(mut w: World, bot: str, message: str, note: str) needs { std.sys.Clock, std.sys.Random } {
@@ -156,7 +156,7 @@ pub fn shelf_result(c: ShelfChange, a: Answer) -> str {
     } else if !a.error.is_empty() { kit.elem(mut h, "span", [("id", if c.what == "folder" || c.what == "file" { "wrong-new-file" } else { "wrong-shelf" }), ("class", "wrong"), ("role", "alert")], a.error) }
     else if c.what == "drop" {
         kit.open(mut h, "div", [("id", "shelf-work"), ("class", "stack")])
-        kit.open(mut h, "div", [("data-init", "noe.tabs?.gone(${std.json.encode(c.path).replace("$$", "\\u0024").replace("@", "\\u0040")})")])
+        kit.open(mut h, "div", [("data-init", "ichor.tabs?.gone(${std.json.encode(c.path).replace("$$", "\\u0024").replace("@", "\\u0040")})")])
         h.text("Deleted ${c.path}.")
         kit.end(mut h)
         kit.div(mut h, "line")
@@ -173,7 +173,7 @@ pub fn shelf_result(c: ShelfChange, a: Answer) -> str {
             "back" => s.page("view", c.path)
             _ => s.page("view", c.to)
         }
-        if c.what == "move" { shelf_go(mut h, url, "noe.tabs?.moved(${std.json.encode(c.path)}, ${std.json.encode(c.to)});") } else { shelf_go(mut h, url) }
+        if c.what == "move" { shelf_go(mut h, url, "ichor.tabs?.moved(${std.json.encode(c.path)}, ${std.json.encode(c.to)});") } else { shelf_go(mut h, url) }
     }
     h.finish().into_str()
 }
@@ -195,7 +195,7 @@ pub fn shelf_tools(mut h: http.HtmlBuf, s: Shelf, path: str) {
     kit.button(mut h, "shelf.pack", "Download this folder", "down", .Icon, .Go("${s.raw(path)}&pack=1"))
     if s.kind == "t" {
         h.raw("<span class=\"grow\"></span>")
-        kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon"), ("id", "desk-all"), ("data-c", "files.fold"), ("title", "Open all folders here"), ("aria-label", "Open all folders here"), ("data-on:click", "noeDesk.fold()")])
+        kit.open(mut h, "button", [("type", "button"), ("class", "btn ghost icon"), ("id", "desk-all"), ("data-c", "files.fold"), ("title", "Open all folders here"), ("aria-label", "Open all folders here"), ("data-on:click", "ichorDesk.fold()")])
         kit.icon(mut h, "layers")
         h.raw("</button>")
     }
@@ -241,9 +241,9 @@ pub fn shelf_links(mut h: http.HtmlBuf, s: Shelf, path: str) {
     let kind = kind_of_file(path)
     let raw = s.raw(if s.kind == "f" { "" } else { path.clone() })
     let share = if kind == .Pdf || kind == .Image { raw.clone() } else { "$raw&download=1" }
-    kit.button(mut h, "files.share", "Share", "out", .Icon, .Here("noePhone.share({title:${kit.js(path)},fileUrl:${kit.js(share)},fileName:${kit.js(file_name_of(path))},url:location.href})"))
+    kit.button(mut h, "files.share", "Share", "out", .Icon, .Here("ichorPhone.share({title:${kit.js(path)},fileUrl:${kit.js(share)},fileName:${kit.js(file_name_of(path))},url:location.href})"))
     if s.kind == "t" {
-        kit.button(mut h, "files.menu", "What to do with this file", "more", .Icon, .Here("noeFileMenu(el, ${std.json.encode(path).replace("$$", "\\u0024").replace("@", "\\u0040")}, false)"))
+        kit.button(mut h, "files.menu", "What to do with this file", "more", .Icon, .Here("ichorFileMenu(el, ${std.json.encode(path).replace("$$", "\\u0024").replace("@", "\\u0040")}, false)"))
         return
     }
     kit.button(mut h, "files.download", "Download", "down", .Icon, .Go("$raw&download=1"))

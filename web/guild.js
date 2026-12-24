@@ -13,7 +13,7 @@
   function board(open = !isOpen()) {
     if (wide.matches) {
       if (open) delete root.dataset.board; else root.dataset.board = 'closed'
-      localStorage.setItem('noe-board', open ? 'open' : 'closed')
+      localStorage.setItem('ichor-board', open ? 'open' : 'closed')
     } else if (open) {
       root.dataset.board = 'over'
       back = document.activeElement
@@ -25,15 +25,15 @@
     }
     tell()
   }
-  noe.board = board
+  ichor.board = board
 
   const rest = () => {
-    if (wide.matches && localStorage.getItem('noe-board') === 'closed') root.dataset.board = 'closed'; else delete root.dataset.board
+    if (wide.matches && localStorage.getItem('ichor-board') === 'closed') root.dataset.board = 'closed'; else delete root.dataset.board
     tell()
   }
   rest()
   wide.addEventListener('change', rest)
-  addEventListener('noe-page', rest)
+  addEventListener('ichor-page', rest)
   addEventListener('keydown', e => { if (e.key === 'Escape' && !wide.matches && root.dataset.board === 'over') { e.preventDefault(); board(false) } })
   addEventListener('click', e => {
     if (wide.matches || root.dataset.board !== 'over') return
@@ -41,15 +41,15 @@
   })
 
   // Quests or the tavern, beside the chat.
-  noe.boardTab = name => {
+  ichor.boardTab = name => {
     if (name === 'tavern') root.dataset.boardTab = name; else delete root.dataset.boardTab
     for (const b of document.querySelectorAll('.g-two [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === name))
     if (name === 'tavern') end(true)
   }
-  addEventListener('noe-page', () => { noe.boardTab('quests'); end(true) })
+  addEventListener('ichor-page', () => { ichor.boardTab('quests'); end(true) })
 
   // Whom the next message in the tavern answers.
-  noe.tavern = (id = '', name = '') => {
+  ichor.tavern = (id = '', name = '') => {
     const form = document.getElementById('tavern-form')
     if (!form) return
     form.reply.value = id
@@ -60,13 +60,13 @@
   }
   // The words stay until the message is there, so a message that was refused can be changed.
   let sent = false
-  noe.tavernSent = () => { sent = true }
+  ichor.tavernSent = () => { sent = true }
   const kept = () => {
     const form = document.getElementById('tavern-form')
     if (!sent || !form) return
     sent = false
     form.text.value = ''
-    noe.tavern()
+    ichor.tavern()
   }
 
   // The newest message is at the end. Who reads further up stays there.

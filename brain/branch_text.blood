@@ -19,7 +19,7 @@ pub fn World.naming_worktree(mut w: World, turn: Turn, t: Thread, host: str) -> 
         let _ = w.seen.remove(part)
         // A generated name must never take over another thread's branch.
         let suffix = t.id[t.id.len() - std.num.min(8, t.id.len())..].clone()
-        w.set_pref(of, "start.branch", if name.is_empty() || !git_takes(name) { "noe/${t.id}" } else { "$name-$suffix" })
+        w.set_pref(of, "start.branch", if name.is_empty() || !git_takes(name) { "ichor/${t.id}" } else { "$name-$suffix" })
         return false
     }
     if now() >= turn.queued + 60_000 { return false }
@@ -27,4 +27,4 @@ pub fn World.naming_worktree(mut w: World, turn: Turn, t: Thread, host: str) -> 
     w.write_text(TextJob { kind: .Git, workspace: t.workspace.clone(), project: t.project.clone(), host: host.clone(), prefer: .Some(t.provider.clone()), usual: t.model.clone(), prompt, part }).is_empty()
 }
 
-pub fn World.initial_branch(w: World, thread: str) -> str { w.pref_or(.Thread(thread.clone()), "start.branch", "noe/$thread") }
+pub fn World.initial_branch(w: World, thread: str) -> str { w.pref_or(.Thread(thread.clone()), "start.branch", "ichor/$thread") }

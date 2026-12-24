@@ -9,11 +9,11 @@
 
   function buildPromptUrl(prompt, opts = {}) {
     if (!prompt.trim()) {
-      noe.say?.('Write a prompt first.')
+      ichor.say?.('Write a prompt first.')
       return null
     }
     if (prompt.length > MAX_PROMPT) {
-      noe.say?.('Prompt links support up to 8,000 characters.')
+      ichor.say?.('Prompt links support up to 8,000 characters.')
       return null
     }
     const params = new URLSearchParams()
@@ -38,10 +38,10 @@
     return { provider: prov, model: raw.slice(slash + 1) }
   }
 
-  noe.copyPromptLink = async mode => {
+  ichor.copyPromptLink = async mode => {
     const form = byId('composer')
     const area = form?.elements?.text
-    const text = (noe.composer?.plain(area?.value || '') ?? '').trim()
+    const text = (ichor.composer?.plain(area?.value || '') ?? '').trim()
     const wrap = form?.querySelector('.prompt-link-wrap')
     const thread = form?.dataset?.thread || ''
     let url = null
@@ -56,11 +56,11 @@
     } else {
       url = buildPromptUrl(text)
     }
-    if (url) await noe.copyText?.(url)
+    if (url) await ichor.copyText?.(url)
   }
 
   // A link that opens a new draft with the text of a message. `chat.js` copies it.
-  noe.promptLinkOf = text => {
+  ichor.promptLinkOf = text => {
     const form = byId('composer')
     const wrap = form?.querySelector('.prompt-link-wrap')
     const { provider, model } = currentModelParts(form)
@@ -69,7 +69,7 @@
 
   // --- Transcript attachment fallback when a thread cannot be read directly ---
 
-  noe.attachTranscript = async (threadId, label) => {
+  ichor.attachTranscript = async (threadId, label) => {
     const form = byId('composer')
     if (!form?.attachFiles) return false
     const res = await fetch(`/t/${encodeURIComponent(threadId)}/transcript`).catch(() => null)
@@ -92,7 +92,7 @@
     e.preventDefault()
     const text = `# External thread transcript\nSource: ${raw}\nThread: ${m[2]}\nNote: This thread belongs to an unlinked server and was attached as a transcript reference.\n`
     form.attachFiles([new File([text], `thread-${m[2]}.txt`, { type: 'text/plain' })])
-    noe.say?.('Attached unlinked thread as a transcript file.')
+    ichor.say?.('Attached unlinked thread as a transcript file.')
   })
 
   // --- Incoming prompt link on an existing thread (/t/<id>?prompt=...) ---
@@ -105,14 +105,14 @@
     const truncated = carrier.dataset.truncated === '1'
     carrier.remove()
     if (stripped > 0) {
-      noe.note?.({
+      ichor.note?.({
         id: 'prompt-link-warn',
         tone: 'warn',
         text: `Removed ${stripped} invisible ${stripped === 1 ? 'character' : 'characters'} from this prompt link.`,
       })
     }
     if (truncated) {
-      noe.note?.({
+      ichor.note?.({
         id: 'prompt-link-trim',
         tone: 'warn',
         text: 'This prompt link was longer than 8,000 characters and was shortened.',
@@ -137,7 +137,7 @@
       cleanUrl()
       return
     }
-    noe.note?.({
+    ichor.note?.({
       id: 'prompt-link-draft',
       text: 'This link has a prompt, and you already have a draft here.',
       dismiss: false,
@@ -147,7 +147,7 @@
           text: 'Replace draft',
           run: () => {
             setDraft(incoming)
-            noe.unnote?.('prompt-link-draft')
+            ichor.unnote?.('prompt-link-draft')
             cleanUrl()
           },
         },
@@ -155,7 +155,7 @@
           control: 'prompt-link.keep',
           text: 'Keep my draft',
           run: () => {
-            noe.unnote?.('prompt-link-draft')
+            ichor.unnote?.('prompt-link-draft')
             cleanUrl()
           },
         },
@@ -164,5 +164,5 @@
   }
 
   applyIncomingPrompt(byId('main'))
-  noe.features?.main?.push(root => applyIncomingPrompt(root))
+  ichor.features?.main?.push(root => applyIncomingPrompt(root))
 }

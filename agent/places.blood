@@ -124,8 +124,8 @@ pub fn base_of(setup: Setup, repo: str, base: str) -> str needs { std.sys.Proces
 /// Commits need a name. The one of this machine is used when there is one.
 pub fn name_author(setup: Setup, repo: str) needs { std.sys.Process } fails { Refused } {
     if git_ok(setup, repo, ["config", "user.email"]) { return }
-    let _ = git(setup, repo, ["config", "user.name", "Noe"])?
-    let _ = git(setup, repo, ["config", "user.email", "noe@localhost"])?
+    let _ = git(setup, repo, ["config", "user.name", "Ichor"])?
+    let _ = git(setup, repo, ["config", "user.email", "ichor@localhost"])?
 }
 
 priv fn bot_folder(setup: Setup, bot: str, branch: str) -> Folder needs { std.sys.Process, std.sys.Fs } fails { Refused } {
@@ -167,8 +167,8 @@ priv fn new_bot(setup: Setup, bot: str, repo: str) needs { std.sys.Process, std.
         // Git does not keep empty folders.
         write_file("$part/$f/.gitkeep", "")?
     }
-    let _ = git(setup, part, ["config", "user.name", "Noe"])?
-    let _ = git(setup, part, ["config", "user.email", "noe@localhost"])?
+    let _ = git(setup, part, ["config", "user.name", "Ichor"])?
+    let _ = git(setup, part, ["config", "user.email", "ichor@localhost"])?
     let _ = git(setup, part, ["config", "commit.gpgsign", "false"])?
     let _ = git(setup, part, ["add", "-A"])?
     let _ = git(setup, part, ["commit", "--quiet", "--message=Create the bot"])?

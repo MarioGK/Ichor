@@ -2,7 +2,7 @@
 // Commands and shortcuts. The list is `brain/commands.blood`; it comes with the page in `#commands` and changes on every
 // device when somebody changes a shortcut. What a command does is explained there.
 //
-// Another script adds a function with `noe.commands.name = (argument, event) => …` for the act `run:name:argument`.
+// Another script adds a function with `ichor.commands.name = (argument, event) => …` for the act `run:name:argument`.
 // It returns false when it can do nothing right now. `name.can = argument => …` says that without doing it.
 {
   const byId = id => document.getElementById(id)
@@ -95,7 +95,7 @@
     previewFocus: () => focus('.browser-page, .browser-view, #browser'),
     previewOpen: () => seen(document.querySelector('#panel .browser-page, #panel #browser')),
     rightPanelOpen: () => seen(byId('panel')),
-    fileFocus: () => !!noe.fileFocus?.(),
+    fileFocus: () => !!ichor.fileFocus?.(),
     modelPickerOpen: () => seen(document.querySelector('[data-picker=model]:popover-open')),
     paletteOpen: () => !!byId('palette')?.matches(':popover-open'),
     usagePageOpen: () => location.pathname === '/settings/usage',
@@ -141,9 +141,9 @@
   // One act: whether it is possible, or doing it.
   function one(act, event, only) {
     const cut = act.indexOf(':'), kind = act.slice(0, cut), what = act.slice(cut + 1)
-    if (kind === 'go') return only || (noe.visit(what), true)
+    if (kind === 'go') return only || (ichor.visit(what), true)
     if (kind === 'post') return only || (send(what), true)
-    if (kind === 'menu') return only || (noe.palette?.('', what), true)
+    if (kind === 'menu') return only || (ichor.palette?.('', what), true)
     if (kind === 'click') {
       const el = find(what)
       if (!el) return false
@@ -164,7 +164,7 @@
       if (!document.querySelector('a#panel-toggle')) return false
       // A tab keeps its last view, so its address may also name a commit or file.
       const open = document.querySelector(`#panel [data-c="panel.${CSS.escape(what)}"][aria-current=page]`)
-      return only || (noe.visit(seen(open) ? '?panel=off' : '?panel=' + what), true)
+      return only || (ichor.visit(seen(open) ? '?panel=off' : '?panel=' + what), true)
     }
     if (kind === 'run') {
       const [name] = what.split(':', 1), rest = what.slice(name.length + 1), f = functions[name]
@@ -185,7 +185,7 @@
   // The keys of a command that work somewhere, the last one first, as the brain wrote them.
   const keysOf = id => { read(); return rules.filter(r => r.command === id && r.when !== 'false').map(r => r.key) }
 
-  // The browser takes these for itself, unless Noe is installed as an app.
+  // The browser takes these for itself, unless Ichor is installed as an app.
   const TAKEN = ['mod+n', 'mod+t', 'mod+w', 'mod+shift+n', 'mod+shift+t', 'mod+shift+w', 'ctrl+tab', 'ctrl+shift+tab']
   const best = id => { const all = keysOf(id); return (app ? null : all.find(k => !TAKEN.includes(k))) ?? all[0] }
 
@@ -209,7 +209,7 @@
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || HELD.includes(e.key) || e.getModifierState?.('AltGraph')) return
     if (e.target.closest?.('[data-catch-keys]')) return
     // A part that is open right now, such as the list of recent threads, takes its keys first.
-    if (noe.early.some(f => f(e))) { e.preventDefault(); e.stopImmediatePropagation(); return }
+    if (ichor.early.some(f => f(e))) { e.preventDefault(); e.stopImmediatePropagation(); return }
     read()
     const have = names(e), typing = facts.editableFocus() || facts.terminalFocus() || facts.previewFocus()
     const open = document.querySelector(':popover-open, dialog[open]'), palette = facts.paletteOpen()
@@ -276,17 +276,17 @@
     paint()
   }
 
-  noe.commands = functions
-  // A part of the main page that a script adds: now, and on each page that comes. `noe.js` has started the first page already.
-  noe.onMain = f => {
-    noe.features.main.push(f)
+  ichor.commands = functions
+  // A part of the main page that a script adds: now, and on each page that comes. `ichor.js` has started the first page already.
+  ichor.onMain = f => {
+    ichor.features.main.push(f)
     if (byId('main')) f(byId('main'), ending.main)
   }
-  noe.early = []
-  noe.run = run
-  noe.can = can
-  noe.act = act
-  noe.keys = { of: keysOf, best, label, written, parse, condition, facts, mac, app, first: id => { read(); return rules.filter(r => r.command === id && r.steps.length === 1 && r.test()).map(r => r.steps[0]) }, fits }
+  ichor.early = []
+  ichor.run = run
+  ichor.can = can
+  ichor.act = act
+  ichor.keys = { of: keysOf, best, label, written, parse, condition, facts, mac, app, first: id => { read(); return rules.filter(r => r.command === id && r.steps.length === 1 && r.test()).map(r => r.steps[0]) }, fits }
 
   // --- What the list calls `run:` ---
 
@@ -294,14 +294,14 @@
   functions.forward = () => history.forward()
   functions.new = () => {
     const project = byId('main')?.dataset.project
-    noe.visit(project ? '/p/' + project : '/')
+    ichor.visit(project ? '/p/' + project : '/')
   }
   functions.copyLink = async () => {
     await navigator.clipboard.writeText(location.origin + location.pathname)
-    noe.say('Link copied.')
+    ichor.say('Link copied.')
   }
   // `sidebar` is in `side.js`, with the width of the menu.
-  noe.say = words => {
+  ichor.say = words => {
     const note = document.createElement('div')
     note.className = 'toast'
     note.textContent = words
@@ -313,13 +313,13 @@
   const step = css => by => {
     const all = [...document.querySelectorAll(css)].map(a => a.getAttribute('href')), at = all.indexOf(location.pathname)
     if (!all.length) return false
-    noe.visit(all[at < 0 ? (+by > 0 ? 0 : all.length - 1) : (at + +by + all.length) % all.length])
+    ichor.visit(all[at < 0 ? (+by > 0 ? 0 : all.length - 1) : (at + +by + all.length) % all.length])
   }
   functions.thread = step(CHATS)
   functions.place = step(PLACES)
   functions.workspace = n => {
     const to = document.querySelectorAll(PLACES)[n - 1]?.getAttribute('href')
     if (!to) return false
-    noe.visit(to)
+    ichor.visit(to)
   }
 }

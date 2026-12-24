@@ -118,8 +118,8 @@ pub fn World.profile_editor(w: World, mut h: http.HtmlBuf, q: Req) -> bool {
             }
             kit.open(mut h, "div", [("class", "line signin-program"), ("data-program", "/settings/accounts/profile-program/$id/${host.id}")])
             kit.say(mut h, "grow", host.name)
-            kit.button(mut h, "profile.check", "Check version", "reload", .Plain, .Here("noe.accountProgram(el,'check')"))
-            if w.policy.updates && !w.policy.fixed(p) { kit.button(mut h, "profile.update", "Update", "", .Ghost, .Here("noe.accountProgram(el,'update')")) }
+            kit.button(mut h, "profile.check", "Check version", "reload", .Plain, .Here("ichor.accountProgram(el,'check')"))
+            if w.policy.updates && !w.policy.fixed(p) { kit.button(mut h, "profile.update", "Update", "", .Ghost, .Here("ichor.accountProgram(el,'update')")) }
             kit.elem(mut h, "output", [("class", "small wraps")], "")
             kit.end(mut h)
         }

@@ -89,7 +89,7 @@ pub fn World.local_project(mut w: World, start: ProjectLaunch) -> Result<str, st
 
 /// The desktop opener gets the link alone. A headless client always gets the printable link.
 pub fn show_project(origin: str, raw: str, json: bool, open: bool) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Env } {
-    let link = std.json.decode<ProjectLink>(raw) catch { _ => { std.sys.Stdio.eprintln("Noe did not return a project."); return 1 } }
+    let link = std.json.decode<ProjectLink>(raw) catch { _ => { std.sys.Stdio.eprintln("Ichor did not return a project."); return 1 } }
     let url = "$origin/p/${link.id}"
     std.sys.Stdio.write_out(if json { "$raw\n" } else { "$url\n" }) catch { _ => return 1 }
     if json || !open { return 0 }
@@ -110,7 +110,7 @@ pub fn show_project(origin: str, raw: str, json: bool, open: bool) -> u8 needs {
 pub fn ProjectLaunch.show(start: ProjectLaunch, origin: str, raw: str) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Env, http.Client, std.sys.Clock } {
     if start.serve && !start.json {
         for _ in 0..100 {
-            let request = http.ClientRequest.get("$origin/_noe/who").with_timeout(http.ClientTimeout { total_ms: 300 })
+            let request = http.ClientRequest.get("$origin/_ichor/who").with_timeout(http.ClientTimeout { total_ms: 300 })
             if (try http.Client.execute(request)).is_ok() { return show_project(origin, raw, false, true) }
             std.sys.Clock.sleep(std.time.millis(100))
         }
@@ -123,7 +123,7 @@ pub fn ProjectLaunch.show(start: ProjectLaunch, origin: str, raw: str) -> u8 nee
 pub fn project_cli(args: Vec<str>, origin: str, token: str, mut start: ProjectLaunch) -> u8 needs { http.Client, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs } {
     let local = origin.starts_with("http://127.0.0.1:") || origin.starts_with("http://localhost:")
     if token.is_empty() || !wire.otlp_address(origin) || (!local && !origin.starts_with("https://")) || origin.split("://")[1].contains("/") {
-        std.sys.Stdio.eprintln("Use a local or HTTPS Noe address and a token with permission to change settings.")
+        std.sys.Stdio.eprintln("Use a local or HTTPS Ichor address and a token with permission to change settings.")
         return 2
     }
     let app = args[0] == "app" || args[0].starts_with("/")
@@ -151,9 +151,9 @@ pub fn project_cli(args: Vec<str>, origin: str, token: str, mut start: ProjectLa
         .Ok(raw) => show_project(origin, raw, json, r.action == "open")
         .Err(why) => {
             // Never treat an HTTP refusal or an unavailable remote service as a local installation.
-            let data = std.sys.Env.var_non_empty("NOE_DATA") ?? ""
-            let port = std.sys.Env.var_non_empty("NOE_PORT") ?? "8081"
-            if !why.starts_with("Could not reach ") || args[0] == "app" || (origin != "http://127.0.0.1:$port" && origin != "http://localhost:$port") || data.is_empty() || !(std.sys.Fs.exists("$data/brain.lock") ?? false) || std.sys.Env.var_non_empty("NOE_DATABASE").is_none() || std.sys.Env.var_non_empty("NOE_TERRASCALE_URL").is_none() {
+            let data = std.sys.Env.var_non_empty("ICHOR_DATA") ?? ""
+            let port = std.sys.Env.var_non_empty("ICHOR_PORT") ?? "8081"
+            if !why.starts_with("Could not reach ") || args[0] == "app" || (origin != "http://127.0.0.1:$port" && origin != "http://localhost:$port") || data.is_empty() || !(std.sys.Fs.exists("$data/brain.lock") ?? false) || std.sys.Env.var_non_empty("ICHOR_DATABASE").is_none() || std.sys.Env.var_non_empty("ICHOR_TERRASCALE_URL").is_none() {
                 std.sys.Stdio.eprintln(why)
                 return 1
             }

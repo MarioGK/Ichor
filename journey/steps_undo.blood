@@ -3,7 +3,7 @@
 namespace journey
 
 pub fn undo_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
     undo_ready(mut b, w)?
     undo_ground(w)?
@@ -22,7 +22,7 @@ priv fn undo_ready(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 /// Turns that a server cut off. It has a server and a database of its own, because it stops them.
 pub fn undo_cut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
     undo_ready(mut b, w)?
     let model = "claude/${w.model(.Claude)?}"
@@ -104,7 +104,7 @@ pub fn undo_cut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     w.start_workers()?
     b.patience_ms = 30_000
     b.wait_for("the turn is cut off", "document.querySelector('.turn-cut') && !document.querySelector('[data-c=\"thread.stop\"]')")?
-    // Longer than Noe waits before it lets a turn go on.
+    // Longer than Ichor waits before it lets a turn go on.
     nap(7000)
     b.wait_for("the turn is still cut off", "document.querySelector('.turn-cut') && !document.querySelector('[data-c=\"thread.stop\"]')")?
     b.proves("t3.threads.rewind.continue-after-restart")
@@ -154,7 +154,7 @@ priv fn undo_seed(mut b: Browser, mut w: World, id: str, title: str) -> str need
     let project = b.where()?.split("/p/")[1].split("?")[0].clone()
     b.open("about:blank")?
     w.stop_brain()?
-    w.write_threads([brain.Thread { id: id.clone(), title: title.clone(), named: true, project, host: "ho_workers", branch: "noe/$id", provider: .Claude, model: "haiku", created: brain.now(), updated: brain.now() }])?
+    w.write_threads([brain.Thread { id: id.clone(), title: title.clone(), named: true, project, host: "ho_workers", branch: "ichor/$id", provider: .Claude, model: "haiku", created: brain.now(), updated: brain.now() }])?
     w.start_brain()?
     undo_ready(mut b, w)?
     // Reading a diff deliberately leaves absent worktrees alone. Open Files to prepare this one.
@@ -192,7 +192,7 @@ priv fn undo_kept(mut b: Browser, w: World, model: str) -> str needs { Drive } f
     undo_do(mut b, "echo mint > herbs.txt && rm old.txt && echo roses >> plan.md", "maple")?
     let thread = b.where()?.split("/t/")[1].split("?")[0].clone()
     let tree = undo_tree(w, thread)?
-    let refs = undo_git(w, tree, ["for-each-ref", "--format=%(refname)", "refs/noe/snapshots/$thread"])?.split("\n")
+    let refs = undo_git(w, tree, ["for-each-ref", "--format=%(refname)", "refs/ichor/snapshots/$thread"])?.split("\n")
     if refs.len() != 2 || !refs[0].ends_with("-after") || !refs[1].ends_with("-before") { fail Fault.Wrong("the snapshots are ${std.text.join(refs, ", ")}") }
     undo_same("the new file before the turn", undo_shell(w, tree, "git cat-file -e ${refs[1]}:herbs.txt 2>/dev/null && echo there || echo missing")?, "missing")?
     undo_same("the new file after the turn", undo_git(w, tree, ["show", "${refs[0]}:herbs.txt"])?, "mint")?
@@ -332,7 +332,7 @@ priv fn undo_has(what: str, text: str, has: Vec<str>, lacks: Vec<str>) fails { F
 priv const UNDO_FILES: str = "[...document.querySelectorAll('#diff details.file')].map(e => e.dataset.file).join(' ')"
 
 pub fn undo_diff_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
     undo_ready(mut b, w)?
     undo_ground(w)?
@@ -425,7 +425,7 @@ pub fn undo_diff_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.read("(document.querySelector('#turns .md a[href*=\"/commit/\"]').click(), '')")?
     b.see("Plant the garden", "#diff .diff-commit")?
     let left = b.read("(() => { let gone = 'nothing'; const see = e => { gone = String(e.defaultPrevented); e.preventDefault() }; addEventListener('click', see); document.querySelector('#turns .md a[href*=\"/commit/\"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })); removeEventListener('click', see); return gone })()")?
-    undo_same("whether Noe took the click with Control", left, "false")?
+    undo_same("whether Ichor took the click with Control", left, "false")?
     b.proves("t3.diffs.commit-links")
 
     b.step("The shortcut opens and closes the tab")?
@@ -439,7 +439,7 @@ pub fn undo_diff_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 /// What is not committed: many files, large ones, finding, folding and every choice. The files are written by the step, so
 /// this needs no model.
 pub fn undo_look_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
     undo_ready(mut b, w)?
     undo_ground(w)?
@@ -659,9 +659,9 @@ priv fn undo_offline_steps(mut b: Browser, mut w: World) needs { Drive } fails {
     b.click_for("thread.settle", .Text("Settled. Waiting to sync with"))?
     b.see("Settled, and waiting to sync with", "#composer-notes")?
     b.look("undo-offline")?
-    b.wait_for("the device keeps it", "JSON.parse(localStorage.getItem('noe-outbox')).length === 1")?
+    b.wait_for("the device keeps it", "JSON.parse(localStorage.getItem('ichor-outbox')).length === 1")?
     w.start_brain()?
-    b.wait_for("nothing waits any more", "!localStorage.getItem('noe-outbox')")?
+    b.wait_for("nothing waits any more", "!localStorage.getItem('ichor-outbox')")?
     b.expect_offline(false)
     thread_stands(mut b, "th_tree_box", "settled")?
 
@@ -694,7 +694,7 @@ priv fn undo_settle(mut b: Browser) needs { Drive } fails { Fault } {
 
 /// Comments on lines of diffs and files. One model answers at the end, from the line that a comment is about.
 pub fn undo_note_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
     undo_ready(mut b, w)?
     undo_ground(w)?
@@ -803,7 +803,7 @@ pub fn undo_note_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     close_panel(mut b)?
 
     b.step("A turn that starts a subagent opens the tab with subagents")?
-    b.fill("composer.text", "Call the Noe tool delegate_task once with the model claude/${w.model(.Claude)?} and the task: Reply with the word fern. Then end your turn at once with the word elm.")?
+    b.fill("composer.text", "Call the Ichor tool delegate_task once with the model claude/${w.model(.Claude)?} and the task: Reply with the word fern. Then end your turn at once with the word elm.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("the tab with subagents is open", "document.querySelector('#panel [data-c=\"panel.subagents\"][aria-current=page]')")?
     b.wait_for("everything is done", "!document.querySelector('[data-c=\"thread.stop\"]')")?
@@ -812,14 +812,14 @@ pub fn undo_note_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 
 /// Marks whole lines of the file in the panel, as with the mouse.
 priv fn undo_mark(mut b: Browser, from: u64, to: u64) needs { Drive } fails { Fault } {
-    b.wait_for("lines are marked", "noeEdit.mark?.($from, $to) && (document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })), true)")?
+    b.wait_for("lines are marked", "ichorEdit.mark?.($from, $to) && (document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })), true)")?
     b.wait_for("the choices are there", "document.querySelector('#pick-bar:popover-open')")?
 }
 
 // --- Forks ---
 
 pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
     undo_ready(mut b, w)?
     undo_ground(w)?
@@ -896,7 +896,7 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     undo_said(mut b, "maple")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
     let source = b.where()?
-    b.wait_for("the thread is pinned", "(async () => { await noe.post('/threads/pin', { thread: location.pathname.split('/').pop() }); return true })()")?
+    b.wait_for("the thread is pinned", "(async () => { await ichor.post('/threads/pin', { thread: location.pathname.split('/').pop() }); return true })()")?
     b.wait_for("its row is in the section on top", "document.querySelector('#side-' + location.pathname.split('/').pop())?.dataset.part === 'pinned'")?
     // The fork is made while a later turn runs, and gets only what was finished.
     b.fill("composer.text", "Run the shell command sleep 90 now. When it is done, reply with the word birch in capital letters only.")?
@@ -926,7 +926,7 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.proves("t3.command.fork")
     b.open(source)?
     b.click_for("thread.stop", .Text("This turn was interrupted."))?
-    b.wait_for("the source is unpinned", "(async () => { await noe.post('/threads/unpin', { thread: location.pathname.split('/').pop() }); return true })()")?
+    b.wait_for("the source is unpinned", "(async () => { await ichor.post('/threads/unpin', { thread: location.pathname.split('/').pop() }); return true })()")?
     b.wait_for("the group contains the source and both copies", "document.querySelectorAll('#side .side-group .side-line[data-thread]').length === 3")?
 
     b.step("The fork remembers, and its result goes back into the source")?
@@ -971,7 +971,7 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 
     b.step("An agent forks its thread, and nothing starts there")?
     let before = w.documents("threads")?.len()
-    b.fill("composer.text", "Use the Noe tool thread_transfer with the action fork and the title Agent copy. Then use it with the action status. Answer only with the number of forks that status lists.")?
+    b.fill("composer.text", "Use the Ichor tool thread_transfer with the action fork and the title Agent copy. Then use it with the action status. Answer only with the number of forks that status lists.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("Agent copy", "#side")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?
@@ -992,7 +992,7 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
 // --- Several repositories ---
 
 pub fn undo_repo_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
     undo_ready(mut b, w)?
     let model = "claude/${w.model(.Claude)?}"

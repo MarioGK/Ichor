@@ -67,7 +67,7 @@ pub fn World.mcp_hide(mut w: World, q: Req) -> Reply needs { Change } {
     let .Some(a) = w.seen.get_view("mcp-found:${q.workspace}:$host:$thread") else { return .Missing }
     let rows = std.json.decode<Vec<wire.McpFound>>(a.text) ?? []
     let .Some(row) = rows.get_cloned(std.num.parse_u64(q.at(5)) ?? 9999) else { return .Missing }
-    if row.name == "noe" || (row.kind != "skill" && row.kind != "server") { return .Missing }
+    if row.name == "ichor" || (row.kind != "skill" && row.kind != "server") { return .Missing }
     let owner = if thread == "home" { Whose.Host(host.clone()) } else {
         let .Some(t) = w.threads.find(thread) else { return .Missing }
         if t.workspace != q.workspace || t.project.is_empty() { return .Missing }
@@ -132,7 +132,7 @@ pub fn World.mcp_inventory(w: World, mut h: http.HtmlBuf, workspace: str, skills
             if row.disabled { kit.badge(mut h, .Idle, "Disabled in agent") }
             if row.unsupported { kit.badge(mut h, .Ask, "SSE import unsupported") }
             kit.end(mut h)
-            if (row.kind == "skill" || row.kind == "server") && row.name != "noe" {
+            if (row.kind == "skill" || row.kind == "server") && row.name != "ichor" {
                 let key = "mcp.hide.$workspace.${row.kind}.${row.name}"
                 let machine = !w.pref(.Host(host.id.clone()), key).is_empty()
                 if t.id != "home" && machine { kit.badge(mut h, .Idle, "Disabled on machine") }
@@ -142,7 +142,7 @@ pub fn World.mcp_inventory(w: World, mut h: http.HtmlBuf, workspace: str, skills
                 }
             }
             if row.kind == "server" && !row.unsupported {
-                kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "mcp.import"), ("data-project", if row.project.is_empty() { "" } else { t.project.clone() }), ("data-found", std.json.encode(row)), ("data-on:click", "noe.mcpImport(el)")], "Add")
+                kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "mcp.import"), ("data-project", if row.project.is_empty() { "" } else { t.project.clone() }), ("data-found", std.json.encode(row)), ("data-on:click", "ichor.mcpImport(el)")], "Add")
             }
             kit.end(mut h)
         }

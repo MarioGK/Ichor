@@ -1,4 +1,4 @@
-namespace noe
+namespace ichor
 
 @derive(cli.Command)
 pub enum WorkflowCommand {

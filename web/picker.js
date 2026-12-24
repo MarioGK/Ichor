@@ -24,8 +24,8 @@
       button.ariaLabel = button.title = paused ? 'Resume God' : 'Pause God after the current answer'
       const state = button.closest('.god-controls').querySelector('.god-state')
       if (state) state.textContent = paused ? 'Paused' : 'Active'
-      noe.say(paused ? 'Paused. New messages will wait.' : 'Resumed.')
-    } catch (error) { noe.say(error.message) }
+      ichor.say(paused ? 'Paused. New messages will wait.' : 'Resumed.')
+    } catch (error) { ichor.say(error.message) }
     finally { button.disabled = false }
   }
   const rows = () => part('[data-c="picker.row"]', true)
@@ -104,17 +104,17 @@
   }
   async function take(row, level = field('effort').value) {
     if (!row) return
-    if (row.ariaDisabled === 'true') { noe.say(row.title); return }
+    if (row.ariaDisabled === 'true') { ichor.say(row.title); return }
     const parent = box(), control = parent.closest('.god-controls')
     if (parent.hasAttribute('aria-busy')) return
     const effort = levels(row).includes(level) ? level : ''
     if (control) {
       parent.setAttribute('aria-busy', 'true')
       try { await post(control, { model: row.value, effort }) }
-      catch (error) { noe.say(error.message); return }
+      catch (error) { ichor.say(error.message); return }
       finally { parent.removeAttribute('aria-busy') }
       if (!parent.isConnected) return
-      noe.say('Saved for the next answer.')
+      ichor.say('Saved for the next answer.')
     }
     field('model').value = row.value
     field('effort').value = effort
@@ -133,7 +133,7 @@
     const answer = await fetch('/settings/models/star?of=' + encodeURIComponent(button.dataset.of), { method: 'POST' }).catch(() => null)
     button.disabled = false
     if (!button.isConnected) return
-    if (!answer?.ok) return noe.say('Could not update favorites. Try again.')
+    if (!answer?.ok) return ichor.say('Could not update favorites. Try again.')
     button.setAttribute('aria-pressed', String(on))
     button.title = on ? 'Remove from favorites' : 'Add to favorites'
     button.setAttribute('aria-label', `${button.title}: ${row.dataset.name}`)
@@ -237,18 +237,18 @@
   }, true)
 
   // The numbers beside the rows, and the providers.
-  noe.commands.pickModel = Object.assign(n => take(shownRows()[n - 1]), { can: n => open('model-picker') && !!shownRows()[n - 1] })
-  noe.commands.pickProvider = Object.assign(by => turn(Number(by)), { can: () => open('model-picker') })
+  ichor.commands.pickModel = Object.assign(n => take(shownRows()[n - 1]), { can: n => open('model-picker') && !!shownRows()[n - 1] })
+  ichor.commands.pickProvider = Object.assign(by => turn(Number(by)), { can: () => open('model-picker') })
 
-  noe.slash['clean-dictation'] = async form => {
+  ichor.slash['clean-dictation'] = async form => {
     const field = form.querySelector('[name=text]'), before = field.value
-    if (!before.trim()) return noe.say('Write or dictate a draft first.')
+    if (!before.trim()) return ichor.say('Write or dictate a draft first.')
     const ask = async data => {
       const response = await fetch('/settings/texts/voice', { method: 'POST', body: new URLSearchParams(data) })
       if (!response.ok) throw new Error()
       return response.json()
     }
-    noe.say('Cleaning up dictation…')
+    ichor.say('Cleaning up dictation…')
     try {
       let result = await ask({ text: before, project: form.elements.project?.value || form.dataset.scope || '' })
       const until = Date.now() + 90000
@@ -257,19 +257,19 @@
         result = await ask({ ticket: result.ticket })
       }
       if (!field.isConnected || field.value !== before) return
-      if (result.error || !result.text) return noe.say(result.error || 'The model did not answer. Your draft is unchanged.')
+      if (result.error || !result.text) return ichor.say(result.error || 'The model did not answer. Your draft is unchanged.')
       field.setRangeText(result.text, 0, before.length, 'end')
       if (field.localName === 'textarea') field.dispatchEvent(new Event('input', { bubbles: true }))
-    } catch { noe.say('Could not clean up dictation. Your draft is unchanged.') }
+    } catch { ichor.say('Could not clean up dictation. Your draft is unchanged.') }
   }
 
-  noe.slash['usage-limits'] = async () => {
+  ichor.slash['usage-limits'] = async () => {
     const answer = await fetch('/settings/usage/snapshot', { method: 'POST', body: new URLSearchParams({ model: document.getElementById('head')?.dataset.model || '' }) })
     if (!answer.ok) return
     document.getElementById('limit-snapshot')?.remove()
     document.getElementById('composer-notes').insertAdjacentHTML('beforeend', await answer.text())
   }
 
-  addEventListener('noe-page', begin)
+  addEventListener('ichor-page', begin)
   begin()
 })()

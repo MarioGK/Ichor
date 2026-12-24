@@ -66,7 +66,7 @@ pub fn World.ops_doctor(w: World, q: Req) -> Page needs { std.sys.Clock } {
     let report = w.ops_checks(q.workspace, false)
     kit.card(mut h, "Installation checks", "These checks use the latest reports for this workspace. Optional services are checked separately.")
     kit.div(mut h, "ops-actions")
-    kit.button(mut h, "checks.refresh", "Check again", "", .Plain, .Here("noe.visit('/settings/checks')"))
+    kit.button(mut h, "checks.refresh", "Check again", "", .Plain, .Here("ichor.visit('/settings/checks')"))
     kit.end(mut h)
     kit.div(mut h, "ops-list")
     for check in report.checks {

@@ -1,4 +1,4 @@
-/// The door for another Noe. A person here makes a code, the other Noe shows it once and gets a token: a session of the kind
+/// The door for another Ichor. A person here makes a code, the other Ichor shows it once and gets a token: a session of the kind
 /// `link` with the rights of its level. With it, its models use the tools below at `POST /link/mcp`, which speaks MCP.
 namespace brain
 
@@ -15,7 +15,7 @@ pub fn link_level_name(level: str) -> str {
 
 /// A code that somebody made here. Only its hash is kept, and only in memory.
 pub struct LinkCode { pub user: str, pub workspace: str, pub level: str, pub until: u64 }
-/// A person comes from another Noe: the address to open, for a minute.
+/// A person comes from another Ichor: the address to open, for a minute.
 pub struct LinkEntry { pub user: str, pub rights: Vec<str>, pub workspace: str, pub to: str, pub until: u64 }
 
 /// A link can read or work with threads. It never grants account or server administration.
@@ -37,7 +37,7 @@ pub fn World.make_link_code(mut w: World, user: str, workspace: str, level: str)
 @derive(std.Json)
 pub struct LinkRedeem {
     pub code: str = "",
-    /// The Noe that asks.
+    /// The Ichor that asks.
     pub name: str = "",
     /// When it lets this one in too: its address and a code of its own.
     pub back: str = "",
@@ -48,7 +48,7 @@ pub struct LinkGiven { pub token: str = "", pub name: str = "", pub level: str =
 
 /// `POST /link/redeem`, without a session: a code against a token.
 pub fn World.redeem_link(mut w: World, body: str, ip: str) -> LinkGiven needs { Change } {
-    if !w.policy.links_enabled() { return LinkGiven { error: "${w.policy.organization} has disabled links to other Noes." } }
+    if !w.policy.links_enabled() { return LinkGiven { error: "${w.policy.organization} has disabled links to other Ichors." } }
     let at = now()
     if w.linking.tried_at + 60_000 < at {
         w.linking.tried_at = at
@@ -64,13 +64,13 @@ pub fn World.redeem_link(mut w: World, body: str, ip: str) -> LinkGiven needs { 
         return LinkGiven { error: "This code is wrong, used or older than ten minutes. Make a new one." }
     }
     if c.until < at { return LinkGiven { error: "This code is older than ten minutes. Make a new one." } }
-    let name = if ask.name.trim().is_empty() { "Another Noe" } else { short(ask.name.trim(), 60) }
+    let name = if ask.name.trim().is_empty() { "Another Ichor" } else { short(ask.name.trim(), 60) }
     let token = w.open_session(NewSession { user: c.user.clone(), kind: "link", label: name, limited: true, rights: link_rights(c.level), within: [workspace_key(c.workspace)], days: LINK_DAYS, ip: ip.clone() })
     w.set_pref(.Host("link-${sha256(token)}"), "level", c.level)
     if !ask.back.is_empty() && !ask.back_code.is_empty() && check_address(ask.back).is_ok() {
         w.link_job(.Redeem { try_id: "", user: c.user.clone(), workspace: c.workspace.clone(), url: ask.back.clone(), code: ask.back_code.clone(), back_level: "" })
     }
-    w.touch_noes(c.workspace)
+    w.touch_ichors(c.workspace)
     LinkGiven { token, name: w.own_link_name(), level: c.level.clone(), days: LINK_DAYS }
 }
 
@@ -84,20 +84,20 @@ pub fn World.enter_link(mut w: World, code: str, agent: str, ip: str) -> Option<
     if !w.policy.links_enabled() { return .None }
     let e = w.linking.entries.remove(sha256(code))?
     if e.until < now() { return .None }
-    let cookie = w.open_session(NewSession { user: e.user.clone(), label: "From a linked Noe", limited: true, rights: e.rights.clone(), within: [workspace_key(e.workspace)], days: LINK_DAYS, agent: agent.clone(), ip: ip.clone() })
+    let cookie = w.open_session(NewSession { user: e.user.clone(), label: "From a linked Ichor", limited: true, rights: e.rights.clone(), within: [workspace_key(e.workspace)], days: LINK_DAYS, agent: agent.clone(), ip: ip.clone() })
     .Some((cookie, e.to.clone()))
 }
 
 // --- The tools ---
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "about", about: "What this Noe is: its projects with their ids, its models, how many turns run, and what this link may do. Call it first.")
+@kit.Args(tool: "about", about: "What this Ichor is: its projects with their ids, its models, how many turns run, and what this link may do. Call it first.")
 priv struct DoorAbout {}
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "list_threads", about: "The newest threads there, with id, state and title.")
 priv struct DoorList { @kit.Args(about: "Only this project, as its id") pub project: str = "" }
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "start_thread", about: "Starts a thread there with a message, and returns its id. The work runs on the servers of that Noe. Then call wait_for_thread to get the result.")
+@kit.Args(tool: "start_thread", about: "Starts a thread there with a message, and returns its id. The work runs on the servers of that Ichor. Then call wait_for_thread to get the result.")
 priv struct DoorStart {
     @kit.Args(about: "The whole task. The model there knows nothing of this conversation", required: true) pub text: str = "",
     @kit.Args(about: "The id of a project there, from about. Without it the thread has an empty folder") pub project: str = "",
@@ -147,7 +147,7 @@ pub fn World.link_post(mut w: World, mut q: Req, body: str, mode: str) -> Option
         "leave" => {
             w.close_session(q.session)
             w.drop_prefs(.Host("link-${q.session}"))
-            w.touch_noes(q.workspace)
+            w.touch_ichors(q.workspace)
             .Some("Over.")
         }
         _ => .Some("")
@@ -164,7 +164,7 @@ priv fn World.link_mcp(mut w: World, q: Req, body: str, level: str) -> Option<st
     } catch { std.json.Bad { .. } => return .Some("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"This is no JSON.\"}}") }
     if id.is_empty() { return .None }
     let result = match method {
-        "initialize" => "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"noe\",\"version\":${std.json.encode(w.version)}}}"
+        "initialize" => "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"ichor\",\"version\":${std.json.encode(w.version)}}}"
         "ping" => "{}"
         "tools/list" => "{\"tools\":[${std.text.join(w.door_tools(q, level), ",")}]}"
         "tools/call" => {
@@ -217,7 +217,7 @@ priv fn World.door_call(mut w: World, q: Req, level: str, name: str, args: str) 
             }
             let id = w.create_thread(n)
             w.speak(id, q.user, a.text, [])
-            .Ok("Started. Thread: $id\nThe person can follow it: noe-link:$id")
+            .Ok("Started. Thread: $id\nThe person can follow it: ichor-link:$id")
         }
         "send_message" => {
             let a = read_args<DoorSay>(args)?
@@ -249,7 +249,7 @@ priv fn World.door_thread(w: World, q: Req, id: str) -> Result<Thread, str> {
 }
 
 priv fn World.door_about(w: World, q: Req, level: str) -> str {
-    let out = "Noe ${w.own_link_name()}. This link: ${link_level_name(level)}.\n\nProjects:\n"
+    let out = "Ichor ${w.own_link_name()}. This link: ${link_level_name(level)}.\n\nProjects:\n"
     let any = false
     for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace { any = true; out.push("${p.id}  ${p.name}\n") } }
     if !any { out.push("none\n") }
@@ -273,7 +273,7 @@ priv fn World.door_view(w: World, t: Thread) -> DoorThread {
             _ => ""
         }
         if text.trim().is_empty() { continue }
-        let who = match i.author { .Person => "person", .Model => if i.kind == .Text || i.kind == .Plan { "model" } else { "step" }, .Bot => "bot", .Noe => "note" }
+        let who = match i.author { .Person => "person", .Model => if i.kind == .Text || i.kind == .Plan { "model" } else { "step" }, .Bot => "bot", .Ichor => "note" }
         all.push(DoorItem { who, text: short(text, 20_000) })
     }
     for key in w.partial.keys() { if w.partial.get_view(key) is .Some(p) { if p.thread == t.id && p.kind == .Text { all.push(DoorItem { who: "model", text: p.text.clone() }) } } }

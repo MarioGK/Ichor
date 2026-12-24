@@ -2,7 +2,7 @@
 namespace journey
 
 pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     w.stop_brain()?
     let at = brain.now()
     let second_device = brain.random_hex(32)
@@ -11,23 +11,23 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
         brain.Thread { id: SHELL_THREAD, title: "Monitor shell", named: true, host: "ho_workers", created: at, updated: at },
         brain.Thread { id: "th_ops_checks", title: "Notes on the forecast", named: true, host: "ho_workers", created: at, updated: at },
     ])?
-    w.brain_env.push("NOE_RELEASES=${w.folder}/releases")
+    w.brain_env.push("ICHOR_RELEASES=${w.folder}/releases")
     let ingress = free_port()?
-    w.brain_env.push("NOE_PUBLIC_ORIGIN=http://127.0.0.1:$ingress")
+    w.brain_env.push("ICHOR_PUBLIC_ORIGIN=http://127.0.0.1:$ingress")
     w.start_brain()?
     b.enter(w)?
     b.step("Refuse a second owner of the brain journal and of a worker folder")?
-    let duplicate = std.sys.command("out/journey/bin/noe-brain")
+    let duplicate = std.sys.command("out/journey/bin/ichor-brain")
     duplicate.timeout_ns = 10_000_000_000
-    duplicate.env = .Some(["NOE_DATA=${w.folder}/brain/data", "NOE_TERRASCALE_URL=http://127.0.0.1:1", "NOE_DATABASE=${w.database}"])
+    duplicate.env = .Some(["ICHOR_DATA=${w.folder}/brain/data", "ICHOR_TERRASCALE_URL=http://127.0.0.1:1", "ICHOR_DATABASE=${w.database}"])
     let second = std.sys.Process.run_status(duplicate) catch { _ => fail Fault.Wrong("Could not check brain ownership") }
     if !(second.status is .Code(1)) || !second.stderr.contains("separate data folder and database") { fail Fault.Wrong("A second brain did not explain how to connect to the first") }
-    let agent = std.sys.command("out/journey/bin/noe-agent")
+    let agent = std.sys.command("out/journey/bin/ichor-agent")
     agent.timeout_ns = 10_000_000_000
     agent.env = .Some(["HOME=${w.folder}/workers"])
     agent.args = ["run", "--brain", w.origin.clone(), "--data", "${w.folder}/workers/data", "--token-file", "${w.folder}/workers/token"]
     let other = std.sys.Process.run_status(agent) catch { _ => fail Fault.Wrong("Could not check worker ownership") }
-    if !(other.status is .Code(1)) || !other.stderr.contains("Open Servers in Noe") { fail Fault.Wrong("A second agent did not refuse this folder") }
+    if !(other.status is .Code(1)) || !other.stderr.contains("Open Servers in Ichor") { fail Fault.Wrong("A second agent did not refuse this folder") }
     open_settings(mut b, "servers", "/settings/servers")?
     b.wait_for("the original agents are still connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.proves("t3.service.single-owner")
@@ -348,10 +348,10 @@ priv fn ops_usage_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.wait_for("a fingerprint and up to eight app frames", "/2× · [0-9a-f]{16} · ops[.]js:[0-9]+/.test(document.querySelector('#errors').innerText) && document.querySelector('#errors').innerText.split('.js:').length<=9")?
     b.step("Open with damaged device preferences at phone width and copy the scrubbed startup report")?
     b.size(390, 844)?
-    let saved = b.read("localStorage.getItem('noe.reading') || '{}'")?
-    b.read("(localStorage.setItem('noe.reading', '$private_text'), '')")?
+    let saved = b.read("localStorage.getItem('ichor.reading') || '{}'")?
+    b.read("(localStorage.setItem('ichor.reading', '$private_text'), '')")?
     b.open("${w.origin}/settings/reading")?
-    b.read("(localStorage.setItem('noe.reading', ${std.json.encode(saved)}), '')")?
+    b.read("(localStorage.setItem('ichor.reading', ${std.json.encode(saved)}), '')")?
     b.open("${w.origin}/settings/telemetry")?
     b.see("Startup · SyntaxError · 1×", "#errors")?
     b.click_for("usage.copy-errors", .Text("Copied."))?
@@ -399,7 +399,7 @@ priv fn ops_otlp_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
         b.fill("otlp.$name", "${w.origin}/v1/$name")?
         let _ = b.read("(document.querySelector('[data-otlp=$name]').scrollIntoView(), 'ok')")?
     }
-    // Noe refuses anonymous POSTs. Its real response tests status reporting
+    // Ichor refuses anonymous POSTs. Its real response tests status reporting
     // without contacting any outside collector or changing a setting on a host.
     b.click_for("otlp.test", .Text("Rejected · HTTP 401"))?
     b.click_and_answer("otlp.save", true, .Text("Saved. Restart the exporter"))?
@@ -541,8 +541,8 @@ priv fn ops_log_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.wait_for("the slowest operations sorted by duration and the busiest with their mean and peak", "(() => { const headings=[...document.querySelectorAll('#ops-logs h3')]; const slow=headings.find(h=>h.innerText.startsWith('Slowest operations')); const top=headings.find(h=>h.innerText==='Busiest operations'); const rows=h=>{const result=[]; for(let r=h.nextElementSibling;r?.tagName==='ARTICLE';r=r.nextElementSibling)result.push(r.innerText);return result};const times=rows(slow).map(s=>Number(s.match(/(\\d+) ms/)[1])); return times.length===10 && times[0]>=1000 && times.every((t,i)=>!i||times[i-1]>=t) && rows(top).length===10 && rows(top).every(s=>/×.*Average.*Maximum/s.test(s)) })()")?
     b.proves("t3.diagnostics.trace-slow")
     b.step("Summarize real local trace files over the last half hour and limit the number of operations")?
-    let cmd = std.sys.command("out/journey/bin/noe-brain")
-    cmd.env = .Some(["NOE_DATA=${w.folder}/brain/data"])
+    let cmd = std.sys.command("out/journey/bin/ichor-brain")
+    cmd.env = .Some(["ICHOR_DATA=${w.folder}/brain/data"])
     cmd.args = ["trace", "summary", "--since", "30m", "--limit", "2"]
     let small = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("Cannot read the trace summary") }
     if !(small.status is .Code(0)) || small.stdout.trim().lines().len() != 3 || !small.stdout.contains("interrupts\tfailures") { fail Fault.Wrong("The summary did not apply its limit") }
@@ -557,7 +557,7 @@ priv fn ops_about(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     open_settings(mut b, "about", "/settings/about")?
     b.see("Managed by Journey")?
     b.see("Version dev")?
-    b.look("about-noe")?
+    b.look("about-ichor")?
     b.click_for("about.updates", .Page("/settings/updates"))?
     b.see("Running dev")?
     b.see("Work server")?
@@ -577,7 +577,7 @@ priv fn ops_about(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     std.sys.write_text("$releases/current", version) catch { _ => fail Fault.Wrong("Cannot publish the release pointer") }
     b.click_for("updates.check", .Text("Available: $version"))?
     b.see(lines[2], "#ops-release")?
-    b.wait_for("age and release link for the exact commit", "/[0-9]+ h ago/.test(document.querySelector('#ops-release').innerText) && document.querySelector('#ops-release a')?.href==='https://github.com/MarioGK/Noe/commit/$version'")?
+    b.wait_for("age and release link for the exact commit", "/[0-9]+ h ago/.test(document.querySelector('#ops-release').innerText) && document.querySelector('#ops-release a')?.href==='https://github.com/MarioGK/Ichor/commit/$version'")?
     b.proves("t3.update.notes")
     b.proves("t3.update.check")
     b.click_and_answer("updates.idle", true, .Text("No idle agent needs a release update."))?
@@ -586,7 +586,7 @@ priv fn ops_about(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("settings.about", .Text("Open source licenses"))?
     b.click_for("settings.updates", .Page("/settings/updates"))?
     b.click_for("settings.about", .Text("Open source licenses"))?
-    b.click_for("about.privacy", .Text("Noe sends no usage reports"))?
+    b.click_for("about.privacy", .Text("Ichor sends no usage reports"))?
     b.see(w.origin)?
     b.look("about-privacy")?
     b.click_for("settings.about", .Text("Open source licenses"))?
@@ -613,17 +613,17 @@ priv fn ops_about(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.proves("t3.licenses.page")
 
     b.step("Find the install link on About and Welcome, and see what remains to set up")?
-    b.click_for("settings.about", .Text("Noe on your phone"))?
+    b.click_for("settings.about", .Text("Ichor on your phone"))?
     for i in 0..2 {
         if i == 1 { b.click_for("about.welcome", .Text("Welcome to Ichor"))? }
         b.wait_for("picture links to the installation page", "document.querySelector('[data-qr]')?.dataset.qr === location.origin + '/settings/notifications' && document.querySelector('[data-qr] path')?.getAttribute('d').length > 1000")?
     }
-    b.look("welcome-to-noe")?
+    b.look("welcome-to-ichor")?
     b.wait_for("six links and progress for the connected server and database", "document.querySelector('progress[value=\"2\"][max=\"6\"]') && [...document.querySelectorAll('[data-c=\"about.setup\"]')].map(a => a.pathname.split('/').pop()).join() === 'servers,secrets,elastic,accounts,backups,elastic'")?
     b.pick("about.setup", "Connected server", .Text("Work server"))?
-    b.click_for("settings.about", .Text("Noe on your phone"))?
+    b.click_for("settings.about", .Text("Ichor on your phone"))?
     b.click_for("about.servers", .Text("Bot server"))?
-    b.click_for("settings.about", .Text("Noe on your phone"))?
+    b.click_for("settings.about", .Text("Ichor on your phone"))?
     b.click_for("about.install", .Page("/settings/notifications"))?
     b.see("Home Screen")?
     b.proves("t3.install.mobile-qr")
@@ -642,22 +642,22 @@ priv fn ops_reload(mut b: Browser, mut w: World, second: str) needs { Drive, htt
     b.fill("composer.text", "An unfinished message for later")?
     let other = Browser.start("${w.folder}/postpone", "${b.shots}/postpone")?
     defer Browser.stop(move other)
-    other.cookie(w.origin, "noe_session", second)?
+    other.cookie(w.origin, "ichor_session", second)?
     other.open("${w.origin}/settings/updates")?
     other.expect_offline(true)
     other.patience_ms = 60_000
-    let before = other.read("document.body.dataset.noeVersion")?
+    let before = other.read("document.body.dataset.ichorVersion")?
     b.expect_offline(true)
-    w.brain_env = ["NOE_VERSION=journey-restart", "DO_NOT_TRACK=1", "T3CODE_TELEMETRY_TIER=full", "T3CODE_FEATURE_FLAGS=home_widgets"]
+    w.brain_env = ["ICHOR_VERSION=journey-restart", "DO_NOT_TRACK=1", "T3CODE_TELEMETRY_TIER=full", "T3CODE_FEATURE_FLAGS=home_widgets"]
     w.restart_brain()?
     let normal = b.patience_ms
     b.patience_ms = 60_000
     defer { b.patience_ms = normal; b.expect_offline(false) }
     other.see("New version ready. Reloading in")?
     other.click_for("updates.later", .Text("Reload postponed for 15 minutes."))?
-    b.wait_for("version changed without navigating", "document.body?.dataset.noeVersion === 'journey-restart'")?
+    b.wait_for("version changed without navigating", "document.body?.dataset.ichorVersion === 'journey-restart'")?
     b.wait_for("unsent text", "document.querySelector('#composer [name=text]')?.value === 'An unfinished message for later'")?
-    other.wait_for("the other client postponed only its own reload", "document.body.dataset.noeVersion === ${quoted(before)} && !document.querySelector('#release-countdown')")?
+    other.wait_for("the other client postponed only its own reload", "document.body.dataset.ichorVersion === ${quoted(before)} && !document.querySelector('#release-countdown')")?
     b.include_device(mut other)?
     b.expect_offline(false)
     b.proves("old.ops.auto-refresh")
@@ -705,7 +705,7 @@ priv fn ops_backups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     }
     let _ = b.call("Browser.setDownloadBehavior", "{\"behavior\":\"allow\",\"downloadPath\":${quoted(w.folder)}}")?
     b.click_for("backup.download", .Text("Encrypted backup downloaded."))?
-    let archive = "${w.folder}/noe-$id.jsonl"
+    let archive = "${w.folder}/ichor-$id.jsonl"
     let end = ticks() + 15_000
     while !(std.sys.Fs.exists(archive) ?? false) {
         if ticks() > end { fail Fault.Wrong("The encrypted download did not finish") }
@@ -748,7 +748,7 @@ priv fn ops_backups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Run the same backup and recovery operations from the CLI with an expiring maintenance token")?
     b.click_and_answer("backup.token", true, .Text("This token expires in one hour."))?
     let token = b.value("maintenance.shown")?
-    if !token.starts_with("noe_") { fail Fault.Wrong("The maintenance token is missing") }
+    if !token.starts_with("ichor_") { fail Fault.Wrong("The maintenance token is missing") }
     let file = "${w.folder}/maintenance.token"
     std.sys.write_text(file, token) catch { _ => fail Fault.Wrong("Cannot write the temporary token file") }
     defer { let _ = try std.sys.Fs.remove(file) }
@@ -817,9 +817,9 @@ priv fn ops_backups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 }
 
 priv fn ops_command(w: World, args: Vec<str>, expected: u8 = 0) -> str needs { Drive } fails { Fault } {
-    let cmd = std.sys.command("out/journey/bin/noe-brain")
+    let cmd = std.sys.command("out/journey/bin/ichor-brain")
     cmd.args = args.clone()
-    cmd.env = .Some(["NOE_ORIGIN=${w.origin}", "NOE_TOKEN_FILE=${w.folder}/maintenance.token"])
+    cmd.env = .Some(["ICHOR_ORIGIN=${w.origin}", "ICHOR_TOKEN_FILE=${w.folder}/maintenance.token"])
     cmd.timeout_ns = 120_000_000_000
     let out = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("Cannot start the maintenance command") }
     if !(out.status is .Code(code) && code == expected) { fail Fault.Wrong("${args[0]} did not return $expected: ${out.stderr}") }

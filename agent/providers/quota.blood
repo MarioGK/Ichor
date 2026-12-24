@@ -113,7 +113,7 @@ priv fn claude_plan(setup: Setup) -> wire.Plans needs { std.sys.Process, std.sys
     let cmd = std.sys.command(cli(setup.env, "claude"))
     cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--strict-mcp-config", "--no-session-persistence"]
     cmd.cwd = folder.clone()
-    let v = ask_program(cmd, "{\"type\":\"control_request\",\"request_id\":\"noe-quota\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n", "\"noe-quota\"")
+    let v = ask_program(cmd, "{\"type\":\"control_request\",\"request_id\":\"ichor-quota\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n", "\"ichor-quota\"")
     let limits = field(v, "response.response.rate_limits")
     let plan = capital(word(v, "response.response.subscription_type"))
     let credits = claude_grants(limits)
@@ -172,7 +172,7 @@ priv fn codex_plan(setup: Setup) -> wire.Plans needs { std.sys.Process, std.sys.
     let cmd = std.sys.command(cli(setup.env, "codex"))
     cmd.args = ["app-server"]
     cmd.cwd = folder.clone()
-    let lines = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"noe\",\"title\":\"Noe\",\"version\":\"1\"}}}\n{\"method\":\"initialized\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":null}\n"
+    let lines = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"ichor\",\"title\":\"Ichor\",\"version\":\"1\"}}}\n{\"method\":\"initialized\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":null}\n"
     let v = ask_program(cmd, lines, "\"id\":2")
     let out: Vec<wire.Quota> = []
     if field(v, "result.rateLimitsByLimitId") is .Object { keys, values } {
@@ -202,7 +202,7 @@ priv fn codex_reset(setup: Setup, credit: str, key: str) -> str needs { std.sys.
     cmd.args = ["app-server"]
     cmd.cwd = folder.clone()
     let which = if credit == "" { "" } else { "\"creditId\":${quoted(credit)}," }
-    let lines = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"noe\",\"title\":\"Noe\",\"version\":\"1\"}}}\n{\"method\":\"initialized\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/rateLimitResetCredit/consume\",\"params\":{$which\"idempotencyKey\":${quoted(key)}}}\n"
+    let lines = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"ichor\",\"title\":\"Ichor\",\"version\":\"1\"}}}\n{\"method\":\"initialized\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/rateLimitResetCredit/consume\",\"params\":{$which\"idempotencyKey\":${quoted(key)}}}\n"
     let v = ask_program(cmd, lines, "\"id\":2")
     if v.is_null() { fail Refused { text: "Codex did not answer. Nothing is lost: trying again uses the same reset." } }
     if !field(v, "error").is_null() { fail Refused { text: "Codex refused: ${clip(word(v, "error.message"), 300)}" } }

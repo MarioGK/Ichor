@@ -16,7 +16,7 @@
     document.body.append(box)
     let turn = 0
     const waiting = []
-    noe.announce = words => {
+    ichor.announce = words => {
       waiting.push(words)
       // What happens at the same moment is one sentence. A region that is filled too fast is not read.
       if (waiting.length === 1) setTimeout(() => {
@@ -34,13 +34,13 @@
     const menuChanged = new MutationObserver(() => {
       if (menuShown() === menu) return
       menu = !menu
-      noe.announce(menu ? 'Menu shown' : 'Menu hidden')
+      ichor.announce(menu ? 'Menu shown' : 'Menu hidden')
     })
     menuChanged.observe(app, { attributeFilter: ['class'] })
     menuChanged.observe(document.documentElement, { attributeFilter: ['data-side-hidden'] })
-    addEventListener('noe-page', () => {
+    addEventListener('ichor-page', () => {
       const now = !byId('panel').hidden
-      if (now !== panel) noe.announce(now ? 'Panel shown' : 'Panel hidden')
+      if (now !== panel) ichor.announce(now ? 'Panel shown' : 'Panel hidden')
       panel = now
     })
 
@@ -56,7 +56,7 @@
       }
       for (const [url, t] of now) {
         // A thread that comes into the menu with news is news too, but not what is there when the page opens.
-        if (known && url !== location.pathname && known.get(url)?.state !== t.state && WORDS[t.state]) noe.announce(`${WORDS[t.state]}: ${t.title}`)
+        if (known && url !== location.pathname && known.get(url)?.state !== t.state && WORDS[t.state]) ichor.announce(`${WORDS[t.state]}: ${t.title}`)
       }
       known = new Map([...(known ?? []), ...now])
     }

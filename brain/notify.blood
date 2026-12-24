@@ -1,8 +1,8 @@
-/// Notifications: what each person wants to hear about, the browsers that show it, and who is looking at Noe right now.
+/// Notifications: what each person wants to hear about, the browsers that show it, and who is looking at Ichor right now.
 /// What happens is in `activity.blood`, and waking a browser is in `push.blood`.
 namespace brain
 
-/// `Away` is only while the person has no page of Noe in front of them.
+/// `Away` is only while the person has no page of Ichor in front of them.
 @derive(Copy, std.Json, std.Eq, std.Show)
 pub enum NotifyWhen { On, Off, Away }
 
@@ -18,7 +18,7 @@ pub struct NotifyPrefs {
     pub choices: Vec<NotifyChoice> = [],
     /// An answer counts when the person waited longer than this, in seconds.
     pub longer: u64 = 60,
-    /// The quiet time, in the time zone of Noe.
+    /// The quiet time, in the time zone of Ichor.
     pub quiet: bool = false,
     pub from: str = "22:00",
     pub to: str = "07:00",
@@ -39,7 +39,7 @@ priv fn NotifyPrefs.own(p: NotifyPrefs, bot: str, kind: ActivityKind) -> Option<
     .None
 }
 
-/// The choice for a bot, or else the one for all bots, or else what Noe suggests.
+/// The choice for a bot, or else the one for all bots, or else what Ichor suggests.
 pub fn NotifyPrefs.when(p: NotifyPrefs, bot: str, kind: ActivityKind) -> NotifyWhen {
     if kind == .Blocked { return p.when(bot, .Question) }
     if p.own(bot, kind) is .Some(own) { return own }
@@ -167,7 +167,7 @@ priv fn World.take_notice(mut w: World, d: PushDevice) -> Vec<PushNotice> needs 
     let badge = w.unseen_badge(d.user)
     if testing {
         return [PushNotice {
-            title: "Notifications work", body: "This is how Noe tells you that something needs you.", url: "/settings/notifications",
+            title: "Notifications work", body: "This is how Ichor tells you that something needs you.", url: "/settings/notifications",
             tag: "/settings/notifications", badge, actions: [PushAction { action: "open", title: "Open settings" }],
         }]
     }
@@ -246,9 +246,9 @@ pub fn World.notify_act(mut w: World, q: Req) -> Option<Reply> needs { Change } 
 
 /// Keeps a browser that a person turned on. Answers with what is wrong, or nothing.
 priv fn World.add_device(mut w: World, q: Req) -> str needs { Change } {
-    if w.push_public.is_empty() { return "This Noe cannot send notifications yet. ${w.push_problem}" }
+    if w.push_public.is_empty() { return "This Ichor cannot send notifications yet. ${w.push_problem}" }
     let endpoint = q.field("endpoint")
-    if push_host(endpoint).is_none() { return "Noe does not know the push service of this browser." }
+    if push_host(endpoint).is_none() { return "Ichor does not know the push service of this browser." }
     let id = sha256(endpoint)
     let old = w.push_devices.rows.get_cloned(id)
     // A browser can get a new address from its push service. Then the one before is worth nothing.
@@ -310,7 +310,7 @@ priv fn World.notify_settings(w: World, q: Req) -> Page needs { std.sys.Clock } 
     w.phone_notify_card(mut h, q)
     h.safe(w.draw_devices(q.user))
     let p = w.notify_prefs(q.user)
-    kit.card(mut h, "What Noe tells you", "Each quest has one alert. When its state changes, the new alert replaces the previous one.")
+    kit.card(mut h, "What Ichor tells you", "Each quest has one alert. When its state changes, the new alert replaces the previous one.")
     choices_form(mut h, p, "")
     kit.end(mut h)
     kit.card(mut h, "Workspace alerts", "Override the usual choices for this workspace.")
@@ -377,7 +377,7 @@ priv fn choices_form(mut h: http.HtmlBuf, p: NotifyPrefs, bot: str) {
     kit.close(mut h, "form")
 }
 
-priv fn when_label(n: NotifyWhen) -> str { match n { .On => "On", .Off => "Off", .Away => "Only while Noe is not open" } }
+priv fn when_label(n: NotifyWhen) -> str { match n { .On => "On", .Off => "Off", .Away => "Only while Ichor is not open" } }
 
 priv fn choice_row(mut h: http.HtmlBuf, name: str, label: str, options: Vec<(str, str)>, chosen: str) {
     kit.open(mut h, "label", [("class", "line")])
@@ -392,25 +392,25 @@ priv fn World.this_device(w: World, mut h: http.HtmlBuf) {
     kit.open(mut h, "div", [("class", "card notify-device"), ("id", "notify-device"), ("data-key", w.push_public.clone())])
     kit.elem(mut h, "h3", [], "This device")
     if w.push_public.is_empty() {
-        kit.say(mut h, "muted", "This Noe cannot send notifications yet. ${w.push_problem}")
+        kit.say(mut h, "muted", "This Ichor cannot send notifications yet. ${w.push_problem}")
         kit.end(mut h)
         return
     }
     let words: Vec<(str, str)> = [
-        ("off", "Noe can tell you when something needs you, also when it is closed.")
+        ("off", "Ichor can tell you when something needs you, also when it is closed.")
         ("on", "Notifications are on.")
-        ("denied", "This browser blocks notifications of Noe. Allow them for this site in the settings of the browser, then come back.")
-        ("iphone", "On an iPhone or iPad, notifications work only in the installed app. Install Noe as described below, open it from the Home Screen and sign in there.")
+        ("denied", "This browser blocks notifications of Ichor. Allow them for this site in the settings of the browser, then come back.")
+        ("iphone", "On an iPhone or iPad, notifications work only in the installed app. Install Ichor as described below, open it from the Home Screen and sign in there.")
         ("unsupported", "This browser cannot get notifications.")
     ]
     for s in words { kit.elem(mut h, "p", [("class", "muted"), ("data-when", s.0.clone())], s.1) }
     kit.div(mut h, "line")
     kit.open(mut h, "span", [("data-when", "off")])
-    kit.button(mut h, "notify.on", "Turn on notifications", "bell", .Main, .Here("noeNotify.on()"))
+    kit.button(mut h, "notify.on", "Turn on notifications", "bell", .Main, .Here("ichorNotify.on()"))
     kit.close(mut h, "span")
     kit.open(mut h, "span", [("class", "line"), ("data-when", "on")])
-    kit.button(mut h, "notify.test", "Send a test", "", .Plain, .Here("noeNotify.test()"))
-    kit.button(mut h, "notify.off", "Turn off", "", .Plain, .Here("noeNotify.off()"))
+    kit.button(mut h, "notify.test", "Send a test", "", .Plain, .Here("ichorNotify.test()"))
+    kit.button(mut h, "notify.off", "Turn off", "", .Plain, .Here("ichorNotify.off()"))
     kit.close(mut h, "span")
     kit.end(mut h)
     kit.elem(mut h, "p", [("class", "muted"), ("role", "status"), ("id", "notify-said")], "")
@@ -443,13 +443,13 @@ pub fn World.draw_devices(w: World, user: str) -> http.SafeHtml needs { std.sys.
 }
 
 priv fn install_card(mut h: http.HtmlBuf) {
-    kit.card(mut h, "Noe as an app", "It opens in its own window, without the bars of the browser. Everything else stays the same.")
+    kit.card(mut h, "Ichor as an app", "It opens in its own window, without the bars of the browser. Everything else stays the same.")
     kit.open(mut h, "span", [("class", "notify-install")])
-    kit.button(mut h, "notify.install", "Install Noe", "down", .Plain, .Here("noeNotify.install()"))
+    kit.button(mut h, "notify.install", "Install Ichor", "down", .Plain, .Here("ichorNotify.install()"))
     kit.close(mut h, "span")
     let ways: Vec<(str, str)> = [
-        ("iPhone and iPad", "Open Noe in Safari, tap Share, then Add to Home Screen. Open Noe from there, sign in and turn on notifications here. They work only in the installed app.")
-        ("Android", "Open Noe in Chrome, open the menu and tap Add to Home screen or Install app.")
+        ("iPhone and iPad", "Open Ichor in Safari, tap Share, then Add to Home Screen. Open Ichor from there, sign in and turn on notifications here. They work only in the installed app.")
+        ("Android", "Open Ichor in Chrome, open the menu and tap Add to Home screen or Install app.")
         ("Computer", "In Chrome or Edge, click the install sign in the address bar. In Safari on a Mac, choose File, then Add to Dock.")
     ]
     for way in ways {

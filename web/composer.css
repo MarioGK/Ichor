@@ -1,36 +1,36 @@
 /* The composer: its field with live Markdown, chips, the list of suggestions and notices. */
 .composer { anchor-name: --composer; }
-noe-editor { display: block; font-family: var(--prompt-font, inherit); font-size: var(--prompt-size, 14px); min-height: 44px; max-height: calc(40dvh / var(--zoom)); overflow: auto; padding: 9px 10px; outline: none; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
-noe-editor:focus-visible { outline: none; }
-noe-editor[data-empty]::before { content: attr(data-hint); float: left; height: 0; color: var(--faint); pointer-events: none; }
-noe-editor .ln { min-height: 1.55em; }
-noe-editor .mk { color: var(--faint); font-weight: 400; font-style: normal; }
+ichor-editor { display: block; font-family: var(--prompt-font, inherit); font-size: var(--prompt-size, 14px); min-height: 44px; max-height: calc(40dvh / var(--zoom)); overflow: auto; padding: 9px 10px; outline: none; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+ichor-editor:focus-visible { outline: none; }
+ichor-editor[data-empty]::before { content: attr(data-hint); float: left; height: 0; color: var(--faint); pointer-events: none; }
+ichor-editor .ln { min-height: 1.55em; }
+ichor-editor .mk { color: var(--faint); font-weight: 400; font-style: normal; }
 /* The marks of Markdown only show around the caret. */
-noe-editor :is(.b, .i, .s, .link, .code-in):not(.on) > .mk { display: none; }
-noe-editor .ln:not(.on):is(.h1, .h2, .h3, .h4, .h5, .h6, .quoted, .ticked, .li) > .mk { display: none; }
-noe-editor .b { font-weight: 700; }
-noe-editor .i { font-style: italic; }
-noe-editor .s { text-decoration: line-through; }
-noe-editor .link { color: var(--accent); }
-noe-editor .code-in { font: .92em var(--mono); background: var(--active); border-radius: 5px; padding: 1px 4px; }
-noe-editor :is(.h1, .h2, .h3, .h4, .h5, .h6) { font-weight: 650; }
-noe-editor .h1 { font-size: 1.4em; } noe-editor .h2 { font-size: 1.25em; } noe-editor .h3 { font-size: 1.12em; }
-noe-editor .quoted { border-inline-start: 3px solid var(--line-strong); padding-inline-start: 10px; color: var(--muted); }
-noe-editor .ln:not(.on) > .dash { font-size: 0; }
-noe-editor .ln:not(.on) > .dash::before { content: "•"; font-size: 15px; color: var(--muted); }
-noe-editor .num { color: var(--muted); }
-noe-editor .rule { position: relative; }
-noe-editor .rule:not(.on) .mk { opacity: 0; }
-noe-editor .rule:not(.on)::after { content: ""; position: absolute; inset: 50% 0 auto; border-top: 1px solid var(--line-strong); }
-noe-editor .ticked { color: var(--muted); text-decoration: line-through; }
-noe-editor .tick { width: 24px; height: 24px; margin: 0 2px 0 -4px; padding: 0; border: 0; background: none; vertical-align: middle; cursor: pointer; }
-noe-editor .tick::before { content: ""; display: block; width: 15px; height: 15px; margin: auto; border: 1.5px solid var(--faint); border-radius: 4px; }
-noe-editor .tick[aria-checked="true"]::before { border-color: var(--accent-deep); background: var(--accent-deep) linear-gradient(var(--accent-ink), var(--accent-ink)) center / 7px 7px no-repeat; }
-noe-editor :is(.code-ln, .fence) { font: var(--code-size)/1.6 var(--mono); background: color-mix(in srgb, var(--card) 70%, var(--bg)); padding-inline: 10px; }
-noe-editor .fence { color: var(--faint); display: flow-root; }
-noe-editor .fence.first { border-radius: 8px 8px 0 0; padding-top: 4px; } noe-editor .fence.last { border-radius: 0 0 8px 8px; padding-bottom: 4px; }
-noe-editor .lang { float: right; min-height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: 12px var(--sans); cursor: pointer; }
-noe-editor .lang:hover { background: var(--active); color: var(--text); }
+ichor-editor :is(.b, .i, .s, .link, .code-in):not(.on) > .mk { display: none; }
+ichor-editor .ln:not(.on):is(.h1, .h2, .h3, .h4, .h5, .h6, .quoted, .ticked, .li) > .mk { display: none; }
+ichor-editor .b { font-weight: 700; }
+ichor-editor .i { font-style: italic; }
+ichor-editor .s { text-decoration: line-through; }
+ichor-editor .link { color: var(--accent); }
+ichor-editor .code-in { font: .92em var(--mono); background: var(--active); border-radius: 5px; padding: 1px 4px; }
+ichor-editor :is(.h1, .h2, .h3, .h4, .h5, .h6) { font-weight: 650; }
+ichor-editor .h1 { font-size: 1.4em; } ichor-editor .h2 { font-size: 1.25em; } ichor-editor .h3 { font-size: 1.12em; }
+ichor-editor .quoted { border-inline-start: 3px solid var(--line-strong); padding-inline-start: 10px; color: var(--muted); }
+ichor-editor .ln:not(.on) > .dash { font-size: 0; }
+ichor-editor .ln:not(.on) > .dash::before { content: "•"; font-size: 15px; color: var(--muted); }
+ichor-editor .num { color: var(--muted); }
+ichor-editor .rule { position: relative; }
+ichor-editor .rule:not(.on) .mk { opacity: 0; }
+ichor-editor .rule:not(.on)::after { content: ""; position: absolute; inset: 50% 0 auto; border-top: 1px solid var(--line-strong); }
+ichor-editor .ticked { color: var(--muted); text-decoration: line-through; }
+ichor-editor .tick { width: 24px; height: 24px; margin: 0 2px 0 -4px; padding: 0; border: 0; background: none; vertical-align: middle; cursor: pointer; }
+ichor-editor .tick::before { content: ""; display: block; width: 15px; height: 15px; margin: auto; border: 1.5px solid var(--faint); border-radius: 4px; }
+ichor-editor .tick[aria-checked="true"]::before { border-color: var(--accent-deep); background: var(--accent-deep) linear-gradient(var(--accent-ink), var(--accent-ink)) center / 7px 7px no-repeat; }
+ichor-editor :is(.code-ln, .fence) { font: var(--code-size)/1.6 var(--mono); background: color-mix(in srgb, var(--card) 70%, var(--bg)); padding-inline: 10px; }
+ichor-editor .fence { color: var(--faint); display: flow-root; }
+ichor-editor .fence.first { border-radius: 8px 8px 0 0; padding-top: 4px; } ichor-editor .fence.last { border-radius: 0 0 8px 8px; padding-bottom: 4px; }
+ichor-editor .lang { float: right; min-height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: 12px var(--sans); cursor: pointer; }
+ichor-editor .lang:hover { background: var(--active); color: var(--text); }
 
 .chp { display: inline-flex; align-items: center; gap: 5px; max-width: min(100%, 280px); min-height: 24px; margin: -1px 0; padding: 0 7px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--raised); color: var(--text); font: 500 13px/22px var(--sans); vertical-align: middle; white-space: nowrap; cursor: pointer; }
 .chp:hover { background: var(--active); }
@@ -70,7 +70,7 @@ noe-editor .lang:hover { background: var(--active); color: var(--text); }
 .fold-text { padding: 4px 14px 12px; border-top: 1px solid var(--line); color: var(--text); }
 .comes-late { display: none !important; }
 [data-c="composer.stashed"] { padding: 0 9px; color: var(--accent); }
-.composer.tall :is(noe-editor, textarea[name="text"]) { min-height: 58dvh; max-height: 68dvh; }
+.composer.tall :is(ichor-editor, textarea[name="text"]) { min-height: 58dvh; max-height: 68dvh; }
 .composer-rest { display: none; }
 @media (max-width: 860px) {
   .composer.resting > :not(.composer-rest, .composer-foot) { display: none; }
@@ -87,7 +87,7 @@ noe-editor .lang:hover { background: var(--active); color: var(--text); }
 .list > .stash-row { padding: 2px 8px 2px 4px; }
 
 /* Each paragraph takes its direction from its own words. */
-.md :is(p, li, h1, h2, h3, h4, h5, h6, td, th, blockquote), .plain, noe-editor .ln:not(.code-ln, .fence), .ask-card :is(.md, .btn, p), option { unicode-bidi: plaintext; text-align: start; }
+.md :is(p, li, h1, h2, h3, h4, h5, h6, td, th, blockquote), .plain, ichor-editor .ln:not(.code-ln, .fence), .ask-card :is(.md, .btn, p), option { unicode-bidi: plaintext; text-align: start; }
 .md :is(pre, code) { direction: ltr; unicode-bidi: isolate; }
 
 /* Quotes */

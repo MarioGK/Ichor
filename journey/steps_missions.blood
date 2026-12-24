@@ -179,7 +179,7 @@ priv fn mission_by_hand(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.see("Both sides are blue.", "#task-panel .evidence")?
     b.see("0 of 4 done", "#mission-head")?
     b.wait_for("the answer is pending independent verification", "document.querySelector('#mission-head [role=progressbar][aria-valuenow=\"0\"][aria-valuemax=\"4\"]') && document.querySelectorAll('#mission-head .steps i').length===4 && !document.querySelector('#mission-head .steps i.done')")?
-    b.proves("noe.quest.manual")
+    b.proves("ichor.quest.manual")
 
     b.step("A restart keeps the owner's evidence pending and dependent work on hold")?
     let pending = b.where()?
@@ -212,7 +212,7 @@ priv fn mission_by_hand(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.see("Running", "#task-panel")?
     b.see("Repositories: Harbor, Shipyard", "#task-panel")?
     let accepted = b.read("fetch('/api/work-items/'+location.pathname.split('/').pop()+'/heartbeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({statusLine:'Polishing the pier'})}).then(r=>r.json()).then(r=>String(r.ok))")?
-    if accepted != "true" { fail Fault.Wrong("Noe did not accept the external progress update") }
+    if accepted != "true" { fail Fault.Wrong("Ichor did not accept the external progress update") }
     b.see("Polishing the pier", "#task-panel")?
     b.see("Polishing the pier · just now", "#task-panel")?
     b.proves("old.mission.checklist")
@@ -227,7 +227,7 @@ priv fn mission_by_hand(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.open(page)?
     b.see("Quiet since", "#task-panel")?
     let again = b.read("fetch('/api/work-items/'+location.pathname.split('/').pop()+'/heartbeat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({statusLine:'Sweeping the steps'})}).then(r=>r.json()).then(r=>String(r.ok))")?
-    if again != "true" { fail Fault.Wrong("Noe did not accept a second heartbeat") }
+    if again != "true" { fail Fault.Wrong("Ichor did not accept a second heartbeat") }
     b.see("Sweeping the steps", "#task-panel")?
     b.gone("Quiet since", "#task-panel")?
     b.proves("old.mission.quiet-worker")
@@ -379,9 +379,9 @@ priv fn person_starts_mission(mut b: Browser, w: World) -> str needs { Drive } f
         Do exactly this, in this order.
 
         1. Call ask_user with the question "Which color?" and the options red and blue, and end your turn. I want to answer before you plan.
-        2. After my answer call plan_mission with exactly one task for a worker. Its detail is this text, with my color in it: "First call task_blocked with the question 'How big?' and the options small and large, and end your turn. After the answer write one line into the file color.txt: the color, a space and the size. Then call add_evidence twice: once with the kind command and the output of cat color.txt, and once with the kind link, the text Noe and the link ${w.origin}/m. Then call finish_task." It is done when color.txt contains only the color and the size.
+        2. After my answer call plan_mission with exactly one task for a worker. Its detail is this text, with my color in it: "First call task_blocked with the question 'How big?' and the options small and large, and end your turn. After the answer write one line into the file color.txt: the color, a space and the size. Then call add_evidence twice: once with the kind command and the output of cat color.txt, and once with the kind link, the text Ichor and the link ${w.origin}/m. Then call finish_task." It is done when color.txt contains only the color and the size.
         3. In the same turn call wait_for without a task, with 60 minutes and the note "The tea is ready". Then end your turn.
-        4. End your turn after planning. Noe will verify the result.
+        4. End your turn after planning. Ichor will verify the result.
         """)?
     b.click_for("missions.start", .Page("/m/mi_"))?
     let color = b.where()?

@@ -1,4 +1,4 @@
-/* Reports about Noe: the card in a conversation and the list in Settings. */
+/* Reports about Ichor: the card in a conversation and the list in Settings. */
 .report-body { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; }
 .report-body dt { line-height: 1.5; }
 .report-body dd { margin: 0; overflow-wrap: anywhere; }

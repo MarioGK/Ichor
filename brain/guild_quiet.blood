@@ -20,7 +20,7 @@ priv fn god_shows(i: Item, answer: str) -> bool {
     match i.author {
         .Person => true
         .Bot => false
-        .Noe => match i.kind {
+        .Ichor => match i.kind {
             .Notice => i.tool == "quest-card" || i.tool == "bot-line" || i.tool == ASKED_TOOL || (i.tool.is_empty() && !has_ids(i.text))
             .Failure => true
             _ => i.tool == ASKED_TOOL
@@ -61,9 +61,9 @@ priv fn World.god_does(w: World, items: Vec<Item>) -> str {
     let tool = ""
     let asked = ""
     for i in items {
-        if i.author == .Noe && i.kind == .Text { asked = i.text.clone(); tool = "" }
+        if i.author == .Ichor && i.kind == .Text { asked = i.text.clone(); tool = "" }
         if i.author == .Person { asked = ""; tool = "" }
-        if i.author == .Model && i.kind == .Tool { tool = i.tool.split("__").get_cloned(2) ?? i.tool.replace("noe_", "").replace("ichor_", "") }
+        if i.author == .Model && i.kind == .Tool { tool = i.tool.split("__").get_cloned(2) ?? i.tool.replace("ichor_", "").replace("ichor_", "") }
     }
     let word = match tool {
         "post_quest" | "start_quest" => "Writes a quest", "edit_board" | "read_board" => "Sorts its board", "steer_quest" => "Tells the leader"

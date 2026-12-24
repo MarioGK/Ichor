@@ -7,7 +7,7 @@ const byId = id => document.getElementById(id)
 // --- Times ---
 
 // The brain writes the moment, and only the browser knows the zone. `data-form="short"` is for rows.
-// Without a choice, English has 24 hours like the rest of Noe, and 12 in the regions that use them. See `Voice.clock_time`.
+// Without a choice, English has 24 hours like the rest of Ichor, and 12 in the regions that use them. See `Voice.clock_time`.
 const clock = () => ({ '12': { hour12: true }, '24': { hourCycle: 'h23' } })[root.dataset.clock]
   ?? (root.lang === 'en' && !['US', 'CA', 'AU', 'IN'].includes(root.dataset.region) ? { hourCycle: 'h23' } : {})
 const place = () => root.dataset.region ? `${root.lang.split('-')[0]}-${root.dataset.region}` : root.lang
@@ -40,7 +40,7 @@ new MutationObserver(list => {
     if (change.target.matches?.('time[data-at]')) tidy(change.target)
   }
 }).observe(document.body, { subtree: true, childList: true, attributeFilter: ['data-at'] })
-addEventListener('noe-look', () => all())
+addEventListener('ichor-look', () => all())
 
 // --- The right panel ---
 
@@ -65,6 +65,6 @@ function panelNow() {
   before = wide
   if (wide) slide.last = byId('panel').offsetWidth || slide.last
 }
-addEventListener('noe-page', panelNow)
+addEventListener('ichor-page', panelNow)
 if (before) slide.last = byId('panel').offsetWidth || 400
 }

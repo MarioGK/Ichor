@@ -18,7 +18,7 @@
     question = Math.max(0, Math.min(question,visible.length-1))
     for (const e of cards) if (e.hidden !== (e !== visible[question])) e.hidden = e !== visible[question]
   }
-  addEventListener('noe-page', () => { question=0; updateInbox() })
+  addEventListener('ichor-page', () => { question=0; updateInbox() })
   document.addEventListener('submit', e => {
     if (e.target.closest('#asklist .flow-question')) document.activeElement.blur()
   },true)
@@ -41,7 +41,7 @@
     else return
     e.preventDefault(); e.stopImmediatePropagation()
   },true)
-  noe.eventCSV = () => {
+  ichor.eventCSV = () => {
     const rows = [['id', 'type', 'source', 'routing', 'summary', 'time']]
     for (const e of document.querySelectorAll('#eventlog .event')) {
       const {id,kind,hook,at} = e.dataset
@@ -56,7 +56,7 @@
   }
   const draftKey = () => `${document.body.dataset.workspace}:${location.pathname}${location.search}`
   let saving
-  addEventListener('noe-page', () => {
+  addEventListener('ichor-page', () => {
     const f = document.querySelector('#form-routines')?.elements
     if (!f) {
       if (saving && /^\/routines\/ro_[^/]+$/.test(location.pathname)) drafts.delete(saving)
@@ -70,14 +70,14 @@
     if (drafts.has(draftKey())) f.instructions.value = drafts.get(draftKey())
   })
   document.addEventListener('submit', e => { if (e.target.id === 'form-routines') saving = draftKey() }, true)
-  noe.expandRoutine = button => {
+  ichor.expandRoutine = button => {
     const form = button.form
     const expanded = form.classList.toggle('schedule-writing')
     button.textContent = expanded ? 'Done editing' : 'Edit Markdown'
     form.elements.instructions.focus()
   }
   const threadChoices = new WeakMap()
-  noe.schedule = (form, field) => {
+  ichor.schedule = (form, field) => {
     const f = form.elements, name = field.name
     if (name === 'instructions') drafts.set(draftKey(), field.value)
     if (name === 'search') {

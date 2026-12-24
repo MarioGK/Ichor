@@ -4,8 +4,8 @@ namespace journey
 
 pub fn navigation_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A new browser sees the missions beside Home")?
-    // Without the choice that `enter` makes, as when somebody opens Noe for the first time.
-    b.cookie(w.origin, "noe_session", w.cookie)?
+    // Without the choice that `enter` makes, as when somebody opens Ichor for the first time.
+    b.cookie(w.origin, "ichor_session", w.cookie)?
     b.open(w.origin)?
     b.see("No quests yet.", "#panel")?
     b.look("navigation-home")?
@@ -30,7 +30,7 @@ pub fn navigation_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fa
         b.open("${w.origin}$address")?
         b.wait_for("$address marks its page of Settings", "document.querySelector('.settings-nav [aria-current=page]')?.dataset.c === 'settings.$page'")?
     }
-    b.wait_for("groups and distinct page addresses in Settings", "(() => {const links=[...document.querySelectorAll('.settings-nav .tabs a')]; return ['Noe','Models and machines','What agents get','How work runs','Maintenance'].every(name=>[...document.querySelectorAll('.settings-nav .tab-group')].some(el=>el.textContent===name)) && new Set(links.map(l=>l.pathname)).size===links.length && ['reading','keys','threads','archive','diffs','servers','tools','diagnostics','storage','backups','updates','labs','about'].every(p=>links.some(l=>l.pathname==='/settings/'+p))})()")?
+    b.wait_for("groups and distinct page addresses in Settings", "(() => {const links=[...document.querySelectorAll('.settings-nav .tabs a')]; return ['Ichor','Models and machines','What agents get','How work runs','Maintenance'].every(name=>[...document.querySelectorAll('.settings-nav .tab-group')].some(el=>el.textContent===name)) && new Set(links.map(l=>l.pathname)).size===links.length && ['reading','keys','threads','archive','diffs','servers','tools','diagnostics','storage','backups','updates','labs','about'].every(p=>links.some(l=>l.pathname==='/settings/'+p))})()")?
     b.open("${w.origin}/settings/look?setting=look.width")?
     b.wait_for("the setting at this address", "document.activeElement?.dataset.c==='look.width' && document.activeElement.closest('.ops-mark')")?
     b.proves("t3.settings.sections")

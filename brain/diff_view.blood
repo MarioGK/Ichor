@@ -161,7 +161,7 @@ pub fn World.diff_panel(w: World, mut h: http.HtmlBuf, t: Thread, q: Req) needs 
     hidden(mut h, "panel", "changes")
     w.view_menu(mut h, t, view)
     kit.close(mut h, "form")
-    kit.button(mut h, "changes.search", "Find in these changes", "search", .Icon, .Here("noe.diffs.find()"))
+    kit.button(mut h, "changes.search", "Find in these changes", "search", .Icon, .Here("ichor.diffs.find()"))
     kit.button(mut h, "changes.options", "How changes look", "gear", .Icon, .Show("diff-options"))
     kit.end(mut h)
     kit.open(mut h, "div", [("id", "diff-options"), ("popover", "auto"), ("class", "menu diff-options"), ("role", "dialog"), ("aria-label", "How changes look")])
@@ -211,9 +211,9 @@ priv fn find_bar(mut h: http.HtmlBuf) {
     kit.open(mut h, "div", [("id", "diff-find"), ("class", "line"), ("hidden", ""), ("role", "search")])
     kit.open(mut h, "input", [("type", "search"), ("data-c", "changes.find"), ("aria-label", "Find in these changes"), ("placeholder", "Find in these changes"), ("autocomplete", "off"), ("spellcheck", "false")])
     h.raw("<span id=\"diff-found\" class=\"muted small num\" role=\"status\"></span>")
-    kit.button(mut h, "changes.find-previous", "Match before", "up", .Icon, .Here("noe.diffs.next(-1)"))
-    kit.button(mut h, "changes.find-next", "Next match", "down", .Icon, .Here("noe.diffs.next(1)"))
-    kit.button(mut h, "changes.find-close", "Close", "x", .Icon, .Here("noe.diffs.find(false)"))
+    kit.button(mut h, "changes.find-previous", "Match before", "up", .Icon, .Here("ichor.diffs.next(-1)"))
+    kit.button(mut h, "changes.find-next", "Next match", "down", .Icon, .Here("ichor.diffs.next(1)"))
+    kit.button(mut h, "changes.find-close", "Close", "x", .Icon, .Here("ichor.diffs.find(false)"))
     kit.end(mut h)
 }
 
@@ -223,7 +223,7 @@ priv fn file_menu(mut h: http.HtmlBuf, t: Thread) {
     kit.open(mut h, "div", [("id", "diff-file"), ("popover", "auto"), ("class", "menu"), ("role", "menu"), ("data-page", s.page("view", "")), ("data-list", s.page("list", ""))])
     kit.button(mut h, "changes.open", "Open the file", "file", .Item, .Go("#"))
     kit.button(mut h, "changes.reveal", "Show it in its folder", "folder", .Item, .Go("#"))
-    kit.button(mut h, "changes.copy-path", "Copy the path", "list", .Item, .Here("noe.diffs.copy(el, el.closest('.menu').dataset.path)"))
+    kit.button(mut h, "changes.copy-path", "Copy the path", "list", .Item, .Here("ichor.diffs.copy(el, el.closest('.menu').dataset.path)"))
     kit.end(mut h)
 }
 
@@ -314,7 +314,7 @@ priv fn draw_diff_head(mut h: http.HtmlBuf, d: DiffAsk, r: wire.Compared) {
         h.text("${c.author} · ")
         kit.elem(mut h, "time", [("datetime", "${c.at}"), ("data-time", "${c.at}")], day_text(c.at))
         kit.close(mut h, "span")
-        kit.button(mut h, "changes.copy-commit", c.id[0..std.num.min(c.id.len(), 10)].clone(), "list", .Ghost, .Here("noe.diffs.copy(el, ${std.json.encode(c.id)})"))
+        kit.button(mut h, "changes.copy-commit", c.id[0..std.num.min(c.id.len(), 10)].clone(), "list", .Ghost, .Here("ichor.diffs.copy(el, ${std.json.encode(c.id)})"))
         if d.view.starts_with("commit:") && d.repo.is_empty() { kit.button(mut h, "changes.revert", "Revert", "undo", .Ghost, .Sure { url: "/changes/${d.thread}/revert/${c.id}", question: "Revert this commit?" }) }
         kit.end(mut h)
         kit.end(mut h)
@@ -367,8 +367,8 @@ priv fn draw_diff_files(mut h: http.HtmlBuf, d: DiffAsk, r: wire.Compared, look:
     kit.counts(mut h, added, removed)
     kit.elem(mut h, "span", [("class", "grow")], "")
     if r.files.len() > 1 {
-        kit.button(mut h, "changes.unfold", "Unfold all files", "down", .Icon, .Here("noe.diffs.fold(false)"))
-        kit.button(mut h, "changes.fold", "Fold all files", "up", .Icon, .Here("noe.diffs.fold(true)"))
+        kit.button(mut h, "changes.unfold", "Unfold all files", "down", .Icon, .Here("ichor.diffs.fold(false)"))
+        kit.button(mut h, "changes.fold", "Fold all files", "up", .Icon, .Here("ichor.diffs.fold(true)"))
     }
     kit.split_button(mut h, "changes")
     kit.end(mut h)
@@ -511,7 +511,7 @@ pub fn World.draw_stamp(w: World, id: str) -> Option<Drawn> needs { std.sys.Cloc
     }
     let h = http.HtmlBuf.new()
     let news = "{turn: ${std.json.encode(turn)}, files: $files, lines: $lines, opens: ${std.json.encode(opens)}}"
-    kit.elem(mut h, "i", [("id", "diff-stamp"), ("hidden", ""), ("data-repo", w.repo_words(t)), ("data-init", "noe.diffs?.news($news) /* ${now()} */")], "")
+    kit.elem(mut h, "i", [("id", "diff-stamp"), ("hidden", ""), ("data-repo", w.repo_words(t)), ("data-init", "ichor.diffs?.news($news) /* ${now()} */")], "")
     .Some(Drawn { topic: "thread:$id", html: h.finish() })
 }
 

@@ -200,7 +200,7 @@ priv fn World.go_on_after_move(mut w: World, id: str, text: str) needs { Change 
         let next: Option<Waiting> = .None
         let _ = w.threads.edit(id, { mut x => next = take_waiting(mut x.queue) })
         w.touch("queue:$id")
-        if next is .Some(q) { w.start_waiting(id, q) } else if !text.is_empty() { w.start_turn(id, .Noe, "", text, []) }
+        if next is .Some(q) { w.start_waiting(id, q) } else if !text.is_empty() { w.start_turn(id, .Ichor, "", text, []) }
     }
     w.dispatch()
 }
@@ -269,7 +269,7 @@ priv fn World.move_helpers(w: World, t: Thread, m: Move) -> Vec<wire.Helper> {
     if t.project.is_empty() { return out }
     w.threads.rows.for_each({ id, x =>
         if x.parent == t.id && id != t.id && x.project == t.project && x.host == t.host && x.folder.is_empty() && out.len() < 100 {
-            out.push(wire.Helper { place: w.move_place(x), branch: "noe/moved/${m.key}/${out.len() + 1}-${branch_word(x.title)}" })
+            out.push(wire.Helper { place: w.move_place(x), branch: "ichor/moved/${m.key}/${out.len() + 1}-${branch_word(x.title)}" })
         }
     })
     out
@@ -519,7 +519,7 @@ priv const LOST_MINUTES: u64 = 15
 
 pub fn World.lost_minutes(w: World, workspace: str) -> u64 { std.num.min(std.num.parse_u64(w.pref(.Workspace(workspace.clone()), "move.lost")) ?? LOST_MINUTES, 10_000) }
 
-/// Once a minute at most, and only while another server can take the work. When none can, it is Noe that has no network.
+/// Once a minute at most, and only while another server can take the work. When none can, it is Ichor that has no network.
 pub fn World.tick_lost(mut w: World) needs { Change } {
     let at = now()
     if at < w.lost_looked + 5_000 { return }

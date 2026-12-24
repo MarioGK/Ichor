@@ -1,5 +1,5 @@
 /// Links in the text of a model that name a file, such as `src/main.rs:12`, `./notes.md#L4` or the whole path of a file on
-/// the server. They open the file in Noe.
+/// the server. They open the file in Ichor.
 namespace kit
 
 /// Where files open. The encoded path is added to `page` for a link and to `raw` for an image. `folder` is where the text
@@ -7,7 +7,7 @@ namespace kit
 /// `menu` is the address of the menu of a file, to which the path is added.
 pub struct FileLinks { pub page: str = "", pub raw: str = "", pub folder: str = "", pub menu: str = "" }
 
-/// Markdown whose links to files open in Noe.
+/// Markdown whose links to files open in Ichor.
 pub fn markdown_files(mut h: http.HtmlBuf, text: str, links: FileLinks) { markdown_with(mut h, text, Writing { links: links.clone() }) }
 
 /// `(main.rs:12)` looks like an address with the scheme `main.rs`, which Markdown refuses. `(./main.rs:12)` does not.
@@ -64,7 +64,7 @@ pub fn file_target(url: str, folder: str) -> Option<(str, u64)> {
         path = path[0..path.len() - last.len() - 1].clone()
     }
     if path.starts_with("/") {
-        // Everything else that starts with a slash is a page of Noe.
+        // Everything else that starts with a slash is a page of Ichor.
         let real = false
         for root in ["/home/", "/data/", "/root/", "/tmp/", "/var/", "/srv/", "/opt/", "/mnt/", "/work/", "/workspace/", "/Users/", "/private/"] { if path.starts_with(root) { real = true } }
         return if real { .Some((path, line)) } else { .None }

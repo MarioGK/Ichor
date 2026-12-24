@@ -1,7 +1,7 @@
 /// Workflows and schedules.
 namespace journey
 
-/// A local credential can expire before the worker starts. Only pick an approved model offered in Noe.
+/// A local credential can expire before the worker starts. Only pick an approved model offered in Ichor.
 pub fn flow_model(mut b: Browser,w: World, all_servers: bool = false, servers: u64 = 2) -> str needs { Drive } fails { Fault } {
     b.open("${w.origin}/fleet")?
     b.wait_for("$servers agents are reporting", "document.querySelectorAll('#fleet [title=Connected]').length===$servers")?
@@ -14,7 +14,7 @@ pub fn flow_model(mut b: Browser,w: World, all_servers: bool = false, servers: u
 }
 
 pub fn flows_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
     b.end_feature(.Ok(()))
     b.feature("Schedules")
@@ -68,7 +68,7 @@ priv fn schedule_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.step("Start from each ready routine")?
     for (name, words) in [("Dependency check", "manifests"), ("Review finished work", "delegated result"), ("Morning summary", "priorities")] {
         b.open("${w.origin}/routines")?
-        b.see("At the chosen time Noe sends your instructions")?
+        b.see("At the chosen time Ichor sends your instructions")?
         b.pick("routines.example", name, .Page("/routines/new?example="))?
         has_value(mut b, "routines.name", name)?
         if !b.value("routines.instructions")?.contains(words) { fail Fault.Wrong("The $name example has no instructions") }
@@ -218,9 +218,9 @@ priv fn workflow_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     b.click_for("flows.retention", .Text("Choose 0 to 10,000 skipped runs."))?
     b.fill("flows.keep", "1")?
     b.click_for("flows.retention", .Text("Keeping 1 skipped runs per workflow."))?
-    b.click_for("flows.skill", .Text("Installed noe-workflows."))?
+    b.click_for("flows.skill", .Text("Installed ichor-workflows."))?
     b.open("${w.origin}/settings/skills")?
-    b.pick("skills.open", "noe-workflows", .Page("/settings/skills/sk_"))?
+    b.pick("skills.open", "ichor-workflows", .Page("/settings/skills/sk_"))?
     let guide = b.value("skill.text")?
     for part in ["workflow(name", "unique key", "Test with", "After errors", "Promise.all", "transaction("] { if !guide.contains(part) { fail Fault.Wrong("The workflow skill lacks $part") } }
     b.proves("t3.workflows.author-skill")
@@ -703,7 +703,7 @@ priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault 
 priv fn flow_tools(mut b: Browser,w: World) needs { Drive } fails { Fault } {
     b.step("A project agent adds and lists a to-do, then creates, changes, runs and deletes a task")?
     let model = flow_model(mut b,w)?
-    let _ = b.start_thread(w, "-", "Use Noe create_work with title 'Polish the compass' and project 'Moorings', then list_work. Reply only with BOARDREADY.", model)?
+    let _ = b.start_thread(w, "-", "Use Ichor create_work with title 'Polish the compass' and project 'Moorings', then list_work. Reply only with BOARDREADY.", model)?
     wait_long(mut b,"a listed work item", "[...document.querySelectorAll('#turns .step-body pre')].some(e=>e.textContent.includes('ta_')&&e.textContent.includes('Polish the compass'))")?
     b.open("${w.origin}/m")?
     b.see("Polish the compass", "#missions")?
@@ -711,7 +711,7 @@ priv fn flow_tools(mut b: Browser,w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/routines")?
     b.pick("routines.open","Read the chart",.Text("Past runs"))?
     b.click_for("routines.thread",.Page("/t/th_"))?
-    b.fill("composer.text", "Use the Noe tools in order: create_routine named Drift with model $model and instructions 'Reply only SEAWARD'. Call change_routine to rename it Winds. Call run_routine on it and finally delete_routine. Reply only READY.")?
+    b.fill("composer.text", "Use the Ichor tools in order: create_routine named Drift with model $model and instructions 'Reply only SEAWARD'. Call change_routine to rename it Winds. Call run_routine on it and finally delete_routine. Reply only READY.")?
     b.press("Enter")?
     wait_long(mut b,"a new run and the changed name removed", "['Started /t/th_','Deleted Winds'].every(x=>[...document.querySelectorAll('#turns .step-body pre')].some(e=>e.textContent.includes(x)))")?
     let run = b.read("[...document.querySelectorAll('#turns .step-body pre')].map(e=>e.textContent.match(/Started \\/t\\/(th_[a-z0-9]+)/)?.[1]).find(Boolean)")?
@@ -765,7 +765,7 @@ pub fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         }
         b.say("${t.title} checked at ${t.ended}, commit ${t.revision_data.commit}; Signal started at ${last.started}.")
     }
-    b.proves("noe.quest.dependencies")
+    b.proves("ichor.quest.dependencies")
     b.proves("old.mission.tool-plan")
     b.step("Signal asks for approval and records its evidence")?
     b.pick("task.option","Yes",.Sends("/answer/"))?

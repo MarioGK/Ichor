@@ -1,10 +1,10 @@
-/// `noe doctor`: looks at the whole installation and repairs only what somebody allows. It ends with 1 while something is
+/// `ichor doctor`: looks at the whole installation and repairs only what somebody allows. It ends with 1 while something is
 /// broken, so that a script can watch it.
-namespace noe
+namespace ichor
 
 pub fn doctor(dry_run: bool, fix: bool, json: bool) -> u8 needs { std.sys.Host } fails { Trouble } {
     let l = known_login()
-    let body = run(l, "check_noe", "")?
+    let body = run(l, "check_ichor", "")?
     let list = std.json.Value.parse(body) ?? .Null
     let bad: u64 = 0
     let repairs: Vec<str> = []
@@ -23,7 +23,7 @@ pub fn doctor(dry_run: bool, fix: bool, json: bool) -> u8 needs { std.sys.Host }
     if json { say(body)? } else { say(std.text.join(lines, "\n"))? }
     if !repairs.is_empty() {
         if dry_run { if !json { say("\nA repair would do this:\n  ${std.text.join(repairs, "\n  ")}")? } } else if fix || (!json && agrees(repairs)) {
-            let done = std.json.Value.parse(run(l, "repair_noe", "")?) ?? .Null
+            let done = std.json.Value.parse(run(l, "repair_ichor", "")?) ?? .Null
             if !json { say("Repaired: ${part_of(done, "removed").encode()} documents removed.")? }
         }
     }

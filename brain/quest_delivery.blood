@@ -64,7 +64,7 @@ pub fn World.quest_turn_ended(mut w: World, turn: Turn, end: wire.End) needs { C
     }
     if end.result == .Quota && (t.thread == thread.id || t.check_thread == thread.id) {
         let role = if thread.checks { "Judge" } else { "Party member" }
-        w.note(t.mission, t.id, "quota", "noe", "Provider limit reached: $role · ${turn.provider.name()}/${turn.model}.")
+        w.note(t.mission, t.id, "quota", "ichor", "Provider limit reached: $role · ${turn.provider.name()}/${turn.model}.")
     }
     if t.state != .Checking || (thread.checks && t.check_thread != thread.id) || (!thread.checks && t.thread != thread.id) { return }
     let .Some(m) = w.missions.rows.get_cloned(t.mission) else { return }
@@ -107,17 +107,17 @@ pub fn World.deliver_checked(mut w: World, m: Mission, whole: Task) needs { Chan
             if result.base.is_empty() { w.set_problem(m.id, "The worker could not verify main."); return }
             w.drop_task(whole, "Main advanced before delivery. A new combined test is required.")
             let _ = w.missions.edit(m.id, { mut x => x.whole = ""; x.push_ok = ""; x.probe_at = 0 })
-            w.note(m.id, whole.id, "check", "noe", "Main advanced. Testing again on ${result.base}.")
+            w.note(m.id, whole.id, "check", "ichor", "Main advanced. Testing again on ${result.base}.")
             return
         }
         if result.commit == data.commit {
             let _ = w.missions.edit(m.id, { mut x => x.delivered = data.commit.clone() })
-            w.note(m.id, whole.id, "check", "noe", "Verified ${data.commit} on main and all configured deployment checks passed.")
+            w.note(m.id, whole.id, "check", "ichor", "Verified ${data.commit} on main and all configured deployment checks passed.")
             return
         }
         if m.pushed_at > 0 && now() > m.pushed_at + 1_800_000 { w.set_problem(m.id, "The deployed version did not reach ${data.commit} in 30 minutes."); return }
         let _ = w.missions.edit(m.id, { mut x => if x.pushed_at == 0 { x.pushed_at = now() }; x.probe_at = now() + 15_000 })
-        if m.pushed_at == 0 { w.note(m.id, whole.id, "check", "noe", "On main. Waiting for the running service to report ${data.commit}.") }
+        if m.pushed_at == 0 { w.note(m.id, whole.id, "check", "ichor", "On main. Waiting for the running service to report ${data.commit}.") }
         return
     }
     let .Some(th) = w.threads.rows.get_cloned(whole.thread) else { w.set_problem(m.id, "The tested worktree is missing. Run the combined check again."); return }

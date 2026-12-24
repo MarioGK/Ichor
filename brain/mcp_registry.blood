@@ -39,7 +39,7 @@ pub fn World.draw_mcp_registry(w: World, mut h: http.HtmlBuf, workspace: str) {
     for row in found.rows {
         kit.div(mut h, "line tool-row")
         kit.elem(mut h, "span", [("class", "grow wraps")], "${row.1} · ${row.0}")
-        kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "registry.choose"), ("data-repo", row.0.clone()), ("data-on:click", "noe.registry(el)")], "Choose")
+        kit.elem(mut h, "button", [("type", "button"), ("class", "btn"), ("data-c", "registry.choose"), ("data-repo", row.0.clone()), ("data-on:click", "ichor.registry(el)")], "Choose")
         kit.end(mut h)
     }
     kit.end(mut h)

@@ -91,7 +91,7 @@ priv fn acts_ranking(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Escape")?
     for _ in 0..3 {
         b.open("${w.origin}/t/th_act_04")?
-        b.wait_for("Noe knows that the page is open", "new Promise(go => setTimeout(() => go(true), 1300))")?
+        b.wait_for("Ichor knows that the page is open", "new Promise(go => setTimeout(() => go(true), 1300))")?
         b.open("${w.origin}/asks")?
         b.wait_for("and that it is not any more", "new Promise(go => setTimeout(() => go(true), 1300))")?
     }
@@ -173,7 +173,7 @@ priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.press("Alt+u")?
     b.wait_for("read", "document.querySelector('#side-th_act_03 .dot').title !== 'New answer'")?
     b.press("Alt+t")?
-    b.wait_for("Noe was asked for a title", "document.querySelector('#toasts').childElementCount > 0")?
+    b.wait_for("Ichor was asked for a title", "document.querySelector('#toasts').childElementCount > 0")?
     b.press("Control+Shift+s")?
     b.wait_for("settled", "document.querySelector('#side-th_act_03')?.dataset.part !== 'active'")?
     // Stopping is in the step with the choices of the composer, and the link in the one before.
@@ -187,7 +187,7 @@ priv fn acts_keys(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click("editors.zed")?
     b.click_for("editors.save", .Text("Settings saved."))?
     b.open("${w.origin}/t/th_act_shell")?
-    b.wait_for("watch the links", "(addEventListener('click', e => { const a = e.target.closest('#noe-open-in'); if (a) { e.preventDefault(); window.sent = a.href } }), true)")?
+    b.wait_for("watch the links", "(addEventListener('click', e => { const a = e.target.closest('#ichor-open-in'); if (a) { e.preventDefault(); window.sent = a.href } }), true)")?
     b.press("Control+o")?
     b.wait_for("the favorite editor gets the folder of the thread", "window.sent?.startsWith('zed://file/') && window.sent.includes('th_act_shell')")?
 
@@ -242,7 +242,7 @@ priv fn acts_palette(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 }
 
 priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Actions of every part of Noe are in the palette, with their shortcuts, and do what they say")?
+    b.step("Actions of every part of Ichor are in the palette, with their shortcuts, and do what they say")?
     let names = "[...document.querySelectorAll('#matches .name')].map(e => e.textContent)"
     b.wait_for("a second project", "fetch('/p', { method: 'POST', body: new URLSearchParams({ name: 'Small dock', url: '${w.folder}/dock', base: 'main' }) }).then(r => r.text()).then(() => true)")?
     b.open("${w.origin}/p")?
@@ -283,7 +283,7 @@ priv fn acts_everything(mut b: Browser, w: World) needs { Drive } fails { Fault 
         b.pick("palette.command", go.0, .Any)?
         at_page(mut b, go.1)?
     }
-    take_action(mut b, "Triage a problem with Noe")?
+    take_action(mut b, "Triage a problem with Ichor")?
     b.wait_for("a new thread for it", "location.pathname === '/' && !!document.querySelector('#composer [name=triage][value=\"1\"]')")?
     take_action(mut b, "Choose a theme")?
     b.see("Ocean", "#matches")?

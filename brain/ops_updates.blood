@@ -55,14 +55,14 @@ pub fn World.ops_updates(w: World) -> Page needs { std.sys.Clock } {
     w.track_card(mut h)
     if !w.policy.mirror.is_empty() { kit.say(mut h, "ops-wrap", "Agent release mirror: ${w.policy.mirror}") }
     if !(jpart(jpart(w.policy.limits, "updates"), "allowNightly").as_bool() ?? true) { kit.say(mut h, "hint", "Stable releases only · ${w.policy.organization}") }
-    if w.policy.updates { kit.button(mut h, "updates.check", "Check for updates", "", .Plain, .Here("noe.checkRelease()")) }
+    if w.policy.updates { kit.button(mut h, "updates.check", "Check for updates", "", .Plain, .Here("ichor.checkRelease()")) }
     else { kit.say(mut h, "notice", "Updates disabled by ${w.policy.organization}.") }
     h.raw("<p class=\"ops-wrap\" role=\"status\" id=\"ops-release\"></p>")
     kit.end(mut h)
     kit.card(mut h, "Agents", "User services on always-on, unmetered machines can prepare a release first. Choose Update now to install it. Other agents follow the brain when idle.")
     kit.div(mut h, "ops-list")
     kit.div(mut h, "ops-actions")
-    kit.button(mut h, "updates.refresh", "Refresh", "", .Plain, .Here("noe.visit('/settings/updates')"))
+    kit.button(mut h, "updates.refresh", "Refresh", "", .Plain, .Here("ichor.visit('/settings/updates')"))
     if w.policy.updates { kit.button(mut h, "updates.idle", "Update idle agents", "", .Plain, .Sure { question: "Ask connected idle agents with a different release to update? Local builds stay unchanged.", url: "/settings/updates/all" }) }
     kit.end(mut h)
     for server in w.hosts.rows.values() {
@@ -94,10 +94,10 @@ pub fn World.ops_updates(w: World) -> Page needs { std.sys.Clock } {
     if !w.origin.contains("'") && !w.origin.contains("\n") {
         kit.card(mut h, "Install a Linux agent", "Only for a new machine. Create a server token under Servers, run this line on the machine and paste the token at the hidden prompt.")
         let pin = if ops_commit(w.version) { "download/agent-${w.version}" } else { "latest/download" }
-        let source = "https://github.com/MarioGK/Noe/releases/$pin/agent.sh"
-        kit.elem(mut h, "code", [("class", "ops-wrap"), ("id", "install-line")], "(set -e; script=$$(mktemp); trap 'rm -f -- \"$$script\"' EXIT; args=(); if [[ -n $${NOE_AGENT_BUNDLE:-} ]]; then cp \"$$NOE_AGENT_BUNDLE/agent.sh\" \"$$script\"; args=(--offline --binary \"$$NOE_AGENT_BUNDLE/noe-agent\"); else curl -qfsSL --proto '=https' $source -o \"$$script\"; fi; read -rsp 'Server token: ' token; printf '%s\\n' \"$$token\" | NOE_AGENT_VERSION=\"$${NOE_AGENT_VERSION:-${if ops_commit(w.version) { w.version.clone() } else { "" }}}\" bash \"$$script\" \"$${args[@]}\" --brain '${w.origin}')")
-        kit.say(mut h, "hint", "Run in Bash. NOE_AGENT_VERSION pins a release. For offline provisioning, set it and point NOE_AGENT_BUNDLE at a trusted folder with install/agent.sh saved as agent.sh and the matching noe-agent binary. HTTPS also needs Caddy installed in the agent folder.")
-        kit.button(mut h, "updates.copy-install", "Copy install command", "", .Plain, .Here("noe.copyInstall()"))
+        let source = "https://github.com/MarioGK/Ichor/releases/$pin/agent.sh"
+        kit.elem(mut h, "code", [("class", "ops-wrap"), ("id", "install-line")], "(set -e; script=$$(mktemp); trap 'rm -f -- \"$$script\"' EXIT; args=(); if [[ -n $${ICHOR_AGENT_BUNDLE:-} ]]; then cp \"$$ICHOR_AGENT_BUNDLE/agent.sh\" \"$$script\"; args=(--offline --binary \"$$ICHOR_AGENT_BUNDLE/ichor-agent\"); else curl -qfsSL --proto '=https' $source -o \"$$script\"; fi; read -rsp 'Server token: ' token; printf '%s\\n' \"$$token\" | ICHOR_AGENT_VERSION=\"$${ICHOR_AGENT_VERSION:-${if ops_commit(w.version) { w.version.clone() } else { "" }}}\" bash \"$$script\" \"$${args[@]}\" --brain '${w.origin}')")
+        kit.say(mut h, "hint", "Run in Bash. ICHOR_AGENT_VERSION pins a release. For offline provisioning, set it and point ICHOR_AGENT_BUNDLE at a trusted folder with install/agent.sh saved as agent.sh and the matching ichor-agent binary. HTTPS also needs Caddy installed in the agent folder.")
+        kit.button(mut h, "updates.copy-install", "Copy install command", "", .Plain, .Here("ichor.copyInstall()"))
         kit.end(mut h)
     }
     h.raw("</div></div>")

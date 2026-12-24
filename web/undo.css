@@ -8,7 +8,7 @@
 /* Undo is there for five seconds. */
 .toast.offer { animation-delay: 5s; }
 .toast.offer:is(:hover, :focus-within) { animation-play-state: paused; }
-/* A change that waits for Noe. */
+/* A change that waits for Ichor. */
 #side-list [data-pending] > .row::after { content: "Pending"; flex: none; color: var(--muted); font-size: 12px; }
 #side-list [data-pending] .row-time { display: none; }
 .fork-row { padding: 4px 4px 4px 12px; border: 1px dashed var(--line-strong); border-radius: 10px; color: var(--muted); font-size: 13px; }

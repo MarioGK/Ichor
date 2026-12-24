@@ -39,9 +39,9 @@
   }
   addEventListener('error', e => { recover(); report(e.error) })
   addEventListener('unhandledrejection', e => { recover(); report(e.reason) })
-  window.noeOfferRecovery = recover
-  window.noeReportError = report
-  addEventListener('noe-page', () => {
+  window.ichorOfferRecovery = recover
+  window.ichorReportError = report
+  addEventListener('ichor-page', () => {
     const main = document.querySelector('#main[data-local-usage]')
     if (main) document.body.dataset.localUsage = main.dataset.localUsage
   })
@@ -49,7 +49,7 @@
     const control = e.target.closest('[data-copy-usage]')
     if (!control) return
     const text = document.getElementById(control.dataset.copyUsage).innerText
-    try { await navigator.clipboard.writeText(text); noe.say('Copied.') }
-    catch { noe.say('Select the text and copy it from this page.') }
+    try { await navigator.clipboard.writeText(text); ichor.say('Copied.') }
+    catch { ichor.say('Select the text and copy it from this page.') }
   })
 })()

@@ -5,7 +5,7 @@
   const byId = id => document.getElementById(id)
   const seen = el => !!el?.isConnected && el.checkVisibility({ visibilityProperty: true }) && !!el.getClientRects().length
   const box = () => document.querySelector('#main #composer [name=text]')
-  const run = noe.commands
+  const run = ichor.commands
   const element = (name, attrs = {}, ...inside) => {
     const el = document.createElement(name)
     for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, v)
@@ -20,19 +20,19 @@
   function remember() {
     const path = location.pathname
     if (/^\/[tpbm]\/[^/]+$/.test(path)) {
-      const places = kept('noe-places-before').filter(p => p !== path)
-      sessionStorage.setItem('noe-places-before', JSON.stringify([path, ...places].slice(0, 20)))
+      const places = kept('ichor-places-before').filter(p => p !== path)
+      sessionStorage.setItem('ichor-places-before', JSON.stringify([path, ...places].slice(0, 20)))
     }
     if (!/^\/t\/[^/]+$/.test(path)) return
     const title = document.querySelector('#head .title')?.textContent || document.title
-    sessionStorage.setItem('noe-recent', JSON.stringify([{ url: path, title }, ...kept('noe-recent').filter(t => t.url !== path)].slice(0, 30)))
+    sessionStorage.setItem('ichor-recent', JSON.stringify([{ url: path, title }, ...kept('ichor-recent').filter(t => t.url !== path)].slice(0, 30)))
   }
   remember()
-  addEventListener('noe-page', remember)
+  addEventListener('ichor-page', remember)
 
   // Threads of the menu fill the list when this window did not have ten yet.
   function recent() {
-    const list = kept('noe-recent')
+    const list = kept('ichor-recent')
     for (const a of document.querySelectorAll('#side a[href^="/t/"]')) {
       const url = a.getAttribute('href')
       if (!list.some(t => t.url === url)) list.push({ url, title: a.querySelector('.name')?.textContent ?? a.textContent.trim() })
@@ -50,12 +50,12 @@
     all.forEach((el, i) => el.setAttribute('aria-selected', i === switcher.at))
     switcher.el.setAttribute('aria-activedescendant', all[switcher.at].id)
     all[switcher.at].scrollIntoView({ block: 'nearest' })
-    noe.announce?.(all[switcher.at].textContent)
+    ichor.announce?.(all[switcher.at].textContent)
   }
   function openSwitched() {
     const to = switcher?.list[switcher.at]
     closeSwitcher()
-    if (to && to.url !== location.pathname) noe.visit(to.url)
+    if (to && to.url !== location.pathname) ichor.visit(to.url)
   }
   run.recent = (by, event) => {
     by = +by
@@ -78,7 +78,7 @@
   }
   addEventListener('keyup', e => { if (switcher?.held.includes(e.key)) openSwitched() }, true)
   addEventListener('blur', closeSwitcher)
-  noe.early.push(e => {
+  ichor.early.push(e => {
     if (!switcher) return false
     const by = { Tab: e.shiftKey ? -1 : 1, ArrowDown: 1, ArrowUp: -1 }[e.key]
     if (e.key === 'Escape') closeSwitcher()
@@ -88,17 +88,17 @@
     return true
   })
   run.lastThread = () => {
-    const to = kept('noe-recent').find(t => t.url !== location.pathname)
+    const to = kept('ichor-recent').find(t => t.url !== location.pathname)
     if (!to) return false
-    noe.visit(to.url)
+    ichor.visit(to.url)
   }
-  run.lastThread.can = () => kept('noe-recent').some(t => t.url !== location.pathname)
+  run.lastThread.can = () => kept('ichor-recent').some(t => t.url !== location.pathname)
   run.last = () => {
-    const to = kept('noe-places-before').find(p => p !== location.pathname)
+    const to = kept('ichor-places-before').find(p => p !== location.pathname)
     if (!to) return false
-    noe.visit(to)
+    ichor.visit(to)
   }
-  run.last.can = () => kept('noe-places-before').some(p => p !== location.pathname)
+  run.last.can = () => kept('ichor-places-before').some(p => p !== location.pathname)
 
   // --- Numbers on the first nine threads while their key is held ---
 
@@ -125,7 +125,7 @@
     if (!['Control', 'Alt', 'Meta', 'Shift'].includes(e.key)) return clearTimeout(holding)
     if (e.repeat || numbered) return
     clearTimeout(holding)
-    const step = noe.keys.first('thread.jump.1').find(s => s.ctrl === e.ctrlKey && s.meta === e.metaKey && s.alt === e.altKey && s.shift === e.shiftKey)
+    const step = ichor.keys.first('thread.jump.1').find(s => s.ctrl === e.ctrlKey && s.meta === e.metaKey && s.alt === e.altKey && s.shift === e.shiftKey)
     if (step) holding = setTimeout(() => {
       numbered = nine()
       number()
@@ -138,7 +138,7 @@
   run.jump = n => {
     const to = (numbered ?? nine())[n - 1]
     if (!to) return false
-    noe.visit(to)
+    ichor.visit(to)
   }
 
   // --- From message to message ---
@@ -151,7 +151,7 @@
     for (const old of document.querySelectorAll('.arrived')) old.classList.remove('arrived')
     el.classList.add('arrived')
     el.tabIndex = -1
-    noe.announce?.(el.innerText.slice(0, 200))
+    ichor.announce?.(el.innerText.slice(0, 200))
   }
   run.turn = async by => {
     const list = scroller(), all = prompts()
@@ -164,14 +164,14 @@
     if (arrived >= 0 && (near(all[arrived]) || list.scrollTop + list.clientHeight >= list.scrollHeight - 2)) to = all[arrived + +by]
     else to = +by > 0 ? all.find(el => el.getBoundingClientRect().top > top + 4) : all.findLast(el => el.getBoundingClientRect().top < top - 4)
     // The one before can be in a turn that is not on the page yet.
-    if (!to && +by < 0 && await noe.thread.older()) to = prompts().findLast(el => el.getBoundingClientRect().top < top - 4)
+    if (!to && +by < 0 && await ichor.thread.older()) to = prompts().findLast(el => el.getBoundingClientRect().top < top - 4)
     if (to) goTo(to)
   }
   run.turn.can = () => prompts().length > 0
   addEventListener('wheel', () => document.querySelector('.arrived')?.classList.remove('arrived'), { passive: true })
 
   // The rail at the side: a strip for each message of a person, as many as fit around the place where somebody reads.
-  noe.onMain((root, later) => {
+  ichor.onMain((root, later) => {
     const list = root.querySelector('#scroll')
     if (!list) return
     const rail = element('nav', { id: 'turn-rail', 'aria-label': 'Messages of this thread' }), card = element('div', { id: 'turn-card', hidden: '' })
@@ -303,15 +303,15 @@
     if (!menu?.options[to]) return false
     menu.selectedIndex = to
     for (const e of ['input', 'change']) menu.dispatchEvent(new Event(e, { bubbles: true }))
-    noe.say('Effort: ' + menu.selectedOptions[0].text)
+    ichor.say('Effort: ' + menu.selectedOptions[0].text)
   }
   run.effort.can = by => !!document.querySelector('#composer select[name=effort]')
 
   // --- The panel ---
 
   // Views of the panel that were closed or left, the last one at the end. Other tabs can add their address too.
-  const CLOSED = 'noe-closed'
-  noe.closed = to => sessionStorage.setItem(CLOSED, JSON.stringify([...kept(CLOSED).filter(x => x !== to), to].slice(-30)))
+  const CLOSED = 'ichor-closed'
+  ichor.closed = to => sessionStorage.setItem(CLOSED, JSON.stringify([...kept(CLOSED).filter(x => x !== to), to].slice(-30)))
   const view = () => {
     const words = new URLSearchParams(location.search), panel = words.get('panel')
     if (panel === 'off' || !seen(byId('panel'))) return ''
@@ -323,10 +323,10 @@
     return `${location.pathname}?${out}`
   }
   let shown = view()
-  addEventListener('noe-page', () => {
+  addEventListener('ichor-page', () => {
     const now = view(), here = shown.split('?')[0] === location.pathname
     // A closed panel, or a file that gave its place to another view.
-    if (shown && here && now !== shown && (!now || (/[?&](file|path|mission|other)=/.test(shown) && !noe.tabs?.has(shown)))) noe.closed(shown)
+    if (shown && here && now !== shown && (!now || (/[?&](file|path|mission|other)=/.test(shown) && !ichor.tabs?.has(shown)))) ichor.closed(shown)
     shown = now
   })
   run.reopen = () => {
@@ -334,12 +334,12 @@
     if (!to) return false
     sessionStorage.setItem(CLOSED, JSON.stringify(all))
     shown = ''
-    noe.visit(to)
+    ichor.visit(to)
   }
   run.reopen.can = () => kept(CLOSED).length > 0
   run.closePanel = () => {
     if (!seen(byId('panel'))) return false
-    noe.visit('?panel=off')
+    ichor.visit('?panel=off')
   }
   run.closePanel.can = () => seen(byId('panel'))
   // Its width: dragging the edge, or the arrow keys on it. 360 to 1600 pixels, and the page beside it keeps some room.
@@ -347,7 +347,7 @@
   function widen(px, keep = true) {
     const width = Math.round(Math.max(360, Math.min(1600, px)))
     root.style.setProperty('--panel', width + 'px')
-    if (keep) noe.panelWidth.keep(width)
+    if (keep) ichor.panelWidth.keep(width)
     byId('panel-edge')?.setAttribute('aria-valuenow', width)
   }
   document.addEventListener('pointerdown', e => {
@@ -378,11 +378,11 @@
     if (!seen(byId('panel'))) return false
     const app = document.querySelector('.app'), on = app.classList.toggle(name)
     app.classList.remove(name === 'panel-wide' ? 'panel-over' : 'panel-wide')
-    noe.announce?.(on ? (name === 'panel-wide' ? 'Panel is wide' : 'Panel covers the window') : 'Panel has its usual size')
+    ichor.announce?.(on ? (name === 'panel-wide' ? 'Panel is wide' : 'Panel covers the window') : 'Panel has its usual size')
   }
   run.panelWide = size('panel-wide')
   run.panelFull = size('panel-over')
-  run.linkPull = () => noe.palette('', 'link-pull')
+  run.linkPull = () => ichor.palette('', 'link-pull')
   run.linkPull.can = () => location.pathname.startsWith('/t/')
 
   // --- Swiping ---

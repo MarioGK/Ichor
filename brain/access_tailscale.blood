@@ -1,5 +1,5 @@
 /// Local installations can publish this listener to their tailnet. Only the root handler
-/// that Noe created can be removed here. Other services on the machine keep their ports.
+/// that Ichor created can be removed here. Other services on the machine keep their ports.
 namespace brain
 
 priv const TAIL_ADDRESS: str = "network.tailscale"
@@ -30,7 +30,7 @@ priv fn tailscale_origin(socket: str, port: u64) -> Result<str, str> needs { std
 priv fn tailscale_route(socket: str, address: str, port: u64, target: str) -> Result<bool, str> needs { std.sys.Process } {
     let text = tailscale_call(socket, ["serve", "status", "--json"])?
     let status = std.json.Value.parse(text) ?? .Null
-    if !status.is_object() { return .Err("Noe could not check the ports of Tailscale Serve.") }
+    if !status.is_object() { return .Err("Ichor could not check the ports of Tailscale Serve.") }
     let host = "${address[8..].clone().split(":")[0]}:$port"
     let web = jpart(jpart(status, "Web"), host)
     if jpart(jpart(status, "AllowFunnel"), host).as_bool() ?? false { return .Err("This port is public. Choose a private port.") }
@@ -59,19 +59,19 @@ priv fn tailscale_change(socket: str, local: u16, port: u64, previous: str) -> R
     .Ok("")
 }
 
-pub fn World.tail_address(w: World) -> str { w.pref(.Host("noe"), TAIL_ADDRESS) }
+pub fn World.tail_address(w: World) -> str { w.pref(.Host("ichor"), TAIL_ADDRESS) }
 
 pub fn World.tailscale_card(w: World, mut h: http.HtmlBuf) {
     let address = w.tail_address()
     kit.elem(mut h, "h3", [], "Tailscale HTTPS")
     if address.is_empty() {
-        kit.say(mut h, "muted", "Share Noe privately with devices on your tailnet. This computer needs Tailscale, MagicDNS and HTTPS certificates.")
+        kit.say(mut h, "muted", "Share Ichor privately with devices on your tailnet. This computer needs Tailscale, MagicDNS and HTTPS certificates.")
         kit.form_open(mut h, "tail", "/settings/devices/tailscale/on")
         kit.input(mut h, "tail", kit.Field { name: "port", label: "HTTPS port", kind: "number", value: "443", required: true })
         kit.form_end(mut h, "tail", "Enable Tailscale HTTPS")
     } else {
         kit.say(mut h, "mono", address)
-        kit.button(mut h, "tail.stop", "Disable Tailscale HTTPS", "", .Plain, .Sure { url: "/settings/devices/tailscale/off", question: "Stop sharing Noe at $address?" })
+        kit.button(mut h, "tail.stop", "Disable Tailscale HTTPS", "", .Plain, .Sure { url: "/settings/devices/tailscale/off", question: "Stop sharing Ichor at $address?" })
     }
 }
 
@@ -88,7 +88,7 @@ pub fn tailscale_action(world: std.sync.Shared<std.sync.Mutex<World>>, config: C
     let done = tailscale_change(config.tailscale_socket, config.port, port, before)
     world.with_mutex { mut w =>
         w.network.tail_busy = false
-        if done is .Ok(url) { w.set_pref(.Host("noe"), TAIL_ADDRESS, url) }
+        if done is .Ok(url) { w.set_pref(.Host("ichor"), TAIL_ADDRESS, url) }
         w.audit_note(q, if before.is_empty() { "Enabled Tailscale HTTPS" } else { "Disabled Tailscale HTTPS" }, "Port $port", if done.is_ok() { "Done" } else { "Failed" }, done.is_err())
     }
     match done { .Ok(_) => .Go("/settings/devices"), .Err(why) => if before.is_empty() { .Wrong { form: "tail", message: why.clone() } } else { .Say(why.clone()) } }

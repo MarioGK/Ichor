@@ -98,14 +98,14 @@ priv fn moving_asked(mut b: Browser, w: World, project: str, model: str) needs {
     b.step("A model asks for a move, and a person decides on a card")?
     b.open(project)?
     move_model(mut b, model)?
-    b.fill("composer.text", "Call the tool list_servers of noe. Then call the tool ask_to_move of noe with this prompt and without a server: Reply with the word walnut in capital letters only. After that, end your turn with the word asked.")?
+    b.fill("composer.text", "Call the tool list_servers of ichor. Then call the tool ask_to_move of ichor with this prompt and without a server: Reply with the word walnut in capital letters only. After that, end your turn with the word asked.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("Move this thread to another server?", "#moving .move-card")?
     b.see("Reply with the word walnut", "#moving .move-card")?
     move_done(mut b)?
     b.look("move-card")?
     b.click_for("move.not-now", .Gone("Move this thread to another server?"))?
-    move_say(mut b, "Ask once more: call ask_to_move of noe with this prompt: Reply with the word hazel in capital letters only.")?
+    move_say(mut b, "Ask once more: call ask_to_move of ichor with this prompt: Reply with the word hazel in capital letters only.")?
     b.see("the word hazel", "#moving .move-card")?
     move_say(mut b, "And once more with another prompt, which replaces that question: Reply with the word walnut in capital letters only.")?
     b.see("the word walnut", "#moving .move-card")?

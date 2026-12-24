@@ -7,7 +7,7 @@
 ///   and to one thread. It never may more than its person.
 /// - A **rule** says which right an address needs. The first rule that fits counts. No match denies everyone.
 ///
-/// A new feature adds a line to `access_rules` for each kind of address. For another way into Noe, such as a command line
+/// A new feature adds a line to `access_rules` for each kind of address. For another way into Ichor, such as a command line
 /// or a link for a guest: `World.open_session` makes the session, `World.session_with` finds it, and a request with it is
 /// a `Req` like every other one.
 namespace brain
@@ -33,7 +33,7 @@ pub const RIGHTS: [(str, str, str); 18] = [
     ("access.write", "Sign in devices", "Make and revoke links, tokens and devices of the same person"),
     ("people.write", "Manage people", "Invite and remove people, and change their roles"),
     ("audit.read", "See the audit log", "Who changed what"),
-    ("addresses.change", "Change the addresses of Noe", "The addresses that links to sign in are made for"),
+    ("addresses.change", "Change the addresses of Ichor", "The addresses that links to sign in are made for"),
 ]
 
 /// What works for everybody who is signed in, and only changes what belongs to them.
@@ -140,7 +140,7 @@ pub fn World.drop_ranks(mut w: World, email: str) needs { store.Db } {
     for id in gone { w.members.drop(id) }
 }
 
-/// Whether somebody owns the whole Noe: the person in `NOE_OWNER`, or an owner of every workspace.
+/// Whether somebody owns the whole Ichor: the person in `ICHOR_OWNER`, or an owner of every workspace.
 pub fn World.owns_all(w: World, user: str) -> bool {
     if w.is_owner(user) { return true }
     if !w.in_all(user) { return false }
@@ -180,7 +180,7 @@ pub const LAST_WORKSPACE: str = "workspace.last"
 /// is kept, so nobody can read it again.
 pub fn World.open_session(mut w: World, n: NewSession) -> str needs { Change } {
     let at = now()
-    let word = if n.kind.is_empty() || n.kind == "guest" || n.kind == "room" { random_hex(32) } else { "noe_${random_hex(32)}" }
+    let word = if n.kind.is_empty() || n.kind == "guest" || n.kind == "room" { random_hex(32) } else { "ichor_${random_hex(32)}" }
     let until = at + n.days * 86_400_000
     if n.ends > 0 { until = std.num.min(until, n.ends) }
     w.sessions.put(Session {
@@ -279,7 +279,7 @@ pub fn before_session(path: Vec<str>, post: bool) -> bool {
         ".well-known" => !post && among(["oauth-protected-resource", "oauth-authorization-server", "openid-configuration"], what)
         "oauth" => if post { among(["register", "device", "token", "revoke"], what) } else { what == "authorize" }
         "connect" => true
-        "_noe" => !post && among(["livez", "readyz", "who", "version"], what)
+        "_ichor" => !post && among(["livez", "readyz", "who", "version"], what)
         "join" => if post { what == "ask" } else { what.starts_with("jo_") }
         "pair" | "guest" => post && (what == "look" || what == "use")
         "hook" => post
@@ -329,8 +329,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         // What belongs to the person who asks.
         rule("POST /auth/logout", OWN)
         rule("GET /api", OWN)
-        rule("POST /reports/*/send", "threads.write", "Filed a report about Noe")
-        rule("POST /reports/*/decline", "threads.write", "Declined a report about Noe")
+        rule("POST /reports/*/send", "threads.write", "Filed a report about Ichor")
+        rule("POST /reports/*/decline", "threads.write", "Declined a report about Ichor")
         rule("GET /settings/reports", "servers.manage")
         rule("POST /settings/reports/mode", "servers.manage", "Changed when agents file reports")
         rule("POST /mcp", OWN)
@@ -387,7 +387,7 @@ pub fn access_rules() -> Vec<AccessRule> {
 
         // Devices, tokens and people.
         rule("GET /settings/devices", "access.read")
-        rule("POST /settings/devices/address/add|usual|hide|remove", "addresses.change", "Changed the addresses of Noe")
+        rule("POST /settings/devices/address/add|usual|hide|remove", "addresses.change", "Changed the addresses of Ichor")
         rule("POST /settings/devices/*/approve", "access.write", "Let a new device in")
         rule("POST /settings/devices/*/deny", "access.write", "Turned a new device away")
         rule("POST /settings/devices/approval", "people.write", "Changed whether new devices need approval")
@@ -414,8 +414,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/people/invite|role", "people.write")
         rule("POST /settings/people/uninvite/*", "people.write")
         rule("GET /settings/links", "access.read")
-        rule("POST /settings/links/code|add|again|ask|allow", "access.write", "Changed the links to other Noes")
-        rule("POST /settings/links/via|renew|forget|end/*", "access.write", "Changed the links to other Noes")
+        rule("POST /settings/links/code|add|again|ask|allow", "access.write", "Changed the links to other Ichors")
+        rule("POST /settings/links/via|renew|forget|end/*", "access.write", "Changed the links to other Ichors")
         rule("POST /linked/*/*/look|enter", "threads.read")
         rule("POST /link/mcp|door|leave", "threads.read")
         rule("POST /link/arrive/ask|begin|piece|state", "threads.write")
@@ -783,8 +783,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/usage/rule", "settings.write", "Changed what counts in the usage")
         rule("POST /settings/usage/unrule", "settings.write", "Changed what counts in the usage")
         rule("POST /settings/usage/every", "servers.manage", "Changed how often limits are asked")
-        rule("POST /settings/usage/outside", "settings.write", "Chose which histories of programs Noe may count")
-        rule("POST /settings/usage/outside-none", "settings.write", "Chose which histories of programs Noe may count")
+        rule("POST /settings/usage/outside", "settings.write", "Chose which histories of programs Ichor may count")
+        rule("POST /settings/usage/outside-none", "settings.write", "Chose which histories of programs Ichor may count")
         rule("POST /settings/usage/outside-read", "diagnostics.read")
         rule("POST /settings/usage/fetch", "settings.write")
         rule("POST /settings/workspaces/*/archive|restore", "people.write", "Archived or restored a workspace")
@@ -827,7 +827,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /fleet/join/*/reject", "servers.manage", "Rejected a machine that asked to join")
         rule("POST /fleet/join/*/workers|bots", "servers.manage", "Let a machine join")
         rule("POST /fleet/ways/check", "servers.manage")
-        rule("POST /fleet/*/ways/add|find|remove|up|down", "servers.manage", "Changed how a server reaches Noe")
+        rule("POST /fleet/*/ways/add|find|remove|up|down", "servers.manage", "Changed how a server reaches Ichor")
         rule("POST /fleet/*/mend/log", "servers.manage")
         rule("POST /fleet/*/mend/restart", "servers.manage", "Started an agent again")
         rule("POST /fleet/*/mend/remove", "servers.manage", "Removed a server")
@@ -967,7 +967,7 @@ pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sy
     // The token of a link is for the door in `link_door.blood` and nothing else. There its level counts, which the rights of
     // a session cannot say: only threads that the link started, for example.
     let linked = match w.sessions.find(q.session) { .Some(s) => s.kind == "link", .None => false }
-    if linked != (q.at(0) == "link") { return .Some("This is only for another Noe that is linked.") }
+    if linked != (q.at(0) == "link") { return .Some("This is only for another Ichor that is linked.") }
     let rule = w.rule_at(post, q.path)
     if rule.right == DENIED { return .Some("This address has no access rule.") }
     let .Some(s) = w.sessions.rows.get_cloned(q.session) else { return .Some("You are not signed in.") }
@@ -990,7 +990,7 @@ pub fn World.refusal(w: World, q: Req, post: bool) -> Option<str> needs { std.sy
     if !w.session_enters(q.session, q.user, q.workspace) { return .Some("This device cannot enter that workspace.") }
     if !s.only.is_empty() && w.thread_at(q.path) != s.only { return .Some("This link shows one conversation only.") }
     if (q.at(0) == "port" && w.policy.denies("previewTunnel")) || (q.at(0) == "actions" && w.policy.denies("layoutCommands")) || (post && q.at(0) == "fleet" && q.at(1) == "add" && w.policy.denies("linkedEnvironments")) { return .Some("${w.policy.organization} has turned this feature off.") }
-    if post && w.app_only_ops(q.session, q.path) { return .Some("This app may only use the tools of Noe. A person can give it full access.") }
+    if post && w.app_only_ops(q.session, q.path) { return .Some("This app may only use the tools of Ichor. A person can give it full access.") }
     let have = w.rights_in(q.session, q.workspace)
     if post && q.at(0) == "t" && q.at(2) == "tools" {
         let right = if w.connections.has(q.at(3)) { "accounts.manage" } else { "settings.write" }
@@ -1028,7 +1028,7 @@ priv fn topic_right(kind: str) -> str {
         "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "limits" | "cleaned" | "connectionlist" | "skilllist" | "connection" | "skill" => "diagnostics.read"
         "bot-files" | "bot-edit" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
         "providers" | "providerone" | "updates" | "endpoints" => "diagnostics.read"
-        "noes" => "access.read"
+        "ichors" => "access.read"
         "linked" | "overview" | "sidelist" | "details" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" | "bases" => "threads.read"
         "forge-said" => OWN
         "forges" => "diagnostics.read"

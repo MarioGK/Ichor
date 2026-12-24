@@ -7,19 +7,19 @@
 // After a lost connection the next try comes after 250 ms, then after 1 s, and each time twice as long up to 5 minutes. It
 // comes at once when the network or the window is back, when the computer wakes up, and when somebody uses the page.
 //
-//   noe.connection          what is known: lost, tries, next, cause
-//   noe.retry()             tries now
-//   noe.diagnose({host})    opens the explanation, with the way to a server when it is named
-//   `noe-lost` and `noe-back` are events of the window.
+//   ichor.connection          what is known: lost, tries, next, cause
+//   ichor.retry()             tries now
+//   ichor.diagnose({host})    opens the explanation, with the way to a server when it is named
+//   `ichor-lost` and `ichor-back` are events of the window.
 //
 // It is the first script of the page, so it also says so when the others do not start.
 {
   const byId = id => document.getElementById(id)
   const FIRST = 250, SECOND = 1000, MOST = 300_000, QUIET = 40_000, ANSWER = 10_000, STEADY = 5000
-  const noe = window.noe ??= {}
+  const ichor = window.ichor ??= {}
   const lines = new Map()
   const now = { lost: 0, tries: 0, next: 0, status: 0, error: '', id: '', heard: Date.now(), skew: 0, files: '', timer: 0 }
-  noe.connection = now
+  ichor.connection = now
 
   // Datastar listens to this event only once it has started. What comes earlier waits.
   let started = false, early = []
@@ -42,16 +42,16 @@
         clearTimeout(late)
         now.id = id
         if (!answer.ok || !answer.headers.get('Content-Type')?.startsWith('text/event-stream')) {
-          throw Object.assign(Error(`Noe answered with status ${answer.status}`), { status: answer.status })
+          throw Object.assign(Error(`Ichor answered with status ${answer.status}`), { status: answer.status })
         }
         const date = Date.parse(answer.headers.get('Date') ?? '')
         if (date) now.skew = Math.round((Date.now() - date) / 1000)
-        now.files = answer.headers.get('Noe-Files') ?? now.files
+        now.files = answer.headers.get('Ichor-Files') ?? now.files
         this.on = true
         this.since = this.heard = now.heard = Date.now()
         settled()
         await this.read(answer.body.getReader(), stop.signal)
-        throw Error('Noe ended the connection')
+        throw Error('Ichor ended the connection')
       } catch (error) {
         clearTimeout(late)
         // Somebody closed it here, or another try has taken its place.
@@ -89,7 +89,7 @@
         ;(parts[line.slice(0, cut)] ??= []).push(line.slice(cut + 1))
       }
       hand({ type, el: this.el, argsRaw: Object.fromEntries(Object.entries(parts).map(([name, list]) => [name, list.join('\n')])) })
-      dispatchEvent(new CustomEvent('noe-drawn'))
+      dispatchEvent(new CustomEvent('ichor-drawn'))
     }
   }
 
@@ -100,7 +100,7 @@
       if (lines.has(el)) continue
       const line = new Line(el)
       lines.set(el, line)
-      // While Noe is away the next try takes this one along.
+      // While Ichor is away the next try takes this one along.
       if (!now.lost) line.open()
     }
     if (lines.size) {
@@ -115,7 +115,7 @@
     if (lived > STEADY) now.tries = 0
     if (!now.lost) {
       now.lost = Date.now()
-      dispatchEvent(new CustomEvent('noe-lost'))
+      dispatchEvent(new CustomEvent('ichor-lost'))
     }
     if (now.timer) return draw()
     const wait = now.tries ? Math.min(SECOND * 2 ** (now.tries - 1), MOST) : FIRST
@@ -140,10 +140,10 @@
     const was = now.lost
     now.lost = 0
     draw()
-    if (was) dispatchEvent(new CustomEvent('noe-back', { detail: { away: Date.now() - was } }))
+    if (was) dispatchEvent(new CustomEvent('ichor-back', { detail: { away: Date.now() - was } }))
     versions()
   }
-  noe.retry = retry
+  ichor.retry = retry
 
   // Somebody or something says that it may work again.
   const sooner = () => { if (now.lost && now.timer && Date.now() - (now.tried ?? 0) > 1000) retry() }
@@ -155,10 +155,10 @@
   addEventListener('pageshow', e => { if (e.persisted) for (const line of lines.values()) line.open() })
   for (const use of ['pointerdown', 'keydown']) addEventListener(use, () => { if (now.lost && Date.now() - (now.tried ?? 0) > 5000) sooner() }, { capture: true, passive: true })
 
-  // Noe says something every 15 seconds. A stream that is silent for longer is dead, also when nobody told the browser, as
+  // Ichor says something every 15 seconds. A stream that is silent for longer is dead, also when nobody told the browser, as
   // after a night with the lid closed.
   function awake() {
-    for (const line of lines.values()) if (line.on && Date.now() - line.heard > QUIET) line.stop.abort(Error('Noe says nothing any more'))
+    for (const line of lines.values()) if (line.on && Date.now() - line.heard > QUIET) line.stop.abort(Error('Ichor says nothing any more'))
   }
   let beat = Date.now()
   setInterval(() => {
@@ -178,26 +178,26 @@
     return x
   }
   const button = (control, text, run, look = 'btn ghost') => el('button', { type: 'button', class: look, 'data-c': control, run }, text)
-  noe.el = el
-  noe.el.button = button
+  ichor.el = el
+  ichor.el.button = button
 
   const seconds = n => n >= 90 ? `${Math.round(n / 60)} minutes` : n === 1 ? '1 second' : `${n} seconds`
 
   // Why it does not work, in words, and what helps. The first that is true counts.
   function cause() {
     const host = location.host
-    if (!navigator.onLine) return ['offline', 'This device has no network.', 'Turn on Wi-Fi or mobile data. Noe comes back by itself.', 0]
+    if (!navigator.onLine) return ['offline', 'This device has no network.', 'Turn on Wi-Fi or mobile data. Ichor comes back by itself.', 0]
     if (now.status === 401) return ['signed-out', 'You are signed out here.', 'The session has ended or somebody ended it. Sign in again.', 1]
-    if (now.status === 403) return ['refused', 'This device may not see this page any more.', 'Ask the owner of this Noe, or open another page.', 1]
-    if (now.status >= 502 && now.status <= 504) return ['restarting', 'Noe is starting again.', 'The way to it works, and Noe itself does not run yet. After an update that takes less than a minute.', 1]
-    if (now.status) return ['wrong', `Noe answers with an error (${now.status}).`, 'Reload the page. When it stays, copy the details for whoever runs this Noe.', 1]
-    if (/10 seconds/.test(now.error)) return ['timeout', 'Noe does not answer in time.', 'The network is slow, or Noe is very busy. It tries again by itself.', 1]
-    if (now.error) return ['unreachable', 'Noe cannot be reached.', `The address ${host} does not resolve, or nothing answers there. Look whether other pages open, and whether a VPN is needed.`, 1]
+    if (now.status === 403) return ['refused', 'This device may not see this page any more.', 'Ask the owner of this Ichor, or open another page.', 1]
+    if (now.status >= 502 && now.status <= 504) return ['restarting', 'Ichor is starting again.', 'The way to it works, and Ichor itself does not run yet. After an update that takes less than a minute.', 1]
+    if (now.status) return ['wrong', `Ichor answers with an error (${now.status}).`, 'Reload the page. When it stays, copy the details for whoever runs this Ichor.', 1]
+    if (/10 seconds/.test(now.error)) return ['timeout', 'Ichor does not answer in time.', 'The network is slow, or Ichor is very busy. It tries again by itself.', 1]
+    if (now.error) return ['unreachable', 'Ichor cannot be reached.', `The address ${host} does not resolve, or nothing answers there. Look whether other pages open, and whether a VPN is needed.`, 1]
     if (Math.abs(now.skew) > 300) return ['clock', 'The clock of this device is wrong.', `It is ${seconds(Math.abs(now.skew))} ${now.skew > 0 ? 'ahead' : 'behind'}. Times and sign-ins need the right time.`, 0]
-    if (now.files && now.files !== document.body.dataset.files) return ['old-page', 'This page is older than Noe.', 'Reload it. What you wrote stays.', 0]
+    if (now.files && now.files !== document.body.dataset.files) return ['old-page', 'This page is older than Ichor.', 'Reload it. What you wrote stays.', 0]
     return ['', '', '', -1]
   }
-  noe.connection.why = cause
+  ichor.connection.why = cause
 
   // The page of an MCP server has the id `connection`.
   const strip = el('div', { id: 'connection-strip', role: 'status', hidden: '' })
@@ -220,7 +220,7 @@
     // A moment without connection is nothing that anybody has to know.
     if (Date.now() - now.lost < 1500) return
     const [kind, what] = cause(), left = Math.max(0, Math.ceil((now.next - Date.now()) / 1000))
-    const waits = noe.letters?.count() ?? 0
+    const waits = ichor.letters?.count() ?? 0
     const more = kind === 'signed-out' ? '' : now.next ? `Next try in ${seconds(left)}.` : 'Trying…'
     const queue = waits ? ` ${waits === 1 ? '1 message waits' : `${waits} messages wait`} here.` : ''
     if (drawn !== kind) {
@@ -229,7 +229,7 @@
         el('span', { class: 'dot bad', role: 'img', 'aria-label': 'Not connected', title: 'Not connected' }),
         el('span', { class: 'grow' }, el('b', {}, what), ' ', el('span', { class: 'connection-more', 'aria-live': 'off' })),
         kind === 'signed-out' ? button('connection.sign-in', 'Sign in', () => location.assign('/auth/login')) : button('connection.retry', 'Retry now', retry),
-        button('connection.why', 'Details', () => noe.diagnose()),
+        button('connection.why', 'Details', () => ichor.diagnose()),
       )
     }
     const text = more + queue, at = strip.querySelector('.connection-more')
@@ -242,20 +242,20 @@
   document.addEventListener('datastar-fetch', e => {
     if (e.detail.type !== 'retries-failed') return
     const name = (e.detail.el?.innerText || e.detail.el?.title || '').trim().split('\n')[0].slice(0, 60)
-    byId('toasts')?.append(el('div', { class: 'toast bad' }, name ? `Noe did not answer, so “${name}” was not done.` : 'Noe did not answer, so the last click was not done.'))
+    byId('toasts')?.append(el('div', { class: 'toast bad' }, name ? `Ichor did not answer, so “${name}” was not done.` : 'Ichor did not answer, so the last click was not done.'))
   })
 
-  // --- The page is older than Noe ---
+  // --- The page is older than Ichor ---
 
   const kept = key => { try { return localStorage.getItem(key) } catch { return null } }
   function versions() {
     const mine = document.body.dataset.files, pair = `${mine}>${now.files}`
-    if (!now.files || !mine || now.files === mine || kept('noe-version-seen') === pair) return
+    if (!now.files || !mine || now.files === mine || kept('ichor-version-seen') === pair) return
     if (byId('version-note')) return
     const note = el('div', { id: 'version-note', class: 'cnote', role: 'status' },
-      el('span', { class: 'grow' }, 'Noe was updated. This page is the older side, so reload it. What you wrote stays.'),
+      el('span', { class: 'grow' }, 'Ichor was updated. This page is the older side, so reload it. What you wrote stays.'),
       button('version.reload', 'Reload', () => location.reload()),
-      button('version.dismiss', '×', () => { try { localStorage.setItem('noe-version-seen', pair) } catch {} note.remove() }, 'btn ghost icon'))
+      button('version.dismiss', '×', () => { try { localStorage.setItem('ichor-version-seen', pair) } catch {} note.remove() }, 'btn ghost icon'))
     note.lastChild.title = note.lastChild.ariaLabel = 'Not now'
     ;(byId('composer-notes') ?? byId('main'))?.prepend(note)
   }
@@ -264,7 +264,7 @@
     const from = e.target?.src ?? e.target?.href
     if (!from || !from.includes('/web/') || !['SCRIPT', 'LINK'].includes(e.target.tagName)) return
     let again = false
-    try { again = sessionStorage.getItem('noe-again') !== from; sessionStorage.setItem('noe-again', from) } catch {}
+    try { again = sessionStorage.getItem('ichor-again') !== from; sessionStorage.setItem('ichor-again', from) } catch {}
     if (again && navigator.onLine) location.reload()
     else broken(`${from.split('?')[0]} did not load`)
   }, true)
@@ -279,23 +279,23 @@
     const first = kind && at === 0
     list.push({ name: 'This device', tone: first ? 'bad' : 'good', words: first ? what : 'It has a network and its clock is right.', help: first ? help : '' })
     const second = kind && at === 1
-    list.push({ name: `Noe at ${location.host}`, tone: second ? 'bad' : first && now.lost ? 'idle' : 'good', words: second ? what : first && now.lost ? 'Nobody knows before the step above works.' : `It answers. Last heard ${ago(now.heard)}.`, help: second ? help : '' })
+    list.push({ name: `Ichor at ${location.host}`, tone: second ? 'bad' : first && now.lost ? 'idle' : 'good', words: second ? what : first && now.lost ? 'Nobody knows before the step above works.' : `It answers. Last heard ${ago(now.heard)}.`, help: second ? help : '' })
     for (const s of now.lost ? [] : answer?.steps ?? []) list.push(s)
-    if (now.lost && (answer?.steps?.length || asked.host)) list.push({ name: answer?.steps?.[0]?.name ?? 'The server', tone: 'idle', words: 'Nobody knows before Noe answers.', help: '' })
+    if (now.lost && (answer?.steps?.length || asked.host)) list.push({ name: answer?.steps?.[0]?.name ?? 'The server', tone: 'idle', words: 'Nobody knows before Ichor answers.', help: '' })
     return list
   }
   const ago = at => { const s = Math.round((Date.now() - at) / 1000); return s < 2 ? 'just now' : `${seconds(s)} ago` }
   function report() {
     const [kind, what] = cause(), list = steps(), bad = list.find(s => s.tone === 'bad')
     return [
-      `Noe connection, ${new Date().toISOString()}`,
+      `Ichor connection, ${new Date().toISOString()}`,
       `Cause: ${bad ? `${bad.name}: ${bad.words}` : 'none, everything answers'}${kind ? ` (${kind})` : ''}`,
       `HTTP status: ${now.status || 'none'}`,
       `Attempts: ${now.tries}`,
       `Next try: ${now.next ? new Date(now.next).toISOString() : 'none'}`,
       `Route: ${location.origin}${answer?.route ? ` → ${answer.route}` : ''}`,
       `Version of this page: ${document.body.dataset.files ?? 'unknown'}`,
-      `Version of Noe: ${answer?.version ?? 'unknown'}${now.files ? ` (files ${now.files})` : ''}`,
+      `Version of Ichor: ${answer?.version ?? 'unknown'}${now.files ? ` (files ${now.files})` : ''}`,
       ...(answer?.server ? [`Version of the server: ${answer.server}`] : []),
       `Error: ${now.error || what || 'none'}`,
       `Trace: ${now.id || 'none'}`,
@@ -325,7 +325,7 @@
     }
     refresh()
   }
-  noe.diagnose = (about = {}) => {
+  ichor.diagnose = (about = {}) => {
     asked = about
     if (!box()) {
       const close = button('connection.close', '×', () => box().hidePopover(), 'btn ghost icon')
@@ -347,7 +347,7 @@
     refresh()
     ask()
   }
-  noe.connection.report = report
+  ichor.connection.report = report
 
   // --- The page does not start, or a part of it breaks ---
 
@@ -356,14 +356,14 @@
     const said = [text, location.origin + location.pathname, navigator.userAgent, `page ${document.body?.dataset.files ?? 'unknown'}`, navigator.onLine ? 'online' : 'offline'].join('\n')
     const main = byId('main') ?? document.body
     const card = el('div', { id: 'broken', class: 'broken', role: 'alert' },
-      el('h1', {}, again ? 'Something went wrong' : 'Noe did not start'),
+      el('h1', {}, again ? 'Something went wrong' : 'Ichor did not start'),
       el('p', { class: 'muted' }, navigator.onLine ? 'What you wrote is kept in this browser.' : 'This device has no network. What you wrote is kept in this browser.'),
       el('pre', { class: 'broken-text' }, text),
       el('p', { class: 'small muted' }, 'The details can have names of files in them. Look before you send them to somebody.'),
-      el('p', { class: 'small muted' }, 'Version: ', el('a', { class: 'btn ghost', 'data-c': 'broken.version', href: '/_noe/version', target: '_blank', rel: 'noreferrer' }, '/_noe/version')),
+      el('p', { class: 'small muted' }, 'Version: ', el('a', { class: 'btn ghost', 'data-c': 'broken.version', href: '/_ichor/version', target: '_blank', rel: 'noreferrer' }, '/_ichor/version')),
       el('div', { class: 'line' },
         again ? button('broken.again', 'Try again', () => { card.remove(); again() }, 'btn main') : null,
-        button('broken.reload', again ? 'Reload Noe' : 'Reload', () => location.reload(), again ? 'btn' : 'btn main'),
+        button('broken.reload', again ? 'Reload Ichor' : 'Reload', () => location.reload(), again ? 'btn' : 'btn main'),
         button('broken.copy', 'Copy the error', async e => {
           const at = e.currentTarget
           try { await navigator.clipboard.writeText(said); at.textContent = 'Copied' } catch { at.textContent = 'The browser does not allow to copy' }
@@ -371,14 +371,14 @@
     if (again) main.replaceChildren(card)
     else main.prepend(card)
   }
-  noe.broken = broken
+  ichor.broken = broken
   // Before Datastar runs nothing on the page works, so an error until then is an error of the start.
   const fails = e => { if (!started && !e.target?.tagName) broken(`${e.error?.stack ?? e.reason?.stack ?? e.message ?? e.reason}`) }
   addEventListener('error', fails)
   addEventListener('unhandledrejection', fails)
 
   // Parts loaded after navigation, such as the terminal drawer, can own a stream too.
-  noe.connection.refresh = look
-  addEventListener('noe-page', look)
+  ichor.connection.refresh = look
+  addEventListener('ichor-page', look)
   look()
 }

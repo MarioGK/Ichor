@@ -75,7 +75,7 @@ pub fn World.schedule_busy(w: World, r: Routine) -> bool {
 
 pub fn World.schedule_message(mut w: World, r: Routine, thread: str, text: str, move run: Run) -> Run needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return run }
-    let q = Waiting { id: new_id("wa"), author: .Noe, from: r.id.clone(), text: text.clone(), model: r.model.clone(), effort: r.options.effort.clone(), fresh_memory: r.options.fresh, tool_session: if run.why == "hand" { w.tool_session.clone() } else { "" } }
+    let q = Waiting { id: new_id("wa"), author: .Ichor, from: r.id.clone(), text: text.clone(), model: r.model.clone(), effort: r.options.effort.clone(), fresh_memory: r.options.fresh, tool_session: if run.why == "hand" { w.tool_session.clone() } else { "" } }
     if t.turn.is_empty() && w.taken_by(thread).is_empty() {
         w.start_waiting(thread, q)
         if w.threads.find(thread) is .Some(started) {

@@ -1,6 +1,6 @@
 /// The commands for everything around threads: missions, routines, events, the vault, skills, MCP servers, bots,
 /// workspaces, people, servers, machines and usage. Lists are operations, and changes use the addresses of the pages.
-namespace noe
+namespace ichor
 
 @derive(cli.Command)
 pub enum MissionCommand {
@@ -82,7 +82,7 @@ pub enum SkillCommand {
 
 @derive(cli.Command)
 pub enum McpCommand {
-    @cli.Command(help: "Print the address of the MCP server of this Noe")
+    @cli.Command(help: "Print the address of the MCP server of this Ichor")
     Url { json: bool },
     @cli.Command(help: "List the MCP servers that agents can use")
     List { @cli.Command(help: "Id or name of the workspace") workspace: Option<str>, json: bool },
@@ -144,7 +144,7 @@ pub enum UsageCommand {
     Cost { @cli.Command(help: "First day in UTC, such as 2026-12-01. Without it today") since: Option<str>, @cli.Command(help: "Last day, included") until: Option<str>, @cli.Command(help: "Id or name of the workspace") workspace: Option<str> },
 }
 
-/// Makes a change through the address of a page. Returns what Noe said about it.
+/// Makes a change through the address of a page. Returns what Ichor said about it.
 pub fn act(l: Login, path: str, a: Args) -> str needs { std.sys.Process } fails { Trouble } { run(l, "do$path", a.json())? }
 
 priv fn done(body: str, json: bool, text: str) -> u8 needs { std.sys.Stdio } fails { Trouble } {
@@ -254,7 +254,7 @@ pub fn secret(c: SecretCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
             a.text("value", value)
             a.maybe("hint", about)
             a.maybe("bot", bot)
-            done(act(l, "/settings/secrets/save", a)?, json, if name.starts_with("NOE_STT_PROXY_") { "Set for the speech service only." } else { "Set. Agents get it from their next turn on." })?
+            done(act(l, "/settings/secrets/save", a)?, json, if name.starts_with("ICHOR_STT_PROXY_") { "Set for the speech service only." } else { "Set. Agents get it from their next turn on." })?
         }
         .Grants { name, json } => {
             let s = find(l, "list_secrets", name, "secret")?
@@ -301,7 +301,7 @@ pub fn skill(c: SkillCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
     }
 }
 
-/// Noe itself speaks with the servers and hands their tools to the models, so every program can use every kind.
+/// Ichor itself speaks with the servers and hands their tools to the models, so every program can use every kind.
 priv const PROGRAMS: [str; 4] = ["claude", "codex", "antigravity", "opencode"]
 
 pub fn mcp(c: McpCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
@@ -314,7 +314,7 @@ pub fn mcp(c: McpCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
             a.text("kind", "address")
             a.text("name", name)
             a.text("url", address)
-            done(act(l, "/settings/tools/add", a)?, json, "Added. `noe mcp list` shows whether it answers.")?
+            done(act(l, "/settings/tools/add", a)?, json, "Added. `ichor mcp list` shows whether it answers.")?
         }
         .Remove { name, json } => done(act(l, "/settings/tools/${text_of(find(l, "list_connections", name, "MCP server")?, "id")}/remove", Args {})?, json, "Removed.")?
         .Matrix { json } => {
@@ -333,7 +333,7 @@ pub fn mcp(c: McpCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
 priv fn mcp_url(l: Login, json: bool) -> u8 needs { std.sys.Host } fails { Trouble } {
     let a = send(l, "GET", "/.well-known/oauth-protected-resource", "")?
     let url = text_of(std.json.Value.parse(a.body) ?? .Null, "resource")
-    if url.is_empty() { fail trouble("This Noe offers no MCP server.") }
+    if url.is_empty() { fail trouble("This Ichor offers no MCP server.") }
     let public = url.starts_with("https://")
     if json { say("{\"url\":${std.json.encode(url)},\"public\":$public}")? } else { say(url)? }
 }
@@ -354,7 +354,7 @@ pub fn bot(c: BotCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
             a.text("text", "${old.trim_end()}\n- ${rule.trim().replace("\n", " ")}\n")
             // The server refuses it when somebody changed the file in the meantime.
             a.text("was", hash(old))
-            done(act(l, "/b/$id/save/noe/SOUL.md", a)?, json, "Added. The God follows it from its next turn on.")?
+            done(act(l, "/b/$id/save/ichor/SOUL.md", a)?, json, "Added. The God follows it from its next turn on.")?
         }
     }
 }

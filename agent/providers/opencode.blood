@@ -10,7 +10,7 @@ fn open_config(job: Job) -> str needs { std.sys.Fs, std.sys.Process } {
     let path = file.stdout.trim()
     let server = ""
     if job.tools.len() > 0 {
-        server = "\"noe\":{\"type\":\"local\",\"command\":${std.json.encode(job.tools)},\"enabled\":true}"
+        server = "\"ichor\":{\"type\":\"local\",\"command\":${std.json.encode(job.tools)},\"enabled\":true}"
     }
     let skills = if job.skills.is_empty() { "" } else { ",\"skills\":{\"paths\":[${std.json.encode("${job.skills}/${skill_place(.OpenCode)}")}]}" }
     // A tool of an MCP server can take minutes.

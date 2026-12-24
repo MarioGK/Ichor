@@ -25,7 +25,7 @@ pub fn World.tool_worker(w: World, t: Thread, provider: wire.Provider, server: s
     for x in w.move_targets(Thread { provider: provider.clone(), ..t.clone() }) {
         if server != x.0.id && std.text.lower(server) != std.text.lower(x.0.name) { continue }
         if !x.1.is_empty() { return .Err(x.1.clone()) }
-        if !x.0.machine.is_empty() { return .Err("A machine on demand is assigned by Noe.") }
+        if !x.0.machine.is_empty() { return .Err("A machine on demand is assigned by Ichor.") }
         return .Ok(x.0.id.clone())
     }
     .Err("Choose another worker from list_servers.")

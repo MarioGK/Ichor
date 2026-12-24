@@ -82,7 +82,7 @@ priv fn recall_budget(mut b: Browser, mut w: World, model: str) needs { Drive } 
     if to <= from || to - from > 6600 { fail Fault.Wrong("the record has ${to - from} bytes, and 1500 tokens are 6000") }
     if !got.contains("1 is left out: 2.") { fail Fault.Wrong("the record does not name the entry that is missing") }
     for row in ["t3.threads.context.budget", "t3.threads.context.selection"] { b.proves(row) }
-    move_say(mut b, "Which hidden tree did the left out entry number 2 name? Read it with the tool read_conversation of noe, from 2 with a count of 1. Answer with that one word.")?
+    move_say(mut b, "Which hidden tree did the left out entry number 2 name? Read it with the tool read_conversation of ichor, from 2 with a count of 1. Answer with that one word.")?
     if !std.text.lower(b.read(MOVE_ANSWER)?).contains("chestnut") { fail Fault.Wrong("the model did not read what was left out: ${b.read(MOVE_ANSWER)?}") }
     b.proves("t3.threads.context.omitted")
 }

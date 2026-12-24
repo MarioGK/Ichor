@@ -299,7 +299,7 @@ pub fn World.git_answered(mut w: World, part: str, answer: Answer) needs { Chang
             let _ = w.seen.remove(part)
             if !w.pref(.Project(t.project.clone()), "publish.remote").is_empty() { return }
             let name = w.branch_name(t.workspace, t.project, answer.text)
-            if !name.is_empty() && name != t.branch && t.branch == "noe/$id" { w.ask_git(t, .Rename { from: t.branch.clone(), to: name }, "branch-rename:$id") }
+            if !name.is_empty() && name != t.branch && t.branch == "ichor/$id" { w.ask_git(t, .Rename { from: t.branch.clone(), to: name }, "branch-rename:$id") }
         }
         _ => {
             // The name is taken or the branch was pushed: the first name stays.
@@ -309,18 +309,18 @@ pub fn World.git_answered(mut w: World, part: str, answer: Answer) needs { Chang
     }
 }
 
-/// The folder is on this branch from now on, because Noe or the person wanted it.
+/// The folder is on this branch from now on, because Ichor or the person wanted it.
 pub fn World.take_branch(mut w: World, t: Thread, name: str) needs { Change } {
     if name.is_empty() || w.own_branch(t) == name { return }
     let _ = w.threads.edit(t.id, { mut x => x.branch = name.clone() })
-    w.set_pref(.Thread(t.id.clone()), "git.branch", if name == "noe/${t.id}" { "" } else { name })
+    w.set_pref(.Thread(t.id.clone()), "git.branch", if name == "ichor/${t.id}" { "" } else { name })
     let _ = w.seen.remove("moved:${t.id}")
     w.branch_settled(t.id, name)
     w.touch("head:${t.id}")
     w.touch("git:${t.id}")
 }
 
-/// The branch changed without Noe, for example in a terminal or by the model.
+/// The branch changed without Ichor, for example in a terminal or by the model.
 priv fn World.note_moved(mut w: World, t: Thread) needs { Change } {
     let .Some(s) = w.git_seen(t.id) else { return }
     if !s.there { return }
@@ -331,7 +331,7 @@ priv fn World.note_moved(mut w: World, t: Thread) needs { Change } {
 /// After the first worktree is there, the branch gets a name that says what the work is.
 pub fn World.name_branch(mut w: World, id: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(id) else { return }
-    if t.branch != "noe/$id" || !w.has_git(t) || !t.task.is_empty() || w.seen.contains("git-name:$id") { return }
+    if t.branch != "ichor/$id" || !w.has_git(t) || !t.task.is_empty() || w.seen.contains("git-name:$id") { return }
     // Automatic publication verifies the thread-specific branch before each push and rebase.
     if !w.pref(.Project(t.project.clone()), "publish.remote").is_empty() { return }
     if !w.text_choice(t.workspace, t.project, "branch", "").is_empty() { return }
@@ -385,7 +385,7 @@ pub fn World.git_panel(w: World, mut h: http.HtmlBuf, t: Thread, commits: bool) 
 }
 
 /// Names of branches and folders can hold signs that Datastar reads, so they are written in another way.
-pub fn git_copy(text: str, done: str) -> kit.Act { .Here("navigator.clipboard.writeText(${std.json.encode(text).replace("$$", "\\u0024").replace("@", "\\u0040")}).then(() => noe.say('$done'))") }
+pub fn git_copy(text: str, done: str) -> kit.Act { .Here("navigator.clipboard.writeText(${std.json.encode(text).replace("$$", "\\u0024").replace("@", "\\u0040")}).then(() => ichor.say('$done'))") }
 
 /// What the folder is on, as far as it was said: a branch, a commit without one, or that the folder is gone.
 pub fn World.shown_branch(w: World, t: Thread) -> str {

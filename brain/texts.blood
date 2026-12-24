@@ -268,9 +268,9 @@ priv fn branch_words(text: str, wide: bool) -> str {
     name
 }
 
-/// What stands in front of the names of branches, with its slash: `noe/` unless somebody chose another one or none.
+/// What stands in front of the names of branches, with its slash: `ichor/` unless somebody chose another one or none.
 pub fn World.branch_prefix(w: World, workspace: str, project: str) -> str {
-    let chosen = w.text_choice(workspace, project, "prefix", "noe")
+    let chosen = w.text_choice(workspace, project, "prefix", "ichor")
     if chosen == "-" { return "" }
     let words = branch_words(chosen, true)
     if words.is_empty() { "" } else { "$words/" }

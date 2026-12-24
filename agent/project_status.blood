@@ -29,7 +29,7 @@ pub fn repository_status(setup: Setup, f: Folder, revision: str, wait: bool, git
 
 priv fn project_github(repo: str, path: str) -> std.json.Value needs { http.Client } fails { Refused } {
     let response = try {
-        let request = http.ClientRequest.get("https://api.github.com/repos/$repo/$path").with_header("Accept", "application/vnd.github+json")?.with_header("User-Agent", "Noe")?.with_max_response_bytes(2_000_000).with_timeout(http.ClientTimeout { total_ms: 15_000 })
+        let request = http.ClientRequest.get("https://api.github.com/repos/$repo/$path").with_header("Accept", "application/vnd.github+json")?.with_header("User-Agent", "Ichor")?.with_max_response_bytes(2_000_000).with_timeout(http.ClientTimeout { total_ms: 15_000 })
         let r = http.Client.execute(request)?
         (r.status, r.text()?)
     } catch { _ => fail Refused { text: "CI unavailable: GitHub could not be reached." } }

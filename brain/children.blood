@@ -1,8 +1,8 @@
 /// Threads that work for another thread. There are two kinds:
 ///
-/// - A child that Noe runs. Any thread can start one: it gets only its task, has a page and a composer of its own, and its
+/// - A child that Ichor runs. Any thread can start one: it gets only its task, has a page and a composer of its own, and its
 ///   result goes back to its parent as a message.
-/// - A helper that the program of a provider runs by itself. Noe shows what it does, and nobody can write to it.
+/// - A helper that the program of a provider runs by itself. Ichor shows what it does, and nobody can write to it.
 ///
 /// Both are ordinary threads with an entry here, and are left out of the lists. Agents of bots are no children: they are
 /// lasting and belong to their bot. `World.team` has all three, for whatever shows or stops what a thread started.
@@ -171,7 +171,7 @@ pub fn World.tell_about(mut w: World, thread: str, about: str) -> str needs { Ch
     let running = match w.threads.find(thread) { .Some(t) => t.turn.clone(), .None => "" }
     let title = match w.threads.find(about) { .Some(t) => t.title.clone(), .None => "" }
     w.add_item(Item {
-        id: id.clone(), thread: thread.clone(), turn: if running.is_empty() { "note-${new_id("no")}" } else { running }, n: w.next_n(thread), author: .Noe,
+        id: id.clone(), thread: thread.clone(), turn: if running.is_empty() { "note-${new_id("no")}" } else { running }, n: w.next_n(thread), author: .Ichor,
         kind: .Notice, text: title, about: about.clone(), at: now(),
     })
     if w.threads.find(thread) is .Some(t) { if t.turn.is_empty() { w.touch("turns:$thread") } }
@@ -225,7 +225,7 @@ pub fn World.child_after_turn(mut w: World, thread: str, turn: str) needs { Chan
     }
     let session = match w.turns.find(c.turn) { .Some(parent) => parent.tool_session.clone(), .None => "" }
     let previous = std.mem.replace(mut w.tool_session, session)
-    w.say(c.parent, .Noe, c.id, std.text.join(text, "\n\n"), [])
+    w.say(c.parent, .Ichor, c.id, std.text.join(text, "\n\n"), [])
     w.tool_session = previous
 }
 
@@ -269,7 +269,7 @@ pub fn World.child_was_read(mut w: World, child: str) needs { Change } {
     if !w.is_at_work(child) { let _ = w.children.edit(child, { mut x => x.told = last.clone() }) }
     let _ = w.threads.edit(c.parent, { mut x =>
         let left: Vec<Waiting> = []
-        for q in x.queue { if q.author != .Noe || q.from != child { left.push(q.clone()) } }
+        for q in x.queue { if q.author != .Ichor || q.from != child { left.push(q.clone()) } }
         x.queue = move left
     })
     w.touch("queue:${c.parent}")
@@ -344,7 +344,7 @@ pub fn World.on_helper(mut w: World, turn: Turn, h: wire.Subagent) needs { Chang
         let item = new_id("it")
         // Below a helper there is no turn of the thread itself.
         let place = if parent == p.id { turn.id.clone() } else { match w.children.find(parent) { .Some(c) => c.run.clone(), .None => turn.id.clone() } }
-        w.add_item(Item { id: item.clone(), thread: parent.clone(), turn: place, n: w.next_n(parent), author: .Noe, kind: .Notice, text: h.title.clone(), about: id.clone(), at })
+        w.add_item(Item { id: item.clone(), thread: parent.clone(), turn: place, n: w.next_n(parent), author: .Ichor, kind: .Notice, text: h.title.clone(), about: id.clone(), at })
         let _ = w.children.edit(id, { mut x => x.item = item.clone() })
     }
     let run = match w.children.find(id) { .Some(c) => c.run.clone(), .None => "" }
@@ -395,7 +395,7 @@ priv fn World.end_helpers(mut w: World, thread: str, turn: str) needs { Change }
     for id in open { w.end_helper(id, .Stopped, "") }
 }
 
-/// Where an item of a helper belongs: its thread and its turn. Nothing when Noe has not heard of the helper.
+/// Where an item of a helper belongs: its thread and its turn. Nothing when Ichor has not heard of the helper.
 pub fn World.helper_place(w: World, thread: str, call: str) -> Option<(str, str)> {
     let id = helper_thread(thread, call)
     let c = w.children.find(id)?

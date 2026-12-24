@@ -4,7 +4,7 @@ namespace brain
 
 /// These come first, in this order. The styles of other features follow by name, so a new `web/<feature>.css` needs no
 /// line anywhere.
-priv const FIRST_STYLES: [str; 7] = ["noe.css", "content.css", "work.css", "thread.css", "bots.css", "missions.css", "care.css"]
+priv const FIRST_STYLES: [str; 7] = ["ichor.css", "content.css", "work.css", "thread.css", "bots.css", "missions.css", "care.css"]
 
 /// Reads the styles and finds the version of all files. Runs once, when the brain starts.
 pub fn Config.read_files(mut c: Config) needs { std.sys.Fs } fails { std.sys.IoError } {

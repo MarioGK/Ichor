@@ -1,4 +1,4 @@
-/// The first page, the showcase, saved views, the search in Settings, and the shortcuts of the old Noe. No model runs here.
+/// The first page, the showcase, saved views, the search in Settings, and the shortcuts of the old Ichor. No model runs here.
 namespace journey
 
 pub fn places_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {

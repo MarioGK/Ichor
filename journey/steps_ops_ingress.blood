@@ -17,7 +17,7 @@ pub fn ops_ingress_steps(mut b: Browser, w: World, port: u16) needs { Drive } fa
         import $routes
         $origin {
             bind 127.0.0.1
-            import noe-ingress ${w.origin.split("://")[1]}
+            import ichor-ingress ${w.origin.split("://")[1]}
         }
         """
     std.sys.write_text("$dir/Caddyfile", config) catch { _ => fail Fault.Wrong("Cannot set up the public listener") }
@@ -29,7 +29,7 @@ pub fn ops_ingress_steps(mut b: Browser, w: World, port: u16) needs { Drive } fa
     b.fill("hook.name", "Public listener")?
     let secret = brain.random_hex(20)
     b.fill("hook.value", secret)?
-    b.click_for("hook.save", .Text("Noe does not show the secret again."))?
+    b.click_for("hook.save", .Text("Ichor does not show the secret again."))?
     let url = b.read("document.querySelector('#new-hook .address').textContent")?
     if !url.starts_with("$origin/hook/hk_") { fail Fault.Wrong("The webhook did not use the public address") }
     let hook = Sender { url, secret }
@@ -46,7 +46,7 @@ pub fn ops_ingress_steps(mut b: Browser, w: World, port: u16) needs { Drive } fa
     b.wait_for("no application or scripts on the public listener", "!document.querySelector('script,#side,#composer')")?
     provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
         provide { http.ClientFetch(LOCAL) } {
-            for path in ["/", "/settings", "/api/doctor", "/t/$SHELL_THREAD", "/_noe/version"] {
+            for path in ["/", "/settings", "/api/doctor", "/t/$SHELL_THREAD", "/_ichor/version"] {
                 let result = http.Client.execute(http.ClientRequest.new(.Get, "$origin$path")) catch { _ => fail Fault.Wrong("No response from the public listener") }
                 if result.status.to_u64() != 404 { fail Fault.Wrong("Public listener served a private route") }
             }

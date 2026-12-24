@@ -42,7 +42,7 @@ pub fn World.move_mission(mut w: World, m: Mission, bot: str, by: str) -> Result
             x.queue = []
             x.settled = true
         })
-        w.add_item(Item { id: new_id("it"), thread: lead.id.clone(), turn: "moved-${now()}", n: w.next_n(lead.id), author: .Noe, kind: .Notice, text: "${b.name} leads this quest now, in [another conversation](/t/$thread).", at: now() })
+        w.add_item(Item { id: new_id("it"), thread: lead.id.clone(), turn: "moved-${now()}", n: w.next_n(lead.id), author: .Ichor, kind: .Notice, text: "${b.name} leads this quest now, in [another conversation](/t/$thread).", at: now() })
         w.touch("turns:${lead.id}")
         w.touch("queue:${lead.id}")
         w.touch("head:${lead.id}")
@@ -57,7 +57,7 @@ pub fn World.move_mission(mut w: World, m: Mission, bot: str, by: str) -> Result
         if !moved.is_empty() { text.push("These tasks had an agent of $old and have a worker without a name now: ${std.text.join(moved, ", ")}. ") }
         text.push("Change the plan only if something is wrong. Otherwise say in one sentence that you have it, and end your turn.")
     }
-    w.say(thread, .Noe, "", text, [])
+    w.say(thread, .Ichor, "", text, [])
     .Ok(thread)
 }
 

@@ -6,7 +6,7 @@
   // Only words that can be a key are worth a question to the brain.
   const LIKELY = /-----BEGIN |[A-Za-z0-9_-]{16,}/
   let keys = [], number = 0
-  const post = (url, fields) => fetch(url, { method: 'POST', body: new URLSearchParams(fields) }).then(r => r.ok ? r.json() : { error: 'Noe did not take this.' }, () => ({ error: 'Noe does not answer.' }))
+  const post = (url, fields) => fetch(url, { method: 'POST', body: new URLSearchParams(fields) }).then(r => r.ok ? r.json() : { error: 'Ichor did not take this.' }, () => ({ error: 'Ichor does not answer.' }))
 
   function insert(text) {
     const area = field()
@@ -30,8 +30,8 @@
     const plain = performance.now() < plainUntil
     plainUntil = 0
     const text = e.clipboardData?.getData('text/plain') ?? ''
-    // Copied from a message of Noe, or the address of a thread. The composer knows these.
-    if (e.clipboardData.types?.includes('application/x-noe') || (text.startsWith(location.origin + '/t/th_') && !/\s/.test(text.trim()))) return
+    // Copied from a message of Ichor, or the address of a thread. The composer knows these.
+    if (e.clipboardData.types?.includes('application/x-ichor') || (text.startsWith(location.origin + '/t/th_') && !/\s/.test(text.trim()))) return
     if (!LIKELY.test(text) || text.length > 100000 || e.clipboardData.files.length) return
     if (plain) { e.preventDefault(); e.stopImmediatePropagation(); insert(text); return }
     const lines = text.split(/(\r?\n)/), publicLines = new Set()
@@ -150,18 +150,18 @@
     form().querySelector('[data-c="pasted.name"]')?.focus()
   }, true)
   document.addEventListener('sent', () => { form()?.elements['as-is']?.remove() }, true)
-  addEventListener('noe-page', () => { keys = [] })
+  addEventListener('ichor-page', () => { keys = [] })
 
   // --- /secret ---
 
-  noe.slash.secret = () => {
+  ichor.slash.secret = () => {
     const box = document.getElementById('add-key')
     box.querySelector('form').reset()
     box.querySelector('.wrong').textContent = ''
     box.showPopover()
     box.querySelector('input').focus()
   }
-  noe.addKey = async button => {
+  ichor.addKey = async button => {
     const box = button.closest('form'), name = box.elements.name.value.trim(), value = box.elements.value.value
     const said = await post('/keys/save', { name, value, thread: form()?.dataset.thread ?? '', bot: form()?.elements.bot?.value ?? '' })
     if (said.error) { box.querySelector('.wrong').textContent = said.error; return }

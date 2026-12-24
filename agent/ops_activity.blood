@@ -88,7 +88,7 @@ pub fn hold_awake(crew: Crew) needs { std.sys.Process, std.sys.Clock, std.sys.Fs
         // On a Mac `caffeinate` ends with the agent, because the pipe of `cat` closes.
         let mac = std.os.target() is .MacOs
         let cmd = std.sys.command(if mac { "caffeinate" } else { "systemd-inhibit" })
-        cmd.args = if mac { ["-i", "cat"] } else { ["--no-ask-password", "--what=idle", "--mode=block", "--who=Noe $pid", "--why=Turn in progress", "cat"] }
+        cmd.args = if mac { ["-i", "cat"] } else { ["--no-ask-password", "--what=idle", "--mode=block", "--who=Ichor $pid", "--why=Turn in progress", "cat"] }
         let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => {
             crew.programs.with { mut p => p.background.sleep = "Unavailable" }
             retry = wall_ms() + 60_000

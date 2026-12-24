@@ -1,5 +1,5 @@
-/// `noe thread` and `noe project`.
-namespace noe
+/// `ichor thread` and `ichor project`.
+namespace ichor
 
 @derive(cli.Command)
 pub enum ThreadCommand {
@@ -32,7 +32,7 @@ pub enum ThreadCommand {
     },
     @cli.Command(help: "Show the state and the last messages of a thread")
     Show {
-        @cli.Command(positional: true, help: "Id of the thread. Without it the one of this shell, from NOE_THREAD") thread: Option<str>,
+        @cli.Command(positional: true, help: "Id of the thread. Without it the one of this shell, from ICHOR_THREAD") thread: Option<str>,
         @cli.Command(help: "How many messages", default: "10") messages: u64,
         json: bool,
     },
@@ -164,7 +164,7 @@ pub fn thread(c: ThreadCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
             say(if part_of(v, "answered").as_bool() ?? false { "Answered." } else if part_of(v, "queued").as_bool() ?? false { "Queued. The thread works right now." } else { "Sent." })?
         }
         .Show { thread, messages, json } => {
-            let id = thread ?? (std.sys.Env.var_non_empty("NOE_THREAD") ?? "")
+            let id = thread ?? (std.sys.Env.var_non_empty("ICHOR_THREAD") ?? "")
             if id.is_empty() { fail trouble("Name a thread.") }
             a.text("thread", id)
             a.number("messages", messages)

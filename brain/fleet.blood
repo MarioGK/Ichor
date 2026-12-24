@@ -129,12 +129,12 @@ pub fn World.fleet_act(mut w: World, q: Req) -> Reply needs { Change } {
     if !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change servers.") }
     if q.at(1) == "add" {
         let form = try { NewHost.read(q.sent)? } catch { kit.Wrong { message, .. } => return .Wrong { form: "host", message } }
-        let token = "noe_${random_hex(24)}"
+        let token = "ichor_${random_hex(24)}"
         w.hosts.put(Host { id: new_id("ho"), name: form.name.clone(), role: if form.role == "bots" { .Bots } else { .Workers }, token: sha256(token) })
         w.touch("fleet")
         let h = http.HtmlBuf.new()
         kit.open(mut h, "div", [("id", "new-token"), ("class", "stack")])
-        kit.elem(mut h, "p", [], "Copy this token now. Noe does not show it again.")
+        kit.elem(mut h, "p", [], "Copy this token now. Ichor does not show it again.")
         kit.elem(mut h, "pre", [("class", "token")], token)
         kit.elem(mut h, "p", [], "Copy this private line to the Linux machine once. It installs the agent, starts it in the background and connects it:")
         host_command_row(mut h, "The whole command", w.install_command("--token $token"))
@@ -291,7 +291,7 @@ pub fn World.know_servers(mut w: World, list: str) needs { Change } {
     }
 }
 
-/// The command that installs an agent. Only this Noe is named in it, so it works for every Noe.
+/// The command that installs an agent. Only this Ichor is named in it, so it works for every Ichor.
 pub fn World.install_command(w: World, with: str) -> str {
     "curl -fsSL ${w.origin}/web/agent.sh | bash -s -- --brain ${w.origin} $with"
 }

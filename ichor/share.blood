@@ -1,4 +1,4 @@
-namespace noe
+namespace ichor
 
 @derive(cli.Command)
 pub enum ShareCommand {
@@ -33,7 +33,7 @@ pub fn share(c: ShareCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
             show(run(l, "list_shares", a.json())?, json, ["id", "status", "thread", "title", "expires"])?
         }
         .Revoke { id, json } => {
-            if !id.starts_with("sh_") || id.contains("/") || id.contains("?") { fail trouble("Give a share id from noe share list.") }
+            if !id.starts_with("sh_") || id.contains("/") || id.contains("?") { fail trouble("Give a share id from ichor share list.") }
             let body = act(l, "/settings/shares/$id/revoke", a)?
             say(if json { body } else { "Revoked $id." })?
         }

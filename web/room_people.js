@@ -98,7 +98,7 @@
     observer.observe(feed, { subtree: true, childList: true })
     update()
   }
-  addEventListener('noe-page', enter)
+  addEventListener('ichor-page', enter)
   // Refresh the owner-only list on open. An invitation can be used while the dialog is closed.
   document.addEventListener('toggle', async e => {
     if (e.target.id !== 'room-set' || e.newState !== 'open') return
@@ -110,7 +110,7 @@
     } catch { banner('Could not refresh the people in this room.') }
   }, true)
   addEventListener('pagehide', () => pulse(true))
-  addEventListener('noe-sent', quiet)
+  addEventListener('ichor-sent', quiet)
   document.addEventListener('visibilitychange', () => pulse())
   setInterval(() => { if (!document.hidden && room()) pulse() }, 4500)
   addEventListener('input', e => {

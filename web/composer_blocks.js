@@ -2,7 +2,7 @@
 // What the editor offers besides writing: the language of a code block, the text of a file in the message, the text of a
 // skill for editing, and files that somebody drags from the panel.
 {
-  const { form: composer, field, say, post } = noe.composer
+  const { form: composer, field, say, post } = ichor.composer
   const byId = id => document.getElementById(id)
   const changed = area => { if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true })) }
   const LANGUAGES = 'Bash sh, Blood blood, C c, C++ cpp, C# csharp, Clojure clojure, CMake cmake, CSS css, CSV csv, Dart dart, Diff diff, Dockerfile dockerfile, Elixir elixir, Elm elm, Erlang erlang, F# fsharp, Fish fish, Go go, GraphQL graphql, Haskell haskell, HCL hcl, HTML html, INI ini, Java java, JavaScript js, JSON json, JSX jsx, Julia julia, Kotlin kotlin, LaTeX latex, Lua lua, Makefile makefile, Markdown md, Mermaid mermaid, Nix nix, Objective-C objc, OCaml ocaml, Perl perl, PHP php, Plain text text, PowerShell powershell, Protobuf proto, Python py, R r, Ruby rb, Rust rs, Scala scala, SCSS scss, SQL sql, Svelte svelte, Swift swift, TOML toml, TSX tsx, TypeScript ts, Vue vue, XML xml, YAML yaml, Zig zig, Zsh zsh'
@@ -66,7 +66,7 @@
   const MOST = 256 * 1024
   const SECRET = /(^|\/)(\.env(\..*)?|\.netrc|\.npmrc|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|secrets?(\.[\w.]+)?|.*\.(pem|key|p12|pfx|keystore))$/i
   // The text as it is at this moment. A mention alone lets the model read the file later.
-  noe.fileText = async path => {
+  ichor.fileText = async path => {
     if (SECRET.test(path)) return say(`${path} looks like a file with secrets, so its text stays out of the message.`)
     const answer = await fetch(`/raw/t/${composer().dataset.thread}?path=${encodeURIComponent(path)}`).catch(() => null)
     if (!answer?.ok) { await answer?.text().catch(() => ''); return say(`${path} could not be read.`) }
@@ -78,11 +78,11 @@
     if (!safe) return say(`There is a key in ${path}, so its text stays out of the message.`)
     return text
   }
-  noe.skillText = async name => {
+  ichor.skillText = async name => {
     const answer = await post('/composer/skill', { name }).catch(() => null), said = answer?.ok ? await answer.json() : null
     if (!said || said.error) { say(said?.error || 'The skill could not be read. Your message did not change.'); return null }
     if (!said.file) return said.text
-    const whole = (await noe.fileText(said.file))?.replaceAll('\r\n', '\n')
+    const whole = (await ichor.fileText(said.file))?.replaceAll('\r\n', '\n')
     if (whole === undefined) return null
     const head = whole.startsWith('---\n') ? whole.match(/^---\n[^]*?\n---[^\n]*(\n|$)/)?.[0] : '', text = whole.slice(head?.length).trim()
     if (head === undefined || !text) { say(`The skill ${name} is cut off. Your message did not change.`); return null }
@@ -91,14 +91,14 @@
 
   // --- Dragging files from the panel ---
 
-  const OWN = 'application/x-noe'
+  const OWN = 'application/x-ichor'
   document.addEventListener('dragstart', e => {
     const link = e.target.closest?.('#panel a[href*="path="]')
     if (!link || !composer()) return
     const to = new URL(link.href, location.href), path = to.searchParams.get('path')
     if (!path || to.searchParams.get('panel') !== 'files') return
     const kind = to.searchParams.get('mode') === 'list' ? 'folder' : 'file'
-    e.dataTransfer.setData(OWN, JSON.stringify({ text: noe.chipText({ kind, label: path.split('/').pop(), value: path }), chips: [] }))
+    e.dataTransfer.setData(OWN, JSON.stringify({ text: ichor.chipText({ kind, label: path.split('/').pop(), value: path }), chips: [] }))
     e.dataTransfer.effectAllowed = 'copy'
   })
   const own = e => [...e.dataTransfer?.types ?? []].includes(OWN)
@@ -110,7 +110,7 @@
     e.stopImmediatePropagation()
     let what
     try { what = JSON.parse(e.dataTransfer.getData(OWN)) } catch { return }
-    noe.composer.takeRecords(what.chips)
+    ichor.composer.takeRecords(what.chips)
     const area = field(form), spot = document.caretPositionFromPoint?.(e.clientX, e.clientY) ?? null
     let to = spot && area.offset && area.contains(spot.offsetNode) ? area.offset(spot.offsetNode, spot.offset) : area.selectionEnd
     // Moving inside of the field takes the text away from its old place.
@@ -121,16 +121,16 @@
       if (to > from[1]) to -= from[1] - from[0]
       area.replace(0, area.value.length, rest.slice(0, to) + text + rest.slice(to), 'paste', [to, to + text.length])
       area.dragged = null
-    } else noe.composer.put(area, to, to, what.text)
+    } else ichor.composer.put(area, to, to, what.text)
     area.focus()
   }, true)
 
   // --- Dragging links of threads ---
 
   // The rows of the side list have their own dragging in `side.js`. Every other link of a thread, for example in the list of
-  // all threads, can go to another window. There this Noe makes a chip of it. Another Noe cannot read the thread, so its
+  // all threads, can go to another window. There this Ichor makes a chip of it. Another Ichor cannot read the thread, so its
   // text travels along and becomes a file. It must be there when the drag starts, so a press that lasts asks for it.
-  const THREAD = 'application/x-noe-thread'
+  const THREAD = 'application/x-ichor-thread'
   const threadOf = e => e.target.closest?.('a[href*="/t/th_"]')
   const written = new Map()
   let press = 0
@@ -161,7 +161,7 @@
     e.stopImmediatePropagation()
     let what
     try { what = JSON.parse(e.dataTransfer.getData(THREAD)) } catch { return }
-    if (what.from === location.origin) noe.chip({ kind: 'thread', label: what.title, value: what.id })
+    if (what.from === location.origin) ichor.chip({ kind: 'thread', label: what.title, value: what.id })
     else if (what.text) form.attachFiles([new File([what.text], `${what.title.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || what.id}.txt`, { type: 'text/plain' })])
     else say('The text of that thread did not arrive in time. Drag it once more.')
     field(form).focus()

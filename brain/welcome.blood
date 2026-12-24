@@ -1,5 +1,5 @@
 /// Guided welcome onboarding (`/welcome`), agent setup order, phone pairing, and
-/// scanning/importing CLI projects & conversations from workers (`noe-agent`).
+/// scanning/importing CLI projects & conversations from workers (`ichor-agent`).
 namespace brain
 
 priv const ONBOARD_PREF: str = "onboarding.done"
@@ -31,7 +31,7 @@ pub fn World.workspace_chat(w: World, workspace: str) -> Option<str> {
 
 /// True on a fresh installation before onboarding was finished or skipped.
 pub fn World.needs_welcome(w: World) -> bool {
-    w.pref(.Host("noe"), ONBOARD_PREF).is_empty() && w.threads.len() == 0
+    w.pref(.Host("ichor"), ONBOARD_PREF).is_empty() && w.threads.len() == 0
 }
 
 /// Compact welcome prompt shown on Home on a fresh installation.
@@ -111,7 +111,7 @@ pub fn World.draw_welcome_agents(w: World, workspace: str, focus: str) -> http.S
     kit.elem(mut h, "h2", [], "1. Set up agents")
     kit.say(mut h, "muted small", "Setup takes about a minute. Install the program, sign in and wait for Ready.")
     kit.end(mut h)
-    let queue = w.pref(.Host("noe"), WELCOME_QUEUE)
+    let queue = w.pref(.Host("ichor"), WELCOME_QUEUE)
     if !queue.is_empty() {
         kit.button(mut h, "welcome.cancel-all", "Cancel setup", "x", .Plain, .Post("/welcome/cancel/all"))
     } else {
@@ -344,9 +344,9 @@ pub fn World.draw_import_box(w: World, workspace: str) -> http.SafeHtml needs { 
 /// Step 4: Connect your phone (QR code + Add to Home Screen + one-time pairing code).
 priv fn World.draw_welcome_phone(w: World, mut h: http.HtmlBuf) {
     let addr = w.usual_address()
-    kit.card(mut h, "4. Connect your phone", "Scan this QR code on your phone to open Noe, then choose Add to Home Screen. Or create a one-time pairing code to sign your phone in directly.")
+    kit.card(mut h, "4. Connect your phone", "Scan this QR code on your phone to open Ichor, then choose Add to Home Screen. Or create a one-time pairing code to sign your phone in directly.")
     kit.div(mut h, "line")
-    kit.open(mut h, "div", [("class", "qr"), ("role", "img"), ("aria-label", "Open Noe on your phone"), ("data-qr", addr.clone())])
+    kit.open(mut h, "div", [("class", "qr"), ("role", "img"), ("aria-label", "Open Ichor on your phone"), ("data-qr", addr.clone())])
     kit.end(mut h)
     kit.div(mut h, "grow stack")
     kit.say(mut h, "mono small", addr)
@@ -382,13 +382,13 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(1) {
         "done" => {
             if !w.has_ready_agent(q.workspace) { return .Say("Set up at least one agent first, or choose Start without an agent.") }
-            w.set_pref(.Host("noe"), ONBOARD_PREF, "${now()}")
-            w.set_pref(.Host("noe"), WELCOME_QUEUE, "")
+            w.set_pref(.Host("ichor"), ONBOARD_PREF, "${now()}")
+            w.set_pref(.Host("ichor"), WELCOME_QUEUE, "")
             match w.workspace_chat(q.workspace) { .Some(tid) => .Go("/t/$tid"), .None => .Go("/") }
         }
         "skip" => {
-            w.set_pref(.Host("noe"), ONBOARD_PREF, "${now()}")
-            w.set_pref(.Host("noe"), WELCOME_QUEUE, "")
+            w.set_pref(.Host("ichor"), ONBOARD_PREF, "${now()}")
+            w.set_pref(.Host("ichor"), WELCOME_QUEUE, "")
             match w.workspace_chat(q.workspace) { .Some(tid) => .Go("/t/$tid"), .None => .Go("/") }
         }
         "workspace" => w.new_workspace_act(q)
@@ -422,7 +422,7 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
                 if w.policy.allows(p) && !w.has_provider(q.workspace, p) { missing.push(id.clone()) }
             }
             if missing.is_empty() { return .Say("Claude, Codex and Antigravity are already ready.") }
-            w.set_pref(.Host("noe"), WELCOME_QUEUE, std.text.join(missing, ", "))
+            w.set_pref(.Host("ichor"), WELCOME_QUEUE, std.text.join(missing, ", "))
             let first = missing[0].clone()
             let .Some(p) = provider_of(first) else { return .Done }
             w.touch("welcome:$ws")
@@ -448,7 +448,7 @@ pub fn World.welcome_act(mut w: World, q: Req) -> Reply needs { Change } {
             .Go("/settings/accounts")
         }
         "cancel" => {
-            w.set_pref(.Host("noe"), WELCOME_QUEUE, "")
+            w.set_pref(.Host("ichor"), WELCOME_QUEUE, "")
             let id = q.at(2)
             if w.welcome_worker() is .Some(host) {
                 if id == "all" {
@@ -513,7 +513,7 @@ priv fn World.import_act(mut w: World, q: Req) -> Reply needs { Change } {
     }
 }
 
-/// Handles answers from `noe-agent` for `import-scan:` and `import-run:`.
+/// Handles answers from `ichor-agent` for `import-scan:` and `import-run:`.
 pub fn World.import_answer(mut w: World, part: str, answer: Answer) needs { Change } {
     if part.starts_with("import-scan:") {
         let ws = part[12..part.len()].clone()

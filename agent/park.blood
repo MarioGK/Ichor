@@ -1,19 +1,19 @@
 /// Saving the work of a thread before its machine goes, and finding it again on the next one.
 ///
 /// Everything in a worktree that Git does not ignore becomes one commit on top of the last one. It is pushed to
-/// `refs/noe/parked/<thread>`, which is no branch, so nobody sees it and no check runs. The next machine starts from it
+/// `refs/ichor/parked/<thread>`, which is no branch, so nobody sees it and no check runs. The next machine starts from it
 /// and takes the commit back, so what was not committed is not committed there either.
 ///
 /// It refuses when something would be lost: then the machine stays.
 namespace agent
 
-priv fn parked_ref(thread: str) -> str { "refs/noe/parked/$thread" }
+priv fn parked_ref(thread: str) -> str { "refs/ichor/parked/$thread" }
 
 /// What a clone asks the server for: the branches, and parked work.
 pub fn fetch_args(more: Vec<str>) -> Vec<str> {
     let args: Vec<str> = ["fetch", "--quiet"]
     for m in more { args.push(m.clone()) }
-    for a in ["origin", "+refs/heads/*:refs/remotes/origin/*", "+refs/noe/parked/*:refs/noe/parked/*"] { args.push(a.clone()) }
+    for a in ["origin", "+refs/heads/*:refs/remotes/origin/*", "+refs/ichor/parked/*:refs/ichor/parked/*"] { args.push(a.clone()) }
     args
 }
 
@@ -47,7 +47,7 @@ priv fn park_tree(setup: Setup, path: str, thread: str) -> str needs { std.sys.P
     let _ = git(setup, path, fetch_args(["--prune"]))?
     if !git(setup, path, ["stash", "list"])?.trim().is_empty() { fail Refused { text: "There are changes in the stash of Git." } }
     // Branches of other threads are saved with those threads.
-    if !git(setup, path, ["rev-list", "--max-count=1", "--exclude=noe/*", "--branches", "--not", "--remotes=origin", "HEAD"])?.trim().is_empty() {
+    if !git(setup, path, ["rev-list", "--max-count=1", "--exclude=ichor/*", "--branches", "--not", "--remotes=origin", "HEAD"])?.trim().is_empty() {
         fail Refused { text: "A branch has commits that were not pushed." }
     }
     for f in zero_list(git(setup, path, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])?) {
@@ -89,7 +89,7 @@ priv fn park_commit(setup: Setup, path: str, thread: str, index: str) -> str nee
         for f in files { if with_key.contains(f) { bad.push(f.clone()) } }
         if !bad.is_empty() { fail Refused { text: "There is a key or token in ${std.text.join(bad, ", ")}." } }
     }
-    git(setup, path, ["commit-tree", tree, "-p", top, "-m", "Noe: the state of thread $thread"])?.trim()
+    git(setup, path, ["commit-tree", tree, "-p", top, "-m", "Ichor: the state of thread $thread"])?.trim()
 }
 
 priv fn git_in(setup: Setup, folder: str, args: Vec<str>, index: str) -> str needs { std.sys.Process } fails { Refused } {

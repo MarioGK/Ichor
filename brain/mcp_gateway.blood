@@ -3,7 +3,7 @@
 namespace brain
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "t3_tool_search", about: "Find Noe and MCP tools by name or purpose. Use it for every tool that somebody names and you do not see, also when another tool search finds nothing. Returns names, descriptions and argument schemas. Run what it finds with tool_call.")
+@kit.Args(tool: "t3_tool_search", about: "Find Ichor and MCP tools by name or purpose. Use it for every tool that somebody names and you do not see, also when another tool search finds nothing. Returns names, descriptions and argument schemas. Run what it finds with tool_call.")
 pub struct McpSearch { @kit.Args(about: "Tool name or purpose", required: true) pub query: str = "" }
 
 @derive(std.Json, kit.Args)

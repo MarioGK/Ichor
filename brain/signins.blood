@@ -75,7 +75,7 @@ pub fn World.signin_setup(w: World, mut h: http.HtmlBuf, p: wire.Provider, works
     for x in w.hosts.rows.values() {
         let offer = w.offer_of(x.id, p)
         let status = if !w.online(x.id) { "Offline" } else if w.provider_off(x.id, p) { "Disabled" } else if offer is .Some(o) {
-            if !o.busy.is_empty() { o.busy.clone() } else if o.broken { "Needs repair" } else if ready && x.gate { "Ready · workspace sign-in" } else if !x.gate { "Update Noe for shared sign-in" } else { "Installed · sign in below" }
+            if !o.busy.is_empty() { o.busy.clone() } else if o.broken { "Needs repair" } else if ready && x.gate { "Ready · workspace sign-in" } else if !x.gate { "Update Ichor for shared sign-in" } else { "Installed · sign in below" }
         } else { "Not installed" }
         kit.div(mut h, "line")
         kit.say(mut h, "grow wraps", "${x.name} · $status")
@@ -109,7 +109,7 @@ pub fn World.confirm_google_logout(w: World, mut h: http.HtmlBuf, q: Req) {
     if w.selected_profile(t) is .Some(a) {
         name = a.label()
         if among(["key", "platform-key"], a.method) { url = "/settings/accounts/profile-unset/${a.id}/${a.key_name()}" }
-        if among(["enterprise", "platform"], a.method) { kit.say(mut h, "notice", "$name uses Google Cloud credentials. Switch off the account below to stop using them in Noe."); return }
+        if among(["enterprise", "platform"], a.method) { kit.say(mut h, "notice", "$name uses Google Cloud credentials. Switch off the account below to stop using them in Ichor."); return }
     }
     if url.is_empty() && w.last_turn(t.id) is .Some(last) && !last.account.is_empty() {
         url = "/settings/accounts/remove?name="
@@ -118,7 +118,7 @@ pub fn World.confirm_google_logout(w: World, mut h: http.HtmlBuf, q: Req) {
     }
     if url.is_empty() && !w.profile_gate(t, t.host) && !t.host.is_empty() { url = "${provider_url(t.host, t.provider)}/sign-out" }
     if url.is_empty() { kit.say(mut h, "notice", "Choose the Antigravity sign-in to remove below."); return }
-    kit.card(mut h, "Sign out of $name?", "Threads using this login will stop. Their history stays in Noe.")
+    kit.card(mut h, "Sign out of $name?", "Threads using this login will stop. Their history stays in Ichor.")
     let question = if url.ends_with("/sign-out") {
         let machine = match w.hosts.find(t.host) { .Some(x) => x.name.clone(), .None => "this server" }
         "Sign out of Antigravity on $machine? Active turns sharing this login stop. Threads keep their history."

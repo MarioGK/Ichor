@@ -12,7 +12,7 @@ See https://github.com/ and THREAD for more. Node.js and e.g. this are no files.
 """
 
 pub fn links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
     render_models(mut b, w)?
     let model = "claude/${w.model(.Claude)?}"

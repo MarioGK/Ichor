@@ -1,5 +1,5 @@
-/// Noe for other programs. One table of operations (`api_ops`) is behind three doors: JSON at `/api/<operation>`, the MCP
-/// server at `/mcp`, and the command line `noe`, which uses the first one.
+/// Ichor for other programs. One table of operations (`api_ops`) is behind three doors: JSON at `/api/<operation>`, the MCP
+/// server at `/mcp`, and the command line `ichor`, which uses the first one.
 ///
 /// Every call goes through `World.api_run`: it finds the workspace of the thing that the call is about, asks
 /// `World.refusal` as every other change does, and writes the audit log. An operation is a struct with
@@ -129,7 +129,7 @@ pub fn World.api_run(mut w: World, asked: Req, name: str, args: str, way: str) -
         if !op.words.is_empty() { w.audit_note(q, op.words, w.api_target(given), "Refused: ${short(why, 160)}", true) }
         return .Err(.Refused(why))
     }
-    if w.needs_proof(q) { return .Err(.Refused("Confirm this change in Noe.")) }
+    if w.needs_proof(q) { return .Err(.Refused("Confirm this change in Ichor.")) }
     let strange = unknown_args(op, given)
     if !strange.is_empty() { return .Err(.Wrong("$name has no argument named ${short(strange, 60)}. ${args_words(op)}")) }
     if !op.words.is_empty() {
@@ -198,7 +198,7 @@ priv fn World.api_place(w: World, mut q: Req, workspace: str) needs { std.sys.Cl
     q.rights = w.rights_in(q.session, workspace)
 }
 
-/// Programs like to pass on the whole address: `https://noe.example/t/th_1` or `/t/th_1` is `th_1`.
+/// Programs like to pass on the whole address: `https://ichor.example/t/th_1` or `/t/th_1` is `th_1`.
 pub fn id_of_link(text: str) -> str {
     for part in ["/t/", "/m/", "/b/"] {
         if (try text.find(part)).ok() is .Some(at) {

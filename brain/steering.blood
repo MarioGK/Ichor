@@ -50,7 +50,7 @@ pub fn World.follow_missed(mut w: World, turn: str, result: wire.Outcome) needs 
         }
         missed.push(move waiting)
         // The message appears again where it is read. A note keeps its place, because a number is never used twice.
-        i.author = .Noe
+        i.author = .Ichor
         i.from = ""
         i.kind = .Notice
         i.text = "The turn ended before the model read a message. It follows below."

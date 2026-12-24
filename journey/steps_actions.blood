@@ -36,7 +36,7 @@ pub fn action_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let now = brain.now()
     let threads: Vec<brain.Thread> = []
     for t in [(DOCK_ONE.clone(), "First pier"), (DOCK_TWO.clone(), "Second pier")] {
-        threads.push(brain.Thread { id: t.0.clone(), title: t.1.clone(), named: true, host: "ho_workers", project: project.clone(), branch: "noe/${t.0}", created: now, updated: now })
+        threads.push(brain.Thread { id: t.0.clone(), title: t.1.clone(), named: true, host: "ho_workers", project: project.clone(), branch: "ichor/${t.0}", created: now, updated: now })
     }
     w.write_threads(threads)?
     w.start_brain()?
@@ -62,11 +62,11 @@ priv fn shared_actions(mut b: Browser, w: World, project: str) needs { Drive } f
     new_action(mut b, "Tides", "echo tides-of-$$(basename $$PWD)")?
     b.look("action-edit")?
     b.choose("action.icon", "test")?
-    // The field takes the keys that somebody presses, and Noe keeps its own.
+    // The field takes the keys that somebody presses, and Ichor keeps its own.
     b.read("(document.querySelector('[data-c=\"action.keys\"]').focus(), '')")?
     b.press("Control+k")?
     if b.value("action.keys")? != "mod+k" { fail Fault.Wrong("The field has ${b.value("action.keys")?}") }
-    b.click_for("action.save", .Text("Noe itself uses this key: Find or open."))?
+    b.click_for("action.save", .Text("Ichor itself uses this key: Find or open."))?
     b.press("Escape")?
     b.read("(document.querySelector('[data-c=\"action.keys\"]').focus(), '')")?
     b.press("Control+Alt+y")?

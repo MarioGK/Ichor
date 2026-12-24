@@ -2,7 +2,7 @@ namespace journey
 
 pub fn ops_choose_approved(mut b: Browser, control: str, model: str) needs { Drive } fails { Fault } {
     let options = if control == "composer.model" { "#model-picker [data-c=\"picker.row\"]" } else { "[data-c=\"$control\"] option" }
-    if b.read("String([...document.querySelectorAll(${quoted(options)})].some(o=>!o.disabled && o.value===${quoted(model)}))")? != "true" { fail Fault.Missing("Noe has no signed-in $model option in $control") }
+    if b.read("String([...document.querySelectorAll(${quoted(options)})].some(o=>!o.disabled && o.value===${quoted(model)}))")? != "true" { fail Fault.Missing("Ichor has no signed-in $model option in $control") }
     if b.value(control)? != model { b.choose(control, model)? }
     if b.value(control)? != model { fail Fault.Wrong("The selected model does not match the approved one") }
 }
@@ -11,7 +11,7 @@ pub fn ops_choose_approved(mut b: Browser, control: str, model: str) needs { Dri
 /// scratch directory. The model never receives the test's filesystem path.
 pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Queue a real message while the worker is paused, restart the brain and resume dispatch")?
-    let model = if std.sys.Env.var_non_empty("NOE_JOURNEY_ONLY_AGY").is_some() { "antigravity/${w.model(.Antigravity)?}" } else { "claude/${w.model(.Claude)?}" }
+    let model = if std.sys.Env.var_non_empty("ICHOR_JOURNEY_ONLY_AGY").is_some() { "antigravity/${w.model(.Antigravity)?}" } else { "claude/${w.model(.Claude)?}" }
     let normal = b.patience_ms
     b.patience_ms = 120_000
     defer { b.patience_ms = normal }

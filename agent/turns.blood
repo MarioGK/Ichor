@@ -35,7 +35,7 @@ pub struct Crew {
     pub stopping: std.sync.Atomic<bool>,
     /// The machine, found out once at the start.
     pub about: wire.Machine,
-    /// The address of Noe in use, whether to connect again, and whether the addresses changed. See `routes.blood`.
+    /// The address of Ichor in use, whether to connect again, and whether the addresses changed. See `routes.blood`.
     pub route: std.sync.Mutex<str>,
     pub again: std.sync.Atomic<bool>,
     pub rerouted: std.sync.Atomic<bool>,
@@ -106,7 +106,7 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
     check_id(turn.id)?
     check_id(turn.thread)?
     if turn.provider is .Other { .. } { fail Refused { text: turn.provider.gone() } }
-    if std.sys.Env.var("NOE_ALLOWED_MODELS") is .Some(keys) && !keys.split(",").contains("${turn.provider.name()}/${turn.model}") {
+    if std.sys.Env.var("ICHOR_ALLOWED_MODELS") is .Some(keys) && !keys.split(",").contains("${turn.provider.name()}/${turn.model}") {
         return wire.End { result: .Failed, error: "This server does not allow ${turn.provider.name()}/${turn.model}." }
     }
     // These become arguments of the provider.
@@ -130,7 +130,7 @@ priv fn prepare_and_run(crew: Crew, me: u64, turn: wire.Turn) -> wire.End
         return end
     }
     if !(turn.place is .Bot { .. }) { return run_in(crew, me, turn, folder)? }
-    // Noe writes its own files only while no turn holds this.
+    // Ichor writes its own files only while no turn holds this.
     let working = hold_work(crew.setup, folder)?
     defer std.sys.Fs.close_quiet(move working)
     run_in(crew, me, turn, folder)?
@@ -150,10 +150,10 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     for s in turn.secrets {
         if is_env_name(s.name) && !s.value.contains("\0") { env = with_env(env, s.name, s.value) }
     }
-    env = with_env(with_env(env, "NOE_BRAIN", crew.setup.brain), "NOE_TOKEN", turn.token)
-    env = with_env(with_env(env, "NOE_BROWSER", if turn.browses { "${crew.browsers.port}" } else { "" }), "NOE_THREAD", turn.thread)
+    env = with_env(with_env(env, "ICHOR_BRAIN", crew.setup.brain), "ICHOR_TOKEN", turn.token)
+    env = with_env(with_env(env, "ICHOR_BROWSER", if turn.browses { "${crew.browsers.port}" } else { "" }), "ICHOR_THREAD", turn.thread)
     // Scripts find their own thread and its folder.
-    env = with_env(env, "NOE_FOLDER", folder.path)
+    env = with_env(env, "ICHOR_FOLDER", folder.path)
     env = opener_env(crew.setup, gate_env(crew.setup, turn, env)?)
     env = endpoint_env(env, turn.endpoints)
     env = provider_environment(turn, env)

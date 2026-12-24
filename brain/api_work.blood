@@ -60,7 +60,7 @@ pub struct ApiListServers {}
 pub struct ApiListMachines {}
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "list_accounts", about: "Lists the sign-ins of the providers that a workspace can use, on which server or in Noe itself, and whether they work.")
+@kit.Args(tool: "list_accounts", about: "Lists the sign-ins of the providers that a workspace can use, on which server or in Ichor itself, and whether they work.")
 pub struct ApiListAccounts { @kit.Args(about: "Id or name of the workspace") pub workspace: str = "" }
 
 @derive(std.Json, kit.Args)
@@ -354,7 +354,7 @@ priv struct ApiAccount { provider: str, place: str, account: str, signed_in: boo
 
 priv fn World.api_list_accounts(w: World, q: Req) -> Told {
     let list: Vec<ApiAccount> = []
-    if w.pools.get_view(q.workspace) is .Some(p) { for a in p.accounts { list.push(ApiAccount { provider: name_of(a.provider), place: "Noe", account: a.email.clone(), signed_in: a.broken.is_empty() && !a.off, models: 0 }) } }
+    if w.pools.get_view(q.workspace) is .Some(p) { for a in p.accounts { list.push(ApiAccount { provider: name_of(a.provider), place: "Ichor", account: a.email.clone(), signed_in: a.broken.is_empty() && !a.off, models: 0 }) } }
     if w.may_use_servers(q.workspace) {
         for h in w.hosts.rows.values() { for o in h.offers { list.push(ApiAccount { provider: name_of(o.provider), place: h.name.clone(), account: "", signed_in: o.signed_in, models: o.models.len() }) } }
     }

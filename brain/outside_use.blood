@@ -1,4 +1,4 @@
-/// Tokens that the programs on the servers used outside of Noe, for example in a terminal. Nobody reads a history before a
+/// Tokens that the programs on the servers used outside of Ichor, for example in a terminal. Nobody reads a history before a
 /// person allowed it for that program. Only the numbers come here.
 namespace brain
 
@@ -6,7 +6,7 @@ priv const PROGRAMS_READ: [(str, str); 2] = [("claude", "Claude"), ("codex", "Co
 priv const CONSENT: str = "usage.outside"
 priv const FOUND: str = "usage.outside-found"
 
-/// What a server said last. `sessions` of Noe itself are left out already.
+/// What a server said last. `sessions` of Ichor itself are left out already.
 @derive(std.Json)
 pub struct OutsideUse { pub rows: Vec<wire.Past> = [], pub at: u64 = 0, pub unread: u64 = 0, pub error: str = "" }
 
@@ -45,7 +45,7 @@ pub fn World.outside_rows(w: World) -> Vec<wire.Past> {
 pub fn World.draw_outside(w: World, mut h: http.HtmlBuf, first: bool) needs { std.sys.Clock } {
     let (answered, allowed) = w.outside_consent()
     if first && answered { return }
-    kit.card(mut h, if first { "Count work in terminals too?" } else { "Work outside of Noe" }, "The programs on your servers keep their conversations in files. Noe can read how many tokens they took. The text stays on the server.")
+    kit.card(mut h, if first { "Count work in terminals too?" } else { "Work outside of Ichor" }, "The programs on your servers keep their conversations in files. Ichor can read how many tokens they took. The text stays on the server.")
     kit.open(mut h, "form", [("class", "form"), ("data-on:submit__prevent", "@post('/settings/usage/outside', {contentType: 'form'})")])
     kit.div(mut h, "line")
     for p in PROGRAMS_READ {
@@ -60,7 +60,7 @@ pub fn World.draw_outside(w: World, mut h: http.HtmlBuf, first: bool) needs { st
     if !first {
         menu_field(mut h, "Keep these numbers")
         select(mut h, "outside.keep", "keep", "Keep these numbers", [("30", "30 days"), ("92", "92 days"), ("365", "A year"), ("36500", "For good")], "${w.outside_days()}")
-        kit.elem(mut h, "small", [], "What turns in Noe used is kept for good.")
+        kit.elem(mut h, "small", [], "What turns in Ichor used is kept for good.")
         kit.close(mut h, "label")
     }
     kit.div(mut h, "line")
@@ -101,7 +101,7 @@ pub fn World.outside_act(mut w: World, q: Req) -> Reply needs { Change } {
     .Go("/settings/usage")
 }
 
-/// How long the numbers of histories are kept, in days. Turns of Noe stay for good.
+/// How long the numbers of histories are kept, in days. Turns of Ichor stay for good.
 pub fn World.outside_days(w: World) -> u64 { std.num.parse_u64(w.pref_or(.Workspace(""), "usage.keep", "92")) ?? 92 }
 
 pub fn World.read_outside(mut w: World) needs { Change } {
@@ -117,7 +117,7 @@ pub fn World.outside_said(mut w: World, part: str, answer: Answer) needs { Chang
     let old = w.outside_of(host)
     let found = std.json.decode<wire.PastUse>(answer.text) catch { std.json.Bad { .. } => wire.PastUse {} }
     let o = OutsideUse { at: now(), error: answer.error.clone(), unread: found.unread, rows: if answer.error.is_empty() { [] } else { old.rows.clone() } }
-    // Turns of Noe are counted already.
+    // Turns of Ichor are counted already.
     let own: Set<str> = Set.new()
     w.turns.rows.for_each({ _, t => if !t.session.is_empty() { let _ = own.insert(t.session.clone()) } })
     for r in found.rows {

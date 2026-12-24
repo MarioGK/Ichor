@@ -55,9 +55,9 @@ pub fn World.phone_settings_page(w: World, q: Req) -> Page needs { std.sys.Clock
     kit.close(mut h, "form")
     kit.div(mut h, "line")
     kit.elem(mut h, "span", [("class", "grow")], "Window zoom")
-    kit.button(mut h, "phone.zoom-out", "Zoom out", "minus", .Icon, .Here("noePhone.zoom(-0.1)"))
-    kit.button(mut h, "phone.zoom-reset", "100%", "", .Plain, .Here("noePhone.zoom(0)"))
-    kit.button(mut h, "phone.zoom-in", "Zoom in", "plus", .Icon, .Here("noePhone.zoom(0.1)"))
+    kit.button(mut h, "phone.zoom-out", "Zoom out", "minus", .Icon, .Here("ichorPhone.zoom(-0.1)"))
+    kit.button(mut h, "phone.zoom-reset", "100%", "", .Plain, .Here("ichorPhone.zoom(0)"))
+    kit.button(mut h, "phone.zoom-in", "Zoom in", "plus", .Icon, .Here("ichorPhone.zoom(0.1)"))
     kit.end(mut h)
     kit.end(mut h)
 

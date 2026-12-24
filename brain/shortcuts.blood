@@ -26,7 +26,7 @@ pub fn World.shortcuts_page(w: World, q: Req) -> Page {
     Page { title: "Shortcuts", on: ["keylist:${person_key(q.user)}"], main: h.finish() }
 }
 
-/// The browser takes these before a page sees them, unless Noe is installed as an app.
+/// The browser takes these before a page sees them, unless Ichor is installed as an app.
 priv fn taken_text() -> str { "${keys_text("mod+n")}, ${keys_text("mod+t")}, ${keys_text("mod+w")} and ${keys_text("ctrl+tab")}" }
 
 pub fn World.draw_key_list(w: World, user: str) -> http.SafeHtml {

@@ -1,9 +1,9 @@
 'use strict'
 // Around sending: the connection, the ways to send by key, commands after `/`, typing without a focus, and the composer
-// that rests while somebody reads on a phone. It builds on `noe.composer` from composer.js and on `noe.commands` from
+// that rests while somebody reads on a phone. It builds on `ichor.composer` from composer.js and on `ichor.commands` from
 // keys.js.
 {
-  const { form: composer, field, say, post, ready, entersSend, fine } = noe.composer
+  const { form: composer, field, say, post, ready, entersSend, fine } = ichor.composer
   const byId = id => document.getElementById(id)
   const changed = area => { if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true })) }
 
@@ -13,30 +13,30 @@
   function show() {
     ready(composer())
     const off = !navigator.onLine
-    noe.note({
-      id: 'connection', tone: 'ask', dismiss: false, text: off ? 'You are offline. What you write stays here.' : 'Noe does not answer. Connecting again…',
+    ichor.note({
+      id: 'connection', tone: 'ask', dismiss: false, text: off ? 'You are offline. What you write stays here.' : 'Ichor does not answer. Connecting again…',
       actions: [
-        { control: 'outbox.queue', text: 'Send when connected', run: () => noe.composer.queue(composer()) },
-        { control: 'note.retry', text: 'Retry now', run: () => noe.retry() },
+        { control: 'outbox.queue', text: 'Send when connected', run: () => ichor.composer.queue(composer()) },
+        { control: 'note.retry', text: 'Retry now', run: () => ichor.retry() },
       ],
     })
   }
-  addEventListener('noe-lost', () => { noe.away = true; show() })
-  addEventListener('noe-back', () => { noe.away = false; noe.unnote('connection'); ready(composer()) })
-  if (noe.connection?.lost) { noe.away = true; show() }
+  addEventListener('ichor-lost', () => { ichor.away = true; show() })
+  addEventListener('ichor-back', () => { ichor.away = false; ichor.unnote('connection'); ready(composer()) })
+  if (ichor.connection?.lost) { ichor.away = true; show() }
 
   // --- Ways to send ---
 
   const running = () => !!document.querySelector('#head [data-c="thread.stop"]')
   // When Ctrl+Enter is the way to send, it does only that.
-  if (noe.commands.sendOther) {
-    const canSendOther = noe.commands.sendOther.can
-    noe.commands.sendOther.can = () => { const form = composer(); return !!form && entersSend(form) && canSendOther() }
+  if (ichor.commands.sendOther) {
+    const canSendOther = ichor.commands.sendOther.can
+    ichor.commands.sendOther.can = () => { const form = composer(); return !!form && entersSend(form) && canSendOther() }
   }
 
   // --- Commands ---
 
-  noe.insert = sign => {
+  ichor.insert = sign => {
     const form = composer(), area = field(form)
     byId('composer-menu').hidePopover()
     area.focus()
@@ -47,33 +47,33 @@
   // A choice for the next message that a person sees and can take back.
   function mode(form, name, text, action, control) {
     form.elements[name].value = '1'
-    const off = () => { form.elements[name].value = ''; noe.unnote(name) }
-    noe.note({ id: name, text, dismiss: false, actions: [{ control, text: action, run: () => { off(); field(form).focus() } }] })
+    const off = () => { form.elements[name].value = ''; ichor.unnote(name) }
+    ichor.note({ id: name, text, dismiss: false, actions: [{ control, text: action, run: () => { off(); field(form).focus() } }] })
     field(form).focus()
   }
-  noe.slash.clear = form => mode(form, 'fresh', 'Your next message starts a new session. The model will not know what is above.', 'Keep the current session', 'composer.keep-session')
-  noe.slash.aside = (form = composer()) => {
+  ichor.slash.clear = form => mode(form, 'fresh', 'Your next message starts a new session. The model will not know what is above.', 'Keep the current session', 'composer.keep-session')
+  ichor.slash.aside = (form = composer()) => {
     byId('composer-menu')?.hidePopover()
     mode(form, 'aside', 'Your next message is only for people. The model does not get it.', 'Write to the model', 'composer.no-aside')
   }
-  noe.slash.stash = () => noe.stash()
+  ichor.slash.stash = () => ichor.stash()
   // The rest of the text is what the mission is about.
-  noe.slash.quest = async form => {
-    const text = noe.composer.plain(field(form).value).trim()
-    await noe.visit('?panel=missions')
+  ichor.slash.quest = async form => {
+    const text = ichor.composer.plain(field(form).value).trim()
+    await ichor.visit('?panel=missions')
     const goal = document.querySelector('#panel [data-c="panel-missions.goal"]')
     if (!goal) return
     goal.value = text
     goal.dispatchEvent(new Event('input', { bubbles: true }))
     goal.focus()
   }
-  noe.slash.soul = (form, bot) => noe.visit(`/b/${bot}/edit/SOUL.md`)
-  noe.slash.fleet = () => noe.visit('/settings/servers')
-  addEventListener('noe-sent', ({ detail: { form } }) => { for (const name of ['fresh', 'aside']) { form.elements[name].value = ''; noe.unnote(name) } })
+  ichor.slash.soul = (form, bot) => ichor.visit(`/b/${bot}/edit/SOUL.md`)
+  ichor.slash.fleet = () => ichor.visit('/settings/servers')
+  addEventListener('ichor-sent', ({ detail: { form } }) => { for (const name of ['fresh', 'aside']) { form.elements[name].value = ''; ichor.unnote(name) } })
 
   // --- The size of the composer ---
 
-  noe.expand = () => {
+  ichor.expand = () => {
     const form = composer(), tall = form.classList.toggle('tall')
     byId('composer-menu')?.hidePopover()
     const button = form.querySelector('[data-c="composer.expand"]')
@@ -101,7 +101,7 @@
       last = box.scrollTop
       if (!small.matches || end) return wake()
       if (!up || form.contains(document.activeElement) || form.querySelector('#images').childElementCount) return
-      line.textContent = noe.composer.plain(field(form).value).replace(/\s+/g, ' ').trim() || field(form).placeholder
+      line.textContent = ichor.composer.plain(field(form).value).replace(/\s+/g, ' ').trim() || field(form).placeholder
       form.classList.add('resting')
     }
     box.addEventListener('scroll', look, { passive: true })
@@ -232,8 +232,8 @@
 
   for (const feature of [rests, guard, next]) {
     feature(byId('main'), [])
-    noe.features.main.push(feature)
+    ichor.features.main.push(feature)
   }
   // Another page has another composer, and it has to know that the connection is gone.
-  noe.features.main.push(() => { if (noe.away) show() })
+  ichor.features.main.push(() => { if (ichor.away) show() })
 }

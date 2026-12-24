@@ -1,8 +1,8 @@
-# Noe
+# Ichor
 
 A self-hosted home for bots that own work. A bot has a name, a memory and its own Git repository. It plans missions, gives the work to its agents on your servers, checks the result and asks you when it needs a decision.
 
-> **Noe is being rewritten.** The C# version is on its way out. The new one is written in [Blood](https://github.com/anomalyco/blood) with [Datastar](https://data-star.dev) for live pages and [TerraScale](https://terrascale.tech) for data and sign-in. [The plan](docs/plan.md) says what comes when.
+> **Ichor is being rewritten.** The C# version is on its way out. The new one is written in [Blood](https://github.com/anomalyco/blood) with [Datastar](https://data-star.dev) for live pages and [TerraScale](https://terrascale.tech) for data and sign-in. [The plan](docs/plan.md) says what comes when.
 
 ## Documentation
 
@@ -10,7 +10,7 @@ A self-hosted home for bots that own work. A bot has a name, a memory and its ow
 |---|---|
 | [Plan](docs/plan.md) | Decisions, bots, missions, releases, tests and risks |
 | [Architecture](docs/architecture.md) | Programs, packages, live updates, data |
-| [Feature gaps](docs/feature-gaps.md) | What T3 Code and Orca have that Noe does not |
+| [Feature gaps](docs/feature-gaps.md) | What T3 Code and Orca have that Ichor does not |
 
 ## Develop
 

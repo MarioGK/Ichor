@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Noe",
-  "short_name": "Noe",
+  "name": "Ichor",
+  "short_name": "Ichor",
   "description": "Your bots, their work and their memory.",
   "start_url": "/",
   "scope": "/",
@@ -18,7 +18,7 @@
   "handle_links": "preferred",
   "launch_handler": { "client_mode": ["navigate-existing", "auto"] },
   "protocol_handlers": [
-    { "protocol": "web+noe", "url": "/open?url=%s" }
+    { "protocol": "web+ichor", "url": "/open?url=%s" }
   ],
   "share_target": {
     "action": "/share",

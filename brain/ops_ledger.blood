@@ -18,7 +18,7 @@ pub fn World.uncertain_orders(w: World, mut h: http.HtmlBuf, user: str) {
     for host in w.hosts.rows.values() {
         let entries = w.prefs_from(.Host(host.id.clone()), "unknown.")
         if entries.is_empty() { continue }
-        kit.card(mut h, "Unconfirmed operations · ${host.name}", "This agent restarted before it reported a result. Noe did not repeat these orders. Check the effect on the machine or destination before deciding whether to run the action again.")
+        kit.card(mut h, "Unconfirmed operations · ${host.name}", "This agent restarted before it reported a result. Ichor did not repeat these orders. Check the effect on the machine or destination before deciding whether to run the action again.")
         for entry in entries {
             let id = entry.name[8..].clone()
             kit.say(mut h, "ops-wrap", "${entry.value} · $id")

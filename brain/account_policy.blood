@@ -54,7 +54,7 @@ pub fn account_policy(text: str, source: str) -> Result<AccountPolicy, str> {
             if !among(["remote", "local-browser", "desktop"], name) || p.clients.contains(name) { return .Err("Unknown or duplicate client type.") }
             p.clients.push(name)
         }
-        if !p.clients.contains("remote") && !p.clients.contains("local-browser") { return .Err("Noe needs at least one browser client. Allow local-browser or remote.") }
+        if !p.clients.contains("remote") && !p.clients.contains("local-browser") { return .Err("Ichor needs at least one browser client. Allow local-browser or remote.") }
     }
     if p.limits.get_view("updates") is .Some(updates) {
         if !policy_fields(updates, ["mode", "feedUrl", "allowNightly"]) || !among(["auto", "off"], jtext(updates, "mode")) { return .Err("The updates mode must be auto or off.") }
@@ -90,7 +90,7 @@ pub fn account_policy(text: str, source: str) -> Result<AccountPolicy, str> {
                         let pair = vars.at(j) ?? .Null
                         let name = jtext(pair, "name")
                         if !policy_fields(pair, ["name", "value"]) || !names.insert(name.clone()) || name.contains("PASSWORD") || name.starts_with("LD_") || name.starts_with("DYLD_") || among(["PATH", "HOME", "SHELL"], name) { return .Err("Use unique, non-system variables.") }
-                        if !profile_name_ok(name, true) || name.starts_with("NOE_") || name.ends_with("_KEY") || name.contains("TOKEN") || !jpart(pair, "value").is_str() { return .Err("Use a plain variable name and string value. Keep secrets in Accounts.") }
+                        if !profile_name_ok(name, true) || name.starts_with("ICHOR_") || name.ends_with("_KEY") || name.contains("TOKEN") || !jpart(pair, "value").is_str() { return .Err("Use a plain variable name and string value. Keep secrets in Accounts.") }
                     }
                 }
                 if profile_args(jtext(values[i], "launchArgs")).is_none() { return .Err("Check quotes in launchArgs.") }
@@ -146,14 +146,14 @@ pub fn AccountPolicy.launch(p: AccountPolicy, provider: wire.Provider, move laun
 }
 
 pub fn World.load_account_policy(mut w: World, data: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Random } {
-    let source = std.sys.Env.var_non_empty("NOE_POLICY_FILE") ?? ""
-    if std.sys.Fs.exists("/etc/noe/policy.json") ?? false {
-        if !source.is_empty() && source != "/etc/noe/policy.json" { std.sys.Stdio.eprintln("Two sources of managed policy. Choose one."); return false }
-        source = "/etc/noe/policy.json"
+    let source = std.sys.Env.var_non_empty("ICHOR_POLICY_FILE") ?? ""
+    if std.sys.Fs.exists("/etc/ichor/policy.json") ?? false {
+        if !source.is_empty() && source != "/etc/ichor/policy.json" { std.sys.Stdio.eprintln("Two sources of managed policy. Choose one."); return false }
+        source = "/etc/ichor/policy.json"
     }
-    let native = "/Library/Managed Preferences/app.noe.plist"
+    let native = "/Library/Managed Preferences/app.ichor.plist"
     let profile = std.os.target() is .MacOs && (std.sys.Fs.exists(native) ?? false)
-    let saved = w.pref(.Host("noe"), "accounts.policy")
+    let saved = w.pref(.Host("ichor"), "accounts.policy")
     if (!source.is_empty() && !saved.is_empty()) || (profile && (!source.is_empty() || !saved.is_empty())) { std.sys.Stdio.eprintln("Two sources of managed policy. Choose one."); return false }
     if !profile && source.is_empty() && saved.is_empty() { return true }
     let text = if profile { policy_command("/usr/bin/plutil", ["-extract", "Policy", "raw", "-o", "-", native.clone()]) ?? "" } else if source.is_empty() { saved } else { std.sys.Fs.read_text(source) ?? "" }
@@ -171,8 +171,8 @@ pub fn World.policy_change(mut w: World, q: Req) -> Reply needs { Change } {
     }
     if q.at(3) == "check" { return .Say("Valid policy for ${policy.organization}. SHA-256: ${sha256(text)}") }
     if q.at(3) != "save" && q.at(3) != "remove" { return .Missing }
-    if w.sessions.find(q.session) is .Some(device) && !policy.client(device.ip) { return .Say("This would block the browser managing Noe. Allow this client before applying the policy.") }
-    w.set_pref(.Host("noe"), "accounts.policy", policy.text)
+    if w.sessions.find(q.session) is .Some(device) && !policy.client(device.ip) { return .Say("This would block the browser managing Ichor. Allow this client before applying the policy.") }
+    w.set_pref(.Host("ichor"), "accounts.policy", policy.text)
     w.policy = policy
     if !w.policy.links_enabled() { w.linking.jobs.clear() }
     let blocked: Vec<str> = []
@@ -228,7 +228,7 @@ pub fn World.policy_form(w: World, mut h: http.HtmlBuf) {
         kit.say(mut h, "muted small", "Check the policy above before exporting it. A machine can have one policy source.")
         kit.div(mut h, "line")
         for (kind, label) in [("json", "Download JSON"), ("mac", "macOS profile"), ("win", "Windows templates")] {
-            kit.button(mut h, "policy.$kind", label, "", .Plain, .Here("noe.policyExport('$kind')"))
+            kit.button(mut h, "policy.$kind", label, "", .Plain, .Here("ichor.policyExport('$kind')"))
         }
         kit.end(mut h)
         kit.say(mut h, "muted small", "Use your Ed25519 signing key to publish updates at the same address. Without a file, the browser creates a one-time key. Your private key stays in this browser.")
@@ -240,7 +240,7 @@ pub fn World.policy_form(w: World, mut h: http.HtmlBuf) {
         h.text("Optional PKCS#8 key file")
         kit.open(mut h, "input", [("type", "file"), ("data-c", "policy.key"), ("accept", ".pem"), ("data-on:change", "document.getElementById('policy-result').textContent=el.files.length?'Signing key selected.':'Using a one-time key.'")])
         kit.close(mut h, "label")
-        kit.button(mut h, "policy.sign", "Sign in this browser", "key", .Plain, .Here("noe.policySign(el)"))
+        kit.button(mut h, "policy.sign", "Sign in this browser", "key", .Plain, .Here("ichor.policySign(el)"))
         kit.elem(mut h, "output", [("class", "stack"), ("id", "policy-result")], "")
         kit.end(mut h)
         kit.close(mut h, "details")
@@ -249,6 +249,6 @@ pub fn World.policy_form(w: World, mut h: http.HtmlBuf) {
     kit.end(mut h)
 }
 
-/// A provider that a policy may name. The ones that Noe had before are still read, so that an old signed policy stays
+/// A provider that a policy may name. The ones that Ichor had before are still read, so that an old signed policy stays
 /// valid, and they allow nothing.
 priv fn is_driver(name: str) -> bool { provider_of(name).is_some() || among(["cursor", "kiro", "pi", "muse", "fx", "acpRegistry"], name) }

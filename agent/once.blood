@@ -1,11 +1,11 @@
 /// Values from a person for one command of a running turn. Each is offered in a named pipe that only this user can open: the
 /// first who reads it gets the value, and the pipe is gone. Nothing is written to the disk.
 ///
-/// `noe-agent once --path <path>` waits at each pipe beside the turn. It gets the value through its input and never as an argument,
+/// `ichor-agent once --path <path>` waits at each pipe beside the turn. It gets the value through its input and never as an argument,
 /// because every process of the machine can read arguments. It ends with the turn.
 namespace agent
 
-/// Starts `noe-agent once` and does not wait for it.
+/// Starts `ichor-agent once` and does not wait for it.
 priv const BESIDE: str = "exec 3<&0; \"$$1\" once --path \"$$2\" <&3 3<&- >/dev/null 2>&1 &"
 
 /// Offers the values and says where they are.
@@ -35,7 +35,7 @@ priv fn make_pipe() -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys
     // This one is in memory and belongs to the user.
     if std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") is .Some(own) { if std.sys.Fs.exists(own) ?? false { folder = own.clone() } }
     let named = std.sys.command("mktemp")
-    named.args = ["-u", "-p", folder, "noe-once.XXXXXXXXXXXX"]
+    named.args = ["-u", "-p", folder, "ichor-once.XXXXXXXXXXXX"]
     let out = (try std.sys.Process.run(named)).ok()?
     let path = out.stdout.trim().clone()
     let c = std.sys.command("mkfifo")
@@ -44,7 +44,7 @@ priv fn make_pipe() -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys
     if made.status is .Code { code: 0 } { .Some(path) } else { .None }
 }
 
-/// `noe-agent once --path <path>`: hands its input to the first reader of the pipe, then takes the pipe away.
+/// `ichor-agent once --path <path>`: hands its input to the first reader of the pipe, then takes the pipe away.
 pub fn give_once(path: str) needs { std.sys.Fs, std.sys.Stdio } {
     let value = std.bytes.Bytes.new()
     while (std.sys.Stdio.read_in(mut value) ?? 0) > 0 {}

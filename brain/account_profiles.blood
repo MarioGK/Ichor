@@ -217,7 +217,7 @@ pub fn World.profile_act(mut w: World, q: Req) -> Reply needs { Change } {
                 if !q.can(EVERYTHING) { return .Say("Only the installation owner can change how a program starts.") }
                 if w.policy.fixed(a.provider) { return .Say("${w.policy.organization} manages how this program starts.") }
             }
-            if !profile_args_allowed(a.provider, profile_args(a.args) ?? []) { return .Say("Noe manages authentication, tools and permissions. Remove those launch arguments.") }
+            if !profile_args_allowed(a.provider, profile_args(a.args) ?? []) { return .Say("Ichor manages authentication, tools and permissions. Remove those launch arguments.") }
             a.models = []
             for model in q.field("models").split(",") {
                 let m = model.trim()
@@ -253,7 +253,7 @@ pub fn World.profile_act(mut w: World, q: Req) -> Reply needs { Change } {
             if action == "profile-var" && (!q.can(EVERYTHING) || w.policy.fixed(a.provider)) { return .Say("Launch variables are managed by the installation owner or organization.") }
             if action == "profile-key" && !among(["key", "router", "platform-key"], a.method) { return .Missing }
             let name = if action == "profile-key" { a.key_name() } else if action == "profile-unset" { q.at(4) } else { q.field("variable").trim() }
-            if !profile_name_ok(name, true) || name.starts_with("NOE_") || name.starts_with("LD_") || name.starts_with("DYLD_") || among(["HOME", "SHELL", "PATH"], name) { return .Say("Use a variable name of up to 128 letters, digits and underscores. System names are reserved.") }
+            if !profile_name_ok(name, true) || name.starts_with("ICHOR_") || name.starts_with("LD_") || name.starts_with("DYLD_") || among(["HOME", "SHELL", "PATH"], name) { return .Say("Use a variable name of up to 128 letters, digits and underscores. System names are reserved.") }
             a.vars = a.vars.filter { v => v.name != name }
             if action == "profile-unset" {
                 if name != a.key_name() && (!q.can(EVERYTHING) || w.policy.fixed(a.provider)) { return .Say("Launch variables are managed by the installation owner or organization.") }

@@ -1,6 +1,6 @@
 namespace brain
 
-pub fn speech_setting(name: str) -> bool { name == "NOE_STT_PROXY_URL" || name == "NOE_STT_PROXY_TOKEN" }
+pub fn speech_setting(name: str) -> bool { name == "ICHOR_STT_PROXY_URL" || name == "ICHOR_STT_PROXY_TOKEN" }
 
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "speech_health", about: "Check the configured speech proxy from a connected worker without sending audio or a token. Use result to read the status.")
@@ -21,9 +21,9 @@ pub fn World.speech_check(mut w: World, q: Req, seconds: u64) -> str needs { Cha
     if w.speech_status(q) == "checking" { return "checking" }
     let _ = w.seen.remove(part)
     let url = ""
-    if w.secret_of("NOE_STT_PROXY_URL", "", q.workspace) is .Some(s) { url = (w.values.get_cloned(s.id) ?? "").trim() }
+    if w.secret_of("ICHOR_STT_PROXY_URL", "", q.workspace) is .Some(s) { url = (w.values.get_cloned(s.id) ?? "").trim() }
     let configured = false
-    if w.secret_of("NOE_STT_PROXY_TOKEN", "", q.workspace) is .Some(s) { configured = !(w.values.get_cloned(s.id) ?? "").trim().is_empty() }
+    if w.secret_of("ICHOR_STT_PROXY_TOKEN", "", q.workspace) is .Some(s) { configured = !(w.values.get_cloned(s.id) ?? "").trim().is_empty() }
     if url.ends_with("/") { url = url[0..url.len() - 1].clone() }
     let status = "unconfigured"
     if configured && wire.otlp_address(url) && url.split("/").len() == 3 {
@@ -47,7 +47,7 @@ pub fn World.api_speech(mut w: World, q: Req, args: str) -> Result<Told, str> ne
 }
 
 pub fn World.speech_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
-    kit.card(mut h, "Speech proxy", "Optional. In Settings, Secrets, save NOE_STT_PROXY_URL as the server address and NOE_STT_PROXY_TOKEN as the key. A worker checks /health without sending the key or audio.")
+    kit.card(mut h, "Speech proxy", "Optional. In Settings, Secrets, save ICHOR_STT_PROXY_URL as the server address and ICHOR_STT_PROXY_TOKEN as the key. A worker checks /health without sending the key or audio.")
     let status = w.speech_status(q)
     if !status.is_empty() { kit.say(mut h, "hint", if status == "checking" { "Checking the speech proxy. Choose Check again to see the result." } else { "Speech proxy: $status" }) }
     kit.button(mut h, "checks.speech", "Test speech proxy", "", .Plain, .Post("/settings/checks/speech"))

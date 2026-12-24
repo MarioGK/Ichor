@@ -1,4 +1,4 @@
-/// Everything Noe remembers. Each struct is one collection in TerraScale. Times are Unix milliseconds.
+/// Everything Ichor remembers. Each struct is one collection in TerraScale. Times are Unix milliseconds.
 namespace brain
 
 @derive(std.Json, store.Doc)
@@ -73,7 +73,7 @@ pub struct Host {
     pub seen: u64 = 0,
     /// The highest event number the brain has kept.
     pub kept: u64 = 0,
-    /// Its agent can use the accounts of Noe.
+    /// Its agent can use the accounts of Ichor.
     pub gate: bool = false,
     /// Its agent can pack and unpack threads that move.
     pub moves: bool = false,
@@ -137,7 +137,7 @@ pub struct Bot {
     /// Its picture: an emoji or up to two letters, and the name of a color. Empty takes them from its name.
     pub mark: str = "",
     pub color: str = "",
-    /// The files that Noe wrote into its repository, and finished work that is not in the journal there yet.
+    /// The files that Ichor wrote into its repository, and finished work that is not in the journal there yet.
     pub kept: Vec<Kept> = [],
     pub finished: Vec<Finished> = [],
     /// Lines of the memory index that are too many, so that no turn gets them.
@@ -271,7 +271,7 @@ pub struct Turn {
     pub tavern_seen: u64 = 0,
     /// Exact bytes of new Tavern context supplied with this turn and its tool replies.
     pub tavern_bytes: u64 = 0,
-    /// Id of the Noe session that asked for this work, never its cookie.
+    /// Id of the Ichor session that asked for this work, never its cookie.
     pub tool_session: str = "",
     pub id: str,
     pub thread: str = "",
@@ -281,7 +281,7 @@ pub struct Turn {
     pub model: str = "",
     /// The item with the message that started it.
     pub prompt: str = "",
-    /// SHA-256 of the token of the `noe` tools.
+    /// SHA-256 of the token of the `ichor` tools.
     pub token: str = "",
     pub queued: u64 = 0,
     pub started: u64 = 0,
@@ -318,9 +318,9 @@ pub struct Turn {
 
 /// Who wrote an item.
 @derive(Copy, std.Json, std.Eq, std.Show)
-pub enum Author { Person, Model, Bot, Noe }
+pub enum Author { Person, Model, Bot, Ichor }
 
-/// One entry in a thread: a message, a thought, a tool call or a note from Noe.
+/// One entry in a thread: a message, a thought, a tool call or a note from Ichor.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "items")
 pub struct Item {
@@ -405,7 +405,7 @@ pub struct Ask {
     pub answer: str = "",
     pub answered: u64 = 0,
     pub at: u64 = 0,
-    /// A key that Noe took out of a file, encrypted with age. `secret` is the name that stands there now.
+    /// A key that Ichor took out of a file, encrypted with age. `secret` is the name that stands there now.
     pub found: str = "",
     /// A bot that a model suggests. A person creates it with one click.
     pub bot_name: str = "",
@@ -428,7 +428,7 @@ pub struct Ask {
     pub workspace: str = "",
     pub turn: str = "",
     pub by: str = "",
-    /// `link` asks for a link to another Noe. Empty is a usual question.
+    /// `link` asks for a link to another Ichor. Empty is a usual question.
     pub kind: str = "",
 }
 
@@ -589,7 +589,7 @@ pub struct Mission {
     pub asked_in: str = "",
     /// Output tokens of all its turns so far.
     pub spent: u64 = 0,
-    /// How often Noe has reminded the lead since the plan changed last.
+    /// How often Ichor has reminded the lead since the plan changed last.
     pub nudges: u64 = 0,
     /// Why the mission cannot go on without a person.
     pub problem: str = "",
@@ -678,7 +678,7 @@ pub struct TaskEvent {
     pub task: str = "",
     /// plan, state, evidence, question, check or note.
     pub kind: str = "",
-    /// Who did it: a user, or lead, worker, check and noe.
+    /// Who did it: a user, or lead, worker, check and ichor.
     pub by: str = "",
     pub text: str = "",
     /// The plan as it was before a change, so that the change can be undone.
@@ -725,7 +725,7 @@ pub struct Review {
 @derive(std.Json, std.Eq)
 pub struct Limit { pub email: str, pub workspaces: Vec<str> = [] }
 
-/// Settings. The document `noe` has who may enter, and the preferences of the first workspace. Every other workspace has
+/// Settings. The document `ichor` has who may enter, and the preferences of the first workspace. Every other workspace has
 /// a document with its own id for its preferences.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "settings")

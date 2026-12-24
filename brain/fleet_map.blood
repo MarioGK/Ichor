@@ -1,4 +1,4 @@
-/// The other view of the servers: Noe in the middle, its servers around it, and the Noes that are linked with it further
+/// The other view of the servers: Ichor in the middle, its servers around it, and the Ichors that are linked with it further
 /// out. A line says how the connection is. `web/map.js` zooms, finds and moves the focus with the arrow keys.
 namespace brain
 
@@ -32,9 +32,9 @@ pub fn World.draw_fleet_map(w: World) -> http.SafeHtml needs { std.sys.Clock } {
     h.raw("<svg viewBox=\"-600 -460 1200 920\" aria-hidden=\"true\">")
     for n in nodes { h.raw("<line class=\"map-wire ${n.tone.word()}${if n.dashed { " dashed" } else { "" }}\" data-to=\"${n.id}\" x1=\"0\" y1=\"0\" x2=\"${n.x}\" y2=\"${n.y}\"/>") }
     h.raw("</svg>")
-    kit.open(mut h, "div", [("class", "map-node noe"), ("style", "--x:0;--y:0")])
+    kit.open(mut h, "div", [("class", "map-node ichor"), ("style", "--x:0;--y:0")])
     kit.elem(mut h, "b", [], w.own_name())
-    kit.elem(mut h, "small", [], "This Noe")
+    kit.elem(mut h, "small", [], "This Ichor")
     kit.end(mut h)
     for n in nodes {
         kit.open(mut h, "a", [("class", "map-node"), ("href", n.url.clone()), ("data-c", "map.server"), ("data-id", n.id.clone()), ("data-name", std.text.lower(n.name)), ("style", "--x:${n.x};--y:${n.y}")])
@@ -54,9 +54,9 @@ pub fn World.map_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clo
     kit.div(mut h, "card map-card")
     kit.div(mut h, "line")
     kit.open(mut h, "input", [("type", "search"), ("data-c", "map.find"), ("name", "find"), ("aria-label", "Find a server"), ("placeholder", "Find a server"), ("class", "grow"), ("autocomplete", "off")])
-    kit.button(mut h, "map.out", "Smaller", "minus", .Icon, .Here("noe.map.zoom(-1)"))
-    kit.button(mut h, "map.in", "Larger", "plus", .Icon, .Here("noe.map.zoom(1)"))
-    kit.button(mut h, "map.fit", "Fit everything", "frame", .Icon, .Here("noe.map.fit()"))
+    kit.button(mut h, "map.out", "Smaller", "minus", .Icon, .Here("ichor.map.zoom(-1)"))
+    kit.button(mut h, "map.in", "Larger", "plus", .Icon, .Here("ichor.map.zoom(1)"))
+    kit.button(mut h, "map.fit", "Fit everything", "frame", .Icon, .Here("ichor.map.fit()"))
     kit.end(mut h)
     kit.open(mut h, "div", [("class", "map-window"), ("id", "map-window")])
     h.safe(w.draw_fleet_map())
@@ -75,14 +75,14 @@ pub fn World.map_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clo
             kit.icon(mut h, "globe/sky")
             kit.elem(mut h, "b", [], link.name)
             kit.dot(mut h, if good { .Good } else { .Bad }, if good { "Reachable" } else { "Unavailable" })
-            kit.elem(mut h, "small", [], "Linked Noe · ${link_level_name(link.level)}")
+            kit.elem(mut h, "small", [], "Linked Ichor · ${link_level_name(link.level)}")
             kit.close(mut h, "a")
             i += 1
         }
         kit.end(mut h)
         if q.can("access.write") {
             kit.div(mut h, "fleet-map map-create")
-            kit.open(mut h, "button", [("class", "btn icon"), ("type", "button"), ("data-c", "map.connect"), ("title", "Link another Noe"), ("aria-label", "Link another Noe")])
+            kit.open(mut h, "button", [("class", "btn icon"), ("type", "button"), ("data-c", "map.connect"), ("title", "Link another Ichor"), ("aria-label", "Link another Ichor")])
             kit.icon(mut h, "plus")
             kit.close(mut h, "button")
             kit.end(mut h)
@@ -91,7 +91,7 @@ pub fn World.map_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clo
     kit.end(mut h)
     kit.elem(mut h, "output", [("id", "map-selection"), ("class", "small muted"), ("aria-live", "polite")], "")
     if q.can("access.read") && q.can("access.write") && w.policy.links_enabled() {
-        kit.say(mut h, "small muted", "Use + to link another Noe. To change a link, drag + to that Noe or select it with Space and activate +. You can review access before linking.")
+        kit.say(mut h, "small muted", "Use + to link another Ichor. To change a link, drag + to that Ichor or select it with Space and activate +. You can review access before linking.")
     }
     kit.div(mut h, "line small muted map-legend")
     for x in [(kit.Tone.Good, "Connected"), (kit.Tone.Wait, "On its way"), (kit.Tone.Bad, "Away or broken"), (kit.Tone.Idle, "Switched off")] {

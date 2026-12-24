@@ -1,13 +1,13 @@
-/// The benchmark: how many of the features that Noe must have were really used in this run.
+/// The benchmark: how many of the features that Ichor must have were really used in this run.
 ///
-/// `features.tsv` lists every feature of T3 Code and of the old Noe, one in each line: id, state, name and what exactly
+/// `features.tsv` lists every feature of T3 Code and of the old Ichor, one in each line: id, state, name and what exactly
 /// happens. A step says `b.proves("t3.threads.snooze")` after it saw the effect. That counts only when the whole step
 /// passed, so nothing is marked by hand.
 namespace journey
 
 pub struct Feature {
     pub id: str,
-    /// `open`: still to build. `proven`: a step must prove it, or the journey fails. `native`: impossible in a browser. `dead`: never worked in the old Noe either.
+    /// `open`: still to build. `proven`: a step must prove it, or the journey fails. `native`: impossible in a browser. `dead`: never worked in the old Ichor either.
     /// `dropped`: the owner does not want it.
     pub state: str = "open",
     pub name: str = "",
@@ -60,7 +60,7 @@ pub fn score(ends: Vec<Ending>, complete: bool) -> bool needs { std.sys.Stdio, s
     for line in wrong { std.sys.Stdio.eprintln("benchmark  $line") }
     let part = if wanted == 0 { 0 } else { have * 1000 / wanted }
     std.sys.Stdio.eprintln("benchmark  $have of $wanted features work, ${part / 10}.${part % 10} %. The list is in out/journey/benchmark.txt")
-    // The last word on "everything is there": NOE_BENCHMARK=full journey/run.sh
-    let full = (std.sys.Env.var("NOE_BENCHMARK") ?? "") == "full"
+    // The last word on "everything is there": ICHOR_BENCHMARK=full journey/run.sh
+    let full = (std.sys.Env.var("ICHOR_BENCHMARK") ?? "") == "full"
     wrong.is_empty() && (!full || have == wanted)
 }

@@ -33,7 +33,7 @@
   }
   document.addEventListener('change', e => { if (e.target.matches?.('#several input')) count() })
   // The threads run in the background. The page stays, and what could not start comes back with its message.
-  noe.several = ({ started, failed, why }, el) => {
+  ichor.several = ({ started, failed, why }, el) => {
     const form = el.closest('form'), text = form.elements.text.value, at = location.pathname + location.search, key = form.dataset.draft
     const words = started === 1 ? '1 thread started.' : `${started} threads started.`
     for (const box of form.querySelectorAll('#several input')) box.checked = failed.includes(box.value)
@@ -47,14 +47,14 @@
     // Somebody who went on meanwhile gets the message back with a click.
     if (!form.isConnected) toast('The message was not sent to every model.', { name: 'toast.restore', label: 'Restore prompt' }, () => {
       localStorage.setItem(key, JSON.stringify(text))
-      noe.visit(at)
+      ichor.visit(at)
     }, 12)
   }
 
   // --- Settling without a connection ---
 
-  // Each entry is one request that Noe did not get: its address, its fields, and the threads with the mark that they had.
-  const KEY = 'noe-outbox'
+  // Each entry is one request that Ichor did not get: its address, its fields, and the threads with the mark that they had.
+  const KEY = 'ichor-outbox'
   const person = () => document.body.dataset.live?.match(/on=keys:(\w+)/)?.[1] ?? ''
   const stored = () => { try { const entries = JSON.parse(localStorage.getItem(KEY)); return Array.isArray(entries) ? entries : [] } catch { return [] } }
   const here = x => x.who === person() && x.workspace === document.body.dataset.workspace
@@ -87,7 +87,7 @@
     entry.workspace = document.body.dataset.workspace
     let answer = null
     try { answer = await ask(to, options) } catch (e) { if (!(e instanceof TypeError)) throw e }
-    // The way to Noe can answer for it while it is gone.
+    // The way to Ichor can answer for it while it is gone.
     if (answer && ![502, 503, 504].includes(answer.status)) return answer
     if (!entry.who || !here(entry)) return answer ?? Response.error()
     entry.id = `w${Date.now()}`
@@ -95,8 +95,8 @@
     put([...box().map(x => ({ ...x, ids: x.ids.filter(id => !entry.ids.includes(id)) })).filter(x => x.ids.length), entry])
     const note = document.createElement('div')
     note.innerHTML = '<div class="toast offer"><span class="grow"></span><button type="button" class="btn ghost" data-c="toast.undo">Undo</button></div>'
-    note.querySelector('span').textContent = `${WORDS[entry.verb]}. Waiting to sync with Noe.`
-    note.querySelector('button').setAttribute('data-on:click', `noe.outbox.drop('${entry.id}')`)
+    note.querySelector('span').textContent = `${WORDS[entry.verb]}. Waiting to sync with Ichor.`
+    note.querySelector('button').setAttribute('data-on:click', `ichor.outbox.drop('${entry.id}')`)
     return new Response(note.innerHTML, { headers: { 'content-type': 'text/html', 'datastar-selector': '#toasts', 'datastar-mode': 'append' } })
   }
 
@@ -104,8 +104,8 @@
   function paint() {
     const all = new Map(box().flatMap(x => x.ids.map(id => [id, x.verb])))
     const open = location.pathname.match(/^\/t\/([\w-]+)$/)?.[1], verb = all.get(open)
-    if (verb) noe.note?.({ id: 'outbox', text: `${WORDS[verb]}, and waiting to sync with Noe.`, dismiss: false })
-    else noe.unnote?.('outbox')
+    if (verb) ichor.note?.({ id: 'outbox', text: `${WORDS[verb]}, and waiting to sync with Ichor.`, dismiss: false })
+    else ichor.unnote?.('outbox')
   }
 
   let sending = false
@@ -119,15 +119,15 @@
         const fields = new URLSearchParams(entry.fields.filter(f => f[0] !== 'thread'))
         for (const id of entry.ids) { fields.append('thread', id); fields.set('mark:' + id, entry.marks[id]) }
         fields.set('waited', '1')
-        const answer = await ask(entry.url, { method: 'POST', body: fields, headers: { 'X-Noe-Workspace': entry.workspace }, signal: AbortSignal.timeout(20_000) })
+        const answer = await ask(entry.url, { method: 'POST', body: fields, headers: { 'X-Ichor-Workspace': entry.workspace }, signal: AbortSignal.timeout(20_000) })
         if (!here(entry) || answer.status === 401 || answer.status === 429 || answer.status >= 500) break
         put(box().filter(x => x.id !== entry.id))
-        await noe.apply(answer)
+        await ichor.apply(answer)
       }
     } catch { /* It is still away. */ }
     sending = false
   }
-  noe.outbox = { drop: id => put(box().filter(x => x.id !== id)) }
+  ichor.outbox = { drop: id => put(box().filter(x => x.id !== id)) }
   function send() {
     if (sending || !box().length) return
     if (!navigator.locks) return flush()
@@ -138,6 +138,6 @@
   setInterval(send, 3000)
   const side = byId('side')
   if (side) new MutationObserver(() => { if (box().length) paint() }).observe(side, { childList: true, subtree: true })
-  addEventListener('noe-page', paint)
+  addEventListener('ichor-page', paint)
   if (box().length) setTimeout(paint)
 }

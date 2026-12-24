@@ -7,7 +7,7 @@ pub fn World.ops_service_page(w: World, host: str) -> Option<Page> needs { std.s
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Updates")
-    kit.card(mut h, "Service · ${server.name}", "The service starts the agent automatically. Restart, repair and removal are available only to idle agents installed with the Noe user service.")
+    kit.card(mut h, "Service · ${server.name}", "The service starts the agent automatically. Restart, repair and removal are available only to idle agents installed with the Ichor user service.")
     let part = "ops-service:$host"
     let busy = false
     w.looks.for_each({ _, x => if x.part == part { busy = true } })
@@ -19,7 +19,7 @@ pub fn World.ops_service_page(w: World, host: str) -> Option<Page> needs { std.s
         if !a.text.is_empty() { kit.say(mut h, "ops-wrap", a.text) }
         kit.div(mut h, "ops-actions")
         if a.text.contains("Startup failed.") || a.text.contains("Download failed.") {
-            kit.button(mut h, "service.copy", "Copy details", "", .Plain, .Here("noe.copyService()"))
+            kit.button(mut h, "service.copy", "Copy details", "", .Plain, .Here("ichor.copyService()"))
             kit.button(mut h, "service.updates", "Review updates", "", .Plain, .Go("/settings/updates"))
         }
         kit.button(mut h, "service.status", "Check service", "", .Plain, .Post("/settings/service/$host/status"))

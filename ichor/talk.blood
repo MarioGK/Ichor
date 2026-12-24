@@ -1,32 +1,32 @@
-/// How `noe` reaches the brain: the address and the token of the person, and one request. The program `curl` makes the
+/// How `ichor` reaches the brain: the address and the token of the person, and one request. The program `curl` makes the
 /// connection, because Blood's TLS is not audited. The token goes to its input and is never on a command line.
-namespace noe
+namespace ichor
 
 /// Who is signed in, and where.
 @derive(std.Json)
 pub struct Login { pub address: str = "", pub token: str = "" }
 
-/// Why a command did not work, and the status that `noe` ends with: 1 for a failure, 2 when a person has to do something.
+/// Why a command did not work, and the status that `ichor` ends with: 1 for a failure, 2 when a person has to do something.
 pub struct Trouble { pub text: str, pub code: u8 = 1 }
 
 pub struct Answer { pub status: u64, pub body: str }
 
 pub fn trouble(text: str) -> Trouble { Trouble { text: text.clone() } }
 
-/// `NOE_URL` and `NOE_API_TOKEN` go before the file, for scripts and for a second Noe.
+/// `ICHOR_URL` and `ICHOR_API_TOKEN` go before the file, for scripts and for a second Ichor.
 pub fn known_login() -> Login needs { std.sys.Env, std.sys.Fs } {
     let l = std.json.decode<Login>(std.sys.Fs.read_text(login_file()) ?? "") ?? Login {}
-    if std.sys.Env.var_non_empty("NOE_URL") is .Some(url) {
+    if std.sys.Env.var_non_empty("ICHOR_URL") is .Some(url) {
         // A token belongs to one address and is never sent to another one.
         if clean_address(url) != l.address { l = Login { address: clean_address(url) } }
     }
-    if std.sys.Env.var_non_empty("NOE_API_TOKEN") is .Some(token) { l.token = token.trim().clone() }
+    if std.sys.Env.var_non_empty("ICHOR_API_TOKEN") is .Some(token) { l.token = token.trim().clone() }
     l
 }
 
 pub fn settings_folder() -> str needs { std.sys.Env } {
     let base = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.config"
-    "$base/noe"
+    "$base/ichor"
 }
 priv fn login_file() -> str needs { std.sys.Env } { "${settings_folder()}/login.json" }
 
@@ -66,9 +66,9 @@ priv fn private_file(path: str) needs { std.sys.Process } fails { Trouble } {
     if !(out.status is .Code(0)) { fail trouble("Cannot protect $path.") }
 }
 
-priv const MARK: str = "\nnoe-status:"
+priv const MARK: str = "\nichor-status:"
 
-priv fn noe_origin(address: str) -> bool {
+priv fn ichor_origin(address: str) -> bool {
     let https = address.starts_with("https://")
     if !https && !address.starts_with("http://") { return false }
     let start: u64 = if https { 8 } else { 7 }
@@ -88,10 +88,10 @@ priv fn noe_origin(address: str) -> bool {
 
 /// One request. `body` is JSON and empty for a GET.
 pub fn send(l: Login, method: str, path: str, body: str, seconds: u64 = 60, kind: str = "application/json") -> Answer needs { std.sys.Process } fails { Trouble } {
-    if l.address.is_empty() { fail Trouble { text: "You are not signed in. Run: noe login <address>", code: 2 } }
-    if !noe_origin(l.address) { fail trouble("Use the HTTPS address of Noe, or HTTP on localhost.") }
+    if l.address.is_empty() { fail Trouble { text: "You are not signed in. Run: ichor login <address>", code: 2 } }
+    if !ichor_origin(l.address) { fail trouble("Use the HTTPS address of Ichor, or HTTP on localhost.") }
     if l.token.contains("\r") || l.token.contains("\n") { fail trouble("A token must fit on one line.") }
-    let set = "url = \"${quoted("${l.address}$path")}\"\nrequest = \"$method\"\ngloboff\nsilent\nproto = \"=http,https\"\nconnect-timeout = 15\nmax-time = $seconds\nuser-agent = \"noe\"\nheader = \"Expect:\"\nheader = \"Accept: application/json\"\nwrite-out = \"\\nnoe-status:%{http_code}\"\n"
+    let set = "url = \"${quoted("${l.address}$path")}\"\nrequest = \"$method\"\ngloboff\nsilent\nproto = \"=http,https\"\nconnect-timeout = 15\nmax-time = $seconds\nuser-agent = \"ichor\"\nheader = \"Expect:\"\nheader = \"Accept: application/json\"\nwrite-out = \"\\nichor-status:%{http_code}\"\n"
     if !l.token.is_empty() { set.push("header = \"Authorization: Bearer ${quoted(l.token)}\"\n") }
     if method != "GET" { set.push("header = \"Content-Type: $kind\"\ndata-binary = \"${quoted(if body.is_empty() { "{}" } else { body })}\"\n") }
     let c = std.sys.command("curl")
@@ -99,7 +99,7 @@ pub fn send(l: Login, method: str, path: str, body: str, seconds: u64 = 60, kind
     c.args = ["-q", "-K", "-"]
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .Null
-    let child = std.sys.spawn_io(c, options) catch { _ => fail trouble("The program curl is missing. noe needs it to reach ${l.address}.") }
+    let child = std.sys.spawn_io(c, options) catch { _ => fail trouble("The program curl is missing. ichor needs it to reach ${l.address}.") }
     let sent = try child.write_all(std.bytes.of_str(set).view_of())
     child.close_stdin()
     if sent.is_err() { std.sys.IoChild.abort(move child); fail trouble("Could not send the request to curl.") }
@@ -114,7 +114,7 @@ pub fn send(l: Login, method: str, path: str, body: str, seconds: u64 = 60, kind
     let text = std.text.from_utf8_lossy(came.view_of())
     let at = last_of(text, MARK)
     let status = if at < text.len() { std.num.parse_u64(text[at + MARK.len()..text.len()].trim()) ?? 0 } else { 0 }
-    if status == 0 { fail trouble("Noe does not answer at ${l.address}.") }
+    if status == 0 { fail trouble("Ichor does not answer at ${l.address}.") }
     Answer { status, body: text[0..at].clone() }
 }
 
@@ -142,24 +142,24 @@ priv fn quoted(text: str) -> str { text.replace("\\", "\\\\").replace("\"", "\\\
 pub fn part_of(v: std.json.Value, key: str) -> std.json.Value { match v.get_view(key) { .Some(x) => x.to_owned(), .None => .Null } }
 pub fn text_of(v: std.json.Value, key: str) -> str { match v.get_view(key) { .Some(x) => x.as_str() ?? "", .None => "" } }
 
-/// Does one operation of Noe, see `brain/api.blood`, and returns the JSON of its answer.
+/// Does one operation of Ichor, see `brain/api.blood`, and returns the JSON of its answer.
 pub fn run(l: Login, name: str, args: str, seconds: u64 = 60) -> str needs { std.sys.Process } fails { Trouble } {
     let a = send(l, "POST", "/api/$name", args, seconds)?
     if a.status == 200 { return a.body }
-    if a.status == 401 { fail Trouble { text: "Your sign-in is over or was revoked. Run: noe login ${l.address}", code: 2 } }
+    if a.status == 401 { fail Trouble { text: "Your sign-in is over or was revoked. Run: ichor login ${l.address}", code: 2 } }
     let why = text_of(std.json.Value.parse(a.body) ?? .Null, "error")
-    fail trouble(if why.is_empty() { "Noe answered with the status ${a.status}." } else { hide_tokens(why) })
+    fail trouble(if why.is_empty() { "Ichor answered with the status ${a.status}." } else { hide_tokens(why) })
 }
 
 /// No message ever shows a token, whoever wrote it.
 pub fn hide_tokens(text: str) -> str {
     let out = text.clone()
     let from: u64 = 0
-    while (try out.find_from("noe_", from)).ok() is .Some(at) {
-        let end = at + "noe_".len()
+    while (try out.find_from("ichor_", from)).ok() is .Some(at) {
+        let end = at + "ichor_".len()
         while end < out.len() && ((out.byte(end) >= '0' && out.byte(end) <= '9') || (out.byte(end) >= 'a' && out.byte(end) <= 'f')) { end += 1 }
         if end - at > 24 { out = "${out[0..at]}[hidden]${out[end..out.len()]}" }
-        from = at + "noe_".len()
+        from = at + "ichor_".len()
     }
     out
 }

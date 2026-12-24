@@ -4,7 +4,7 @@ Decided by the owner on 2026-12-24, in answers to questions. Where another docum
 
 ## The words
 
-The owner chose these words. They are what people read everywhere in Noe: pages, cards, notifications, commands and what the models say.
+The owner chose these words. They are what people read everywhere in Ichor: pages, cards, notifications, commands and what the models say.
 
 | Word | Before | In the code |
 |---|---|---|
@@ -35,16 +35,16 @@ The owner says what is needed. The god of the workspace gives quests, and leader
 
 The owner writes many short, loose messages all day: "hey, fix this", and a minute later "hey, fix that other thing", about something else entirely.
 
-1. **Noe itself, not the model, makes sure that nothing is lost.** Every message of the owner is an open note on the board the moment it arrives, also
+1. **Ichor itself, not the model, makes sure that nothing is lost.** Every message of the owner is an open note on the board the moment it arrives, also
    while the god is busy, offline or out of quota. A note closes only when the god linked it to a quest, a task on the board, an answer or a reason
-   why not. A turn of the god cannot end with a note that it did not deal with; Noe asks again, and shows what is left.
+   why not. A turn of the god cannot end with a note that it did not deal with; Ichor asks again, and shows what is left.
 2. **Fast.** The god's turn is short: read the open notes, sort them, post quests, answer in one or two lines. From the message to the posted quest it
    should take seconds. It does not explore the code first; that is the work of the leader.
 3. **One message can become several quests, and several messages can belong to one.** "Also make it blue" goes to the quest that already runs, and its
    leader hears it at once. The exact words of the owner always travel with the quest.
 4. **Keeping it tidy.** The god joins doubles, puts things in order, sees what blocks what, drops what is done or outdated and says so. It does that
    between messages and in its nightly tidy-up. Small things that fit together may become one quest, but never wait for that.
-5. The board survives everything: long conversations, a new session, another model, a restart. It is stored by Noe and given to the god in a short form,
+5. The board survives everything: long conversations, a new session, another model, a restart. It is stored by Ichor and given to the god in a short form,
    so the god needs no long memory to know what is open.
 
 **The prompt of the god is very small and direct.** The fixed part has at most 1,200 characters. It says: you are the entrance, write down everything,
@@ -75,11 +75,11 @@ kind of like an adventurers' board: the leaders can take the quests, and the god
 
 1. **The quest board** shows every quest of the workspace like notices on the board of a guild. The god posts a quest open for all, or gives it to one leader.
 2. **Leaders take open quests themselves.** A free leader looks at the board and takes the one that fits its skills and history best. Two leaders never get
-   the same quest: Noe gives it to the first. The god steps in when nobody takes a quest within seconds, so taking never makes anything slower.
+   the same quest: Ichor gives it to the first. The god steps in when nobody takes a quest within seconds, so taking never makes anything slower.
 3. **The tavern** is the one message board of the leaders of a workspace. They write there what others should know (what they are changing, what they found,
    who needs what), answer each other, ask for help, hand over a part, and join for a quest that needs two leaders. The god reads it too.
 4. It has to help and not to chatter: a leader reads what is new when it starts and between tasks, writes only what another one needs, and pays for every
-   message with tokens. Noe itself puts a note there when two quests touch the same files. No endless rounds; a hard limit per quest.
+   message with tokens. Ichor itself puts a note there when two quests touch the same files. No endless rounds; a hard limit per quest.
 5. The owner can read the tavern at any time and write into it. It never sends notifications.
 
 **How it looks.** Like a good game, but calm and quick to read: the board with quests as cards, the state of each (posted, party forms, under way, trial by
@@ -117,7 +117,7 @@ The owner likes the rooms and wants them for working together with other people 
 3. The leader cuts the quest into tasks, says for each one when it is done and how that is tested, and what has to wait for what. Everything that does
    not have to wait runs **at the same time**, each task in an own agent, thread and worktree, spread over the servers, up to what the servers and the
    limits of the accounts allow. Several quests run at the same time too. The god goes on talking while they run.
-4. The leader picks the model for each member, see "Models". When a limit is reached, Noe goes on with another provider.
+4. The leader picks the model for each member, see "Models". When a limit is reached, Ichor goes on with another provider.
 5. Each task gets a check by the judge, who did not write the work, with evidence: tests that ran, output, pictures. What fails goes back with the
    reason. The party tries another way before the god asks the owner.
 6. When the tasks are together, the whole is tested again on the newest main branch, against what the owner asked for and not only task by task.
@@ -134,7 +134,7 @@ Rule for pushing at the start: `bryta`, `terrascale` and `ts-orchestrator` push 
 Decided by the owner on 2026-12-24: "I really like the level system, it's really fun to have. We can keep leveling up the leaders, because they know more and
 they have more memory."
 
-1. **A level means that a leader knows more**, never only that time went by. It comes from three things that Noe can check: quests delivered (a hard one counts more,
+1. **A level means that a leader knows more**, never only that time went by. It comes from three things that Ichor can check: quests delivered (a hard one counts more,
    one that came back counts less), skills learned and tried on real work, and memory that helped: something it knew was used in a quest and was right.
 2. **Each leader has an own memory**: what it learned about the repositories, the habits of the owner, mistakes and their cures. Short notes with the place where
    they come from. It gets the ones that fit when it takes a quest, and writes new ones when it delivers. The nightly tidy-up keeps them small and true.
@@ -186,7 +186,7 @@ Pictures, sound, video and files go into the chat as easily as in a good messeng
 
 ## The god takes care of itself
 
-Skills, MCP servers and instructions live in Noe and nowhere else: for all workspaces or for one, with a history, and every agent on every server gets them.
+Skills, MCP servers and instructions live in Ichor and nowhere else: for all workspaces or for one, with a history, and every agent on every server gets them.
 No repository is needed for them. Two routines come with every god, each with its time, a switch and "run now":
 
 - **Tidy up**, like the one of Orca: every night the god goes through its memory, joins what is double, drops what is old, corrects what is wrong, and
@@ -201,7 +201,7 @@ No repository is needed for them. Two routines come with every god, each with it
 - **Gods write to each other** freely, across workspaces, with questions and with work. Both chats show it as one small line that opens. Work that
   another god asked for becomes a quest there. Two gods never go on in circles: after a few rounds without a result they stop and say so.
 - **Notifications**: a quest is done, something failed, or the god asks. Nothing in between.
-- **Pictures**: Noe finds logos and icons in the repositories of a workspace, takes the best one for the workspace and its god, and shows the others to
+- **Pictures**: Ichor finds logos and icons in the repositories of a workspace, takes the best one for the workspace and its god, and shows the others to
   choose from. Without one it takes the picture of the GitHub organization, and then letters. Each repository shows its own.
 - **Removed**: the list of threads with pins, snoozing, tags, groups, order by hand and bulk actions; split view; side chats; new threads and new gods
   by hand; the workspace Main. **Kept**: search in everything, history, rooms for several people, copies of a god.

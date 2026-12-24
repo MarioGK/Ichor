@@ -1,5 +1,5 @@
 /// How long requests take. Each one is a span with the kind of its address, never with an id or a text. The last ones are
-/// only in memory. `noe trace summary` and pages about the state of Noe read them.
+/// only in memory. `ichor trace summary` and pages about the state of Ichor read them.
 namespace brain
 
 pub struct Span { pub name: str, pub at: u64, pub us: u64, pub failed: bool }
@@ -23,13 +23,13 @@ pub fn World.span_name(w: World, post: bool, path: str) -> str {
     for p in path.split("/") { if !p.is_empty() { parts.push(p.clone()) } }
     let way = if post { "POST" } else { "GET" }
     let first = parts.get_cloned(0) ?? ""
-    match first { "web" | "_noe" | "agent" | "hook" | "auth" | "oauth" | "mcp" | "connect" | "pair" | "live" | "model" => return "$way /$first", _ => () }
+    match first { "web" | "_ichor" | "agent" | "hook" | "auth" | "oauth" | "mcp" | "connect" | "pair" | "live" | "model" => return "$way /$first", _ => () }
     let r = w.rule_at(post, settings_path(parts))
     if r.right == EVERYTHING { "$way other" } else { "$way /${std.text.join(r.path, "/")}" }
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "trace_summary", about: "Counts the requests to Noe by kind, busiest first, with their rate, their time and their failures. Only the last ones are known, since the brain started.")
+@kit.Args(tool: "trace_summary", about: "Counts the requests to Ichor by kind, busiest first, with their rate, their time and their failures. Only the last ones are known, since the brain started.")
 pub struct ApiTraceSummary {
     @kit.Args(about: "Only the last minutes. Without it everything that is known.") pub minutes: u64 = 0,
     @kit.Args(about: "At most so many kinds. Without it 25.") pub limit: u64 = 25,

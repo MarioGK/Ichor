@@ -1,8 +1,8 @@
 /// What is left of the plans: one list of everything that has limits, for the page Usage, the composer and the picker of
-/// models. The numbers come from the accounts in Noe, from the programs on the servers, and from addresses of people.
+/// models. The numbers come from the accounts in Ichor, from the programs on the servers, and from addresses of people.
 namespace brain
 
-/// An account in Noe, the sign-in that a server has itself, or an account at an address.
+/// An account in Ichor, the sign-in that a server has itself, or an account at an address.
 pub struct LimitSource {
     /// `account:<name>`, `host:<id>:<provider>` or `address:<id>:<account>`.
     pub id: str,
@@ -55,7 +55,7 @@ pub fn World.limit_sources(w: World, workspace: str) -> Vec<LimitSource> needs {
         for x in w.hosts.rows.values() {
             if !w.online(x.id) { continue }
             for o in x.offers {
-                // Its accounts in Noe go before the sign-in of the server.
+                // Its accounts in Ichor go before the sign-in of the server.
                 if !o.signed_in || w.goes_through(x.id, workspace, o.provider) { continue }
                 let s = LimitSource { id: "host:${x.id}:${name_of(o.provider)}", name: x.name.clone(), provider: o.provider.clone(), host: x.id.clone() }
                 if w.loads.get_view(x.id) is .Some(load) {

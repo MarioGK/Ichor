@@ -19,7 +19,7 @@ priv layer DemoPages(config: Config): http.Exchange needs { std.sys.Fs } {
         if path.starts_with("/web/") { return .Reply(asset(config, path[5..], "")) }
         if path == "/page/showcase" { return .Reply(http.Response.text(200, SHOWCASE_HTML.clone()).with_content_type("text/html; charset=utf-8")) }
         let h = http.HtmlBuf.new()
-        h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Noe · Harbor lights</title><link rel=\"icon\" href=\"/web/icon.svg\"><link rel=\"stylesheet\" href=\"/web/all.css\"><script type=\"module\" src=\"/web/datastar.js\"></script></head><body><main id=\"main\" style=\"height:100dvh;width:100%;display:flex;flex-direction:column\">")
+        h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Ichor · Harbor lights</title><link rel=\"icon\" href=\"/web/icon.svg\"><link rel=\"stylesheet\" href=\"/web/all.css\"><script type=\"module\" src=\"/web/datastar.js\"></script></head><body><main id=\"main\" style=\"height:100dvh;width:100%;display:flex;flex-direction:column\">")
         h.safe(showcase_page().main)
         h.raw("</main></body></html>")
         .Reply(http.Response.html(200, h.finish()).with_header("Cache-Control", "no-store"))
@@ -43,7 +43,7 @@ pub fn demo(args: Vec<str>) -> u8 needs { std.sys.Host } {
     try {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port.to_u16()), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
-        let config = Config { port: std.sys.Net.local_port(listener)?, web: setting("NOE_WEB", "web") }
+        let config = Config { port: std.sys.Net.local_port(listener)?, web: setting("ICHOR_WEB", "web") }
         config.read_files()?
         let signals = std.sys.Signals.open([.Int, .Term])?
         defer signals.close() ?? ()

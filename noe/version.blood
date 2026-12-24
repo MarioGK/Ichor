@@ -1,4 +1,0 @@
-namespace noe
-
-/// The version of the format between `noe` and the brain. A release is named after its commit, see `install/noe.sh`.
-pub const VERSION: str = "0.1.0"

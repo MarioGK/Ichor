@@ -47,7 +47,7 @@ pub fn patch(html: str) -> http.SseFrame {
     http.SseFrame { event: "datastar-patch-elements", data: "elements ${lines.replace("\n", "\nelements ")}" }
 }
 
-/// Sends the journal to TerraScale. While it does not answer, Noe goes on and the pages say so.
+/// Sends the journal to TerraScale. While it does not answer, Ichor goes on and the pages say so.
 pub fn save(world: std.sync.Shared<std.sync.Mutex<World>>, stop: std.sync.Atomic<bool>) needs { store.Db, std.sys.Clock, std.sys.Stdio } {
     let wait: i64 = 100
     loop {

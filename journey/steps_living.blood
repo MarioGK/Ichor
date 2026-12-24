@@ -1,5 +1,5 @@
 /// Organizing threads that really work: titles, news, waking up, the tools of models, details, rules, overloaded servers, old
-/// tool calls and the triage of Noe itself. Most of it needs the cheap model.
+/// tool calls and the triage of Ichor itself. Most of it needs the cheap model.
 namespace journey
 
 /// Starts a thread without a repository and returns its id.

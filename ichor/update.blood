@@ -1,7 +1,7 @@
-/// `noe update`: takes the newest release of `noe` in the place of this program. The checksum of the release has to fit.
-namespace noe
+/// `ichor update`: takes the newest release of `ichor` in the place of this program. The checksum of the release has to fit.
+namespace ichor
 
-priv const RELEASES: str = "https://github.com/MarioGK/Noe/releases"
+priv const RELEASES: str = "https://github.com/MarioGK/Ichor/releases"
 
 priv fn curl_words(args: Vec<str>, most: u64) -> Vec<u8> needs { std.sys.Process } fails { Trouble } {
     let c = std.sys.command("curl")
@@ -9,7 +9,7 @@ priv fn curl_words(args: Vec<str>, most: u64) -> Vec<u8> needs { std.sys.Process
     for a in args { c.args.push(a.clone()) }
     c.stderr = .Null
     let out = std.sys.run_bytes(c, most) catch { _ => fail trouble("The program curl is missing.") }
-    if !(out.status is .Code(0)) { fail trouble("The releases of Noe cannot be reached.") }
+    if !(out.status is .Code(0)) { fail trouble("The releases of Ichor cannot be reached.") }
     out.stdout.clone()
 }
 
@@ -17,7 +17,7 @@ pub fn update(check: bool, json: bool) -> u8 needs { std.sys.Host } fails { Trou
     let system = match std.os.target() { .Linux => "linux", .MacOs => "macos", _ => fail trouble("There are releases for Linux and Apple silicon Macs.") }
     let machine = std.text.from_utf8_lossy((std.sys.run_bytes(std.sys.argv_command(["uname", "-m"]), 100) catch { _ => fail trouble("The program uname is missing.") }).stdout.view_of()).trim()
     let cpu = match machine { "x86_64" => "x86_64", "aarch64" | "arm64" => "arm64", _ => fail trouble("No release is available for $machine.") }
-    let name = "noe-$system-$cpu"
+    let name = "ichor-$system-$cpu"
     let to = std.text.from_utf8_lossy(curl_words(["-o", "/dev/null", "-w", "%{url_effective}", "$RELEASES/latest"], 10_000)?.view_of())
     let words = to.trim().split("/agent-")
     if words.len() != 2 || words[1].len() != 64 { fail trouble("There is no release yet.") }
@@ -33,7 +33,7 @@ pub fn update(check: bool, json: bool) -> u8 needs { std.sys.Host } fails { Trou
     let me = std.sys.Process.self_path() catch { _ => fail trouble("This program does not know its own file.") }
     let mine = file_hash(std.sys.Fs.read(me) catch { _ => fail trouble("This program cannot read itself.") })
     let new = mine != want
-    if !new || check { return say(if json { "{\"newest\":\"$version\",\"update\":$new}" } else if new { "There is a newer noe: ${version[0..12]}. Run noe update." } else { "This is the newest noe." })? }
+    if !new || check { return say(if json { "{\"newest\":\"$version\",\"update\":$new}" } else if new { "There is a newer ichor: ${version[0..12]}. Run ichor update." } else { "This is the newest ichor." })? }
     let bytes = curl_words(["$RELEASES/download/agent-$version/$name"], 200_000_000)?
     if file_hash(bytes) != want { fail trouble("The download does not fit its checksum. Nothing was changed.") }
     // Beside the old file, so that the change is one step and nothing half is ever there.

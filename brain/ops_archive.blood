@@ -53,7 +53,7 @@ pub fn World.archive_choices(w: World, mut h: http.HtmlBuf) needs { std.sys.Cloc
                 if w.runs_on(host) { kit.say(mut h, "hint", "Wait for running turns to finish.") }
                 else { kit.button(mut h, "backup.files", "Back up files", "", .Plain, .Post("/settings/backups/files/$host")) }
                 if w.archive_file(host) is .Some(f) {
-                    kit.elem(mut h, "a", [("class", "btn"), ("data-c", "backup.agent-download"), ("download", f.path.clone()), ("data-on:click", "noe.say('Downloading encrypted files.')"), ("href", "/raw/recovery/$host/${f.path}?download=1")], "Download encrypted files")
+                    kit.elem(mut h, "a", [("class", "btn"), ("data-c", "backup.agent-download"), ("download", f.path.clone()), ("data-on:click", "ichor.say('Downloading encrypted files.')"), ("href", "/raw/recovery/$host/${f.path}?download=1")], "Download encrypted files")
                 }
                 kit.end(mut h)
             }

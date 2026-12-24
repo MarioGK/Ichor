@@ -34,7 +34,7 @@
   }
 
   // The message comes into the composer, with its files and its model. The brain holds it until it is saved or let go.
-  noe.changeWaiting = async url => {
+  ichor.changeWaiting = async url => {
     const form = composer(), answer = await post(url + '/edit').catch(() => null)
     if (!form || !answer?.ok) return
     const draft = await answer.json().catch(() => null)
@@ -68,20 +68,20 @@
     area().focus()
     area().setSelectionRange(draft.text.length, draft.text.length)
   }
-  noe.leaveWaiting = () => {
+  ichor.leaveWaiting = () => {
     const url = composer()?.dataset.waiting
     if (url) post(url + '/release').catch(() => null)
     leave()
   }
   // Moves a waiting message to the drafts that were put aside, with its files, and out of the queue.
-  noe.stashWaiting = async url => {
-    await noe.changeWaiting(url)
+  ichor.stashWaiting = async url => {
+    await ichor.changeWaiting(url)
     const form = composer()
     if (!form?.classList.contains('changing')) return
     const files = []
     for (const chip of form.querySelectorAll('.kept-file')) {
       const answer = await fetch(`/raw/f/${chip.querySelector('[name=kept]').value}?path=`).catch(() => null), name = chip.querySelector('.chip-name').textContent
-      if (!answer?.ok) { noe.say(`${name} cannot be fetched now, so the message stays where it is.`); return noe.leaveWaiting() }
+      if (!answer?.ok) { ichor.say(`${name} cannot be fetched now, so the message stays where it is.`); return ichor.leaveWaiting() }
       const bytes = await answer.blob()
       files.push(new File([bytes], name, { type: bytes.type }))
     }
@@ -89,7 +89,7 @@
     if (files.length) form.attachFiles(files)
     await putAside()
     // It is still in the field when it could not be put aside.
-    if (area().value.trim() || form.querySelector('#images > *')) return noe.leaveWaiting()
+    if (area().value.trim() || form.querySelector('#images > *')) return ichor.leaveWaiting()
     const [, thread, id] = url.match(/^(.*)\/queue\/([^/]+)$/)
     await post(`${thread}/unqueue/${id}`).catch(() => null)
     leave()
@@ -97,30 +97,30 @@
   // The key for a draft moves the message that is being changed.
   let putAside = () => {}
   addEventListener('DOMContentLoaded', () => {
-    putAside = noe.stash
-    noe.stash = () => composer()?.classList.contains('changing') ? noe.stashWaiting(composer().dataset.waiting) : putAside()
+    putAside = ichor.stash
+    ichor.stash = () => composer()?.classList.contains('changing') ? ichor.stashWaiting(composer().dataset.waiting) : putAside()
   })
   // The composer empties itself first.
   document.addEventListener('sent', () => setTimeout(leave), true)
-  addEventListener('noe-page', () => { before = null })
+  addEventListener('ichor-page', () => { before = null })
   // Escape gives a message back that is being changed. This key belongs to the composer, and never stops the turn then.
   addEventListener('keydown', e => {
     if (e.key !== 'Escape' || e.isComposing || document.querySelector(':popover-open') || !composer()?.classList.contains('changing')) return
     e.preventDefault()
     e.stopImmediatePropagation()
-    noe.leaveWaiting()
+    ichor.leaveWaiting()
   }, true)
 
   // --- Commands ---
 
   const last = () => [...document.querySelectorAll('#queue .queued [data-c="queue.edit"]')].at(-1)?.closest('.queued')
   // Only at the start of the text, because the key moves the line there.
-  noe.commands.editWaiting = () => {
+  ichor.commands.editWaiting = () => {
     const row = last()
     if (!row || area()?.selectionStart > 0) return false
-    noe.changeWaiting(row.dataset.move.replace(/\/to\/$/, ''))
+    ichor.changeWaiting(row.dataset.move.replace(/\/to\/$/, ''))
   }
-  noe.commands.editWaiting.can = () => !!last()
+  ichor.commands.editWaiting.can = () => !!last()
 
   const ready = () => composer() && (area().value.trim() || composer().querySelector('#images > *, .kept-file'))
   function send(way, then) {
@@ -130,10 +130,10 @@
     if (then) form.addEventListener('sent', () => setTimeout(then), { once: true })
     form.requestSubmit()
   }
-  Object.assign(noe.commands, {
+  Object.assign(ichor.commands, {
     sendOther: () => send('other'),
   })
-  noe.commands.sendOther.can = () => !!ready()
+  ichor.commands.sendOther.can = () => !!ready()
 
   // With Control the button does the other one too. `detail` is 0 when Enter pressed it.
   document.addEventListener('click', e => {
@@ -163,10 +163,10 @@
     later.push(() => changes.disconnect())
     all()
   }
-  noe.features.main.push(watch)
+  ichor.features.main.push(watch)
   // The first page has started before this script was there.
   if (document.getElementById('main')) watch(document.getElementById('main'), [])
-  noe.fillText = (control, text) => {
+  ichor.fillText = (control, text) => {
     const area = document.querySelector(`[data-c="${control}"]`)
     area.value = text
     area.dispatchEvent(new Event('input', { bubbles: true }))

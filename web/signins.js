@@ -15,10 +15,10 @@
   document.addEventListener('change', e => {
     if (e.target.name === 'project' && e.target.form?.id === 'composer') accounts(e.target.form)
   })
-  noe.features.main.push(root => accounts(root.querySelector('#composer')))
+  ichor.features.main.push(root => accounts(root.querySelector('#composer')))
   accounts(document.querySelector('#composer'))
 
-  noe.accountProgram = async (button, action) => {
+  ichor.accountProgram = async (button, action) => {
     const row = button.closest('[data-program]')
     if (action === 'update' && !confirm(`Update the saved program on ${row.querySelector('.grow').textContent}? Other accounts may also use it.`)) return
     const result = row.querySelector('output')
@@ -66,22 +66,22 @@
     if (policy.schemaVersion !== 1 || !policy.organization || policy.remote || 'aud' in policy) throw Error()
     return policy
   }
-  noe.policyExport = (kind) => {
+  ichor.policyExport = (kind) => {
     try {
       const policy = policyText()
       if (kind === 'json') download('policy.json', JSON.stringify(policy, null, 2))
       if (kind === 'mac') {
         const id = crypto.randomUUID()
-        const profile = {PayloadType: 'Configuration', PayloadVersion: 1, PayloadIdentifier: 'app.noe.policy', PayloadUUID: id, PayloadDisplayName: 'Noe', PayloadScope: 'System', PayloadContent: [{PayloadType: 'app.noe', PayloadIdentifier: 'app.noe.policy.settings', PayloadVersion: 1, PayloadUUID: crypto.randomUUID(), PayloadDisplayName: 'Noe policy', Policy: JSON.stringify(policy)}]}
-        download('noe.mobileconfig', `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0">${plist(profile)}</plist>`)
+        const profile = {PayloadType: 'Configuration', PayloadVersion: 1, PayloadIdentifier: 'app.ichor.policy', PayloadUUID: id, PayloadDisplayName: 'Ichor', PayloadScope: 'System', PayloadContent: [{PayloadType: 'app.ichor', PayloadIdentifier: 'app.ichor.policy.settings', PayloadVersion: 1, PayloadUUID: crypto.randomUUID(), PayloadDisplayName: 'Ichor policy', Policy: JSON.stringify(policy)}]}
+        download('ichor.mobileconfig', `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0">${plist(profile)}</plist>`)
       }
       if (kind === 'win') {
-        download('noe.admx', `<?xml version="1.0" encoding="utf-8"?><policyDefinitions revision="1.0" schemaVersion="1.0"><policyNamespaces><target prefix="noe" namespace="Noe.Policy"/></policyNamespaces><resources minRequiredRevision="1.0"/><supportedOn><definitions><definition name="Server" displayName="$(string.Server)"/></definitions></supportedOn><policies><policy name="Noe" class="Machine" displayName="$(string.Server)" key="Software\\Policies\\Noe" valueName="Policy"><supportedOn ref="Server"/><enabledValue><string>${xml(JSON.stringify(policy))}</string></enabledValue><disabledValue><delete/></disabledValue></policy></policies></policyDefinitions>`)
-        download('noe.adml', '<?xml version="1.0" encoding="utf-8"?><policyDefinitionResources revision="1.0" schemaVersion="1.0"><displayName>Noe</displayName><description>Organization policy</description><resources><stringTable><string id="Server">Noe server policy</string></stringTable><presentationTable/></resources></policyDefinitionResources>')
+        download('ichor.admx', `<?xml version="1.0" encoding="utf-8"?><policyDefinitions revision="1.0" schemaVersion="1.0"><policyNamespaces><target prefix="ichor" namespace="Ichor.Policy"/></policyNamespaces><resources minRequiredRevision="1.0"/><supportedOn><definitions><definition name="Server" displayName="$(string.Server)"/></definitions></supportedOn><policies><policy name="Ichor" class="Machine" displayName="$(string.Server)" key="Software\\Policies\\Ichor" valueName="Policy"><supportedOn ref="Server"/><enabledValue><string>${xml(JSON.stringify(policy))}</string></enabledValue><disabledValue><delete/></disabledValue></policy></policies></policyDefinitions>`)
+        download('ichor.adml', '<?xml version="1.0" encoding="utf-8"?><policyDefinitionResources revision="1.0" schemaVersion="1.0"><displayName>Ichor</displayName><description>Organization policy</description><resources><stringTable><string id="Server">Ichor server policy</string></stringTable><presentationTable/></resources></policyDefinitionResources>')
       }
-    } catch { noeToast('Check the policy document before exporting.') }
+    } catch { ichorToast('Check the policy document before exporting.') }
   }
-  noe.policySign = async el => {
+  ichor.policySign = async el => {
     const panel = el.closest('details')
     const result = panel.querySelector('output')
     result.textContent = ''

@@ -85,7 +85,7 @@ priv fn line_to_brain(setup: Setup) -> Option<std.os.Fd> needs { http.HostLookup
         let made = try std.sys.Net.connect(std.sys.SocketAddr.from_ip(at, port.to_u16()), .Some(limit))
         match move made {
             .Ok(fd) => {
-                let hello = "GET $path/agent/line HTTP/1.1\r\nHost: $place\r\nAuthorization: Bearer ${setup.token}\r\nConnection: Upgrade\r\nUpgrade: noe-line\r\n\r\n"
+                let hello = "GET $path/agent/line HTTP/1.1\r\nHost: $place\r\nAuthorization: Bearer ${setup.token}\r\nConnection: Upgrade\r\nUpgrade: ichor-line\r\n\r\n"
                 let sent = try std.sys.Net.send(fd, hello)
                 std.sys.Net.set_nonblocking(fd, true) ?? ()
                 if sent.is_ok() { return .Some(move fd) }

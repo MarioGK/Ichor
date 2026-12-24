@@ -79,8 +79,8 @@ pub fn World.draw_plan(w: World, mut h: http.HtmlBuf, i: Item) {
     kit.open(mut h, "div", [("id", "$id-saved")])
     kit.end(mut h)
     kit.menu(mut h, "$id-menu")
-    kit.button(mut h, "plan.copy", "Copy", "files", .Item, .Here("noe.plan('$id', 'copy')"))
-    kit.button(mut h, "plan.download", "Download", "down", .Item, .Here("noe.plan('$id', '${plan_file(i.text)}')"))
+    kit.button(mut h, "plan.copy", "Copy", "files", .Item, .Here("ichor.plan('$id', 'copy')"))
+    kit.button(mut h, "plan.download", "Download", "down", .Item, .Here("ichor.plan('$id', '${plan_file(i.text)}')"))
     kit.button(mut h, "plan.save", "Save in the folder", "folder", .Item, .Show("$id-save"))
     kit.end(mut h)
     // Not `kit.dialog`, because a page can have many plans and their buttons need one name.

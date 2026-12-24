@@ -1,5 +1,5 @@
-/// Reports of agents about Noe itself: a tool that failed, something confusing, something missing. They stay inside of
-/// Noe, for its owner, and nothing is ever sent to anybody outside.
+/// Reports of agents about Ichor itself: a tool that failed, something confusing, something missing. They stay inside of
+/// Ichor, for its owner, and nothing is ever sent to anybody outside.
 ///
 /// Usually a person asks an agent for one. A card in the conversation shows exactly what the report says, and it is only
 /// filed with their click. A workspace can switch reports off, or let agents file them alone. Those have no text at all.
@@ -43,10 +43,10 @@ priv const REPORTS_IN_HOUR: u64 = 10
 priv const REPORTS_KEPT: u64 = 1000
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "report_problem", about: "Files a report about Noe itself (not about the project) for the owner of this Noe: a tool of Noe that failed, something confusing or missing. When a person asks for it, set `asked`; they then see a card with exactly this text and decide there.")
+@kit.Args(tool: "report_problem", about: "Files a report about Ichor itself (not about the project) for the owner of this Ichor: a tool of Ichor that failed, something confusing or missing. When a person asks for it, set `asked`; they then see a card with exactly this text and decide there.")
 pub struct ReportProblem {
     @kit.Args(required: true, choices: "bug|confusing|missing_capability|wrong_docs|other") pub kind: str = "",
-    @kit.Args(about: "Name of the tool of Noe, a command of noe, or general", required: true) pub subject: str = "",
+    @kit.Args(about: "Name of the tool of Ichor, a command of ichor, or general", required: true) pub subject: str = "",
     @kit.Args(about: "What you expected, at most 300 characters", required: true) pub expected: str = "",
     @kit.Args(about: "What happened, at most 300 characters", required: true) pub actual: str = "",
     @kit.Args(about: "What you did instead, at most 300 characters, or empty") pub workaround: str = "",
@@ -91,7 +91,7 @@ priv fn World.report_problem(mut w: World, by: Caller, a: ReportProblem) -> Resu
         if w.reports_lately(by.thread.workspace) >= REPORTS_IN_HOUR { return .Err("$REPORTS_IN_HOUR reports were filed in the last hour. This one was not.") }
         r.state = "sent"
         w.keep_report(r)
-        return .Ok("Filed for the owner of this Noe: only the kind, the subject and the model, without any text.")
+        return .Ok("Filed for the owner of this Ichor: only the kind, the subject and the model, without any text.")
     }
     let shown: u64 = 0
     w.reports.rows.for_each({ _, x => if x.turn == by.turn && x.asked { shown += 1 } })
@@ -147,8 +147,8 @@ priv fn World.report_outline(w: World, thread: str, count: u64, mut offered: Vec
         }
         let n = turns.len()
         if n <= count && is_message(i) { offered.push(i.id.clone()) }
-        // Only names of tools of Noe are said. Others could name somebody's server.
-        let what = if i.author == .Person { "a message with ${report_letters(i.text)} characters" } else if !i.tool.is_empty() { "${if i.tool.contains("noe") && !i.tool.contains("/") { i.tool.clone() } else { "a tool" }}: ${if !i.done { "unfinished" } else if i.failed { "failed" } else { "worked" }}" } else if i.kind == .Text { "an answer with ${report_letters(i.text)} characters" } else { continue }
+        // Only names of tools of Ichor are said. Others could name somebody's server.
+        let what = if i.author == .Person { "a message with ${report_letters(i.text)} characters" } else if !i.tool.is_empty() { "${if i.tool.contains("ichor") && !i.tool.contains("/") { i.tool.clone() } else { "a tool" }}: ${if !i.done { "unfinished" } else if i.failed { "failed" } else { "worked" }}" } else if i.kind == .Text { "an answer with ${report_letters(i.text)} characters" } else { continue }
         lines.push("Turn -${n - 1}: $what")
     }
     lines.reverse()
@@ -163,7 +163,7 @@ priv fn World.report_talk(w: World, t: Thread, offered: Vec<str>) -> str {
         let .Some(i) = w.items.find(id) else { continue }
         if i.thread != t.id { continue }
         if !is_message(i) || i.text.trim().is_empty() { continue }
-        let part = "${if i.author == .Person { "Person" } else if i.author == .Noe { "Noe" } else { "Agent" }}: ${short(w.scrub(t, i.text.trim()), 4000)}"
+        let part = "${if i.author == .Person { "Person" } else if i.author == .Ichor { "Ichor" } else { "Agent" }}: ${short(w.scrub(t, i.text.trim()), 4000)}"
         if size + part.len() + 2 > REPORT_TALK { break }
         size += part.len() + 2
         parts.push(part)
@@ -214,9 +214,9 @@ priv fn World.report_card(w: World, mut h: http.HtmlBuf, r: Report) {
     kit.open(mut h, "section", [("class", "card ask-card report-card"), ("id", "report-${r.id}")])
     kit.div(mut h, "line")
     kit.badge(mut h, .Ask, "Needs you")
-    kit.elem(mut h, "b", [("class", "grow")], "File this report about Noe?")
+    kit.elem(mut h, "b", [("class", "grow")], "File this report about Ichor?")
     kit.end(mut h)
-    kit.say(mut h, "muted small", "It stays in this Noe, for its owner. This is all that it says:")
+    kit.say(mut h, "muted small", "It stays in this Ichor, for its owner. This is all that it says:")
     report_body(mut h, r)
     if !r.outline.is_empty() {
         h.raw("<details><summary data-c=\"report.outline\">What happened in the last turns, without their text</summary>")
@@ -282,7 +282,7 @@ pub fn World.reports_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Reports")
-    kit.say(mut h, "muted", "When something in Noe does not work, an agent can file a report about it. Reports stay here. Nothing goes to anybody outside.")
+    kit.say(mut h, "muted", "When something in Ichor does not work, an agent can file a report about it. Reports stay here. Nothing goes to anybody outside.")
     kit.open(mut h, "form", [("class", "line"), ("data-on:change", "@post('/settings/reports/mode', {contentType: 'form'})")])
     kit.elem(mut h, "span", [("class", "grow")], "Agents file a report")
     let mode = w.report_mode(q.workspace)
@@ -327,14 +327,14 @@ pub fn World.draw_reports(w: World, workspace: str) -> http.SafeHtml needs { std
 // --- For scripts ---
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "list_reports", about: "Lists the reports about Noe that were filed, newest first.")
+@kit.Args(tool: "list_reports", about: "Lists the reports about Ichor that were filed, newest first.")
 pub struct ApiListReports { @kit.Args(about: "Id or name of the workspace") pub workspace: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "file_report", about: "Files a report about Noe itself for its owner. It stays inside of Noe.")
+@kit.Args(tool: "file_report", about: "Files a report about Ichor itself for its owner. It stays inside of Ichor.")
 pub struct ApiFileReport {
     @kit.Args(required: true, choices: "bug|confusing|missing_capability|wrong_docs|other") pub kind: str = "",
-    @kit.Args(about: "Name of the tool, a command of noe, or general", required: true) pub subject: str = "",
+    @kit.Args(about: "Name of the tool, a command of ichor, or general", required: true) pub subject: str = "",
     @kit.Args(about: "At most 300 characters", required: true) pub expected: str = "",
     @kit.Args(about: "At most 300 characters", required: true) pub actual: str = "",
     @kit.Args(about: "At most 300 characters") pub workaround: str = "",
@@ -377,5 +377,5 @@ priv fn World.api_file_report(mut w: World, q: Req, args: str) -> Result<Told, s
     }
     let shown = api_report(r)
     w.keep_report(r)
-    .Ok(Told { text: "Filed for the owner of this Noe with the id ${shown.id}.", data: std.json.encode(shown) })
+    .Ok(Told { text: "Filed for the owner of this Ichor with the id ${shown.id}.", data: std.json.encode(shown) })
 }

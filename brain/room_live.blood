@@ -194,7 +194,7 @@ pub fn World.shared_messages(w: World, room: str) -> http.SafeHtml needs { std.s
     for key in ids {
         let .Some(i) = w.items.find(key) else { continue }
         if i.thread != room { continue }
-        if i.kind == .Notice && i.author == .Noe && i.tool == "quest-card" { w.quest_card(mut h, i); continue }
+        if i.kind == .Notice && i.author == .Ichor && i.tool == "quest-card" { w.quest_card(mut h, i); continue }
         if i.kind != .Text || (i.text.is_empty() && i.files.is_empty()) || (i.author != .Person && i.author != .Bot) { continue }
         kit.open(mut h, "article", [("id", "shared-${i.id}"), ("class", "shared-message"), ("data-author", person_key(i.from)), ("data-at", "${i.at}")])
         kit.elem(mut h, "div", [("class", "room-day")], "")

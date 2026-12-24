@@ -1,6 +1,6 @@
 /// Installing and updating the programs of providers, because a person asked on the page of a provider.
 ///
-/// A program that Noe installed is in `tools/<provider>/<version>`, and a link in `tools/bin` leads to the newest one. So a
+/// A program that Ichor installed is in `tools/<provider>/<version>`, and a link in `tools/bin` leads to the newest one. So a
 /// running turn keeps its version. A program that came from somewhere else is updated by what installed it.
 namespace agent
 
@@ -25,10 +25,10 @@ priv fn registry_of(id: str) -> str {
     match id { "antigravity" => "antigravity-acp", "opencode" => "opencode", _ => "" }
 }
 
-/// Versions that Noe cannot work with, or not well: the first good one, and why.
+/// Versions that Ichor cannot work with, or not well: the first good one, and why.
 priv const LEAST: [(str, str); 3] = [("claude", "2.1.111"), ("codex", "0.156.0"), ("opencode", "2.0.0")]
 
-/// The first version of a provider that works with Noe.
+/// The first version of a provider that works with Ichor.
 pub fn least_version(id: str) -> str {
     for x in LEAST { if x.0 == id { return x.1.clone() } }
     ""
@@ -47,11 +47,11 @@ fn version_rank(text: str) -> u64 {
     rank
 }
 
-/// Says when a version is too old for Noe.
+/// Says when a version is too old for Ichor.
 pub fn version_note(id: str, version: str) -> str {
     let least = least_version(id)
     if least.is_empty() || version_rank(version) == 0 || version_rank(version) >= version_rank(least) { return "" }
-    "Noe does not support version ${bare_version(version)}. Update it to $least or newer."
+    "Ichor does not support version ${bare_version(version)}. Update it to $least or newer."
 }
 
 /// "codex-cli 0.179.0" as "0.179.0".
@@ -107,7 +107,7 @@ pub fn newest_version(crew: Crew, id: str, fresh: bool) -> str needs { std.sys.P
 
 // How a program is updated.
 
-/// What updates the program at `path`: the words of the command, or none when only Noe or a person can do it.
+/// What updates the program at `path`: the words of the command, or none when only Ichor or a person can do it.
 pub fn update_words(setup: Setup, id: str, path: str) -> Vec<str> needs { std.sys.Fs } {
     if path.is_empty() || is_managed(setup, path) { return [] }
     let real = std.sys.Fs.resolve(path) ?? path.clone()
@@ -163,7 +163,7 @@ pub fn add_versions(crew: Crew, mut o: wire.Offer) needs { std.sys.Process, std.
 
 /// Installs, updates or removes a provider. It takes as long as it takes, and the page follows `Offer.busy`.
 pub fn set_up(crew: Crew, id: str, what: str, binary: str = "") -> str needs { Outbox, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
-    if cli_of(id).is_empty() { fail Refused { text: "Noe does not know how to install $id." } }
+    if cli_of(id).is_empty() { fail Refused { text: "Ichor does not know how to install $id." } }
     if what == "profile-check" { return check_account_program(crew.setup, id, binary)? }
     if crew.programs.with({ mut p => let _ = p.cancelled.remove(id); p.busy.contains(id) }) { fail Refused { text: "This server already works on it." } }
     defer crew.note_busy(id, "")
@@ -240,8 +240,8 @@ priv fn update_program(crew: Crew, id: str, custom: str = "") needs { std.sys.Fs
     let path = if custom.is_empty() { find_cli(crew.setup.env, cli_of(id)) ?? "" } else { custom.clone() }
     if path.is_empty() || is_managed(crew.setup, path) { install_release(crew, id)?; return }
     let words = update_words(crew.setup, id, path)
-    if words.is_empty() { fail Refused { text: "Noe cannot update $path. Update it with what installed it." } }
-    let program = find_cli(crew.setup.env, words[0]) ?? fail Refused { text: "${words[0]} is not in reach of Noe. Run this on the server: ${std.text.join(words, " ")}" }
+    if words.is_empty() { fail Refused { text: "Ichor cannot update $path. Update it with what installed it." } }
+    let program = find_cli(crew.setup.env, words[0]) ?? fail Refused { text: "${words[0]} is not in reach of Ichor. Run this on the server: ${std.text.join(words, " ")}" }
     let cmd = std.sys.command(program)
     cmd.args = words.slice(1, words.len())
     cmd.env = .Some(crew.setup.env.clone())

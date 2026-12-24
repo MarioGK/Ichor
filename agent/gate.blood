@@ -1,4 +1,4 @@
-/// Turns that use the accounts of Noe instead of a sign-in of this server. Nothing on this machine is changed for them.
+/// Turns that use the accounts of Ichor instead of a sign-in of this server. Nothing on this machine is changed for them.
 ///
 /// - Claude Code and Codex send their requests to `<brain>/model` with the token of the turn. It is worth nothing later.
 /// - Antigravity only talks to Google. It gets the account in a folder of the thread, and the sign-in in there is deleted
@@ -21,7 +21,7 @@ pub fn without_names(env: Vec<str>, names: [str]) -> Vec<str> {
     out
 }
 
-/// Changes the environment of a turn that uses the accounts of Noe.
+/// Changes the environment of a turn that uses the accounts of Ichor.
 pub fn gate_env(setup: Setup, turn: wire.Turn, env: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { Refused } {
     if !turn.gate { return env.clone() }
     match turn.provider {
@@ -57,13 +57,13 @@ priv fn own_data(setup: Setup, workspace: str) -> str needs { std.sys.Process, s
     own
 }
 
-/// The settings of Codex for the accounts of Noe, as arguments. The file with its settings stays as it is.
-pub fn gate_codex(address: str, key: str = "NOE_TOKEN") -> Vec<str> {
-    let out: Vec<str> = ["-c", "model_provider=\"noe\""]
+/// The settings of Codex for the accounts of Ichor, as arguments. The file with its settings stays as it is.
+pub fn gate_codex(address: str, key: str = "ICHOR_TOKEN") -> Vec<str> {
+    let out: Vec<str> = ["-c", "model_provider=\"ichor\""]
     let base = if address.ends_with("/v1") { address.clone() } else { "$address/v1" }
-    for line in ["name=\"Noe\"", "base_url=${std.json.encode(base)}", "env_key=\"$key\"", "wire_api=\"responses\"", "supports_websockets=false"] {
+    for line in ["name=\"Ichor\"", "base_url=${std.json.encode(base)}", "env_key=\"$key\"", "wire_api=\"responses\"", "supports_websockets=false"] {
         out.push("-c")
-        out.push("model_providers.noe.$line")
+        out.push("model_providers.ichor.$line")
     }
     out
 }
@@ -117,7 +117,7 @@ pub fn forget_google(setup: Setup) needs { std.sys.Fs } {
     for e in std.sys.Fs.list("${setup.data}/google") ?? [] { end_google("${setup.data}/google/${e.name}") }
 }
 
-/// The models of an account that Noe has. Only the program of the provider knows them.
+/// The models of an account that Ichor has. Only the program of the provider knows them.
 pub fn account_models(setup: Setup, provider: wire.Provider, keys: Vec<str>, sign_in: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     let out: Vec<str> = []
     let env = setup.env.clone()

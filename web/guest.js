@@ -15,7 +15,7 @@
         const res = await fetch('/guest/' + what, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: code.value, name: name.value }) })
         if (!res.ok && res.status !== 429) throw Error()
         return await res.json()
-      } catch { return { error: 'Noe does not answer. Try again in a moment.', again: true } }
+      } catch { return { error: 'Ichor does not answer. Try again in a moment.', again: true } }
       finally { btn.disabled = false }
     }
     if (given) {
@@ -75,13 +75,13 @@
         if (!files.length) return
         const meta = files.map(f => ({ name: f.name, mime: f.type || 'application/octet-stream', size: f.size }))
         const res = await fetch(`/guest/${form.dataset.thread}/attach`, { method: 'POST', body: new URLSearchParams({ files: JSON.stringify(meta) }) }).catch(() => null)
-        if (!res?.ok) return noe.say?.('Could not attach files.')
+        if (!res?.ok) return ichor.say?.('Could not attach files.')
         const said = await res.json().catch(() => ({ error: 'Upload failed.' }))
-        if (said.error) return noe.say?.(said.error)
+        if (said.error) return ichor.say?.(said.error)
         for (let i = 0; i < files.length; i++) {
           const fid = said.ids[i], file = files[i]
-          try { await noePut(`/put/f/${fid}?path=`, file, false, () => {}) }
-          catch { noe.say?.(`Could not upload ${file.name}.`); continue }
+          try { await ichorPut(`/put/f/${fid}?path=`, file, false, () => {}) }
+          catch { ichor.say?.(`Could not upload ${file.name}.`); continue }
           uploaded.push({ id: fid, name: file.name })
           const chip = document.createElement('span')
           chip.className = 'file-chip'
@@ -96,7 +96,7 @@
       fields.set('text', form.elements.text.value)
       for (const f of uploaded) fields.append('file', f.id)
       const res = await fetch(form.dataset.post, { method: 'POST', body: fields }).catch(() => null)
-      if (!res) return noe.say?.('Noe does not answer.')
+      if (!res) return ichor.say?.('Ichor does not answer.')
       if (res.status === 403 || res.status === 401) return location.reload()
       const html = await res.text()
       if (res.ok) {
@@ -107,9 +107,9 @@
       }
     })
   }
-  if (window.noe?.features?.main) {
+  if (window.ichor?.features?.main) {
     startGuest(by('main'), [])
     followEnd(by('main'), [])
-    noe.features.main.push(startGuest, followEnd)
+    ichor.features.main.push(startGuest, followEnd)
   }
 })()

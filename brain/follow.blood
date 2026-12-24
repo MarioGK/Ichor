@@ -117,9 +117,9 @@ pub fn follow_parts(mut h: http.HtmlBuf) {
     kit.open(mut h, "div", [("id", "find-bar"), ("class", "find-bar"), ("role", "search"), ("hidden", "")])
     kit.open(mut h, "input", [("type", "search"), ("data-c", "find.text"), ("name", "find"), ("maxlength", "200"), ("placeholder", "Find in this thread"), ("aria-label", "Find in this thread"), ("autocomplete", "off")])
     kit.elem(mut h, "span", [("class", "num"), ("role", "status")], "")
-    kit.button(mut h, "find.previous", "Place before", "send", .Icon, .Here("noe.thread.step(-1)"))
-    kit.button(mut h, "find.next", "Next place", "down", .Icon, .Here("noe.thread.step(1)"))
-    kit.button(mut h, "find.close", "Close", "x", .Icon, .Here("noe.thread.close()"))
+    kit.button(mut h, "find.previous", "Place before", "send", .Icon, .Here("ichor.thread.step(-1)"))
+    kit.button(mut h, "find.next", "Next place", "down", .Icon, .Here("ichor.thread.step(1)"))
+    kit.button(mut h, "find.close", "Close", "x", .Icon, .Here("ichor.thread.close()"))
     kit.end(mut h)
 }
 

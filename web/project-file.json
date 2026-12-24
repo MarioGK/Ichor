@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Project file of Noe",
-  "description": "noe.json or t3.json at the root of a repository. A choice of a person for the project, the server or the workspace goes before it.",
+  "title": "Project file of Ichor",
+  "description": "ichor.json or t3.json at the root of a repository. A choice of a person for the project, the server or the workspace goes before it.",
   "type": "object",
   "additionalProperties": false,
   "properties": {

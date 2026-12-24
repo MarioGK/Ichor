@@ -1,5 +1,5 @@
 /// Finds the conversations that Claude Code and Codex keep on this server and reads them. It only reads, and it leaves out
-/// those that Noe has made itself.
+/// those that Ichor has made itself.
 namespace agent
 
 /// The newest files that are looked at, and how much of each one is read to know what it is.
@@ -153,7 +153,7 @@ priv fn scan_chats(setup: Setup) -> Vec<wire.ChatFolder> needs { std.sys.Fs, std
     let folders: Map<str, wire.ChatFolder> = Map.new()
     for f in files {
         let (folder, c) = chat_facts(f)
-        // What Noe has started is a thread already.
+        // What Ichor has started is a thread already.
         if folder.is_empty() || c.id.is_empty() || c.id.contains(":") || c.title.is_empty() || folder.starts_with("${setup.data}/") || folder == setup.data { continue }
         if has(chat_marker(setup.data, c.provider, c.id)) { continue }
         let one = folders.remove(folder) ?? wire.ChatFolder { path: folder.clone(), remote: remote_of(setup, folder) }

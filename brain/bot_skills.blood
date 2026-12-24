@@ -89,7 +89,7 @@ pub fn World.own_skill_answer(mut w: World, part: str, answer: Answer) needs { C
     if part.starts_with("bot-skills-set:") {
         let (id, folder) = split_part(part[15..part.len()].clone())
         let .Some(b) = w.bots.rows.get_cloned(id) else { return }
-        w.look(b.host, home_place(b), .Commit { message: "Change the skill $folder in Noe" }, "bot-skills-kept:$id")
+        w.look(b.host, home_place(b), .Commit { message: "Change the skill $folder in Ichor" }, "bot-skills-kept:$id")
     }
     if part.starts_with("bot-skills-kept:") { if w.bots.rows.get_cloned(part[16..part.len()].clone()) is .Some(b) { w.ask_own_skills(b) } }
 }

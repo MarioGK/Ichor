@@ -1,7 +1,7 @@
 /// Making a workspace, and the pages with its settings. A workspace is made with a name and its repositories, and its God
 /// and their one chat come with it. There is no other way to make a God or a chat.
 ///
-/// Another part of Noe gets its place here with one line in `World.workspace_parts`. The pages of the God show the same
+/// Another part of Ichor gets its place here with one line in `World.workspace_parts`. The pages of the God show the same
 /// tabs, so all of it feels like one place.
 namespace brain
 

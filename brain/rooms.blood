@@ -268,10 +268,10 @@ priv fn World.room_hear(mut w: World, room: str, author: Author, from: str, text
     w.touch("side")
 }
 
-/// A note of Noe in a thread. It belongs to no turn.
+/// A note of Ichor in a thread. It belongs to no turn.
 priv fn World.room_note(mut w: World, room: str, text: str) needs { Change } {
     let id = new_id("it")
-    w.add_item(Item { id: id.clone(), thread: room.clone(), turn: id, n: w.next_n(room), author: .Noe, kind: .Notice, text: text.clone(), at: now() })
+    w.add_item(Item { id: id.clone(), thread: room.clone(), turn: id, n: w.next_n(room), author: .Ichor, kind: .Notice, text: text.clone(), at: now() })
 }
 
 /// Bots may wake each other again. Those that waited because of the limit go on, or are forgotten because a person said
@@ -359,8 +359,8 @@ priv fn World.seat_start(mut w: World, room: str, bot: str) needs { Change } {
     s.call = s.waiting.remove(0) ?? ""
     let thread = s.thread.clone()
     w.put_seat(room, s)
-    if r.shared { w.start_turn(thread, .Noe, "", text, files, .Some("")) }
-    else { w.start_turn(thread, .Noe, "", text, files) }
+    if r.shared { w.start_turn(thread, .Ichor, "", text, files, .Some("")) }
+    else { w.start_turn(thread, .Ichor, "", text, files) }
 }
 
 /// Puts the answer of a bot into the timeline of its room, as soon as its turn exists. Answers to the same message stand
@@ -406,7 +406,7 @@ pub fn World.room_after_turn(mut w: World, thread: str, turn: str) needs { Chang
         i.done = true
         i.failed = x.state == .Failed
     })
-    // With a used-up quota Noe repeats the same turn later.
+    // With a used-up quota Ichor repeats the same turn later.
     if x.state != .Quota {
         if w.seat_of(t.room, t.bot) is .Some(s) && s.thread == thread {
             s.answers = ""
@@ -541,7 +541,7 @@ priv fn World.room_line(w: World, i: Item, max: u64) -> str {
     match i.author {
         .Bot => "### $who (God)\n${quoted(short(i.text, max))}"
         .Person => "### $who\n${short(match w.threads.rows.get_cloned(i.thread) { .Some(t) => if w.may_enter(i.from, t.workspace) { w.spell(t, i.text) } else { i.text.clone() }, .None => i.text.clone() }, max)}"
-        _ => "### Noe\n${short(i.text, max)}"
+        _ => "### Ichor\n${short(i.text, max)}"
     }
 }
 
@@ -671,7 +671,7 @@ priv fn World.read_room(w: World, room: str, a: ReadRoom) -> Result<str, str> {
         else if a.work && i.kind == .Edit { text = "(edited) ${short(one_line(i.text), 400)}" }
         if text.trim().is_empty() { continue }
         let who = match i.author {
-            .Person => w.name_from(i.from), .Bot => "${w.name_from(i.from)} (God)", .Noe => "Noe"
+            .Person => w.name_from(i.from), .Bot => "${w.name_from(i.from)} (God)", .Ichor => "Ichor"
             .Model => if t.bot.is_empty() { "The agent" } else { w.voice_of(t) }
         }
         size += text.len()

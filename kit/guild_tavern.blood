@@ -6,7 +6,7 @@ pub struct TavernLine {
     pub id: str,
     pub name: str,
     pub picture: str = "",
-    /// `leader`, `god`, `owner` or `noe`.
+    /// `leader`, `god`, `owner` or `ichor`.
     pub who: str = "leader",
     /// What kind of message it is, in words. Nothing for a plain note.
     pub kind: str = "",
@@ -65,7 +65,7 @@ pub fn guild_tavern(mut h: http.HtmlBuf, lines: Vec<TavernLine>, earlier: u64) {
             elem(mut h, "span", [], "for")
             quest_link(mut h, x.to, x.to_page)
         }
-        open(mut h, "button", [("type", "button"), ("class", "g-answer"), ("data-c", "tavern.answer"), ("aria-label", "Answer ${x.name}"), ("data-on:click", "noe.tavern(${js(x.id)}, ${js(x.name)})")])
+        open(mut h, "button", [("type", "button"), ("class", "g-answer"), ("data-c", "tavern.answer"), ("aria-label", "Answer ${x.name}"), ("data-on:click", "ichor.tavern(${js(x.id)}, ${js(x.name)})")])
         h.raw("Answer</button>")
         end(mut h)
         h.raw("</div></li>")

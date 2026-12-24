@@ -19,7 +19,7 @@ pub fn World.freeze_spare(w: World, seconds: u64) needs { Drive } fails { Fault 
     let _ = move_shell(w, w.folder, "$find; [ -n \"$$pid\" ]; kill -STOP $$pid; sleep $seconds; kill -CONT $$pid")?
 }
 
-/// Runs a line that Noe shows and that goes on for a while.
+/// Runs a line that Ichor shows and that goes on for a while.
 pub fn World.start_line(mut w: World, line: str) needs { Drive } fails { Fault } {
     w.stop_line()?
     let shell = find_program("", ["bash"], []) ?? fail Fault.Missing("bash is not installed")
@@ -57,7 +57,7 @@ priv fn World.agent_pid(w: World, data: str) -> str needs { Drive } fails { Faul
 pub fn World.start_spare_on_small_disk(mut w: World, data: str) needs { Drive } fails { Fault } {
     if on_stage() { fail Fault.Missing("a rehearsal has only its own servers") }
     let unshare = find_program("", ["unshare"], []) ?? fail Fault.Missing("unshare is not installed")
-    let program = here("out/journey/bin/noe-agent")?
+    let program = here("out/journey/bin/ichor-agent")?
     // The numbers of its events go on, so the small files of the journal come along.
     let script = "set -e; mkdir -p '$data.few'; find '$data' -maxdepth 1 -type f -exec cp -p {} '$data.few/' ';'; mount -t tmpfs -o size=300m tmpfs '$data'; cp -p '$data.few/'* '$data/'; exec '$program' run --brain '${w.origin}' --token-file '${w.folder}/spare/token' --data '$data'"
     let spare = Program.start("The server with a small disk", unshare, ["--map-current-user", "--mount", "--pid", "--keep-caps", "--fork", "--kill-child", "--mount-proc", "bash", "-c", script], w.env("spare")?, w.folder, "${w.folder}/spare.log")?
@@ -107,16 +107,16 @@ pub fn World.direct_as(w: World, agent: str, method: http.Method, path: str, bod
     // The Blood client puts its own User-Agent before custom headers. Send exactly one here.
     let c = std.sys.command("curl")
     c.args = ["-q", "-si", "--noproxy", "*", "--max-time", "20", "-A", agent.clone(), "-H", "Origin: ${w.origin}"]
-    if !cookie.is_empty() { c.args.append_move(["-b", "noe_session=$cookie"]) }
+    if !cookie.is_empty() { c.args.append_move(["-b", "ichor_session=$cookie"]) }
     if method == .Post { c.args.append_move(["-H", "Content-Type: application/json", "--data-binary", body.clone()]) }
     c.args.push("${w.origin}$path")
-    let response = std.sys.Process.run_status(c) catch { _ => fail Fault.Wrong("The other device did not reach Noe") }
+    let response = std.sys.Process.run_status(c) catch { _ => fail Fault.Wrong("The other device did not reach Ichor") }
     let halves = response.stdout.replace("\r", "").split("\n\n")
     if halves.len() < 2 { fail Fault.Wrong("The other device had no response") }
     let status = std.num.parse_u64(halves[0].split(" ").get_cloned(1) ?? "") ?? fail Fault.Wrong("The other browser received no HTTP status")
     let answer = Answered { status, text: std.text.join(halves.slice(1, halves.len()), "\n\n") }
     for line in halves[0].lines() {
-        if std.text.lower(line).starts_with("set-cookie:") && line[11..line.len()].trim().starts_with("noe_session=") { answer.cookie = line[11..line.len()].trim() }
+        if std.text.lower(line).starts_with("set-cookie:") && line[11..line.len()].trim().starts_with("ichor_session=") { answer.cookie = line[11..line.len()].trim() }
     }
     answer
 }

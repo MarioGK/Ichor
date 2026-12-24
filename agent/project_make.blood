@@ -49,7 +49,7 @@ pub fn make_project(setup: Setup, name: str, home: str) -> wire.Made needs { std
         let _ = git(setup, path, ["init", "--quiet", "--initial-branch=main"])?
         write_file("$path/README.md", "# ${name.trim()}\n")?
         write_file("$path/icon.svg", new_icon(name))?
-        write_file("$path/noe.json", "{\n  \"iconPath\": \"icon.svg\"\n}\n")?
+        write_file("$path/ichor.json", "{\n  \"iconPath\": \"icon.svg\"\n}\n")?
         name_author(setup, path)?
         let _ = git(setup, path, ["add", "-A"])?
         let _ = git(setup, path, ["commit", "--quiet", "--message=Start ${name.trim()}"])?

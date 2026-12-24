@@ -39,7 +39,7 @@ pub fn World.bases_act(mut w: World, q: Req) -> Reply needs { Change } {
     let any = Thread { id: "branches", workspace: p.workspace.clone(), project: p.id.clone(), provider: w.default_model(p.workspace).0 }
     let host = w.pref(.Project(p.id.clone()), "git.main_host")
     if !w.reachable(host) { host = w.pick_host(any) ?? "" }
-    if !host.is_empty() { w.look(host, w.place_of(any, "noe/branches"), .Agent(.Git(.Branches { search: short(q.asked("search"), 200), fetch: q.asked("search").is_empty() })), "bases:${p.id}") }
+    if !host.is_empty() { w.look(host, w.place_of(any, "ichor/branches"), .Agent(.Git(.Branches { search: short(q.asked("search"), 200), fetch: q.asked("search").is_empty() })), "bases:${p.id}") }
     .Done
 }
 

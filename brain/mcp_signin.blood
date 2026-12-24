@@ -7,7 +7,7 @@ pub fn World.mcp_notices(w: World, mut h: http.HtmlBuf, t: Thread) {
         let url = "/settings/tools/${c.id}"
         kit.div(mut h, "line mcp-signin")
         kit.elem(mut h, "span", [("class", "grow wraps")], "Sign in to ${c.name}")
-        kit.button(mut h, "mcp.signin", "Sign in", "key", .Plain, .Here("noe.mcpSignIn('$url', '${c.name}')"))
+        kit.button(mut h, "mcp.signin", "Sign in", "key", .Plain, .Here("ichor.mcpSignIn('$url', '${c.name}')"))
         kit.button(mut h, "mcp.disable", "Turn off", "", .Ghost, .Post("$url/switch"))
         kit.button(mut h, "mcp.dismiss", "Don't ask again", "", .Ghost, .Post("$url/dismiss"))
         kit.end(mut h)

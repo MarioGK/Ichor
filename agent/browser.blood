@@ -51,7 +51,7 @@ pub struct BrowserState {
     pub recordings: Map<str, BrowserRecording> = Map.new(),
     /// Threads that a person looks at.
     pub watches: Map<str, BrowserWatch> = Map.new(),
-    /// Names under which Noe itself can be reached.
+    /// Names under which Ichor itself can be reached.
     pub sites: Vec<str> = [],
     /// When the last thread left.
     pub empty_since: u64 = 0,
@@ -167,7 +167,7 @@ fn BrowserState.target_at(s: BrowserState, target: str) -> Option<(u64, u64)> {
     .None
 }
 
-/// Keeps an address of Noe itself, as a name that Chromium will not find.
+/// Keeps an address of Ichor itself, as a name that Chromium will not find.
 pub fn BrowserState.keep_site(mut s: BrowserState, url: str) {
     let host = browser_host(url)
     if !host.is_empty() && !s.sites.contains(host) { s.sites.push(host.clone()) }
@@ -333,7 +333,7 @@ fn clear_browser_runs(home: str) needs { std.sys.Fs } {
 /// One run of Chromium, from its start to its end.
 fn run_browser(crew: Crew, home: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Refused } {
     let program = browser_program(crew, home)?
-    let optional = (std.sys.Env.var("NOE_BROWSER_SANDBOX") ?? "") == "optional"
+    let optional = (std.sys.Env.var("ICHOR_BROWSER_SANDBOX") ?? "") == "optional"
     let words = try_browser(crew, home, program, true)?
     if words.is_empty() { return }
     let sandbox = std.text.ascii_lower_str(words).contains("sandbox")
@@ -341,7 +341,7 @@ fn run_browser(crew: Crew, home: str) needs { std.sys.Process, std.sys.Fs, std.s
         words = try_browser(crew, home, program, false)?
         if words.is_empty() { return }
     } else if sandbox {
-        fail Refused { text: "This server does not allow the sandbox of Chromium. Allow user namespaces, or set NOE_BROWSER_SANDBOX=optional where the machine itself is the border." }
+        fail Refused { text: "This server does not allow the sandbox of Chromium. Allow user namespaces, or set ICHOR_BROWSER_SANDBOX=optional where the machine itself is the border." }
     }
     fail Refused { text: "$program ended: ${clip(words, 600)}" }
 }

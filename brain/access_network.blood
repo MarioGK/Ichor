@@ -40,7 +40,7 @@ pub fn World.load_network(mut w: World, config: Config, args: Vec<str>) -> bool 
     w.network.fixed = !local
     if local {
         w.network.address = network_address(config.port)
-        if w.pref(.Host("noe"), "network.lan") == "on" { w.network.bind = http.ANY_ADDR }
+        if w.pref(.Host("ichor"), "network.lan") == "on" { w.network.bind = http.ANY_ADDR }
     }
     for i in 0..args.len() {
         let arg = args[i]
@@ -60,7 +60,7 @@ pub fn World.network_card(w: World, mut h: http.HtmlBuf) {
     let on = w.network.bind != http.LOOPBACK
     kit.open(mut h, "details", [("class", "card")])
     kit.elem(mut h, "summary", [("data-c", "network.more")], "Network access")
-    kit.say(mut h, "muted", if on { "Other devices can reach Noe at ${w.network.address}. Sign-in is required." } else { "The web server only listens on this computer." })
+    kit.say(mut h, "muted", if on { "Other devices can reach Ichor at ${w.network.address}. Sign-in is required." } else { "The web server only listens on this computer." })
     if w.network.fixed { kit.say(mut h, "muted", "This installation has a fixed listening address.") }
     else if !on && w.network.address.is_empty() { kit.say(mut h, "muted", "No network address was found. Connect to a network first.") }
     else {
@@ -76,7 +76,7 @@ pub fn World.network_card(w: World, mut h: http.HtmlBuf) {
 pub fn World.network_act(mut w: World, q: Req) -> Reply needs { Change } {
     let on = q.at(3) == "on"
     if !among(["on", "off"], q.at(3)) || w.network.fixed || (on && (w.network.address.is_empty() || w.policy.denies("connect"))) { return .Missing }
-    w.set_pref(.Host("noe"), "network.lan", if on { "on" } else { "off" })
+    w.set_pref(.Host("ichor"), "network.lan", if on { "on" } else { "off" })
     w.network.bind = if on { http.ANY_ADDR } else { http.LOOPBACK }
     w.network.restart = true
     .Say("Restarting the web server. Reopen Devices to see the new address.")

@@ -1,12 +1,12 @@
-/// How a file looks in Noe, and the rules under which its bytes reach the browser. Files come from models and strangers, so
-/// none of them may run anything in Noe's own origin:
+/// How a file looks in Ichor, and the rules under which its bytes reach the browser. Files come from models and strangers, so
+/// none of them may run anything in Ichor's own origin:
 ///
 /// - HTML only runs in the locked frame of `kit/frame.blood`, without an origin.
 /// - An SVG is an `<img>`, where scripts do not run. Opened by itself, its own policy forbids everything.
 /// - A PDF is drawn as pictures by pdf.js, without the part that would run its scripts. By itself the viewer of the browser
 ///   shows it.
 /// - Tables, code, JSON and Markdown become text that is escaped.
-/// - Archives, office files, books, notebooks, fonts and databases are read by scripts of Noe (`web/viewers.js`,
+/// - Archives, office files, books, notebooks, fonts and databases are read by scripts of Ichor (`web/viewers.js`,
 ///   `web/office.js`), which only make elements of their own and set what they find as text. The server of the files unpacks
 ///   archives, with limits.
 /// - Whatever has no preview is `text/plain` or a download, and browsers are told not to guess.
@@ -62,7 +62,7 @@ pub fn FileKind.needs_text(k: FileKind) -> bool { k == .Text || k == .Markdown |
 /// Whether a person can edit it as text.
 pub fn FileKind.is_text(k: FileKind) -> bool { k.needs_text() || k == .Page || k == .Drawing || k == .Table || k == .Notebook }
 
-/// The script that draws a kind of file, or nothing. See `noeView` in `web/viewers.js`.
+/// The script that draws a kind of file, or nothing. See `ichorView` in `web/viewers.js`.
 priv fn FileKind.viewer(k: FileKind) -> str {
     match k { .Archive => "archive", .Base => "base", .Font => "font", .Office => "office", .Book => "book", .Notebook => "notebook", .Rich => "rich", .Photo => "photo", _ => "" }
 }
@@ -114,10 +114,10 @@ pub fn draw_viewer(mut h: http.HtmlBuf, raw: str, path: str, size: u64) {
         .Image | .Drawing => {
             kit.div(mut h, "picture")
             kit.div(mut h, "line")
-            kit.button(mut h, "picture.fit", "Fit", "", .Ghost, .Here("noeZoom(el, 0)"))
-            kit.button(mut h, "picture.full", "100%", "", .Ghost, .Here("noeZoom(el, 1)"))
-            kit.button(mut h, "picture.larger", "Larger", "plus", .Icon, .Here("noeZoom(el, 1.5)"))
-            kit.button(mut h, "picture.smaller", "Smaller", "minus", .Icon, .Here("noeZoom(el, 0.5)"))
+            kit.button(mut h, "picture.fit", "Fit", "", .Ghost, .Here("ichorZoom(el, 0)"))
+            kit.button(mut h, "picture.full", "100%", "", .Ghost, .Here("ichorZoom(el, 1)"))
+            kit.button(mut h, "picture.larger", "Larger", "plus", .Icon, .Here("ichorZoom(el, 1.5)"))
+            kit.button(mut h, "picture.smaller", "Smaller", "minus", .Icon, .Here("ichorZoom(el, 0.5)"))
             h.raw("<span class=\"muted small num\" role=\"status\"></span>")
             kit.end(mut h)
             kit.div(mut h, "picture-box")
@@ -127,7 +127,7 @@ pub fn draw_viewer(mut h: http.HtmlBuf, raw: str, path: str, size: u64) {
         }
         .Pdf => draw_script_viewer(mut h, "pdf", raw, name, size)
         .Table => {
-            kit.open(mut h, "div", [("class", "sheet"), ("data-src", raw.clone()), ("data-size", "$size"), ("data-tabs", if extension_of(path) == "tsv" { "1" } else { "" }), ("data-init", "noeSheet(el)")])
+            kit.open(mut h, "div", [("class", "sheet"), ("data-src", raw.clone()), ("data-size", "$size"), ("data-tabs", if extension_of(path) == "tsv" { "1" } else { "" }), ("data-init", "ichorSheet(el)")])
             h.raw("Loading…")
             kit.end(mut h)
         }
@@ -157,9 +157,9 @@ pub fn draw_viewer(mut h: http.HtmlBuf, raw: str, path: str, size: u64) {
     }
 }
 
-/// A place that a script of Noe fills. `raw` also takes `&inside=`, the name of a file in an archive.
+/// A place that a script of Ichor fills. `raw` also takes `&inside=`, the name of a file in an archive.
 pub fn draw_script_viewer(mut h: http.HtmlBuf, viewer: str, raw: str, name: str, size: u64) {
-    kit.open(mut h, "div", [("class", "viewer"), ("data-viewer", viewer.clone()), ("data-src", raw.clone()), ("data-name", name.clone()), ("data-size", "$size"), ("data-init", "noeView(el)")])
+    kit.open(mut h, "div", [("class", "viewer"), ("data-viewer", viewer.clone()), ("data-src", raw.clone()), ("data-name", name.clone()), ("data-size", "$size"), ("data-init", "ichorView(el)")])
     h.raw("<p class=\"muted\" role=\"status\">Loading…</p>")
     kit.end(mut h)
 }

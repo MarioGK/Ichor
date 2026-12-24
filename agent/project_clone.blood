@@ -48,7 +48,7 @@ pub fn start_clone(setup: Setup, id: str, url: str, to: str) -> str needs { std.
     whole
 }
 
-priv fn clone_part(whole: str, id: str) -> str { "${std.path.parent(whole) ?? ""}/.noe-$id" }
+priv fn clone_part(whole: str, id: str) -> str { "${std.path.parent(whole) ?? ""}/.ichor-$id" }
 
 /// How far it is.
 pub fn look_at_clone(setup: Setup, id: str, sub: str = "") -> wire.Cloning needs { std.sys.Fs, std.sys.Clock } fails { Refused } {

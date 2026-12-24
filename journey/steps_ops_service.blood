@@ -43,15 +43,15 @@ priv fn ops_service_install(mut b: Browser, mut w: World) needs { Drive } fails 
     b.fill("host.name", "Service test")?
     b.click_for("host.save", .Text("Copy this token now"))?
     let home = "${w.folder}/service-test"
-    let root = "$home/.local/share/noe-agent"
-    let unit = "$home/.config/systemd/user/noe-agent.service"
-    let envfile = "$home/.config/noe/service.env"
+    let root = "$home/.local/share/ichor-agent"
+    let unit = "$home/.config/systemd/user/ichor-agent.service"
+    let envfile = "$home/.config/ichor/service.env"
     make_folder("$home/tmp")?
-    make_folder("$home/.config/noe")?
+    make_folder("$home/.config/ichor")?
     let token = b.read("document.querySelector('#new-token pre').textContent")?
     std.sys.write_text("$home/token", "$token\n") catch { _ => fail Fault.Wrong("Cannot write a service token") }
     b.click_for("add-host.close", .Gone("Create token"))?
-    let line = "NOE_PORT=8765\nLANG=C.UTF-8\n"
+    let line = "ICHOR_PORT=8765\nLANG=C.UTF-8\n"
     std.sys.write_text(envfile, line) catch { _ => fail Fault.Wrong("Cannot prepare the user environment") }
     let cmd = std.sys.command("git")
     cmd.args = ["rev-parse", "HEAD"]
@@ -60,19 +60,19 @@ priv fn ops_service_install(mut b: Browser, mut w: World) needs { Drive } fails 
     b.open("${w.origin}/settings/updates")?
     b.click_for("updates.copy-install", .Text("Install command copied."))?
     let line_to_run = b.read("navigator.clipboard.readText()")?
-    if !line_to_run.contains("https://github.com/MarioGK/Noe/releases/latest/download/agent.sh") || line_to_run.contains(token) || !line_to_run.contains("--brain '${w.origin}'") { fail Fault.Wrong("The install command lost the server or exposed the token") }
-    let _ = move_shell(w, home, "cp '${here("install/agent.sh")?}' agent.sh; ln -s '${here("out/journey/bin/noe-agent")?}' noe-agent")?
+    if !line_to_run.contains("https://github.com/MarioGK/Ichor/releases/latest/download/agent.sh") || line_to_run.contains(token) || !line_to_run.contains("--brain '${w.origin}'") { fail Fault.Wrong("The install command lost the server or exposed the token") }
+    let _ = move_shell(w, home, "cp '${here("install/agent.sh")?}' agent.sh; ln -s '${here("out/journey/bin/ichor-agent")?}' ichor-agent")?
     let install = std.sys.command("bash")
     let env = bare_env(home)
-    env.push("NOE_AGENT_BUNDLE=$home")
-    env.push("NOE_AGENT_VERSION=$version")
+    env.push("ICHOR_AGENT_BUNDLE=$home")
+    env.push("ICHOR_AGENT_VERSION=$version")
     install.env = .Some(move env)
     install.cwd = home.clone()
     install.args = ["-c", "$line_to_run < token"]
     let installed = std.sys.Process.run_status(install) catch { _ => fail Fault.Wrong("Cannot start the agent installer") }
     if !(installed.status is .Code(0)) { fail Fault.Wrong("The offline installation failed") }
     let text = std.sys.Fs.read_text(unit) ?? ""
-    if !text.contains("Restart=always") || !text.contains("EnvironmentFile=-%h/.config/noe/service.env") || !(std.sys.Fs.exists("$home/.config/systemd/user/default.target.wants/noe-agent.service") ?? false) { fail Fault.Wrong("The service is missing its restart, environment or startup configuration") }
+    if !text.contains("Restart=always") || !text.contains("EnvironmentFile=-%h/.config/ichor/service.env") || !(std.sys.Fs.exists("$home/.config/systemd/user/default.target.wants/ichor-agent.service") ?? false) { fail Fault.Wrong("The service is missing its restart, environment or startup configuration") }
     let stopped = move_shell(w, home, "HOME='$home' bash '$root/service' --offline --service status")?
     if !stopped.contains("service-stopped: restart the service.") || !stopped.contains("Running: no") { fail Fault.Wrong("No remedy for the stopped user service") }
     let supervisor = Program.start("Installed agent", "bash", ["$root/service", "--offline", "--run"], bare_env(home), home, "$home/service.log")?
@@ -86,7 +86,7 @@ priv fn ops_service_install(mut b: Browser, mut w: World) needs { Drive } fails 
     b.click_for("service.status", .Text("Installed: yes"))?
     b.see("Running $version")?
     b.see("Running: yes · Version: $version")?
-    b.see("Log: user journal / noe-agent.service")?
+    b.see("Log: user journal / ichor-agent.service")?
     b.look("user-service")?
     b.click_and_answer("service.restart", false, .Any)?
     b.step("Restart a managed agent with a damaged staged release and return to the working version")?
@@ -125,7 +125,7 @@ priv fn ops_service_install(mut b: Browser, mut w: World) needs { Drive } fails 
     b.step("Prepare the real Linux image offline, retry a missing download and install only when asked")?
     let target = move_shell(w, root, "sha256sum < '$version' | cut -d' ' -f1")?
     b.open("about:blank")?
-    w.brain_env.push("NOE_VERSION=$target")
+    w.brain_env.push("ICHOR_VERSION=$target")
     w.restart_brain()?
     b.open("${w.origin}/settings/servers")?
     b.wait_for("the user service reconnected", "[...document.querySelectorAll('#fleet .card')].some(e=>e.innerText.includes('Service test') && e.querySelector('[title=Connected]'))")?
@@ -133,7 +133,7 @@ priv fn ops_service_install(mut b: Browser, mut w: World) needs { Drive } fails 
     b.wait_for("automatic preparation has finished checking the network", "!document.querySelector('[data-service-busy]') && document.querySelector('[data-c=\"updates.prepare\"]')")?
     b.click_for("updates.prepare", .Sends("/updates/prepare/"))?
     b.see("Download failed. Previous version kept.")?
-    let _ = move_shell(w, root, "mkdir -p inbox/$target; name=noe-agent-linux-x86_64; if [ $$(uname -m) = aarch64 ]; then name=noe-agent-linux-arm64; fi; cp '$version' inbox/$target/$$name; cd inbox/$target; sha256sum $$name > SHA256SUMS")?
+    let _ = move_shell(w, root, "mkdir -p inbox/$target; name=ichor-agent-linux-x86_64; if [ $$(uname -m) = aarch64 ]; then name=ichor-agent-linux-arm64; fi; cp '$version' inbox/$target/$$name; cd inbox/$target; sha256sum $$name > SHA256SUMS")?
     b.click_for("updates.prepare", .Sends("/updates/prepare/"))?
     b.see("Prepared $target")?
     if (std.sys.Fs.read_text("$root/current") ?? "").trim() != version || !(std.sys.Fs.exists("$root/$target.sum") ?? false) { fail Fault.Wrong("Preparing an update changed the running version or did not verify its digest") }
@@ -177,12 +177,12 @@ priv fn ops_service_install(mut b: Browser, mut w: World) needs { Drive } fails 
     b.proves("t3.update.server")
     ops_tracks(mut b, mut w, root, version, target)?
     b.step("The command line sees the installation and pairs another device")?
-    let _ = w.noe_ends(0, ["login", w.origin.clone(), "--token"], "${cli_token(w, "Service operator", "usual")?}\n")?
-    let status = w.noe_ends(0, ["status", "--json"])?
+    let _ = w.ichor_ends(0, ["login", w.origin.clone(), "--token"], "${cli_token(w, "Service operator", "usual")?}\n")?
+    let status = w.ichor_ends(0, ["status", "--json"])?
     must_be("The service address", json_at(status, "address")?, w.origin)?
-    let qr = w.noe_ends(0, ["pair", "--label", "New tablet"])?
+    let qr = w.ichor_ends(0, ["pair", "--label", "New tablet"])?
     if !qr.contains("█") || !qr.contains("▀") || !qr.contains("${w.origin}/pair#c=") { fail Fault.Wrong("Missing QR code or pairing address") }
-    let _ = w.noe_says(["auth", "pairing", "list"], "New tablet")?
+    let _ = w.ichor_says(["auth", "pairing", "list"], "New tablet")?
     b.proves("t3.cli.service-update")
     b.open(service_page)?
     b.click_for("service.status", .Text("Running $target"))?
@@ -222,10 +222,10 @@ priv fn ops_tracks(mut b: Browser, mut w: World, root: str, nightly: str, stable
     let _ = move_shell(w, releases, """
         for v in $stable $nightly; do
             mkdir -p "$$v"
-            cp --reflink=auto '${here("out/journey/bin/noe-brain")?}' "$$v/noe-brain"
-            cp --reflink=auto '${here("out/journey/bin/noe-agent")?}' "$$v/noe-agent"
+            cp --reflink=auto '${here("out/journey/bin/ichor-brain")?}' "$$v/ichor-brain"
+            cp --reflink=auto '${here("out/journey/bin/ichor-agent")?}' "$$v/ichor-agent"
             cp -R '${here("web")?}' "$$v/web"
-            echo noe-docs-v1 > "$$v/data-format"
+            echo ichor-docs-v1 > "$$v/data-format"
         done
         echo $stable > current
         echo $nightly > nightly
@@ -234,13 +234,13 @@ priv fn ops_tracks(mut b: Browser, mut w: World, root: str, nightly: str, stable
     b.open(page)?
     b.see("Cannot switch: the other release does not declare the same database format.")?
     b.wait_for("no switch offered", "!document.querySelector('[data-c=\"updates.track\"]')")?
-    let _ = move_shell(w, releases, "echo noe-docs-v1 > '$nightly/data-format'")?
+    let _ = move_shell(w, releases, "echo ichor-docs-v1 > '$nightly/data-format'")?
     b.open(page)?
     b.click_and_answer("updates.track", false, .Any)?
     if std.sys.Fs.exists("$data/release-track") ?? true { fail Fault.Wrong("Cancelling selected a track") }
     b.step("Switch both the brain and the user service, review offline agents and return to stable")?
     for (name, next) in [("nightly", nightly.clone()), ("stable", stable.clone())] {
-        let _ = move_shell(w, releases, "cp '$next/noe-agent' '$root/$next'; sha256sum < '$root/$next' | cut -d' ' -f1 > '$root/$next.sum'")?
+        let _ = move_shell(w, releases, "cp '$next/ichor-agent' '$root/$next'; sha256sum < '$root/$next' | cut -d' ' -f1 > '$root/$next.sum'")?
         b.click_and_answer("updates.track", true, .Text("Release track saved."))?
         b.open("about:blank")?
         let chosen = move_shell(w, releases, "bash '$selector' '$releases' '$data'")?

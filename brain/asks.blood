@@ -238,7 +238,7 @@ pub fn World.asks_act(mut w: World, q: Req) -> Reply needs { Change } {
             a.answered = now()
             w.asks.put(a.clone())
             w.touch_asks(a.thread)
-            w.say(a.thread, .Noe, "", "${a.secret} is set, it is available as an environment variable from the next turn on.", [])
+            w.say(a.thread, .Ichor, "", "${a.secret} is set, it is available as an environment variable from the next turn on.", [])
             w.milestone_ask(a, "answered")
             w.after_ask(a)
             .Done

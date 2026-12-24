@@ -49,7 +49,7 @@ priv fn phone_pick_model(w: World) -> str {
 priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Fresh install shows empty-machine state without agents, then Welcome, agent setup and the chat banner")?
     b.enter(w)?
-    b.wait_for("session cookie is HttpOnly", "!document.cookie.includes('noe_session')")?
+    b.wait_for("session cookie is HttpOnly", "!document.cookie.includes('ichor_session')")?
     b.proves("t3.mobile.secure-storage")
     b.see("Welcome to Ichor")?
 
@@ -165,7 +165,7 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
             const urls = (m.shortcuts || []).map(s => s.url)
             window.__mfOk = m.handle_links === 'preferred'
                 && Array.isArray(m.launch_handler?.client_mode)
-                && (m.protocol_handlers || []).some(p => p.protocol === 'web+noe')
+                && (m.protocol_handlers || []).some(p => p.protocol === 'web+ichor')
                 && m.share_target?.action === '/share'
                 && urls.includes('/') && urls.includes('/asks') && urls.includes('/settings/models') && urls.includes('/settings/servers')
                 && urls.includes(${quoted(first_thread)})
@@ -177,7 +177,7 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
     b.proves("old.pwa.install")
 
     b.step("Deep links route safely to the right page")?
-    b.open("${w.origin}/open?url=web%2Bnoe%3A%2F%2F${first_thread[1..first_thread.len()]}")?
+    b.open("${w.origin}/open?url=web%2Bichor%3A%2F%2F${first_thread[1..first_thread.len()]}")?
     b.wait_for("deep link opened the thread", "location.pathname === ${quoted(first_thread)}")?
     b.open("${w.origin}/open?url=https%3A%2F%2Fevil.example%2Fphish")?
     b.wait_for("external deep link falls back to home", "location.pathname === '/'")?
@@ -252,7 +252,7 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World, chat: str) needs 
     let _ = b.read("""
         (() => {
             window.__sounds = []
-            addEventListener('noe-sound', e => window.__sounds.push(e.detail.kind))
+            addEventListener('ichor-sound', e => window.__sounds.push(e.detail.kind))
             return 'ok'
         })()
     """)?
@@ -292,7 +292,7 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World, chat: str) needs 
     let _ = b.read("""
         (() => {
             window.__sounds = []
-            addEventListener('noe-sound', e => window.__sounds.push(e.detail.kind))
+            addEventListener('ichor-sound', e => window.__sounds.push(e.detail.kind))
             return 'ok'
         })()
     """)?
@@ -390,12 +390,12 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World, chat: str) needs 
     b.click_and_answer("mission.stop", true, .Text("Given up"))?
     b.wait_for("badge clears when nothing is waiting", "document.getElementById('notify-state')?.dataset.badge === '0'")?
 
-    b.step("Offline page appears when Noe cannot be reached and recovers on reconnect")?
+    b.step("Offline page appears when Ichor cannot be reached and recovers on reconnect")?
     b.expect_offline(true)
     w.stop_brain()?
     b.allow_status(503)
     b.open("${w.origin}/activity")?
-    b.see("Noe cannot be reached")?
+    b.see("Ichor cannot be reached")?
     b.see("Try again")?
     w.start_brain()?
     b.expect_offline(false)
@@ -539,7 +539,7 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
     let _ = b.read("""
         (() => {
             window.__haptics = []
-            addEventListener('noe-haptic', e => window.__haptics.push({ kind: e.detail.kind, at: Date.now() }))
+            addEventListener('ichor-haptic', e => window.__haptics.push({ kind: e.detail.kind, at: Date.now() }))
             return 'ok'
         })()
     """)?
@@ -596,7 +596,7 @@ priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, chat: str) ne
     b.click("fmenu.share")?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
     b.click("fmenu.editor")?
-    b.wait_for("file opens in the local editor", "window.noePhone.lastExternal.startsWith('cursor://file/')")?
+    b.wait_for("file opens in the local editor", "window.ichorPhone.lastExternal.startsWith('cursor://file/')")?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
     b.click("fmenu.download")?
     touch_hold(mut b, "document.querySelector('[data-menu^=\"/menu/file/\"]')")?
@@ -637,7 +637,7 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
     b.press("Control+k")?
     b.wait_for("mod+k opened palette", "document.getElementById('palette')?.matches(':popover-open')")?
     b.press("Escape")?
-    b.wait_for("thread.jump.1..9 commands registered", "typeof window.noe?.commands?.jump === 'function'")?
+    b.wait_for("thread.jump.1..9 commands registered", "typeof window.ichor?.commands?.jump === 'function'")?
     b.proves("t3.mobile.hardware-keys")
 
     // Spellcheck enabled on composer textarea, disabled on code/URL fields.
@@ -649,7 +649,7 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
         (window.__ppTest ??= (async () => {
             const big = 'A'.repeat(8500) + ' ' + location.href
             await navigator.clipboard.writeText(big)
-            const ok = await window.noePhone.pastePlain()
+            const ok = await window.ichorPhone.pastePlain()
             const val = document.querySelector('#composer [name=text]').value
             return ok && val.includes('A'.repeat(8500)) && document.querySelectorAll('#images .chip').length === 0
         })(), window.__ppTest)
@@ -659,7 +659,7 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
     // External editor from the chat menu.
     b.click_for("thread.menu", .Text("Open in local editor"))?
     b.click("editor.open")?
-    b.wait_for("external editor URI generated", "window.noePhone.lastExternal.startsWith('cursor://file/')")?
+    b.wait_for("external editor URI generated", "window.ichorPhone.lastExternal.startsWith('cursor://file/')")?
     b.proves("t3.desktop.external-editor")
 
     // Open folder / repository from terminal link `/p?new=...` pre-fills project form.
@@ -667,12 +667,12 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
     b.wait_for("project form pre-filled from /p?new=", "document.querySelector('[data-c=\"project.url\"]')?.value === 'https://example.com/lighthouse.git' && document.querySelector('[data-c=\"project.name\"]')?.value === 'lighthouse'")?
     b.proves("t3.desktop.open-folder")
 
-    // System wake checks /_noe/livez and calls /phone/refresh.
+    // System wake checks /_ichor/livez and calls /phone/refresh.
     b.wait_for("online wake triggers livez and refresh", """
         (window.__wakeTest ??= (async () => {
             let saw = false
-            addEventListener('noe-wake', () => { saw = true }, { once: true })
-            await window.noePhone.onWake('online')
+            addEventListener('ichor-wake', () => { saw = true }, { once: true })
+            await window.ichorPhone.onWake('online')
             return saw
         })(), window.__wakeTest)
     """)?
@@ -688,9 +688,9 @@ priv fn phone_tablet_keys_and_desktop(mut b: Browser, mut w: World, first_thread
     b.click_for("pair.scan", .Text("Scan pairing QR code"))?
     b.click("pair.scan-start")?
     b.fill("pair.paste-url", pair_url)?
-    b.click_for("pair.scan-use", .Text("Sign this browser in to Noe"))?
+    b.click_for("pair.scan-use", .Text("Sign this browser in to Ichor"))?
     b.proves("t3.mobile.qr-scan")
-    // Return to Noe home cleanly.
+    // Return to Ichor home cleanly.
     b.open("${w.origin}/")?
 }
 
@@ -728,7 +728,7 @@ priv fn phone_widgets_steps(mut b: Browser, mut w: World, chat: str) needs { Dri
 
     b.open("${w.origin}$chat")?
     fleet_model(mut b, model)?
-    let prompt = "Use the Noe tool t3_widget_set right now with title \"Morning Brief\" and elements JSON: [{\"type\":\"text\",\"text\":\"3 open PRs\",\"style\":\"metric\",\"tone\":\"accent\"},{\"type\":\"gauge\",\"label\":\"Sprint\",\"value\":0.75,\"valueText\":\"75%\",\"tone\":\"success\"},{\"type\":\"list\",\"toggleable\":true,\"items\":[{\"text\":\"Review auth\",\"detail\":\"PR #12\",\"done\":false},{\"text\":\"Ship release\",\"done\":false}]},{\"type\":\"counter\",\"label\":\"Pomodoros\",\"value\":2,\"step\":1,\"tone\":\"primary\"},{\"type\":\"button\",\"label\":\"Refresh now\",\"action\":{\"type\":\"prompt\",\"text\":\"Refresh widget from button\"}},{\"type\":\"row\",\"items\":[{\"type\":\"text\",\"text\":\"CI green\",\"style\":\"caption\"},{\"type\":\"button\",\"label\":\"Docs\",\"action\":{\"type\":\"url\",\"url\":\"https://example.com/docs\"}},{\"type\":\"button\",\"label\":\"Run 8am\",\"action\":{\"type\":\"runTask\",\"scheduledTaskId\":\"$routine_id\"}}]}]. After t3_widget_set succeeds, also call t3_widget_list once, then reply with DONE."
+    let prompt = "Use the Ichor tool t3_widget_set right now with title \"Morning Brief\" and elements JSON: [{\"type\":\"text\",\"text\":\"3 open PRs\",\"style\":\"metric\",\"tone\":\"accent\"},{\"type\":\"gauge\",\"label\":\"Sprint\",\"value\":0.75,\"valueText\":\"75%\",\"tone\":\"success\"},{\"type\":\"list\",\"toggleable\":true,\"items\":[{\"text\":\"Review auth\",\"detail\":\"PR #12\",\"done\":false},{\"text\":\"Ship release\",\"done\":false}]},{\"type\":\"counter\",\"label\":\"Pomodoros\",\"value\":2,\"step\":1,\"tone\":\"primary\"},{\"type\":\"button\",\"label\":\"Refresh now\",\"action\":{\"type\":\"prompt\",\"text\":\"Refresh widget from button\"}},{\"type\":\"row\",\"items\":[{\"type\":\"text\",\"text\":\"CI green\",\"style\":\"caption\"},{\"type\":\"button\",\"label\":\"Docs\",\"action\":{\"type\":\"url\",\"url\":\"https://example.com/docs\"}},{\"type\":\"button\",\"label\":\"Run 8am\",\"action\":{\"type\":\"runTask\",\"scheduledTaskId\":\"$routine_id\"}}]}]. After t3_widget_set succeeds, also call t3_widget_list once, then reply with DONE."
     b.fill("composer.text", prompt)?
     b.click_for("composer.send", .Sends("/say"))?
     let widget_thread = b.read("location.pathname")?
@@ -767,9 +767,9 @@ priv fn phone_widgets_steps(mut b: Browser, mut w: World, chat: str) needs { Dri
     b.cut(true)?
     b.click("widget.inc")?
     b.see("Saved on device", "[data-widget-status]")?
-    b.wait_for("offline edit queued in localStorage", "window.noeWidgets.queueOf(${quoted(widget_id)}).counters.length === 1")?
+    b.wait_for("offline edit queued in localStorage", "window.ichorWidgets.queueOf(${quoted(widget_id)}).counters.length === 1")?
     b.cut(false)?
-    b.wait_for("queued edit synced on online event", "document.querySelector('[data-widget-status]')?.textContent === 'Synced' && window.noeWidgets.queueOf(${quoted(widget_id)}).counters.length === 0")?
+    b.wait_for("queued edit synced on online event", "document.querySelector('[data-widget-status]')?.textContent === 'Synced' && window.ichorWidgets.queueOf(${quoted(widget_id)}).counters.length === 0")?
     b.open("${w.origin}/w/$widget_id")?
     b.wait_for("offline counter increment persisted as 4", "document.querySelector('.widget-counter-val')?.textContent === '4'")?
 
@@ -826,7 +826,7 @@ priv fn phone_reply_steps(mut b: Browser, mut w: World, chat: str) needs { Drive
     if model.is_empty() { fail Fault.Missing("No approved model for a live question") }
     b.open("${w.origin}$chat")?
     fleet_model(mut b, model)?
-    b.fill("composer.text", "Call the Noe ask_user tool once with the exact question Which light is out? Then end the turn. When answered, describe in twelve short sentences how a lighthouse works.")?
+    b.fill("composer.text", "Call the Ichor ask_user tool once with the exact question Which light is out? Then end the turn. When answered, describe in twelve short sentences how a lighthouse works.")?
     b.click_for("composer.send", .Sends("/say"))?
     let path = b.read("location.pathname")?
     b.click_for("side.settings", .Page("/settings"))?
@@ -837,8 +837,8 @@ priv fn phone_reply_steps(mut b: Browser, mut w: World, chat: str) needs { Drive
     b.fill("notice.text", "The northern beacon")?
     b.click_for("notice.reply", .Gone("Which light is out?"))?
     b.wait_for("the answer cleared the badge", "document.getElementById('notify-state').dataset.badge === '0'")?
-    let _ = b.read("window.__ticks = []; addEventListener('noe-haptic', e => { if (e.detail.kind === 'stream') window.__ticks.push(Date.now()) }); 'ok'")?
-    let _ = b.read("noe.visit(${quoted(path)}).then(() => 'ok')")?
+    let _ = b.read("window.__ticks = []; addEventListener('ichor-haptic', e => { if (e.detail.kind === 'stream') window.__ticks.push(Date.now()) }); 'ok'")?
+    let _ = b.read("ichor.visit(${quoted(path)}).then(() => 'ok')")?
     b.see("The northern beacon", "#turns")?
     b.proves("t3.notify.actions")
     b.step("Vibrate at most once per 320 milliseconds while a real answer arrives")?

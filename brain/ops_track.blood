@@ -15,9 +15,9 @@ pub fn ops_track(config: Config) -> OpsTrack needs { std.sys.Fs } {
     track.other = if nightly { "stable" } else { "nightly" }
     let pointer = if nightly { "current" } else { "nightly" }
     let next = (std.sys.Fs.read_text("${config.releases}/$pointer") ?? "").trim()
-    if !ops_commit(next) || !(std.sys.Fs.exists("${config.releases}/$next/noe-brain") ?? false) || !(std.sys.Fs.exists("${config.releases}/$next/noe-agent") ?? false) || !(std.sys.Fs.exists("${config.releases}/$next/web") ?? false) {
+    if !ops_commit(next) || !(std.sys.Fs.exists("${config.releases}/$next/ichor-brain") ?? false) || !(std.sys.Fs.exists("${config.releases}/$next/ichor-agent") ?? false) || !(std.sys.Fs.exists("${config.releases}/$next/web") ?? false) {
         track.problem = "The other track has no complete release."
-    } else if (std.sys.Fs.read_text("${config.releases}/$next/data-format") ?? "").trim() != "noe-docs-v1" {
+    } else if (std.sys.Fs.read_text("${config.releases}/$next/data-format") ?? "").trim() != "ichor-docs-v1" {
         track.problem = "Cannot switch: the other release does not declare the same database format."
     } else { track.version = next.clone() }
     track

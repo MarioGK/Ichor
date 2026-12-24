@@ -3,7 +3,7 @@
 namespace journey
 
 pub fn botwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    w.brain_env = ["NOE_BOT_MESSAGES=4"]
+    w.brain_env = ["ICHOR_BOT_MESSAGES=4"]
     b.open("about:blank")?
     w.restart_brain()?
     let model = queue_open(mut b, w)?

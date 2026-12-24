@@ -9,7 +9,7 @@ priv const TWIG_NAMES: u64 = 5000
 /// Folders with only one folder in them become one row, up to this depth.
 priv const JOINED: u64 = 12
 
-/// A path for reading. A whole path may lead out of the folder when `outside` allows it, but never to what Noe itself
+/// A path for reading. A whole path may lead out of the folder when `outside` allows it, but never to what Ichor itself
 /// keeps on this server, to other threads, or to the usual places of keys.
 pub fn somewhere(setup: Setup, folder: str, path: str, outside: bool) -> str needs { std.sys.Fs } fails { Refused } {
     if !outside || !path.starts_with("/") { return inside(folder, path)? }
@@ -29,7 +29,7 @@ pub fn somewhere(setup: Setup, folder: str, path: str, outside: bool) -> str nee
     full
 }
 
-priv fn closed_place() -> Refused { Refused { text: "Noe does not open files at this place." } }
+priv fn closed_place() -> Refused { Refused { text: "Ichor does not open files at this place." } }
 
 /// The names in some folders, each with what Git says about it.
 pub fn twigs_of(setup: Setup, root: str, git_folder: bool, folders: Vec<str>) -> Vec<wire.Twig> needs { std.sys.Process, std.sys.Fs } {

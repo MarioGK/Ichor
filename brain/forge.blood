@@ -28,7 +28,7 @@ pub struct ForgePlace {
 
 /// Why a forge did not do something. The text is for a person.
 pub enum ForgeFault {
-    /// It wants a sign-in, or does not accept the one that Noe has.
+    /// It wants a sign-in, or does not accept the one that Ichor has.
     Locked(str),
     /// The sign-in may not do this.
     Refused(str),

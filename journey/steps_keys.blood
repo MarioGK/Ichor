@@ -126,7 +126,7 @@ priv fn condition_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.click_for("keys.save", .Text("Use names with !, &&, || and parentheses."))?
     b.click_for("keys.condition", .Text("Names with !"))?
     b.fill("keys.when", "settingsOpen && noSuchThing")?
-    b.click_for("keys.save", .Text("Noe knows no condition noSuchThing."))?
+    b.click_for("keys.save", .Text("Ichor knows no condition noSuchThing."))?
     b.click_for("keys.condition", .Text("Names with !"))?
     b.fill("keys.when", "settingsOpen && !(isMac || rightPanelOpen)")?
     b.click_for("keys.save", .Sends("/settings/keys/save"))?
@@ -158,7 +158,7 @@ priv fn condition_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.wait_for("257 rules are one too many", """
         fetch('/settings/keys/text', { method: 'POST', body: new URLSearchParams({ rules: JSON.stringify(Array.from({ length: 257 }, (_, i) => ({ key: 'alt+' + (i % 10), command: 'go.rooms' }))) }) }).then(r => r.text()).then(t => t.includes('1 wrong rule was left out'))
         """)?
-    b.wait_for("the page is fast with 256 shortcuts too", "(async () => { let best = 1e9; for (let i = 0; i < 4; i++) { const t = performance.now(); await (await fetch('/settings/keys', { headers: { 'Noe-Part': '1' } })).text(); best = Math.min(best, performance.now() - t) } return best < 100 })()")?
+    b.wait_for("the page is fast with 256 shortcuts too", "(async () => { let best = 1e9; for (let i = 0; i < 4; i++) { const t = performance.now(); await (await fetch('/settings/keys', { headers: { 'Ichor-Part': '1' } })).text(); best = Math.min(best, performance.now() - t) } return best < 100 })()")?
     b.wait_for("this page hears of a change that came from elsewhere", """
         fetch('/settings/keys/text', { method: 'POST', body: new URLSearchParams({ rules: '[{"key":"alt+u","command":"go.rooms"}]' }) }).then(r => r.text()).then(() => true)
         """)?

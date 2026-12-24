@@ -2,14 +2,14 @@
 namespace journey
 
 pub fn answers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
     render_models(mut b, w)?
     let model = "claude/${w.model(.Claude)?}"
     let usual = b.patience_ms
 
     b.step("A message that the model sends in the middle of its work stays in view")?
-    let _ = render_ask(mut b, w, model, "First call the tool send_to_user of Noe with exactly this message: **Draft** of a `menu`   Then run the shell command: sleep 5   Then reply with only the word Served.")?
+    let _ = render_ask(mut b, w, model, "First call the tool send_to_user of Ichor with exactly this message: **Draft** of a `menu`   Then run the shell command: sleep 5   Then reply with only the word Served.")?
     b.patience_ms = 60_000
     b.wait_for("it is there before the turn ends", "document.querySelector('.turn.runs .it strong')?.innerText === 'Draft' && document.querySelector('.turn.runs .it code')?.innerText.includes('menu')")?
     b.patience_ms = usual

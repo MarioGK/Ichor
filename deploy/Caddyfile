@@ -17,13 +17,13 @@ import ports.caddy
 import ingress.caddy
 
 :8084 {
-	bind {$NOE_INGRESS_BIND:127.0.0.1}
-	import noe-ingress 127.0.0.1:8081
+	bind {$ICHOR_INGRESS_BIND:127.0.0.1}
+	import ichor-ingress 127.0.0.1:8081
 }
 
 :8080 {
-	# Every port of a thread has a host name of its own. Nothing of Noe itself answers there.
-	@ports host {$NOE_PORTS_HOST:ports.invalid}
+	# Every port of a thread has a host name of its own. Nothing of Ichor itself answers there.
+	@ports host {$ICHOR_PORTS_HOST:ports.invalid}
 	handle @ports {
 		import ports
 	}
@@ -31,24 +31,24 @@ import ingress.caddy
 	# traffic itself goes past it, so it also survives a restart of the brain.
 	@model path /model/v1/*
 	route @model {
-		request_header -X-Noe-*
+		request_header -X-Ichor-*
 		forward_auth 127.0.0.1:8081 {
 			uri /agent/model
-			header_up X-Noe-Door {$NOE_DOOR}
-			copy_headers X-Noe-Key X-Noe-Port X-Noe-Token
+			header_up X-Ichor-Door {$ICHOR_DOOR}
+			copy_headers X-Ichor-Key X-Ichor-Port X-Ichor-Token
 			lb_try_duration 20s
 			lb_try_interval 100ms
 		}
 		uri strip_prefix /model
-		reverse_proxy {$NOE_ACCOUNTS_AT} {
+		reverse_proxy {$ICHOR_ACCOUNTS_AT} {
 			flush_interval -1
-			header_up Authorization "Bearer {http.request.header.X-Noe-Token}"
-			header_up -X-Noe-Token
+			header_up Authorization "Bearer {http.request.header.X-Ichor-Token}"
+			header_up -X-Ichor-Token
 			header_up -X-Api-Key
 		}
 	}
 	reverse_proxy 127.0.0.1:8081 {
-		header_up -X-Noe-Door
+		header_up -X-Ichor-Door
 		flush_interval -1
 		lb_try_duration 20s
 		lb_try_interval 100ms

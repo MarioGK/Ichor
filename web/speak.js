@@ -6,7 +6,7 @@
   const post = (url, fields) => fetch(url, { method: 'POST', body: new URLSearchParams(fields) })
   const PART = 320, FIRST = 140
   let plan = null, now = null
-  addEventListener('noe-voice-plan', e => { plan = e.detail; document.documentElement.toggleAttribute('data-read', plan.read !== 'off') })
+  addEventListener('ichor-voice-plan', e => { plan = e.detail; document.documentElement.toggleAttribute('data-read', plan.read !== 'off') })
 
   // --- Formulas as words ---
 
@@ -19,16 +19,16 @@
     for (let i = at; i < tex.length; i++) { if (tex[i] === '{') deep++; else if (tex[i] === '}' && !--deep) return [tex.slice(at + 1, i), i + 1] }
     return [tex.slice(at + 1), tex.length]
   }
-  noe.formulaWords = tex => {
+  ichor.formulaWords = tex => {
     const out = []
     for (let i = 0; i < tex.length;) {
       const c = tex[i], command = c === '\\' ? tex.slice(i).match(/^\\([a-zA-Z]+|.)/)?.[0] : ''
-      if (command === '\\frac' || command === '\\dfrac' || command === '\\tfrac') { const [a, x] = group(tex, i + command.length), [b, y] = group(tex, x); out.push(noe.formulaWords(a), 'over', noe.formulaWords(b)); i = y }
-      else if (command === '\\sqrt') { const [a, x] = group(tex, i + 5); out.push('the square root of', noe.formulaWords(a)); i = x }
+      if (command === '\\frac' || command === '\\dfrac' || command === '\\tfrac') { const [a, x] = group(tex, i + command.length), [b, y] = group(tex, x); out.push(ichor.formulaWords(a), 'over', ichor.formulaWords(b)); i = y }
+      else if (command === '\\sqrt') { const [a, x] = group(tex, i + 5); out.push('the square root of', ichor.formulaWords(a)); i = x }
       else if (command === '\\text' || command === '\\mathrm' || command === '\\operatorname') { const [a, x] = group(tex, i + command.length); out.push(a); i = x }
       else if (command) { out.push(SIGNS[command] ?? (/^\\[a-zA-Z]/.test(command) && !/^\\(left|right|quad|big|Big|displaystyle)$/.test(command) ? command.slice(1) : '')); i += command.length }
-      else if (c === '^') { const [a, x] = group(tex, i + 1); out.push(a === '2' ? 'squared' : a === '3' ? 'cubed' : `to the power of ${noe.formulaWords(a)}`); i = x }
-      else if (c === '_') { const [a, x] = group(tex, i + 1); out.push(`sub ${noe.formulaWords(a)}`); i = x }
+      else if (c === '^') { const [a, x] = group(tex, i + 1); out.push(a === '2' ? 'squared' : a === '3' ? 'cubed' : `to the power of ${ichor.formulaWords(a)}`); i = x }
+      else if (c === '_') { const [a, x] = group(tex, i + 1); out.push(`sub ${ichor.formulaWords(a)}`); i = x }
       else if (/[\d.]/.test(c)) { const m = tex.slice(i).match(/^[\d.,]*\d|^./)[0]; out.push(m); i += m.length }
       else { if (SIGNS[c]) out.push(SIGNS[c]); else if (/\p{L}/u.test(c)) out.push(c); i++ }
     }
@@ -64,7 +64,7 @@
           const last = out.at(-1)
           // A word can be cut by a mark such as bold, and is still one word.
           if (!tex && last && last.block === block && last.glued && m.index === 0) { last.say += m[0]; last.parts.push(range); last.glued = range.to === node.data.length; continue }
-          out.push({ say: tex ? noe.formulaWords(tex) : m[0], parts: [range], block, glued: !tex && range.to === node.data.length })
+          out.push({ say: tex ? ichor.formulaWords(tex) : m[0], parts: [range], block, glued: !tex && range.to === node.data.length })
         }
         if (/^\s/.test(node.data) || !node.data) { const last = out.at(-1); if (last && last.parts.at(-1).node !== node) last.glued = false }
         return
@@ -72,7 +72,7 @@
       if (node.nodeType !== 1 || node.matches(HIDDEN)) return
       if (node.matches('pre') && !plan.code) return
       const tex = node.dataset?.tex ?? node.getAttribute?.('data-math') ?? (node.localName === 'math' ? node.querySelector('annotation')?.textContent ?? null : null)
-      if (tex != null) { out.push({ say: noe.formulaWords(tex), parts: [{ element: node }], block: node.closest(BLOCKS) ?? root }); return }
+      if (tex != null) { out.push({ say: ichor.formulaWords(tex), parts: [{ element: node }], block: node.closest(BLOCKS) ?? root }); return }
       if (node.localName === 'math') { out.push({ say: mathmlWords(node), parts: [{ element: node }], block: node.closest(BLOCKS) ?? root }); return }
       if (node.localName === 'br') { if (out.length) out.at(-1).glued = false; return }
       for (const child of node.childNodes) walk(child)
@@ -161,8 +161,8 @@
     if (window.Highlight && CSS.highlights) {
       const all = document.createRange()
       all.selectNodeContents(w.block)
-      CSS.highlights.set('noe-reads', new Highlight(all))
-      CSS.highlights.set('noe-word', new Highlight(word))
+      CSS.highlights.set('ichor-reads', new Highlight(all))
+      CSS.highlights.set('ichor-word', new Highlight(word))
     }
     if (byId('read-bar')?.querySelector('[data-c="read.jump"]').hidden) bar()
     if (now.follow) reveal(word)
@@ -176,7 +176,7 @@
   }
   function jump() { if (!now || now.at == null) return; now.follow = true; reveal(rangeOf(now.words[now.at]), true) }
   for (const kind of ['wheel', 'touchmove']) addEventListener(kind, e => { if (now && e.target.closest?.('.scroll')) now.follow = false }, { passive: true })
-  addEventListener('keydown', e => { if (now && ['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key) && !e.target.closest?.('noe-editor, textarea, input, select')) now.follow = false })
+  addEventListener('keydown', e => { if (now && ['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key) && !e.target.closest?.('ichor-editor, textarea, input, select')) now.follow = false })
 
   function stop() {
     if (!now) return
@@ -185,8 +185,8 @@
     old.over.abort()
     old.audio?.pause()
     if (old.system) speechSynthesis.cancel()
-    CSS.highlights?.delete('noe-word')
-    CSS.highlights?.delete('noe-reads')
+    CSS.highlights?.delete('ichor-word')
+    CSS.highlights?.delete('ichor-reads')
     bar()
     marks()
   }
@@ -213,7 +213,7 @@
     const part = run.parts[k]
     if (!part) return null
     const speed = plan.speed
-    run.sounds[k] ??= post('/voice/say', { text: textOf(run.words, part).join(' ') }).then(a => a.ok ? a.json() : { error: 'Noe did not take the text.' }).catch(() => ({ error: 'Noe does not answer.' })).then(s => ({ ...s, speed }))
+    run.sounds[k] ??= post('/voice/say', { text: textOf(run.words, part).join(' ') }).then(a => a.ok ? a.json() : { error: 'Ichor did not take the text.' }).catch(() => ({ error: 'Ichor does not answer.' })).then(s => ({ ...s, speed }))
     return run.sounds[k]
   }
 
@@ -222,7 +222,7 @@
     const root = byId(id)
     if (!root || !plan || plan.read === 'off') return
     const words = wordsOf(root)
-    if (!words.length) return noe.say?.('There is nothing to read in this answer.')
+    if (!words.length) return ichor.say?.('There is nothing to read in this answer.')
     now = { id, words, parts: partsOf(words, from), sounds: [], follow: true, waiting: true, paused: false, over: new AbortController(), system: plan.read === 'system' }
     bar()
     marks()
@@ -268,8 +268,8 @@
     speechSynthesis.onvoiceschanged = () => done(speechSynthesis.getVoices())
     setTimeout(() => done(speechSynthesis.getVoices()), 1500)
   })
-  noe.deviceVoices = voices
-  const deviceVoice = () => localStorage.getItem('noe.read.voice') ?? ''
+  ichor.deviceVoices = voices
+  const deviceVoice = () => localStorage.getItem('ichor.read.voice') ?? ''
   async function speakHere(run, k) {
     const have = await voices()
     if (now !== run) return
@@ -332,10 +332,10 @@
   })
   addEventListener('scroll', () => byId('read-from')?.remove(), true)
 
-  Object.defineProperty(noe, 'reading', { get: () => now })
-  noe.readAloud = el => { const id = el.closest('article')?.id; if (!id) return; now?.id === id ? stop() : read(id) }
+  Object.defineProperty(ichor, 'reading', { get: () => now })
+  ichor.readAloud = el => { const id = el.closest('article')?.id; if (!id) return; now?.id === id ? stop() : read(id) }
   // A voice is heard before it is chosen for good.
-  noe.readSample = async el => {
+  ichor.readSample = async el => {
     const status = byId('voice-sample'), text = 'This is how I sound when I read an answer to you.'
     status.textContent = 'Getting the voice…'
     if (plan?.read === 'system') {
@@ -349,7 +349,7 @@
       return speechSynthesis.speak(u)
     }
     el.disabled = true
-    const s = await post('/voice/say', { text }).then(a => a.json()).catch(() => ({ error: 'Noe does not answer.' }))
+    const s = await post('/voice/say', { text }).then(a => a.json()).catch(() => ({ error: 'Ichor does not answer.' }))
     el.disabled = false
     if (s.error) { status.textContent = s.error; return }
     const audio = new Audio(s.sound)
@@ -358,5 +358,5 @@
     status.textContent = 'Speaking…'
     audio.play().catch(() => { status.textContent = 'This browser did not play the sound.' })
   }
-  addEventListener('noe-page', () => { if (now && !byId(now.id)) stop(); else if (now) bar(); marks() })
+  addEventListener('ichor-page', () => { if (now && !byId(now.id)) stop(); else if (now) bar(); marks() })
 }

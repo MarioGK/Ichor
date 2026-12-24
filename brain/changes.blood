@@ -42,12 +42,12 @@ pub fn panel_open(q: Req) -> bool {
 /// What the browser remembers after this address. Empty when the address says nothing about the panel.
 pub fn panel_choice(q: Req) -> str {
     if q.asked("panel") == "off" { return "off-${panel_tab(q)}" }
-    // A thread of another Noe is not what the next page should show.
+    // A thread of another Ichor is not what the next page should show.
     if is_panel_tab(q.asked("panel")) && q.asked("panel") != "linked" { q.asked("panel") } else { "" }
 }
 
 /// The one button that opens and closes the panel. It lies above the page, so that it is always in the same place.
-/// `noe.js` takes `data-open` when the window is too narrow to show a panel that is open elsewhere.
+/// `ichor.js` takes `data-open` when the window is too narrow to show a panel that is open elsewhere.
 pub fn panel_toggle(mut h: http.HtmlBuf, q: Req) {
     let open = panel_open(q)
     let label = if open { "Hide the panel" } else { "Show the panel" }

@@ -17,7 +17,7 @@ pub fn ops_theme(thread: str, port: u64, fingerprint: str) -> str needs { std.sy
     let id = theme_process(thread, port)
     if id.is_empty() || (!fingerprint.is_empty() && id != fingerprint) { return "null" }
     let cmd = std.sys.command("curl")
-    cmd.args = ["-q", "-fs", "--noproxy", "*", "--max-time", "2", "--max-filesize", "65536", "--max-redirs", "0", "-w", "\\n%{http_code}", "http://127.0.0.1:$port/noe-theme.css"]
+    cmd.args = ["-q", "-fs", "--noproxy", "*", "--max-time", "2", "--max-filesize", "65536", "--max-redirs", "0", "-w", "\\n%{http_code}", "http://127.0.0.1:$port/ichor-theme.css"]
     cmd.timeout_ns = 3_000_000_000
     let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return "null" }
     if !(out.status is .Code(0)) || !out.stdout.ends_with("\n200") || theme_process(thread, port) != id { return "null" }

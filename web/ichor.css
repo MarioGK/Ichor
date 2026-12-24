@@ -1,5 +1,5 @@
-/* Noe. Each kind of thing has a color of its own, see `kit/signs.blood`. */
-/* Every color of Noe is here, and nowhere else: `light-dark(value on white, value on black)`. Black is the default. A style
+/* Ichor. Each kind of thing has a color of its own, see `kit/signs.blood`. */
+/* Every color of Ichor is here, and nowhere else: `light-dark(value on white, value on black)`. Black is the default. A style
    uses these names, so that it fits both modes and every theme. A tint of a color is
    `color-mix(in srgb, var(--good) 12%, var(--bg))`. */
 :root {

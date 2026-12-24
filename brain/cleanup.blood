@@ -236,7 +236,7 @@ pub fn World.draw_cleaned(w: World, workspace: str) -> http.SafeHtml needs { std
         }
         if r.more > 0 { kit.say(mut h, "muted small", "${r.more} more are not listed.") }
         if r.trees.is_empty() && !busy { kit.say(mut h, "muted", "No folder fits the rules.") }
-    } else if !busy { kit.say(mut h, "muted", "Nothing was cleaned up since Noe started.") }
+    } else if !busy { kit.say(mut h, "muted", "Nothing was cleaned up since Ichor started.") }
     kit.end(mut h)
     h.finish()
 }

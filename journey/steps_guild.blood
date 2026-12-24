@@ -28,7 +28,7 @@ priv fn guild_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Posted for all free Leaders.", "#mission-time .event.posted")?
     b.see("The God assigned", "#mission-time .event.assigned")?
     b.open(chat)?
-    b.proves("noe.quest.open")
+    b.proves("ichor.quest.open")
     b.end_feature(.Ok(()))
     b.feature("Free Leaders and direct assignment")
     let claimed = try guild_claim(mut b, w, m)
@@ -75,7 +75,7 @@ priv fn guild_claim(mut b: Browser, w: World, m: brain.Mission) needs { Drive } 
     b.wait_for("Maris has an assigned Quest", "[...document.querySelectorAll('.quest-card')].some(e=>e.querySelector('.g-person.leader')?.getAttribute('aria-label')?.includes('Maris'))")?
     let named = guild_post(w,direct)?
     if named.assignment != "assigned" || named.leader == m.leader || !guild_events(w,named.id)?.any({ e => e.kind == "assigned" && e.by == named.leader && e.text.contains("Maris") }) { fail Fault.Wrong("The named Leader did not get the assignment") }
-    b.proves("noe.quest.assign")
+    b.proves("ichor.quest.assign")
     b.step("Both free Leaders look at the next notice and only the matching Leader takes it")?
     guild_deliveries(mut b,w,2)?
     queue_quiet(mut b)?
@@ -96,7 +96,7 @@ priv fn guild_claim(mut b: Browser, w: World, m: brain.Mission) needs { Drive } 
     if !looks.contains(m.leader) || !looks.contains(named.leader) || claims != 1 || taken.assignment != "taken" || taken.leader != m.leader { fail Fault.Wrong("Expected both free Leaders to look and the previous beacon Leader alone to claim the Quest") }
     b.say("${taken.id}: ${looks.len()} Leaders considered the notice, $claims claim by ${taken.leader} after ${taken.claimed_at - taken.created} ms.")
     b.look("guild-taken")?
-    b.proves("noe.quest.take")
+    b.proves("ichor.quest.take")
     b.step("Check all three deliveries")?
     guild_deliveries(mut b,w,3)?
 }
@@ -140,7 +140,7 @@ priv fn guild_join(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         b.say("$leader in $parent: $file verified in receipt ${m.whole}.")
     }
     b.look("guild-joined")?
-    b.proves("noe.quest.join")
+    b.proves("ichor.quest.join")
 }
 
 priv fn guild_events(w: World, quest: str) -> Vec<brain.TaskEvent> needs { Drive } fails { Fault } {

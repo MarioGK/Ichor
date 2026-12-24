@@ -95,14 +95,14 @@ fn World.close_request(mut w: World, move a: Ask, user: str, answer: str) needs 
     let thread = a.thread.clone()
     w.asks.put(a.clone())
     w.add_item(Item {
-        id: new_id("it"), thread: thread.clone(), turn: a.turn.clone(), n: w.next_n(thread), author: .Noe, from: user.clone(), kind: .Notice,
+        id: new_id("it"), thread: thread.clone(), turn: a.turn.clone(), n: w.next_n(thread), author: .Ichor, from: user.clone(), kind: .Notice,
         text: "${a.question}\n\n$answer", tool: ASKED_TOOL, input: a.id.clone(), at: now(),
     })
     w.show_asking(thread)
     w.touch_asks(thread)
 }
 /// An item with this tool is drawn as the card of its request.
-pub const ASKED_TOOL: str = "noe.asked"
+pub const ASKED_TOOL: str = "ichor.asked"
 
 fn World.reply_to(mut w: World, a: Ask, reply: wire.Reply) needs { Change } {
     let .Some(r) = a.request else { return }

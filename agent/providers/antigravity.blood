@@ -107,7 +107,7 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
     if id == 1 {
         let server = ""
         if job.tools.len() > 0 {
-            server = "{\"name\":\"noe\",\"command\":${quoted(job.tools[0])},\"args\":${tool_args(job)},\"env\":[]}"
+            server = "{\"name\":\"ichor\",\"command\":${quoted(job.tools[0])},\"args\":${tool_args(job)},\"env\":[]}"
         }
         // Antigravity reads `.agents/skills` in the folders of its workspace. The words are there in case that it does not
         // do so for a folder that was added.

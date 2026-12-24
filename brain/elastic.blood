@@ -1,4 +1,4 @@
-/// Machines that Noe makes and removes itself, at Agent 37. This file decides what should happen and never waits for a
+/// Machines that Ichor makes and removes itself, at Agent 37. This file decides what should happen and never waits for a
 /// network. `elastic_cloud.blood` carries it out, one step at a time, and `elastic_page.blood` shows it.
 ///
 /// Every step is written down before it is done, and every step can be done twice. So a brain that stops at any moment
@@ -83,17 +83,17 @@ pub struct Machine {
     pub created: u64 = 0,
 }
 
-/// What all pools share. The only document has the id `noe`.
+/// What all pools share. The only document has the id `ichor`.
 @derive(std.Json, store.Doc)
 @store.Doc(name: "elastic")
 pub struct Elastic {
     pub id: str,
     /// The key of Agent 37, encrypted like the secrets.
     pub key: str = "",
-    /// Marks the machines of this Noe in the list of Agent 37, so that it never touches others.
+    /// Marks the machines of this Ichor in the list of Agent 37, so that it never touches others.
     pub mark: str = "",
     pub stopped: u64 = 0,
-    /// The image that new machines get, such as `noe-worker@3`, and the one before it.
+    /// The image that new machines get, such as `ichor-worker@3`, and the one before it.
     pub image: str = "",
     pub before: str = "",
     /// A snapshot of an untouched machine with the image `ready_for`. New machines start from it in two seconds instead
@@ -133,12 +133,12 @@ pub struct Cloud {
     pub wanted: Set<str> = Set.new(),
     /// Open questions about work to save, for each machine.
     pub saving: Map<str, Vec<str>> = Map.new(),
-    /// Instances with the mark of this Noe that it does not know.
+    /// Instances with the mark of this Ichor that it does not know.
     pub leftovers: Vec<str> = [],
     /// Machines that were not in the list, to ask for one by one.
     pub missing: Vec<str> = [],
-    /// How everything that Noe makes at Agent 37 is called. The journey takes another name, so that it finds its own.
-    pub name: str = "noe",
+    /// How everything that Ichor makes at Agent 37 is called. The journey takes another name, so that it finds its own.
+    pub name: str = "ichor",
     /// The files that an image is made from.
     pub dockerfile: str = "",
     pub boot: str = "",
@@ -162,13 +162,13 @@ priv const MACHINE_MONTH_MS: u64 = 2_628_000_000
 pub fn compute_price(cpu: u64, memory: u64) -> u64 { cpu * 800_000 + memory * 700_000 }
 pub fn disk_price(disk: u64) -> u64 { disk * 80_000 }
 
-pub fn World.elastic(w: World) -> Elastic { w.elastics.rows.get_cloned("noe") ?? Elastic { id: "noe" } }
+pub fn World.elastic(w: World) -> Elastic { w.elastics.rows.get_cloned("ichor") ?? Elastic { id: "ichor" } }
 
 /// Reads the key and the files of the image. Runs at start, before anything listens.
 pub fn World.open_elastic(mut w: World, key_file: str, web: str, name: str) needs { Change, std.sys.Process, std.sys.Fs, std.sys.Stdio } {
     let e = w.elastic()
     if e.mark.is_empty() {
-        e.mark = "noe-${random_hex(8)}"
+        e.mark = "ichor-${random_hex(8)}"
         w.elastics.put(e.clone())
     }
     w.cloud.began = now()
@@ -297,7 +297,7 @@ priv fn World.machine_pool_for(w: World, t: Thread) -> Option<MachinePool> {
     found
 }
 
-/// Whether a machine can run the turns of a thread, with the accounts that its workspace has in Noe.
+/// Whether a machine can run the turns of a thread, with the accounts that its workspace has in Ichor.
 priv fn World.machine_can(w: World, h: Host, t: Thread) -> bool { w.offers_provider(h, t.workspace, t.provider) }
 
 /// Machines are there, and none of them can run this thread. More of them would not help.

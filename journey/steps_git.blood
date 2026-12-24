@@ -140,7 +140,7 @@ priv fn git_tree_exists(w: World, thread: str) -> bool needs { Drive } { (try gi
 
 priv fn git_old(id: str, title: str, project: str, days: u64, settled: bool) -> brain.Thread needs { Drive } {
     let at = brain.now() - days * 86_400_000
-    brain.Thread { id: id.clone(), title: title.clone(), named: true, project: project.clone(), host: "ho_workers", branch: if project.is_empty() { "" } else { "noe/$id" }, settled, created: at, updated: at }
+    brain.Thread { id: id.clone(), title: title.clone(), named: true, project: project.clone(), host: "ho_workers", branch: if project.is_empty() { "" } else { "ichor/$id" }, settled, created: at, updated: at }
 }
 
 /// The entry of a thread in the report has this state and these words.
@@ -200,7 +200,7 @@ priv fn git_clean(mut b: Browser, mut w: World, project: str) needs { Drive } fa
     b.click("clean.unchanged")?
     b.click_for("clean.save", .Text("Settings saved."))?
     let usual = b.patience_ms
-    // Nobody clicks anything. It begins at most a minute after the start of Noe.
+    // Nobody clicks anything. It begins at most a minute after the start of Ichor.
     b.patience_ms = 100_000
     git_report(mut b, "Quiet and clean", "Removed", "No activity for 20 days.")?
     b.patience_ms = usual
@@ -222,7 +222,7 @@ priv fn git_clean(mut b: Browser, mut w: World, project: str) needs { Drive } fa
     b.step("A removed worktree comes back with its commit and its settings")?
     // Looking at the changes makes nothing. The files bring the folder back.
     b.open("${w.origin}/t/th_git_quiet?panel=changes")?
-    b.see("The worktree was tidied away. Its branch noe/th_git_quiet is kept", "#git-state")?
+    b.see("The worktree was tidied away. Its branch ichor/th_git_quiet is kept", "#git-state")?
     b.look("tidied-away")?
     if git_tree_exists(w, "th_git_quiet") { fail Fault.Wrong("Looking at the changes made the folder again") }
     for t in ["th_git_quiet", "th_git_commit"] {
@@ -299,8 +299,8 @@ priv fn git_start(mut b: Browser, w: World, project: str, model: str) needs { Dr
     b.wait_for("the list has the branch with its mark", "[...document.querySelectorAll('#base-branches option')].map(o => o.value + ' ' + o.textContent).join('|') === 'feature/lighthouse only on the server'")?
     b.fill("composer.base-branch", "main")?
     b.wait_for("main is marked", "document.querySelector('#base-branches option[value=main]')?.textContent.includes('main branch')")?
-    b.fill("composer.base-branch", "noe/th_git_commit")?
-    b.wait_for("a branch in another folder says so", "[...document.querySelectorAll('#base-branches option')].some(o => o.value === 'noe/th_git_commit' && o.textContent.includes('in Quiet with a commit') && o.textContent.includes('only here'))")?
+    b.fill("composer.base-branch", "ichor/th_git_commit")?
+    b.wait_for("a branch in another folder says so", "[...document.querySelectorAll('#base-branches option')].some(o => o.value === 'ichor/th_git_commit' && o.textContent.includes('in Quiet with a commit') && o.textContent.includes('only here'))")?
     b.fill("composer.base-branch", "feature/lighthouse")?
     b.look("base-branch")?
     let lit = git_send(mut b, model, "Write the opening hours of the harbour museum into docs/museum.md: 10 to 18, closed on Mondays. Then reply only with ready.")?
@@ -316,12 +316,12 @@ priv fn git_start(mut b: Browser, w: World, project: str, model: str) needs { Dr
     let name = ""
     loop {
         name = git_run(tree, w.folder, ["branch", "--show-current"])?
-        if name != "noe/$lit" { break }
+        if name != "ichor/$lit" { break }
         if ticks() > end { fail Fault.Wrong("The branch is still $name") }
         nap(500)
         continue
     }
-    if !name.starts_with("noe/") || !(name.contains("museum") || name.contains("hour") || name.contains("open")) { fail Fault.Wrong("$name does not say what the task is") }
+    if !name.starts_with("ichor/") || !(name.contains("museum") || name.contains("hour") || name.contains("open")) { fail Fault.Wrong("$name does not say what the task is") }
     open_panel(mut b, "changes")?
     b.see(name, "git.branch")?
     b.see("over feature/lighthouse", ".git-counts")?
@@ -382,7 +382,7 @@ priv fn git_named(w: World, thread: str) -> str needs { Drive } fails { Fault } 
     loop {
         if git_tree_exists(w, thread) {
             let name = (try git_run(git_tree(w, thread)?, w.folder, ["branch", "--show-current"])).ok() ?? ""
-            if !name.is_empty() && name != "noe/$thread" { return name }
+            if !name.is_empty() && name != "ichor/$thread" { return name }
         }
         if ticks() > end { fail Fault.Wrong("The branch of $thread got no name") }
         nap(500)
@@ -541,7 +541,7 @@ priv fn git_rules(mut b: Browser, w: World, project: str) needs { Drive } fails 
 
     b.step("The last thread takes its worktree along, after a question or by a rule")?
     b.open("${w.origin}/t/th_git_quiet")?
-    let _ = b.ask("noe.run('thread.delete')")?
+    let _ = b.ask("ichor.run('thread.delete')")?
     b.see("Delete the worktree too?", "#ask-dialog")?
     b.click("delete.tree")?
     let quiet = git_tree(w, "th_git_quiet")?
@@ -555,9 +555,9 @@ priv fn git_rules(mut b: Browser, w: World, project: str) needs { Drive } fails 
     b.click_for("clean.save", .Text("Settings saved."))?
     b.open("${w.origin}/t/th_git_edited")?
     let edited = git_tree(w, "th_git_edited")?
-    let _ = b.ask("noe.run('thread.delete')")?
+    let _ = b.ask("ichor.run('thread.delete')")?
     b.see("Delete thread", "#ask-dialog")?
-    if b.sees("Delete the worktree too?")? { fail Fault.Wrong("Noe asks although there is a rule") }
+    if b.sees("Delete the worktree too?")? { fail Fault.Wrong("Ichor asks although there is a rule") }
     b.click_for("delete.save", .Text("Deleted."))?
     // There is work in it, so it stays and somebody hears why.
     b.open("${w.origin}/activity")?

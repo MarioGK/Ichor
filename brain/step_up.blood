@@ -1,4 +1,4 @@
-/// A few changes are so far-reaching that an open browser is not enough: Noe asks who is there. The rule of the address says
+/// A few changes are so far-reaching that an open browser is not enough: Ichor asks who is there. The rule of the address says
 /// so (`rule(...).asking()` in `access.blood`). A person proves it with a password that they chose for this, or by having
 /// signed in less than ten minutes ago.
 ///
@@ -49,7 +49,7 @@ pub fn proof_card(word: str, has: bool) -> http.Response {
     kit.end(mut h)
     if has {
         kit.open(mut h, "form", [("class", "form"), ("id", "form-proof"), ("data-on:submit__prevent", "@post('/auth/prove/$word', {contentType: 'form'})")])
-        kit.say(mut h, "muted", "This change needs your password for sensitive actions. Noe asks again after ten minutes.")
+        kit.say(mut h, "muted", "This change needs your password for sensitive actions. Ichor asks again after ten minutes.")
         password_input(mut h, "proof.password", "password", "Password", true)
         kit.form_end(mut h, "proof", "Go on")
     } else {
@@ -146,7 +146,7 @@ pub fn World.password_card(w: World, mut h: http.HtmlBuf, q: Req) {
     let has = w.has_password(q.user)
     kit.open(mut h, "details", [("class", "card")])
     kit.elem(mut h, "summary", [("data-c", "password.more")], "Password for sensitive actions")
-    kit.say(mut h, "muted", "Noe asks for it before the key of the vault changes and before somebody becomes an owner. ${if has { "You have one." } else { "Without one you have to sign in again." }}")
+    kit.say(mut h, "muted", "Ichor asks for it before the key of the vault changes and before somebody becomes an owner. ${if has { "You have one." } else { "Without one you have to sign in again." }}")
     kit.form_open(mut h, "password", "/settings/devices/password")
     if has { password_input(mut h, "password.old", "old", "Password of now", true) }
     password_input(mut h, "password.new", "new", "New password", true)
@@ -160,6 +160,6 @@ pub fn password_input(mut h: http.HtmlBuf, control: str, name: str, label: str, 
     let attrs: Vec<(str, str)> = [("type", "password"), ("name", name.clone()), ("data-c", control.clone()), ("aria-label", label.clone()), ("placeholder", label.clone()), ("autocomplete", "off"), ("class", "grow")]
     if required { attrs.push(("required", "")) }
     kit.open(mut h, "input", attrs)
-    kit.button(mut h, "password.show", "Show what is typed", "eye", .Icon, .Here("noe.eye(el)"))
+    kit.button(mut h, "password.show", "Show what is typed", "eye", .Icon, .Here("ichor.eye(el)"))
     kit.close(mut h, "span")
 }

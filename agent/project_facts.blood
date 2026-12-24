@@ -32,7 +32,7 @@ pub fn project_path(setup: Setup, path: str) -> str needs { std.sys.Fs } fails {
     if !text.starts_with("/") { fail Refused { text: "Enter a whole path such as ~/projects/app." } }
     let full = std.sys.Fs.resolve(text) catch { e => fail refused(e) }
     let data = std.sys.Fs.resolve(setup.data) ?? setup.data
-    if full == data || full.starts_with("$data/") { fail Refused { text: "This folder belongs to Noe itself." } }
+    if full == data || full.starts_with("$data/") { fail Refused { text: "This folder belongs to Ichor itself." } }
     full
 }
 

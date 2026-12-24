@@ -16,7 +16,7 @@ priv const MODULE_NS: u64 = 120_000_000_000
 priv fn quiet(args: Vec<str>) -> Vec<str> {
     let all: Vec<str> = [
         "-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false", "-c", "filter.lfs.process=", "-c", "filter.lfs.smudge=cat",
-        "-c", "filter.lfs.clean=cat", "-c", "filter.lfs.required=false", "-c", "user.name=Noe", "-c", "user.email=noe@localhost", "-c", "commit.gpgsign=false",
+        "-c", "filter.lfs.clean=cat", "-c", "filter.lfs.required=false", "-c", "user.name=Ichor", "-c", "user.email=ichor@localhost", "-c", "commit.gpgsign=false",
     ]
     all.append_cloned(args)
     all
@@ -32,7 +32,7 @@ priv fn mgit_index(setup: Setup, folder: str, args: Vec<str>, index: str) -> str
     fail Refused { text: clip(out.stderr.trim(), 4000) }
 }
 
-priv fn move_ref(id: str, name: str) -> str { "refs/noe/move/$id/$name" }
+priv fn move_ref(id: str, name: str) -> str { "refs/ichor/move/$id/$name" }
 
 /// Where the folder of a thread is, without making it.
 priv struct Home { path: str, thread: str, lock: str = "", repo: str = "", url: str = "", branch: str = "" }
@@ -138,8 +138,8 @@ priv fn leave_git(setup: Setup, home: Home, what: wire.Leaving) -> wire.Luggage 
     let remote = mgit_ok(setup, path, ["remote", "get-url", "origin"])
     if remote { let _ = mgit_ok(setup, path, fetch_args(["--prune"])) }
     out.lfs = check_large(setup, path, s)?
-    out.index = commit_of(setup, path, s.staged, s.head, "Noe: what was staged")?
-    out.tree = commit_of(setup, path, s.all, s.head, "Noe: everything in the folder")?
+    out.index = commit_of(setup, path, s.staged, s.head, "Ichor: what was staged")?
+    out.tree = commit_of(setup, path, s.all, s.head, "Ichor: everything in the folder")?
     out.stays = stays_of(setup, path)?
     let refs: Vec<str> = [move_ref(what.id, "head"), move_ref(what.id, "index"), move_ref(what.id, "tree")]
     let tips: Vec<str> = [s.head.clone(), out.index.clone(), out.tree.clone()]
@@ -152,7 +152,7 @@ priv fn leave_git(setup: Setup, home: Home, what: wire.Leaving) -> wire.Luggage 
 }
 
 priv fn drop_refs(setup: Setup, repo: str, id: str) needs { std.sys.Process } {
-    let list = mgit(setup, repo, ["for-each-ref", "--format=%(refname)", "refs/noe/move/$id/"]) ?? ""
+    let list = mgit(setup, repo, ["for-each-ref", "--format=%(refname)", "refs/ichor/move/$id/"]) ?? ""
     for name in list.lines() { if !name.trim().is_empty() { let _ = mgit_ok(setup, repo, ["update-ref", "-d", name.trim().clone()]) } }
 }
 
@@ -224,7 +224,7 @@ priv fn helper_commit(setup: Setup, home: Home, x: wire.Helper) -> str needs { s
     unfinished(setup, its.path)?
     let s = state_of(setup, its.path)?
     if s.all == mgit(setup, its.path, ["rev-parse", "HEAD^{tree}"])?.trim() { return s.head }
-    commit_of(setup, its.path, s.all, s.head, "Noe: what was not committed")?
+    commit_of(setup, its.path, s.all, s.head, "Ichor: what was not committed")?
 }
 
 /// Refuses a folder in the middle of something that only this folder knows.
@@ -480,7 +480,7 @@ priv fn arrive_git(setup: Setup, home: Home, l: wire.Luggage, file: str) -> wire
     if !mgit_ok(setup, repo, ["bundle", "verify", "--quiet", file.clone()]) {
         fail Refused { text: "The commits that this work builds on are not on the server of the project any more. Push the branch on the old server, then move the thread again." }
     }
-    let _ = mgit(setup, repo, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", file.clone(), "+refs/noe/move/${l.id}/*:refs/noe/move/${l.id}/*"])?
+    let _ = mgit(setup, repo, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", file.clone(), "+refs/ichor/move/${l.id}/*:refs/ichor/move/${l.id}/*"])?
     defer drop_refs(setup, repo, l.id)
     if own {
         let _ = mgit_ok(setup, repo, ["fetch", "--quiet", "--no-write-fetch-head", "--update-head-ok", file.clone(), "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"])

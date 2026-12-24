@@ -121,11 +121,11 @@ pub fn World.picture_settings(w: World, mut h: http.HtmlBuf, workspace: str) {
             kit.close(mut h, "button")
         }
     }
-    kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "0"), ("data-on:noe-upload", "@post('$base/upload', {contentType: 'form'})")])
+    kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "0"), ("data-on:ichor-upload", "@post('$base/upload', {contentType: 'form'})")])
     h.raw("<input hidden type=\"file\" accept=\".gif,.ico,.jpg,.jpeg,.png,.svg,.webp\">")
     hidden(mut h, "picture", "")
     hidden(mut h, "name", "")
-    kit.button(mut h, "picture.upload", "Upload an image", "image", .Plain, .Here("noe.pickIcon(el.form)"))
+    kit.button(mut h, "picture.upload", "Upload an image", "image", .Plain, .Here("ichor.pickIcon(el.form)"))
     if !selected.is_empty() { kit.button(mut h, "picture.auto", "Automatic", "undo", .Ghost, .Post("$base/auto")) }
     kit.close(mut h, "form")
     kit.say(mut h, "muted small", if selected.starts_with("own-") { "Using your upload." } else if selected.is_empty() { "Automatic · The best picture from your repositories." } else { "Using your selection when available." })

@@ -84,7 +84,7 @@ pub fn World.room_people(w: World, room: str) -> Vec<str> {
 
 pub fn World.room_name_free(w: World, room: str, name: str) -> bool {
     let key = std.text.lower(name).replace(" ", "-")
-    if key.is_empty() || key == "all" || key == "noe" || key.contains("@") { return false }
+    if key.is_empty() || key == "all" || key == "ichor" || key.contains("@") { return false }
     for id in w.room_people(room) { if std.text.lower(w.name_from(id)).replace(" ", "-") == key { return false } }
     for id in w.room_bots(room) { if std.text.lower(w.name_from(id)).replace(" ", "-") == key { return false } }
     true
@@ -116,14 +116,14 @@ pub fn World.room_manage(w: World, room: str, code: str = "", email: str = "") -
         let link = if email.is_empty() { pair_link(w.usual_address(), code) } else { "${w.usual_address()}/t/$room" }
         kit.div(mut h, "line")
         kit.elem(mut h, "code", [("id", "room-link"), ("class", "grow share-addr")], link)
-        kit.button(mut h, "room.copy", "Copy", "files", .Plain, .Here("noe.copyText(${std.json.encode(link)})"))
+        kit.button(mut h, "room.copy", "Copy", "files", .Plain, .Here("ichor.copyText(${std.json.encode(link)})"))
         kit.end(mut h)
         if email.is_empty() { kit.say(mut h, "muted small", "Send this private link to one person. It works once.") }
         else {
             let draft = "mailto:"
             std.url.encode_component(mut draft, email)
-            draft.push("?subject=Join%20my%20Noe%20room&body=")
-            std.url.encode_component(mut draft, "Sign in to Noe with $email to join ${w.name_from(room)}: $link")
+            draft.push("?subject=Join%20my%20Ichor%20room&body=")
+            std.url.encode_component(mut draft, "Sign in to Ichor with $email to join ${w.name_from(room)}: $link")
             kit.say(mut h, "muted small", "Only $email can join. Send the invitation from your email app.")
             kit.elem(mut h, "a", [("class", "link"), ("data-c", "room.mail"), ("href", draft), ("data-on:click", "el.nextElementSibling.hidden = false")], "Open email draft")
             kit.elem(mut h, "p", [("class", "muted small"), ("hidden", "")], "If no draft opened, copy the link above into an email.")

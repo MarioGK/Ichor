@@ -4,8 +4,8 @@ namespace brain
 /// The pages of Settings: each one is a line here. A name without an address is the heading of the pages after it.
 pub fn settings_pages() -> Vec<(str, str)> {
     [
-        ("Noe", ""), ("General", "/settings"), ("Your account", "/settings/account"), ("Workspaces", "/settings/workspaces"), ("Appearance", "/settings/look"), ("People", "/settings/people"), ("Devices", "/settings/devices"), ("Shared links", "/settings/shares"), ("Notifications", "/settings/notifications"), ("Phone", "/settings/phone"), ("Widgets", "/settings/widgets"), ("Reading", "/settings/reading"), ("Usage", "/settings/usage"), ("Audit log", "/settings/audit"), ("Shortcuts", "/settings/keys"),
-        ("Models and machines", ""), ("Accounts", "/settings/accounts"), ("Providers", "/settings/providers"), ("Models", "/settings/models"), ("Servers", "/settings/servers"), ("Agent 37", "/settings/elastic"), ("Other Noes", "/settings/links"),
+        ("Ichor", ""), ("General", "/settings"), ("Your account", "/settings/account"), ("Workspaces", "/settings/workspaces"), ("Appearance", "/settings/look"), ("People", "/settings/people"), ("Devices", "/settings/devices"), ("Shared links", "/settings/shares"), ("Notifications", "/settings/notifications"), ("Phone", "/settings/phone"), ("Widgets", "/settings/widgets"), ("Reading", "/settings/reading"), ("Usage", "/settings/usage"), ("Audit log", "/settings/audit"), ("Shortcuts", "/settings/keys"),
+        ("Models and machines", ""), ("Accounts", "/settings/accounts"), ("Providers", "/settings/providers"), ("Models", "/settings/models"), ("Servers", "/settings/servers"), ("Agent 37", "/settings/elastic"), ("Other Ichors", "/settings/links"),
         ("Other programs", ""), ("Other apps", "/settings/apps"), ("Reports", "/settings/reports"), ("Import", "/settings/import"),
         ("What agents get", ""), ("Tools", "/settings/tools"), ("Skills", "/settings/skills"), ("Secrets", "/settings/secrets"), ("Memory reviews", "/settings/reviews"),
         ("Workflows", "/settings/flows"),
@@ -18,7 +18,7 @@ pub fn settings_pages() -> Vec<(str, str)> {
 /// A page of Settings calls this first thing inside its `wrap`, with its own name.
 pub fn settings_tabs(mut h: http.HtmlBuf, tab: str) {
     kit.open(mut h, "div", [("class", "settings-nav"), ("role", "region"), ("aria-label", "Pages of Settings")])
-    kit.button(mut h, "settings.search", "Search settings", "search", .Item, .Here("noe.palette(':')"))
+    kit.button(mut h, "settings.search", "Search settings", "search", .Item, .Here("ichor.palette(':')"))
     kit.tabs(mut h, "settings", settings_pages(), tab)
     kit.end(mut h)
 }

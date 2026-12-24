@@ -1,9 +1,9 @@
-/// The tools of Noe as sentences that people read, with the page that they are about: "Read the thread Log book".
+/// The tools of Ichor as sentences that people read, with the page that they are about: "Read the thread Log book".
 namespace brain
 
-/// The sentence and its page. Both are empty for a tool that is not one of Noe.
+/// The sentence and its page. Both are empty for a tool that is not one of Ichor.
 pub fn World.tool_sentence(w: World, i: Item) -> (str, str) {
-    let name = if i.tool.starts_with("mcp__noe__") { i.tool["mcp__noe__".len()..i.tool.len()].clone() } else if i.tool.starts_with("noe_") { i.tool["noe_".len()..i.tool.len()].clone() } else { i.tool.clone() }
+    let name = if i.tool.starts_with("mcp__ichor__") { i.tool["mcp__ichor__".len()..i.tool.len()].clone() } else if i.tool.starts_with("ichor_") { i.tool["ichor_".len()..i.tool.len()].clone() } else { i.tool.clone() }
     let (doing, did, about) = tool_verbs(name)
     if doing.is_empty() { return ("", "") }
     let verb = if i.failed { "Could not ${std.text.lower(doing[0..1].clone())}${doing[1..doing.len()]}" } else if i.done { did } else { doing }

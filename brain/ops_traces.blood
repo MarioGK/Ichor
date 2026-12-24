@@ -219,9 +219,9 @@ pub fn World.ops_logs_page(w: World, q: Req) -> Page {
         kit.button(mut h, "logs.all", "All machines", "", .Ghost, .Go("/settings/logs"))
     }
     kit.div(mut h, "ops-actions")
-    kit.button(mut h, "logs.refresh", "Refresh", "", .Plain, .Here("noe.readLogs()"))
-    kit.button(mut h, "logs.export", "Export logs", "", .Plain, .Here("noe.exportLogs()"))
-    kit.button(mut h, "logs.folder", "Log files", "", .Plain, .Here("noe.logFiles()"))
+    kit.button(mut h, "logs.refresh", "Refresh", "", .Plain, .Here("ichor.readLogs()"))
+    kit.button(mut h, "logs.export", "Export logs", "", .Plain, .Here("ichor.exportLogs()"))
+    kit.button(mut h, "logs.folder", "Log files", "", .Plain, .Here("ichor.logFiles()"))
     h.raw("</div><p role=\"status\"></p><div id=\"ops-files\" class=\"ops-list\"></div><section></section></div></div></div></div>")
     Page { title: "Logs and traces", main: h.finish() }
 }
@@ -231,7 +231,7 @@ priv struct OpsTotal { name: str, calls: u64 = 0, total: u64 = 0, peak: u64 = 0,
 /// This command runs independently of the server. Read the local stream without
 /// opening the database, vault, network listeners or any agents.
 pub fn ops_summary(folder: str, args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
-    let help = "Usage: noe-brain trace summary [--since 30m|2h|1d] [--limit 25]"
+    let help = "Usage: ichor-brain trace summary [--since 30m|2h|1d] [--limit 25]"
     if (args.get_cloned(1) ?? "") != "summary" || args.len() % 2 != 0 { std.sys.Stdio.eprintln(help); return 2 }
     let since: u64 = OPS_KEEP
     let limit: u64 = 25

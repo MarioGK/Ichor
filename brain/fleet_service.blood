@@ -54,11 +54,11 @@ pub fn World.mend_act(mut w: World, q: Req, x: Host) -> Reply needs { Change } {
     if !x.machine.is_empty() || w.fleet.removing.contains(x.id) { return .Missing }
     if what == "line" {
         if on { return .Go("/settings/service/${x.id}") }
-        let token = "noe_${random_hex(24)}"
+        let token = "ichor_${random_hex(24)}"
         let _ = w.hosts.edit(x.id, { mut h => h.token = sha256(token) })
         let h = http.HtmlBuf.new()
         kit.open(mut h, "div", [("id", "mend-said"), ("class", "stack")])
-        kit.elem(mut h, "p", [], "Noe cannot get into this machine by itself. Copy this line to it once. Its folders and threads stay.")
+        kit.elem(mut h, "p", [], "Ichor cannot get into this machine by itself. Copy this line to it once. Its folders and threads stay.")
         host_command_row(mut h, "Install the agent again", w.install_command("--token $token"))
         kit.end(mut h)
         return .Draw(h.finish().into_str())

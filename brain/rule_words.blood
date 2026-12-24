@@ -84,7 +84,7 @@ priv fn RuleWords.first(w: RuleWords, at: u64, phrases: [str]) -> u64 {
 }
 priv fn RuleWords.rest(w: RuleWords, at: u64) -> str { std.text.join(w.own.slice(std.num.min(at, w.own.len()), w.own.len()), " ") }
 
-priv const RULE_NOISE: [str; 26] = ["please", "pls", "kindly", "also", "and", "so", "ok", "okay", "hey", "hi", "btw", "note", "fyi", "important", "reminder", "por favor", "lembrete", "nota", "importante", "tambem", "e", "entao", "oi", "ola", "bot", "noe"]
+priv const RULE_NOISE: [str; 26] = ["please", "pls", "kindly", "also", "and", "so", "ok", "okay", "hey", "hi", "btw", "note", "fyi", "important", "reminder", "por favor", "lembrete", "nota", "importante", "tambem", "e", "entao", "oi", "ola", "bot", "ichor"]
 priv const RULE_WHEN: [str; 12] = ["whenever", "every time", "each time", "any time", "anytime", "when", "sempre que", "toda vez que", "todas as vezes que", "cada vez que", "quando", "qdo"]
 priv const RULE_FROM_NOW: [str; 15] = ["from now on", "going forward", "moving forward", "henceforth", "in the future", "as a general rule", "as a rule", "a partir de agora", "de agora em diante", "daqui pra frente", "daqui para frente", "daqui em diante", "como regra geral", "como regra", "from here on"]
 priv const RULE_WHO: [str; 9] = ["you", "we", "u", "voces", "voce", "vc", "tu", "a gente", "nos"]

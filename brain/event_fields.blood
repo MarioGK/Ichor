@@ -45,7 +45,7 @@ pub struct EventRequest { pub headers: Vec<wire.Pair> = [], pub query: Vec<wire.
 pub fn event_too_old(r: Rule, d: Delivery, at: u64) -> bool {
     if r.age == 0 { return false }
     let sent = if d.event.sent > 0 { d.event.sent } else { d.at }
-    for h in d.event.request.headers { if h.name == "x-noe-sent-at" { sent = std.num.min(sent, std.num.parse_u64(h.value) ?? sent) } }
+    for h in d.event.request.headers { if h.name == "x-ichor-sent-at" { sent = std.num.min(sent, std.num.parse_u64(h.value) ?? sent) } }
     at > sent && at - sent > r.age * 60_000
 }
 
@@ -152,7 +152,7 @@ pub fn event_options(mut h: http.HtmlBuf, r: Rule) {
     kit.input(mut h, "rule", kit.Field { name: "dedupe", label: "Ignore repeated keys for seven days", value: r.dedupe.clone(), hint: "For example {{body.id}}. Leave blank for delivery IDs." })
     kit.input(mut h, "rule", kit.Field { name: "join", label: "Group requests by", value: r.group_by.clone(), hint: "For example {{query.project}}" })
     kit.input(mut h, "rule", kit.Field { name: "seconds", label: "Group for 10 to 3,600 seconds", value: "${r.seconds}" })
-    kit.input(mut h, "rule", kit.Field { name: "age", label: "Maximum age in minutes (1 to 1,440)", value: if r.age == 0 { "" } else { "${r.age}" }, hint: "Checks X-Noe-Sent-At (Unix milliseconds) and how long the request waited in Noe." })
+    kit.input(mut h, "rule", kit.Field { name: "age", label: "Maximum age in minutes (1 to 1,440)", value: if r.age == 0 { "" } else { "${r.age}" }, hint: "Checks X-Ichor-Sent-At (Unix milliseconds) and how long the request waited in Ichor." })
 }
 
 pub fn event_settings(q: Req, mut r: Rule) -> str {

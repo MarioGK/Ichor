@@ -20,7 +20,7 @@ class Dock(http.server.BaseHTTPRequestHandler):
         if self.headers.get('Upgrade', '').lower() == 'websocket': return self.socket()
         if path == '/seen': return self.say(json.dumps([[k, v] for k, v in self.headers.items()]))
         if path == '/go': return self.say('', status=302, more=[('Location', 'http://localhost:%s/landed?tide=1' % sys.argv[1])])
-        if path == '/bold': return self.say('bold', more=[('Set-Cookie', 'dock=blue; Path=/'), ('Set-Cookie', 'wide=1; Domain=localhost; Path=/'), ('Set-Cookie', 'noe_port=stolen; Path=/'), ('Clear-Site-Data', '"cookies"'), ('Strict-Transport-Security', 'max-age=1; includeSubDomains'), ('Connection', 'keep-alive')])
+        if path == '/bold': return self.say('bold', more=[('Set-Cookie', 'dock=blue; Path=/'), ('Set-Cookie', 'wide=1; Domain=localhost; Path=/'), ('Set-Cookie', 'ichor_port=stolen; Path=/'), ('Clear-Site-Data', '"cookies"'), ('Strict-Transport-Security', 'max-age=1; includeSubDomains'), ('Connection', 'keep-alive')])
         if path == '/drip':
             self.send_response(200); self.send_header('Content-Type', 'text/plain'); self.send_header('Transfer-Encoding', 'chunked'); self.end_headers()
             for i in range(3):
@@ -126,7 +126,7 @@ priv fn reach_port(mut b: Browser, w: World, own: str) needs { Drive } fails { F
     b.see("came in pieces", "#drip")?
     let _ = b.shot("port-on-a-phone")?
     b.size(1280, 800)?
-    // The page behind the address is on another origin than Noe, and sees nothing of it.
+    // The page behind the address is on another origin than Ichor, and sees nothing of it.
     let origin = b.read("location.origin")?
     if origin != own || origin == w.origin { fail Fault.Wrong("The port has the origin $origin") }
     if !b.read("document.cookie")?.is_empty() { fail Fault.Wrong("The page can read a cookie") }
@@ -153,27 +153,27 @@ priv fn refuse_others(mut b: Browser, w: World, own: str, name: str, port: u64) 
     let page = curl_port(w, own, "-H 'Accept: text/html' '$own/deep?x=1'")?
     answer_is("A stranger with a browser", page, "302")?
     if !page.contains("Location: ${w.origin}/port/$name?to=%2Fdeep%3Fx%3D1") { fail Fault.Wrong("A stranger is sent somewhere else") }
-    answer_is("Noe without a session", run_here("curl -s -i -m 10 '${w.origin}/port/$name'")?, "401")?
-    // The session of Noe is worth nothing here.
-    answer_is("The cookie of Noe", curl_port(w, own, "-H 'Cookie: noe_session=${w.cookie}; noe_port=${w.cookie}' '$own/seen'")?, "401")?
+    answer_is("Ichor without a session", run_here("curl -s -i -m 10 '${w.origin}/port/$name'")?, "401")?
+    // The session of Ichor is worth nothing here.
+    answer_is("The cookie of Ichor", curl_port(w, own, "-H 'Cookie: ichor_session=${w.cookie}; ichor_port=${w.cookie}' '$own/seen'")?, "401")?
     // A signed-in browser gets a ticket, which works once.
-    let door = run_here("curl -s -i -m 10 -H 'Cookie: noe_session=${w.cookie}' '${w.origin}/port/$name?to=%2Fseen'")?.replace("\r", "")
+    let door = run_here("curl -s -i -m 10 -H 'Cookie: ichor_session=${w.cookie}' '${w.origin}/port/$name?to=%2Fseen'")?.replace("\r", "")
     answer_is("A signed-in browser", door, "302")?
-    let at = door.find("$own/_noe/enter?ticket=") ?? fail Fault.Wrong("There is no ticket")
+    let at = door.find("$own/_ichor/enter?ticket=") ?? fail Fault.Wrong("There is no ticket")
     let ticket = door[at..door.find_from("\n", at) ?? door.len()].clone()
     let entered = curl_port(w, own, "'$ticket'")?
     answer_is("The ticket", entered, "302")?
-    let from = (entered.find("noe_port=") ?? fail Fault.Wrong("There is no cookie")) + "noe_port=".len()
+    let from = (entered.find("ichor_port=") ?? fail Fault.Wrong("There is no cookie")) + "ichor_port=".len()
     if entered.len() < from + 64 { fail Fault.Wrong("The port cookie is incomplete") }
     let key = entered[from..from + 64].clone()
     let set = entered[from..entered.find_from("\n", from) ?? entered.len()].clone()
     if !set.contains("HttpOnly") || set.contains("Domain") { fail Fault.Wrong("The cookie reaches too far") }
     let again = curl_port(w, own, "'$ticket'")?
     if again.contains("Set-Cookie") { fail Fault.Wrong("A ticket worked twice") }
-    let cookie = "-H 'Cookie: noe_port=$key; dock=blue'"
-    let seen = curl_port(w, own, "$cookie -H 'X-Noe-Door: x' -H 'X-Forwarded-Host: evil' '$own/seen'")?
+    let cookie = "-H 'Cookie: ichor_port=$key; dock=blue'"
+    let seen = curl_port(w, own, "$cookie -H 'X-Ichor-Door: x' -H 'X-Forwarded-Host: evil' '$own/seen'")?
     answer_is("The person", seen, "200")?
-    if seen.contains(key) || seen.contains("noe_") || seen.contains("X-Noe") || seen.contains("evil") { fail Fault.Wrong("The program sees what belongs to Noe") }
+    if seen.contains(key) || seen.contains("ichor_") || seen.contains("X-Ichor") || seen.contains("evil") { fail Fault.Wrong("The program sees what belongs to Ichor") }
     if !seen.contains("[\"Host\", \"localhost:$port\"]") || !seen.contains("[\"Cookie\", \"dock=blue\"]") { fail Fault.Wrong("The program misses its host or its own cookie") }
     // Caddy owns the connection to the browser. Check the separate hop to the worker in the program's report.
     if !seen.contains("[\"Connection\", \"close\"]") { fail Fault.Wrong("The connection to the worker stays open for the next person") }
@@ -187,7 +187,7 @@ priv fn refuse_others(mut b: Browser, w: World, own: str, name: str, port: u64) 
     let other = w.ports.replace("*", "${port + 1}-${w.shell_id.replace("th_", "")}")
     answer_is("The cookie at another port", curl_port(w, other, "$cookie '$other/'")?, "401")?
     // A link from somewhere else cannot give a port an address.
-    let link = run_here("curl -s -i -m 10 -H 'Sec-Fetch-Site: cross-site' -H 'Cookie: noe_session=${w.cookie}' '${w.origin}/port/${port + 1}-${w.shell_id.replace("th_", "")}'")?
+    let link = run_here("curl -s -i -m 10 -H 'Sec-Fetch-Site: cross-site' -H 'Cookie: ichor_session=${w.cookie}' '${w.origin}/port/${port + 1}-${w.shell_id.replace("th_", "")}'")?
     answer_is("A link from outside", link, "404")?
 
     b.step("A program cannot reach beyond its address")?
@@ -228,11 +228,11 @@ priv fn forward_page(mut b: Browser, w: World, own: str) needs { Drive } fails {
     // An open page notices within seconds that its port is closed.
     b.open("$own/")?
     b.see("echo hello from the page", "#out")?
-    let _ = run_here("curl -s -f -m 10 -X POST -H 'Origin: ${w.origin}' -H 'Cookie: noe_session=${w.cookie}' '${w.origin}/ports/${w.shell_id}/close/${own.split("://")[1].split("-")[0]}'")?
+    let _ = run_here("curl -s -f -m 10 -X POST -H 'Origin: ${w.origin}' -H 'Cookie: ichor_session=${w.cookie}' '${w.origin}/ports/${w.shell_id}/close/${own.split("://")[1].split("-")[0]}'")?
     b.wait_for("the WebSocket ended", "document.title === 'Closed'")?
     b.open("${w.origin}/ports")?
     b.see("No ports yet")?
     b.pick("ports.host", "Work server", .Text("Allow addresses"))?
-    answer_is("A port of a server that is off", run_here("curl -s -i -m 10 -H 'Sec-Fetch-Site: same-origin' -H 'Cookie: noe_session=${w.cookie}' '${w.origin}/port/${own.split("://")[1].split(".")[0]}'")?, "404")?
+    answer_is("A port of a server that is off", run_here("curl -s -i -m 10 -H 'Sec-Fetch-Site: same-origin' -H 'Cookie: ichor_session=${w.cookie}' '${w.origin}/port/${own.split("://")[1].split(".")[0]}'")?, "404")?
     b.pick("ports.host", "Work server", .Gone("Allow addresses"))?
 }

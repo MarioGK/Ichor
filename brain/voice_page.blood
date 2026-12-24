@@ -60,12 +60,12 @@ pub fn World.voice_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     h.raw("<div id=\"voice-mics\" class=\"stack\" data-ignore-morph></div>")
     kit.end(mut h)
 
-    kit.card(mut h, "Dictionary", "Names and words that are often heard wrong. Write one in a line, and after a colon what is heard instead: Noe: know, no eh")
+    kit.card(mut h, "Dictionary", "Names and words that are often heard wrong. Write one in a line, and after a colon what is heard instead: Ichor: know, no eh")
     let project = w.voice_project(q)
     let place = if !project.is_empty() { project.clone() } else if q.asked("words") == "workspace" { "workspace" } else { "" }
     let places: Vec<(str, str)> = [("", "Mine"), ("workspace", "Everybody in ${w.workspace_name(q.workspace)}")]
     for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace { places.push((p.id.clone(), "Everybody in the project ${p.name}")) } }
-    kit.open(mut h, "div", [("data-on:change", "noe.visit('/settings/voice?words=' + evt.target.value)")])
+    kit.open(mut h, "div", [("data-on:change", "ichor.visit('/settings/voice?words=' + evt.target.value)")])
     select(mut h, "voice.words-of", "place", "Whose words", places, place)
     kit.end(mut h)
     kit.form_open(mut h, "voice-words", "/settings/voice/words/${if place.is_empty() { "mine" } else if place == "workspace" { "all" } else { "project" }}")
@@ -79,7 +79,7 @@ pub fn World.voice_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         kit.card(mut h, "Cleaning up", "")
         kit.form_open(mut h, "voice-clean", "/settings/voice/clean")
         kit.input(mut h, "voice-clean", kit.Field { name: "cue", label: "What I say to correct myself", value: w.voice_mine(q, "voice.cue"), hint: "For example: scratch that" })
-        kit.input(mut h, "voice-clean", kit.Field { name: "rules", label: "Own instructions", value: w.voice_mine(q, "voice.rules"), kind: "area", hint: "Empty uses those of Noe." })
+        kit.input(mut h, "voice-clean", kit.Field { name: "rules", label: "Own instructions", value: w.voice_mine(q, "voice.rules"), kind: "area", hint: "Empty uses those of Ichor." })
         kit.form_end(mut h, "voice-clean", "Save")
         kit.elem(mut h, "a", [("data-c", "voice.clean-model"), ("href", "/settings/texts"), ("class", "small")], "Choose the model for this in Texts")
         kit.end(mut h)
@@ -127,7 +127,7 @@ priv fn World.voice_reading(w: World, mut h: http.HtmlBuf, q: Req) {
         voice_menu(mut h, "read-language", "Language", voice_languages("That of the text"), w.voice_mine(q, "read.language"))
         voice_switch(mut h, "read-skip", "Skip code blocks", w.voice_mine(q, "read.code") != "on", "")
         kit.div(mut h, "line")
-        kit.button(mut h, "voice.read-try", "Listen", "sound", .Plain, .Here("noe.readSample(el)"))
+        kit.button(mut h, "voice.read-try", "Listen", "sound", .Plain, .Here("ichor.readSample(el)"))
         kit.elem(mut h, "span", [("class", "muted small"), ("id", "voice-sample"), ("role", "status")], "")
         kit.end(mut h)
     }

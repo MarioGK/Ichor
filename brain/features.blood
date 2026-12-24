@@ -219,7 +219,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     let kind = part[0..cut].clone()
     let id = if cut < part.len() { part[cut + 1..part.len()].clone() } else { "" }
     if kind == "bot" || kind.starts_with("bot-") { return w.draw_bot_part(kind, id) }
-    if kind == "noes" { return .Some(Drawn { topic: part.clone(), html: w.draw_noes(workspace_id(id)) }) }
+    if kind == "ichors" { return .Some(Drawn { topic: part.clone(), html: w.draw_ichors(workspace_id(id)) }) }
     if kind == "linked" { return .Some(Drawn { topic: part.clone(), html: w.draw_linked(split_part(id).0, split_part(id).1) }) }
     if kind == "keylist" { return .Some(Drawn { topic: part.clone(), html: w.draw_key_list(w.person_by_key(id)) }) }
     if kind == "keys" { return .Some(Drawn { topic: part.clone(), html: w.draw_commands(w.person_by_key(id)) }) }
@@ -313,7 +313,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic == "providers" || topic == "updates" || topic.starts_with("providerone:") || topic.starts_with("endpoints:") { return [topic.clone()] }
     if topic.starts_with("apps:") || topic.starts_with("reports:") || topic.starts_with("chat-import:") { return [topic.clone()] }
     if topic == "providers" || topic == "updates" || topic.starts_with("providerone:") { return [topic.clone()] }
-    if topic == "elastic" || topic.starts_with("host:") || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("look:") || topic.starts_with("notice:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("noes:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }
+    if topic == "elastic" || topic.starts_with("host:") || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("look:") || topic.starts_with("notice:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("ichors:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic.starts_with("widget:") || topic.starts_with("widgets:") { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("guest:") {

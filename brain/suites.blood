@@ -64,12 +64,12 @@ priv fn World.compose_suite(w: World, mut h: http.HtmlBuf, p: Project) {
     kit.button(mut h, "composer.repositories", if count == choices.len() { "All $count repositories" } else if count == 0 { "No other repository" } else { "$count of ${choices.len()} repositories" }, "fork", .Ghost, .Show("composer-repos"))
     kit.dialog(mut h, "composer-repos", "Repositories for new worktrees")
     kit.say(mut h, "muted small", "Each new worktree includes the selected repositories. You can add others later in Changes.")
-    kit.open(mut h, "input", [("type", "search"), ("data-c", "composer.find-repository"), ("placeholder", "Find a repository"), ("aria-label", "Find a repository"), ("autocomplete", "off"), ("data-on:input", "noe.findRepos(el)")])
+    kit.open(mut h, "input", [("type", "search"), ("data-c", "composer.find-repository"), ("placeholder", "Find a repository"), ("aria-label", "Find a repository"), ("autocomplete", "off"), ("data-on:input", "ichor.findRepos(el)")])
     kit.div(mut h, "line")
-    kit.button(mut h, "composer.all-repositories", "All", "", .Plain, .Here("noe.markRepos(el, true)"))
-    kit.button(mut h, "composer.no-repositories", "None", "", .Plain, .Here("noe.markRepos(el, false)"))
+    kit.button(mut h, "composer.all-repositories", "All", "", .Plain, .Here("ichor.markRepos(el, true)"))
+    kit.button(mut h, "composer.no-repositories", "None", "", .Plain, .Here("ichor.markRepos(el, false)"))
     kit.end(mut h)
-    kit.open(mut h, "div", [("class", "repo-checks"), ("data-on:change", "noe.countRepos(el)")])
+    kit.open(mut h, "div", [("class", "repo-checks"), ("data-on:change", "ichor.countRepos(el)")])
     for c in choices {
         kit.open(mut h, "label", [("class", "check")])
         let a: Vec<(str, str)> = [("type", "checkbox"), ("name", "repo"), ("value", c.clone()), ("data-c", "composer.repository")]

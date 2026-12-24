@@ -1,6 +1,6 @@
 Package {
-    name: "noe"
+    name: "ichor"
     version: "0.1.0"
-    entry: "noe.main"
+    entry: "ichor.main"
     deps: [Dep { name: "wire" }]
 }

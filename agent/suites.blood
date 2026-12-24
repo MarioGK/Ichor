@@ -297,7 +297,7 @@ priv fn layout_env(setup: Setup, p: SuitePlace, n: SuiteNote) -> Vec<str> {
     for r in n.repos { list.push(r.from.clone()) }
     let env = setup.env.clone()
     for x in [("PROJECT_ROOT", p.folder.clone()), ("WORKTREE_ROOT", p.root.clone()), ("WORKTREE_PROJECT_PATH", suite_path(p.root, n.inner)), ("WORKTREE_BRANCH", p.branch.clone()), ("WORKTREE_BASE", p.base.clone()), ("WORKTREE_REPOSITORIES", std.text.join(list, "\n"))] {
-        env = with_env(with_env(env, "T3_${x.0}", x.1), "NOE_${x.0}", x.1)
+        env = with_env(with_env(env, "T3_${x.0}", x.1), "ICHOR_${x.0}", x.1)
     }
     env
 }

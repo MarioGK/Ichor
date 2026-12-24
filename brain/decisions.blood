@@ -7,7 +7,7 @@ priv const CLAIM_MS: u64 = 600_000
 /// Who works on this question right now, or nobody.
 pub fn claimed_by(a: Ask, at: u64) -> str { if a.claimed_until > at { a.claimed.clone() } else { "" } }
 
-/// The people who can sign in to this Noe: the owner, and everybody on the list.
+/// The people who can sign in to this Ichor: the owner, and everybody on the list.
 fn World.people_here(w: World) -> u64 { w.setting().allowed.len() + 1 }
 
 /// `POST /asks/<id>/claim` and `release`, and the refusal for everybody else while somebody works on it.

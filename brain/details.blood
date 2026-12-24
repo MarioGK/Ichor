@@ -166,7 +166,7 @@ priv fn World.draw_detail(w: World, mut h: http.HtmlBuf, id: str, t: Thread) nee
         } }
         "branch" => {
             if tree {
-                kit.open(mut h, "button", [("type", "button"), ("class", "detail-line"), ("data-c", "details.branch"), ("title", "Copy the name of the branch"), ("data-on:click", "noe.copyText(${kit.js(t.branch)})")])
+                kit.open(mut h, "button", [("type", "button"), ("class", "detail-line"), ("data-c", "details.branch"), ("title", "Copy the name of the branch"), ("data-on:click", "ichor.copyText(${kit.js(t.branch)})")])
                 kit.icon(mut h, "fork/green")
                 kit.elem(mut h, "span", [("class", "grow")], t.branch)
                 kit.close(mut h, "button")

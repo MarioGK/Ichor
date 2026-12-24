@@ -1,4 +1,4 @@
-/// The one test of Noe. It drives a real browser through everything that a person can do, against the real brain, two
+/// The one test of Ichor. It drives a real browser through everything that a person can do, against the real brain, two
 /// real agents and an own TerraScale database. Run it with `journey/run.sh`. See `journey/README.md`.
 namespace journey
 
@@ -9,7 +9,7 @@ test "journey" {
         for line in wrong { std.sys.Stdio.eprintln(line) }
         assert wrong.is_empty()
 
-        let chosen = std.sys.Env.var("NOE_JOURNEY") ?? ""
+        let chosen = std.sys.Env.var("ICHOR_JOURNEY") ?? ""
         let parts: Vec<str> = []
         for part in all_parts() { if chosen.is_empty() || chosen.split(",").any({ c => c == part }) { parts.push(part.clone()) } }
         let ends: Vec<Ending> = []
@@ -26,7 +26,7 @@ test "journey" {
 /// Proves that the driver finds every kind of mistake.
 priv fn driver_part() -> Ending needs { Drive, http.HostLookup, std.sys.TlsRoots, std.tasks.Tasks } {
     try {
-        let dir = std.r#test.TempDir.with_prefix("noe-journey")?
+        let dir = std.r#test.TempDir.with_prefix("ichor-journey")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
@@ -42,7 +42,7 @@ priv fn driver_part() -> Ending needs { Drive, http.HostLookup, std.sys.TlsRoots
             b.feature("The driver finds mistakes")
             let proven = try prove_samples(mut b, samples)
             b.end_feature(move proven)
-            // The samples are no part of Noe.
+            // The samples are no part of Ichor.
             let _ = try b.close_ledger()
         }
         let end = b.finish()
@@ -54,7 +54,7 @@ priv fn driver_part() -> Ending needs { Drive, http.HostLookup, std.sys.TlsRoots
 /// One part with its own browser, brain, agents and database.
 priv fn day_part(part: str) -> Ending needs { Drive, http.HostLookup, std.sys.TlsRoots, std.tasks.Tasks, http.SseHub } {
     try {
-        let dir = std.r#test.TempDir.with_prefix("noe-$part")?
+        let dir = std.r#test.TempDir.with_prefix("ichor-$part")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let b = Browser.start(dir.path(), "out/journey/$part", if part == "voice" { voice_flags("${dir.path()}/microphone.wav") } else { [] }) catch { f => return Ending.broken(part, f.text()) }
         b.name = part.clone()

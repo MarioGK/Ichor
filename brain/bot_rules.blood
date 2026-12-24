@@ -74,7 +74,7 @@ pub fn World.catch_rules(mut w: World, thread: str, text: str) needs { Change } 
         if !fresh { continue }
         let turn = match w.threads.find(thread) { .Some(x) => x.turn.clone(), .None => "" }
         w.add_item(Item {
-            id: new_id("it"), thread: thread.clone(), turn: if turn.is_empty() { "note-${new_id("no")}" } else { turn }, n: w.next_n(thread), author: .Noe, from: id,
+            id: new_id("it"), thread: thread.clone(), turn: if turn.is_empty() { "note-${new_id("no")}" } else { turn }, n: w.next_n(thread), author: .Ichor, from: id,
             kind: .Notice, text: "Saved as a rule: ${f.text}", at: now(),
         })
         w.touch("turns:$thread")
@@ -83,7 +83,7 @@ pub fn World.catch_rules(mut w: World, thread: str, text: str) needs { Change } 
 
 /// The line in the chat about a rule that was caught. False for every other note.
 pub fn World.draw_rule_note(w: World, mut h: http.HtmlBuf, i: Item) -> bool {
-    if i.author != .Noe || !i.from.starts_with("br_") { return false }
+    if i.author != .Ichor || !i.from.starts_with("br_") { return false }
     kit.div(mut h, "line rule-note")
     kit.icon(mut h, "list/pink")
     let r = w.bot_rules.rows.get_cloned(i.from) ?? BotRule { id: "", undone: true }

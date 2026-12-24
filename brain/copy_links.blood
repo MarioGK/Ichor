@@ -26,7 +26,7 @@ pub fn World.thread_transcript(w: World, t: Thread) -> str needs { std.sys.Clock
         if i.aside || (i.kind != .Text && i.kind != .Plan && i.kind != .Failure) { continue }
         let who = match i.author {
             .Person | .Bot => w.name_from(i.from)
-            .Noe => "Noe"
+            .Ichor => "Ichor"
             .Model => if t.bot.is_empty() { t.provider.title() } else { w.voice_of(t) }
         }
         let body = chips_as_words(i.text).trim().clone()
@@ -242,10 +242,10 @@ pub fn World.draw_prompt_link_controls(w: World, mut h: http.HtmlBuf, thread: st
     kit.open(mut h, "span", [("class", "prompt-link-wrap"), ("data-repo", repo)])
     kit.button(mut h, "composer.prompt-link", "Copy prompt link", "out/blue", .Item, .Show("prompt-link-menu"))
     kit.menu(mut h, "prompt-link-menu")
-    kit.button(mut h, "prompt-link.copy", "Copy prompt link", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.copyPromptLink?.('basic')"))
-    kit.button(mut h, "prompt-link.copy-full", "Copy with repository and model", "spark", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.copyPromptLink?.('full')"))
+    kit.button(mut h, "prompt-link.copy", "Copy prompt link", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); ichor.copyPromptLink?.('basic')"))
+    kit.button(mut h, "prompt-link.copy-full", "Copy with repository and model", "spark", .Item, .Here("el.closest('[popover]')?.hidePopover(); ichor.copyPromptLink?.('full')"))
     if !thread.is_empty() {
-        kit.button(mut h, "prompt-link.copy-thread", "Copy link for this thread", "chat", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.copyPromptLink?.('thread')"))
+        kit.button(mut h, "prompt-link.copy-thread", "Copy link for this thread", "chat", .Item, .Here("el.closest('[popover]')?.hidePopover(); ichor.copyPromptLink?.('thread')"))
     }
     kit.end(mut h)
     kit.close(mut h, "span")

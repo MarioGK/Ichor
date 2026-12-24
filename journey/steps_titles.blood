@@ -49,5 +49,5 @@ priv fn title_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("edit-mission.close",.Gone("Edit quest"))?
     b.open(home)?
     b.see(title,"#turns a.quest-card strong")?
-    b.proves("noe.quest.title")
+    b.proves("ichor.quest.title")
 }

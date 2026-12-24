@@ -1,5 +1,5 @@
-/// `noe auth`: links that sign one more device in, tokens for scripts, and programs that wait for an approval.
-namespace noe
+/// `ichor auth`: links that sign one more device in, tokens for scripts, and programs that wait for an approval.
+namespace ichor
 
 @derive(cli.Command)
 pub enum AuthCommand {
@@ -17,7 +17,7 @@ pub enum PairingCommand {
     Create {
         @cli.Command(help: "How long it works, such as 30s, 10m or 2h", default: "10m") ttl: str,
         @cli.Command(help: "What the device is called") label: Option<str>,
-        @cli.Command(help: "Another address of this Noe for the link") base_url: Option<str>,
+        @cli.Command(help: "Another address of this Ichor for the link") base_url: Option<str>,
         @cli.Command(help: "The device may only read") read_only: bool,
         json: bool,
     },

@@ -145,7 +145,7 @@
       }
       const handle = async (method, p) => {
         current()
-        if (method === 'ui/initialize') return {protocolVersion: '2026-01-26', hostInfo: {name: 'Noe', version: '1'},
+        if (method === 'ui/initialize') return {protocolVersion: '2026-01-26', hostInfo: {name: 'Ichor', version: '1'},
           hostCapabilities: {serverTools: {}, serverResources: {}, openLinks: {}, message: {text: {}}, downloadFile: {},
             updateModelContext: {text: {}, structuredContent: {}}, sandbox: {}}, hostContext: context()}
         if (method === 'ui/notifications/initialized') {
@@ -231,14 +231,14 @@
     }
     disconnectedCallback() { this.stop?.() }
   }
-  customElements.define('noe-mcp', App)
-  noe.registry = el => {
+  customElements.define('ichor-mcp', App)
+  ichor.registry = el => {
     const dialog = document.getElementById('install-skill'), form = dialog.querySelector('form')
     form.reset()
     form.elements.url.value = `https://github.com/${el.dataset.repo}`
     dialog.showPopover()
   }
-  noe.mcpImport = el => {
+  ichor.mcpImport = el => {
     const data = JSON.parse(el.dataset.found)
     const dialog = document.getElementById('add-connection'), form = dialog.querySelector('form')
     form.reset()
@@ -247,10 +247,10 @@
     if (form.elements.project) form.elements.project.value = el.dataset.project || ''
     form.elements.namedItem(data.command ? 'env' : 'headers').value = data.values
     dialog.showPopover()
-    noe.say('Enter literal values and command arguments again. Provider sign-ins stay with the provider.')
+    ichor.say('Enter literal values and command arguments again. Provider sign-ins stay with the provider.')
   }
 
-  noe.mcpSignIn = async (server, name) => {
+  ichor.mcpSignIn = async (server, name) => {
     const box = document.createElement('dialog'), title = document.createElement('h3')
     box.className = 'mcp-question'
     title.textContent = `Sign in to ${name}`

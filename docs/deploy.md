@@ -1,16 +1,16 @@
-# Deploy Noe
+# Deploy Ichor
 
-Beta, a Mac mini, runs Noe as four Linux containers with Apple's `container`. A push to `main` is live in under a
+Beta, a Mac mini, runs Ichor as four Linux containers with Apple's `container`. A push to `main` is live in under a
 minute. Nothing else is needed: no image, no CI and no command.
 
 | Container | What it does | What it keeps |
 |---|---|---|
-| `noe-builder` | Looks at `main` every 4 seconds and builds both programs for a new commit | Volume `noe-build`: the checkout and the compiler's store |
-| `noe-brain` | Runs the brain, with Caddy in front of it and as its way to TerraScale and the push services | Volume `noe-brain`: the journal of writes that TerraScale does not have yet |
-| `noe-accounts` | Keeps the accounts of Claude, Codex and Antigravity, with one CLIProxyAPI for each workspace. Everything that a turn asks Claude or Codex goes through it | Volume `noe-accounts`: the sign-ins |
-| `noe-bots` | Runs the bot server: an agent with the provider programs. Models work here with full permission | Volume `noe-bots`: the repositories of the bots, their home folder and the sign-ins |
+| `ichor-builder` | Looks at `main` every 4 seconds and builds both programs for a new commit | Volume `ichor-build`: the checkout and the compiler's store |
+| `ichor-brain` | Runs the brain, with Caddy in front of it and as its way to TerraScale and the push services | Volume `ichor-brain`: the journal of writes that TerraScale does not have yet |
+| `ichor-accounts` | Keeps the accounts of Claude, Codex and Antigravity, with one CLIProxyAPI for each workspace. Everything that a turn asks Claude or Codex goes through it | Volume `ichor-accounts`: the sign-ins |
+| `ichor-bots` | Runs the bot server: an agent with the provider programs. Models work here with full permission | Volume `ichor-bots`: the repositories of the bots, their home folder and the sign-ins |
 
-The builder, the brain and the bots share only the folder `~/noe/releases`, which the last two can read and not write. The bots never see the
+The builder, the brain and the bots share only the folder `~/ichor/releases`, which the last two can read and not write. The bots never see the
 secrets of the brain.
 
 ## What happens after a push
@@ -27,9 +27,9 @@ themselves the same way. Because beta does not wait for CI, run the journey befo
 ## Look at it
 
 ```sh
-ssh beta '/usr/local/bin/container logs --follow noe-builder'   # or noe-brain, noe-bots
-ssh beta 'cat noe/releases/current'
-curl https://noe.mariogk.com/_noe/version
+ssh beta '/usr/local/bin/container logs --follow ichor-builder'   # or ichor-brain, ichor-bots
+ssh beta 'cat ichor/releases/current'
+curl https://ichor.mariogk.com/_ichor/version
 ```
 
 To go back, revert the commit and push. To go back at once, write an older commit from `releases/` into
@@ -37,22 +37,22 @@ To go back, revert the commit and push. To go back at once, write an older commi
 
 ## Rehearse on the real machines
 
-`NOE_STAGE=delta journey/run.sh bots` clicks through the bots with a second brain and a second bot server on beta and a
+`ICHOR_STAGE=delta journey/run.sh bots` clicks through the bots with a second brain and a second bot server on beta and a
 second agent on delta, against its own database. `gamma` works the same way, also at the same time. It uses the release
 that is live and the sign-ins of these machines, and removes everything at the end. Only `bots` and `missions` make
 sense here: the other parts look into files of the programs.
 
 ## Set up a Mac
 
-`~/noe` holds what is not in Git, readable only by its owner:
+`~/ichor` holds what is not in Git, readable only by its owner:
 
-- `settings`: `NOE_ORIGIN`, `NOE_OWNER` (the email address of the TerraScale account that owns this Noe; without it only
-  people on the list can enter), `NOE_LISTEN` (address and port for the proxy in front) and `NOE_BRAIN` (the same
-  place as an address for the bots, because containers cannot reach each other on macOS 15). `NOE_ACCOUNTS` is the
-  address and port of the accounts, such as `10.10.10.106:18320`. Without it Noe has no accounts of its own, and every
-  server uses what it is signed in to itself. `NOE_PORTS` is optional, see [below](#addresses-for-the-ports-of-threads).
+- `settings`: `ICHOR_ORIGIN`, `ICHOR_OWNER` (the email address of the TerraScale account that owns this Ichor; without it only
+  people on the list can enter), `ICHOR_LISTEN` (address and port for the proxy in front) and `ICHOR_BRAIN` (the same
+  place as an address for the bots, because containers cannot reach each other on macOS 15). `ICHOR_ACCOUNTS` is the
+  address and port of the accounts, such as `10.10.10.106:18320`. Without it Ichor has no accounts of its own, and every
+  server uses what it is signed in to itself. `ICHOR_PORTS` is optional, see [below](#addresses-for-the-ports-of-threads).
 - `secrets/brain`: `terrascale` (the API key), `oauth` (`{"client_id":"...","client_secret":"..."}`), `age` (the
-  identity that encrypts the secrets of Noe; keep a copy, without it they are lost) and
+  identity that encrypts the secrets of Ichor; keep a copy, without it they are lost) and
   `servers`: one line for each server that the brain knows from the start, such as `bots Bots TOKEN` or
   `workers Delta TOKEN`. More servers can be added on the page Servers.
 - `secrets/accounts`: `key`, 64 random hexadecimal digits (`openssl rand -hex 32`). The brain needs the same file as
@@ -61,32 +61,32 @@ sense here: the other parts look into files of the programs.
   `env`, with keys for the providers. Claude Code uses the gateway of HomeLab: `ANTHROPIC_BASE_URL` and
   `ANTHROPIC_AUTH_TOKEN`.
 
-Copy `deploy/` to `~/noe/image`, then:
+Copy `deploy/` to `~/ichor/image`, then:
 
 ```sh
-cd ~/noe/image
-for t in builder accounts brain bots; do container build --platform linux/arm64 --target $t -t noe-$t -f Containerfile .; done
-for v in noe-build noe-accounts noe-brain noe-bots; do container volume create $v; done
+cd ~/ichor/image
+for t in builder accounts brain bots; do container build --platform linux/arm64 --target $t -t ichor-$t -f Containerfile .; done
+for v in ichor-build ichor-accounts ichor-brain ichor-bots; do container volume create $v; done
 ./up.sh
 ```
 
 After a change in `deploy/`, copy it again, build the image and replace the container, for example with `./up.sh brain`. The
-brain reaches GitHub through its own Caddy (`NOE_GITHUB_URL`), for the questions with the secret `GITHUB_TOKEN`; webhooks
+brain reaches GitHub through its own Caddy (`ICHOR_GITHUB_URL`), for the questions with the secret `GITHUB_TOKEN`; webhooks
 work without that. The label `homelab.autostart=true` starts them after
-a restart of the Mac. The proxy on alpha sends `noe.mariogk.com` to `NOE_LISTEN`.
+a restart of the Mac. The proxy on alpha sends `ichor.mariogk.com` to `ICHOR_LISTEN`.
 
 Then sign in on the page Settings, Accounts. A server can still be signed in itself on the page Servers.
 
 ## Signing in, and the key of the vault
 
-- `podman exec -u noe -e NOE_DATA=/data noe-brain /run/noe/$(podman exec noe-brain cat /releases/current)/noe-brain link` prints a link that
+- `podman exec -u ichor -e ICHOR_DATA=/data ichor-brain /run/ichor/$(podman exec ichor-brain cat /releases/current)/ichor-brain link` prints a link that
   signs the owner in once. Use it when TerraScale does not answer, or for the first sign-in.
 - The key in `secrets/brain/age` is the first one. When somebody changes it in Settings, Secrets, the new key is
   `/data/vault/key` and the file on the host is not used any more. **Copy `/data/vault/key` to a safe place after a change**:
   without it no value of the vault can be read again.
 - Another address, for example inside a tailnet: `tailscale serve --bg --https=443 http://127.0.0.1:8080` on the machine
   gives the brain an HTTPS name. Add that name in Settings, Devices, Addresses for links. `tailscale serve --https=443 off`
-  takes it back. Signing in with TerraScale leads to `NOE_ORIGIN`, so sign in there with a link.
+  takes it back. Signing in with TerraScale leads to `ICHOR_ORIGIN`, so sign in there with a link.
 
 ## Accounts
 
@@ -109,7 +109,7 @@ when its turn is over. The proxy on alpha has to pass `/model/*` on without buff
 
 Notifications need nothing else: the brain makes their key at the first start, with `openssl` and the key in `age`. They
 reach phones through `127.0.0.1:8792` of Caddy, which only leads to the push services of Google, Mozilla, Apple and
-Microsoft. `NOE_ORIGIN` must be the HTTPS address, because the push services get it as the contact of this Noe.
+Microsoft. `ICHOR_ORIGIN` must be the HTTPS address, because the push services get it as the contact of this Ichor.
 
 The image of the bots has Chromium. After a change in `deploy/Containerfile`, copy `deploy/` again, build the image and run
 `./up.sh bots`. Until then the agent downloads its own Chromium, which lacks the libraries that it needs there.
@@ -117,19 +117,19 @@ The image of the bots has Chromium. After a change in `deploy/Containerfile`, co
 ## Addresses for the ports of threads
 
 A dev server on a worker gets an address of its own, such as `https://5173-0190aaaa.apps.example.com`, for every browser
-of a signed-in person. Without `NOE_PORTS` the page Forwarded ports says that this Noe has no domain for them, and
+of a signed-in person. Without `ICHOR_PORTS` the page Forwarded ports says that this Ichor has no domain for them, and
 nothing listens. To switch it on:
 
-1. Reserve a wildcard such as `*.noe-apps.example.com` for worker programs. Prefer a separate registered domain from
-   the one serving Noe. Keep the wildcard separate from the main site, accounts, and public ingress. See
+1. Reserve a wildcard such as `*.ichor-apps.example.com` for worker programs. Prefer a separate registered domain from
+   the one serving Ichor. Keep the wildcard separate from the main site, accounts, and public ingress. See
    [architecture.md](architecture.md#the-ports-of-a-thread).
-2. Add a DNS record for the star, to the same address as the one of Noe.
+2. Add a DNS record for the star, to the same address as the one of Ichor.
 3. Give the proxy on alpha a certificate for the star. Certificate authorities only give one after a DNS challenge, so
-   Caddy there needs the plugin of the DNS service. It sends these names to `NOE_LISTEN`, as for Noe itself, and has to keep
+   Caddy there needs the plugin of the DNS service. It sends these names to `ICHOR_LISTEN`, as for Ichor itself, and has to keep
    `Host`, pass WebSockets on, not buffer, and not cut long answers:
 
    ```caddyfile
-   *.noe-apps.example.com {
+   *.ichor-apps.example.com {
    	tls {
    		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
    	}
@@ -143,31 +143,31 @@ nothing listens. To switch it on:
    ```
 
    `keepalive off` is not needed for safety, because the gate ends every connection itself.
-4. Put `NOE_PORTS='https://*.noe-apps.example.com'` into `~/noe/settings`.
-5. Copy `deploy/` to `~/noe/image`, build the image of the brain, and run `./up.sh brain`.
+4. Put `ICHOR_PORTS='https://*.ichor-apps.example.com'` into `~/ichor/settings`.
+5. Copy `deploy/` to `~/ichor/image`, build the image of the brain, and run `./up.sh brain`.
 
 The workers need nothing: their agents open the lines to the brain, on the way that they use already. An agent outside of
 Tailscale reaches it through the proxy on alpha, which has to pass on `/agent/line`, a connection that changes its protocol
-to `noe-line`.
+to `ichor-line`.
 
-## Machines that Noe makes itself
+## Machines that Ichor makes itself
 
-Noe can start workers at Agent 37 when the own servers have enough to do, see
+Ichor can start workers at Agent 37 when the own servers have enough to do, see
 [install/agent37.md](../install/agent37.md). The key is set in Settings. The way there is `deploy/agent37.caddy`, which
 is part of the image of the brain: after a change in it run `./up.sh brain` with a new image.
 
 ## Install an agent
 
 In **Settings → Servers → Add server**, name the Linux machine and choose bots or workers.
-If Noe cannot reach the new machine, copy the private installation line to it once. The agent
+If Ichor cannot reach the new machine, copy the private installation line to it once. The agent
 needs Git, Bash, curl and a SHA-256 tool. For HTTPS it uses Caddy on loopback port 8791.
 Use plain HTTP only over a private encrypted link.
 
 **Let the machine ask instead** gives a line without a secret. Compare the code on the machine
-with the request in Noe, or paste the machine key fingerprint to pair it. Reject any request you
+with the request in Ichor, or paste the machine key fingerprint to pair it. Reject any request you
 do not recognize.
 
-Open a server to see its log, restart it, repair it or remove it. **Ways to Noe** lets you test
+Open a server to see its log, restart it, repair it or remove it. **Ways to Ichor** lets you test
 and order alternative addresses. **Settings → Updates** shows installed versions and the
 controls for managed services. The Linux agent uses a systemd user service when available.
 Without a user service manager, the installer starts a background supervisor that lasts until shutdown.
@@ -175,17 +175,17 @@ Without a user service manager, the installer starts a background supervisor tha
 For the browser of the threads the agent uses `chromium` or Google Chrome on `PATH`, or the one in the folder of
 Playwright. Without one it downloads a pinned build of about 120 MB, and checks its SHA-256, when a thread first needs it.
 That takes `unzip`, `bsdtar` or `python3`, and the libraries of Chromium on the machine: installing the package `chromium`
-is the easy way. `NOE_BROWSER_PROGRAM` names another program. Chromium needs user namespaces for its sandbox. Where the
-machine itself is the border, such as a sandbox or container, `NOE_BROWSER_SANDBOX=optional` lets it run without.
+is the easy way. `ICHOR_BROWSER_PROGRAM` names another program. Chromium needs user namespaces for its sandbox. Where the
+machine itself is the border, such as a sandbox or container, `ICHOR_BROWSER_SANDBOX=optional` lets it run without.
 
 Under **Settings → Updates**, the owner can check release notes, review offline machines and copy the install command. Managed Linux services can prepare a verified release in advance. Automatic downloads skip metered or unknown networks. Choose **Update now** to install it. Other release agents follow the brain when idle. An agent waits for provider installations and service operations before restarting.
 
 The agent writes the wanted commit to
-`NOE_UPDATE_FILE` and ends. The service then checks the checksum of the release,
+`ICHOR_UPDATE_FILE` and ends. The service then checks the checksum of the release,
 tries the program and keeps it when it is alive after 10 seconds. Otherwise the
 old version starts again, and the brain asks again after ten minutes.
 
-The stable feed is `releases/current`. Installations with a separately published `releases/nightly` can also switch tracks from Updates. Both pointers name complete read-only release directories. Switching requires `noe-brain`, `noe-agent`, `web/` and a matching `data-format` marker (`noe-docs-v1`). Only publish that marker for builds that can read the same stored documents. The switch waits for the journal and any backup. Noe adds defaults for new fields and does not run an in-place database migration.
+The stable feed is `releases/current`. Installations with a separately published `releases/nightly` can also switch tracks from Updates. Both pointers name complete read-only release directories. Switching requires `ichor-brain`, `ichor-agent`, `web/` and a matching `data-format` marker (`ichor-docs-v1`). Only publish that marker for builds that can read the same stored documents. The switch waits for the journal and any backup. Ichor adds defaults for new fields and does not run an in-place database migration.
 
 ## Recovery and diagnostics
 
@@ -193,4 +193,4 @@ The stable feed is `releases/current`. Installations with a separately published
 2. Choose **Rehearse** to restore and read back every page in a fresh database, then delete that database. **Restore** keeps the new database in quarantine. Neither operation replaces the running database or dispatches work from a restored queue.
 3. **Settings → Storage** shows the JSON size at the last snapshot, current brain memory and the space used by older encrypted backups. Removal verifies the newest copy and preserves the latest two. TerraScale manages physical compaction.
 
-Usage counts and scrubbed client errors stay inside Noe. OpenTelemetry export starts only after the owner enters and saves a destination for that agent and signal, then restarts the exporter. Testing sends an empty request. Clearing the field and saving stops export. A configured environment endpoint restricts the address; headers stay with the agent. Use HTTPS outside a trusted private network.
+Usage counts and scrubbed client errors stay inside Ichor. OpenTelemetry export starts only after the owner enters and saves a destination for that agent and signal, then restarts the exporter. Testing sends an empty request. Clearing the field and saving stops export. A configured environment endpoint restricts the address; headers stay with the agent. Use HTTPS outside a trusted private network.

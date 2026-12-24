@@ -28,12 +28,12 @@ pub fn homes_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 /// Where a project thread works on the first server.
 priv fn homes_tree(w: World, thread: str) -> str needs { std.sys.Fs } fails { Fault } { move_tree(w, "workers", thread)? }
 
-/// The branch of a thread. Noe names it after the task when the first turn is over, so wait for that.
+/// The branch of a thread. Ichor names it after the task when the first turn is over, so wait for that.
 priv fn homes_named(w: World, thread: str) -> str needs { Drive } fails { Fault } {
     let end = ticks() + 60_000
     loop {
         let name = move_shell(w, homes_tree(w, thread)?, "git branch --show-current")?
-        if name != "noe/$thread" || ticks() > end { return name }
+        if name != "ichor/$thread" || ticks() > end { return name }
         nap(500)
     }
 }
@@ -101,13 +101,13 @@ priv fn homes_same_folder(mut b: Browser, w: World, project: str, model: str) ne
 
 /// The thread is the one whose folder the other thread switched to another branch.
 priv fn homes_branch(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Noe notices another branch, and restores the one of the thread")?
+    b.step("Ichor notices another branch, and restores the one of the thread")?
     let id = move_id(mut b)?
-    b.see("You're currently checked out on another branch: sidestep instead of noe/", "#session-note")?
+    b.see("You're currently checked out on another branch: sidestep instead of ichor/", "#session-note")?
     b.wait_for("the list says it too", "document.querySelector('#side [data-thread=\"$id\"] .row-branch')?.title === \"You're currently checked out on another branch.\"")?
     b.gone("The folder is on another branch")?
     b.look("homes-branch")?
-    let branch = b.read("document.querySelector('#session-note').innerText.match(/instead of (noe\\/[^ ]+)\\./)?.[1] ?? ''")?
+    let branch = b.read("document.querySelector('#session-note').innerText.match(/instead of (ichor\\/[^ ]+)\\./)?.[1] ?? ''")?
     b.click_for("place.restore", .Gone("You're currently checked out on another branch"))?
     if move_shell(w, homes_tree(w, id)?, "git branch --show-current; cat both.txt")? != "$branch\nboth" { fail Fault.Wrong("the branch was not restored with the files as they were") }
     b.proves("t3.threads.workspace.restore-branch")
@@ -157,25 +157,25 @@ priv fn homes_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.open("${w.origin}/p")?
     b.pick("project.open", "Harbor", .Page("/p/pr_"))?
     move_model(mut b, model)?
-    b.fill("composer.text", "Call the tools worktree_status and worktree_list of noe once each, without arguments. Then answer with the exact branch and path that the first one names, and nothing else.")?
+    b.fill("composer.text", "Call the tools worktree_status and worktree_list of ichor once each, without arguments. Then answer with the exact branch and path that the first one names, and nothing else.")?
     b.click_for("composer.send", .Page("/t/th_"))?
-    b.wait_for("the branch is in the answer", "document.querySelector('#turns .it .md')?.innerText.includes('noe/')")?
+    b.wait_for("the branch is in the answer", "document.querySelector('#turns .it .md')?.innerText.includes('ichor/')")?
     move_done(mut b)?
     let id = move_id(mut b)?
     let said = b.read("document.querySelector('#turns').innerText")?
     let named = homes_named(w, id)?
     // The branch can get its name while the first turn runs.
-    if !said.contains("trees/$id") || !(said.contains("noe/$id") || said.contains(named)) { fail Fault.Wrong("the model did not get its branch and path: $said") }
+    if !said.contains("trees/$id") || !(said.contains("ichor/$id") || said.contains(named)) { fail Fault.Wrong("the model did not get its branch and path: $said") }
     b.wait_for("both tools were used", "['worktree_status', 'worktree_list'].every(n => document.querySelector('#turns').innerHTML.includes(n) || document.querySelector('#turns').innerText.toLowerCase().includes(n.replace('_', ' ')))")?
     b.proves("t3.threads.workspace.status-tool")
 
     b.step("A model forks its conversation and brings back what the copy found")?
     let first = b.where()?
-    move_say(mut b, "Find the tool thread_transfer with t3_tool_search of noe if you do not see it, and call it with action fork and the title Chestnut copy. Then end your turn with the word done.")?
+    move_say(mut b, "Find the tool thread_transfer with t3_tool_search of ichor if you do not see it, and call it with action fork and the title Chestnut copy. Then end your turn with the word done.")?
     b.open_thread("Chestnut copy")?
     b.see("Forked from conversation")?
     move_say(mut b, "The secret tree is a chestnut. Do not run anything. Reply with the word maple in capital letters only.")?
-    move_say(mut b, "Find the tool thread_transfer with t3_tool_search of noe if you do not see it, and call it with action merge_back. Then call it with action status. Then end your turn with the word done.")?
+    move_say(mut b, "Find the tool thread_transfer with t3_tool_search of ichor if you do not see it, and call it with action merge_back. Then call it with action status. Then end your turn with the word done.")?
     b.open(first)?
     move_say(mut b, "Which secret tree did the copy of this conversation hear of? Do not use any tool. Answer with that one word.")?
     if !std.text.lower(b.read(MOVE_ANSWER)?).contains("chestnut") { fail Fault.Wrong("the result did not come back: ${b.read(MOVE_ANSWER)?}") }
@@ -204,7 +204,7 @@ priv fn homes_worktree(mut b: Browser, w: World, model: str) needs { Drive } fai
     let _ = move_shell(w, shared, "echo open > open.txt; echo local > local.txt; git add local.txt; git commit -qm 'Only here'")?
     b.open("${w.origin}/?folder=$first")?
     move_model(mut b, model)?
-    b.fill("composer.text", "Find the tool worktree with t3_tool_search of noe if you do not see it, and use tool_call for it. First call it with action handoff and branch $taken and local true. It refuses that, which is expected. Then call the same tool with action handoff, branch slip-wall, local true and the instructions 'Run exactly this shell command once: git branch --show-current. Then reply with the word hazel in capital letters only.' Then end your turn with the word maple in capital letters only.")?
+    b.fill("composer.text", "Find the tool worktree with t3_tool_search of ichor if you do not see it, and use tool_call for it. First call it with action handoff and branch $taken and local true. It refuses that, which is expected. Then call the same tool with action handoff, branch slip-wall, local true and the instructions 'Run exactly this shell command once: git branch --show-current. Then reply with the word hazel in capital letters only.' Then end your turn with the word maple in capital letters only.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     move_word(mut b, "hazel")?
     move_done(mut b)?
@@ -213,7 +213,7 @@ priv fn homes_worktree(mut b: Browser, w: World, model: str) needs { Drive } fai
     let own = homes_tree(w, id)?
     if own == shared || move_shell(w, own, "git branch --show-current; cat local.txt .env; ls open.txt 2>/dev/null || echo clean")? != "slip-wall\nlocal\nREADY\nclean" { fail Fault.Wrong("the worktree is not a clean one on the new branch with the setup") }
     if move_shell(w, shared, "git branch --show-current; cat open.txt; git status --porcelain")? != "$taken\nopen\n?? open.txt" { fail Fault.Wrong("the shared folder did not stay as it was") }
-    move_say(mut b, "Find the tool worktree with t3_tool_search of noe if you do not see it. Call it once with action handoff and branch slip-roof. Then end your turn with the word done.")?
+    move_say(mut b, "Find the tool worktree with t3_tool_search of ichor if you do not see it. Call it once with action handoff and branch slip-roof. Then end your turn with the word done.")?
     b.wait_for("a thread with a worktree cannot do it again", "document.querySelector('#turns').textContent.includes('Only a top-level thread sharing a project checkout')")?
     if move_shell(w, own, "git branch --list slip-roof")? != "" { fail Fault.Wrong("the refused call left a branch") }
     b.proves("t3.threads.workspace.to-worktree")

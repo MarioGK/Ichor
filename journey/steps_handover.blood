@@ -140,7 +140,7 @@ priv fn handover_later(mut b: Browser, w: World, model: str) needs { Drive } fai
 
 priv fn handover_large(mut b: Browser, model: str) needs { Drive } fails { Fault } {
     b.step("A message that is too long is refused, and nothing is sent")?
-    b.wait_for("Noe answers", "(window.__huge ??= fetch(location.pathname + '/say', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ text: 'lorem '.repeat(30000), model: ${std.json.encode(model)} }) }).then(r => r.text().then(t => r.status + ' ' + t), e => 'nothing: ' + e).then(t => { window.__said = t }), !!window.__said)")?
+    b.wait_for("Ichor answers", "(window.__huge ??= fetch(location.pathname + '/say', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ text: 'lorem '.repeat(30000), model: ${std.json.encode(model)} }) }).then(r => r.text().then(t => r.status + ' ' + t), e => 'nothing: ' + e).then(t => { window.__said = t }), !!window.__said)")?
     let said = b.read("window.__said.slice(0, 600)")?
     if !said.contains("60000 characters too long") { fail Fault.Wrong("a message that is too long was not refused: $said") }
     b.gone("lorem", "#turns")?

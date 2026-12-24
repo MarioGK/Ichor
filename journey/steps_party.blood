@@ -56,5 +56,5 @@ priv fn party_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     }
     if !roles.contains("tester") || !roles.contains("builder") || !roles.contains("writer") { fail Fault.Wrong("Missing Tester, Builder or Writer in the Leader's plan.") }
     b.look("party-models")?
-    b.proves("noe.quest.model-rules")
+    b.proves("ichor.quest.model-rules")
 }

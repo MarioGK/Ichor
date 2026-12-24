@@ -1,11 +1,11 @@
 /// Programs that want to open a page, such as `gh auth login --web` or `vite --open`. This machine has no screen, so the
-/// page opens in the browser of the thread. `BROWSER` names a script that calls `noe-agent open`, which writes the address
+/// page opens in the browser of the thread. `BROWSER` names a script that calls `ichor-agent open`, which writes the address
 /// into the folder of the terminal or turn. A `BROWSER` that somebody chose stays.
 namespace agent
 
 priv const OPENS: str = "opens"
 
-/// Adds `BROWSER` to the environment of a terminal or a turn. `NOE_THREAD` has to be in it.
+/// Adds `BROWSER` to the environment of a terminal or a turn. `ICHOR_THREAD` has to be in it.
 pub fn opener_env(setup: Setup, env: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
     if env.any({ e => e.starts_with("BROWSER=") }) { return env.clone() }
     let script = "${setup.data}/open-page"
@@ -18,15 +18,15 @@ pub fn opener_env(setup: Setup, env: Vec<str>) -> Vec<str> needs { std.sys.Fs, s
         cmd.args = ["755", script.clone()]
         let _ = try std.sys.Process.run_status(cmd)
     }
-    with_env(with_env(env, "BROWSER", script), "NOE_OPENS", "${setup.data}/$OPENS")
+    with_env(with_env(env, "BROWSER", script), "ICHOR_OPENS", "${setup.data}/$OPENS")
 }
 
-/// `noe-agent open`
+/// `ichor-agent open`
 pub fn tell_opens(url: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Refused } {
-    let folder = std.sys.Env.var("NOE_OPENS") ?? ""
-    let thread = std.sys.Env.var("NOE_THREAD") ?? ""
-    if folder.is_empty() || thread.is_empty() { fail Refused { text: "This only works in a terminal of Noe." } }
-    if !url.starts_with("http://") && !url.starts_with("https://") { fail Refused { text: "Noe opens only pages with http or https: $url" } }
+    let folder = std.sys.Env.var("ICHOR_OPENS") ?? ""
+    let thread = std.sys.Env.var("ICHOR_THREAD") ?? ""
+    if folder.is_empty() || thread.is_empty() { fail Refused { text: "This only works in a terminal of Ichor." } }
+    if !url.starts_with("http://") && !url.starts_with("https://") { fail Refused { text: "Ichor opens only pages with http or https: $url" } }
     // The address can be needed on another device.
     std.sys.Stdio.eprintln("Opens in the browser of the thread: $url")
     make_folder(folder)?

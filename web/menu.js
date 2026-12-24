@@ -2,8 +2,8 @@
 // touch screen, and the menu key or Shift+F10 open it. A button with `data-menu-open` opens one below itself, and inside of a
 // menu it shows the next one in the same place.
 //
-// Before it asks, the element gets the event `noe-menu` with `detail.fields` (URLSearchParams), so a script can send more
-// along, for example the selected rows. `noe.menu(address, {x, y} or element, fields)` opens one from code.
+// Before it asks, the element gets the event `ichor-menu` with `detail.fields` (URLSearchParams), so a script can send more
+// along, for example the selected rows. `ichor.menu(address, {x, y} or element, fields)` opens one from code.
 (() => {
   const box = document.getElementById('context-menu')
   if (!box) return
@@ -53,17 +53,17 @@
     place(spot)
     if (byKey) lines()[0]?.focus({ preventScroll: true })
     else box.focus({ preventScroll: true })
-    dispatchEvent(new CustomEvent('noe-menu-open'))
+    dispatchEvent(new CustomEvent('ichor-menu-open'))
   }
 
   function openOn(el, at, byKey) {
     source = el
     const sent = new URLSearchParams()
-    el.dispatchEvent(new CustomEvent('noe-menu', { bubbles: true, detail: { fields: sent } }))
+    el.dispatchEvent(new CustomEvent('ichor-menu', { bubbles: true, detail: { fields: sent } }))
     open(el.dataset.menu, at, sent, byKey)
   }
-  window.noe.menu = (url, at, sent) => open(url, at instanceof Element ? { box: at.getBoundingClientRect() } : at, sent ?? new URLSearchParams())
-  window.noe.closeMenu = close
+  window.ichor.menu = (url, at, sent) => open(url, at instanceof Element ? { box: at.getBoundingClientRect() } : at, sent ?? new URLSearchParams())
+  window.ichor.closeMenu = close
 
   // --- Opening ---
 
@@ -126,7 +126,7 @@
       else {
         const sent = new URLSearchParams()
         source = next
-        next.dispatchEvent(new CustomEvent('noe-menu', { bubbles: true, detail: { fields: sent } }))
+        next.dispatchEvent(new CustomEvent('ichor-menu', { bubbles: true, detail: { fields: sent } }))
         open(next.dataset.menuOpen, { box: next.getBoundingClientRect() }, sent, e.detail === 0)
       }
       return
@@ -137,7 +137,7 @@
     // A line that switches something stays, with its new state.
     if (line.hasAttribute('data-stay')) {
       const again = () => {
-        if (source?.isConnected) { const sent = new URLSearchParams(); source.dispatchEvent(new CustomEvent('noe-menu', { bubbles: true, detail: { fields: sent } })); fields = sent }
+        if (source?.isConnected) { const sent = new URLSearchParams(); source.dispatchEvent(new CustomEvent('ichor-menu', { bubbles: true, detail: { fields: sent } })); fields = sent }
         open(shown, null, null, e.detail === 0)
       }
       let done = false
@@ -155,7 +155,7 @@
   addEventListener('wheel', e => { if (isOpen() && !box.contains(e.target)) close() }, { capture: true, passive: true })
   addEventListener('resize', () => { if (isOpen()) place(spot) })
   addEventListener('blur', () => close())
-  addEventListener('noe-page', () => close())
+  addEventListener('ichor-page', () => close())
   addEventListener('input', e => {
     if (!e.target.matches?.('.context-find')) return
     const words = e.target.value.trim().toLowerCase()

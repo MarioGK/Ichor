@@ -1,4 +1,4 @@
-/// Settings, Source control: who Noe is at each forge, and which sign-in counts where.
+/// Settings, Source control: who Ichor is at each forge, and which sign-in counts where.
 namespace brain
 
 pub fn World.forge_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
@@ -38,7 +38,7 @@ pub fn World.draw_forges(w: World, workspace: str) -> http.SafeHtml needs { std.
         kit.button(mut h, "forges.switch", if off { "Switch on" } else { "Switch off" }, "", .Plain, .Post("/settings/source/switch/${topic_word(host)}"))
         kit.end(mut h)
         if off {
-            kit.say(mut h, "muted small", "Noe asks nothing here.")
+            kit.say(mut h, "muted small", "Ichor asks nothing here.")
             kit.end(mut h)
             continue
         }
@@ -49,14 +49,14 @@ pub fn World.draw_forges(w: World, workspace: str) -> http.SafeHtml needs { std.
             if l.picture.starts_with("https://") { kit.open(mut h, "img", [("src", l.picture.clone()), ("alt", ""), ("width", "24"), ("height", "24"), ("referrerpolicy", "no-referrer")]) }
             kit.elem(mut h, "span", [("class", "grow")], if l.from == "app" { "${l.name}, with the app" } else { l.name.clone() })
             if !l.problem.is_empty() { kit.elem(mut h, "span", [("class", "wrong small")], l.problem) }
-            kit.button(mut h, "forges.remove", "Sign out ${l.name}", "x", .Icon, .Sure { url: "/settings/source/remove/${l.id}", question: "Sign ${l.name} out of $host? Noe forgets the token." })
+            kit.button(mut h, "forges.remove", "Sign out ${l.name}", "x", .Icon, .Sure { url: "/settings/source/remove/${l.id}", question: "Sign ${l.name} out of $host? Ichor forgets the token." })
             kit.end(mut h)
             if l.from == "app" { w.hub_installations(mut h, l) }
         }
         if own.is_empty() {
             let place = w.forge_place(workspace, host, "")
             let vault = match place { .Ok(p) => !p.token.is_empty(), .Err(_) => false }
-            kit.say(mut h, "muted small", if vault { "Noe uses the token of the vault." } else { "Sign in for private repositories and publishing." })
+            kit.say(mut h, "muted small", if vault { "Ichor uses the token of the vault." } else { "Sign in for private repositories and publishing." })
         }
         if own.len() > 1 { w.forge_choices(mut h, workspace, host, own) }
         kit.end(mut h)

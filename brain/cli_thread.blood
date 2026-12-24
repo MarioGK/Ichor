@@ -1,5 +1,5 @@
-/// JSON API and CLI (`noe-brain thread ...`) for managing threads from scripts and terminals.
-/// Uses the same access checks and Bearer tokens as the rest of Noe.
+/// JSON API and CLI (`ichor-brain thread ...`) for managing threads from scripts and terminals.
+/// Uses the same access checks and Bearer tokens as the rest of Ichor.
 namespace brain
 
 @derive(std.Json)
@@ -73,7 +73,7 @@ priv fn thread_state_word(state: ThreadState) -> str {
 }
 
 priv fn author_word(a: Author) -> str {
-    match a { .Person => "user", .Model => "assistant", .Bot => "bot", .Noe => "system" }
+    match a { .Person => "user", .Model => "assistant", .Bot => "bot", .Ichor => "system" }
 }
 
 priv fn item_kind_word(k: wire.ItemKind) -> str {
@@ -221,7 +221,7 @@ pub fn World.api_threads_model(mut w: World, q: Req, id: str, raw: str) -> Resul
     .Ok(std.json.encode(w.api_threads_view(after, 10)))
 }
 
-// --- Command-line client (`noe-brain thread ...`) ---
+// --- Command-line client (`ichor-brain thread ...`) ---
 
 pub fn cli_http(origin: str, token: str, path: str, body: Option<str>) -> Result<str, str> needs { http.Client } {
     try {
@@ -279,7 +279,7 @@ priv fn wait_for_thread(origin: str, token: str, id: str) -> Result<CliThreadVie
 pub fn thread_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Client, std.sys.Stdio, std.sys.Clock, std.sys.Fs } {
     let local = origin.starts_with("http://127.0.0.1:") || origin.starts_with("http://localhost:")
     if token.is_empty() || !wire.otlp_address(origin) || (!local && !origin.starts_with("https://")) {
-        std.sys.Stdio.eprintln("Set NOE_ORIGIN (HTTPS or local) and NOE_TOKEN_FILE (or NOE_TOKEN) with a valid token.")
+        std.sys.Stdio.eprintln("Set ICHOR_ORIGIN (HTTPS or local) and ICHOR_TOKEN_FILE (or ICHOR_TOKEN) with a valid token.")
         return 2
     }
     let sub = args.get_cloned(1) ?? ""
@@ -304,7 +304,7 @@ pub fn thread_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Cl
             for i in 2..args.len() {
                 if args[i] == "--json" { as_json = true } else if id.is_empty() { id = args[i].clone() }
             }
-            if id.is_empty() { std.sys.Stdio.eprintln("Usage: noe-brain thread show <id> [--json]"); return 2 }
+            if id.is_empty() { std.sys.Stdio.eprintln("Usage: ichor-brain thread show <id> [--json]"); return 2 }
             let raw = match cli_http(origin, token, "/api/threads/$id?limit=10", .None) { .Ok(s) => s, .Err(e) => { std.sys.Stdio.eprintln(e); return 1 } }
             if as_json {
                 std.sys.Stdio.write_out("$raw\n") catch { _ => return 1 }
@@ -323,7 +323,7 @@ pub fn thread_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Cl
             for i in 2..args.len() {
                 if args[i] == "--json" { as_json = true } else { pos.push(args[i].clone()) }
             }
-            if pos.len() < 2 { std.sys.Stdio.eprintln("Usage: noe-brain thread set-model <id> <provider/model> [--json]"); return 2 }
+            if pos.len() < 2 { std.sys.Stdio.eprintln("Usage: ichor-brain thread set-model <id> <provider/model> [--json]"); return 2 }
             let body = std.json.encode(CliModelReq { model: pos[1].clone() })
             let raw = match cli_http(origin, token, "/api/threads/${pos[0]}/model", .Some(body)) { .Ok(s) => s, .Err(e) => { std.sys.Stdio.eprintln(e); return 1 } }
             if as_json {
@@ -401,7 +401,7 @@ pub fn thread_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Cl
             }
             let text = std.text.join(msg_parts, " ")
             if id.is_empty() || text.trim().is_empty() {
-                std.sys.Stdio.eprintln("Usage: noe-brain thread send <id> [--fresh] [--wait] [--json] [--output-schema <schema>] <message>")
+                std.sys.Stdio.eprintln("Usage: ichor-brain thread send <id> [--fresh] [--wait] [--json] [--output-schema <schema>] <message>")
                 return 2
             }
             let schema = match read_schema_arg(schema_raw) { .Ok(s) => s, .Err(e) => { std.sys.Stdio.eprintln(e); return 2 } }
@@ -428,7 +428,7 @@ pub fn thread_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Cl
             0
         }
         _ => {
-            std.sys.Stdio.eprintln("Usage: noe-brain thread <list|start|send|show|set-model> [options]")
+            std.sys.Stdio.eprintln("Usage: ichor-brain thread <list|start|send|show|set-model> [options]")
             2
         }
     }

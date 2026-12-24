@@ -1,5 +1,5 @@
 /// The painted portraits of leaders and members. They lie in `web/leaders`, with a list of what each one fits. A leader gets
-/// one when it joins and keeps it, and no two leaders of this Noe have the same. The owner can choose another one.
+/// one when it joins and keeps it, and no two leaders of this Ichor have the same. The owner can choose another one.
 namespace brain
 
 /// A line of `web/leaders/index.tsv`. `id` is the three digits of the file.

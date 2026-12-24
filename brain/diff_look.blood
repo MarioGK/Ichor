@@ -64,7 +64,7 @@ pub fn World.diff_choices(w: World, mut h: http.HtmlBuf, user: str, all: bool) {
     let l = w.diff_look(user)
     kit.open(mut h, "label", [("class", "diff-choice")])
     kit.elem(mut h, "span", [("class", "grow")], "Layout")
-    kit.open(mut h, "select", [("class", "quiet"), ("data-c", "diffs.layout"), ("aria-label", "Layout of changes"), ("data-on:change", "noe.diffs.layout(el.value)")])
+    kit.open(mut h, "select", [("class", "quiet"), ("data-c", "diffs.layout"), ("aria-label", "Layout of changes"), ("data-on:change", "ichor.diffs.layout(el.value)")])
     for o in [("stacked", "One below the other"), ("split", "Side by side"), ("auto", "Side by side with room")] {
         let a: Vec<(str, str)> = [("value", o.0.clone())]
         if o.0 == l.layout { a.push(("selected", "")) }
@@ -80,7 +80,7 @@ pub fn World.diff_choices(w: World, mut h: http.HtmlBuf, user: str, all: bool) {
         h.text(s.2)
         if all && !s.3.is_empty() { kit.elem(mut h, "small", [("class", "muted")], s.3) }
         kit.close(mut h, "span")
-        let a: Vec<(str, str)> = [("type", "checkbox"), ("data-c", "diffs.${s.0}"), ("data-on:change", "noe.diffs.turn('${s.0}', el.checked)")]
+        let a: Vec<(str, str)> = [("type", "checkbox"), ("data-c", "diffs.${s.0}"), ("data-on:change", "ichor.diffs.turn('${s.0}', el.checked)")]
         if w.diff_is_on(user, s.0) { a.push(("checked", "")) }
         kit.open(mut h, "input", a)
         kit.close(mut h, "label")

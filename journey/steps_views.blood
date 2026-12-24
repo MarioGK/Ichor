@@ -23,7 +23,7 @@ priv fn views_post_json(w: World, path: str, body: str) -> Answered needs { Driv
                     .with_timeout(http.ClientTimeout { total_ms: 20_000 })
                 let answer = http.Client.execute(ask)?
                 Answered { status: answer.status.to_u64(), text: answer.text()?, cookie: answer.header("set-cookie") ?? "", place: answer.header("location") ?? "" }
-            } catch { _ => fail Fault.Wrong("Noe did not answer to a JSON request to $path") }
+            } catch { _ => fail Fault.Wrong("Ichor did not answer to a JSON request to $path") }
         }
     }
 }
@@ -171,7 +171,7 @@ priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str
 
     b.step("Guest opens the link without an account and can only reach this one thread")?
     // Clear owner cookie and open the guest entry page, typing the code and name.
-    b.cookie(w.origin, "noe_session", "")?
+    b.cookie(w.origin, "ichor_session", "")?
     b.open("${w.origin}/guest")?
     b.fill("guest.code", code1)?
     b.fill("guest.name", "Alex Guest")?
@@ -189,7 +189,7 @@ priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str
     let cookies_json = b.call("Network.getCookies", "{\"urls\":[${quoted(w.origin)}]}")?
     let guest_cookie = ""
     let parsed = std.json.decode<CdpCookies>(cookies_json) catch { _ => CdpCookies {} }
-    for c in parsed.cookies { if c.name == "noe_session" { guest_cookie = c.value.clone() } }
+    for c in parsed.cookies { if c.name == "ichor_session" { guest_cookie = c.value.clone() } }
     if guest_cookie.is_empty() { fail Fault.Wrong("could not read guest session cookie") }
 
     // Direct security checks: guest may read th1 & check endpoint, NOTHING else.
@@ -360,7 +360,7 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
         area.dispatchEvent(ev);
       })()
     """)?
-    b.wait_for("pasted link became chip", "document.querySelector('#composer [name=text]').value.includes('noe:thread/$th1')")?
+    b.wait_for("pasted link became chip", "document.querySelector('#composer [name=text]').value.includes('ichor:thread/$th1')")?
     b.proves("t3.export.thread-link")
 
     // Paste an external unlinked machine thread link -> attaches a .txt transcript file.
@@ -389,7 +389,7 @@ priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive }
     """)?
     b.wait_for("mention suggestion", "document.getElementById('suggest').innerText.includes('Copy Alpha Thread')")?
     let _ = b.ask("document.querySelector('#suggest [role=option][data-value=\"$th1\"]')?.click()")?
-    b.wait_for("mention chip inserted", "document.querySelector('#composer [name=text]').value.includes('noe:thread/$th1')")?
+    b.wait_for("mention chip inserted", "document.querySelector('#composer [name=text]').value.includes('ichor:thread/$th1')")?
     let _ = b.ask("document.querySelector('#composer .chp[data-value=\"$th1\"]')?.click()")?
     b.wait_for("chip card", "!!document.querySelector('#chip-card [data-c=\"chip.open\"]')")?
     b.click_for("chip.open", .Page("/t/$th1"))?
@@ -674,15 +674,15 @@ priv fn views_mobile_and_links_steps(mut b: Browser, mut w: World) needs { Drive
     // The skill of workflows is a real one to switch per thread.
     let _ = views_status(w, by_cookie(w.cookie), .Post, "/settings/flows/skill", "", 200)?
     let tools_before = views_status(w, by_cookie(w.cookie), .Get, "/api/threads/$th_m1/tools", "", 200)?
-    if !tools_before.text.contains("noe-workflows") || !tools_before.text.contains("\"enabled\":true") {
-        fail Fault.Wrong("expected noe-workflows enabled by default: ${tools_before.text}")
+    if !tools_before.text.contains("ichor-workflows") || !tools_before.text.contains("\"enabled\":true") {
+        fail Fault.Wrong("expected ichor-workflows enabled by default: ${tools_before.text}")
     }
     let _ = views_status(w, .Nobody, .Get, "/api/threads/$th_m1/tools", "", 401)?
-    let tools_off = views_post_json_auth(w, w.cookie, "/api/threads/$th_m1/tools", "{\"skills\":{\"noe-workflows\":false}}")?
+    let tools_off = views_post_json_auth(w, w.cookie, "/api/threads/$th_m1/tools", "{\"skills\":{\"ichor-workflows\":false}}")?
     if !tools_off.text.contains("\"enabled\":false") || !tools_off.text.contains("\"override_state\":\"off\"") {
         fail Fault.Wrong("per-thread override off did not apply: ${tools_off.text}")
     }
-    let tools_reset = views_post_json_auth(w, w.cookie, "/api/threads/$th_m1/tools", "{\"skills\":{\"noe-workflows\":null}}")?
+    let tools_reset = views_post_json_auth(w, w.cookie, "/api/threads/$th_m1/tools", "{\"skills\":{\"ichor-workflows\":null}}")?
     if !tools_reset.text.contains("\"enabled\":true") || !tools_reset.text.contains("\"override_state\":\"\"") {
         fail Fault.Wrong("per-thread override reset did not restore default: ${tools_reset.text}")
     }
@@ -696,13 +696,13 @@ priv fn views_post_json_auth(w: World, cookie: str, path: str, body: str) -> Ans
             try {
                 let ask = http.ClientRequest.new(.Post, "${w.origin}$path")
                     .with_header("Origin", w.origin)?
-                    .with_header("Cookie", "noe_session=$cookie")?
+                    .with_header("Cookie", "ichor_session=$cookie")?
                     .with_header("Content-Type", "application/json")?
                     .with_text_body(body)
                     .with_timeout(http.ClientTimeout { total_ms: 20_000 })
                 let answer = http.Client.execute(ask)?
                 Answered { status: answer.status.to_u64(), text: answer.text()?, cookie: answer.header("set-cookie") ?? "", place: answer.header("location") ?? "" }
-            } catch { _ => fail Fault.Wrong("Noe did not answer to a JSON request to $path") }
+            } catch { _ => fail Fault.Wrong("Ichor did not answer to a JSON request to $path") }
         }
     }
 }
@@ -776,11 +776,11 @@ priv fn views_welcome_early_steps(mut b: Browser, mut w: World) needs { Drive } 
     b.proves("t3.threads.welcome.page")
 }
 
-pub fn extract_noe_token(html: str) -> str {
-    let parts = html.split("noe_")
+pub fn extract_ichor_token(html: str) -> str {
+    let parts = html.split("ichor_")
     if parts.len() < 2 { return "" }
     let rest = parts[1].clone()
-    let out = "noe_"
+    let out = "ichor_"
     for i in 0..rest.len() {
         let ch = rest.byte(i)
         if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
@@ -797,11 +797,11 @@ priv fn run_shell_ok(script: str) needs { Drive } fails { Fault } {
     if !(out.status is .Code { code: 0 }) { fail Fault.Wrong("shell helper exited non-zero: ${out.stderr}") }
 }
 
-pub fn run_noe_cli(w: World, token_file: str, args: Vec<str>) -> (i64, str, str) needs { Drive } fails { Fault } {
-    let cmd = std.sys.command("out/journey/bin/noe-brain")
+pub fn run_ichor_cli(w: World, token_file: str, args: Vec<str>) -> (i64, str, str) needs { Drive } fails { Fault } {
+    let cmd = std.sys.command("out/journey/bin/ichor-brain")
     cmd.args = args.clone()
-    cmd.env = .Some(["NOE_ORIGIN=${w.origin}", "NOE_TOKEN_FILE=$token_file"])
-    let out = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("could not run out/journey/bin/noe-brain") }
+    cmd.env = .Some(["ICHOR_ORIGIN=${w.origin}", "ICHOR_TOKEN_FILE=$token_file"])
+    let out = std.sys.Process.run_status(cmd) catch { _ => fail Fault.Wrong("could not run out/journey/bin/ichor-brain") }
     let code: i64 = match out.status { .Code { code: c } => c.to_i64(), .Signal { number } => 128 + number.to_i64(), _ => 1 }
     (code, out.stdout, out.stderr)
 }
@@ -955,41 +955,41 @@ priv fn views_cli_steps(mut b: Browser, w: World, model: str) needs { Drive } fa
     let _ = views_status(w, .Nobody, .Get, "/api/threads", "", 401)?
     // Mint a real Bearer token via /settings/devices/token.
     let tok_res = views_status(w, by_cookie(w.cookie), .Post, "/settings/devices/token", "label=CLI+runner&days=7&preset=usual", 200)?
-    let cli_token = extract_noe_token(tok_res.text)
-    if !cli_token.starts_with("noe_") { fail Fault.Wrong("could not mint CLI token: ${brain.short(tok_res.text, 200)}") }
+    let cli_token = extract_ichor_token(tok_res.text)
+    if !cli_token.starts_with("ichor_") { fail Fault.Wrong("could not mint CLI token: ${brain.short(tok_res.text, 200)}") }
     let token_file = "${w.folder}/cli.token"
     std.sys.Fs.write(token_file, std.bytes.of_str(cli_token)) catch { _ => fail Fault.Wrong("could not write cli.token") }
 
-    // 1. noe-brain thread start (--project, --title, --worktree, --branch, --json)
-    let (sc, sout, serr) = run_noe_cli(w, token_file, ["thread", "start", "--project", "alpha-app", "--title", "CLI Script Thread", "--worktree", "--branch", "main", "--json"])?
+    // 1. ichor-brain thread start (--project, --title, --worktree, --branch, --json)
+    let (sc, sout, serr) = run_ichor_cli(w, token_file, ["thread", "start", "--project", "alpha-app", "--title", "CLI Script Thread", "--worktree", "--branch", "main", "--json"])?
     if sc != 0 { fail Fault.Wrong("cli thread start failed ($sc): $serr") }
     let cli_tid = extract_json_field(sout, "id")
     if !cli_tid.starts_with("th_") || !sout.contains("CLI Script Thread") || !sout.contains("alpha-app") {
         fail Fault.Wrong("cli thread start output unexpected: $sout")
     }
-    // 2. noe-brain thread list --json
-    let (lc, lout, lerr) = run_noe_cli(w, token_file, ["thread", "list", "--json"])?
+    // 2. ichor-brain thread list --json
+    let (lc, lout, lerr) = run_ichor_cli(w, token_file, ["thread", "list", "--json"])?
     if lc != 0 || !lout.contains(cli_tid) || !lout.contains("CLI Script Thread") {
         fail Fault.Wrong("cli thread list failed ($lc): $lout $lerr")
     }
-    // 3. noe-brain thread set-model
+    // 3. ichor-brain thread set-model
     let chosen_model = if !model.is_empty() { model.clone() } else { "codex/gpt-6-luna" }
-    let (mc, mout, merr) = run_noe_cli(w, token_file, ["thread", "set-model", cli_tid.clone(), chosen_model.clone(), "--json"])?
+    let (mc, mout, merr) = run_ichor_cli(w, token_file, ["thread", "set-model", cli_tid.clone(), chosen_model.clone(), "--json"])?
     if mc != 0 { fail Fault.Wrong("cli thread set-model failed ($mc): $merr") }
     if !mout.contains(chosen_model.split("/").get_cloned(1) ?? "") { fail Fault.Wrong("cli set-model did not update model: $mout") }
 
-    // 4. noe-brain thread send (--fresh, --wait, --json, --output-schema) + show (last 10 messages)
+    // 4. ichor-brain thread send (--fresh, --wait, --json, --output-schema) + show (last 10 messages)
     if !model.is_empty() {
         let schema = "{\"type\":\"object\",\"properties\":{\"ok\":{\"type\":\"boolean\"}},\"required\":[\"ok\"]}"
-        let (ec, eout, eerr) = run_noe_cli(w, token_file, ["thread", "send", cli_tid.clone(), "--fresh", "--wait", "--json", "--output-schema", schema, "Reply with the exact JSON {\"ok\":true}"])?
+        let (ec, eout, eerr) = run_ichor_cli(w, token_file, ["thread", "send", cli_tid.clone(), "--fresh", "--wait", "--json", "--output-schema", schema, "Reply with the exact JSON {\"ok\":true}"])?
         if ec != 0 || !eout.contains("\\\"ok\\\"") || !eout.contains("true") {
             fail Fault.Wrong("cli thread send --wait --output-schema failed ($ec): $eout $eerr")
         }
     } else {
-        let (ec, eout, eerr) = run_noe_cli(w, token_file, ["thread", "send", cli_tid.clone(), "--fresh", "--json", "Hello from CLI"])?
+        let (ec, eout, eerr) = run_ichor_cli(w, token_file, ["thread", "send", cli_tid.clone(), "--fresh", "--json", "Hello from CLI"])?
         if ec != 0 || !eout.contains("Hello from CLI") { fail Fault.Wrong("cli thread send failed ($ec): $eout $eerr") }
     }
-    let (shc, shout, sherr) = run_noe_cli(w, token_file, ["thread", "show", cli_tid.clone(), "--json"])?
+    let (shc, shout, sherr) = run_ichor_cli(w, token_file, ["thread", "show", cli_tid.clone(), "--json"])?
     if shc != 0 || !shout.contains(cli_tid) || !shout.contains("\"messages\"") {
         fail Fault.Wrong("cli thread show failed ($shc): $shout $sherr")
     }

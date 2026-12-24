@@ -3,7 +3,7 @@
 /// project: `lucide:rocket:teal`, `emoji:🚀`, `letters:RI:blue`, `file:assets/logo.svg`, or `own` for an uploaded one.
 namespace brain
 
-/// The names of the 18 colors. `web/projects.css` makes each one of the colors of Noe.
+/// The names of the 18 colors. `web/projects.css` makes each one of the colors of Ichor.
 pub const ICON_COLORS: str = "gray|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose"
 priv const ICONS_SHOWN: u64 = 96
 priv const EMOJIS: str = "🚀 🌊 🌱 🔥 ⭐ 🧪 🛠️ 📦 📚 🎨 🎮 🎵 📷 🧭 🗺️ 🏠 🏭 🏦 🛒 💬 🔒 🧠 🤖 🐍 🦀 🐘 🐳 🦊 🐝 🦉 🍋 ☕ ⚡ ☁️ ❤️ ✅"
@@ -128,7 +128,7 @@ pub fn World.icon_card(w: World, mut h: http.HtmlBuf, p: Project) {
     let base = "/p/${p.id}/icon"
     kit.dialog(mut h, "icon", "Icon of ${p.name}")
     let was = w.icon_choice(p.id)
-    kit.open(mut h, "form", [("class", "form icon-form"), ("id", "icon-form"), ("data-on:submit__prevent", "0"), ("data-on:noe-upload", "@post('$base/upload', {contentType: 'form'})")])
+    kit.open(mut h, "form", [("class", "form icon-form"), ("id", "icon-form"), ("data-on:submit__prevent", "0"), ("data-on:ichor-upload", "@post('$base/upload', {contentType: 'form'})")])
     kit.open(mut h, "div", [("class", "icon-colors"), ("role", "radiogroup"), ("aria-label", "Color")])
     for c in ICON_COLORS.split("|") {
         kit.open(mut h, "label", [("class", "pc-$c"), ("title", c.clone())])
@@ -160,7 +160,7 @@ pub fn World.icon_card(w: World, mut h: http.HtmlBuf, p: Project) {
     h.raw("<input hidden type=\"file\" id=\"icon-file\" accept=\".avif,.gif,.ico,.jpg,.jpeg,.png,.svg,.webp\">")
     hidden(mut h, "picture", "")
     hidden(mut h, "name", "")
-    kit.button(mut h, "icon.upload", "Upload an image", "image", .Plain, .Here("noe.pickIcon()"))
+    kit.button(mut h, "icon.upload", "Upload an image", "image", .Plain, .Here("ichor.pickIcon()"))
     kit.elem(mut h, "small", [("class", "muted")], "Up to 256 kB")
     kit.end(mut h)
     kit.close(mut h, "form")

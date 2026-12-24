@@ -3,7 +3,7 @@
 namespace agent
 
 // The programs of the providers open ports for themselves.
-priv const OWN_PROGRAMS: [str; 6] = ["claude", "codex", "agy", "opencode", "noe-agent", "language_server"]
+priv const OWN_PROGRAMS: [str; 6] = ["claude", "codex", "agy", "opencode", "ichor-agent", "language_server"]
 
 /// The programs that listen on a port and that a thread started: they have the name of the thread in their environment,
 /// or they run in its folder.
@@ -34,7 +34,7 @@ priv fn linux_thread_ports(thread: str, folder: str) -> Vec<ThreadPort> needs { 
         }
     }
     if ports.is_empty() { return out }
-    let mark = "\0NOE_THREAD=$thread\0"
+    let mark = "\0ICHOR_THREAD=$thread\0"
     for e in std.sys.Fs.list("/proc") ?? [] {
         if e.name.is_empty() || !is_digit(e.name.byte(0)) { continue }
         let home = "/proc/${e.name}"
@@ -49,7 +49,7 @@ priv fn linux_thread_ports(thread: str, folder: str) -> Vec<ThreadPort> needs { 
             let .Some(port) = ports.get_cloned(to) else { continue }
             if port == 0 || out.any({ a => a.app.port == port }) { continue }
             let terminal = ""
-            let mark = "\0NOE_TERMINAL="
+            let mark = "\0ICHOR_TERMINAL="
             let from = around.find(mark) ?? around.len()
             if from < around.len() { terminal = around[from + mark.len()..around.find_from("\0", from + mark.len()) ?? around.len()].clone() }
             out.push(ThreadPort { app: wire.PortApp { port, name: app_name(name, read_proc("$home/cmdline")), terminal }, pid: std.num.parse_u64(e.name) ?? 0 })

@@ -10,7 +10,7 @@ export BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-$limit}"
 if [[ -z ${BLOOD_CC:-} && -e /etc/NIXOS ]]; then BLOOD_CC=$(scripts/nix-cc.sh); export BLOOD_CC; fi
 # A real TerraScale server on this machine is faster than the one in the cloud, and the hundreds of databases of the tests
 # are no load for production. `terrascale-local` is built with `make local-image` in the repository of TerraScale.
-if [[ -z ${NOE_TERRASCALE_URL:-} && -z ${NOE_TERRASCALE_KEY_FILE:-} ]]; then
+if [[ -z ${ICHOR_TERRASCALE_URL:-} && -z ${ICHOR_TERRASCALE_KEY_FILE:-} ]]; then
     local_key=ts_key_noe_tests
     answers() { curl -fsS -m 2 -o /dev/null http://127.0.0.1:18090/ready 2>/dev/null; }
     if ! answers && docker image inspect terrascale-local >/dev/null 2>&1; then
@@ -21,14 +21,14 @@ if [[ -z ${NOE_TERRASCALE_URL:-} && -z ${NOE_TERRASCALE_KEY_FILE:-} ]]; then
     if answers; then
         mkdir -p out/journey
         printf 'Authorization: Bearer %s\n' "$local_key" > out/journey/terrascale.header
-        export NOE_TERRASCALE_URL=http://127.0.0.1:18090 NOE_TERRASCALE_KEY_FILE="$PWD/out/journey/terrascale.header"
+        export ICHOR_TERRASCALE_URL=http://127.0.0.1:18090 ICHOR_TERRASCALE_KEY_FILE="$PWD/out/journey/terrascale.header"
     fi
 fi
 # Some machines reach Claude Code through a gateway with a key of their own.
 keys="$HOME/.config/homelab/agents.env"
-if [[ -z ${NOE_SKIP_MODELS:-} && -z ${ANTHROPIC_AUTH_TOKEN:-} && -r $keys ]]; then
+if [[ -z ${ICHOR_SKIP_MODELS:-} && -z ${ANTHROPIC_AUTH_TOKEN:-} && -r $keys ]]; then
     ANTHROPIC_AUTH_TOKEN=$(sed -En 's/^(export[[:space:]]+)?CLIPROXYAPI_API_KEY=//p' "$keys")
-    ANTHROPIC_BASE_URL=${NOE_CLAUDE_GATEWAY:-https://alpha.tail057f.ts.net:8317}
+    ANTHROPIC_BASE_URL=${ICHOR_CLAUDE_GATEWAY:-https://alpha.tail057f.ts.net:8317}
     export ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL
 fi
 # The usual names can be wrappers that need the real home folder. The agents of the journey have their own.
@@ -50,7 +50,7 @@ case "$(uname -sm)" in
     'Linux aarch64') proxy=linux_aarch64 sum=1fb18f0228e9b2f151e21e3e1b07277a6f1577a819d084fb258e816575fbe4b8 ;;
     *) proxy='' ;;
 esac
-cache="${XDG_CACHE_HOME:-$HOME/.cache}/noe/cli-proxy-api-8.1.37"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/ichor/cli-proxy-api-8.1.37"
 if [[ -n $proxy && ! -x $cache/cli-proxy-api ]]; then
     mkdir -p "$cache"
     part=$(mktemp "$cache/part.XXXXXX")
@@ -60,7 +60,7 @@ if [[ -n $proxy && ! -x $cache/cli-proxy-api ]]; then
 fi
 if [[ -x $cache/cli-proxy-api ]]; then ln -sfn "$cache/cli-proxy-api" "$tools/cli-proxy-api"; else rm -f "$tools/cli-proxy-api"; fi
 # Antigravity renews its sign-in only when it runs, and the copy for the agents cannot renew it.
-if [[ -z ${NOE_SKIP_MODELS:-} && -z ${NOE_JOURNEY_GATEWAY_ONLY:-} && " $* " != *" signins "* ]]; then timeout 60 agy models >/dev/null 2>&1 || true; fi
-NOE_JOURNEY=$(IFS=,; echo "$*")
-export NOE_JOURNEY
+if [[ -z ${ICHOR_SKIP_MODELS:-} && -z ${ICHOR_JOURNEY_GATEWAY_ONLY:-} && " $* " != *" signins "* ]]; then timeout 60 agy models >/dev/null 2>&1 || true; fi
+ICHOR_JOURNEY=$(IFS=,; echo "$*")
+export ICHOR_JOURNEY
 exec blood test journey --show-output

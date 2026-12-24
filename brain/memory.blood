@@ -119,7 +119,7 @@ pub fn World.put_away(w: World, t: Thread) -> Vec<Away> {
 /// Begins a new strand after the item `after`. What came later stays, and the model goes back to the same place.
 pub fn World.branch_off(mut w: World, thread: str, after: u64, aside: str) needs { Change } {
     let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    // Turns from before Noe kept this for each of them.
+    // Turns from before Ichor kept this for each of them.
     if w.last_turn(thread) is .Some(old) {
         if old.session.is_empty() && old.provider == t.provider && !t.session.is_empty() {
             let _ = w.turns.edit(old.id, { mut x => x.session = t.session.clone() })
@@ -168,7 +168,7 @@ pub fn first_turn(turn: str) -> str {
     name
 }
 
-/// Something that belongs to the conversation, and not a note of Noe about it.
+/// Something that belongs to the conversation, and not a note of Ichor about it.
 priv fn is_said(i: Item) -> bool { i.kind != .Notice && i.kind != .Failure && !i.aside }
 
 /// Where the provider knows exactly the conversation up to the item `n`. Empty when there is no such place, for example
@@ -234,10 +234,10 @@ pub fn World.can_fork(w: World, host: str) -> bool {
 /// `instructions` is the size of what the provider gets beside the conversation.
 pub fn World.recall_for(w: World, t: Thread, turn: Turn, host: str, message: Item, instructions: u64) -> Recall {
     let out = Recall {}
-    if message.author == .Noe && message.from.starts_with("ro_") {
+    if message.author == .Ichor && message.from.starts_with("ro_") {
         if w.routines.find(message.from) is .Some(r) { if r.options.fresh { return out } }
     }
-    let note = if t.aside.is_empty() { "" } else { "<note_from_noe>\n${t.aside}\n</note_from_noe>\n\n" }
+    let note = if t.aside.is_empty() { "" } else { "<note_from_ichor>\n${t.aside}\n</note_from_ichor>\n\n" }
     if !t.session.is_empty() {
         out.session = t.session.clone()
         out.before = "${w.not_heard(t, message.n)}$note"
@@ -386,7 +386,7 @@ priv fn World.past_of(w: World, t: Thread, after: u64, n: u64) -> Past {
             continue
         }
         // The summary stands for everything but the last messages.
-        if i.tool == "summary" && i.author == .Noe {
+        if i.tool == "summary" && i.author == .Ichor {
             p.summary = i.output.clone()
             p.old = []
             let said = p.recent.filter { e => e.is_talk() }

@@ -1,4 +1,4 @@
-/// How servers reach Noe over several addresses, the map of the servers, the account of a person, and the tools with which
+/// How servers reach Ichor over several addresses, the map of the servers, the account of a person, and the tools with which
 /// models look after servers.
 namespace journey
 
@@ -20,9 +20,9 @@ pub fn ways_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
 }
 
 priv fn ways_check(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Noe tries its own addresses and says what does not work")?
+    b.step("Ichor tries its own addresses and says what does not work")?
     open_settings(mut b, "servers", "/settings/servers")?
-    b.click_for("ways.check", .Text("only on the machine of Noe"))?
+    b.click_for("ways.check", .Text("only on the machine of Ichor"))?
     b.wait_for("its address, webhooks and notifications", "(t => t.includes(${quoted(w.origin)}) && t.includes('Webhooks') && t.includes('Notifications'))(document.querySelector('#ways').innerText)")?
     b.look("ways-check")?
     b.proves("t3.relay.relay-status")
@@ -38,7 +38,7 @@ priv fn ways_check(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 }
 
 priv fn ways_map(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("The map shows Noe and its servers, and works with the keyboard")?
+    b.step("The map shows Ichor and its servers, and works with the keyboard")?
     b.open("${w.origin}/settings/servers")?
     b.click_for("fleet.view.map", .Page("view=map"))?
     b.wait_for("a node and a line for each", "document.querySelectorAll('#fleet-map a.map-node').length === 2 && document.querySelectorAll('#fleet-map .map-wire.good').length === 2")?
@@ -112,7 +112,7 @@ priv fn ways_account(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 }
 
 priv fn ways_routes(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("A server knows two addresses of Noe and uses the first one that answers")?
+    b.step("A server knows two addresses of Ichor and uses the first one that answers")?
     let mirror = servers_mirror(mut w)?
     let near = w.open_near()?
     let caddy = caddy_here()
@@ -123,20 +123,20 @@ priv fn ways_routes(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.click_for("host.save", .Text("Copy this token now"))?
     let line = b.read("[...document.querySelectorAll('#new-token .command code')][0].textContent")?
     b.click_for("add-host.close", .Any)?
-    let _ = move_shell(w, w.folder, "export NOE_AGENT_HOME='${w.folder}/quay' NOE_SERVICE=none NOE_RELEASES='$mirror'; $line --version $OLD_VERSION 2>&1")?
-    w.start_installed("${w.folder}/quay", ["NOE_RELEASES=$mirror", "NOE_CADDY=$caddy", "NOE_AGENT_PORT=$port"])?
+    let _ = move_shell(w, w.folder, "export ICHOR_AGENT_HOME='${w.folder}/quay' ICHOR_SERVICE=none ICHOR_RELEASES='$mirror'; $line --version $OLD_VERSION 2>&1")?
+    w.start_installed("${w.folder}/quay", ["ICHOR_RELEASES=$mirror", "ICHOR_CADDY=$caddy", "ICHOR_AGENT_PORT=$port"])?
     b.patience_ms = 90_000
     open_server(mut b, w, "Quay")?
     b.wait_for("one address, in use", "document.querySelectorAll('#routes .route').length === 1 && document.querySelector('#routes').innerText.includes('In use')")?
 
-    b.step("Noe tells its other address, and the server finds it by itself")?
+    b.step("Ichor tells its other address, and the server finds it by itself")?
     b.open("${w.origin}/settings/devices")?
     b.click_for("address.more", .Text("Links use the usual address"))?
     b.fill("address.url", near)?
     b.click_for("address.add", .Sends("/address/add"))?
     open_server(mut b, w, "Quay")?
     b.click_for("route.find", .Text(near.clone()))?
-    b.wait_for("both answer as this Noe", "[...document.querySelectorAll('#routes .route')].filter(r => r.innerText.includes('Found by itself')).length === 2")?
+    b.wait_for("both answer as this Ichor", "[...document.querySelectorAll('#routes .route')].filter(r => r.innerText.includes('Found by itself')).length === 2")?
     b.proves("t3.environments.route-discovery")
     b.fill("route.url", "https://example.com")?
     b.click_for("route.add", .Text("tries this address"))?
@@ -170,7 +170,7 @@ priv fn ways_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.patience_ms = 120_000
     b.open(w.origin)?
     fleet_model(mut b, model)?
-    b.fill("composer.text", "This is a test of your noe tools. Do exactly these three calls, in this order, and nothing else: fleet_status. Then read_server with server \"Quay\". Then set_server with server \"Quay\", name \"Old quay\" threads \"less\", background \"battery\", checks \"off\", checkout \"local\", from_origin \"off\" and writing \"conventional\". Apply these workspace defaults too. Afterwards write the word lantern.")?
+    b.fill("composer.text", "This is a test of your ichor tools. Do exactly these three calls, in this order, and nothing else: fleet_status. Then read_server with server \"Quay\". Then set_server with server \"Quay\", name \"Old quay\" threads \"less\", background \"battery\", checks \"off\", checkout \"local\", from_origin \"off\" and writing \"conventional\". Apply these workspace defaults too. Afterwards write the word lantern.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let thread = b.where()?
     move_word(mut b, "lantern")?

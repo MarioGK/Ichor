@@ -1,5 +1,5 @@
 /// What the first page shows below the message: a card for each project with its state, and the missions that go on. A new
-/// Noe has none of it, and then the page is as empty as before.
+/// Ichor has none of it, and then the page is as empty as before.
 namespace brain
 
 /// How the work of a project stands.

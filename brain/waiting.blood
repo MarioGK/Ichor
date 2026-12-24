@@ -185,7 +185,7 @@ pub fn World.started_behind(w: World, thread: str) -> Reply needs { std.sys.Rand
 pub fn changing_bar(mut h: http.HtmlBuf) {
     kit.open(mut h, "div", [("id", "changing")])
     kit.elem(mut h, "span", [("class", "grow")], "Changes a waiting message. It keeps its place.")
-    kit.button(mut h, "changing.cancel", "Cancel", "", .Ghost, .Here("noe.leaveWaiting()"))
+    kit.button(mut h, "changing.cancel", "Cancel", "", .Ghost, .Here("ichor.leaveWaiting()"))
     kit.end(mut h)
 }
 
@@ -309,8 +309,8 @@ pub fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         kit.button(mut h, "queue.menu", "More for this message", "more", .Icon, .Show("queue-menu-${q.id}"))
         kit.button(mut h, "queue.drop", "Remove", "x", .Icon, .Sure { url: "/t/${t.id}/unqueue/${q.id}", question: "Remove this message? Its text is gone then." })
         kit.menu(mut h, "queue-menu-${q.id}")
-        if q.author == .Person { kit.button(mut h, "queue.stash", "Put aside", "layers", .Item, .Here("noe.stashWaiting('$url')")) }
-        if q.author == .Person { kit.button(mut h, "queue.edit", "Edit", "edit", .Item, .Here("noe.changeWaiting('$url')")) }
+        if q.author == .Person { kit.button(mut h, "queue.stash", "Put aside", "layers", .Item, .Here("ichor.stashWaiting('$url')")) }
+        if q.author == .Person { kit.button(mut h, "queue.edit", "Edit", "edit", .Item, .Here("ichor.changeWaiting('$url')")) }
         if i > 0 { kit.button(mut h, "queue.up", "Move up", "", .Item, .Post("$url/up")) }
         if i + 1 < t.queue.len() { kit.button(mut h, "queue.down", "Move down", "", .Item, .Post("$url/down")) }
         if !t.turn.is_empty() { kit.button(mut h, "queue.interrupt", "Stop the model and send", "stop", .Item, .Post("$url/interrupt")) }

@@ -96,7 +96,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
     }
     h.raw("<span id=\"composer-extra\"></span><span class=\"grow\"></span>")
     if !q.is_guest { w.composer_more(mut h, thread, project, room) }
-    else { kit.button(mut h, "composer.expand", "Large composer", "frame", .Icon, .Here("noe.expand()")) }
+    else { kit.button(mut h, "composer.expand", "Large composer", "frame", .Icon, .Here("ichor.expand()")) }
     if !thread.is_empty() && !room { stop_buttons(mut h, thread) }
     send_button(mut h)
     kit.end(mut h)
@@ -290,18 +290,18 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         kit.button(mut h, "thread.continue", "Continue on another server…", "server", .Item, .Post("/t/${t.id}/move/open"))
         kit.button(mut h, "thread.move-project", "Move to project…", "folder", .Item, .Post("/t/${t.id}/place/project"))
     }
-    kit.button(mut h, "thread.drawer", "Terminal below the chat", "terminal", .Item, .Here("el.closest('[popover]').hidePopover(); noe.drawer()"))
+    kit.button(mut h, "thread.drawer", "Terminal below the chat", "terminal", .Item, .Here("el.closest('[popover]').hidePopover(); ichor.drawer()"))
     if !room { kit.button(mut h, "thread.related", "Related threads", "fork", .Item, .Show("lineage")) }
     if !room && !helper {
         kit.button(mut h, "thread.guest", "Share with guest", "users", .Item, .Show("guest-share"))
         kit.button(mut h, "thread.share", "Share frozen copy", "out", .Item, .Show("share-frozen"))
     }
-    kit.button(mut h, "thread.copy-link", "Copy link", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.copyText(location.origin + '/t/${t.id}')"))
+    kit.button(mut h, "thread.copy-link", "Copy link", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); ichor.copyText(location.origin + '/t/${t.id}')"))
     kit.button(mut h, "thread.transcript", "Download transcript", "files", .Item, .Here("el.closest('[popover]')?.hidePopover(); location.assign('/t/${t.id}/transcript')"))
     if !room && t.project.is_empty() && t.bot.is_empty() && t.folder.is_empty() && !t.host.is_empty() { kit.button(mut h, "thread.to-project", "Turn into project", "folder", .Item, .Post("/t/${t.id}/project")) }
     kit.button(mut h, "thread.usage", "Usage", "gear", .Item, .Show("thread-usage"))
-    kit.button(mut h, "editor.open", "Open in local editor", "code", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.openEditor(${kit.js(t.host)},${kit.js(t.branch)})"))
-    kit.button(mut h, "thread.share-device", "Share with device", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.share({title:${kit.js(t.title)},url:location.origin+'/t/${t.id}'})"))
+    kit.button(mut h, "editor.open", "Open in local editor", "code", .Item, .Here("el.closest('[popover]')?.hidePopover(); ichorPhone.openEditor(${kit.js(t.host)},${kit.js(t.branch)})"))
+    kit.button(mut h, "thread.share-device", "Share with device", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); ichorPhone.share({title:${kit.js(t.title)},url:location.origin+'/t/${t.id}'})"))
     kit.button(mut h, "thread.never", if t.stand.never { "May settle by itself again" } else { "Never settle by itself" }, "clock", .Item, .Post("/t/${t.id}/stand/never"))
     kit.button(mut h, "thread.settle", if t.settled { "Open again" } else { "Settle" }, "check", .Item, .Post("/t/${t.id}/settle"))
     kit.end(mut h)
@@ -324,7 +324,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
 @derive(kit.Form)
 pub struct Rename { @kit.Form(required: true) pub title: str }
 
-/// The turns of a thread in order, with the items that a person or Noe added outside of a turn.
+/// The turns of a thread in order, with the items that a person or Ichor added outside of a turn.
 pub fn World.turn_ids(w: World, thread: str) -> Vec<str> {
     let out: Vec<str> = []
     for t in w.turns_of(thread) { out.push(t.turn.clone()) }
@@ -400,8 +400,8 @@ pub fn World.draw_item(w: World, mut h: http.HtmlBuf, i: Item) needs { std.sys.C
 
 /// `mark` says what is wrong with an answer, such as "Stopped".
 pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) needs { std.sys.Clock } {
-    if i.kind == .Notice && i.author == .Noe && i.tool == "quest-card" { w.quest_card(mut h, i); return }
-    if i.kind == .Notice && i.author == .Noe && i.tool == "bot-line" { draw_bot_line(mut h, i); return }
+    if i.kind == .Notice && i.author == .Ichor && i.tool == "quest-card" { w.quest_card(mut h, i); return }
+    if i.kind == .Notice && i.author == .Ichor && i.tool == "bot-line" { draw_bot_line(mut h, i); return }
     if i.author == .Bot && i.way == "bot-answer" && w.threads.find(i.thread) is .Some(chat) && w.bots.find(chat.bot) is .Some(b) && b.main == chat.id { return }
     if !i.shows.is_empty() {
         w.draw_guest(mut h, i.from, i.shows)
@@ -431,7 +431,7 @@ pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) n
         kit.close(mut h, "article")
         return
     }
-    if i.kind == .Notice && i.author == .Noe && !i.from.starts_with("br_") && i.text.len() < 200 && !i.text.contains("\n") {
+    if i.kind == .Notice && i.author == .Ichor && !i.from.starts_with("br_") && i.text.len() < 200 && !i.text.contains("\n") {
         // What happened to the thread between two messages, with a link to where it leads.
         kit.open(mut h, "article", [("class", "note"), ("id", dom_id(i.id))])
         kit.open(mut h, "div", [("class", "thread-mark"), ("role", "separator")])
@@ -441,7 +441,7 @@ pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) n
         return
     }
     let long = i.author == .Person && i.kind == .Text && is_long(i.text)
-    let class = match i.author { .Person => if i.aside { "mine aside" } else if long { "mine long" } else { "mine" }, .Bot => "mine bot", .Noe => "note", .Model => "it" }
+    let class = match i.author { .Person => if i.aside { "mine aside" } else if long { "mine long" } else { "mine" }, .Bot => "mine bot", .Ichor => "note", .Model => "it" }
     let attrs: Vec<(str, str)> = [("class", if !is_step(i) { class } else if i.done && !i.failed { "it step-row fine" } else { "it step-row" }), ("id", dom_id(i.id)), ("data-menu", "/menu/msg/${i.thread}/${i.id}"), ("data-preserve-attr", "data-whole")]
     if i.author == .Person && w.is_room(i.thread) {
         kit.elem(mut h, "div", [("class", "room-day"), ("hidden", "")], "")
@@ -479,7 +479,7 @@ pub fn World.draw_item_with(w: World, mut h: http.HtmlBuf, i: Item, mark: str) n
     if i.kind == .Tool { linked_button(mut h, i.thread, i.output) }
     if long {
         kit.div(mut h, "message-full")
-        kit.button(mut h, "message.full", "Show full message", "", .Ghost, .Here("noe.thread.full(el)"))
+        kit.button(mut h, "message.full", "Show full message", "", .Ghost, .Here("ichor.thread.full(el)"))
         kit.end(mut h)
     }
     w.message_foot(mut h, i, mark)
@@ -498,7 +498,7 @@ pub fn World.name_from(w: World, id: str) -> str {
     if w.threads.find(id) is .Some(t) { return t.title.clone() }
     if w.routines.find(id) is .Some(r) { return r.name.clone() }
     if w.users.find(id) is .Some(u) { return if u.name.is_empty() { u.email.clone() } else { u.name.clone() } }
-    "Noe"
+    "Ichor"
 }
 
 pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {

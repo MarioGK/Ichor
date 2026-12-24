@@ -4,39 +4,39 @@
 set -u
 source /app/release.sh || exit 1
 say() { echo "$(date '+%F %T') $*"; }
-home=/run/noe
-mkdir -p "$home" /dev/shm/noe /data
+home=/run/ichor
+mkdir -p "$home" /dev/shm/ichor /data
 # The secrets come from a folder of the host. The brain gets its own copies in memory.
-cp /secrets/* /dev/shm/noe/
-chmod 500 /dev/shm/noe && chmod 400 /dev/shm/noe/* && chown -R noe:noe /dev/shm/noe
-chown noe:noe /data
-export HOME=/data NOE_DATA=/data NOE_PORT=8081 NOE_TERRASCALE_URL=http://127.0.0.1:8790 NOE_GITHUB_URL=http://127.0.0.1:8793 \
-    NOE_TERRASCALE_KEY_FILE=/dev/shm/noe/terrascale NOE_OAUTH_FILE=/dev/shm/noe/oauth \
-    NOE_AGE_KEY_FILE=/dev/shm/noe/age NOE_SERVERS_FILE=/dev/shm/noe/servers \
-    NOE_ACCOUNTS_KEY_FILE=/dev/shm/noe/accounts NOE_PUSH_URL=http://127.0.0.1:8792 NOE_AGENT37_URL=http://127.0.0.1:8794 \
-    NOE_SPEECH_FILE=/dev/shm/noe/speech
+cp /secrets/* /dev/shm/ichor/
+chmod 500 /dev/shm/ichor && chmod 400 /dev/shm/ichor/* && chown -R ichor:ichor /dev/shm/ichor
+chown ichor:ichor /data
+export HOME=/data ICHOR_DATA=/data ICHOR_PORT=8081 ICHOR_TERRASCALE_URL=http://127.0.0.1:8790 ICHOR_GITHUB_URL=http://127.0.0.1:8793 \
+    ICHOR_TERRASCALE_KEY_FILE=/dev/shm/ichor/terrascale ICHOR_OAUTH_FILE=/dev/shm/ichor/oauth \
+    ICHOR_AGE_KEY_FILE=/dev/shm/ichor/age ICHOR_SERVERS_FILE=/dev/shm/ichor/servers \
+    ICHOR_ACCOUNTS_KEY_FILE=/dev/shm/ichor/accounts ICHOR_PUSH_URL=http://127.0.0.1:8792 ICHOR_AGENT37_URL=http://127.0.0.1:8794 \
+    ICHOR_SPEECH_FILE=/dev/shm/ichor/speech
 # Only Caddy knows this word, so nobody else can ask the brain for the keys of the accounts. Port 9 refuses.
-NOE_DOOR=$(head -c 32 /dev/urandom | sha256sum | cut -d' ' -f1)
-export NOE_DOOR NOE_ACCOUNTS=${NOE_ACCOUNTS:-}
-export NOE_ACCOUNTS_AT=${NOE_ACCOUNTS:-127.0.0.1:9}
+ICHOR_DOOR=$(head -c 32 /dev/urandom | sha256sum | cut -d' ' -f1)
+export ICHOR_DOOR ICHOR_ACCOUNTS=${ICHOR_ACCOUNTS:-}
+export ICHOR_ACCOUNTS_AT=${ICHOR_ACCOUNTS:-127.0.0.1:9}
 
 # `https://*.apps.example.com` gives every port of a thread a host name. Caddy needs only the name.
-NOE_PORTS=${NOE_PORTS:-}
-NOE_PORTS_HOST=${NOE_PORTS#*://}
-NOE_PORTS_HOST=${NOE_PORTS_HOST%%[:/]*}
-export NOE_PORTS NOE_PORTS_PORT=8083 NOE_PORTS_HOST=${NOE_PORTS_HOST:-ports.invalid}
+ICHOR_PORTS=${ICHOR_PORTS:-}
+ICHOR_PORTS_HOST=${ICHOR_PORTS#*://}
+ICHOR_PORTS_HOST=${ICHOR_PORTS_HOST%%[:/]*}
+export ICHOR_PORTS ICHOR_PORTS_PORT=8083 ICHOR_PORTS_HOST=${ICHOR_PORTS_HOST:-ports.invalid}
 
 pid=''
 start() {
-    if [ ! -x "$home/$1/noe-brain" ]; then
-        mkdir -p "$home/$1" && cp -R "/releases/$1/noe-brain" "/releases/$1/web" "$home/$1/" || return 1
+    if [ ! -x "$home/$1/ichor-brain" ]; then
+        mkdir -p "$home/$1" && cp -R "/releases/$1/ichor-brain" "/releases/$1/web" "$home/$1/" || return 1
         chmod -R a+rX "$home/$1"
     fi
-    NOE_VERSION=$1 NOE_WEB=$home/$1/web setpriv --reuid=noe --regid=noe --clear-groups "$home/$1/noe-brain" &
+    ICHOR_VERSION=$1 ICHOR_WEB=$home/$1/web setpriv --reuid=ichor --regid=ichor --clear-groups "$home/$1/ichor-brain" &
     pid=$!
     for _ in $(seq 150); do
         kill -0 "$pid" 2>/dev/null || return 1
-        curl -s -m 1 http://127.0.0.1:8081/_noe/version | grep -q "$1" && return 0
+        curl -s -m 1 http://127.0.0.1:8081/_ichor/version | grep -q "$1" && return 0
         sleep 0.2
     done
     return 1
@@ -59,10 +59,10 @@ runs=''
 refused=''
 while :; do
     kill -0 "$proxy" 2>/dev/null || { say 'Caddy ended'; end; exit 1; }
-    want=$(noe_release /releases /data) || want=$runs
+    want=$(ichor_release /releases /data) || want=$runs
     if [ -n "$want" ] && [ "$want" != "$runs" ] && [ "$want" != "$refused" ]; then
         # The copy is made first, so that the pause is only the restart.
-        [ -d "$home/$want" ] || { mkdir -p "$home/$want" && cp -R "/releases/$want/noe-brain" "/releases/$want/web" "$home/$want/" && chmod -R a+rX "$home/$want"; }
+        [ -d "$home/$want" ] || { mkdir -p "$home/$want" && cp -R "/releases/$want/ichor-brain" "/releases/$want/web" "$home/$want/" && chmod -R a+rX "$home/$want"; }
         end
         if start "$want"; then
             say "runs $want"

@@ -5,7 +5,7 @@ namespace wire
 pub enum PortDo {
     /// Somebody looks. What listens follows for the next minute, and which of these addresses answer.
     Look { urls: Vec<str> = [] },
-    /// Opens this address in the browser of the thread as soon as it answers. `site` is the address of Noe.
+    /// Opens this address in the browser of the thread as soon as it answers. `site` is the address of Ichor.
     Await { url: str, site: str = "" },
 }
 

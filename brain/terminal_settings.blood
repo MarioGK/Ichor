@@ -4,7 +4,7 @@ namespace brain
 @derive(kit.Form)
 pub struct TerminalForm {
     @kit.Form(label: "Size of the letters", hint: "From 8 to 20 pixels") pub size: u64 = 13,
-    @kit.Form(label: "Font", hint: "A font of this device with a fixed width. Empty is the one of Noe") pub font: str = "",
+    @kit.Form(label: "Font", hint: "A font of this device with a fixed width. Empty is the one of Ichor") pub font: str = "",
     @kit.Form(label: "Ask before closing a terminal in which something runs") pub confirm: bool = true,
 }
 

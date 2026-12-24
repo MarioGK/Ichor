@@ -1,7 +1,7 @@
 /// Events: webhooks, rules, checks before a run and waits. This part has its own brain, agents and database, so it makes
 /// everything it needs.
 ///
-/// Every request is a real one to the address that Noe shows, signed with the secret that Noe was given. The steps before
+/// Every request is a real one to the address that Ichor shows, signed with the secret that Ichor was given. The steps before
 /// the last ones need no model: a check that finds nothing starts none, and later both servers are paused.
 namespace journey
 
@@ -102,7 +102,7 @@ priv fn expect_status(got: u64, want: u64, what: str) fails { Fault } {
 
 priv const EVENT_PLACE: str = "\"repository\":{\"full_name\":\"journey/harbor\",\"owner\":{\"login\":\"journey\",\"type\":\"Organization\"}}"
 
-/// An issue as GitHub describes it, with only the fields that Noe reads.
+/// An issue as GitHub describes it, with only the fields that Ichor reads.
 priv fn issue_body(number: u64, title: str, author: str, association: str) -> str {
     let who = "{\"login\":${std.json.encode(author)},\"type\":\"User\"}"
     "{\"action\":\"opened\",\"issue\":{\"number\":$number,\"title\":${std.json.encode(title)},\"body\":\"The lamp at the pier is broken.\",\"html_url\":\"https://github.com/$EVENT_REPO/issues/$number\",\"user\":$who,\"author_association\":\"$association\",\"labels\":[{\"name\":\"bug\"}],\"state\":\"open\"},$EVENT_PLACE,\"sender\":$who}"
@@ -144,7 +144,7 @@ priv fn hook_steps(mut b: Browser, w: World, mut github: Sender, mut plain: Send
     b.fill("hook.value", "too-short")?
     b.click_for("hook.save", .Text("The secret needs at least 16 characters."))?
     b.fill("hook.value", HOOK_SECRET)?
-    b.click_for("hook.save", .Text("Noe does not show the secret again."))?
+    b.click_for("hook.save", .Text("Ichor does not show the secret again."))?
     b.look("events-secret")?
     github = Sender { url: hook_address(mut b, w)?, secret: HOOK_SECRET }
     b.click_for("add-hook.close", .Gone("Copy both now"))?
@@ -162,7 +162,7 @@ priv fn hook_steps(mut b: Browser, w: World, mut github: Sender, mut plain: Send
     expect_status(github.send("issues", "d-broken", "{\"action\":")?, 400, "a body that is no JSON")?
     let large = "x"
     while large.len() <= 26_214_400 { large.push(large.clone()) }
-    // Noe answers before it has read the body, so the connection can end first. The page says what happened.
+    // Ichor answers before it has read the body, so the connection can end first. The page says what happened.
     let _ = try github.send("issues", "d-large", large)
     b.see("The request is larger than 25 MB.", "#hooklist")?
     b.see("No events yet")?
@@ -210,10 +210,10 @@ priv fn hook_steps(mut b: Browser, w: World, mut github: Sender, mut plain: Send
     b.click("events.address")?
     b.wait_for("the complete webhook address on the clipboard", "navigator.clipboard.readText().then(v=>v===location.origin+document.querySelector('#hooklist .address').textContent)")?
 
-    b.step("Noe makes a new secret, and the old one ends at once")?
+    b.step("Ichor makes a new secret, and the old one ends at once")?
     // The list has the oldest webhook first, so this is the one of GitHub.
     b.click_and_answer("events.new-secret", false, .Any)?
-    b.click_and_answer("events.new-secret", true, .Text("Noe does not show the secret again."))?
+    b.click_and_answer("events.new-secret", true, .Text("Ichor does not show the secret again."))?
     b.wait_for("the whole address", "document.querySelector('#hook-secret .address')?.textContent.startsWith('${w.origin}/hook/hk_')")?
     let fresh = Sender { url: event_words(mut b, "#hook-secret .address")?, secret: event_words(mut b, "#hook-secret .secret")? }
     if fresh.url != github.url || fresh.secret.len() != 64 { fail Fault.Wrong("The new secret or webhook address is wrong") }
@@ -372,7 +372,7 @@ priv fn rule_steps(mut b: Browser, w: World, github: Sender) needs { Drive } fai
 }
 
 priv fn event_restart_steps(mut b: Browser, mut w: World, github: Sender) needs { Drive } fails { Fault } {
-    b.step("Noe still knows the secret and the deliveries")?
+    b.step("Ichor still knows the secret and the deliveries")?
     let issue = issue_body(21,"Full size","mara","MEMBER")
     let spaces = " "
     while spaces.len() < 26_214_400 { spaces.push(spaces.clone()) }
@@ -444,7 +444,7 @@ priv fn event_reconcile_steps(mut b: Browser, w: World, github: Sender) needs { 
 // --- With a model ---
 
 priv const EVENT_ORDERS: str = """
-    This is a test of your tools. Make these three calls to the server `noe`, all at once in one message, each exactly one time:
+    This is a test of your tools. Make these three calls to the server `ichor`, all at once in one message, each exactly one time:
     1. `tell_me_when` with what `checks`, target `journey/harbor#7` and the note `Say how the checks ended.`
     2. `tell_me_when` with what `webhook`, webhook `Ferry` and the note `The ferry is late.`
     3. `create_rule` with the name `Merged work`, the event `pull_request.merged`, the repository `journey/harbor` and the instructions `Thank the author.`
@@ -574,7 +574,7 @@ priv fn event_bot_triggers(mut b: Browser,w: World) needs { Drive } fails { Faul
     }
     b.open(w.god_page("Pilot")?)?
     b.choose("bot.where","new")?
-    b.fill("bot.text","Use Noe delegate_task once with model $model, role test, wait 45, title Lighthouse and task 'Do not use tools, answer only LANTERN.' After the worker finishes reply only PIERCLEAR.")?
+    b.fill("bot.text","Use Ichor delegate_task once with model $model, role test, wait 45, title Lighthouse and task 'Do not use tools, answer only LANTERN.' After the worker finishes reply only PIERCLEAR.")?
     b.click_for("bot.send",.Page("/t/th_"))?
     wait_long(mut b,"the bot has answered", "[...document.querySelectorAll('#turns .it .md')].some(x=>x.innerText.includes('PIERCLEAR'))")?
     b.open(pages[0])?
@@ -595,7 +595,7 @@ priv fn event_bot_triggers(mut b: Browser,w: World) needs { Drive } fails { Faul
     b.open(w.god_page("Pilot")?)?
     b.choose("bot.where","new")?
     let id = pages[1].replace("${w.origin}/routines/", "")
-    b.fill("bot.text","Use Noe run_routine exactly once with id $id, then answer only CALLED.")?
+    b.fill("bot.text","Use Ichor run_routine exactly once with id $id, then answer only CALLED.")?
     b.click_for("bot.send",.Page("/t/th_"))?
     wait_long(mut b,"the bot started a run", "[...document.querySelectorAll('#turns .step-body pre')].some(e=>e.textContent.includes('Started /t/th_'))")?
     b.open(pages[1])?
@@ -678,7 +678,7 @@ priv fn event_field_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.proves("t3.schedules.webhook-filters")
     let late = headers.clone()
     late.push(("X-Delivery-Id", "east-1"))
-    late.push(("X-Noe-Sent-At", "1"))
+    late.push(("X-Ichor-Sent-At", "1"))
     expect_status(deliver(url, body, late)?, 202, "a delayed delivery")?
     b.see("Too old", "#eventlog")?
     b.proves("t3.schedules.webhook-age")

@@ -77,7 +77,7 @@ priv fn follow(crew: Crew) -> str needs { http.Client, Report, Outbox, std.sys.F
         if status != 200 { return "it answered with status $status" }
         // The door of the service says which address it took.
         let route = ""
-        if head.get("noe-route") is .Some(r) { route = r.clone() }
+        if head.get("ichor-route") is .Some(r) { route = r.clone() }
         crew.route.with { mut r => r = if route.is_empty() { crew.setup.brain.clone() } else { route.clone() } }
         Outbox.greet(greeting(crew))
         std.sys.Stdio.eprintln("Connected to the brain")
@@ -108,7 +108,7 @@ pub fn greeting(crew: Crew) -> wire.Hello needs { Outbox, std.sys.Env } {
     let name = std.sys.Env.hostname() ?? "server"
     let about = crew.about.clone()
     about.route = crew.route.with({ mut r => r.clone() })
-    wire.Hello { prepares: std.sys.Env.var("NOE_PREPARE_RELEASES") == .Some("1"), background: true, usage_lock: wire.usage_lock(), version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.all_offers(), turns, gate: true, moves: true, git: true, about, programs: crew.programs.with({ mut p => p.mark.clone() }) }
+    wire.Hello { prepares: std.sys.Env.var("ICHOR_PREPARE_RELEASES") == .Some("1"), background: true, usage_lock: wire.usage_lock(), version: crew.setup.version.clone(), system: "$kind, $name", providers: crew.all_offers(), turns, gate: true, moves: true, git: true, about, programs: crew.programs.with({ mut p => p.mark.clone() }) }
 }
 
 /// Bytes of the stream that are not a whole line yet, and the data of the event so far. The parser of `http` takes at

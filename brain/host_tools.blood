@@ -3,11 +3,11 @@
 namespace brain
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "fleet_status", about: "All servers of this Noe: name, state, system, version, processor, memory and disk in use, what is wrong, and how many turns run or wait. Use it to find the least busy one.")
+@kit.Args(tool: "fleet_status", about: "All servers of this Ichor: name, state, system, version, processor, memory and disk in use, what is wrong, and how many turns run or wait. Use it to find the least busy one.")
 priv struct FleetStatus {}
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "set_server", about: "Changes how Noe uses a server. Leave out what should stay.")
+@kit.Args(tool: "set_server", about: "Changes how Ichor uses a server. Leave out what should stay.")
 priv struct SetServer {
     @kit.Args(about: "Its id or name, from fleet_status", required: true) pub server: str = "",
     @kit.Args(about: "A new name, up to 64 characters") pub name: str = "",
@@ -21,7 +21,7 @@ priv struct SetServer {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "add_server", about: "Asks the person to add a machine to this Noe. After a yes they see how to connect it. End your turn after this call.")
+@kit.Args(tool: "add_server", about: "Asks the person to add a machine to this Ichor. After a yes they see how to connect it. End your turn after this call.")
 priv struct AddServer {
     @kit.Args(about: "Its name", required: true) pub name: str = "",
     @kit.Args(about: "What it is for", choices: "workers|bots") pub role: str = "workers",
@@ -29,7 +29,7 @@ priv struct AddServer {
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "remove_server", about: "Asks the person to remove a server from this Noe. End your turn after this call.")
+@kit.Args(tool: "remove_server", about: "Asks the person to remove a server from this Ichor. End your turn after this call.")
 priv struct RemoveServer {
     @kit.Args(about: "Its id or name, from fleet_status", required: true) pub server: str = "",
     @kit.Args(about: "Why it should go", required: true) pub why: str = "",

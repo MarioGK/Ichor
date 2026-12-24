@@ -1,4 +1,4 @@
-/// A thread goes on on a linked Noe, see `links.blood`. It is the same move as between two servers (`moves.blood`): the old
+/// A thread goes on on a linked Ichor, see `links.blood`. It is the same move as between two servers (`moves.blood`): the old
 /// server packs its folder, and the new one unpacks it. Between them are two brains. This one hands the pieces to the other
 /// one over the link, and the other one gives them to a server of its own.
 ///
@@ -8,7 +8,7 @@
 /// the new one. A move requires a full link and uses the destination's models and accounts.
 namespace brain
 
-pub const OVER: str = "noe:"
+pub const OVER: str = "ichor:"
 /// Words of a conversation that go along: the newest messages, up to this many and this long.
 priv const OVER_ITEMS: u64 = 2_000
 priv const OVER_BYTES: u64 = 4_000_000
@@ -42,7 +42,7 @@ pub struct OverSaid { pub id: str = "", pub step: str = "", pub at: u64 = 0, pub
 @derive(std.Json)
 pub struct OverPiece { pub id: str = "", pub at: u64 = 0, pub data: str = "" }
 
-/// A thread on its way out of this Noe, in memory. After a restart the move begins again from its pack.
+/// A thread on its way out of this Ichor, in memory. After a restart the move begins again from its pack.
 pub struct Leaves { pub link: str, pub there: str = "", pub at: u64 = 0, pub piece: str = "", pub waiting: bool = false, pub asked: u64 = 0, pub busy: bool = false, pub busy_at: u64 = 0 }
 /// One that comes in, by the id of the new thread.
 pub struct Comes { pub session: str, pub host: str, pub ask: OverAsk, pub name: str, pub at: u64 = 0, pub piece: str = "", pub step: str = "takes", pub error: str = "", pub heard: u64 = 0 }
@@ -59,25 +59,25 @@ pub struct OverState {
 pub fn is_linked_move(to: str) -> bool { to.starts_with(OVER) }
 priv fn link_of(to: str) -> str { to[OVER.len()..to.len()].clone() }
 
-/// The name of the other Noe, for all places that name the target of a move.
-pub fn World.over_name(w: World, to: str) -> str { match w.links.find(link_of(to)) { .Some(l) => l.name.clone(), .None => "a Noe that is not linked any more" } }
+/// The name of the other Ichor, for all places that name the target of a move.
+pub fn World.over_name(w: World, to: str) -> str { match w.links.find(link_of(to)) { .Some(l) => l.name.clone(), .None => "an Ichor that is not linked any more" } }
 
 // --- Here: the thread leaves ---
 
-/// The linked Noes in the dialog, each with the reason why it cannot take the thread.
+/// The linked Ichors in the dialog, each with the reason why it cannot take the thread.
 pub fn World.over_targets(w: World, t: Thread) -> Vec<(Link, OverSaid)> {
     let out: Vec<(Link, OverSaid)> = []
     for l in w.links.rows.values() {
         if l.workspace != t.workspace { continue }
         let said = w.over.can.get_cloned("${t.id}/${l.id}") ?? OverSaid { step: "asking" }
-        if l.over { said = OverSaid { step: "cannot", error: "The link is over. Link it again in Settings, Other Noes." } }
+        if l.over { said = OverSaid { step: "cannot", error: "The link is over. Link it again in Settings, Other Ichors." } }
         else if l.level != "full" { said = OverSaid { step: "cannot", error: "The link may only read." } }
         out.push((l.clone(), said))
     }
     out
 }
 
-/// Asks every linked Noe whether it could take the thread. Runs when the dialog opens.
+/// Asks every linked Ichor whether it could take the thread. Runs when the dialog opens.
 pub fn World.ask_over(mut w: World, t: Thread) needs { Change } {
     for l in w.links.rows.values() {
         if l.workspace != t.workspace || l.over || l.level != "full" { continue }
@@ -97,7 +97,7 @@ priv fn World.over_ask(w: World, t: Thread, l: wire.Luggage, prompt: str, go_on:
     ids.reverse()
     for id in ids {
         let .Some(i) = w.items.find(id) else { continue }
-        if i.kind != .Text || i.text.trim().is_empty() || !i.done || i.author == .Noe { continue }
+        if i.kind != .Text || i.text.trim().is_empty() || !i.done || i.author == .Ichor { continue }
         let text = short(i.text, OVER_TEXT)
         if a.items.len() >= OVER_ITEMS || bytes + text.len() > OVER_BYTES { break }
         bytes += text.len()
@@ -111,7 +111,7 @@ priv fn World.over_ask(w: World, t: Thread, l: wire.Luggage, prompt: str, go_on:
 pub fn World.start_over(mut w: World, t: Thread, link: str, by: str, project: str, go_on: bool) -> str needs { Change } {
     let .Some(l) = w.links.rows.get_cloned(link) else { return "This link is gone." }
     if l.workspace != t.workspace || l.over || l.level != "full" { return "${l.name} cannot take it." }
-    if !w.policy.links_enabled() { return "Links to other Noes are switched off." }
+    if !w.policy.links_enabled() { return "Links to other Ichors are switched off." }
     if w.move_holds(t.id) { return "This thread is moving already." }
     let why = w.move_blocker(t)
     if !why.is_empty() { return why }
@@ -122,7 +122,7 @@ pub fn World.start_over(mut w: World, t: Thread, link: str, by: str, project: st
     ""
 }
 
-/// The pack is ready. Called in place of `carry_next` when the target is a linked Noe.
+/// The pack is ready. Called in place of `carry_next` when the target is a linked Ichor.
 pub fn World.push_over(mut w: World, m: Move, t: Thread) needs { Change } {
     let at = now()
     let l = w.over.leaves.get_cloned(m.id) ?? Leaves { link: link_of(m.to) }
@@ -204,7 +204,7 @@ pub fn World.over_heard(mut w: World, tag: str, said: Result<str, str>) needs { 
         return
     }
     if s.step == "failed" || s.step == "cannot" { return w.lose_over(id, s.error) }
-    if s.at > m.luggage.size || s.at < l.at { return w.lose_over(id, "The other Noe reported an invalid file position.") }
+    if s.at > m.luggage.size || s.at < l.at { return w.lose_over(id, "The other Ichor reported an invalid file position.") }
     l.waiting = s.step == "busy" || s.step == "arrives"
     if !m.problem.is_empty() { let _ = w.moves.edit(id, { mut x => x.problem = "" }) }
     if !s.id.is_empty() { l.there = s.id.clone() }
@@ -376,7 +376,7 @@ pub fn World.unpacked_over(mut w: World, part: str, answer: Answer) needs { Chan
         if !nothing && !a.branch.is_empty() { x.branch = a.branch.clone() }
     })
     if !nothing && !a.folder.is_empty() { w.set_pref(.Thread(id.clone()), "move.setup", "1") }
-    let lines: Vec<str> = ["This thread came from the Noe ${c.ask.from}, with its conversation${if nothing { "" } else { " and everything that was not committed or pushed" }}."]
+    let lines: Vec<str> = ["This thread came from the Ichor ${c.ask.from}, with its conversation${if nothing { "" } else { " and everything that was not committed or pushed" }}."]
     for n in a.notes { lines.push(n.clone()) }
     w.tell_thread(id, std.text.join(lines, "\n\n"))
     let _ = w.threads.edit(id, { mut x => x.aside = "${std.text.join(lines, " ")} The folder is now ${a.folder}. Tool calls, terminals and attached files stayed there." })
@@ -384,7 +384,7 @@ pub fn World.unpacked_over(mut w: World, part: str, answer: Answer) needs { Chan
     w.over.comes.insert(id.clone(), c.clone())
     w.touch("head:$id")
     w.touch("side")
-    if c.ask.go_on { w.start_turn(id, .Noe, "", if c.ask.prompt.is_empty() { "This thread was just moved here from another Noe, with its conversation and its uncommitted work. Continue where it left off." } else { short(c.ask.prompt, 8000) }, []) }
+    if c.ask.go_on { w.start_turn(id, .Ichor, "", if c.ask.prompt.is_empty() { "This thread was just moved here from another Ichor, with its conversation and its uncommitted work. Continue where it left off." } else { short(c.ask.prompt, 8000) }, []) }
 }
 
 /// Every second: threads that never arrived are taken away again after 20 minutes.
@@ -399,7 +399,7 @@ pub fn World.tick_over(mut w: World) needs { Change } {
     }
 }
 
-/// The notice on a thread that moved to another Noe.
+/// The notice on a thread that moved to another Ichor.
 pub fn World.draw_over(w: World, mut h: http.HtmlBuf, t: Thread) {
     let of = Whose.Thread(t.id.clone())
     let to = w.pref(of, "over.to")
@@ -412,19 +412,19 @@ pub fn World.draw_over(w: World, mut h: http.HtmlBuf, t: Thread) {
     }
 }
 
-/// The linked Noes in the dialog. Their answers come one after the other, and each one draws this again.
+/// The linked Ichors in the dialog. Their answers come one after the other, and each one draws this again.
 pub fn World.draw_over_list(w: World, t: Thread) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
-    kit.open(mut h, "div", [("id", "move-over"), ("class", "move-servers"), ("role", "radiogroup"), ("aria-label", "Linked Noe")])
+    kit.open(mut h, "div", [("id", "move-over"), ("class", "move-servers"), ("role", "radiogroup"), ("aria-label", "Linked Ichor")])
     for x in w.over_targets(t) {
         let to = "$OVER${x.0.id}"
         let able = x.1.step == "can"
         kit.open(mut h, "label", [("class", if able { "move-server" } else { "move-server off" })])
-        let a: Vec<(str, str)> = [("type", "radio"), ("name", "server"), ("value", to.clone()), ("data-c", if able { "move.noe" } else { "move.noe.off" })]
+        let a: Vec<(str, str)> = [("type", "radio"), ("name", "server"), ("value", to.clone()), ("data-c", if able { "move.ichor" } else { "move.ichor.off" })]
         if !able { a.push(("disabled", "")) }
         kit.open(mut h, "input", a)
         kit.elem(mut h, "span", [("class", "name")], x.0.name)
-        kit.elem(mut h, "small", [("class", "muted")], if x.1.step == "asking" { "A linked Noe. Asking…" } else if able { "A linked Noe${if x.1.server.is_empty() { "" } else { ", on its server ${x.1.server}" }}" } else { x.1.error.clone() })
+        kit.elem(mut h, "small", [("class", "muted")], if x.1.step == "asking" { "A linked Ichor. Asking…" } else if able { "A linked Ichor${if x.1.server.is_empty() { "" } else { ", on its server ${x.1.server}" }}" } else { x.1.error.clone() })
         kit.close(mut h, "label")
         if able && !x.1.projects.is_empty() {
             let list: Vec<(str, str)> = []

@@ -2,7 +2,7 @@
 /// it, sends its form for a preview, and moves with it from page to page.
 namespace brain
 
-/// The colors by what they are for: the group, the name in `noe.css`, and its words. A color that is missing here is
+/// The colors by what they are for: the group, the name in `ichor.css`, and its words. A color that is missing here is
 /// under "More" with its own name.
 priv const COLOR_WORDS: [(str, str, str); 80] = [
     ("Background", "check-a", "Behind pictures, dark square"), ("Background", "check-b", "Behind pictures, light square"),

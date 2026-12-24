@@ -35,7 +35,7 @@ pub fn composer_ground(mut b: Browser, w: World) -> str needs { Drive } fails { 
     b.where()?
 }
 
-/// Starts a thread with a message through the interface of Noe, opens it and returns its address. People write to the god of
+/// Starts a thread with a message through the interface of Ichor, opens it and returns its address. People write to the god of
 /// a workspace and start no threads, so no page has a button for that. `more` has further fields, such as `&model=`.
 pub fn composer_thread(mut b: Browser, w: World, text: str, more: str = "") -> str needs { Drive } fails { Fault } {
     let got = w.direct(by_cookie(w.cookie), .Post, "/t", "text=${brain.url_encode(text)}$more")?
@@ -59,9 +59,9 @@ pub fn composer_rest(mut b: Browser, thread: str) needs { Drive } fails { Fault 
     composer_clear(mut b)?
 }
 
-/// Goes to another page of Noe without loading everything again, as a link does.
+/// Goes to another page of Ichor without loading everything again, as a link does.
 pub fn composer_visit(mut b: Browser, address: str) needs { Drive } fails { Fault } {
-    b.read("(noe.visit(${std.json.encode(address)}), '')")?
+    b.read("(ichor.visit(${std.json.encode(address)}), '')")?
     b.wait_for("the page $address", "location.href.startsWith(new URL(${std.json.encode(address)}, location.origin).href) && !document.documentElement.hasAttribute('data-visiting')")?
 }
 
@@ -89,13 +89,13 @@ priv fn composer_writes(mut b: Browser) needs { Drive } fails { Fault } {
     composer_clear(mut b)?
     let text = "# Plan\nA **bold** and *slanted* word, ~~gone~~ and `code`, see [the page](/settings).\n> said\n---\n- one\nlast"
     composer_type(mut b, "# Plan\nA **bold**")?
-    b.wait_for("the marks show while the caret is in the bold word", "document.querySelector('noe-editor .b.on .mk')?.checkVisibility()")?
+    b.wait_for("the marks show while the caret is in the bold word", "document.querySelector('ichor-editor .b.on .mk')?.checkVisibility()")?
     composer_type(mut b, " x")?
-    b.wait_for("the marks are gone outside of it", "!document.querySelector('noe-editor .b .mk').checkVisibility() && getComputedStyle(document.querySelector('noe-editor .b')).fontWeight === '700'")?
+    b.wait_for("the marks are gone outside of it", "!document.querySelector('ichor-editor .b .mk').checkVisibility() && getComputedStyle(document.querySelector('ichor-editor .b')).fontWeight === '700'")?
     b.fill("composer.text", text)?
     b.wait_for("every kind of text has its look", """
         (q => getComputedStyle(q('.i')).fontStyle === 'italic' && getComputedStyle(q('.s')).textDecorationLine === 'line-through' && getComputedStyle(q('.code-in')).fontFamily.includes('ono')
-          && parseFloat(getComputedStyle(q('.h1')).fontSize) > 17 && q('.link').innerText === 'the page' && q('.quoted') && q('.rule') && !q('.h1 .mk').checkVisibility() && q('.dash'))(s => document.querySelector('noe-editor ' + s))
+          && parseFloat(getComputedStyle(q('.h1')).fontSize) > 17 && q('.link').innerText === 'the page' && q('.quoted') && q('.rule') && !q('.h1 .mk').checkVisibility() && q('.dash'))(s => document.querySelector('ichor-editor ' + s))
         """)?
     composer_is(mut b, text)?
     b.look("composer-rich")?
@@ -150,7 +150,7 @@ priv fn composer_lists(mut b: Browser) needs { Drive } fails { Fault } {
     composer_is(mut b, "- [ ] milk\n- [ ] bread")?
     b.click("composer.tick")?
     composer_is(mut b, "- [x] milk\n- [ ] bread")?
-    b.wait_for("the box is ticked", "document.querySelector('noe-editor .tick').ariaChecked === 'true'")?
+    b.wait_for("the box is ticked", "document.querySelector('ichor-editor .tick').ariaChecked === 'true'")?
     b.look("composer-tasks")?
     b.click("composer.tick")?
     composer_is(mut b, "- [ ] milk\n- [ ] bread")?
@@ -167,7 +167,7 @@ priv fn composer_code(mut b: Browser) needs { Drive } fails { Fault } {
     b.press("Enter")?
     composer_type(mut b, "b")?
     composer_is(mut b, "```js\n  const a = 1\n  b\n```")?
-    b.wait_for("the code has colors", "document.querySelector('noe-editor .t-kw')?.innerText === 'const' && document.querySelector('noe-editor .t-num')?.innerText === '1'")?
+    b.wait_for("the code has colors", "document.querySelector('ichor-editor .t-kw')?.innerText === 'const' && document.querySelector('ichor-editor .t-num')?.innerText === '1'")?
     composer_caret(mut b, 8, 24)?
     b.press("Tab")?
     composer_is(mut b, "```js\n    const a = 1\n    b\n```")?
@@ -230,12 +230,12 @@ priv fn composer_mentions(mut b: Browser, w: World, first: str) needs { Drive } 
     composer_type(mut b, "and @light")?
     b.see("Paint the lighthouse", "#suggest")?
     b.press("Tab")?
-    b.wait_for("two chips", "document.querySelectorAll('noe-editor .chp').length === 2")?
+    b.wait_for("two chips", "document.querySelectorAll('ichor-editor .chp').length === 2")?
     composer_type(mut b, "on @Work")?
     b.see("Work server", "#suggest")?
     b.press("Enter")?
     b.proves("t3.mention.menu-keys")
-    b.wait_for("three chips", "document.querySelectorAll('noe-editor .chp').length === 3")?
+    b.wait_for("three chips", "document.querySelectorAll('ichor-editor .chp').length === 3")?
     b.look("composer-chips")?
     b.pick("composer.chip", "Paint the lighthouse", .Any)?
     b.see("Open", "chip.open")?

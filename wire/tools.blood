@@ -178,7 +178,7 @@ pub const MCP_VERSION: str = "2025-06-18"
 pub fn mcp_request(id: u64, method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${std.json.encode(method)},\"params\":$params}" }
 pub fn mcp_notice(method: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":${std.json.encode(method)}}" }
 /// The first thing that a client says.
-pub fn mcp_hello() -> str { "{\"protocolVersion\":\"$MCP_VERSION\",\"capabilities\":{\"extensions\":{\"io.modelcontextprotocol/ui\":{\"mimeTypes\":[\"text/html;profile=mcp-app\"]}}},\"clientInfo\":{\"name\":\"noe\",\"title\":\"Noe\",\"version\":\"1\"}}" }
+pub fn mcp_hello() -> str { "{\"protocolVersion\":\"$MCP_VERSION\",\"capabilities\":{\"extensions\":{\"io.modelcontextprotocol/ui\":{\"mimeTypes\":[\"text/html;profile=mcp-app\"]}}},\"clientInfo\":{\"name\":\"ichor\",\"title\":\"Ichor\",\"version\":\"1\"}}" }
 /// What to send for a call of a tool. `input` is JSON.
 pub fn mcp_tool_params(tool: str, input: str) -> str { "{\"name\":${std.json.encode(tool)},\"arguments\":${if input.trim().is_empty() { "{}" } else { input.clone() }}}" }
 
@@ -201,14 +201,14 @@ pub fn mcp_answer(text: str, id: u64) -> Option<Result<str, str>> {
     .None
 }
 
-/// The answer that a server expects to a question of its own, or nothing. Noe offers it nothing but signs of life.
+/// The answer that a server expects to a question of its own, or nothing. Ichor offers it nothing but signs of life.
 pub fn mcp_reply(text: str) -> str {
     let v = std.json.Value.parse(text) catch { _ => return "" }
     let method = (v.get("method") ?? .Null).as_str() ?? ""
     let id = v.get("id") ?? .Null
     if method.is_empty() || id.is_null() { return "" }
     if method == "ping" { return "{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":{}}" }
-    "{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"error\":{\"code\":-32601,\"message\":\"Noe does not offer this.\"}}"
+    "{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"error\":{\"code\":-32601,\"message\":\"Ichor does not offer this.\"}}"
 }
 
 pub const TOOLS_MOST: u64 = 200

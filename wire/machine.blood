@@ -13,7 +13,7 @@ pub struct Machine {
     /// The user of the agent, and the addresses of this machine in its networks, for people who sign in there.
     pub user: str = "",
     pub addresses: Vec<str> = [],
-    /// The address of Noe that the agent uses, and all that it knows.
+    /// The address of Ichor that the agent uses, and all that it knows.
     pub route: str = "",
     pub routes: Vec<str> = [],
     /// Whether it can install another version by itself.

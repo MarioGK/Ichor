@@ -1,6 +1,6 @@
 /// The key of the vault, and a new one in its place.
 ///
-/// The key that the machine gives (`NOE_AGE_KEY_FILE`) is used where it is: `vault/key` in the folder of the brain is a link
+/// The key that the machine gives (`ICHOR_AGE_KEY_FILE`) is used where it is: `vault/key` in the folder of the brain is a link
 /// to it. A new key is a file there, and the one before stays beside it as `key.old` for a week. Everything is encrypted
 /// again at once. The old key is only for a copy of the database from before.
 namespace brain
@@ -11,7 +11,7 @@ pub const OVERLAP_MS: u64 = 7 * 86_400_000
 pub fn place_key(data: str, given: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
     let folder = "$data/vault"
     let place = "$folder/key"
-    // A link is the key of the machine. A file is one that Noe made.
+    // A link is the key of the machine. A file is one that Ichor made.
     let own = (std.sys.Fs.exists(place) ?? false) && (try std.sys.Fs.read_link(place)).is_err()
     if own { return place }
     if given.is_empty() { return "" }
@@ -24,7 +24,7 @@ pub fn place_key(data: str, given: str) -> str needs { std.sys.Fs, std.sys.Stdio
     if done.is_ok() { place } else { given.clone() }
 }
 
-/// Deletes the key from before when its week is over. Looks once in ten minutes, until Noe stops.
+/// Deletes the key from before when its week is over. Looks once in ten minutes, until Ichor stops.
 pub fn drop_old_key(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Clock } {
     let next: u64 = 0
     while !stop.load(.Relaxed) {
@@ -39,7 +39,7 @@ pub fn drop_old_key(world: std.sync.Shared<std.sync.Mutex<World>>, config: Confi
     }
 }
 
-pub fn World.old_key_until(w: World) -> u64 { std.num.parse_u64(w.pref(.Host("noe"), "vault.overlap")) ?? 0 }
+pub fn World.old_key_until(w: World) -> u64 { std.num.parse_u64(w.pref(.Host("ichor"), "vault.overlap")) ?? 0 }
 
 /// Every sealed text, with the place that it is in.
 priv fn World.sealed_texts(w: World) -> Vec<(str, str, str)> {
@@ -134,8 +134,8 @@ priv fn rotate_vault(world: std.sync.Shared<std.sync.Mutex<World>>, place: str, 
         if moved.is_err() { reply = .Say("The new key could not be installed. The old one stays."); return }
         let until = now() + OVERLAP_MS
         for i in 0..all.len() { w.reseal(all[i].0, all[i].1, all[i].2, sealed[i]) }
-        w.set_pref(.Host("noe"), "vault.changed", "${now()}")
-        w.set_pref(.Host("noe"), "vault.overlap", "$until")
+        w.set_pref(.Host("ichor"), "vault.changed", "${now()}")
+        w.set_pref(.Host("ichor"), "vault.overlap", "$until")
         w.audit_note(q, "Changed the key of the vault", "${all.len()} values", "Done", false)
         w.touch("secretlist")
         reply = .Go("/settings/secrets")
@@ -145,11 +145,11 @@ priv fn rotate_vault(world: std.sync.Shared<std.sync.Mutex<World>>, place: str, 
 
 pub fn World.vault_key_card(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.Clock } {
     if !q.can(EVERYTHING) { return }
-    let changed = std.num.parse_u64(w.pref(.Host("noe"), "vault.changed")) ?? 0
+    let changed = std.num.parse_u64(w.pref(.Host("ichor"), "vault.changed")) ?? 0
     let until = w.old_key_until()
     kit.open(mut h, "details", [("class", "card")])
     kit.elem(mut h, "summary", [("data-c", "vault.more")], "Key of the vault")
-    kit.say(mut h, "muted", "Noe encrypts every value with one key, which is only on its own machine. Change it when somebody else may have seen it. The key from before works for one more week, for a copy of the database from before.")
+    kit.say(mut h, "muted", "Ichor encrypts every value with one key, which is only on its own machine. Change it when somebody else may have seen it. The key from before works for one more week, for a copy of the database from before.")
     if changed > 0 { kit.say(mut h, "muted small", "Changed ${ago(changed, now())}. ${if until > now() { "Both keys work until ${audit_time(until)[0..10]}." } else { "Only the new key works." }}") }
     kit.div(mut h, "line")
     kit.button(mut h, "vault.rotate", "Change the key", "reload", .Plain, .Sure { url: "/settings/secrets/key/change", question: "Make a new key and encrypt every value again?" })

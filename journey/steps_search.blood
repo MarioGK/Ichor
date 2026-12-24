@@ -275,7 +275,7 @@ priv fn bot_searches(mut b: Browser, w: World, model: str) needs { Drive } fails
     b.step("A bot searches its own threads and reads around the place")?
     let _ = b.call_god(w, "Pilot", "Answers for a test. It keeps every answer to one sentence.", "claude/$model")?
     b.gone("Stop", "#head")?
-    b.fill("composer.text", "Call search_threads with the text \"one real task\" and the author noe. Then call read_thread with the thread of the first result and `around` set to its message. Then reply only with the word Moored. When a tool is not listed, find it with t3_tool_search and run it with tool_call.")?
+    b.fill("composer.text", "Call search_threads with the text \"one real task\" and the author ichor. Then call read_thread with the thread of the first result and `around` set to its message. Then reply only with the word Moored. When a tool is not listed, find it with t3_tool_search and run it with tool_call.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("Moored", "#turns .it .md")?
     b.gone("Working", "#turns")?

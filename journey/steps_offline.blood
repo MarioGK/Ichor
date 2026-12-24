@@ -10,13 +10,13 @@ pub fn Browser.cut(mut b: Browser, off: bool) needs { Drive } fails { Fault } {
 
 /// Waits until the page is connected again. From then on a request that fails is a mistake again.
 pub fn Browser.heard_again(mut b: Browser) needs { Drive } fails { Fault } {
-    b.wait_for("the page is connected", "typeof noe === 'object' && noe.connection.lost === 0 && noe.connection.heard > 0")?
+    b.wait_for("the page is connected", "typeof ichor === 'object' && ichor.connection.lost === 0 && ichor.connection.heard > 0")?
     b.settle()?
     b.away = false
 }
 
 /// Milliseconds since the page lost its connection.
-priv const AWAY_FOR: str = "(noe.connection.lost ? Date.now() - noe.connection.lost : 0)"
+priv const AWAY_FOR: str = "(ichor.connection.lost ? Date.now() - ichor.connection.lost : 0)"
 
 pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
@@ -32,7 +32,7 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 
     b.step("The network goes away, and the page says so and why")?
     b.open(first)?
-    b.wait_for("the page is connected", "noe.connection.lost === 0 && noe.connection.heard > 0")?
+    b.wait_for("the page is connected", "ichor.connection.lost === 0 && ichor.connection.heard > 0")?
     b.cut(true)?
     b.see("This device has no network.", "#connection-strip")?
     b.wait_for("when it tries again", "/Next try in|Trying/.test(document.querySelector('#connection-strip').innerText)")?
@@ -41,9 +41,9 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.see("Turn on Wi-Fi or mobile data", "#connection-dialog")?
     b.wait_for("the first step is the one that fails", "document.querySelector('.way-step[data-first]') === document.querySelector('.way-step') && document.querySelectorAll('.way-step.bad').length === 1")?
     b.look("connection-lost")?
-    b.wait_for("the details for somebody else", "['Cause: This device', 'HTTP status: none', 'Attempts: ', 'Next try: ', 'Route: http', 'Version of this page: ', 'Version of Noe: ', 'Error: ', 'Trace: '].every(t => noe.connection.report().includes(t))")?
+    b.wait_for("the details for somebody else", "['Cause: This device', 'HTTP status: none', 'Attempts: ', 'Next try: ', 'Route: http', 'Version of this page: ', 'Version of Ichor: ', 'Error: ', 'Trace: '].every(t => ichor.connection.report().includes(t))")?
     b.click_for("connection.copy", .Any)?
-    b.wait_for("the copied report", "navigator.clipboard.readText().then(t => ['Cause: This device','HTTP status:', 'Attempts:', 'Next try:', 'Route:', 'Version of this page:', 'Version of Noe:', 'Error:', 'Trace:'].every(k => t.includes(k)))")?
+    b.wait_for("the copied report", "navigator.clipboard.readText().then(t => ['Cause: This device','HTTP status:', 'Attempts:', 'Next try:', 'Route:', 'Version of this page:', 'Version of Ichor:', 'Error:', 'Trace:'].every(k => t.includes(k)))")?
     b.click_for("connection.close", .Any)?
 
     b.step("Write, edit and delete messages in the open thread without a connection")?
@@ -64,7 +64,7 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.patience_ms = 240_000
     b.wait_for("a mark on the page", "(document.body.mine = true)")?
     b.wait_for("the time in which the page gave up before", "$AWAY_FOR > 195000")?
-    b.wait_for("it still tries, with longer and longer pauses", "noe.connection.tries >= 7 && noe.connection.tries < 40")?
+    b.wait_for("it still tries, with longer and longer pauses", "ichor.connection.tries >= 7 && ichor.connection.tries < 40")?
     let renamed = w.direct(by_cookie(w.cookie), .Post, "/t/${first.split("/t/")[1]}/rename", "title=Count+the+terns")?
     if renamed.status >= 300 { fail Fault.Wrong("the thread was not renamed: ${renamed.status}") }
     b.cut(false)?
@@ -74,7 +74,7 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.proves("t3.connection.live-reconnect")
 
     b.step("What was written goes out in its order")?
-    b.wait_for("nothing waits any more", "noe.letters.count() === 0")?
+    b.wait_for("nothing waits any more", "ichor.letters.count() === 0")?
     b.open(first)?
     b.wait_for("both messages, in order and once", "(t => t.split('First the pier').length === 2 && t.split('Then the old lamp').length === 2 && t.indexOf('First the pier') < t.indexOf('Then the old lamp') && !t.includes('And nothing else'))(document.querySelector('#main').innerText)")?
 
@@ -84,9 +84,9 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.see("This device has no network.", "#connection-strip")?
     offline_say(mut b, "Buy rope for the boat")?
     b.see("Buy rope for the boat", "#outbox")?
-    let once = b.read("JSON.parse(localStorage.getItem('noe-letters')).find(m => m.text === 'Buy rope for the boat').id")?
+    let once = b.read("JSON.parse(localStorage.getItem('ichor-letters')).find(m => m.text === 'Buy rope for the boat').id")?
     b.cut(false)?
-    b.wait_for("the new message was accepted", "noe.letters.count() === 0")?
+    b.wait_for("the new message was accepted", "ichor.letters.count() === 0")?
     b.click_for("outbox.open", .Page("/t/th_"))?
     b.see("Buy rope for the boat", "#turns")?
     let created = b.read("location.pathname")?
@@ -97,7 +97,7 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.open(first)?
     b.away = true
     w.stop_brain()?
-    b.see("Noe cannot be reached.", "#connection-strip")?
+    b.see("Ichor cannot be reached.", "#connection-strip")?
     b.wait_for("the page can be tried again", "!!document.querySelector('#connection-strip [data-c=\"connection.retry\"]')")?
     b.click_for("connection.why", .Text("nothing answers there"))?
     b.wait_for("the second step is the one that fails", "document.querySelector('.way-step[data-first]') === document.querySelectorAll('.way-step')[1]")?
@@ -116,13 +116,13 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 
     b.step("A disconnected navigation shows only a retry page")?
     b.wait_for("the retry page is ready", "!!navigator.serviceWorker.controller")?
-    // The worker runs in a separate browser target. Stop Noe so its own request fails too.
+    // The worker runs in a separate browser target. Stop Ichor so its own request fails too.
     b.away = true
     w.stop_brain()?
     b.allow_status(503)
     b.open(first)?
-    b.see("Noe cannot be reached", "h1")?
-    b.wait_for("no private history is shown or cached", "!document.body.innerText.includes('First the pier') && caches.keys().then(keys => !keys.includes('noe-copies'))")?
+    b.see("Ichor cannot be reached", "h1")?
+    b.wait_for("no private history is shown or cached", "!document.body.innerText.includes('First the pier') && caches.keys().then(keys => !keys.includes('ichor-copies'))")?
     w.start_brain()?
     b.click_for("offline.retry", .Text("First the pier"))?
     b.heard_again()?
@@ -150,33 +150,33 @@ priv fn offline_say(mut b: Browser, text: str) needs { Drive } fails { Fault } {
 
 /// `thread` is an address.
 priv fn offline_versions(mut b: Browser, mut w: World, thread: str) needs { Drive } fails { Fault } {
-    b.step("Noe gets another version while a page is open")?
+    b.step("Ichor gets another version while a page is open")?
     b.open(thread)?
     b.fill("composer.text", "Half a sentence")?
     let _ = move_shell(w, w.folder, "mkdir -p web2 && cp -r ${here("web")?}/. web2/ && printf '\n/* newer */\n' >> web2/work.css")?
     let before = w.brain_env.clone()
-    w.brain_env.push("NOE_WEB=${w.folder}/web2")
+    w.brain_env.push("ICHOR_WEB=${w.folder}/web2")
     b.away = true
     w.stop_brain()?
-    b.see("Noe cannot be reached.", "#connection-strip")?
+    b.see("Ichor cannot be reached.", "#connection-strip")?
     w.start_brain()?
     b.heard_again()?
     b.see("This page is the older side", "#version-note")?
     b.look("connection-version")?
     b.click_for("version.dismiss", .Gone("This page is the older side"))?
     b.go("/asks")?
-    b.wait_for("the page has the new files", "document.querySelector('link[rel=stylesheet]').href.includes(document.body.dataset.files) && noe.connection.files === document.body.dataset.files")?
+    b.wait_for("the page has the new files", "document.querySelector('link[rel=stylesheet]').href.includes(document.body.dataset.files) && ichor.connection.files === document.body.dataset.files")?
     b.open(thread)?
     if b.value("composer.text")? != "Half a sentence" { fail Fault.Wrong("the draft is gone after an update") }
     b.proves("t3.connection.stale-assets")
     b.away = true
     w.stop_brain()?
     w.brain_env = before
-    b.see("Noe cannot be reached.", "#connection-strip")?
+    b.see("Ichor cannot be reached.", "#connection-strip")?
     w.start_brain()?
     b.heard_again()?
     b.click_for("version.reload", .Any)?
-    b.wait_for("the notice is gone after loading", "!document.querySelector('#version-note') && noe.connection.heard > 0")?
+    b.wait_for("the notice is gone after loading", "!document.querySelector('#version-note') && ichor.connection.heard > 0")?
     if b.value("composer.text")? != "Half a sentence" { fail Fault.Wrong("the draft is gone after loading the page again") }
     b.fill("composer.text", "")?
 }
@@ -188,28 +188,28 @@ priv fn offline_pages(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.see("There is nothing at this address.", "#main")?
     b.look("connection-missing")?
     b.click_for("missing.home", .Text("What should happen?"))?
-    b.wait_for("a feature with a mistake", "(noe.features.main.push(function rusty() { if (location.pathname === '/asks') throw Error('the rusty part broke') }), true)")?
+    b.wait_for("a feature with a mistake", "(ichor.features.main.push(function rusty() { if (location.pathname === '/asks') throw Error('the rusty part broke') }), true)")?
     b.go("/asks")?
     b.see("Something went wrong")?
     b.see("the rusty part broke", "#broken")?
     b.look("connection-broken")?
     b.click_for("broken.copy", .Any)?
-    b.wait_for("the mistake is repaired", "(noe.features.main.splice(noe.features.main.findIndex(f => f.name === 'rusty'), 1), true)")?
+    b.wait_for("the mistake is repaired", "(ichor.features.main.splice(ichor.features.main.findIndex(f => f.name === 'rusty'), 1), true)")?
     b.click_for("broken.again", .Text("Nothing needs you"))?
     b.proves("t3.connection.crash-page")
     b.away = true
     let _ = b.call("Network.setBlockedURLs", "{\"urls\":[\"*datastar.js*\"]}")?
     let _ = b.call("Network.setCacheDisabled", "{\"cacheDisabled\":true}")?
     b.open("${w.origin}/asks")?
-    b.see("Noe did not start", "#broken")?
+    b.see("Ichor did not start", "#broken")?
     b.see("datastar.js did not load", "#broken")?
     b.see("can have names of files", "#broken")?
-    b.see("/_noe/version", "#broken")?
+    b.see("/_ichor/version", "#broken")?
     b.click_for("broken.version", .Any)?
     b.look("connection-start")?
     let _ = b.call("Network.setBlockedURLs", "{\"urls\":[]}")?
     let _ = b.call("Network.setCacheDisabled", "{\"cacheDisabled\":false}")?
-    b.click_for("broken.reload", .Gone("Noe did not start"))?
+    b.click_for("broken.reload", .Gone("Ichor did not start"))?
     b.heard_again()?
     b.proves("t3.connection.boot-error")
 }

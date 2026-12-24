@@ -1,4 +1,4 @@
-/// Two tools about the folder of a turn. `noe-agent tools` runs in that folder, so it answers them itself.
+/// Two tools about the folder of a turn. `ichor-agent tools` runs in that folder, so it answers them itself.
 namespace agent
 
 @derive(std.Json, kit.Args)

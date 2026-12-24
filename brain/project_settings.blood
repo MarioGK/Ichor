@@ -1,5 +1,5 @@
 /// Settings that a project can have different from everything else. A value is looked for in this order: the project, the
-/// server, the workspace, the file `noe.json` or `t3.json` of the repository, and what is built in. Every value is a
+/// server, the workspace, the file `ichor.json` or `t3.json` of the repository, and what is built in. Every value is a
 /// preference (`prefs.blood`), so a new setting is one line in `layered()` and nothing is stored in a new way.
 namespace brain
 
@@ -76,7 +76,7 @@ priv fn World.scope_list(w: World, mut h: http.HtmlBuf, workspace: str, scope: S
     let all: Vec<(str, str)> = [("", "All servers")]
     for x in w.hosts.rows.values() { if x.role == .Workers { all.push((x.id.clone(), "Server ${x.name}")) } }
     for p in w.projects.rows.values() { if p.workspace == workspace && !p.archived { all.push((p.id.clone(), "Project ${p.name}")) } }
-    kit.open(mut h, "span", [("data-on:change", "noe.visit(evt.target.value.startsWith('pr_') ? '/p/' + evt.target.value + '/settings' : '/settings/projects?for=' + encodeURIComponent(evt.target.value))")])
+    kit.open(mut h, "span", [("data-on:change", "ichor.visit(evt.target.value.startsWith('pr_') ? '/p/' + evt.target.value + '/settings' : '/settings/projects?for=' + encodeURIComponent(evt.target.value))")])
     select(mut h, "setting.scope", "scope", "Applying settings for", all, scope.id())
     h.raw("</span></div>")
 }
@@ -152,7 +152,7 @@ pub fn World.setting_menu(w: World, q: Req) -> Option<http.SafeHtml> {
         ("project", "This project", if project.is_empty() { "-" } else { w.pref(.Project(project.clone()), l.name) }, "/p/$project/settings"),
         ("host", if host.is_empty() { "" } else { "Server ${w.server_name(host)}" }, if host.is_empty() { "-" } else { w.pref(.Host(host.clone()), l.name) }, "/settings/projects?for=$host"),
         ("workspace", "All servers", w.pref(.Workspace(q.workspace.clone()), l.name), "/settings/projects"),
-        ("file", match project { "" => "", _ => { let f = w.project_file(project); if f.name.is_empty() { "noe.json" } else { f.name.clone() } } }, if project.is_empty() || l.file.is_empty() { "-" } else { w.file_value(project, l.name) }, "/p/$project/settings"),
+        ("file", match project { "" => "", _ => { let f = w.project_file(project); if f.name.is_empty() { "ichor.json" } else { f.name.clone() } } }, if project.is_empty() || l.file.is_empty() { "-" } else { w.file_value(project, l.name) }, "/p/$project/settings"),
         ("usual", "Built in", l.usual.clone(), "")
     ]
     for a in add {

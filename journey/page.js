@@ -2,7 +2,7 @@
 // changed anything, and what looks wrong. The test calls it through `__journey`; `__seen` is a DevTools binding.
 (() => {
   if (window.top !== window || window.__journey) return
-  // Links inside written text (Markdown) belong to the text and not to Noe.
+  // Links inside written text (Markdown) belong to the text and not to Ichor.
   const CONTROL = 'a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [data-c]'
   const CONTENT = '.md'
 

@@ -4,7 +4,7 @@
 // Files come from strangers. A viewer makes its own elements, sets everything it finds as text, and never follows an address
 // that a file names. Pictures are shown from data of the file only.
 {
-  const { el, icon, fileIcon, leaf, menu, say } = noe.parts
+  const { el, icon, fileIcon, leaf, menu, say } = ichor.parts
   const MB = 1e6
   const sizeText = n => n < 1000 ? `${n} B` : n < MB ? `${Math.ceil(n / 1000)} kB` : `${(n / MB).toFixed(1)} MB`
   const quiet = (words, wrong) => el('p', { class: wrong ? 'wrong' : 'muted', role: 'status' }, words)
@@ -12,7 +12,7 @@
   // The bytes of a file. Above `free` a person is asked first, and above `most` it is not loaded at all.
   async function bytesOf(box, src, { free = 50 * MB, most = 256 * MB, size = 0, inside = '' } = {}) {
     if (!size && !inside) size = await sizeOf(src)
-    if (size > most) throw Error(`This file has ${sizeText(size)}. Noe shows files of this kind up to ${sizeText(most)}. Download it.`)
+    if (size > most) throw Error(`This file has ${sizeText(size)}. Ichor shows files of this kind up to ${sizeText(most)}. Download it.`)
     if (size > free) await loadAnyway(box, size)
     const answer = await fetch(src + (inside ? '&inside=' + encodeURIComponent(inside) : ''))
     if (!answer.ok) throw Error(answer.status === 503 ? await answer.text() : 'The file could not be loaded.')
@@ -75,13 +75,13 @@
     if (document.querySelector(`script[data-name="${name}"]`)?.dataset.ready) return done()
     const s = document.querySelector(`script[data-name="${name}"]`) ?? el('script', { 'data-name': name, src: `/web/${name}?v=${document.body.dataset.files}` })
     s.addEventListener('load', () => { s.dataset.ready = '1'; done() })
-    s.addEventListener('error', () => { s.remove(); bad(Error('A part of Noe could not be loaded. Reload the page.')) })
+    s.addEventListener('error', () => { s.remove(); bad(Error('A part of Ichor could not be loaded. Reload the page.')) })
     if (!s.isConnected) document.head.append(s)
   })
   const ask = async (src, what, fields = []) => {
     const url = new URL(src, location.href), [, , kind, id] = url.pathname.split('/')
     const answer = await fetch(`/shelf/${kind}/${id}/${what}?path=${encodeURIComponent(url.searchParams.get('path') ?? '')}`, { method: 'POST', body: new URLSearchParams(fields) })
-    if (!answer.ok) throw Error('Noe does not answer. Try again in a moment.')
+    if (!answer.ok) throw Error('Ichor does not answer. Try again in a moment.')
     const { error, answer: found } = await answer.json()
     if (error) throw Error(error)
     return found
@@ -137,7 +137,7 @@
           try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { throw Error('This file is no text and no picture, so there is nothing to show.') }
           const part = el('div', { class: 'code inner-code' })
           one.replaceChildren(part, save)
-          await noeEdit.show(part, text, r.name)
+          await ichorEdit.show(part, text, r.name)
         }
       } catch (e) { one.replaceChildren(quiet(e.message, true), ...(r.size > 10 * 1024 * 1024 ? [] : [save])) }
     }
@@ -175,17 +175,17 @@
   // --- Fonts ---
 
   views.font = async (box, { src, name, size }) => {
-    if (size > 10 * MB) throw Error('Noe shows fonts up to 10 MB. Download this one.')
+    if (size > 10 * MB) throw Error('Ichor shows fonts up to 10 MB. Download this one.')
     const bytes = await bytesOf(box, src, { size, most: 10 * MB })
-    const face = new FontFace('noe-sample', bytes.buffer)
+    const face = new FontFace('ichor-sample', bytes.buffer)
     try { await face.load() } catch { throw Error('This is not a font that the browser can read.') }
-    for (const old of document.fonts) if (old.family === 'noe-sample') document.fonts.delete(old)
+    for (const old of document.fonts) if (old.family === 'ichor-sample') document.fonts.delete(old)
     document.fonts.add(face)
     const words = 'The quick brown fox jumps over the lazy dog'
     const own = el('input', { c: 'font.text', 'aria-label': 'Your own text', value: words })
-    const lines = [48, 32, 24, 18, 14].map(px => el('p', { style: `font: ${px}px/1.35 noe-sample` }, words))
+    const lines = [48, 32, 24, 18, 14].map(px => el('p', { style: `font: ${px}px/1.35 ichor-sample` }, words))
     own.addEventListener('input', () => { for (const l of lines) l.textContent = own.value || words })
-    box.replaceChildren(own, el('div', { class: 'card font-sample' }, ...lines, el('p', { style: 'font: 22px/1.6 noe-sample' }, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 .,:;!?&@#%()[]{}+-=/')), el('p', { class: 'muted small' }, name))
+    box.replaceChildren(own, el('div', { class: 'card font-sample' }, ...lines, el('p', { style: 'font: 22px/1.6 ichor-sample' }, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 .,:;!?&@#%()[]{}+-=/')), el('p', { class: 'muted small' }, name))
   }
 
   // --- Jupyter notebooks ---
@@ -194,7 +194,7 @@
   views.notebook = async (box, { src, size }) => {
     let book
     try { book = JSON.parse(new TextDecoder().decode(await bytesOf(box, src, { size, free: 8 * MB, most: 64 * MB }))) } catch (e) { throw e instanceof SyntaxError ? Error('This is not a readable notebook.') : e }
-    if (book.nbformat !== 4 || !Array.isArray(book.cells)) throw Error('Noe shows notebooks of version 4. Look at the code of this one.')
+    if (book.nbformat !== 4 || !Array.isArray(book.cells)) throw Error('Ichor shows notebooks of version 4. Look at the code of this one.')
     const cells = book.cells.slice(0, 500), language = String(book.metadata?.language_info?.name ?? book.metadata?.kernelspec?.language ?? 'python')
     const words = cells.filter(c => c.cell_type === 'markdown').map(c => inOne(c.source))
     // The brain makes the same safe HTML of Markdown as for a message.
@@ -252,11 +252,11 @@
   }
   async function painted(text, language) {
     try {
-      await noeEdit.library()
-      const make = noeCode.languages[{ python3: 'python', ipython: 'python', js: 'javascript', bash: 'shell' }[language] ?? language.toLowerCase()]
+      await ichorEdit.library()
+      const make = ichorCode.languages[{ python3: 'python', ipython: 'python', js: 'javascript', bash: 'shell' }[language] ?? language.toLowerCase()]
       if (!make || text.length > 50000) return [text]
       const out = []
-      noeCode.highlightCode(text, make().language.parser.parse(text), noeEdit.colors(), (part, css) => out.push(css ? el('span', { class: css }, part) : part), () => out.push('\n'))
+      ichorCode.highlightCode(text, make().language.parser.parse(text), ichorEdit.colors(), (part, css) => out.push(css ? el('span', { class: css }, part) : part), () => out.push('\n'))
       return out
     } catch { return [text] }
   }
@@ -329,7 +329,7 @@
     let url = null
     if (/\.tiff?$/i.test(name)) url = await tiff(bytes)
     else url = await heic(bytes)
-    const tools = el('div', { class: 'line' }, ...[['picture.fit', 'Fit', 0], ['picture.full', '100%', 1], ['picture.larger', 'Larger', 1.5], ['picture.smaller', 'Smaller', 0.5]].map(([c, words, by]) => el('button', { c, class: 'btn ghost', onclick: e => noeZoom(e.currentTarget, by) }, words)), el('span', { class: 'muted small num', role: 'status' }))
+    const tools = el('div', { class: 'line' }, ...[['picture.fit', 'Fit', 0], ['picture.full', '100%', 1], ['picture.larger', 'Larger', 1.5], ['picture.smaller', 'Smaller', 0.5]].map(([c, words, by]) => el('button', { c, class: 'btn ghost', onclick: e => ichorZoom(e.currentTarget, by) }, words)), el('span', { class: 'muted small num', role: 'status' }))
     box.replaceChildren(el('div', { class: 'picture' }, tools, el('div', { class: 'picture-box' }, el('img', { src: url, alt: name }))))
   }
   const board = (w, h) => { const c = el('canvas'); c.width = w; c.height = h; return c }
@@ -353,7 +353,7 @@
   }
   // The first picture of a TIFF: plain, PackBits, LZW and Deflate, gray, palette, RGB and CMYK with 1 to 16 bits.
   async function tiff(bytes) {
-    const bad = why => Error(why ?? 'This TIFF is damaged or of a kind that Noe cannot read.')
+    const bad = why => Error(why ?? 'This TIFF is damaged or of a kind that Ichor cannot read.')
     const view = new DataView(bytes.buffer), little = view.getUint16(0) === 0x4949
     if (bytes.length < 16 || view.getUint16(2, little) !== 42) throw bad()
     const at = view.getUint32(4, little)
@@ -374,7 +374,7 @@
     }
     const one = (tag, usual) => tags.get(tag)?.[0] ?? usual
     const w = one(256, 0), h = one(257, 0), depth = one(258, 1), press = one(259, 1), kind = one(262, 1), samples = one(277, 1), predictor = one(317, 1), planes = one(284, 1)
-    if (!(w > 0 && h > 0) || w > 16384 || h > 16384 || w * h > 32e6) throw bad('Noe shows pictures of up to 32 megapixels. Download this one.')
+    if (!(w > 0 && h > 0) || w > 16384 || h > 16384 || w * h > 32e6) throw bad('Ichor shows pictures of up to 32 megapixels. Download this one.')
     if (![1, 2, 4, 8, 16].includes(depth) || planes !== 1 || !samples || samples > 8 || ![0, 1, 2, 3, 5].includes(kind)) throw bad()
     const tiled = tags.has(322), tw = tiled ? one(322) : w, th = tiled ? one(323) : Math.min(one(278, h), h)
     const starts = tags.get(tiled ? 324 : 273), sizes = tags.get(tiled ? 325 : 279)
@@ -389,7 +389,7 @@
       if (!sizes[n] || start + sizes[n] > bytes.length) throw bad()
       const raw = bytes.subarray(start, start + sizes[n])
       const data = press === 1 ? raw : press === 32773 ? packBits(raw, most) : press === 5 ? lzw(raw, most) : press === 8 || press === 32946 ? await inflate(raw, most, 'deflate') : null
-      if (!data) throw bad('This TIFF is packed in a way that Noe cannot read.')
+      if (!data) throw bad('This TIFF is packed in a way that Ichor cannot read.')
       const wide = depth === 16 ? 2 : 1
       const value = (row, i) => {
         const p = row * rowBytes
@@ -480,11 +480,11 @@
     if (small) for (let i = bytes.indexOf(10); i >= 0 && lines <= 500000; i = bytes.indexOf(10, i + 1)) lines++
     if (small && lines <= 500000) {
       box.replaceChildren(about, part)
-      await noeEdit.show(part, new TextDecoder().decode(bytes), name)
+      await ichorEdit.show(part, new TextDecoder().decode(bytes), name)
       return
     }
     box.replaceChildren(about, part)
-    const lib = await noeEdit.library(), language = lib.languages[noeEdit.languageOf(name, '')]?.()
+    const lib = await ichorEdit.library(), language = lib.languages[ichorEdit.languageOf(name, '')]?.()
     longLines(part, bytes, language?.language?.parser ?? language?.parser)
   }
   // Only the places of the lines are kept beside the bytes, and only the lines in view are turned into text.
@@ -495,7 +495,7 @@
       if (count === starts.length) { const more = new Uint32Array(starts.length * 2); more.set(starts); starts = more }
       starts[count++] = i + 1
     }
-    const high = Math.min(count * ROW, HIGHEST), colors = noeEdit.colors()
+    const high = Math.min(count * ROW, HIGHEST), colors = ichorEdit.colors()
     const real = () => Math.max(0, count * ROW - view.clientHeight)
     const scale = () => real() / Math.max(1, high - view.clientHeight) || 1
     const body = el('div', { class: 'long-body', style: `height: ${high}px` }), view = el('div', { class: 'long-box', tabindex: '0', 'aria-label': 'Text' }, body), decoder = new TextDecoder()
@@ -512,7 +512,7 @@
         const end = i + 1 < count ? starts[i + 1] - 1 : (count === MOST_ROWS ? bytes.indexOf(10, starts[i]) : -1)
         const text = decoder.decode(bytes.subarray(starts[i], Math.min(end < 0 ? bytes.length : end, starts[i] + 4000)))
         const code = el('code')
-        if (parser) noeCode.highlightCode(text, parser.parse(text), colors, (part, css) => code.append(css ? el('span', { class: css }, part) : part), () => {})
+        if (parser) ichorCode.highlightCode(text, parser.parse(text), colors, (part, css) => code.append(css ? el('span', { class: css }, part) : part), () => {})
         else code.textContent = text
         rows.push(el('div', { class: 'long-row' }, el('span', { class: 'num' }, String(i + 1)), code))
       }
@@ -536,7 +536,7 @@
   views.pdf = async (box, { src, size }) => {
     box.classList.add('whole')
     const lib = await loadPdf(), bytes = await bytesOf(box, src, { size, free: 50 * MB, most: 256 * MB })
-    // Scripts in a PDF never run: pdf.js needs another file for that, which Noe does not have.
+    // Scripts in a PDF never run: pdf.js needs another file for that, which Ichor does not have.
     const open = async password => {
       const task = lib.getDocument({ data: bytes.slice(), password, isEvalSupported: false, enableXfa: false, wasmUrl: PDF, standardFontDataUrl: PDF, cMapUrl: PDF, cMapPacked: true })
       try { return await task.promise } catch (e) { await task.destroy(); throw e }
@@ -548,7 +548,7 @@
     }
     if (doc.numPages > 2000) {
       await doc.loadingTask.destroy()
-      throw Error('Noe shows PDFs with up to 2,000 pages. Open this one by itself.')
+      throw Error('Ichor shows PDFs with up to 2,000 pages. Open this one by itself.')
     }
     const sizes = [], room = el('div', { class: 'pdf-pages' }), scroller = el('div', { class: 'pdf-box', tabindex: '0', 'aria-label': 'Pages' }, room)
     const first = await doc.getPage(1), usual = first.getViewport({ scale: 1 })
@@ -621,8 +621,8 @@
     function paint() {
       if (!window.CSS?.highlights) return
       const all = found.map(m => m.range).filter(r => r?.startContainer.isConnected)
-      CSS.highlights.set('noe-found', new Highlight(...all))
-      CSS.highlights.set('noe-found-now', new Highlight(...(found[at]?.range ? [found[at].range] : [])))
+      CSS.highlights.set('ichor-found', new Highlight(...all))
+      CSS.highlights.set('ichor-found-now', new Highlight(...(found[at]?.range ? [found[at].range] : [])))
     }
     let planned = false
     function draw() {
@@ -649,7 +649,7 @@
     root.findIn = () => {
       root.querySelector('.file-find-bar')?.remove()
       let turn = 0
-      const bar = noeEdit.findBar({
+      const bar = ichorEdit.findBar({
         find: text => { search(text, ++turn); return [found.length ? at + 1 : 0, found.length] },
         go: step => { if (found.length) { at = (at + step + found.length) % found.length; show() } return [found.length ? at + 1 : 0, found.length] },
         stop: () => { turn++; found = []; paint(); bar.remove() },
@@ -699,7 +699,7 @@
   document.addEventListener('load', e => {
     const image = e.target
     if (image.matches?.('.picture-box > img') && image.naturalWidth * image.naturalHeight > 32e6) {
-      image.closest('.picture').replaceChildren(quiet('Noe shows pictures of up to 32 megapixels. Download this one.', true))
+      image.closest('.picture').replaceChildren(quiet('Ichor shows pictures of up to 32 megapixels. Download this one.', true))
     }
   }, true)
 
@@ -708,7 +708,7 @@
     const img = frame.querySelector('img')
     if (!img?.naturalWidth) return
     const was = img.getBoundingClientRect(), rx = (x - was.left) / was.width, ry = (y - was.top) / was.height
-    noeZoom(img, by)
+    ichorZoom(img, by)
     const now = img.getBoundingClientRect()
     frame.scrollLeft += now.left + rx * now.width - x
     frame.scrollTop += now.top + ry * now.height - y
@@ -745,19 +745,19 @@
 
   // --- Where each kind starts ---
 
-  window.noeView = async box => {
+  window.ichorView = async box => {
     if (box.dataset.ready) return
     box.dataset.ready = '1'
     const { viewer, src, name, size } = box.dataset
     try {
       if (viewer === 'office' || viewer === 'book') await script('office.js')
-      await (views[viewer] ?? noe.viewers[viewer])(box, { src, name, size: Number(size) })
+      await (views[viewer] ?? ichor.viewers[viewer])(box, { src, name, size: Number(size) })
     } catch (e) {
       console.info(e)
       box.replaceChildren(el('div', { class: 'empty' }, el('b', {}, 'This cannot be shown'), el('p', {}, e.message || 'The file cannot be read.')))
     }
   }
-  noe.viewers = {}
-  noe.readHeic = heic
-  noe.viewing = { bytesOf, askPassword, pictureFrom, typeOf, inflate, grid, quiet, sizeText, board }
+  ichor.viewers = {}
+  ichor.readHeic = heic
+  ichor.viewing = { bytesOf, askPassword, pictureFrom, typeOf, inflate, grid, quiet, sizeText, board }
 }

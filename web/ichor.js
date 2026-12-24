@@ -2,24 +2,24 @@
 //
 // A link does not load a new document. The brain sends the page, and only `live`, `main`, `panel` and `panel-toggle` are
 // put in place, so the menu, its scroll position and its live connection stay. When the address asks for a panel and the
-// main part shows the same as before, only the panel changes. Code of the brain opens a page with `noe.visit(address)`.
+// main part shows the same as before, only the panel changes. Code of the brain opens a page with `ichor.visit(address)`.
 //
-// `noe.features` has what starts with a part of the page. Each function gets the element and a list for what has to end
+// `ichor.features` has what starts with a part of the page. Each function gets the element and a list for what has to end
 // when the part leaves. Another script can add its own before the page is ready. After each change the window gets the
-// event `noe-page`.
+// event `ichor-page`.
 // Two windows can show two workspaces. Each request says which one its page belongs to.
 const send = window.fetch
 window.fetch = (to, options = {}) => {
   // Another site gets the request as it is: it would refuse a header that it does not know.
   if (new URL(to instanceof Request ? to.url : to, location.href).origin !== location.origin) return send(to, options)
   const headers = new Headers(options.headers)
-  if (document.body?.dataset.workspace && !headers.has('X-Noe-Workspace')) headers.set('X-Noe-Workspace', document.body.dataset.workspace)
+  if (document.body?.dataset.workspace && !headers.has('X-Ichor-Workspace')) headers.set('X-Ichor-Workspace', document.body.dataset.workspace)
   return send(to, { ...options, headers })
 }
 
 // The width of the list on the left counts before anything is painted. `side.js` changes it.
 {
-  const kept = JSON.parse(localStorage.getItem('noe-side-width') || 'null')
+  const kept = JSON.parse(localStorage.getItem('ichor-side-width') || 'null')
   if (kept?.width) document.documentElement.style.setProperty('--side', kept.width + 'px')
   document.documentElement.toggleAttribute('data-side-hidden', !!kept?.hidden)
 }
@@ -29,7 +29,7 @@ const PANEL_WORDS = ['panel', 'mode', 'path', 'mission', 'file', 'line', 'column
 const SCROLLERS = ['#main .scroll', '#panel .panel-body']
 const features = { main: [terminals, settings], panel: [terminals] }
 const ending = { main: [], panel: [] }
-window.noe = Object.assign(window.noe ?? {}, { features, PANEL_WORDS, visit: to => { ahead = null; return visit(to) } })
+window.ichor = Object.assign(window.ichor ?? {}, { features, PANEL_WORDS, visit: to => { ahead = null; return visit(to) } })
 
 function start(part) {
   const root = byId(part)
@@ -37,7 +37,7 @@ function start(part) {
   // A part that breaks must not leave a page that looks well and does nothing.
   try { for (const feature of features[part]) feature(root, ending[part]) } catch (error) {
     console.warn(error)
-    noe.broken?.(`${error?.stack ?? error}`, () => visit(location.href))
+    ichor.broken?.(`${error?.stack ?? error}`, () => visit(location.href))
   }
 }
 function end(part) { for (const stop of ending[part].splice(0)) stop() }
@@ -46,8 +46,8 @@ function end(part) { for (const stop of ending[part].splice(0)) stop() }
 
 const address = url => url.pathname + url.search
 // Where each entry of the history was scrolled to. A reload keeps it.
-const places = JSON.parse(sessionStorage.getItem('noe-places') || '{}')
-let here = history.state?.noe ?? `${Date.now()}`
+const places = JSON.parse(sessionStorage.getItem('ichor-places') || '{}')
+let here = history.state?.ichor ?? `${Date.now()}`
 let turn = 0, stopper, ahead
 history.scrollRestoration = 'manual'
 
@@ -82,7 +82,7 @@ function pageOf(link) {
   // The panel may be open on a wide screen and not fit on this one.
   if (link.id === 'panel-toggle' && !byId('panel').getClientRects().length) to = link.dataset.open
   const url = new URL(to, location.href)
-  if (url.origin !== location.origin || /^\/(web|w|image|page|raw|export|put|shelf|auth|pair|agent|_noe|live)(\/|$)/.test(url.pathname)) return
+  if (url.origin !== location.origin || /^\/(web|w|image|page|raw|export|put|shelf|auth|pair|agent|_ichor|live)(\/|$)/.test(url.pathname)) return
   if (url.hash && address(url) === address(location)) return
   return whole(sameTab(url, link))
 }
@@ -95,8 +95,8 @@ function sameTab(url, from) {
 }
 
 async function load(url, signal, early) {
-  const headers = { 'Noe-Part': '1' }
-  if (early) headers['Noe-Early'] = '1'
+  const headers = { 'Ichor-Part': '1' }
+  if (early) headers['Ichor-Early'] = '1'
   const answer = await fetch(url, { headers, signal })
   return { ok: answer.ok, url: answer.url, html: await answer.text() }
 }
@@ -123,7 +123,7 @@ async function visit(to, entry) {
     const page = await ready || await load(url, stopper.signal)
     if (mine !== turn) return
     const doc = new DOMParser().parseFromString(page.html, 'text/html')
-    // Another version of Noe, another workspace with its own menu, a page for people who are not signed in, or no page:
+    // Another version of Ichor, another workspace with its own menu, a page for people who are not signed in, or no page:
     // the browser opens it as a whole.
     if (!page.ok || !doc.getElementById('main') || ['files', 'workspace'].some(name => doc.body.dataset[name] !== document.body.dataset[name])) {
       if (entry) location.reload()
@@ -139,8 +139,8 @@ async function visit(to, entry) {
     if (entry) return location.reload()
     const note = document.createElement('div')
     note.className = 'toast'
-    note.textContent = 'Noe does not answer. Try again in a moment.'
-    window.noeOfferRecovery?.()
+    note.textContent = 'Ichor does not answer. Try again in a moment.'
+    window.ichorOfferRecovery?.()
     byId('toasts').append(note)
   } finally {
     if (mine === turn) delete document.documentElement.dataset.visiting
@@ -160,7 +160,7 @@ function show(doc, url, entry) {
   if (entry) here = entry
   else if (url.href !== location.href) {
     here = `${Date.now()}`
-    history.pushState({ noe: here }, '', url)
+    history.pushState({ ichor: here }, '', url)
   }
 
   const parts = onlyPanel ? ['panel', 'panel-toggle'] : ['live', 'main', 'panel', 'panel-toggle']
@@ -184,7 +184,7 @@ function show(doc, url, entry) {
   else if (same && !onlyPanel) scrollBack(tops)
   if (url.hash) byId(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView()
   focusAfter(onlyPanel, same && used)
-  dispatchEvent(new CustomEvent('noe-page'))
+  dispatchEvent(new CustomEvent('ichor-page'))
 }
 
 // The focus stays on the control that somebody used, or goes to the field that waits for them, or to the new page.
@@ -226,15 +226,15 @@ addEventListener('pointerdown', e => {
 // A change can make a page that is on its way old.
 document.addEventListener('datastar-fetch', e => { if (e.detail.type === 'started') ahead = null })
 let shownAddress = address(location)
-addEventListener('noe-page', () => { shownAddress = address(location) })
+addEventListener('ichor-page', () => { shownAddress = address(location) })
 addEventListener('popstate', e => {
   // Only the place in the page is another one.
   if (address(location) === shownAddress) return
-  visit(location.href, e.state?.noe ?? 'first')
+  visit(location.href, e.state?.ichor ?? 'first')
 })
 addEventListener('pagehide', () => {
   places[here] = scrolled()
-  sessionStorage.setItem('noe-places', JSON.stringify(Object.fromEntries(Object.entries(places).slice(-100))))
+  sessionStorage.setItem('ichor-places', JSON.stringify(Object.fromEntries(Object.entries(places).slice(-100))))
 })
 
 // --- The menu ---
@@ -263,10 +263,10 @@ function settings(root) {
 // Sizes the frames of agent pages. A frame only says how tall its page is, and only its own height changes.
 addEventListener('message', (event) => {
   // A sandboxed frame has no origin. Anything else is not one of ours.
-  if (event.origin !== 'null' || !event.data || event.data.noe !== 'height') return
+  if (event.origin !== 'null' || !event.data || event.data.ichor !== 'height') return
   const height = Number(event.data.height)
   if (!Number.isFinite(height)) return
-  for (const frame of document.querySelectorAll('iframe[data-noe-frame]')) {
+  for (const frame of document.querySelectorAll('iframe[data-ichor-frame]')) {
     if (frame.contentWindow !== event.source) continue
     frame.style.height = Math.min(Math.max(height, 80), 20000) + 'px'
   }
@@ -321,11 +321,11 @@ function terminals(root, later) {
       const box = screen.getBoundingClientRect(), part = box.width / screen.offsetWidth
       post('resize', {cols:Math.max(1, Math.floor(screen.clientWidth * part / wide)), rows:Math.max(1, Math.floor(screen.clientHeight * part / high))})
     }
-    addEventListener('noe-look', measure)
+    addEventListener('ichor-look', measure)
     size.observe(screen)
     const output = new MutationObserver(() => { screen.scrollTop = screen.scrollHeight })
     output.observe(screen, {subtree:true, childList:true})
-    later.push(() => { size.disconnect(); output.disconnect(); removeEventListener('noe-look', measure) })
+    later.push(() => { size.disconnect(); output.disconnect(); removeEventListener('ichor-look', measure) })
     // A panel that is only still open from the page before does not take the keys away from the composer.
     if (root.id === 'main' || new URLSearchParams(location.search).get('panel') === 'terminal') screen.focus()
   }
@@ -336,8 +336,8 @@ function terminals(root, later) {
 
 // The width of the panel in this browser: one for each page, or one for all when the
 // person wants that (Appearance). A page without its own takes the last one.
-noe.panelWidth = {
-  all() { try { const kept = JSON.parse(localStorage.getItem('noe-panel') ?? '{}'); return typeof kept === 'number' ? { all: kept, last: kept } : kept } catch { return {} } },
+ichor.panelWidth = {
+  all() { try { const kept = JSON.parse(localStorage.getItem('ichor-panel') ?? '{}'); return typeof kept === 'number' ? { all: kept, last: kept } : kept } catch { return {} } },
   place: () => document.documentElement.dataset.panelShared === 'on' ? 'all' : location.pathname,
   show() {
     const kept = this.all(), width = kept[this.place()] ?? kept.last, style = document.documentElement.style
@@ -347,13 +347,13 @@ noe.panelWidth = {
   keep(width) {
     const kept = this.all(), names = Object.keys(kept)
     if (names.length > 200) delete kept[names[0]]
-    localStorage.setItem('noe-panel', JSON.stringify({ ...kept, [this.place()]: width, last: width }))
+    localStorage.setItem('ichor-panel', JSON.stringify({ ...kept, [this.place()]: width, last: width }))
   },
 }
-noe.panelWidth.show()
-for (const name of ['noe-page', 'noe-look']) addEventListener(name, () => noe.panelWidth.show())
+ichor.panelWidth.show()
+for (const name of ['ichor-page', 'ichor-look']) addEventListener(name, () => ichor.panelWidth.show())
 start('main')
 start('panel')
 mark()
-history.replaceState({ noe: here }, '')
+history.replaceState({ ichor: here }, '')
 if (performance.getEntriesByType('navigation')[0]?.type !== 'navigate') scrollBack(places[here])

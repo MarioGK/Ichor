@@ -2,7 +2,7 @@
 /// and reading answers aloud with device or cloud voices.
 ///
 /// The brain passes recordings on to the STT proxy over HTTP without storing or logging audio, with at most two concurrent
-/// requests. Secrets come from the `speech` secret file (`NOE_SPEECH_FILE`) or workspace overrides stored in the vault.
+/// requests. Secrets come from the `speech` secret file (`ICHOR_SPEECH_FILE`) or workspace overrides stored in the vault.
 namespace brain
 
 /// Prefix in `Secret.service` for speech keys so turns never receive them.
@@ -22,7 +22,7 @@ pub const VOICE_LANGUAGES: [(str, str); 40] = [
     ("no", "Norwegian"), ("ro", "Romanian"), ("sk", "Slovak"), ("sl", "Slovenian"), ("sr", "Serbian"), ("sv", "Swedish"), ("ta", "Tamil"), ("th", "Thai"), ("tr", "Turkish"), ("uk", "Ukrainian"),
 ]
 
-/// JSON format of `NOE_SPEECH_FILE` (`/dev/shm/noe/speech` on beta, `~/.config/noe/speech.json` in the journey).
+/// JSON format of `ICHOR_SPEECH_FILE` (`/dev/shm/ichor/speech` on beta, `~/.config/ichor/speech.json` in the journey).
 @derive(std.Json)
 pub struct SpeechFile { pub url: str = "", pub token: str = "", pub model: str = "" }
 
@@ -363,7 +363,7 @@ pub fn voice_transcribe(
     words: Vec<VoiceWord> = [], hints: Vec<str> = [],
 ) -> Result<str, str> needs { http.Client, std.sys.Clock } {
     if url.is_empty() { return .Err("No speech service is configured yet. Add its address in Settings, Voice.") }
-    let mark = "noe-voice-9c4f21e8a7"
+    let mark = "ichor-voice-9c4f21e8a7"
     let body = std.bytes.Bytes.with_capacity(audio.len() + 1024)
     let use_model = if model.is_empty() { VOICE_DEFAULT_MODEL.clone() } else { model.clone() }
     let fields: Vec<(str, str)> = [("model", use_model), ("response_format", "json")]

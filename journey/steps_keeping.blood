@@ -120,7 +120,7 @@ pub fn keeping_delete(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     for i in 1..=2 {
         let t = old_thread("boat_$i", "Boat $i", "pr_boatyard", i * 60_000)
         t.host = "ho_workers"
-        t.branch = "noe/th_boat_$i"
+        t.branch = "ichor/th_boat_$i"
         w.write_threads([t])?
     }
     w.start_brain()?

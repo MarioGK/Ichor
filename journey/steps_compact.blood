@@ -4,9 +4,9 @@ namespace journey
 priv const COMPACT_LINE: str = "[...document.querySelectorAll('#turns .thread-mark')].filter(e => /^Memory shortened · [0-9.]+k → [0-9.]+k tokens$/.test(e.innerText.trim())).length"
 
 pub fn compact_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     // Nobody waits an hour or pays for 200,000 tokens here.
-    w.brain_env = ["NOE_COMPACT_FROM=12000", "NOE_COMPACT_SECONDS=20"]
+    w.brain_env = ["ICHOR_COMPACT_FROM=12000", "ICHOR_COMPACT_SECONDS=20"]
     w.restart_brain()?
     b.enter(w)?
     render_models(mut b, w)?

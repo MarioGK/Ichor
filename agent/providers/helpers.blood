@@ -78,10 +78,10 @@ fn Live.say_aside(l: Live) needs { Report } {
 /// Whether the turn has to stay open: for subagents always, and for commands that the model waits for.
 fn Live.has_aside(l: Live) -> bool { l.beside.work.any({ w => w.kind == "agent" || w.kind == "workflow" || l.beside.marked.contains("*") || l.beside.marked.contains(w.id) }) }
 
-/// The model says with a tool of Noe what it waits for. This is read here and not in the brain, so that it counts before the
+/// The model says with a tool of Ichor what it waits for. This is read here and not in the brain, so that it counts before the
 /// answer ends.
 fn Live.note_wait(mut l: Live, name: str, input: std.json.Value) {
-    // `tool_call` reaches every tool of Noe, so the model can also call this one through it.
+    // `tool_call` reaches every tool of Ichor, so the model can also call this one through it.
     if name.ends_with("tool_call") && word(input, "name") == "wait_for_background" {
         let inner = field(input, "arguments")
         l.note_wait("wait_for_background", if inner.is_object() { inner } else { std.json.Value.parse(rendered(inner)) ?? .Null })
@@ -236,7 +236,7 @@ fn Live.claude_frees(mut l: Live) needs { std.sys.Clock } {
     for id in l.calls.keys_view() { if l.calls.get_view(id) is .Some(i) { if i.kind == .Command || i.tool == "Task" || i.tool == "Agent" { waits = true } } }
     if !waits { return }
     l.beside.freed_at = std.sys.Clock.now()
-    l.send(r#"{"type":"control_request","request_id":"noe-free","request":{"subtype":"background_tasks"}} "#.trim().clone())
+    l.send(r#"{"type":"control_request","request_id":"ichor-free","request":{"subtype":"background_tasks"}} "#.trim().clone())
 }
 
 /// Claude Code cannot free a command in its first seconds, and says nothing about it. So it is asked again as long as a
@@ -269,7 +269,7 @@ fn Live.stop_work(mut l: Live, provider: wire.Provider, work: str) {
     if provider == .Claude {
         let task = work.clone()
         for id in l.beside.calls.keys() { if l.beside.calls.get_cloned(id) == .Some(work.clone()) { task = id.clone() } }
-        l.send("{\"type\":\"control_request\",\"request_id\":\"noe-stop\",\"request\":{\"subtype\":\"stop_task\",\"task_id\":${quoted(task)}}}")
+        l.send("{\"type\":\"control_request\",\"request_id\":\"ichor-stop\",\"request\":{\"subtype\":\"stop_task\",\"task_id\":${quoted(task)}}}")
     }
     if provider == .Codex {
         let .Some(turn) = l.beside.turns.get_cloned(work) else { return }

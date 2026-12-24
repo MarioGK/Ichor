@@ -101,7 +101,7 @@ priv fn menu_first(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("palette.open", .Text("Find or open"))?
     b.click_for("palette.close", .Gone("Find or open"))?
     b.click_for("side.settings", .Page("/settings"))?
-    b.proves("noe.menu.empty")
+    b.proves("ichor.menu.empty")
 }
 
 priv fn menu_make(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -136,8 +136,8 @@ priv fn menu_make(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.pick("side.workspace", "Lighthouse", .Page("/t/th_"))?
     b.wait_for("the other chat is open", "document.querySelector('#side [aria-current=page] .name')?.textContent === 'Lighthouse'")?
     b.look("menu-two")?
-    b.proves("noe.workspace.create")
-    b.proves("noe.menu.workspaces")
+    b.proves("ichor.workspace.create")
+    b.proves("ichor.menu.workspaces")
 
     b.step("No page makes a God or a thread by hand")?
     for path in ["/b", "/t", "/p", "/settings/workspaces"] {
@@ -147,7 +147,7 @@ priv fn menu_make(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     }
     if w.direct(by_cookie(w.cookie), .Post, "/b/new", "name=Second&purpose=None")?.status < 400 { fail Fault.Wrong("A second God can be made by hand") }
     if w.documents("bots")?.len() != 2 { fail Fault.Wrong("There is more than one God for each workspace") }
-    b.proves("noe.workspace.one-god")
+    b.proves("ichor.workspace.one-god")
 }
 
 priv fn menu_says(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -169,7 +169,7 @@ priv fn menu_says(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.open("${w.origin}/t/$chat")?
     b.pick("asks.option", "Tulips", .Sends("/asks/as_garden/pick/0"))?
     b.wait_for("the amber dot is gone", "![...document.querySelectorAll('#side .place .dot')].some(e => (e.getAttribute('aria-label') ?? e.title) === 'Asks you something')")?
-    b.proves("noe.menu.dots")
+    b.proves("ichor.menu.dots")
 }
 
 priv fn menu_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -200,7 +200,7 @@ priv fn menu_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.click_and_answer("workspace.repository-remove", true, .Text("Taken out"), "harbor")?
     b.click_for("workspace.repository-back", .Gone("Taken out"))?
     b.click_for("workspace.repository", .Page("/p/pr_"))?
-    b.proves("noe.workspace.repositories")
+    b.proves("ichor.workspace.repositories")
 
     b.step("Every tab opens, and the chat is one click away")?
     b.open(home)?
@@ -221,7 +221,7 @@ priv fn menu_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.open("${w.origin}/settings/workspaces")?
     b.look("workspaces-list")?
     b.pick("workspaces.settings", "Garden", .Page("/settings/workspaces/ws_"))?
-    b.proves("noe.workspace.settings")
+    b.proves("ichor.workspace.settings")
 
     b.step("Put a workspace away and use it again")?
     b.click_and_answer("workspaces.archive", true, .Text("Use again"))?
@@ -248,7 +248,7 @@ priv fn menu_phone(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Garden", ".context-title")?
     b.press("Escape")?
     b.size(1280, 800)?
-    b.proves("noe.menu.phone")
+    b.proves("ichor.menu.phone")
 }
 
 priv fn menu_older(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -269,11 +269,11 @@ priv fn menu_older(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.click_for("workspace.older", .Page("/b/bo_rosemary"))?
     b.open("${w.origin}/t/th_rosemary")?
     b.see("The thyme needs less water.", "#turns")?
-    b.proves("noe.workspace.older")
+    b.proves("ichor.workspace.older")
 
     b.step("Such a workspace can call its God, too")?
     b.open("${w.origin}/settings/workspaces/first")?
     b.click_for("workspace.call-god", .Page("/t/th_"))?
     b.wait_for("its chat is open", "document.querySelector('#side [aria-current=page] .name')?.textContent === 'Main'")?
-    b.proves("noe.workspace.call-god")
+    b.proves("ichor.workspace.call-god")
 }

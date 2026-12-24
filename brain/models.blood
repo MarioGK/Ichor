@@ -235,7 +235,7 @@ fn effort_word(effort: str) -> str {
 
 // --- Menus ---
 
-/// A menu of models. When its form has a menu of efforts, `noe.js` keeps that one in step.
+/// A menu of models. When its form has a menu of efforts, `ichor.js` keeps that one in step.
 pub struct ModelMenu {
     pub thread: str = "",
     pub project: str = "",

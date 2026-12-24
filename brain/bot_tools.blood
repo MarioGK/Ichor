@@ -77,7 +77,7 @@ pub struct SettleThread { @kit.Args(about: "Id of the thread", required: true) p
 pub struct SearchThreads {
     @kit.Args(about: "Words to find. All of them must be in the same message or title. A part of a word is enough. Capital letters and accents do not matter.", required: true) pub text: str = "",
     @kit.Args(about: "Id or name of a project") pub project: str = "",
-    @kit.Args(about: "Who wrote it: person, model, bot or noe") pub author: str = "",
+    @kit.Args(about: "Who wrote it: person, model, bot or ichor") pub author: str = "",
     @kit.Args(about: "State of the thread: open, settled, working, asks or failed") pub state: str = "",
     @kit.Args(about: "Only the last days, for example 7") pub days: u64 = 0,
     @kit.Args(about: "A part of the name of the branch") pub branch: str = "",
@@ -245,7 +245,7 @@ pub fn World.thread_pages(w: World, t: Thread, number: u64, around: str, activit
         let work = !is_message(i)
         if (work && !activity) || (i.text.trim().is_empty() && !work) { continue }
         let first = true
-        let who = match i.author { .Person => "A person", .Model => w.voice_of(t), .Bot => w.name_from(i.from), .Noe => "Noe" }
+        let who = match i.author { .Person => "A person", .Model => w.voice_of(t), .Bot => w.name_from(i.from), .Ichor => "Ichor" }
         let text = if !work { "### $who (${i.id})\n${i.text}" } else if i.kind == .Thinking { "### $who thinks (${i.id})\n${short(i.text, 600)}" } else { "### ${i.tool} (${i.id})\n${short(i.input, 600)}\n→ ${short(i.output, 600)}" }
         for part in page_parts(text) {
             if pages.is_empty() || pages[pages.len() - 1].len() + part.len() > PAGE_BYTES { pages.push(part.clone()) } else { pages[pages.len() - 1].push("\n\n$part") }
@@ -317,7 +317,7 @@ priv fn World.search_threads(mut w: World, by: Caller, a: SearchThreads) -> Resu
     if a.text.trim().len() < 2 { return .Err("Write at least two letters to search for.") }
     let author = std.text.lower(a.author.trim())
     let state = std.text.lower(a.state.trim())
-    match author { "" | "person" | "model" | "bot" | "noe" => (), _ => return .Err("The author must be person, model, bot or noe.") }
+    match author { "" | "person" | "model" | "bot" | "ichor" => (), _ => return .Err("The author must be person, model, bot or ichor.") }
     match state { "" | "open" | "settled" | "working" | "asks" | "failed" => (), _ => return .Err("The state must be open, settled, working, asks or failed.") }
     let project = w.project_or_error(by.thread.bot, a.project)?
     let at = now()
@@ -336,7 +336,7 @@ priv fn World.message_bot(mut w: World, by: Caller, a: MessageBot) -> Result<str
         if a.wait { x.hush = .Asked }
     })
     let what = if a.wait { "asks in ${link_to(t)} and waits for the answer. Answer with `message_thread`." } else { "writes from ${link_to(t)} and goes on working." }
-    w.say(home, .Noe, t.agent, "**${w.name_from(t.agent)}** $what\n\n${quoted(a.text.trim())}", [])
+    w.say(home, .Ichor, t.agent, "**${w.name_from(t.agent)}** $what\n\n${quoted(a.text.trim())}", [])
     .Ok(if a.wait { "Your God has the question. End your turn now. The answer arrives as your next message." } else { "Your God has the message. Go on." })
 }
 

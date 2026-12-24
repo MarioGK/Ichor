@@ -73,7 +73,7 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/p")?
     b.pick("project.open", "Dock Yard", .Page("/p/pr_dock-yard-"))?
     let model = px_live_model(w)?
-    let read = "Call Noe's project_read tool for Dock Yard."
+    let read = "Call Ichor's project_read tool for Dock Yard."
     let _ = b.start_thread(w, "Dock Yard", "$read Write the contents of engine/loose.txt followed by web/README.md into seen.txt in the project root. Do not change the repositories. Reply only DECKREADY.", model)?
     px_reply(mut b, "DECKREADY")?
     open_work(mut b)?
@@ -95,11 +95,11 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Match the bot card to the workspace picture")?
     b.open("${w.origin}/b")?
     b.wait_for("Dockmaster uses the workspace image", "[...document.querySelectorAll('#bots .bot-name')].some(e=>e.textContent==='Dockmaster' && e.parentElement.querySelector('img.bot-picture')?.naturalWidth===192 && e.parentElement.querySelector('img.bot-picture').src===document.querySelector('#side img.workspace-picture')?.src)")?
-    b.proves("noe.picture.bot")
+    b.proves("ichor.picture.bot")
 }
 
 priv fn px_command(w: World, args: Vec<str>) -> str needs { Drive } fails { Fault } {
-    let (code, text, error) = run_noe_cli(w, "${w.folder}/project.token", args)?
+    let (code, text, error) = run_ichor_cli(w, "${w.folder}/project.token", args)?
     if code != 0 || !text.starts_with("${w.origin}/p/pr_") { fail Fault.Wrong("The project command failed ($code): $error") }
     text.trim()
 }
@@ -107,7 +107,7 @@ priv fn px_command(w: World, args: Vec<str>) -> str needs { Drive } fails { Faul
 pub fn px_commands(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Manage a folder from a script while the work server is offline")?
     let made = w.direct(by_cookie(w.cookie), .Post, "/settings/devices/token", "label=Project+script&days=1&preset=chosen&right=settings.write&right=threads.read")?
-    let token = extract_noe_token(made.text)
+    let token = extract_ichor_token(made.text)
     if made.status != 200 || token.is_empty() { fail Fault.Wrong("Could not create a project token") }
     w.write("project.token", token)?
     let _ = px_sh(w, "mkdir -p code/net code/float; echo safe > code/net/net.txt")?
@@ -121,7 +121,7 @@ pub fn px_commands(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.see("${w.folder}/code/float", "#project-facts .repo-row")?
     b.see("Netting", ".bar")?
     let _ = px_sh(w, "grep -qx safe code/net/net.txt")?
-    b.step("Manage projects with the coordinator stopped, then start Noe with a folder")?
+    b.step("Manage projects with the coordinator stopped, then start Ichor with a folder")?
     let _ = px_sh(w, "mkdir -p code/anchor code/launch")?
     b.open("about:blank")?
     w.stop_brain()?

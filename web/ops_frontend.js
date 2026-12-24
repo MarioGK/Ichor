@@ -1,7 +1,7 @@
-// A local style layer over the bundled Noe client. Only explicitly supported
+// A local style layer over the bundled Ichor client. Only explicitly supported
 // rules reach the page; no imports, scripts, URLs or generated content.
 (() => {
-  const key = 'noe.frontend'
+  const key = 'ichor.frontend'
   const tokens = new Set(['--bg', '--side-bg', '--card', '--raised', '--active', '--line', '--line-strong', '--line-hover', '--line-bright', '--text', '--soft', '--muted', '--faint', '--accent', '--accent-deep', '--accent-ink', '--accent-hover'])
   // CSSOM expands shorthands before the allowlist is applied.
   const sizes = new Set(['row-gap', 'column-gap', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
@@ -69,11 +69,11 @@
     document.documentElement.removeAttribute('data-own-styles')
     status('Using the bundled frontend.')
   }
-  noe.restoreFrontend = async () => {
+  ichor.restoreFrontend = async () => {
     clear()
     document.getElementById('frontend-recovery')?.remove()
-    try { await store(null); noe.say('Using the bundled frontend.') }
-    catch { noe.say('Restored for this tab. Could not clear the saved choice.') }
+    try { await store(null); ichor.say('Using the bundled frontend.') }
+    catch { ichor.say('Restored for this tab. Could not clear the saved choice.') }
   }
   async function theme({thread, port, fingerprint = ''}, id) {
     const body = new URLSearchParams({thread, port, fingerprint})
@@ -91,12 +91,12 @@
     }
     throw Error()
   }
-  noe.liveFrontend = async () => {
+  ichor.liveFrontend = async () => {
     const thread = document.querySelector('[data-c="frontend.thread"]').value
     const value = document.querySelector('[data-c="frontend.address"]').value.trim()
     const port = /^http:\/\/(?:localhost|127\.0\.0\.1):(\d{4,5})\/?$/.exec(value)?.[1]
     if (!thread || !port || +port < 1024 || +port > 65535) return status('Choose a thread and enter its local HTTP address and port.')
-    if (!confirm(`Trust live style changes from ${value} in this thread? The server can change how Noe looks on this device.`)) return
+    if (!confirm(`Trust live style changes from ${value} in this thread? The server can change how Ichor looks on this device.`)) return
     const id = generation
     try {
       const result = await theme({thread, port}, id)
@@ -110,13 +110,13 @@
       apply(css, next.name)
       const active = generation
       timer = setTimeout(() => refresh(active), 2000)
-    } catch { if (id === generation) status('No supported stylesheet at that address. Check the thread, port and noe-theme.css.') }
+    } catch { if (id === generation) status('No supported stylesheet at that address. Check the thread, port and ichor-theme.css.') }
   }
   async function refresh(id) {
     if (id !== generation || !source) return
     try {
       const current = source
-      const file = current.directory && await (await current.directory.getFileHandle('noe-theme.css')).getFile()
+      const file = current.directory && await (await current.directory.getFileHandle('ichor-theme.css')).getFile()
       if (file?.size > 65536) throw Error()
       const css = current.thread ? (await theme(current, id)).css : file ? await file.text() : current.css
       if (id !== generation) return
@@ -125,7 +125,7 @@
     } catch (error) {
       if (id === generation) {
         clear()
-        window.noeOfferRecovery?.()
+        window.ichorOfferRecovery?.()
         status('Style source unavailable. Using the bundled frontend.')
         store(null).catch(() => {})
       }
@@ -134,8 +134,8 @@
   async function trust(file, directory) {
     if (file.size > 65536) throw Error()
     const css = checked(await file.text())
-    const name = directory ? `${directory.name}/noe-theme.css` : file.name
-    if (!confirm(`Trust and use ${name}? This changes how Noe looks on this device.${directory ? ' Edits in this folder will apply automatically.' : ''}`)) return
+    const name = directory ? `${directory.name}/ichor-theme.css` : file.name
+    if (!confirm(`Trust and use ${name}? This changes how Ichor looks on this device.${directory ? ' Edits in this folder will apply automatically.' : ''}`)) return
     const next = directory ? {directory, name} : {css, name}
     await store(next)
     clear()
@@ -143,13 +143,13 @@
     await refresh(generation)
   }
   const problem = error => {
-    if (error.name !== 'AbortError') status('Cannot use this source. Choose a Noe stylesheet up to 64 KiB with supported colors and sizes.')
+    if (error.name !== 'AbortError') status('Cannot use this source. Choose an Ichor stylesheet up to 64 KiB with supported colors and sizes.')
   }
-  noe.chooseFrontend = async folder => {
+  ichor.chooseFrontend = async folder => {
     if (folder && window.showDirectoryPicker) {
       try {
         const dir = await showDirectoryPicker({mode: 'read'})
-        await trust(await (await dir.getFileHandle('noe-theme.css')).getFile(), dir)
+        await trust(await (await dir.getFileHandle('ichor-theme.css')).getFile(), dir)
       } catch (error) { problem(error) }
       return
     }
@@ -158,7 +158,7 @@
     input.accept = '.css'
     input.webkitdirectory = folder
     input.onchange = () => {
-      const file = folder ? [...input.files].find(f => f.webkitRelativePath.split('/').length === 2 && f.name === 'noe-theme.css') : input.files[0]
+      const file = folder ? [...input.files].find(f => f.webkitRelativePath.split('/').length === 2 && f.name === 'ichor-theme.css') : input.files[0]
       if (file) trust(file).catch(problem)
       else problem(Error())
     }
@@ -166,8 +166,8 @@
   }
   // This URL bypasses all overrides, including a broken saved choice.
   const recovery = new URLSearchParams(location.search).get('frontend') === 'bundled'
-  if (recovery) noe.restoreFrontend()
-  noe.onMain(async () => {
+  if (recovery) ichor.restoreFrontend()
+  ichor.onMain(async () => {
     clear()
     if (recovery) return
     const id = generation
@@ -179,6 +179,6 @@
     } catch { if (id === generation) clear() }
   })
   addEventListener('keydown', event => {
-    if (event.altKey && event.shiftKey && event.code === 'KeyB' && layer.isConnected) noe.restoreFrontend()
+    if (event.altKey && event.shiftKey && event.code === 'KeyB' && layer.isConnected) ichor.restoreFrontend()
   })
 })()

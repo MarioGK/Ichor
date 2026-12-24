@@ -56,7 +56,7 @@
   })
   document.addEventListener('pointercancel', () => { down = null })
 
-  // Only the picture stops the wheel, so that the rest of Noe scrolls as before.
+  // Only the picture stops the wheel, so that the rest of Ichor scrolls as before.
   function wheel(e) {
     const at = place(e.currentTarget, e)
     if (!at) return

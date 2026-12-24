@@ -22,7 +22,7 @@
     if (plan && !again) return Promise.resolve(plan)
     asking ??= post('/voice/plan').then(a => a.ok ? a.json() : null).catch(() => null).then(p => {
       asking = null
-      if (p) { plan = p; dispatchEvent(new CustomEvent('noe-voice-plan', { detail: p })) }
+      if (p) { plan = p; dispatchEvent(new CustomEvent('ichor-voice-plan', { detail: p })) }
       return plan
     })
     return asking
@@ -30,7 +30,7 @@
 
   // --- Microphones ---
 
-  const kept = () => { try { return JSON.parse(localStorage.getItem('noe.voice.mics')) ?? [] } catch { return [] } }
+  const kept = () => { try { return JSON.parse(localStorage.getItem('ichor.voice.mics')) ?? [] } catch { return [] } }
   async function microphones() {
     const all = (await navigator.mediaDevices?.enumerateDevices?.() ?? []).filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications')
     return all.map((d, i) => ({ id: d.deviceId, label: d.label || `Microphone ${i + 1}` }))
@@ -41,7 +41,7 @@
     for (const d of here) if (!out.some(o => o.id === d.id)) out.push({ ...d, here: true })
     return out
   }
-  const rank = list => localStorage.setItem('noe.voice.mics', JSON.stringify(list.map(({ id, label }) => ({ id, label }))))
+  const rank = list => localStorage.setItem('ichor.voice.mics', JSON.stringify(list.map(({ id, label }) => ({ id, label }))))
   async function openMicrophone() {
     if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(Error(), { name: 'Insecure' })
     const first = kept().length ? (await ranked()).find(d => d.here)?.id : ''
@@ -55,7 +55,7 @@
     const end = () => { for (const t of stream.getTracks()) { t.onended = null; t.stop() } context.close().catch(() => {}) }
     try {
       await context.audioWorklet.addModule(script.replace('voice.js', 'voice_worklet.js'))
-      const node = new AudioWorkletNode(context, 'noe-capture', { numberOfOutputs: 0 })
+      const node = new AudioWorkletNode(context, 'ichor-capture', { numberOfOutputs: 0 })
       node.port.onmessage = e => hear(e.data.samples, e.data.level)
       context.createMediaStreamSource(stream).connect(node)
       await context.resume()
@@ -141,8 +141,8 @@
   const others = () => [...document.querySelectorAll(OTHERS)].filter(t => t.spellcheck && !t.classList.contains('code') && !t.closest('#composer') && t.getAttribute('spellcheck') !== 'false')
   function targetOf(field) {
     const form = field.closest('#composer')
-    if (form) return { key: draftKey(form), form: true, thread: form.dataset.thread, project: form.elements.project?.value ?? '', title: form.dataset.thread ? document.title.replace(/ · Noe$/, '') : 'New thread', url: location.pathname + location.search, caret: [field.selectionStart, field.selectionEnd] }
-    return { key: `${location.pathname}#${field.dataset.c}#${field.id}`, form: false, element: field, name: field.dataset.c, title: field.getAttribute('aria-label') || document.title.replace(/ · Noe$/, ''), url: location.pathname + location.search, project: byId('main')?.dataset.project ?? '' }
+    if (form) return { key: draftKey(form), form: true, thread: form.dataset.thread, project: form.elements.project?.value ?? '', title: form.dataset.thread ? document.title.replace(/ · Ichor$/, '') : 'New thread', url: location.pathname + location.search, caret: [field.selectionStart, field.selectionEnd] }
+    return { key: `${location.pathname}#${field.dataset.c}#${field.id}`, form: false, element: field, name: field.dataset.c, title: field.getAttribute('aria-label') || document.title.replace(/ · Ichor$/, ''), url: location.pathname + location.search, project: byId('main')?.dataset.project ?? '' }
   }
   function fieldOf(target) {
     if (target.form) { const f = byId('composer'); return draftKey(f) === target.key ? f.elements.text : null }
@@ -172,13 +172,13 @@
   // --- What a person sees ---
 
   const FAULTS = {
-    blocked: ['Mic blocked', 'This browser does not let Noe use the microphone. Allow it in the settings of the page.', 'again'],
+    blocked: ['Mic blocked', 'This browser does not let Ichor use the microphone. Allow it in the settings of the page.', 'again'],
     insecure: ['No secure page', 'A browser only records on a page with HTTPS or on localhost.', ''],
     missing: ['No mic found', 'Connect a microphone and try again.', 'again'],
     mic: ['Mic failed', 'The microphone could not be opened. Another program may use it.', 'again'],
     unplugged: ['Mic disconnected', 'The microphone went away. What you said until then is still here.', 'retry'],
     silent: ['No speech heard', 'Nothing was understood in this recording. Look at the microphone in Settings, Voice.', 'again'],
-    line: ['Connection lost', 'Noe could not reach the speech service. Your recording is still here.', 'retry'],
+    line: ['Connection lost', 'Ichor could not reach the speech service. Your recording is still here.', 'retry'],
     writing: ['Transcription failed', '', 'retry'],
     settings: ['Voice input unavailable', '', 'settings'],
     field: ['Draft unavailable', 'The field for this text is gone.', ''],
@@ -228,7 +228,7 @@
       bar.append(status)
       if (way === 'retry') bar.append(button('voice.retry', 'Retry transcription', '', () => { rec.phase = 'writing'; draw(); finish() }, 'Retry transcription'))
       if (way === 'retry' || way === 'again') bar.append(button('voice.again', 'Record again', '', () => { const t = rec.target; clear(); begin(t) }, 'Record again'))
-      if (way === 'settings') bar.append(button('voice.settings', 'Settings', '', () => { clear(); noe.visit('/settings/voice') }, 'Settings'))
+      if (way === 'settings') bar.append(button('voice.settings', 'Settings', '', () => { clear(); ichor.visit('/settings/voice') }, 'Settings'))
       bar.append(button('voice.dismiss', 'Dismiss', CROSS, clear))
       return
     }
@@ -309,7 +309,7 @@
     if (starting !== token) return
     starting = null
     if (token.cancelled) return
-    if (!now) return noe.say?.('Noe does not answer. Try again in a moment.')
+    if (!now) return ichor.say?.('Ichor does not answer. Try again in a moment.')
     const target = targetOf(field)
     clear()
     if (!listens(target) && !now.ready) {
@@ -372,7 +372,7 @@
       method: 'POST', headers: { 'Content-Type': 'audio/wav' },
       body: wavFromPcm(trimmed), signal: mine.stopper.signal,
     })
-    if (!answer.ok) throw Object.assign(Error('Noe did not take the recording.'), { said: true })
+    if (!answer.ok) throw Object.assign(Error('Ichor did not take the recording.'), { said: true })
     const a = await answer.json()
     if (a.error) throw Object.assign(Error(a.error), { said: true })
     return (a.text ?? '').trim()
@@ -459,9 +459,9 @@
     draw()
     const field = fieldOf(mine.target), all = field?.value ?? '', from = field?.selectionStart ?? 0, to = field?.selectionEnd ?? 0
     const skipped = new Promise(done => { mine.skip = () => done({ text }) })
-    const asked = post(`/voice/clean?${new URLSearchParams({ thread: mine.target.thread ?? '', project: mine.target.project ?? '' })}`, { text, before: all.slice(Math.max(0, from - 1024), from), after: all.slice(to, to + 1024) }).then(a => a.json()).catch(() => ({ error: 'Noe does not answer.' }))
+    const asked = post(`/voice/clean?${new URLSearchParams({ thread: mine.target.thread ?? '', project: mine.target.project ?? '' })}`, { text, before: all.slice(Math.max(0, from - 1024), from), after: all.slice(to, to + 1024) }).then(a => a.json()).catch(() => ({ error: 'Ichor does not answer.' }))
     const a = await Promise.race([skipped, asked])
-    if (a.error) noe.say?.(`The text was not cleaned up. ${a.error} It is here as it was heard.`)
+    if (a.error) ichor.say?.(`The text was not cleaned up. ${a.error} It is here as it was heard.`)
     return a.error ? text : a.text
   }
 
@@ -543,17 +543,17 @@
   }
   let due = 0
   const plansChange = () => { if (!due) due = setTimeout(() => { due = 0; buttons() }, 60) }
-  addEventListener('noe-voice-plan', buttons)
-  addEventListener('noe-page', () => { buttons(); readPlan(true) })
+  addEventListener('ichor-voice-plan', buttons)
+  addEventListener('ichor-page', () => { buttons(); readPlan(true) })
   document.addEventListener('DOMContentLoaded', () => {
-    noe.commands.dictate = dictate
+    ichor.commands.dictate = dictate
     buttons()
     readPlan()
     new MutationObserver(list => { if (list.some(m => [...m.addedNodes, ...m.removedNodes].some(n => n.nodeType === 1 && !n.classList?.contains('dictate-bar')))) plansChange() }).observe(document.body, { childList: true, subtree: true })
   })
   addEventListener('beforeunload', e => { if (rec?.phase === 'recording') e.preventDefault() })
 
-  noe.voice = {
+  ichor.voice = {
     start, stop, cancel, capture, wav, wavFromPcm, ranked, rank, sendWav,
     plan: readPlan,
     get currentPlan() { return plan },

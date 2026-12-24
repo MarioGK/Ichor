@@ -1,7 +1,7 @@
 // The Files tab of a thread: the tree, the menus of files, going to a file by its name, searching in all files, and the
 // window that shows a file over the chat. Everything here comes from servers: names and lines are only set as text.
 {
-  const { el, icon, fileIcon, leaf, menu, say, copy, sash, read, write, command } = noe.parts
+  const { el, icon, fileIcon, leaf, menu, say, copy, sash, read, write, command } = ichor.parts
   const desk = () => byId('desk')
   const thread = () => location.pathname.match(/^\/t\/([^/]+)/)?.[1]
   const wide = () => { const d = desk(); return !!d && d.offsetWidth >= 620 }
@@ -11,7 +11,7 @@
   // Asks the server of this thread. `fields` is a list of pairs, because a name can come more than once.
   async function ask(what, fields = [], path = '') {
     const answer = await fetch(`/shelf/t/${thread()}/${what}?path=${encodeURIComponent(path)}`, { method: 'POST', body: new URLSearchParams(fields) })
-    if (!answer.ok) throw Error('Noe does not answer. Try again in a moment.')
+    if (!answer.ok) throw Error('Ichor does not answer. Try again in a moment.')
     const { error, answer: found } = await answer.json()
     if (error) throw Error(error)
     return found
@@ -19,7 +19,7 @@
 
   // --- The tree ---
 
-  const openKey = () => 'noe-tree:' + thread()
+  const openKey = () => 'ichor-tree:' + thread()
   let open = new Set(), shown = new Map(), stamps = new Map(), chosen = '', treeOf = ''
   const joined = (folder, name) => folder ? folder + '/' + name : name
   const above = path => path.split('/').slice(0, -1)
@@ -75,7 +75,7 @@
       }, el('i', { class: 'turn' }, e.folder ? icon('right') : null), fileIcon(e.name, e.folder), el('span', { class: 'name' }, e.name))
       if (e.mark && e.mark !== 'ignored') link.append(el('b', { class: 'mark ' + e.mark, title: e.folder ? 'Something in here is changed' : e.mark === 'new' ? 'New' : 'Changed', 'aria-label': e.mark === 'new' ? 'New' : 'Changed' }, e.folder ? '•' : e.mark === 'new' ? 'A' : 'M'))
       const row = el('div', { class: 'tree-row' + (e.mark === 'ignored' ? ' ignored' : '') + (path === chosen ? ' chosen' : ''), 'data-path': path, 'data-folder': e.folder ? '1' : null, style: `--depth: ${depth}` },
-        link, el('button', { c: 'files.more', class: 'btn ghost icon', 'aria-label': 'What to do with ' + e.name, title: 'What to do with it', 'aria-haspopup': 'menu', onclick: v => noeFileMenu(v.currentTarget, path, !!e.folder), tabindex: '-1' }, icon('more')))
+        link, el('button', { c: 'files.more', class: 'btn ghost icon', 'aria-label': 'What to do with ' + e.name, title: 'What to do with it', 'aria-haspopup': 'menu', onclick: v => ichorFileMenu(v.currentTarget, path, !!e.folder), tabindex: '-1' }, icon('more')))
       if (!e.folder) {
         row.dataset.downloadUrl = rawOf(path) + '&download=1'
         row.dataset.downloadName = e.name
@@ -147,13 +147,13 @@
       if (!row || e.target.closest('button') || e.metaKey || e.ctrlKey || e.shiftKey) return
       if (row.dataset.folder) { e.preventDefault(); e.stopPropagation(); toggleFolder(row.dataset.path) }
     })
-    box.addEventListener('dblclick', e => { const row = e.target.closest('.tree-row'); if (row && !row.dataset.folder) noe.tabs.keep('file:' + row.dataset.path) })
+    box.addEventListener('dblclick', e => { const row = e.target.closest('.tree-row'); if (row && !row.dataset.folder) ichor.tabs.keep('file:' + row.dataset.path) })
     box.addEventListener('contextmenu', e => {
       const row = e.target.closest('.tree-row')
       if (!row || e.pointerType === 'touch') return
       e.preventDefault()
       e.stopPropagation()
-      noeFileMenu({ x: e.clientX, y: e.clientY }, row.dataset.path, !!row.dataset.folder)
+      ichorFileMenu({ x: e.clientX, y: e.clientY }, row.dataset.path, !!row.dataset.folder)
     })
     box.addEventListener('keydown', e => {
       const link = e.target.closest('.tree-row > .item')
@@ -169,19 +169,19 @@
         e.preventDefault()
         if (row.dataset.folder && open.has(row.dataset.path)) toggleFolder(row.dataset.path)
         else box.querySelector(`[data-path="${CSS.escape(above(row.dataset.path).join('/'))}"] > .item`)?.focus()
-      } else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { e.preventDefault(); noeFileMenu(link, row.dataset.path, !!row.dataset.folder) }
+      } else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { e.preventDefault(); ichorFileMenu(link, row.dataset.path, !!row.dataset.folder) }
     })
     box.addEventListener('pointerdown', dragRow)
 
     const bar = d.querySelector('.sash')
     const width = px => { d.style.setProperty('--tree', Math.round(Math.min(Math.max(px, 150), Math.min(520, d.offsetWidth - 260))) + 'px') }
-    if (read('noe-tree-width', 0)) width(read('noe-tree-width', 0))
+    if (read('ichor-tree-width', 0)) width(read('ichor-tree-width', 0))
     if (bar) sash(bar, {
       size: () => d.querySelector('.desk-tree').offsetWidth, sign: 1,
-      set: (px, keep) => { width(px); if (keep) write('noe-tree-width', parseInt(d.style.getPropertyValue('--tree'))) },
-      back: () => { localStorage.removeItem('noe-tree-width'); d.style.removeProperty('--tree') },
+      set: (px, keep) => { width(px); if (keep) write('ichor-tree-width', parseInt(d.style.getPropertyValue('--tree'))) },
+      back: () => { localStorage.removeItem('ichor-tree-width'); d.style.removeProperty('--tree') },
     })
-    d.classList.toggle('no-tree', read('noe-tree-off', false))
+    d.classList.toggle('no-tree', read('ichor-tree-off', false))
   }
 
   // A row that is dropped on the message becomes a mention.
@@ -215,7 +215,7 @@
   }
   // A file in a message is a chip, see `brain/chips.blood`.
   const chip = (path, folder) => ({ kind: folder ? 'folder' : 'file', label: leaf(path), value: path })
-  const intoMessage = (path, folder) => { noe.chip(chip(path, folder)) }
+  const intoMessage = (path, folder) => { ichor.chip(chip(path, folder)) }
 
   // --- What to do with a file ---
 
@@ -228,18 +228,18 @@
   async function openWith(editor, path, folder) {
     try {
       const full = await ask('where', [], path)
-      const line = !folder && path === desk()?.dataset.path ? noeEdit.line?.() ?? 0 : 0
+      const line = !folder && path === desk()?.dataset.path ? ichorEdit.line?.() ?? 0 : 0
       const link = editorLink(editor.way, editor.id, full, line)
       // The browser asks which program it should start. The page itself stays.
-      const a = el('a', { href: link, id: 'noe-open-in' })
-      byId('noe-open-in')?.remove()
+      const a = el('a', { href: link, id: 'ichor-open-in' })
+      byId('ichor-open-in')?.remove()
       a.hidden = true
       document.body.append(a)
-      dispatchEvent(new CustomEvent('noe-open-in', { detail: link }))
+      dispatchEvent(new CustomEvent('ichor-open-in', { detail: link }))
       a.click()
     } catch (e) { say(e.message, true) }
   }
-  const setUp = () => noe.visit('/settings/files')
+  const setUp = () => ichor.visit('/settings/files')
   function favorite() {
     if (!desk()) return false
     const { editors } = openIn()
@@ -283,17 +283,17 @@
       await navigator.share({ files: [typed], title: file.name })
     } catch (e) { if (e.name !== 'AbortError') say(e.message, true) }
   }
-  const go = (mode, path) => noe.visit(pageOf(mode, path))
+  const go = (mode, path) => ichor.visit(pageOf(mode, path))
   const save = url => { const a = el('a', { href: url, download: '' }); document.body.append(a); a.click(); a.remove() }
   const PREVIEWS = /\.(md|markdown|html?|svg|json|csv|tsv|mmd|mermaid|ipynb|geojson)$/i
 
-  window.noeFileMenu = (at, path, folder) => {
+  window.ichorFileMenu = (at, path, folder) => {
     const own = path === desk()?.dataset.path && !desk().classList.contains('only-tree')
     const outside = path.startsWith('/')
     const { editors } = openIn()
     const items = []
     if (!folder && !own) {
-      items.push(['file.open-tab', 'Open in a new tab', async () => { await go('view', path); noe.tabs.keep('file:' + path) }])
+      items.push(['file.open-tab', 'Open in a new tab', async () => { await go('view', path); ichor.tabs.keep('file:' + path) }])
       if (PREVIEWS.test(path)) items.push(['file.code', 'Open the code', () => go('read', path)])
     }
     if (!outside) {
@@ -302,14 +302,14 @@
       if (own) items.push(['file.reveal', 'Show in the tree', () => { reveal(path); remember(); go('list', above(path).join('/')) }])
     }
     items.push([])
-    items.push(['file.add', 'Add to the message', () => intoMessage(path, folder)], ['file.mention', 'Copy mention', () => copy(noe.chipText(chip(path, folder)), 'The mention is copied.')],
+    items.push(['file.add', 'Add to the message', () => intoMessage(path, folder)], ['file.mention', 'Copy mention', () => copy(ichor.chipText(chip(path, folder)), 'The mention is copied.')],
       ['file.path', outside ? 'Copy path' : 'Copy path in the folder', () => copy(path, 'The path is copied.')])
     if (!outside) items.push(['file.full-path', 'Copy whole path', async () => { try { await copy(await ask('where', [], path), 'The path is copied.') } catch (e) { say(e.message, true) } }])
     if (!folder) items.push(['file.copy', 'Copy file', () => copyFile(path)])
     items.push([])
     if (!folder && navigator.share) items.push(['file.share', 'Share', () => share(path)])
     items.push(['file.download', folder ? 'Download as an archive' : 'Download', () => save(rawOf(path) + (folder ? '&pack=1' : '&download=1'))])
-    if (!outside) items.push(['files.manage', 'Rename, move or delete', () => noe.visit(pageOf('manage', path) + (folder ? '&folder=1' : ''))])
+    if (!outside) items.push(['files.manage', 'Rename, move or delete', () => ichor.visit(pageOf('manage', path) + (folder ? '&folder=1' : ''))])
     menu(at, items, 'What to do with ' + leaf(path))
   }
 
@@ -322,7 +322,7 @@
       if (!shown.has(folder)) await loadFolders([folder])
       const list = shown.get(folder) ?? []
       menu(at, list.slice(0, 300).map(x => ['files.sibling', x.name, () => go(x.folder ? 'list' : 'view', joined(folder, x.name)), null]), 'Files beside this one')
-      byId('noe-menu')?.querySelectorAll('.item').forEach((b, i) => b.prepend(fileIcon(list[i].name, list[i].folder)))
+      byId('ichor-menu')?.querySelectorAll('.item').forEach((b, i) => b.prepend(fileIcon(list[i].name, list[i].folder)))
     } catch (problem) { say(problem.message, true) }
   })
 
@@ -353,7 +353,7 @@
   }
   function fileChanged(d, mark) {
     if (!mark) return
-    if (d.querySelector('form[data-edit]')) noeEdit.changed()
+    if (d.querySelector('form[data-edit]')) ichorEdit.changed()
     else d.querySelector('[data-shelf]')?.dispatchEvent(new Event('refresh'))
   }
   setInterval(look, LOOK_MS)
@@ -477,18 +477,18 @@
     const d = desk()
     if (!d || d.classList.contains('only-tree')) return false
     // In a narrow panel the tree takes the place of the file.
-    if (!wide()) return noe.visit(pageOf('list', above(d.dataset.path).join('/')))
-    write('noe-tree-off', d.classList.toggle('no-tree'))
+    if (!wide()) return ichor.visit(pageOf('list', above(d.dataset.path).join('/')))
+    write('ichor-tree-off', d.classList.toggle('no-tree'))
   }
   const onThread = () => !!thread() && !!byId('panel-toggle')?.dataset.open
   command('goToFile', onThread, () => openFinder('names'))
   command('searchFiles', onThread, () => openFinder('lines'))
   // Without the files beside the conversation it opens them first, because they know the server and the editors.
   command('openInEditor', () => (desk() ? !desk().dataset.path.startsWith('/') : onThread()), async () => {
-    if (!desk()) await noe.visit('?panel=files')
+    if (!desk()) await ichor.visit('?panel=files')
     return favorite()
   })
-  window.noeDesk = { toggle: toggleTree, refresh, ask, fold: async () => {
+  window.ichorDesk = { toggle: toggleTree, refresh, ask, fold: async () => {
     if (open.size) open.clear()
     else for (const e of shown.get('') ?? []) if (e.folder && e.mark !== 'ignored') open.add(e.name)
     remember()
@@ -497,6 +497,6 @@
   // Uploads and new files ask the tree to look again.
   document.addEventListener('refresh', e => { if (e.target.closest?.('#desk')) refresh() }, true)
 
-  noe.features.panel.push(tree)
+  ichor.features.panel.push(tree)
   tree(byId('panel') ?? document)
 }

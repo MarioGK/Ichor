@@ -8,7 +8,7 @@ namespace journey
 priv const QUEUE_MS: u64 = 120_000
 
 pub fn queue_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe with a worker that takes no work")?
+    b.step("Open Ichor with a worker that takes no work")?
     b.enter(w)?
     b.open("${w.origin}/fleet")?
     b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
@@ -26,7 +26,7 @@ pub fn queue_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 
 /// The other groups are parts of their own, so that they run at the same time.
 pub fn queue_open(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
-    b.step("Open Noe with a worker that works")?
+    b.step("Open Ichor with a worker that works")?
     b.enter(w)?
     let model = "claude/${w.model(.Claude)?}"
     b.open("${w.origin}/fleet")?

@@ -11,7 +11,7 @@ pub fn key_facts() -> Vec<(str, str)> {
         ("usagePageOpen", "the page Usage is open"), ("settingsOpen", "Settings is open"), ("threadOpen", "a thread is open"),
         ("draftThreadRoute", "a new thread is being written"), ("composerFocus", "the message field has the focus"), ("composerEmpty", "the message field is empty"), ("questionOpen", "a question of the model is open"),
         ("turnRunning", "the model works"), ("editableFocus", "a field has the focus"),
-        ("isMac", "this is a Mac"), ("isWeb", "Noe is in a browser tab"), ("isDesktop", "Noe is installed as an app"),
+        ("isMac", "this is a Mac"), ("isWeb", "Ichor is in a browser tab"), ("isDesktop", "Ichor is installed as an app"),
     ]
 }
 
@@ -27,7 +27,7 @@ pub fn condition_problem(text: str) -> str {
     let .Some(words) = condition_words(text) else { return "Use names with !, &&, || and parentheses." }
     let r = ConditionReader { words }
     if !r.either(0) || r.at != r.words.len() { return "Use names with !, &&, || and parentheses." }
-    if !r.unknown.is_empty() { return "Noe knows no condition ${r.unknown}." }
+    if !r.unknown.is_empty() { return "Ichor knows no condition ${r.unknown}." }
     ""
 }
 

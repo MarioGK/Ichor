@@ -23,10 +23,10 @@ priv fn publishing_allowed(setup: Setup, turn: Publication, folder: str, project
     if permitted.is_empty() || permitted != turn.publish_to { fail Refused { text: "Publishing has not been approved for this project on this server." } }
     let remote = (git(setup, folder, ["remote", "get-url", "--push", "--all", "origin"]) ?? "").trim()
     if remote != permitted || (git(setup, folder, ["remote", "get-url", "origin"]) ?? "").trim() != permitted { fail Refused { text: "The remote differs from the one approved for publishing." } }
-    if (git(setup, folder, ["branch", "--show-current"]) ?? "").trim() == "noe/${turn.thread}" { return }
+    if (git(setup, folder, ["branch", "--show-current"]) ?? "").trim() == "ichor/${turn.thread}" { return }
     // Rebase detaches HEAD. Only resume one that this publisher left for this thread.
     let state = publishing_rebase(setup, folder)?
-    if (std.sys.Fs.read_text("$state/noe-publisher") ?? "") != turn.thread || (std.sys.Fs.read_text("$state/head-name") ?? "").trim() != "refs/heads/noe/${turn.thread}" {
+    if (std.sys.Fs.read_text("$state/ichor-publisher") ?? "") != turn.thread || (std.sys.Fs.read_text("$state/head-name") ?? "").trim() != "refs/heads/ichor/${turn.thread}" {
         fail Refused { text: "Publishing requires the thread's own branch." }
     }
 }
@@ -83,7 +83,7 @@ priv fn publish_edits(setup: Setup, turn: Publication, f: Folder) -> str needs {
     publishing_check(setup, turn, "")?
     name_author(setup, folder)?
     let state = publishing_rebase(setup, folder)?
-    let continuing = (std.sys.Fs.read_text("$state/noe-publisher") ?? "") == turn.thread
+    let continuing = (std.sys.Fs.read_text("$state/ichor-publisher") ?? "") == turn.thread
     if !continuing && (has(state) || !git(setup, folder, ["ls-files", "-u"])?.is_empty()) { fail Refused { text: "Finish the merge or rebase first." } }
     publishing_stage(setup, turn, folder)?
     if continuing {
@@ -100,7 +100,7 @@ priv fn publish_edits(setup: Setup, turn: Publication, f: Folder) -> str needs {
             return ""
         }
         if !git_ok(setup, folder, ["rebase", "--merge", main.clone()]) {
-            if has(state) && !git(setup, folder, ["ls-files", "-u"])?.is_empty() { write_file("$state/noe-publisher", turn.thread)? }
+            if has(state) && !git(setup, folder, ["ls-files", "-u"])?.is_empty() { write_file("$state/ichor-publisher", turn.thread)? }
             fail Refused { text: "Could not rebase onto main. Resolve the conflicts in Changes and send another message to continue. Nothing was pushed." }
         }
         let next = head(setup, folder)?

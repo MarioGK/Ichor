@@ -372,7 +372,7 @@ pub fn World.actions_change(mut w: World, q: Req) -> Option<Reply> needs { Chang
             let keys = std.text.lower(q.field("keys").trim())
             if !keys.is_empty() {
                 if !(keys.contains("mod+") || keys.contains("alt+") || keys.contains("ctrl+") || (keys.starts_with("f") && keys.len() > 1)) { return .Some(.Wrong { form: "action", message: "The key needs Ctrl, Cmd or Alt." }) }
-                for c in commands() { for k in c.keys { if k.0 == keys { return .Some(.Wrong { form: "action", message: "Noe itself uses this key: ${c.name}." }) } } }
+                for c in commands() { for k in c.keys { if k.0 == keys { return .Some(.Wrong { form: "action", message: "Ichor itself uses this key: ${c.name}." }) } } }
                 for x in list { if x.keys == keys && x.id != a.id { return .Some(.Wrong { form: "action", message: "${x.name} has this key already." }) } }
             }
             if !f.url.is_empty() && !f.url.starts_with("http://") && !f.url.starts_with("https://") { return .Some(.Wrong { form: "action", message: "The page needs http:// or https:// in front." }) }

@@ -109,7 +109,7 @@ priv fn piece_call(setup: Setup, move req: http.ClientRequest) -> http.ClientRes
     let resp = try {
         let ready = (move req).with_bearer(setup.token)?.with_max_response_bytes(wire.PIECE * 2)
         http.Client.execute(ready)?
-    } catch { _ => fail Refused { text: "The connection to Noe was lost. Try again." } }
+    } catch { _ => fail Refused { text: "The connection to Ichor was lost. Try again." } }
     // Whoever wanted the piece is gone.
     if !resp.is_ok() { fail Refused { text: "Nobody waits for this file any more." } }
     resp
@@ -232,7 +232,7 @@ pub struct FilesBefore { kept: wire.Snapshot = wire.Snapshot {}, stamps: Map<str
 priv const LISTED: u64 = 200
 priv const WALKED: u64 = 5000
 
-/// A turn that Noe commits lists its files by the commit, so there is nothing to remember.
+/// A turn that Ichor commits lists its files by the commit, so there is nothing to remember.
 pub fn files_before(setup: Setup, folder: Folder, turn: wire.Turn) -> FilesBefore needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     if !turn.commit.is_empty() && !folder.base.is_empty() { return FilesBefore { skip: true } }
     let plain = folder.base.is_empty()

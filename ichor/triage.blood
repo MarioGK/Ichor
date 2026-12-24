@@ -1,6 +1,6 @@
-/// `noe triage`: an agent of this computer looks into a problem with Noe, also when Noe does not start. It takes over the
+/// `ichor triage`: an agent of this computer looks into a problem with Ichor, also when Ichor does not start. It takes over the
 /// terminal, and what it may do is decided by the person who sits there.
-namespace noe
+namespace ichor
 
 /// Name, program, what it is called, and what goes before the first message.
 priv const HELPERS: [(str, str, str, str); 3] = [("claude", "claude", "Claude Code", ""), ("codex", "codex", "Codex", ""), ("antigravity", "agy", "Antigravity", "--prompt-interactive")]
@@ -42,18 +42,18 @@ pub fn triage(agent: Option<str>, model: Option<str>, words: Vec<str>) -> u8 nee
 /// What is known without an agent. It never has the token in it.
 priv fn facts_of() -> str needs { std.sys.Host } {
     let l = known_login()
-    let out: Vec<str> = ["The command line noe has the version $VERSION."]
+    let out: Vec<str> = ["The command line ichor has the version $VERSION."]
     if l.address.is_empty() {
-        out.push("Nobody is signed in with noe here.")
+        out.push("Nobody is signed in with ichor here.")
         return std.text.join(out, "\n")
     }
     out.push("It is signed in to ${l.address}.")
-    let version: Result<Answer, Trouble> = try send(l, "GET", "/_noe/version", "", 10)
+    let version: Result<Answer, Trouble> = try send(l, "GET", "/_ichor/version", "", 10)
     match version {
-        .Ok(a) => { out.push("Noe answers there: ${a.body}") }
-        .Err(e) => { out.push("Noe does not answer there now: ${e.text}") }
+        .Ok(a) => { out.push("Ichor answers there: ${a.body}") }
+        .Err(e) => { out.push("Ichor does not answer there now: ${e.text}") }
     }
-    let check: Result<str, Trouble> = try run(l, "check_noe", "", 20)
+    let check: Result<str, Trouble> = try run(l, "check_ichor", "", 20)
     match check {
         .Ok(body) => { out.push("Its own check says:\n${hide_tokens(body)}") }
         .Err(_) => { out.push("Its own check cannot be asked.") }

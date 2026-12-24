@@ -4,10 +4,10 @@ pub fn ops_device_steps(mut b: Browser, w: World, second: str) needs { Drive, ht
     b.step("Two browsers of the same owner share workspace settings and keep independent device choices")?
     let other = Browser.start("${w.folder}/second-device", "${b.shots}/second-device")?
     defer Browser.stop(move other)
-    other.cookie(w.origin, "noe_session", second)?
+    other.cookie(w.origin, "ichor_session", second)?
     b.open("${w.origin}/settings/look")?
     b.click_for("look.own", .Sends("/look/own"))?
-    b.wait_for("this browser has its own appearance", "document.cookie.includes('noe_device=') && document.querySelector('[data-c=\"look.own\"]').checked")?
+    b.wait_for("this browser has its own appearance", "document.cookie.includes('ichor_device=') && document.querySelector('[data-c=\"look.own\"]').checked")?
     b.choose("look.width", "Wide")?
     b.wait_for("wide messages", "document.documentElement.dataset.width==='wide'")?
     b.open("${w.origin}/settings/reading")?
@@ -41,7 +41,7 @@ pub fn ops_device_steps(mut b: Browser, w: World, second: str) needs { Drive, ht
     other.open("${w.origin}/settings/reading")?
     let file = "${w.folder}/browser-export.json"
     let data = """
-        {"localStorage":{"t3code:composer-drafts:v1":{"state":{"draftsByThreadKey":{"first":{"prompt":"Unsent harbor update"}}}},"t3code:theme-appearance-mode":"light","chat_thread_sidebar_width":"319","t3.backgroundActivity.clientId":"old-browser"},"sessionStorage":{"noe-draft:/":"Kept for later"}}
+        {"localStorage":{"t3code:composer-drafts:v1":{"state":{"draftsByThreadKey":{"first":{"prompt":"Unsent harbor update"}}}},"t3code:theme-appearance-mode":"light","chat_thread_sidebar_width":"319","t3.backgroundActivity.clientId":"old-browser"},"sessionStorage":{"ichor-draft:/":"Kept for later"}}
         """
     std.sys.write_text(file, data) catch { _ => fail Fault.Wrong("Cannot save device data") }
     other.attach("legacy.device", [file], .Some(true))?

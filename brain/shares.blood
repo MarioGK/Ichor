@@ -30,7 +30,7 @@ priv const SHARE_CSP: str = "default-src 'none'; style-src 'unsafe-inline'; img-
 priv const SHARE_GEN_PREF: str = "shares.gen"
 
 pub fn World.share_gen(w: World) -> u64 {
-    let raw = w.pref(.Host("noe"), SHARE_GEN_PREF)
+    let raw = w.pref(.Host("ichor"), SHARE_GEN_PREF)
     let n = std.num.parse_u64(raw) ?? 1
     if n == 0 { 1 } else { n }
 }
@@ -56,12 +56,12 @@ priv fn World.freeze_thread(w: World, t: Thread) -> (str, u64) {
     for id in w.shown_items(t.id) {
         let .Some(i) = w.items.rows.get_cloned(id) else { continue }
         if !i.shows.is_empty() || !i.about.is_empty() { continue }
-        let class = match i.author { .Person => "msg mine", .Bot => "msg mine", .Noe => "msg note", .Model => "msg it" }
+        let class = match i.author { .Person => "msg mine", .Bot => "msg mine", .Ichor => "msg note", .Model => "msg it" }
         let who = match i.author {
             .Person => if i.from.starts_with("guest:") { "${i.from[6..i.from.len()]} (guest)" } else { w.name_from(i.from) }
             .Model => if !t.bot.is_empty() { w.voice_of(t) } else { "Assistant" }
             .Bot => w.name_from(i.from)
-            .Noe => "Noe"
+            .Ichor => "Ichor"
         }
         kit.open(mut h, "article", [("class", class)])
         kit.elem(mut h, "div", [("class", "who")], w.mask(who))
@@ -143,7 +143,7 @@ pub fn World.share_thread_act(mut w: World, q: Req, t: Thread) -> Reply needs { 
     kit.open(mut h, "div", [("id", "share-made"), ("class", "stack share-made")])
     kit.div(mut h, "line")
     kit.elem(mut h, "code", [("id", "share-url"), ("class", "grow mono share-addr")], link.clone())
-    kit.button(mut h, "share.copy", "Copy", "files", .Plain, .Here("noe.copyText(${std.json.encode(link)})"))
+    kit.button(mut h, "share.copy", "Copy", "files", .Plain, .Here("ichor.copyText(${std.json.encode(link)})"))
     kit.end(mut h)
     kit.elem(mut h, "span", [("class", "muted small")], "Expires in $days ${if days == 1 { "day" } else { "days" }}. Manage links in Settings, Shared links.")
     kit.end(mut h)
@@ -173,7 +173,7 @@ pub fn share_response(world: std.sync.Shared<std.sync.Mutex<World>>, token: str)
     let h = http.HtmlBuf.with_capacity(s.html.len() + 2048)
     h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"referrer\" content=\"no-referrer\"><title>")
     h.text(s.title)
-    h.raw(" · Shared snapshot · Noe</title><style>")
+    h.raw(" · Shared snapshot · Ichor</title><style>")
     h.raw("*{box-sizing:border-box}body{margin:0;background:#0a0a0a;color:#e5e5e5;font:15px/1.6 system-ui,-apple-system,sans-serif;padding:24px 16px 64px}.wrap{max-width:780px;margin:0 auto}.head{border-bottom:1px solid #262626;padding-bottom:16px;margin-bottom:24px}.head h1{margin:0 0 6px;font-size:20px;font-weight:600}.meta{color:#a3a3a3;font-size:13px}.msg{margin:0 0 18px;padding:14px 16px;border-radius:10px;border:1px solid #222;background:#111}.msg.mine{background:#171d29;border-color:#263248}.msg.note{background:#141414;color:#a3a3a3}.who{font-size:12px;font-weight:600;color:#a3a3a3;margin-bottom:6px}pre{overflow:auto;background:#0a0a0a;border:1px solid #262626;padding:10px 12px;border-radius:8px;font-size:13px}code{font-family:ui-monospace,monospace;font-size:13px}.fold summary{cursor:pointer;color:#a3a3a3;font-size:13px}.muted{color:#a3a3a3}a{color:#7dd3fc}")
     h.raw("</style></head><body><main class=\"wrap\"><header class=\"head\"><h1>")
     h.text(s.title)
@@ -191,7 +191,7 @@ pub fn share_response(world: std.sync.Shared<std.sync.Mutex<World>>, token: str)
 
 priv fn share_gone() -> http.Response {
     let h = http.HtmlBuf.new()
-    h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Link unavailable · Noe</title><style>body{margin:0;background:#0a0a0a;color:#e5e5e5;font:15px/1.6 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:24px}.box{max-width:420px;text-align:center}p{color:#a3a3a3}</style></head><body><main class=\"box\"><h1>This shared link is no longer available</h1><p>It may have expired, been revoked, or never existed.</p></main></body></html>")
+    h.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Link unavailable · Ichor</title><style>body{margin:0;background:#0a0a0a;color:#e5e5e5;font:15px/1.6 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:24px}.box{max-width:420px;text-align:center}p{color:#a3a3a3}</style></head><body><main class=\"box\"><h1>This shared link is no longer available</h1><p>It may have expired, been revoked, or never existed.</p></main></body></html>")
     http.Response.html(404, h.finish())
         .with_header("Content-Security-Policy", SHARE_CSP)
         .with_header("X-Content-Type-Options", "nosniff")
@@ -270,7 +270,7 @@ pub fn World.shares_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
             kit.div(mut h, "line")
             kit.elem(mut h, "span", [("class", "mono small grow share-addr")], url)
             if active {
-                kit.button(mut h, "shares.copy", "Copy", "files", .Ghost, .Here("noe.copyText(${std.json.encode(url)})"))
+                kit.button(mut h, "shares.copy", "Copy", "files", .Ghost, .Here("ichor.copyText(${std.json.encode(url)})"))
                 if q.can("threads.write") {
                     kit.button(mut h, "shares.revoke", "Revoke", "x", .Plain, .Post("/settings/shares/${s.id}/revoke"))
                 }
@@ -295,7 +295,7 @@ pub fn World.shares_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         "rotate" => {
             let next = w.share_gen() + 1
-            w.set_pref(.Host("noe"), SHARE_GEN_PREF, "$next")
+            w.set_pref(.Host("ichor"), SHARE_GEN_PREF, "$next")
             return .Go("/settings/shares")
         }
         id if q.at(3) == "revoke" => {

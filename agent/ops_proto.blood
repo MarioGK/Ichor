@@ -48,7 +48,7 @@ pub fn otlp_binary(signal: str, start: u64, end: u64, memory: u64) -> str {
         otlp_field(mut record, 5, body.view_of())
     }
     let source = std.bytes.Bytes.new()
-    otlp_field(mut source, 1, std.bytes.of_str("noe-agent"))
+    otlp_field(mut source, 1, std.bytes.of_str("ichor-agent"))
     let scope = std.bytes.Bytes.new()
     otlp_field(mut scope, 1, source.view_of())
     otlp_field(mut scope, 2, record.view_of())

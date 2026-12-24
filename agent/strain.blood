@@ -72,7 +72,7 @@ priv fn StrainWatch.heaviest(mut s: StrainWatch) -> Vec<wire.Heavy> needs { std.
     for p in all {
         if p.parent != own { continue }
         for line in read_proc("/proc/${p.pid}/environ").split("\0") {
-            if line.starts_with("NOE_THREAD=") { owner.insert(p.pid.clone(), line["NOE_THREAD=".len()..line.len()].clone()) }
+            if line.starts_with("ICHOR_THREAD=") { owner.insert(p.pid.clone(), line["ICHOR_THREAD=".len()..line.len()].clone()) }
         }
     }
     let grew = !owner.is_empty()
@@ -155,7 +155,7 @@ pub fn machine_facts(setup: Setup) -> wire.Machine needs { std.sys.Fs, std.sys.P
     let m = wire.Machine {
         os: "linux", arch: if arch == "aarch64" { "arm64" } else { arch.clone() },
         user: output("id", ["-un"]).trim(), route: setup.brain.clone(), routes: known_routes(setup), updates: !setup.update_file.is_empty(), reaches: true,
-        problem: clip((std.sys.Fs.read_text("${std.sys.Env.var("NOE_SERVICE_HOME") ?? "/nowhere"}/problem") ?? "").trim(), 300),
+        problem: clip((std.sys.Fs.read_text("${std.sys.Env.var("ICHOR_SERVICE_HOME") ?? "/nowhere"}/problem") ?? "").trim(), 300),
     }
     for line in read_proc("/proc/stat").lines() { if line.starts_with("cpu") && !line.starts_with("cpu ") { m.cores += 1 } }
     for line in output("ip", ["-o", "-4", "addr", "show", "scope", "global"]).lines() { add_address(mut m.addresses, line) }
@@ -191,7 +191,7 @@ priv fn linux_kind() -> str needs { std.sys.Fs } {
 pub fn end_programs(thread: str) needs { std.sys.Fs, std.sys.Process } {
     if thread.is_empty() { return }
     let own = std.sys.Fs.read_link("/proc/self") ?? return
-    let mark = "\0NOE_THREAD=$thread\0"
+    let mark = "\0ICHOR_THREAD=$thread\0"
     let args: Vec<str> = ["-KILL"]
     for e in std.sys.Fs.list("/proc") ?? [] {
         if e.name.is_empty() || e.name.byte(0) < 48 || e.name.byte(0) > 57 || e.name == own { continue }

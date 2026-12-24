@@ -5,11 +5,11 @@ namespace brain
 pub fn World.own_styles_card(w: World, mut h: http.HtmlBuf, q: Req) {
     kit.open(mut h, "details", [("class", "card"), ("id", "own-styles")])
     kit.elem(mut h, "summary", [("data-c", "frontend.show")], "Own stylesheet")
-    kit.say(mut h, "hint", "Choose a local CSS file, or a build folder containing noe-theme.css. Only layout and color rules are used. Changes apply to this browser. Save unsent work first.")
+    kit.say(mut h, "hint", "Choose a local CSS file, or a build folder containing ichor-theme.css. Only layout and color rules are used. Changes apply to this browser. Save unsent work first.")
     h.raw("<div id=\"ops-frontend\"><p role=\"status\"></p><div class=\"ops-actions\">")
-    kit.button(mut h, "frontend.file", "Choose stylesheet", "", .Plain, .Here("noe.chooseFrontend(false)"))
-    kit.button(mut h, "frontend.folder", "Choose build folder", "", .Plain, .Here("noe.chooseFrontend(true)"))
-    kit.button(mut h, "frontend.restore", "Use bundled frontend", "", .Ghost, .Here("noe.restoreFrontend()"))
+    kit.button(mut h, "frontend.file", "Choose stylesheet", "", .Plain, .Here("ichor.chooseFrontend(false)"))
+    kit.button(mut h, "frontend.folder", "Choose build folder", "", .Plain, .Here("ichor.chooseFrontend(true)"))
+    kit.button(mut h, "frontend.restore", "Use bundled frontend", "", .Ghost, .Here("ichor.restoreFrontend()"))
     kit.end(mut h)
     if q.can(EVERYTHING) {
         let threads: Vec<(str, str)> = [("", "Choose a thread")]
@@ -17,12 +17,12 @@ pub fn World.own_styles_card(w: World, mut h: http.HtmlBuf, q: Req) {
             if t.workspace == q.workspace && !t.host.is_empty() && !t.is_archived() && !t.settled && !t.title.is_empty() { threads.push((t.id.clone(), t.title.clone())) }
         }
         kit.elem(mut h, "h3", [], "Live style preview")
-        kit.say(mut h, "hint", "Serve noe-theme.css at the root of a development server in a Noe terminal. The preview stops when that process changes. Press Alt+Shift+B to restore the bundled frontend.")
+        kit.say(mut h, "hint", "Serve ichor-theme.css at the root of a development server in an Ichor terminal. The preview stops when that process changes. Press Alt+Shift+B to restore the bundled frontend.")
         menu_field(mut h, "Thread")
         select(mut h, "frontend.thread", "thread", "Thread", threads, "")
         kit.close(mut h, "label")
         kit.input(mut h, "frontend", kit.field("", "address", "Development server", "http://localhost:5173", "text", "", false))
-        kit.button(mut h, "frontend.live", "Preview live edits", "", .Plain, .Here("noe.liveFrontend()"))
+        kit.button(mut h, "frontend.live", "Preview live edits", "", .Plain, .Here("ichor.liveFrontend()"))
     }
     kit.end(mut h)
     kit.close(mut h, "details")

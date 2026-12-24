@@ -4,7 +4,7 @@
 /// Nothing in this file holds the lock of the world while it waits.
 namespace brain
 
-/// Whether Noe is stopping. A call can take minutes, and nobody should wait for it then.
+/// Whether Ichor is stopping. A call can take minutes, and nobody should wait for it then.
 pub shareable service Halting { fn halting() -> bool }
 pub layer HaltWhen(stop: std.sync.Atomic<bool>): Halting { fn halting() -> bool { stop.load(.Relaxed) } }
 
@@ -73,7 +73,7 @@ priv fn curl_start(ask: CurlAsk) -> Result<Curl, str> needs { Outside } {
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .Null
     let child = std.sys.spawn_io(cmd, options) catch { _ => return .Err("The program curl is not installed beside the brain.") }
-    let set = "url = \"${curl_text(ask.url)}\"\ngloboff\nsilent\nno-buffer\ninclude\nproto = \"=http,https\"\nconnect-timeout = ${CONNECT_MS / 1000}\nmax-time = ${ask.limit_ms / 1000 + 1}\nuser-agent = \"Noe\"\nheader = \"Expect:\"\n"
+    let set = "url = \"${curl_text(ask.url)}\"\ngloboff\nsilent\nno-buffer\ninclude\nproto = \"=http,https\"\nconnect-timeout = ${CONNECT_MS / 1000}\nmax-time = ${ask.limit_ms / 1000 + 1}\nuser-agent = \"Ichor\"\nheader = \"Expect:\"\n"
     if !ask.at.is_empty() {
         let host = host_of_url(ask.url)
         let port = if ask.url.starts_with("https://") { "443" } else { "80" }
@@ -336,7 +336,7 @@ pub fn joined_url(base: str, to: str) -> str {
 
 // --- The work ---
 
-/// Takes work from the world until Noe stops. Several of these run at the same time.
+/// Takes work from the world until Ichor stops. Several of these run at the same time.
 pub fn serve_connections(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, stop: std.sync.Atomic<bool>) needs { Change, std.sys.Process } {
     provide { HaltWhen(stop) } { take_connection_jobs(world, config) }
 }
@@ -387,16 +387,16 @@ priv fn take_connection_jobs(world: std.sync.Shared<std.sync.Mutex<World>>, conf
                         }
                         .Err(why) => wire.Called { text: why, failed: true }
                     }
-                    // Another Noe answers at once how a thread stands. Waiting for it happens here.
+                    // Another Ichor answers at once how a thread stands. Waiting for it happens here.
                     if tool != "wait_for_thread" || said.failed || !said.text.contains("\"working\":true") || now() > until || Halting.halting() { break }
                     std.sys.Clock.sleep(std.time.seconds(2))
                     continue
                 }
                 world.with_mutex { mut w =>
-                    if w.connections.find(j.connection) is .Some(c) { if !c.link.is_empty() { said.text = said.text.replace("noe-link:", "/t/$thread?panel=linked&file=${c.link}/") } }
+                    if w.connections.find(j.connection) is .Some(c) { if !c.link.is_empty() { said.text = said.text.replace("ichor-link:", "/t/$thread?panel=linked&file=${c.link}/") } }
                     // ACP can omit a large tool output entirely. Keep the truncation notice with the call.
                     if said.omitted_bytes > 0 && w.threads.has(thread) {
-                        w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: turn.clone(), n: w.next_n(thread), author: .Noe, kind: .Notice, text: "$tool: Cut here. ${said.omitted_bytes} more bytes were omitted. Ask for a smaller result.", at: now() })
+                        w.add_item(Item { id: new_id("it"), thread: thread.clone(), turn: turn.clone(), n: w.next_n(thread), author: .Ichor, kind: .Notice, text: "$tool: Cut here. ${said.omitted_bytes} more bytes were omitted. Ask for a smaller result.", at: now() })
                         w.touch("turns:$thread")
                     }
                     let _ = w.connecting.open.remove(call)

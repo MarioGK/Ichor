@@ -1,6 +1,6 @@
 /// Looking into archives and disk images, and taking one file out. Everything in them comes from strangers: names are only
 /// shown and never become a path here, sizes have limits before anything is unpacked, and nothing is written except the
-/// one file that somebody asked for, under a name that Noe makes.
+/// one file that somebody asked for, under a name that Ichor makes.
 namespace agent
 
 /// All that one look into a packed archive may unpack.
@@ -22,7 +22,7 @@ priv fn box_of(path: str, size: u64) -> Box needs { std.sys.Fs } fails { Refused
     }
     // An old archive has no mark, only its name.
     if std.text.lower(path).ends_with(".tar") { return .Tar }
-    fail Refused { text: "This is not an archive that Noe can read." }
+    fail Refused { text: "This is not an archive that Ichor can read." }
 }
 
 priv fn starts(data: [u8], mark: [u8]) -> bool {
@@ -50,7 +50,7 @@ priv fn archive_size(path: str) -> u64 needs { std.sys.Fs } fails { Refused } {
 pub fn archive_names(path: str) -> Vec<wire.Packed> needs { std.sys.Fs } fails { Refused } {
     let size = archive_size(path)?
     let kind = box_of(path, size)?
-    if !(kind is .Disk) && size > wire.ARCHIVE_BYTES { fail Refused { text: "Noe looks into archives of up to 50 MB. Download this one." } }
+    if !(kind is .Disk) && size > wire.ARCHIVE_BYTES { fail Refused { text: "Ichor looks into archives of up to 50 MB. Download this one." } }
     match kind {
         .Zip => {
             let out: Vec<wire.Packed> = []
@@ -103,13 +103,13 @@ priv fn not_out(e: zip.Error) -> Refused {
             .Unsupported { feature: .Encrypted } => "This file is locked with a password."
             .EntryTooLarge { .. } | .InflatedTooLarge { .. } | .AggregateTooLarge { .. } => "This file is too large to open here."
             .Missing => "This file is not in the archive."
-            _ => "This archive is damaged or of a kind that Noe cannot read: $e"
+            _ => "This archive is damaged or of a kind that Ichor cannot read: $e"
         }
     }
 }
 
 priv fn zip_of(path: str, size: u64) -> zip.Archive needs { std.sys.Fs } fails { Refused } {
-    if size > wire.ARCHIVE_BYTES { fail Refused { text: "Noe looks into archives of up to 50 MB. Download this one." } }
+    if size > wire.ARCHIVE_BYTES { fail Refused { text: "Ichor looks into archives of up to 50 MB. Download this one." } }
     let data = bytes_at(path, 0, size)?
     // The sizes in the list are only what the archive says. Each file is checked again when it is unpacked.
     let wide = 1_099_511_627_776
@@ -127,7 +127,7 @@ priv struct TarLook {
 }
 
 priv fn tar_one(path: str, size: u64, packed: bool, name: str, most: u64) -> Vec<u8> needs { std.sys.Fs } fails { Refused } {
-    if size > wire.ARCHIVE_BYTES { fail Refused { text: "Noe looks into archives of up to 50 MB. Download this one." } }
+    if size > wire.ARCHIVE_BYTES { fail Refused { text: "Ichor looks into archives of up to 50 MB. Download this one." } }
     let look = TarLook { want: .Some(name.clone()), most }
     tar_through(path, size, packed, mut look)?
     if !look.done { fail Refused { text: "This file is not in the archive." } }
@@ -193,7 +193,7 @@ priv fn take_plain(part: [u8], mut look: TarLook) fails { Refused } {
 priv fn take_tar(mut reader: tar.Reader, part: [u8], mut look: TarLook) fails { Refused } {
     reader.push(part)
     loop {
-        let step = reader.next() catch { e => fail Refused { text: "This archive is damaged or of a kind that Noe cannot read: $e" } }
+        let step = reader.next() catch { e => fail Refused { text: "This archive is damaged or of a kind that Ichor cannot read: $e" } }
         match step {
             .Entry { header } => {
                 if look.want is .Some(want) {

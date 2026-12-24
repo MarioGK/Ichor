@@ -41,7 +41,7 @@ pub struct Browser {
     priv chooser: u64 = 0,
     /// A status of 400 or above that the current step wants to see.
     priv allowed: u64 = 0,
-    /// The current step stopped Noe on purpose, so requests that fail are no mistake.
+    /// The current step stopped Ichor on purpose, so requests that fail are no mistake.
     priv offline: bool = false,
     /// Requests may fail, because the step took the connection away. See `Browser.cut`.
     pub away: bool = false,
@@ -286,7 +286,7 @@ priv fn Browser.note(mut b: Browser, method: str, p: std.json.Cursor) needs { Dr
             b.carry(url, r.str_or("postData", "")?)
             // A page that is asked for before the click is no effect of the click, and a page says by itself what is in front
             // of the person.
-            let early = match r.opt_field("headers")? { .Some(h) => h.opt_field("Noe-Early")?.is_some() || h.opt_field("noe-early")?.is_some(), .None => false }
+            let early = match r.opt_field("headers")? { .Some(h) => h.opt_field("Ichor-Early")?.is_some() || h.opt_field("ichor-early")?.is_some(), .None => false }
             // The page in a closed frame gets its answer elsewhere, and nobody says so here.
             // The end of a script of a worker is told to the worker and not to the page.
             if url.ends_with("/worker.js") || url.ends_with("/libheif.js") { return }
@@ -543,7 +543,7 @@ pub fn Browser.click_and_answer(mut b: Browser, control: str, yes: bool, effect:
 /// The current step wants an answer with this status, for example 422 for a wrong form. The next `step` ends that.
 pub fn Browser.allow_status(mut b: Browser, status: u64) { b.allowed = status }
 
-/// Between stopping and starting Noe with a page open, requests fail and that is no mistake.
+/// Between stopping and starting Ichor with a page open, requests fail and that is no mistake.
 pub fn Browser.expect_offline(mut b: Browser, on: bool) { b.offline = on }
 
 priv fn Browser.act(mut b: Browser, control: str, text: str, effect: Effect) needs { Drive } fails { Fault } {
@@ -1011,7 +1011,7 @@ pub fn Browser.key(mut b: Browser, name: str) needs { Drive } fails { Fault } {
     let _ = b.call("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",$common}")?
 }
 
-/// Waits until the page is loaded, no other page is on its way (see `noe.js`), and every request has its answer, so that a mistake belongs to the step that made it.
+/// Waits until the page is loaded, no other page is on its way (see `ichor.js`), and every request has its answer, so that a mistake belongs to the step that made it.
 pub fn Browser.settle(mut b: Browser) needs { Drive } fails { Fault } {
     let end = ticks() + b.patience_ms
     loop {

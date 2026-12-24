@@ -1,15 +1,15 @@
 // The editor of the files panel. CodeMirror (`codemirror.js`, see THIRD_PARTY_NOTICES.md) takes the place of the text field
 // of the form. The field stays and always has the same text, so saving works as with any form (`files.js`).
 //
-// Text that is not saved is kept in this browser under `noe-draft:<place>:<path>`, with the mark of the text that it began
-// with. So it survives a reload, and Noe knows whether the file has changed since.
+// Text that is not saved is kept in this browser under `ichor-draft:<place>:<path>`, with the mark of the text that it began
+// with. So it survives a reload, and Ichor knows whether the file has changed since.
 {
-  const { el, icon, menu, say, copy, read, write, command } = noe.parts
+  const { el, icon, menu, say, copy, read, write, command } = ichor.parts
   let library
   const load = () => library ??= new Promise((done, bad) => {
     const script = document.createElement('script')
     script.src = `/web/codemirror.js?v=${document.body.dataset.files}`
-    script.onload = () => done(noeCode)
+    script.onload = () => done(ichorCode)
     script.onerror = () => { library = null; script.remove(); bad(Error('The editor could not be loaded.')) }
     document.head.append(script)
   })
@@ -32,10 +32,10 @@
   }
 
   const SIZES = [12, 13, 14, 15, 16, 18, 20]
-  const size = () => read('noe-code-size', 0)
+  const size = () => read('ichor-code-size', 0)
   const showSize = () => { if (size()) document.documentElement.style.setProperty('--editor-size', size() + 'px'); else document.documentElement.style.removeProperty('--editor-size') }
   showSize()
-  const wraps = path => read('noe-code-wrap', null) ?? /\.(md|markdown|txt|log)$/i.test(path)
+  const wraps = path => read('ichor-code-wrap', null) ?? /\.(md|markdown|txt|log)$/i.test(path)
 
   let now = null       // the editor that is on the page
   let kept = null      // where the cursor was before the file was loaded again
@@ -78,8 +78,8 @@
     let found = [], at = 0
     const paint = () => {
       if (!window.CSS?.highlights) return
-      CSS.highlights.set('noe-found', new Highlight(...found))
-      CSS.highlights.set('noe-found-now', new Highlight(...(found[at] ? [found[at]] : [])))
+      CSS.highlights.set('ichor-found', new Highlight(...found))
+      CSS.highlights.set('ichor-found-now', new Highlight(...(found[at] ? [found[at]] : [])))
     }
     const show = () => { paint(); found[at]?.startContainer.parentElement.scrollIntoView({ block: 'center' }); return [found.length ? at + 1 : 0, found.length] }
     return {
@@ -186,7 +186,7 @@
     function find() { lib.openSearchPanel(view); if (bar) { const p = pickedText(); if (p && !p.includes('\n')) bar.querySelector('input').value = p; bar.start() } }
     function toggleWrap() {
       const on = setup.wraps = !setup.wraps
-      write('noe-code-wrap', on)
+      write('ichor-code-wrap', on)
       view.dispatch({ effects: wrap.reconfigure(on ? EditorView.lineWrapping : []) })
       setup.tell?.()
     }
@@ -210,7 +210,7 @@
     }
     // Everything that the editor can do, with its keys.
     function listCommands() {
-      const mod = noe.parts.isMac ? '⌘' : 'Ctrl+'
+      const mod = ichor.parts.isMac ? '⌘' : 'Ctrl+'
       const list = [
         ['Find and replace', mod + 'F', find], ['Go to line', 'Ctrl+G', goLine], ['Wrap long lines', 'Alt+Z', toggleWrap], ['Undo', mod + 'Z', () => lib.undo(view)], ['Redo', mod + 'Y', () => lib.redo(view)],
         ['Comment on or off', mod + '/', () => lib.toggleComment(view)], ['Move line up', 'Alt+↑', () => lib.moveLineUp(view)], ['Move line down', 'Alt+↓', () => lib.moveLineDown(view)], ['Copy line down', 'Shift+Alt+↓', () => lib.copyLineDown(view)],
@@ -262,7 +262,7 @@
     const list = el('select', { c: 'editor.language', 'aria-label': 'Language', title: 'Language' }, ...Object.entries(LANGUAGES).map(([id, words]) => new Option(words, id, false, id === setup.language)))
     list.addEventListener('change', () => { setup.speak(list.value); list.dataset.shown = list.value })
     const more = el('button', { c: 'editor.more', class: 'btn ghost icon', title: 'More of the editor', 'aria-label': 'More of the editor', 'aria-haspopup': 'menu', onclick: e => {
-      const at = SIZES.indexOf(size() || 13), to = n => { write('noe-code-size', SIZES[n]); showSize(); setup.view.requestMeasure() }
+      const at = SIZES.indexOf(size() || 13), to = n => { write('ichor-code-size', SIZES[n]); showSize(); setup.view.requestMeasure() }
       menu(e.currentTarget, [
         ['editor.find', 'Find and replace', setup.find], ['editor.commands', 'All commands (F1)', setup.listCommands], [],
         ['editor.larger', `Larger text (${size() || 13} px)`, () => to(at + 1), null, at === SIZES.length - 1], ['editor.smaller', 'Smaller text', () => to(at - 1), null, at === 0], [],
@@ -281,7 +281,7 @@
 
   // --- The form around it: drafts, saving, and a file that changed meanwhile ---
 
-  const draftKey = form => 'noe-draft:' + form.dataset.draft
+  const draftKey = form => 'ichor-draft:' + form.dataset.draft
   const wasOf = form => form.querySelector('[name=was]')?.value ?? ''
   const clean = text => text.replace(/\r\n?/g, '\n')
   let full = false
@@ -294,7 +294,7 @@
         full = true
       }
     }
-    if (had !== (localStorage.getItem(key) !== null)) noe.tabs?.draw()
+    if (had !== (localStorage.getItem(key) !== null)) ichor.tabs?.draw()
   }
   function notice(form, words, buttons) {
     const box = form.querySelector('#shelf-choice')
@@ -309,7 +309,7 @@
   }
 
   // Save belongs to the file while its editor has focus, including immediately after recovering a draft.
-  noe.early.push(e => {
+  ichor.early.push(e => {
     if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 's') return false
     const form = e.target.closest?.('form[data-edit]')
     if (!form || !setups.has(form)) return false
@@ -317,7 +317,7 @@
     return true
   })
 
-  window.noeEdit = async form => {
+  window.ichorEdit = async form => {
     if (form.made) return
     form.made = true
     const area = form.querySelector('textarea'), path = form.dataset.path, fixed = 'fixed' in form.dataset
@@ -359,12 +359,12 @@
     else if (draft) {
       form.stuck = true
       notice(form, 'You have text here that was never saved, and the file changed since.', [
-        ['files.draft-use', 'Use my text', () => { form.stuck = false; notice(form); setText(form, draft.text) }], ['files.draft-drop', 'Drop my text', () => { form.stuck = false; localStorage.removeItem(draftKey(form)); notice(form); noe.tabs?.draw() }],
+        ['files.draft-use', 'Use my text', () => { form.stuck = false; notice(form); setText(form, draft.text) }], ['files.draft-drop', 'Drop my text', () => { form.stuck = false; localStorage.removeItem(draftKey(form)); notice(form); ichor.tabs?.draw() }],
       ])
     }
   }
   // `files.js` says when a save is over.
-  document.addEventListener('noe-saved', e => {
+  document.addEventListener('ichor-saved', e => {
     const form = e.target, good = e.detail
     form.stuck = !!form.querySelector('#shelf-choice')?.childElementCount
     if (!good) return
@@ -384,11 +384,11 @@
     }
   }
   // Without the mark of the old text the server writes in any case.
-  noeEdit.mine = at => { const form = formOf(at); form.stuck = false; form.querySelector('[name=was]').value = ''; form.requestSubmit() }
-  noeEdit.theirs = at => { const form = formOf(at); clearTimeout(form.pause); localStorage.removeItem(draftKey(form)); noe.tabs?.draw(); again(form) }
-  noeEdit.line = () => { const v = now?.view; return v?.dom.isConnected ? v.state.doc.lineAt(v.state.selection.main.head).number : 0 }
+  ichorEdit.mine = at => { const form = formOf(at); form.stuck = false; form.querySelector('[name=was]').value = ''; form.requestSubmit() }
+  ichorEdit.theirs = at => { const form = formOf(at); clearTimeout(form.pause); localStorage.removeItem(draftKey(form)); ichor.tabs?.draw(); again(form) }
+  ichorEdit.line = () => { const v = now?.view; return v?.dom.isConnected ? v.state.doc.lineAt(v.state.selection.main.head).number : 0 }
   // The file on the server has another time or size. It can be what this window just wrote.
-  noeEdit.changed = async () => {
+  ichorEdit.changed = async () => {
     const form = document.querySelector('#desk form[data-edit]')
     if (!form?.made || form.saving || form.stuck) return
     const answer = await fetch(document.querySelector('#desk').dataset.raw + encodeURIComponent(form.dataset.path) + '&source=1').catch(() => null)
@@ -398,11 +398,11 @@
     if (form.querySelector('textarea').value === form.base) return again(form)
     form.stuck = true
     clearTimeout(form.pause)
-    notice(form, 'This file was changed while you wrote. Your text is still here.', [['files.mine', 'Save mine', e => noeEdit.mine(e.currentTarget)], ['files.theirs', 'Load the file', e => noeEdit.theirs(e.currentTarget)]])
+    notice(form, 'This file was changed while you wrote. Your text is still here.', [['files.mine', 'Save mine', e => ichorEdit.mine(e.currentTarget)], ['files.theirs', 'Load the file', e => ichorEdit.theirs(e.currentTarget)]])
   }
 
   // Long files are only for reading. `viewers.js` brings the text.
-  noeEdit.show = async (box, text, path) => {
+  ichorEdit.show = async (box, text, path) => {
     const lib = await load()
     const host = el('div', { class: 'editor-host' })
     box.replaceChildren(host)
@@ -412,9 +412,9 @@
     box.append(el('div', { class: 'form-foot editor-foot' }, status(setup, path)))
     return setup
   }
-  noeEdit.findBar = findBar
+  ichorEdit.findBar = findBar
   // Whole lines of the open file, for a comment or a quote (`diffs.js`).
-  noeEdit.picked = () => {
+  ichorEdit.picked = () => {
     const view = now?.view, box = view?.dom.closest('#panel form[data-edit]')
     if (!box || !view.hasFocus || view.state.selection.ranges.length > 1 || box.querySelector('.file-find-bar')) return null
     const { from, to, empty } = view.state.selection.main
@@ -422,16 +422,16 @@
     const first = view.state.doc.lineAt(from), last = view.state.doc.lineAt(to > from && view.state.doc.lineAt(to).from === to ? to - 1 : to), at = view.coordsAtPos(to) ?? view.dom.getBoundingClientRect()
     return { box, path: box.dataset.path, from: first.number, to: last.number, code: view.state.sliceDoc(first.from, last.to), rect: at }
   }
-  noeEdit.mark = (from, to) => {
+  ichorEdit.mark = (from, to) => {
     const view = now?.view
     if (!view?.dom.isConnected || to > view.state.doc.lines) return false
     view.focus()
-    view.dispatch({ selection: { anchor: view.state.doc.line(from).from, head: view.state.doc.line(to).to }, effects: noeCode.EditorView.scrollIntoView(view.state.doc.line(from).from, { y: 'center' }) })
+    view.dispatch({ selection: { anchor: view.state.doc.line(from).from, head: view.state.doc.line(to).to }, effects: ichorCode.EditorView.scrollIntoView(view.state.doc.line(from).from, { y: 'center' }) })
     return true
   }
-  noeEdit.library = load
-  noeEdit.languageOf = languageOf
-  noeEdit.colors = () => colorsOf(noeCode)
+  ichorEdit.library = load
+  ichorEdit.languageOf = languageOf
+  ichorEdit.colors = () => colorsOf(ichorCode)
 
   // --- Finding in what is open ---
 
@@ -449,6 +449,6 @@
     view.prepend(bar)
     bar.start()
   }
-  noe.fileFocus = () => inPanel && !!(byId('desk') ?? byId('over'))
-  command('findInFile', () => noe.fileFocus(), findHere)
+  ichor.fileFocus = () => inPanel && !!(byId('desk') ?? byId('over'))
+  command('findInFile', () => ichor.fileFocus(), findHere)
 }

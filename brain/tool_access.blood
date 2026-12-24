@@ -1,4 +1,4 @@
-/// A turn inherits the caller's Noe session across queues and delegation. The id alone cannot sign in.
+/// A turn inherits the caller's Ichor session across queues and delegation. The id alone cannot sign in.
 namespace brain
 
 /// A background action cannot borrow a session just because it was last in this thread.
@@ -57,7 +57,7 @@ pub fn World.allowed_tools(w: World, by: Caller, entries: Vec<str>) -> Vec<str> 
         let admin = right == "settings.write" || right == "accounts.manage" || right == "servers.manage" || right == "access.write" || name == "run_routine" || name == "create_routine" || name == "change_routine" || name == "delete_routine" || name == "prepare_attachment"
         let enabled = match name {
             "project_create" | "project_clone" | "project_update" | "project_delete" => rights.contains("git.write") && w.personal_tool(turn, by.thread)
-            "ask_for_link" | "list_linked_noes" => w.policy.links_enabled()
+            "ask_for_link" | "list_linked_ichors" => w.policy.links_enabled()
             "manage_mcp_server" | "propose_mcp_server" => !w.policy.denies("mcpGateway")
             "read_look" | "set_look" | "arrange_rows" => w.personal_tool(turn, by.thread) && (name == "read_look" || full)
             _ => true

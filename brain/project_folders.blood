@@ -1,4 +1,4 @@
-/// Projects that are a folder of a server. A person looks through the folders of a server and adds one as it is: Noe
+/// Projects that are a folder of a server. A person looks through the folders of a server and adds one as it is: Ichor
 /// clones nothing, and threads can work in the folder itself. It does not have to be a repository.
 namespace brain
 
@@ -76,7 +76,7 @@ pub fn World.draw_browse(w: World, key: str) -> http.SafeHtml {
 }
 
 priv fn folder_row(mut h: http.HtmlBuf, host: str, path: str, name: str, repo: bool, control: str) {
-    kit.open(mut h, "button", [("type", "button"), ("class", "item"), ("data-c", control.clone()), ("data-on:click", "noe.browse(${kit.js(host)}, ${kit.js(path)})")])
+    kit.open(mut h, "button", [("type", "button"), ("class", "item"), ("data-c", control.clone()), ("data-on:click", "ichor.browse(${kit.js(host)}, ${kit.js(path)})")])
     kit.icon(mut h, if repo { "fork/teal" } else { "folder/slate" })
     kit.elem(mut h, "span", [("class", "grow")], name)
     if repo { kit.elem(mut h, "small", [], "Git") }

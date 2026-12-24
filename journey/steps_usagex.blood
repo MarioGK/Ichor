@@ -2,7 +2,7 @@
 namespace journey
 
 pub fn usagex_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
     b.end_feature(.Ok(()))
     b.feature("Prices for a single server")
@@ -11,7 +11,7 @@ pub fn usagex_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.end_feature(try usage_turn_steps(mut b, w))
     b.feature("Speed premium")
     b.end_feature(try premium_steps(mut b, w))
-    b.feature("Work outside Noe")
+    b.feature("Work outside Ichor")
     usagex_outside_steps(mut b, mut w)?
 }
 
@@ -207,19 +207,19 @@ priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.proves("t3.usage.prices")
 }
 
-/// Work outside of Noe: Claude Code runs on the server like in a terminal, and Noe counts it after a person allowed that.
+/// Work outside of Ichor: Claude Code runs on the server like in a terminal, and Ichor counts it after a person allowed that.
 priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Noe asks before it reads histories of programs")?
+    b.step("Ichor asks before it reads histories of programs")?
     let model = w.model(.Claude)?
     b.open("${w.origin}/settings/usage?view=tokens&days=1")?
     b.see("Count work in terminals too?")?
     b.look("usage-consent")?
     b.click_for("outside.none", .Gone("Count work in terminals too?"))?
     b.click_for("usage.prices", .Page("view=prices"))?
-    b.see("Work outside of Noe")?
+    b.see("Work outside of Ichor")?
     let before = outside_sessions(mut b, w)?
 
-    b.step("A conversation in a terminal counts, and those of Noe do not count twice")?
+    b.step("A conversation in a terminal counts, and those of Ichor do not count twice")?
     let folder = "${w.folder}/terminal-work"
     make_folder(folder)?
     let c = std.sys.command(here("out/journey/tools/claude")?)
@@ -246,7 +246,7 @@ priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails
         if ticks() > end { fail Fault.Wrong("The conversation in the terminal does not count: ${outside_sessions(mut b, w)?} sessions after $before") }
         nap(1000)
     }
-    b.see("Outside of Noe", ".cost-bar")?
+    b.see("Outside of Ichor", ".cost-bar")?
     b.click_for("usage.prices", .Page("view=prices"))?
     b.see("1 file cannot be read.")?
     b.look("usage-outside")?
@@ -281,7 +281,7 @@ priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails
     b.open("${w.origin}/settings/usage?view=prices")?
     limits_wait(mut b, "The oldest day is 20")?
     b.gone("The oldest day is $winter.")?
-    b.see("What turns in Noe used is kept for good.")?
+    b.see("What turns in Ichor used is kept for good.")?
     b.proves("t3.usage.retention")
     b.open("${w.origin}/settings/usage?view=tokens&days=1")?
     b.wait_for("more in percent than before", "/^\\+\\d+% against the 24 hours before$/m.test([...document.querySelectorAll('#usage .tile')][0].innerText)")?

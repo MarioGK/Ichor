@@ -54,7 +54,7 @@ pub fn World.route_task(mut w: World, t: Thread, turn: Turn) -> bool needs { Cha
         w.tell_thread(t.id, reason)
         if w.tasks.rows.get_cloned(t.task) is .Some(task) {
             if !t.checks { let _ = w.tasks.edit(task.id, { mut x => x.model = m.key.clone() }) }
-            w.note(task.mission, task.id, "state", "noe", reason)
+            w.note(task.mission, task.id, "state", "ichor", reason)
         }
         if !t.parent.is_empty() { w.tell_thread(t.parent, "${t.title}: $reason") }
         return true

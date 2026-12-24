@@ -2,17 +2,17 @@
 // Keep only the person's unsent messages. A new sign-in can resume its own outbox.
 {
   const byId = id => document.getElementById(id)
-  const { el } = noe
+  const { el } = ichor
   const { button } = el
   const read = (key, usual) => { try { return JSON.parse(localStorage.getItem(key)) ?? usual } catch { return usual } }
   const write = (key, value) => { try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(value)); return true } catch { return false } }
   // The person of this page, as the brain names them in the topics.
   const person = () => document.body.dataset.live?.match(/on=keys:(\w+)/)?.[1] ?? ''
-  const owner = () => read('noe-letter-owner', '') === person()
+  const owner = () => read('ichor-letter-owner', '') === person()
 
   // --- Messages that wait ---
 
-  const BOX = 'noe-letters'
+  const BOX = 'ichor-letters'
   const messagePath = /^\/t(?:\/[\w-]+\/say)?$/
   const stored = () => {
     const entries = read(BOX, [])
@@ -26,7 +26,7 @@
   }
   let sending = false, pending = ''
 
-  noe.letters = {
+  ichor.letters = {
     count: () => all().length,
     // Returns false when it cannot be kept, and then the message stays in its field.
     take(form, fields) {
@@ -42,17 +42,17 @@
   }
 
   async function send() {
-    if (sending || noe.connection.lost || !person() || !owner()) return
+    if (sending || ichor.connection.lost || !person() || !owner()) return
     sending = true
     try {
       // One tab drains the shared box. Receipts also cover browsers without Web Locks.
-      if (navigator.locks) await navigator.locks.request('noe-letters', { ifAvailable: true }, lock => lock && deliver())
+      if (navigator.locks) await navigator.locks.request('ichor-letters', { ifAvailable: true }, lock => lock && deliver())
       else await deliver()
     } finally { sending = false; pending = ''; draw() }
   }
   async function deliver() {
-    while (!noe.connection.lost) {
-      // One after the other, in the order in which they were written. One that Noe refused waits for a person.
+    while (!ichor.connection.lost) {
+      // One after the other, in the order in which they were written. One that Ichor refused waits for a person.
       const m = all().find(m => !m.wrong)
       if (!m || !owner()) break
       if (editing === m.id || !messagePath.test(m.url) || !Array.isArray(m.fields)) break
@@ -61,20 +61,20 @@
       const body = new URLSearchParams(m.fields)
       body.set('once', m.id)
       body.set('letter_owner', m.who)
-      const headers = m.workspace ? { 'X-Noe-Workspace': m.workspace } : {}
+      const headers = m.workspace ? { 'X-Ichor-Workspace': m.workspace } : {}
       const answer = await fetch(m.url, { method: 'POST', body, headers, mode: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(20_000) }).catch(() => null)
       if (!answer || !owner() || answer.status === 401 || answer.status >= 500) break
       const html = await answer.text().catch(() => null)
       if (html === null || !owner()) break
       if (!answer.ok || !html.includes('id="sent"')) {
         const why = new DOMParser().parseFromString(html, 'text/html').body.textContent.trim().slice(0, 300)
-        if (!save(all().map(x => x.id === m.id ? { ...x, wrong: answer.status === 404 ? 'This thread is gone.' : (why || 'Noe did not take this message.') } : x))) break
+        if (!save(all().map(x => x.id === m.id ? { ...x, wrong: answer.status === 404 ? 'This thread is gone.' : (why || 'Ichor did not take this message.') } : x))) break
         draw()
         continue
       }
       if (!save(all().filter(x => x.id !== m.id))) break
       draw()
-      const page = html.match(/noe\.visit\(&quot;(\/t\/[\w-]+)/)?.[1]
+      const page = html.match(/ichor\.visit\(&quot;(\/t\/[\w-]+)/)?.[1]
       if (page) offer(page, m.text)
     }
   }
@@ -93,7 +93,7 @@
     box.replaceChildren(...list.map(m => {
       const words = el('p', { class: 'outbox-text' }, m.text)
       if (m.id === pending) return el('article', { class: 'outbox-row' }, words, el('small', { class: 'muted' }, 'Sending…'))
-      const row = el('article', { class: 'outbox-row' }, el('span', { class: 'grow' }, words, el('small', { class: m.wrong ? 'wrong' : 'muted' }, m.wrong || 'Not sent yet. It goes out when Noe answers again.')),
+      const row = el('article', { class: 'outbox-row' }, el('span', { class: 'grow' }, words, el('small', { class: m.wrong ? 'wrong' : 'muted' }, m.wrong || 'Not sent yet. It goes out when Ichor answers again.')),
         button('outbox.edit', 'Edit', () => {
           editing = m.id
           const area = el('textarea', { 'data-c': 'outbox.text', name: 'outbox', rows: '3', 'aria-label': 'The message' })
@@ -118,18 +118,18 @@
   }
 
   // Remove old browser copies on upgrade, including on devices without notifications.
-  for (const key of ['noe-copies', 'noe-copy-owner', 'noe-keep-pulls']) write(key, null)
-  if ('caches' in window) for (const key of ['noe-copies', 'noe-files', 'noe-pulls']) caches.delete(key).catch(() => {})
+  for (const key of ['ichor-copies', 'ichor-copy-owner', 'ichor-keep-pulls']) write(key, null)
+  if ('caches' in window) for (const key of ['ichor-copies', 'ichor-files', 'ichor-pulls']) caches.delete(key).catch(() => {})
   if (person() && !document.querySelector('main.login')) {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/web/sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => {})
-    write('noe-letter-owner', person())
+    write('ichor-letter-owner', person())
     document.addEventListener('click', event => {
-      if (event.target.closest?.('[data-c="settings.logout"]')) write('noe-letter-owner', null)
+      if (event.target.closest?.('[data-c="settings.logout"]')) write('ichor-letter-owner', null)
     }, true)
-    addEventListener('noe-page', () => { editing = ''; draw() })
-    addEventListener('noe-back', send)
-    addEventListener('storage', e => { if (e.key === BOX || e.key === 'noe-letter-owner') draw() })
+    addEventListener('ichor-page', () => { editing = ''; draw() })
+    addEventListener('ichor-back', send)
+    addEventListener('storage', e => { if (e.key === BOX || e.key === 'ichor-letter-owner') draw() })
     draw()
-    setInterval(() => { if (!noe.connection.lost && all().some(m => !m.wrong)) send() }, 5000)
+    setInterval(() => { if (!ichor.connection.lost && all().some(m => !m.wrong)) send() }, 5000)
   }
 }

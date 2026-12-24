@@ -27,14 +27,14 @@
       // The list of shortcuts has all of them, also those of other pages.
       const all = !menu && field.value.trim().startsWith('?')
       for (const el of list.querySelectorAll('[data-command]')) {
-        if (noe.can(el.dataset.command)) continue
+        if (ichor.can(el.dataset.command)) continue
         if (all) el.setAttribute('aria-disabled', 'true')
         else el.remove()
       }
       // In a browser tab some keys never arrive, so another one of the command is shown when it has one.
       for (const el of list.querySelectorAll('[data-command] kbd')) {
-        const keys = noe.keys.best(el.parentElement.dataset.command)
-        if (keys && keys !== el.dataset.keys) { el.dataset.keys = keys; el.textContent = noe.keys.label(keys) }
+        const keys = ichor.keys.best(el.parentElement.dataset.command)
+        if (keys && keys !== el.dataset.keys) { el.dataset.keys = keys; el.textContent = ichor.keys.label(keys) }
       }
       for (const el of list.querySelectorAll('.matches-title')) if (!el.nextElementSibling || el.nextElementSibling.matches('.matches-title')) el.remove()
       results().forEach((el, i) => { el.id = 'match-' + i })
@@ -58,13 +58,13 @@
     }
 
     // Opens the palette, with a sign or with one of its lists, or closes it.
-    noe.palette = (term = '', list = '') => {
+    ichor.palette = (term = '', list = '') => {
       if (open() && !term && !list) return box.hidePopover()
       if (!open()) box.showPopover()
       enter(list, term)
       field.focus()
     }
-    noe.commands.palette = term => noe.palette(term)
+    ichor.commands.palette = term => ichor.palette(term)
 
     async function take(el, tab) {
       if (!el || el.getAttribute('aria-disabled') === 'true') return
@@ -73,14 +73,14 @@
       if (tab && url) { window.open(url, '_blank', 'noopener'); return }
       const { command, act } = el.dataset
       // Its list stays inside of the palette.
-      if (!command && !act) { box.hidePopover(); return noe.visit(url) }
-      const inside = command && document.getElementById('commands').dataset.list.includes(`"id":"${command}"`) && noe.leads(command)
+      if (!command && !act) { box.hidePopover(); return ichor.visit(url) }
+      const inside = command && document.getElementById('commands').dataset.list.includes(`"id":"${command}"`) && ichor.leads(command)
       if (inside) return enter(inside)
       box.hidePopover()
-      if (command) noe.run(command)
-      else noe.act(act)
+      if (command) ichor.run(command)
+      else ichor.act(act)
     }
-    noe.leads = id => JSON.parse(document.getElementById('commands').dataset.list).commands.find(c => c.id === id)?.act.match(/^menu:(.+?)( or |$)/)?.[1]
+    ichor.leads = id => JSON.parse(document.getElementById('commands').dataset.list).commands.find(c => c.id === id)?.act.match(/^menu:(.+?)( or |$)/)?.[1]
 
     field.addEventListener('input', search)
     back.addEventListener('click', () => { enter(''); field.focus() })

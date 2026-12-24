@@ -45,7 +45,7 @@ pub fn ops_guide_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.open(page)?
     b.click_for("changes.options", .Text("Guide to working changes"))?
     b.click_and_answer("changes.project-guide", true, .Text("No working changes to review."))?
-    let model = if std.sys.Env.var_non_empty("NOE_JOURNEY_ONLY_AGY").is_some() { "antigravity/${w.model(.Antigravity)?}" } else { "claude/${w.model(.Claude)?}" }
+    let model = if std.sys.Env.var_non_empty("ICHOR_JOURNEY_ONLY_AGY").is_some() { "antigravity/${w.model(.Antigravity)?}" } else { "claude/${w.model(.Claude)?}" }
     b.open("${w.origin}/settings/texts")?
     b.choose("texts.place", "Only Coast")?
     b.wait_for("Coast instructions", "document.querySelector('[data-c=\"texts.rules.review\"]')?.value.includes('Seawall')")?

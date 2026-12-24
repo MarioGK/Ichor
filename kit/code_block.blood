@@ -102,16 +102,16 @@ priv fn code_head(mut h: http.HtmlBuf, label: str, sign: str, run: str, act: str
     div(mut h, "code-head")
     if !sign.is_empty() { icon(mut h, sign) }
     elem(mut h, "span", [("class", "grow")], label)
-    if two { button(mut h, "code.source", "Source", "", .Ghost, .Here("noe.chat.source(el)")) }
-    if label == "diagram" { button(mut h, "code.large", "Open large", "", .Ghost, .Here("noe.chat.large(el)")) }
+    if two { button(mut h, "code.source", "Source", "", .Ghost, .Here("ichor.chat.source(el)")) }
+    if label == "diagram" { button(mut h, "code.large", "Open large", "", .Ghost, .Here("ichor.chat.large(el)")) }
     // `terminal.js` runs it, and `terminal.css` shows the button only on the page of a thread.
     if match run { "sh" | "bash" | "shell" | "zsh" | "fish" | "console" | "shellscript" | "shellsession" | "terminal" => true, _ => false } {
         open(mut h, "button", [("type", "button"), ("class", "btn ghost"), ("data-c", "code.run")])
         h.raw("<span>Run in terminal</span></button>")
     }
     // Only on the page of a thread, because the file goes into its folder.
-    if !act.is_empty() && label != "diagram" && !two { button(mut h, "code.open", "Open in the editor", "edit", .Icon, .Here("noe.chat.edit(el)")) }
-    if label != "diagram" { button(mut h, "code.wrap", "Wrap lines", "lines", .Icon, .Here("noe.chat.wrap(el)")) }
+    if !act.is_empty() && label != "diagram" && !two { button(mut h, "code.open", "Open in the editor", "edit", .Icon, .Here("ichor.chat.edit(el)")) }
+    if label != "diagram" { button(mut h, "code.wrap", "Wrap lines", "lines", .Icon, .Here("ichor.chat.wrap(el)")) }
     button(mut h, "code.copy", "Copy", "", .Ghost, .Here("navigator.clipboard.writeText(el.closest('.code').querySelector(':scope > .code-source code').textContent); el.firstElementChild.textContent='Copied'; setTimeout(() => el.firstElementChild.textContent='Copy', 1500)"))
     end(mut h)
 }
@@ -133,7 +133,7 @@ pub fn diagram(mut h: http.HtmlBuf, source: str, act: str) {
         code_head(mut h, "mermaid", "", "", act, false)
         div(mut h, "diagram-note")
         elem(mut h, "span", [("class", "grow")], "This diagram cannot be drawn: $why")
-        if !act.is_empty() { button(mut h, "code.retry", "Try again", "", .Ghost, .Here("noe.chat.redraw(el, ${js("$act/diagram")})")) }
+        if !act.is_empty() { button(mut h, "code.retry", "Try again", "", .Ghost, .Here("ichor.chat.redraw(el, ${js("$act/diagram")})")) }
         end(mut h)
         source_of(mut h, "mermaid", source)
         end(mut h)
@@ -151,7 +151,7 @@ pub fn diagram(mut h: http.HtmlBuf, source: str, act: str) {
 priv fn why_not(e: mermaid.Error) -> str {
     match e {
         .Empty => "it is empty."
-        .UnsupportedDiagram { header, .. } => "Noe does not know the kind \"$header\"."
+        .UnsupportedDiagram { header, .. } => "Ichor does not know the kind \"$header\"."
         .Syntax { line, message, .. } => "line $line, $message."
         .LimitExceeded { line, .. } => "it is too large, from line $line on."
     }

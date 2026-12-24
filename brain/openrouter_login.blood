@@ -71,5 +71,5 @@ pub fn World.draw_grant(w: World, mut h: http.HtmlBuf, q: Req) needs { std.sys.C
     let .Some(l) = w.openrouter.get_view(state) else { return }
     if l.user != q.user || l.workspace != q.workspace || l.at + OPENROUTER_MS < now() { return }
     if !l.error.is_empty() { kit.say(mut h, "wrong", "OpenRouter: ${l.error}"); return }
-    kit.elem(mut h, "div", [("class", "line notice"), ("role", "status"), ("data-on-interval__duration.1s", "@post('/settings/texts/service?grant=${state}')")], "OpenRouter has signed you in. Noe gets its key now.")
+    kit.elem(mut h, "div", [("class", "line notice"), ("role", "status"), ("data-on-interval__duration.1s", "@post('/settings/texts/service?grant=${state}')")], "OpenRouter has signed you in. Ichor gets its key now.")
 }

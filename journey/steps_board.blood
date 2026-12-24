@@ -5,7 +5,7 @@ pub fn board_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.enter(w)?
     b.step("The fixed instructions fit in 1,200 characters")?
     if brain.BOT_RULES.len() > 1200 || !brain.BOT_RULES.contains("post_quest immediately") || !brain.BOT_RULES.contains("Leader") { fail Fault.Wrong("The God prompt is too long or no longer delegates immediately.") }
-    b.proves("noe.board.prompt")
+    b.proves("ichor.board.prompt")
     b.end_feature(.Ok(()))
     b.feature("Live intake and Quest posting")
     let live = try board_live(mut b, mut w)
@@ -49,7 +49,7 @@ priv fn board_live(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
                 if !e.missions.contains(m.id) || e.state != "posted" { continue }
                 if !m.original.contains(words) || !m.notes.contains(e.id) || m.created < e.created { fail Fault.Wrong("The Leader did not get the exact request.") }
                 b.say("Quest posted in ${m.created - e.created} ms")
-                if m.created - e.created < 30_000 { b.proves("noe.board.fast") }
+                if m.created - e.created < 30_000 { b.proves("ichor.board.fast") }
                 posted = true
             }
         }
@@ -93,7 +93,7 @@ priv fn board_reminders(mut b: Browser, w: World, id: str) needs { Drive } fails
     let sent = w.documents("items")?.filter { raw => raw.contains("Still open:") && raw.contains(key) }
     if notes[0].state != "open" || notes[0].reminders != 2 || sent.len() != 2 { fail Fault.Wrong("Expected two reminders and an open note.") }
     b.wait_for("the unresolved request stays visible", "document.querySelector('#guild-board')?.textContent.includes('amber note')")?
-    b.proves("noe.board.reminders")
+    b.proves("ichor.board.reminders")
 }
 
 priv fn board_offline(mut b: Browser, mut w: World, home: str, id: str) needs { Drive } fails { Fault } {
@@ -108,7 +108,7 @@ priv fn board_offline(mut b: Browser, mut w: World, home: str, id: str) needs { 
     b.wait_for("the offline note on the board", "document.querySelector('#guild-board')?.textContent.includes(${std.json.encode(offline)})")?
     let saved = board_wait(w, id, [offline.clone()], false)?
     if saved[0].state != "open" { fail Fault.Wrong("An offline message closed without a model") }
-    b.proves("noe.board.offline")
+    b.proves("ichor.board.offline")
 }
 
 priv fn board_tasks(mut b: Browser, w: World, id: str) needs { Drive } fails { Fault } {
@@ -125,7 +125,7 @@ priv fn board_tasks(mut b: Browser, w: World, id: str) needs { Drive } fails { F
         if !rows.any({ t => e.sources.contains(t.id) && t.words.contains("Plum packaging") }) { continue }
         if !rows.any({ t => e.sources.contains(t.id) && t.words.contains("Fig packaging") }) { continue }
         if rows.filter({ t => t.target == e.id && t.state == "joined" && !t.sources.is_empty() && !t.reason.is_empty() }).len() < 2 { continue }
-        b.proves("noe.board.tasks")
+        b.proves("ichor.board.tasks")
         return
     }
     fail Fault.Wrong("No combined task with both originals, order and dependency.")
@@ -162,7 +162,7 @@ priv fn board_tidy(mut b: Browser, w: World, home: str, id: str) needs { Drive }
         nap(500)
     }
     b.open(home)?
-    b.proves("noe.board.tidy")
+    b.proves("ichor.board.tidy")
 }
 
 priv fn board_provider(w: World, id: str) needs { Drive } fails { Fault } {
@@ -236,7 +236,7 @@ priv fn board_burst(mut b: Browser, mut w: World, home: str, id: str, fruit: str
         if item.thread == id && item.steer == .Read && notes.any({ e => e.id == item.board_note && e.words == item.text }) { steered = true }
     }
     if !steered { fail Fault.Wrong("No new note was read inside a running turn.") }
-    b.proves("noe.board.steer")
+    b.proves("ichor.board.steer")
     if notes[0].missions.len() != 1 || notes[0].missions != notes[1].missions { fail Fault.Wrong("The related changes did not reach one Quest.") }
     let shared = false
     for raw in w.documents("missions")? {
@@ -252,7 +252,7 @@ priv fn board_burst(mut b: Browser, mut w: World, home: str, id: str, fruit: str
     if !dropped { fail Fault.Wrong("The retracted request is still active.") }
     let deferred: Vec<u64> = [4, 6, 7, 8, 9]
     for i in deferred { if notes[i].state != "joined" || notes[i].target.is_empty() { fail Fault.Wrong("No board task for ${words[i]}") } }
-    b.proves(if restart { "noe.board.restart" } else { "noe.board.burst" })
+    b.proves(if restart { "ichor.board.restart" } else { "ichor.board.burst" })
 }
 
 priv fn board_send(mut b: Browser, words: str) needs { Drive } fails { Fault } {

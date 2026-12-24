@@ -35,7 +35,7 @@ pub fn World.thread_menu(w: World, q: Req) -> Option<http.SafeHtml> needs { std.
         list.push(kit.Choice { control: "thread.retitle-here", label: if w.seen.contains("retitle:$id") { "Looking for a title…" } else { "Find a new title" }, sign: "spark", act: .Post("/t/$id/retitle"), off: if w.seen.contains("retitle:$id") { "A model is already looking for a title." } else { "" } })
         list.push(kit.Choice { control: "thread.new-tab", label: "Open in a new tab", sign: "out", act: .Here("window.open('/t/${t.id}', '_blank')") })
         list.push(kit.Choice { control: "thread.copy", label: "Copy", sign: "files", act: .Menu("$here/copy") })
-        list.push(kit.Choice { control: "thread.share", label: "Share", sign: "out", act: .Here("noePhone.share({title:${kit.js(t.title)},url:location.origin+'/t/${t.id}'})") })
+        list.push(kit.Choice { control: "thread.share", label: "Share", sign: "out", act: .Here("ichorPhone.share({title:${kit.js(t.title)},url:location.origin+'/t/${t.id}'})") })
     }
     list.push(if away { kit.Choice { control: "thread.unarchive", label: "Unarchive", sign: "archive", act: .Post("/threads/unarchive"), apart: true } } else { kit.Choice { control: "thread.archive", label: "Archive", sign: "archive", act: sure(w.asks_first(q.session, "archive"), "/threads/archive", "Archive this thread? It leaves the lists and takes no messages."), off: w.no_step(t, .Archive), apart: true } })
     list.push(kit.Choice { control: "thread.delete", label: if w.asks_first(q.session, "delete") { "Delete…" } else { "Delete" }, sign: "trash", act: .Post("/threads/delete"), bad: true, off: w.no_delete(t) })
@@ -45,11 +45,11 @@ pub fn World.thread_menu(w: World, q: Req) -> Option<http.SafeHtml> needs { std.
 priv fn World.copy_menu(w: World, t: Thread, back: str) -> http.SafeHtml {
     let path = w.thread_work_path(t)
     let list: Vec<kit.Choice> = [
-        kit.Choice { control: "copy.link", label: "Link", sign: "out", act: .Here("noe.copyText(location.origin + '/t/${t.id}')") }
-        kit.Choice { control: "copy.id", label: "Id", sign: "tag", act: .Here("noe.copyText('${t.id}')") }
+        kit.Choice { control: "copy.link", label: "Link", sign: "out", act: .Here("ichor.copyText(location.origin + '/t/${t.id}')") }
+        kit.Choice { control: "copy.id", label: "Id", sign: "tag", act: .Here("ichor.copyText('${t.id}')") }
     ]
-    if !t.branch.is_empty() { list.push(kit.Choice { control: "copy.branch", label: "Branch", note: short(t.branch, 24), sign: "fork", act: .Here("noe.copyText(${std.json.encode(t.branch)})") }) }
-    if !path.is_empty() { list.push(kit.Choice { control: "copy.path", label: "Path", note: short(path, 24), sign: "folder", act: .Here("noe.copyText(${std.json.encode(path)})") }) }
+    if !t.branch.is_empty() { list.push(kit.Choice { control: "copy.branch", label: "Branch", note: short(t.branch, 24), sign: "fork", act: .Here("ichor.copyText(${std.json.encode(t.branch)})") }) }
+    if !path.is_empty() { list.push(kit.Choice { control: "copy.path", label: "Path", note: short(path, 24), sign: "folder", act: .Here("ichor.copyText(${std.json.encode(path)})") }) }
     kit.choices("Copy", back, list, [])
 }
 

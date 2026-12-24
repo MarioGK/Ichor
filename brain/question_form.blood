@@ -87,8 +87,8 @@ pub fn World.draw_questions(w: World, mut h: http.HtmlBuf, a: Ask, r: wire.Reque
         kit.close(mut h, "fieldset")
     }
     kit.div(mut h, "line")
-    if many { kit.button(mut h, "question.back", "Previous", "left", .Plain, .Here("noe.question(el, -1)")) }
-    if many { kit.button(mut h, "question.next", "Next", "", .Plain, .Here("noe.question(el, 1)")) }
+    if many { kit.button(mut h, "question.back", "Previous", "left", .Plain, .Here("ichor.question(el, -1)")) }
+    if many { kit.button(mut h, "question.next", "Next", "", .Plain, .Here("ichor.question(el, 1)")) }
     kit.button(mut h, "question.send", "Submit", "send", .Main, .Submit)
     kit.end(mut h)
     kit.close(mut h, "form")

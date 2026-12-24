@@ -1,7 +1,7 @@
-/// Themes: the ones that Noe brings, the ones that people make or import, and which one holds for whom.
+/// Themes: the ones that Ichor brings, the ones that people make or import, and which one holds for whom.
 namespace brain
 
-/// One mode of a theme: the page, the accent, and single colors by their names in `web/noe.css`.
+/// One mode of a theme: the page, the accent, and single colors by their names in `web/ichor.css`.
 @derive(std.Json)
 pub struct ThemeSide { pub page: str = "", pub accent: str = "", pub colors: Vec<wire.Pair> = [] }
 
@@ -19,7 +19,7 @@ pub struct Theme {
     /// Who made it. Nobody else sees it.
     pub owner: str = "",
     pub name: str = "",
-    /// Whether it was made for this mode. A theme for one mode is Noe itself in the other.
+    /// Whether it was made for this mode. A theme for one mode is Ichor itself in the other.
     pub light: ThemeSide = ThemeSide {},
     pub dark: ThemeSide = ThemeSide {},
     /// Own rules, already without anything that loads a file.
@@ -36,9 +36,9 @@ pub struct ThemePicture { pub id: str, pub mime: str = "", pub data: str = "" }
 
 pub const THEME_CSS: u64 = 100_000
 
-/// The themes that Noe brings: id, name, and page and accent on white and on black.
+/// The themes that Ichor brings: id, name, and page and accent on white and on black.
 priv const OWN_THEMES: [(str, str, str, str, str, str); 7] = [
-    ("noe", "Noe", "", "", "", ""),
+    ("ichor", "Ichor", "", "", "", ""),
     ("slate", "Slate", "#f4f5f7", "#2456c7", "#15171b", "#6ea2ff"),
     ("berry", "Berry", "#fdf5fb", "#a62368", "#1a1120", "#ec6fb2"),
     ("grove", "Grove", "#f5faf4", "#256f39", "#0d1510", "#5fcb84"),
@@ -58,7 +58,7 @@ pub fn own_themes() -> Vec<Theme> {
 
 pub fn is_own_theme(id: str) -> bool { OWN_THEMES.any({ t => t.0 == id }) }
 
-/// The themes that this person can choose here: those of Noe and their own.
+/// The themes that this person can choose here: those of Ichor and their own.
 pub fn World.themes_for(w: World, user: str) -> Vec<Theme> {
     let out = own_themes()
     let more: Vec<Theme> = []
@@ -77,8 +77,8 @@ pub fn World.theme_named(w: World, user: str, id: str) -> Option<Theme> {
 /// replaces an older choice of a person once. A choice that they make after that wins.
 pub fn World.chosen_themes(w: World, q: Req) -> (Theme, Theme) {
     let owners = w.look_owners(q.user, q.device)
-    let light = w.pref_first(owners, "look.theme.light", "noe")
-    let dark = w.pref_first(owners, "look.theme.dark", "noe")
+    let light = w.pref_first(owners, "look.theme.light", "ichor")
+    let dark = w.pref_first(owners, "look.theme.dark", "ichor")
     let place: Whose = .Workspace(q.workspace.clone())
     let usual = w.pref(place, "look.theme")
     let chosen_at = std.num.parse_u64(w.pref_first(owners, "look.theme.at", "0")) ?? 0
@@ -130,7 +130,7 @@ pub fn safe_css(css: str) -> str {
             let text = piece.to_str() ?? ""
             let safe = css_is_safe(text)
             // A whole block that has to go gets a name that nothing has. A `;` without its line would spoil the next rule.
-            if safe { out.push_str(text) } else if b == '{' { out.push_str("noe-left-out") }
+            if safe { out.push_str(text) } else if b == '{' { out.push_str("ichor-left-out") }
             if safe || b != ';' { out.push_byte(b) }
             piece.clear()
             i += 1

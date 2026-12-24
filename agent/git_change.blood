@@ -34,8 +34,8 @@ pub fn discard_files(setup: Setup, f: Folder, paths: Vec<str>) -> str needs { st
     check_paths(paths)?
     if paths.is_empty() { fail Refused { text: "Choose a file." } }
     let state = tree_state(setup, f)?
-    let saved = save_state(setup, f.path, "Noe: before changes were taken back")?
-    let _ = git(setup, f.path, ["update-ref", "refs/noe/discarded/${saved[0..16]}", saved.clone()])?
+    let saved = save_state(setup, f.path, "Ichor: before changes were taken back")?
+    let _ = git(setup, f.path, ["update-ref", "refs/ichor/discarded/${saved[0..16]}", saved.clone()])?
     for x in state.files {
         if !paths.contains(x.path) { continue }
         if git_ok(setup, f.path, ["cat-file", "-e", "HEAD:${x.path}"]) { let _ = git(setup, f.path, ["restore", "--source=HEAD", "--staged", "--worktree", "--", x.path.clone()])? } else {

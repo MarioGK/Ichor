@@ -1,6 +1,6 @@
 /// GitHub Markdown as HTML for replies, files and comments. The `md` package escapes raw HTML, so every `<` in its output is
 /// a tag it wrote itself. That is what makes the second pass here safe: it only has to find those tags, to color code, draw
-/// diagrams and open links that leave Noe in a new tab. What `md` does not know is taken out before, see `markdown_lift.blood`.
+/// diagrams and open links that leave Ichor in a new tab. What `md` does not know is taken out before, see `markdown_lift.blood`.
 namespace kit
 
 /// Draws finished text.
@@ -287,14 +287,14 @@ priv fn quote(mut h: http.HtmlBuf, mut d: Drawing, at: u64) -> u64 {
 }
 priv fn end_div(mut h: http.HtmlBuf) { h.raw("</div>") }
 
-/// A link that stays in Noe. The tag is closed by what follows.
+/// A link that stays in Ichor. The tag is closed by what follows.
 priv fn open_link(mut h: http.HtmlBuf, url: str) {
     h.raw("<a href=\"")
     h.text(url)
     h.raw("\"")
 }
 
-/// Whether following the link leaves Noe.
+/// Whether following the link leaves Ichor.
 priv fn leaves(url: str) -> bool {
     !(url.starts_with("#") || (url.starts_with("/") && !url.starts_with("//") && !url.starts_with("/\\")))
 }

@@ -16,14 +16,14 @@ pub struct FleetState {
     /// Servers in trouble, and those that stood still a moment ago. See `host_strain.blood`.
     pub strained: Map<str, Vec<Strained>> = Map.new(),
     pub frozen: Map<str, Frozen> = Map.new(),
-    /// Since when each server has another version than this Noe, and what was counted of its time online.
+    /// Since when each server has another version than this Ichor, and what was counted of its time online.
     pub behind: Map<str, u64> = Map.new(),
     pub drain_minutes: u64 = DRAIN_MINUTES,
     pub counted: u64 = 0,
     /// What was spent today and in 30 days, counted every five minutes.
     pub spent_today: u64 = 0,
     pub spent_month: u64 = 0,
-    /// How Noe is reached, and why an address did not work for a server. See `ways.blood`.
+    /// How Ichor is reached, and why an address did not work for a server. See `ways.blood`.
     pub ways: WaysState = WaysState {},
     pub tried: Map<str, str> = Map.new(),
     pub removing: Map<str, u64> = Map.new(),
@@ -101,8 +101,8 @@ pub fn World.state_words(w: World, h: Host, s: HostState) -> (str, str) needs { 
         .Restarting => (if (w.fleet.left.get_cloned(h.id) ?? "") == "update" { "Its agent installs another version and comes back.$last" } else { "Its agent was stopped or starts again.$last" }, "")
         .Offline => ("Nothing is heard from it.$last", "Look whether the machine is on and has a network. When it is, use Repair on its page.")
         .Off => ("Somebody switched it off here, so it gets no new work.", "Switch it on again on the page Servers.")
-        .Old => ("Its agent is too old for this Noe.", "Use Repair on its page. Its data stays.")
-        .Failed => ("Its agent says something that this Noe cannot read.", "Its version is newer or older than Noe. Use Update or Repair on its page.")
+        .Old => ("Its agent is too old for this Ichor.", "Use Repair on its page. Its data stays.")
+        .Failed => ("Its agent says something that this Ichor cannot read.", "Its version is newer or older than Ichor. Use Update or Repair on its page.")
         .Asleep => ("It sleeps, because nothing runs there.", "It wakes up when somebody needs it.")
     }
 }
@@ -141,7 +141,7 @@ pub fn World.draw_away(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clo
             kit.open(mut h, "div", [("class", "line away-line"), ("role", "status")])
             kit.dot(mut h, s.tone(), s.word())
             kit.elem(mut h, "span", [("class", "grow")], words)
-            kit.button(mut h, "thread.away", "Details", "", .Ghost, .Here("noe.diagnose({host: ${kit.js(x.id)}, thread: ${kit.js(t.id)}})"))
+            kit.button(mut h, "thread.away", "Details", "", .Ghost, .Here("ichor.diagnose({host: ${kit.js(x.id)}, thread: ${kit.js(t.id)}})"))
             kit.end(mut h)
         }
         if s == .Connected && x.version.len() == 64 && w.version.len() == 64 && x.version != w.version {
@@ -150,7 +150,7 @@ pub fn World.draw_away(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Clo
             if w.policy.updates && x.about.updates {
                 kit.button(mut h, "thread.update-agent", "Update", "reload", .Plain, .Post("/fleet/${x.id}/update"))
             }
-            kit.button(mut h, "thread.hide-update", "Not now", "", .Ghost, .Here("noe.hideAgentUpdate(el)"))
+            kit.button(mut h, "thread.hide-update", "Not now", "", .Ghost, .Here("ichor.hideAgentUpdate(el)"))
             kit.end(mut h)
         }
     }
@@ -167,8 +167,8 @@ priv struct WayAnswer { at: u64, version: str, files: str, server: str = "", rou
 pub fn World.connection_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(1) != "look" { return .Missing }
     let steps: Vec<WayStep> = []
-    steps.push(if w.stored { WayStep { name: "The database of Noe", tone: "good", words: "Everything is saved." } } else {
-        WayStep { name: "The database of Noe", tone: "bad", words: "TerraScale does not answer. Noe goes on and keeps ${w.waiting_writes} changes until it does.", help: "Nothing to do. When it lasts, look at the status page of TerraScale." }
+    steps.push(if w.stored { WayStep { name: "The database of Ichor", tone: "good", words: "Everything is saved." } } else {
+        WayStep { name: "The database of Ichor", tone: "bad", words: "TerraScale does not answer. Ichor goes on and keeps ${w.waiting_writes} changes until it does.", help: "Nothing to do. When it lasts, look at the status page of TerraScale." }
     })
     let out = WayAnswer { at: now(), version: w.version.clone(), files: w.web_files.clone(), steps: [] }
     let host = q.field("host")
@@ -219,7 +219,7 @@ pub fn World.keep_receipt(mut w: World, user: str, word: str, thread: str = "") 
     w.set_pref(of, "connection.once", std.text.join(done.slice(from, done.len()), " ").trim())
 }
 
-/// The page for an address that does not exist, inside of Noe and with a way on.
+/// The page for an address that does not exist, inside of Ichor and with a way on.
 pub fn nothing_here(q: Req) -> Page {
     let h = http.HtmlBuf.new()
     bar(mut h, "Page not found")

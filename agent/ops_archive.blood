@@ -23,7 +23,7 @@ pub fn archive_files(setup: Setup, id: str, recipient: str) -> str needs { std.s
     forget_old("${setup.data}/packs", HOUR_MS)
     let name = "${wall_ms()}-$id"
     let cmd = std.sys.command("bash")
-    cmd.args = ["-c", ARCHIVE_STREAM.clone(), "noe-archive", name.clone(), recipient.clone()]
+    cmd.args = ["-c", ARCHIVE_STREAM.clone(), "ichor-archive", name.clone(), recipient.clone()]
     cmd.cwd = setup.data.clone()
     cmd.timeout_ns = 600_000_000_000
     let result = std.sys.Process.run_status(cmd) catch { _ => fail Refused { text: "The archive took too long. Retry when the server is idle." } }

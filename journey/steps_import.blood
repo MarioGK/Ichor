@@ -1,4 +1,4 @@
-/// Conversations that somebody had with Claude Code and Codex outside of Noe, on the same server.
+/// Conversations that somebody had with Claude Code and Codex outside of Ichor, on the same server.
 namespace journey
 
 /// One question to the real Claude Code, in the home folder of the server for work, as a person has it in a terminal.
@@ -34,7 +34,7 @@ priv fn imported_thread(threads: str, title: str, provider: str) -> str fails { 
 }
 
 pub fn import_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Two conversations outside of Noe, in a repository and in a plain folder")?
+    b.step("Two conversations outside of Ichor, in a repository and in a plain folder")?
     let model = w.model(.Claude)?
     let repo = "${w.folder}/workers/code/kites"
     make_folder(repo)?
@@ -43,22 +43,22 @@ pub fn import_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     w.talk_outside(model, repo, "The secret word of this conversation is MARZIPAN. Answer only with the word OK.")?
     w.talk_outside(model, "${w.folder}/workers/notes", "Answer only with the word GRANITE.")?
 
-    b.step("Noe finds them by folder, with their number and last use")?
+    b.step("Ichor finds them by folder, with their number and last use")?
     b.open("${w.origin}/")?
     open_settings(mut b, "import", "/settings/import")?
     b.pick("chats.scan", "Look on Work server", .Text("code/kites"))?
-    b.wait_for("both folders with one conversation each, and nothing that Noe has made", "(all => all.length === 2 && all.every(e => /1 conversation, last used/.test(e.innerText)))([...document.querySelectorAll('.import-folder')])")?
+    b.wait_for("both folders with one conversation each, and nothing that Ichor has made", "(all => all.length === 2 && all.every(e => /1 conversation, last used/.test(e.innerText)))([...document.querySelectorAll('.import-folder')])")?
     b.look("import")?
 
     b.step("Import one with a new project")?
     b.wait_for("the repository has no project yet", "[...document.querySelectorAll('.import-folder')].find(e => e.innerText.includes('code/kites')).querySelector('select').value === 'new'")?
     b.mouse_at("[...document.querySelectorAll('.import-folder')].find(e => e.innerText.includes('code/kites')).querySelector('[data-c=\"import.take\"]')", "click")?
     b.see("All are here")?
-    let list = w.noe_ends(0, ["thread", "list", "kites", "--json"])?
+    let list = w.ichor_ends(0, ["thread", "list", "kites", "--json"])?
     let id = json_at(list, "0.id")?
     let project = json_at(list, "0.project")?
     must_be("The project", json_at(list, "0.project_name")?, "kites")?
-    let shown = w.noe_ends(0, ["thread", "show", id.clone(), "--json"])?
+    let shown = w.ichor_ends(0, ["thread", "show", id.clone(), "--json"])?
     must_be("Who wrote first", json_at(shown, "messages.0.created_by")?, "user")?
     if !json_at(shown, "messages.0.text")?.contains("MARZIPAN") || !json_at(shown, "messages.1.text")?.contains("OK") { fail Fault.Wrong("The messages are: $shown") }
 
@@ -68,15 +68,15 @@ pub fn import_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.pick("import.take", "Import 1", .Gone("Import 1"))?
     b.pick("chats.scan", "Look on Work server", .Any)?
     b.wait_for("nothing is left to import", "document.querySelectorAll('.import-folder').length === 2 && !document.querySelector('[data-c=\"import.take\"]')")?
-    let threads = w.noe_ends(0, ["thread", "list", "--json"])?
-    let kites = w.noe_ends(0, ["thread", "list", project.clone(), "--json"])?
+    let threads = w.ichor_ends(0, ["thread", "list", "--json"])?
+    let kites = w.ichor_ends(0, ["thread", "list", project.clone(), "--json"])?
     must_be("The imported thread survived the scan", json_at(kites, "0.id")?, id)?
     must_be("No duplicate thread", json_at(kites, "1.id")?, "")?
 
     b.step("The imported thread goes on and remembers")?
     let other = imported_thread(threads, "GRANITE", "claude")?
-    let _ = w.noe_says(["thread", "configure", other.clone(), "--model", "claude/$model"], "claude/$model")?
-    let said = w.noe_ends(0, ["thread", "send", other, "Which word in capital letters did you answer before? Answer only with that word.", "--wait"])?
+    let _ = w.ichor_says(["thread", "configure", other.clone(), "--model", "claude/$model"], "claude/$model")?
+    let said = w.ichor_ends(0, ["thread", "send", other, "Which word in capital letters did you answer before? Answer only with that word.", "--wait"])?
     if !said.contains("GRANITE") { fail Fault.Wrong("It does not remember: $said") }
 
     b.step("A second provider in the same folder adds just its own conversation")?
@@ -93,9 +93,9 @@ pub fn import_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.pick("chats.scan", "Look on Work server", .Text("JUNIPER"))?
     b.wait_for("one new conversation in the same folder", "[...document.querySelectorAll('.import-folder')].some(e => e.innerText.includes('/notes') && e.innerText.includes('2 conversations') && e.innerText.includes('Import 1'))")?
     b.pick("import.take", "Import 1", .Gone("Import 1"))?
-    let after = w.noe_ends(0, ["thread", "list", "--json"])?
+    let after = w.ichor_ends(0, ["thread", "list", "--json"])?
     let added = imported_thread(after, "JUNIPER", "codex")?
-    let imported = w.noe_ends(0, ["thread", "show", added, "--json"])?
+    let imported = w.ichor_ends(0, ["thread", "show", added, "--json"])?
     if !json_at(imported, "messages.1.text")?.contains("JUNIPER") { fail Fault.Wrong("The Codex answer was not imported") }
     b.proves("t3.outside.import-cli-sessions")
 }

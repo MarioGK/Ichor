@@ -1,5 +1,5 @@
 /// The repository of a bot: what every turn reads from it, how its changes are committed without a key in them, and what
-/// Noe itself writes into it.
+/// Ichor itself writes into it.
 namespace agent
 
 /// What a turn gets of memory/INDEX.md.
@@ -10,12 +10,12 @@ priv const SEARCH_BYTES: u64 = 64_000_000
 
 /// Runs before each commit in a repository of a bot. Bots have full permission, and a commit of their own would skip the
 /// search for keys.
-priv const HOOK: str = "#!/bin/sh\n[ -n \"$$NOE_GIT\" ] && exit 0\necho 'Noe commits your files after the turn. Do not commit yourself.' >&2\nexit 1\n"
+priv const HOOK: str = "#!/bin/sh\n[ -n \"$$ICHOR_GIT\" ] && exit 0\necho 'Ichor commits your files after the turn. Do not commit yourself.' >&2\nexit 1\n"
 
-/// Prepares a repository once: only Noe commits in it, and two branches that both added lines to the journal can always
+/// Prepares a repository once: only Ichor commits in it, and two branches that both added lines to the journal can always
 /// be merged.
 pub fn ready_bot(setup: Setup, repo: str, lock: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
-    let done = "$repo/.git/noe-ready"
+    let done = "$repo/.git/ichor-ready"
     if has(done) { return }
     let held = hold(setup, lock)?
     defer std.sys.Fs.close_quiet(move held)
@@ -32,7 +32,7 @@ pub fn ready_bot(setup: Setup, repo: str, lock: str) needs { std.sys.Process, st
     write_file(done, "")?
 }
 
-/// Every turn holds this together with the others in the same folder. What Noe writes needs it alone.
+/// Every turn holds this together with the others in the same folder. What Ichor writes needs it alone.
 priv fn work_lock(f: Folder) -> str { "work-${f.lock}-${f.branch.replace("/", "~")}" }
 
 /// Give it back with `Fs.close_quiet`.
@@ -129,9 +129,9 @@ pub fn commit_bot(setup: Setup, folder: str, message: str, known: Vec<wire.Pair>
     made
 }
 
-// What Noe writes.
+// What Ichor writes.
 
-/// Writes the files of Noe and commits only them, so that a change of the bot is never in a commit of Noe. The answer is
+/// Writes the files of Ichor and commits only them, so that a change of the bot is never in a commit of Ichor. The answer is
 /// the commit, or nothing when all of it was there.
 pub fn keep_notes(setup: Setup, f: Folder, files: Vec<wire.Note>, message: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     if !f.lock.starts_with("bot-") { fail Refused { text: "Only the repository of a bot takes these files." } }

@@ -62,7 +62,7 @@ pub fn px_recover(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.patience_ms = 120_000
     defer { b.patience_ms = usual }
     b.open(project)?
-    let _ = b.start_thread(w, "Beacon", "First run `sleep 12` in the foreground. Then use Noe's ask_user tool to ask 'Which light?' with options Blue and Green and end your turn. When the answer comes reply only LIGHTDONE.", model)?
+    let _ = b.start_thread(w, "Beacon", "First run `sleep 12` in the foreground. Then use Ichor's ask_user tool to ask 'Which light?' with options Blue and Green and end your turn. When the answer comes reply only LIGHTDONE.", model)?
     let question = b.where()?
     let row = "[data-c=\"side.project\"][href=\"${project.replace(w.origin, "")}\"]"
     b.wait_for("Beacon is working", "document.querySelector('$row [title=Working]')")?

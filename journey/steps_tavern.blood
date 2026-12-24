@@ -42,7 +42,7 @@ pub fn tavern_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
         (()=>{const feed=document.querySelector('#tavern-feed'), question=feed?.querySelector('[data-kind=question][data-quest="$second"][data-to="$first"]');
         return question && feed.querySelector('[data-kind=overlap][data-to="$second"][data-quest="$first"]')?.textContent.includes('port.txt') && [...feed.querySelectorAll('[data-kind=answer][data-quest="$first"][data-to="$second"]')].some(x=>x.dataset.reply===question.dataset.post)})()
         """)?
-    b.proves("noe.tavern.exchange")
+    b.proves("ichor.tavern.exchange")
     let reply = b.read("document.querySelector('#tavern-feed [data-kind=answer][data-quest=\"$first\"][data-to=\"$second\"] p')?.innerText || ''")?
     if reply.is_empty() { fail Fault.Wrong("Empty Leader answer.") }
     for raw in w.documents("tasks")? {
@@ -73,11 +73,11 @@ pub fn tavern_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let handed = false
     for raw in w.documents("items")? {
         let item = std.json.decode<brain.Item>(raw) ?? continue
-        if workers.contains(item.thread) && item.author == .Noe && item.text.contains("Earlier Leaders on the shared files") && item.text.contains(brain.short(brain.one_line(reply), 200)) { handed = true }
+        if workers.contains(item.thread) && item.author == .Ichor && item.text.contains("Earlier Leaders on the shared files") && item.text.contains(brain.short(brain.one_line(reply), 200)) { handed = true }
     }
     if !handed { fail Fault.Wrong("The second Party missed the earlier Leader's handoff.") }
-    b.proves("noe.tavern.overlap")
-    b.proves("noe.tavern.owner")
+    b.proves("ichor.tavern.overlap")
+    b.proves("ichor.tavern.owner")
     b.step("Compare the first Leader turns without and with Tavern messages")?
     let rows = w.documents("turns")?
     let missions = w.documents("missions")?
@@ -98,7 +98,7 @@ pub fn tavern_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
         }
         if !found { fail Fault.Wrong("Missing Quest record for $key.") }
     }
-    b.proves("noe.tavern.cost")
+    b.proves("ichor.tavern.cost")
 }
 
 priv fn tavern_start(mut b: Browser, w: World, model: str, goal: str) -> str needs { Drive } fails { Fault } {

@@ -6,10 +6,10 @@ namespace agent
 fn command_probe() -> std.sys.Command {
     let cmd = std.sys.command("sh")
     cmd.args = ["-c", r#"
-        kept=${XDG_CACHE_HOME:-$HOME/.cache}/noe/claude-commands-$(claude --version 2>/dev/null | tr -dc '0-9.').json
+        kept=${XDG_CACHE_HOME:-$HOME/.cache}/ichor/claude-commands-$(claude --version 2>/dev/null | tr -dc '0-9.').json
         [ -s "$kept" ] || {
             mkdir -p "${kept%/*}"
-            ( cd "${kept%/*}" && printf '%s\n' '{"type":"control_request","request_id":"noe","request":{"subtype":"initialize"}}' |
+            ( cd "${kept%/*}" && printf '%s\n' '{"type":"control_request","request_id":"ichor","request":{"subtype":"initialize"}}' |
                 timeout 20 claude -p --input-format stream-json --output-format stream-json --verbose --strict-mcp-config --setting-sources '' 2>/dev/null |
                 grep -m1 '"control_response"' > "$kept.part.$$" && mv "$kept.part.$$" "$kept" ) >/dev/null 2>&1 &
             for i in 1 2 3 4 5 6 7; do [ -s "$kept" ] && break; sleep 0.4; done
@@ -19,7 +19,7 @@ fn command_probe() -> std.sys.Command {
     cmd
 }
 
-/// Commands that Noe has itself, that only make sense in a terminal, or that are not for people.
+/// Commands that Ichor has itself, that only make sense in a terminal, or that are not for people.
 priv const HIDDEN_COMMANDS: [str; 22] = [
     "clear", "compact", "goal", "model", "effort", "fast", "color", "config", "focus", "output-style", "heapdump", "mcp", "agents", "rename", "import", "debug",
     "reload-skills", "reload-plugins", "auto-mode-setup", "list-agents", "loop", "workflow-launch-exec",

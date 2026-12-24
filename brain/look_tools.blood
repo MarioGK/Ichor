@@ -1,12 +1,12 @@
-/// Models read and change the look when a person asks for it, for example "give Noe a solarized theme".
+/// Models read and change the look when a person asks for it, for example "give Ichor a solarized theme".
 namespace brain
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "read_look", about: "Reads how Noe itself looks for the person of this conversation: the themes, the mode, and a guide with every color and selector. Use it before set_look.")
+@kit.Args(tool: "read_look", about: "Reads how Ichor itself looks for the person of this conversation: the themes, the mode, and a guide with every color and selector. Use it before set_look.")
 pub struct ReadLook { @kit.Args(about: "Also give the file of this theme, by its id") pub theme: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "set_look", about: "Changes how Noe itself looks, only when the person asks for it. Give a new or changed theme, or the id of one that exists, or only a mode. The pages of the person change at once.")
+@kit.Args(tool: "set_look", about: "Changes how Ichor itself looks, only when the person asks for it. Give a new or changed theme, or the id of one that exists, or only a mode. The pages of the person change at once.")
 pub struct SetLook {
     @kit.Args(about: "The id of a theme to use. With `file` this theme is changed") pub theme: str = "",
     @kit.Args(about: "A theme as JSON, as read_look shows it: name, light and dark with page, accent and colors, and css") pub file: str = "",
@@ -30,12 +30,12 @@ pub fn World.look_tool(mut w: World, by: Caller, name: str, args: str) -> Option
 priv fn World.read_look(w: World, q: Req, a: ReadLook) -> Result<str, str> {
     let (light, dark) = w.chosen_themes(q)
     let out = "Mode: ${w.look_value(q, "look.mode")}\nTheme for light: ${light.id} (${light.name})\nTheme for dark: ${dark.id} (${dark.name})\n\nThemes:\n"
-    for t in w.themes_for(q.user) { out.push("- ${t.id}: ${t.name}${if is_own_theme(t.id) { " (comes with Noe, cannot be changed)" } else { "" }}\n") }
+    for t in w.themes_for(q.user) { out.push("- ${t.id}: ${t.name}${if is_own_theme(t.id) { " (comes with Ichor, cannot be changed)" } else { "" }}\n") }
     if !a.theme.is_empty() {
         let .Some(file) = w.theme_export(Req { path: ["settings", "look", "export", a.theme.clone()], ..q.clone() }) else { return .Err("There is no theme with the id ${a.theme}.") }
         out.push("\nThe file of ${a.theme}:\n$file\n")
     }
-    out.push("\nHow to make a theme\nA theme has a side for light and one for dark. `page` and `accent` as #rrggbb are enough for a side: every other color follows from them and stays readable. `colors` is a list of {\"name\", \"value\"} for single colors. Prefer colors over css. Leave a side empty to keep Noe as it is there.\nColors:\n")
+    out.push("\nHow to make a theme\nA theme has a side for light and one for dark. `page` and `accent` as #rrggbb are enough for a side: every other color follows from them and stays readable. `colors` is a list of {\"name\", \"value\"} for single colors. Prefer colors over css. Leave a side empty to keep Ichor as it is there.\nColors:\n")
     let group = ""
     for c in w.look.color_words() {
         if c.0 != group {
@@ -44,8 +44,8 @@ priv fn World.read_look(w: World, q: Req, a: ReadLook) -> Result<str, str> {
         }
         out.push("${c.1} (${c.2}); ")
     }
-    out.push("\n\n`css` comes after the styles of Noe, at most 100,000 characters. It cannot load files: no @import, and url() only with data: or #id. Use colors as var(--name). For one mode begin with html[data-shown=\"light\"] or html[data-shown=\"dark\"]. If the theme has a picture, var(--theme-picture) is it.\nSelectors that stay: #side (menu), .side .row (row in it), #main (page), .bar (its head), .mine (message of a person), .it (answer), .md (text), .code (code block), .composer (field for messages), .card, .btn, .btn.main, .dialog, .menu, #panel (right panel), .screen (terminal).\n\nPieces for the rows: ")
-    out.push("\n\nYou do not see the result. Change little, then ask how it looks. To undo, use the theme \"noe\".")
+    out.push("\n\n`css` comes after the styles of Ichor, at most 100,000 characters. It cannot load files: no @import, and url() only with data: or #id. Use colors as var(--name). For one mode begin with html[data-shown=\"light\"] or html[data-shown=\"dark\"]. If the theme has a picture, var(--theme-picture) is it.\nSelectors that stay: #side (menu), .side .row (row in it), #main (page), .bar (its head), .mine (message of a person), .it (answer), .md (text), .code (code block), .composer (field for messages), .card, .btn, .btn.main, .dialog, .menu, #panel (right panel), .screen (terminal).\n\nPieces for the rows: ")
+    out.push("\n\nYou do not see the result. Change little, then ask how it looks. To undo, use the theme \"ichor\".")
     .Ok(out)
 }
 

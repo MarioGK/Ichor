@@ -55,7 +55,7 @@ pub fn World.post_notice(mut w: World, p: QuestPost, home: Thread) -> Result<str
         room: p.room.clone(), requester: p.requester.clone(), checker: p.checker.clone(), created: at, progress: at,
     })
     for chat in [home.id.clone(), p.room.clone()] {
-        if w.threads.has(chat) { w.add_item(Item { id: new_id("it"), thread: chat.clone(), turn: "quest-$id", n: w.next_n(chat), author: .Noe, kind: .Notice, tool: "quest-card", from: id.clone(), text: p.title.trim(), at }) }
+        if w.threads.has(chat) { w.add_item(Item { id: new_id("it"), thread: chat.clone(), turn: "quest-$id", n: w.next_n(chat), author: .Ichor, kind: .Notice, tool: "quest-card", from: id.clone(), text: p.title.trim(), at }) }
     }
     w.note(id, "", "posted", p.bot, if open { "Posted for all free Leaders." } else { "Posted for direct assignment." })
     w.mission_milestone(id, "mission.started", "started", p.title)
@@ -92,7 +92,7 @@ priv fn World.claim_notice(mut w: World, id: str, leader: str, assigned: bool) -
     let thread = w.leader_conversation(m, home, a.id, m.title)
     let _ = w.missions.edit(id, { mut x => x.leader = a.id.clone(); x.thread = thread.clone(); x.assignment = kind.clone(); x.claimed_at = now() })
     w.note(id, "", kind, a.id, if assigned { "The God assigned this Quest to ${a.name}." } else { "${a.name} took this Quest." })
-    let request = "Original words:\n${m.original}\n\nYour Quest only: ${m.goal}\nDone when: ${m.done_when}\nForm your Party. Noe handles any required approval before tasks start."
+    let request = "Original words:\n${m.original}\n\nYour Quest only: ${m.goal}\nDone when: ${m.done_when}\nForm your Party. Ichor handles any required approval before tasks start."
     if !m.second_part.is_empty() {
         let partner = if m.partner.is_empty() { w.quest_leader(NewMission { bot: m.bot.clone(), goal: m.second_part.clone(), project: m.project.clone() }, a.id) } else { m.partner.clone() }
         let other = w.leader_conversation(m, home, partner, short_title(m.second_part))
@@ -121,7 +121,7 @@ pub fn World.watch_shared_plan(mut w: World, m: Mission) needs { Change } {
         if w.is_busy(thread) || tasks.any({ t => t.planner == id && t.state != .Dropped }) { continue }
         if m.nudges > 0 { w.set_problem(m.id, "${w.name_from(id)} has not planned this part: $part. Resume the Quest to retry."); return }
         let _ = w.missions.edit(m.id, { mut x => x.nudges += 1 })
-        w.say(thread, .Noe, "", "Use plan_mission for your part only: $part", [])
+        w.say(thread, .Ichor, "", "Use plan_mission for your part only: $part", [])
         return
     }
 }

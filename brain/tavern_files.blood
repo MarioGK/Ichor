@@ -50,7 +50,7 @@ pub fn World.tavern_claim(mut w: World, id: str, paths: Vec<str>, observed: bool
         let who = w.name_from(first.leader)
         let next = w.name_from(second.leader)
         let text = "${short(std.text.join(shared, ", "), 80)}: $who first, then $next. $next, ask $who to confirm the order with tavern kind=question to=${first.id} now."
-        w.keep_tavern(TavernPost { id: new_id("ev"), workspace: m.workspace.clone(), by: "noe", name: "Ichor", kind: "overlap", quest: first.id.clone(), to: second.id.clone(), text, files: shared })
+        w.keep_tavern(TavernPost { id: new_id("ev"), workspace: m.workspace.clone(), by: "ichor", name: "Ichor", kind: "overlap", quest: first.id.clone(), to: second.id.clone(), text, files: shared })
         if observed || second.id != m.id { w.tell_lead(second.id, "${next}, can you confirm the file order with $who? See the Tavern and ask the other Leader once.") }
     }
 }

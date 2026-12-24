@@ -166,7 +166,7 @@ pub fn World.devices_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     Page { title: "Devices", on: ["sessions:${person_key(q.user)}"], main: h.finish() }
 }
 
-/// An update of Noe can bring new rights. A device with chosen rights does not get them by itself.
+/// An update of Ichor can bring new rights. A device with chosen rights does not get them by itself.
 priv fn World.rights_notice(w: World, mut h: http.HtmlBuf, me: Session) {
     if !me.limited { return }
     let new: Vec<str> = []
@@ -174,7 +174,7 @@ priv fn World.rights_notice(w: World, mut h: http.HtmlBuf, me: Session) {
     if new.is_empty() { return }
     kit.div(mut h, "card rights-changed")
     kit.elem(mut h, "b", [], "Permissions have changed")
-    kit.say(mut h, "muted", "Noe has new rights since this device was signed in: ${std.text.join(new, ", ")}. Sign it in again with a new link to choose them.")
+    kit.say(mut h, "muted", "Ichor has new rights since this device was signed in: ${std.text.join(new, ", ")}. Sign it in again with a new link to choose them.")
     kit.button(mut h, "devices.again", "Sign in again with a link", "", .Plain, .Go("/pair"))
     kit.end(mut h)
 }
@@ -219,7 +219,7 @@ pub fn World.draw_sessions(w: World, user: str) -> http.SafeHtml needs { std.sys
 priv fn World.token_dialog(w: World, mut h: http.HtmlBuf, q: Req, me: Session) {
     kit.dialog(mut h, "new-token", "New token")
     kit.form_open(mut h, "token", "/settings/devices/token")
-    kit.say(mut h, "muted", "A program shows it as `Authorization: Bearer …` at every address of Noe. It never may more than you.")
+    kit.say(mut h, "muted", "A program shows it as `Authorization: Bearer …` at every address of Ichor. It never may more than you.")
     kit.input(mut h, "token", kit.Field { name: "label", label: "What it is for", value: "", hint: "For example Backup script", required: true })
     kit.input(mut h, "token", kit.Field { name: "days", label: "Ends when unused for days", value: "90", kind: "number", hint: "From 1 to 365", required: true })
     w.rights_choice(mut h, "token", me)
@@ -330,7 +330,7 @@ priv fn World.make_token(mut w: World, q: Req) -> Reply needs { Change } {
     let word = w.open_session(NewSession { user: q.user.clone(), kind: "token", label: label.clone(), limited: g.limited, rights: g.rights, within: g.within, only: g.only, ends: g.ends, days })
     w.audit_note(q, "Made a token", label, "Done", false)
     let h = http.HtmlBuf.new()
-    shown_once(mut h, "token", "Token for $label", "Copy it now. Noe does not know it any more after this and never shows it again.", word)
+    shown_once(mut h, "token", "Token for $label", "Copy it now. Ichor does not know it any more after this and never shows it again.", word)
     .Draw(h.finish().into_str())
 }
 
@@ -342,7 +342,7 @@ pub fn shown_once(mut h: http.HtmlBuf, control: str, title: str, hint: str, text
     kit.say(mut h, "muted", hint)
     kit.div(mut h, "line")
     kit.open(mut h, "input", [("readonly", ""), ("class", "grow mono"), ("aria-label", title.clone()), ("data-c", "$control.shown"), ("value", text.clone())])
-    kit.button(mut h, "$control.copy", "Copy", "files", .Main, .Here("noe.copy(el)"))
+    kit.button(mut h, "$control.copy", "Copy", "files", .Main, .Here("ichor.copy(el)"))
     kit.end(mut h)
     kit.end(mut h)
 }

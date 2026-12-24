@@ -1,6 +1,6 @@
 'use strict'
 // Moving in a thread: staying at its end while text arrives, coming back to where somebody was, older turns while they scroll
-// up, and finding words. What to do with marked words is in `views.js` and `quotes.js`. Going from message to message is in `moving.js`. `noe.js` starts this before the first picture.
+// up, and finding words. What to do with marked words is in `views.js` and `quotes.js`. Going from message to message is in `moving.js`. `ichor.js` starts this before the first picture.
 {
   const byId = id => document.getElementById(id)
   const root = document.documentElement
@@ -11,12 +11,12 @@
   const own = () => [...document.querySelectorAll('#scroll .mine:not(.bot)')]
 
   // Where each thread was read last: the item at the top of the window, how far above it began, and the newest item seen.
-  const places = JSON.parse(localStorage.getItem('noe-read') || '{}')
+  const places = JSON.parse(localStorage.getItem('ichor-read') || '{}')
   function remember(thread, place) {
     delete places[thread]
     places[thread] = place
     for (const old of Object.keys(places).slice(0, -200)) delete places[old]
-    localStorage.setItem('noe-read', JSON.stringify(places))
+    localStorage.setItem('ichor-read', JSON.stringify(places))
   }
 
   let now = null
@@ -221,10 +221,10 @@
       for (let i = 0; i < 200 && !byId(h.fold) && more(); i++) { loading = null; if (!await older()) break }
     } else await bring(h.item)
     if (mine !== asked) return
-    const el = await noe.chat.reveal(h.fold, h.item)
+    const el = await ichor.chat.reveal(h.fold, h.item)
     if (mine !== asked || !el) return
     const long = el.querySelector('[data-c="message.full"]')
-    if (long && !el.hasAttribute('data-whole')) noe.thread.full(long)
+    if (long && !el.hasAttribute('data-whole')) ichor.thread.full(long)
     for (const d of el.querySelectorAll('details')) d.open = true
     if (h.page) {
       paint()
@@ -288,7 +288,7 @@
   document.addEventListener('keydown', e => {
     if (!now?.box.isConnected || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented || document.querySelector(':popover-open')) return
     if (e.target.closest?.('.console, #panel, #find-bar, #side')) return
-    const field = e.target.closest?.('input, textarea, noe-editor, [contenteditable]'), { box } = now
+    const field = e.target.closest?.('input, textarea, ichor-editor, [contenteditable]'), { box } = now
     const page = box.clientHeight * .9
     if (e.key === 'PageUp') box.scrollTop -= page
     else if (e.key === 'PageDown') box.scrollTop += page
@@ -310,7 +310,7 @@
     area.focus()
   })
 
-  noe.thread = {
+  ichor.thread = {
     older, step, close: closeFind,
     full: button => {
       const el = button.closest('article'), whole = el.toggleAttribute('data-whole')
@@ -322,13 +322,13 @@
     const words = new URLSearchParams(location.search).get('find')
     if (words && now?.thread) openFind(words.slice(0, 200))
   }
-  addEventListener('noe-page', askedFor)
-  noe.features.main.push(reading)
+  addEventListener('ichor-page', askedFor)
+  ichor.features.main.push(reading)
   if (byId('main')) reading(byId('main'), [])
   // `keys.js` makes this list, and it comes later.
   addEventListener('DOMContentLoaded', () => {
-    noe.commands.find = () => openFind()
+    ichor.commands.find = () => openFind()
     askedFor()
-    noe.commands.find.can = () => !!now?.thread
+    ichor.commands.find.can = () => !!now?.thread
   })
 }

@@ -4,7 +4,7 @@ namespace journey
 
 pub fn clis_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.enter(w)?
-    if std.sys.Env.var_non_empty("NOE_SKIP_MODELS").is_some() || std.sys.Env.var_non_empty("NOE_JOURNEY_ONLY_AGY").is_some() {
+    if std.sys.Env.var_non_empty("ICHOR_SKIP_MODELS").is_some() || std.sys.Env.var_non_empty("ICHOR_JOURNEY_ONLY_AGY").is_some() {
         b.step("Install older official programs in the isolated agent homes without starting a model")?
         cli_ground(mut w)?
         b.open("${w.origin}/settings/providers")?
@@ -46,7 +46,7 @@ fn cli_run(command: str, what: str, env: Vec<str> = []) needs { Drive } fails { 
     if !(out.status is .Code(0)) { fail Fault.Wrong("$what: ${std.bytes.to_str(out.stdout) ?? ""}") }
 }
 
-/// Both agents get a PATH without the programs of providers. The worker has an old OpenCode that Noe installed and an old
+/// Both agents get a PATH without the programs of providers. The worker has an old OpenCode that Ichor installed and an old
 /// Codex from npm. The server for bots has a Codex that is too old, in the folder of Bun, which is not there.
 priv fn cli_ground(mut w: World) needs { Drive } fails { Fault } {
     w.stop_agents()?
@@ -94,7 +94,7 @@ priv fn cli_install(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     // The largest one, so that there is time to stop it.
     b.step("Install Antigravity from the page, stop it, and install it again")?
     provider_open(mut b, w, "Work server", "Antigravity")?
-    b.see("Noe can install the official program on Work server", "#provider")?
+    b.see("Ichor can install the official program on Work server", "#provider")?
     b.see("Antigravity needs 1.25 GB of free space.", "#provider")?
     b.look("provider-install")?
     cli_follow(mut b)?
@@ -111,7 +111,7 @@ priv fn cli_install(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     provider_wait(mut b, "Claude with its version", "/Version\\s+\\d+\\.\\d+\\.\\d+/.test(document.querySelector('#provider').innerText) && document.querySelector('#provider').innerText.includes('/workers/data/tools/bin/')", 240)?
     provider_answer(mut b, w, "claude/${w.model(.Claude)?}", "Amethyst")?
 
-    b.step("Remove a program that Noe installed")?
+    b.step("Remove a program that Ichor installed")?
     provider_open(mut b, w, "Work server", "Antigravity")?
     b.click_and_answer("provider.uninstall", true, .Text("The program is not on this server."))?
     if std.sys.Fs.exists("${w.folder}/workers/data/tools/antigravity") ?? true { fail Fault.Wrong("The program is still in the folder of the server") }
@@ -121,7 +121,7 @@ priv fn cli_install(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A version that is too old is named, with the command to copy")?
     provider_open(mut b, w, "Bot server", "Codex")?
-    provider_wait(mut b, "the reason and the command", "(t => t.includes('Noe does not support version 0.150.0.') && t.includes('Noe cannot run its updater here') && t.includes('bun add -g @openai/codex@latest'))(document.querySelector('#provider').innerText)", 60)?
+    provider_wait(mut b, "the reason and the command", "(t => t.includes('Ichor does not support version 0.150.0.') && t.includes('Ichor cannot run its updater here') && t.includes('bun add -g @openai/codex@latest'))(document.querySelector('#provider').innerText)", 60)?
     b.look("provider-too-old")?
 
     b.step("Update a program with what installed it")?
@@ -184,7 +184,7 @@ priv fn cli_alone(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let tools = "${w.folder}/workers/data/tools"
     cli_run("cd '$tools'; ln -sfn \"$$PWD/opencode/2.6.5/opencode\" bin/opencode; chmod 500 bin", "the old OpenCode cannot come back")?
     defer { let _ = try move_shell(w, tools, "chmod 700 bin") }
-    w.brain_env = ["NOE_RELEASE_REST_SECONDS=5"]
+    w.brain_env = ["ICHOR_RELEASE_REST_SECONDS=5"]
     b.open("about:blank")?
     w.restart_brain()?
     w.start_agents_again()?
@@ -222,7 +222,7 @@ priv fn cli_first(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     b.pick("welcome.setup", "Antigravity", .Sends("/setup/antigravity"))?
     provider_wait(mut b, "the program is there and wants a sign-in", "$row.innerText.includes('Not signed in') && $row.innerText.includes('Sign in')", 240)?
     let real = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/agy") ?? ""
-    if !real.starts_with("${w.folder}/workers/data/tools/antigravity/") { fail Fault.Wrong("The program does not come from the installation of Noe") }
+    if !real.starts_with("${w.folder}/workers/data/tools/antigravity/") { fail Fault.Wrong("The program does not come from the installation of Ichor") }
     b.pick("welcome.setup", "Antigravity", .Page("/login/pty_"))?
     // The link is real, and nobody uses it.
     provider_wait(mut b, "the page of Google", "document.querySelector('[data-c=\"login.open\"]')?.href.startsWith('https://accounts.google.com/')", 60)?

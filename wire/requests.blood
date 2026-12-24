@@ -82,4 +82,4 @@ pub struct Step { pub text: str, pub state: StepState = StepState.Later }
 @derive(Copy, std.Json, std.Eq, std.Show)
 pub enum StepState { Later, Now, Done }
 
-pub const STEPS: str = "noe.steps"
+pub const STEPS: str = "ichor.steps"

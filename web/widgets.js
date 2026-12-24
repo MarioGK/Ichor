@@ -1,6 +1,6 @@
 // Interactive Home Screen widgets: checklists, counters with offline queueing & sync, button actions, and tap-to-thread.
 (() => {
-  const PREFIX = 'noe-widget-edits:'
+  const PREFIX = 'ichor-widget-edits:'
   const keyOf = id => PREFIX + id
 
   function loadQueue(id) {
@@ -115,7 +115,7 @@
       if (li) li.classList.toggle('is-done', next)
       const box = toggle.querySelector('.widget-box')
       if (box) box.textContent = next ? '✓' : ''
-      window.noePhone?.haptic?.(8, 'tap')
+      window.ichorPhone?.haptic?.(8, 'tap')
       upsertItemEdit(id, el, item, text, next)
       await sync(id)
       return
@@ -138,7 +138,7 @@
         const valEl = wrap.querySelector('.widget-counter-val')
         if (valEl) valEl.textContent = String(next)
       }
-      window.noePhone?.haptic?.(8, 'tap')
+      window.ichorPhone?.haptic?.(8, 'tap')
       upsertCounterEdit(id, el, label, next)
       await sync(id)
       return
@@ -151,7 +151,7 @@
       const id = actBtn.dataset.widgetAct
       const payload = { element: Number(actBtn.dataset.el) }
       if (actBtn.dataset.cell !== undefined) payload.cell = Number(actBtn.dataset.cell)
-      window.noePhone?.haptic?.(8, 'tap')
+      window.ichorPhone?.haptic?.(8, 'tap')
       try {
         const res = await fetch('/w/' + encodeURIComponent(id) + '/act', {
           method: 'POST',
@@ -165,7 +165,7 @@
         }
         const data = JSON.parse(text || '{}')
         if (data.url) {
-          if (window.noe?.visit && !document.body.classList.contains('widget-page')) window.noe.visit(data.url)
+          if (window.ichor?.visit && !document.body.classList.contains('widget-page')) window.ichor.visit(data.url)
           else location.assign(data.url)
         }
       } catch {
@@ -179,7 +179,7 @@
     if (card && !e.target.closest('button, a, input, [data-widget-stop]')) {
       const target = card.dataset.widgetThread
       if (target && location.pathname !== target) {
-        if (window.noe?.visit && !document.body.classList.contains('widget-page')) window.noe.visit(target)
+        if (window.ichor?.visit && !document.body.classList.contains('widget-page')) window.ichor.visit(target)
         else location.assign(target)
       }
     }
@@ -189,7 +189,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { syncAll() })
   else syncAll()
 
-  window.noeWidgets = {
+  window.ichorWidgets = {
     sync,
     syncAll,
     queueOf: loadQueue,

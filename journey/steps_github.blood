@@ -34,11 +34,11 @@ pub fn github_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 priv fn hub_publish_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Publish private repositories for a test account and its test organization")?
     let (repo, _) = hub_test()?
-    let user = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_PUBLISH_USER") ?? fail Fault.Missing("No test account for publishing.")
-    let org = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_PUBLISH_ORG") ?? fail Fault.Missing("No test organization for publishing.")
+    let user = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_PUBLISH_USER") ?? fail Fault.Missing("No test account for publishing.")
+    let org = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_PUBLISH_ORG") ?? fail Fault.Missing("No test organization for publishing.")
     if user != repo.split("/")[0] || user == org || brain.project_repo_name(org) != org || std.text.lower(org) == "mariogk" { fail Fault.Wrong("Publishing needs a test repository under the test user and a separate test organization.") }
     for owner in [user.clone(), org] {
-        let name = "noe-journey-${brain.random_hex(8)}"
+        let name = "ichor-journey-${brain.random_hex(8)}"
         b.open("${w.origin}/p?add=new")?
         b.fill("newproject.name", name)?
         if owner == user { b.choose("newproject.forge", "GitHub, github.com")? }
@@ -85,17 +85,17 @@ priv fn hub_device_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click_for("github-app.open", .Text("Client ID"))?
     b.wait_for("the app settings open on GitHub", "document.querySelector('[data-c=\"github-app.settings\"]').href === 'https://github.com/settings/apps'")?
     b.fill("github-app.client", "not an ID")?
-    b.fill("github-app.slug", "noe-test")?
+    b.fill("github-app.slug", "ichor-test")?
     b.click_for("github-app.save", .Text("Enter the public client ID"))?
-    let client = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_APP_CLIENT") ?? fail Fault.Missing("No GitHub App client ID for tests (NOE_TEST_GITHUB_APP_CLIENT).")
-    let slug = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_APP_SLUG") ?? fail Fault.Missing("No GitHub App name for tests (NOE_TEST_GITHUB_APP_SLUG).")
+    let client = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_APP_CLIENT") ?? fail Fault.Missing("No GitHub App client ID for tests (ICHOR_TEST_GITHUB_APP_CLIENT).")
+    let slug = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_APP_SLUG") ?? fail Fault.Missing("No GitHub App name for tests (ICHOR_TEST_GITHUB_APP_SLUG).")
     w.vault()?
     b.fill("github-app.client", client)?
     b.fill("github-app.slug", slug)?
     b.click_for("github-app.save", .Text("Open GitHub"))?
     b.wait_for("the approval link and code", "document.querySelector('[data-c=\"github-app.approve\"]').href === 'https://github.com/login/device' && document.querySelector('[data-c=\"github-app.copy\"]').dataset.copy.length > 5")?
     b.click_for("github-app.copy", .Text("Copied:"))?
-    if std.sys.Env.var("NOE_TEST_GITHUB_APP_APPROVAL") == .Some("yes") {
+    if std.sys.Env.var("ICHOR_TEST_GITHUB_APP_APPROVAL") == .Some("yes") {
         let patience = b.patience_ms
         b.patience_ms = 300_000
         let done = try b.see(", with the app", ".forge-login")
@@ -121,9 +121,9 @@ priv fn hub_answers(mut b: Browser, what: str, there: str) needs { Drive } fails
 }
 
 priv fn hub_test() -> (str, str) needs { std.sys.Env } fails { Fault } {
-    let repo = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_REPO") ?? ""
-    let token = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_TOKEN") ?? ""
-    if repo.is_empty() || token.is_empty() { fail Fault.Missing("NOE_TEST_GITHUB_REPO and NOE_TEST_GITHUB_TOKEN are not set. They name a repository and a token that are made for tests.") }
+    let repo = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_REPO") ?? ""
+    let token = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_TOKEN") ?? ""
+    if repo.is_empty() || token.is_empty() { fail Fault.Missing("ICHOR_TEST_GITHUB_REPO and ICHOR_TEST_GITHUB_TOKEN are not set. They name a repository and a token that are made for tests.") }
     let parts = repo.split("/")
     if parts.len() != 2 || std.text.lower(parts[0]) == "mariogk" { fail Fault.Wrong("Only an owner/name under a dedicated test account is allowed.") }
     for part in parts { if part.is_empty() || part == "." || part == ".." || brain.project_repo_name(part) != part { fail Fault.Wrong("Invalid test repository name.") } }
@@ -163,7 +163,7 @@ priv fn hub_signed_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
 
 priv fn hub_accounts(mut b: Browser, w: World, first: str) needs { Drive } fails { Fault } {
     b.step("A project can override the account chosen for the host")?
-    let second = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_SECOND_TOKEN") ?? fail Fault.Missing("A second dedicated GitHub test account is needed.")
+    let second = std.sys.Env.var_non_empty("ICHOR_TEST_GITHUB_SECOND_TOKEN") ?? fail Fault.Missing("A second dedicated GitHub test account is needed.")
     b.click_for("project.settings", .Page("/settings"))?
     let project = b.where()?
     b.see("Now: $first")?

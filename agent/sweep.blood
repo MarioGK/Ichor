@@ -2,7 +2,7 @@
 /// keeps the folder, or is saved in the clone first, from where `trees.blood` brings it back.
 ///
 ///     Commits         They stay on their branch in the clone, which is never deleted here.
-///     Changed files   They keep the folder. With the rule "tracked", new files are saved as a commit under `refs/noe/kept`.
+///     Changed files   They keep the folder. With the rule "tracked", new files are saved as a commit under `refs/ichor/kept`.
 ///     Ignored files   Settings such as `.env` are saved in `kept/<thread>`. With the rule "any" every ignored file keeps the
 ///                     folder, except in `node_modules`.
 namespace agent
@@ -164,7 +164,7 @@ priv fn save_fresh(setup: Setup, repo: str, path: str, thread: str) needs { std.
     let _ = try std.sys.Fs.remove(index)
     let _ = try std.sys.Fs.remove("$index.lock")
     let made = match tree { .Ok(x) => x.clone(), .Err(e) => fail e.clone() }
-    let commit = git(setup, path, ["commit-tree", made, "-p", head(setup, path)?, "-m", "Noe: new files of thread $thread"])?.trim()
+    let commit = git(setup, path, ["commit-tree", made, "-p", head(setup, path)?, "-m", "Ichor: new files of thread $thread"])?.trim()
     let _ = git(setup, repo, ["update-ref", kept_ref(thread), commit])?
 }
 
@@ -200,7 +200,7 @@ priv fn is_merged(setup: Setup, path: str, onto: str, start: str) -> bool needs 
     git(setup, path, ["cherry", onto.clone(), one])?.trim().starts_with("-")
 }
 
-/// Folders of threads that Noe does not know. They are named and never removed.
+/// Folders of threads that Ichor does not know. They are named and never removed.
 priv fn orphans(setup: Setup, known: Vec<str>) -> Vec<wire.SweptTree> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let mine: Set<str> = Set.new()
     for k in known { let _ = mine.insert(k.clone()) }

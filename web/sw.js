@@ -2,7 +2,7 @@
 addEventListener('install', event => event.waitUntil(skipWaiting()))
 addEventListener('activate', event => event.waitUntil((async () => {
   await registration.navigationPreload?.disable()
-  await Promise.all(['noe-copies', 'noe-files', 'noe-pulls'].map(name => caches.delete(name)))
+  await Promise.all(['ichor-copies', 'ichor-files', 'ichor-pulls'].map(name => caches.delete(name)))
   await clients.claim()
 })()))
 
@@ -12,9 +12,9 @@ addEventListener('fetch', event => {
   if (request.method !== 'GET' || request.mode !== 'navigate' || request.destination !== 'document' || new URL(request.url).origin !== location.origin) return
   event.respondWith(fetch(request).catch(() => new Response(`<!doctype html>
     <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <meta http-equiv="refresh" content="10"><title>Noe cannot be reached</title>
+    <meta http-equiv="refresh" content="10"><title>Ichor cannot be reached</title>
     <style>body{color-scheme:light dark;background:Canvas;color:CanvasText;display:grid;min-height:100dvh;place-items:center;margin:0;font:16px/1.5 system-ui}main{padding:24px}h1{font-size:1.35rem}a{display:inline-block;padding:8px 16px;border:1px solid;border-radius:8px;color:inherit}</style></head>
-    <body><main><h1>Noe cannot be reached</h1><p>This page tries again in ten seconds.</p><a href="" data-c="offline.retry">Try again</a></main></body></html>`,
+    <body><main><h1>Ichor cannot be reached</h1><p>This page tries again in ten seconds.</p><a href="" data-c="offline.retry">Try again</a></main></body></html>`,
     { status: 503, headers: { 'Cache-Control': 'no-store', 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'" } })))
 })
 
@@ -26,7 +26,7 @@ function setBadge(count) {
   else navigator.clearAppBadge?.().catch(() => {})
 }
 
-// A push has no content. What to show comes from Noe, with the session of the person who is signed in here.
+// A push has no content. What to show comes from Ichor, with the session of the person who is signed in here.
 addEventListener('push', event => event.waitUntil((async () => {
   let notices = []
   try {

@@ -6,7 +6,7 @@ namespace brain
 /// second try, and there is no third one.
 pub const RELEASE_REST_MS: u64 = 86_400_000
 
-/// Something with a newer version. Without a provider it is Noe on the server itself.
+/// Something with a newer version. Without a provider it is Ichor on the server itself.
 pub struct Outdated { pub host: str, pub provider: Option<wire.Provider> = Option.None, pub from: str = "", pub to: str = "", pub can: bool = false, pub busy: str = "", pub failed: str = "" }
 
 pub fn World.outdated(w: World) -> Vec<Outdated> needs { std.sys.Clock } {
@@ -37,7 +37,7 @@ pub fn World.outdated(w: World) -> Vec<Outdated> needs { std.sys.Clock } {
 pub fn updates_mark(all: Vec<Outdated>) -> str {
     let entries: Vec<str> = []
     for x in all {
-        let id = match x.provider { .Some(p) => p.name(), .None => "noe" }
+        let id = match x.provider { .Some(p) => p.name(), .None => "ichor" }
         let key: Vec<str> = [x.host.clone(), id, x.from.clone(), x.to.clone(), x.failed.clone(), if x.can { "yes" } else { "no" }, if x.busy.is_empty() { "" } else { "busy" }]
         entries.push(std.json.encode(key))
     }
@@ -54,7 +54,7 @@ pub fn World.side_updates(w: World, mut h: http.HtmlBuf, session: str) needs { s
     if w.pref(.Device(session.clone()), "updates.dismissed") == updates_mark(all) { return }
     let names: Vec<str> = []
     for x in all {
-        let name = match x.provider { .Some(p) => w.provider_title(p), .None => "Noe" }
+        let name = match x.provider { .Some(p) => w.provider_title(p), .None => "Ichor" }
         if !names.contains(name) { names.push(name) }
     }
     let title = "Updates: ${std.text.join(names, ", ")}"
@@ -98,7 +98,7 @@ pub fn World.draw_updates(w: World) -> http.SafeHtml needs { std.sys.Clock } {
         if open > 0 {
             let lines: Vec<str> = []
             for x in all {
-                let name = match x.provider { .Some(p) => w.provider_title(p), .None => "Noe" }
+                let name = match x.provider { .Some(p) => w.provider_title(p), .None => "Ichor" }
                 let host = match w.hosts.find(x.host) { .Some(server) => server.name.clone(), .None => "Unknown server" }
                 let result = if !x.busy.is_empty() { "Skipped: already in progress" } else if !x.can { "Skipped: updater unavailable" } else { "${x.from} → ${x.to}" }
                 lines.push("$host · $name · $result")
@@ -136,7 +136,7 @@ priv fn World.pause_words(w: World, all: Vec<Outdated>) -> str {
 }
 
 priv fn World.update_line(w: World, mut h: http.HtmlBuf, x: Outdated) {
-    let name = match x.provider { .Some(p) => w.provider_title(p), .None => "Noe" }
+    let name = match x.provider { .Some(p) => w.provider_title(p), .None => "Ichor" }
     let url = match x.provider { .Some(p) => "/settings/providers/updates/one/${x.host}/${p.name()}", .None => "/settings/providers/updates/server/${x.host}" }
     kit.div(mut h, "line update-row")
     if x.provider is .Some(p) { w.provider_sign(mut h, p) } else { kit.chip(mut h, "server/sky") }
@@ -208,7 +208,7 @@ pub fn World.tick_updates(mut w: World) needs { Change } {
         for o in h.offers {
             if !w.policy.allows(o.provider) { continue }
             if o.newest.is_empty() || o.path.is_empty() || !o.updates || !o.busy.is_empty() || !is_newer(o.newest, o.version) { continue }
-            // A release that Noe does not support is never installed without a person.
+            // A release that Ichor does not support is never installed without a person.
             if !works_with(o.provider.name(), o.newest) { continue }
             let of: Whose = .Host(h.id.clone())
             let name = "providers.rest.${o.provider.name()}"
@@ -229,7 +229,7 @@ pub fn World.tick_updates(mut w: World) needs { Change } {
     }
 }
 
-/// Versions that do not work with Noe: the provider, and the first good one. Newer ones that turn out to be broken are named
+/// Versions that do not work with Ichor: the provider, and the first good one. Newer ones that turn out to be broken are named
 /// with `=`.
 priv const KNOWN_BAD: [(str, str); 3] = [("claude", "2.1.111"), ("codex", "0.156.0"), ("opencode", "2.0.0")]
 

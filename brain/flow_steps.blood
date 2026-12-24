@@ -71,7 +71,7 @@ pub fn World.flow_apply(mut w: World, mut r: FlowRun, call: FlowStep, revision: 
             if call.valid { flow_step_done(mut s, call.value) }
             else if !s.thread.is_empty() && !s.error.is_empty() && s.fixes < 2 {
                 s.fixes += 1
-                w.say(s.thread, .Noe, "", "Your result did not match the schema. ${s.error}. Reply with the corrected JSON only.", [])
+                w.say(s.thread, .Ichor, "", "Your result did not match the schema. ${s.error}. Reply with the corrected JSON only.", [])
                 s.error = ""
             } else if s.error.is_empty() {
                 let n = NewThread { title: "${r.title}: ${s.name}", workspace: r.workspace.clone(), plan: if o.plan { "on" } else { "" } }
@@ -92,7 +92,7 @@ pub fn World.flow_apply(mut w: World, mut r: FlowRun, call: FlowStep, revision: 
                             s.thread = id.clone()
                             let schema = flow_json(s.options, "returns")
                             let brief = if schema == "null" { o.brief.clone() } else { "${o.brief}\n\nEnd with JSON only, matching this schema: $schema" }
-                            w.say(s.thread, .Noe, "", brief, [])
+                            w.say(s.thread, .Ichor, "", brief, [])
                         }
                     }
                 }
@@ -162,7 +162,7 @@ pub fn World.flow_watch(mut w: World, mut r: FlowRun, at: u64) needs { Change } 
                         if !s.retried && t.state == .Failed {
                             s.retried = true
                             s.tries += 1
-                            w.say(s.thread, .Noe, "", "The previous turn failed. Try again. ${o.brief}", [])
+                            w.say(s.thread, .Ichor, "", "The previous turn failed. Try again. ${o.brief}", [])
                         } else { s.error = "Agent stopped. ${t.error}" }
                     } else if at >= t.ended + std.num.min(o.quiet, 31_536_000_000) {
                         let answer = w.last_answer(s.thread, t.id)

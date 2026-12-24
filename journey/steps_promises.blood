@@ -1,4 +1,4 @@
-/// What Noe promises to its bots: files that it writes for them, the work journal, a memory that is loaded whole, messages
+/// What Ichor promises to its bots: files that it writes for them, the work journal, a memory that is loaded whole, messages
 /// that reach a running turn, keys that nobody else sees, a name and picture of their own, and a comparison with a fork.
 /// This part has its own brain, agents and database, so it makes everything it needs.
 ///
@@ -103,7 +103,7 @@ priv fn promise_disk(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     // An open page would report the lost connection as a mistake.
     b.open("about:blank")?
     w.stop_brain()?
-    w.brain_env = ["NOE_LEAST_DISK_GB=1000000"]
+    w.brain_env = ["ICHOR_LEAST_DISK_GB=1000000"]
     w.start_brain()?
     b.open("${w.origin}/fleet")?
     b.wait_for("both servers say that their disk is full", "__journey.text('#fleet').split('The disk is almost full.').length === 3")?
@@ -205,7 +205,7 @@ priv fn promise_bot(mut b: Browser, w: World, mut homes: Vec<str>) needs { Drive
 }
 
 /// All calls are in one message, so one turn is enough. A program writes the key, as it happens
-/// without a bad thought: a bot itself refuses, and Noe holds back a key in a message.
+/// without a bad thought: a bot itself refuses, and Ichor holds back a key in a message.
 priv fn promise_tools(mut b: Browser, w: World, home: str) needs { Drive } fails { Fault } {
     b.step("The bot changes itself, and writes a key and a long index")?
     b.open(home)?
@@ -305,7 +305,7 @@ priv fn promise_see(mut b: Browser, text: str, within: str) needs { Drive } fail
     if done is .Err(f) { fail f.clone() }
 }
 
-/// Opens a file or folder of a bot until it has this text. Noe writes its files a few seconds after a change and only
+/// Opens a file or folder of a bot until it has this text. Ichor writes its files a few seconds after a change and only
 /// between turns, and an open page shows a file as it was.
 priv fn promise_file(mut b: Browser, url: str, text: str) needs { Drive } fails { Fault } {
     let end = ticks() + PROMISE_MS

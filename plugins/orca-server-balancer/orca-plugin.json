@@ -7,7 +7,7 @@
   "version": "0.1.0",
   "description": "Shows how busy your Orca servers are and how much agent quota is left, and starts new threads on the server with the most room.",
   "license": "MIT",
-  "repository": "https://github.com/MarioGK/Noe",
+  "repository": "https://github.com/MarioGK/Ichor",
   "engines": { "orca": ">=1.4.300" },
   "pluginApi": 1,
   "main": "worker/main.mjs",

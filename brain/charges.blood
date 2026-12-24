@@ -1,4 +1,4 @@
-/// What other programs spend: those that Noe does not run. A person writes a charge down by hand, a script sends it to
+/// What other programs spend: those that Ichor does not run. A person writes a charge down by hand, a script sends it to
 /// `POST /api/fleet/spend` with a token of Settings, Devices, and an agent reads the files in its folder `fleet-feeds`.
 ///
 /// A charge with an id, or the same line of a file, counts once however often it arrives.
@@ -31,7 +31,7 @@ pub struct ChargeFields {
     @kit.Form(hint: "Input and output together") pub tokens: u64 = 0,
 }
 
-/// One charge as JSON. The names of the old Noe work too.
+/// One charge as JSON. The names of the old Ichor work too.
 priv fn World.charge_of(w: World, json: str, workspace: str, from: str) -> Result<Charge, str> needs { std.sys.Clock } {
     let c = std.json.Cursor.new(json)
     let words: Map<str, str> = Map.new()
@@ -127,7 +127,7 @@ pub fn World.count_spent(mut w: World) needs { std.sys.Clock } {
     w.fleet.spent_month = month
 }
 
-/// What Noe and other programs spent today and in 30 days.
+/// What Ichor and other programs spent today and in 30 days.
 pub fn World.spent_lately(w: World) -> (u64, u64) needs { std.sys.Clock } {
     let today = now() / 86_400_000
     let one: u64 = 0
@@ -152,11 +152,11 @@ pub fn World.spent_lately(w: World) -> (u64, u64) needs { std.sys.Clock } {
 
 pub struct ToolSum { pub tool: str, pub today: u64 = 0, pub month: u64 = 0, pub all: u64 = 0, pub tokens: u64 = 0, pub requests: u64 = 0 }
 
-/// The card on the page Usage: every program with its share, and Noe as one of them.
-pub fn World.draw_charges(w: World, mut h: http.HtmlBuf, workspace: str, noe_today: u64, noe_month: u64, noe_all: CostSum, everything: bool) needs { std.sys.Clock } {
+/// The card on the page Usage: every program with its share, and Ichor as one of them.
+pub fn World.draw_charges(w: World, mut h: http.HtmlBuf, workspace: str, ichor_today: u64, ichor_month: u64, ichor_all: CostSum, everything: bool) needs { std.sys.Clock } {
     let day = now() / 86_400_000
     let sums: std.OrderedMap<str, ToolSum> = std.OrderedMap.new<str, ToolSum>()
-    sums.insert("Noe", ToolSum { tool: "Noe", today: noe_today, month: noe_month, all: noe_all.micros, tokens: noe_all.tokens(), requests: noe_all.turns })
+    sums.insert("Ichor", ToolSum { tool: "Ichor", today: ichor_today, month: ichor_month, all: ichor_all.micros, tokens: ichor_all.tokens(), requests: ichor_all.turns })
     let mine: Vec<Charge> = []
     w.charges.rows.for_each({ _, c => if everything || c.workspace == workspace { mine.push(c.clone()) } })
     for c in mine {
@@ -176,7 +176,7 @@ pub fn World.draw_charges(w: World, mut h: http.HtmlBuf, workspace: str, noe_tod
         list.push(s.clone())
     })
     list.sort_by({ a, b => b.all.cmp(a.all) })
-    kit.card(mut h, "Programs that spend", "Noe counts its own turns. Others are written down here, sent by a script, or read from files of a server.")
+    kit.card(mut h, "Programs that spend", "Ichor counts its own turns. Others are written down here, sent by a script, or read from files of a server.")
     h.raw("<div class=\"table-box\"><table class=\"tools-table num\"><thead><tr><th>Program</th><th>Today</th><th>30 days</th><th>In all</th><th>Share</th><th>Tokens</th><th>Requests</th></tr></thead><tbody>")
     for s in list {
         h.raw("<tr>")
@@ -202,7 +202,7 @@ pub fn World.draw_charges(w: World, mut h: http.HtmlBuf, workspace: str, noe_tod
     kit.dialog(mut h, "add-charge", "Write down a charge")
     kit.form(mut h, "charge", "/settings/usage/charge", ChargeFields {}, "Save")
     kit.elem(mut h, "p", [("class", "muted small")], "A script can do the same with a token from Settings, Devices:")
-    kit.elem(mut h, "pre", [("class", "token")], "curl ${w.origin}/api/fleet/spend \\\n  -H 'Authorization: Bearer noe_...' \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"id\":\"run-7\",\"tool\":\"Codex\",\"model\":\"gpt-6-luna\",\"cost\":0.42,\"tokens\":18000}'")
+    kit.elem(mut h, "pre", [("class", "token")], "curl ${w.origin}/api/fleet/spend \\\n  -H 'Authorization: Bearer ichor_...' \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"id\":\"run-7\",\"tool\":\"Codex\",\"model\":\"gpt-6-luna\",\"cost\":0.42,\"tokens\":18000}'")
     kit.elem(mut h, "p", [("class", "muted small")], "Or write such lines into a file that ends with .jsonl in the folder fleet-feeds of the data of an agent.")
     kit.end(mut h)
 }

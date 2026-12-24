@@ -2,7 +2,7 @@
 /// needs.
 ///
 /// Both servers are paused at first, so nothing runs while a person makes the choices. The mission by hand needs a person
-/// at once, which fills the feed without a model. Whether this browser can reach a push service is not up to Noe: when it
+/// at once, which fills the feed without a model. Whether this browser can reach a push service is not up to Ichor: when it
 /// cannot, the steps with a real push are reported as missing.
 namespace journey
 
@@ -30,7 +30,7 @@ pub fn notify_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let feed = try feed_steps(mut b, w)
     b.end_feature(move feed)
 
-    b.feature("Noe as an app")
+    b.feature("Ichor as an app")
     let app = try app_steps(mut b, w)
     b.end_feature(move app)
 
@@ -44,7 +44,7 @@ pub fn notify_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 }
 
 priv fn choice_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Choose for each kind what Noe tells you")?
+    b.step("Choose for each kind what Ichor tells you")?
     b.open("${w.origin}/settings")?
     b.click_for("settings.notifications", .Page("/settings/notifications"))?
     b.wait_for("the page knows what this browser can do", "document.documentElement.dataset.notify")?
@@ -173,8 +173,8 @@ priv fn push_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
     b.step("Turn it off, on again, and remove the browser from the list")?
     b.click_for("notify.off", .Text("Turn on notifications"))?
-    b.see("Noe can tell you when something needs you", "#notify-device")?
-    b.wait_for("turning off removes this subscription from Noe and the browser", "navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()).then(s => !s && !document.querySelector('.notify-row[data-here]'))")?
+    b.see("Ichor can tell you when something needs you", "#notify-device")?
+    b.wait_for("turning off removes this subscription from Ichor and the browser", "navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()).then(s => !s && !document.querySelector('.notify-row[data-here]'))")?
     b.proves("t3.notify.publish-switch")
     b.click_for("notify.on", .Text("Notifications are on."))?
     b.click_for("notify.remove", .Text("Turn on notifications"))?
@@ -190,7 +190,7 @@ priv fn answer_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     release_servers(mut b)?
     let threads: [str; 2] = [
         "Reply only with the word lantern. Use no tools."
-        "Call the tool ask_user of the server noe once, with the question `Which lamp is out?`. Then end your turn.",
+        "Call the tool ask_user of the server ichor once, with the question `Which lamp is out?`. Then end your turn.",
     ]
     for text in threads {
         b.click_for("side.new", .Text("What should happen?"))?

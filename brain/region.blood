@@ -120,7 +120,7 @@ priv fn Region.counts(_r: Region, number: str, after: str, money: bool) -> bool 
     UNITS.any({ u => u == unit })
 }
 
-/// A text of Noe in the way of this region.
+/// A text of Ichor in the way of this region.
 pub fn Region.text(r: Region, text: str) -> str {
     let clean = text.trim()
     if clean.is_empty() { return text.clone() }
@@ -135,7 +135,7 @@ priv const NAMED: [str; 9] = ["project.open", "files.open", "workspace.open", "p
 
 /// Whether an element holds what somebody wrote. `tag` is all between `<` and `>`.
 priv fn is_content(name: str, tag: str) -> bool {
-    match name { "script" | "style" | "pre" | "code" | "textarea" | "svg" | "kbd" | "title" | "noe-editor" => return true, _ => () }
+    match name { "script" | "style" | "pre" | "code" | "textarea" | "svg" | "kbd" | "title" | "ichor-editor" => return true, _ => () }
     tag.contains(" translate=\"no\"") || tag.contains(" class=\"md") || tag.contains(" data-ignore=\"\"") || NAMED.any({ n => tag.contains(" data-c=\"$n\"") })
 }
 priv fn is_void(name: str) -> bool { match name { "input" | "img" | "br" | "hr" | "meta" | "link" | "source" | "path" | "rect" | "circle" => true, _ => false } }

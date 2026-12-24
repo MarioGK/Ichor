@@ -3,11 +3,11 @@
   const root = document.documentElement
   function all() {
     try {
-      const value = JSON.parse(localStorage.getItem('noe.reading')) ?? {}
+      const value = JSON.parse(localStorage.getItem('ichor.reading')) ?? {}
       if (typeof value !== 'object' || Array.isArray(value) || (value.font && typeof value.font !== 'string')) throw new TypeError()
       return value
     } catch (error) {
-      window.noeReportError?.(error)
+      window.ichorReportError?.(error)
       return {}
     }
   }
@@ -22,10 +22,10 @@
     const field = e.target
     if (field.form?.id !== 'reading') return
     now = { ...all(), [field.name]: field.type === 'checkbox' ? field.checked : field.value.trim() }
-    localStorage.setItem('noe.reading', JSON.stringify(now))
+    localStorage.setItem('ichor.reading', JSON.stringify(now))
     apply()
   })
-  addEventListener('storage', e => { if (e.key === 'noe.reading') { now = all(); apply() } })
+  addEventListener('storage', e => { if (e.key === 'ichor.reading') { now = all(); apply() } })
 
   // --- The title of the window ---
 
@@ -36,7 +36,7 @@
     if (!s) return
     const parts = now.title ? [WORDS[s.state], s.title, s.project] : [s.title]
     const count = document.title.match(/^\(\d+\) /)?.[0] ?? ''
-    const next = count + [...parts, 'Noe'].filter(Boolean).join(' · ')
+    const next = count + [...parts, 'Ichor'].filter(Boolean).join(' · ')
     if (document.title !== next) document.title = next
   }
 
@@ -110,7 +110,7 @@
       if (field.type === 'checkbox') field.checked = !!now[field.name]
       else if (field.name) field.value = now[field.name] ?? ''
     }
-    form.dispatchEvent(new Event('noe-reading-filled', {bubbles: true}))
+    form.dispatchEvent(new Event('ichor-reading-filled', {bubbles: true}))
   }
   let asked
   function changed() {

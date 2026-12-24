@@ -1,4 +1,4 @@
-/// Noe as an MCP server for programs outside of it, at `/mcp`: Claude Code, Codex, ChatGPT and every other client. The
+/// Ichor as an MCP server for programs outside of it, at `/mcp`: Claude Code, Codex, ChatGPT and every other client. The
 /// tools are the operations of `api.blood`, and the token of the app says what it may do. Nothing here acts as a running
 /// thread: a project or a thread is always named.
 ///
@@ -31,7 +31,7 @@ pub fn mcp_locked(config: Config) -> http.Response {
     api_error(401, "refused", "Sign in first.").with_header("WWW-Authenticate", "Bearer resource_metadata=\"${config.origin}/.well-known/oauth-protected-resource/mcp\"")
 }
 
-priv const MCP_ABOUT: str = "Noe runs coding agents on servers. list_projects and list_models show what there is. start_thread gives a task to an agent and returns the id of the thread; wait_thread waits for it, read_thread shows what was said, send_message goes on or answers a question. Name the project or the thread in every call."
+priv const MCP_ABOUT: str = "Ichor runs coding agents on servers. list_projects and list_models show what there is. start_thread gives a task to an agent and returns the id of the thread; wait_thread waits for it, read_thread shows what was said, send_message goes on or answers a question. Name the project or the thread in every call."
 
 /// What an app sees: only what its token allows in some workspace.
 priv fn World.mcp_ops(w: World, session: str) -> Vec<ApiOp> needs { std.sys.Clock } {
@@ -48,7 +48,7 @@ pub fn mcp_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, r
         if !user.is_empty() { w.use_session(session, req.header("user-agent") ?? "", ip) }
     }
     if user.is_empty() { return .Reply(mcp_locked(config)) }
-    // Noe begins nothing by itself, so there is no stream to listen to.
+    // Ichor begins nothing by itself, so there is no stream to listen to.
     if !post { return .Reply(http.Response.status(405)) }
     let body = std.bytes.to_str(req.body_bytes()) ?? ""
     if body.len() > MCP_BYTES { return .Reply(http.Response.status(413)) }
@@ -72,7 +72,7 @@ pub fn mcp_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, r
             let asked = jtext(params, "protocolVersion")
             let version = MCP_KNOWN[0].clone()
             for k in MCP_KNOWN { if k == asked { version = k.clone() } }
-            .Reply(api_json(200, mcp_good(rpc, "{\"protocolVersion\":\"$version\",\"capabilities\":{\"tools\":{},\"extensions\":{\"io.modelcontextprotocol/events\":{}},\"experimental\":{\"io.modelcontextprotocol/events\":{}}},\"serverInfo\":{\"name\":\"noe\",\"title\":\"Noe\",\"version\":${std.json.encode(config.version)}},\"instructions\":${std.json.encode(MCP_ABOUT)}}")))
+            .Reply(api_json(200, mcp_good(rpc, "{\"protocolVersion\":\"$version\",\"capabilities\":{\"tools\":{},\"extensions\":{\"io.modelcontextprotocol/events\":{}},\"experimental\":{\"io.modelcontextprotocol/events\":{}}},\"serverInfo\":{\"name\":\"ichor\",\"title\":\"Ichor\",\"version\":${std.json.encode(config.version)}},\"instructions\":${std.json.encode(MCP_ABOUT)}}")))
         }
         "ping" => .Reply(api_json(200, mcp_good(rpc, "{}")))
         "events/subscribe" => .Reply(api_json(200, events_subscribe(world, config, q, params, rpc)))
@@ -108,7 +108,7 @@ pub fn mcp_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, r
             }
             mcp_run(world, q, name, args, rpc, conn)
         }
-        _ => .Reply(api_json(200, mcp_bad(rpc, -32601, "Noe does not know ${short(method, 60)}.")))
+        _ => .Reply(api_json(200, mcp_bad(rpc, -32601, "Ichor does not know ${short(method, 60)}.")))
     }
 }
 
@@ -135,7 +135,7 @@ pub fn json_stream() -> http.Outcome { .Pull { head: http.ResponseHead.new(200).
 // --- Three tools instead of all ---
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "search_tool", about: "Finds tools of Noe and of the connected MCP servers by words. Returns their names and what they do, 15 on a page.")
+@kit.Args(tool: "search_tool", about: "Finds tools of Ichor and of the connected MCP servers by words. Returns their names and what they do, 15 on a page.")
 pub struct SearchTool {
     @kit.Args(about: "Words to find, for example: thread start. Empty lists all.") pub query: str = "",
     @kit.Args(about: "Number of the page. Without it 1.") pub page: u64 = 1,
@@ -230,7 +230,7 @@ pub fn mcp_thread_call(world: std.sync.Shared<std.sync.Mutex<World>>, asked: Req
             return
         }
         let text = match jtext(v, "method") {
-            "initialize" => mcp_good(rpc, "{\"protocolVersion\":\"${MCP_KNOWN[0]}\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"noe\",\"version\":\"1\"}}")
+            "initialize" => mcp_good(rpc, "{\"protocolVersion\":\"${MCP_KNOWN[0]}\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"ichor\",\"version\":\"1\"}}")
             "ping" => mcp_good(rpc, "{}")
             "tools/list" => mcp_good(rpc, "{\"tools\":[${std.text.join(few_tools(), ",")}]}")
             "tools/call" => {
@@ -257,7 +257,7 @@ pub fn mcp_thread_call(world: std.sync.Shared<std.sync.Mutex<World>>, asked: Req
                     }
                 }
             }
-            other => mcp_bad(rpc, -32601, "Noe does not know ${short(other, 60)}.")
+            other => mcp_bad(rpc, -32601, "Ichor does not know ${short(other, 60)}.")
         }
         answer = .Some(api_json(200, text))
     }

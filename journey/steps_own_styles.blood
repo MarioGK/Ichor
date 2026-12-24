@@ -36,7 +36,7 @@ pub fn own_styles_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     let port = free_port()?
     let dir = "${w.folder}/workers/data/scratch/$SHELL_THREAD/theme"
     make_folder(dir)?
-    let file = "$dir/noe-theme.css"
+    let file = "$dir/ichor-theme.css"
     std.sys.write_text(file, ":root { --accent: #ee8844; }") catch { _ => fail Fault.Wrong("Could not write a theme") }
     b.open(thread_address(w, "terminal"))?
     open_terminal(mut b)?

@@ -30,7 +30,7 @@ pub enum Do {
     /// Ends the turn and every program that its thread started, at once.
     Kill { turn: str, thread: str },
     Service { what: ServiceStep },
-    /// The addresses of Noe that the service of the agent uses, the best one first.
+    /// The addresses of Ichor that the service of the agent uses, the best one first.
     Routes { urls: Vec<str> },
     /// Look at or change the folder of a thread. The answer is an `Event.Answer`.
     Ask { place: Place, what: Question, git: Vec<Pair> = [] },
@@ -48,7 +48,7 @@ pub enum Do {
     Update { version: str, mirror: str = "" },
     /// Ends the work of an order `Ask` that takes long. Its answer says so.
     Cancel { order: str },
-    /// What a person does in the browser of a thread. `site` is the address of Noe itself, which no browser may open.
+    /// What a person does in the browser of a thread. `site` is the address of Ichor itself, which no browser may open.
     Browser { thread: str, place: Place, site: str = "", what: BrowserHand },
     /// All programs that somebody added. Only for agents that say `Hello.programs`.
     /// `choices` are those of this server, such as ("chrome", "off").
@@ -90,7 +90,7 @@ pub struct Turn {
     pub options: Vec<Pair> = [],
     /// The workspace that it belongs to. Empty is the first one.
     pub account: str = "",
-    /// It uses the accounts that the workspace has in Noe, and not a sign-in of the server. Claude and Codex then send
+    /// It uses the accounts that the workspace has in Ichor, and not a sign-in of the server. Claude and Codex then send
     /// their requests to `<brain>/model` with the token below.
     pub gate: bool = false,
     pub launch: ProviderLaunch = ProviderLaunch {},
@@ -106,7 +106,7 @@ pub struct Turn {
     pub fork: str = "",
     /// The last entry of that conversation to take along, as `End.mark` named it. Empty takes everything.
     pub mark: str = "",
-    /// Lets the `noe` tools of this turn talk to the brain. It is worth nothing after the turn.
+    /// Lets the `ichor` tools of this turn talk to the brain. It is worth nothing after the turn.
     pub token: str = "",
     /// Values from the vault, as environment variables.
     pub secrets: Vec<Pair> = [],
@@ -120,11 +120,11 @@ pub struct Turn {
     /// Every value of the vault, only for a bot server. The commit replaces them by their names, and the turn never gets
     /// them.
     pub hide: Vec<Pair> = [],
-    /// The address of Noe itself, which the browser of a thread may not open.
+    /// The address of Ichor itself, which the browser of a thread may not open.
     pub site: str = "",
     /// The skills that apply to it.
     pub skills: Vec<SkillRef> = [],
-    /// Facts from the brain for a thread that looks into a problem of Noe. Empty for every other one. See `triage.blood`.
+    /// Facts from the brain for a thread that looks into a problem of Ichor. Empty for every other one. See `triage.blood`.
     pub triage: str = "",
     /// It only plans and changes no files.
     pub plan: bool = false,
@@ -166,7 +166,7 @@ pub enum AgentTask {
     Git(GitWork),
     /// The last lines of the log of the agent.
     ServiceInfo { log: bool = true },
-    /// Whether this Noe answers at an address: `who` is what it says at `/_noe/who`.
+    /// Whether this Ichor answers at an address: `who` is what it says at `/_ichor/who`.
     TryRoute { url: str, who: str },
     AppRequest { call: LocalCall },
     ModelFile { name: str, args: str },
@@ -189,7 +189,7 @@ pub enum AgentTask {
     /// The models that an address like OpenAI names. The answer is `Vec<str>`.
     EndpointModels { endpoint: Endpoint },
     ScanSessions { root: str = "" },
-    /// Conversations from Claude Code and Codex outside Noe. See `chats.blood`.
+    /// Conversations from Claude Code and Codex outside Ichor. See `chats.blood`.
     Chats { work: ChatWork },
     /// An owner-requested health check only. Speech and credentials stay out of this request.
     SpeechHealth { origin: str, seconds: u64 },
@@ -204,7 +204,7 @@ pub enum ProgramTask {
     Offers { every: u64 = 300, only_every: bool = false },
     /// Asks the programs now what is left of their plans. The answer is `Plans`.
     Quotas,
-    /// What these programs used outside of Noe, by the names of the providers. The answer is `PastUse`.
+    /// What these programs used outside of Ichor, by the names of the providers. The answer is `PastUse`.
     History { programs: Vec<str>, days: u64 = 92 },
     /// Uses one saved reset of a plan. The same `key` never uses a second one. The answer is what the provider said.
     Reset { provider: Provider, credit: str, key: str },
@@ -239,7 +239,7 @@ pub enum Question {
     Show { commit: str },
     /// `without` are values from the vault. They are replaced by their names before a commit in the repository of a bot.
     Commit { message: str, without: Vec<Pair> = [] },
-    /// Files that Noe itself writes into the repository of a bot, in one commit. The answer is the commit, or nothing when
+    /// Files that Ichor itself writes into the repository of a bot, in one commit. The answer is the commit, or nothing when
     /// all of it was there. Refused with `AT_WORK` while a turn works in the same folder.
     Keep { files: Vec<Note>, message: str },
     Push,
@@ -262,7 +262,7 @@ pub enum Question {
     Run { command: str, seconds: u64 = 120 },
     /// Files whose text or name contains `text`. The answer is `Vec<Hit>`.
     Search { text: str },
-    /// The models of the provider in `Place.Login`, for an account that Noe has: `keys` are the names of the keys that
+    /// The models of the provider in `Place.Login`, for an account that Ichor has: `keys` are the names of the keys that
     /// OpenCode would get, and `sign_in` is a `SignIn` for Antigravity. The answer is `Vec<str>`.
     Models { keys: Vec<str> = [], sign_in: str = "" },
     /// Makes this folder as a copy of another one on the same server, with what is not committed there. A folder that
@@ -396,7 +396,7 @@ pub struct Hello {
     pub providers: Vec<Offer> = [],
     /// Turns that run at this moment, so the brain knows which ones survived a restart.
     pub turns: Vec<str> = [],
-    /// It can use the accounts that Noe has. An older agent would take the sign-in of its server instead.
+    /// It can use the accounts that Ichor has. An older agent would take the sign-in of its server instead.
     pub gate: bool = false,
     /// It knows `Question.Leave` and what belongs to it.
     pub moves: bool = false,
@@ -429,7 +429,7 @@ pub struct Offer {
     pub busy: str = "",
     /// When the agent looked, in milliseconds.
     pub at: u64 = 0,
-    /// The newest release, the command that updates it, whether the server can run that by itself, and whether Noe
+    /// The newest release, the command that updates it, whether the server can run that by itself, and whether Ichor
     /// installed the program.
     pub newest: str = "",
     pub update: str = "",
@@ -584,14 +584,14 @@ pub struct End {
     pub output_tokens: u64 = 0,
     pub context_tokens: u64 = 0,
     pub context_limit: u64 = 0,
-    /// The commit that Noe made after a turn of a bot, and the files in it.
+    /// The commit that Ichor made after a turn of a bot, and the files in it.
     pub commit: str = "",
     pub files: Vec<str> = [],
     /// Unix seconds when a used-up quota comes back.
     pub retry_at: u64 = 0,
     /// Keys that the bot wrote into files. Their names are in the files now.
     pub found: Vec<Found> = [],
-    /// Files that only Noe writes, which the bot changed or deleted.
+    /// Files that only Ichor writes, which the bot changed or deleted.
     pub touched: Vec<str> = [],
     /// Lines of memory/INDEX.md that are too many and were not loaded.
     pub index_left: u64 = 0,
@@ -623,7 +623,7 @@ pub struct Report { pub events: Vec<Event> }
 @derive(std.Json)
 pub struct Kept { pub n: u64 }
 
-/// The body of `POST /agent/tool`: a call from a turn to a tool of Noe.
+/// The body of `POST /agent/tool`: a call from a turn to a tool of Ichor.
 @derive(std.Json)
 pub struct Call { pub name: str, pub args: str = "{}" }
 @derive(std.Json)

@@ -31,7 +31,7 @@ pub fn option_of(options: Vec<Pair>, id: str) -> str {
 @derive(std.Json, std.Eq)
 pub struct ListPrice { pub model: str, pub input: u64 = 0, pub cached: u64 = 0, pub written: u64 = 0, pub output: u64 = 0, pub fast: u64 = 0, pub ultrafast: u64 = 0, pub context: u64 = 0, pub efforts: Vec<str> = [], pub effort: str = "", pub audio: bool = false }
 
-/// What a program used on one day of a conversation outside of Noe.
+/// What a program used on one day of a conversation outside of Ichor.
 @derive(std.Json, std.Eq)
 pub struct Past { pub provider: str, pub host: str = "", pub session: str = "", pub day: u64 = 0, pub speed: str = "", pub last: u64 = 0, pub used: Used = Used {} }
 /// The answer to `ProgramTask.History`. `more` says that some files are still to be read, and `unread` that some cannot be.

@@ -9,25 +9,25 @@
 	}
 }
 
-:{$NOE_PORT:8080} {
+:{$ICHOR_PORT:8080} {
 	@models {
-		header X-Noe-Key {$NOE_MODELS_KEY}
+		header X-Ichor-Key {$ICHOR_MODELS_KEY}
 		path /v1/*
 	}
 	@manage {
-		header X-Noe-Key {$NOE_MANAGE_KEY}
+		header X-Ichor-Key {$ICHOR_MANAGE_KEY}
 		path /v8/management/*
 	}
 	handle @models {
-		reverse_proxy 127.0.0.1:{http.request.header.X-Noe-Port} {
+		reverse_proxy 127.0.0.1:{http.request.header.X-Ichor-Port} {
 			flush_interval -1
-			header_up -X-Noe-*
+			header_up -X-Ichor-*
 			header_up -X-Forwarded-*
 		}
 	}
 	handle @manage {
-		reverse_proxy 127.0.0.1:{http.request.header.X-Noe-Port} {
-			header_up -X-Noe-*
+		reverse_proxy 127.0.0.1:{http.request.header.X-Ichor-Port} {
+			header_up -X-Ichor-*
 			header_up -X-Forwarded-*
 		}
 	}

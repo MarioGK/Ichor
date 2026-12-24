@@ -67,7 +67,7 @@ pub enum Headed { Wait, Broken, Head { head: WebHead, size: u64 } }
 pub fn read_head(bytes: std.bytes.Bytes) -> Headed {
     let end = std.bytes.find(bytes, 0, bytes.len(), b"\r\n\r\n")
     if end >= bytes.len() { return if bytes.len() > 65_536 { .Broken } else { .Wait } }
-    // Anything that is not text cannot be a header that Noe looks at, and stays readable enough to be passed on.
+    // Anything that is not text cannot be a header that Ichor looks at, and stays readable enough to be passed on.
     let text = std.text.from_utf8_lossy(bytes.view_of()[0..end])
     let lines = text.split("\r\n")
     let head = WebHead { first: lines[0].clone() }
@@ -107,7 +107,7 @@ pub fn web_answer(status: str, fields: Vec<(str, str)>, html: str) -> str {
     "${h.write()}$html"
 }
 
-/// A small page of Noe outside of Noe, such as "Nothing listens on this port".
+/// A small page of Ichor outside of Ichor, such as "Nothing listens on this port".
 pub fn web_page(title: str, text: str) -> str {
     let h = http.HtmlBuf.new()
     h.raw("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><meta name=\"color-scheme\" content=\"dark light\"><title>")

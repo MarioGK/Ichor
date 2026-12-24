@@ -134,7 +134,7 @@ priv fn faster(m: std.json.Value, end: str) -> u64 {
     if usual > 0 && fast > usual { fast * 100 / usual } else { 0 }
 }
 
-/// The public list of LiteLLM, without everything that Noe does not use.
+/// The public list of LiteLLM, without everything that Ichor does not use.
 priv fn public_prices(url: str) -> Vec<wire.ListPrice> needs { std.sys.Process } fails { Refused } {
     let out: Vec<wire.ListPrice> = []
     let all = service_call("json", url, "", "", 60)?

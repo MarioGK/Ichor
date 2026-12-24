@@ -1,33 +1,33 @@
-/// The name of this Noe and its links to others, for scripts. See `links.blood`.
+/// The name of this Ichor and its links to others, for scripts. See `links.blood`.
 namespace brain
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "show_noe", about: "Shows the name, the address and the version of this Noe.")
-pub struct ApiShowNoe {}
+@kit.Args(tool: "show_ichor", about: "Shows the name, the address and the version of this Ichor.")
+pub struct ApiShowIchor {}
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "name_noe", about: "Gives this Noe a name. Linked Noes see it.")
-pub struct ApiNameNoe { @kit.Args(about: "The name. Empty takes the name of its address again.") pub name: str = "" }
+@kit.Args(tool: "name_ichor", about: "Gives this Ichor a name. Linked Ichors see it.")
+pub struct ApiNameIchor { @kit.Args(about: "The name. Empty takes the name of its address again.") pub name: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "list_noes", about: "Lists the linked Noes and whether each one answers now.")
-pub struct ApiListNoes { @kit.Args(about: "Id or name of the workspace") pub workspace: str = "" }
+@kit.Args(tool: "list_ichors", about: "Lists the linked Ichors and whether each one answers now.")
+pub struct ApiListIchors { @kit.Args(about: "Id or name of the workspace") pub workspace: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "ask_noes", about: "Asks every linked Noe whether it answers. list_noes has the results a moment later.")
-pub struct ApiAskNoes { @kit.Args(about: "Id or name of the workspace") pub workspace: str = "" }
+@kit.Args(tool: "ask_ichors", about: "Asks every linked Ichor whether it answers. list_ichors has the results a moment later.")
+pub struct ApiAskIchors { @kit.Args(about: "Id or name of the workspace") pub workspace: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "make_link_code", about: "Makes a code with which another Noe links itself to this one. It works once, for ten minutes.")
+@kit.Args(tool: "make_link_code", about: "Makes a code with which another Ichor links itself to this one. It works once, for ten minutes.")
 pub struct ApiMakeLinkCode {
-    @kit.Args(about: "What the other Noe may do here. Without it `read`.", choices: "read|full") pub level: str = "read",
+    @kit.Args(about: "What the other Ichor may do here. Without it `read`.", choices: "read|full") pub level: str = "read",
     @kit.Args(about: "Id or name of the workspace") pub workspace: str = "",
 }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "link_noe", about: "Links another Noe with a code from there. The result is in link_tries a moment later.")
-pub struct ApiLinkNoe {
-    @kit.Args(about: "Address of the other Noe", required: true) pub address: str = "",
+@kit.Args(tool: "link_ichor", about: "Links another Ichor with a code from there. The result is in link_tries a moment later.")
+pub struct ApiLinkIchor {
+    @kit.Args(about: "Address of the other Ichor", required: true) pub address: str = "",
     @kit.Args(about: "The code from there", required: true) pub code: str = "",
     @kit.Args(about: "Also lets the other one in here, with this level", choices: "read|full") pub back: str = "",
     @kit.Args(about: "Id or name of the workspace") pub workspace: str = "",
@@ -38,48 +38,48 @@ pub struct ApiLinkNoe {
 pub struct ApiLinkTries { @kit.Args(about: "Id or name of the workspace") pub workspace: str = "" }
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "unlink_noe", about: "Ends the link to another Noe, on both sides.")
-pub struct ApiUnlinkNoe {
+@kit.Args(tool: "unlink_ichor", about: "Ends the link to another Ichor, on both sides.")
+pub struct ApiUnlinkIchor {
     @kit.Args(about: "Id or name of the link", required: true) pub link: str = "",
     @kit.Args(about: "Id or name of the workspace") pub workspace: str = "",
 }
 
 pub fn api_link_ops() -> Vec<ApiOp> {
     [
-        api_op("show_noe", ApiShowNoe.entry(), OWN)
-        api_op("name_noe", ApiNameNoe.entry(), "access.write", "Named this Noe")
-        api_op("list_noes", ApiListNoes.entry(), "access.read")
-        api_op("ask_noes", ApiAskNoes.entry(), "access.read")
-        api_op("make_link_code", ApiMakeLinkCode.entry(), "access.write", "Made a code for another Noe")
-        api_op("link_noe", ApiLinkNoe.entry(), "access.write", "Linked another Noe")
+        api_op("show_ichor", ApiShowIchor.entry(), OWN)
+        api_op("name_ichor", ApiNameIchor.entry(), "access.write", "Named this Ichor")
+        api_op("list_ichors", ApiListIchors.entry(), "access.read")
+        api_op("ask_ichors", ApiAskIchors.entry(), "access.read")
+        api_op("make_link_code", ApiMakeLinkCode.entry(), "access.write", "Made a code for another Ichor")
+        api_op("link_ichor", ApiLinkIchor.entry(), "access.write", "Linked another Ichor")
         api_op("link_tries", ApiLinkTries.entry(), "access.read")
-        api_op("unlink_noe", ApiUnlinkNoe.entry(), "access.write", "Ended a link to another Noe")
+        api_op("unlink_ichor", ApiUnlinkIchor.entry(), "access.write", "Ended a link to another Ichor")
     ]
 }
 
 @derive(std.Json)
-priv struct ApiNoe { id: str, name: str, address: str, level: str, answers: bool, asked: u64, error: str }
+priv struct ApiIchor { id: str, name: str, address: str, level: str, answers: bool, asked: u64, error: str }
 
 pub fn World.api_link_do(mut w: World, q: Req, name: str, args: str) -> Option<Result<Told, str>> needs { Change } {
     .Some(match name {
-        "show_noe" => .Ok(w.api_show_noe())
-        "name_noe" => {
-            let a = match read_args<ApiNameNoe>(args) { .Ok(x) => x.clone(), .Err(e) => return .Some(.Err(e.clone())) }
+        "show_ichor" => .Ok(w.api_show_ichor())
+        "name_ichor" => {
+            let a = match read_args<ApiNameIchor>(args) { .Ok(x) => x.clone(), .Err(e) => return .Some(.Err(e.clone())) }
             w.set_pref(.Workspace(""), "link.name", short(one_line(a.name.trim()), 40))
-            .Ok(w.api_show_noe())
+            .Ok(w.api_show_ichor())
         }
-        "list_noes" => {
-            let list: Vec<ApiNoe> = []
+        "list_ichors" => {
+            let list: Vec<ApiIchor> = []
             let lines: Vec<str> = []
             for l in w.links.rows.values() {
                 if l.workspace != q.workspace { continue }
                 let answers = !l.over && l.error.is_empty() && l.seen > 0
                 lines.push("${l.id}  ${l.name}  ${l.url}  ${link_level_name(l.level)}  ${if answers { "answers" } else { "does not answer: ${if l.over { "the link is over" } else { l.error }}" }}")
-                list.push(ApiNoe { id: l.id.clone(), name: l.name.clone(), address: l.url.clone(), level: l.level.clone(), answers, asked: l.asked, error: if l.over { "The link is over." } else { l.error.clone() } })
+                list.push(ApiIchor { id: l.id.clone(), name: l.name.clone(), address: l.url.clone(), level: l.level.clone(), answers, asked: l.asked, error: if l.over { "The link is over." } else { l.error.clone() } })
             }
-            .Ok(Told { text: if lines.is_empty() { "No linked Noes." } else { std.text.join(lines, "\n") }, data: std.json.encode(list) })
+            .Ok(Told { text: if lines.is_empty() { "No linked Ichors." } else { std.text.join(lines, "\n") }, data: std.json.encode(list) })
         }
-        "ask_noes" => {
+        "ask_ichors" => {
             let n: u64 = 0
             for l in w.links.rows.values() { if l.workspace == q.workspace && !l.over {
                 w.link_job(.Ping { link: l.id.clone() })
@@ -94,8 +94,8 @@ pub fn World.api_link_do(mut w: World, q: Req, name: str, args: str) -> Option<R
             let code = w.make_link_code(q.user, q.workspace, a.level)
             .Ok(Told { text: "${w.origin} $code", data: "{\"address\":${std.json.encode(w.origin)},\"code\":\"$code\",\"level\":${std.json.encode(a.level)}}" })
         }
-        "link_noe" => {
-            let a = match read_args<ApiLinkNoe>(args) { .Ok(x) => x.clone(), .Err(e) => return .Some(.Err(e.clone())) }
+        "link_ichor" => {
+            let a = match read_args<ApiLinkIchor>(args) { .Ok(x) => x.clone(), .Err(e) => return .Some(.Err(e.clone())) }
             let url = match link_address(a.address) { .Ok(u) => u.clone(), .Err(why) => return .Some(.Err(why.clone())) }
             if !a.back.is_empty() && !link_levels().any({ l => l.0 == a.back }) { return .Some(.Err("The level is read or full.")) }
             w.start_links(q.user, q.workspace, [(url, a.code.trim())], a.back)
@@ -110,19 +110,19 @@ pub fn World.api_link_do(mut w: World, q: Req, name: str, args: str) -> Option<R
             }
             .Ok(Told { text: std.text.join(lines, "\n"), data: "[${std.text.join(parts, ",")}]" })
         }
-        "unlink_noe" => {
-            let a = match read_args<ApiUnlinkNoe>(args) { .Ok(x) => x.clone(), .Err(e) => return .Some(.Err(e.clone())) }
+        "unlink_ichor" => {
+            let a = match read_args<ApiUnlinkIchor>(args) { .Ok(x) => x.clone(), .Err(e) => return .Some(.Err(e.clone())) }
             let found: Option<Link> = .None
             for l in w.links.rows.values() { if l.workspace == q.workspace && (l.id == a.link.trim() || std.text.lower(l.name) == std.text.lower(a.link.trim())) { found = .Some(l.clone()) } }
             let .Some(l) = found else { return .Some(.Err("There is no link ${a.link}.")) }
             w.forget_link(l, true)
-            w.touch_noes(q.workspace)
+            w.touch_ichors(q.workspace)
             .Ok(Told { text: "The link to ${l.name} is over." })
         }
         _ => return .None
     })
 }
 
-priv fn World.api_show_noe(w: World) -> Told {
+priv fn World.api_show_ichor(w: World) -> Told {
     Told { text: "${w.own_link_name()}\n${w.origin}\nVersion ${w.version}", data: "{\"name\":${std.json.encode(w.own_link_name())},\"address\":${std.json.encode(w.origin)},\"version\":${std.json.encode(w.version)}}" }
 }

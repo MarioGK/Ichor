@@ -65,7 +65,7 @@ priv fn composer_ways(mut b: Browser, w: World, thread: str) needs { Drive } fai
     b.open("${w.origin}/settings/composer")?
     b.click("composer-settings.rich")?
     composer_rest(mut b, thread)?
-    b.wait_for("the field formats again", "document.querySelector('[data-c=\"composer.text\"]').localName === 'noe-editor'")?
+    b.wait_for("the field formats again", "document.querySelector('[data-c=\"composer.text\"]').localName === 'ichor-editor'")?
     b.proves("t3.composer.rich-text-off")
 
     b.step("On a phone Enter begins a line, and a thread opens without the keyboard")?
@@ -73,7 +73,7 @@ priv fn composer_ways(mut b: Browser, w: World, thread: str) needs { Drive } fai
         (() => {
           const usual = window.matchMedia
           window.matchMedia = q => q.includes('pointer') ? { matches: false, addEventListener() {}, removeEventListener() {} } : usual.call(window, q)
-          Object.defineProperty(noe.composer.fine, 'matches', { value: false })
+          Object.defineProperty(ichor.composer.fine, 'matches', { value: false })
           return true
         })()
         """)?
@@ -156,7 +156,7 @@ priv fn composer_commands(mut b: Browser, w: World, thread: str) needs { Drive }
     b.see("Paint the lighthouse", "#turns .mine")?
     b.gone("A new beginning", "#turns .mine")?
 
-    b.step("Commands of the old Noe: a quest with this text, and the servers")?
+    b.step("Commands of the old Ichor: a quest with this text, and the servers")?
     b.fill("composer.text", "Repair the pier /")?
     composer_clear(mut b)?
     b.fill("composer.text", "/fleet")?
@@ -207,13 +207,13 @@ priv fn composer_commands(mut b: Browser, w: World, thread: str) needs { Drive }
     composer_clear(mut b)?
     b.click_for("composer.more", .Text("Large composer"))?
     b.click("composer.expand")?
-    b.wait_for("the field is large", "document.querySelector('noe-editor').clientHeight > innerHeight / 2")?
+    b.wait_for("the field is large", "document.querySelector('ichor-editor').clientHeight > innerHeight / 2")?
     b.look("composer-large")?
     b.click_for("composer.more", .Text("Small composer"))?
     b.click("composer.expand")?
-    b.wait_for("the field is small", "document.querySelector('noe-editor').clientHeight < 100")?
+    b.wait_for("the field is small", "document.querySelector('ichor-editor').clientHeight < 100")?
     b.fill("composer.text", "a\nb\nc\nd\ne\nf\ng\nh")?
-    b.wait_for("the field grows with its text", "document.querySelector('noe-editor').clientHeight > 150")?
+    b.wait_for("the field grows with its text", "document.querySelector('ichor-editor').clientHeight > 150")?
     composer_clear(mut b)?
     b.proves("t3.composer.expand")
 }
@@ -245,7 +245,7 @@ priv fn composer_connection(mut b: Browser, mut w: World, thread: str) needs { D
     b.proves("t3.composer.typing-focus")
 
     b.step("A message has a limit")?
-    b.wait_for("a very long text", "(e => { e.value = 'word '.repeat(24001); return e.value.length === 120005 })(document.querySelector('noe-editor'))")?
+    b.wait_for("a very long text", "(e => { e.value = 'word '.repeat(24001); return e.value.length === 120005 })(document.querySelector('ichor-editor'))")?
     b.see("5 characters too long", "#composer-notes")?
     b.wait_for("it cannot be sent", "document.querySelector('[data-c=\"composer.send\"]').disabled")?
     b.look("composer-too-long")?
@@ -253,18 +253,18 @@ priv fn composer_connection(mut b: Browser, mut w: World, thread: str) needs { D
     b.gone("too long", "#composer-notes")?
     b.proves("t3.composer.length-limit")
 
-    b.step("The composer says when Noe is not there, and loses nothing")?
+    b.step("The composer says when Ichor is not there, and loses nothing")?
     b.expect_offline(true)
     w.stop_brain()?
     b.fill("composer.text", "Still here")?
-    b.see("Noe does not answer. Connecting again…", "#composer-notes")?
+    b.see("Ichor does not answer. Connecting again…", "#composer-notes")?
     b.wait_for("nothing can be sent", "document.querySelector('[data-c=\"composer.send\"]').disabled && document.querySelector('[data-c=\"composer.send\"]').title === 'Not connected'")?
     b.look("composer-away")?
     b.press("Enter")?
     composer_is(mut b, "Still here")?
     w.start_brain()?
     b.click("note.retry")?
-    b.gone("Noe does not answer", "#composer-notes")?
+    b.gone("Ichor does not answer", "#composer-notes")?
     b.wait_for("it can be sent again", "!document.querySelector('[data-c=\"composer.send\"]').disabled")?
     b.expect_offline(false)
     b.fill("composer.text", "Back again")?

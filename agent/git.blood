@@ -16,8 +16,8 @@ pub fn git_environment(env: Vec<str>, git: Vec<wire.Pair>) -> Vec<str> {
         out.push("GIT_CONFIG_KEY_$n=$key")
         out.push("GIT_CONFIG_VALUE_$n=")
         out.push("GIT_CONFIG_KEY_${n + 1}=$key")
-        out.push("GIT_CONFIG_VALUE_${n + 1}=!f() { if test \"$$1\" = get; then printf 'username=x-access-token\\npassword=%s\\n' \"$$NOE_GIT_PASSWORD_$i\"; fi; }; f")
-        out.push("NOE_GIT_PASSWORD_$i=${git[i].value}")
+        out.push("GIT_CONFIG_VALUE_${n + 1}=!f() { if test \"$$1\" = get; then printf 'username=x-access-token\\npassword=%s\\n' \"$$ICHOR_GIT_PASSWORD_$i\"; fi; }; f")
+        out.push("ICHOR_GIT_PASSWORD_$i=${git[i].value}")
     }
     out
 }
@@ -55,8 +55,8 @@ pub fn git_env(setup: Setup, index: str) -> Vec<str> {
     let env = with_env(with_env(with_env(setup.env, "GIT_TERMINAL_PROMPT", "0"), "GIT_EDITOR", "true"), "LC_ALL", "C")
     env.retain({ e => !(e.starts_with("GIT_DIR=") || e.starts_with("GIT_WORK_TREE=") || e.starts_with("GIT_INDEX_FILE=")) })
     if !index.is_empty() { env.push("GIT_INDEX_FILE=$index") }
-    // The hook in the repository of a bot lets only Noe commit.
-    env.push("NOE_GIT=1")
+    // The hook in the repository of a bot lets only Ichor commit.
+    env.push("ICHOR_GIT=1")
     git_environment(env, setup.git_logins)
 }
 

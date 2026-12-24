@@ -1,4 +1,4 @@
-/// Moves that Noe refuses, because work would be lost on the way, and those that need care.
+/// Moves that Ichor refuses, because work would be lost on the way, and those that need care.
 namespace journey
 
 pub fn refusals_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
@@ -19,7 +19,7 @@ priv fn move_refusals(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     let id = "th_piers"
     b.open("${w.origin}/t/$id")?
     let home = move_tree(w, way.from, id)?
-    let _ = move_shell(w, home, "git switch -qc side; printf 'left\n' > pier.txt; git commit -qam left; git switch -q noe/$id; printf 'right\n' > pier.txt; git commit -qam right; git merge side >/dev/null 2>&1 || true")?
+    let _ = move_shell(w, home, "git switch -qc side; printf 'left\n' > pier.txt; git commit -qam left; git switch -q ichor/$id; printf 'right\n' > pier.txt; git commit -qam right; git merge side >/dev/null 2>&1 || true")?
     move_start(mut b, false)?
     b.see("Could not move to", "#moving")?
     b.see("There are merge conflicts in pier.txt", "#moving")?
@@ -82,31 +82,31 @@ priv fn move_helpers(mut b: Browser, mut w: World, project: str) needs { Drive }
     // The settings of the new server allow submodules from a folder, and a hook there would leave a trace.
     let _ = move_shell(w, w.folder, "git config --file spare/.gitconfig protocol.file.allow always")?
     let repo = move_shell(w, "${w.folder}/spare/data", "ls -d projects/*/repo.git 2>/dev/null || true")?
-    if !repo.is_empty() { let _ = move_shell(w, "${w.folder}/spare/data/$repo", "printf '#!/bin/sh\\ntouch ${w.folder}/hook-ran\\n' > hooks/post-checkout; cp hooks/post-checkout hooks/reference-transaction; chmod +x hooks/post-checkout hooks/reference-transaction; git worktree add -q -b noe/th_lead ${w.folder}/elsewhere refs/remotes/origin/main 2>/dev/null; mv ${w.folder}/hook-ran ${w.folder}/hook-before")? }
+    if !repo.is_empty() { let _ = move_shell(w, "${w.folder}/spare/data/$repo", "printf '#!/bin/sh\\ntouch ${w.folder}/hook-ran\\n' > hooks/post-checkout; cp hooks/post-checkout hooks/reference-transaction; chmod +x hooks/post-checkout hooks/reference-transaction; git worktree add -q -b ichor/th_lead ${w.folder}/elsewhere refs/remotes/origin/main 2>/dev/null; mv ${w.folder}/hook-ran ${w.folder}/hook-before")? }
     b.open("${w.origin}/t/th_lead")?
     move_start(mut b, false)?
     move_landed(mut b, 1)?
     let to = move_tree(w, way.to, "th_lead")?
     if move_shell(w, to, "cat deck/plank.txt")? != "plank" { fail Fault.Wrong("the submodule is not checked out on the new server") }
-    b.see("The work of the threads that helped is here as noe/moved/", "#turns .note")?
+    b.see("The work of the threads that helped is here as ichor/moved/", "#turns .note")?
     b.see("it is too large to go along", "#turns .note")?
-    let branch = move_shell(w, to, "git for-each-ref --format='%(refname:short)' refs/heads/noe/moved")?
+    let branch = move_shell(w, to, "git for-each-ref --format='%(refname:short)' refs/heads/ichor/moved")?
     if !branch.ends_with("/1-paint-the-rail") { fail Fault.Wrong("the branch of the helping thread is missing. There is: $branch") }
-    if move_shell(w, to, "git show $branch:rail.txt; git log -1 --format=%s $branch; git log -1 --format=%s $branch~1")? != "rail\nmore\nNoe: what was not committed\nRail" { fail Fault.Wrong("the helping thread's work is not complete") }
+    if move_shell(w, to, "git show $branch:rail.txt; git log -1 --format=%s $branch; git log -1 --format=%s $branch~1")? != "rail\nmore\nIchor: what was not committed\nRail" { fail Fault.Wrong("the helping thread's work is not complete") }
     b.proves("t3.threads.move.subagents")
     b.proves("t3.threads.move.limits")
     b.proves("t3.threads.move.refused-git-states")
     if repo.is_empty() { fail Fault.Wrong("the new server had no clone yet, so the hook and the branch prove nothing") }
     if std.sys.Fs.exists("${w.folder}/hook-ran") ?? true { fail Fault.Wrong("a hook of the repository ran during the move") }
     b.see("is open in another folder of this server", "#turns .note")?
-    if move_shell(w, to, "git branch --show-current")? != "" || move_shell(w, "${w.folder}/elsewhere", "git branch --show-current; git status --porcelain")? != "noe/th_lead" { fail Fault.Wrong("the folder that had the branch was touched") }
+    if move_shell(w, to, "git branch --show-current")? != "" || move_shell(w, "${w.folder}/elsewhere", "git branch --show-current; git status --porcelain")? != "ichor/th_lead" { fail Fault.Wrong("the folder that had the branch was touched") }
     b.proves("t3.threads.move.git-target")
 }
 
 /// Somebody else has a branch with the name of this one on the other server.
 priv fn move_other_branch(w: World, way: MoveWay, id: str) needs { Drive } fails { Fault } {
     let repo = move_shell(w, "${w.folder}/${way.to}/data", "ls -d projects/*/repo.git")?
-    let _ = move_shell(w, "${w.folder}/${way.to}/data/$repo", "git update-ref refs/heads/noe/$id $$(git commit-tree -p refs/remotes/origin/main -m 'Somebody else' refs/remotes/origin/main^{tree})")?
+    let _ = move_shell(w, "${w.folder}/${way.to}/data/$repo", "git update-ref refs/heads/ichor/$id $$(git commit-tree -p refs/remotes/origin/main -m 'Somebody else' refs/remotes/origin/main^{tree})")?
 }
 
 priv fn move_large_files(mut b: Browser, w: World) needs { Drive } fails { Fault } {

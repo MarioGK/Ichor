@@ -1,14 +1,14 @@
-namespace noe
+namespace ichor
 
 /// The server owns the sample and the listener. The client does not send its saved sign-in.
 pub fn local_demo(bind: str, port: u64, json: bool) -> u8 needs { std.sys.Host } fails { Trouble } {
     if bind != "localhost" && bind != "127.0.0.1" { fail trouble("A demo only listens on localhost.") }
     if port > 65535 { fail trouble("Choose a port from 0 to 65535.") }
-    let program = std.sys.Env.var_non_empty("NOE_BRAIN_PROGRAM") ?? "noe-brain"
+    let program = std.sys.Env.var_non_empty("ICHOR_BRAIN_PROGRAM") ?? "ichor-brain"
     let words: Vec<std.bytes.Bytes> = []
     for word in [program, "up", "--demo", "--bind", bind.clone(), "--port", "$port"] { words.push(raw_word(word)) }
     if json { words.push(raw_word("--json")) }
     let cmd = std.sys.RawCommand.new(move words)
-    let status = std.sys.run_raw_inherit(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }) catch { _ => fail trouble("The demo needs a local installation of noe-brain and its web files.") }
+    let status = std.sys.run_raw_inherit(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }) catch { _ => fail trouble("The demo needs a local installation of ichor-brain and its web files.") }
     match status { .Code { code } => code, _ => 1 }
 }

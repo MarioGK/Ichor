@@ -5,12 +5,12 @@ namespace brain
 priv const KEPT: u64 = 20
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "create_routine", about: "Makes instructions that Noe runs for you on a schedule, when an event arrives, or both, each time as a message to you.")
+@kit.Args(tool: "create_routine", about: "Makes instructions that Ichor runs for you on a schedule, when an event arrives, or both, each time as a message to you.")
 pub struct CreateRoutine {
     @kit.Args(about: "A short name", required: true) pub name: str = "",
     @kit.Args(about: "What to do at each run. You do not remember this conversation then, so say all of it.", required: true) pub instructions: str = "",
     @kit.Args(about: "every MINUTES, once YYYY-MM-DD HH:MM, or five cron fields. Omit for webhook only.") pub schedule: str = "",
-    @kit.Args(about: "Time zone such as Europe/Berlin. Left out, the zone of Noe") pub zone: str = "",
+    @kit.Args(about: "Time zone such as Europe/Berlin. Left out, the zone of Ichor") pub zone: str = "",
     @kit.Args(about: "Go on in the same conversation each time instead of a new one") pub same_conversation: bool = false,
     @kit.Args(about: "Another model as provider/model. Usually empty.") pub model: str = "",
     @kit.Args(about: "A shell command that a worker runs first. When it prints nothing, there is nothing to do and no model starts. What it prints is added to the message. It runs in a folder of its own, in the project if the routine has one") pub check: str = "",
@@ -215,7 +215,7 @@ priv fn World.ask_checks(mut w: World) needs { Change } {
         if host.is_empty() { continue }
         if host != r.check_host { let _ = w.routines.edit(r.id, { mut x => x.check_host = host.clone() }) }
         let place: wire.Place = match w.projects.find(r.project) {
-            .Some(p) => .Project { project: p.id.clone(), thread: r.id.clone(), url: p.url.clone(), base: if r.options.base.is_empty() { p.base.clone() } else { r.options.base.clone() }, branch: "noe/${r.id}" }
+            .Some(p) => .Project { project: p.id.clone(), thread: r.id.clone(), url: p.url.clone(), base: if r.options.base.is_empty() { p.base.clone() } else { r.options.base.clone() }, branch: "ichor/${r.id}" }
             .None => .Scratch { thread: r.id.clone() }
         }
         w.look(host, place, .Run { command: r.check.clone(), seconds: 120 }, part)
@@ -320,7 +320,7 @@ priv fn World.run_routine(mut w: World, id: str, why: str, told: str) -> str nee
     thread
 }
 
-/// Runs what is due. After Noe was off or the bot was paused, a routine runs once and then goes on by its schedule.
+/// Runs what is due. After Ichor was off or the bot was paused, a routine runs once and then goes on by its schedule.
 pub fn World.tick_routines(mut w: World) needs { Change } {
     let at = now()
     w.schedule_idle(at)
@@ -368,7 +368,7 @@ pub fn World.routines_saw(mut w: World, thread: str, turn: str) -> bool needs { 
         } else if r.result.starts_with("thread:") { r.result[7..r.result.len()].clone() } else { "" }
         if place == thread || !w.threads.has(place) { continue }
         let said = if t.state == .Failed { "failed: ${short(one_line(t.error), 600)}" } else { "finished." }
-        w.say(place, .Noe, "", "The routine [${r.name.replace("[", "(").replace("]", ")")}](/t/$thread) $said${if answer.is_empty() { "" } else { "\n\n${quoted(short(answer, 6000))}" }}", [])
+        w.say(place, .Ichor, "", "The routine [${r.name.replace("[", "(").replace("]", ")")}](/t/$thread) $said${if answer.is_empty() { "" } else { "\n\n${quoted(short(answer, 6000))}" }}", [])
     }
     quiet
 }
@@ -452,7 +452,7 @@ pub fn World.draw_routinelist(w: World, workspace: str) -> http.SafeHtml needs {
     let at = now()
     kit.open(mut h, "div", [("id", "routinelist"), ("class", "stack")])
     if !w.routines.rows.values().any({ r => r.workspace == workspace }) {
-        kit.empty(mut h, "No routines yet", "At the chosen time Noe sends your instructions to a thread. Open any past run to see the work.")
+        kit.empty(mut h, "No routines yet", "At the chosen time Ichor sends your instructions to a thread. Open any past run to see the work.")
         schedule_examples(mut h)
     }
     for r in w.routines.rows.values() {
@@ -607,11 +607,11 @@ pub fn World.routine_form(w: World, id: str, q: Req) -> Option<Page> needs { std
     settings_tabs(mut h, "Routines")
     let url = if id == "new" { "/routines/add" } else { "/routines/$id/save" }
     // The simple choices write the five fields. Typing in them selects Custom.
-    let change = "noe.schedule(el, evt.target) && @post('/routines/preview?schedule=' + encodeURIComponent(el.elements.schedule.value) + '&zone=' + encodeURIComponent(el.elements.zone.value))"
+    let change = "ichor.schedule(el, evt.target) && @post('/routines/preview?schedule=' + encodeURIComponent(el.elements.schedule.value) + '&zone=' + encodeURIComponent(el.elements.zone.value))"
     kit.open(mut h, "form", [("class", "form card"), ("id", "form-routines"), ("data-on:input", change), ("data-on:submit__prevent", "@post('$url', {contentType: 'form'})")])
     kit.input(mut h, "routines", kit.Field { name: "name", label: "Name", value: r.name.clone(), required: true })
     kit.input(mut h, "routines", kit.Field { name: "instructions", label: "What it should do", value: r.instructions.clone(), kind: "area", required: true })
-    kit.button(mut h, "routines.expand", "Edit Markdown", "edit", .Ghost, .Here("noe.expandRoutine(el)"))
+    kit.button(mut h, "routines.expand", "Edit Markdown", "edit", .Ghost, .Here("ichor.expandRoutine(el)"))
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Where it runs")
     let places: Vec<(str, str)> = [("", "No God or project")]

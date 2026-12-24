@@ -111,7 +111,7 @@ pub fn text_file(path: str, text: str, run: bool) -> wire.SkillFile { wire.Skill
 
 pub fn World.flow_skill(mut w: World, workspace: str) -> Reply needs { Change } {
     match w.keep_skill(Skill { id: new_id("sk"), workspace: workspace.clone(), created: now() }, [text_file("SKILL.md", FLOW_SKILL, false)]) {
-        .Ok(_) => .Say("Installed noe-workflows.")
+        .Ok(_) => .Say("Installed ichor-workflows.")
         .Err(why) => .Say(why.clone())
     }
 }
@@ -257,7 +257,7 @@ pub fn World.skill_answer(mut w: World, part: str, a: Answer) needs { Change } {
         // A bot proposed it, so the bot hears what went wrong.
         let list: Vec<str> = []
         for o in f.others { list.push("- ${o.folder}") }
-        w.say(f.thread, .Noe, "", if why.is_empty() { "There are several skills at this address. Propose one of these folders:\n${std.text.join(list, "\n")}" } else { "The skill was not proposed. $why" }, [])
+        w.say(f.thread, .Ichor, "", if why.is_empty() { "There are several skills at this address. Propose one of these folders:\n${std.text.join(list, "\n")}" } else { "The skill was not proposed. $why" }, [])
         return
     }
     f.error = why

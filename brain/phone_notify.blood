@@ -56,7 +56,7 @@ pub fn World.alert_for(w: World, a: Activity, user: str) -> bool {
     w.may_enter(user, a.workspace)
 }
 
-/// Structured decisions and secrets must use their own forms inside Noe.
+/// Structured decisions and secrets must use their own forms inside Ichor.
 pub fn World.reply_ask(w: World, a: Activity) -> str {
     let .Some(ask) = w.asks.find(a.ask) else { return "" }
     if ask.answered != 0 || !ask.secret.is_empty() || !ask.fields.is_empty() || ask.request.is_some() || ask.gate || !ask.from.is_empty() { return "" }
@@ -161,7 +161,7 @@ pub fn World.draw_notice_state(w: World, user: str) -> http.SafeHtml needs { std
 pub fn World.phone_notify_card(w: World, mut h: http.HtmlBuf, q: Req) {
     let mode = w.notify_mode(q.session)
     let in_app = w.notify_in_app(q.session)
-    kit.card(mut h, "Alerts on this device", "Choose how this browser alerts you while Noe is open.")
+    kit.card(mut h, "Alerts on this device", "Choose how this browser alerts you while Ichor is open.")
     kit.open(mut h, "form", [("class", "stack notify-device-mode"), ("data-on:change", "@post('/notify/mode', {contentType: 'form'})")])
     kit.open(mut h, "label", [("class", "line")])
     kit.elem(mut h, "span", [("class", "grow")], "Alerts")
@@ -174,12 +174,12 @@ pub fn World.phone_notify_card(w: World, mut h: http.HtmlBuf, q: Req) {
     kit.close(mut h, "label")
     kit.input(mut h, "notify", kit.Field {
         name: "in-app", label: "In-app banners", value: if in_app { "on" } else { "" }, kind: "switch",
-        hint: "Show alerts for other chats while Noe is open.",
+        hint: "Show alerts for other chats while Ichor is open.",
     })
     kit.close(mut h, "form")
     kit.div(mut h, "line")
-    kit.button(mut h, "notify.sound-done", "Test finished sound", "bell", .Plain, .Here("noeNotify.sound('done', true)"))
-    kit.button(mut h, "notify.sound-need", "Test needs-you sound", "bell", .Plain, .Here("noeNotify.sound('need', true)"))
+    kit.button(mut h, "notify.sound-done", "Test finished sound", "bell", .Plain, .Here("ichorNotify.sound('done', true)"))
+    kit.button(mut h, "notify.sound-need", "Test needs-you sound", "bell", .Plain, .Here("ichorNotify.sound('need', true)"))
     kit.end(mut h)
     kit.elem(mut h, "p", [("class", "muted small"), ("role", "status"), ("id", "notify-mode-said")], "")
     kit.end(mut h)

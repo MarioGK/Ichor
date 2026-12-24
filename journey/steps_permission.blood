@@ -6,7 +6,7 @@ priv const ASK_MS: u64 = 90_000
 
 /// Waits until both servers offer Claude. Without a sign-in the steps with a model are reported as missing, one by one.
 priv fn permission_ready(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
     b.open("${w.origin}/fleet")?
     let _ = try asked_long(mut b, "both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")
@@ -273,7 +273,7 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.click_for("composer.send", .Sends("/say"))?
     let thread = b.where()?
     asked_long(mut b, "the start is heard", heard("Working"))?
-    b.wait_for("the title has no status", "document.title === document.querySelector('#head h1').innerText + ' · Noe'")?
+    b.wait_for("the title has no status", "document.title === document.querySelector('#head h1').innerText + ' · Ichor'")?
     asked_long(mut b, "the end is heard", heard("Done"))?
     b.wait_for("no message was read", "!${heard("first half")} && !${heard("finished")} && !${heard("halfway")}")?
 
@@ -287,14 +287,14 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.look("reading")?
     b.choose("reading.announce", "all")?
     b.click("reading.title")?
-    b.wait_for("this browser keeps it", "JSON.parse(localStorage.getItem('noe.reading')).title === true")?
+    b.wait_for("this browser keeps it", "JSON.parse(localStorage.getItem('ichor.reading')).title === true")?
     b.open("${w.origin}/settings/look")?
     b.choose("look.width", "Wide")?
     b.click("look.fonts")?
     b.fill("look.font.prompt", "Georgia")?
     b.press("Tab")?
     b.set_time("look.size.prompt", "19")?
-    b.wait_for("Noe keeps it", "document.querySelector('#look-style').textContent.includes('Georgia') && document.querySelector('#look-style').textContent.includes('19px')")?
+    b.wait_for("Ichor keeps it", "document.querySelector('#look-style').textContent.includes('Georgia') && document.querySelector('#look-style').textContent.includes('19px')")?
 
     b.step("Everything is heard, and the title has the status, the thread and the project")?
     b.open(thread)?
@@ -302,10 +302,10 @@ priv fn permission_reading(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.proves("t3.access.prompt-font")
     b.fill("composer.text", "Do the same again, with echo again instead of echo halfway.")?
     b.click_for("composer.send", .Sends("/say"))?
-    asked_long(mut b, "the title while it works", "/^Working · .+ · Orchard · Noe$/.test(document.title)")?
+    asked_long(mut b, "the title while it works", "/^Working · .+ · Orchard · Ichor$/.test(document.title)")?
     asked_long(mut b, "the message and the step are heard", "${heard("The first half is ready")} && ${heard("echo again")}")?
     asked_long(mut b, "the end is heard", heard("Done"))?
-    b.wait_for("the last answer is not read, and the status leaves the title", "!${heard("finished")} && /^(?!Working|Needs).+ · Orchard · Noe$/.test(document.title)")?
+    b.wait_for("the last answer is not read, and the status leaves the title", "!${heard("finished")} && /^(?!Working|Needs).+ · Orchard · Ichor$/.test(document.title)")?
     b.fill("composer.text", "Call AskUserQuestion once: header Tea, question Which tea?, options Green and Black.")?
     b.click_for("composer.send", .Sends("/say"))?
     asked_long(mut b, "the title while it has a question", "document.title.startsWith('Needs your input · ')")?
@@ -358,12 +358,12 @@ priv const ONCE: str = "quiet-otter-river-81z"
 
 priv fn permission_values(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("One request waits only a minute")?
-    begin(mut b, w, "Call the tool request_secret of the server noe with the label Door code, the reason To open the door, and minutes 1. When it answers without a value, reply only with the word locked.")?
+    begin(mut b, w, "Call the tool request_secret of the server ichor with the label Door code, the reason To open the door, and minutes 1. When it answers without a value, reply only with the word locked.")?
     asked_long(mut b, "the card", "document.querySelector('#asks')?.innerText.includes('It waits one minute.')")?
     let short_one = b.where()?
 
     b.step("The model asks for three values in one card")?
-    begin(mut b, w, "Call the tool request_secret of the server noe with the label Login of the test server, the reason To sign in there, the url http://login.test/new, minutes 90, and as fields a list of exactly these three texts: \"email|Email address|visible\", \"password|Password\", \"code|Code|hidden|optional\".\nIt answers with a path for each value. Then use the Bash tool one single time with this command, where P is the path of the password and E is the path of the email: cat P | sha256sum; cat E; echo; sleep 1; cat P\nThen reply only with the word entered.")?
+    begin(mut b, w, "Call the tool request_secret of the server ichor with the label Login of the test server, the reason To sign in there, the url http://login.test/new, minutes 90, and as fields a list of exactly these three texts: \"email|Email address|visible\", \"password|Password\", \"code|Code|hidden|optional\".\nIt answers with a path for each value. Then use the Bash tool one single time with this command, where P is the path of the password and E is the path of the email: cat P | sha256sum; cat E; echo; sleep 1; cat P\nThen reply only with the word entered.")?
     asked_long(mut b, "the card", "document.querySelector('[data-c=\"give.save\"]')")?
     b.wait_for("label, reason, link, fields and the longest time", "(t => ['Login of the test server', 'To sign in there', 'http://login.test/new', 'Email address', 'Code (optional)', 'It waits 60 minutes.'].every(x => t.includes(x)))(document.querySelector('#asks').innerText) && document.querySelector('[data-c=\"give.link\"]').href === 'http://login.test/new'")?
     b.look("secret-request")?
@@ -423,7 +423,7 @@ priv fn permission_team(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.proves("old.decisions.create")
 
     b.step("An old page cannot answer it again")?
-    let said = b.read("(r => { r.open('POST', '/asks/$id/pick/0', false); r.setRequestHeader('X-Noe-Workspace', document.body.dataset.workspace); r.send(); return r.responseText })(new XMLHttpRequest())")?
+    let said = b.read("(r => { r.open('POST', '/asks/$id/pick/0', false); r.setRequestHeader('X-Ichor-Workspace', document.body.dataset.workspace); r.send(); return r.responseText })(new XMLHttpRequest())")?
     if !said.contains("This question is already answered.") { fail Fault.Wrong("The second answer was not refused: $said") }
     b.proves("old.decisions.revision")
 }

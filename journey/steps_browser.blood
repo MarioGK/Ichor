@@ -57,7 +57,7 @@ priv fn model_browses(mut b: Browser, w: World, model: str, port: u16) needs { D
     let usual = b.patience_ms
     b.patience_ms = 120_000
     defer browser_patience(mut b, usual)
-    let _ = b.start_thread(w, "-", "Use only the browser tools of noe. Open http://127.0.0.1:$port/ with browser_open. Type Ada into the field Name, click Greet, then call browser_picture with the title Guest book. Reply only with the secret word that the page shows.", model)?
+    let _ = b.start_thread(w, "-", "Use only the browser tools of ichor. Open http://127.0.0.1:$port/ with browser_open. Type Ada into the field Name, click Greet, then call browser_picture with the title Guest book. Reply only with the secret word that the page shows.", model)?
     b.wait_for("the picture in the thread", "document.querySelector('#turns .it .attachment')?.naturalWidth > 0")?
     b.see("walnut", "#turns .it .md")?
     b.gone("Stop", "#head")?
@@ -85,10 +85,10 @@ priv fn person_browses(mut b: Browser, w: World, port: u16) needs { Drive } fail
 
     b.step("The command line prepares the worker browser and opens a page in this thread")?
     let id = b.read("location.pathname.split('/')[2]")?
-    let _ = w.noe_ends(0, ["login", w.origin.clone(), "--token"], "${cli_token(w, "Browser", "usual")?}\n")?
-    let _ = w.noe_ends(0, ["browser", "setup", "--thread", id.clone()])?
-    let _ = w.noe_ends(1, ["browser", "open", "file:///etc/hosts", "--thread", id.clone()])?
-    let _ = w.noe_ends(0, ["browser", "open", "http://127.0.0.1:$port/person.html", "--json"], "", "", ["NOE_THREAD=$id"])?
+    let _ = w.ichor_ends(0, ["login", w.origin.clone(), "--token"], "${cli_token(w, "Browser", "usual")?}\n")?
+    let _ = w.ichor_ends(0, ["browser", "setup", "--thread", id.clone()])?
+    let _ = w.ichor_ends(1, ["browser", "open", "file:///etc/hosts", "--thread", id.clone()])?
+    let _ = w.ichor_ends(0, ["browser", "open", "http://127.0.0.1:$port/person.html", "--json"], "", "", ["ICHOR_THREAD=$id"])?
     page_says(mut b, "Ready")?
     open_address(mut b, "127.0.0.1:$port/", "Guest book")?
 
@@ -141,9 +141,9 @@ priv fn person_browses(mut b: Browser, w: World, port: u16) needs { Drive } fail
     b.look("browser-held")?
     b.click_for("browser.give", .Gone("The model waits."))?
 
-    b.step("The browser of a model does not open Noe")?
+    b.step("The browser of a model does not open Ichor")?
     b.fill("browser.url", w.origin)?
-    b.click_for("browser.open", .Text("This browser cannot open Noe itself."))?
+    b.click_for("browser.open", .Text("This browser cannot open Ichor itself."))?
 }
 
 priv fn app_browses(mut b: Browser, w: World, caddy: str, pages: str) needs { Drive } fails { Fault } {

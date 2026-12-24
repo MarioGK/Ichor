@@ -2,7 +2,7 @@
 // What people do with the blocks of a written text: code, tables, diagrams, formulas, and any part of it that they select.
 // The brain draws them. This only changes how they look here, and turns them into something to copy.
 {
-  const chat = noe.chat
+  const chat = ichor.chat
 
   // --- Code ---
 
@@ -36,7 +36,7 @@
     const named = /\.[A-Za-z0-9]{1,8}$/.test(label) && !/^\/|\.\./.test(label), name = named ? label : `snippet.${ENDING[label.toLowerCase()] ?? (/^[a-z0-9]{1,8}$/i.test(label) ? label.toLowerCase() : 'txt')}`
     // When it is there already, this says so and changes nothing.
     await send(`/shelf/t/${thread}/file?path=`, { name }).then(answer => answer.text()).catch(() => null)
-    await noe.visit(`/t/${thread}?panel=files&mode=edit&path=${encodeURIComponent(name)}`)
+    await ichor.visit(`/t/${thread}?panel=files&mode=edit&path=${encodeURIComponent(name)}`)
     for (let i = 0; i < 100; i++) {
       const area = document.querySelector('#panel .cm-content[data-c="files.text"]')
       if (area) {

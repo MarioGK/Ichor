@@ -20,7 +20,7 @@ function hearForge() {
   document.getElementById('toasts').append(toast)
 }
 
-noe.onMain((root, later) => {
+ichor.onMain((root, later) => {
   const box = root.querySelector('#forge-said')
   if (!box) return
   const seen = new MutationObserver(hearForge)

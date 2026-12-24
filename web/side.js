@@ -1,7 +1,7 @@
 // The menu on the left and what belongs to the whole window: short messages, the menu of the open thread, the card beside a
 // link, and the width of the menu. The brain draws the menu again at any time, so everything listens on the document.
 //
-// What a key can do is in `noe.commands`, see `brain/commands.blood`. `noe.post(address, fields)` sends something and does
+// What a key can do is in `ichor.commands`, see `brain/commands.blood`. `ichor.post(address, fields)` sends something and does
 // with the answer what Datastar would do.
 (() => {
   if (!document.getElementById('side')) return
@@ -32,13 +32,13 @@
     }
     $('#toasts').append(note)
   }
-  noe.say = toast
-  noe.copyText = async text => {
+  ichor.say = toast
+  ichor.copyText = async text => {
     try { await navigator.clipboard.writeText(text); toast('Copied.') } catch { toast('The browser did not allow to copy.') }
   }
-  noe.post = async (url, fields = {}) => {
+  ichor.post = async (url, fields = {}) => {
     const answer = await fetch(url, { method: 'POST', body: fields instanceof URLSearchParams ? fields : new URLSearchParams(fields) }).catch(() => null)
-    if (!answer) { toast('Noe does not answer. Try again in a moment.'); return null }
+    if (!answer) { toast('Ichor does not answer. Try again in a moment.'); return null }
     if (answer.status === 403) { toast(document.body.dataset.why || 'You may not do that.'); return answer }
     if (answer.status !== 200 || !answer.headers.get('content-type')?.includes('text/html')) return answer
     const page = new DOMParser().parseFromString(`<template>${await answer.text()}</template>`, 'text/html').querySelector('template').content
@@ -55,7 +55,7 @@
   const openThread = () => location.pathname.match(/^\/t\/([\w-]+)$/)?.[1] ?? ''
   // What a menu or a key is about, and where to go when that is the open page and goes away.
   const fieldsFor = id => new URLSearchParams(openThread() === id ? { thread: id, here: id, next: '/' } : { thread: id })
-  document.addEventListener('noe-menu', e => {
+  document.addEventListener('ichor-menu', e => {
     const fields = e.detail.fields
     fields.set('zone', Intl.DateTimeFormat().resolvedOptions().timeZone)
     const id = e.target.closest('[data-menu]')?.dataset.menu.match(/^\/menu\/t\/([\w-]+)/)?.[1]
@@ -103,14 +103,14 @@
       card.style.top = Math.max(8, Math.min(right ? at.top : at.bottom + 6, innerHeight - size.height - 8)) + 'px'
     }, 550)
   }, { passive: true })
-  for (const type of ['pointerdown', 'wheel', 'keydown', 'noe-page', 'noe-menu-open', 'blur']) addEventListener(type, hideCard, { capture: true, passive: true })
+  for (const type of ['pointerdown', 'wheel', 'keydown', 'ichor-page', 'ichor-menu-open', 'blur']) addEventListener(type, hideCard, { capture: true, passive: true })
 
   // --- Width, hiding and showing ---
 
   const app = $('.app')
-  const width = () => store.get('noe-side-width', { width: 268, hidden: false })
+  const width = () => store.get('ichor-side-width', { width: 268, hidden: false })
   function setWidth(value) {
-    store.set('noe-side-width', value)
+    store.set('ichor-side-width', value)
     document.documentElement.style.setProperty('--side', value.width + 'px')
     document.documentElement.toggleAttribute('data-side-hidden', value.hidden)
     document.getElementById('side-edge')?.setAttribute('aria-valuenow', value.hidden ? 0 : value.width)
@@ -170,13 +170,13 @@
     const first = next.id === 'main' ? $('#composer textarea', next) ?? next : next.id === 'side' ? $('[aria-current="page"]', next) ?? $('a, button', next) : $('a, button, textarea, input', next)
     first?.focus({ preventScroll: true })
   }
-  Object.assign(noe.commands, {
-    settleThread: onThread(id => noe.post('/threads/' + ($('#head')?.dataset.part === 'settled' ? 'open' : 'settle'), fieldsFor(id))),
-    archiveThread: onThread(id => noe.post('/threads/archive', fieldsFor(id))),
-    deleteThread: onThread(id => noe.post('/threads/delete', fieldsFor(id))),
+  Object.assign(ichor.commands, {
+    settleThread: onThread(id => ichor.post('/threads/' + ($('#head')?.dataset.part === 'settled' ? 'open' : 'settle'), fieldsFor(id))),
+    archiveThread: onThread(id => ichor.post('/threads/archive', fieldsFor(id))),
+    deleteThread: onThread(id => ichor.post('/threads/delete', fieldsFor(id))),
     sidebar: toggleSide,
   })
-  noe.commands.area ??= by => focusNext(by < 0)
+  ichor.commands.area ??= by => focusNext(by < 0)
 
   // --- Items that somebody puts into an order, in Settings ---
 
@@ -192,7 +192,7 @@
   // The lines from top to bottom, the hidden ones last.
   const savePlan = from => {
     const box = from.closest('[data-save]')
-    noe.post(box.dataset.save, { row: $$('.row-shelf', box).map(s => $$('.row-token', s).map(t => t.dataset.item).join(',')).join('|') })
+    ichor.post(box.dataset.save, { row: $$('.row-shelf', box).map(s => $$('.row-token', s).map(t => t.dataset.item).join(',')).join('|') })
   }
   addEventListener('pointerdown', e => {
     const t = e.target.closest?.('.row-token')

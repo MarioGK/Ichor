@@ -2,7 +2,7 @@
 # On NixOS, Blood refuses the system headers of packages with C code ("outside package root"). This makes a folder that
 # looks like a normal compiler and prints its path: `BLOOD_CC="$(scripts/nix-cc.sh)" blood build agent.main`.
 set -euo pipefail
-root="${XDG_CACHE_HOME:-$HOME/.cache}/noe/cc"
+root="${XDG_CACHE_HOME:-$HOME/.cache}/ichor/cc"
 mkdir -p "$root/bin" "$root/lib" "$root/lib64"
 clang="$(command -v clang)"
 paths="$(echo | "$clang" -E -Wp,-v - 2>&1 | sed -n 's/^ \(\/.*\)$/\1/p')"

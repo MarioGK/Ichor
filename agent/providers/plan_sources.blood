@@ -66,7 +66,7 @@ fn claude_claim(org: str, key: str, grant: str, request: str) -> str needs { std
     }
 }
 
-/// The hub fills in its own authorization. No account token is read by Noe.
+/// The hub fills in its own authorization. No account token is read by Ichor.
 priv fn hub_usage(base: str, key: str, f: std.json.Value) -> Vec<wire.Quota> needs { std.sys.Process } {
     let kind = word(f, "provider")
     let index = word(f, "auth_index")

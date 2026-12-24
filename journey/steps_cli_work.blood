@@ -1,4 +1,4 @@
-/// The commands of `noe` around threads: the vault, workspaces and people, missions, routines, events, skills, MCP
+/// The commands of `ichor` around threads: the vault, workspaces and people, missions, routines, events, skills, MCP
 /// servers, bots, machines and usage. Each one is checked where a person sees it, or in the database.
 namespace journey
 
@@ -6,75 +6,75 @@ pub fn cli_work_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.step("The vault from a script: the value comes only from the input, and is never shown")?
     w.vault()?
     let value = "value-${brain.random_hex(12)}"
-    let _ = w.noe_says(["secret", "set", "HARBOR_KEY", "--about", "For the harbor"], "Set.", "$value\n")?
-    let names = w.noe_ends(0, ["secret", "list", "--json"])?
+    let _ = w.ichor_says(["secret", "set", "HARBOR_KEY", "--about", "For the harbor"], "Set.", "$value\n")?
+    let names = w.ichor_ends(0, ["secret", "list", "--json"])?
     must_be("The name", json_at(names, "0.name")?, "HARBOR_KEY")?
     if names.contains(value) { fail Fault.Wrong("The list shows the value") }
-    let empty = w.noe_ends(1, ["secret", "set", "EMPTY_KEY"])?
+    let empty = w.ichor_ends(1, ["secret", "set", "EMPTY_KEY"])?
     if !empty.contains("no value") { fail Fault.Wrong("An empty value was taken: $empty") }
     b.open("${w.origin}/settings/secrets")?
     b.see("HARBOR_KEY", "#secretlist")?
     let second = "value-${brain.random_hex(12)}"
-    let _ = w.noe_says(["secret", "set", "HARBOR_KEY"], "Set.", second)?
-    if json_at(w.noe_ends(0, ["secret", "list", "--json"])?, "1.name")? != "" { fail Fault.Wrong("Replacing made a second secret") }
-    let _ = w.noe_says(["secret", "grants", "HARBOR_KEY"], "everybody")?
-    let nobody = w.noe_ends(1, ["secret", "revoke-grant", "HARBOR_KEY", "--keep", "bo_none"])?
+    let _ = w.ichor_says(["secret", "set", "HARBOR_KEY"], "Set.", second)?
+    if json_at(w.ichor_ends(0, ["secret", "list", "--json"])?, "1.name")? != "" { fail Fault.Wrong("Replacing made a second secret") }
+    let _ = w.ichor_says(["secret", "grants", "HARBOR_KEY"], "everybody")?
+    let nobody = w.ichor_ends(1, ["secret", "revoke-grant", "HARBOR_KEY", "--keep", "bo_none"])?
     if !nobody.contains("There is no God") { fail Fault.Wrong("A God that is not there was taken: $nobody") }
-    let _ = w.noe_says(["secret", "delete", "harbor_key"], "Deleted.")?
+    let _ = w.ichor_says(["secret", "delete", "harbor_key"], "Deleted.")?
     b.gone("HARBOR_KEY", "#secretlist")?
     for v in [value, second] { if !w.places_with(v)?.is_empty() { fail Fault.Wrong("A value stands somewhere in readable form") } }
 
     b.step("Workspaces and their people")?
-    let _ = w.noe_says(["workspace", "invite", "Rita@example.com", "--role", "viewer"], "may sign in now")?
-    let people = w.noe_ends(0, ["workspace", "members", "--json"])?
+    let _ = w.ichor_says(["workspace", "invite", "Rita@example.com", "--role", "viewer"], "may sign in now")?
+    let people = w.ichor_ends(0, ["workspace", "members", "--json"])?
     if !people.contains("\"email\":\"rita@example.com\"") || !people.contains("\"role\":\"viewer\"") { fail Fault.Wrong("The person is missing: $people") }
     b.open("${w.origin}/settings/people")?
     b.see("rita@example.com")?
-    let _ = w.noe_says(["workspace", "revoke-member", "rita@example.com"], "rita@example.com")?
-    if w.noe_ends(0, ["workspace", "members"])?.contains("rita@example.com") { fail Fault.Wrong("The person is still there") }
-    let _ = w.noe_says(["workspace", "create", "Lighthouse"], "")?
-    let _ = w.noe_says(["workspace", "list"], "Lighthouse")?
+    let _ = w.ichor_says(["workspace", "revoke-member", "rita@example.com"], "rita@example.com")?
+    if w.ichor_ends(0, ["workspace", "members"])?.contains("rita@example.com") { fail Fault.Wrong("The person is still there") }
+    let _ = w.ichor_says(["workspace", "create", "Lighthouse"], "")?
+    let _ = w.ichor_says(["workspace", "list"], "Lighthouse")?
     b.proves("old.cli.workspace")
 
     b.step("Models of a workspace")?
-    let _ = w.noe_says(["workspace", "models", "--json"], "[")?
-    let _ = w.noe_ends(1, ["workspace", "models", "nowhere"])?
+    let _ = w.ichor_says(["workspace", "models", "--json"], "[")?
+    let _ = w.ichor_ends(1, ["workspace", "models", "nowhere"])?
     b.proves("old.cli.team")
 
     b.step("MCP servers")?
-    let _ = w.noe_says(["mcp", "add", "Charts", "https://charts.example.com/mcp"], "")?
-    let _ = w.noe_says(["mcp", "list"], "charts")?
+    let _ = w.ichor_says(["mcp", "add", "Charts", "https://charts.example.com/mcp"], "")?
+    let _ = w.ichor_says(["mcp", "list"], "charts")?
     b.open("${w.origin}/settings/tools")?
     b.see("charts", "#connectionlist")?
-    let _ = w.noe_says(["mcp", "matrix"], "opencode  http: yes")?
-    let _ = w.noe_says(["mcp", "remove", "charts"], "")?
-    if w.noe_ends(0, ["mcp", "list"])?.contains("charts") { fail Fault.Wrong("The server is still there") }
-    must_be("The address of Noe", json_at(w.noe_ends(0, ["mcp", "url", "--json"])?, "url")?, "${w.origin}/mcp")?
-    must_be("The address as a line", w.noe_ends(0, ["mcp", "url"])?, "${w.origin}/mcp")?
+    let _ = w.ichor_says(["mcp", "matrix"], "opencode  http: yes")?
+    let _ = w.ichor_says(["mcp", "remove", "charts"], "")?
+    if w.ichor_ends(0, ["mcp", "list"])?.contains("charts") { fail Fault.Wrong("The server is still there") }
+    must_be("The address of Ichor", json_at(w.ichor_ends(0, ["mcp", "url", "--json"])?, "url")?, "${w.origin}/mcp")?
+    must_be("The address as a line", w.ichor_ends(0, ["mcp", "url"])?, "${w.origin}/mcp")?
     b.proves("old.cli.mcp")
     b.proves("t3.cli.mcp-url")
     b.proves("t3.outside.cli-mcp-url")
 
     b.step("Machines at Agent 37, and their budget")?
-    let _ = w.noe_says(["sandbox", "list"], "")?
-    let _ = w.noe_says(["sandbox", "budget"], "")?
-    let _ = w.noe_ends(1, ["sandbox", "wake", "ma_none"])?
+    let _ = w.ichor_says(["sandbox", "list"], "")?
+    let _ = w.ichor_says(["sandbox", "budget"], "")?
+    let _ = w.ichor_ends(1, ["sandbox", "wake", "ma_none"])?
 
     b.step("Events: the kinds, the rules and what arrived")?
-    let _ = w.noe_says(["events", "catalog"], "pull_request.merged")?
-    let _ = w.noe_says(["events", "handlers"], "")?
-    let _ = w.noe_says(["events", "runs", "--json"], "[")?
-    let _ = w.noe_ends(1, ["events", "replay", "de_none"])?
+    let _ = w.ichor_says(["events", "catalog"], "pull_request.merged")?
+    let _ = w.ichor_says(["events", "handlers"], "")?
+    let _ = w.ichor_says(["events", "runs", "--json"], "[")?
+    let _ = w.ichor_ends(1, ["events", "replay", "de_none"])?
 
     b.step("Usage as one JSON object")?
-    let limits = w.noe_ends(0, ["usage", "limits"])?
+    let limits = w.ichor_ends(0, ["usage", "limits"])?
     if !limits.contains("\"limits\":[") || !limits.contains("\"notices\":[") { fail Fault.Wrong("The limits are: $limits") }
-    let wrong = w.noe_ends(1, ["usage", "cost", "--since", "yesterday"])?
+    let wrong = w.ichor_ends(1, ["usage", "cost", "--since", "yesterday"])?
     if !wrong.contains("2026-12-01") { fail Fault.Wrong("It does not say how a day is written: $wrong") }
-    must_be("The first day", json_at(w.noe_ends(0, ["usage", "tokens", "--since", "2026-01-01", "--until", "2026-01-02"])?, "since")?, "2026-01-01")?
+    must_be("The first day", json_at(w.ichor_ends(0, ["usage", "tokens", "--since", "2026-01-01", "--until", "2026-01-02"])?, "since")?, "2026-01-01")?
 
     b.step("Servers")?
-    let servers = w.noe_ends(0, ["servers", "--json"])?
+    let servers = w.ichor_ends(0, ["servers", "--json"])?
     if !servers.contains("\"name\":\"Work server\"") || !servers.contains("\"connected\":true") { fail Fault.Wrong("The servers are: $servers") }
 }
 
@@ -82,21 +82,21 @@ pub fn cli_work_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 pub fn cli_model_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Tokens and cost of today by model")?
     let model = w.model(.Claude)?
-    let tokens = w.noe_ends(0, ["usage", "tokens"])?
+    let tokens = w.ichor_ends(0, ["usage", "tokens"])?
     if (std.num.parse_u64(json_at(tokens, "total")?) ?? 0) == 0 || !json_at(tokens, "days.0.model")?.contains("haiku") { fail Fault.Wrong("The tokens are: $tokens") }
-    let cost = w.noe_ends(0, ["usage", "cost"])?
+    let cost = w.ichor_ends(0, ["usage", "cost"])?
     for part in ["\"total_usd\":", "\"cache_savings_usd\":", "\"unpriced_records\":"] { if !cost.contains(part) { fail Fault.Wrong("$part is missing: $cost") } }
     b.proves("t3.cli.usage")
 
     b.step("A mission from a script: start, pause, go on and give up")?
-    let id = w.noe_ends(0, ["mission", "add", "Answer with one word and make no plan."])?
+    let id = w.ichor_ends(0, ["mission", "add", "Answer with one word and make no plan."])?
     if !id.starts_with("mi_") { fail Fault.Wrong("It printed: $id") }
-    let _ = w.noe_says(["quest", "list"], id)?
-    let _ = w.noe_says(["mission", "pause", id.clone()], "Paused.")?
-    let _ = w.noe_says(["mission", "show", id.clone()], "paused")?
-    let _ = w.noe_says(["mission", "resume", id.clone()], "It goes on.")?
-    let _ = w.noe_says(["mission", "stop", id.clone()], "Given up.")?
-    let _ = w.noe_says(["mission", "show", id.clone()], "dropped")?
+    let _ = w.ichor_says(["quest", "list"], id)?
+    let _ = w.ichor_says(["mission", "pause", id.clone()], "Paused.")?
+    let _ = w.ichor_says(["mission", "show", id.clone()], "paused")?
+    let _ = w.ichor_says(["mission", "resume", id.clone()], "It goes on.")?
+    let _ = w.ichor_says(["mission", "stop", id.clone()], "Given up.")?
+    let _ = w.ichor_says(["mission", "show", id.clone()], "dropped")?
     b.open("${w.origin}/m/$id")?
     b.see("Answer with one word")?
     b.proves("old.cli.mission")
@@ -104,38 +104,38 @@ pub fn cli_model_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.step("A bot: its guidance, and one more rule")?
     let made = w.direct(by_cookie(w.cookie), .Post, "/b/new", "name=Keeper&purpose=Keeps the light&model=claude/$model")?
     if made.status != 200 { fail Fault.Wrong("The bot was not made: ${made.status} ${made.text}") }
-    let bots = w.noe_ends(0, ["god", "list", "--json"])?
+    let bots = w.ichor_ends(0, ["god", "list", "--json"])?
     let main = json_at(bots, "0.main_thread")?
-    let _ = w.noe(["thread", "wait", main.clone()])?
-    let _ = w.noe_says(["bot", "add-rule", "Keeper", "Never whistle at night."], "")?
+    let _ = w.ichor(["thread", "wait", main.clone()])?
+    let _ = w.ichor_says(["bot", "add-rule", "Keeper", "Never whistle at night."], "")?
     b.open("${w.origin}/b/${json_at(bots, "0.id")?}/files")?
     let end = ticks() + 20_000
-    while !w.noe(["bot", "soul", "keeper"])?.out.contains("- Never whistle at night.") {
-        if ticks() > end { fail Fault.Wrong("The rule is not in SOUL.md: ${w.noe(["bot", "soul", "keeper"])?.out}") }
+    while !w.ichor(["bot", "soul", "keeper"])?.out.contains("- Never whistle at night.") {
+        if ticks() > end { fail Fault.Wrong("The rule is not in SOUL.md: ${w.ichor(["bot", "soul", "keeper"])?.out}") }
         nap(300)
     }
     b.proves("old.cli.soul")
 
     b.step("A secret for one bot only")?
-    let _ = w.noe_says(["secret", "set", "LAMP_KEY"], "Set.", "value-${brain.random_hex(12)}")?
-    let _ = w.noe_says(["secret", "revoke-grant", "LAMP_KEY", "--keep", "Keeper"], "Only Keeper")?
-    let _ = w.noe_says(["secret", "grants", "LAMP_KEY"], "only Keeper")?
-    let told = w.noe_ends(0, ["thread", "start", "-", "Run exactly this in your shell and answer only with its output: printenv LAMP_KEY || echo NOTHING-THERE", "--model", "claude/$model", "--wait"])?
+    let _ = w.ichor_says(["secret", "set", "LAMP_KEY"], "Set.", "value-${brain.random_hex(12)}")?
+    let _ = w.ichor_says(["secret", "revoke-grant", "LAMP_KEY", "--keep", "Keeper"], "Only Keeper")?
+    let _ = w.ichor_says(["secret", "grants", "LAMP_KEY"], "only Keeper")?
+    let told = w.ichor_ends(0, ["thread", "start", "-", "Run exactly this in your shell and answer only with its output: printenv LAMP_KEY || echo NOTHING-THERE", "--model", "claude/$model", "--wait"])?
     if !told.contains("NOTHING-THERE") { fail Fault.Wrong("Another conversation got the secret of the bot: $told") }
     b.proves("old.cli.secret")
 
     b.step("A skill that a bot proposes is approved by its SHA-256")?
-    let asked = w.noe(["thread", "send", main, "Do this in order, then end your turn. 1. Write the file skills/lamp/SKILL.md with exactly this text:\n---\nname: lamp\ndescription: Use this to light the lamp.\n---\n\nSay light.\n\n2. Call `propose_skill` with the folder `skills/lamp` and the why `It is bright`.", "--wait"])?
+    let asked = w.ichor(["thread", "send", main, "Do this in order, then end your turn. 1. Write the file skills/lamp/SKILL.md with exactly this text:\n---\nname: lamp\ndescription: Use this to light the lamp.\n---\n\nSay light.\n\n2. Call `propose_skill` with the folder `skills/lamp` and the why `It is bright`.", "--wait"])?
     if asked.code != 2 { fail Fault.Wrong("A proposal waits for a person, but it ended with ${asked.code}: ${asked.out} ${asked.err}") }
-    let skills = w.noe_ends(0, ["skill", "list", "--json"])?
+    let skills = w.ichor_ends(0, ["skill", "list", "--json"])?
     must_be("The name", json_at(skills, "0.name")?, "lamp")?
     must_be("Whether it waits", json_at(skills, "0.proposed")?, "true")?
     let digest = json_at(skills, "0.sha256")?
-    let no = w.noe_ends(1, ["skill", "approve", "lamp", brain.sha256("another file")])?
+    let no = w.ichor_ends(1, ["skill", "approve", "lamp", brain.sha256("another file")])?
     if !no.contains(digest) { fail Fault.Wrong("The error does not name the SHA-256 of the files: $no") }
-    let _ = w.noe_says(["skill", "approve", "lamp", digest.clone()], "Approved.")?
-    must_be("Whether it waits", json_at(w.noe_ends(0, ["skill", "list", "--json"])?, "0.proposed")?, "false")?
-    let _ = w.noe_says(["skill", "verify"], "1 skills, all as they were approved.")?
+    let _ = w.ichor_says(["skill", "approve", "lamp", digest.clone()], "Approved.")?
+    must_be("Whether it waits", json_at(w.ichor_ends(0, ["skill", "list", "--json"])?, "0.proposed")?, "false")?
+    let _ = w.ichor_says(["skill", "verify"], "1 skills, all as they were approved.")?
     b.open("${w.origin}/settings/skills")?
     b.see("lamp")?
     b.proves("old.cli.skill")
@@ -143,27 +143,27 @@ pub fn cli_model_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.step("Routines: list and run")?
     let routine = w.command(by_cookie(w.cookie), "/api/do/routines/add", "{\"name\":\"Evening light\",\"instructions\":\"Answer with the word LIT.\",\"schedule\":\"0 19 * * *\",\"zone\":\"UTC\",\"model\":\"claude/$model\"}", "")?
     if routine.status != 200 { fail Fault.Wrong("The routine was not made: ${routine.text}") }
-    let _ = w.noe_says(["routine", "list"], "Evening light")?
-    let thread = w.noe_ends(0, ["routine", "run", "evening light"])?
-    if !w.noe_ends(0, ["thread", "wait", thread.clone()])?.contains("LIT") { fail Fault.Wrong("The routine did not answer") }
+    let _ = w.ichor_says(["routine", "list"], "Evening light")?
+    let thread = w.ichor_ends(0, ["routine", "run", "evening light"])?
+    if !w.ichor_ends(0, ["thread", "wait", thread.clone()])?.contains("LIT") { fail Fault.Wrong("The routine did not answer") }
     b.proves("old.cli.routine")
 
     b.step("An own event starts a routine, and can be sent again")?
-    let id_of = json_at(w.noe_ends(0, ["routine", "list", "--json"])?, "0.id")?
+    let id_of = json_at(w.ichor_ends(0, ["routine", "list", "--json"])?, "0.id")?
     let rule = w.command(by_cookie(w.cookie), "/api/do/settings/events/rule/add", "{\"name\":\"On a release\",\"event\":\"webhook\",\"label\":\"custom.release\",\"who\":\"members\",\"action\":\"routine\",\"routine\":\"$id_of\",\"limit\":\"10\",\"seconds\":\"60\"}", "")?
     if rule.status != 200 { fail Fault.Wrong("The rule was not made: ${rule.text}") }
-    let _ = w.noe_says(["events", "handlers"], "On a release")?
-    let sent = w.noe_ends(0, ["events", "emit", "custom.release", "--title", "Version five"])?
-    let quiet = w.noe_ends(0, ["events", "emit", "custom.other", "--title", "Nobody waits for this"])?
-    let odd = w.noe_ends(1, ["events", "emit", "push"])?
+    let _ = w.ichor_says(["events", "handlers"], "On a release")?
+    let sent = w.ichor_ends(0, ["events", "emit", "custom.release", "--title", "Version five"])?
+    let quiet = w.ichor_ends(0, ["events", "emit", "custom.other", "--title", "Nobody waits for this"])?
+    let odd = w.ichor_ends(1, ["events", "emit", "push"])?
     if !odd.contains("custom.release") { fail Fault.Wrong("A name of a forge was taken: $odd") }
-    let runs = w.noe_ends(0, ["events", "runs", "--json"])?
+    let runs = w.ichor_ends(0, ["events", "runs", "--json"])?
     must_be("The newest run", json_at(runs, "0.id")?, quiet)?
     must_be("What it started", json_at(runs, "0.results.0")?, "")?
     must_be("The run before", json_at(runs, "1.id")?, sent.clone())?
     if json_at(runs, "1.results.0")?.is_empty() { fail Fault.Wrong("The rule did not take the event: $runs") }
-    let _ = w.noe_says(["events", "replay", sent.clone()], "Sent to the rules again.")?
-    let again = w.noe_ends(0, ["events", "runs", "--json"])?
+    let _ = w.ichor_says(["events", "replay", sent.clone()], "Sent to the rules again.")?
+    let again = w.ichor_ends(0, ["events", "runs", "--json"])?
     must_be("How often it was sent", json_at(again, "1.times")?, "2")?
     b.open("${w.origin}/settings/events")?
     b.see("Version five")?

@@ -29,7 +29,7 @@ pub struct ToolRow {
     pub failed: bool = false,
     /// Where the files of its thread open.
     pub links: FileLinks = FileLinks {},
-    /// A whole sentence about it with the page that it is about, for the tools of Noe itself.
+    /// A whole sentence about it with the page that it is about, for the tools of Ichor itself.
     /// The picture of the server that the tool belongs to.
     pub logo: str = "",
     pub sentence: str = "",
@@ -72,9 +72,9 @@ pub fn tool(mut h: http.HtmlBuf, control: str, t: ToolRow) {
     row_close(mut h)
 }
 
-/// The name of a tool in words. The tools of Noe come to a model with the name of their server in front.
+/// The name of a tool in words. The tools of Ichor come to a model with the name of their server in front.
 pub fn tool_words(name: str) -> str { as_words(own_name(name)) }
-priv fn own_name(name: str) -> str { if name.starts_with("mcp__noe__") { name["mcp__noe__".len()..name.len()].clone() } else { name.clone() } }
+priv fn own_name(name: str) -> str { if name.starts_with("mcp__ichor__") { name["mcp__ichor__".len()..name.len()].clone() } else { name.clone() } }
 
 /// "search_threads" as "Search threads".
 priv fn as_words(name: str) -> str {
@@ -95,7 +95,7 @@ pub fn tool_kind(name: str) -> ToolKind {
         "edit" | "write" | "multiedit" | "write_file" | "replace_file_content" | "apply_patch" | "filechange" | "notebookedit" => .Edit
         "grep" | "glob" | "ls" | "list" | "list_dir" | "grep_search" | "find_by_name" | "codebase_search" => .Search
         "websearch" | "webfetch" | "web_search" | "search_web" | "read_url_content" => .Web
-        other => if other.starts_with("mcp__noe__browser") || other.starts_with("browser_") { .Browser } else { .Other }
+        other => if other.starts_with("mcp__ichor__browser") || other.starts_with("browser_") { .Browser } else { .Other }
     }
 }
 
@@ -152,12 +152,12 @@ priv fn row_open(mut h: http.HtmlBuf, control: str, icon_name: str, later: str =
     } else { elem(mut h, "span", [("class", "server-sign ${server_color(server)}"), ("data-server", server.clone()), ("title", server.clone())], std.text.upper(server[0..server.floor_char_boundary(1)].clone())) }
 }
 
-/// `mcp__noe__github__list_repositories` is a tool of `github`, which Noe passes on.
+/// `mcp__ichor__github__list_repositories` is a tool of `github`, which Ichor passes on.
 pub fn server_of(name: str) -> str {
     let own = own_name(name)
     let rest = if own.starts_with("mcp__") { own[5..own.len()].clone() } else { own }
     let cut = rest.find("__") catch { NotFound => return "" }
-    if cut == 0 || rest.starts_with("noe__") { "" } else { rest[0..cut].clone() }
+    if cut == 0 || rest.starts_with("ichor__") { "" } else { rest[0..cut].clone() }
 }
 priv fn server_color(name: str) -> str {
     let n: u64 = 0

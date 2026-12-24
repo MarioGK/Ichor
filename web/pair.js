@@ -30,7 +30,7 @@
       const answer = await fetch('/pair/' + what, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: code.value, name: name.value }) })
       if (!answer.ok && answer.status !== 401 && answer.status !== 429) throw Error()
       return await answer.json()
-    } catch { return { error: 'Noe does not answer. Try again in a moment.', again: true } }
+    } catch { return { error: 'Ichor does not answer. Try again in a moment.', again: true } }
     finally { next.disabled = false }
   }
   async function look() {
@@ -53,7 +53,7 @@
   async function use() {
     const said = await ask('use')
     if (said.error) { said.again ? wrong(said.error) : begin(said.error); return }
-    // The page that somebody wanted to see, when it is one of Noe.
+    // The page that somebody wanted to see, when it is one of Ichor.
     const to = new URL(new URLSearchParams(location.search).get('to') || said.to, location.origin)
     location.replace(to.origin === location.origin ? to : said.to)
   }

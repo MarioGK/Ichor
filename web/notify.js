@@ -17,7 +17,7 @@
   let audioCtx = null
   function sound(kind, show) {
     const type = kind === 'need' ? 'need' : 'done'
-    window.dispatchEvent(new CustomEvent('noe-sound', { detail: { kind: type } }))
+    window.dispatchEvent(new CustomEvent('ichor-sound', { detail: { kind: type } }))
     if (show) {
       const el = document.getElementById('notify-mode-said')
       if (el) el.textContent = type === 'need' ? 'Played needs-you sound.' : 'Played finished sound.'
@@ -48,7 +48,7 @@
 
   // --- What is in front of the person ---
 
-  sessionStorage.noeTab ||= Math.random().toString(36).slice(2)
+  sessionStorage.ichorTab ||= Math.random().toString(36).slice(2)
   let told = '', toldAt = 0, usedAt = Date.now()
   for (const e of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'focus']) {
     addEventListener(e, () => { usedAt = Date.now() }, { capture: true, passive: true })
@@ -60,7 +60,7 @@
     if (page === told && (!here || Date.now() - toldAt < 40_000)) return
     told = page
     toldAt = Date.now()
-    post('look', { tab: sessionStorage.noeTab, page, device }).catch(() => {})
+    post('look', { tab: sessionStorage.ichorTab, page, device }).catch(() => {})
     if (page) clearTags([page, ...(page.startsWith('/t/') ? ['thread:' + page.slice(3)] : [])])
   }
 
@@ -85,7 +85,7 @@
   }
   // Not at once: the browser also says "hidden" while it leaves a page, and then the next one says what is true.
   document.addEventListener('visibilitychange', () => setTimeout(look, 300))
-  addEventListener('noe-page', () => {
+  addEventListener('ichor-page', () => {
     const p = location.pathname
     clearTags([p, ...(p.startsWith('/t/') ? ['thread:' + p.slice(3)] : [])])
     look()
@@ -112,7 +112,7 @@
     body.className = 'notice-body grow'
     const title = document.createElement('div')
     title.className = 'notice-title'
-    title.textContent = ev.title || 'Noe'
+    title.textContent = ev.title || 'Ichor'
     const text = document.createElement('div')
     text.className = 'notice-text'
     text.textContent = ev.text || ''
@@ -186,21 +186,21 @@
           ev.ask ? { action: 'reply', type: 'text', title: 'Answer', placeholder: 'Your answer' } : { action: 'open', title: 'Open' },
           { action: 'seen', title: 'Mark seen' },
         ]
-        try { await r.showNotification(ev.title || 'Noe', opts) }
-        catch { delete opts.actions; await r.showNotification(ev.title || 'Noe', opts) }
+        try { await r.showNotification(ev.title || 'Ichor', opts) }
+        catch { delete opts.actions; await r.showNotification(ev.title || 'Ichor', opts) }
         return
       }
     } catch {}
     try {
       delete opts.actions
-      const n = new Notification(ev.title || 'Noe', opts)
+      const n = new Notification(ev.title || 'Ichor', opts)
       n._url = ev.url
       openNotices.set(tag, n)
       n.onclick = () => {
         window.focus()
         n.close()
         openNotices.delete(tag)
-        if (ev.url) window.noe?.visit ? window.noe.visit(ev.url) : location.assign(ev.url)
+        if (ev.url) window.ichor?.visit ? window.ichor.visit(ev.url) : location.assign(ev.url)
       }
       n.onclose = () => { if (openNotices.get(tag) === n) openNotices.delete(tag) }
     } catch {}
@@ -283,7 +283,7 @@
     const ua = navigator.userAgent
     const system = iphone ? (/iPhone/.test(ua) ? 'iPhone' : 'iPad') : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Macintosh/.test(ua) ? 'Mac' : 'Linux'
     const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox|FxiOS/.test(ua) ? 'Firefox' : /Chrome|CriOS/.test(ua) ? 'Chrome' : 'Safari'
-    return `${installed ? 'Noe app' : browser} on ${system}`
+    return `${installed ? 'Ichor app' : browser} on ${system}`
   }
 
   let install = null
@@ -293,7 +293,7 @@
   })
   addEventListener('appinstalled', () => root.removeAttribute('data-installable'))
 
-  window.noeNotify = {
+  window.ichorNotify = {
     sound,
     clearTags,
     showInApp,
@@ -316,7 +316,7 @@
         }
         sub ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
         const answer = await post('device', { endpoint: sub.endpoint, name: name() })
-        if (!answer.ok) throw Error('Noe did not answer.')
+        if (!answer.ok) throw Error('Ichor did not answer.')
         const { problem } = await answer.json()
         if (problem) {
           await sub.unsubscribe()

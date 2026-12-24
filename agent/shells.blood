@@ -152,8 +152,8 @@ priv fn start_shell(crew: Crew, id: str, place: wire.Place, start: wire.ShellSta
     write_file("$folder/root", root)?
     write_file("$folder/start.json", std.json.encode(start))?
     let env = with_env(with_env(crew.setup.env, "TERM", "xterm-256color"), "COLORTERM", "truecolor")
-    env = with_env(with_env(env, "NOE_THREAD", start.thread), "NOE_TERMINAL", id)
-    env = with_env(env, "NOE_FOLDER", root)
+    env = with_env(with_env(env, "ICHOR_THREAD", start.thread), "ICHOR_TERMINAL", id)
+    env = with_env(env, "ICHOR_FOLDER", root)
     env = opener_env(crew.setup, env)
     // Under systemd everything of a service ends with it. A scope of its own lets the holder live on.
     let scoped = std.sys.Env.var_non_empty("INVOCATION_ID").is_some() && std.sys.Env.var_non_empty("XDG_RUNTIME_DIR").is_some()

@@ -47,7 +47,7 @@ pub fn World.collection_form(w: World, mut h: http.HtmlBuf, q: Req) needs { std.
     kit.close(mut h, "label")
     kit.say(mut h, "muted small", "The first repository is primary. The server uses its own Git sign-in. A local checkout is copied once with its uncommitted files.")
     collection_fields(mut h, "collection")
-    kit.button(mut h, "collection.more", "Add another repository", "plus", .Plain, .Here("noe.moreSource(el)"))
+    kit.button(mut h, "collection.more", "Add another repository", "plus", .Plain, .Here("ichor.moreSource(el)"))
     for p in w.projects.rows.values() {
         if p.workspace != q.workspace || p.archived { continue }
         let known = w.known_sources(p)

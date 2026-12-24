@@ -2,7 +2,7 @@
 namespace brain
 
 pub fn World.tool_destination(w: World, i: Item) -> (str, str) {
-    let name = i.tool.replace("mcp__noe__", "")
+    let name = i.tool.replace("mcp__ichor__", "")
     if i.failed { return ("", "") }
     if name.starts_with("browser_") { return ("/t/${i.thread}?panel=browser", "Open browser") }
     if name == "ask_secret" || name == "request_secret" || name == "ask_user" { return ("/asks", "Questions") }

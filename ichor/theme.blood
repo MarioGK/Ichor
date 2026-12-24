@@ -1,8 +1,8 @@
-namespace noe
+namespace ichor
 
 @derive(cli.Command)
 pub enum ThemeCommand {
-    @cli.Command(help: "Choose a theme of Noe for the workspace")
+    @cli.Command(help: "Choose a theme of Ichor for the workspace")
     Set { @cli.Command(positional: true, help: "Theme id, such as ocean") theme: str, workspace: Option<str>, json: bool },
     @cli.Command(help: "Clear the workspace default")
     Clear { workspace: Option<str>, json: bool },

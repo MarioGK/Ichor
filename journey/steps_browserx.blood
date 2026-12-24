@@ -2,6 +2,6 @@
 namespace journey
 
 pub fn browserx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Ichor")?
     b.enter(w)?
 }

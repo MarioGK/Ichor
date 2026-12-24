@@ -1,4 +1,4 @@
-/// A thread goes on on a linked Noe, with its conversation and with what nobody committed or pushed. What arrives is
+/// A thread goes on on a linked Ichor, with its conversation and with what nobody committed or pushed. What arrives is
 /// compared on the disks of the two servers.
 namespace journey
 
@@ -12,7 +12,7 @@ pub fn over_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup, 
 }
 
 priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
-    b.step("Two Noes with the same repository, and a link that may do everything")?
+    b.step("Two Ichors with the same repository, and a link that may do everything")?
     w.vault()?
     let model = "claude/${w.model(.Claude)?}"
     make_folder(other.folder)?
@@ -22,20 +22,20 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     other.start_agents()?
     b.enter(w)?
     let project = move_project(mut b, w)?
-    let line = noes_code(mut b, other, "read")?
+    let line = ichors_code(mut b, other, "read")?
     over_link(mut b, w, line, "· Read only ·")?
     b.open("${w.origin}/settings/servers?view=map")?
     b.see("Pier", ".map-links")?
     b.click_for("map.link", .Page("/settings/links"))?
-    b.see("· Read only ·", "#noes")?
+    b.see("· Read only ·", "#ichors")?
     b.open("${w.origin}/settings/servers?view=map")?
-    b.wait_for("focus the linked Noe", "(document.querySelector('.map-links a').focus(), document.activeElement.dataset.c === 'map.link')")?
+    b.wait_for("focus the linked Ichor", "(document.querySelector('.map-links a').focus(), document.activeElement.dataset.c === 'map.link')")?
     b.press(" ")?
     b.click_for("map.connect", .Page("/settings/links?address="))?
-    if b.value("links.list")?.trim() != other.origin { fail Fault.Wrong("the link is for the wrong Noe") }
+    if b.value("links.list")?.trim() != other.origin { fail Fault.Wrong("the link is for the wrong Ichor") }
     b.patience_ms = 120_000
 
-    b.step("The dialog says why a linked Noe cannot take the thread")?
+    b.step("The dialog says why a linked Ichor cannot take the thread")?
     b.open(project)?
     fleet_model(mut b, model)?
     b.fill("composer.text", "The secret color is teal. Do not read or run anything. Reply with the word maple in capital letters only.")?
@@ -46,10 +46,10 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     over_dialog(mut b)?
     b.see("The link may only read.", "#move-over .move-server.off")?
     b.click_for("move-thread.close", .Any)?
-    let full = noes_code(mut b, other, "full")?
+    let full = ichors_code(mut b, other, "full")?
     b.click_for("links.copy-pairing", .Any)?
     let pairing = b.read("navigator.clipboard.readText()")?
-    if !pairing.starts_with("${other.origin}/settings/links#pair=") { fail Fault.Wrong("the pairing link does not name the other Noe") }
+    if !pairing.starts_with("${other.origin}/settings/links#pair=") { fail Fault.Wrong("the pairing link does not name the other Ichor") }
     b.open("${w.origin}/settings/servers?view=map")?
     b.drag_from_to("document.querySelector('.map-create button')", "document.querySelector('.map-links a')")?
     b.wait_for("the link form has the dropped address", "document.querySelector('[data-c=\"links.list\"]')?.value.trim() === ${quoted(other.origin)}")?
@@ -65,7 +65,7 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     b.look("over-reason")?
     b.click_for("move-thread.close", .Any)?
     for name in ["Harbor there", "Harbor again"] {
-        b.cookie(other.origin, "noe_session", other.cookie)?
+        b.cookie(other.origin, "ichor_session", other.cookie)?
         b.open(other.origin)?
         // The same repository, written in another way.
         b.fill_project(name, "${w.folder}/harbor.git/")?
@@ -80,7 +80,7 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     let from = move_tree(w, "workers", id)?
     let _ = move_shell(w, from, "printf 'four\\n' >> pier.txt; git commit -qam 'A longer pier'; printf 'five\\n' >> pier.txt; git add pier.txt; printf 'six\\n' >> pier.txt; printf 'bright\\n' >> lamp.txt; printf 'new\\n' > new.txt; mkdir -p deep; printf 'nest\\n' > deep/nest.txt; printf 'A=1\\n' > .env")?
     let before = move_shell(w, from, MOVE_STATE)?
-    b.click("move.noe")?
+    b.click("move.ichor")?
     b.choose("move.project", "Harbor there")?
     b.click_for("move.save", .Sends("/move/start"))?
     b.see("This thread went on to Pier", "#turns .note")?
@@ -93,9 +93,9 @@ priv fn over_with(mut b: Browser, mut w: World, mut other: World) needs { Drive,
     if !move_shell(w, to, "ls .env 2>/dev/null || true")?.is_empty() { fail Fault.Wrong("a file that Git ignores went along") }
     b.click_for("over.follow", .Page("panel=linked"))?
     b.see("maple", "#linked")?
-    b.cookie(other.origin, "noe_session", other.cookie)?
+    b.cookie(other.origin, "ichor_session", other.cookie)?
     b.open("${other.origin}/t/$there")?
-    b.see("This thread came from the Noe", "#turns .note")?
+    b.see("This thread came from the Ichor", "#turns .note")?
     move_done(mut b)?
     move_say(mut b, "Which secret color did I tell you at the start of this conversation? Answer with that one word.")?
     if !std.text.lower(b.read(MOVE_ANSWER)?).contains("teal") { fail Fault.Wrong("the model there does not know the conversation: ${b.read(MOVE_ANSWER)?}") }
@@ -115,7 +115,7 @@ priv fn over_dialog(mut b: Browser) needs { Drive } fails { Fault } {
     close_menus(mut b)?
     b.click_for("thread.menu", .Text("Continue on another server"))?
     b.click_for("thread.continue", .Text("Let the model go on at once"))?
-    b.wait_for("every linked Noe has answered", "document.querySelector('#move-over') && !document.querySelector('#move-over').innerText.includes('Asking')")?
+    b.wait_for("every linked Ichor has answered", "document.querySelector('#move-over') && !document.querySelector('#move-over').innerText.includes('Asking')")?
 }
 
 priv fn over_link(mut b: Browser, w: World, line: str, sign: str) needs { Drive } fails { Fault } {

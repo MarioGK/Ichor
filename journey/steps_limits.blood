@@ -63,7 +63,7 @@ priv fn limits_at(mut b: Browser, mut w: World, mut place: Program, port: u16, f
     b.look("limits")?
     b.proves("old.limits.use-next")
 
-    b.step("Show what is used, and choose how often Noe asks")?
+    b.step("Show what is used, and choose how often Ichor asks")?
     b.choose("limits.shows", "used")?
     b.wait_for("the bars show what is used", "document.querySelector('#usage.shows-used') && $work.innerText.includes('90% used') && !$work.innerText.includes('% left')")?
     b.choose("limits.every", "5")?
@@ -157,14 +157,14 @@ priv fn pooled_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 
 /// Only dedicated test plans can be added. Never use a login from the owner's browser.
 priv fn add_test_plan(mut b: Browser, w: World, kind: str, env: str, url: str) needs { Drive } fails { Fault } {
-    let key = std.sys.Env.var_non_empty("NOE_JOURNEY_$env") ?? fail Fault.Missing("No test account for $kind.")
+    let key = std.sys.Env.var_non_empty("ICHOR_JOURNEY_$env") ?? fail Fault.Missing("No test account for $kind.")
     b.open("${w.origin}/settings/usage?view=limits")?
     b.click_for("address.add", .Text("What is there"))?
     b.fill("address.name", "Test $kind")?
     b.choose("address.kind", kind)?
     if !url.is_empty() { b.fill("address.url", url)? }
     if kind == "Claude plan" {
-        let org = std.sys.Env.var_non_empty("NOE_JOURNEY_CLAUDE_ORG") ?? fail Fault.Missing("No test organization of Claude.")
+        let org = std.sys.Env.var_non_empty("ICHOR_JOURNEY_CLAUDE_ORG") ?? fail Fault.Missing("No test organization of Claude.")
         b.fill("address.org", org)?
     }
     let entered = try b.fill("address.value", key)
@@ -188,7 +188,7 @@ priv fn plan_meters(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv fn plan_windows(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("OpenCode Go and Console budgets report their windows")?
     add_test_plan(mut b, w, "OpenCode Go", "GO_PLAN_KEY", "")?
-    let console = std.sys.Env.var_non_empty("NOE_JOURNEY_CONSOLE_URL") ?? fail Fault.Missing("No test Console server.")
+    let console = std.sys.Env.var_non_empty("ICHOR_JOURNEY_CONSOLE_URL") ?? fail Fault.Missing("No test Console server.")
     add_test_plan(mut b, w, "OpenCode Console", "CONSOLE_PLAN_KEY", console)?
     b.open("${w.origin}/settings/usage?view=limits")?
     for (provider, label) in [("opencode", "Go"), ("opencode", "budget")] {
@@ -232,7 +232,7 @@ priv fn hub_added(mut b: Browser, w: World, mut hub: Program, port: u16) needs {
     if empty { b.click_and_answer("address.remove", true, .Gone("Team hub"))? }
     b.step("A hub with Codex and Claude accounts")?
     if empty {
-        let test_url = std.sys.Env.var_non_empty("NOE_JOURNEY_HUB_URL") ?? fail Fault.Missing("The temporary CLIProxyAPI has no authorized accounts. Adding real accounts would require signing in.")
+        let test_url = std.sys.Env.var_non_empty("ICHOR_JOURNEY_HUB_URL") ?? fail Fault.Missing("The temporary CLIProxyAPI has no authorized accounts. Adding real accounts would require signing in.")
         add_test_plan(mut b, w, "CLIProxyAPI", "HUB_KEY", test_url)?
     }
     for name in ["codex", "claude"] { b.wait_for("the hub has windows for $name", "document.querySelector('#limits [data-provider=$name] [data-hub] .limit-window')")? }
@@ -243,7 +243,7 @@ priv fn hub_added(mut b: Browser, w: World, mut hub: Program, port: u16) needs {
 priv fn credit_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Codex says its plan, saved resets and extra use")?
     let _ = w.model(.Codex)?
-    if std.sys.Env.var_non_empty("NOE_JOURNEY_CLAUDE_PLAN_KEY").is_some() { add_test_plan(mut b, w, "Claude plan", "CLAUDE_PLAN_KEY", "")? }
+    if std.sys.Env.var_non_empty("ICHOR_JOURNEY_CLAUDE_PLAN_KEY").is_some() { add_test_plan(mut b, w, "Claude plan", "CLAUDE_PLAN_KEY", "")? }
     b.open("${w.origin}/settings/usage?view=limits")?
     b.click_for("limits.refresh", .Sends("/settings/usage/refresh"))?
     let usual = b.patience_ms
@@ -259,7 +259,7 @@ priv fn credit_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     fail Fault.Missing("No disposable reset credit. A confirmed redemption would spend the owner's allowance.")
 }
 
-/// The second model, the notices at the composer, and a turn that waits. The address counts for Claude, so Noe holds the
+/// The second model, the notices at the composer, and a turn that waits. The address counts for Claude, so Ichor holds the
 /// turns of Claude back by itself, and nothing is asked of a model.
 priv fn spent_steps(mut b: Browser, w: World, port: u16, folder: str) needs { Drive } fails { Fault } {
     b.step("Start work with the approved workspace model")?
@@ -366,7 +366,7 @@ priv fn spent_steps(mut b: Browser, w: World, port: u16, folder: str) needs { Dr
     went?
     if b.where()? != child { fail Fault.Wrong("The replacement ran in a different task") }
     b.wait_for("the task now uses $other", "document.querySelector('[data-model=\"$other\"]')")?
-    b.proves("noe.models.handover")
+    b.proves("ichor.models.handover")
 }
 
 /// Waits for a text that comes after a server has asked the address.

@@ -1,15 +1,15 @@
 # Architecture
 
-How Noe is built. What it does is in [the plan](plan.md). How it gets onto the servers is in [deploy.md](deploy.md).
+How Ichor is built. What it does is in [the plan](plan.md). How it gets onto the servers is in [deploy.md](deploy.md).
 
 ## Programs
 
 | Program | Runs on | Does | Never does |
 |---|---|---|---|
-| `noe-brain` | beta, in a container | pages, sign-in, placement, live updates, routines, missions | run models, commands or file edits |
-| `noe-agent` as a bot server | beta, in another container | bot turns, bot repositories | worker turns |
-| `noe-accounts` | beta, in a third container | keeps the sign-ins of Claude, Codex and Antigravity and passes requests on to them | know what a turn is about |
-| `noe-agent` as a worker | delta, gamma, Agent 37 | worker turns, project clones, worktrees, terminals | bot turns |
+| `ichor-brain` | beta, in a container | pages, sign-in, placement, live updates, routines, missions | run models, commands or file edits |
+| `ichor-agent` as a bot server | beta, in another container | bot turns, bot repositories | worker turns |
+| `ichor-accounts` | beta, in a third container | keeps the sign-ins of Claude, Codex and Antigravity and passes requests on to them | know what a turn is about |
+| `ichor-agent` as a worker | delta, gamma, Agent 37 | worker turns, project clones, worktrees, terminals | bot turns |
 
 The brain has no code that starts a provider CLI. The brain decides what a server runs: it knows each server by its token.
 
@@ -22,7 +22,7 @@ workspace.blood
 ├── kit/       parts of pages, Markdown, patches, HTML frames, @derive(kit.Form) and @derive(kit.Args)
 ├── brain/     data, engine, features, pages
 ├── agent/     connection, provider adapters, folders, Git, terminals
-├── noe/       the command line `noe` for people and scripts, see [other-programs.md](other-programs.md)
+├── ichor/       the command line `ichor` for people and scripts, see [other-programs.md](other-programs.md)
 ├── journey/   the end-to-end test
 └── web/       styles, Datastar and a little JavaScript
 ```
@@ -35,7 +35,7 @@ Everything the brain knows is in memory, in one `World` behind one lock (`brain/
 
 A function that changes something leaves three things in the `World`:
 
-1. **Changed documents.** Each one is first written to a journal on the disk of beta and then sent to TerraScale in batches. When TerraScale does not answer, Noe goes on, says so in the side list, and catches up later. When the brain stops in between, it sends the rest of the journal at the next start.
+1. **Changed documents.** Each one is first written to a journal on the disk of beta and then sent to TerraScale in batches. When TerraScale does not answer, Ichor goes on, says so in the side list, and catches up later. When the brain stops in between, it sends the rest of the journal at the next start.
 2. **Parts of pages to draw again**, by name, such as `head:<thread>` or `turn:<turn>`.
 3. **Orders for agents.** They are repeated until the agent confirms them.
 
@@ -55,12 +55,12 @@ A page can only replace what it already shows. A new message therefore draws its
 
 ## From page to page
 
-A link does not load a new document. `web/noe.js` asks for the page with the header `Noe-Part` and puts the main part, the right panel and the stream of the main part in place, all between two pictures of the screen. The menu stays the same element, with its scroll position and its stream. The address, the back button, the scroll position and the focus work as with whole pages, and every address also opens by itself. When the pointer rests on a link, its page is asked for early, with `Noe-Early`, and that marks nothing as read.
+A link does not load a new document. `web/ichor.js` asks for the page with the header `Ichor-Part` and puts the main part, the right panel and the stream of the main part in place, all between two pictures of the screen. The menu stays the same element, with its scroll position and its stream. The address, the back button, the scroll position and the focus work as with whole pages, and every address also opens by itself. When the pointer rests on a link, its page is asked for early, with `Ichor-Early`, and that marks nothing as read.
 
 - When the address names a panel and the main part would show the same as before, only the panel changes. A draft in the main part stays.
 - Code of the brain opens a page with `Reply.Go` or `visit_code`, never with `location`.
-- A script that needs an element of the page adds a function to `noe.features.main` or `noe.features.panel`.
-- After an update of Noe the next link loads the whole page, because the files have another version.
+- A script that needs an element of the page adds a function to `ichor.features.main` or `ichor.features.panel`.
+- After an update of Ichor the next link loads the whole page, because the files have another version.
 
 All styles are one file, made when the brain starts. The addresses of styles, scripts and icons carry a version from their content, and a browser keeps them for a year.
 
@@ -111,7 +111,7 @@ The agent opens all connections. It reads orders from `GET /agent/orders`, a str
 - The brain skips numbers it already has, and the agent skips orders it already has. Sending twice is safe.
 - After a restart of the brain, turns keep running and agents report what was not confirmed.
 - After a restart of an agent, the brain sees which turns are gone and marks them.
-- Models reach Noe's tools through `noe-agent tools`, a small MCP server that passes calls on to `POST /agent/tool`. The token belongs to one turn and is worth nothing afterwards.
+- Models reach Ichor's tools through `ichor-agent tools`, a small MCP server that passes calls on to `POST /agent/tool`. The token belongs to one turn and is worth nothing afterwards.
 
 ## The repository of a bot
 
@@ -120,12 +120,12 @@ Three hands write there, and they never write at the same time:
 | Who | What | When |
 |---|---|---|
 | The bot | `SOUL.md`, `memory/`, `skills/`, `files/` and its own lines in `journal/` | In a turn. The agent commits after it |
-| Noe | `BOT.md`, `routines/`, `missions/` and lines in `journal/` | A few seconds after a change, while no turn works in the folder |
+| Ichor | `BOT.md`, `routines/`, `missions/` and lines in `journal/` | A few seconds after a change, while no turn works in the folder |
 | A person | Any file, in the editor | At any time. A file that changed meanwhile is not overwritten |
 
 - `brain/bot_notes.blood` makes the text of each file and compares it with the hash of what was written last, which is in the document of the bot. So a restart loses nothing and writes nothing twice.
-- A turn holds a shared lock for its folder, and what Noe writes needs it alone. When it is taken, the agent refuses with `AT_WORK` and the brain tries again.
-- A commit of Noe takes in only the files that it names, so a change of the bot is never in it.
+- A turn holds a shared lock for its folder, and what Ichor writes needs it alone. When it is taken, the agent refuses with `AT_WORK` and the brain tries again.
+- A commit of Ichor takes in only the files that it names, so a change of the bot is never in it.
 - A fork works on a branch of the same repository. The journal is merged with `merge=union`, so lines of both sides stay.
 - The first 200 lines of `memory/INDEX.md` go into every turn, whole lines only. The agent reports how many lines are left out, and the bot gets a message about it once.
 
@@ -140,7 +140,7 @@ Three hands write there, and they never write at the same time:
 
 ### The key of the vault
 
-`vault/key` in the folder of the brain is a link to the key of the machine, or a newer key that Noe made there (`vault_key.blood`). A change encrypts every value again, and the key from before stays beside it as `key.old` for a week. A new kind of sealed text needs a line in `World.sealed_texts` and in `World.reseal`, or it cannot be read after that week.
+`vault/key` in the folder of the brain is a link to the key of the machine, or a newer key that Ichor made there (`vault_key.blood`). A change encrypts every value again, and the key from before stays beside it as `key.old` for a week. A new kind of sealed text needs a line in `World.sealed_texts` and in `World.reseal`, or it cannot be read after that week.
 
 ## A message for a running turn
 
@@ -172,7 +172,7 @@ Lists that every workspace has for itself, such as the menu, have topics and par
 `World.touch("side")` draws all of them. A new list joins in `SHARED` in `brain/workspaces.blood`. Every other topic needs a line in
 `World.may_hear`, and every address with the id of a thing one in `World.workspace_at`: a topic that is not known there is refused.
 
-What a server can run for a workspace is `World.offers_on`: its accounts in Noe, then the sign-in of the server itself, which
+What a server can run for a workspace is `World.offers_on`: its accounts in Ichor, then the sign-in of the server itself, which
 belongs to the first workspace unless the owner allows it elsewhere. Everything that chooses a server or a model asks there.
 A terminal is a shell of the server, so programs in it use the sign-in of the server.
 
@@ -190,7 +190,7 @@ Titles, commit messages, branch names, dictation cleanup and the suggested next 
 
 ## Limits
 
-`World.limit_sources` is the one list of everything that has limits: accounts in Noe, sign-ins of servers, and addresses that people added. Pace, advice, the calendar, the notices at the composer and the second model all come from it. A limit that a person set for a provider holds its turns back in `World.dispatch`; a limit of the provider itself ends the turn, which then waits.
+`World.limit_sources` is the one list of everything that has limits: accounts in Ichor, sign-ins of servers, and addresses that people added. Pace, advice, the calendar, the notices at the composer and the second model all come from it. A limit that a person set for a provider holds its turns back in `World.dispatch`; a limit of the provider itself ends the turn, which then waits.
 
 ## Search
 
@@ -205,8 +205,8 @@ A result opens `/t/<thread>?at=<item>#i-<item>`: the page shows older turns when
 - The agent reports the tokens of each turn by model (`wire.Used`). Providers count in different ways, and `agent/providers/usage.blood` makes them the same: input without what came from the cache, output with the thinking.
 - `brain/costs.blood` has the list of prices with its date and sources. A price from Settings, Usage goes before it. A model without a price shows tokens only.
 - The sum of each thread is in memory. Bots, agents, projects and missions add up their threads.
-- The public list of LiteLLM goes before the list in Noe. A server reads it once a day. Rules in `usage_rules.blood` leave a model out or count it as another one.
-- With the permission of a person, servers also read how many tokens the programs used outside of Noe (`agent/history.blood`). Only numbers leave the server, and conversations of Noe are not counted twice.
+- The public list of LiteLLM goes before the list in Ichor. A server reads it once a day. Rules in `usage_rules.blood` leave a model out or count it as another one.
+- With the permission of a person, servers also read how many tokens the programs used outside of Ichor (`agent/history.blood`). Only numbers leave the server, and conversations of Ichor are not counted twice.
 - Every sum is what the tokens would have cost at list prices. With a subscription nobody pays that.
 - Servers ask the programs of Claude, Codex and Antigravity every ten minutes what is left of the plan. That calls no model.
 
@@ -229,7 +229,7 @@ folder of the project (`Thread.folder`, `brain/git_place.blood`). On a server ea
   before it goes (`agent/sweep.blood`). Changes, commits on no branch, unfinished merges and work in submodules keep a folder.
   Folders that no thread knows are only named. Rented machines are left out, because their clone goes away with them.
 - **Looking makes nothing.** `GitWork.State` never brings a folder back. The next message does.
-- **Names of branches.** A thread begins on `noe/<id>`. A model names the branch after the task as long as nobody pushed it, and
+- **Names of branches.** A thread begins on `ichor/<id>`. A model names the branch after the task as long as nobody pushed it, and
   `World.own_branch` knows the name wherever the thread goes.
 
 ## Files
@@ -268,11 +268,11 @@ provider and on every worker. See [tools-and-skills.md](tools-and-skills.md).
 `elastic.blood` keeps a document for each machine and moves it from one state to the next. Each step is written down
 first and can be done twice, so a restart of the brain at any moment is harmless. A task beside the World does the steps
 one by one. At the start and every three minutes it compares the list of Agent 37 with these documents, and only looks at
-machines with the mark of this Noe. See [install/agent37.md](../install/agent37.md).
+machines with the mark of this Ichor. See [install/agent37.md](../install/agent37.md).
 
 ## Memory reviews
 
-A tidy-up is a conversation of the bot on its own branch `tidy/<date>`, without Noe's tools. After its turn the brain asks for the changes since the branch began and keeps them as a review. Each file can be accepted, edited or rejected. When every file is decided, the branch is merged into the one of the bot. Undo is a revert commit. Rejecting puts the file back as it was when the branch began, so what the bot has written since then stays.
+A tidy-up is a conversation of the bot on its own branch `tidy/<date>`, without Ichor's tools. After its turn the brain asks for the changes since the branch began and keeps them as a review. Each file can be accepted, edited or rejected. When every file is decided, the branch is merged into the one of the bot. Undo is a revert commit. Rejecting puts the file back as it was when the branch began, so what the bot has written since then stays.
 
 ## Rooms
 
@@ -330,14 +330,14 @@ everywhere, and the last change can be undone for a minute.
 | `brain/deletion.blood` | Deleting for good with the worktree |
 | `brain/details.blood` | The tab Details. Each person chooses its parts and their order |
 | `brain/milestones.blood` | What happens in threads and missions, as events for rules |
-| `brain/pressure.blood`, `agent/pressure.blood` | The sign of a server without strength, and which threads use it. `NOE_PRESSURE` is the percentage from which it shows, 90 as usual |
-| `brain/triage.blood`, `agent/triage.blood` | A thread that looks into a problem of Noe, also from a terminal with `noe-agent triage` |
+| `brain/pressure.blood`, `agent/pressure.blood` | The sign of a server without strength, and which threads use it. `ICHOR_PRESSURE` is the percentage from which it shows, 90 as usual |
+| `brain/triage.blood`, `agent/triage.blood` | A thread that looks into a problem of Ichor, also from a terminal with `ichor-agent triage` |
 
 Quiet threads settle after seven days, unless somebody opened them again by hand, pinned them or said never.
 
 ## Pages from models
 
-A model can put an HTML page into a thread with the tool `show_page`. It runs in a frame without `allow-same-origin` and with its own strict policy, so it cannot read Noe's page, session or data.
+A model can put an HTML page into a thread with the tool `show_page`. It runs in a frame without `allow-same-origin` and with its own strict policy, so it cannot read Ichor's page, session or data.
 
 ## The browser of a thread
 
@@ -345,8 +345,8 @@ Each agent runs one Chromium for all its threads (`agent/browser.blood`). It sta
 after a quiet time. The brain never runs a browser: it passes on what a person does, and the pictures of the page.
 
 ```text
-provider ── noe-agent tools ── loopback, token of the turn ── noe-agent ── pipe ── Chromium
-panel in the page ── noe-brain ── orders and events ── noe-agent
+provider ── ichor-agent tools ── loopback, token of the turn ── ichor-agent ── pipe ── Chromium
+panel in the page ── ichor-brain ── orders and events ── ichor-agent
 ```
 
 - Every thread has its own context with its own tabs, cookies and storage. Only the cookies are kept, in
@@ -363,7 +363,7 @@ What a browser may reach:
 |---|---|---|
 | The internet, and the network of the server | yes | Like the shell of the same thread |
 | Programs that listen on the same server, also of other threads | yes | Like the shell. The tab lists only those of the thread itself |
-| Noe itself | no | Its names do not resolve in this Chromium and its address is refused, so nobody can sign in there and leave a model with their session |
+| Ichor itself | no | Its names do not resolve in this Chromium and its address is refused, so nobody can sign in there and leave a model with their session |
 | The browser of another thread | no | Chromium has no DevTools port. It listens to one pipe, which only the agent has |
 | The port for the tools | no use | It answers only a token of a running turn, and that token leads to its own thread |
 | Files of the server | no | Only `http` and `https` can be opened. An upload takes files from the folder of the thread |
@@ -375,10 +375,10 @@ A page can still try, so give a thread only the sign-ins that it needs.
 ## Terminals
 
 ```text
-page ── noe-brain ── orders and events ── noe-agent ── socket ── noe-agent hold ── shell
+page ── ichor-brain ── orders and events ── ichor-agent ── socket ── ichor-agent hold ── shell
 ```
 
-- Each terminal is held by a small program of its own, `noe-agent hold` (`agent/shell_hold.blood`). The agent finds it again
+- Each terminal is held by a small program of its own, `ichor-agent hold` (`agent/shell_hold.blood`). The agent finds it again
   through a socket in `terminals/<id>`, so the shell goes on while the brain or the agent restarts or updates. Under
   systemd it starts in a scope of its own, because everything in the service of the agent ends with it.
 - It keeps 5,000 lines or 8 MB. Every few seconds it writes them down, so that after a restart of the machine a new shell
@@ -395,25 +395,25 @@ page ── noe-brain ── orders and events ── noe-agent ── socket �
 ## The ports of a thread
 
 ```text
-browser ── Caddy ── gate in noe-brain ── line ── noe-agent ── program on the worker
+browser ── Caddy ── gate in ichor-brain ── line ── ichor-agent ── program on the worker
 ```
 
 Every port has a host name of its own, `<port>-<thread>.<domain>`. `brain/port_gate.blood` listens for them on its own port
 and passes HTTP and WebSockets on. The brain opens no connection to a server: agents open lines to `/agent/line` before
 somebody needs them, and the gate joins one request with one line.
 
-The program behind such an address can be from anybody, so nothing is shared with Noe:
+The program behind such an address can be from anybody, so nothing is shared with Ichor:
 
 | What | How |
 |---|---|
-| Who may come in | Only a session of Noe with the right for browsers, in the workspace of the thread. It is asked again for each request, and every five seconds for an open connection |
-| How a browser gets in | Through Noe, which gives a ticket that works once, for one address and one minute. The address then sets its own cookie |
-| The session of Noe | It is a cookie of another host, `__Host-` with HTTPS, and is never sent there |
+| Who may come in | Only a session of Ichor with the right for browsers, in the workspace of the thread. It is asked again for each request, and every five seconds for an open connection |
+| How a browser gets in | Through Ichor, which gives a ticket that works once, for one address and one minute. The address then sets its own cookie |
+| The session of Ichor | It is a cookie of another host, `__Host-` with HTTPS, and is never sent there |
 | What the program sees | Not the cookie of the gate, and no header of the proxies. Its host is `localhost`, as programs for development expect |
 | What it can answer | Cookies only for its own host. `Clear-Site-Data`, `Strict-Transport-Security` and `Alt-Svc` are taken out, because they reach further |
 | Requests of other pages | Refused, also from another port, by `Origin` and `Sec-Fetch-Site`. Only a link may lead there |
 | Connections | One request each. So Caddy never gives a request of one person to the program of another |
-| Which ports | Only those that a person opened from Noe. A link from outside cannot open a new one, and Forwarded ports closes them |
+| Which ports | Only those that a person opened from Ichor. A link from outside cannot open a new one, and Forwarded ports closes them |
 
 ## Who gets in
 
@@ -426,15 +426,15 @@ Every address needs a session, the token of a server or the token of a running t
 | `/pair`, `/pair/look`, `/pair/use` | the page for a link, what a code is for, and a session for a code that works once. At most 2 kB are read, and ten wrong codes a minute from one address |
 | `/web/<name>` | styles, scripts, icons, the manifest and the service worker, which are the same for everybody |
 | `/model/v1/...` | what a model answers, for the token of a running turn. See [deploy.md](deploy.md#accounts) |
-| `/_noe/livez`, `/_noe/readyz`, `/_noe/version` | `ok`, and the commit that runs, for the deployment |
-| `/link/redeem`, `/link/enter` | a token for a code from this Noe, and a way in for a person who comes from a linked one. Both work once |
-| the host names of `NOE_PORTS` | a way to the sign-in, see [the ports of a thread](#the-ports-of-a-thread) |
+| `/_ichor/livez`, `/_ichor/readyz`, `/_ichor/version` | `ok`, and the commit that runs, for the deployment |
+| `/link/redeem`, `/link/enter` | a token for a code from this Ichor, and a way in for a person who comes from a linked one. Both work once |
+| the host names of `ICHOR_PORTS` | a way to the sign-in, see [the ports of a thread](#the-ports-of-a-thread) |
 | `/hook/<id>` | `Taken.`, after the signature or token of that webhook was checked |
 
 - The body of a request is only read after its sender is known. A signature covers the body, so for a webhook the address, the length, the rate and the presence of a signature are checked before, and at most 1 MB is read.
 - A sign-in only finishes in the browser that started it. Each one works once and for ten minutes.
-- `NOE_OWNER` names the owner by email address. When it is empty or changes, whoever was the owner before is not any more.
-- A change needs the `Origin` of Noe, so another site cannot make one.
+- `ICHOR_OWNER` names the owner by email address. When it is empty or changes, whoever was the owner before is not any more.
+- A change needs the `Origin` of Ichor, so another site cannot make one.
 - Signing out, taking a person off the list or removing a server also ends their live updates.
 - Text from models, files and Git is escaped. The screen of a terminal is HTML from a server, so `kit/screen.blood` lets only the tags of a screen through.
 
@@ -449,22 +449,22 @@ For a computer already connected to a tailnet, the same page offers Tailscale HT
 `brain/access.blood` decides who may use each address. `before_session` lists the protocol routes, methods and path lengths that can run before browser sign-in. Agents, hooks, pairing and OAuth still check their own credentials. For signed-in pages and changes, `web.blood` asks `World.refusal` after choosing the workspace. `World.act` checks again before making a change, including when a form resumes after a password prompt.
 
 - A person has a role in each workspace: viewer, collaborator or owner (`members`). People from before there were roles are collaborators.
-- A session is a browser with a cookie, or a program with a token (`Authorization: Bearer noe_...`). It can be limited to some rights, to workspaces, and to one thread. It never may more than its person, and what it signs in never may more than itself.
+- A session is a browser with a cookie, or a program with a token (`Authorization: Bearer ichor_...`). It can be limited to some rights, to workspaces, and to one thread. It never may more than its person, and what it signs in never may more than itself.
 - `access_rules` names the right for each kind of address, `topic_right` for each live topic, and `tool_right` for each built-in model tool. **Without a matching rule everyone is refused.** Tools from an MCP server must appear in the current list of enabled tools for the thread. The server checks again at call time.
 - The JSON API, CLI and outside MCP clients share the operations in `api_ops`. `api_rules` adds their rights to `access_rules`, and `World.api_run` checks each operation in the workspace of its target. A request to `/api/do/` uses the rules of the page it names. The short tool list searches the caller's allowed tools and checks the selected name before execution.
 - The page gets the same rules when some right is missing, and `web/access.js` turns off what the brain would refuse. That is only for people: the brain decides.
 - When a role changes, a session ends or a person leaves, the open pages of that person load again or stop at once (`cut_off`).
-- For another way into Noe use `World.open_session` (it returns the word once and keeps only its SHA-256), `World.session_with`, `World.rights_in` and `World.close_session`. A session lives for `days` after its last use, and `ends` limits it in any case.
+- For another way into Ichor use `World.open_session` (it returns the word once and keeps only its SHA-256), `World.session_with`, `World.rights_in` and `World.close_session`. A session lives for `days` after its last use, and `ends` limits it in any case.
 
-Links are in `pairing.blood`: for another device (ten minutes), as an invitation with a role (1 to 72 hours), and `noe-brain link` on the machine of the brain, which signs the owner in. The code stands behind `#`, so no server and no log gets it, and Noe keeps only its SHA-256. Somebody who joins with an invitation and proved no email address gets a name that never can be the address of another person.
+Links are in `pairing.blood`: for another device (ten minutes), as an invitation with a role (1 to 72 hours), and `ichor-brain link` on the machine of the brain, which signs the owner in. The code stands behind `#`, so no server and no log gets it, and Ichor keeps only its SHA-256. Somebody who joins with an invitation and proved no email address gets a name that never can be the address of another person.
 
 A few changes ask who is there (`step_up.blood`): a rule with `.asking()`, and making somebody an owner. The person needs a password for sensitive actions, or must have signed in less than ten minutes ago. The form waits in memory and goes on afterwards.
 
 Every change is in the audit log (`audit.blood`), also a refused one. The words come from the rule of the address. The log never has a value of the vault.
 
-### Links to another Noe
+### Links to another Ichor
 
-A link lets the models of one Noe work on another one, for example that of another person. `brain/links.blood` is the side that uses it, `brain/link_door.blood` the side that is used.
+A link lets the models of one Ichor work on another one, for example that of another person. `brain/links.blood` is the side that uses it, `brain/link_door.blood` the side that is used.
 
 - A person makes a code there (64 random bits, once, ten minutes). `POST /link/redeem` changes it into a token: a session of the kind `link`, which ends after 30 days without use. The token is encrypted with `age` here, and never reaches a model or a server.
 - The token opens only `/link/**` for one workspace. Links default to **Read only**, which allows listing, reading and waiting for threads. **Full** also allows starting, messaging, stopping and transferring threads.
@@ -481,25 +481,25 @@ A link lets the models of one Noe work on another one, for example that of anoth
 ## Encryption
 
 ```text
-browser ── HTTPS ── Caddy ── HTTP on this machine ── noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── TerraScale
-noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── Agent 37
+browser ── HTTPS ── Caddy ── HTTP on this machine ── ichor-brain ── HTTP on this machine ── Caddy ── HTTPS ── TerraScale
+ichor-brain ── HTTP on this machine ── Caddy ── HTTPS ── Agent 37
 service worker ── the same way, to ask what a push is about
-browser's push service ── HTTPS ── Caddy ── HTTP on this machine ── noe-brain, to wake a browser
-noe-brain ── HTTP on this machine ── Caddy ── HTTPS ── GitHub
-own server ── HTTP inside Tailscale's encryption ── noe-brain
-sandbox or machine outside of Tailscale ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── noe-brain
-noe-brain ── curl ── HTTPS ── MCP servers with an address
-noe-brain ── curl ── HTTPS ── another Noe that is linked
-noe-brain ── curl ── HTTPS ── GitHub API
-noe-brain ── HTTP inside the home network ── STT proxy (speech to text, at most two requests at once, no audio stored)
-noe-brain ── curl ── HTTPS ── cloud voices for reading answers aloud (Grok, OpenRouter, ElevenLabs)
+browser's push service ── HTTPS ── Caddy ── HTTP on this machine ── ichor-brain, to wake a browser
+ichor-brain ── HTTP on this machine ── Caddy ── HTTPS ── GitHub
+own server ── HTTP inside Tailscale's encryption ── ichor-brain
+sandbox or machine outside of Tailscale ── HTTP on that machine ── Caddy ── HTTPS ── Caddy ── ichor-brain
+ichor-brain ── curl ── HTTPS ── MCP servers with an address
+ichor-brain ── curl ── HTTPS ── another Ichor that is linked
+ichor-brain ── curl ── HTTPS ── GitHub API
+ichor-brain ── HTTP inside the home network ── STT proxy (speech to text, at most two requests at once, no audio stored)
+ichor-brain ── curl ── HTTPS ── cloud voices for reading answers aloud (Grok, OpenRouter, ElevenLabs)
 ```
 
 Blood programs never open a TLS connection themselves. The brain calls MCP servers, GitHub and cloud voice services with the program `curl`.
 
 ## Speech
 
-Dictation records 16 kHz mono 16-bit WAV in the browser (`web/voice_worklet.js`, `web/voice.js`) and cuts longer speech at pauses into pieces up to 768 KiB so the home-network STT proxy forwards them directly without transcoding. The brain passes each clip to `POST <url>/audio/transcriptions` over plain HTTP from two background tasks (`serve_voice` in `brain/voice.blood`), retrying `429` with `Retry-After` and never storing or logging audio. The proxy address, key and model come from `NOE_SPEECH_FILE` (`/dev/shm/noe/speech` on beta) or workspace overrides in Settings, Voice (with the key in the vault). Reading answers aloud (`web/speak.js`) uses device voices or cloud voices (`brain/voice_cloud.blood`).
+Dictation records 16 kHz mono 16-bit WAV in the browser (`web/voice_worklet.js`, `web/voice.js`) and cuts longer speech at pauses into pieces up to 768 KiB so the home-network STT proxy forwards them directly without transcoding. The brain passes each clip to `POST <url>/audio/transcriptions` over plain HTTP from two background tasks (`serve_voice` in `brain/voice.blood`), retrying `429` with `Retry-After` and never storing or logging audio. The proxy address, key and model come from `ICHOR_SPEECH_FILE` (`/dev/shm/ichor/speech` on beta) or workspace overrides in Settings, Voice (with the key in the vault). Reading answers aloud (`web/speak.js`) uses device voices or cloud voices (`brain/voice_cloud.blood`).
 
 Secrets of the vault, and the tokens of MCP servers, are encrypted with [`age`](https://github.com/FiloSottile/age) before they reach TerraScale. The key is only on beta, in the folder of the brain.
 
@@ -517,7 +517,7 @@ they are only entries when a person wrote the message.
   there is no audited tool here: Blood's own cryptography is not audited, and the command `openssl` has no AES-GCM.
 - **One signature remains** (VAPID, RFC 8292), and `openssl` makes it. The key pair is made at the first start. Its
   private half is encrypted with `age` in TerraScale and readable only in the memory of the brain. A new pair would end
-  every subscription, so Noe never replaces one that it cannot read.
+  every subscription, so Ichor never replaces one that it cannot read.
 - **A subscription** belongs to a person and a browser. Nothing is sent while that browser is signed out. When the push
   service says that it is gone, it is removed.
 - **Together.** What happens within 4 seconds becomes one notification, and so does everything in the quiet time. A

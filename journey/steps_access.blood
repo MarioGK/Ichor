@@ -62,7 +62,7 @@ pub fn access_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 priv fn network_answers(origin: str) -> bool needs { Drive } {
     provide { http.LiteralLookup, std.sys.TlsRoots.Empty } {
         provide { http.ClientFetch(LOCAL) } {
-            let req = http.ClientRequest.new(.Get, "$origin/_noe/livez").with_timeout(http.ClientTimeout { total_ms: 1500 })
+            let req = http.ClientRequest.new(.Get, "$origin/_ichor/livez").with_timeout(http.ClientTimeout { total_ms: 1500 })
             let answer = http.Client.execute(req) catch { _ => return false }
             answer.status == 200
         }
@@ -90,7 +90,7 @@ priv fn access_network_steps(mut b: Browser, w: World) needs { Drive } fails { F
     b.click_and_answer("network.toggle", true, .Sends("/network/off"))?
     b.open("about:blank")?
     end = ticks() + 30_000
-    while network_answers(address) || !network_answers(w.origin) { if ticks() > end { fail Fault.Wrong("Noe did not return to local access") }; nap(150) }
+    while network_answers(address) || !network_answers(w.origin) { if ticks() > end { fail Fault.Wrong("Ichor did not return to local access") }; nap(150) }
     b.open("${w.origin}/settings/devices")?
     b.click_for("network.more", .Text("only listens on this computer"))?
     b.proves("t3.access.network-exposure")
@@ -99,7 +99,7 @@ priv fn access_network_steps(mut b: Browser, w: World) needs { Drive } fails { F
     b.fill("tail.port", "65536")?
     b.click_for("tail.save", .Text("Choose an HTTPS port from 1 to 65535."))?
     b.step("Tailscale Serve creates and removes a private MagicDNS address")?
-    if std.sys.Env.var_non_empty("NOE_JOURNEY_TAILSCALE_SOCKET").is_none() { fail Fault.Missing("No isolated signed-in Tailscale instance for the journey.") }
+    if std.sys.Env.var_non_empty("ICHOR_JOURNEY_TAILSCALE_SOCKET").is_none() { fail Fault.Missing("No isolated signed-in Tailscale instance for the journey.") }
     b.fill("tail.port", "8443")?
     b.click_for("tail.save", .Page("/settings/devices"))?
     b.click_for("network.more", .Text(".ts.net:8443"))?
@@ -115,9 +115,9 @@ priv fn access_status(w: World, pass: Pass, method: http.Method, path: str, form
     got.text.clone()
 }
 
-/// Opens Noe as somebody else, with a menu and a page of their own.
+/// Opens Ichor as somebody else, with a menu and a page of their own.
 priv fn become(mut b: Browser, w: World, word: str, path: str) needs { Drive } fails { Fault } {
-    b.cookie(w.origin, "noe_session", word)?
+    b.cookie(w.origin, "ichor_session", word)?
     b.open("${w.origin}$path")?
 }
 
@@ -183,7 +183,7 @@ priv fn device_steps(mut b: Browser, w: World, words: Vec<str>) needs { Drive } 
     let reads = b.value("token.shown")?
     b.click_for("token.copy", .Text("Copied"))?
     b.look("token-shown")?
-    if !reads.starts_with("noe_") { fail Fault.Wrong("The token looks wrong") }
+    if !reads.starts_with("ichor_") { fail Fault.Wrong("The token looks wrong") }
     b.see("Night report", "#sessions")?
     b.see("Read only", "#sessions")?
     let _ = access_status(w, by_token(reads), .Get, "/t", "", 200)?
@@ -207,7 +207,7 @@ priv fn device_steps(mut b: Browser, w: World, words: Vec<str>) needs { Drive } 
     let _ = access_status(w, by_token(chosen), .Post, "/terminal/th_none/open", "", 403)?
     let _ = access_status(w, by_token(chosen), .Post, "/settings/something-new", "", 403)?
     let made = access_status(w, by_token(chosen), .Post, "/settings/devices/token", "label=Child&days=5&preset=chosen&right=threads.read&right=terminals.use", 200)?
-    if !made.contains("noe_") { fail Fault.Wrong("A token with the right for it could not make another one") }
+    if !made.contains("ichor_") { fail Fault.Wrong("A token with the right for it could not make another one") }
     b.see("1 of ${brain.RIGHTS.len()} rights", "#sessions")?
     b.proves("t3.access.scopes")
 
@@ -230,7 +230,7 @@ priv fn device_steps(mut b: Browser, w: World, words: Vec<str>) needs { Drive } 
 priv fn open_link(mut b: Browser, link: str) needs { Drive } fails { Fault } {
     let at = if link.contains("/pair") { link[0..link.find("/pair") ?? 0].clone() } else { link.clone() }
     b.open("about:blank")?
-    b.cookie(at, "noe_session", "")?
+    b.cookie(at, "ichor_session", "")?
     b.open(link)?
     b.wait_for("the code has left the address", "location.hash === '' && location.pathname === '/pair'")?
 }
@@ -260,10 +260,10 @@ priv const READ_QR: str = """
 priv fn link_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     let near = w.open_near()?
 
-    b.step("Another address of this Noe")?
+    b.step("Another address of this Ichor")?
     become(mut b, w, w.cookie, "/settings/devices")?
     b.click_for("address.more", .Text("Links use the usual address"))?
-    b.fill("address.url", "https://noe.example/path")?
+    b.fill("address.url", "https://ichor.example/path")?
     b.click_for("address.add", .Text("An address has no path"))?
     b.fill("address.url", near)?
     b.click_for("address.add", .Sends("/address/add"))?
@@ -311,14 +311,14 @@ priv fn link_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.see("It can read and not change anything.")?
     b.look("pair")?
     b.click_for("pair.next", .Page("/"))?
-    b.wait_for("it is Noe at the other address", "location.origin === ${std.json.encode(near)} && document.querySelector('#side')")?
+    b.wait_for("it is Ichor at the other address", "location.origin === ${std.json.encode(near)} && document.querySelector('#side')")?
     b.open("$near/settings/devices")?
     b.see("Kitchen tablet", "#sessions")?
     b.wait_for("it may read and nothing else", "document.querySelectorAll('.right.on').length === 4 && document.querySelector('[data-c=\"devices.link\"]').disabled")?
     b.gone("Kitchen tablet", "#links")?
 
     b.step("Without a clipboard the text is chosen for copying by hand")?
-    b.cookie(near, "noe_session", w.cookie)?
+    b.cookie(near, "ichor_session", w.cookie)?
     b.open("$near/settings/devices")?
     b.click_for("devices.link", .Text("Name of the device"))?
     b.click_for("link.save", .Text("Or type this code"))?
@@ -360,7 +360,7 @@ priv fn link_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.step("A start link from the machine of the brain")?
     b.allow_status(401)
     let printed = w.start_link()?
-    let from = printed.find("http://") ?? fail Fault.Wrong("noe-brain link printed no link: $printed")
+    let from = printed.find("http://") ?? fail Fault.Wrong("ichor-brain link printed no link: $printed")
     let start = printed[from..].trim()
     open_start(mut b, w, start)?
     b.wait_for("the owner is signed in without another question", "document.querySelector('#side') && location.pathname === '/'")?
@@ -373,7 +373,7 @@ priv fn link_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 
     b.step("A sign-in leads to the page that was asked for")?
     b.open("about:blank")?
-    b.cookie(w.origin, "noe_session", "")?
+    b.cookie(w.origin, "ichor_session", "")?
     b.allow_status(401)
     b.open("${w.origin}/settings/people?q=journey")?
     b.see("Sign in with TerraScale")?
@@ -394,7 +394,7 @@ priv fn link_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     let from = again.find("#c=") ?? fail Fault.Wrong("There is no link in the answer")
     let used = w.direct(.Nobody, .Post, "/pair/use", "{\"code\":\"${again[from + 3..from + 15]}\"}")?
     if used.status != 200 || !used.cookie.contains("HttpOnly") || !used.cookie.contains("SameSite=") { fail Fault.Wrong("The cookie of a sign-in is ${used.status} ${used.cookie.replace("=", " ")[0..12]}") }
-    let rest = used.cookie[(used.cookie.find("noe_session=") ?? 0) + "noe_session=".len()..used.cookie.len()].clone()
+    let rest = used.cookie[(used.cookie.find("ichor_session=") ?? 0) + "ichor_session=".len()..used.cookie.len()].clone()
     let word = rest[0..rest.find(";") ?? rest.len()].clone()
     let _ = access_status(w, by_cookie(word), .Get, "/t", "", 200)?
     let _ = access_status(w, by_cookie(word), .Post, "/auth/logout", "", 200)?
@@ -412,7 +412,7 @@ priv fn link_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     if late.status != 429 { fail Fault.Wrong("After twelve wrong codes the answer was still ${late.status}") }
     b.proves("old.access.login")
 
-    b.step("The first owner of an empty Noe")?
+    b.step("The first owner of an empty Ichor")?
     b.open("about:blank")?
     let before = w.new_brain()?
     if !w.documents("users")?.is_empty() { fail Fault.Wrong("The new database has people in it") }
@@ -447,7 +447,7 @@ pub fn fresh_owner(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 priv fn open_start(mut b: Browser, w: World, link: str) needs { Drive } fails { Fault } {
     b.open("about:blank")?
-    b.cookie(w.origin, "noe_session", "")?
+    b.cookie(w.origin, "ichor_session", "")?
     b.open(link)?
 }
 
@@ -488,7 +488,7 @@ priv fn invite_steps(mut b: Browser, w: World, near: str) needs { Drive } fails 
     let at = made.find("#c=") ?? fail Fault.Wrong("There is no link in the answer")
     let link = "$near/pair${made[at..at + 15]}"
     open_link(mut b, link)?
-    b.see("Join Journey in Noe")?
+    b.see("Join Journey in Ichor")?
     b.see("invites you as viewer to the workspace Main")?
     b.look("pair-invited")?
     b.fill("pair.name", " ")?
@@ -573,7 +573,7 @@ priv fn role_steps(mut b: Browser, mut w: World, vera: str) needs { Drive } fail
     b.see("You are a viewer here", "#read-only")?
     b.wait_for("there is nothing to write with", "!document.querySelector('#composer')")?
     b.look("viewer-thread")?
-    // A thread on another Noe is read only in the part "noes", an archived one in "agents", and a subagent in "helpers".
+    // A thread on another Ichor is read only in the part "ichors", an archived one in "agents", and a subagent in "helpers".
     b.proves("t3.card.read-only")
     b.open("${w.origin}/settings/people")?
     b.wait_for("no way to change people", "!document.querySelector('[data-c=\"settings.add\"], [data-c=\"settings.remove\"], select[data-c=\"people.role\"]')")?
@@ -597,9 +597,9 @@ priv fn role_steps(mut b: Browser, mut w: World, vera: str) needs { Drive } fail
     for path in ["/settings/secrets", "/settings/accounts", "/settings/audit", "/export/audit", "/fleet"] { let _ = access_status(w, by_cookie(vera), .Get, path, "", 403)? }
     // A token of a viewer that asks for more is a token of a viewer.
     let token = access_status(w, by_cookie(vera), .Post, "/settings/devices/token", "label=More&days=5&preset=usual", 200)?
-    let from = token.find("noe_") ?? fail Fault.Wrong("There is no token in the answer")
-    let _ = access_status(w, by_token(token[from..from + "noe_".len() + 64].clone()), .Post, "/t/$thread/rename", "title=Changed", 403)?
-    let _ = access_status(w, by_token(token[from..from + "noe_".len() + 64].clone()), .Get, page, "", 200)?
+    let from = token.find("ichor_") ?? fail Fault.Wrong("There is no token in the answer")
+    let _ = access_status(w, by_token(token[from..from + "ichor_".len() + 64].clone()), .Post, "/t/$thread/rename", "title=Changed", 403)?
+    let _ = access_status(w, by_token(token[from..from + "ichor_".len() + 64].clone()), .Get, page, "", 200)?
 
     b.step("A new role counts at once, also on an open page")?
     b.open("${w.origin}$page")?

@@ -7,7 +7,7 @@ priv const ROOM_MODEL_MS: u64 = 150_000
 priv const ROOM_PURPOSE: str = "Plays a word game for a test. It answers with exactly the text that it is asked for, also when another bot asks, and runs the commands that people ask for."
 
 pub fn rooms_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } fails { Fault } {
-    b.step("A signed-in person opens Noe")?
+    b.step("A signed-in person opens Ichor")?
     b.enter(w)?
     let empty = try rooms_empty(mut b)
     b.end_feature(move empty)

@@ -19,11 +19,11 @@ pub fn gitwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     git_wake(mut b, w, ["th_work", "th_mate"])?
     let tree = git_tree(w, "th_work")?
     b.open("${w.origin}/t/th_work?panel=changes")?
-    b.see("noe/th_work", "git.branch")?
+    b.see("ichor/th_work", "git.branch")?
     b.see("not on the server yet · same as main", ".git-counts")?
     b.see("Nothing to commit or push.", "#git-next")?
     // The list of branches was not opened yet, so only Git knows that this one is taken.
-    b.wait_for("the page asks for a branch that is in another folder", "(fetch('/git/th_work/switch', { method: 'POST', body: new URLSearchParams({ name: 'noe/th_mate' }) }), true)")?
+    b.wait_for("the page asks for a branch that is in another folder", "(fetch('/git/th_work/switch', { method: 'POST', body: new URLSearchParams({ name: 'ichor/th_mate' }) }), true)")?
     b.see("Another thread has this branch in its folder.", "#action")?
 
     b.step("Show the branch above the conversation, which is off at first")?
@@ -32,10 +32,10 @@ pub fn gitwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click("git-row.show")?
     b.click_for("git-row.save", .Text("Settings saved."))?
     b.open("${w.origin}/t/th_work")?
-    b.see("noe/th_work", "thread.branch")?
+    b.see("ichor/th_work", "thread.branch")?
     b.look("branch-at-thread")?
     b.click_for("thread.branch", .Page("panel=changes"))?
-    b.see("noe/th_work", "git.branch")?
+    b.see("ichor/th_work", "git.branch")?
     open_panel(mut b, "details")?
     b.wait_for("Git is hidden in Details by default", "!document.querySelector('[data-detail=gitActions]')")?
     b.right_click("details.branch")?
@@ -43,7 +43,7 @@ pub fn gitwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.see("Commit, push and compare", "[data-detail=gitActions]")?
     b.press("Escape")?
     b.click_for("details.git", .Page("panel=changes"))?
-    b.see("noe/th_work", "git.branch")?
+    b.see("ichor/th_work", "git.branch")?
     b.proves("t3.git.details-row")
 
     gitwork_files(mut b, w, tree)?
@@ -125,10 +125,10 @@ priv fn gitwork_push(mut b: Browser, w: World, tree: str) needs { Drive } fails 
     b.wait_for("the commit runs and the push waits", "[...document.querySelectorAll('#git-state .git-steps li')].map(e => e.dataset.state).join(' ') === 'run wait'")?
     b.look("commit-progress")?
     b.see("Committed and pushed Add green", "#action")?
-    b.see("same as origin/noe/th_work", ".git-counts")?
+    b.see("same as origin/ichor/th_work", ".git-counts")?
     b.see("Nothing to commit or push.", "#git-next")?
     gitwork_hook(w, "pre-commit", "")?
-    if git_run(origin, w.folder, ["rev-parse", "noe/th_work"])? != gitwork_head(w, tree)? { fail Fault.Wrong("The server has another commit") }
+    if git_run(origin, w.folder, ["rev-parse", "ichor/th_work"])? != gitwork_head(w, tree)? { fail Fault.Wrong("The server has another commit") }
 
     b.step("Cancel a push, and the commit stays")?
     gitwork_hook(w, "pre-push", "echo long tests; sleep 60")?
@@ -140,17 +140,17 @@ priv fn gitwork_push(mut b: Browser, w: World, tree: str) needs { Drive } fails 
     b.wait_for("the commit has finished and the push runs", "[...document.querySelectorAll('#git-state .git-steps li')].map(e => e.dataset.state).join(' ') === 'done run'")?
     b.click_for("git.cancel", .Text("This was cancelled."))?
     b.see("The commit is made, but it was not pushed.", "#action")?
-    b.see("1 ahead of origin/noe/th_work", ".git-counts")?
+    b.see("1 ahead of origin/ichor/th_work", ".git-counts")?
     gitwork_hook(w, "pre-push", "echo no paint on sundays; exit 1")?
     b.click_for("changes.push", .Text("A hook of the project refused the push."))?
     b.see("no paint on sundays", "#action")?
     gitwork_hook(w, "pre-push", "")?
-    b.click_for("changes.push", .Text("Pushed noe/th_work"))?
+    b.click_for("changes.push", .Text("Pushed ichor/th_work"))?
     b.proves("t3.git.cancel")
 
     b.step("Pull what others pushed, and refuse when both sides have commits")?
     let other = "${w.folder}/other"
-    let _ = git_run(w.folder, w.folder, ["clone", "-q", "-b", "noe/th_work", origin.clone(), other.clone()])?
+    let _ = git_run(w.folder, w.folder, ["clone", "-q", "-b", "ichor/th_work", origin.clone(), other.clone()])?
     gitwork_other(w, other, "docs/white.md", "white\n", "Add white")?
     b.click_for("git.more", .Text("Look for news on the server"))?
     b.look("git-menu")?
@@ -158,11 +158,11 @@ priv fn gitwork_push(mut b: Browser, w: World, tree: str) needs { Drive } fails 
     if b.read("navigator.clipboard.readText()")? != tree { fail Fault.Wrong("The clipboard has not the path of the folder") }
     b.proves("t3.worktrees.copy-path")
     b.click_for("git.more", .Text("Look for news on the server"))?
-    b.click_for("git.fetch", .Text("1 behind of origin/noe/th_work"))?
-    b.click_for("changes.pull", .Text("Took 1 new commit from origin/noe/th_work."))?
+    b.click_for("git.fetch", .Text("1 behind of origin/ichor/th_work"))?
+    b.click_for("changes.pull", .Text("Took 1 new commit from origin/ichor/th_work."))?
     b.see("Add white", "#log")?
     b.click_for("git.more", .Text("Look for news on the server"))?
-    b.click_for("git.pull", .Text("noe/th_work is up to date."))?
+    b.click_for("git.pull", .Text("ichor/th_work is up to date."))?
     gitwork_other(w, other, "docs/black.md", "black\n", "Add black")?
     git_put("$tree/docs/pink.md", "pink\n")?
     gitwork_again(mut b)?
@@ -170,14 +170,14 @@ priv fn gitwork_push(mut b: Browser, w: World, tree: str) needs { Drive } fails 
     b.fill("changes.message", "Add pink")?
     // A background fetch can already have noticed the new commit. Make a local commit in either case.
     b.click_for("changes.commit", .Text("Committed Add pink"))?
-    if git_run(origin, w.folder, ["log", "-1", "--format=%s", "noe/th_work"])? != "Add black" { fail Fault.Wrong("The other commit changed before the pull") }
+    if git_run(origin, w.folder, ["log", "-1", "--format=%s", "ichor/th_work"])? != "Add black" { fail Fault.Wrong("The other commit changed before the pull") }
     b.click_for("git.more", .Text("Look for news on the server"))?
     b.click_for("git.pull", .Text("Both sides have new commits: 1 here and 1 on the server."))?
-    b.see("1 ahead, 1 behind of origin/noe/th_work", ".git-counts")?
+    b.see("1 ahead, 1 behind of origin/ichor/th_work", ".git-counts")?
     for id in ["t3.git.pull", "old.git.fetch-pull", "old.git.status"] { b.proves(id) }
     b.look("diverged")?
-    b.click_and_answer("changes.over", true, .Text("Pushed noe/th_work"))?
-    if git_run(origin, w.folder, ["log", "-1", "--format=%s", "noe/th_work"])? != "Add pink" { fail Fault.Wrong("The branch on the server was not replaced") }
+    b.click_and_answer("changes.over", true, .Text("Pushed ichor/th_work"))?
+    if git_run(origin, w.folder, ["log", "-1", "--format=%s", "ichor/th_work"])? != "Add pink" { fail Fault.Wrong("The branch on the server was not replaced") }
 }
 
 /// Somebody else commits and pushes to the branch.
@@ -192,10 +192,10 @@ priv fn gitwork_other(w: World, other: str, file: str, text: str, message: str) 
 priv fn gitwork_branches(mut b: Browser, w: World, tree: str) needs { Drive } fails { Fault } {
     b.step("Make a branch, go back, and see which ones are taken")?
     b.click_for("git.copy-branch", .Text("The name is copied."))?
-    if b.read("navigator.clipboard.readText()")? != "noe/th_work" { fail Fault.Wrong("The clipboard has not the name of the branch") }
+    if b.read("navigator.clipboard.readText()")? != "ichor/th_work" { fail Fault.Wrong("The clipboard has not the name of the branch") }
     b.press("Control+Shift+G")?
     b.see("in Mend the nets", "git.switch")?
-    b.wait_for("the current branch, the main one and those of the server are marked", "(all => all.find(e => e.textContent.trim().startsWith('main')).textContent.includes('main') && all.find(e => e.textContent.includes('current')).textContent.includes('noe/th_work'))([...document.querySelectorAll('[data-c=\"git.switch\"]')])")?
+    b.wait_for("the current branch, the main one and those of the server are marked", "(all => all.find(e => e.textContent.trim().startsWith('main')).textContent.includes('main') && all.find(e => e.textContent.includes('current')).textContent.includes('ichor/th_work'))([...document.querySelectorAll('[data-c=\"git.switch\"]')])")?
     b.look("branches")?
     b.fill("git.find", "paint/new-boats")?
     b.click_for("git.new", .Text("Now on paint/new-boats."))?
@@ -208,11 +208,11 @@ priv fn gitwork_branches(mut b: Browser, w: World, tree: str) needs { Drive } fa
     git_put("$tree/docs/pink.md", "pink\nrose\nsalmon\n")?
     b.click_for("git.branch", .Text("New branch"))?
     b.fill("git.find", "th_work")?
-    b.gone("noe/th_mate", "git.switch")?
-    b.pick("git.switch", "noe/th_work", .Text("Changes that are not committed would be lost. Commit them or take them back first."))?
+    b.gone("ichor/th_mate", "git.switch")?
+    b.pick("git.switch", "ichor/th_work", .Text("Changes that are not committed would be lost. Commit them or take them back first."))?
     let _ = git_run(tree, w.folder, ["checkout", "-q", "--", "docs/pink.md"])?
     b.click_for("git.branch", .Text("New branch"))?
-    b.pick("git.switch", "noe/th_work", .Text("Now on noe/th_work."))?
+    b.pick("git.switch", "ichor/th_work", .Text("Now on ichor/th_work."))?
     b.click_for("git.branch", .Text("New branch"))?
     b.fill("git.find", "from-main")?
     b.fill("git.from", "main")?
@@ -220,20 +220,20 @@ priv fn gitwork_branches(mut b: Browser, w: World, tree: str) needs { Drive } fa
     if gitwork_head(w, tree)? != git_run(tree, w.folder, ["rev-parse", "origin/main"])? { fail Fault.Wrong("The branch does not start from main") }
     b.click_for("git.branch", .Text("New branch"))?
     b.fill("git.find", "th_work")?
-    b.gone("noe/th_mate", "git.switch")?
-    b.pick("git.switch", "noe/th_work", .Text("Now on noe/th_work."))?
+    b.gone("ichor/th_mate", "git.switch")?
+    b.pick("git.switch", "ichor/th_work", .Text("Now on ichor/th_work."))?
     b.proves("old.git.branches")
 
-    b.step("Notice that the branch changed outside of Noe")?
+    b.step("Notice that the branch changed outside of Ichor")?
     let _ = git_run(tree, w.folder, ["switch", "-q", "paint/new-boats"])?
     gitwork_again(mut b)?
-    b.see("Branch changed from noe/th_work to paint/new-boats", "#git-state")?
+    b.see("Branch changed from ichor/th_work to paint/new-boats", "#git-state")?
     b.look("branch-moved")?
-    b.click_for("git.back-branch", .Text("Now on noe/th_work."))?
+    b.click_for("git.back-branch", .Text("Now on ichor/th_work."))?
     b.gone("Branch changed from", "#git-state")?
     let _ = git_run(tree, w.folder, ["switch", "-q", "paint/new-boats"])?
     gitwork_again(mut b)?
-    b.see("Branch changed from noe/th_work to paint/new-boats", "#git-state")?
+    b.see("Branch changed from ichor/th_work to paint/new-boats", "#git-state")?
     b.click_for("git.keep-branch", .Gone("Branch changed from"))?
     let _ = git_run(tree, w.folder, ["switch", "-q", "--detach"])?
     gitwork_again(mut b)?
@@ -309,7 +309,7 @@ priv fn gitwork_model(mut b: Browser, w: World, tree: str) needs { Drive } fails
     let low = std.text.lower(title)
     if title.len() > 72 || !(low.contains("hour") || low.contains("harbour") || low.contains("open")) { fail Fault.Wrong("The message does not say what changed: $title") }
     let branch = git_run(tree, w.folder, ["branch", "--show-current"])?
-    if !branch.starts_with("noe/") || branch == "noe/th_work" { fail Fault.Wrong("The branch has no name from the change: $branch") }
+    if !branch.starts_with("ichor/") || branch == "ichor/th_work" { fail Fault.Wrong("The branch has no name from the change: $branch") }
     b.see(branch, "git.branch")?
     gitwork_hook(w, "pre-commit", "")?
     b.proves("t3.git.progress")
@@ -359,8 +359,8 @@ priv fn gitwork_model(mut b: Browser, w: World, tree: str) needs { Drive } fails
     b.step("A branch that is already checked out takes the thread to its folder")?
     b.press("Control+Shift+G")?
     b.fill("git.find", "th_mate")?
-    b.pick("git.switch", "noe/th_mate", .Text("From here on this thread works in the folder of \"Mend the nets\"."))?
-    b.see("noe/th_mate", "git.branch")?
+    b.pick("git.switch", "ichor/th_mate", .Text("From here on this thread works in the folder of \"Mend the nets\"."))?
+    b.see("ichor/th_mate", "git.branch")?
     if git_run(tree, w.folder, ["status", "--porcelain"])?.is_empty() { fail Fault.Wrong("The old folder lost its changes") }
     b.proves("t3.branches.switch")
     b.proves("old.git.worktrees")

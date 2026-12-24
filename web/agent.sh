@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Installs and supervises the agent of Noe for one user on Linux. Noe itself serves this file:
+# Installs and supervises the agent of Ichor for one user on Linux. Ichor itself serves this file:
 #
-#   curl -fsSL https://noe.example.com/web/agent.sh | bash -s -- --brain https://noe.example.com --token noe_...
-#   curl -fsSL https://noe.example.com/web/agent.sh | bash -s -- --brain https://noe.example.com --for you@example.com
+#   curl -fsSL https://ichor.example.com/web/agent.sh | bash -s -- --brain https://ichor.example.com --token ichor_...
+#   curl -fsSL https://ichor.example.com/web/agent.sh | bash -s -- --brain https://ichor.example.com --for you@example.com
 #
 # With --for the machine asks to join, and somebody who is signed in compares a code and lets it in. Later:
-#   ~/.local/share/noe-agent/service --status | --cancel | --remove
+#   ~/.local/share/ichor-agent/service --status | --cancel | --remove
 set -euo pipefail
 umask 077
-root="${NOE_AGENT_HOME:-${HOME:?}/.local/share/noe-agent}"
-unit="$HOME/.config/systemd/user/noe-agent.service"
-envfile="$HOME/.config/noe/service.env"
+root="${ICHOR_AGENT_HOME:-${HOME:?}/.local/share/ichor-agent}"
+unit="$HOME/.config/systemd/user/ichor-agent.service"
+envfile="$HOME/.config/ichor/service.env"
 offline=false
 # On NixOS the programs of the system come first: `claude` there knows how this machine signs in.
 # An offline image supplies its own PATH. Host shims can select unrelated programs.
@@ -18,7 +18,7 @@ if [[ ${1:-} != --offline ]]; then
     export PATH="$HOME/.local/bin:/run/current-system/sw/bin:$HOME/.local/share/mise/shims:/usr/local/bin:$PATH"
 fi
 # A mirror has the same files at the same places.
-releases=${NOE_RELEASES:-https://github.com/MarioGK/Noe/releases}
+releases=${ICHOR_RELEASES:-https://github.com/MarioGK/Ichor/releases}
 if [[ -n ${WSL_DISTRO_NAME:-} ]] || grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
     echo 'The agent requires a Linux machine.' >&2
     exit 1
@@ -43,7 +43,7 @@ download() (
     version=$1
     [[ $version =~ ^[a-f0-9]{64}$ ]] || exit 1
     url="$releases/download/agent-$version"
-    name=noe-agent-$platform
+    name=ichor-agent-$platform
     tmp=$(mktemp -d "$root/download.XXXXXX")
     trap 'rm -rf -- "${tmp:?}"' EXIT
     cd "$tmp"
@@ -131,16 +131,16 @@ activate() {
     mv current.new current
 }
 
-# How the agent reaches Noe. One address without encryption needs nothing. Otherwise Caddy is a door on this machine: with
-# several addresses it takes the first that answers, looks again every 20 seconds, and says in `Noe-Route` which one it was.
+# How the agent reaches Ichor. One address without encryption needs nothing. Otherwise Caddy is a door on this machine: with
+# several addresses it takes the first that answers, looks again every 20 seconds, and says in `Ichor-Route` which one it was.
 write_door() {
-    local port=${NOE_AGENT_PORT:-8791} address inner doors=''
+    local port=${ICHOR_AGENT_PORT:-8791} address inner doors=''
     if [[ $(grep -c . brain) == 1 ]] && ! grep -q '^https://' brain; then
         head -n 1 brain > door
         return 0
     fi
     if [[ ! -x $root/caddy ]]; then
-        if [[ -n ${NOE_CADDY:-} ]]; then ln -sfn "$NOE_CADDY" "$root/caddy"
+        if [[ -n ${ICHOR_CADDY:-} ]]; then ln -sfn "$ICHOR_CADDY" "$root/caddy"
         elif $offline; then say 'HTTPS and multiple addresses require Caddy.'; exit 1
         else download_caddy; fi
     fi
@@ -151,22 +151,22 @@ write_door() {
             [[ -n $address ]] || continue
             inner=$((inner + 1))
             doors+=" 127.0.0.1:$inner"
-            printf 'http://127.0.0.1:%s {\n    bind 127.0.0.1\n    reverse_proxy %s {\n        header_up Host %s\n        header_down Noe-Route %s\n        flush_interval -1\n        transport http {\n            dial_timeout 5s\n        }\n    }\n}\n' "$inner" "$address" "${address#*://}" "$address"
+            printf 'http://127.0.0.1:%s {\n    bind 127.0.0.1\n    reverse_proxy %s {\n        header_up Host %s\n        header_down Ichor-Route %s\n        flush_interval -1\n        transport http {\n            dial_timeout 5s\n        }\n    }\n}\n' "$inner" "$address" "${address#*://}" "$address"
         done < brain
-        printf 'http://127.0.0.1:%s {\n    bind 127.0.0.1\n    reverse_proxy%s {\n        lb_policy first\n        lb_try_duration 6s\n        health_uri /_noe/livez\n        health_interval 20s\n        health_timeout 5s\n        fail_duration 20s\n        unhealthy_status 502 503 504\n        flush_interval -1\n    }\n}\n' "$port" "$doors"
+        printf 'http://127.0.0.1:%s {\n    bind 127.0.0.1\n    reverse_proxy%s {\n        lb_policy first\n        lb_try_duration 6s\n        health_uri /_ichor/livez\n        health_interval 20s\n        health_timeout 5s\n        fail_duration 20s\n        unhealthy_status 502 503 504\n        flush_interval -1\n    }\n}\n' "$port" "$doors"
     } > Caddyfile
     echo "http://127.0.0.1:$port" > door
 }
 
 run_agent() {
     cd "$root"
-    export NOE_UPDATE_FILE="$root/update" NOE_SERVICE_HOME="$root"
-    # The agent writes the addresses here when somebody changes them in Noe.
-    export NOE_ROUTES_FILE="$root/brain"
-    export NOE_SERVICE_MODE=external
-    if $offline; then export NOE_SERVICE_MODE=offline
-    elif [[ -n ${INVOCATION_ID:-} && -f $unit ]]; then export NOE_SERVICE_MODE=systemd; fi
-    if [[ $NOE_SERVICE_MODE != external ]]; then export NOE_PREPARE_RELEASES=1; fi
+    export ICHOR_UPDATE_FILE="$root/update" ICHOR_SERVICE_HOME="$root"
+    # The agent writes the addresses here when somebody changes them in Ichor.
+    export ICHOR_ROUTES_FILE="$root/brain"
+    export ICHOR_SERVICE_MODE=external
+    if $offline; then export ICHOR_SERVICE_MODE=offline
+    elif [[ -n ${INVOCATION_ID:-} && -f $unit ]]; then export ICHOR_SERVICE_MODE=systemd; fi
+    if [[ $ICHOR_SERVICE_MODE != external ]]; then export ICHOR_PREPARE_RELEASES=1; fi
     write_door
     if [[ $(cat door) != "$(head -n 1 brain)" ]]; then
         "$root/caddy" run --config "$root/Caddyfile" --adapter caddyfile &
@@ -206,7 +206,7 @@ run_agent() {
             fi
         fi
     fi
-    export NOE_VERSION="$next"
+    export ICHOR_VERSION="$next"
     "$root/$next" run --brain "$(cat door)" --token-file "$root/token" --data "$root/data" &
     child=$!
     if $offline; then echo "$child" > service.pid; fi
@@ -221,7 +221,7 @@ run_agent() {
             echo 'Startup failed. Restored previous version.' > update-result
             cp update-result problem
             wait "$child" || true
-            export NOE_VERSION="$current"
+            export ICHOR_VERSION="$current"
             "$root/$current" run --brain "$(cat door)" --token-file "$root/token" --data "$root/data" &
             child=$!
             if $offline; then echo "$child" > service.pid; fi
@@ -274,14 +274,14 @@ keep_running() {
 # Keep the agent running when there is no user manager. Explicit `none` leaves it to an external supervisor.
 service_manager() {
     if $offline; then echo systemd
-    elif [[ -n ${NOE_SERVICE:-} ]]; then echo "$NOE_SERVICE"
+    elif [[ -n ${ICHOR_SERVICE:-} ]]; then echo "$ICHOR_SERVICE"
     elif [[ -d /run/systemd/system ]] && systemctl --user show-environment >/dev/null 2>&1; then echo systemd
     else echo keep; fi
 }
 
 stop_service() {
     case "$(service_manager)" in
-        systemd) systemctl --user disable --now noe-agent.service 2>/dev/null || true ;;
+        systemd) systemctl --user disable --now ichor-agent.service 2>/dev/null || true ;;
         keep)
             [[ -f $root/keeper.pid ]] || return 0
             kill -TERM "$(cat "$root/keeper.pid")" 2>/dev/null || true
@@ -294,7 +294,7 @@ start_service() {
         systemd) install_unit ;;
         keep)
             stop_service
-            NOE_SERVICE=keep nohup "$root/service" --keep </dev/null >/dev/null 2>&1 & ;;
+            ICHOR_SERVICE=keep nohup "$root/service" --keep </dev/null >/dev/null 2>&1 & ;;
     esac
 }
 
@@ -305,17 +305,17 @@ ask_to_join() {
     local who=$1 hash id state answer
     id=$(cat "$root/join" 2>/dev/null || true)
     if [[ -z $id ]]; then
-        head -c 32 /dev/urandom | sha256 | awk '{ print "noe_" $1 }' > "$root/token.asked"
+        head -c 32 /dev/urandom | sha256 | awk '{ print "ichor_" $1 }' > "$root/token.asked"
         hash=$(tr -d '\n' < "$root/token.asked" | sha256 | awk '{ print $1 }')
         answer=$(curl -q -fsS --max-time 30 --data-urlencode "for=$who" --data-urlencode "token=$hash" --data-urlencode "name=$(hostname -s 2>/dev/null || uname -n)" \
-            --data-urlencode "system=$(uname -sm)" "$brain/join/ask") || { say 'Noe did not take the request.'; return 1; }
+            --data-urlencode "system=$(uname -sm)" "$brain/join/ask") || { say 'Ichor did not take the request.'; return 1; }
         id=${answer%% *}
         [[ $id =~ ^jo_[a-z0-9_]+$ ]] || { say "$answer"; return 1; }
         printf '%s\n' "$id" > "$root/join"
         printf '%s\n' "${answer#* }" > "$root/join.code"
     fi
     say "This machine asks to join $brain."
-    say "Open Noe, go to Settings, Servers, and compare this code: $(cat "$root/join.code")"
+    say "Open Ichor, go to Settings, Servers, and compare this code: $(cat "$root/join.code")"
     say "Machine key fingerprint: $(tr -d '\n' < "$root/token.asked" | sha256 | awk '{ print $1 }')"
     while :; do
         state=$(curl -q -fsS --max-time 30 "$brain/join/$id" 2>/dev/null || echo wait)
@@ -329,7 +329,7 @@ ask_to_join() {
 
 own_service() {
     [[ ! -L $unit && ! -L $root && ! -L $envfile ]] || { echo 'Refusing to change linked service files.' >&2; exit 1; }
-    if [[ -e $unit ]] && ! grep -Fxq 'ExecStart="'"$root"'/service" --run' "$unit" && ! grep -Fxq 'ExecStart=%h/.local/share/noe-agent/service --run' "$unit"; then
+    if [[ -e $unit ]] && ! grep -Fxq 'ExecStart="'"$root"'/service" --run' "$unit" && ! grep -Fxq 'ExecStart=%h/.local/share/ichor-agent/service --run' "$unit"; then
         echo 'A different service owns this unit. It was left unchanged.' >&2
         exit 1
     fi
@@ -344,10 +344,10 @@ install_unit() {
     tmp=$(mktemp "$unit.XXXXXX")
     cat > "$tmp" <<'UNIT'
 [Unit]
-Description=Noe agent
+Description=Ichor agent
 [Service]
-EnvironmentFile=-%h/.config/noe/service.env
-ExecStart=%h/.local/share/noe-agent/service --run
+EnvironmentFile=-%h/.config/ichor/service.env
+ExecStart=%h/.local/share/ichor-agent/service --run
 Restart=always
 RestartSec=5
 [Install]
@@ -356,12 +356,12 @@ UNIT
     mv "$tmp" "$unit"
     if $offline; then
         mkdir -p "${unit%/*}/default.target.wants"
-        ln -sfn ../noe-agent.service "${unit%/*}/default.target.wants/noe-agent.service"
+        ln -sfn ../ichor-agent.service "${unit%/*}/default.target.wants/ichor-agent.service"
         return
     fi
     systemctl --user daemon-reload
-    systemctl --user enable noe-agent.service
-    systemctl --user --no-block restart noe-agent.service
+    systemctl --user enable ichor-agent.service
+    systemctl --user --no-block restart ichor-agent.service
 }
 
 service_status() {
@@ -375,7 +375,7 @@ service_status() {
     elif ! systemctl --user show-environment >/dev/null 2>&1; then
         echo 'user-manager-unavailable: start the user session, then repair the service.'
     else
-        if systemctl --user is-active --quiet noe-agent.service; then running=yes
+        if systemctl --user is-active --quiet ichor-agent.service; then running=yes
         elif [[ $installed == yes ]]; then echo 'service-stopped: restart the service.'; fi
         if [[ $(loginctl show-user "$(id -u)" -p Linger --value 2>/dev/null) == no ]]; then
             echo 'linger-disabled: enable lingering to keep the agent running after logout.'
@@ -388,14 +388,14 @@ service_status() {
             'Startup failed. Restored previous version.'|'Download failed. Previous version kept.'|'Update installed.') head -c 80 "$root/update-result" ;;
         esac
     fi
-    printf 'Installed: %s · Running: %s · Version: %s\nLog: user journal / noe-agent.service\n' "$installed" "$running" "$version"
+    printf 'Installed: %s · Running: %s · Version: %s\nLog: user journal / ichor-agent.service\n' "$installed" "$running" "$version"
 }
 
 remove_service() {
     own_service
     if [[ -f $unit ]]; then
-        if ! $offline; then systemctl --user disable noe-agent.service; fi
-        rm -f -- "${unit%/*}/default.target.wants/noe-agent.service" "$unit"
+        if ! $offline; then systemctl --user disable ichor-agent.service; fi
+        rm -f -- "${unit%/*}/default.target.wants/ichor-agent.service" "$unit"
     fi
     if [[ $1 == uninstall ]]; then
         local artifact
@@ -406,7 +406,7 @@ remove_service() {
         rm -f -- "$root/prepared" "$root/service.pid"
     fi
     if ! $offline; then
-        systemctl --user --no-block stop noe-agent.service
+        systemctl --user --no-block stop ichor-agent.service
         systemctl --user daemon-reload
     fi
     echo 'Removed. Data and service.env are kept.'
@@ -422,7 +422,7 @@ if [[ ${1:-} == --service ]]; then
         restart)
             own_service
             [[ -s $unit && -x $root/service ]] || exit 1
-            if $offline; then touch "$root/restart"; else systemctl --user --no-block restart noe-agent.service; fi ;;
+            if $offline; then touch "$root/restart"; else systemctl --user --no-block restart ichor-agent.service; fi ;;
         remove|uninstall) remove_service "$2" ;;
         *) echo 'Choose status, repair, restart, remove or uninstall.' >&2; exit 1 ;;
     esac
@@ -433,7 +433,7 @@ case ${1:-} in
     --keep) keep_running; exit 0 ;;
     --status)
         if [[ -f $root/join ]]; then
-            state=$(curl -q -fsS --max-time 30 "$(head -n 1 "$root/brain")/join/$(cat "$root/join")" 2>/dev/null || echo 'Noe does not answer')
+            state=$(curl -q -fsS --max-time 30 "$(head -n 1 "$root/brain")/join/$(cat "$root/join")" 2>/dev/null || echo 'Ichor does not answer')
             echo "This machine asks to join $(head -n 1 "$root/brain") with the code $(cat "$root/join.code"): $state"
         elif [[ -f $root/token ]]; then
             echo "Installed for $(head -n 1 "$root/brain"), version $(cut -c 1-12 "$root/current"), started by $(service_manager)."
@@ -459,7 +459,7 @@ case ${1:-} in
         exit 0 ;;
 esac
 
-brain='' token='' token_file='' version=${NOE_AGENT_VERSION:-} program='' who=''
+brain='' token='' token_file='' version=${ICHOR_AGENT_VERSION:-} program='' who=''
 more=()
 while (( $# )); do
     case $1 in
@@ -483,7 +483,7 @@ fi
 if [[ $(service_manager) == systemd ]]; then own_service; fi
 mkdir -p "$root/data"
 printf '%s\n' "$brain" ${more[@]+"${more[@]}"} > "$root/brain"
-# A script that comes through a pipe has no file of its own, so it is fetched again from the same Noe.
+# A script that comes through a pipe has no file of its own, so it is fetched again from the same Ichor.
 if [[ -s ${BASH_SOURCE[0]:-} ]]; then
     install -m 700 "${BASH_SOURCE[0]}" "$root/service.new"
     mv "$root/service.new" "$root/service"
@@ -499,7 +499,7 @@ else cat > "$root/token.new"; fi
 [[ -s $root/token.new ]] || { say 'Missing token.'; exit 1; }
 if [[ ! -x $root/caddy ]] && { grep -q '^https://' "$root/brain" || (( ${#more[@]} )); }; then
     # A machine that has it already does not need another one.
-    if [[ -n ${NOE_CADDY:-} ]]; then ln -sfn "$NOE_CADDY" "$root/caddy"; else download_caddy; fi
+    if [[ -n ${ICHOR_CADDY:-} ]]; then ln -sfn "$ICHOR_CADDY" "$root/caddy"; else download_caddy; fi
 fi
 if [[ -n $program ]]; then
     # A local installation image already includes the program.

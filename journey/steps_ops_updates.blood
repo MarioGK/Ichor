@@ -11,10 +11,10 @@ pub fn ops_update_all(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.open("about:blank")?
     w.stop_agents()?
     let home = "${w.folder}/batch-service"
-    let root = "$home/.local/share/noe-agent"
+    let root = "$home/.local/share/ichor-agent"
     let tools = "$root/data/tools"
     make_folder("$home/tmp")?
-    let agent = here("out/journey/bin/noe-agent")?
+    let agent = here("out/journey/bin/ichor-agent")?
     let version = move_shell(w, home, "git -C '${here(".")?}' rev-parse HEAD")?
     let target = move_shell(w, home, "sha256sum < '$agent' | cut -d' ' -f1")?
     let _ = move_shell(w, home, """
@@ -28,7 +28,7 @@ pub fn ops_update_all(mut b: Browser, mut w: World) needs { Drive } fails { Faul
         """)?
     defer { let _ = try move_shell(w, home, "chmod 700 '$tools/bin'") }
     // Give the owner time to choose; never run automatic updates on another PATH.
-    w.brain_env = ["NOE_VERSION=$target"]
+    w.brain_env = ["ICHOR_VERSION=$target"]
     w.restart_brain()?
     let env = bare_env(home)
     env.retain({ e => !e.starts_with("PATH=") })
@@ -43,11 +43,11 @@ pub fn ops_update_all(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     if !(std.sys.Fs.resolve("$tools/bin/opencode") ?? "").contains("/2.6.5/") { fail Fault.Wrong("A failed install replaced OpenCode") }
     let _ = move_shell(w, home, "chmod 700 '$tools/bin'")?
     b.click_and_answer("updates.all", false, .Any)?
-    if !b.asked.any({ text => text.contains("Work server · OpenCode") && text.contains("Work server · Noe") && text.contains("Bot server · Skipped: offline") && text.contains("nothing pauses") }) { fail Fault.Wrong("The batch did not preview the release, program and offline machine") }
+    if !b.asked.any({ text => text.contains("Work server · OpenCode") && text.contains("Work server · Ichor") && text.contains("Bot server · Skipped: offline") && text.contains("nothing pauses") }) { fail Fault.Wrong("The batch did not preview the release, program and offline machine") }
     for text in b.asked {
-        if !text.contains("Work server · Noe") { continue }
+        if !text.contains("Work server · Ichor") { continue }
         let actions = text.lines().filter { line => line.starts_with("Work server · ") && !line.contains(" · Skipped:") }
-        if actions.len() != 2 || !actions.any({ line => line.starts_with("Work server · Noe · ") }) || !actions.any({ line => line.starts_with("Work server · OpenCode · ") }) { fail Fault.Wrong("Unexpected programs on the isolated worker") }
+        if actions.len() != 2 || !actions.any({ line => line.starts_with("Work server · Ichor · ") }) || !actions.any({ line => line.starts_with("Work server · OpenCode · ") }) { fail Fault.Wrong("Unexpected programs on the isolated worker") }
     }
     b.click_and_answer("updates.all", true, .Text("Waiting for other work"))?
     if b.read("fetch('/api/releases').then(r=>r.json()).then(r=>String(r.updating))")? != "true" { fail Fault.Wrong("The app did not defer reloading during the update") }

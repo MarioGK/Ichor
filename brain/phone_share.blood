@@ -1,4 +1,4 @@
-/// Sharing into Noe (`share_target` in the web manifest, and GET `/share?title=&text=&url=` for iPhone Shortcuts).
+/// Sharing into Ichor (`share_target` in the web manifest, and GET `/share?title=&text=&url=` for iPhone Shortcuts).
 /// Accepts text, one address, and up to 8 images, videos or files (up to 50 MB each). Names what is too large or
 /// unsupported and opens the selected workspace chat with an unsent draft.
 namespace brain
@@ -220,7 +220,7 @@ pub fn World.share_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     }
     let body = share_combined_text(draft.title, draft.text, draft.url)
     let h = http.HtmlBuf.new()
-    bar(mut h, "Share into Noe", "Threads")
+    bar(mut h, "Share into Ichor", "Threads")
     kit.button(mut h, "share.cancel", "Cancel", "x", .Ghost, .Post("/share/cancel/${draft.id}"))
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
@@ -283,12 +283,12 @@ pub fn World.share_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     }
     kit.elem(mut h, "p", [("class", "wrong"), ("id", "share-error"), ("role", "alert")], "")
     kit.div(mut h, "line form-foot")
-    if !draft.files.is_empty() { kit.button(mut h, "share.retry", "Retry files", "reload", .Ghost, .Here("noePhone.shareRetry()")) }
+    if !draft.files.is_empty() { kit.button(mut h, "share.retry", "Retry files", "reload", .Ghost, .Here("ichorPhone.shareRetry()")) }
     if choices.len() > 1 { kit.button(mut h, "share.draft", "Open as draft", "edit", .Main, .Submit) }
     kit.end(mut h)
     kit.close(mut h, "form")
     h.raw("</div></div>")
-    Page { title: "Share into Noe", main: h.finish() }
+    Page { title: "Share into Ichor", main: h.finish() }
 }
 
 pub fn World.share_act(mut w: World, q: Req) -> Reply needs { Change } {

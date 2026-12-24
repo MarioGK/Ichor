@@ -375,8 +375,8 @@ priv fn World.api_read_thread(w: World, args: str) -> Result<Told, str> {
 priv fn World.api_message(w: World, i: Item) -> ApiMessage {
     let sender: Option<str> = if i.way.starts_with("thread:") { .Some(i.way[7..i.way.len()].clone()) } else { .None }
     ApiMessage {
-        id: i.id.clone(), created_by: match i.author { .Person => "user", .Model | .Bot => "agent", .Noe => "system" }
-        creation_source: if sender.is_some() { "mcp" } else if !i.way.is_empty() { i.way.clone() } else { match i.author { .Person => "web", .Model => "provider", .Bot => "mcp", .Noe => "server" } }
+        id: i.id.clone(), created_by: match i.author { .Person => "user", .Model | .Bot => "agent", .Ichor => "system" }
+        creation_source: if sender.is_some() { "mcp" } else if !i.way.is_empty() { i.way.clone() } else { match i.author { .Person => "web", .Model => "provider", .Bot => "mcp", .Ichor => "server" } }
         sender_thread_id: sender, text: i.text.clone(), at: audit_time(i.at),
     }
 }

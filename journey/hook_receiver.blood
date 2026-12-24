@@ -1,4 +1,4 @@
-/// A receiver of webhooks, as a program outside of Noe has one. It answers the question of the start, checks nothing and
+/// A receiver of webhooks, as a program outside of Ichor has one. It answers the question of the start, checks nothing and
 /// remembers everything, so that a step can check the signatures.
 namespace journey
 

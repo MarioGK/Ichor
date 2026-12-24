@@ -15,7 +15,7 @@ priv fn otlp_payload(signal: str, binary: bool) -> str needs { std.sys.Fs, std.s
     let end = std.sys.Clock.wall().ns
     if binary { return otlp_binary(signal, begin.to_u64(), end.to_u64(), memory) }
     let id = digest("$begin:$end:$memory")
-    let scope = "\"scope\":{\"name\":\"noe-agent\"}"
+    let scope = "\"scope\":{\"name\":\"ichor-agent\"}"
     match signal {
         "traces" => "{\"resourceSpans\":[{\"scopeSpans\":[{$scope,\"spans\":[{\"traceId\":\"${id[0..32]}\",\"spanId\":\"${id[32..48]}\",\"name\":\"read process memory\",\"kind\":1,\"startTimeUnixNano\":\"$begin\",\"endTimeUnixNano\":\"$end\"}]}]}]}"
         "metrics" => "{\"resourceMetrics\":[{\"scopeMetrics\":[{$scope,\"metrics\":[{\"name\":\"process.memory.usage\",\"unit\":\"By\",\"gauge\":{\"dataPoints\":[{\"timeUnixNano\":\"$end\",\"asInt\":\"$memory\"}]}}]}]}]}"

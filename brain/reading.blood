@@ -19,8 +19,8 @@ pub fn World.reading_page(w: World, q: Req) -> Page {
     reading_switch(mut h, "nonotes", "No notes about other threads", "Otherwise a note says when a thread that you do not look at is done or needs you. A screen reader reads it too.")
     kit.close(mut h, "form")
     kit.end(mut h)
-    kit.card(mut h, "Earlier device settings", "Bring over drafts, sidebar width and appearance from an older Noe or T3 browser storage export. Existing choices stay. The file and recovered text stay on this device.")
-    kit.button(mut h, "legacy.device", "Import browser data", "", .Plain, .Here("noe.importDevice()"))
+    kit.card(mut h, "Earlier device settings", "Bring over drafts, sidebar width and appearance from an older Ichor or T3 browser storage export. Existing choices stay. The file and recovered text stay on this device.")
+    kit.button(mut h, "legacy.device", "Import browser data", "", .Plain, .Here("ichor.importDevice()"))
     h.raw("<p id=\"legacy-status\" role=\"status\"></p><div class=\"ops-list\" id=\"legacy-drafts\"></div>")
     kit.end(mut h)
     keyboard_help(mut h)
@@ -58,7 +58,7 @@ pub fn World.draw_thread_state(w: World, mut h: http.HtmlBuf, t: Thread) {
 pub fn World.message_heading(w: World, mut h: http.HtmlBuf, i: Item) {
     if i.kind != .Text && i.kind != .Plan { return }
     let who = match i.author {
-        .Person | .Bot => w.name_from(i.from), .Noe => "Noe"
+        .Person | .Bot => w.name_from(i.from), .Ichor => "Ichor"
         .Model => match w.threads.rows.get_cloned(i.thread) {
             .Some(t) => { if t.bot.is_empty() { t.provider.title() } else { w.voice_of(t) } }
             .None => "Model"

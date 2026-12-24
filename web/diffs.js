@@ -113,9 +113,9 @@
     if (e.key === 'Escape') { e.preventDefault(); find(false) }
   })
   for (const event of ['pointerdown', 'focusin']) document.addEventListener(event, e => { inside = !!e.target.closest?.('#changes') }, true)
-  if (window.noe.commands) {
-    noe.commands.findInDiff = () => find()
-    noe.commands.findInDiff.can = () => inside && !!byId('diff')
+  if (window.ichor.commands) {
+    ichor.commands.findInDiff = () => find()
+    ichor.commands.findInDiff.can = () => inside && !!byId('diff')
   }
 
   // --- Files ---
@@ -151,8 +151,8 @@
   }
 
   // A comment is a chip in the message, so it stays with the draft. Its parts are kept beside it, to change it later.
-  const kept = () => { try { return JSON.parse(localStorage.getItem('noe-notes') ?? '{}') } catch { return {} } }
-  const keep = (id, n) => localStorage.setItem('noe-notes', JSON.stringify(Object.fromEntries([...Object.entries(kept()), [id, n]].slice(-200))))
+  const kept = () => { try { return JSON.parse(localStorage.getItem('ichor-notes') ?? '{}') } catch { return {} } }
+  const keep = (id, n) => localStorage.setItem('ichor-notes', JSON.stringify(Object.fromEntries([...Object.entries(kept()), [id, n]].slice(-200))))
   function chipOf(n) {
     let fence = '```'
     while (n.code.includes(fence)) fence += '`'
@@ -161,10 +161,10 @@
     const words = n.text.replace(/\s+/g, ' ')
     return { kind: 'review', label: `${n.path.split('/').pop()}:${n.from}${n.to === n.from ? '' : '-' + n.to} ${words.length > 40 ? words.slice(0, 40) + '…' : words}`, value }
   }
-  const idOf = text => text.match(/\(noe:review\/(ch_[a-z0-9]+)\)/)?.[1]
+  const idOf = text => text.match(/\(ichor:review\/(ch_[a-z0-9]+)\)/)?.[1]
   function addNote(n) {
     // The value has a line break in it, so it is always a record with an id of its own.
-    const text = noe.chipText(chipOf(n)), area = document.querySelector('#composer [name=text]')
+    const text = ichor.chipText(chipOf(n)), area = document.querySelector('#composer [name=text]')
     if (!area) return false
     keep(idOf(text), n)
     const at = area.value.length, space = at && !/\s$/.test(area.value) ? ' ' : ''
@@ -183,9 +183,9 @@
     dialog.querySelector('.note-place').textContent = `${n.path}, ${placeOf(n)}`
     text.value = n.text
     text.onchange = () => {
-      const old = area.value.match(new RegExp(`\\[[^\\]]*\\]\\(noe:review/${id}\\)`)), next = { ...n, text: text.value.trim() }
+      const old = area.value.match(new RegExp(`\\[[^\\]]*\\]\\(ichor:review/${id}\\)`)), next = { ...n, text: text.value.trim() }
       if (!old) return
-      const now = next.text ? noe.chipText(chipOf(next)) : ''
+      const now = next.text ? ichor.chipText(chipOf(next)) : ''
       if (now) { id = idOf(now); keep(id, next) }
       area.setRangeText(now, old.index, old.index + old[0].length, 'end')
       if (area.localName === 'textarea') area.dispatchEvent(new Event('input', { bubbles: true }))
@@ -309,7 +309,7 @@
   const bar = make('div', { id: 'pick-bar', class: 'menu', popover: 'manual', role: 'toolbar', 'aria-label': 'For the marked lines' })
   function picked() {
     // The editor knows by itself what is marked in it, see `code.js`.
-    const own = window.noeEdit?.picked?.()
+    const own = window.ichorEdit?.picked?.()
     if (own) return { side: '', ...own }
     const s = getSelection()
     if (!s.rangeCount || s.isCollapsed) return null
@@ -336,7 +336,7 @@
       quote.onclick = () => {
         const n = picked()
         bar.hidePopover()
-        noe.chip({ kind: 'quote', label: `${n.path.split('/').pop()}:${n.from}${n.to === n.from ? '' : '-' + n.to}`, value: `${n.path}, ${placeOf(n)}\n\n${n.code}` })
+        ichor.chip({ kind: 'quote', label: `${n.path.split('/').pop()}:${n.from}${n.to === n.from ? '' : '-' + n.to}`, value: `${n.path}, ${placeOf(n)}\n\n${n.code}` })
       }
       bar.append(comment, quote)
       document.body.append(bar)
@@ -346,13 +346,13 @@
   }
   document.addEventListener('pointerup', () => setTimeout(offer))
   document.addEventListener('keyup', e => { if (e.shiftKey || e.key === 'Shift') offer() })
-  addEventListener('noe-page', () => { if (bar.isConnected && bar.matches(':popover-open')) bar.hidePopover() })
+  addEventListener('ichor-page', () => { if (bar.isConnected && bar.matches(':popover-open')) bar.hidePopover() })
 
   // --- News of a thread ---
 
   let touched = false, own = false, panel = null
   const tab = () => document.querySelector('#panel [aria-current=page][data-c^="panel."]')?.dataset.c ?? ''
-  addEventListener('noe-page', () => {
+  addEventListener('ichor-page', () => {
     const now = location.pathname + ' ' + tab()
     if (panel !== null && panel !== now && !own && panel.split(' ')[0] === location.pathname) touched = true
     if (panel?.split(' ')[0] !== location.pathname) touched = false
@@ -367,7 +367,7 @@
     const to = opens || (files >= 3 || lines >= 50 ? 'changes&view=turn:' + turn : '')
     if (!to) return
     own = true
-    noe.visit('?panel=' + to)
+    ichor.visit('?panel=' + to)
   }
 
   // A link to a commit of this project opens it here. With Ctrl or in a new tab it goes where it says.
@@ -378,10 +378,10 @@
     if (!commit || !repo || !('/' + where.toLowerCase()).endsWith('/' + repo.toLowerCase())) return
     e.preventDefault()
     e.stopImmediatePropagation()
-    noe.visit('?panel=changes&view=commit:' + commit)
+    ichor.visit('?panel=changes&view=commit:' + commit)
   }, true)
 
-  noe.diffs = { turn, layout, fold, copy, find, next, news, again }
+  ichor.diffs = { turn, layout, fold, copy, find, next, news, again }
   panel = location.pathname + ' ' + tab()
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', show)
   else show()

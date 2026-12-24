@@ -1,4 +1,4 @@
-/// Programs of others sign in here: OAuth 2.1 for MCP clients, and the same page for the command line `noe`.
+/// Programs of others sign in here: OAuth 2.1 for MCP clients, and the same page for the command line `ichor`.
 ///
 /// An app names itself and its address to return to (`/oauth/register`), and gets a client id that contains just that, so
 /// nothing is kept for strangers. `/oauth/authorize` and `/oauth/device` make a request that lives for ten minutes, and
@@ -118,10 +118,10 @@ priv fn World.tidy_apps(mut w: World) needs { std.sys.Clock } {
 @derive(std.Json)
 priv struct AppClient { n: str = "", r: Vec<str> = [] }
 
-priv fn client_word(c: AppClient) -> str { "noe-${std.enc.base64_str(std.json.encode(c), .UrlNoPad)}" }
+priv fn client_word(c: AppClient) -> str { "ichor-${std.enc.base64_str(std.json.encode(c), .UrlNoPad)}" }
 priv fn read_client(id: str) -> Option<AppClient> {
-    if !id.starts_with("noe-") || id.len() > 6000 { return .None }
-    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(id["noe-".len()..id.len()]), .UrlNoPad) catch { _ => return .None }
+    if !id.starts_with("ichor-") || id.len() > 6000 { return .None }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(id["ichor-".len()..id.len()]), .UrlNoPad) catch { _ => return .None }
     let text = std.text.from_utf8(bytes) catch { _ => return .None }
     let c = std.json.decode<AppClient>(text) catch { _ => return .None }
     .Some(c)
@@ -176,7 +176,7 @@ priv fn oauth_error(status: u16, code: str, text: str) -> http.Response { api_js
 pub fn well_known(config: Config, what: str) -> http.Response {
     let o = config.origin
     match what {
-        "oauth-protected-resource" => api_json(200, "{\"resource\":${std.json.encode("$o/mcp")},\"authorization_servers\":[${std.json.encode(o)}],\"bearer_methods_supported\":[\"header\"],\"resource_name\":\"Noe\"}")
+        "oauth-protected-resource" => api_json(200, "{\"resource\":${std.json.encode("$o/mcp")},\"authorization_servers\":[${std.json.encode(o)}],\"bearer_methods_supported\":[\"header\"],\"resource_name\":\"Ichor\"}")
         "oauth-authorization-server" | "openid-configuration" => api_json(200, "{\"issuer\":${std.json.encode(o)},\"authorization_endpoint\":${std.json.encode("$o/oauth/authorize")},\"token_endpoint\":${std.json.encode("$o/oauth/token")},\"registration_endpoint\":${std.json.encode("$o/oauth/register")},\"revocation_endpoint\":${std.json.encode("$o/oauth/revoke")},\"device_authorization_endpoint\":${std.json.encode("$o/oauth/device")},\"response_types_supported\":[\"code\"],\"grant_types_supported\":[\"authorization_code\",\"$DEVICE_GRANT\"],\"code_challenge_methods_supported\":[\"S256\"],\"token_endpoint_auth_methods_supported\":[\"none\"],\"authorization_response_iss_parameter_supported\":true}")
         _ => http.Response.status(404)
     }
@@ -280,7 +280,7 @@ priv fn plain_code(n: u64) -> str needs { std.sys.Random } {
 priv fn clean_word(text: str) -> str { std.text.ascii_upper_str(text.replace("-", "").replace(" ", "").trim().clone()) }
 pub fn shown_code(code: str) -> str { if code.len() == 12 { "${code[0..4]}-${code[4..8]}-${code[8..12]}" } else { "${code[0..4]}-${code[4..code.len()]}" } }
 
-/// For a program that cannot open an address of its own, such as `noe` over SSH.
+/// For a program that cannot open an address of its own, such as `ichor` over SSH.
 priv fn start_device(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, name: str) -> http.Response needs { Change } {
     let secret = random_hex(32)
     let ask = AppAsk { id: random_hex(16), name: short(one_line(name.trim()), 80), at: now(), device: sha256(secret), word: plain_code(8) }

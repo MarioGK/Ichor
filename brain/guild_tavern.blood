@@ -14,7 +14,7 @@ pub fn World.draw_tavern(w: World, workspace: str) -> http.SafeHtml needs { std.
         let x = kit.TavernLine { id: p.id.clone(), name: p.name.clone(), text: p.text.clone(), when: kit.ago(p.at, at), files: p.files.clone() }
         if w.agents.find(p.by) is .Some(a) { x.picture = w.portrait_url(a.face); x.name = a.name.clone() }
         else if w.bots.has(p.by) { x.who = "god"; x.picture = w.picture_url(workspace); x.name = w.name_from(p.by) }
-        else if p.by == "noe" { x.who = "noe"; x.name = "Ichor" }
+        else if p.by == "ichor" { x.who = "ichor"; x.name = "Ichor" }
         else { x.who = "owner"; x.name = w.name_from(p.by) }
         x.key = p.kind.clone()
         x.from_id = p.quest.clone()
@@ -42,9 +42,9 @@ pub fn World.tavern_form(w: World, mut h: http.HtmlBuf, q: Req, workspace: str) 
         choices.push((m.id.clone(), "${w.name_from(m.leader)}, ${short(m.title, 40)}"))
         if !m.partner.is_empty() { choices.push((m.partner.clone(), "${w.name_from(m.partner)}, ${short(m.title, 40)}")) }
     }
-    kit.open(mut h, "form", [("class", "g-write"), ("id", "tavern-form"), ("data-ignore-morph", ""), ("data-on:submit__prevent", "noe.tavernSent(); @post('/m/tavern', {contentType: 'form'})")])
+    kit.open(mut h, "form", [("class", "g-write"), ("id", "tavern-form"), ("data-ignore-morph", ""), ("data-on:submit__prevent", "ichor.tavernSent(); @post('/m/tavern', {contentType: 'form'})")])
     kit.open(mut h, "input", [("type", "hidden"), ("name", "reply")])
-    h.raw("<p class=\"g-to\" hidden><span></span><button type=\"button\" class=\"btn ghost\" data-c=\"tavern.no-answer\" onclick=\"noe.tavern()\">Not an answer</button></p>")
+    h.raw("<p class=\"g-to\" hidden><span></span><button type=\"button\" class=\"btn ghost\" data-c=\"tavern.no-answer\" onclick=\"ichor.tavern()\">Not an answer</button></p>")
     kit.elem(mut h, "textarea", [("name", "text"), ("data-c", "tavern.text"), ("rows", "1"), ("required", ""), ("maxlength", "600"), ("placeholder", "Write to the leaders"), ("aria-label", "Write to the leaders"),
         ("data-on:keydown", "evt.key === 'Enter' && !evt.shiftKey && !evt.isComposing && matchMedia('(pointer: fine)').matches && (evt.preventDefault(), evt.target.form.requestSubmit())")], "")
     kit.button(mut h, "tavern.save", "Post", "", .Main, .Submit)
