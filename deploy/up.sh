@@ -6,7 +6,7 @@ export PATH=/usr/local/bin:$PATH
 root="$HOME/ichor"
 # ICHOR_ORIGIN, ICHOR_OWNER, ICHOR_LISTEN (address and port for the proxy), ICHOR_BRAIN (the same place as the bots see it) and
 # ICHOR_ACCOUNTS (address and port of the accounts). Without the last one Ichor has no accounts of its own. ICHOR_PORTS is
-# optional: the host names for the ports of threads, such as https://*.apps.example.com.
+# optional: the host names for the ports of threads, such as https://*.apps.example.com. ICHOR_DATABASE names another database than main.
 . "$root/settings"
 common=(-d -l homelab.autostart=true)
 
@@ -28,7 +28,7 @@ for part in "${@:-$all}"; do for name in $part; do
         brain)
             container run "${common[@]}" --name ichor-brain --cpus 4 --memory 1G -p "$ICHOR_LISTEN:8080" \
                 -v ichor-brain:/data -v "$root/releases:/releases:ro" -v "$root/secrets/brain:/secrets:ro" \
-                -e "ICHOR_ORIGIN=$ICHOR_ORIGIN" -e "ICHOR_OWNER=$ICHOR_OWNER" -e ICHOR_DATABASE=main \
+                -e "ICHOR_ORIGIN=$ICHOR_ORIGIN" -e "ICHOR_OWNER=$ICHOR_OWNER" -e "ICHOR_DATABASE=${ICHOR_DATABASE:-main}" \
                 -e "ICHOR_ACCOUNTS=${ICHOR_ACCOUNTS:-}" -e "ICHOR_PORTS=${ICHOR_PORTS:-}" ichor-brain ;;
         bots)
             container run "${common[@]}" --name ichor-bots --cpus 8 --memory 7G \

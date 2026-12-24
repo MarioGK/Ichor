@@ -51,6 +51,7 @@ sense here: the other parts look into files of the programs.
   place as an address for the bots, because containers cannot reach each other on macOS 15). `ICHOR_ACCOUNTS` is the
   address and port of the accounts, such as `10.10.10.106:18320`. Without it Ichor has no accounts of its own, and every
   server uses what it is signed in to itself. `ICHOR_PORTS` is optional, see [below](#addresses-for-the-ports-of-threads).
+  `ICHOR_DATABASE` is optional too: the database at TerraScale, `main` without it.
 - `secrets/brain`: `terrascale` (the API key), `oauth` (`{"client_id":"...","client_secret":"..."}`), `age` (the
   identity that encrypts the secrets of Ichor; keep a copy, without it they are lost) and
   `servers`: one line for each server that the brain knows from the start, such as `bots Bots TOKEN` or
