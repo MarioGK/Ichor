@@ -73,9 +73,11 @@ pub fn undo_cut_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.see("sleep 13", "item.command")?
     w.stop_workers()?
     w.start_workers()?
-    b.see("This turn failed.", "#turns")?
+    b.patience_ms = 30_000
+    b.wait_for("the turn is cut off", "document.querySelector('.turn-cut') && !document.querySelector('[data-c=\"thread.stop\"]')")?
+    // Longer than Noe waits before it lets a turn go on.
     nap(7000)
-    b.see("This turn failed.", "#turns")?
+    b.wait_for("the turn is still cut off", "document.querySelector('.turn-cut') && !document.querySelector('[data-c=\"thread.stop\"]')")?
     b.proves("t3.threads.rewind.continue-after-restart")
 }
 
