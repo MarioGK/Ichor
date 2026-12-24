@@ -60,7 +60,7 @@
 .side-runs svg { width: 14px; height: 14px; }
 
 .drawer { position: relative; flex: none; display: flex; flex-direction: column; min-height: 140px; max-height: 75%; border-top: 1px solid var(--line); background: var(--bg); }
-.drawer-edge { position: absolute; inset: -12px 0 auto; height: 24px; cursor: ns-resize; touch-action: none; z-index: 2; clip-path: inset(6px 0); }
+.drawer-edge { position: absolute; inset: -12px 14px auto 0; height: 24px; cursor: ns-resize; touch-action: none; z-index: 2; clip-path: inset(6px 0); }
 .drawer-edge:focus-visible { outline-offset: -8px; }
 .drawer-close { position: absolute; top: 13px; right: 10px; z-index: 1; width: 30px; height: 30px; }
 .drawer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 13px 10px 8px; }
