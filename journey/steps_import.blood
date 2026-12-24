@@ -38,25 +38,38 @@ pub fn import_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
     b.step("Import one with a new project")?
     b.wait_for("the repository has no project yet", "[...document.querySelectorAll('.import-folder')].find(e => e.innerText.includes('code/kites')).querySelector('select').value === 'new'")?
-    b.pick("import.take", "Import 1", .Text("All are here"))?
-    let list = w.noe_ends(0, ["thread", "list", "--json"])?
+    b.mouse_at("[...document.querySelectorAll('.import-folder')].find(e => e.innerText.includes('code/kites')).querySelector('[data-c=\"import.take\"]')", "click")?
+    b.see("All are here")?
+    let list = w.noe_ends(0, ["thread", "list", "kites", "--json"])?
     let id = json_at(list, "0.id")?
+    let project = json_at(list, "0.project")?
     must_be("The project", json_at(list, "0.project_name")?, "kites")?
     let shown = w.noe_ends(0, ["thread", "show", id.clone(), "--json"])?
     must_be("Who wrote first", json_at(shown, "messages.0.created_by")?, "user")?
     if !json_at(shown, "messages.0.text")?.contains("MARZIPAN") || !json_at(shown, "messages.1.text")?.contains("OK") { fail Fault.Wrong("The messages are: $shown") }
 
     b.step("Looking again skips what is here")?
+    b.choose("import.project", project)?
     b.choose("import.project", "")?
     b.pick("import.take", "Import 1", .Gone("Import 1"))?
     b.pick("chats.scan", "Look on Work server", .Any)?
     b.wait_for("nothing is left to import", "document.querySelectorAll('.import-folder').length === 2 && !document.querySelector('[data-c=\"import.take\"]')")?
     let threads = w.noe_ends(0, ["thread", "list", "--json"])?
-    if threads.split("MARZIPAN").len() > 2 { fail Fault.Wrong("A conversation came in twice: $threads") }
+    let kites = w.noe_ends(0, ["thread", "list", project.clone(), "--json"])?
+    must_be("The imported thread survived the scan", json_at(kites, "0.id")?, id)?
+    must_be("No duplicate thread", json_at(kites, "1.id")?, "")?
 
     b.step("The imported thread goes on and remembers")?
-    let plain = json_at(threads, "0.id")?
-    let other = if plain == id { json_at(threads, "1.id")? } else { plain }
+    let other = ""
+    if (std.json.Value.parse(threads) ?? .Null) is .List { items } {
+        for entry in items {
+            if brain.jtext(entry, "title").contains("GRANITE") {
+                if !other.is_empty() { fail Fault.Wrong("The plain folder was imported twice") }
+                other = brain.jtext(entry, "id")
+            }
+        }
+    }
+    if other.is_empty() { fail Fault.Wrong("The plain folder was not imported") }
     let said = w.noe_ends(0, ["thread", "send", other, "Which word in capital letters did you answer before? Answer only with that word.", "--wait"])?
     if !said.contains("GRANITE") { fail Fault.Wrong("It does not remember: $said") }
     b.proves("t3.outside.import-cli-sessions")

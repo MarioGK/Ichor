@@ -311,6 +311,7 @@ pub fn mcp(c: McpCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
         .List { workspace, json } => show(run(l, "list_connections", in_workspace(workspace))?, json, ["id", "name", "transport", "state"])?
         .Add { name, address, json } => {
             let a = Args {}
+            a.text("kind", "address")
             a.text("name", name)
             a.text("url", address)
             done(act(l, "/settings/tools/add", a)?, json, "Added. `noe mcp list` shows whether it answers.")?

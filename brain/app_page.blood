@@ -21,7 +21,10 @@ pub fn app_notice(config: Config, title: str, text: str) -> http.SafeHtml {
 
 /// `/connect` takes the code that a program shows, and `/connect/<id>` asks about one app.
 pub fn connect_call(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, req: http.Request, id: str, query: Vec<(str, str)>, session: str, post: bool) -> http.Response needs { Change } {
-    if post { return connect_answer(world, config, id, http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? ""), session) }
+    if post {
+        let fields = if http.Form.get_cloned(query, "deny") == .Some("1") { http.Form.parse("deny=1") } else { http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "") }
+        return connect_answer(world, config, id, fields, session)
+    }
     if id.is_empty() {
         let word = http.Form.get_cloned(query, "code") ?? ""
         let to = ""

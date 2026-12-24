@@ -20,7 +20,7 @@ priv fn environment_with(mut b: Browser, w: World, mut other: World) needs { Dri
     b.step("Link a second Noe with a code from there")?
     make_folder(other.folder)?
     other.lay_ground()?
-    other.origin = "http://localhost:${free_port()?}"
+    other.origin = "http://127.0.0.1:${free_port()?}"
     other.start_brain()?
     let _ = other.noe_says(["login", other.origin.clone(), "--token"], "Signed in to", "${cli_token(other, "Laptop", "usual")?}\n")?
     let _ = other.noe_says(["environment", "name", "Pier"], "Pier")?

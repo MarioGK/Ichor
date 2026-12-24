@@ -122,6 +122,8 @@ priv fn cli_folder_steps(mut b: Browser, mut w: World) needs { Drive } fails { F
     }
     w.start_workers()?
     let id = result?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers to reconnect", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     b.open("${w.origin}/p/$id/settings")?
     b.see(extra, "#project-facts .repo-row")?
     let model = w.model(.Claude)?

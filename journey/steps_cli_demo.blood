@@ -12,8 +12,8 @@ pub fn cli_demo(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     defer Program.stop(move server)
     server.wait_for_port(port, 15_000)?
     let url = "http://127.0.0.1:$port/"
-    must_be("Demo address", json_at(std.sys.Fs.read_text("${w.folder}/demo.log") ?? "", "address")?, url)?
     b.open(url)?
+    must_be("Demo address", json_at(std.sys.Fs.read_text("${w.folder}/demo.log") ?? "", "address")?, url)?
     b.see("Sample, read only")?
     b.see("North pier", ".showcase")?
     b.click_for("showcase.page.source", .Text("<h2 style="))?

@@ -1,5 +1,6 @@
 /* Connecting other apps: the page that asks, and Settings, Other apps. */
 .connect { gap: 12px; }
+summary[data-c="apps.cli"] { min-height: 28px; line-height: 28px; cursor: pointer; }
 .connect p { max-width: 440px; }
 .connect-care { color: var(--ask) !important; }
 .connect-form { width: min(440px, 100vw - 48px); display: grid; gap: 12px; text-align: left; }

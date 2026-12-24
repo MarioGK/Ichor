@@ -248,7 +248,9 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             }
         }
         let fine = false
-        world.with_mutex { mut w => fine = w.settle_workspace(mut q, req.header("x-noe-workspace") ?? "", meta.route_id != POST, early) }
+        // Scripted forms and /api operations share a default, even after a form changed the session's current page.
+        let chosen = req.header("x-noe-workspace") ?? if scripted { FIRST.clone() } else { "" }
+        world.with_mutex { mut w => fine = w.settle_workspace(mut q, chosen, meta.route_id != POST, early) }
         if !fine && scripted { return .Reply(api_reply(.Missing)) }
         if !fine { return .Reply(if meta.route_id == POST { http.Response.status(404) } else { http.Response.html(404, login_page(config, "There is nothing at this address, or it is in a workspace that you may not enter.", "/")) }) }
         let voice = Voice {}

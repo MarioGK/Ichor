@@ -34,7 +34,7 @@ pub fn doctor(dry_run: bool, fix: bool, json: bool) -> u8 needs { std.sys.Host }
 priv fn agrees(repairs: Vec<str>) -> bool needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("\nThis can be repaired:\n  ${std.text.join(repairs, "\n  ")}\nDo it now? Write yes:")
     let b = std.bytes.Bytes.new()
-    let _ = std.sys.Stdio.read_in(mut b) catch { _ => { std.sys.Stdio.eprintln("Could not read the answer. Skipped repairs."); return false } }
+    let _ = std.sys.Stdio.read_in(mut b) catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not read the answer. Skipped repairs."); return false } }
     std.text.from_utf8_lossy(b.view_of()).trim() == "yes"
 }
 

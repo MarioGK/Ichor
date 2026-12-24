@@ -28,6 +28,7 @@ pub fn owner_sign_in(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.open("${w.origin}/settings/devices")?
     b.click_and_answer("devices.reset", false, .Any)?
     let _ = w.noe_ends(0, ["status"], "", "", env)?
+    b.allow_status(401)
     b.click_and_answer("devices.reset", true, .Text("Sign in with TerraScale"))?
     let _ = access_status(w, by_token(token), .Get, "/api/list_threads", "", 401)?
     b.open(unused)?
