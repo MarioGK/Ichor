@@ -63,7 +63,7 @@ old.chat.copy-message	proven	Copy a whole message	A button on each message copie
 old.chat.earlier	proven	Load earlier messages	A button at the top loads older messages and keeps the place.
 old.chat.failure-cause	open	Say why a turn failed	A failed answer names the cause, such as sign-in, quota, a program that is missing or no server, and what to do.
 old.chat.find	open	Find in the conversation	Ctrl+F opens a bar with the number of matches, next, previous and highlight. Esc closes it.
-old.chat.latest	open	Go to the latest message	While somebody reads further up, a button counts new messages and jumps to the end.
+old.chat.latest	proven	Go to the latest message	While somebody reads further up, a button counts new messages and jumps to the end.
 old.chat.markdown	proven	Markdown with code colors	Tables, task lists, links and highlighted code. HTML in answers is not run.
 old.chat.message-link	proven	Copy a link to a message	A button copies an address that opens the conversation at this message.
 old.chat.new-tab	proven	Open the conversation in a new tab	Menu entry that opens this conversation in another tab.
@@ -960,11 +960,11 @@ t3.markdown.headings-links	proven	Links inside a message	#heading links scroll t
 t3.markdown.html	proven	Safe HTML in answers	Allowed HTML such as details, summary, br, kbd, sub and sup is drawn; everything else is removed.
 t3.markdown.insight	proven	Insight boxes of Claude	A '★ Insight ───' block shows as a box with its title.
 t3.markdown.line-breaks	proven	Line breaks stay in messages	A single line break of a person or of a question stays a line break.
-t3.markdown.link-external	open	Links to web pages	An outside link shows the icon of its site and opens in a new tab or the built-in browser. Its menu copies it or links it to the thread.
+t3.markdown.link-external	proven	Links to web pages	An outside link shows the icon of its site and opens in a new tab or the built-in browser. Its menu copies it or links it to the thread.
 t3.markdown.link-files	proven	File links open the file	Paths in links, in code and in plain text, with :line or #L4, become chips that open the file at that line in a dialog or in the panel (setting).
 t3.markdown.link-menu	proven	Menu of a file link	Right-click: copy full or relative path, copy the file, open the diff, open in an editor, show in the file manager, open in the browser.
 t3.markdown.link-prs	open	Pull request and issue links are chips	#123 and links to pull requests or issues show state and title and open in the app.
-t3.markdown.link-threads	open	Thread links are chips	A link to a thread shows its title and state and opens it, beside the chat if wanted. Hovering shows a card.
+t3.markdown.link-threads	proven	Thread links are chips	A link to a thread shows its title and state and opens it, beside the chat if wanted. Hovering shows a card.
 t3.markdown.math	proven	Math	$…$, $$…$$, \(…\), \[…\] and math fences are typeset. Setting per device, off by default. Copying gives TeX.
 t3.markdown.mermaid	proven	Mermaid diagrams	A mermaid fence becomes a drawing in the colors of the theme. When it cannot be drawn, the message and source show with Retry.
 t3.markdown.mermaid-large	proven	Open a diagram large	A diagram opens in a dialog with zoom and moving.
@@ -1019,14 +1019,14 @@ t3.mention.threads	open	Mention another thread	@ and part of a title offers thre
 t3.message.copy	proven	Copy a message	A button under each message and answer copies its Markdown. An answer can be copied once it is complete.
 t3.message.copy-prompt-link	proven	Copy a sent message as a prompt link	A button copies a link that opens a new draft with this text.
 t3.message.copy-selection	proven	Copied selection keeps its Markdown	Selecting part of an answer and copying gives Markdown as text and HTML for documents, with formulas as TeX.
-t3.message.edit	open	Edit an earlier message and go on	'Edit from here' rewinds the conversation to before that message and puts text and attachments into the composer.
+t3.message.edit	proven	Edit an earlier message and go on	'Edit from here' rewinds the conversation to before that message and puts text and attachments into the composer.
 t3.message.fold-long	proven	Long messages fold	A long own message shows its start with a fade and 'Show full message'.
 t3.message.fork	proven	Fork from an answer	A button under an answer opens a new thread with the conversation up to there.
 t3.message.markdown-own	proven	Own messages are drawn as Markdown	Markdown, code and links in a sent message are formatted like in an answer.
 t3.message.revert-files	proven	Undo the files with a rewind	'Revert files too' restores the workspace to the checkpoint before the message, only in a worktree that no other thread uses.
 t3.message.sender	proven	Messages of agents and automations are marked	A message from another thread, an automation or T3 itself is folded to one line with its sender, which links to the source.
 t3.message.sent-to-user	proven	Text an agent sends during a turn	send_to_user shows a Markdown message of up to 4,000 characters before the turn ends, exactly as written and always visible.
-t3.message.status	open	Unfinished answers are marked	An answer that was stopped or failed carries a badge with its state.
+t3.message.status	proven	Unfinished answers are marked	An answer that was stopped or failed carries a badge with its state.
 t3.message.time	proven	Time of each message	Under each message and answer stands its time, with the day when it is not today. A tooltip shows date and time in full. Setting: system, 12 or 24 hours.
 t3.message.widget	native	Home screen widget row	A widget that an agent saved shows as a row; only the phone app can place it.
 t3.mobile-code.git-sheet	open	Git by phone	Sheets for status, commit with files, branches, worktrees, pull and pull request.
@@ -1441,7 +1441,7 @@ t3.scripts.setup-on-worktree	proven	Setup command for new worktrees	An action ma
 t3.scripts.shortcut	proven	Own shortcut for an action	Each action can have a key combination, stored as script.<id>.run.
 t3.scripts.stop-on-settle	proven	Stop an action when settling	stopOnSettle ends the terminal of the action and all its child processes when the thread settles.
 t3.scroll.anchor	proven	A sent message moves to the top	After sending, the new message goes to the top of the window, so that the answer is read from its start.
-t3.scroll.follow	open	Follow new text	The thread stays at its end while text arrives, and lets go as soon as the person scrolls up.
+t3.scroll.follow	proven	Follow new text	The thread stays at its end while text arrives, and lets go as soon as the person scrolls up.
 t3.scroll.keys	proven	Scroll and jump by keyboard	Page keys, Home and End scroll the thread also from the composer. Commands for the previous and next prompt can be bound.
 t3.scroll.minimap	proven	Map of the messages	A narrow strip beside the thread has a line per own message with a preview on hover. A click jumps there, and arrows go to the previous and next one.
 t3.scroll.older	proven	Older turns load on demand	Long threads open with the newest turns; older ones load when scrolling up or with 'Load earlier turns', without moving the text.
@@ -1788,7 +1788,7 @@ t3.tool.retry	open	Retry after an error in the thread	An error row has Retry, an
 t3.tool.rows	proven	Tool calls as rows that open	Each call shows an icon, a plain label and its state; opening shows input and output. Failed ones are marked.
 t3.tool.search-results	proven	Search results by file	Hits of a search are grouped by file with line numbers and open the file there.
 t3.tool.sentences	open	Tools of T3 read as sentences	Own tools show as sentences with links, such as 'Read thread "Title"' or 'Created thread'.
-t3.tool.subagents	open	Subagents in the thread	A subagent shows as a row with its state, model and what it does now; a click opens its whole conversation beside the chat, also for subagents inside of a CLI.
+t3.tool.subagents	proven	Subagents in the thread	A subagent shows as a row with its state, model and what it does now; a click opens its whole conversation beside the chat, also for subagents inside of a CLI.
 t3.tool.thinking	open	Thinking of the model	Thoughts show while they are written and fold to 'Thought' afterwards.
 t3.tool.turn-fold	proven	A finished turn folds to its answer	The work of a completed turn folds to 'Worked for 2m 10s' and the last answer stays. A stopped one says 'You stopped after …', and replaced attempts fold too.
 t3.tool.visibility	proven	How much activity to show	Setting per device: Show all (default), Hide successful, Hide all or Zen (only prompt and final answer). Questions, approvals and errors always show.
@@ -1858,7 +1858,7 @@ t3.tools.thread-wait	proven	Tool: wait for a thread	t3_thread_wait up to 45 seco
 t3.tools.wake-later	proven	Wake a thread for later work	A one-time or repeated task bound to the own thread brings the agent back at a time.
 t3.tools.workflow-tool	proven	Tool: control workflow runs	t3_workflow for outside agents: list, read, questions, hooks, start, signal, resume, cancel, withdraw and store; t3_workflow_stop ends a Claude workflow in a thread.
 t3.tools.worktree	proven	Tool: move this thread to a worktree	t3_worktree_handoff makes a branch and worktree from a base, runs the setup and goes on there in the next turn; t3_worktree_status and t3_worktree_list show where threads work.
-t3.turn.dividers	open	Marks for events in the thread	Fork, new session, context handover, moved thread and created thread show as dividers with links to the other thread.
+t3.turn.dividers	proven	Marks for events in the thread	Fork, new session, context handover, moved thread and created thread show as dividers with links to the other thread.
 t3.turn.files	proven	Files changed in a turn	The files of a turn are listed and open as a diff.
 t3.turn.half-markdown	proven	Unfinished Markdown looks right	While text arrives, open code blocks, links and tables are drawn as what they will be, and a selection is not lost.
 t3.turn.streaming-mode	proven	Choose when text appears	Setting Response streaming: finished paragraphs as they come, or the whole answer at the end of the turn.
