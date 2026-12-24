@@ -61,7 +61,11 @@ pub fn passage_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.s
     let away = ""
     let change: Option<ShelfChange> = .None
     world.with_mutex { mut w =>
-        found = w.spot_of(shelf, q.asked("path"))
+        if shelf.kind == "recovery" {
+            if q.at(0) == "raw" && q.can(EVERYTHING) && q.asked("download") == "1" && q.asked("pack").is_empty() {
+                if w.archive_file(shelf.id) is .Some(f) && f.path == q.at(3) { found = .Some(f.clone()) }
+            }
+        } else { found = w.spot_of(shelf, q.asked("path")) }
         if found is .Some(s) {
             online = w.reachable(s.host)
             if !online { away = w.wake_for_look(s.host) }

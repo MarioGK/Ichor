@@ -672,6 +672,9 @@ pub fn World.places_with(w: World, text: str) -> Vec<str> needs { Drive } fails 
 
 priv fn World.start_agent(w: World, role: str, token: str) -> Program needs { Drive } fails { Fault } {
     let env = w.env(role)?
+    if !w.age_folder.is_empty() {
+        for i in 0..env.len() { if env[i].starts_with("PATH=") { env[i] = "PATH=${w.age_folder}:${env[i][5..]}" } }
+    }
     w.write("$role/token", token)?
     make_folder("${w.folder}/$role/data")?
     for line in [

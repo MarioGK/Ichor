@@ -10,6 +10,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     if what is .Agent(.Diagnostics { pid, started, signal }) { return std.json.encode(diagnose(setup, pid, started, signal)) }
     if what is .Agent(.Otlp { signal, endpoint, probe }) { return export_otlp(signal, endpoint, probe)? }
     if what is .Agent(.CleanStorage { captures, logs, manual }) { return clean_storage(setup, captures, logs, manual)? }
+    if what is .Agent(.ArchiveFiles { id, recipient }) { return archive_files(setup, id, recipient)? }
     if what is .Park { return park(setup, place)? }
     if what is .Agent(.Workflow { token, data }) { return workflow_call(token, data)? }
     if what is .Leave { what: leaving } { return std.json.encode(leave(setup, place, leaving)?) }

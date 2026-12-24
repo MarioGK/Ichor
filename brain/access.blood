@@ -353,6 +353,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("GET /b/**", "files.read")
         rule("GET /image/*", "threads.read")
         rule("GET /page/*", "threads.read")
+        rule("GET /raw/recovery/**", EVERYTHING)
         rule("GET /raw/**", "files.read")
         rule("GET /fleet/*/login/**", "servers.manage")
         rule("GET /fleet", "diagnostics.read")

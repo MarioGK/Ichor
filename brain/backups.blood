@@ -13,6 +13,7 @@ pub struct Backup {
 priv struct BackupPart { collection: str, rows: Vec<str> }
 
 pub struct Backups {
+    pub recipient: str = "",
     pub request: str = "",
     pub page: u64 = 0, pub receiving: bool = false, pub session: str = "",
     pub copies: Vec<Backup> = [], pub status: str = "", pub job: str = "", pub id: str = "",
@@ -44,7 +45,7 @@ pub fn backup_list(config: Config) -> Backups needs { std.sys.Fs } {
     b
 }
 
-pub fn World.backup_page(w: World) -> Page {
+pub fn World.backup_page(w: World) -> Page needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")
     kit.end(mut h)
@@ -53,6 +54,7 @@ pub fn World.backup_page(w: World) -> Page {
     kit.card(mut h, "Database backups", "Includes all workspaces and their vaults. Keep the age key separately. Repositories and attachments on agents need their own copies.")
     h.safe(w.draw_backups())
     kit.end(mut h)
+    w.archive_choices(mut h)
     kit.card(mut h, "Command line", "For automation, issue a one-hour token for backup, restore, rehearsal and installation checks only. Revoke it under Devices.")
     kit.elem(mut h, "p", [("class", "hint ops-wrap")], "Set NOE_ORIGIN and NOE_TOKEN_FILE for noe-brain. Run backup list, backup create, backup verify ID, drill ID, restore ID or doctor --strict --json.")
     kit.div(mut h, "form")
@@ -90,6 +92,7 @@ pub fn World.draw_backups(w: World) -> http.SafeHtml {
 }
 
 pub fn World.backup_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(0) == "settings" && q.at(2) == "files" { return w.archive_action(q.at(3)) }
     if q.at(0) == "settings" && q.at(2) == "upload" {
         if w.backups.job != "receive" || w.backups.receiving || w.backups.session != q.session || w.backups.id != q.at(3) { return .Missing }
         w.backups.job = if q.at(4) == "finish" && w.backups.page > 0 { "import" } else { "cancel" }
@@ -363,6 +366,8 @@ priv fn backup_import(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
 }
 
 pub fn backup_stream(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, db: store.Config, stop: std.sync.Atomic<bool>) needs { Change, std.sys.Fs, std.sys.Process, http.Client } {
+    let recipient = archive_recipient(config.age_key)
+    world.with_mutex { mut w => w.backups.recipient = recipient.clone() }
     while !stop.load(.Relaxed) {
         std.sys.Clock.sleep(std.time.millis(150))
         let job = ""
