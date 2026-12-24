@@ -44,15 +44,17 @@
       panel = now
     })
 
-    // --- Other threads ---
+    // --- Other chats ---
 
-    const WORDS = { 'Needs you': 'Needs you', Failed: 'Failed', 'New answer': 'Finished' }
+    // The words of the menu, see `front.blood`: the chats of workspaces and those of rooms.
+    const WORDS = { 'Asks you something': 'Needs you', 'Needs you': 'Needs you', Failed: 'Failed', 'New answer': 'Finished' }
     let known = null
     function others() {
       const now = new Map()
       for (const a of document.querySelectorAll('#side a[href^="/t/"]')) {
-        const state = a.querySelector('.dot')?.getAttribute('aria-label')
-        if (state) now.set(a.getAttribute('href'), { state, title: a.querySelector('.name')?.textContent ?? '' })
+        const dot = a.querySelector('.dot')?.getAttribute('aria-label') ?? ''
+        const state = !WORDS[dot] && a.classList.contains('unread') ? 'New answer' : dot
+        now.set(a.getAttribute('href'), { state, title: a.querySelector('.name')?.textContent ?? '' })
       }
       for (const [url, t] of now) {
         // A thread that comes into the menu with news is news too, but not what is there when the page opens.

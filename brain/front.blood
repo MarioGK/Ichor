@@ -8,7 +8,7 @@ pub struct Place {
     pub name: str,
     /// The chat with the God, or empty when nobody has called one yet.
     pub chat: str = "",
-    /// Amber when somebody has to answer, and blue while work is running.
+    /// Amber when somebody has to answer, blue while work is running, and red when the last answer of its God failed.
     pub tone: kit.Tone = kit.Tone.Idle,
     pub unread: bool = false,
     /// When its chat was used last.
@@ -39,6 +39,7 @@ pub fn World.menu_places(w: World, session: str) -> Vec<Place> needs { std.sys.C
         if w.threads.find(p.chat) is .Some(t) {
             p.unread = t.unread
             p.at = std.num.max(p.at, t.updated)
+            if t.state == .Failed && p.tone == .Idle { p.tone = .Bad }
         }
         p.line = w.place_line(id, p.chat)
         out.push(move p)
@@ -152,7 +153,7 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
 }
 
 priv fn World.side_place_row(w: World, mut h: http.HtmlBuf, p: Place, here: bool) needs { std.sys.Clock } {
-    let word = if p.tone == .Ask { "Needs you" } else if p.tone == .Busy { "Work is running" } else { "" }
+    let word = if p.tone == .Ask { "Needs you" } else if p.tone == .Busy { "Work is running" } else if p.tone == .Bad { "Failed" } else { "" }
     let attrs: Vec<(str, str)> = [
         ("class", if p.unread { "row place unread" } else { "row place" }), ("href", p.address()), ("data-c", "side.workspace"),
         ("data-workspace-key", workspace_key(p.workspace)), kit.context("/menu/w/${workspace_key(p.workspace)}"),
