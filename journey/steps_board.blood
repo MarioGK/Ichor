@@ -27,10 +27,11 @@ priv fn board_live(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     let model = "antigravity/${w.model(.Antigravity)?}"
     b.open("${w.origin}/fleet")?
     b.wait_for("both servers offer Antigravity", "[...document.querySelectorAll('#fleet .offer')].filter(e=>e.innerText.includes('Antigravity') && e.querySelector('.dot.good')).length===2")?
+    quest_model_only(mut b, w, model)?
     b.step("Create a workspace God with $model")?
     b.open("${w.origin}/b?new=1")?
     b.fill("bot-new.name", "Orchard")?
-    b.fill("bot-new.purpose", "Manage this test workspace. Keep answers short.")?
+    b.fill("bot-new.purpose", "Use $model for every Party role. Use only scratch worktrees. Keep answers short.")?
     if b.value("bot-new.model")? != model { b.choose("bot-new.model", model)? }
     if b.value("bot-new.model")? != model { fail Fault.Wrong("The approved model was not selected.") }
     b.click_for("bot-new.save", .Page("/t/th_"))?
