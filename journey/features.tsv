@@ -526,10 +526,10 @@ t3.accounts.sign-in-notice	open	Thread says that a login is missing	A banner abo
 t3.accounts.sign-in-paste-code	open	Paste the code or final address	Remote sign-in: paste the code (Claude, Antigravity) or the full localhost address (Codex) into a field; the server finishes the sign-in. Wrong input gives a message.
 t3.accounts.sign-in-terminal	proven	Sign in through a terminal in the page	Providers with a terminal sign-in run it in a small terminal in the page; keys go to the program.
 t3.accounts.sign-out	open	Sign out of a provider	Sign out asks first, says that threads with this login stop, removes the login and keeps history. Antigravity also accepts /logout in chat. Change account does the same and starts a new sign-in.
-t3.annotate.pick-element	open	Pick an element of the page	Click an element: selector, tag, HTML, styles, React component with file and line, address and picture go into the message as a chip. Desktop tabs only.
-t3.annotate.regions	open	Mark areas and draw on the page	Several elements, rectangles and pen strokes with a comment and a cropped picture; 'Attach' or 'Send'.
-t3.annotate.styles	open	Try style changes on the page	Change CSS values of a picked element in place; old and new values go to the agent.
-t3.annotate.voice	open	Speak the annotation	The comment of an annotation can be dictated.
+t3.annotate.pick-element	proven	Pick an element of the page	Click an element: selector, tag, HTML, styles, React component with file and line, address and picture go into the message as a chip. Desktop tabs only.
+t3.annotate.regions	proven	Mark areas and draw on the page	Several elements, rectangles and pen strokes with a comment and a cropped picture; 'Attach' or 'Send'.
+t3.annotate.styles	proven	Try style changes on the page	Change CSS values of a picked element in place; old and new values go to the agent.
+t3.annotate.voice	proven	Speak the annotation	The comment of an annotation can be dictated.
 t3.appearance.broadcast-mode	proven	Hide private data on screen	Broadcast mode masks email addresses, IP addresses, API keys, tokens, passwords and amounts of money on screen for streaming; copied and sent text stays unchanged.
 t3.appearance.chat-width	proven	Width of the conversation	Comfortable (default), Wide or Full for messages and composer on large screens.
 t3.appearance.color-mode	proven	Light, dark or system mode	System, Light or Dark for the whole app, kept per device; the shortcut mod+alt+shift+a and the palette command Change appearance cycle through them.
@@ -1083,10 +1083,10 @@ t3.media.actions	proven	Save or copy a picture or video	Right-click: save, copy 
 t3.media.add-to-chat	proven	Attach a shown picture to the draft	'Add to chat' attaches a shown picture to the draft.
 t3.media.copy-file	native	Copy a file itself to paste elsewhere	'Copy file' puts the file on the clipboard for the file manager or another app; a remote file is fetched first.
 t3.media.draw	proven	Draw on an image	A picture opens for drawing: freehand (D), arrow (A), text (T), erase (E), colors and Undo. Done adds the marked picture to the message.
-t3.media.images	open	Images in answers	Images from the web, from data and from paths on the machine show inside the answer in their real proportions, with a loading frame and a text when the file is gone.
+t3.media.images	proven	Images in answers	Images from the web, from data and from paths on the machine show inside the answer in their real proportions, with a loading frame and a text when the file is gone.
 t3.media.large	proven	Open a picture large	A click opens the picture over the page. Arrow keys go through all media of the message, and Escape closes.
-t3.media.video	open	Videos and sound in answers	![](clip.mp4) plays inside the answer with controls and first frame; sound files get a player.
-t3.media.viewed-images	open	Pictures that the agent looked at	Images opened or made by tools show as a row of small pictures below the tool group, also when it is folded.
+t3.media.video	proven	Videos and sound in answers	![](clip.mp4) plays inside the answer with controls and first frame; sound files get a player.
+t3.media.viewed-images	proven	Pictures that the agent looked at	Images opened or made by tools show as a row of small pictures below the tool group, also when it is folded.
 t3.media.zoom	proven	Zoom and move a picture	Click, plus and minus, 0, pinch and Ctrl+scroll zoom; dragging moves.
 t3.mention.drag-files	proven	Drag a file from the file tree	A file or folder dragged from the files panel becomes a mention at the drop point.
 t3.mention.drag-threads	proven	Drag a thread onto the composer	A thread dragged from the side list becomes a thread chip. A thread of an unlinked installation is attached as a transcript file.
@@ -1981,13 +1981,13 @@ t3.usage.reset-credits	open	Use a banked reset	Codex and Claude accounts with sa
 t3.usage.resume-at-reset	open	Go on when the limit is over	A banner says which window is used up and when it resets: Resume at reset, Resume now, Snooze until reset, cancel. Settings do it by themselves for all threads.
 t3.usage.retention	proven	How long usage is kept	92 days, another number or unlimited.
 t3.usage.turn-cost	proven	Tokens and cost of a turn	T3 keeps tokens per turn and shows them in the details of a run.
-t3.visual.large	open	Open a page large	A dialog shows the page over everything with zoom in, zoom out and reset.
-t3.visual.local-images	open	Local pictures in a shown page	Absolute paths of images are put into the page when it is published, so that it stays whole when the files go.
-t3.visual.path	open	Show a page from a file	html_render takes the path of an HTML file instead of its text.
-t3.visual.preview	open	Agent checks a page before showing it	html_preview returns a picture, the height, console messages and missing images for a width from 240 to 1600 px, light or dark.
-t3.visual.render	open	Agent shows an HTML page	html_render puts a page of up to 512,000 characters with title and height into the thread, in a sandbox, above the last answer. It may load public web addresses.
-t3.visual.size	open	Frame fits its content	The height follows the page up to 20,000 px. Setting for the width: chat, wide or full.
-t3.visual.theme	open	Pages take the theme	The page gets the colors of the app and follows light and dark.
+t3.visual.large	proven	Open a page large	A dialog shows the page over everything with zoom in, zoom out and reset.
+t3.visual.local-images	proven	Local pictures in a shown page	Absolute paths of images are put into the page when it is published, so that it stays whole when the files go.
+t3.visual.path	proven	Show a page from a file	html_render takes the path of an HTML file instead of its text.
+t3.visual.preview	proven	Agent checks a page before showing it	html_preview returns a picture, the height, console messages and missing images for a width from 240 to 1600 px, light or dark.
+t3.visual.render	proven	Agent shows an HTML page	html_render puts a page of up to 512,000 characters with title and height into the thread, in a sandbox, above the last answer. It may load public web addresses.
+t3.visual.size	proven	Frame fits its content	The height follows the page up to 20,000 px. Setting for the width: chat, wide or full.
+t3.visual.theme	proven	Pages take the theme	The page gets the colors of the app and follows light and dark.
 t3.voice-settings.cleanup	open	Clean up what was dictated	Off by default: a text model repairs punctuation, numbers and corrected words, with own instructions, own model and a cue such as 'scratch that'. Remove filler words and silence filtering are on by default.
 t3.voice-settings.destination	dropped	Where speech becomes text	Transcribe with: off, this computer, a connected machine, or OpenAI, Grok, OpenRouter or ElevenLabs with a key or sign-in. Asked once, never changes to another by itself.
 t3.voice-settings.dictionary	open	Own words for speech	Up to 100 terms of up to 50 characters with up to 8 aliases each, per device and per project; terms of the project win.
@@ -2126,14 +2126,14 @@ ichor.look.tavern	open	Tavern	The owner reads the messages of the leaders beside
 ichor.look.calm	open	Calm and readable	With reduced motion nothing of the guild moves, and the way, the portraits and the god have words for screen readers.
 ichor.look.quiet	open	Quiet chat with the god	The chat shows the owner's messages, the answers of the god, quest cards and questions, and while it works one line in plain words that goes away. Steps, messages of the system, ids and costs are in Details. The chat has the name of its god.
 ichor.send.paste	proven	Paste a screenshot	Ctrl+V pastes a real clipboard picture into the current chat with focus outside the text field.
-ichor.send.batch	open	Paste mixed files	One paste adds several files, sound and film with previews and removal before sending.
-ichor.send.pending	open	Send during upload	Send once while files are uploading and the stored message includes all of them exactly once.
+ichor.send.batch	proven	Paste mixed files	One paste adds several files, sound and film with previews and removal before sending.
+ichor.send.pending	proven	Send during upload	Send once while files are uploading and the stored message includes all of them exactly once.
 ichor.send.phone	proven	Camera and gallery	One tap on attach opens the picker of the system, which offers the camera on a phone. Holding it opens the menu with photo, video, gallery, folder, secret and capture.
 ichor.send.record	proven	Voice message	One tap records at once, up to 10 minutes. Then Send makes a voice message with its sound and its words, As text writes the words into the field, and a cross throws the recording away. After Stop it can be played before the choice.
-ichor.send.image	open	See the picture	The God identifies the content of a picture without a tool.
-ichor.send.sound	open	Understand a recording	The God knows the spoken words from the speech server and the message keeps the original sound.
-ichor.send.video	open	Understand video	The God describes the change in a video and the words spoken in it.
-ichor.send.quest	open	Quest attachments	The Leader and Party receive the original files sent to the God.
+ichor.send.image	proven	See the picture	The God identifies the content of a picture without a tool.
+ichor.send.sound	proven	Understand a recording	The God knows the spoken words from the speech server and the message keeps the original sound.
+ichor.send.video	proven	Understand video	The God describes the change in a video and the words spoken in it.
+ichor.send.quest	proven	Quest attachments	The Leader and Party receive the original files sent to the God.
 ichor.grow.recall	proven	A leader remembers	A new quest without the old answer uses a relevant dated delivery lesson in its plan and independently checked result. Measure the memory and the provider’s input.
 ichor.grow.replay	proven	Experience can be checked	Read stored delivery events after restart and recompute the exact level and progress shown on the team page. Check a level event.
 ichor.grow.correct	proven	The owner corrects memory	The owner replaces a wrong note, removes it, and the old values stay out of recall and the leader page after restart.
