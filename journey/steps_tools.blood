@@ -197,6 +197,8 @@ priv fn tool_pages(mut b: Browser, w: World, model: str) needs { Drive } fails {
     tool_heard(mut b, "WIDTH=390,DARK=false")?
     tool_heard(mut b, "WIDTH=800,DARK=true")?
     b.wait_for("both preview images and the missing image report", "[390,800].every(width=>[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('Preview image at '+width+'px') && /missing.{1,10}missing-local.png/.test(e.textContent)))")?
+    // People read the answer as text and not as the JSON in which it travels.
+    b.wait_for("no answer is shown as JSON parts", "($OPEN_STEPS, ![...document.querySelectorAll('#turns details.step pre')].some(e => e.textContent.trimStart().startsWith('[{\"type\"')))")?
     b.wait_for("the preview reports the height and no page was published", "!document.querySelector('#turns iframe') && [...document.querySelectorAll('#turns details')].some(e=>/height[\"']?\\s*:\\s*9[2-9][0-9]/.test(e.textContent))")?
     b.proves("t3.tools.html-preview")
 
@@ -244,7 +246,9 @@ priv fn tool_conversations(mut b: Browser, w: World, model: str) needs { Drive }
     tool_response(mut b, "LARCH72")?
     b.turn_over()?
     let id = target.split("/t/")[1].split("?")[0].clone()
-    let controller = queue_start(mut b, w, model, "Use Ichor tools. Search threads with text PIPPIN37, then read_thread on $id with newest_first true and activity true. Read the send_to_user call again with item set to its entry id. Use rename_thread on $id to name it Copper orchard. Use search_threads for Copper orchard. Reply only FOUND47.")?
+    // Its own title must not have the word that it looks for, or it finds itself.
+    let _ = b.start_thread(w, "-", "Use Ichor tools. Search threads with text PIPPIN37, then read_thread on $id with newest_first true and activity true. Read the send_to_user call again with item set to its entry id. Use rename_thread on $id to name it Copper orchard. Use search_threads for Copper orchard. Reply only FOUND47.", model, ["--title", "Desk of the finder"])?
+    let controller = b.where()?
     tool_response(mut b, "FOUND47")?
     tool_heard(mut b, "thread $id")?
     tool_heard(mut b, "the title fits")?
