@@ -490,8 +490,10 @@ priv fn World.arrived(mut w: World, m: Move, a: wire.Arrived) needs { Change } {
     } else { w.change_server(m.id, m.to, branch) }
     // The setup command makes what Git ignores, such as installed packages.
     if !nothing && w.has_setup(t.project) { w.set_pref(.Thread(m.id.clone()), "move.setup", "1") }
+    // What is dropped stays in the trash of the server for a day. When it deletes everything of the thread, the files go with it.
+    let wiped = wipe && !nothing && !same
     for f in m.moved {
-        if w.reachable(m.from) { w.look(m.from, .Beside { thread: match w.files.find(f) { .Some(x) => x.thread.clone(), .None => m.id.clone() } }, .Files { work: .Drop { path: f.clone() } }, "gone:$f") }
+        if w.reachable(m.from) && !wiped { w.look(m.from, .Beside { thread: match w.files.find(f) { .Some(x) => x.thread.clone(), .None => m.id.clone() } }, .Files { work: .Drop { path: f.clone() } }, "gone:$f") }
         let _ = w.files.edit(f, { mut x => x.host = m.to.clone() })
     }
     let lines: Vec<str> = [if same { "The folder of this thread is back on $new, as in the safe copy from ${ago_text(now(), m.safe)}. What changed after that is lost." } else { "This thread moved from $old to $new${if m.safe > 0 { ". $old does not answer, so the files are those of the safe copy from ${ago_text(now(), m.safe)}" } else if nothing { "" } else { ", with everything that was not committed or pushed" }}." }]
