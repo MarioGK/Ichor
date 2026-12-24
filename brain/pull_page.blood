@@ -231,7 +231,7 @@ priv fn World.pull_menu(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen)
 pub fn checkout_command(x: Pull) -> str { "git fetch origin ${if x.ref.is_empty() { quoted_word("${x.git_ref()}:pull-${x.number}") } else { "${x.ref}:pull-${x.number}" }} && git switch pull-${x.number}" }
 
 /// The dialogs that do not change while the page is open.
-priv fn World.pull_dialogs(w: World, mut h: http.HtmlBuf, l: PullLook) needs { std.sys.Clock } {
+priv fn World.pull_dialogs(w: World, mut h: http.HtmlBuf, l: PullLook) {
     kit.dialog(mut h, "pull-ask", "Ask an agent")
     kit.form_open(mut h, "pull-ask", "/pulls/work/${l.word()}/ask")
     kit.input(mut h, "pull-ask", kit.Field { name: "text", label: "Question", value: "", kind: "area", hint: "It becomes the draft of a thread. Nothing is sent before you send it there.", required: true })
@@ -715,6 +715,7 @@ priv fn story_line(mut h: http.HtmlBuf, sign: str, who: str, what: str, at: u64,
 // --- Artifacts ---
 
 priv fn pull_papers(mut h: http.HtmlBuf, l: PullLook, s: PullSeen) {
+    if !s.artifact_error.is_empty() { kit.say(mut h, "pl-trouble", s.artifact_error); return }
     let .Some(list) = s.artifacts else {
         kit.say(mut h, "muted", "Asking for the artifacts of the newest commit…")
         return

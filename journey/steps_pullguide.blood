@@ -72,7 +72,6 @@ priv fn pull_guide_steps(mut b: Browser, w: World, fj: ForgeServer) needs { Driv
     fj.push()?
     open_guide(mut b, w, fj)?
     b.click_for("pull.refresh", .Text("This guide is about an older commit"))?
-    let old = b.read("document.querySelector('.pr-moved').textContent")?
     b.click_for("pull.guide-rewrite", .Text("A model reads the pull request."))?
     b.patience_ms = GUIDE_WAIT_MS
     let again = try b.wait_for("the new guide", "!document.body.textContent.includes('This guide is about an older commit') && !document.body.textContent.includes('A model reads the pull request.')")

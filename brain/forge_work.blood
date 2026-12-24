@@ -82,6 +82,7 @@ pub struct PullSeen {
     pub matches: Vec<ForgeMatch> = [],
     pub matches_for: str = "",
     pub artifacts: Option<Vec<PullArtifact>> = Option.None,
+    pub artifact_error: str = "",
     /// Files that the forge knows as looked at, and whether they changed since.
     pub viewed: Vec<(str, bool)> = [],
     pub heard: u64 = 0,
@@ -642,6 +643,7 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
                     s.open = p.token.is_empty()
                     s.viewer = p.viewer.clone()
                 }
+                if s.pull.head_sha != pull.head_sha { s.artifacts = .None; s.artifact_error = "" }
                 s.pull = pull.clone()
                 s.time = story.clone()
                 s.checks = checks.clone()
@@ -700,7 +702,7 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
             w.keep_media(ws, url, m.clone())
             w.touch_pull(ws, at)
         }
-        .Artifacts { at } => if got is .Papers(l) { w.edit_seen(ws, at) { mut s => s.artifacts = .Some(l.clone()) } }
+        .Artifacts { at } => if got is .Papers(l) { w.edit_seen(ws, at) { mut s => s.artifacts = .Some(l.clone()); s.artifact_error = "" } }
         .Act { at, act } => {
             if got is .Thread(t) {
                 w.edit_seen(ws, at) { mut s => for x in mut s.time.threads { if x.id == t.id { x.notes = t.notes.clone(); x.count = t.count; x.more = t.more.clone() } } }
@@ -814,7 +816,7 @@ priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Cha
             w.keep_media(ws, url, PullMedia { error: why.clone() })
             w.touch_pull(ws, at)
         }
-        .Artifacts { at } => w.edit_seen(ws, at) { mut s => if s.artifacts.is_none() { s.artifacts = .Some([]) } }
+        .Artifacts { at } => w.edit_seen(ws, at) { mut s => s.artifact_error = why.clone() }
         _ => w.forge_say(j.user, j.form, false, why)
     }
 }

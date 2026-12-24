@@ -245,7 +245,6 @@ priv fn pull_filter(mut b: Browser, control: str, value: str, choose: bool) need
 
 priv fn pull_list_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
     let f = "${fj.port}"
-    let g = "${gt.port}"
     b.step("Pull requests of all projects and forges on one page")?
     b.open("${w.origin}/pulls")?
     b.wait_for("nine open ones of two forges", "document.querySelectorAll('.pl-row').length === 9")?

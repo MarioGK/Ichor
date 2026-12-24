@@ -290,7 +290,7 @@ priv fn World.read_guide(w: World, by: Caller, a: ReadGuide) -> Result<str, str>
 
 // --- Reading one ---
 
-pub fn World.pull_guide(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen) needs { std.sys.Clock } {
+pub fn World.pull_guide(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen) {
     let may = w.project_of_pull(l.workspace, l.at).is_some()
     let write = "/pulls/work/${l.word()}/guide"
     let .Some(g) = w.guide_of(l.workspace, l.at) else {

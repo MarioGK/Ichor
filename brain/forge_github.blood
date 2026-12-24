@@ -417,11 +417,23 @@ pub fn github_text(p: ForgePlace, repo: str, path: str, sha: str) -> Result<str,
 
 /// Files that hold Markdown or a page, which somebody put beside the newest commit.
 pub fn github_artifacts(p: ForgePlace, x: Pull) -> Result<Vec<PullArtifact>, ForgeFault> needs { Outside } {
-    let v = forge_get(p, "${hub_pull(x)}/artifacts?per_page=5&commit_oid=${x.head_sha}")?
-    let out = jeach(v, { a =>
-        PullArtifact { id: "${jnumber(a, "number")}", name: jtext(a, "name"), author: jtext(jpart(a, "updated_by_actor"), "login"), sha: jtext(a, "commit_oid"), text: jtext(a, "body"), html: jtext(a, "type") == "embedded_html" }
-    })
-    out.retain({ a => a.text.len() <= HUB_ARTIFACT })
+    let out: Vec<PullArtifact> = []
+    let bytes: u64 = 0
+    for page in 1..=20 {
+        let v = forge_get(p, "${hub_pull(x)}/artifacts?per_page=5&page=$page&commit_oid=${x.head_sha}")?
+        for i in 0..v.len() {
+            let .Some(a) = v.at_view(i) else { continue }
+            let kind = jtext(a, "type")
+            let sha = jtext(a, "commit_oid")
+            if kind != "generic" && kind != "embedded_html" || !sha.is_empty() && sha != x.head_sha { continue }
+            let text = jtext(a, "body")
+            if text.len() > HUB_ARTIFACT { continue }
+            bytes += text.len()
+            if bytes > HUB_ARTIFACT * 5 { return .Ok(out) }
+            out.push(PullArtifact { id: "${jnumber(a, "number")}", name: jtext(a, "name"), author: jtext(jpart(a, "updated_by_actor"), "login"), sha, text, html: kind == "embedded_html" })
+        }
+        if v.len() < 5 { break }
+    }
     .Ok(out)
 }
 

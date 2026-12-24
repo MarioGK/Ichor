@@ -237,7 +237,6 @@ priv fn pull_work_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     b.look("pull-ask")?
     b.fill("pull-ask.text", "Is the lawn large enough?")?
     b.click_for("pull-ask.save", .Page("/t/th_"))?
-    let thread = b.where()?
     b.wait_for("question and pull request are in the draft", "(v => v.includes('Is the lawn large enough?') && v.includes('#2 of bob/garden') && v.includes('pull/2/head'))(document.querySelector('#composer [name=text]').value)")?
     b.wait_for("nothing was sent", "!document.querySelector('.message, [id^=\"i-\"]')")?
 

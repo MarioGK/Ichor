@@ -3,7 +3,7 @@
 /// are reported as missing. The sign-in of the person who runs this is never used.
 namespace journey
 
-pub fn pullhub_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } {
+pub fn pullhub_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Projects on public forges")?
     b.enter(w)?
     for (name, url) in [("GitHub CLI", "https://github.com/cli/cli"), ("GitLab CLI", "git@gitlab.com:gitlab-org/cli.git")] {
@@ -28,9 +28,30 @@ pub fn pullhub_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Task
     b.end_feature(move signed)
     if !fine { return }
 
+    b.feature("Artifacts on a test pull request")
+    let papers = try hub_artifact_steps(mut b, w)
+    b.end_feature(move papers)
+
     b.feature("Writing at GitHub")
     let write = try hub_write_steps(mut b, w)
     b.end_feature(move write)
+}
+
+priv fn hub_artifact_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Read the HTML and Markdown attached to the newest commit, then their sources")?
+    let (repo, _) = hub_test()?
+    let number = std.num.parse_u64(std.sys.Env.var("NOE_TEST_GITHUB_ARTIFACT_PULL") ?? "") ?? 0
+    if number == 0 { fail Fault.Missing("NOE_TEST_GITHUB_ARTIFACT_PULL must name a test pull request with HTML and Markdown artifacts.") }
+    b.open("${w.origin}/pulls/github.com/$repo/$number")?
+    b.see("Open", "#pull-head")?
+    b.click_for("pull.tab.artifacts", .Page("tab=papers"))?
+    b.wait_for("both documents rendered", "document.querySelector('.pr-paper .drawn iframe')?.checkVisibility() && document.querySelector('.pr-paper .drawn .md')?.checkVisibility()")?
+    b.click_for("pull.paper", .Any)?
+    b.wait_for("folded", "!document.querySelector('.pr-paper').open")?
+    b.click_for("pull.paper", .Any)?
+    b.click_for("pull.paper-source", .Any)?
+    b.wait_for("source instead of the document", "document.querySelector('.pr-paper .raw').checkVisibility() && document.querySelector('.pr-paper .raw').textContent.length > 0 && !document.querySelector('.pr-paper .drawn').checkVisibility()")?
+    b.proves("t3.pr-detail.artifacts")
 }
 
 /// Only a separately registered test app may be used. The journey never attempts to approve itself.

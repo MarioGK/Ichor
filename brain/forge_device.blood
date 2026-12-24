@@ -150,7 +150,7 @@ pub fn World.hub_device_answer(mut w: World, old: HubDevice, answer: Result<Forg
     }
 }
 
-pub fn World.draw_hub_device(w: World, topic: str, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+pub fn World.draw_hub_device(w: World, topic: str, workspace: str) -> http.SafeHtml {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "github-device")])
     if w.forging.devices.get_view(topic) is .Some(d) {
