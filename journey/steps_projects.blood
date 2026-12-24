@@ -113,6 +113,10 @@ priv fn project_work(mut b: Browser, w: World, model: str) needs { Drive } fails
 
     b.step("Run a command in the project terminal")?
     open_panel(mut b, "terminal")?
+    // The setup command leaves its completed tab open beside the interactive shell.
+    b.see("Setup", "terminal.tab")?
+    b.wait_for("setup to finish", "document.querySelector('.terms .console')?.innerText.includes('Done')")?
+    b.click_for("terminal.close-tab", .Sends("/close"))?
     b.see("Open terminal", "#panel")?
     b.look("terminal")?
     open_terminal(mut b)?
