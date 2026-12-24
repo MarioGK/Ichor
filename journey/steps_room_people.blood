@@ -9,7 +9,7 @@ priv fn room_create(mut b: Browser, w: World, name: str, god: str = "") -> str n
     b.read("location.pathname.split('/').pop()")?
 }
 
-priv fn room_invited(mut b: Browser, mut guest: Browser, room: str, name: str) needs { Drive } fails { Fault } {
+priv fn room_invited(mut b: Browser, mut guest: Browser, room: str, name: str, again: str = "") needs { Drive, http.HostLookup } fails { Fault } {
     b.click_for("room.open", .Text("Invite someone"))?
     b.click_for("room.invite", .Text("Send this private link"))?
     let link = b.read("document.getElementById('room-link').textContent")?
@@ -17,13 +17,25 @@ priv fn room_invited(mut b: Browser, mut guest: Browser, room: str, name: str) n
     b.click_for("room-set.close", .Gone("Invite someone"))?
     guest.open(link)?
     guest.fill("pair.name", name)?
-    guest.click_for("pair.next", .Page("/t/$room"))?
+    if again.is_empty() { guest.click_for("pair.next", .Page("/t/$room"))? }
+    else {
+        // Both join forms are already open when the first one is submitted.
+        let second = Browser.start(again, "${b.shots}/room-second")?
+        defer Browser.stop(move second)
+        second.open(link)?
+        second.fill("pair.name", "Kai")?
+        guest.click_for("pair.next", .Page("/t/$room"))?
+        second.allow_status(401)
+        second.click_for("pair.next", .Sends("/pair/use"))?
+        second.see("This link was used already", "#pair-wrong")?
+        room_denied(mut second, "/t/$room", false, 401)?
+        b.gone("Kai", "#room-here")?
+        b.include_device(mut second)?
+    }
     guest.see(name, "room.profile")?
     guest.see("Journey", "#room-here")?
     b.see(name, "#room-here")?
     if guest.read("String(!!document.querySelector('#side,#picker,[data-c=\"room.open\"]'))")? != "false" { fail Fault.Wrong("A guest received workspace navigation") }
-    let used = b.read("fetch('/pair/look',{method:'POST',body:JSON.stringify({code:${std.json.encode(link)}.split('#c=')[1]})}).then(r=>r.json()).then(x=>x.error)")?
-    if !used.contains("used already") { fail Fault.Wrong("A room invitation should only work once") }
 }
 
 priv fn room_denied(mut guest: Browser, path: str, post: bool = false, want: u64 = 404) needs { Drive } fails { Fault } {
@@ -39,11 +51,22 @@ priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } f
     let guest = Browser.start("${w.folder}/room-member", "${b.shots}/room-member")?
     defer Browser.stop(move guest)
     let private_room = room_create(mut b, w, "Private workshop")?
+    b.attach("composer.attach", [std.sys.Fs.resolve("web/app-192.png") catch { _ => fail Fault.Wrong("Missing private attachment") }])?
+    b.fill("composer.text", "Workshop drawing")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("the owner can open the private picture", "document.querySelector('#turns .sent-files img')?.naturalWidth===192")?
+    let private_file = b.read("document.querySelector('#turns .sent-files img').getAttribute('src')")?
     let room = room_create(mut b, w, "Harbor planning")?
-    b.allow_status(401)
-    room_invited(mut b, mut guest, room, "Mira")?
+    room_invited(mut b, mut guest, room, "Mira", "${w.folder}/room-second")?
     b.proves("noe.room.link")
     b.step("Direct browser requests cannot cross room boundaries")?
+    room_denied(mut guest, private_file)?
+    // The same invitation action that just admitted Mira is owner-only.
+    b.click_for("room.open", .Text("Invite someone"))?
+    b.click_for("room.invite", .Text("Unused link"))?
+    b.click_for("room.cancel", .Gone("Unused link"))?
+    b.attach("room.picture", [std.sys.Fs.resolve("web/leaders/small/001.webp") catch { _ => fail Fault.Wrong("Missing owner portrait") }])?
+    b.click_for("room-set.close", .Gone("Invite someone"))?
     for url in ["/t/$private_room", "/api/threads/$private_room", "/settings/accounts", "/files/$room", "/b", "/m", "/p", "/search"] { room_denied(mut guest, url)? }
     for url in ["/rooms/$private_room/message", "/rooms/$room/invite", "/t/$room/say", "/rooms/$room/stop", "/rooms/$room/add", "/attach/$private_room", "/rooms/$private_room/suggest", "/composer/suggest"] { room_denied(mut guest, url, true)? }
     for topic in ["thread:$room", "gather:$private_room", "here:$private_room"] { room_denied(mut guest, "/live?on=$topic", false, 403)? }
@@ -60,7 +83,7 @@ priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } f
     if guest.value("composer.text")? != "@Journey " { fail Fault.Wrong("Guest could not mention the owner") }
     guest.fill("composer.text", "@Journey The pier opens at eight.")?
     b.see("is typing", "#room-here")?
-    b.gone("The pier opens", "#turns")?
+    b.wait_for("Mira's draft stays on her device", "!document.documentElement.outerHTML.includes('The pier opens')")?
     guest.click_for("composer.send", .Sends("/message"))?
     if guest.read("location.search")? != "" { fail Fault.Wrong("A message changed the room address") }
     b.see("The pier opens at eight.", "#turns")?
@@ -69,14 +92,17 @@ priv fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } f
     guest.see("The pier opens", "#shared-messages")?
     b.wait_for("Mira’s message has her picture", "document.querySelector('#turns .from img.room-face')?.naturalWidth===80")?
     guest.wait_for("the same picture is on the shared message", "document.querySelector('#shared-messages img.room-face')?.naturalWidth===80")?
-    b.proves("noe.room.identity")
     b.fill("composer.text", "@Mi")?
     b.pick("composer.mention", "Mira", .Any)?
     if b.value("composer.text")? != "@Mira " { fail Fault.Wrong("Missing person mention") }
     b.fill("composer.text", "@Mira I’ll bring the tide chart.")?
     guest.see("is typing", "#room-here")?
+    guest.wait_for("the owner's draft stays on their device", "!document.documentElement.outerHTML.includes('bring the tide chart')")?
     b.click_for("composer.send", .Sends("/say"))?
     guest.see("I’ll bring the tide chart.", "#shared-messages")?
+    b.wait_for("my reply has my picture", "document.querySelector('#turns .room-own .from img.room-face')?.naturalWidth===80")?
+    guest.wait_for("the incoming message has the owner's picture", "document.querySelector('.shared-message:not(.room-own) img.room-face')?.naturalWidth===80")?
+    b.proves("noe.room.identity")
     b.wait_for("Mira is on the left with her photo and only my reply is on the right", """
         (() => {
             const rows = [...document.querySelectorAll('#turns .mine[data-author]')]
@@ -159,7 +185,14 @@ priv fn room_email(mut b: Browser, mut w: World) needs { Drive, http.HostLookup 
     let at = brain.now()
     b.open("about:blank")?
     w.stop_brain()?
-    w.write_people([brain.User { id: "us_dara", email: "dara@example.org", email_verified: true, name: "Dara", since: at }], [(word.clone(), brain.Session { id: "", user: "us_dara", kind: "room", limited: true, until: at + 86_400_000 })])?
+    let unverified = brain.random_hex(32)
+    w.write_people([
+        brain.User { id: "us_dara", email: "dara@example.org", email_verified: true, name: "Dara", since: at },
+        brain.User { id: "us_invitee", email: "invitee@example.org", email_verified: false, name: "Kai", since: at }
+    ], [
+        (word.clone(), brain.Session { id: "", user: "us_dara", kind: "room", limited: true, until: at + 86_400_000 }),
+        (unverified.clone(), brain.Session { id: "", user: "us_invitee", kind: "room", limited: true, until: at + 86_400_000 })
+    ])?
     w.start_brain()?
     let guest = Browser.start("${w.folder}/room-email", "${b.shots}/room-email")?
     defer Browser.stop(move guest)
@@ -171,6 +204,7 @@ priv fn room_email(mut b: Browser, mut w: World) needs { Drive, http.HostLookup 
     b.wait_for("the draft has the right recipient and room address", "decodeURIComponent(document.querySelector('[data-c=\"room.mail\"]').href).startsWith('mailto:invitee@example.org?') && document.querySelector('#room-link').textContent.endsWith('/t/$room')")?
     b.click_for("room.mail", .Text("If no draft opened"))?
     if w.direct(by_cookie(word), .Get, "/t/$room")?.status != 401 { fail Fault.Wrong("An invitation to someone else admitted Dara") }
+    if w.direct(by_cookie(unverified), .Get, "/t/$room")?.status != 401 { fail Fault.Wrong("An unverified address admitted Kai") }
     b.click_for("room.cancel", .Gone("Only invitee@example.org can join"))?
     b.fill("room.email", "Dara@example.org")?
     b.click_for("room.invite", .Text("Only dara@example.org can join"))?
@@ -272,7 +306,6 @@ priv fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fai
     b.click_for("room-set.close", .Gone("Invite someone"))?
     let guest = Browser.start("${w.folder}/room-quest", "${b.shots}/room-quest")?
     defer Browser.stop(move guest)
-    b.allow_status(401)
     room_invited(mut b, mut guest, room, "Rae")?
     guest.click_for("room.profile", .Text("Your picture"))?
     guest.attach("room.picture", [std.sys.Fs.resolve("web/leaders/small/001.webp") catch { _ => fail Fault.Wrong("Missing portrait") }])?
