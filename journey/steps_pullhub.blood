@@ -24,13 +24,21 @@ pub fn pullhub_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
 
     b.feature("Cloning from GitHub")
     let clone = try hub_clone_steps(mut b, w)
+    let cloned = clone.is_ok()
     b.end_feature(move clone)
 
     b.feature("Signing in to GitHub")
     let signed = try hub_signed_steps(mut b, w)
     let fine = signed.is_ok()
     b.end_feature(move signed)
-    if !fine { return }
+    if !fine {
+        for name in ["Artifacts on a test pull request", "Writing at GitHub", "Publishing to GitHub"] {
+            b.feature(name)
+            b.step(name)?
+            b.end_feature(.Err(.Missing("These checks need a signed-in test account and a disposable repository.")))
+        }
+        return
+    }
 
     b.feature("Artifacts on a test pull request")
     let papers = try hub_artifact_steps(mut b, w)
@@ -39,6 +47,37 @@ pub fn pullhub_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.feature("Writing at GitHub")
     let write = try hub_write_steps(mut b, w)
     b.end_feature(move write)
+
+    b.feature("Publishing to GitHub")
+    let publish = try hub_publish_steps(mut b, w, cloned)
+    b.end_feature(move publish)
+}
+
+/// Only a dedicated account and organization that explicitly allow new private test repositories.
+priv fn hub_publish_steps(mut b: Browser, w: World, cloned: bool) needs { Drive } fails { Fault } {
+    b.step("Publish private repositories for a test account and its test organization")?
+    let (repo, token) = hub_test()?
+    let user = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_PUBLISH_USER") ?? fail Fault.Missing("No test account for publishing.")
+    let org = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_PUBLISH_ORG") ?? fail Fault.Missing("No test organization for publishing.")
+    if !cloned { fail Fault.Missing("The GitHub clone step did not finish.") }
+    if user != repo.split("/")[0] || user == org || brain.project_repo_name(org) != org || std.text.lower(org) == "mariogk" { fail Fault.Wrong("Publishing needs a test repository under the test user and a separate test organization.") }
+    // Git uses the worker's own sign-in. Only this temporary worker has this file.
+    w.write("workers/.gitconfig", "[credential \"https://github.com\"]\n\thelper = store\n")?
+    w.write("workers/.git-credentials", "https://x-access-token:${brain.url_part(token)}@github.com\n")?
+    for owner in [user, org] {
+        let name = "noe-journey-${brain.random_hex(8)}"
+        b.open("${w.origin}/p?add=new")?
+        b.fill("newproject.name", name)?
+        b.click_for("newproject.save", .Page("/p/pr_"))?
+        b.click_for("project.settings", .Page("/settings"))?
+        b.click_for("project.publish", .Text("Publish $name"))?
+        b.wait_for("private, GitHub and HTTPS by default", "document.querySelector('[data-c=\"publish.private\"]').checked && document.querySelector('[data-c=\"publish.host\"]').value === 'github.com' && document.querySelector('[data-c=\"publish.way\"]').value === 'https'")?
+        b.fill("publish.repo", if owner == user { name.clone() } else { "$owner/$name" })?
+        b.click_for("publish.save", .Sends("/publish"))?
+        b.see("Published. The branch", "#project-facts")?
+        b.see("$owner/$name", "#project-facts")?
+    }
+    b.proves("t3.forge-github.projects")
 }
 
 priv fn hub_clone_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -91,6 +130,18 @@ priv fn hub_device_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click_for("github-app.save", .Text("Open GitHub"))?
     b.wait_for("the approval link and code", "document.querySelector('[data-c=\"github-app.approve\"]').href === 'https://github.com/login/device' && document.querySelector('[data-c=\"github-app.copy\"]').dataset.copy.length > 5")?
     b.click_for("github-app.copy", .Text("Copied:"))?
+    if std.sys.Env.var("NOE_TEST_GITHUB_APP_APPROVAL") == .Some("yes") {
+        let patience = b.patience_ms
+        b.patience_ms = 300_000
+        let done = try b.see(", with the app", ".forge-login")
+        b.patience_ms = patience
+        done?
+        b.wait_for("management and installation for a missing organization", "document.querySelector('[data-c=\"github-app.manage\"]')?.href === 'https://github.com/settings/installations' && [...document.querySelectorAll('[data-c=\"github-app.install\"]')].some(a => a.innerText.includes('Install on cli') && a.href === 'https://github.com/apps/$slug/installations/new')")?
+        b.click_and_answer("forges.remove", true, .Gone(", with the app"))?
+        b.wait_for("the app was removed", "!document.querySelector('[data-c=\"github-app.manage\"]')")?
+        b.proves("t3.forge-github.app-sign-in")
+        return
+    }
     b.click_for("github-app.cancel", .Gone("Open GitHub"))?
     fail Fault.Missing("A person with a dedicated test account must approve the app to verify installation, management and sign-out.")
 }
@@ -143,6 +194,9 @@ priv fn hub_test() -> (str, str) needs { std.sys.Env } fails { Fault } {
     let repo = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_REPO") ?? ""
     let token = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_TOKEN") ?? ""
     if repo.is_empty() || token.is_empty() { fail Fault.Missing("NOE_TEST_GITHUB_REPO and NOE_TEST_GITHUB_TOKEN are not set. They name a repository and a token that are made for tests.") }
+    let parts = repo.split("/")
+    if parts.len() != 2 || std.text.lower(parts[0]) == "mariogk" { fail Fault.Wrong("Only an owner/name under a dedicated test account is allowed.") }
+    for part in parts { if part.is_empty() || part == "." || part == ".." || brain.project_repo_name(part) != part { fail Fault.Wrong("Invalid test repository name.") } }
     (repo, token)
 }
 
@@ -157,9 +211,9 @@ priv fn hub_signed_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click_and_answer("forges.remove", true, .Text("Not signed in."))?
     b.open("${w.origin}/settings/secrets")?
     b.click_for("secrets.add", .Text("What it is for"))?
-    b.fill("secrets.name", "GITHUB_TOKEN")?
+    b.fill("secrets.name", "GH_TOKEN")?
     b.fill("secrets.value", token)?
-    b.click_for("secrets.save", .Text("GITHUB_TOKEN"))?
+    b.click_for("secrets.save", .Text("GH_TOKEN"))?
     b.open("${w.origin}/settings/source")?
     b.see("Noe uses the token of the vault.", "#forge-list")?
     b.open("${w.origin}/p")?

@@ -55,6 +55,10 @@ steps only read. For GitHub writes, use `NOE_TEST_GITHUB_REPO` and `NOE_TEST_GIT
 test repository. The journey makes a branch, comments on and reviews a pull request, closes it and deletes the branch.
 The closed pull request stays on GitHub. `NOE_TEST_GITHUB_APP_CLIENT` and `NOE_TEST_GITHUB_APP_SLUG` select a
 separate GitHub App with Device Flow enabled. The journey requests and cancels a code. Approval needs a person.
+With `NOE_TEST_GITHUB_APP_APPROVAL=yes` it waits up to five minutes for approval by the test account instead.
+`NOE_TEST_GITHUB_ARTIFACT_PULL` selects a pull request with HTML and Markdown artifacts. Publishing requires both
+`NOE_TEST_GITHUB_PUBLISH_USER` (the owner of the disposable repository) and `NOE_TEST_GITHUB_PUBLISH_ORG`.
+This creates two private `noe-journey-…` repositories in those dedicated test spaces. They remain there after the run.
 
 ## Add a feature
 
