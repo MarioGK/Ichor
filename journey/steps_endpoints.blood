@@ -131,7 +131,7 @@ priv fn endpoint_server_steps(mut b: Browser, w: World, port: u64, password: str
     b.fill("opencode.url", "http://127.0.0.1:$port")?
     b.fill("opencode.value", "not-this-one")?
     b.click_for("opencode.save", .Text("Saved."))?
-    provider_wait(mut b, "a wrong password does not work", "document.querySelector('.provider-note')?.innerText.includes('does not answer')", 120)?
+    provider_wait(mut b, "a wrong password does not work", "document.querySelector('.provider-note')?.innerText.includes('rejected the password')", 120)?
     b.fill("opencode.value", password)?
     b.click_for("opencode.save", .Text("Saved."))?
     provider_wait(mut b, "the server answers", "document.querySelector('#provider .badge').innerText === 'Ready'", 120)?

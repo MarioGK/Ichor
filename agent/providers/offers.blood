@@ -53,7 +53,11 @@ priv fn open_probe(program: str, args: Vec<str>, limit: u64, env: Vec<str>, plac
 
 /// How often, and after which time, a server of OpenCode is asked again when it names no models yet.
 priv const FIRST_ASKS: u64 = 5
-priv const FIRST_MS: i64 = 3_000
+priv const FIRST_MS: i64 = 2_000
+priv const FIRST_LIMIT: u64 = 15_000
+
+/// Whether `timeout` ended a program.
+priv fn was_late(status: std.sys.Exit) -> bool { status is .Code { code: 124 } || status is .Code { code: 137 } }
 
 /// Installed providers, with no model calls.
 pub fn offers(env: Vec<str>, place: (str, str)) -> Vec<wire.Offer> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
@@ -106,17 +110,21 @@ pub fn offers(env: Vec<str>, place: (str, str)) -> Vec<wire.Offer> needs { std.s
                     offer.signed_in = status.contains("stored") || status.contains("environment") || status.contains("API key") || status.contains("OAuth") || outputs[8].stdout.contains("-free")
                     offer.details = open_models(outputs[8].stdout, outputs[9].stdout)
                     if !place.0.is_empty() {
-                        // A server that has just started names its models some seconds later.
+                        // A server that has just started needs some seconds for its models: it is slow then, or names none.
+                        let last = outputs[8].status
                         for _ in 0..FIRST_ASKS {
-                            if !offer.details.is_empty() || !(outputs[8].status is .Code { code: 0 }) { break }
+                            if !offer.details.is_empty() || !(last is .Code { code: 0 } || was_late(last)) { break }
                             std.sys.Clock.sleep(ms(FIRST_MS))
-                            let more = std.sys.run_batch([open_probe(paths[3], ["models"], limits[3], env, place), open_probe(paths[3], ["api", "GET", "/api/model"], limits[3], env, place)], 2) ?? []
-                            if more.len() == 2 { offer.details = open_models(more[0].stdout, more[1].stdout) }
+                            let limit = std.num.max(limits[3], FIRST_LIMIT)
+                            let more = std.sys.run_batch([open_probe(paths[3], ["models"], limit, env, place), open_probe(paths[3], ["api", "GET", "/api/model"], limit, env, place)], 2) ?? []
+                            if more.len() != 2 { break }
+                            last = more[0].status
+                            offer.details = open_models(more[0].stdout, more[1].stdout)
                         }
                         offer.signed_in = !offer.details.is_empty()
                         if !offer.signed_in {
-                            offer.note = if outputs[8].status is .Code { code: 0 } { "The OpenCode server at ${place.0} answers, but it names no models. Sign in to a service there." }
-                                else { "The OpenCode server at ${place.0} does not answer. ${clip(outputs[8].stderr.trim().split("\n")[0], 200)}" }
+                            offer.note = if last is .Code { code: 0 } { "The OpenCode server at ${place.0} answers, but it names no models. Sign in to a service there." }
+                                else { "The OpenCode server at ${place.0} does not answer. ${if was_late(last) { "It took too long." } else { clip(outputs[8].stderr.trim().split("\n")[0], 200) }}" }
                         }
                     }
                 }
