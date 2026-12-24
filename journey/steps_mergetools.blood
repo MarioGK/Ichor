@@ -22,7 +22,7 @@ priv fn mergetools_day(mut b: Browser, w: World, gt: ForgeServer) needs { Drive 
 }
 
 /// Asks the model for one thing and waits until it is done with it. `tool` must have been called.
-priv fn mergetools_ask(mut b: Browser, tool: str, text: str) needs { Drive } fails { Fault } {
+pub fn mergetools_ask(mut b: Browser, tool: str, text: str) needs { Drive } fails { Fault } {
     let count = "[...document.querySelectorAll('#turns details, #turns .tool')].filter(e => e.textContent.includes('$tool')).length"
     let before = b.read("String($count)")?
     b.fill("composer.text", "Use the Noe tool $tool exactly once and no other tool. $text Then say done.")?
@@ -114,7 +114,7 @@ priv fn mergetools_all(mut b: Browser, w: World, gt: ForgeServer, g: MergeGround
 }
 
 /// A tool answered with this text. The answer can be folded.
-priv fn mergetools_output(mut b: Browser, text: str) needs { Drive } fails { Fault } {
+pub fn mergetools_output(mut b: Browser, text: str) needs { Drive } fails { Fault } {
     b.wait_for("a tool answered: $text", "document.querySelector('#turns').textContent.includes(${std.json.encode(text)})")?
 }
 

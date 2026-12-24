@@ -57,7 +57,9 @@ pub struct MergeTraits {
 pub fn merge_traits(kind: ForgeKind) -> MergeTraits {
     match kind {
         .GitHub => MergeTraits { revert: true, approve: true, queue: true, logs: true }
-        .Forgejo | .Gitea => MergeTraits {}
+        .Forgejo => MergeTraits {}
+        // Gitea has the interface of GitHub for its actions, and Forgejo has none for logs and new runs.
+        .Gitea => MergeTraits { approve: true, logs: true }
         .GitLab => MergeTraits { update_merge: false, revert: true, logs: true }
         .Bitbucket => MergeTraits { auto: false, update: false, update_merge: false, delete: false, logs: true }
         .Azure => MergeTraits { update: false, update_merge: false, delete: false }
@@ -134,6 +136,7 @@ pub fn forge_merging(p: ForgePlace, x: Pull, time: PullTimeline) -> Result<PullM
         .Forgejo | .Gitea => {
             // Which commits of the base are missing is the comparison the other way round.
             if x.head_repo.is_empty() { if forge_get(p, "${mf_repo(x.repo)}/compare/${url_part(x.head)}...${url_part(x.base)}") is .Ok(v) { out.behind = jnumber(v, "total_commits") } }
+            if p.kind == .Gitea && !x.head_repo.is_empty() && !p.token.is_empty() { if mf_waiting(p, x) is .Ok(r) { out.waiting = r.clone() } }
             for e in time.events { match e.what { "pull_scheduled_merge" => { out.auto = true }, "pull_cancel_scheduled_merge" => { out.auto = false }, _ => {} } }
         }
         _ => return other_merging(p, x)
@@ -281,6 +284,11 @@ pub fn forge_approve_runs(p: ForgePlace, x: Pull) -> Result<u64, ForgeFault> nee
 pub fn forge_checks_of(p: ForgePlace, x: Pull) -> Result<Vec<PullCheck>, ForgeFault> needs { Outside } {
     let list = forge_pull_checks(p, x)?
     if x.state != .Open || p.token.is_empty() { return .Ok(list) }
+    // Gitea calls a run that waits for a maintainer "pending", like one that waits for a machine.
+    if p.kind == .Gitea && !x.head_repo.is_empty() && list.any({ c => c.status == "pending" }) {
+        let runs = match mf_waiting(p, x) { .Ok(r) => r.clone(), .Err(_) => [] }
+        for c in mut list { if c.status == "pending" && runs.contains(mf_run(c.url)) { c.status = "action-required" } }
+    }
     let must = mf_required(p, x)
     for c in mut list { if must.any({ m => check_fits(m, c.name) }) { c.required = true } }
     // One that is required and has not begun is missing in the list.
@@ -317,11 +325,20 @@ priv fn mf_required(p: ForgePlace, x: Pull) -> Vec<str> needs { Outside } {
 
 /// The number of a job in the address of a check at GitHub: `.../actions/runs/1/job/2`.
 priv fn mf_job(url: str) -> str {
-    let at = url.find("/job/") ?? return ""
-    let rest: str = url[at + 5..url.len()].clone()
-    let end: u64 = 0
-    while end < rest.len() && rest.byte(end) >= '0' && rest.byte(end) <= '9' { end += 1 }
-    rest[0..end].clone()
+    for word in ["/job/", "/jobs/"] { if (try url.find(word)).ok() is .Some(at) { return digits_at(url, at + word.len()) } }
+    ""
+}
+
+/// The number of the run in the same address.
+priv fn mf_run(url: str) -> str {
+    let at = url.find("/actions/runs/") ?? return ""
+    digits_at(url, at + 14)
+}
+
+priv fn digits_at(text: str, from: u64) -> str {
+    let end = from
+    while end < text.len() && text.byte(end) >= '0' && text.byte(end) <= '9' { end += 1 }
+    text[from..end].clone()
 }
 
 /// Whether a check counts as failed.
@@ -409,7 +426,8 @@ pub fn forge_rerun(p: ForgePlace, x: Pull, name: str) -> Result<Vec<(str, str)>,
             out.push((c.name.clone(), "Another program made this check, so only that one can start it again."))
             continue
         }
-        out.push((c.name.clone(), match forge_do(p, "POST", "${mf_repo(x.repo)}/actions/jobs/$job/rerun", "") { .Ok(_) => "", .Err(f) => f.text() }))
+        let way = if p.kind == .GitHub { "jobs/$job" } else { "runs/${mf_run(c.url)}/jobs/$job" }
+        out.push((c.name.clone(), match forge_do(p, "POST", "${mf_repo(x.repo)}/actions/$way/rerun", "") { .Ok(_) => "", .Err(f) => f.text() }))
     }
     .Ok(out)
 }

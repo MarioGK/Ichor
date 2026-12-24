@@ -39,7 +39,7 @@ DISABLE_REGISTRATION = true
 [log]
 LEVEL = Error
 [actions]
-ENABLED = false
+ENABLED = $([[ $program == */gitea ]] && echo true || echo false)
 [indexer]
 ISSUE_INDEXER_TYPE = db
 INI

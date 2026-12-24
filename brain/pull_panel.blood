@@ -148,7 +148,7 @@ pub fn World.prs_facts(w: World, mut h: http.HtmlBuf, thread: str, word: str, s:
     if s.pull.fit == .Conflicts { facts.push("Conflicts with ${s.pull.base}") }
     if m.auto { facts.push("Merges by itself when the checks pass") }
     if m.queue.position > 0 { facts.push("Number ${m.queue.position} in the merge queue, ${m.queue.state}") } else if !m.queue.why.is_empty() { facts.push("Thrown out of the merge queue: ${m.queue.why}") }
-    if !m.waiting.is_empty() { facts.push("${m.waiting.len()} workflows wait for approval") }
+    if !m.waiting.is_empty() { facts.push(if m.waiting.len() == 1 { "1 workflow waits for approval" } else { "${m.waiting.len()} workflows wait for approval" }) }
     for f in facts { kit.say(mut h, "small", f) }
     if !s.checks.is_empty() {
         kit.open(mut h, "details", [("class", "prs-checks")])
@@ -226,7 +226,7 @@ pub fn World.prs_menu(w: World, q: Req) -> Option<http.SafeHtml> {
             if can.update_merge { list.push(kit.Choice { control: "prs.update", label: "Bring in ${l.base}", sign: "down", note: if s.merging.behind > 0 { "${s.merging.behind} behind" } else { "" }, off: why.clone(), act: .Post("$base/update"), apart: true }) }
             list.push(kit.Choice { control: "prs.update-rebase", label: "Rebase onto ${l.base}", sign: "reload", off: why, act: .Post("$base/update-rebase") })
         }
-        if can.approve && !s.merging.waiting.is_empty() { list.push(kit.Choice { control: "prs.approve", label: "Let ${s.merging.waiting.len()} workflows run", sign: "check", act: .Sure { url: "$base/approve", question: "Let the workflows of this fork run? They can read what the repository gives to workflows." } }) }
+        if can.approve && !s.merging.waiting.is_empty() { list.push(kit.Choice { control: "prs.approve", label: if s.merging.waiting.len() == 1 { "Let the workflow run" } else { "Let ${s.merging.waiting.len()} workflows run" }, sign: "check", act: .Sure { url: "$base/approve", question: "Let the workflows of this fork run? They can read what the repository gives to workflows." } }) }
         if s.checks.any({ c => c.failed() }) {
             if !alone { list.push(kit.Choice { control: "prs.fix-here", label: "Fix failing checks", sign: "edit", act: .Post("/prs/$thread/fix/$word"), apart: true })
             list.push(kit.Choice { control: "prs.fix-new", label: "Fix failing checks in a new thread", sign: "plus/blue", act: .Post("/prs/$thread/fix-new/$word") }) }

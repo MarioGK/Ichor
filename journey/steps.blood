@@ -48,7 +48,7 @@ pub fn all_parts() -> Vec<str> {
         "devices",
         "git",
         "pulls", "pullread", "pullcode", "pullguide", "pullhub",
-        "merge", "mergewatch", "mergetools", "mergemore", "mergefork",
+        "merge", "mergewatch", "mergetools", "mergemore", "mergefork", "mergeci",
         "forges",
         "issues", "issuework", "issuemore",
         "projectx",
@@ -443,6 +443,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "pullhub" => {
             b.feature("Pull requests at GitHub")
             let done = try pullhub_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "mergeci" => {
+            b.feature("Checks that really run")
+            let done = try mergeci_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "mergefork" => {

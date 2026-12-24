@@ -1,0 +1,121 @@
+/// Checks that really run: a Gitea with its own runner on this machine, a workflow that fails until somebody repairs it, and a
+/// stranger whose workflow waits for approval.
+namespace journey
+
+pub fn mergeci_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe, which asks forges more often here")?
+    w.vault()?
+    w.brain_env = ["NOE_PULL_WATCH_SECONDS=4"]
+    w.restart_brain()?
+    b.enter(w)?
+    let gt = merge_forge(w, "gitea")?
+    let runner = try mergeci_runner(w, gt)
+    match move runner {
+        .Ok(program) => {
+            let done = try mergeci_day(mut b, w, gt)
+            Program.stop(move program)
+            gt.stop()
+            done?
+        }
+        .Err(f) => {
+            gt.stop()
+            fail f
+        }
+    }
+}
+
+/// The program that runs workflows. It takes its work from this Gitea only, and runs it in a folder of the test.
+priv fn mergeci_runner(w: World, gt: ForgeServer) -> Program needs { Drive } fails { Fault } {
+    let tool = std.sys.Fs.resolve("out/journey/tools/gitea-runner") catch { _ => fail Fault.Missing("gitea-runner is not in out/journey/tools. journey/run.sh puts it there on Linux.") }
+    let home = "${w.folder}/ci"
+    make_folder("$home/tmp")?
+    let answer = std.json.Value.parse(merge_call(gt, "bob", "POST", "/repos/bob/garden/actions/runners/registration-token", "")?) ?? .Null
+    let c = std.sys.command(tool)
+    c.args = ["register", "--no-interactive", "--instance", gt.web.clone(), "--token", brain.jtext(answer, "token"), "--name", "journey", "--labels", "journey:host"]
+    c.cwd = home.clone()
+    c.env = .Some(bare_env(home))
+    c.stderr = .MergeStdout
+    let out = std.sys.run_bytes(c, 1_000_000) catch { e => fail Fault.Wrong("gitea-runner cannot be started: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("gitea-runner could not register: ${std.bytes.to_str(out.stdout) ?? ""}") }
+    Program.start("The runner", tool, ["daemon"], bare_env(home), home, "${w.folder}/runner.log")?
+}
+
+/// Adds a file as somebody who has no token of their own.
+priv fn mergeci_as(gt: ForgeServer, who: str, method: str, path: str, body: str) -> str needs { Drive } fails { Fault } {
+    merge_call(gt, "bob", method, "$path${if path.contains("?") { "&" } else { "?" }}sudo=$who", body)?
+}
+
+priv fn mergeci_day(mut b: Browser, w: World, gt: ForgeServer) needs { Drive } fails { Fault } {
+    let g = merge_ground(mut b, w, gt, "claude/${w.model(.Claude)?}")?
+    let usual = b.patience_ms
+    b.patience_ms = 60_000
+    let done = try mergeci_all(mut b, w, gt, g)
+    b.patience_ms = usual
+    done?
+}
+
+priv fn mergeci_all(mut b: Browser, w: World, gt: ForgeServer, g: MergeGround) needs { Drive } fails { Fault } {
+    let repaired = "${w.folder}/ci/repaired"
+    let flow = "name: garden\non: [pull_request]\njobs:\n  weeds:\n    runs-on: journey\n    steps:\n      - run: |\n          i=1; while [ $$i -le 300 ]; do echo \"row $$i is clean\"; i=$$((i + 1)); done\n          test -e $repaired || { echo \"a weed in row 301\"; exit 1; }\n  water:\n    runs-on: journey\n    steps:\n      - run: echo \"all is watered\"\n"
+    let packed = std.enc.base64_str(flow, .Standard)
+
+    b.step("A workflow of the repository fails, and the tab says which part")?
+    let _ = merge_call(gt, "bob", "POST", "/repos/bob/garden/contents/.gitea/workflows/garden.yml", "{\"branch\":\"main\",\"message\":\"Look for weeds\",\"content\":\"$packed\"}")?
+    let _ = merge_call(gt, "bob", "POST", "/repos/bob/garden/branches", "{\"new_branch_name\":\"bed\",\"old_branch_name\":\"main\"}")?
+    let _ = merge_call(gt, "bob", "POST", "/repos/bob/garden/contents/bed.txt", "{\"branch\":\"bed\",\"message\":\"Make a bed\",\"content\":\"eAo=\"}")?
+    let _ = merge_call(gt, "bob", "POST", "/repos/bob/garden/pulls", "{\"head\":\"bed\",\"base\":\"main\",\"title\":\"Make a bed\"}")?
+    let n = merge_number(gt, "bed")?
+    merge_linked(mut b, w, g)?
+    b.click_for("pull.link", .Text("Link a pull request"))?
+    b.fill("pull-link.pull", n)?
+    b.click_for("pull-link.save", .Sends("/link"))?
+    merge_refresh(mut b, w, g, "Checks: 1 failed, 1 passed")?
+
+    b.step("A model reads the last lines of the failed check, and all of one by name")?
+    mergetools_ask(mut b, "ci_logs", "number: $n. lines: 6.")?
+    mergetools_output(mut b, "a weed in row 301")?
+    b.wait_for("only the last lines came, and only of the failed check", "!document.querySelector('#turns').textContent.includes('row 200 is clean') && !document.querySelector('#turns').textContent.includes('all is watered')")?
+    mergetools_ask(mut b, "ci_logs", "number: $n. check: garden / water (pull_request).")?
+    mergetools_output(mut b, "all is watered")?
+    b.proves("t3.ci.logs")
+
+    b.step("A model starts the failed check again, and a person does too")?
+    mergetools_ask(mut b, "ci_rerun", "number: $n.")?
+    mergetools_output(mut b, "garden / weeds (pull_request) runs again.")?
+    merge_refresh(mut b, w, g, "Checks: 1 failed, 1 passed")?
+    std.sys.write_text(repaired, "yes") catch { e => fail Fault.Wrong("cannot write a file: $e") }
+    merge_menu(mut b, "#$n")?
+    b.look("prs-rerun-menu")?
+    b.click_for("prs.rerun", .Text("garden / weeds (pull_request) runs again."))?
+    merge_refresh(mut b, w, g, "Checks: 2 passed")?
+    b.proves("t3.ci.rerun")
+
+    b.step("The workflow of a stranger waits until somebody lets it run")?
+    let _ = merge_call(gt, "bob", "POST", "/admin/users", "{\"username\":\"dora\",\"email\":\"dora@example.com\",\"password\":\"journey-dora-1\",\"must_change_password\":false}")?
+    let _ = mergeci_as(gt, "dora", "POST", "/repos/bob/garden/forks", "{}")?
+    gt.wait_for("bob", "/repos/dora/garden/branches", "\"name\":\"main\"")?
+    let _ = mergeci_as(gt, "dora", "POST", "/repos/dora/garden/contents/moss.txt", "{\"branch\":\"main\",\"new_branch\":\"moss\",\"message\":\"Bring moss\",\"content\":\"eAo=\"}")?
+    let _ = mergeci_as(gt, "dora", "POST", "/repos/bob/garden/pulls", "{\"head\":\"dora:moss\",\"base\":\"main\",\"title\":\"Bring moss\"}")?
+    let m = merge_number(gt, "moss")?
+    let row = merge_row(gt, m)
+    b.click_for("pull.link", .Text("Link a pull request"))?
+    b.fill("pull-link.pull", m)?
+    b.click_for("pull-link.save", .Sends("/link"))?
+    merge_refresh(mut b, w, g, "1 workflow waits for approval")?
+    b.see("2 waiting for approval", row)?
+    b.look("prs-approval")?
+
+    b.step("The watch tells the model that a maintainer is needed")?
+    b.wait_for("the row can be watched", "!!document.querySelector('$row [data-c=\"prs.watch\"]')")?
+    let _ = b.read("(document.querySelector('$row [data-c=\"prs.watch\"]').click(), 'ok')")?
+    b.see("Checks wait until a maintainer lets them run", "#turns")?
+
+    b.step("The first click only asks, and the second lets it run")?
+    merge_menu(mut b, "#$m")?
+    b.click_and_answer("prs.approve", false, .Any)?
+    if !gt.says("bob", "/repos/bob/garden/actions/runs?status=action_required")?.contains("\"id\"") { fail Fault.Wrong("the workflow ran although the answer was no") }
+    b.click_and_answer("prs.approve", true, .Text("The workflow runs now."))?
+    merge_refresh(mut b, w, g, "Checks: 2 passed")?
+    b.gone("waits for approval", row)?
+    b.proves("t3.pr-merge.approve-workflows")
+}

@@ -545,7 +545,10 @@ priv fn do_pull_act(p: ForgePlace, x: Pull, seen: Option<PullSeen>, act: PullAct
         .UpdateBranch { rebase } => forge_update_branch(p, x, rebase)?
         .DeleteBranch => forge_delete_branch(p, forge_pull(p, x.repo, x.number)?)?
         .Revert => return .Ok(.Told("Opened #${forge_revert(p, x)?}, which takes this one back."))
-        .ApproveRuns => return .Ok(.Told("${forge_approve_runs(p, x)?} workflows run now."))
+        .ApproveRuns => {
+            let n = forge_approve_runs(p, x)?
+            return .Ok(.Told(if n == 1 { "The workflow runs now." } else { "$n workflows run now." }))
+        }
         .Rerun { check } => {
             let out: Vec<str> = []
             for r in forge_rerun(p, x, check)? { out.push(if r.1.is_empty() { "${r.0} runs again." } else { "${r.0}: ${r.1}" }) }
