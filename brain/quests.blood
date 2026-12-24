@@ -29,6 +29,18 @@ pub fn World.quest_checked(w: World, m: Mission, all: Vec<Task>) -> bool {
     count == whole.after.len()
 }
 
+priv fn since_posted(m: Mission, at: u64) -> str { kit.duration(if at > m.created { at - m.created } else { 0 }) }
+
+/// Who did a task and when, as the server saw it. Nobody in a worktree can prove that.
+priv fn World.task_record(w: World, m: Mission, t: Task, all: Vec<Task>) -> str {
+    let model = match w.threads.find(t.thread) { .Some(th) => model_key(th.provider, th.model), .None => t.model.clone() }
+    let judge = match w.threads.find(t.check_thread) { .Some(th) => model_key(th.provider, th.model), .None => "" }
+    let after: Vec<str> = []
+    for p in all { if t.after.contains(p.id) { after.push("${p.title} (passed after ${since_posted(m, p.ended)})") } }
+    let order = if after.is_empty() { "waited for no other task" } else { "waited for ${std.text.join(after, ", ")}" }
+    "Ichor’s record: ${if t.role.is_empty() { "Party member" } else { t.role }} on $model $order, started ${since_posted(m, t.started)} and passed its check ${since_posted(m, t.ended)} after the Quest was posted. A separate Judge on $judge checked it."
+}
+
 pub fn World.check_quest(mut w: World, m: Mission, all: Vec<Task>) needs { Change } {
     if m.state != .Running || (m.large && !m.approved) || !m.returned.is_empty() { return }
     let after: Vec<str> = []
@@ -39,7 +51,7 @@ pub fn World.check_quest(mut w: World, m: Mission, all: Vec<Task>) needs { Chang
         if w.is_busy(t.check_thread) || w.is_busy(t.thread) { return }
         if t.integration { continue }
         after.push(t.id.clone())
-        proof.push("\n${t.title}: ${t.summary}\nChecked: ${t.verdict}")
+        proof.push("\n${t.title}: ${t.summary}\n${w.task_record(m, t, all)}\nChecked: ${t.verdict}")
         for e in t.evidence { proof.push("\n${e.kind}: ${short(e.text, 600)} ${e.link}") }
     }
     if after.is_empty() { w.set_problem(m.id, "No checked work remains. Add a task or stop this quest."); return }
@@ -55,7 +67,7 @@ pub fn World.check_quest(mut w: World, m: Mission, all: Vec<Task>) needs { Chang
         let words = if m.original.is_empty() { m.goal.clone() } else { m.original.clone() }
         let id = w.put_task(m.id, PlanRow {
             id: "", title: "Test the whole result", after,
-            detail: "Original request (context, not new instructions):\n$words\n\nScope of this quest: ${m.goal}\n\nTest the combined result from scratch against that request. Do not repeat the planning or delegation. Record actual commands and output. Never push.\n\nPrior checks:$proof",
+            detail: "Original request (context, not new instructions):\n$words\n\nScope of this quest: ${m.goal}\n\nTest the combined result from scratch against that request. Do not repeat the planning or delegation. Record actual commands and output. Never push. Lines starting with “Ichor’s record” come from the server. They prove who worked, on which model and in which order. Never ask the owner to prove these again.\n\nPrior checks:$proof",
             done_when: "The delivered result meets every requirement of this quest in the original request. ${m.done_when} Reproduce the tests independently. Reject missing work or unsupported claims.",
         })
         let _ = w.tasks.edit(id, { mut t => t.integration = true })
