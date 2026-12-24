@@ -742,6 +742,7 @@ priv fn px_work(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.choose(provider, "Off")?
     b.see("is off in tide")?
     b.open(tide)?
+    tools_model(mut b, model)?
     if b.value("composer.model")? != model { fail Fault.Missing("The approved project model is not selected.") }
     b.fill("composer.text", "Reply only with the word ready. Do not use tools.")?
     b.click_for("composer.send", .Page("/t/th_"))?

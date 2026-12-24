@@ -173,7 +173,7 @@ priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate, track
         let (name, value) = (s[0..cut].trim().clone(), s[cut + 1..s.len()].trim().clone())
         if name == "project.model" || name == "project.spare-model" {
             if !value.is_empty() && w.model_named(p.workspace, value, p.id) is .Err(why) { return .Err(why.clone()) }
-            if name == "project.model" { model = value.clone(); changed_model = true }
+            if name == "project.model" { model = value.clone(); changed_model = true; continue }
             chosen.push((name, value))
             continue
         }
@@ -190,7 +190,6 @@ priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate, track
             if changed_effort { return .Err("Choose an effort that the project model supports.") }
             effort = ""
         }
-        chosen.push(("project.effort", effort))
     }
     let scripts: Vec<wire.FileScript> = []
     if !a.scripts.trim().is_empty() {
@@ -201,6 +200,13 @@ priv fn World.update_for_model(mut w: World, by: Caller, a: ProjectUpdate, track
     let icon = a.icon.trim().clone()
     if !icon.is_empty() && icon != "auto" { if w.good_icon(icon) is .None { return .Err("This is no icon. Use lucide:<name>:<color>, emoji:<emoji>, letters:<one or two>:<color> or file:<path>.") } }
     let said: Vec<str> = []
+    if changed_model || changed_effort {
+        let pick = ModelPick { key: model, effort }
+        if w.project_pick(p.id) is .Some(old) && old.key == pick.key { pick.options = old.options.clone() }
+        w.keep_default_pick(own, p.workspace, pick)
+        if changed_model { said.push("project.model") }
+        if changed_effort { said.push("project.effort") }
+    }
     if !a.name.trim().is_empty() { let to = short(one_line(a.name.trim()), 200); let _ = w.projects.edit(p.id, { mut x => x.name = to.clone() }); said.push("name") }
     for c in chosen { w.set_pref(own, c.0, c.1); said.push(c.0.clone()) }
     if said.contains("project.fetch") || said.contains("project.pull") { w.reset_project_fetch(p.workspace, .OneProject(p.id.clone())) }
