@@ -15,8 +15,10 @@ pub fn phone_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.end_feature(move alerts)
     b.feature("Phone gestures")
     b.size(1280, 800)?
-    phone_settings_and_tabs(mut b, mut w)?
-    let gestures = try phone_gestures_and_native_ux(mut b, mut w, first_thread)
+    let setup = try phone_settings(mut b, mut w)
+    b.end_feature(move setup)
+    b.feature("Touch menus")
+    let gestures = try phone_gestures_and_native_ux(mut b, mut w)
     b.end_feature(move gestures)
     b.feature("Tablet and desktop")
     let tablet = try phone_tablet_keys_and_desktop(mut b, mut w, first_thread)
@@ -27,7 +29,11 @@ pub fn phone_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.end_feature(move widgets)
     b.feature("Reply from a phone alert")
     b.size(1280, 800)?
-    phone_reply_steps(mut b, mut w)?
+    let reply = try phone_reply_steps(mut b, mut w)
+    b.end_feature(move reply)
+    b.feature("Import old conversations")
+    b.size(1280, 800)?
+    import_project_sessions(mut b, w)?
 }
 
 priv fn phone_pick_model(w: World) -> str {
@@ -68,7 +74,7 @@ priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fai
     b.wait_for("empty-machine card gone once connected", "!(document.getElementById('empty-machine')?.innerText || '').trim()")?
     b.proves("t3.onboarding.add-machine-empty")
 
-    // Verify exclusive accordion (only one agent <details name="welcome-agent"> open at a time) + "What the installer runs".
+    b.step("Show one provider at a time and pair the phone")?
     b.see("Installer: @anthropic-ai/claude-code")?
     b.click("welcome.agent-toggle")?
     b.wait_for("exclusive agent accordion enforces single open item", """
@@ -95,7 +101,7 @@ priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fai
     b.open("${w.origin}/welcome")?
     b.proves("t3.onboarding.agent-setup")
 
-    // Verify fresh banner dismiss on Home, reopen from About -> Guided setup, Start without an agent, and Start.
+    b.step("Dismiss the first-run guide, reopen it from About, and try both start choices")?
     b.click_for("welcome.home", .Page("/"))?
     b.see("Welcome to Noe")?
     b.click_for("home.welcome-dismiss", .Gone("Open welcome guide"))?
@@ -108,7 +114,7 @@ priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fai
     }
     b.proves("t3.onboarding.welcome")
 
-    // Thread banner "Set up" when a thread's agent is not installed or signed in.
+    b.step("Set up the missing provider from the chat banner")?
     let unconf_id = b.read("""
         (async () => {
             const r = await fetch('/api/threads', {
@@ -129,7 +135,11 @@ priv fn phone_onboarding_steps(mut b: Browser, mut w: World) needs { Drive } fai
 }
 
 priv fn phone_workspace(mut b: Browser, mut w: World) -> str needs { Drive } fails { Fault } {
-    b.step("Check manifest, shortcuts, deep links and HttpOnly session")?
+    b.step("Open the welcome guide on an empty phone, then start a workspace chat")?
+    b.size(390, 844)?
+    b.open("${w.origin}/")?
+    b.click_for("phone.setup", .Page("/welcome"))?
+    b.size(1280, 800)?
     b.open("${w.origin}/settings/servers")?
     b.wait_for("both agents connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
     let model = phone_pick_model(w)
@@ -184,7 +194,7 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
     b.wait_for("edge swipe returns to workspaces", "location.pathname === '/' && document.querySelector('#side').getBoundingClientRect().left === 0")?
     b.proves("t3.mobile.app")
 
-    b.step("Share into Noe via share_target: text, URL, files, skipped oversized/unsupported, retry, draft and cancel")?
+    b.step("Share a picture, files, text and a link into a workspace draft")?
     b.wait_for("multipart share_target post succeeds", """
         (window.__shareGo ??= (async () => {
             const fd = new FormData()
@@ -222,6 +232,7 @@ priv fn phone_manifest_and_share(mut b: Browser, mut w: World, first_thread: str
     b.click_for("share.cancel", .Page("/"))?
 
     b.proves("t3.mobile.share-into")
+    b.step("Share a chat link with the device")?
     b.open("${w.origin}$first_thread")?
     b.click_for("thread.menu", .Text("Share"))?
     b.click("thread.share-device")?
@@ -252,7 +263,7 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
     b.see("Saved.", "#toasts")?
     b.click("notify.in-app")?
     b.see("Saved.", "#toasts")?
-    // Per-kind only-when-needed: Questions/Failures/Blocked default to on; switch Answers to off and verify persistence.
+    // Keep requests and failures, turn off completed quests.
     b.choose("notify.question", "away")?
     b.choose("notify.question", "on")?
     b.choose("notify.done", "off")?
@@ -312,7 +323,6 @@ priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } f
         """)?
         b.proves("t3.notify.system")
         b.proves("old.notify.tab-alert")
-        b.proves("t3.notify.actions")
     }
 
     // Verify cross-device clear: POST /notify/seen (as another device or notification action does) closes both SW notification and banner.
@@ -442,7 +452,7 @@ priv fn touch_hold(mut b: Browser, expr: str, left_edge: bool = false) needs { D
     b.check()?
 }
 
-priv fn phone_settings_and_tabs(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+priv fn phone_settings(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Configure appearance, haptics, hardware keyboard, editor, popout and zoom")?
     open_settings(mut b, "phone", "/settings/phone")?
     b.wait_for("haptics default off", "document.body.dataset.haptics === ''")?
@@ -490,10 +500,10 @@ priv fn phone_settings_and_tabs(mut b: Browser, mut w: World) needs { Drive } fa
     b.choose("phone.text-size", "normal")?
 }
 
-priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World, first_thread: str) needs { Drive } fails { Fault } {
+priv fn phone_gestures_and_native_ux(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Create threads for phone gestures, attach photo with camera, and verify 390 px native phone UX")?
     let shot = b.shot("camera-sample")?
-    b.click_for("side.new", .Text("What should happen?"))?
+    b.open("${w.origin}/")?
     b.wait_for("camera input uses rear capture", "document.querySelector('#camera-attach')?.getAttribute('capture') === 'environment' && document.querySelector('#camera-attach')?.getAttribute('accept') === 'image/*'")?
     b.attach("composer.camera", [shot])?
     b.wait_for("camera photo attached", "document.querySelectorAll('#images .chip').length === 1")?
@@ -691,9 +701,10 @@ priv fn phone_widgets_steps(mut b: Browser, mut w: World) needs { Drive } fails 
     b.open("${w.origin}/routines/new")?
     b.fill("routines.name", "Morning widget refresh")?
     b.fill("routines.instructions", "Call t3_widget_list to find the widget titled Morning Brief, then call t3_widget_set with its exact id, title 'Morning Brief', and one text element with type 'text', text 'Refreshed at 08:00', style 'body'. Reply done.")?
-    b.choose("routines.repeat", "custom")?
+    if b.value("routines.repeat")? != "custom" { b.choose("routines.repeat", "custom")? }
     b.fill("routines.schedule", "0 8 * * *")?
-    b.choose("routines.model", model)?
+    if b.value("routines.model")? != model { b.choose("routines.model", model)? }
+    has_value(mut b, "routines.model", model)?
     b.click_for("routines.save", .Page("/routines/ro_"))?
     let routine_id = b.read("location.pathname.split('/')[2]")?
 

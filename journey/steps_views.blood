@@ -1020,10 +1020,16 @@ pub fn import_project_sessions(mut b: Browser, w: World) needs { Drive } fails {
     ], "\n")
     // Malformed Claude file -> must be counted as broken
     let broken = "{{{ this is completely invalid jsonl\n"
+    // Include enough earlier user messages to verify that the newest 199 and the first survive.
+    let early = ""
+    for n in 1..=205 {
+        early.push("{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Health check note $n.\"}]}}\n")
+    }
     // Codex session 1 in alpha-app -> gives alpha-app 3 recent conversations -> preselected!
     let x1 = std.text.join([
         "{\"type\":\"session_meta\",\"payload\":{\"id\":\"codex-real-sess-99\",\"cwd\":\"$alpha_repo\",\"title\":\"Add health check\"}}",
         "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Add a /healthz endpoint.\"}]}}",
+        early,
         "{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"name\":\"exec\",\"text\":\"TOOL_CALL_STRIPPED\"}}",
         "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Added /healthz returning 200 OK.\"}]}}",
         "",
@@ -1073,12 +1079,18 @@ pub fn import_project_sessions(mut b: Browser, w: World) needs { Drive } fails {
     // Check Add health check thread details for real session ID & stripped tool call.
     let imported_codex_id = find_thread_id_by_title(list_after.text, "Add health check")
     if imported_codex_id.is_empty() { fail Fault.Wrong("could not find imported Codex thread id") }
-    let detail_codex = views_status(w, by_cookie(w.cookie), .Get, "/api/threads/$imported_codex_id", "", 200)?
+    let detail_codex = views_status(w, by_cookie(w.cookie), .Get, "/api/threads/$imported_codex_id?limit=250", "", 200)?
+    let detail = std.json.Value.parse(detail_codex.text) catch { _ => fail Fault.Wrong("Invalid imported conversation") }
+    let messages = brain.jpart(detail, "messages")
+    if messages.len() != 200 || !detail_codex.text.contains("Add a /healthz endpoint.") || detail_codex.text.contains("Health check note 1.") || !detail_codex.text.contains("Health check note 205.") {
+        fail Fault.Wrong("Import did not retain the first prompt and newest 199 messages")
+    }
     if !detail_codex.text.contains("codex-real-sess-99") || !detail_codex.text.contains("Added /healthz returning 200 OK.") || detail_codex.text.contains("TOOL_CALL_STRIPPED") {
         fail Fault.Wrong("imported Codex thread content wrong: ${detail_codex.text}")
     }
     // Pass 2: already-imported sessions are skipped and broken file is still counted.
     b.click_for("import.run", .Text("Imported 0 conversation(s) (3 skipped, 1 broken)"))?
+    b.proves("t3.onboarding.import-projects")
     b.proves("t3.threads.import.conversations")
     b.open("${w.origin}/p")?
     b.pick("project.open", "alpha-app", .Page("/p/pr_"))?
