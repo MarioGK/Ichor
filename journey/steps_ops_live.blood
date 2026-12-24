@@ -108,15 +108,24 @@ pub fn ops_live_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("project.save", .Gone("Edit project"))?
     b.step("Stop automatic recovery after three consecutive worker interruptions")?
     b.open(address)?
-    b.fill("composer.text", "Run the shell command sleep 35 and reply done only when it finishes. If interrupted and asked to go on, run sleep 35 again each time; it is safe and has no side effects.")?
+    // Earlier turns can be folded or unloaded. Count real starts in the scratch
+    // folder instead of counting the commands still rendered in the browser.
+    let attempts = "${w.folder}/workers/data/scratch/$id/restarts.txt"
+    b.fill("composer.text", "Run this exact foreground shell command: printf x >> restarts.txt && sleep 35. Reply done only when it finishes. Each time you are interrupted and asked to go on, run the same command again, including the printf. This is an interruption test and the file must count each start.")?
     b.click_for("composer.send", .Sends("/say"))?
-    for i in 1..=3 {
-        b.wait_for("the command began for attempt $i", "[...document.querySelectorAll('[data-c=\"item.command\"]')].filter(el=>el.innerText.includes('sleep 35')).length >= $i && document.querySelector('[data-c=\"thread.stop\"]')")?
+    for expected in ["x", "xx", "xxx"] {
+        let deadline = ticks() + 120_000
+        while (std.sys.Fs.read_text(attempts) ?? "") != expected {
+            if ticks() > deadline { fail Fault.Wrong("Expected ${expected.len()} starts of the interrupted command") }
+            nap(100)
+        }
+        b.wait_for("the restarted turn is running", "document.querySelector('[data-c=\"thread.stop\"]')")?
         w.stop_workers()?
         w.start_workers()?
     }
     b.see("The server stopped 3 times while this ran", "#turns")?
     nap(5500)
+    if (std.sys.Fs.read_text(attempts) ?? "") != "xxx" { fail Fault.Wrong("The interrupted command continued past the cutoff") }
     b.see("Go on", "turn.go-on")?
     b.gone("Stop", "#head")?
     b.proves("t3.update.continue-threads")

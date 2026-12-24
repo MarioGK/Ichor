@@ -7,7 +7,7 @@ pub fn ops_scope_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     let coast = b.where()?
     b.click_for("project.edit", .Text("Edit project"))?
     b.click_for("project.overrides", .Text("Default merge method"))?
-    let choices = [("pulls.settle", "off"), ("pulls.keep", "on"), ("pulls.no-credits", "on"), ("fetch", "off"), ("stream", "off"), ("merge", "squash"), ("origin", "off"), ("submodules", "on"), ("auto-pull", "on"), ("devices.agent", "off")]
+    let choices = [("pulls.settle", "off"), ("pulls.keep", "on"), ("pulls.no-credits", "on"), ("fetch", "off"), ("stream", "off"), ("merge", "squash"), ("origin", "off"), ("submodules", "on"), ("auto-pull", "on")]
     for (name, value) in choices { b.choose("project.$name", value)? }
     b.fill("project.quiet", "3651")?
     b.fill("project.keep", "0")?
@@ -37,8 +37,6 @@ pub fn ops_scope_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.click_for("project.overrides", .Text("Default merge method"))?
     for (name, _) in choices { if !b.value("project.$name")?.is_empty() { fail Fault.Wrong("$name affected an unrelated project") } }
     if !b.value("project.keep")?.is_empty() || !b.value("project.quiet")?.is_empty() { fail Fault.Wrong("Retention reached an unrelated project") }
-    b.open("${w.origin}/settings/simulators")?
-    b.wait_for("only Coast denies device access in Simulators", "document.querySelector('[aria-label=\"Agent device access for Coast\"]')?.value==='off' && document.querySelector('[aria-label=\"Agent device access for Inland\"]')?.value===''")?
     b.open("${w.origin}/settings/threads")?
     b.wait_for("Threads sees the same merge choices", "document.querySelector('[aria-label=\"Way to merge in Coast\"]')?.value==='squash' && document.querySelector('[aria-label=\"Way to merge in Inland\"]')?.value===''")?
 }

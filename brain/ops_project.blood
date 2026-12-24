@@ -1,8 +1,7 @@
 namespace brain
 
-priv const PROJECT_SWITCHES: [(str, str); 9] = [
+priv const PROJECT_SWITCHES: [(str, str); 8] = [
     ("auto-pull", "Fast-forward the clean local default branch on background fetch"),
-    ("devices.agent", "Allow agent device tools when phones and simulators are enabled"),
     ("origin", "Start new worktrees from origin instead of a local base"),
     ("submodules", "Initialize submodules recursively in new worktrees"),
     ("pulls.settle", "Settle after all pull requests close"),
@@ -49,7 +48,6 @@ pub fn World.ops_save_project(mut w: World, q: Req, id: str) -> bool needs { sto
     w.set_pref(owner, "threads.days", q.field("quiet"))
     w.set_pref(owner, "storage.keep", q.field("keep"))
     w.set_pref(owner, "dictionary", short(q.field("dictionary").replace("\r", "").trim(), 2000))
-    w.touch("simulators:${workspace_key(q.workspace)}")
     w.quiet_at = 0
     true
 }
