@@ -127,7 +127,7 @@ priv fn World.room_attachments(w: World, mut h: http.HtmlBuf, i: Item) {
         let raw = "/raw/f/$id?size=${f.size}"
         let kind = kind_of_file(f.name)
         if kind == .Sound || kind == .Film {
-            kit.elem(mut h, if kind == .Sound { "audio" } else { "video" }, [("src", raw.clone()), ("controls", ""), ("preload", "metadata"), ("aria-label", f.name.clone()), ("data-c", "room.play")], "")
+            kit.elem(mut h, if kind == .Sound { "audio" } else { "video" }, [("src", raw.clone()), ("controls", ""), ("preload", "metadata"), ("aria-label", f.name.clone())], "")
         }
         kit.open(mut h, "a", [("href", "$raw&download=1"), ("download", f.name.clone()), ("data-c", "room.download"), ("class", "file-chip"), ("title", f.name.clone())])
         if kind == .Image { kit.open(mut h, "img", [("src", raw), ("class", "attachment"), ("alt", f.name.clone())]) }

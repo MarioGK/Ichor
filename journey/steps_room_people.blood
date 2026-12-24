@@ -45,11 +45,11 @@ pub fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } fa
     b.proves("noe.room.link")
     b.step("Direct browser requests cannot cross room boundaries")?
     for url in ["/t/$private_room", "/api/threads/$private_room", "/settings/accounts", "/files/$room", "/b", "/m", "/p", "/search"] { room_denied(mut guest, url)? }
-    for url in ["/rooms/$private_room/message", "/rooms/$room/invite", "/t/$room/say", "/rooms/$room/stop", "/rooms/$room/add"] { room_denied(mut guest, url, true)? }
+    for url in ["/rooms/$private_room/message", "/rooms/$room/invite", "/t/$room/say", "/rooms/$room/stop", "/rooms/$room/add", "/attach/$private_room", "/rooms/$private_room/suggest", "/composer/suggest"] { room_denied(mut guest, url, true)? }
     for topic in ["thread:$room", "gather:$private_room", "here:$private_room"] { room_denied(mut guest, "/live?on=$topic", false, 403)? }
     b.proves("noe.room.access")
     b.step("Mira updates her own picture. Both browsers see typing and the submitted message")?
-    let picture = "web/app-192.png"
+    let picture = "web/leaders/small/006.webp"
     guest.click_for("room.profile", .Text("Your picture"))?
     guest.attach("room.picture", [std.sys.Fs.resolve(picture) catch { _ => fail Fault.Wrong("Missing profile picture") }])?
     guest.click_for("room-profile.close", .Gone("Your picture"))?
@@ -84,15 +84,40 @@ pub fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } fa
     b.step("Send a picture and a document from the same composer as the owner")?
     let document = "${w.folder}/tide.txt"
     std.sys.write_text(document, "High water at noon.") catch { _ => fail Fault.Wrong("Cannot prepare attachment") }
-    guest.attach("composer.attach", [std.sys.Fs.resolve(picture) catch { _ => fail Fault.Wrong("Missing picture") }, document])?
+    guest.attach("composer.attach", [document])?
+    ask_page(mut guest, "a pasted picture joins the document", """
+        const data = new DataTransfer()
+        const image = await fetch('/web/app-192.png').then(r => r.blob())
+        data.items.add(new File([image], 'harbor.png', {type: 'image/png'}))
+        document.querySelector('[data-c="composer.text"]').dispatchEvent(new ClipboardEvent('paste', {clipboardData:data, bubbles:true, cancelable:true}))
+        return document.querySelectorAll('#images .chip').length === 2
+        """)?
     guest.fill("composer.text", "Here’s the schedule.")?
     guest.click_for("composer.send", .Sends("/message"))?
     b.see("tide.txt", "#turns .sent-files")?
     guest.wait_for("shared image rendered", "document.querySelector('#shared-messages .sent-files img')?.naturalWidth===192")?
     if guest.read("fetch(document.querySelector('a[title=\"tide.txt\"]').href).then(r=>r.text())")? != "High water at noon." { fail Fault.Wrong("Wrong file received") }
+    guest.pick("room.download", "tide.txt", .Any)?
+    let raw = guest.read("document.querySelector('a[title=\"tide.txt\"]').pathname")?
+    room_denied(mut guest, "$raw?pack=1")?
     b.proves("noe.room.attachments")
     guest.look("shared-room")?
     b.look("owner-room")?
+    b.step("Send sound and film with the room composer, then play both in the room")?
+    let sound = std.sys.Fs.resolve("journey/samples/bell.wav") catch { _ => fail Fault.Wrong("Missing sound") }
+    let film = std.sys.Fs.resolve("journey/samples/boat.webm") catch { _ => fail Fault.Wrong("Missing film") }
+    guest.attach("composer.attach", [sound, film])?
+    guest.click_for("composer.send", .Sends("/message"))?
+    b.see("boat.webm", "#turns .sent-files")?
+    b.see("bell.wav", "#turns .sent-files")?
+    guest.wait_for("the players load the recordings", "document.querySelector('.shared-body audio')?.duration > 0.2 && document.querySelector('.shared-body video')?.videoWidth === 48")?
+    for kind in ["audio", "video"] {
+        let player = "document.querySelector('.shared-body $kind')"
+        guest.wait_for("focus the $kind player", "(p => { p.muted = true; p.focus(); return document.activeElement === p })($player)")?
+        guest.press(" ")?
+        guest.wait_for("the $kind plays", "$player.played.length > 0 && $player.currentTime > 0")?
+    }
+    b.proves("noe.room.media")
     b.step("Remove Mira while her room is still open")?
     b.click_for("room.open", .Text("Invite someone"))?
     guest.allow_status(401)
@@ -100,6 +125,7 @@ pub fn multiplayer(mut b: Browser, w: World) needs { Drive, http.HostLookup } fa
     b.gone("Mira", "#room-here")?
     guest.wait_for("the former participant lost the live feed", "!document.querySelector('#shared-messages') && !!document.querySelector('[data-c=\"login.start\"]')")?
     room_denied(mut guest, "/t/$room", false, 401)?
+    room_denied(mut guest, raw, false, 401)?
     room_denied(mut guest, "/rooms/$room/message", true, 401)?
     b.proves("noe.room.remove")
     b.include_device(mut guest)?
@@ -190,6 +216,10 @@ pub fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fail
     defer Browser.stop(move guest)
     b.allow_status(401)
     room_invited(mut b, mut guest, room, "Rae")?
+    guest.click_for("room.profile", .Text("Your picture"))?
+    guest.attach("room.picture", [std.sys.Fs.resolve("web/leaders/small/001.webp") catch { _ => fail Fault.Wrong("Missing portrait") }])?
+    guest.click_for("room-profile.close", .Gone("Your picture"))?
+    b.wait_for("Rae's portrait reaches the owner", "document.querySelector('[data-call=Rae] img')?.naturalWidth===80")?
     for home in homes { room_denied(mut guest, home)?; room_denied(mut guest, "$home/say", true)? }
     b.fill("composer.text", "@Rae We can move the records once the harbor closes.")?
     b.click_for("composer.send", .Sends("/say"))?
@@ -197,12 +227,13 @@ pub fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fail
     guest.fill("composer.text", "@Journey I’ll check the tide tables.")?
     guest.click_for("composer.send", .Sends("/message"))?
     guest.see("tide tables", "#shared-messages")?
-    guest.fill("composer.text", "@Mariner Plan a large and expensive migration of all harbor records called LOWTIDE. Use scratch folders only. Show the plan and wait for the owner's go.")?
+    guest.fill("composer.text", "@Mariner Plan LOWTIDE, a large migration of our harbor records. Wait for the owner’s go. Then write a migration checklist in a scratch folder only. Never touch live data.")?
     guest.click_for("composer.send", .Sends("/message"))?
     for target in ["Beacon", "Mariner"] { guest.see(target, "#room-here")? }
     guest.see("Answers", "#room-here [data-call=Mariner]")?
     b.see("Answers", "#room-here [data-call=Mariner]")?
     b.proves("noe.room.gods")
+    b.step("The same attributed Quest appears in the room and Mariner’s workspace")?
     guest.patience_ms = 180_000
     guest.see("Waiting for go", "#shared-messages article.quest-card")?
     guest.see("Asked by Rae", "#shared-messages article.quest-card")?
@@ -220,15 +251,22 @@ pub fn room_wish(mut b: Browser, w: World) needs { Drive, http.HostLookup } fail
     b.see("LOWTIDE", "#turns a.quest-card")?
     b.see("Asked by Rae", "#turns a.quest-card")?
     b.proves("noe.room.quest")
+    b.step("Rae cannot approve work or a push from the room")?
     let quest = b.read("document.querySelector('#turns a.quest-card').pathname")?
     room_denied(mut guest, quest)?
     room_denied(mut guest, "$quest/push/1/1", true)?
     guest.fill("composer.text", "go")?
     guest.click_for("composer.send", .Sends("/message"))?
-    guest.see("go", ".shared-message:last-child p")?
+    guest.wait_for("Rae's go was sent in the room", "[...document.querySelectorAll('.room-own p')].some(p=>p.innerText==='go')")?
     b.open("${w.origin}${homes[1]}")?
     b.see("Waiting for go", "#turns a.quest-card")?
     b.proves("noe.room.owner")
+    b.step("Only the owner’s go starts the approved plan in the disposable scratch folder")?
+    b.fill("composer.text", "go")?
+    b.click_for("composer.send", .Sends("/say"))?
+    guest.wait_for("the live card shows an active worker", "document.querySelector('#shared-messages .quest-card .quest-agents') && document.querySelector('.room-quest')?.innerText.includes('Running')")?
+    guest.look("room-running")?
+    b.proves("noe.room.running")
     b.include_device(mut guest)?
     b.open("${w.origin}${homes[0]}")?
     b.patience_ms = 15_000

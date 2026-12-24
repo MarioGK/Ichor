@@ -11,6 +11,7 @@ pub fn World.may_steer_as(w: World, session: str, running: Turn, t: Thread) -> b
 }
 
 pub fn World.turn_rights(w: World, turn: Turn, t: Thread) -> Vec<str> needs { std.sys.Clock } {
+    if w.shared_seat(t) { return ["threads.read", "threads.write"] }
     if turn.tool_session.is_empty() {
         // A routine or webhook runs without a browser session. It cannot administer the workspace.
         if !t.bot.is_empty() { return ["threads.read", "threads.write", "files.read", "browser.use", "diagnostics.read", "git.write"] }
