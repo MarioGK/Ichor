@@ -50,6 +50,10 @@ pub fn acts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     let palette = try acts_palette(mut b, w)
     b.end_feature(move palette)
 
+    b.feature("Themes by key")
+    let themes = try acts_themes(mut b, w)
+    b.end_feature(move themes)
+
     b.feature("Files and terminals by key")
     let files = try acts_files(mut b, w)
     b.end_feature(move files)
@@ -196,7 +200,7 @@ priv fn acts_palette(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/t/th_act_02")?
     b.press("Control+k")?
     b.fill("palette.search", ">")?
-    b.wait_for("all actions of a thread", "['Pin or unpin', 'Settle or open again', 'Snooze', 'Put into a group', 'Mark read or unread', 'Rename', 'Find a new title', 'Fork from here', 'Start with a fresh memory', 'Archive', 'Delete', 'Copy the link of the thread or its pull request', 'Copy the number of the pull request', 'Find in this thread', 'Go to a file', 'Search in the files', 'Open in its own window', 'Usage of this thread', 'Agents of this thread', 'Link a pull request', 'Continue on another server'].every(n => [...document.querySelectorAll('#matches .name')].some(e => e.textContent === n))")?
+    b.wait_for("all actions of a thread", "['Pin or unpin', 'Settle or open again', 'Snooze', 'Put into a group', 'Mark read or unread', 'Rename', 'Find a new title', 'Fork from here', 'Start with a fresh memory', 'Archive', 'Delete', 'Copy the link', 'Copy the number of the pull request', 'Find in this thread', 'Go to a file', 'Search in the files', 'Open in its own window', 'Usage of this thread', 'Agents of this thread', 'Link a pull request', 'Move to another server'].every(n => [...document.querySelectorAll('#matches .name')].some(e => e.textContent === n))")?
     b.look("acts-palette")?
     b.press("Escape")?
     take_action(mut b, "Rename")?
@@ -220,6 +224,27 @@ priv fn acts_palette(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     take_action(mut b, "Archive")?
     b.wait_for("it left the menu", "!document.querySelector('#side-th_act_02')")?
     b.proves("t3.threads.palette.thread-actions")
+}
+
+priv fn acts_themes(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Choose a theme, go through light and dark, and open and close the editor by key")?
+    let paper = "getComputedStyle(document.body).backgroundColor"
+    b.open("${w.origin}/asks")?
+    b.press("Control+Alt+a")?
+    b.pick("palette.theme", "Ember", .Any)?
+    b.wait_for("the theme holds", "$paper === 'rgb(23, 16, 11)'")?
+    b.press("Control+Alt+Shift+a")?
+    b.wait_for("the next mode", "document.documentElement.dataset.mode !== undefined")?
+    let first = b.words_of("document.documentElement.dataset.mode")?
+    b.press("Control+Alt+Shift+a")?
+    b.wait_for("and the one after it", "document.documentElement.dataset.mode !== '$first'")?
+    b.press("Control+Alt+Shift+t")?
+    b.wait_for("the editor", "!!document.querySelector('#theme-editor')")?
+    b.press("Escape")?
+    unfocus(mut b)?
+    if b.words_of("String(!!document.querySelector('#theme-editor'))")? == "true" { b.press("Control+Alt+Shift+t")? }
+    b.wait_for("closed again", "!document.querySelector('#theme-editor')")?
+    b.proves("t3.keys.theme")
 }
 
 priv fn acts_files(mut b: Browser, w: World) needs { Drive } fails { Fault } {

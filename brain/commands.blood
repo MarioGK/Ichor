@@ -100,7 +100,6 @@ pub fn commands() -> Vec<Command> {
         Command { id: "thread.delete", group: "Threads", name: "Delete", act: "run:deleteThread", words: "remove", sign: "trash/slate" },
         Command { id: "thread.popout", group: "Threads", name: "Open in its own window", act: "click:thread.popout or run:popout", words: "pop out", sign: "out/slate" },
         Command { id: "thread.usage", group: "Threads", name: "Usage of this thread", act: "click:thread.usage", words: "context cost tokens", sign: "chart/green" },
-        Command { id: "thread.copyReference", group: "Threads", name: "Copy the link of the thread or its pull request", keys: [("mod+shift+c", FREE)], act: "run:copyLink", words: "url address reference share", sign: "out/slate" },
         Command { id: "thread.copyReference", group: "Threads", name: "Copy the link", keys: [("mod+shift+c", FREE)], act: "click:pull.copy-link or run:copyLink", words: "url address reference share", sign: "out/slate" },
         Command { id: "thread.undo", group: "Threads", name: "Undo the last action on threads", keys: [("mod+z", "!terminalFocus && !editableFocus")], act: "click:toast.undo", words: "settle archive snooze", sign: "undo/slate" },
         Command { id: "thread.next", group: "Threads", name: "Next thread", keys: [("mod+shift+]", ""), ("ctrl+tab", "isDesktop"), ("alt+j", FREE)], act: "run:thread:1", words: "down", sign: "down/blue" },
@@ -111,7 +110,7 @@ pub fn commands() -> Vec<Command> {
         Command { id: "thread.previousTurn", group: "Threads", name: "Message before", keys: [("alt+shift+arrowup", FREE)], act: "run:turn:-1", words: "jump prompt turn previous up", sign: "send/slate" },
         Command { id: "thread.nextTurn", group: "Threads", name: "Next message", keys: [("alt+shift+arrowdown", FREE)], act: "run:turn:1", words: "jump prompt turn down", sign: "down/slate" },
         Command { id: "pullRequest.link", group: "Threads", name: "Link a pull request", act: "run:linkPull", words: "pr merge request", sign: "fork/green" },
-        Command { id: "pullRequest.copyNumber", group: "Threads", name: "Copy the number of the pull request", keys: [("mod+shift+k", FREE)], act: "run:copyPull", words: "pr", sign: "fork/green" },
+        Command { id: "pullRequest.copyNumber", group: "Threads", name: "Copy the number of the pull request", keys: [("mod+shift+k", FREE)], act: "click:pull.copy-number or run:copyPull", words: "pr", sign: "fork/green" },
 
         Command { id: "composer.focus", group: "Composer", name: "Write a message", act: "show:composer.text", words: "focus composer", sign: "edit/blue" },
         Command { id: "composer.sendAlternate", group: "Composer", name: "Send the other way: wait or steer", keys: [("mod+enter", "composerFocus && turnRunning")], act: "run:sendOther", quiet: true },
@@ -145,7 +144,7 @@ pub fn commands() -> Vec<Command> {
         Command { id: "panel.missions", group: "Panel", name: "Missions in the panel", act: "panel:missions", sign: "flag/orange" },
         Command { id: "prs.toggle", group: "Panel", name: "Pull requests of this thread", act: "panel:prs", words: "linked pr merge checks", sign: "pull/green" },
         Command { id: "diff.toggle", group: "Panel", name: "Changes of this thread", keys: [("mod+d", FREE)], act: "panel:changes", words: "diff commit git", sign: "diff/green" },
-        Command { id: "thread.agents", group: "Threads", name: "Agents of this thread", act: "panel:agents", words: "subagents helpers team", sign: "bot/violet" },
+        Command { id: "thread.agents", group: "Threads", name: "Agents of this thread", act: "panel:subagents", words: "subagents helpers team", sign: "bot/violet" },
         Command { id: "terminal.toggle", group: "Panel", name: "Terminal of this thread", keys: [("mod+j", "")], act: "run:drawer or panel:terminal", words: "shell console drawer", sign: "terminal/slate" },
         Command { id: "preview.toggle", group: "Panel", name: "Browser of this thread", keys: [("mod+shift+j", "")], act: "panel:browser", words: "preview web", sign: "globe/blue" },
 
