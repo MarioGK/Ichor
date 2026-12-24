@@ -199,7 +199,7 @@ pub fn reports_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Task
 }
 
 /// A token of the person, as Settings, Devices makes it.
-priv fn cli_token(w: World, label: str, preset: str) -> str needs { Drive } fails { Fault } {
+pub fn cli_token(w: World, label: str, preset: str) -> str needs { Drive } fails { Fault } {
     let made = w.direct(by_cookie(w.cookie), .Post, "/settings/devices/token", "label=$label&days=5&preset=$preset")?
     let at = made.text.find("noe_") catch { _ => fail Fault.Wrong("There is no token in the answer: ${made.text}") }
     made.text[at..at + 68].clone()

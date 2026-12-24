@@ -14,15 +14,10 @@ pub fn search_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.fill("project.name", "Harbor")?
     b.fill("project.url", w.folder)?
     b.click_for("project.save", .Page("/p/pr_"))?
-    b.fill("composer.text", CARGO)?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "Harbor", CARGO)?
     b.see("São Tomé", "#turns .mine")?
     let cargo = b.where()?
-    b.open(w.origin)?
-    // The composer remembers the project.
-    if b.value("composer.project")? != "" { b.choose("composer.project", "No project")? }
-    b.fill("composer.text", FERRY)?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = b.start_thread(w, "-", FERRY)?
     b.see("ferry", "#turns .mine")?
     let ferry = b.where()?
 
