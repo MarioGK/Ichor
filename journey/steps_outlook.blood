@@ -91,8 +91,10 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     w.write_rows(of)?
     let broke: Vec<brain.Item> = [brain.Item { id: "it_wreck", thread: "th_wreck", turn: "tu_wreck", n: 1, author: .Noe, kind: .Failure, text: "The mast broke.", at: brain.now() }]
     w.write_rows(broke)?
+    // The usual name can be a wrapper that needs the real home folder.
+    let python = std.sys.Fs.resolve("out/journey/tools/python3") catch { _ => fail Fault.Missing("Python is not on this machine") }
     let actions: Vec<brain.Action> = [
-        brain.Action { id: "ac_dev", name: "Dev", command: "exec python3 -m http.server 8734 --bind 127.0.0.1" }
+        brain.Action { id: "ac_dev", name: "Dev", command: "exec '$python' -m http.server 8734 --bind 127.0.0.1" }
         brain.Action { id: "ac_clean", name: "Clean", command: "echo clean >> ../../cleaned.txt", settle: true }
         brain.Action { id: "ac_watch", name: "Watch", command: "sleep 4321", stop: true }
     ]
@@ -413,7 +415,8 @@ pub fn outlook_places(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.pick("project.open", "Orchard", .Page("/p/pr_"))?
     b.fill("composer.text", "Say yes")?
     b.click_for("composer.send", .Page("/t/th_"))?
-    if b.sees("Stop", "#head")? { b.click_for("thread.stop", .Gone("Stop"))? }
+    // It can have failed already, because there is nothing at the address of this project.
+    b.wait_for("nothing works there any more", "(document.querySelector('[data-c=\"thread.stop\"]')?.click(), !document.querySelector('[data-c=\"thread.stop\"]'))")?
     b.open(w.origin)?
     b.wait_for("Home has the last project", "document.querySelector('[data-c=\"composer.project\"]').selectedOptions[0].text === 'Orchard'")?
     b.open("${w.origin}/settings/workspaces")?

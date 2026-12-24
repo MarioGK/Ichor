@@ -124,6 +124,7 @@ priv fn projects_are(mut b: Browser, what: str, names: Vec<str>) needs { Drive }
 pub fn arrange_projects(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Projects are folders that fold")?
     projects_are(mut b, "the one that was used last is first", ["Orchard", "Harbor"])?
+    b.wait_for("the lists are short, as at first", "([...document.querySelectorAll('[data-c=\"side.less\"]')].forEach(e => e.click()), !document.querySelector('[data-c=\"side.less\"]'))")?
     b.wait_for("six rows and the way to more", "document.querySelectorAll('.side-folder:has(.side-place[data-folder]) .side-line[data-thread]').length >= 6 && [...document.querySelectorAll('.side-folder')].find(f => f.innerText.includes('Harbor')).querySelectorAll('.side-line[data-thread]').length === 6")?
     b.pick("side.more", "Show more", .Text("Show fewer"))?
     b.wait_for("all of them", "[...document.querySelectorAll('.side-folder')].find(f => f.innerText.includes('Harbor')).querySelectorAll('.side-line[data-thread]').length > 6")?
@@ -329,6 +330,7 @@ pub fn arrange_groups(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.right_click("side.group", "Summer launch")?
     b.click_for("group.snooze", .Text("Until you wake it"))?
     b.pick("snooze.at", "In 3 hours", .Text("Snoozed until"))?
+    for id in ["orchard_1", "harbor_7", "loose_1", "orchard_2"] { settlepull_part(mut b, id, "snoozed")? }
     from_menu(mut b, "Loose talk 3", "thread.group", .Text("Summer launch"))?
     b.pick("group.join", "Summer launch", .Any)?
     unfold(mut b, "Snoozed", "snoozed")?

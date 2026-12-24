@@ -216,7 +216,7 @@ priv fn keeping_server(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.open("${w.origin}/fleet")?
     let was = b.patience_ms
     b.patience_ms = 60_000
-    b.wait_for("the work server is connected", "[...document.querySelectorAll('#fleet .card')].some(e => e.innerText.includes('Work server') && e.querySelector('[title=Connected]'))")?
+    b.wait_for("the work server is connected", "/Online\\s*2 of 2/.test(document.querySelector('#main').innerText)")?
     b.patience_ms = was
 }
 
@@ -299,7 +299,7 @@ pub fn keeping_rows(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     w.start_brain()?
     b.open("${w.origin}/settings/list")?
     let _ = said_to(mut b, "/settings/list/row", "{row: 'projectIcon,projectName|title,spacer,time|environment,branch,agents,pullRequest,issues,tags'}")?
-    b.wait_for("three lines with all of it", "(e => e && e.querySelector('.row-top').children.length === 2 && e.querySelector('.row-top').innerText.includes('Harbor') && ['Work server', 'noe/rich', 'haiku', '#12', 'ENG-42', 'slow'].every(x => e.querySelector('.row-bottom').innerText.includes(x)) && e.querySelector('.row-time'))(document.querySelector('#side-th_rich'))")?
+    b.wait_for("three lines with all of it", "(e => e && e.querySelector('.row-top')?.children.length === 2 && e.querySelector('.row-top').innerText.includes('Harbor') && ['Work server', 'noe/rich', 'haiku', '#12', 'ENG-42', 'slow'].every(x => e.querySelector('.row-bottom').innerText.includes(x)) && e.querySelector('.row-time'))(document.querySelector('#side-th_rich'))")?
     b.look("sidebar-rich-rows")?
     b.open("${w.origin}/settings/list")?
     b.click_for("row.reset", .Gone("Back to the usual row"))?
@@ -556,6 +556,6 @@ pub fn keeping_states(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     w.start_workers()?
     b.open("${w.origin}/fleet")?
     b.patience_ms = 60_000
-    b.wait_for("the server is back", "[...document.querySelectorAll('#fleet .card')].some(e => e.innerText.includes('Work server') && e.querySelector('[title=Connected]'))")?
+    b.wait_for("the server is back", "/Online\\s*2 of 2/.test(document.querySelector('#main').innerText)")?
     b.patience_ms = 15_000
 }

@@ -358,7 +358,7 @@ priv fn sidebar_nap(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     let day = b.read("['sunday', 'tuesday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][(new Date().getUTCDay() + 3) % 7]")?
     let named = "${std.text.upper(day[0..1])}${day[1..day.len()]}"
     for (kind, value) in [("after", "30"), ("after", "2h"), ("tomorrow", "07:15"), (day, "16:00")] {
-        b.choose("snooze.kind", kind)?
+        if b.value("snooze.kind")? != kind { b.choose("snooze.kind", kind)? }
         b.fill("snooze.value", value)?
         b.click_for("snooze.add", .Sends("/settings/snooze/add"))?
     }
