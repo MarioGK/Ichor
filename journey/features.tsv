@@ -162,7 +162,7 @@ old.cli.workspace	proven	Workspaces and members	ichor workspace list, create, me
 old.composer.aside	proven	Write to people without waking the bot	A message marked aside is shown muted and never reaches the bot; it could be promoted later. HTTP and saved in the chat, no button in the last version.
 old.composer.attach-contents	proven	Attach the contents of a project file	In the @ menu, Tab or a button adds the text of the file to the message, up to 256 KiB, not when it looks like a secret.
 old.composer.compact	proven	Summarize the memory by hand	Compact makes a summary of the conversation, keeps recent turns and goes on with less.
-old.composer.decision-reply	proven	Answer a question in the composer slot	The question takes the place of the composer and the draft stays. Esc cancels.
+old.composer.decision-reply	open	Answer a question in the composer slot	The question takes the place of the composer and the draft stays. Esc cancels.
 old.composer.draft	proven	Draft survives a reload	The text of each conversation is kept in the browser and on the server, without texts that look like secrets.
 old.composer.effort	open	Reasoning effort	Low, medium, high or extra high, stored with the model.
 old.composer.enter	proven	What Enter does	Enter sends, or steers while a turn runs. Ctrl or Cmd+Enter queues. Shift+Enter makes a new line.
@@ -178,7 +178,7 @@ old.composer.quickbar	open	Bar with commands, repositories and skills	A button o
 old.composer.refresh-models	open	Refresh the list of models	Button that asks Codex or OpenCode for their models again.
 old.composer.secret-guard	proven	Warn before a key is sent	Prompts and drafts that look like a key are not stored.
 old.composer.skill-chip	proven	Use a skill by name	/name or $name puts a skill into the message so that the model uses it.
-old.composer.slash	proven	Commands with /	/compact, /mission, /soul and /fleet, and all skills by name, with search.
+old.composer.slash	open	Commands with /	/compact, /mission, /soul and /fleet, and all skills by name, with search.
 old.composer.stash	proven	Put a prompt aside	Mod+S puts the text into a list of up to 20 (16,000 characters each) per project; restore, delete. Texts with keys are refused.
 old.composer.stop	open	Stop from the composer	The send button becomes Stop while the bot works and nothing is written.
 old.composer.workspace-default	dropped	Go back to the default model	One click lets the bot follow the default of the workspace again.
@@ -665,9 +665,9 @@ t3.command.fork	proven	/fork	Opens a new thread with the conversation up to the 
 t3.command.goal	proven	/goal keeps the agent working	/goal <criteria> lets the agent go on across turns until it is met; /goal shows it, clear removes it, pause and resume work on Codex and OpenCode. The goal shows at the end of the thread with Resume and Clear.
 t3.command.menu	proven	Slash commands of the provider	/ at the start lists built-in and provider commands of this thread with descriptions, ranked by name first and description second. Within a message only skills, /model and /secret show.
 t3.command.model	open	/model	Opens the model picker from any line.
-t3.command.restart-session	proven	Restart the agent session	A palette command ends the provider session, so that the next message loads new skills, plugins and MCP servers.
+t3.command.restart-session	open	Restart the agent session	A palette command ends the provider session, so that the next message loads new skills, plugins and MCP servers.
 t3.command.side	dropped	Side chat with /side or /btw	Opens a side chat in the right panel with the context, folder, model and permissions of the thread, and sends the question there. The main thread goes on. One can be added to the main thread, deleted or opened large.
-t3.composer.banners	proven	Notices stacked on the composer	Notices about provider, limits, connection and branch share one stack at the composer, with title, details, actions and Dismiss.
+t3.composer.banners	open	Notices stacked on the composer	Notices about provider, limits, connection and branch share one stack at the composer, with title, details, actions and Dismiss.
 t3.composer.code-block	proven	Code block inside the composer	Three backticks and Enter open a block with syntax colors. Enter keeps the indent, Tab and Shift+Tab indent the selected lines, and closing backticks plus Enter or two blank lines leave it.
 t3.composer.code-language	proven	Choose the language of a code block	A picker on the block with search ('Search languages', 'No matching languages.') changes the language of the fence.
 t3.composer.collapse	proven	Composer folds while reading	On a small screen or while reading the composer rests as one row with a preview of the draft and its chips. A tap opens it; Stop stays reachable.
@@ -679,11 +679,11 @@ t3.composer.failed-send	proven	A failed message is not lost	When sending fails, 
 t3.composer.focus-on-open	proven	Composer is ready when a thread opens	Opening a thread puts the caret into the composer on a computer, not on a phone.
 t3.composer.format-shortcuts	proven	Format the selected text	With text selected, typing a marker or Ctrl/Cmd+B, I and similar wraps it in Markdown marks; the same key takes them away.
 t3.composer.held-send	proven	Send as soon as files are ready	Sending while a picture is still prepared or uploading holds the message: 'Sending once image is ready'. It leaves by itself; Edit or Esc cancels.
-t3.composer.hero	proven	Start page with the project in its heading	A new thread shows 'What should we build in <project>?' with a project picker with search, Add project and 'start without a project'.
+t3.composer.hero	dropped	Start page with the project in its heading	A new thread shows 'What should we build in <project>?' with a project picker with search, Add project and 'start without a project'.
 t3.composer.host-pick	dropped	Choose the machine for a new thread	A control (Ctrl/Cmd+Shift+H) shows the machines; load balancing can choose one by free resources and says why none fits.
 t3.composer.length-limit	proven	Limit of 120,000 characters	A message holds up to 120,000 characters. Over it, the composer says how many characters are too many and does not send.
 t3.composer.lists	proven	Lists and quotes continue themselves	'- ', '1. ', '- [ ] ', '> ' and '# ' start a block. Shift+Enter continues it with the next number or marker and leaves it on an empty line. Tab and Shift+Tab change the level. Following numbers are renumbered.
-t3.composer.multiple-models	proven	One prompt to several models	Shift+click selects several models in a new thread of a Git project. Sending starts one thread and one worktree for each, and reports how many started. A failed one can be restored into the composer.
+t3.composer.multiple-models	dropped	One prompt to several models	Shift+click selects several models in a new thread of a Git project. Sending starts one thread and one worktree for each, and reports how many started. A failed one can be restored into the composer.
 t3.composer.not-connected	proven	Composer says when it is not connected	Send is off with 'Environment disconnected', and a banner shows reconnecting, offline and Retry now.
 t3.composer.open-prompt-link	proven	Open a prompt link	/new?prompt=&repo=&provider=&model=&pr= opens a filled draft and never sends. Unknown models fall back with a notice; hidden characters are removed with a warning; an existing draft is only replaced after a question.
 t3.composer.optimistic	proven	Message appears at once	The sent message is in the thread immediately with 'Sending…' and is replaced by the stored one.
@@ -923,7 +923,7 @@ t3.git.pull	proven	Pull the latest changes	'Sync' fast-forwards from upstream; a
 t3.git.push	proven	Push the branch	Pushes and sets the upstream; says when nothing is to push, HEAD is detached or the branch is behind.
 t3.git.push-hooks	dropped	Ask before running push hooks	In restricted modes the push hooks of a repository must be approved as they are; a change asks again, at most 3 times.
 t3.history.recall	proven	Recall sent prompts with the arrow keys	ArrowUp in an empty composer shows earlier prompts of the thread, ArrowDown goes forward. Editing one makes it a normal draft. Older ones load on the way.
-t3.history.recall-mentions	proven	Recalled prompts keep their mentions	Thread and machine chips come back with the text.
+t3.history.recall-mentions	open	Recalled prompts keep their mentions	Thread and machine chips come back with the text.
 t3.install.add-to-path	native	Put the command on the path	About, t3 command installs, removes or adds the command to PATH.
 t3.install.mobile-qr	open	Links to the mobile app	Store links with QR codes on About and on the Welcome page.
 t3.install.one-line	open	Install with one command	curl -fsSL .../install.sh | sh or PowerShell; channel or version by variable; also npx, Homebrew, winget, Scoop, deb, AppImage, AUR, Nix.
@@ -1065,9 +1065,9 @@ t3.media.zoom	open	Zoom and move a picture	Click, plus and minus, 0, pinch and C
 t3.mention.drag-files	proven	Drag a file from the file tree	A file or folder dragged from the files panel becomes a mention at the drop point.
 t3.mention.drag-threads	open	Drag a thread onto the composer	A thread dragged from the side list becomes a thread chip. A thread of an unlinked installation is attached as a transcript file.
 t3.mention.files	proven	Mention files and folders with @	@ and any part of a name searches files and folders of the whole workspace. A pick inserts a chip that shows the file icon and the path on hover.
-t3.mention.machines	proven	Mention a machine	@ offers your machines, so that the agent links or uses one.
+t3.mention.machines	open	Mention a machine	@ offers your machines, so that the agent links or uses one.
 t3.mention.menu-keys	proven	Work the suggestion list by keyboard	Arrow keys move, Enter or Tab takes one, Escape closes it until the next trigger. Groups have headings; loading and empty lists say so.
-t3.mention.models	open	Mention a model	@opus or @opus:opencode offers models that are ready and inserts a chip, for example for delegation. The model of the thread stays.
+t3.mention.models	dropped	Mention a model	@opus or @opus:opencode offers models that are ready and inserts a chip, for example for delegation. The model of the thread stays.
 t3.mention.paste-thread-link	proven	A pasted thread link becomes a chip	A copied thread link pasted into any composer turns into a thread chip.
 t3.mention.projects	proven	Mention a project	@ and part of a project name inserts the full path of its folder on the machine of the thread.
 t3.mention.pull-requests	dropped	Mention a pull request with #	# lists up to 12 of the recent pull requests, linked ones first; digits match by number and words by text after 180 ms. The chip shows state, branches and title.
