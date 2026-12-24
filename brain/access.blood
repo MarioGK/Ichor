@@ -498,6 +498,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /p/*/delete/*", "settings.write", "Deleted a project")
         rule("POST /p/**", "settings.write", "Changed a project")
         rule("POST /projects/browse", "settings.write")
+        rule("POST /api/projects", "settings.write", "Managed a project via API")
         rule("POST /projects/**", "settings.write", "Added a project")
         rule("POST /settings/projects/**", "settings.write", "Changed what counts for projects")
 

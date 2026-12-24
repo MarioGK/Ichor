@@ -1,0 +1,78 @@
+/// The same projects through the command client and the browser, then on a second worker.
+namespace journey
+
+priv fn px_command(w: World, args: Vec<str>) -> str needs { Drive } fails { Fault } {
+    let (code, text, error) = run_noe_cli(w, "${w.folder}/project.token", args)?
+    if code != 0 || !text.starts_with("${w.origin}/p/pr_") { fail Fault.Wrong("The project command failed ($code): $error") }
+    text.trim()
+}
+
+pub fn px_commands(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Manage a folder from a script while the work server is offline")?
+    let made = w.direct(by_cookie(w.cookie), .Post, "/settings/devices/token", "label=Project+script&days=1&preset=chosen&right=settings.write&right=threads.read")?
+    let token = extract_noe_token(made.text)
+    if made.status != 200 || token.is_empty() { fail Fault.Wrong("Could not create a project token") }
+    w.write("project.token", token)?
+    let _ = px_sh(w, "mkdir -p code/net code/float; echo safe > code/net/net.txt")?
+    w.stop_workers()?
+    let result = try px_offline(mut b, w)
+    w.start_workers()?
+    let url = result?
+    b.open("${w.origin}/fleet")?
+    b.wait_for("both servers to reconnect", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
+    b.open("$url/settings")?
+    b.see("${w.folder}/code/float", "#project-facts .repo-row")?
+    b.see("Netting", ".bar")?
+    let _ = px_sh(w, "grep -qx safe code/net/net.txt")?
+    b.proves("t3.projects.cli-manage")
+}
+
+priv fn px_offline(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
+    let folder = "${w.folder}/code/net"
+    let url = px_command(w, ["project", "add", folder.clone(), "--name", "Nets", "--track", "${w.folder}/code/float"])?
+    b.open(url)?
+    b.see("Nets", ".bar")?
+    let _ = px_command(w, ["project", "rename", folder.clone(), "Netting"])?
+    b.see("Netting", "side.project")?
+    let _ = px_command(w, ["project", "remove", folder.clone()])?
+    b.gone("Netting", "side.project")?
+    if px_command(w, ["app", folder.clone()])? != url || px_command(w, [folder.clone()])? != url { fail Fault.Wrong("Opening the folder changed its address") }
+    b.see("Netting", "side.project")?
+    url
+}
+
+pub fn px_servers(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Copy only chosen ignored files when adding the project to a second server")?
+    let _ = px_sh(w, """
+        git init -q -b main code/island
+        cd code/island; echo island > hello; printf '.env*\\ncache/\\n' > .gitignore
+        git add -A; git commit -qm Island
+        git clone -q --bare . ../island.git; git remote add origin "file://$$PWD/../island.git"
+        mkdir cache; echo stays > cache/stays; echo chosen > .env; echo private > .env.other
+        for i in $$(seq 1 205); do touch .env.test$$i; done
+        """)?
+    px_browse(mut b, w, "${w.folder}/code/island")?
+    b.click_for("folder.save", .Page("/p/pr_"))?
+    let project = b.where()?
+    move_second_server(mut b, mut w)?
+    b.open("$project/settings")?
+    b.click_for("project.other-server", .Page("add=clone"))?
+    b.wait_for("200 files and no ignored folder", "document.querySelectorAll('#ignored label.check').length === 200 && !document.querySelector('#ignored').textContent.includes('cache')")?
+    b.click_for("clone.all-ignored", .Any)?
+    b.wait_for("all are selected", "document.querySelectorAll('#ignored input:checked').length === 200")?
+    b.click_for("clone.no-ignored", .Any)?
+    b.wait_for("no file selected", "!document.querySelector('#ignored input:checked')")?
+    b.fill("clone.find-ignored", ".env.other")?
+    b.wait_for("only a matching file", "[...document.querySelectorAll('#ignored label.check')].filter(e=>!e.hidden).length===1")?
+    b.fill("clone.find-ignored", "")?
+    b.click("clone.ignored")?
+    b.fill("clone.to", "${w.folder}/spare/island")?
+    b.click_for("clone.save", .Page("/p/pr_"))?
+    b.see("Cloned into", ".clone-done")?
+    px_until(b, w, "the chosen file on the second machine", "test -f spare/island/.env")?
+    let _ = px_sh(w, "grep -qx island spare/island/hello; grep -qx chosen spare/island/.env; test ! -e spare/island/.env.other; test ! -e spare/island/cache; test $$(find spare/island -name '.env*' | wc -l) -eq 1")?
+    b.click_for("project.settings", .Page("/settings"))?
+    b.see("Spare server: ${w.folder}/spare/island", "#project-location")?
+    b.proves("t3.projects.copy-ignored-files")
+    b.proves("t3.projects.several-machines")
+}

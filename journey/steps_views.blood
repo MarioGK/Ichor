@@ -1190,7 +1190,7 @@ priv fn views_welcome_early_steps(mut b: Browser, mut w: World) needs { Drive } 
     b.proves("t3.threads.welcome.page")
 }
 
-priv fn extract_noe_token(html: str) -> str {
+pub fn extract_noe_token(html: str) -> str {
     let parts = html.split("noe_")
     if parts.len() < 2 { return "" }
     let rest = parts[1].clone()
@@ -1211,7 +1211,7 @@ priv fn run_shell_ok(script: str) needs { Drive } fails { Fault } {
     if !(out.status is .Code { code: 0 }) { fail Fault.Wrong("shell helper exited non-zero: ${out.stderr}") }
 }
 
-priv fn run_noe_cli(w: World, token_file: str, args: Vec<str>) -> (i64, str, str) needs { Drive } fails { Fault } {
+pub fn run_noe_cli(w: World, token_file: str, args: Vec<str>) -> (i64, str, str) needs { Drive } fails { Fault } {
     let cmd = std.sys.command("out/journey/bin/noe-brain")
     cmd.args = args.clone()
     cmd.env = .Some(["NOE_ORIGIN=${w.origin}", "NOE_TOKEN_FILE=$token_file"])

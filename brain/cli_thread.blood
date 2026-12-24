@@ -210,7 +210,7 @@ pub fn World.api_threads_model(mut w: World, q: Req, id: str, raw: str) -> Resul
 
 // --- Command-line client (`noe-brain thread ...`) ---
 
-priv fn cli_http(origin: str, token: str, path: str, body: Option<str>) -> Result<str, str> needs { http.Client } {
+pub fn cli_http(origin: str, token: str, path: str, body: Option<str>) -> Result<str, str> needs { http.Client } {
     try {
         let req = match body {
             .Some(b) => http.ClientRequest.new(.Post, "$origin$path").with_bearer(token)?.with_header("Content-Type", "application/json")?.with_text_body(b)

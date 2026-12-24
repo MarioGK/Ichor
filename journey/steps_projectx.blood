@@ -19,7 +19,7 @@ pub fn projectx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
 }
 
 /// What follows needs only the projects of the first feature, so each one runs also when another failed.
-pub fn projectx_more(mut b: Browser, w: World, name: str) needs { Drive } fails { Fault } {
+pub fn projectx_more(mut b: Browser, mut w: World, name: str) needs { Drive } fails { Fault } {
     match name {
         "Icons of projects" => px_icons(mut b, w)?
         "Settings of projects" => px_layers(mut b, w)?
@@ -33,11 +33,13 @@ pub fn projectx_more(mut b: Browser, w: World, name: str) needs { Drive } fails 
         "Project tools" => px_model_tools(mut b, w)?
         "Publish completed turns" => px_publish(mut b, w)?
         "Scratch projects" => px_personal(mut b, w)?
+        "Project commands" => px_commands(mut b, mut w)?
+        "Projects on two servers" => px_servers(mut b, mut w)?
         _ => px_many(mut b, w)?
     }
 }
 pub fn projectx_features() -> Vec<str> {
-    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns", "Clone protocols"]
+    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns", "Clone protocols", "Project commands", "Projects on two servers"]
 }
 
 pub fn px_sh(w: World, script: str) -> str needs { Drive } fails { Fault } {
@@ -69,7 +71,7 @@ priv fn projectx_ground(w: World) needs { Drive } fails { Fault } {
 }
 
 /// Goes to a folder in the form, and waits until the server showed it.
-priv fn px_browse(mut b: Browser, w: World, path: str) needs { Drive } fails { Fault } {
+pub fn px_browse(mut b: Browser, w: World, path: str) needs { Drive } fails { Fault } {
     b.open("${w.origin}/p?add=folder")?
     b.wait_for("the first folder", "document.querySelector('#browse [data-path]')")?
     b.fill("browse.path", path)?

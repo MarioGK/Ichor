@@ -242,6 +242,16 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
                 if second == "leave" { cut_off(world, lives) }
                 return .Reply(match said { .Some(text) => http.Response.text(200, text).with_content_type(if second == "mcp" { "application/json" } else { "text/plain" }), .None => http.Response.status(202) })
             }
+            if first == "api" && second == "projects" && q.at(2).is_empty() {
+                let raw = std.bytes.to_str(req.body_bytes()) ?? "{}"
+                let result: Result<str, str> = .Err("Invalid project request.")
+                world.with_mutex { mut w =>
+                    let before = w.audit_before(q)
+                    result = w.api_project(q, raw)
+                    if result.is_ok() { w.audit_after(q, before, .Done) }
+                }
+                return .Reply(match result { .Ok(json) => http.Response.text(200, json).with_content_type("application/json").with_header("Cache-Control", "no-store"), .Err(why) => http.Response.text(422, why) })
+            }
             if first == "api" && second == "threads" {
                 let raw = std.bytes.to_str(req.body_bytes()) ?? "{}"
                 let tid = q.at(2)

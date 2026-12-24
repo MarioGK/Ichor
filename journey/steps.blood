@@ -535,7 +535,7 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
             b.end_feature(move done)
             for name in projectx_features() {
                 b.feature(name)
-                let next = try projectx_more(mut b, w, name)
+                let next = try projectx_more(mut b, mut w, name)
                 b.end_feature(move next)
             }
         }

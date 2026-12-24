@@ -4,6 +4,11 @@ namespace brain
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         if (std.os.args().get_cloned(0) ?? "") == "trace" { return ops_summary(setting("NOE_DATA", "data"), std.os.args()) }
+        let command = std.os.args().get_cloned(0) ?? ""
+        if command == "project" || command == "app" || command.starts_with("/") {
+            let tok = secret_file("NOE_TOKEN_FILE")
+            return project_cli(std.os.args(), setting("NOE_ORIGIN", "http://127.0.0.1:8081"), if tok.is_empty() { setting("NOE_TOKEN", "") } else { tok })
+        }
         match std.os.args().get_cloned(0) ?? "" {
             "doctor" | "backup" | "restore" | "drill" => return ops_cli(std.os.args(), setting("NOE_ORIGIN", ""), secret_file("NOE_TOKEN_FILE"))
             "thread" => {
