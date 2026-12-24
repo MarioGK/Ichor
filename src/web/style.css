@@ -1,0 +1,35 @@
+:root { color-scheme: dark; --ground: #000; --card: #0a0b0e; --raised: #14151b; --line: #24262e; --text: #f2f2f5; --dim: #9a9ca8; --blood: #d41328; --bright: #ff4d5e; --ask: #f0b429; --done: #3ecf8e; font: 15px/1.5 system-ui, sans-serif; }
+@media (prefers-color-scheme: light) { :root { color-scheme: light; --ground: #fff; --card: #f7f7f9; --raised: #ededf1; --line: #dcdde3; --text: #14151b; --dim: #5d606c; --bright: #b80f24; --ask: #8a5a00; --done: #0d7a4c; } }
+* { box-sizing: border-box; margin: 0 }
+body { background: var(--ground); color: var(--text) }
+button, input, select, textarea { font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--line); border-radius: 9px; padding: 7px 12px }
+button { cursor: pointer } button:hover { border-color: var(--dim) } button:disabled { opacity: .45; cursor: default }
+:focus-visible { outline: 2px solid var(--bright); outline-offset: 1px }
+.go { background: var(--blood); border-color: var(--blood); color: #fff; font-weight: 600 }
+.quiet { background: none; border-color: transparent; color: var(--dim); padding: 4px 8px }
+input, textarea, select { width: 100%; background: var(--card) } textarea { resize: none }
+h1 { font-size: 26px } h2 { font-size: 13px; color: var(--dim); font-weight: 600; margin: 18px 0 8px } h3 { font-size: 16px } h4 { font-size: 13px; margin: 10px 0 2px }
+small { font-size: 13px; color: var(--dim) } .ask, small.ask { color: var(--ask) } .dim { color: var(--dim) } a { color: var(--dim); font-size: 13px }
+.row { display: flex; gap: 8px; align-items: center; justify-content: space-between } .wrap { flex-wrap: wrap; justify-content: flex-start } .stack { display: grid; gap: 8px; margin: 8px 0 }
+.app { display: grid; grid-template-columns: 260px minmax(0, 1fr) 380px; height: 100dvh }
+nav, aside { overflow-y: auto; padding: 14px } nav { border-right: 1px solid var(--line) } aside { border-left: 1px solid var(--line) }
+.brand { display: flex; gap: 9px; align-items: center; font-size: 18px; padding: 4px 6px 16px } .brand i { font-size: 12px; color: var(--ask); font-style: normal }
+.project { display: grid; width: 100%; text-align: left; background: none; border-color: transparent; margin-bottom: 2px } .project[aria-current=true] { background: var(--raised); box-shadow: inset 3px 0 var(--blood) }
+.server { padding: 8px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 11px; margin-bottom: 8px } .server[data-off] { opacity: .55 } .server small { margin-right: auto }
+.bar { display: grid; grid-template-columns: 74px 1fr 72px; gap: 8px; align-items: center; font-size: 12px; color: var(--dim) } .bar > i { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden } .bar i i { display: block; height: 100%; background: var(--dim); transition: width .6s } .bar i i[data-hot] { background: var(--ask) } .bar span:last-child { text-align: right }
+main { display: grid; grid-template-rows: auto 1fr auto; min-height: 0 } header { display: flex; gap: 12px; align-items: baseline; padding: 15px 22px; border-bottom: 1px solid var(--line); min-width: 0 } header small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.chat { overflow-y: auto; padding: 22px; display: flex; flex-direction: column; gap: 14px } .chat > * { max-width: 680px; width: fit-content }
+.msg { overflow-wrap: anywhere } .msg p { white-space: pre-wrap } .msg[data-from=you] { align-self: flex-end; background: color-mix(in oklab, var(--blood) 24%, var(--ground)); border: 1px solid color-mix(in oklab, var(--blood) 45%, var(--ground)); border-radius: 14px 14px 4px 14px; padding: 9px 14px }
+.thinking { color: var(--dim); animation: breathe 1.8s infinite } @keyframes breathe { 50% { opacity: .45 } } @media (prefers-reduced-motion: reduce) { .thinking { animation: none } }
+.say { margin: 0 22px 20px; border: 1px solid var(--blood); border-radius: 14px; padding: 8px; display: flex; gap: 8px; align-items: flex-end; background: var(--card) } .say textarea { border: 0; background: none; outline: 0 }
+.empty { margin: auto; text-align: center; display: grid; gap: 10px; justify-items: center; padding: 30px } .empty p { color: var(--dim); max-width: 40ch }
+article { background: var(--card); border: 1px solid var(--line); border-radius: 13px; padding: 12px 14px; margin-bottom: 10px; display: grid; gap: 7px; overflow-wrap: anywhere } article[data-needs] { border-color: var(--ask) } article p, article li { font-size: 14px } article ul { padding-left: 18px }
+.state { color: var(--bright) } [data-state=delivered] .state { color: var(--done) } [data-needs] .state { color: var(--ask) } [data-state=stopped] .state { color: var(--dim) }
+summary { cursor: pointer; color: var(--dim); font-size: 13px } .goal { white-space: pre-wrap; margin: 8px 0 } .runs { list-style: none; padding: 0 !important; display: grid; gap: 7px }
+.rules label { display: grid; grid-template-columns: 120px 1fr; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px } .rules .check { display: flex; width: auto } .check input { width: auto }
+.way { width: 100% } .way path { fill: none; stroke: var(--line); stroke-width: 2 } .way path[data-done] { stroke: var(--blood) } .way circle { fill: var(--ground); stroke: var(--dim); stroke-width: 2 } .way text { fill: var(--text); font-size: 11px; font-weight: 700; text-anchor: middle }
+[data-task=running] circle { stroke: var(--text); animation: breathe 1.4s infinite } [data-task=done] circle, [data-task=goal] circle { fill: var(--blood); stroke: var(--blood) } [data-task=done] text { fill: #fff } [data-task=stuck] circle { stroke: var(--ask) } .way .tick { stroke: var(--dim) } [data-task=goal] .tick { stroke: #fff }
+.wrong { position: fixed; top: 14px; left: 50%; translate: -50%; background: var(--raised); border: 1px solid var(--ask); border-radius: 10px; padding: 9px 15px; max-width: 90vw }
+footer { display: none }
+@media (max-width: 1000px) { .app { grid-template-columns: 1fr; grid-template-rows: 1fr auto } nav, aside { display: none; border: 0 } main { display: none } [data-view=chat] main, [data-view=chat] > .empty { display: grid } [data-view=board] aside, [data-view=pool] nav { display: block }
+  footer { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); padding: 6px 8px calc(6px + env(safe-area-inset-bottom)) } footer button { background: none; border: 0; color: var(--dim); min-height: 42px } footer [aria-current=true] { color: var(--bright); font-weight: 600 } .chat { padding: 16px } .say { margin: 0 10px 10px } input, textarea, select { font-size: 16px } }
