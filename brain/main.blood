@@ -181,7 +181,7 @@ priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
         defer signals.close() ?? ()
         std.sys.Stdio.eprintln("noe-brain ${config.version} listens on ${config.port}")
         scope {
-            let opener = fork { if !project_link.is_empty() { let _ = launch.show(config.origin, project_link) } }
+            let opener = fork { provide { std.sys.Env.Snapshot } { if !project_link.is_empty() { let _ = launch.show(config.origin, project_link) } } }
             defer opener.join_ok()
             let painter = fork { paint(world, config, stop) }
             let saver = fork { save(world, stop) }
