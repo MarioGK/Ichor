@@ -1,5 +1,5 @@
 /** The quest board, the Leaders of the workspace and their tavern. */
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { levelOf } from "../level.ts"
 import type { Leader, Project, Quest, Room, Tavern } from "../types.ts"
 import { order, useLive } from "./live.ts"
@@ -28,46 +28,53 @@ export function Board({ project, room, view, quest }: { project?: Project; room?
       </nav>}
     </header>
     <div className="panel">
-      {tab === "board" ? <Quests quests={live.quest.filter(q => room ? q.room === room.id : q.project === project!.id)} chosen={quest} />
+      {tab === "board" ? <Quests quests={live.quest.filter(q => room ? q.room === room.id : q.project === project!.id)} chosen={quest} guest={guest} />
         : tab === "leaders" ? <Leaders project={project!} /> : <TavernView project={project!} />}
     </div>
   </>
 }
 
-function Quests({ quests, chosen }: { quests: Quest[]; chosen: string }) {
+/** All quest cards share one parent so changing state reorders a card without remounting it. */
+function Quests({ quests, chosen, guest }: { quests: Quest[]; chosen: string; guest?: boolean }) {
   const [all, setAll] = useState(false)
   const latest = (a: Quest, b: Quest) => (b.n ?? 0) - (a.n ?? 0)
   const delivered = quests.filter(q => q.state === "delivered").sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))
-  const groups: [string, Quest[]][] = [
-    ["Needs you", quests.filter(needs).sort(latest)],
-    ["Under way", quests.filter(q => busy(q) || q.state === "paused").sort(latest)],
-    ["Open for all", quests.filter(q => q.state === "posted").sort(latest)],
-    ["Delivered", all ? delivered : delivered.slice(0, 4)],
-    ["Stopped", quests.filter(q => q.state === "stopped").sort(latest).slice(0, all ? undefined : 2)],
+  const stopped = quests.filter(q => q.state === "stopped").sort(latest)
+  const needsTitle = guest ? "Waits for the owner" : "Needs you"
+  const groups: [string, Quest[], number][] = [
+    [needsTitle, quests.filter(needs).sort(latest), 0],
+    ["Under way", quests.filter(q => busy(q) || q.state === "paused").sort(latest), 0],
+    ["Open notice", quests.filter(q => q.state === "posted").sort(latest), 0],
+    ["Delivered", all ? delivered : delivered.slice(0, 4), delivered.length],
+    ["Stopped", all ? stopped : stopped.slice(0, 2), stopped.length],
   ]
-  const hidden = delivered.length + quests.filter(q => q.state === "stopped").length - groups[3]![1].length - groups[4]![1].length
+  const hidden = delivered.length + stopped.length - groups[3]![1].length - groups[4]![1].length
   if (!quests.length) return <div className="nothing"><img src={mark} alt="" width={56} height={56} /><h3>The board is empty</h3><p>Write what you want in the chat. Each wish becomes a quest here.</p></div>
-  return <>
-    {groups.map(([title, list]) => list.length > 0 && <section key={title} aria-label={title}>
-      <h2>{title}<span>{title === "Delivered" ? delivered.length : list.length}</span></h2>
-      {list.map(q => <QuestCard key={q.id} q={q} full open={q.id === chosen} />)}
-    </section>)}
-    {!all && hidden > 0 && <button className="quiet" onClick={() => setAll(true)}>Show {hidden} older</button>}
-  </>
+
+  const flat: ReactNode[] = []
+  for (const [title, list, total] of groups) {
+    if (!list.length) continue
+    flat.push(<h2 key={`head:${title}`} className="group-head" data-needs={(!guest && title === needsTitle) || undefined}>{title}<span>{total || list.length}</span></h2>)
+    for (const q of list) flat.push(<QuestCard key={q.id} q={q} full open={q.id === chosen} />)
+  }
+  return <div className="board-quests">
+    {flat}
+    {!all && hidden > 0 && <button className="quiet show-older" onClick={() => setAll(true)}>Show {hidden} older</button>}
+  </div>
 }
 
 function Leaders({ project }: { project: Project }) {
   const live = useLive()
   const team = live.leader.filter(l => l.project === project.id).sort((a, b) => b.level - a.level || b.xp - a.xp)
-  if (!team.length) return <div className="nothing"><Face size={56} /><h3>No Leader yet</h3><p>The first quest of this workspace calls one. They stay, learn and grow.</p></div>
+  if (!team.length) return <div className="nothing"><span className="face"><Face size={56} /></span><h3>No Leader yet</h3><p>The first quest of this workspace calls one. They stay, learn and grow.</p></div>
   return <>{team.map(l => <LeaderCard key={l.id} l={l} quest={live.quest.find(q => q.id === l.quest && !over(q))} />)}</>
 }
 
 function LeaderCard({ l, quest }: { l: Leader; quest?: Quest }) {
   const { level, have, need } = levelOf(l.xp)
-  return <article className="leader">
+  return <article className="leader" data-leader={l.id}>
     <header>
-      <Face leader={l} size={56} />
+      <span className="face"><Face leader={l} size={56} /></span>
       <div>
         <Field value={l.name} save={name => name && order("leader", { id: l.id, name })} aria-label="Name" maxLength={40} />
         <Field value={l.field} save={field => field && order("leader", { id: l.id, field })} aria-label="Field" maxLength={40} />
@@ -108,7 +115,7 @@ function TavernView({ project }: { project: Project }) {
       {said.map((t, i) => { const q = live.quest.find(q => q.id === t.quest); return <li key={t.id} data-kind={t.kind}>
         {(!said[i - 1] || new Date(said[i - 1]!.at).toDateString() !== new Date(t.at).toDateString()) && <p className="day"><span>{day(t.at)}</span></p>}
         <div className="said">
-          {t.kind === "leader" ? <Face leader={who(t)} size={30} />
+          {t.kind === "leader" ? <span className="face"><Face leader={who(t)} size={30} /></span>
             : t.kind === "you" ? <Person id={live.me?.id ?? t.from} size={30} />
             : <img className="sigil" src={mark} alt="" width={30} height={30} />}
           <div><p className="author"><b>{name(t)}</b>{q && <a href={`#w/${q.project}/board/${q.id}`}>quest {q.n}</a>}<time>{clock(t.at)}</time></p><Markdown text={t.text} /></div>

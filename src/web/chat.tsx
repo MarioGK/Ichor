@@ -5,9 +5,42 @@ import { Composer } from "./composer.tsx"
 import { order, useLive, type State } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
 import { QuestCard } from "./quest.tsx"
-import { clock, day, go, Icon, mark, needs, Person, safeLink, size, Tile } from "./ui.tsx"
+import { clock, day, go, Icon, mark, needs, Person, safeLink, size, StateIcon, Tile } from "./ui.tsx"
 
-type Item = { at: number; id: string; message?: Message; quest?: Quest }
+type StateLineKind = "stuck" | "wait" | "asking" | "push" | "done"
+const STATE_LINE = /^(stuck|wait|asking|push|done)-/
+const stateLineKind = (m: Message): StateLineKind | undefined =>
+  m.from === "god" && m.quest ? (STATE_LINE.exec(m.id)?.[1] as StateLineKind | undefined) : undefined
+
+const stateLineToQuestState: Record<StateLineKind, Quest["state"]> = {
+  stuck: "stuck",
+  wait: "paused",
+  asking: "asking",
+  push: "push?",
+  done: "delivered",
+}
+
+function stateLineText(kind: StateLineKind, q: Quest | undefined, m: Message, guest: boolean) {
+  if (!q) {
+    const first = m.text.split("\n")[0]?.replace(/\s+/g, " ").trim() ?? ""
+    return first.length > 120 ? `${first.slice(0, 119).trimEnd()}…` : first
+  }
+  const n = q.n !== undefined ? `Quest ${q.n}` : "Quest"
+  const title = q.title.replace(/\s+/g, " ").trim()
+  const verb = kind === "asking" ? (guest ? "waits for the owner’s Go" : "waits for your Go")
+    : kind === "push" ? (guest ? "passed the Judge, waits for the owner" : "passed the Judge and waits for your push")
+    : kind === "done" ? "is delivered"
+    : kind === "stuck" ? "is stuck"
+    : "waits"
+  return `${n} ${verb}: ${title}`
+}
+
+type StreamEntry =
+  | { kind: "day"; key: string; at: number }
+  | { kind: "msg"; key: string; at: number; message: Message; follows: boolean }
+  | { kind: "line"; key: string; at: number; message: Message; lineKind: StateLineKind; quest?: Quest; isLatest: boolean }
+  | { kind: "quest"; key: string; at: number; quest: Quest; attached: boolean }
+
 const godBusy = (p?: Project) => !!p?.god && !p.god.ended
 
 export function Chat({ project, room }: { project?: Project; room?: Room }) {
@@ -17,15 +50,60 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
   const members = room ? [...new Set([room.owner, ...room.members])] : []
   const messages = live.message.filter(m => room ? m.room === room.id : m.project === project!.id && !m.room)
   const quests = live.quest.filter(q => room ? q.room === room.id : q.project === project!.id)
+  const questById = new Map(quests.map(q => [q.id, q]))
   const projects = room ? room.gods : [project!.id]
   // Older messages exist when the newest 300 are full.
   // Only the owner can ask for them.
   const full = guest ? (room && !live.first[room.id] && live.message.filter(m => m.room === room.id).length >= 300 ? [room.id] : []) : projects.filter(id => !live.first[id] && live.message.filter(m => m.project === id).length >= 300)
   const since = full.length ? Math.min(...messages.map(m => m.at)) : 0
-  const items: Item[] = [
+
+  // Each quest appears once: attached to its newest state line, or where it was posted when there is none.
+  const latestLine = new Map<string, Message>()
+  for (const m of messages) {
+    if (!stateLineKind(m) || !m.quest || !questById.has(m.quest)) continue
+    const prev = latestLine.get(m.quest)
+    if (!prev || m.at > prev.at || (m.at === prev.at && m.id.localeCompare(prev.id) > 0)) latestLine.set(m.quest, m)
+  }
+
+  type Base = { at: number; id: string; message?: Message; quest?: Quest }
+  const base: Base[] = [
     ...messages.map(m => ({ at: m.at, id: m.id, message: m })),
-    ...quests.filter(q => (q.at ?? 0) >= since).map(q => ({ at: q.at ?? Number.MAX_SAFE_INTEGER, id: q.id, quest: q })),
+    ...quests.filter(q => !latestLine.has(q.id) && (q.at ?? 0) >= since).map(q => ({ at: q.at ?? Number.MAX_SAFE_INTEGER, id: q.id, quest: q })),
   ].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
+
+  // Flatten day headers, messages, state lines, and quest cards under one parent so moving a card never remounts it.
+  const stream: StreamEntry[] = []
+  let prevDay = ""
+  let prevBubble: Message | undefined
+  for (const b of base) {
+    const dayStr = b.at !== Number.MAX_SAFE_INTEGER ? new Date(b.at).toDateString() : ""
+    const newDay = !!dayStr && dayStr !== prevDay
+    if (newDay) {
+      stream.push({ kind: "day", key: `day-${dayStr}`, at: b.at })
+      prevDay = dayStr
+      prevBubble = undefined
+    }
+    if (b.quest) {
+      stream.push({ kind: "quest", key: `quest-${b.quest.id}`, at: b.at, quest: b.quest, attached: false })
+      prevBubble = undefined
+      continue
+    }
+    const m = b.message!
+    const lk = stateLineKind(m)
+    if (lk) {
+      const q = m.quest ? questById.get(m.quest) ?? live.quest.find(x => x.id === m.quest) : undefined
+      const isLatest = !!q && latestLine.get(q.id)?.id === m.id
+      stream.push({ kind: "line", key: m.id, at: m.at, message: m, lineKind: lk, quest: q, isLatest })
+      if (isLatest && q) {
+        stream.push({ kind: "quest", key: `quest-${q.id}`, at: m.at, quest: q, attached: true })
+      }
+      prevBubble = undefined
+    } else {
+      const follows = !!prevBubble && prevBubble.from === m.from && prevBubble.by === m.by && prevBubble.project === m.project && m.at - prevBubble.at < 300_000
+      stream.push({ kind: "msg", key: m.id, at: m.at, message: m, follows })
+      prevBubble = m
+    }
+  }
 
   const nameOf = (id?: string) => live.user.find(u => u.id === id)?.name
   const named = room ? [...gods.map(p => p.name), ...members.map(nameOf).filter((n): n is string => !!n)] : []
@@ -42,6 +120,9 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
   const typed = useRef(0)
   const title = room ? room.name : project!.name
 
+  const firstKey = stream[0]?.key
+  const lastKey = stream.at(-1)?.key
+
   return <main className="chatpane">
     <header className="bar-top">
       <button className="icon-button back" aria-label="All chats" onClick={() => go("menu")}><Icon name="back" /></button>
@@ -56,20 +137,18 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
       {(room || !guest) && <button className="icon-button" aria-label={room ? "Settings of the room" : "Settings of the workspace"} title={room ? "Room" : "Workspace settings"} onClick={() => go(`${room ? "r" : "w"}/${room?.id ?? project!.id}/setup`)}><Icon name="tune" /></button>}
     </header>
 
-    <Scroll key={room?.id ?? project!.id} count={items.length} first={items[0]?.id}
+    <Scroll key={room?.id ?? project!.id} count={stream.length} first={firstKey} last={lastKey}
       older={full.length ? () => { for (const id of full) order("older", { ...(guest ? { room: id } : { project: id }), before: Math.min(...live.message.filter(m => (guest ? m.room : m.project) === id).map(m => m.at)) }) } : undefined}>
-      {!items.length && <div className="hello">
+      {!stream.length && <div className="hello">
         <img src={mark} alt="" width={88} height={88} />
         <h2>{title}</h2>
         <p>{room ? gods.length > 1 ? "Write to the people here, or name a God with @ to ask it for something." : "Write here. Everybody in the room reads it, and the God listens." : "I am the God of this workspace. Tell me what you need, and I make quests of it."}</p>
       </div>}
-      {items.map((it, i) => {
-        const before = items[i - 1]
-        const newDay = it.at !== Number.MAX_SAFE_INTEGER && (!before || new Date(before.at).toDateString() !== new Date(it.at).toDateString())
-        return <div key={it.id} className="item">
-          {newDay && <p className="day"><span>{day(it.at)}</span></p>}
-          {it.quest ? <QuestCard q={it.quest} /> : <Bubble m={it.message!} live={live} names={named} inRoom={!!room} follows={!newDay && !!before?.message && before.message.from === it.message!.from && before.message.by === it.message!.by && before.message.project === it.message!.project && it.at - before.at < 300_000} />}
-        </div>
+      {stream.map(it => {
+        if (it.kind === "day") return <p key={it.key} className="day"><span>{day(it.at)}</span></p>
+        if (it.kind === "quest") return <div key={it.key} className="item item-quest" data-attached={it.attached || undefined}><QuestCard q={it.quest} /></div>
+        if (it.kind === "line") return <div key={it.key} className="item item-line"><StateLine m={it.message} kind={it.lineKind} q={it.quest} isLatest={it.isLatest} guest={guest} room={room} /></div>
+        return <div key={it.key} className="item"><Bubble m={it.message} live={live} names={named} inRoom={!!room} follows={it.follows} /></div>
       })}
       {thinking.map(p => <p key={p.id} className="thinking" role="status"><i /><i /><i />
         <span>{room ? `The God of ${p.name}` : "The God"} is reading, on {p.god!.server}</span>
@@ -84,31 +163,79 @@ export function Chat({ project, room }: { project?: Project; room?: Room }) {
   </main>
 }
 
-/** Stays at the end while somebody follows it, and stays where they are when they read further up. */
-function Scroll({ children, count, first, older }: { children: ReactNode; count: number; first?: string; older?: () => void }) {
+function StateLine({ m, kind, q, isLatest, guest, room }: { m: Message; kind: StateLineKind; q?: Quest; isLatest: boolean; guest: boolean; room?: Room }) {
+  const words = stateLineText(kind, q, m, guest)
+  const href = q ? (room ? `#r/${room.id}/board/${q.id}` : !guest ? `#w/${q.project}/board/${q.id}` : undefined) : undefined
+  return <div className="state-line" data-kind={kind} data-latest={isLatest || undefined}>
+    <StateIcon state={stateLineToQuestState[kind]} size={14} />
+    {!isLatest && href
+      ? <a className="state-line-text" href={href}>{words}</a>
+      : <span className="state-line-text">{words}</span>}
+    <time>{clock(m.at)}</time>
+  </div>
+}
+
+/** Stays at the end while somebody follows it, and keeps the reading place when cards move or older messages load. */
+function Scroll({ children, count, first, last, older }: { children: ReactNode; count: number; first?: string; last?: string; older?: () => void }) {
   const box = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null)
-  const stuck = useRef(true), height = useRef(0), seen = useRef({ first, count })
+  const stuck = useRef(true), height = useRef(0), seen = useRef({ first, last, count })
+  const anchor = useRef<{ el: HTMLElement; offset: number } | null>(null)
   const [fresh, setFresh] = useState(false)
-  const down = () => { stuck.current = true; setFresh(false); box.current!.scrollTop = box.current!.scrollHeight }
+
+  const recordAnchor = () => {
+    const b = box.current, inn = inner.current
+    if (!b || !inn || stuck.current) { anchor.current = null; return }
+    const items = [...inn.querySelectorAll<HTMLElement>(":scope > .item:not(.item-quest), :scope > .day")]
+    const visible = items.find(el => el.offsetTop + el.offsetHeight > b.scrollTop + 4)
+      ?? [...inn.querySelectorAll<HTMLElement>(":scope > .item")].find(el => el.offsetTop + el.offsetHeight > b.scrollTop + 4)
+    anchor.current = visible ? { el: visible, offset: visible.offsetTop - b.scrollTop } : null
+  }
+
+  const down = () => {
+    stuck.current = true
+    anchor.current = null
+    setFresh(false)
+    if (box.current) box.current.scrollTop = box.current.scrollHeight
+  }
+
   useLayoutEffect(() => {
     const b = box.current!
-    // Older messages came in above: what was read stays in its place.
-    if (seen.current.first !== first && !stuck.current && b.scrollTop < 200) b.scrollTop += b.scrollHeight - height.current
-    else if (count > seen.current.count && !stuck.current) setFresh(true)
-    seen.current = { first, count }
+    const changedLast = last !== seen.current.last
+    const grew = count > seen.current.count
+    if (stuck.current) {
+      b.scrollTop = b.scrollHeight
+    } else if (anchor.current && inner.current?.contains(anchor.current.el)) {
+      b.scrollTop = Math.max(0, anchor.current.el.offsetTop - anchor.current.offset)
+    } else if (seen.current.first !== first && b.scrollTop < 200) {
+      b.scrollTop += b.scrollHeight - height.current
+    }
+    if (!stuck.current && (changedLast || (grew && seen.current.first === first))) setFresh(true)
+    seen.current = { first, last, count }
     height.current = b.scrollHeight
+    recordAnchor()
   })
+
   // Pictures that load and cards that grow must not push the end out of sight.
   useEffect(() => {
-    const watch = new ResizeObserver(() => { if (stuck.current) down(); height.current = box.current!.scrollHeight })
+    const watch = new ResizeObserver(() => {
+      const b = box.current
+      if (!b) return
+      if (stuck.current) down()
+      else if (anchor.current && inner.current?.contains(anchor.current.el)) {
+        b.scrollTop = Math.max(0, anchor.current.el.offsetTop - anchor.current.offset)
+      }
+      height.current = b.scrollHeight
+    })
     watch.observe(inner.current!); watch.observe(box.current!)
     return () => watch.disconnect()
   }, [])
+
   return <div className="scroller">
     <div ref={box} className="chat" role="log" aria-label="Messages" tabIndex={0} onScroll={e => {
       const b = e.currentTarget
       stuck.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80
-      if (stuck.current) setFresh(false)
+      if (stuck.current) { setFresh(false); anchor.current = null }
+      else recordAnchor()
     }}>
       <div ref={inner} className="stream">
         {older && <button className="quiet older" onClick={older}>Show earlier messages</button>}
