@@ -389,10 +389,14 @@ priv fn px_file(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if v.get_view("properties") is .None { fail Fault.Wrong("The schema has no properties") }
     b.open(boat)?
     if b.words_of("new URL(document.querySelector('[data-c=\"file.schema\"]').href).pathname")? != "/web/project-file.json" { fail Fault.Wrong("The page does not lead to the schema") }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let npm = find_program("", ["npm"], ["/run/current-system/sw/bin/npm", "$home/.local/share/mise/installs/node/*/bin/npm"]) ?? fail Fault.Missing("npm is not installed.")
+    let node = find_program("", ["node"], ["/run/current-system/sw/bin/node", "$home/.local/share/mise/installs/node/*/bin/node"]) ?? fail Fault.Missing("node is not installed.")
     w.write("project-schema.json", schema.text)?
     let _ = px_sh(w, """
-        npm install --ignore-scripts --no-audit --no-fund --fetch-retries=1 --prefix editor vscode-json-languageservice@5.6.4
-        node <<'JS'
+        export PATH="$$(dirname '$node'):$$PATH"
+        '$npm' install --ignore-scripts --no-audit --no-fund --fetch-retries=1 --prefix editor vscode-json-languageservice@5.6.4
+        '$node' <<'JS'
         const {getLanguageService, TextDocument} = require('./editor/node_modules/vscode-json-languageservice');
         const assert = require('node:assert/strict');
         const service = getLanguageService({});

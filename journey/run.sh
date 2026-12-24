@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 limit=900000
-if [[ " $* " == *" tools "* || " $* " == *" mcp "* || " $* " == *" quests "* || $# == 0 ]]; then limit=1800000; fi
+if [[ " $* " == *" tools "* || " $* " == *" mcp "* || " $* " == *" quests "* || " $* " == *" projectx "* || $# == 0 ]]; then limit=1800000; fi
 # The worker retries after 5, 20 and 80 real minutes.
 if [[ " $* " == *" backoff "* || $# == 0 ]]; then limit=7800000; fi
 # Restarts, updates and backups of whole servers follow one another here.

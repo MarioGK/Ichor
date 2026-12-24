@@ -113,48 +113,15 @@ pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("forge.save", .Text("Signed in to github.com as $other."))?
     b.choose("forges.choice", user)?
     b.see("Saved.")?
-<<<<<<< HEAD
-    b.wait_for("the owner choice has focus", "(e=>(e.focus(),document.activeElement===e))(document.querySelector('select[name=\"use:github.com/$user\"]'))")?
-    b.press("ArrowDown")?
-    b.wait_for("the first account is selected for the owner as well", "document.querySelector('select[name=\"use:github.com/$user\"]').selectedOptions[0].textContent==='$user'")?
-    b.go("/settings/source")?
-    b.wait_for("the first login, host and owner agree", "document.querySelector('.forge-login .grow').innerText.includes('$user') && ['github.com','github.com/$user'].every(k=>document.querySelector('select[name=\"use:'+k+'\"]').selectedOptions[0].textContent==='$user')")?
-    b.open("${w.origin}/p")?
-    b.pick("project.open", "Vineyard", .Page("/p/pr_"))?
-    b.click_for("project.settings", .Page("/settings"))?
-=======
     let login = b.value("forges.choice")?
     let chosen = w.direct(by_cookie(w.cookie), .Post, "/settings/source/choose", "use:github.com/$user=$login")?
     if login.is_empty() || chosen.status != 200 { fail Fault.Wrong("The test owner's default could not be saved.") }
     b.open(settings)?
     b.see("Now: $user")?
->>>>>>> da8eab576 (Check editor completion, Git timing, real checkout grouping, browser access and private repository identity)
     b.choose("project.account", other)?
     b.see("Now: $other")?
     b.open(b.where()?)?
     b.see("Now: $other")?
-<<<<<<< HEAD
-    let settings = b.where()?
-    let address = "https://github.com/$user/$name-vine.git"
-    // The new private repository belongs only to the first account. The other cannot clone it.
-    b.go("/p?add=clone")?
-    b.fill("clone.address", address)?
-    b.choose("clone.way", "HTTPS")?
-    b.fill("clone.to", "${w.folder}/other-vine")?
-    b.click_for("clone.save", .Page("/p/pr_"))?
-    b.wait_for("GitHub refused access to the private repository", "/repository not found|permission denied|authentication failed/i.test(document.querySelector('.clone-card[data-stage=failed]')?.innerText??'')")?
-    b.click_for("clone.remove", .Page("/p"))?
-    b.open(settings)?
-    b.choose("project.account", user)?
-    b.see("Now: $user")?
-    b.go("/p?add=clone")?
-    b.fill("clone.address", address)?
-    b.choose("clone.way", "HTTPS")?
-    b.fill("clone.to", "${w.folder}/own-vine")?
-    b.click_for("clone.save", .Page("/p/pr_"))?
-    b.see("Cloned into", ".clone-done")?
-    must_be("the private branch cloned with the repository account", px_sh(w, "git -C own-vine rev-parse origin/harvest")?, tip)?
-=======
     b.open(collection)?
     px_attach_hosted(mut b, address)?
     b.wait_for("GitHub refuses the other identity", "[...document.querySelectorAll('#project-facts .wrong')].some(e=>/not found|authentication failed|denied|403|404/i.test(e.textContent))")?
@@ -166,20 +133,19 @@ pub fn px_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     px_attach_hosted(mut b, address)?
     b.see("Repository attached.", "#project-facts")?
     let _ = px_sh(w, verify)?
->>>>>>> da8eab576 (Check editor completion, Git timing, real checkout grouping, browser access and private repository identity)
     b.proves("t3.project-settings.source-control-account")
 }
 
 pub fn px_live_model(w: World) -> str fails { Fault } {
-    if (try w.model(.Antigravity)) is .Ok(id) { return "antigravity/$id" }
     if (try w.model(.Claude)) is .Ok(id) { return "claude/$id" }
+    if (try w.model(.Antigravity)) is .Ok(id) { return "antigravity/$id" }
     "codex/${w.model(.Codex)?}"
 }
 
 /// A provider can disappear when the temporary worker reconnects. Check the actual menu again.
 pub fn px_offered(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
     let menu = "[data-c=\"picker.row\"]"
-    for (name, kind) in [("antigravity", wire.Provider.Antigravity), ("claude", wire.Provider.Claude), ("codex", wire.Provider.Codex)] {
+    for (name, kind) in [("claude", wire.Provider.Claude), ("antigravity", wire.Provider.Antigravity), ("codex", wire.Provider.Codex)] {
         let .Ok(id) = try w.model(kind) else { continue }
         let key = "$name/$id"
         let found = b.words_of("[...document.querySelectorAll('$menu')].find(o=>o.value===${quoted(key)} && !o.disabled && !o.textContent.includes('Limit reached'))?.value ?? ''")?
