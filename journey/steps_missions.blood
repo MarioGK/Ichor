@@ -261,9 +261,9 @@ priv fn mission_by_hand(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.see("Open the harbor before winter", "#turns")?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
     b.click_for("thread.mission", .Page("/m/mi_"))?
-    b.see("You stopped the lead.", "#mission-head")?
+    b.see("The Leader stopped.", "#mission-head")?
     b.look("mission-problem")?
-    b.click_for("mission.ask-lead", .Gone("You stopped the lead."))?
+    b.click_for("mission.ask-lead", .Gone("The Leader stopped."))?
     b.click_for("mission.threads", .Page("/threads"))?
     b.look("mission-threads")?
     b.pick("mission.thread", "Lead", .Page("/t/th_"))?

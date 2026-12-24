@@ -11,7 +11,7 @@ priv fn World.quest_push(w: World, p: Project) -> str {
 
 pub fn World.draw_quest_rules(w: World, mut h: http.HtmlBuf, p: Project) {
     let own = Whose.Project(p.id.clone())
-    kit.card(mut h, "Quest delivery", "Workers test the combined changes on the latest main before pushing.")
+    kit.card(mut h, "Quest delivery", "The Party tests the combined changes on the latest main before pushing.")
     kit.form_open(mut h, "delivery", "/p/${p.id}/quest")
     select(mut h, "delivery.push", "push", "Push to main", [("ask", "Ask me first"), ("auto", "Push automatically")], w.quest_push(p))
     kit.input(mut h, "delivery", kit.Field { name: "test", label: "Combined test command", value: w.pref(own, "quest.test"), hint: "Run in the checked worktree. Leave blank for Git checks and the independent agent’s tests." })
@@ -107,8 +107,11 @@ pub fn World.deliver_checked(mut w: World, m: Mission, whole: Task) needs { Chan
         if m.pushed_at == 0 { w.note(m.id, whole.id, "check", "noe", "On main. Waiting for the running service to report ${data.commit}.") }
         return
     }
-    let .Some(th) = w.threads.rows.get_cloned(whole.thread) else { return }
-    if !w.reachable(th.host) { return }
+    let .Some(th) = w.threads.rows.get_cloned(whole.thread) else { w.set_problem(m.id, "The tested worktree is missing. Run the combined check again."); return }
+    if !w.reachable(th.host) {
+        if now() > std.num.max(m.changed, whole.ended) + 300_000 { w.set_problem(m.id, "The server holding the tested worktree is offline. Resume delivery when it reconnects.") }
+        return
+    }
     let version = w.pref(.Project(p.id.clone()), "quest.version")
     w.look(th.host, w.place_of(th, th.branch), .Deliver { url: p.url.clone(), base: data.base.clone(), commit: data.commit.clone(), version, pushed: m.pushed_at > 0 }, part)
 }

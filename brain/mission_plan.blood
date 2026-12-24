@@ -342,27 +342,18 @@ pub fn World.read_who(w: World, m: Mission, who: str, mut row: PlanRow) -> Resul
         return .Ok(())
     }
     let agent = ""
-    let bot = ""
-    let names = "worker, you"
+    let names = "Party, you"
     w.agents.rows.for_each({ id, a =>
         if !a.archived && a.bot == m.bot {
             names.push(", ${a.name}")
             if id == key || std.text.lower(a.name) == key { agent = id.clone() }
         }
     })
-    w.bots.rows.for_each({ id, b =>
-        if !b.archived && b.workspace == m.workspace {
-            names.push(", ${b.name}")
-            if id == key || std.text.lower(b.name) == key { bot = id.clone() }
-        }
-    })
     if !agent.is_empty() {
         row.agent = agent
         return .Ok(())
     }
-    if bot.is_empty() { return .Err("Nobody is called $who. Choose one of: $names.") }
-    row.bot = bot
-    .Ok(())
+    .Err("Nobody is called $who. Choose one of: $names.")
 }
 
 /// Saves the plan of a mission as a template.

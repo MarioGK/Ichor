@@ -91,7 +91,13 @@ pub fn World.keep_event(mut w: World, move e: TaskEvent) needs { Change } {
     let mission = e.mission.clone()
     let at = e.at
     let sequence: u64 = 0
-    let _ = w.missions.edit(mission, { mut x => x.sequence += 1; sequence = x.sequence; x.changed = at })
+    let advances = e.kind == "evidence" || e.kind == "handoff" || e.kind == "check" || e.kind == "plan"
+    let _ = w.missions.edit(mission, { mut x =>
+        x.sequence += 1
+        sequence = x.sequence
+        x.changed = at
+        if advances && x.problem.is_empty() { x.alerts = 0; x.progress = at }
+    })
     e.sequence = sequence
     w.task_events.put(move e)
     w.touch_mission(mission)
@@ -272,7 +278,7 @@ priv fn World.work_ended(mut w: World, t: Task) needs { Change } {
         return
     }
     if last.state == .Stopped {
-        w.needs_person(t, "Somebody stopped the work. Write in its thread to go on, or start it again.")
+        w.needs_person(t, "Somebody stopped the work. Restart the task or ask your God to change the Quest.")
         return
     }
     if last.state == .Quota {
@@ -288,12 +294,12 @@ priv fn World.work_ended(mut w: World, t: Task) needs { Change } {
     }
     let failed = last.state == .Failed
     if t.reminded {
-        let why = if failed { "The turn failed twice: ${last.error}" } else { "The worker stopped twice without a result, evidence or a question." }
+        let why = if failed { "The turn failed twice: ${last.error}" } else { "The Party member stopped twice without a result, evidence or a question." }
         w.to_lead(t, why)
         return
     }
     let _ = w.tasks.edit(t.id, { mut x => x.reminded = true })
-    w.note(t.mission, t.id, "note", "noe", if failed { "The turn failed: ${last.error} Trying once more." } else { "Ended without a result. Reminded the worker." })
+    w.note(t.mission, t.id, "note", "noe", if failed { "The turn failed: ${last.error} Trying once more." } else { "Ended without a result. Reminded the Party member." })
     w.say(t.thread, .Noe, "", if failed { "The last turn failed: ${last.error}\n\nGo on with the task." } else {
         "Your turn ended, but the task is still open. If it is done, call `add_evidence` and then `finish_task`. If only a person can help, call `task_blocked`. If you must wait, call `wait_for`. Otherwise go on working."
     }, [])
@@ -320,8 +326,8 @@ pub fn World.to_lead(mut w: World, t: Task, why: str) needs { Change } {
         x.wait_note = why.clone()
     })
     let _ = w.missions.edit(t.mission, { mut m => m.nudges = 0 })
-    w.note(t.mission, t.id, "state", "noe", "$why The lead changes the plan.")
-    w.tell_lead(t.mission, "Task ${t.n}, \"${t.title}\", does not work as planned. $why\n\nChange the plan now. With `change_task` it starts again in a new conversation, with better instructions, another worker or another model. You can also split it with `add_task` and `drop_task`, or give it to the person with `who: \"you\"`.")
+    w.note(t.mission, t.id, "state", "noe", "$why The Leader needs to change the plan.")
+    w.tell_lead(t.mission, "Task ${t.n}, \"${t.title}\", does not work as planned. $why\n\nChange the plan now. Use change_task for better instructions or another model. Use add_task and drop_task to split the work. If only the owner can decide, ask the God with quest_blocked.")
 }
 
 /// Writes to the lead. Messages that wait together become one, so that they cost one turn.
@@ -414,6 +420,7 @@ pub fn is_at_home(t: Thread) -> bool { !t.bot.is_empty() && t.agent.is_empty() }
 /// The task as its worker reads it: what to do, when it is done, what the mission is for, and what is there already.
 priv fn World.task_text(w: World, t: Task) -> str {
     let s = "**Task ${t.n}: ${t.title}**"
+    if !t.role.is_empty() { s.push("\n\nYour Party role: ${t.role}") }
     if !t.repositories.is_empty() { s.push("\n\n**Repositories:** ${w.work_repos(t)}") }
     if !t.detail.is_empty() { s.push("\n\n${t.detail}") }
     s.push("\n\n**Done when:** ${t.done_when}")
@@ -462,7 +469,7 @@ priv fn World.start_check(mut w: World, t: Task, plain: bool) needs { Change } {
         x.reminded = plain
     })
     w.note(m.id, t.id, "check", "noe", "${name_of(who.0)} ${who.1} tries to prove it wrong.")
-    let s = "**Check task ${t.n}: ${t.title}**\n\n${t.detail}\n\n**Done when:** ${t.done_when}\n\n**The worker says:** ${t.summary}\n\n**Its evidence:**"
+    let s = "**Check task ${t.n}: ${t.title}**\n\n${t.detail}\n\n**Done when:** ${t.done_when}\n\n**The Party member says:** ${t.summary}\n\n**Evidence:**"
     for e in t.evidence { s.push("\n- ${e.kind}: ${e.text} ${e.link}") }
     if !t.verdict.is_empty() { s.push("\n\n**An earlier check found this. Look whether it is really fixed:** ${t.verdict}") }
     w.say(thread, .Noe, "", s, [])
@@ -476,7 +483,7 @@ priv fn World.check_ended(mut w: World, t: Task) needs { Change } {
         return
     }
     if last == .Failed || last == .Quota {
-        w.note(t.mission, t.id, "note", "noe", "The checker could not run. Another one takes over.")
+        w.note(t.mission, t.id, "note", "noe", "The Judge could not run. Another Judge takes over.")
         w.start_check(t, true)
         return
     }
@@ -555,11 +562,11 @@ priv fn World.watch_lead(mut w: World, m: Mission) needs { Change } {
     let last = w.last_turn(m.thread)
     if last is .Some(x) {
         if x.state == .Stopped {
-            w.set_problem(m.id, "You stopped the lead. Write in its thread to go on.")
+            w.set_problem(m.id, "The Leader stopped. Resume the Quest to continue.")
             return
         }
         if x.state == .Quota {
-            w.set_problem(m.id, "The model of the lead has no quota left. Choose another model in its thread, or wait.")
+            w.set_problem(m.id, "The Leader has no available model quota. Resume when an account has capacity.")
             return
         }
     }
@@ -567,13 +574,18 @@ priv fn World.watch_lead(mut w: World, m: Mission) needs { Change } {
     if last is .Some(x) { if x.state == .Failed { failed = "The last turn failed: ${x.error} " } }
     if m.state == .Planning {
         if m.nudges > 0 {
-            w.set_problem(m.id, "${failed}The lead made no plan. Write in its thread, or add the tasks yourself.")
+            w.set_problem(m.id, "${failed}The Leader made no plan. Ask for another attempt or add the tasks yourself.")
             return
         }
         w.nudge(m, "${failed}There is no plan yet. Call `plan_mission` now.")
         return
     }
     let all = w.tasks_of(m.id)
+    if !m.returned.is_empty() {
+        if m.nudges == 0 { w.nudge(m, "Add a corrective task with add_task. The God returned the delivery: ${m.returned}") }
+        else { w.set_problem(m.id, "The Leader did not resolve the returned delivery: ${m.returned}") }
+        return
+    }
     if all.all({ t => t.state == .Done || t.state == .Dropped }) {
         w.check_quest(m, all)
         return
@@ -585,7 +597,7 @@ priv fn World.watch_lead(mut w: World, m: Mission) needs { Change } {
         w.nudge(m, "${failed}Task ${stuck[0].n}, \"${stuck[0].title}\", still waits for you. Change, split or drop it now.")
         return
     }
-    for t in stuck { w.needs_person(t, "${t.wait_note} The lead did not change the plan. Edit the task or start it again.") }
+    for t in stuck { w.needs_person(t, "${t.wait_note} The Leader did not change the plan. Edit the task or start it again.") }
 }
 
 priv fn World.nudge(mut w: World, m: Mission, text: str) needs { Change } {
