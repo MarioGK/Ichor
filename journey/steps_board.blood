@@ -11,7 +11,8 @@ pub fn board_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
         b.step("Keep the board available even without a provider sign-in")?
         w.stop_agents()?
         w.stop_brain()?
-        w.write_rows([brain.Bot { id: "bo_orchard", name: "Orchard", main: "th_orchard", provider: .Antigravity, model: "gemini-helium-low" }])?
+        let bots: Vec<brain.Bot> = [brain.Bot { id: "bo_orchard", name: "Orchard", main: "th_orchard", provider: .Antigravity, model: "gemini-helium-low" }]
+        w.write_rows(bots)?
         w.write_threads([brain.Thread { id: "th_orchard", bot: "bo_orchard", provider: .Antigravity, model: "gemini-helium-low", title: "Orchard" }])?
         w.start_brain()?
         board_offline(mut b, mut w, "${w.origin}/t/th_orchard", "th_orchard")?
