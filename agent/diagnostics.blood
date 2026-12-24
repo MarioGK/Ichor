@@ -45,12 +45,36 @@ priv fn ops_tree(mut sample: wire.Diagnosis, root: u64, parent: u64, category: s
     }
 }
 
-priv fn ops_power(mut d: wire.Diagnosis) needs { std.sys.Fs } {
+priv fn ops_power_value(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.timeout_ns = 400_000_000
+    let result = std.sys.Process.run_status(cmd) catch { _ => return "" }
+    if result.status is .Code(0) { result.stdout.trim() } else { "" }
+}
+
+priv fn ops_power(mut d: wire.Diagnosis) needs { std.sys.Fs, std.sys.Process } {
+    if std.sys.Fs.exists("/run/systemd/system") ?? false {
+        let session = ops_power_value("loginctl", ["show-session", "auto", "-p", "LockedHint", "-p", "IdleHint"])
+        for line in session.lines() {
+            match line {
+                "IdleHint=yes" => d.idle = "yes"
+                "IdleHint=no" => d.idle = "no"
+                "LockedHint=yes" => d.locked = "yes"
+                "LockedHint=no" => d.locked = "no"
+                _ => ()
+            }
+        }
+        let sleeping = ops_power_value("busctl", ["--system", "get-property", "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "PreparingForSleep"])
+        d.suspend = match sleeping { "b true" => "suspending", "b false" => "awake", _ => "unknown" }
+    }
+    let profile = read_proc("/sys/firmware/acpi/platform_profile").trim()
+    d.low_power = match profile { "low-power" | "quiet" => "yes", "balanced" | "performance" | "balanced-performance" => "no", _ => "unknown" }
     let cpu = "/sys/devices/system/cpu/cpu0/cpufreq"
     d.governor = read_proc("$cpu/scaling_governor").trim()
     let max = std.num.parse_u64(read_proc("$cpu/cpuinfo_max_freq").trim()) ?? 0
     let cap = std.num.parse_u64(read_proc("$cpu/scaling_max_freq").trim()) ?? 0
-    if max > 0 && cap > 0 { d.limit = "${100 * cap / max}%" }
+    if max > 0 && cap > 0 && cap < 100_000_000 { d.limit = "${100 * cap / max}%" }
     for e in std.sys.Fs.list("/sys/class/power_supply") ?? [] {
         let supply = "/sys/class/power_supply/${e.name}"
         if read_proc("$supply/online").trim() == "1" { d.power = "Plugged in"; break }

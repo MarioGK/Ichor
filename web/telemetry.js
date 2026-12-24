@@ -28,6 +28,7 @@
   }
   addEventListener('error', e => report(e.error))
   addEventListener('unhandledrejection', e => report(e.reason))
+  window.noeReportError = report
   addEventListener('noe-page', () => {
     const main = document.querySelector('#main[data-local-usage]')
     if (main) document.body.dataset.localUsage = main.dataset.localUsage

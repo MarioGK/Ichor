@@ -8,6 +8,7 @@ pub struct Config {
     pub origin: str = "",
     pub web: str = "web",
     pub version: str = "dev",
+    pub releases: str = "/releases",
     pub owner: str = "",
     pub client_id: str = "",
     pub client_secret: str = "",

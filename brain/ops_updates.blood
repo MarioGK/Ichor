@@ -13,10 +13,10 @@ priv struct ReleaseCheck { current: str, available: str = "", notes: str = "", s
 /// are ready. Checking it needs no network request or repository on the brain.
 pub fn ops_release(config: Config) -> http.Response needs { std.sys.Fs } {
     let info = ReleaseCheck { current: config.version.clone() }
-    let version = (std.sys.Fs.read_text("/releases/current") ?? "").trim()
+    let version = (std.sys.Fs.read_text("${config.releases}/current") ?? "").trim()
     if ops_commit(version) {
         info.available = version.clone()
-        let lines = (std.sys.Fs.read_text("/releases/$version/notes") ?? "").lines()
+        let lines = (std.sys.Fs.read_text("${config.releases}/$version/notes") ?? "").lines()
         info.seconds = std.num.parse_u64(lines.get_cloned(0) ?? "") ?? 0
         info.notes = short(lines.get_cloned(1) ?? "", 250)
     }

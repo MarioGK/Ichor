@@ -29,7 +29,8 @@ noe.importBackup = () => {
         if (done) break
       }
       if (!index || !(await fetch(`/settings/backups/upload/${id}/finish`, {method: 'POST'})).ok) throw Error()
-    } catch {
+    } catch (error) {
+      window.noeReportError?.(error)
       if (/^[0-9a-f]{24}$/.test(id)) await fetch(`/settings/backups/upload/${id}/cancel`, {method: 'POST'}).catch(() => {})
       noe.say('Import failed. Choose an encrypted Noe backup and try again.')
     }

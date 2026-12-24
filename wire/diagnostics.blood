@@ -39,5 +39,6 @@ pub struct ProcessSample {
 pub struct Diagnosis {
     pub at: u64 = 0, pub duration_us: u64 = 0, pub processes: Vec<ProcessSample> = [],
     pub power: str = "", pub governor: str = "", pub heat: str = "", pub limit: str = "",
+    pub idle: str = "unknown", pub locked: str = "unknown", pub suspend: str = "unknown", pub low_power: str = "unknown",
     pub status: str = "", pub signal: str = "",
 }

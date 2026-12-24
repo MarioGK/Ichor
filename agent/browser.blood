@@ -168,7 +168,15 @@ fn BrowserState.target_at(s: BrowserState, target: str) -> Option<(u64, u64)> {
 /// Keeps an address of Noe itself, as a name that Chromium will not find.
 pub fn BrowserState.keep_site(mut s: BrowserState, url: str) {
     let host = browser_host(url)
-    if !host.is_empty() && !s.sites.contains(host) { s.sites.push(host) }
+    if !host.is_empty() && !s.sites.contains(host) { s.sites.push(host.clone()) }
+    // A local installation has several spellings, all on the same port.
+    for local in ["localhost", "127.0.0.1", "[::1]"] {
+        if host != local && !host.starts_with("$local:") { continue }
+        for other in ["localhost", "127.0.0.1", "[::1]"] {
+            let alias = "$other${host[local.len()..]}"
+            if !s.sites.contains(alias) { s.sites.push(alias.clone()) }
+        }
+    }
 }
 
 /// The host of an address, with the port when it is written there.

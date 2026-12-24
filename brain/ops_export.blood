@@ -16,15 +16,15 @@ pub fn World.ops_export_page(w: World, q: Req) -> Option<Page> {
         h.raw("</div></div>")
         return .Some(Page { title: "OpenTelemetry export", main: h.finish() })
     }
-    kit.card(mut h, "OpenTelemetry · ${server.name}", "Off until you save an address. Once a minute this agent can send memory usage, a trace of the measurement and its log over HTTP JSON. A test sends an empty request. Clear the address and save to stop.")
+    kit.card(mut h, "OpenTelemetry · ${server.name}", "Off until you save an address. This agent sends a measurement on save and once a minute over HTTP as JSON or protobuf. A test sends an empty request. Clear the address and save to stop.")
     kit.say(mut h, "hint", "Use a receiver you control. OTEL environment addresses take precedence and must match your entry. Headers stay on the agent.")
     for signal in OTLP_SIGNALS {
         let address = w.pref(.Host(host.clone()), "ops.otlp.$signal")
         kit.open(mut h, "form", [("data-otlp", signal.clone()), ("data-host", host.clone()), ("class", "ops-export form"), ("method", "post")])
         kit.input(mut h, "otlp", kit.field(address, signal, "Endpoint for $signal", "http://localhost:4318/v1/$signal", "text", "", false))
         kit.div(mut h, "ops-actions")
-        kit.button(mut h, "otlp.test", "Test", "", .Plain, .Here("noe.otlp('$signal','test')"))
-        kit.button(mut h, "otlp.save", "Save", "", .Main, .Submit)
+        kit.button(mut h, "otlp.test", "Test $signal", "", .Plain, .Here("noe.otlp('$signal','test')"))
+        kit.button(mut h, "otlp.save", "Save $signal", "", .Main, .Submit)
         kit.end(mut h)
         let last = w.seen.get_cloned("otlp:$host:$signal") ?? Answer {}
         kit.elem(mut h, "p", [("role", "status")], if !last.error.is_empty() { last.error } else if !last.text.is_empty() { last.text } else if address.is_empty() { "Off" } else { "Enabled" })
@@ -50,6 +50,9 @@ pub fn World.ops_export_act(mut w: World, q: Req) -> Reply needs { Change } {
     if action == "save" {
         w.set_pref(.Host(host.clone()), "ops.otlp.$signal", endpoint)
         let _ = w.seen.remove(part)
+        if !endpoint.is_empty() && w.reachable(host) {
+            w.look(host, .Scratch { thread: "" }, .Agent(.Otlp { signal, endpoint: endpoint.clone() }), part)
+        }
         return .Data(std.json.encode(if endpoint.is_empty() { "Export off." } else { "Saved. The next report is due within a minute." }))
     }
     if action != "test" { return .Missing }

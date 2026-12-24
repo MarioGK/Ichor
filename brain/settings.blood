@@ -39,7 +39,7 @@ pub fn World.settings_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clo
     if q.at(1) == "backups" { return .Some(w.backup_page()) }
     if q.at(1) == "about" { return .Some(w.about_settings(q)) }
     if q.at(1) == "diagnostics" { return .Some(w.diagnostics_page(q)) }
-    if q.at(1) == "logs" { return .Some(w.ops_logs_page()) }
+    if q.at(1) == "logs" { return .Some(w.ops_logs_page(q)) }
     if q.at(1) == "updates" { return .Some(w.ops_updates()) }
     if q.at(1) == "checks" { return .Some(w.ops_doctor(q)) }
     if q.at(1) == "telemetry" { return .Some(w.usage_page(q)) }

@@ -1,0 +1,69 @@
+namespace journey
+
+/// Use an actual collector's debug exporter in the temporary world. Its own
+/// monitoring is disabled and the OTLP receiver binds only to loopback.
+pub fn ops_collector(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("An environment endpoint cannot initiate or redirect an export")?
+    let exe = find_program("NOE_OTELCOL", ["otelcol", "otelcol-contrib"], []) ?? fail Fault.Missing("OpenTelemetry Collector is not installed")
+    let port = free_port()?
+    let url = "http://127.0.0.1:$port"
+    let config = "${w.folder}/otelcol.yaml"
+    let log = "${w.folder}/otelcol.log"
+    let yaml = """
+        receivers:
+          otlp:
+            protocols:
+              http:
+                endpoint: 127.0.0.1:$port
+        exporters:
+          debug:
+            verbosity: detailed
+        service:
+          telemetry:
+            metrics:
+              level: none
+          pipelines:
+            logs: {receivers: [otlp], exporters: [debug]}
+            metrics: {receivers: [otlp], exporters: [debug]}
+            traces: {receivers: [otlp], exporters: [debug]}
+        """
+    std.sys.write_text(config, yaml) catch { _ => fail Fault.Wrong("Cannot configure the local collector") }
+    let collector = Program.start("OpenTelemetry Collector", exe, ["--config=$config"], bare_env(w.folder), w.folder, log)?
+    defer Program.stop(move collector)
+    collector.wait_for_port(port, 15_000)?
+    w.stop_workers()?
+    let original = w.agent_env.clone()
+    w.agent_env.append_cloned(["OTEL_EXPORTER_OTLP_ENDPOINT=$url", "OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf", "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL=http/json", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=$url/v1/logs", "OTEL_EXPORTER_OTLP_HEADERS=x-noe-journey=local"])
+    let started = try w.start_workers()
+    w.agent_env = original
+    started?
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("worker back online", "document.querySelectorAll('#fleet [title=Connected]').length===2")?
+    b.open("${w.origin}/settings/exports/ho_workers")?
+    b.fill("otlp.logs", "${w.origin}/v1/logs")?
+    b.pick("otlp.test", "Test logs", .Text("Locked by OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"))?
+    if (std.sys.Fs.read_text(log) ?? "").contains("noe-agent") { fail Fault.Wrong("The agent sent data without consent") }
+    b.step("Test and save each destination, then check all three real measurements in the collector")?
+    for name in ["traces", "metrics", "logs"] {
+        let protocol = if name == "metrics" { "http/json" } else { "http/protobuf" }
+        b.fill("otlp.$name", "$url/v1/$name")?
+        b.pick("otlp.test", "Test $name", .Sends("/test"))?
+        b.see("Accepted · HTTP 200 · $protocol · Locked by", "[data-otlp=$name]")?
+        b.click_and_answer("otlp.save", true, .Sends("/save"), "Save $name")?
+        b.see("Saved. The next report", "[data-otlp=$name]")?
+    }
+    let end = ticks() + 15_000
+    loop {
+        let captured = std.sys.Fs.read_text(log) ?? ""
+        if captured.contains("read process memory") && captured.contains("process.memory.usage") && captured.contains("Resident memory:") && captured.contains("noe-agent") { break }
+        if ticks() > end { fail Fault.Wrong("The local collector did not decode all three measurements") }
+        nap(100)
+        continue
+    }
+    for name in ["traces", "metrics", "logs"] {
+        b.fill("otlp.$name", "")?
+        b.pick("otlp.save", "Save $name", .Sends("/save"))?
+        b.see("Export off.", "[data-otlp=$name]")?
+    }
+    b.proves("t3.telemetry.otlp")
+}

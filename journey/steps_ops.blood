@@ -9,6 +9,7 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
         brain.Thread { id: SHELL_THREAD, title: "Monitor shell", named: true, host: "ho_workers", created: at, updated: at },
         brain.Thread { id: "th_ops_checks", title: "Notes on the forecast", named: true, host: "ho_workers", created: at, updated: at },
     ])?
+    w.brain_env.push("NOE_RELEASES=${w.folder}/releases")
     w.start_brain()?
     b.enter(w)?
     b.step("Refuse a second owner of the brain journal and of a worker folder")?
@@ -43,6 +44,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.feature("Local export destinations")
     let exporting = try ops_otlp_steps(mut b, w)
     b.end_feature(move exporting)
+    b.feature("Local OpenTelemetry collector")
+    let collector = try ops_collector(mut b, mut w)
+    b.end_feature(move collector)
     b.feature("Local usage")
     let usage = try ops_usage_steps(mut b, w)
     b.end_feature(move usage)
@@ -157,11 +161,35 @@ priv fn ops_usage_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     b.see("Bot server: full")?
     b.wait_for("Full on this device", "document.body.dataset.localUsage === 'full'")?
     b.look("local-usage")?
+    b.step("A malformed import at Full reports the error class and app locations without file contents")?
+    let file = "${w.folder}/unreadable.jsonl"
+    let private_text = "private-${brain.random_hex(12)}"
+    std.sys.write_text(file, "$private_text\n") catch { _ => fail Fault.Wrong("Cannot write a damaged download") }
+    for i in 1..=2 {
+        b.open("${w.origin}/settings/backups")?
+        b.attach("backup.import", [file.clone()])?
+        b.see("Import failed.")?
+        b.see("Import cancelled.", "#backups")?
+        b.open("${w.origin}/settings/telemetry")?
+        b.see("SyntaxError · $i×", "#errors")?
+    }
+    b.click_for("usage.copy-errors", .Text("Copied."))?
+    let text = b.read("navigator.clipboard.readText()")?
+    if !text.contains("ops.js:") || text.contains(private_text) || text.contains("unreadable.jsonl") || text.contains(w.origin) || text.contains("Unexpected token") { fail Fault.Wrong("Browser report did not keep only app frame locations") }
+    b.wait_for("a fingerprint and up to eight app frames", "/2× · [0-9a-f]{16} · ops[.]js:[0-9]+/.test(document.querySelector('#errors').innerText) && document.querySelector('#errors').innerText.split('.js:').length<=9")?
     b.click_for("usage.minimal", .Text("Work server: minimal"))?
+    b.open("${w.origin}/settings/backups")?
+    b.attach("backup.import", [file])?
+    b.see("Import failed.")?
+    b.see("Import cancelled.", "#backups")?
+    b.open("${w.origin}/settings/telemetry")?
+    b.see("SyntaxError · 2×", "#errors")?
+    b.proves("t3.telemetry.client-errors")
     b.click_for("usage.off", .Text("This browser: off"))?
     b.see("Work server: off")?
     b.see("Bot server: off")?
     b.click_and_answer("usage.clear", true, .Gone("Managed a database backup"))?
+    b.see("No browser errors recorded.")?
     b.click_for("settings.general", .Text("Tidy hour"))?
     b.click_for("settings.save", .Text("Settings saved."))?
     b.click_for("settings.local-usage", .Text("This browser: off"))?
@@ -267,6 +295,9 @@ priv fn ops_monitor(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("sleep · PID", "#ops-tree")?
     b.wait_for("a protected agent, a terminal and the job with its parent", "[...document.querySelectorAll('#ops-tree article')].some(r => r.innerText.includes('Server') && !r.querySelector('button')) && [...document.querySelectorAll('#ops-tree article')].some(r => /sleep · PID [0-9]+ · Terminal[^]*parent [0-9]+[^]*[0-9]+s · [0-9.]+% CPU · [0-9.]+ [KM]iB/.test(r.innerText))")?
     b.see("Terminal (", "#ops-totals")?
+    b.wait_for("monitor timing, status and per-category bytes", "/Collecting.*Monitor [0-9]+ µs/.test(document.querySelector('#ops-monitor [role=status]').innerText) && [...document.querySelectorAll('#ops-totals p')].every(p=>/CPU.*Read .*B · Wrote .*B/.test(p.innerText))")?
+    b.wait_for("available power measurements and explicit unknowns", "/Power: .+Low power: .+Idle: .+Locked: .+Sleep: .+Temperature: .+CPU limit: .+/.test(document.querySelector('#ops-power').innerText)")?
+    b.proves("t3.diagnostics.host-state")
     b.click_for("diagnostics.refresh", .Sends("/sample"))?
     b.wait_for("three measurements of CPU, memory and disk", "document.querySelectorAll('.ops-bars i').length >= 9")?
     b.look("worker-resources")?
@@ -277,6 +308,7 @@ priv fn ops_monitor(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("average, peak and CPU time for this process and sample time on bars", "/Average.*Peak.*CPU time.*Peak memory/.test(document.querySelector('#ops-chart').innerText) && document.querySelector('.ops-bars i').title.includes(':')")?
     b.click_for("diagnostics.export", .Text("samples."))?
     b.proves("t3.diagnostics.resource-history")
+    b.proves("t3.diagnostics.resource-monitor")
     b.step("Send SIGINT and SIGKILL to terminal children while keeping the server alive")?
     b.pick("diagnostics.int", "sleep · PID", .Sends("/signal"))?
     b.see("Sent SIGINT", "#ops-result")?
@@ -293,6 +325,10 @@ priv fn ops_monitor(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     if !answer.contains("already gone") { fail Fault.Wrong("Accepted a stale identity") }
     b.see("Server (", "#ops-totals")?
     b.proves("t3.diagnostics.process-signal")
+    b.click_for("diagnostics.traces", .Text("Showing operations for Work server"))?
+    b.see("/sample", "#ops-logs")?
+    b.gone("backup.create", "#ops-logs")?
+    b.click_for("logs.all", .Text("backup.create"))?
 }
 
 priv fn ops_log_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -309,6 +345,9 @@ priv fn ops_log_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     if ok != "true" || trace.len() != 32 { fail Fault.Wrong("The API did not return the failed verification and its trace") }
     b.click_for("logs.export", .Text("operations."))?
     b.proves("old.ops.logs-api")
+    let match_rows = b.read("fetch('/api/diagnostics/logs').then(r=>r.json()).then(rows=>{const groups=new Map();for(const r of rows){const k=r.operation+':'+r.cause;const g=groups.get(k)||{count:0};groups.set(k,{...r,count:g.count+1})}const check=(title,expected)=>{let node=[...document.querySelectorAll('#ops-logs h3')].find(h=>h.innerText===title).nextElementSibling;for(const row of expected){if(!node.innerText.includes(row.operation)||!node.innerText.includes(row.cause)||!node.innerText.includes(row.ms+' ms · '+(row.count||1)+'×')||!node.innerText.includes(new Date(row.at).toLocaleString())||node.querySelector('button')?.title!==row.trace)return false;node=node.nextElementSibling}return node?.tagName!=='ARTICLE'};return String(rows.length>0&&check('Latest warnings and errors',rows.slice(-20).reverse())&&check('Most common failures',[...groups.values()].sort((a,b)=>b.count-a.count).slice(0,10)))})")?
+    if match_rows != "true" { fail Fault.Wrong("Failure counts, order, time, cause or trace IDs differ from the log") }
+    b.proves("t3.diagnostics.trace-failures")
     b.click_for("logs.io", .Text("Wrote"))?
     b.wait_for("logical byte counts and operation duration", "[...document.querySelectorAll('#ops-logs details p')].some(p => /settings · POST .*sample · [1-9][0-9]*× · [0-9]+ ms · Read [0-9]+ B · Wrote [1-9][0-9]* B/.test(p.innerText))")?
     b.proves("t3.diagnostics.app-io")
@@ -345,6 +384,21 @@ priv fn ops_about(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Local build · no automatic release")?
     b.see("install/agent.sh")?
     b.click_for("updates.check", .Text("No published release is visible to this brain."))?
+    let git = std.sys.command("git")
+    git.args = ["show", "-s", "--format=%H%n%ct%n%s", "HEAD"]
+    let commit = std.sys.Process.run_status(git) catch { _ => fail Fault.Wrong("Cannot read the release commit") }
+    let lines = commit.stdout.lines()
+    if lines.len() < 3 || lines[0].len() != 64 { fail Fault.Wrong("Missing release commit or notes") }
+    let releases = "${w.folder}/releases"
+    let version = lines[0]
+    make_folder("$releases/$version")?
+    std.sys.write_text("$releases/$version/notes", "${lines[1]}\n${lines[2]}\n") catch { _ => fail Fault.Wrong("Cannot publish release notes") }
+    std.sys.write_text("$releases/current", version) catch { _ => fail Fault.Wrong("Cannot publish the release pointer") }
+    b.click_for("updates.check", .Text("Available: $version"))?
+    b.see(lines[2], "#ops-release")?
+    b.wait_for("age and release link for the exact commit", "/[0-9]+ h ago/.test(document.querySelector('#ops-release').innerText) && document.querySelector('#ops-release a')?.href==='https://github.com/MarioGK/Noe/commit/$version'")?
+    b.proves("t3.update.notes")
+    b.proves("t3.update.check")
     b.click_and_answer("updates.idle", true, .Text("No idle agent needs a release update."))?
     b.click_for("updates.refresh", .Sends("/settings/updates"))?
     b.look("updates")?
@@ -486,6 +540,9 @@ priv fn ops_backups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     defer { let _ = try std.sys.Fs.remove(file) }
     let denied = w.direct(by_token(token), .Get, "/settings/secrets")?
     if denied.status != 403 { fail Fault.Wrong("Maintenance access should not open the vault") }
+    for path in ["/settings/diagnostics", "/api/diagnostics/logs", "/api/diagnostics/files"] {
+        if w.direct(by_token(token), .Get, path)?.status != 403 { fail Fault.Wrong("Maintenance access should not open $path") }
+    }
     let created = ops_command(w, ["backup", "create"])?
     if !created.contains("Backup complete.") { fail Fault.Wrong("The command did not create a backup") }
     let copies = ops_command(w, ["backup", "list"])?

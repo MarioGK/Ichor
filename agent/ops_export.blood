@@ -7,12 +7,13 @@ priv fn otlp_quote(value: str) -> str fails { Refused } {
     "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 }
 
-priv fn otlp_payload(signal: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+priv fn otlp_payload(signal: str, binary: bool) -> str needs { std.sys.Fs, std.sys.Clock } {
     let begin = std.sys.Clock.wall().ns
     let rss = read_proc("/proc/self/status")
     let memory: u64 = 0
     for line in rss.lines() { if line.starts_with("VmRSS:") { memory = (std.num.parse_u64(words(line).get_cloned(1) ?? "") ?? 0) * 1024 } }
     let end = std.sys.Clock.wall().ns
+    if binary { return otlp_binary(signal, begin.to_u64(), end.to_u64(), memory) }
     let id = digest("$begin:$end:$memory")
     let scope = "\"scope\":{\"name\":\"noe-agent\"}"
     match signal {
@@ -35,21 +36,30 @@ pub fn export_otlp(signal: str, endpoint: str, probe: bool) -> str needs { std.s
     }
     if !pinned.is_empty() && pinned != endpoint { return "Locked by $variable. Enter the same address on this page to enable export." }
     let protocol = std.sys.Env.var("${key}_PROTOCOL") ?? (std.sys.Env.var("OTEL_EXPORTER_OTLP_PROTOCOL") ?? "http/json")
-    if protocol != "http/json" { return "The configured OTLP protocol is unsupported. Only HTTP JSON is enabled." }
-    let body = if probe { "{}" } else { otlp_payload(signal) }
-    let lines = "globoff\nurl = ${otlp_quote(endpoint)?}\nheader = \"Content-Type: application/json\"\ndata-raw = ${otlp_quote(body)?}\n"
+    let binary = protocol == "http/protobuf"
+    if !binary && protocol != "http/json" { return "Choose http/json or http/protobuf for the OTLP protocol." }
+    let body = if probe { if binary { "" } else { "{}" } } else { otlp_payload(signal, binary) }
+    let lines = "globoff\nurl = ${otlp_quote(endpoint)?}\n"
+    if binary { lines.push("header = \"Content-Type: application/x-protobuf\"\n") }
+    else { lines.push("header = \"Content-Type: application/json\"\ndata-raw = ${otlp_quote(body)?}\n") }
     if !pinned.is_empty() {
         let headers = std.sys.Env.var("${key}_HEADERS") ?? (std.sys.Env.var("OTEL_EXPORTER_OTLP_HEADERS") ?? "")
         for item in headers.split(",") {
             if item.is_empty() { continue }
             let at = item.find("=") catch { _ => fail Refused { text: "Invalid OTLP headers." } }
             let name = item[0..at].trim()
-            if name.is_empty() || name.contains(":") || name.starts_with("@") { fail Refused { text: "Invalid OTLP header name." } }
+            if name.is_empty() { fail Refused { text: "Invalid OTLP header name." } }
+            for ch in name.chars() {
+                if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_') { fail Refused { text: "Invalid OTLP header name." } }
+            }
             lines.push("header = ${otlp_quote("$name: ${item[at + 1..].trim()}")?}\n")
         }
     }
-    let cmd = std.sys.command("curl")
-    cmd.args = ["-q", "-s", "--proto", "=http,https", "--noproxy", "*", "--max-redirs", "0", "--max-time", "5", "-o", "/dev/null", "-w", "%{http_code}", "-K", "-"]
+    let cmd = std.sys.command(if binary { "bash" } else { "curl" })
+    // The binary body has no secrets. It uses a separate pipe so curl can
+    // still read its configuration, including private headers, from stdin.
+    if binary { cmd.args = ["-c", "exec curl \"$$@\" --data-binary @<(base64 -d <<<\"$$0\")", body.clone()] }
+    cmd.args.append_cloned(["-q", "-s", "--proto", "=http,https", "--noproxy", "*", "--max-redirs", "0", "--max-time", "5", "-o", "/dev/null", "-w", "%{http_code}", "-K", "-"])
     cmd.timeout_ns = 8_000_000_000
     let out = try {
         let child = std.sys.spawn_stdin(cmd)?
@@ -62,5 +72,5 @@ pub fn export_otlp(signal: str, endpoint: str, probe: bool) -> str needs { std.s
     if !(out.status is .Code(0)) { return "Unreachable" }
     let code = std.num.parse_u64(out.stdout.trim()) ?? 0
     let label = if code >= 200 && code < 300 { "Accepted" } else { "Rejected" }
-    if pinned.is_empty() { "$label · HTTP $code" } else { "$label · HTTP $code · Locked by $variable" }
+    if pinned.is_empty() { "$label · HTTP $code · $protocol" } else { "$label · HTTP $code · $protocol · Locked by $variable" }
 }

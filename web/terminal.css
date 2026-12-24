@@ -37,10 +37,10 @@
 .terms .screen:not(:focus) .vt-cursor { background: none; outline: 1px solid #ffffff80; outline-offset: -1px; }
 .term-link { cursor: pointer; }
 .term-link:hover { text-decoration: underline; }
-.term-latest { position: absolute; right: 14px; bottom: 10px; height: 30px; background: var(--raised); }
+.term-latest { flex: none; align-self: flex-end; margin-top: 4px; height: 30px; background: var(--raised); }
 .term-lost { padding: 4px 0; color: var(--ask); font-size: 13px; }
-.term-find { position: absolute; top: 6px; right: 10px; display: flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--raised); z-index: 1; }
-.term-find input { width: 150px; min-height: 30px; padding: 3px 8px; }
+.term-find { order: -1; align-self: flex-end; flex: none; display: flex; max-width: 100%; align-items: center; gap: 4px; padding: 4px; margin-bottom: 4px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--raised); }
+.term-find input { width: 150px; min-width: 0; min-height: 30px; padding: 3px 8px; }
 .term-find .btn { width: 28px; height: 28px; }
 .term-find .num { min-width: 66px; text-align: center; }
 ::highlight(term-hits) { background: rgb(245 165 36 / .32); }

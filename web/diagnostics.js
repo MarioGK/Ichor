@@ -71,7 +71,7 @@ noe.onMain((root, ending) => {
   }
   function draw(d) {
     status.textContent = `${d.status} · ${new Date(d.at).toLocaleTimeString()} · Monitor ${d.duration_us} µs`
-    $('#ops-power').textContent = [d.power, d.governor, d.heat, d.limit && `CPU limit ${d.limit}`].filter(Boolean).join(' · ') || 'Power counters unavailable'
+    $('#ops-power').textContent = [`Power: ${d.power || 'unknown'}`, d.governor, `Low power: ${d.low_power}`, `Idle: ${d.idle}`, `Locked: ${d.locked}`, `Sleep: ${d.suspend}`, `Temperature: ${d.heat || 'unknown'}`, `CPU limit: ${d.limit || 'unknown'}`].filter(Boolean).join(' · ')
     if (d.signal) result.textContent = d.signal
     const previous = new Map(history.at(-1)?.processes.map(p => [key(p), p]))
     const options = new Set(Array.from(process.options, o => o.value))
@@ -176,7 +176,8 @@ noe.onMain((root, ending) => {
   noe.readLogs = async () => {
     status.textContent = 'Reading the log…'
     try {
-      const response = await fetch('/api/diagnostics/logs?all=true', {cache: 'no-store'})
+      const host = view.dataset.host
+      const response = await fetch('/api/diagnostics/logs?all=true' + (host ? '&host=' + encodeURIComponent(host) : ''), {cache: 'no-store'})
       if (!response.ok) throw Error()
       spans = await response.json()
       const failures = spans.filter(s => s.level !== 'info')
@@ -200,7 +201,7 @@ noe.onMain((root, ending) => {
       add('summary', 'Logical I/O by operation', io).dataset.c = 'logs.io'
       for (const g of group(spans, s => `${s.host}:${s.operation}`)) {
         const s = g.last
-        const component = s.host || (s.operation.startsWith('POST /') ? s.operation.split('/')[1] : s.operation.split('.')[0])
+        const component = (s.host ? s.host + ' · ' : '') + (s.operation.startsWith('POST /') ? s.operation.split('/')[1] : s.operation.split('.')[0])
         add('p', `${component} · ${s.operation} · ${g.count}× · ${g.total} ms · Read ${g.input} B · Wrote ${g.output} B`, io)
       }
       const slow = [...spans].sort((a, b) => b.ms - a.ms)

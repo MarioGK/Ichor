@@ -60,6 +60,7 @@ priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
         origin: setting("NOE_ORIGIN", "http://127.0.0.1:8081"),
         web: setting("NOE_WEB", "web"),
         version: setting("NOE_VERSION", "dev"),
+        releases: setting("NOE_RELEASES", "/releases"),
         owner: setting("NOE_OWNER", "").trim(),
         client_id: oauth.client_id.clone(),
         client_secret: oauth.client_secret.clone(),

@@ -716,8 +716,8 @@ t3.diagnostics.resource-history	proven	CPU and memory over time	Chart by time an
 t3.diagnostics.resource-monitor	open	Resource monitor with disk traffic	CPU, memory, processes, bytes read and written by category (server, provider, terminal, desktop), history, own cost of the monitor, health of the collector with Retry.
 t3.diagnostics.trace-command	proven	Trace summary on the command line	t3 trace summary lists the 25 busiest operations with rate, latency, interrupts and failures; --since 30m, --limit.
 t3.diagnostics.trace-failures	open	Latest and most common failures	Latest failures (20) and most common ones (10) with name, cause, count, duration, time and trace id to copy.
-t3.diagnostics.trace-logs	open	Warnings and errors of the server	Recent warnings and errors with time, level and full text; button to open the folder with logs. Trace files are rotated.
-t3.diagnostics.trace-slow	open	Slowest and busiest operations	Slowest spans, those over 1 s, and the ten most frequent names with count, average and maximum.
+t3.diagnostics.trace-logs	proven	Warnings and errors of the server	Recent warnings and errors with time, level and full text; button to open the folder with logs. Trace files are rotated.
+t3.diagnostics.trace-slow	proven	Slowest and busiest operations	Slowest spans, those over 1 s, and the ten most frequent names with count, average and maximum.
 t3.diffs.binary	proven	Diff for binary files	Files such as images say what changed instead of an empty patch.
 t3.diffs.branch	proven	Diff of the whole branch	Everything against the merge base with a base branch; the target is automatic or chosen from local and remote branches.
 t3.diffs.changed-files-card	proven	Changed files under an answer	After a turn its files with lines are listed; a click opens the diff at that file.
@@ -1489,7 +1489,7 @@ t3.settings.project-order	open	Order of projects	By last message (default), by c
 t3.settings.reset	open	Reset settings to defaults	Each changed setting has a small reset button; a page has Restore defaults that lists what will change and asks.
 t3.settings.scope-environment	open	Edit settings for one or all machines	'Applying settings for' chooses one machine or all connected; a change goes to all of them; Mixed where they differ; offline machines are named as unchanged.
 t3.settings.scope-project	open	Override settings for one project	With a project chosen a change becomes an override of that project only. 29 settings can be overridden: model, permissions, worktrees, auto-pull, scripts, browser and device access, text models, titles, writing style, branch names, merge method, auto-settle, continue after restart, streaming, dictionary, MCP servers, skills, and providers on or off.
-t3.settings.search	open	Search in settings	A field finds settings by title, section and hidden words in English and the own language, ranks the title first, jumps to the row and marks it. The palette finds single settings too.
+t3.settings.search	proven	Search in settings	A field finds settings by title, section and hidden words in English and the own language, ranks the title first, jumps to the row and marks it. The palette finds single settings too.
 t3.settings.sections	open	Settings pages with groups	General, Appearance, Chat, Diffs, Keybindings, Voice, SnapShots; Agents; Code; Connections; Maintenance, Labs, About, Archive in a sidebar, each with its own address and anchors for single settings. Old addresses lead to the new place.
 t3.settings.settings-file	open	Settings in one JSON file	Server settings are a JSON file that can be edited by hand; changes apply live, only values other than defaults are written, unknown keys survive a downgrade, an unreadable file is named and does not reset everything.
 t3.settings.usage-direction	open	Show usage as used or left	Show usage consumed, default off: bars and percent of limits show what is used instead of what is left.

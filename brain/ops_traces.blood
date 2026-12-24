@@ -37,7 +37,8 @@ pub fn World.trace_action(mut w: World, q: Req, began: u64, reply: Reply) needs 
     let error = match reply { .Wrong { .. } => "Form rejected", .Refused(_) => "Request refused", .Missing => "Missing resource", _ => "" }
     let at = now()
     if !rule.words.is_empty() { w.usage_record(q.session, "", rule.words, "${at - std.num.min(at, began)} ms") }
-    w.trace_operation("POST /${std.text.join(rule.path, "/")}", "", began, error, input, output)
+    let host = if q.at(0) == "settings" && (q.at(1) == "diagnostics" || q.at(1) == "exports") && w.hosts.has(q.at(2)) { q.at(2) } else { "" }
+    w.trace_operation("POST /${std.text.join(rule.path, "/")}", host, began, error, input, output)
 }
 
 priv fn ops_segments(dir: str) -> Vec<str> needs { std.sys.Fs } {
@@ -129,9 +130,11 @@ pub fn ops_api(world: std.sync.Shared<std.sync.Mutex<World>>, q: Req) -> http.Re
     let rows: Vec<OpsSpan> = []
     let at = now()
     let all = q.asked("all") == "true"
+    let host = q.asked("host")
     world.with_mutex { mut w =>
         for span in w.traces.recent {
             if span.at > at || at - span.at >= OPS_KEEP { continue }
+            if !host.is_empty() && host != span.host { continue }
             if q.at(2) == "logs" && !all && span.level == "info" { continue }
             rows.push(span.clone())
         }
@@ -139,14 +142,20 @@ pub fn ops_api(world: std.sync.Shared<std.sync.Mutex<World>>, q: Req) -> http.Re
     http.Response.text(200, std.json.encode(rows)).with_content_type("application/json").with_header("Cache-Control", "no-store")
 }
 
-pub fn World.ops_logs_page(_w: World) -> Page {
+pub fn World.ops_logs_page(w: World, q: Req) -> Page {
     let h = http.HtmlBuf.new()
     bar(mut h, "Settings")
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Diagnostics")
     kit.card(mut h, "Logs and traces", "The latest 2,000 operations on this installation. Files rotate at 1 MB and expire after 14 days or 20 MB. Only the owner can read them.")
-    h.raw("<div id=\"ops-logs\"><div class=\"ops-actions\">")
+    let host = q.asked("host")
+    kit.open(mut h, "div", [("id", "ops-logs"), ("data-host", host.clone())])
+    if w.hosts.find(host) is .Some(server) {
+        kit.say(mut h, "hint", "Showing operations for ${server.name}. Downloadable files contain all machines.")
+        kit.button(mut h, "logs.all", "All machines", "", .Ghost, .Go("/settings/logs"))
+    }
+    kit.div(mut h, "ops-actions")
     kit.button(mut h, "logs.refresh", "Refresh", "", .Plain, .Here("noe.readLogs()"))
     kit.button(mut h, "logs.export", "Export logs", "", .Plain, .Here("noe.exportLogs()"))
     kit.button(mut h, "logs.folder", "Log files", "", .Plain, .Here("noe.logFiles()"))
