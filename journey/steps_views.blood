@@ -64,6 +64,7 @@ pub fn views_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 
     shares_and_guests_steps(mut b, mut w, th1, th2)?
     side_chats_and_split_steps(mut b, mut w, th1, th2)?
+    views_copy_and_links_steps(mut b, mut w)?
 }
 
 priv fn views_model(w: World) -> str {
@@ -347,7 +348,7 @@ priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str
     // Direct security checks: guest may read th1 & check endpoint, NOTHING else.
     let _ = views_status(w, by_cookie(guest_cookie), .Get, "/t/$th1", "", 200)?
     let _ = views_status(w, by_cookie(guest_cookie), .Get, "/guest/check/$th1", "", 200)?
-    for blocked_get in ["/", "/t/$th2", "/settings", "/settings/secrets", "/settings/shares", "/settings/devices", "/search", "/raw/t/$th1?path=README.md", "/live?on=thread:$th2", "/live?on=thread:$th1"] {
+    for blocked_get in ["/", "/t/$th2", "/t/$th1/transcript", "/new?prompt=hi", "/settings", "/settings/secrets", "/settings/shares", "/settings/devices", "/search", "/raw/t/$th1?path=README.md", "/live?on=thread:$th2", "/live?on=thread:$th1"] {
         let _ = views_status(w, by_cookie(guest_cookie), .Get, blocked_get, "", 403)?
     }
     for blocked_post in ["/t/$th1/say", "/t/$th1/rename", "/t/$th1/fork", "/t/$th2/say", "/changes/$th1/commit", "/terminal/$th1/new", "/settings/shares/rotate"] {
@@ -417,4 +418,238 @@ priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str
     b.see("Active guest shares")?
     b.click_for("shares.guest-stop", .Gone("Active guest shares"))?
     b.proves("t3.threads.guest.stop")
+}
+
+priv fn views_copy_and_links_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Create a project and two threads for copy, transcript, mention and prompt link checks")?
+    b.enter(w)?
+    let _ = b.call("Browser.grantPermissions", "{\"origin\":${quoted(w.origin)},\"permissions\":[\"clipboardReadWrite\",\"clipboardSanitizedWrite\"]}")?
+
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Demo Repo")?
+    b.fill("project.url", "https://github.com/acme/demo")?
+    b.fill("project.base", "main")?
+    b.click_for("project.save", .Page("/p/"))?
+    let proj_url = decoded<str>(b.ask("location.pathname")?)?
+    let proj_id = proj_url.replace("/p/", "")
+
+    let res1 = views_status(w, by_cookie(w.cookie), .Post, "/t", "project=$proj_id&text=Please+review+**bold**+and+%60code%60+here.", 200)?
+    let th1 = extract_thread_id(res1.text)
+    if !th1.starts_with("th_") { fail Fault.Wrong("missing th1: ${res1.text}") }
+    let res2 = views_status(w, by_cookie(w.cookie), .Post, "/t", "project=$proj_id&text=Mention+target+beta+thread", 200)?
+    let th2 = extract_thread_id(res2.text)
+    if !th2.starts_with("th_") { fail Fault.Wrong("missing th2: ${res2.text}") }
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/stop", "", 204)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th2/stop", "", 204)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/rename", "title=Copy+Alpha+Thread", 204)?
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th2/rename", "title=Mention+Beta+Thread", 204)?
+
+    b.step("Copy message Markdown and rich selection, plus thread id, link, path and reference")?
+    b.open("${w.origin}/t/$th1")?
+    b.see("Please review")?
+    b.look("copy-thread")?
+    // Copy raw Markdown source from the message button.
+    let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click_for("message.copy", .Text("Copied."))?
+    let copied_md = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if !copied_md.contains("**bold**") || !copied_md.contains("`code`") { fail Fault.Wrong("message.copy did not copy raw Markdown: $copied_md") }
+
+    // Select rendered rich text and verify copy event populates BOTH text/html and text/plain Markdown.
+    let sel_copy = decoded<str>(b.ask("""
+      (() => {
+        const p = document.querySelector('#main article.mine p');
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        const sel = getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        const store = {};
+        const dt = { setData: (k, v) => { store[k] = v }, getData: k => store[k] || '' };
+        const ev = new Event('copy', { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'clipboardData', { value: dt });
+        p.dispatchEvent(ev);
+        sel.removeAllRanges();
+        return JSON.stringify(store);
+      })()
+    """)?)?
+    if !sel_copy.contains("<strong>bold</strong>") || !sel_copy.contains("**bold**") || !sel_copy.contains("`code`") { fail Fault.Wrong("selection copy did not provide both HTML and Markdown: $sel_copy") }
+    b.proves("t3.threads.copy.message")
+
+    // Copy thread link from thread menu and via Ctrl+Shift+C without a PR.
+    let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click_for("thread.menu", .Text("Copy link"))?
+    b.click_for("thread.copy-link", .Text("Copied."))?
+    let copied_link = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if copied_link != "${w.origin}/t/$th1" { fail Fault.Wrong("thread.copy-link copied '$copied_link'") }
+    b.proves("t3.threads.copy.thread-link")
+
+    b.press("Control+Shift+C")?
+    b.wait_for("toast link copied", "document.getElementById('toasts').innerText.includes('Link copied.')")?
+    let ref_link = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if ref_link != "${w.origin}/t/$th1" { fail Fault.Wrong("Ctrl+Shift+C without PR copied '$ref_link'") }
+
+    // Link PR #42 to th1 and confirm Ctrl+Shift+C copies the PR URL.
+    let _ = views_status(w, by_cookie(w.cookie), .Post, "/t/$th1/pull?text=https://github.com/acme/demo/pull/42", "", 200)?
+    b.open("${w.origin}/t/$th1")?
+    b.press("Control+Shift+C")?
+    b.wait_for("toast PR copied", "document.getElementById('toasts').innerText.includes('Link of #42 copied.')")?
+    let ref_pr = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if ref_pr != "https://github.com/acme/demo/pull/42" { fail Fault.Wrong("Ctrl+Shift+C with PR copied '$ref_pr'") }
+    b.proves("t3.threads.copy.reference")
+
+    b.step("Download transcript and mention a thread via paste, @ completion, chip card and unlinked transcript")?
+    let tr = views_status(w, by_cookie(w.cookie), .Get, "/t/$th1/transcript", "", 200)?
+    if !tr.text.contains("# Copy Alpha Thread") || !tr.text.contains("Please review **bold**") { fail Fault.Wrong("transcript missing content: ${tr.text}") }
+    let _ = views_status(w, .Nobody, .Get, "/t/$th1/transcript", "", 401)?
+    b.click_for("thread.menu", .Text("Download transcript"))?
+    b.click_for("thread.transcript", .Gone("Download transcript"))?
+
+    b.open("${w.origin}/t/$th2")?
+    // Paste thread link into composer -> becomes thread chip.
+    let _ = b.ask("""
+      (() => {
+        const area = document.querySelector('#composer [name=text]');
+        area.focus();
+        const ev = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'clipboardData', {
+          value: { files: [], getData: t => t === 'text' ? ${quoted("${w.origin}/t/$th1")} : '' }
+        });
+        area.dispatchEvent(ev);
+      })()
+    """)?
+    b.wait_for("pasted link became chip", "document.querySelector('#composer [name=text]').value.includes('noe:thread/$th1')")?
+    b.proves("t3.export.thread-link")
+
+    // Paste an external unlinked machine thread link -> attaches a .txt transcript file.
+    let _ = b.ask("""
+      (() => {
+        const area = document.querySelector('#composer [name=text]');
+        area.focus();
+        const ev = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'clipboardData', {
+          value: { files: [], getData: t => t === 'text' ? 'https://unlinked.example/t/th_remote99' : '' }
+        });
+        area.dispatchEvent(ev);
+      })()
+    """)?
+    b.wait_for("unlinked transcript attached", "document.getElementById('images').innerText.includes('thread-th_remote99.txt')")?
+    b.proves("t3.export.transcript")
+
+    // @ completion inserts thread chip, clicking chip opens its card, Open opens it in the right panel.
+    let _ = b.ask("""
+      (() => {
+        const area = document.querySelector('#composer [name=text]');
+        if (area.replace) area.replace(0, area.value.length, '@Copy', 'set');
+        else { area.value = '@Copy'; area.selectionStart = area.selectionEnd = 5; }
+        area.dispatchEvent(new Event('input', { bubbles: true }));
+      })()
+    """)?
+    b.wait_for("mention suggestion", "document.getElementById('suggest').innerText.includes('Copy Alpha Thread')")?
+    let _ = b.ask("document.querySelector('#suggest [role=option][data-value=\"$th1\"]')?.click()")?
+    b.wait_for("mention chip inserted", "document.querySelector('#composer [name=text]').value.includes('noe:thread/$th1')")?
+    let _ = b.ask("document.querySelector('#composer .chp[data-value=\"$th1\"]')?.click()")?
+    b.wait_for("chip card", "!!document.querySelector('#chip-card [data-c=\"chip.open\"]')")?
+    b.click_for("chip.open", .Page("other=$th1"))?
+    b.proves("t3.threads.mention.thread")
+
+    b.step("Create prompt links from composer and sent message")?
+    b.open("${w.origin}/t/$th1")?
+    let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click_for("message.prompt-link", .Text("Copied."))?
+    let msg_pl = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if !msg_pl.contains("/new?") || !msg_pl.contains("prompt=") { fail Fault.Wrong("message.prompt-link gave '$msg_pl'") }
+
+    b.fill("composer.text", "Audit the release checklist")?
+    let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click_for("composer.prompt-link", .Text("Copy with repository and model"))?
+    b.click_for("prompt-link.copy", .Text("Copied."))?
+    let comp_basic = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if !comp_basic.contains("/new?prompt=Audit") { fail Fault.Wrong("prompt-link.copy gave '$comp_basic'") }
+
+    let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click_for("composer.prompt-link", .Text("Copy with repository and model"))?
+    b.click_for("prompt-link.copy-full", .Text("Copied."))?
+    let comp_full = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if !comp_full.contains("repo=") || !comp_full.contains("pr=") { fail Fault.Wrong("prompt-link.copy-full gave '$comp_full'") }
+
+    let _ = b.ask("document.getElementById('toasts').replaceChildren()")?
+    b.click_for("composer.prompt-link", .Text("Copy link for this thread"))?
+    b.click_for("prompt-link.copy-thread", .Text("Copied."))?
+    let comp_thread = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if !comp_thread.contains("/t/$th1?prompt=") { fail Fault.Wrong("prompt-link.copy-thread gave '$comp_thread'") }
+    b.proves("t3.threads.prompt-link.create")
+
+    b.step("Open prompt link with invisible char stripping, unknown model fallback and missing repo options")?
+    b.open("${w.origin}/new?prompt=Hello%E2%80%8Bworld&repo=acme/missing-repo&provider=fake&model=ghost")?
+    b.see("Removed 1 invisible character")?
+    b.see("is not available here")?
+    b.see("Repository not found locally")?
+    b.look("prompt-link-open")?
+    let prefilled = decoded<str>(b.ask("document.querySelector('#composer [name=text]').value")?)?
+    if prefilled != "Helloworld" { fail Fault.Wrong("prompt link prefill expected 'Helloworld', got '$prefilled'") }
+    b.click_for("prompt-link.clone", .Page("/p?url="))?
+    let clone_val = decoded<str>(b.ask("document.querySelector('[data-c=\"project.url\"]').value")?)?
+    if !clone_val.contains("acme/missing-repo") { fail Fault.Wrong("Clone form did not prefill URL: '$clone_val'") }
+    b.open("${w.origin}/new?prompt=Solo+task&repo=acme/missing-repo")?
+    b.click_for("prompt-link.no-project", .Gone("Repository not found locally"))?
+    b.open("${w.origin}/new?prompt=Matched+task&repo=acme/demo")?
+    b.see("Review before sending")?
+    b.proves("t3.threads.prompt-link.open")
+
+    b.step("PR prompt link opens existing thread or checks out a new worktree draft, and Copy other copies id, branch and path")?
+    b.open("${w.origin}/new?pr=acme/demo/42")?
+    b.wait_for("redirected to linked PR thread", "location.pathname === '/t/$th1'")?
+
+    b.open("${w.origin}/new?pr=acme/demo/99&prompt=Inspect+PR+99")?
+    b.see("acme/demo/99")?
+    b.click_for("prompt-link.checkout", .Page("/t/"))?
+    let pr_path = decoded<str>(b.ask("location.pathname")?)?
+    let pr_tid = pr_path.replace("/t/", "")
+    if pr_tid == th1 || !pr_tid.starts_with("th_") { fail Fault.Wrong("PR #99 checkout did not create a new thread: '$pr_path'") }
+    b.see("PR #99")?
+    b.proves("t3.threads.prompt-link.pull-request")
+
+    // On this checked-out PR thread (which has branch pr-99 and a worktree path), test Copy -> Id, Branch, Path, Link!
+    let _ = b.ask("document.getElementById('toasts').replaceChildren(); document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
+    b.wait_for("context menu id", "!!document.querySelector('[data-c=\"thread.copy\"]')")?
+    b.click_for("thread.copy", .Text("Branch"))?
+    b.click_for("copy.id", .Text("Copied."))?
+    let copied_id = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if copied_id != pr_tid { fail Fault.Wrong("copy.id copied '$copied_id' instead of '$pr_tid'") }
+
+    let _ = b.ask("document.getElementById('toasts').replaceChildren(); document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
+    b.wait_for("context menu branch", "!!document.querySelector('[data-c=\"thread.copy\"]')")?
+    b.click_for("thread.copy", .Text("Branch"))?
+    b.click_for("copy.branch", .Text("Copied."))?
+    let copied_branch = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if copied_branch != "pr-99" { fail Fault.Wrong("copy.branch copied '$copied_branch'") }
+
+    let _ = b.ask("document.getElementById('toasts').replaceChildren(); document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
+    b.wait_for("context menu path", "!!document.querySelector('[data-c=\"thread.copy\"]')")?
+    b.click_for("thread.copy", .Text("Path"))?
+    b.click_for("copy.path", .Text("Copied."))?
+    let copied_path = decoded<str>(b.ask("navigator.clipboard.readText()")?)?
+    if !copied_path.contains(pr_tid) { fail Fault.Wrong("copy.path copied '$copied_path'") }
+
+    let _ = b.ask("document.getElementById('toasts').replaceChildren(); document.getElementById('head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }))")?
+    b.wait_for("context menu link", "!!document.querySelector('[data-c=\"thread.copy\"]')")?
+    b.click_for("thread.copy", .Text("Link"))?
+    b.click_for("copy.link", .Text("Copied."))?
+    b.proves("t3.threads.copy.other")
+
+    b.step("Thread prompt link prefills empty composer and asks before replacing an existing draft")?
+    let _ = b.ask("localStorage.removeItem('draft:$th2:'); localStorage.removeItem('draft:$th2::more')")?
+    b.open("${w.origin}/t/$th2?prompt=First+draft+prompt")?
+    b.wait_for("empty draft prefilled", "document.querySelector('#composer [name=text]').value === 'First draft prompt'")?
+    b.open("${w.origin}/t/$th2?prompt=Second+prompt+proposal")?
+    b.wait_for("replace/keep note", "!!document.querySelector('[data-c=\"prompt-link.keep\"]')")?
+    b.click_for("prompt-link.keep", .Gone("already have a draft"))?
+    let kept_val = decoded<str>(b.ask("document.querySelector('#composer [name=text]').value")?)?
+    if kept_val != "First draft prompt" { fail Fault.Wrong("Keep my draft failed: '$kept_val'") }
+    b.open("${w.origin}/e/local/$th2?prompt=Replaced+draft+prompt")?
+    b.wait_for("replace/keep note 2", "!!document.querySelector('[data-c=\"prompt-link.replace\"]')")?
+    b.click_for("prompt-link.replace", .Gone("already have a draft"))?
+    let rep_val = decoded<str>(b.ask("document.querySelector('#composer [name=text]').value")?)?
+    if rep_val != "Replaced draft prompt" { fail Fault.Wrong("Replace draft failed: '$rep_val'") }
+    b.proves("t3.threads.prompt-link.thread")
 }

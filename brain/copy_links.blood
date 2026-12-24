@@ -1,0 +1,351 @@
+/// Copying messages, thread details, plain-text transcripts, and prompt links (`/new?prompt=...` and `/t/<id>?prompt=...`).
+namespace brain
+
+priv const PROMPT_LINK_MAX: u64 = 8_000
+
+/// Canonical worktree or scratch path shown for "Copy path".
+pub fn World.thread_work_path(w: World, t: Thread) -> str {
+    let saved = w.pref(.Thread(t.id.clone()), "setup.path")
+    if !saved.is_empty() { return saved }
+    if !t.folder.is_empty() { return t.folder.clone() }
+    if !t.project.is_empty() { return "projects/${t.project}/trees/${t.id}" }
+    if !t.bot.is_empty() { return "bots/${t.bot}/repo" }
+    "scratch/${t.id}"
+}
+
+/// Plain-text transcript of a thread for downloading or attaching when a thread cannot be read directly.
+pub fn World.thread_transcript(w: World, t: Thread) -> str needs { std.sys.Clock } {
+    let out = "# ${t.title}\n"
+    out.push("Thread: ${t.id}\n")
+    if w.projects.find(t.project) is .Some(p) { out.push("Project: ${p.name} (${p.url})\n") }
+    if !t.branch.is_empty() { out.push("Branch: ${t.branch}\n") }
+    out.push("\n")
+    for id in w.shown_items(t.id) {
+        let .Some(i) = w.items.rows.get_cloned(id) else { continue }
+        if i.kind != .Text && i.kind != .Plan && i.kind != .Failure { continue }
+        let who = match i.author {
+            .Person | .Bot => w.name_from(i.from)
+            .Noe => "Noe"
+            .Model => if t.bot.is_empty() { t.provider.title() } else { w.voice_of(t) }
+        }
+        let body = chips_as_words(i.text).trim().clone()
+        if body.is_empty() { continue }
+        out.push("[$who]\n$body\n\n")
+    }
+    out
+}
+
+/// Safe filename stem for a downloaded transcript.
+pub fn transcript_filename(t: Thread) -> str {
+    let clean = clean_name(t.title).replace(" ", "-").replace("/", "-")
+    if clean.is_empty() { return "${t.id}.txt" }
+    "${short(clean, 60)}.txt"
+}
+
+/// Strips zero-width, bidi-override and control characters from an untrusted prompt link, returning `(cleaned, removed_count)`.
+pub fn strip_invisible(text: str) -> (str, u64) {
+    let out = ""
+    let removed: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        let cp = d.c
+        let bad = (cp < 0x20 && cp != 0x0A && cp != 0x0D && cp != 0x09)
+            || cp == 0x7F
+            || (cp >= 0x200B && cp <= 0x200F)
+            || (cp >= 0x202A && cp <= 0x202E)
+            || (cp >= 0x2060 && cp <= 0x2069)
+            || cp == 0xFEFF
+        if bad {
+            removed += 1
+        } else {
+            out.push(text[at..at + d.len].clone())
+        }
+        at += d.len
+    }
+    (out, removed)
+}
+
+/// Truncates a prompt to `PROMPT_LINK_MAX` UTF-8 bytes on a char boundary, returning `(kept, truncated)`.
+pub fn trim_prompt_link(text: str) -> (str, bool) {
+    if text.len() <= PROMPT_LINK_MAX { return (text.clone(), false) }
+    let cut = text.floor_char_boundary(PROMPT_LINK_MAX)
+    (text[0..cut].clone(), true)
+}
+
+/// Normalizes a repo string (`https://github.com/Owner/Name.git`, `git@github.com:Owner/Name.git`, `owner/name`) to `owner/name`.
+pub fn canonical_repo_key(raw: str) -> str {
+    let s = raw.trim().clone()
+    if s.is_empty() { return "" }
+    if s.starts_with("git@") {
+        if (try s.find(":")).ok() is .Some(at) { s = s[at + 1..s.len()].clone() }
+    } else if s.contains("://") {
+        if (try s.find("://")).ok() is .Some(at) {
+            let rest = s[at + 3..s.len()].clone()
+            if (try rest.find("/")).ok() is .Some(slash) { s = rest[slash + 1..rest.len()].clone() }
+        }
+    }
+    if s.ends_with(".git") { s = s[0..s.len() - 4].clone() }
+    while s.ends_with("/") { s = s[0..s.len() - 1].clone() }
+    while s.starts_with("/") { s = s[1..s.len()].clone() }
+    std.text.lower(s)
+}
+
+/// Last path segment of a repo key, suitable as a default project name.
+priv fn repo_short_name(raw: str) -> str {
+    let key = canonical_repo_key(raw)
+    let parts = key.split("/")
+    let last = parts.get_cloned(parts.len() - 1) ?? key
+    if last.is_empty() { "project" } else { last }
+}
+
+/// Full clone URL guess from a `repo` query parameter.
+priv fn repo_clone_url(raw: str) -> str {
+    let s = raw.trim().clone()
+    if s.contains("://") || s.starts_with("git@") { return s }
+    "https://github.com/${canonical_repo_key(s)}"
+}
+
+/// Finds the most recently used non-archived project in `workspace` matching `repo`.
+pub fn World.match_repo_project(w: World, workspace: str, repo: str) -> Option<Project> {
+    let key = canonical_repo_key(repo)
+    if key.is_empty() { return .None }
+    let best: Option<Project> = .None
+    let best_at: u64 = 0
+    for p in w.projects.rows.values() {
+        if p.archived || p.workspace != workspace { continue }
+        if canonical_repo_key(p.url) != key { continue }
+        let at = p.created
+        w.threads.rows.for_each({ _, t =>
+            if t.project == p.id && t.updated > at { at = t.updated }
+        })
+        if best.is_none() || at >= best_at {
+            best_at = at
+            best = .Some(p.clone())
+        }
+    }
+    best
+}
+
+/// Parses `pr` from a prompt link: `owner/name/123`, `owner/name#123`, or a full PR URL.
+pub fn World.parse_pr_param(w: World, workspace: str, raw: str) -> Option<PullRef> {
+    let s = raw.trim().clone()
+    if s.is_empty() { return .None }
+    if s.contains("://") || s.contains("#") {
+        return match w.read_pull(workspace, "", s) { .Ok(at) => .Some(at), .Err(_) => .None }
+    }
+    let parts = s.split("/")
+    if parts.len() == 3 {
+        let num = std.num.parse_u64(parts[2]) ?? 0
+        if num > 0 && !parts[0].is_empty() && !parts[1].is_empty() {
+            return .Some(PullRef { host: "github.com", repo: "${parts[0]}/${parts[1]}", number: num })
+        }
+    }
+    .None
+}
+
+/// If `GET /new?pr=...` already has a linked non-archived thread in this workspace, returns its URL to open directly.
+pub fn World.prompt_link_existing_pr(w: World, q: Req) -> Option<str> {
+    let pr_raw = q.asked("pr")
+    if pr_raw.is_empty() { return .None }
+    let at = w.parse_pr_param(q.workspace, pr_raw)?
+    let best: Option<Thread> = .None
+    for t in w.threads_of_pull(q.workspace, at) {
+        if t.is_archived() { continue }
+        match best {
+            .None => best = .Some(t.clone())
+            .Some(prev) => if t.updated > prev.updated { best = .Some(t.clone()) }
+        }
+    }
+    let found = best?
+    let prompt = q.asked("prompt")
+    if prompt.is_empty() { .Some("/t/${found.id}") } else { .Some("/t/${found.id}?prompt=${url_encode(prompt)}") }
+}
+
+/// Minimal percent-encoding for a query parameter value.
+pub fn url_encode(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let safe = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~'
+        if safe {
+            out.push(text[i..i + 1].clone())
+        } else {
+            let hex = "0123456789ABCDEF"
+            let hi = (b.to_u64() >> 4) & 15
+            let lo = b.to_u64() & 15
+            out.push("%")
+            out.push(hex[hi..hi + 1].clone())
+            out.push(hex[lo..lo + 1].clone())
+        }
+    }
+    out
+}
+
+/// Resolves requested `provider` and `model` query params against workspace models.
+/// Returns `(chosen_key, warning_notice)`.
+priv fn World.resolve_prompt_model(w: World, workspace: str, provider_raw: str, model_raw: str) -> (str, str) {
+    let p_in = provider_raw.trim().clone()
+    let m_in = model_raw.trim().clone()
+    if p_in.is_empty() && m_in.is_empty() { return ("", "") }
+    let wanted = if !p_in.is_empty() && !m_in.is_empty() { "$p_in/$m_in" } else if m_in.contains("/") { m_in.clone() } else { "$p_in/$m_in" }
+    let all = w.all_models(workspace)
+    for row in all {
+        if std.text.lower(row.key) == std.text.lower(wanted) { return (row.key.clone(), "") }
+        if p_in.is_empty() && !m_in.is_empty() && std.text.lower(row.id) == std.text.lower(m_in) { return (row.key.clone(), "") }
+        if !p_in.is_empty() && m_in.is_empty() && std.text.lower(name_of(row.provider)) == std.text.lower(p_in) && row.on { return (row.key.clone(), "") }
+    }
+    let ask = if !p_in.is_empty() && !m_in.is_empty() { "$p_in/$m_in" } else if !m_in.is_empty() { m_in } else { p_in }
+    ("", "Model \"$ask\" is not available here. Using the workspace default instead.")
+}
+
+/// `GET /new?prompt=...&repo=...&provider=...&model=...&pr=...`: opens a filled draft without ever auto-sending.
+pub fn World.prompt_link_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let (cleaned_raw, stripped) = strip_invisible(q.asked("prompt"))
+    let (prompt, truncated) = trim_prompt_link(cleaned_raw)
+    let repo_raw = q.asked("repo")
+    let pr_raw = q.asked("pr")
+    let pr_ref = w.parse_pr_param(q.workspace, pr_raw)
+    let effective_repo = if !repo_raw.is_empty() { repo_raw.clone() } else { match pr_ref { .Some(at) => at.repo.clone(), .None => "" } }
+    let matched = w.match_repo_project(q.workspace, effective_repo)
+    let (chosen_model, model_warn) = w.resolve_prompt_model(q.workspace, q.asked("provider"), q.asked("model"))
+
+    let h = http.HtmlBuf.new()
+    bar(mut h, "New thread from link")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap home\">")
+    kit.elem(mut h, "h2", [("class", "greet")], "Review before sending")
+    kit.say(mut h, "muted", "This draft came from a link. Nothing is sent until you press Send, and your permission mode and branch stay as usual.")
+
+    if stripped > 0 {
+        kit.div(mut h, "card warn-card")
+        kit.elem(mut h, "p", [("class", "small")], "Removed $stripped invisible ${if stripped == 1 { "character" } else { "characters" }} from this prompt link.")
+        kit.end(mut h)
+    }
+    if truncated {
+        kit.div(mut h, "card warn-card")
+        kit.elem(mut h, "p", [("class", "small")], "This prompt link was longer than 8,000 characters and was shortened.")
+        kit.end(mut h)
+    }
+    if !model_warn.is_empty() {
+        kit.div(mut h, "card warn-card")
+        kit.elem(mut h, "p", [("class", "small")], model_warn)
+        kit.end(mut h)
+    }
+
+    if pr_ref is .Some(at) {
+        kit.card(mut h, "Pull request ${at.path()}", "")
+        kit.say(mut h, "muted", "No open thread is linked to ${at.path()} yet. Checking it out creates a worktree draft on its branch.")
+        kit.open(mut h, "form", [("class", "stack"), ("data-on:submit__prevent", "@post('/new/checkout', {contentType: 'form'})")])
+        hidden(mut h, "pr", pr_raw)
+        hidden(mut h, "prompt", prompt)
+        hidden(mut h, "model", chosen_model)
+        let project_id = match matched { .Some(p) => p.id.clone(), .None => "" }
+        if !project_id.is_empty() {
+            hidden(mut h, "project", project_id)
+            if matched is .Some(p) { kit.say(mut h, "small", "Project: ${p.name}") }
+        } else {
+            let places: Vec<(str, str)> = [("", "Choose project")]
+            for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace { places.push((p.id.clone(), p.name.clone())) } }
+            select(mut h, "prompt-link.project", "project", "Project", places, "")
+        }
+        kit.div(mut h, "line")
+        kit.button(mut h, "prompt-link.checkout", "Check out", "fork", .Main, .Submit)
+        kit.end(mut h)
+        kit.close(mut h, "form")
+        kit.end(mut h)
+    }
+
+    if !effective_repo.is_empty() && matched.is_none() {
+        kit.card(mut h, "Repository not found locally", "")
+        kit.say(mut h, "muted", "No project in this workspace matches \"$effective_repo\".")
+        kit.div(mut h, "line")
+        let clone_url = "/p?url=${url_encode(repo_clone_url(effective_repo))}&name=${url_encode(repo_short_name(effective_repo))}"
+        kit.button(mut h, "prompt-link.clone", "Clone", "folder", .Main, .Go(clone_url))
+        let plain_url = if prompt.is_empty() { "/new" } else { "/new?prompt=${url_encode(prompt)}" }
+        kit.button(mut h, "prompt-link.no-project", "Use without project", "", .Plain, .Go(plain_url))
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+
+    let proj_id = match matched { .Some(p) => p.id.clone(), .None => "" }
+    w.compose_prefilled(mut h, q, "", "/t", proj_id, prompt, chosen_model)
+    kit.end(mut h)
+    kit.end(mut h)
+    Page { title: "New thread from link", on: ["overview"], main: h.finish() }
+}
+
+/// `POST /new/checkout`: creates a worktree draft thread for a PR prompt link and links the PR.
+pub fn World.prompt_link_act(mut w: World, q: Req) -> Reply needs { Change } {
+    if q.at(1) != "checkout" { return .Missing }
+    let pr_raw = q.field("pr")
+    let .Some(at) = w.parse_pr_param(q.workspace, pr_raw) else { return .Say("Invalid pull request reference.") }
+    let project = q.field("project")
+    if project.is_empty() {
+        if w.match_repo_project(q.workspace, at.repo) is .Some(p) { project = p.id.clone() }
+    }
+    if project.is_empty() { return .Say("Choose or clone a project for ${at.repo} first.") }
+    let .Some(p) = w.projects.rows.get_cloned(project) else { return .Missing }
+    if p.workspace != q.workspace || p.archived { return .Missing }
+    let (cleaned, _) = strip_invisible(q.field("prompt"))
+    let (prompt, _) = trim_prompt_link(cleaned)
+    let branch = match w.pull_seen(q.workspace, at) {
+        .Some(s) if !s.pull.head.is_empty() => s.pull.head.clone()
+        _ => "pr-${at.number}"
+    }
+    let n = NewThread {
+        workspace: q.workspace.clone(),
+        project: p.id.clone(),
+        title: "PR #${at.number}",
+    }
+    if split_model(q.field("model")) is .Some(m) {
+        n.provider = .Some(m.0.clone())
+        n.model = m.1.clone()
+    }
+    let id = w.create_thread(n)
+    let _ = w.threads.edit(id, { mut x =>
+        x.branch = branch.clone()
+        x.draft = prompt.clone()
+    })
+    let _ = w.link_pull(id, at, "person")
+    .Go("/t/$id")
+}
+
+/// Small prompt-link button and popover menu inside `#composer-extra`.
+pub fn World.draw_prompt_link_controls(w: World, mut h: http.HtmlBuf, thread: str, project: str) {
+    let repo = ""
+    let pr = ""
+    if w.projects.find(project) is .Some(p) { repo = p.url.clone() }
+    if w.threads.find(thread) is .Some(t) {
+        if repo.is_empty() { if w.projects.find(t.project) is .Some(p) { repo = p.url.clone() } }
+        for l in w.links_of(t.id) {
+            if l.state == .Open { pr = "${l.at.repo}/${l.at.number}" }
+        }
+    }
+    kit.open(mut h, "span", [("class", "prompt-link-wrap"), ("data-repo", repo), ("data-pr", pr)])
+    kit.button(mut h, "composer.prompt-link", "Copy prompt link", "out", .Icon, .Show("prompt-link-menu"))
+    kit.menu(mut h, "prompt-link-menu")
+    kit.button(mut h, "prompt-link.copy", "Copy prompt link", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.copyPromptLink?.('basic')"))
+    kit.button(mut h, "prompt-link.copy-full", "Copy with repository and model", "spark", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.copyPromptLink?.('full')"))
+    if !thread.is_empty() {
+        kit.button(mut h, "prompt-link.copy-thread", "Copy link for this thread", "chat", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.copyPromptLink?.('thread')"))
+    }
+    kit.end(mut h)
+    kit.close(mut h, "span")
+}
+
+/// Hidden data carrier on `GET /t/<id>?prompt=...` so `web/copy_links.js` can prefill or ask before replacing a draft.
+pub fn World.draw_incoming_prompt(w: World, mut h: http.HtmlBuf, q: Req) {
+    let raw = q.asked("prompt")
+    if raw.is_empty() { return }
+    let (cleaned, stripped) = strip_invisible(raw)
+    let (prompt, truncated) = trim_prompt_link(cleaned)
+    kit.open(mut h, "div", [
+        ("id", "prompt-link-incoming"),
+        ("hidden", ""),
+        ("data-prompt", prompt),
+        ("data-stripped", "$stripped"),
+        ("data-truncated", if truncated { "1" } else { "0" }),
+    ])
+    kit.close(mut h, "div")
+}

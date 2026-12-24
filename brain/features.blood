@@ -80,6 +80,8 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if w.connection_pages(q) is .Some(p) { return .Some(p) }
     match q.at(0) {
         "" => .Some(w.home_page(q))
+        "new" => .Some(w.prompt_link_page(q))
+        "e" => if !q.at(2).is_empty() { w.thread_page(Req { path: ["t", q.at(2)], ..q.clone() }) } else { .None }
         "t" => if q.at(1).is_empty() { .Some(w.threads_page(q)) } else { w.thread_page(q) }
         "m" => w.mission_page(q)
         "p" if q.at(1) == "demo" => .Some(w.showcase_page())
@@ -137,6 +139,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.connection_acts(q) is .Some(r) { return r }
     match q.at(0) {
         "t" => w.thread_act(q)
+        "new" => w.prompt_link_act(q)
         "p" => w.project_act(q)
         "threads" => w.threads_more(q)
         "groups" => w.groups_act(q)

@@ -63,3 +63,10 @@
   margin: 8px 16px 0;
   padding: 10px 14px;
 }
+.warn-card {
+  border-left: 3px solid var(--amber, var(--accent));
+}
+.prompt-link-wrap {
+  display: inline-flex;
+  align-items: center;
+}

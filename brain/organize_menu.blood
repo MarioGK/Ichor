@@ -117,11 +117,13 @@ priv fn World.join_menu(w: World, q: Req, sent: Vec<(str, str)>, back: str, grou
 }
 
 priv fn World.copy_menu(w: World, t: Thread, back: str) -> http.SafeHtml {
+    let path = w.thread_work_path(t)
     let list: Vec<kit.Choice> = [
         kit.Choice { control: "copy.link", label: "Link", sign: "out", act: .Here("noe.copyText(location.origin + '/t/${t.id}')") }
         kit.Choice { control: "copy.id", label: "Id", sign: "tag", act: .Here("noe.copyText('${t.id}')") }
     ]
     if !t.branch.is_empty() { list.push(kit.Choice { control: "copy.branch", label: "Branch", note: short(t.branch, 24), sign: "fork", act: .Here("noe.copyText(${std.json.encode(t.branch)})") }) }
+    if !path.is_empty() { list.push(kit.Choice { control: "copy.path", label: "Path", note: short(path, 24), sign: "folder", act: .Here("noe.copyText(${std.json.encode(path)})") }) }
     kit.choices("Copy", back, list, [])
 }
 

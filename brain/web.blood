@@ -237,6 +237,21 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         if first == "api" && second == "releases" { return .Reply(ops_release(config)) }
         if first == "export" && second == "backup" { return .Reply(backup_export(world, config, q)) }
         if first == "guest" && second == "check" { return .Reply(http.Response.text(200, "ok")) }
+        if first == "t" && !second.is_empty() && q.at(2) == "transcript" {
+            let found: Option<(str, str)> = .None
+            world.with_mutex { mut w =>
+                if w.threads.rows.get_cloned(second) is .Some(t) {
+                    found = .Some((transcript_filename(t), w.thread_transcript(t)))
+                }
+            }
+            let .Some(doc) = found else { return .Reply(http.Response.status(404)) }
+            return .Reply(http.Response.text(200, doc.1).with_content_type("text/plain; charset=utf-8").with_header("Content-Disposition", "attachment; filename=\"${doc.0}\"").with_header("Cache-Control", "no-store"))
+        }
+        if first == "new" {
+            let existing: Option<str> = .None
+            world.with_mutex { mut w => existing = w.prompt_link_existing_pr(q) }
+            if existing is .Some(to) { return .Reply(http.Response.empty(302).with_header("Location", to)) }
+        }
         if first == "export" && second == "audit" {
             let lines = ""
             world.with_mutex { mut w => lines = w.audit_export(q) }

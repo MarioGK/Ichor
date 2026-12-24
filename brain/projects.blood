@@ -36,7 +36,8 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> {
             if !p.archived && p.workspace == q.workspace { kit.button(mut h, "project.open", p.name, "folder", .Item, .Go("/p/${p.id}")) }
         }
         kit.card(mut h, "Add project", "")
-        kit.form(mut h, "project", "/p", ProjectFields {}, "Add project")
+        let base_in = q.asked("base")
+        kit.form(mut h, "project", "/p", ProjectFields { name: q.asked("name"), url: q.asked("url"), base: if base_in.is_empty() { "main" } else { base_in } }, "Add project")
         h.raw("</div></div></div>")
         return .Some(Page { title: "Projects", main: h.finish() })
     }

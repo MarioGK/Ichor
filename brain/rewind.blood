@@ -90,7 +90,10 @@ pub fn World.message_buttons(w: World, mut h: http.HtmlBuf, i: Item) {
     // A room runs no model of its own, and its hidden conversations are shown inside of it.
     if is_tidy(t) || !t.room.is_empty() || w.is_room(t.id) { return }
     kit.div(mut h, "msg-acts")
+    kit.elem(mut h, "template", [("class", "msg-md")], i.text)
+    kit.button(mut h, "message.copy", "Copy message", "files", .Icon, .Here("noe.copyMessage?.(el)"))
     if i.author == .Person {
+        kit.button(mut h, "message.prompt-link", "Copy prompt link", "out", .Icon, .Here("noe.copyPromptLinkFrom?.(el)"))
         kit.button(mut h, "message.again", "Send again", "undo", .Icon, .Post("/t/${t.id}/again/${i.id}"))
         kit.button(mut h, "message.edit", "Edit and go on from here", "edit", .Icon, .Post("/t/${t.id}/edit/${i.id}"))
         kit.button(mut h, "message.fork", "Fork before this message", "fork", .Icon, .Post("/t/${t.id}/fork/${i.id}"))

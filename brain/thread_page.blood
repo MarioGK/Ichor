@@ -24,8 +24,12 @@ priv fn World.composer(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: 
 }
 
 pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: str, project: str) {
+    w.compose_prefilled(mut h, q, thread, url, project, "", "")
+}
+
+pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: str, project: str, prefill_text: str, prefill_model: str) {
     let group = if thread.is_empty() && w.workspace_of_group(q.asked("group")) == .Some(q.workspace.clone()) { q.asked("group") } else { "" }
-    let slot = if group.is_empty() { project.clone() } else { group.clone() }
+    let slot = if !prefill_text.is_empty() { "link" } else if group.is_empty() { project.clone() } else { group.clone() }
     kit.open(mut h, "form", [
         ("class", "composer"), ("data-draft", "draft:$thread:$slot"), ("id", "composer"), ("aria-label", "Message"), ("data-thread", thread.clone()), ("data-post", url.clone()),
     ])
@@ -33,9 +37,10 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
     if thread.is_empty() { h.raw("<div id=\"started-behind\"></div>") }
     if !thread.is_empty() { changing_bar(mut h) }
     let hint = if thread.is_empty() { "Describe the work, or ask something" } else { "Write a message" }
+    let initial = if !prefill_text.is_empty() { prefill_text.clone() } else { w.draft_of(thread) }
     kit.elem(mut h, "textarea", [
         ("name", "text"), ("data-c", "composer.text"), ("rows", "2"), ("placeholder", hint.clone()), ("aria-label", hint), ("autofocus", ""),
-    ], w.draft_of(thread))
+    ], initial)
     h.raw("<div id=\"suggest\" class=\"suggest\" popover=\"manual\"></div>")
     chip_signs(mut h)
     hidden(mut h, "way", "")
@@ -61,13 +66,23 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
         let who: Vec<(str, str)> = [("", "No bot")]
         for b in w.bots.rows.values() { if !b.archived && b.workspace == workspace { who.push((b.id.clone(), b.name.clone())) } }
         select(mut h, "composer.bot", "bot", "Bot", who, "")
-        let places: Vec<(str, str)> = [("", "No project")]
-        for p in w.projects.rows.values() { if !p.archived && p.workspace == workspace { places.push((p.id.clone(), p.name.clone())) } }
-        select(mut h, "composer.project", "project", "Project", places, w.project_of_group(group))
+        kit.open(mut h, "select", [("name", "project"), ("data-c", "composer.project"), ("aria-label", "Project"), ("class", "quiet")])
+        let chosen_project = w.project_of_group(group)
+        let opt_none: Vec<(str, str)> = [("value", "")]
+        if chosen_project.is_empty() { opt_none.push(("selected", "")) }
+        kit.elem(mut h, "option", opt_none, "No project")
+        for p in w.projects.rows.values() {
+            if !p.archived && p.workspace == workspace {
+                let a: Vec<(str, str)> = [("value", p.id.clone()), ("data-repo", p.url.clone())]
+                if p.id == chosen_project { a.push(("selected", "")) }
+                kit.elem(mut h, "option", a, p.name)
+            }
+        }
+        kit.close(mut h, "select")
     }
     if !room {
-        // The palette opens a new thread with a model.
-        let model = if thread.is_empty() { q.asked("model") } else { "" }
+        // The palette or a prompt link opens a new thread with a model.
+        let model = if !prefill_model.is_empty() { prefill_model.clone() } else if thread.is_empty() { q.asked("model") } else { "" }
         let effort = ""
         if w.threads.find(thread) is .Some(t) {
             model = model_key(t.provider, t.model)
@@ -84,7 +99,9 @@ pub fn World.compose(w: World, mut h: http.HtmlBuf, q: Req, thread: str, url: st
         w.mode_menu(mut h, workspace, project, thread)
     }
     if thread.is_empty() { w.several_menu(mut h, workspace) }
-    h.raw("<span id=\"composer-extra\"></span><span class=\"grow\"></span>")
+    h.raw("<span id=\"composer-extra\">")
+    if !room { w.draw_prompt_link_controls(mut h, thread, project) }
+    h.raw("</span><span class=\"grow\"></span>")
     if !thread.is_empty() && !room { stop_buttons(mut h, thread) }
     send_button(mut h)
     kit.end(mut h)
@@ -145,6 +162,7 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     h.safe(w.draw_stand(t))
     let closed = w.closed_words(q, t)
     if !closed.is_empty() { w.read_only(mut h, t, closed) } else if !t.is_archived() { w.composer(mut h, q, id, "/t/$id/say") }
+    w.draw_incoming_prompt(mut h, q)
     kit.end(mut h)
     w.room_dialog(mut h, id)
     .Some(Page { title: t.title.clone(), on: ["thread:$id"], main: h.finish() })
@@ -228,6 +246,8 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         kit.button(mut h, "thread.guest", "Share with guest", "users", .Item, .Show("guest-share"))
         kit.button(mut h, "thread.share", "Share frozen copy", "out", .Item, .Show("share-frozen"))
     }
+    kit.button(mut h, "thread.copy-link", "Copy link", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.copyText(location.origin + '/t/${t.id}')"))
+    kit.button(mut h, "thread.transcript", "Download transcript", "files", .Item, .Here("el.closest('[popover]')?.hidePopover(); location.assign('/t/${t.id}/transcript')"))
     kit.button(mut h, "thread.popout", "Open in its own window", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.commands.popout?.()"))
     kit.button(mut h, "thread.usage", "Usage", "gear", .Item, .Show("thread-usage"))
     kit.button(mut h, "thread.never", if t.stand.never { "May settle by itself again" } else { "Never settle by itself" }, "clock", .Item, .Post("/t/${t.id}/stand/never"))

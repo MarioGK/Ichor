@@ -326,6 +326,8 @@ pub fn access_rules() -> Vec<AccessRule> {
 
         // Reading.
         rule("GET /", "threads.read")
+        rule("GET /new", "threads.read")
+        rule("GET /e/*/*", "threads.read")
         rule("GET /t/**", "threads.read")
         rule("GET /m/**", "threads.read")
         rule("GET /p/**", "threads.read")
@@ -384,6 +386,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /put/**", "files.write", "Uploaded a file")
         rule("POST /attach/**", "threads.write")
         rule("POST /t", "threads.write", "Started a thread")
+        rule("POST /new/**", "threads.write", "Started a thread from link")
         rule("POST /t/*/find", "threads.read")
         rule("POST /t/*/pull", "threads.write", "Linked a pull request to a thread")
         rule("POST /t/*/say", "threads.write", "Wrote a message")
