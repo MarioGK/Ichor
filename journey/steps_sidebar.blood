@@ -345,8 +345,8 @@ priv fn sidebar_nap(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 
     b.step("Wake a snoozed thread")?
     b.pick("side.thread", "Harbor work 1", .Page("/t/th_harbor_1"))?
-    b.wait_for("the thread says how long", "/Snoozed, 2 h 5\\d min left/.test(document.querySelector('#stand').innerText)")?
-    b.click_for("stand.wake", .Gone("Snoozed, 2 h"))?
+    b.wait_for("the thread says how long", "/Snoozed, (2 h 5\\d|3 h 0) min left/.test(document.querySelector('#stand').innerText)")?
+    b.click_for("stand.wake", .Gone("Wake now"))?
     row_button(mut b, "Harbor work 2", "side.settle", .Text("Awake."))?
     from_menu(mut b, "Loose talk 1", "thread.wake", .Text("Awake."))?
     rows_are(mut b, "one is left", "#side [data-part=snoozed]", ["Harbor work 3"])?

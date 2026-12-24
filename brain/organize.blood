@@ -191,6 +191,8 @@ pub fn stand_at_work(mut t: Thread, author: Author) {
     t.settled = false
     t.stand.open = false
     t.stand.later = ""
+    // Work ends on top of the open ones, also when it is stopped before it began. The order among the pinned and in a group stays.
+    if t.stand.pinned == 0 && t.stand.group.is_empty() { t.stand.place = 0 }
     if author != .Noe && t.stand.asleep > 0 {
         t.stand.asleep = 0
         t.stand.until = 0

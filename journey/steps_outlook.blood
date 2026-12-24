@@ -98,9 +98,9 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     let broke: Vec<brain.Item> = [brain.Item { id: "it_wreck", thread: "th_wreck", turn: "tu_wreck", n: 1, author: .Noe, kind: .Failure, text: "The mast broke.", at: brain.now() }]
     w.write_rows(broke)?
     let actions: Vec<brain.Action> = [
-        brain.Action { id: "ac_dev", workspace: "first", name: "Dev", command: "exec python3 -m http.server 8734 --bind 127.0.0.1" }
-        brain.Action { id: "ac_clean", workspace: "first", name: "Clean", command: "echo clean >> ../../cleaned.txt", settle: true }
-        brain.Action { id: "ac_watch", workspace: "first", name: "Watch", command: "sleep 4321", stop: true }
+        brain.Action { id: "ac_dev", name: "Dev", command: "exec python3 -m http.server 8734 --bind 127.0.0.1" }
+        brain.Action { id: "ac_clean", name: "Clean", command: "echo clean >> ../../cleaned.txt", settle: true }
+        brain.Action { id: "ac_watch", name: "Watch", command: "sleep 4321", stop: true }
     ]
     w.write_rows(actions)?
     let routines: Vec<brain.Routine> = [brain.Routine { id: "ro_sail", name: "Look at the sail", instructions: "Write one line.", thread: "th_sail", same_thread: true, paused: true, created: brain.now() }]

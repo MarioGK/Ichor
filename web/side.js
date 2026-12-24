@@ -597,21 +597,23 @@
 
   // --- Width, hiding and showing ---
 
-  const app = $('.app'), edge = document.getElementById('side-edge')
+  const app = $('.app')
   const width = () => store.get('noe-side-width', { width: 268, hidden: false })
   function setWidth(value) {
     store.set('noe-side-width', value)
     document.documentElement.style.setProperty('--side', value.width + 'px')
     document.documentElement.toggleAttribute('data-side-hidden', value.hidden)
-    edge.setAttribute('aria-valuenow', value.hidden ? 0 : value.width)
+    document.getElementById('side-edge')?.setAttribute('aria-valuenow', value.hidden ? 0 : value.width)
   }
   const toggleSide = () => {
     if (matchMedia('(max-width: 860px)').matches) return $('[data-c="side.open"]')?.click()
     app.classList.remove('side-peek')
     setWidth({ ...width(), hidden: !width().hidden })
   }
-  edge.addEventListener('pointerdown', e => {
-    if (e.button) return
+  // A page that is drawn again can bring another edge, so the document listens.
+  document.addEventListener('pointerdown', e => {
+    const edge = e.target.closest?.('#side-edge')
+    if (!edge || e.button) return
     e.preventDefault()
     edge.setPointerCapture(e.pointerId)
     const start = width(), from = e.clientX
@@ -631,14 +633,15 @@
     edge.addEventListener('pointerup', end, { once: true })
     edge.addEventListener('pointercancel', end, { once: true })
   })
-  edge.addEventListener('dblclick', () => setWidth({ width: 268, hidden: false }))
-  edge.addEventListener('keydown', e => {
+  document.addEventListener('dblclick', e => { if (e.target.id === 'side-edge') setWidth({ width: 268, hidden: false }) })
+  document.addEventListener('keydown', e => {
+    if (e.target.id !== 'side-edge') return
     const by = { ArrowLeft: -16, ArrowRight: 16 }[e.key]
     if (e.key === 'Enter') toggleSide()
     if (by) setWidth({ width: Math.max(208, Math.min(460, width().width + by)), hidden: false })
   })
   // While it is hidden, the edge of the window shows it for as long as the mouse is on it.
-  edge.addEventListener('pointerenter', () => { if (width().hidden) app.classList.add('side-peek') })
+  document.addEventListener('pointerover', e => { if (e.target.id === 'side-edge' && width().hidden) app.classList.add('side-peek') }, { passive: true })
   addEventListener('pointermove', e => {
     if (app.classList.contains('side-peek') && e.clientX > width().width + 24 && !document.querySelector('#side :popover-open, #context-menu:popover-open')) app.classList.remove('side-peek')
   }, { passive: true })

@@ -332,6 +332,9 @@ pub fn keeping_rows(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
 
     b.step("Change the width of the list, hide it and bring it back")?
     let edge: (str, str) = ("#side-edge", "")
+    b.open("${w.origin}/t")?
+    let below = b.read("(r => { const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e.localName + '#' + e.id + '.' + e.className })(document.querySelector('#side-edge').getBoundingClientRect())")?
+    if !below.contains("#side-edge") { fail Fault.Wrong("The mouse does not reach the edge of the list, but $below") }
     b.drag_to(edge, (".bar", ""), 0.5)?
     b.wait_for("the list is wider", "document.querySelector('#side').getBoundingClientRect().width > 300")?
     b.open("${w.origin}/t")?
@@ -430,8 +433,10 @@ pub fn keeping_quiet(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     w.start_brain()?
     b.open("${w.origin}/t?state=settled")?
     b.patience_ms = 70_000
-    b.wait_for("the plain one settled, without any open page", "[...document.querySelectorAll('[data-c=\"threads.open\"]')].some(e => e.textContent === 'Quiet plain') || (location.reload(), false)")?
+    b.wait_for("the plain one settled, without any open page", "fetch('/t?state=settled').then(r => r.text()).then(t => [...new DOMParser().parseFromString(t, 'text/html').querySelectorAll('[data-c=\"threads.open\"]')].some(e => e.textContent.trim() === 'Quiet plain'))")?
     b.patience_ms = 15_000
+    b.open("${w.origin}/t?state=settled")?
+    b.see("Quiet plain", "threads.open")?
     for title in ["Quiet for six days", "Quiet pinned", "Quiet and never", "Quiet with news", "Quiet orchard"] { b.gone(title, "threads.open")? }
     b.proves("t3.threads.pin.pin")
 
