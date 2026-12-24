@@ -420,6 +420,7 @@ priv fn mcp_counter_steps(mut b: Browser, w: World, address: str, memory: std.sy
     b.fill("composer.text", "What is the selection code in the MCP app data supplied with this message? Reply only with the code. No tools.")?
     b.click_for("composer.send", .Text("Mango741"))?
     b.see("Mango741", "#turns .it .md")?
+    b.wait_for("the reply has finished and the app is ready", "!document.querySelector('[data-c=\"thread.stop\"]') && ['185px','187px'].includes(document.querySelector('noe-mcp iframe')?.style.height)")?
     b.proves("t3.mcp.apps")
     b.proves("t3.mcp-app.show")
     b.step("Leaving the page disconnects the app")?
@@ -499,7 +500,7 @@ priv fn mcp_project_inventory(mut b: Browser, w: World, base: str) needs { Drive
     make_folder("${w.folder}/workers/.codex")?
     w.write("workers/.codex/config.toml", "[mcp_servers.weights]\nurl = \"$base/counter/mcp\"\nenabled = false\n")?
     b.open("${w.origin}/settings/servers")?
-    b.wait_for("the project worker has reconnected", "[...document.querySelectorAll('#fleet .card')].some(c=>c.innerText.includes('Work server') && c.querySelector('.offer .dot.good'))")?
+    b.wait_for("both servers have reconnected", "document.querySelectorAll('#fleet [title=Connected]').length===2")?
     b.open("${w.origin}/settings/tools")?
     b.click_for("mcp.discover", .Text("Find in agents"))?
     b.choose("mcp.location", "th_basket")?
@@ -896,11 +897,12 @@ priv const COUNTER_APP: str = """
     const save=(n,id)=>send('ui/download-file',{contents:[{type:'resource',resource:{uri:'file:///counter.txt',text:'1'.repeat(n)}}]},id)
     document.querySelectorAll('button').forEach((b,i)=>b.onclick=actions[i])
     let result
+    const blocked=read=>{try{read();return false}catch(e){return e.name==='SecurityError'}}
     onmessage=({data:m})=>{
       if(m.id===1)send('ui/notifications/initialized')
       if(m.method==='ui/notifications/tool-result') {result=m.params.structuredContent.count;send('resources/read',{uri:'counter://title'},2)}
       if(m.id===2 && m.result?.contents[0].text==='Counter')send('tools/call',{name:'value'},3)
-      if(m.id===3 && m.result?.structuredContent.count===result && self.origin==='null' && !document.referrer)send('ui/notifications/size-changed',{height:185})
+      if(m.id===3 && m.result?.structuredContent.count===result && self.origin==='null' && !document.referrer && blocked(()=>parent.document) && blocked(()=>document.cookie) && blocked(()=>localStorage.length))send('ui/notifications/size-changed',{height:185})
       if(m.id===11 && m.result?.structuredContent.count===1)send('ui/update-model-context',{content:[{type:'text',text:'Selection code: Mango741'}]},4)
       if(m.id===4 && m.result){result=1;send('ui/notifications/size-changed',{height:186})}
       if(m.id===14 && m.error && result===1)save(26214401,15)
