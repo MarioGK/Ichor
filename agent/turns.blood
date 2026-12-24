@@ -133,7 +133,7 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     let before = files_before(crew.setup, folder, turn)
     let skills = lay_out_skills(crew.setup, turn)
     let end = run(Job {
-        skills, turn: told, folder: folder.path.clone(), env, images, google: google.clone(), data: crew.setup.data.clone(), models: if turn.gate { models_address(crew.setup) } else { "" }, tools: [crew.setup.program.clone(), "tools"], launch, launch, services,
+        skills, turn: told, folder: folder.path.clone(), env, images, google: google.clone(), data: crew.setup.data.clone(), models: if turn.gate { models_address(crew.setup) } else { "" }, tools: [crew.setup.program.clone(), "tools"], launch, services,
     }, crew.turns.line(me))
     crew.browsers.unseat(turn.id)
     drop_skills(crew.setup, turn)

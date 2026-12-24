@@ -387,7 +387,7 @@ fn open_rules(t: wire.Turn) -> str {
     }
 }
 
-fn Live.open_answer(l: Live, job: Job, a: Asked, reply: wire.Reply) needs { std.sys.Process } {
+fn Live.open_answer(l: Live, job: Job, a: Asked, reply: wire.Reply) needs { std.sys.Process, std.sys.Fs } {
     let base = "/api/session/${l.end.session}/permission/${a.request.id}/reply"
     let words = if reply.yes || reply.cancel { "" } else { ",\"message\":${quoted(declined(reply))}" }
     let _ = l.open_api(job, ["POST", base, "--data", "{\"decision\":\"${if reply.yes { "once" } else { "reject" }}\"$words}"])
