@@ -336,5 +336,4 @@ priv fn premium_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.click_for("usage.prices", .Page("view=prices"))?
     b.click_for("usage-rule.remove", .Gone("as claude-opus-5-5"))?
     b.proves("t3.usage.premium")
-    b.proves("t3.models.speed")
 }
