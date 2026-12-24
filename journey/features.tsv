@@ -1,9 +1,9 @@
 # id	state	name	what exactly happens
 noe.quest.open	proven	Open Quest	The God posts a Quest for all free Leaders, with the owner's words and a visible posting event.
 noe.quest.title	open	Public Quest title	A short result names the Quest in the room and workspace. Paths and overlong titles are refused, and the Leader keeps the complete brief.
-noe.quest.take	open	Claim a Quest	Free Leaders consider open work by skills and history. Only one takes each Quest.
+noe.quest.take	proven	Claim a Quest	Free Leaders consider open work by skills and history. Only one takes each Quest.
 noe.quest.assign	proven	Assign a Quest	The God assigns a named Leader or supplies one within seconds when nobody is free.
-noe.quest.join	open	Share a Quest	Two Leaders plan separate parts of one Quest, checked together before a single delivery.
+noe.quest.join	proven	Share a Quest	Two Leaders plan separate parts of one Quest, checked together before a single delivery.
 noe.models.chat	open	Change model instructions in chat	The god calls model_rules for an owner, reports the previous and new instructions in chat and persists the change in this workspace.
 noe.models.handover	open	Continue a task at a provider limit	A real task hits a workspace budget, continues on another provider in the same thread and recalls what it said before the handover.
 noe.models.workspace	open	Choose the workspace God’s model	The searchable keyboard picker and Which model for what survive reopening workspace settings. Ordinary threads have no model, effort or comparison choices.
