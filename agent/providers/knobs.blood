@@ -76,14 +76,17 @@ fn codex_choices(m: std.json.Value, daybreak: bool) -> Vec<wire.Knob> {
         if word(t, "id") != "" { faster.push(wire.KnobChoice { id: word(t, "id"), name: word(t, "name"), about: word(t, "description") }) }
     }
     if !faster.is_empty() { out.push(speed_knob(faster)) }
-    let access: Vec<wire.KnobChoice> = []
+    let access: Vec<wire.KnobChoice> = [wire.KnobChoice { id: "standard", name: "Standard" }]
     let programs = field(m, "available_access_programs.cyber")
+    let preferred = "standard"
     for i in 0..programs.len() {
         let id = (programs.at(i) ?? .Null).as_str() ?? ""
-        if id == "standard" { access.push(wire.KnobChoice { id, name: "Standard" }) }
-        else if id != "" && !access.any({ a => a.name == "Daybreak" }) { access.push(wire.KnobChoice { id, name: "Daybreak", about: "For work on security, when your account has the program" }) }
+        if id.is_empty() || access.any({ a => a.id == id }) { continue }
+        let label = match id { "daybreakBlue" | "daybreak_blue" => "Daybreak Blue", "daybreakRed" | "daybreak_red" => "Daybreak Red", "daybreak" => "Daybreak", _ => id.clone() }
+        if daybreak && label.starts_with("Daybreak") && (preferred == "standard" || label == "Daybreak Blue") { preferred = id.clone() }
+        access.push(wire.KnobChoice { id, name: label })
     }
-    if access.len() > 1 { out.push(wire.Knob { id: "cyber", name: "Cyber access", choices: access.clone(), usual: if daybreak { access[1].id.clone() } else { "standard" } }) }
+    if access.len() > 1 { out.push(wire.Knob { id: "cyber", name: "Cyber access", choices: access, usual: preferred }) }
     out
 }
 
@@ -91,8 +94,9 @@ fn codex_choices(m: std.json.Value, daybreak: bool) -> Vec<wire.Knob> {
 fn codex_daybreak() -> bool needs { std.sys.Env, std.sys.Fs } {
     let home = std.sys.Env.var("HOME") ?? ""
     for l in (std.sys.Fs.read_text("${std.sys.Env.var("CODEX_HOME") ?? "$home/.codex"}/config.toml") ?? "").lines() {
-        if l.starts_with("[") { return false }
-        if l.replace(" ", "").starts_with("daybreak=true") { return true }
+        let line = l.split("#")[0].trim()
+        if line.starts_with("[") { return false }
+        if line.replace(" ", "").replace("\t", "") == "daybreak=true" { return true }
     }
     false
 }

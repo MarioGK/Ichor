@@ -441,7 +441,6 @@ priv fn World.draw_models_of(w: World, workspace: str, p: wire.Provider) -> http
     if !closed && !rows.is_empty() {
         kit.div(mut h, "model-rows")
         kit.div(mut h, "line models-bulk")
-        kit.button(mut h, "models.all", "All on", "", .Ghost, .Post(model_url("all", word)))
         kit.button(mut h, "models.only", if p == first.0 && !first.1.is_empty() { "Only the default" } else { "Only the first" }, "", .Ghost, .Post(model_url("only", word)))
         kit.end(mut h)
         for m in rows { draw_model(mut h, m, m.provider == first.0 && m.id == first.1) }

@@ -42,8 +42,7 @@ pub fn models_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup
     b.pick("models.only", "Only the default", .Sends("/settings/models/only"))?
     b.wait_for("one model is on, and it is the default", "$count.startsWith('1 of ') && ${model_line("Latest Haiku")}.querySelector('[data-c=\"models.switch\"]').getAttribute('aria-checked') === 'true'")?
     b.look("models-only")?
-    let _ = b.read("(document.querySelectorAll('section.models:not(#models-claude) [data-c=\"models.all\"]').forEach(e => e.remove()), 'ok')")?
-    b.click_for("models.all", .Sends("/settings/models/all"))?
+    b.pick("models.all-on", "Claude", .Sends("/settings/models/all"))?
     b.wait_for("all are on", "(m => m && m[1] === m[2])($count.match(/^(\\d+) of (\\d+) on/))")?
     b.proves("old.providers.models")
     b.pick("models.switch", "Latest Sonnet", .Sends("/settings/models/switch"))?

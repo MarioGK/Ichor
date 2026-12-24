@@ -128,8 +128,9 @@ priv fn codex_extra(mut b: Browser, w: World, cyber: bool) needs { Drive } fails
     if cyber {
         b.see("Standard", "#effort-picker")?
         b.wait_for("the program from the provider is selected", "[...document.querySelectorAll('#effort-picker [data-knob=cyber]')].some(e => e.ariaPressed==='true' && e.value===JSON.parse(document.querySelector('.picker-row [aria-selected=true]').dataset.knobs).find(k=>k.id==='cyber').usual)")?
-        b.pick("picker.option", "Daybreak", .Any)?
-        b.wait_for("Daybreak was chosen", "[...document.querySelectorAll('#effort-picker [data-knob=cyber]')].some(e => e.ariaPressed==='true' && e.innerText==='Daybreak')")?
+        let program = b.read("[...document.querySelectorAll('#effort-picker [data-knob=cyber]')].find(e=>e.innerText.startsWith('Daybreak')).value")?
+        b.pick("picker.option", program, .Any)?
+        b.wait_for("Daybreak was chosen", "[...document.querySelectorAll('#effort-picker [data-knob=cyber]')].some(e => e.ariaPressed==='true' && e.innerText.startsWith('Daybreak'))")?
         b.proves("t3.models.cyber-access")
     } else {
         b.pick("picker.effort", "persistent", .Text("It works longer on one task"))?

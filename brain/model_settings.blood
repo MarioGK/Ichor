@@ -265,7 +265,7 @@ pub fn World.model_settings_act(mut w: World, q: Req) -> Option<Reply> needs { C
             w.touch_models()
             .Some(.Go(here))
         }
-        "all" => .Some(w.switch_shown(q))
+        "all" => if q.asked("on").is_empty() { .None } else { .Some(w.switch_shown(q)) }
         "up" | "down" => .Some(w.move_model(q))
         _ => .None
     }
