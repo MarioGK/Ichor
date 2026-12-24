@@ -20,7 +20,42 @@ pub fn queue_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.end_feature(move waiting)
 
     b.feature("Subagents without a model")
-    queue_children(mut b, w)?
+    let hands = try queue_children(mut b, w)
+    b.end_feature(move hands)
+
+    b.feature("Sending in the background")
+    queue_background(mut b, w)?
+}
+
+priv fn queue_background(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Start a thread and stay for the next one, with the same project")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Harbor")?
+    b.fill("project.url", "https://example.com/harbor.git")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.open(w.origin)?
+    b.choose("composer.project", "Harbor")?
+    let chosen = b.value("composer.project")?
+    b.fill("composer.text", "Repair the crane")?
+    b.press("Control+Enter")?
+    b.see("Repair the crane", "#started-behind")?
+    queue_composer(mut b, "")?
+    if b.where()? != "${w.origin}/" || b.value("composer.project")? != chosen { fail Fault.Wrong("the next draft has another page or project") }
+    b.see("Repair the crane", "#side")?
+
+    b.step("In an idle thread the same keys send and open the next thread")?
+    b.fill("composer.text", "Paint the crane")?
+    b.press("Enter")?
+    b.see("Paint the crane", "#turns .mine")?
+    b.click_for("composer.stop", .Gone("Waiting for a server"))?
+    let first = b.where()?
+    b.fill("composer.text", "Paint it green")?
+    b.press("Control+Enter")?
+    b.wait_for("another thread is open", "location.pathname.startsWith('/t/') && location.href !== ${std.json.encode(first)}")?
+    b.open(first)?
+    b.see("Paint it green", "#turns .mine")?
+    b.click_for("composer.stop", .Gone("Waiting for a server"))?
+    b.proves("t3.threads.queue.background-send")
 }
 
 /// The other groups are parts of their own, so that they run at the same time.
@@ -161,6 +196,28 @@ priv fn queue_waiting(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.click_for("queue.edit", .Text("Being changed"))?
     b.wait_for("the waiting message has its model", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(model)}")?
     b.click_for("changing.cancel", .Gone("Being changed"))?
+
+    b.step("A waiting message can be put aside like a draft")?
+    b.fill("composer.text", "")?
+    queue_wait(mut b, "third melon")?
+    b.attach("composer.attach", ["${w.folder}/plums.txt"])?
+    queue_wait(mut b, "fourth melon")?
+    queue_menu(mut b, "fourth melon")?
+    b.click_for("queue.stash", .Sends("/unqueue/"))?
+    queue_is(mut b, "first pear|second pear|third melon")?
+    queue_menu(mut b, "third melon")?
+    b.click_for("queue.edit", .Text("Being changed"))?
+    queue_composer(mut b, "third melon")?
+    b.press("Control+s")?
+    queue_is(mut b, "first pear|second pear")?
+    b.press("Control+s")?
+    b.see("third melon", "#stash")?
+    b.pick("stash.restore", "fourth melon", .Gone("third melon"))?
+    queue_composer(mut b, "fourth melon")?
+    b.see("plums.txt", "#images")?
+    b.click("composer.remove")?
+    b.fill("composer.text", "")?
+    b.proves("t3.queue.edit-files")
 
     b.step("Alt and the arrow bring the last waiting message back, and it stays while it is changed")?
     b.fill("composer.text", "")?
@@ -366,6 +423,30 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     b.proves("t3.threads.queue.steer-files")
     b.proves("t3.queue.steer-files")
 
+    b.step("Send now puts a command in front, and skips the shortening of the memory")?
+    b.open("${w.origin}/settings/threads")?
+    b.choose("thread-settings.enter", "wait")?
+    b.click_for("thread-settings.save", .Text("Settings saved."))?
+    b.open(thread)?
+    b.fill("composer.text", "Run the shell command `sleep 20` in the foreground. Then reply only with the word POPLAR.")?
+    b.press("Enter")?
+    queue_later(mut b, "sleep 20", "item.command")?
+    queue_wait(mut b, "Reply only with the word ACORN.")?
+    queue_wait(mut b, "/compact")?
+    queue_is(mut b, "Reply only with the word ACORN.|/compact")?
+    b.pick("queue.steer", "", .Any)?
+    b.see("Reply only with the word ACORN.", "#turns .mine")?
+    queue_wait(mut b, "Reply only with the word BEECH.")?
+    b.drag("queue.grip", "Reply only with the word BEECH.", "/compact")?
+    queue_is(mut b, "Reply only with the word BEECH.|/compact")?
+    queue_send_now(mut b, "/compact")?
+    queue_is(mut b, "/compact|Reply only with the word BEECH.")?
+    queue_until(mut b, "the memory is being shortened", "document.querySelector('#queue .queued') && [...document.querySelectorAll('#queue .queued > .grow')].map(e => e.textContent.trim()).join('|') === 'Reply only with the word BEECH.' && document.querySelector('#queue[data-running]')")?
+    queue_send_now(mut b, "Reply only with the word BEECH.")?
+    queue_later(mut b, "BEECH", "#turns .it .md")?
+    queue_quiet(mut b)?
+    b.proves("t3.threads.queue.send-now")
+
     b.step("A server that does not react is stopped by force")?
     b.fill("composer.text", "Run the shell command `sleep 971` in the foreground.")?
     b.press("Enter")?
@@ -394,9 +475,6 @@ priv fn queue_live(mut b: Browser, mut w: World, model: str) needs { Drive } fai
     b.proves("t3.queue.force-stop")
     b.proves("t3.providers.force-stop")
     b.proves("t3.threads.queue.stop")
-    b.open("${w.origin}/settings/threads")?
-    b.choose("thread-settings.enter", "wait")?
-    b.click_for("thread-settings.save", .Text("Settings saved."))?
 }
 
 /// Whether the command `sleep <seconds>` of a step still runs. The number is one that nothing else uses.
@@ -537,6 +615,8 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.see("\"count\":3", "#turns .note")?
     tools_follow(mut b, "Count to three")?
     queue_tool(mut b, "submit result", "count must be integer, and it is string")?
+    // The option `--output-schema` of the command line is used in the part "views".
+    b.proves("t3.threads.delegate.structured-result")
     b.proves("t3.tools.structured-output")
 
     b.step("A model reads how its subagent is doing, and cancels it with everything below it")?

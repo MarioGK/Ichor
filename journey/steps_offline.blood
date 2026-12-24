@@ -97,6 +97,7 @@ pub fn offline_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.open(first)?
     b.wait_for("both messages, in order and once", "(t => t.split('First the pier').length === 2 && t.split('Then the old lamp').length === 2 && t.indexOf('First the pier') < t.indexOf('Then the old lamp') && !t.includes('And nothing else'))(document.querySelector('#main').innerText)")?
     b.proves("t3.connection.offline-outbox")
+    b.proves("t3.threads.queue.offline-outbox")
 
     b.step("Noe itself is gone: open a page from its copy, and an address without one")?
     b.away = true

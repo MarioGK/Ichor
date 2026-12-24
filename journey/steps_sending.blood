@@ -49,6 +49,7 @@ priv fn composer_ways(mut b: Browser, w: World) needs { Drive } fails { Fault } 
         })(document.querySelector('[data-c="composer.text"]'))
         """)?
     b.proves("t3.composer.send-shortcut")
+    b.proves("t3.threads.queue.multi-line-shortcut")
 
     b.step("Start a thread in the background, and send and begin a new one")?
     b.press("Control+Enter")?

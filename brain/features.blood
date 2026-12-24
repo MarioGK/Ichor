@@ -161,7 +161,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.connection_acts(q) is .Some(r) { return r }
     if w.simulators_act(q) is .Some(r) { return r }
     match q.at(0) {
-        "t" => w.thread_act(q)
+        "t" => w.thread_act_once(q)
         "welcome" => w.welcome_act(q)
         "new" => w.prompt_link_act(q)
         "share-into" => w.share_into_act(q)

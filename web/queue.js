@@ -73,6 +73,33 @@
     if (url) post(url + '/release').catch(() => null)
     leave()
   }
+  // Moves a waiting message to the drafts that were put aside, with its files, and out of the queue.
+  noe.stashWaiting = async url => {
+    await noe.changeWaiting(url)
+    const form = composer()
+    if (!form?.classList.contains('changing')) return
+    const files = []
+    for (const chip of form.querySelectorAll('.kept-file')) {
+      const answer = await fetch(`/raw/f/${chip.querySelector('[name=kept]').value}?path=`).catch(() => null), name = chip.querySelector('.chip-name').textContent
+      if (!answer?.ok) { noe.say(`${name} cannot be fetched now, so the message stays where it is.`); return noe.leaveWaiting() }
+      const bytes = await answer.blob()
+      files.push(new File([bytes], name, { type: bytes.type }))
+    }
+    for (const chip of form.querySelectorAll('.kept-file')) chip.remove()
+    if (files.length) form.attach(files)
+    await putAside()
+    // It is still in the field when it could not be put aside.
+    if (area().value.trim() || form.querySelector('#images > *')) return noe.leaveWaiting()
+    const [, thread, id] = url.match(/^(.*)\/queue\/([^/]+)$/)
+    await post(`${thread}/unqueue/${id}`).catch(() => null)
+    leave()
+  }
+  // The key for a draft moves the message that is being changed.
+  let putAside = () => {}
+  addEventListener('DOMContentLoaded', () => {
+    putAside = noe.stash
+    noe.stash = () => composer()?.classList.contains('changing') ? noe.stashWaiting(composer().dataset.waiting) : putAside()
+  })
   // The composer empties itself first.
   document.addEventListener('sent', () => setTimeout(leave), true)
   addEventListener('noe-page', () => { before = null })

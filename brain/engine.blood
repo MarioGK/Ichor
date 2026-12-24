@@ -303,6 +303,7 @@ pub fn World.steer(mut w: World, thread: str, waiting: str) needs { Change } {
     let .Some(turn) = w.turns.rows.get_cloned(t.turn) else { return }
     // No server has it yet. The message stays in the queue.
     if turn.state == .Queued { return }
+    if w.steer_other_way(t, turn, waiting) { return }
     for q in t.queue {
         if q.id != waiting { continue }
         if q.needs_own_turn() || !w.may_steer_as(q.tool_session, turn, t) { return }

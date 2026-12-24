@@ -143,6 +143,20 @@ pub fn World.queue_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change 
     .Done
 }
 
+/// The same message once, however often a browser sends it. The browser repeats one when the answer got lost.
+pub fn World.thread_act_once(mut w: World, q: Req) -> Reply needs { Change } {
+    let once = q.field("once")
+    if once.is_empty() { return w.thread_act(q) }
+    let key = "${q.user}:$once"
+    if w.sent_once.get_cloned(key) is .Some(html) { return .Draw(html) }
+    let reply = w.thread_act(q)
+    if reply is .Draw(html) && html.contains("id=\"sent\"") {
+        if w.sent_once.len() > 5000 { w.sent_once = Map.new() }
+        w.sent_once.insert(key, html.clone())
+    }
+    reply
+}
+
 /// Send. While a turn runs it says what happens with the message, because that is a setting.
 pub fn send_button(mut h: http.HtmlBuf) {
     kit.open(mut h, "button", [("type", "submit"), ("class", "btn main"), ("data-c", "composer.send")])
@@ -193,6 +207,22 @@ pub fn World.move_waiting(mut w: World, thread: str, from: u64, to: u64) needs {
     if list.len() < t.queue.len() { list.push(t.queue[from].clone()) }
     let _ = w.threads.edit(thread, { mut x => x.queue = list.clone() })
     w.touch("queue:$thread")
+}
+
+/// A message that cannot go into this turn. A command after `/` is for the program and not for its model, so it goes to the front
+/// and is next. While the program shortens its memory there is no model that could read anything, so that is skipped.
+pub fn World.steer_other_way(mut w: World, t: Thread, turn: Turn, waiting: str) -> bool needs { Change } {
+    let .Some(at) = t.queue.find_index({ q => q.id == waiting }) else { return false }
+    let mine = t.queue[at].clone()
+    let word = mine.text.trim().split(" ")[0].clone()
+    if word.len() > 1 && word.starts_with("/") && word.split("/").len() == 2 {
+        w.move_waiting(t.id, at, 0)
+        return true
+    }
+    let shortens = match w.items.find(turn.prompt) { .Some(i) => is_compact(i.text), .None => false }
+    if !shortens { return false }
+    w.send_first(t.id, mine)
+    true
 }
 
 /// Stops the running turn and starts this message, whatever waits before it.
@@ -275,6 +305,7 @@ pub fn World.draw_queue(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         kit.button(mut h, "queue.menu", "More for this message", "more", .Icon, .Show("queue-menu-${q.id}"))
         kit.button(mut h, "queue.drop", "Remove", "x", .Icon, .Sure { url: "/t/${t.id}/unqueue/${q.id}", question: "Remove this message? Its text is gone then." })
         kit.menu(mut h, "queue-menu-${q.id}")
+        if q.author == .Person { kit.button(mut h, "queue.stash", "Put aside", "layers", .Item, .Here("noe.stashWaiting('$url')")) }
         if q.author == .Person { kit.button(mut h, "queue.edit", "Edit", "edit", .Item, .Here("noe.changeWaiting('$url')")) }
         if i > 0 { kit.button(mut h, "queue.up", "Move up", "", .Item, .Post("$url/up")) }
         if i + 1 < t.queue.len() { kit.button(mut h, "queue.down", "Move down", "", .Item, .Post("$url/down")) }

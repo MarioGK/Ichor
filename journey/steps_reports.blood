@@ -85,6 +85,7 @@ pub fn report_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Agents file a report when you ask for one.")?
     b.proves("t3.feedback.mode")
     b.proves("t3.feedback.agent-report-mode")
+    b.proves("t3.card.feedback")
     b.click_for("triage.open", .Page("/?triage=1"))?
     b.see("The model gets a playbook", "#composer")?
 }

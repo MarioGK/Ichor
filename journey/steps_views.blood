@@ -421,6 +421,7 @@ priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str
     let guest_view = views_status(w, by_cookie(guest_cookie), .Get, "/t/$th1", "", 200)?
     if !guest_view.text.contains("Sent") || !guest_view.text.contains("Dismissed") { fail Fault.Wrong("guest did not see proposal outcomes") }
     b.proves("t3.threads.guest.write")
+    b.proves("t3.card.guest-messages")
 
     b.step("Pausing guest links blocks access, and Stop sharing ends the link immediately")?
     open_settings(mut b, "shared-links", "/settings/shares")?

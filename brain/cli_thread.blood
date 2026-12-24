@@ -124,6 +124,9 @@ pub fn World.api_threads_view(w: World, t: Thread, limit: u64) -> CliThreadView 
         for i in (visible.len() - keep)..visible.len() { out.push(visible[i].clone()) }
         out
     }
+    // Data that was asked for is the result, and not what the model said about it.
+    let data = w.data_of(t.id)
+    if !data.is_empty() { last_reply = data }
     let running = !t.turn.is_empty() || t.state == .Queued || t.state == .Running
     CliThreadView {
         id: t.id.clone(), title: t.title.clone(), project: t.project.clone(), project_name: pname,
@@ -137,6 +140,16 @@ priv fn schema_prompt(text: str, schema: str) -> str {
     let s = schema.trim()
     if s.is_empty() { return text.clone() }
     "$text\n\nRespond ONLY with a valid JSON value matching this JSON Schema (no markdown fences, no commentary):\n$s"
+}
+
+/// Asks for a result as data. The model returns it with a tool that checks it. While a turn runs, the next one is told in words,
+/// so that the running one is not asked for something else.
+priv fn World.ask_shape(mut w: World, thread: str, text: str, schema: str) -> str needs { store.Db } {
+    if schema.trim().is_empty() { return text.clone() }
+    let idle = match w.threads.find(thread) { .Some(t) => t.turn.is_empty(), .None => false }
+    if !idle || !shape_problem(schema.trim()).is_empty() { return schema_prompt(text, schema) }
+    w.ask_for_data(thread, schema.trim())
+    text.clone()
 }
 
 pub fn World.api_threads_start(mut w: World, q: Req, raw: str) -> Result<str, (u16, str)> needs { Change } {
@@ -169,7 +182,7 @@ pub fn World.api_threads_start(mut w: World, q: Req, raw: str) -> Result<str, (u
         w.set_pref(.Thread(id.clone()), "start.base", req.branch.trim())
     }
     if !req.prompt.trim().is_empty() {
-        let full = schema_prompt(req.prompt.trim(), req.output_schema)
+        let full = w.ask_shape(id, req.prompt.trim(), req.output_schema)
         w.say(id, .Person, q.user, full, [])
     }
     let .Some(t) = w.threads.rows.get_cloned(id) else { return .Err((500, "Thread missing after creation.")) }
@@ -185,7 +198,7 @@ pub fn World.api_threads_send(mut w: World, q: Req, id: str, raw: str) -> Result
     if req.fresh {
         let _ = w.threads.edit(id, { mut x => x.session = "" })
     }
-    let full = schema_prompt(req.text.trim(), req.output_schema)
+    let full = w.ask_shape(id, req.text.trim(), req.output_schema)
     w.say(id, .Person, q.user, full, [])
     let .Some(after) = w.threads.rows.get_cloned(id) else { return .Err((404, "Thread not found.")) }
     .Ok(std.json.encode(w.api_threads_view(after, 10)))
