@@ -30,7 +30,8 @@ while :; do
     NOE_VERSION=$runs setpriv --reuid=noe --regid=noe --init-groups "$home/$runs" run --brain "$NOE_BRAIN" --token-file /dev/shm/noe/token --data "$data/noe" &
     pid=$!
     wait "$pid"
-    next=$(cat "$NOE_UPDATE_FILE" 2>/dev/null)
+    # The second line is the download mirror for remote agents. Here the release is mounted locally.
+    next=$(head -n 1 "$NOE_UPDATE_FILE" 2>/dev/null)
     if [[ $next =~ ^[0-9a-f]{64}$ && -x /releases/$next/noe-agent ]]; then
         before=$runs
         runs=$next

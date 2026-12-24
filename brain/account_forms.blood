@@ -1,6 +1,7 @@
 namespace brain
 
 pub fn profile_methods(p: wire.Provider) -> Vec<(str, str)> {
+    if p.name() == "pi" { return [("server", "Existing Pi sign-in on each server")] }
     let options: Vec<(str, str)> = [("shared", match p { .Codex => "ChatGPT · workspace sign-in", .Claude => "Claude subscription · workspace sign-in", _ => "Google account · workspace sign-in" }), ("server", "Existing CLI sign-in on each server")]
     options.push(("own", "Separate browser sign-in · only this account"))
     options.push(("key", match p { .Claude => "Anthropic Console · API key", .Codex => "OpenAI · API key", _ => "Gemini · API key" }))
@@ -54,8 +55,9 @@ pub fn World.profile_editor(w: World, mut h: http.HtmlBuf, q: Req) -> bool {
     kit.end(mut h)
     if driver == "choose" {
         kit.card(mut h, "Add provider", "Choose a program. You can use the workspace sign-in, a separate API key or a custom endpoint.")
-        for p in [wire.Provider.Codex, wire.Provider.Claude, wire.Provider.Antigravity] {
+        for p in [wire.Provider.Codex, wire.Provider.Claude, wire.Provider.Antigravity, wire.Provider.Other { id: "pi" }] {
             if !w.policy.allows(p) { continue }
+            if p.name() == "pi" && !w.may_use_servers(workspace) { continue }
             kit.button(mut h, "profile.driver", p.title(), kit.sign_of(p.title()), .Plain, .Go("/settings/accounts?driver=${p.name()}"))
         }
         kit.end(mut h)
@@ -63,8 +65,8 @@ pub fn World.profile_editor(w: World, mut h: http.HtmlBuf, q: Req) -> bool {
     }
     let a = if creating {
         let .Some(p) = provider_of(driver) else { return false }
-        if pool_provider(p).is_empty() { return false }
-        AccountProfile { id: "", provider: p.clone(), name: "${p.title()} Workspace" }
+        if pool_provider(p).is_empty() && p.name() != "pi" { return false }
+        AccountProfile { id: "", provider: p.clone(), name: "${p.title()} Workspace", method: profile_methods(p)[0].0.clone() }
     } else {
         let .Some(existing) = w.account_profile(workspace, id) else { return false }
         existing.clone()
@@ -84,20 +86,39 @@ pub fn World.profile_editor(w: World, mut h: http.HtmlBuf, q: Req) -> bool {
     if p == .Antigravity {
         profile_input(mut h, "cloud", "Google Cloud project", a.project)
         profile_input(mut h, "region", "Region", a.location, "us-central1")
-    } else { profile_input(mut h, "endpoint", "Base URL", a.endpoint, "Provider default") }
+    } else if p.name() != "pi" { profile_input(mut h, "endpoint", "Base URL", a.endpoint, "Provider default") }
     profile_input(mut h, "models", "Model IDs, separated by commas", std.text.join(a.models, ", "), "Use the program’s models")
     if w.policy.fixed(p) { kit.say(mut h, "muted", "${w.policy.organization} manages the program, folder, arguments and environment.") }
     else if q.can(EVERYTHING) {
         kit.open(mut h, "details", [("class", "signin-programs")])
         kit.elem(mut h, "summary", [("data-c", "profile.advanced")], "Program, folder and arguments")
         profile_input(mut h, "binary", "Binary path", a.binary, p.program())
-        profile_input(mut h, "home", "Config folder", a.home, match p { .Claude => "~/.claude", .Codex => "~/.codex", _ => "~/.gemini" })
+        profile_input(mut h, "home", "Config folder", a.home, match p { .Claude => "~/.claude", .Codex => "~/.codex", .Other { .. } => "~/.pi/agent", _ => "~/.gemini" })
         profile_input(mut h, "args", "Launch arguments", a.args)
         kit.close(mut h, "details")
     }
     kit.form_end(mut h, "profile", if creating { "Create account" } else { "Save changes" })
+    if q.can(EVERYTHING) && !w.policy.pins(p).is_null() {
+        let pin = w.policy.launch(p, wire.ProviderLaunch {})
+        if !pin.binary.is_empty() { kit.say(mut h, "small wraps", "Managed program: ${pin.binary}") }
+        if !pin.args.is_empty() { kit.say(mut h, "small wraps", "Managed arguments: ${std.text.join(pin.args, " ")}") }
+        for v in pin.vars { kit.say(mut h, "small wraps", "Managed variable: ${v.name}") }
+    }
     kit.end(mut h)
     if creating { return true }
+    if q.can(EVERYTHING) && w.policy.allows(p) {
+        kit.open(mut h, "details", [("class", "signin-programs")])
+        kit.elem(mut h, "summary", [("data-c", "profile.programs")], "Check the saved program on a server")
+        for host in w.hosts.rows.values() {
+            kit.open(mut h, "div", [("class", "line signin-program"), ("data-program", "/settings/accounts/profile-program/$id/${host.id}")])
+            kit.say(mut h, "grow", host.name)
+            kit.button(mut h, "profile.check", "Check version", "reload", .Plain, .Here("noe.accountProgram(el,'check')"))
+            if w.policy.updates && !w.policy.fixed(p) { kit.button(mut h, "profile.update", "Update", "", .Ghost, .Here("noe.accountProgram(el,'update')")) }
+            kit.elem(mut h, "output", [("class", "small wraps")], "")
+            kit.end(mut h)
+        }
+        kit.close(mut h, "details")
+    }
     if a.method == "shared" || a.method == "own" {
         kit.button(mut h, "profile.shared", "Manage the workspace sign-in", "key", .Plain, .Go("/settings/accounts"))
     } else if a.method == "key" || a.method == "router" || a.method == "platform-key" {

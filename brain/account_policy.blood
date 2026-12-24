@@ -13,6 +13,7 @@ pub struct AccountPolicy {
     pub updates: bool = true,
     pub mirror: str = "",
     pub maximum: str = "full",
+    pub clients: Vec<str> = ["remote", "local-browser"],
 }
 
 pub fn policy_fields(v: std.json.Value, allowed: Vec<str>) -> bool {
@@ -34,7 +35,7 @@ pub fn account_policy(text: str, source: str) -> Result<AccountPolicy, str> {
         if !policy_fields(p.settings, paths) { return .Err("Unknown setting. See the list of manageable settings.") }
         for name in paths {
             let .Some(s) = p.settings.get_view(name) else { continue }
-            if !policy_fields(s, ["value", "locked"]) || !jpart(s, "locked").is_bool() { return .Err("Each setting needs a value and a boolean locked field.") }
+            if !policy_fields(s, ["value", "locked"]) || (s.get_view("locked").is_some() && !jpart(s, "locked").is_bool()) { return .Err("Each setting needs a value. If present, locked must be true or false.") }
             if name == "tidyHour" && (jpart(s, "value").as_u64() ?? 24) > 23 { return .Err("Use a tidyHour from 0 to 23.") }
             if name == "timeZone" && jtext(s, "value").is_empty() { return .Err("Enter a time zone.") }
             if name == "defaultRuntimeMode" && policy_mode(jtext(s, "value")).is_empty() { return .Err("Choose a permission mode for new threads.") }
@@ -42,10 +43,20 @@ pub fn account_policy(text: str, source: str) -> Result<AccountPolicy, str> {
         }
     }
     let flags: Vec<str> = ["webhookTasks", "mcpGateway", "previewTunnel", "linkedEnvironments", "telemetry", "browserCookieImport", "layoutCommands", "worktreeLayoutCommands", "connect"]
-    let known: Vec<str> = ["providers", "updates", "maxRuntimeMode"]
+    let known: Vec<str> = ["providers", "updates", "maxRuntimeMode", "clients"]
     known.append_cloned(flags)
     if v.get_view("limits").is_some() && !policy_fields(p.limits, known) { return .Err("Unknown or duplicate policy limit.") }
     for key in flags { if p.limits.get_view(key) is .Some(flag) && !flag.is_bool() { return .Err("$key must be true or false.") } }
+    if p.limits.get_view("clients") is .Some(list) {
+        if !list.is_array() { return .Err("Use a list of client types.") }
+        p.clients = []
+        for i in 0..list.len() {
+            let name = (list.at(i) ?? .Null).as_str() ?? ""
+            if !among(["remote", "local-browser", "desktop"], name) || p.clients.contains(name) { return .Err("Unknown or duplicate client type.") }
+            p.clients.push(name)
+        }
+        if !p.clients.contains("remote") && !p.clients.contains("local-browser") { return .Err("Noe needs at least one browser client. Allow local-browser or remote.") }
+    }
     if p.limits.get_view("maxRuntimeMode").is_some() {
         p.maximum = policy_mode(jtext(p.limits, "maxRuntimeMode"))
         if p.maximum.is_empty() { return .Err("Unknown maximum permission mode.") }
@@ -54,7 +65,7 @@ pub fn account_policy(text: str, source: str) -> Result<AccountPolicy, str> {
         if !policy_fields(updates, ["mode", "feedUrl", "allowNightly"]) || !among(["auto", "off"], jtext(updates, "mode")) { return .Err("The updates mode must be auto or off.") }
         p.updates = jtext(updates, "mode") != "off"
         p.mirror = jtext(updates, "feedUrl")
-        if updates.get_view("feedUrl").is_some() && !policy_url(p.mirror) { return .Err("Use HTTPS for the update mirror.") }
+        if updates.get_view("feedUrl").is_some() && (!policy_url(p.mirror) || p.mirror.contains("?")) { return .Err("Use an HTTPS release folder for the update mirror.") }
         if updates.get_view("allowNightly") is .Some(n) && !n.is_bool() { return .Err("allowNightly must be true or false.") }
     }
     if p.limits.get_view("providers") is .Some(providers) {
@@ -63,23 +74,27 @@ pub fn account_policy(text: str, source: str) -> Result<AccountPolicy, str> {
             if !list.is_array() { return .Err("allowedDrivers must be a list of provider IDs.") }
             p.restricted = true
             for i in 0..list.len() {
-                let name = (list.at(i) ?? .Null).as_str() ?? ""
-                if provider_of(name).is_none() || p.drivers.contains(name) { return .Err("Unknown or duplicate provider ID.") }
+                let name = policy_driver((list.at(i) ?? .Null).as_str() ?? "")
+                if (name != "acpRegistry" && provider_of(name).is_none()) || p.drivers.contains(name) { return .Err("Unknown or duplicate provider ID.") }
                 p.drivers.push(name)
             }
         }
         if providers.get_view("instances") is .Some(pins) {
             if !pins.is_object() { return .Err("Use a provider ID for each fixed launch configuration.") }
+            let drivers: Set<str> = Set.new()
             if pins is .Object { keys, values } { for i in 0..keys.len() {
-                if provider_of(keys[i]).is_none() || !policy_fields(values[i], ["binaryPath", "launchArgs", "environment", "locked"]) { return .Err("Unknown provider or launch field.") }
+                let driver = policy_driver(keys[i])
+                if !drivers.insert(driver.clone()) || (driver != "acpRegistry" && provider_of(driver).is_none()) || !policy_fields(values[i], ["binaryPath", "launchArgs", "environment", "locked"]) { return .Err("Unknown or duplicate provider or launch field.") }
                 if values[i].get_view("locked") is .Some(lock) && !lock.is_bool() { return .Err("locked must be true or false.") }
                 if values[i].get_view("binaryPath").is_some() && !jtext(values[i], "binaryPath").starts_with("/") { return .Err("Use an absolute path for a managed program.") }
                 if values[i].get_view("launchArgs") is .Some(args) && !args.is_str() { return .Err("Use text for launchArgs.") }
                 if values[i].get_view("environment") is .Some(vars) {
                     if !vars.is_array() { return .Err("Use a list of name and value pairs for environment.") }
+                    let names: Set<str> = Set.new()
                     for j in 0..vars.len() {
                         let pair = vars.at(j) ?? .Null
                         let name = jtext(pair, "name")
+                        if !policy_fields(pair, ["name", "value"]) || !names.insert(name.clone()) || name.contains("PASSWORD") || name.starts_with("LD_") || name.starts_with("DYLD_") || among(["PATH", "HOME", "SHELL"], name) { return .Err("Use unique, non-system variables.") }
                         if !profile_name_ok(name, true) || name.starts_with("NOE_") || name.ends_with("_KEY") || name.contains("TOKEN") || !jpart(pair, "value").is_str() { return .Err("Use a plain variable name and string value. Keep secrets in Accounts.") }
                     }
                 }
@@ -90,11 +105,25 @@ pub fn account_policy(text: str, source: str) -> Result<AccountPolicy, str> {
     .Ok(p)
 }
 
-pub fn AccountPolicy.allows(p: AccountPolicy, provider: wire.Provider) -> bool { !p.restricted || p.drivers.contains(provider.name()) }
+priv fn policy_driver(name: str) -> str { if name == "claudeAgent" { "claude" } else { name.clone() } }
+
+pub fn AccountPolicy.allows(p: AccountPolicy, provider: wire.Provider) -> bool {
+    !p.restricted || p.drivers.contains(provider.name()) || (provider.is_acp() && p.drivers.contains("acpRegistry"))
+}
+
+/// The HTTP listener is loopback only. Caddy appends the address of the connecting client.
+pub fn AccountPolicy.client(p: AccountPolicy, ip: str) -> bool {
+    p.clients.contains(if among(["", "127.0.0.1", "::1", "::ffff:127.0.0.1"], ip) { "local-browser" } else { "remote" })
+}
 pub fn AccountPolicy.denies(p: AccountPolicy, feature: str) -> bool { !(jpart(p.limits, feature).as_bool() ?? true) }
 pub fn AccountPolicy.links_enabled(p: AccountPolicy) -> bool { !p.denies("linkedEnvironments") && !p.denies("connect") }
 pub fn AccountPolicy.locked(p: AccountPolicy, name: str) -> bool { jflag(jpart(p.settings, name), "locked") }
-pub fn AccountPolicy.pins(p: AccountPolicy, provider: wire.Provider) -> std.json.Value { jpart(jpart(jpart(p.limits, "providers"), "instances"), provider.name()) }
+pub fn AccountPolicy.pins(p: AccountPolicy, provider: wire.Provider) -> std.json.Value {
+    let pins = jpart(jpart(p.limits, "providers"), "instances")
+    if provider == .Claude && pins.get_view("claudeAgent").is_some() { return jpart(pins, "claudeAgent") }
+    if provider.is_acp() && pins.get_view(provider.name()).is_none() { return jpart(pins, "acpRegistry") }
+    jpart(pins, provider.name())
+}
 
 pub fn policy_url(url: str) -> bool {
     url.starts_with("https://") && url.len() > 8 && url.byte(8) != '/' && !url.contains("@") && !url.contains("#") && !url.contains(" ") && !url.contains("\n") && !url.contains("\r")
@@ -125,7 +154,10 @@ pub fn AccountPolicy.launch(p: AccountPolicy, provider: wire.Provider, move laun
 
 pub fn World.load_account_policy(mut w: World, data: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Random } {
     let source = std.sys.Env.var_non_empty("NOE_POLICY_FILE") ?? ""
-    if source.is_empty() && (std.sys.Fs.exists("/etc/noe/policy.json") ?? false) { source = "/etc/noe/policy.json" }
+    if std.sys.Fs.exists("/etc/noe/policy.json") ?? false {
+        if !source.is_empty() && source != "/etc/noe/policy.json" { std.sys.Stdio.eprintln("Two sources of managed policy. Choose one."); return false }
+        source = "/etc/noe/policy.json"
+    }
     let native = "/Library/Managed Preferences/app.noe.plist"
     let profile = std.os.target() is .MacOs && (std.sys.Fs.exists(native) ?? false)
     let saved = w.pref(.Host("noe"), "accounts.policy")
@@ -146,9 +178,16 @@ pub fn World.policy_change(mut w: World, q: Req) -> Reply needs { Change } {
     }
     if q.at(3) == "check" { return .Say("Valid policy for ${policy.organization}. SHA-256: ${sha256(text)}") }
     if q.at(3) != "save" && q.at(3) != "remove" { return .Missing }
+    if w.sessions.find(q.session) is .Some(device) && !policy.client(device.ip) { return .Say("This would block the browser managing Noe. Allow this client before applying the policy.") }
     w.set_pref(.Host("noe"), "accounts.policy", policy.text)
     w.policy = policy
     if !w.policy.links_enabled() { w.linking.jobs.clear() }
+    let blocked: Vec<str> = []
+    for t in w.threads.rows.values() {
+        if !t.turn.is_empty() && (!w.policy.allows(t.provider) || w.above_policy(t)) { blocked.push(t.id.clone()) }
+    }
+    for id in blocked { w.stop(id) }
+    w.send_programs()
     w.touch_providers()
     w.touch_models()
     w.touch("fleet")

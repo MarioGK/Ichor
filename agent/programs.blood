@@ -63,7 +63,7 @@ fn known_launch(id: str) -> Option<Launch> {
 }
 
 /// How this server starts a program, with its full path.
-pub fn launch_of(setup: Setup, list: Vec<wire.Program>, provider: wire.Provider) -> Launch needs { std.sys.Fs } fails { Refused } {
+pub fn launch_of(setup: Setup, list: Vec<wire.Program>, provider: wire.Provider, binary: str = "") -> Launch needs { std.sys.Fs } fails { Refused } {
     let id = provider.name()
     let added: Option<wire.Program> = .None
     for p in list { if p.id == id { added = .Some(p.clone()) } }
@@ -75,6 +75,7 @@ pub fn launch_of(setup: Setup, list: Vec<wire.Program>, provider: wire.Provider)
         l.env.append_cloned(p.env)
         l.services = p.services.clone()
     }
+    if !binary.is_empty() { l.words[0] = provider_path(binary, setup.env) }
     let .Some(path) = find_cli(setup.env, l.words[0]) else { fail Refused { text: "The program ${l.words[0]} is not installed on this server." } }
     l.words[0] = path
     if id == "pi" {

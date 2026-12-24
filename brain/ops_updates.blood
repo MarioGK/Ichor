@@ -42,6 +42,8 @@ pub fn World.ops_updates(w: World) -> Page needs { std.sys.Clock } {
     settings_tabs(mut h, "Updates")
     kit.card(mut h, "Brain", "The builder prepares each release. The supervisor switches versions automatically and rolls back if startup fails.")
     kit.say(mut h, "ops-wrap", "Running ${w.version}")
+    if !w.policy.mirror.is_empty() { kit.say(mut h, "ops-wrap", "Agent release mirror: ${w.policy.mirror}") }
+    if !(jpart(jpart(w.policy.limits, "updates"), "allowNightly").as_bool() ?? true) { kit.say(mut h, "hint", "Stable releases only · ${w.policy.organization}") }
     if w.policy.updates { kit.button(mut h, "updates.check", "Check for updates", "", .Plain, .Here("noe.checkRelease()")) }
     else { kit.say(mut h, "notice", "Updates disabled by ${w.policy.organization}.") }
     h.raw("<p class=\"ops-wrap\" role=\"status\" id=\"ops-release\"></p>")
@@ -84,7 +86,7 @@ pub fn World.ops_update_request(mut w: World, id: str) -> Reply needs { Change }
     }
     for target in targets {
         w.asked_update.insert(target.clone(), now())
-        let _ = w.order(target, .Update { version: w.version.clone() })
+        let _ = w.order(target, .Update { version: w.version.clone(), mirror: w.policy.mirror.clone() })
     }
     if targets.is_empty() { .Say("No idle agent needs a release update.") } else { .Go("/settings/updates") }
 }

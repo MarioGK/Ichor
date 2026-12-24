@@ -101,6 +101,12 @@ pub fn threads_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click_for("composer.send", .Page("/t/th_"))?
     b.see("Waiting for a server", "#head")?
     let original = b.where()?
+    if b.sees("Nobody has signed in", "#head")? {
+        b.click_for("accounts.go", .Page("/settings/accounts"))?
+        b.see("Sign in once.")?
+        b.open(original)?
+        b.see("Waiting for a server", "#head")?
+    }
     b.wait_for("the uploaded picture is in the message", """
         document.querySelectorAll('.mine .attachment').length === 1 &&
         [...document.querySelectorAll('.mine .attachment')].every(i => i.naturalWidth && i.src.includes('/raw/f/fi_'))

@@ -290,7 +290,7 @@ priv fn World.configure_thread(mut w: World, by: Caller, a: ConfigureThread) -> 
     let effort = if a.effort.trim().is_empty() { t.effort.clone() } else { a.effort.trim().clone() }
     let fits = w.fit_effort(t.workspace, model_key(provider, model), effort)
     if !a.effort.trim().is_empty() && fits.is_empty() { return .Err("This model does not take the effort \"$effort\". list_models shows the levels.") }
-    let problem = w.use_model(t, provider, model)
+    let problem = w.use_model(t, provider, model, profile_choice(a.model.trim()).0)
     if !problem.is_empty() { return .Err(problem) }
     if !a.model.trim().is_empty() { w.set_pref(.Thread(t.id.clone()), "account.profile", profile_choice(a.model.trim()).0) }
     let _ = w.threads.edit(t.id, { mut x => x.effort = fits.clone() })
@@ -299,8 +299,8 @@ priv fn World.configure_thread(mut w: World, by: Caller, a: ConfigureThread) -> 
 }
 
 /// Gives a thread another model, and another provider when it has to be. Returns why it cannot be, or nothing.
-pub fn World.use_model(mut w: World, t: Thread, provider: wire.Provider, model: str) -> str needs { Change } {
-    if provider != t.provider && w.last_n(t.id) > 0 { return w.change_provider(t, provider, model) }
+pub fn World.use_model(mut w: World, t: Thread, provider: wire.Provider, model: str, profile: str = "") -> str needs { Change } {
+    if provider != t.provider && w.last_n(t.id) > 0 { return w.change_provider(t, provider, model, profile) }
     let _ = w.threads.edit(t.id, { mut x =>
         x.provider = provider.clone()
         x.model = model.clone()

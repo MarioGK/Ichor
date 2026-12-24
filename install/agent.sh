@@ -13,7 +13,7 @@ case "$(uname -sm)" in
 esac
 
 fetch() {
-    curl -q --proto '=https' -fsSL --max-time 120 --retry 2 "$@"
+    curl -q -g --proto '=https' -fsSL --max-time 120 --retry 2 "$@"
 }
 
 download() (
@@ -72,8 +72,14 @@ run_agent() {
     current=$(cat current)
     next=$current
     if [[ -f update ]]; then
-        next=$(cat update)
+        mapfile -t request < update
+        next=${request[0]:-}
+        mirror=${request[1]:-}
         rm -- update
+        if [[ -n $mirror ]]; then
+            [[ $mirror == https://* && $mirror != *'@'* && $mirror != *'?'* && $mirror != *'#'* ]] || next=$current
+            repo=${mirror%/}
+        fi
         if [[ $next != "$current" ]]; then
             # A subshell with its own errexit must fail closed on download errors.
             set +e

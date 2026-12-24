@@ -24,7 +24,7 @@ pub fn World.profile_gate(w: World, t: Thread, host: str) -> bool {
     w.goes_through(host, t.workspace, t.provider)
 }
 
-priv fn World.profile_lock(w: World, thread: str, target: str, home: str, provider: wire.Provider) -> str {
+pub fn World.profile_lock(w: World, thread: str, target: str, home: str, provider: wire.Provider) -> str {
     let .Some(t) = w.threads.find(thread) else { return "" }
     if w.pref(.Thread(thread.clone()), "account.profile") == target { return "" }
     if !t.turn.is_empty() { return "Wait for the current turn to finish before changing accounts." }
@@ -38,7 +38,11 @@ priv fn World.profile_lock(w: World, thread: str, target: str, home: str, provid
 pub fn World.profile_problem(w: World, workspace: str, thread: str, project: str, key: str) -> str {
     let (id, base) = profile_choice(key)
     if id.is_empty() {
-        if split_model(base) is .Some(m) { return w.profile_lock(thread, "", "", m.0) }
+        if split_model(base) is .Some(m) {
+            if !w.policy.allows(m.0) { return "${w.policy.organization} has disabled ${m.0.title()}." }
+            if w.model_choices_of(workspace).providers_off.contains(m.0.name()) { return "${m.0.title()} is switched off for this workspace." }
+            return w.profile_lock(thread, "", "", m.0)
+        }
         return ""
     }
     let .Some(a) = w.account_profile(workspace, id) else { return "This account is no longer available." }
@@ -64,6 +68,7 @@ pub fn World.inherit_account(w: World, parent: str, model: str) -> str {
 pub fn World.profile_models(w: World, a: AccountProfile, rows: Vec<ModelRow>) -> Vec<str> {
     let models = a.models.clone()
     if models.is_empty() && a.method == "own" && w.pools.get_view(a.pool_key) is .Some(pool) {
+        if a.provider == .Antigravity { return pool.google_models.clone() }
         for x in pool.accounts { if x.provider == a.provider && !x.off && x.broken.is_empty() { models.append_cloned(x.models) } }
     }
     if models.is_empty() { for row in rows { if row.provider == a.provider && row.on { models.push(row.id.clone()) } } }

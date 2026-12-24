@@ -30,9 +30,16 @@ pub fn World.start_waiting(mut w: World, thread: str, q: Waiting) needs { Change
     if !q.wake_thread.is_empty() { w.set_pref(.Thread(thread.clone()), "wake.once", q.wake_thread) }
     if split_model(q.model) is .Some(m) {
         if w.threads.rows.get_cloned(thread) is .Some(t) {
-            let problem = w.use_model(t, m.0, m.1)
-            if problem.is_empty() { w.set_pref(.Thread(thread.clone()), "account.profile", profile_choice(q.model).0) }
-            if !problem.is_empty() { w.tell_thread(thread, "The model that was chosen for the next message cannot be used. $problem") }
+            let profile = profile_choice(q.model).0
+            let problem = w.profile_problem(t.workspace, t.id, t.project, q.model)
+            if problem.is_empty() { problem = w.use_model(t, m.0, m.1, profile) }
+            if !problem.is_empty() {
+                let _ = w.threads.edit(thread, { mut x => x.queue.push(q.clone()) })
+                w.touch("queue:$thread")
+                w.tell_thread(thread, "The chosen model cannot be used. $problem Edit the waiting message to choose another account.")
+                return
+            }
+            w.set_pref(.Thread(thread.clone()), "account.profile", profile)
         }
         let _ = w.threads.edit(thread, { mut x => x.effort = q.effort.clone() })
     }

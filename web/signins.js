@@ -18,6 +18,29 @@
   noe.features.main.push(root => accounts(root.querySelector('#composer')))
   accounts(document.querySelector('#composer'))
 
+  noe.accountProgram = async (button, action) => {
+    const row = button.closest('[data-program]')
+    if (action === 'update' && !confirm(`Update the saved program on ${row.querySelector('.grow').textContent}? Other accounts may also use it.`)) return
+    const result = row.querySelector('output')
+    const buttons = row.querySelectorAll('button')
+    buttons.forEach(b => b.disabled = true)
+    result.textContent = action === 'update' ? 'Updating…' : 'Checking…'
+    const limit = action === 'update' ? 960000 : 30000
+    const until = Date.now() + limit
+    try {
+      while (row.isConnected && Date.now() < until) {
+        const response = await fetch(`${row.dataset.program}/${action}`, {method: 'POST'})
+        if (!response.ok) throw Error()
+        const text = await response.json()
+        if (text) { result.textContent = text; return }
+        action = 'result'
+        await new Promise(resolve => setTimeout(resolve, limit > 30000 ? 2000 : 500))
+      }
+      result.textContent = 'The server has not answered. Check again.'
+    } catch { result.textContent = 'Could not check this program.' }
+    finally { buttons.forEach(b => b.disabled = false) }
+  }
+
   // Signing stays in this browser. Only the public key and signed document can leave it.
   const base64 = bytes => btoa(Array.from(new Uint8Array(bytes), n => String.fromCharCode(n)).join(''))
   const compact = bytes => base64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')

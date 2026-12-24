@@ -15,6 +15,7 @@ pub struct Pool {
     pub looked: u64 = 0,
     /// When a server was asked for models last.
     pub models_at: u64 = 0,
+    pub google_models: Vec<str> = [],
 }
 
 @derive(std.Eq)

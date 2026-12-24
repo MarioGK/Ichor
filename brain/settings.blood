@@ -104,8 +104,10 @@ pub fn World.settings_act(mut w: World, q: Req) -> Reply needs { Change } {
         if !problem.is_empty() { return .Say(problem) }
         if (w.policy.locked("tidyHour") && hour != s.tidy_hour) || (w.policy.locked("timeZone") && q.field("zone") != s.zone) { return .Say("This setting is locked by ${w.policy.organization}.") }
         if hour > 23 || q.field("zone").trim().is_empty() { return .Say("Enter an hour from 0 to 23 and a time zone.") }
-        s.zone = q.field("zone").trim()
-        s.tidy_hour = hour
+        let original = w.settings.rows.get_cloned(s.id) ?? w.setting()
+        s.zone = if w.policy.locked("timeZone") { original.zone.clone() } else { q.field("zone").trim() }
+        s.tidy_hour = if w.policy.locked("tidyHour") { original.tidy_hour } else { hour }
+        w.set_pref(.Workspace(q.workspace.clone()), "accounts.general-saved", "yes")
         w.settings.put(move s)
         w.set_default_model(q.workspace, q.field("model"))
         return .Say("Settings saved.")

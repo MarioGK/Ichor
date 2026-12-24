@@ -93,6 +93,7 @@ pub fn World.all_models(w: World, workspace: str) -> Vec<ModelRow> {
     let stars = as_set(c.favorites)
     let out: Vec<ModelRow> = []
     for p in w.providers() {
+        if !w.policy.allows(p) { continue }
         let from = out.len()
         let at: Map<str, u64> = Map.new()
         w.hosts.rows.for_each({ _, h =>
@@ -250,7 +251,7 @@ pub fn World.model_menu(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
             kit.open(mut h, "optgroup", [("label", here.clone())])
             group = here
         }
-        model_option(mut h, x.key, model_label(x), x.efforts, m.chosen)
+        model_option(mut h, x.key, model_label(x), x.efforts, m.chosen, w.profile_lock(m.thread, "", "", x.provider))
     }
     if !group.is_empty() { kit.close(mut h, "optgroup") }
     w.profile_options(mut h, m)
@@ -265,8 +266,9 @@ pub fn World.model_menu(w: World, mut h: http.HtmlBuf, m: ModelMenu) {
     kit.close(mut h, "select")
 }
 
-priv fn model_option(mut h: http.HtmlBuf, key: str, label: str, efforts: Vec<str>, chosen: str) {
+priv fn model_option(mut h: http.HtmlBuf, key: str, label: str, efforts: Vec<str>, chosen: str, reason: str = "") {
     let a: Vec<(str, str)> = [("value", key.clone()), ("data-efforts", std.text.join(efforts, " "))]
+    if !reason.is_empty() { a.push(("disabled", "")); a.push(("title", reason.clone())) }
     if key == chosen { a.push(("selected", "")) }
     kit.elem(mut h, "option", a, label)
 }
@@ -464,7 +466,11 @@ pub fn World.models_act(mut w: World, q: Req) -> Reply needs { Change } {
         let .Some(p) = provider_of(key) else { return .Missing }
         if c.providers_off.contains(key) { c.providers_off = c.providers_off.filter { x => x != key } }
         else if p == first.0 { return .Say("Threads without a model use ${title_of(p)}. Choose a default of another provider first.") }
-        else { c.providers_off.push(key.clone()) }
+        else {
+            c.providers_off.push(key.clone())
+            w.model_choices.put(c.clone())
+            for t in w.threads.rows.values() { if t.workspace == q.workspace && t.provider == p && !t.turn.is_empty() { w.stop(t.id) } }
+        }
         w.model_choices.put(move c)
         w.touch_models()
         return .Done

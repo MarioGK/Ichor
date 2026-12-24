@@ -294,13 +294,15 @@ pub fn World.rewind_answer(mut w: World, part: str, answer: Answer) needs { Chan
 // --- Another provider or server ---
 
 /// The conversation goes on with a model of another provider, which reads it as text.
-pub fn World.change_provider(mut w: World, t: Thread, provider: wire.Provider, model: str) -> str needs { Change } {
+pub fn World.change_provider(mut w: World, t: Thread, provider: wire.Provider, model: str, profile: str = "") -> str needs { Change } {
     if !t.host.is_empty() {
         let here = false
         let name = ""
         if w.hosts.find(t.host) is .Some(h) {
             name = h.name.clone()
-            here = w.offers_provider(h, t.workspace, provider)
+            here = if profile.is_empty() { w.offers_provider(h, t.workspace, provider) } else {
+                w.profile_available(h, Thread { id: t.id.clone(), project: t.project.clone(), workspace: t.workspace.clone(), provider: provider.clone() }, profile)
+            }
         }
         if !here && !name.is_empty() { return "${name_of(provider)} is not signed in on $name, where the files of this thread are." }
     }

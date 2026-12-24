@@ -38,7 +38,7 @@ pub enum Do {
     /// The thread is finished: remove its worktree if everything in it is committed.
     Forget { place: Place },
     /// Install this version once nothing runs.
-    Update { version: str },
+    Update { version: str, mirror: str = "" },
     /// What a person does in the browser of a thread. `site` is the address of Noe itself, which no browser may open.
     Browser { thread: str, place: Place, site: str = "", what: BrowserHand },
     /// All programs that somebody added. Only for agents that say `Hello.programs`.
@@ -218,7 +218,7 @@ pub enum Question {
     Acp { provider: str, work: AcpWork },
     /// Installs, updates or removes the program of a provider: "install", "update", "remove", or "cancel" for what runs
     /// right now. The answer comes when it is done.
-    SetUp { provider: str, what: str },
+    SetUp { provider: str, what: str, binary: str = "" },
     /// Looks again at what this server can run. The answer comes when it is done and the brain knows the result.
     Probe,
 }

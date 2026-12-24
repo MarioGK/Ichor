@@ -185,7 +185,7 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
         }
         .Ask { place, what } => {
             // What is stopped waits in the same line, so this does not queue.
-            if what is .SetUp { provider, what: how } && how == "cancel" { crew.programs.with { mut p => let _ = p.cancelled.insert(provider.clone()) } }
+            if what is .SetUp { provider, what: how, .. } && how == "cancel" { crew.programs.with { mut p => let _ = p.cancelled.insert(provider.clone()) } }
             if what is .Copy { .. } { announce_copy(crew.setup, place) }
             queue_question(crew, id, .Ask { order: id.clone(), place: place.clone(), what: what.clone() })
         }
@@ -213,7 +213,7 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
             let _ = crew.browsers.hands.try_send(BrowserOrder { thread: thread.clone(), place: place.clone(), what: what.clone() })
         }
         .RefreshOffers => crew.orders.with { mut o => o.refresh_offers = true }
-        .Update { version } => update_to(crew, version)
+        .Update { version, mirror } => update_to(crew, version, mirror)
         .Programs { list, mark } => crew.keep_programs(list, mark)
     }
 }
@@ -228,10 +228,14 @@ priv fn queue_question(crew: Crew, id: str, move work: Work) needs { Report, std
 
 /// Leaves the place to another version. The service sees the file, installs that version and starts it. The brain asks
 /// only while nothing runs here, and work that arrived in the meantime goes first.
-priv fn update_to(crew: Crew, version: str) needs { Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+priv fn update_to(crew: Crew, version: str, mirror: str) needs { Outbox, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } {
     if crew.setup.update_file.is_empty() || version == crew.setup.version { return }
+    if version.len() != 64 { return }
+    for i in 0..version.len() { if std.enc.hex_nibble(version.byte(i)).is_none() { return } }
+    if !mirror.is_empty() && (!mirror.starts_with("https://") || mirror.contains("\n") || mirror.contains("\r") || mirror.contains("@") || mirror.contains("?")) { return }
     if crew.asking.load(.Acquire) > 0 || !crew.turns.names().is_empty() || !crew.terminals.names().is_empty() || crew.browsers.is_held() { return }
-    std.sys.Fs.write(crew.setup.update_file, std.bytes.of_str(version)) catch {
+    let request = if mirror.is_empty() { version.clone() } else { "$version\n$mirror" }
+    std.sys.Fs.write(crew.setup.update_file, std.bytes.of_str(request)) catch {
         e => {
             std.sys.Stdio.eprintln("The update cannot be written down: $e")
             return

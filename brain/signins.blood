@@ -48,13 +48,14 @@ pub fn World.signin_failure(w: World, mut h: http.HtmlBuf, t: Thread, turn: Turn
     let text = std.text.ascii_lower_str(turn.error)
     let auth = ["401", "unauthorized", "sign in", "sign-in", "auth_unavailable", "not logged in", "login", "revoked", "invalid_grant", "token expired", "authentication", "api key", "refresh_token"]
     let login = auth.any({ s => text.contains(s) })
-    let broken = ["not installed", "unsupported version", "not found", "no such file", "not available", "unavailable", "unknown model"]
+    let broken = ["not installed", "unsupported version", "not found", "no such file", "not available", "unavailable", "unknown model", "does not support", "quota", "rate limit", "reached its limit"]
     if !login && !broken.any({ s => text.contains(s) }) { return }
     let name = match w.selected_profile(t) { .Some(a) => a.label(), .None => title_of(turn.provider) }
     let url = if turn.host.is_empty() { "/settings/providers" } else { provider_url(turn.host, turn.provider) }
+    let account = match w.selected_profile(t) { .Some(a) if a.method != "shared" && a.method != "own" => "/settings/accounts?profile=${a.id}", _ => "/settings/accounts" }
     kit.div(mut h, "line notice sign-in-note now")
     kit.elem(mut h, "span", [("class", "grow")], if login { "$name needs a new sign-in. Your conversation is saved." } else { "$name could not start this model. Check the program on the server." })
-    kit.button(mut h, "accounts.go", if login { "Sign in" } else { "Check server" }, "key", .Plain, .Go(if login { "/settings/accounts" } else { url }))
+    kit.button(mut h, "accounts.go", if login { "Sign in" } else { "Check server" }, "key", .Plain, .Go(if login { account } else { url }))
     kit.button(mut h, "signin.dismiss", "Dismiss", "close", .Icon, .Here("el.parentElement.remove()"))
     kit.end(mut h)
 }

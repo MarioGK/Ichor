@@ -450,7 +450,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
                         x.model = m.1.clone()
                     })
                 } else {
-                    let problem = w.change_provider(t, m.0, m.1)
+                    let problem = w.change_provider(t, m.0, m.1, profile)
                     if !problem.is_empty() { return .Say(problem) }
                 }
                 w.set_pref(.Thread(id.clone()), "account.profile", profile)

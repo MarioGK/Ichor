@@ -53,9 +53,10 @@ pub fn World.is_open(w: World, workspace: str) -> bool {
 pub fn World.setting_in(w: World, workspace: str) -> Settings {
     let first = w.setting()
     let s = if workspace.is_empty() { first.clone() } else { w.settings.rows.get_cloned(workspace) ?? Settings { id: workspace.clone(), allowed: [], limits: [], prices: [], ..first } }
-    let usual = !w.settings.has(s.id)
-    if w.policy.locked("tidyHour") || usual { s.tidy_hour = jpart(jpart(w.policy.settings, "tidyHour"), "value").as_u64() ?? s.tidy_hour }
-    if w.policy.locked("timeZone") || usual { s.zone = jpart(jpart(w.policy.settings, "timeZone"), "value").as_str() ?? s.zone }
+    let usual = !w.settings.has(s.id) || w.pref(.Workspace(workspace.clone()), "accounts.general-saved").is_empty()
+    let defaults = Settings { id: s.id.clone() }
+    if w.policy.locked("tidyHour") || (usual && s.tidy_hour == defaults.tidy_hour) { s.tidy_hour = jpart(jpart(w.policy.settings, "tidyHour"), "value").as_u64() ?? s.tidy_hour }
+    if w.policy.locked("timeZone") || (usual && s.zone == defaults.zone) { s.zone = jpart(jpart(w.policy.settings, "timeZone"), "value").as_str() ?? s.zone }
     s
 }
 

@@ -137,7 +137,7 @@ priv fn World.update_one(mut w: World, x: Outdated) needs { Change } {
     }
     // The agent itself waits until nothing runs there.
     w.asked_update.insert(x.host.clone(), now())
-    let _ = w.order(x.host, .Update { version: w.version.clone() })
+    let _ = w.order(x.host, .Update { version: w.version.clone(), mirror: w.policy.mirror.clone() })
 }
 
 // By itself.

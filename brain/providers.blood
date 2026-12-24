@@ -51,12 +51,14 @@ pub fn World.provider_off(w: World, host: str, p: wire.Provider) -> bool { w.pre
 priv fn World.program_list(w: World) -> (Vec<wire.Program>, str) {
     let out: Vec<wire.Program> = []
     for x in w.programs.rows.values() {
+        if !w.policy.allows(.Other { id: x.id.clone() }) { continue }
         let env: Vec<wire.Pair> = []
         for k in x.keys { if w.secret_of(k, "", "") is .Some(s) { env.push(wire.Pair { name: k.clone(), value: w.values.get_cloned(s.id) ?? "" }) } }
         out.push(wire.Program { id: x.id.clone(), name: x.name.clone(), registry: x.registry.clone(), command: x.command.clone(), args: x.args.clone(), env, services: w.services_for(x) })
     }
     // The further CLIs get their keys in the same way.
     for (id, key) in PROGRAM_KEYS {
+        if !w.policy.allows(.Other { id: id.clone() }) { continue }
         if w.secret_of(key, "", "") is .Some(s) { out.push(wire.Program { id: id.clone(), env: [wire.Pair { name: key.clone(), value: w.values.get_cloned(s.id) ?? "" }] }) }
     }
     let mark = sha256(std.json.encode(out))
@@ -456,6 +458,7 @@ priv fn World.registry_row(w: World, mut h: http.HtmlBuf, x: wire.RegistryAgent)
 pub fn World.providers_act(mut w: World, q: Req) -> Reply needs { Change } {
     if !w.in_all(q.user) { return .Say("Only people who may enter every workspace can change providers.") }
     let first = q.at(2)
+    if among(["registry", "command"], first) && (!w.policy.updates || !w.policy.allows(.Other { id: "acp.registry" })) { return .Say("Adding programs disabled by ${w.policy.organization}.") }
     if first == "registry" {
         if !q.at(3).is_empty() { return w.add_registry(q.at(3)) }
         let from = w.registry_host()
@@ -479,6 +482,7 @@ pub fn World.providers_act(mut w: World, q: Req) -> Reply needs { Change } {
             let name = "providers.off.${p.name()}"
             let on = w.provider_off(host.id, p)
             w.set_pref(.Host(host.id.clone()), name, if on { "" } else { "1" })
+            if !on { for t in w.threads.rows.values() { if t.host == host.id && t.provider == p && !t.turn.is_empty() { w.stop(t.id) } } }
             w.touch_providers()
             w.touch_models()
             w.dispatch()

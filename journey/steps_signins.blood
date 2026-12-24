@@ -106,6 +106,7 @@ priv fn signin_remote_policy(mut b: Browser, mut w: World) needs { Drive } fails
     b.open("${w.origin}/settings/accounts?policy=1")?
     b.fill("policy.document", r#"{"schemaVersion":1,"organization":"Beacon","settings":{"tidyHour":{"value":9,"locked":true}}}"#)?
     b.click_for("policy.check", .Text("Valid policy for Beacon"))?
+    b.see("Manageable settings: tidyHour (3), timeZone (UTC), defaultRuntimeMode (full), enableAgentBrowserAccess (true)")?
     b.click_for("policy.export", .Text("Policy address"))?
     b.wait_for("observe files downloaded by the policy editor", "(()=>{const create=URL.createObjectURL;window.exportsSeen=[];URL.createObjectURL=function(blob){blob.text().then(t=>exportsSeen.push(t));return create.call(URL,blob)};return true})()")?
     b.click("policy.json")?
@@ -232,6 +233,22 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.look("signin-profile")?
     b.click_for("profile.save", .Text("Sign in with an API key"))?
     b.see("North coast")?
+    b.click_for("profile.programs", .Text("Check version"))?
+    for host in ["Bot server", "Work server"] {
+        b.pick("profile.check", host, .Sends("/check"))?
+        b.wait_for("resolved Claude program on $host", "[...document.querySelectorAll('[data-program]')].some(row=>row.innerText.includes('$host') && /\\/claude · [0-9]+[.][0-9]+/.test(row.querySelector('output').textContent))")?
+    }
+    b.click_and_answer("profile.update", false, .Any, "Work server")?
+    b.click_for("profile.advanced", .Text("Binary path"))?
+    b.fill("profile.binary", "no-such-account-program")?
+    b.click_for("profile.save", .Sends("/profile/Coast_1-work"))?
+    b.open("${w.origin}/settings/accounts?profile=Coast_1-work")?
+    b.click_for("profile.programs", .Text("Check version"))?
+    b.pick("profile.check", "Bot server", .Text("Cannot find no-such-account-program"))?
+    b.click_for("profile.advanced", .Text("Binary path"))?
+    b.fill("profile.binary", "claude")?
+    b.click_for("profile.save", .Sends("/profile/Coast_1-work"))?
+    b.open("${w.origin}/settings/accounts?profile=Coast_1-work")?
     b.step("Seal an account key and a sensitive variable, and keep a plain variable editable")?
     b.fill("profile-key.value", "journey-account-storage-only")?
     b.click_for("profile-key.save", .Text("Key saved"))?
@@ -253,6 +270,30 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.look("signin-variables")?
     b.click_and_answer("profile.unset", true, .Gone("COAST_LEVEL"), "COAST_LEVEL")?
     b.click_for("profile.back", .Text("Switch off"))?
+    b.step("Give another Claude account a separate key, model and name")?
+    b.click_for("profile.add", .Text("Choose a program"))?
+    b.pick("profile.driver", "Claude", .Text("Add Claude"))?
+    b.fill("profile.id", "Coast_1-work")?
+    b.click_for("profile.save", .Text("That account ID is already in use."))?
+    b.fill("profile.id", "Second_Claude")?
+    b.fill("profile.label", "South coast")?
+    b.choose("profile.method", "key")?
+    b.fill("profile.models", "haiku")?
+    b.click_for("profile.save", .Text("Sign in with an API key"))?
+    b.gone("Coast_Test2")?
+    b.fill("profile-key.value", "storage-only-second-claude")?
+    b.click_for("profile-key.save", .Text("Key saved"))?
+    for (path, picker) in [("/", "composer.model"), ("/settings", "settings.model")] {
+        b.open("${w.origin}$path")?
+        b.wait_for("both accounts in $picker", "['North coast · haiku','South coast · haiku'].every(label=>[...document.querySelector('[data-c=\"$picker\"]').options].some(o=>o.text===label))")?
+    }
+    b.open("${w.origin}/settings/accounts?profile=Second_Claude")?
+    b.fill("profile.label", "")?
+    b.click_for("profile.save", .Sends("/profile/Second_Claude"))?
+    b.open("${w.origin}/settings/usage")?
+    b.gone("South coast")?
+    b.wait_for("empty name uses provider title", "[...document.querySelectorAll('strong.grow')].some(o=>o.textContent==='Claude')")?
+    b.proves("t3.accounts.add-instance")
     b.step("Choose this account in the composer and see its accent in Usage")?
     b.open("${w.origin}/")?
     b.choose("composer.model", "claude@Coast_1-work/haiku")?
@@ -301,11 +342,19 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     let thread = b.where()?
     b.open(thread)?
     if b.value("composer.model")? != "claude@Coast_1-work/haiku" { fail Fault.Wrong("The thread forgot its selected account") }
+    let reason = b.read("document.querySelector('#composer option[value*=Second_Claude]')?.closest('optgroup[disabled]')?.title ?? 'No disabled group in composer'")?
+    if !reason.contains("current turn") { fail Fault.Wrong("The other account did not explain the wait: $reason") }
     b.open("${w.origin}/settings/accounts")?
     b.pick("profile.switch", "North coast", .Text("Switch on"))?
     b.open(thread)?
     b.gone("Waiting for a server", "#head")?
     b.see("Walk the harbor path", "#turns")?
+    b.see("North coast is switched off here.", "#head")?
+    b.click_for("signin.dismiss", .Gone("North coast is switched off here."))?
+    b.open(thread)?
+    b.click_for("accounts.go", .Page("/settings/accounts?profile=Coast_1-work"))?
+    b.see("Key saved")?
+    b.proves("t3.accounts.display-name")
     b.open("${w.origin}/")?
     b.wait_for("off account absent", "!document.querySelector('option[value*=Coast_1]')")?
     b.open("${w.origin}/settings/accounts")?
@@ -321,6 +370,8 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.open(thread)?
     b.see("Walk the harbor path", "#turns")?
     b.proves("t3.accounts.delete-instance")
+    b.open("${w.origin}/settings/accounts?profile=Second_Claude")?
+    b.click_and_answer("profile.remove", true, .Text("Account removed."))?
     b.open("${w.origin}/settings/servers")?
     b.pick("fleet.pause", "Work server", .Text("Pause"))?
     b.open("${w.origin}/settings/accounts")?
@@ -338,6 +389,20 @@ priv fn signin_profiles(mut b: Browser, mut w: World) needs { Drive } fails { Fa
     b.pick("profile.edit", "Codex Workspace", .Text("Remove account"))?
     b.click_and_answer("profile.remove", true, .Text("Account removed."))?
     b.gone("Codex Workspace")?
+    b.step("Reject Pi launch flags that would replace the session or the protocol")?
+    b.click_for("profile.add", .Text("Choose a program"))?
+    b.pick("profile.driver", "Pi", .Text("Add Pi"))?
+    b.fill("profile.id", "pi-work")?
+    b.click_for("profile.advanced", .Text("Binary path"))?
+    b.fill("profile.args", "--mode=json")?
+    b.click_for("profile.save", .Text("Remove those launch arguments"))?
+    b.fill("profile.args", "--session other")?
+    b.click_for("profile.save", .Text("Remove those launch arguments"))?
+    b.fill("profile.args", "--verbose")?
+    b.click_for("profile.save", .Text("Remove account"))?
+    b.click_for("profile.advanced", .Text("Binary path"))?
+    if b.value("profile.args")? != "--verbose" { fail Fault.Wrong("The extra arguments of Pi were lost") }
+    b.click_and_answer("profile.remove", true, .Text("Account removed."))?
 }
 
 priv fn signin_policy(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -345,7 +410,7 @@ priv fn signin_policy(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.click_for("policy.open", .Text("Policy JSON"))?
     b.fill("policy.document", "{}")?
     b.click_for("policy.check", .Text("Use schemaVersion 1"))?
-    let policy = r#"{"schemaVersion":1,"organization":"Harbor","settings":{"tidyHour":{"value":7,"locked":true}},"limits":{"maxRuntimeMode":"ask","providers":{"allowedDrivers":["claude"]},"updates":{"mode":"off"}}}"#
+    let policy = r#"{"schemaVersion":1,"organization":"Harbor","settings":{"tidyHour":{"value":7,"locked":true},"timeZone":{"value":"Europe/London","locked":false}},"limits":{"maxRuntimeMode":"ask","providers":{"allowedDrivers":["claudeAgent"],"instances":{"claudeAgent":{"binaryPath":"/opt/managed/claude","environment":[{"name":"REGION","value":"west"}],"launchArgs":"--verbose","locked":true}}},"updates":{"mode":"off"}}}"#
     b.fill("policy.document", policy)?
     b.click_for("policy.check", .Text("Valid policy for Harbor"))?
     b.click_for("policy.save", .Text("Managed by Harbor"))?
@@ -353,8 +418,28 @@ priv fn signin_policy(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.click_for("profile.back", .Text("Sign in to Claude"))?
     b.gone("Sign in to Codex")?
     b.gone("Sign in to Antigravity")?
+    b.click_for("profile.add", .Text("Choose a program"))?
+    b.wait_for("only the allowed driver is offered", "document.querySelectorAll('[data-c=\"profile.driver\"]').length===1")?
+    b.pick("profile.driver", "Claude", .Text("Managed program: /opt/managed/claude"))?
+    b.see("Managed variable: REGION")?
+    b.see("Managed arguments: --verbose")?
+    b.wait_for("launch fields cannot override the policy", "!document.querySelector('[name=binary],[name=home],[name=args]')")?
+    b.fill("profile.id", "Managed")?
+    b.click_for("profile.save", .Text("Remove account"))?
+    b.click_for("profile.programs", .Text("Check version"))?
+    b.pick("profile.check", "Work server", .Text("Cannot find /opt/managed/claude"))?
+    b.click_and_answer("profile.remove", true, .Text("Account removed."))?
+    b.proves("t3.policy.allowed-drivers")
     b.open("${w.origin}/settings")?
     b.see("Tidy hour: 7 · locked by Harbor")?
+    if b.value("settings.zone")? != "Europe/London" { fail Fault.Wrong("The organization default was not used") }
+    b.wait_for("no editable hour", "!document.querySelector('[data-c=\"settings.hour\"]')")?
+    b.fill("settings.zone", "Asia/Tokyo")?
+    b.click_for("settings.save", .Text("Settings saved."))?
+    b.open("${w.origin}/settings")?
+    if b.value("settings.zone")? != "Asia/Tokyo" { fail Fault.Wrong("The organization replaced a user override") }
+    b.see("Tidy hour: 7 · locked by Harbor")?
+    b.proves("t3.policy.defaults-locks")
     b.open("${w.origin}/")?
     b.wait_for("only Ask first is allowed", "[...document.querySelector('[name=mode]').options].filter(x=>!x.disabled).map(x=>x.value).join()==='ask'")?
     b.open("${w.origin}/settings/providers")?
@@ -365,5 +450,8 @@ priv fn signin_policy(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.wait_for("manual updates are unavailable", "!document.querySelector('[data-c=\"provider.update\"],[data-c=\"provider.repair\"]')")?
     b.open("${w.origin}/settings/accounts?policy=1")?
     b.click_and_answer("policy.remove", true, .Gone("Managed by Harbor"))?
+    b.open("${w.origin}/settings")?
+    if b.value("settings.hour")? != "3" { fail Fault.Wrong("The locked hour overwrote the original setting") }
+    b.open("${w.origin}/settings/accounts?policy=1")?
     b.click_for("profile.back", .Text("Sign in to Codex"))?
 }

@@ -60,6 +60,11 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         parts = settings_path(parts)
         let first = parts.get_cloned(0) ?? ""
         let second = parts.get_cloned(1) ?? ""
+        if !among(["agent", "_noe", "web", "hook"], first) {
+            let ok = false
+            world.with_mutex { mut w => ok = w.policy.client(sender_of(req)) && (first != "pair" || !w.policy.denies("connect")) }
+            if !ok { return .Reply(http.Response.text(403, "Organization policy does not allow this connection.")) }
+        }
         match first {
             "web" => return .Reply(asset(config, second, http.Form.get_cloned(query, "v") ?? ""))
             "_noe" => return .Reply(health(world, config, second))
@@ -342,7 +347,9 @@ priv fn cut_off(world: std.sync.Shared<std.sync.Mutex<World>>, lives: std.sync.M
     let told: Vec<http.ConnId> = []
     world.with_mutex { mut w =>
         for x in all {
-            let good = if x.host.is_empty() { w.heard_by(x.session, x.topics).len() == x.topics.len() } else { w.hosts.has(x.host) }
+            let good = if x.host.is_empty() {
+                match w.sessions.find(x.session) { .Some(s) => w.policy.client(s.ip) && w.heard_by(x.session, x.topics).len() == x.topics.len(), .None => false }
+            } else { w.hosts.has(x.host) }
             if !good { gone.push(x.conn) }
             let changed = match w.sessions.find(x.session) { .Some(s) => w.reranked.contains(s.user), .None => false }
             if !x.session.is_empty() && (changed || !good) { told.push(x.conn) }

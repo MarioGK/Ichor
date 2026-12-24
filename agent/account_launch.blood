@@ -1,7 +1,7 @@
 /// Resolve a provider profile on its server, leaving the agent's own environment untouched.
 namespace agent
 
-priv fn provider_path(value: str, env: Vec<str>) -> str {
+pub fn provider_path(value: str, env: Vec<str>) -> str {
     if value.starts_with("~/") {
         for e in env { if e.starts_with("HOME=") { return "${e[5..]}${value[1..]}" } }
     }
@@ -11,6 +11,24 @@ priv fn provider_path(value: str, env: Vec<str>) -> str {
 pub fn provider_command(job: Job, name: str) -> std.sys.Command needs { std.sys.Fs } {
     let binary = job.turn.launch.binary
     std.sys.command(cli(job.env, if binary.is_empty() { name.clone() } else { provider_path(binary, job.env) }))
+}
+
+pub fn account_program(setup: Setup, id: str, binary: str) -> str needs { std.sys.Fs } fails { Refused } {
+    let name = if binary.is_empty() { cli_of(id) } else { provider_path(binary, setup.env) }
+    find_cli(setup.env, name) ?? fail Refused { text: "Cannot find $name on this server. Check the binary path." }
+}
+
+/// Probe only the saved executable. Never forward account keys or extra arguments to a version check.
+pub fn check_account_program(setup: Setup, id: str, binary: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let path = account_program(setup, id, binary)?
+    let cmd = std.sys.command(path)
+    cmd.args = ["--version"]
+    cmd.env = .Some(setup.env.clone())
+    cmd.timeout_ns = 15_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { e => fail refused(e) }
+    let version = bare_version(out.stdout.trim())
+    if !(out.status is .Code { code: 0 }) || version.is_empty() { fail Refused { text: "$path did not report a version. Check the program or repair it in Providers." } }
+    "$path · ${clip(version, 64)} ${version_note(id, version)}"
 }
 
 pub fn provider_environment(t: wire.Turn, base: Vec<str>) -> Vec<str> {
@@ -27,7 +45,7 @@ pub fn provider_environment(t: wire.Turn, base: Vec<str>) -> Vec<str> {
     for v in t.launch.vars {
         if t.gate && among_gate_names(v.name) { continue }
         if !is_env_name(v.name) || v.name.starts_with("NOE_") || v.value.contains("\0") { continue }
-        let home = v.name == "CODEX_HOME" || v.name == "CLAUDE_CONFIG_DIR" || v.name == "GEMINI_HOME"
+        let home = v.name == "CODEX_HOME" || v.name == "CLAUDE_CONFIG_DIR" || v.name == "GEMINI_HOME" || v.name == "PI_CODING_AGENT_DIR"
         env = with_env(env, v.name, if home { provider_path(v.value, base) } else { v.value.clone() })
     }
     env
@@ -44,6 +62,11 @@ pub fn provider_args(args: Vec<str>, env: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     let path = false
     for a in args {
+        if !path && (a.starts_with("--settings=~/") || a.starts_with("--append-system-prompt-file=~/")) {
+            let start = (a.find("=") ?? 0) + 1
+            out.push("${a[0..start]}${provider_path(a[start..].clone(), env)}")
+            continue
+        }
         out.push(if path { provider_path(a, env) } else { a.clone() })
         path = a == "--settings" || a == "--append-system-prompt-file"
     }

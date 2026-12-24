@@ -53,7 +53,7 @@ pub fn work_on(crew: Crew, me: u64, line: std.sync.Channel<Work>)
                 }
             }
             .Ask { order, place, what } => {
-                let a = try { wire.Said.Answer { order: order.clone(), text: if what is .Think { .. } { think(crew, order, what)? } else if what is .Probe { probe_again(crew) } else if what is .Acp { provider, work } { acp_answer(crew, provider, work)? } else if what is .SetUp { provider, what: how } { if how == "cancel" { "" } else { set_up(crew, provider, how)? } } else { answer(crew.setup, crew.stopping, place, what)? } } } catch {
+                let a = try { wire.Said.Answer { order: order.clone(), text: if what is .Think { .. } { think(crew, order, what)? } else if what is .Probe { probe_again(crew) } else if what is .Acp { provider, work } { acp_answer(crew, provider, work)? } else if what is .SetUp { provider, what: how, binary } { if how == "cancel" { "" } else { set_up(crew, provider, how, binary)? } } else { answer(crew.setup, crew.stopping, place, what)? } } } catch {
                     Refused { text } => wire.Said.Answer { order: order.clone(), error: text }
                 }
                 if what is .Agent(.Diagnostics { .. }) { Report.show(a) } else { Report.say(a) }
@@ -119,15 +119,15 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     env = with_env(with_env(env, "NOE_BRAIN", crew.setup.brain), "NOE_TOKEN", turn.token)
     env = with_env(with_env(env, "NOE_BROWSER", if turn.browses { "${crew.browsers.port}" } else { "" }), "NOE_THREAD", turn.thread)
     env = opener_env(crew.setup, gate_env(crew.setup, turn, env)?)
-    env = provider_environment(turn, env)
     let launch: Vec<str> = []
     let services: Vec<wire.Service> = []
     if turn.provider is .Other { .. } {
-        let l = launch_of(crew.setup, crew.programs.with({ mut p => p.list.clone() }), turn.provider)?
+        let l = launch_of(crew.setup, crew.programs.with({ mut p => p.list.clone() }), turn.provider, turn.launch.binary)?
         env = program_env(env, l.env)
         launch = l.words.clone()
         services = l.services.clone()
     }
+    env = provider_environment(turn, env)
     if turn.browses { crew.browsers.seat(turn, folder.path) }
     if turn.place is .Bot { .. } { told.system.push(own_words(folder.path)) }
     add_files(crew.setup, mut told, mut images)

@@ -67,6 +67,7 @@ pub fn World.goes_through(w: World, host: str, workspace: str, provider: wire.Pr
 
 /// What a model needs that is asked outside of a turn, such as one for a title. Its pass ends after ten minutes.
 pub fn World.pass_for(mut w: World, host: str, workspace: str, provider: wire.Provider) -> Option<(bool, str, str)> needs { std.sys.Clock, std.sys.Random } {
+    if !w.policy.allows(provider) || w.provider_off(host, provider) || w.model_choices_of(workspace).providers_off.contains(provider.name()) { return .None }
     if !w.goes_through(host, workspace, provider) { return .Some((false, "", "")) }
     let at = now()
     if provider == .Antigravity { return .Some((true, "", w.google_for(workspace)?.sign_in.clone())) }
@@ -99,7 +100,7 @@ pub fn World.google_for(w: World, workspace: str) -> Option<PoolAccount> needs {
 
 /// A turn of Antigravity waits while no account has quota, or while a new brain has not heard of its accounts yet.
 pub fn World.has_account(w: World, t: Thread, host: str) -> bool needs { std.sys.Clock } {
-    if !w.policy.allows(t.provider) || w.provider_off(host, t.provider) { return false }
+    if !w.policy.allows(t.provider) || w.provider_off(host, t.provider) || w.model_choices_of(t.workspace).providers_off.contains(t.provider.name()) { return false }
     if !w.pref(.Thread(t.id.clone()), "account.profile").is_empty() {
         let .Some(h) = w.hosts.find(host) else { return false }
         if !w.profile_available(h, t) { return false }
@@ -133,12 +134,13 @@ pub fn World.pool_news(mut w: World, job: PoolJob, news: PoolNews) needs { Chang
     match news {
         .Accounts(list) => {
             let changed = !pool.up || pool.accounts != list
+            if id.starts_with("ap_") && !list.any({ a => a.provider == .Antigravity && !a.off && a.broken.is_empty() }) { pool.google_models = []; pool.models_at = 0 }
             for a in list { if !pool.accounts.any({ b => b.sign_in == a.sign_in }) { w.hide_sign_in(a) } }
             pool.up = true
             pool.accounts = list.clone()
             w.pools.insert(id.clone(), move pool)
             if changed {
-                if id.starts_with("ap_") { w.touch("accounts"); w.touch_models(); w.dispatch() }
+                if id.starts_with("ap_") { w.ask_profile_models(id); w.touch("accounts"); w.touch_models(); w.dispatch() }
                 else { w.keep_offers(id) }
             }
             return
@@ -251,6 +253,16 @@ pub fn World.ask_models(mut w: World, workspace: str) needs { Change } {
 
 /// The answer of a server about models.
 pub fn World.accounts_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    if part.starts_with("profile-models:") {
+        let _ = w.seen.remove(part)
+        let key = split_part(part).1
+        let .Ok(list) = try std.json.decode<Vec<str>>(answer.text) else { return }
+        let .Some(pool) = w.pools.remove(key) else { return }
+        pool.google_models = list.clone()
+        w.pools.insert(key, move pool)
+        w.touch_models()
+        return
+    }
     if !part.starts_with("acmodels:") { return }
     let _ = w.seen.remove(part)
     let (key, name) = split_part(split_part(part).1)
@@ -281,6 +293,22 @@ pub fn World.tick_accounts(mut w: World) needs { Change } {
     }
     for id in w.workspace_ids() {
         if w.workspace_doc(id).offers.any({ o => o.models.is_empty() && (o.provider == .Antigravity || o.provider == .OpenCode) }) { w.ask_models(id) }
+        for a in w.account_profiles(id) { if a.method == "own" && a.provider == .Antigravity && a.models.is_empty() { w.ask_profile_models(a.pool_key) } }
+    }
+}
+
+/// A dedicated Google sign-in must not borrow the model list or the credential of another pool.
+priv fn World.ask_profile_models(mut w: World, key: str) needs { Change } {
+    if !w.policy.allows(.Antigravity) { return }
+    let .Some(pool) = w.pools.get_cloned(key) else { return }
+    if !pool.google_models.is_empty() || pool.models_at + MODELS_MS > now() { return }
+    let .Some(a) = w.google_for(key) else { return }
+    for h in w.hosts.rows.values() {
+        if !h.gate || !w.online(h.id) || !h.offers.any({ o => o.provider == .Antigravity }) { continue }
+        w.look(h.id, .Login { provider: .Antigravity }, .Models { sign_in: a.sign_in.clone() }, "profile-models:$key")
+        pool.models_at = now()
+        w.pools.insert(key.clone(), move pool)
+        break
     }
 }
 
@@ -331,6 +359,23 @@ priv fn sign_in_note(mut h: http.HtmlBuf, p: wire.Provider, class: str) {
 
 /// On top of a thread whose turn waits because nobody signed in to its provider.
 pub fn World.sign_in_needed(w: World, mut h: http.HtmlBuf, t: Thread) {
+    if !t.bot.is_empty() && t.state != .Queued && t.state != .Failed { return }
+    let id = w.pref(.Thread(t.id.clone()), "account.profile")
+    if !id.is_empty() {
+        let a = w.selected_profile(t)
+        let issue = match a {
+            .None => "The selected account was removed. Choose another account to continue."
+            .Some(p) => if !w.profile_enabled(p, t.project) { "${p.label()} is switched off here." } else if !w.profile_ready(t.workspace, p) { "${p.label()} is unavailable. Check its sign-in or choose another account." } else { "" }
+        }
+        if !issue.is_empty() {
+            kit.div(mut h, "line notice sign-in-note now")
+            kit.say(mut h, "grow wraps", issue)
+            kit.button(mut h, "accounts.go", "Accounts", "key", .Plain, .Go(if a.is_none() { "/settings/accounts" } else { "/settings/accounts?profile=$id" }))
+            kit.button(mut h, "signin.dismiss", "Dismiss", "close", .Icon, .Here("el.parentElement.remove()"))
+            kit.end(mut h)
+            return
+        }
+    }
     if t.state == .Failed {
         if w.last_turn(t.id) is .Some(last) && last.provider == t.provider { w.signin_failure(mut h, t, last) }
         return
@@ -340,7 +385,7 @@ pub fn World.sign_in_needed(w: World, mut h: http.HtmlBuf, t: Thread) {
     if w.signin_host_problem(mut h, t) { return }
     // Its folder is on one server, so no other one helps.
     let works = match w.hosts.find(t.host) { .Some(x) => w.profile_available(x, t), .None => w.hosts.rows.values().any({ x => w.profile_available(x, t) }) }
-    if !works && !w.pref(.Thread(t.id.clone()), "account.profile").is_empty() {
+    if !works && !id.is_empty() {
         let label = match w.selected_profile(t) { .Some(a) => a.label(), .None => "The selected account" }
         kit.div(mut h, "line notice sign-in-note now")
         kit.elem(mut h, "span", [("class", "grow")], "$label is unavailable. Check its sign-in or choose another account.")
@@ -413,8 +458,16 @@ pub fn World.draw_accounts(w: World, workspace: str) -> http.SafeHtml needs { st
     if !w.pools_on { kit.say(mut h, "badge ask wraps", "Shared sign-in is unavailable. You can still sign in on the Servers page.") }
     else if !pool.up { kit.say(mut h, "badge ask wraps", "The accounts do not answer right now. Threads wait or go on as soon as they do.") }
     if pool.accounts.is_empty() && w.account_profiles(workspace).is_empty() { kit.say(mut h, "muted small", "Choose a provider to get started. Setup takes about a minute. Install the program where needed, then sign in here.") }
-    for p in [wire.Provider.Codex, wire.Provider.Claude, wire.Provider.Antigravity, wire.Provider.OpenCode] {
+    for p in [wire.Provider.Codex, wire.Provider.Claude, wire.Provider.Antigravity, wire.Provider.OpenCode, wire.Provider.Other { id: "pi" }] {
         if !w.policy.allows(p) { continue }
+        if p.name() == "pi" {
+            if w.account_profiles(workspace).any({ a => a.provider == p }) {
+                kit.card(mut h, p.title(), "")
+                w.profile_rows(mut h, workspace, p)
+                kit.end(mut h)
+            }
+            continue
+        }
         kit.card(mut h, title_of(p), "")
         let any = false
         if p != .OpenCode {

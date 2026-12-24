@@ -168,7 +168,7 @@ pub fn World.update_fleet(mut w: World) needs { Change } {
         w.threads.rows.for_each({ _, t => if t.host == id && !t.turn.is_empty() { busy = true } })
         if busy { continue }
         w.asked_update.insert(id.clone(), at)
-        let _ = w.order(id, .Update { version: w.version.clone() })
+        let _ = w.order(id, .Update { version: w.version.clone(), mirror: w.policy.mirror.clone() })
     }
 }
 
