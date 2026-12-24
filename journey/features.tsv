@@ -341,7 +341,7 @@ old.providers.balance	open	Choose how accounts share the work	By quota, in turn,
 old.providers.claude	open	Sign in to Claude	Opens the page of Claude; the code goes back into Noe.
 old.providers.codex	open	Sign in to Codex	Device code of OpenAI shown with copy and link; several accounts.
 old.providers.custom-endpoint	proven	Own endpoint that speaks like OpenAI	Address, optional key, model names, Responses or Chat Completions.
-old.providers.defaults	proven	Default models for three uses	One for bots, one for coding, one for summaries.
+old.providers.defaults	dropped	Default models for three uses	One for bots, one for coding, one for summaries.
 old.providers.edit	proven	Rename, pause and delete an account	Display name, on or off, delete after a question.
 old.providers.fallback	proven	Go on with another provider	When a provider fails, the default of the workspace takes over.
 old.providers.health	open	State of each account	Active calls, requests, failures and until when it rests.

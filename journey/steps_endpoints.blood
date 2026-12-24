@@ -75,29 +75,23 @@ priv fn endpoint_own(mut b: Browser, w: World, url: str, key: str) needs { Drive
     b.proves("old.providers.custom-endpoint")
 }
 
-/// Chooses the cheap model of an endpoint for a new thread.
+/// The cheap model of an endpoint, as the menu for the god of the workspace has it.
 priv fn endpoint_choose(mut b: Browser, w: World, name: str) -> str needs { Drive } fails { Fault } {
-    b.open(w.origin)?
+    b.open("${w.origin}/settings/workspaces")?
     let row = "[...document.querySelectorAll('[data-c=\"picker.row\"]')].find(o => o.value.startsWith('opencode/own-') && o.value.endsWith('/$ENDPOINT_MODEL') && o.dataset.name.includes('$name'))"
     provider_wait(mut b, "the model in the menu", row, 60)?
-    let model = b.read("$row.value")?
-    b.choose("composer.model", model)?
-    model
+    b.read("$row.value")?
 }
 
 priv fn endpoint_answer(mut b: Browser, w: World, name: str, word: str) needs { Drive } fails { Fault } {
-    let _ = endpoint_choose(mut b, w, name)?
-    b.fill("composer.text", "Reply with only the word $word.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    turn_begin(mut b, w, endpoint_choose(mut b, w, name)?, "Reply with only the word $word.")?
     turn_says(mut b, "the answer $word", word, 120)?
     b.gone("Stop", "#head")?
 }
 
 /// OpenCode with a command, a new file and its memory.
 priv fn endpoint_turn(mut b: Browser, w: World, name: str, how: str) needs { Drive } fails { Fault } {
-    let _ = endpoint_choose(mut b, w, name)?
-    b.fill("composer.text", "Run the shell command `echo teal-$$((50+7))`. Then create the file note.txt with the output. At the end reply only with the output of the command.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    turn_begin(mut b, w, endpoint_choose(mut b, w, name)?, "Run the shell command `echo teal-$$((50+7))`. Then create the file note.txt with the output. At the end reply only with the output of the command.")?
     turn_says(mut b, "the output of the command", "teal-57", 120)?
     b.gone("Stop", "#head")?
     b.wait_for("the command as a step", "document.querySelector('#turns').textContent.includes('echo teal-')")?

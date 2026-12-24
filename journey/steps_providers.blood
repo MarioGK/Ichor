@@ -53,8 +53,8 @@ fn provider_health(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Disabled", "#provider .badge")?
     provider_open(mut b, w, "Bot server", "Claude")?
     b.click_for("provider.switch", .Text("Enable"))?
-    b.open(w.origin)?
-    b.wait_for("no menu has Claude", "document.querySelector('[data-c=\"composer.model\"]') && ![...document.querySelectorAll('[data-c=\"picker.row\"][value^=\"claude/\"]')].some(e=>e.value!=='claude/')")?
+    b.open("${w.origin}/settings/workspaces")?
+    b.wait_for("the god cannot get a model of Claude", "document.querySelector('[data-c=\"workspace-model.model\"]') && ![...document.querySelectorAll('[data-c=\"picker.row\"][value^=\"claude/\"]')].some(e => e.value !== 'claude/' && !e.disabled)")?
     for server in ["Work server", "Bot server"] {
         provider_open(mut b, w, server, "Claude")?
         b.click_for("provider.switch", .Text("Disable"))?
@@ -70,10 +70,7 @@ fn provider_health(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 /// A new thread with this model, and its short answer.
 fn provider_answer(mut b: Browser, w: World, model: str, answer: str) needs { Drive } fails { Fault } {
-    b.open(w.origin)?
-    b.choose("composer.model", model)?
-    b.fill("composer.text", "Reply with only the word $answer.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    turn_begin(mut b, w, model, "Reply with only the word $answer.")?
     provider_wait(mut b, "the answer $answer", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('$answer'))", 90)?
     b.gone("Stop", "#head")?
 }

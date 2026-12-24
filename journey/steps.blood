@@ -205,7 +205,7 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
             b.end_feature(move done)
         }
         "uses" => {
-            b.feature("Which model does what")
+            b.feature("When a provider fails or changes")
             let done = try uses_steps(mut b, mut w)
             b.end_feature(move done)
         }

@@ -111,7 +111,13 @@
     return el.id ? '#' + el.id : el.dataset?.c || el.localName + (el.classList[0] ? '.' + el.classList[0] : '')
   }
   // Opening a popover or dialog changes no attribute, but it sends this event.
-  document.addEventListener('toggle', e => { changed(e.target, `${e.newState} ${where(e.target)}`); plan() }, true)
+  document.addEventListener('toggle', e => {
+    const what = `${e.newState} ${where(e.target)}`
+    // The list of the button itself is an effect, also when something in it has changed just before the click.
+    if (armed?.el.popoverTargetElement === e.target) armed.effects.push(what)
+    else changed(e.target, what)
+    plan()
+  }, true)
   for (const e of ['load', 'resize', 'transitionend', 'animationend', 'scroll']) addEventListener(e, plan, true)
   document.addEventListener('DOMContentLoaded', plan)
 

@@ -44,7 +44,7 @@ pub fn Provider.title(p: Provider) -> str {
 }
 
 /// What a person reads in a thread whose provider is gone.
-pub fn Provider.gone(p: Provider) -> str { "Noe does not work with ${p.title()} any more. Choose another model below, and the conversation goes on with it." }
+pub fn Provider.gone(p: Provider) -> str { "Noe does not work with ${p.title()} any more. The next message goes on with the model of the workspace." }
 
 /// One of the four by its name.
 pub fn provider_named(name: str) -> Option<Provider> {

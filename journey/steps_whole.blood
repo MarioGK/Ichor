@@ -18,9 +18,11 @@ pub fn whole_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.proves("t3.providers.codex")
 }
 
+/// A thread with this model that is ready for the first real message.
 priv fn whole_model(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
-    b.open("${w.origin}/?model=$model")?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    turn_begin(mut b, w, model, "Use no tools. Reply with only the word: ready.")?
+    provider_wait(mut b, "the model is there", whole_said("ready"), 120)?
+    whole_quiet(mut b)?
 }
 
 priv fn whole_said(word: str) -> str { "[...document.querySelectorAll('#turns .it .md')].some(e => /\\b$word\\b/i.test(e.innerText))" }
@@ -47,7 +49,7 @@ priv fn whole(mut b: Browser, w: World, model: str) needs { Drive } fails { Faul
         """)?
     b.wait_for("the preview", "[...document.querySelectorAll('#images img')].some(i => i.naturalWidth)")?
     b.fill("composer.text", "Work through this in order. 1. Create the file plum.txt here with the one line: ripe. 2. With your tool for edits change the word ripe in it to sour. 3. Run this command in the foreground: sleep 16; echo pier-$$((6*7)). 4. Reply with one short sentence that names the color which fills the attached picture and the output of the command.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     provider_wait(mut b, "the command runs", "document.querySelector('#turns').textContent.includes('sleep 16')", 120)?
     b.fill("composer.text", "Also use the word lantern in your sentence.")?
     b.press("Control+Enter")?
@@ -75,7 +77,7 @@ priv fn whole_helper(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("A subagent that Antigravity starts by itself is a thread that people can read")?
     whole_model(mut b, w, "antigravity/${w.model(.Antigravity)?}")?
     b.fill("composer.text", "Use your own tool that starts a subagent exactly once, with the role Counter and this task: Run the shell command `echo inner-$$((5500+21))` and then reply with exactly: one two three. Wait for its result. When it is there, reply only with the word HARVEST.")?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    b.click_for("composer.send", .Sends("/say"))?
     let parent = b.where()?
     provider_wait(mut b, "the subagent in the thread", "[...document.querySelectorAll('#turns .about')].some(e => e.innerText.includes('Subagent of Antigravity'))", 120)?
     provider_wait(mut b, "the parent goes on with the result", whole_said("HARVEST"), 180)?

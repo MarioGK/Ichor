@@ -15,11 +15,9 @@ pub fn turns_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 fn turn_says(mut b: Browser, what: str, text: str, seconds: u64 = 90) needs { Drive } fails { Fault } {
     provider_wait(mut b, what, "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.toLowerCase().includes(${std.json.encode(std.text.lower(text))}))", seconds)?
 }
+/// A thread as a member of a party has one, with this model. People start none themselves.
 fn turn_begin(mut b: Browser, w: World, model: str, text: str) needs { Drive } fails { Fault } {
-    b.open("${w.origin}/?model=$model")?
-    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    b.fill("composer.text", text)?
-    b.click_for("composer.send", .Page("/t/th_"))?
+    let _ = composer_thread(mut b, w, text, "&model=${brain.url_encode(model)}")?
 }
 
 priv fn turn_makes_room(mut b: Browser, w: World) needs { Drive } fails { Fault } {
