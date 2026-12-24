@@ -6,7 +6,7 @@
   const known = new Map(), asked = new Map()
   const threadOf = () => location.pathname.match(/^\/t\/([\w-]+)$/)?.[1]
   const outside = a => /^https?:$/.test(a.protocol) && a.origin !== location.origin
-  const FORGE = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(pulls?|issues)\/\d+/
+  const FORGE = /^https?:\/\/[^/]+\/.+\/(pulls?|merge_requests|pull-requests|pullrequest|issues?|work_items|browse|edit)\/[\w-]+/
 
   function sign(name, color) {
     const paths = { thread: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', pull: 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9', issue: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 8v4M12 16h.01', globe: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20' }
@@ -37,7 +37,8 @@
       dot.setAttribute('aria-label', about.state)
       a.append(dot)
     }
-    a.title = [about.title, about.state, about.more].filter(Boolean).join('\n')
+    // The others have a card of their own when the pointer rests on them.
+    if (about.kind === 'thread') a.title = [about.title, about.state, about.more].filter(Boolean).join('\n')
     if (about.go) { a.href = about.go; a.removeAttribute('target') }
   }
 
@@ -86,7 +87,7 @@
       if (a.closest('.fnref, .footnotes .back')) continue
       const href = a.getAttribute('href')
       if (href.startsWith('#')) continue
-      const thread = a.origin === location.origin && /^\/t\/th_/.test(a.pathname), forge = FORGE.test(a.href)
+      const thread = a.origin === location.origin && /^\/t\/th_/.test(a.pathname), forge = outside(a) && FORGE.test(a.href)
       const url = thread ? a.pathname + a.search + a.hash : a.href
       if (known.has(url)) dress(a, known.get(url))
       else if ((thread || forge) && (asked.get(url) ?? 0) < 1) { waiting.add(url); if (!timer) timer = setTimeout(ask, 50) }

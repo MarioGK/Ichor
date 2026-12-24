@@ -57,6 +57,12 @@ priv fn agent_seeds(model: str) -> Seeds needs { std.sys.Clock } {
     s.turns.push(move broke)
     s.items.push(agent_words("tu_admin", "th_admin", 1, .Person, PERSON, "Read the contract", at))
     s.threads.push(brain.Thread { id: "th_admin", title: "Read the contract", named: true, provider: .Codex, model: "gpt-6-luna", state: .Failed, created: at, updated: at })
+    // A sign-in that the provider does not take any more.
+    let refused = agent_turn("tu_signed", "th_signed", model, .Failed, at)
+    refused.error = "The service of the model refused: 401 Unauthorized."
+    s.turns.push(move refused)
+    s.items.push(agent_words("tu_signed", "th_signed", 1, .Person, PERSON, "Reply only with the word MARZIPAN.", at))
+    s.threads.push(brain.Thread { id: "th_signed", title: "Order marzipan", named: true, provider: .Claude, model: model.clone(), state: .Failed, created: at, updated: at })
     for i in 1..=14 {
         s.threads.push(brain.Thread { id: "th_done_$i", title: "Finished work $i", named: true, provider: .Claude, model: model.clone(), settled: true, created: at, updated: at - i * 60_000 })
     }
@@ -134,6 +140,7 @@ priv fn agents_cards(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Claude has reached its limit", "#cards")?
     b.see("This goes on by itself", "#cards")?
     b.look("card-limit")?
+    b.wait_for("with the time of the reset", "/goes on by itself (today|tomorrow) (at )?\\d{1,2}[:.]\\d{2}/.test(document.querySelector('#cards').innerText)")?
     b.click_for("limit.off", .Text("There is room again"))?
     b.gone("Waiting for a server", "#head")?
     b.click_for("limit.on", .Text("This goes on by itself"))?
@@ -167,6 +174,17 @@ priv fn agents_cards(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/t/th_admin")?
     b.gone("The last turn failed")?
     b.proves("t3.card.error")
+
+    b.step("A refused sign-in has a button of its own, and the message can be sent once more")?
+    b.open("${w.origin}/t/th_signed")?
+    b.see("Claude needs a new sign-in. Your conversation is saved.", ".sign-in-note")?
+    b.see("This turn failed.", ".turn-cut")?
+    b.look("error-signin")?
+    b.click_for("accounts.go", .Page("/settings/accounts"))?
+    b.open("${w.origin}/t/th_signed")?
+    b.click_for("turn.retry", .Gone("This turn failed."))?
+    b.see("MARZIPAN", "#turns .it .md")?
+    b.proves("t3.tool.retry")
 
     b.step("The thread that leads a mission shows its phases and their threads")?
     b.open("${w.origin}/t/th_lead")?

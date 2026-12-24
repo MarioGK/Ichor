@@ -3,6 +3,9 @@
 /// does not.
 namespace brain
 
+/// How long the state of a link counts before the forge is asked again, while somebody looks at it.
+priv const LINK_FRESH: u64 = 300_000
+
 /// What a link leads to. `go` is the page of Noe for it, when there is one.
 @derive(std.Json)
 priv struct LinkAbout { url: str, kind: str, title: str, state: str = "", tone: str = "", go: str = "", more: str = "" }
@@ -34,31 +37,35 @@ priv fn World.thread_link(w: World, q: Req, url: str) -> Option<LinkAbout> needs
 
 priv fn model_words(t: Thread) -> str { if t.model.is_empty() { "Default model" } else { t.model.clone() } }
 
-/// `https://<forge>/<owner>/<name>/pull/12`, with `pulls` at Forgejo and `issues` for issues.
-pub fn pull_in(url: str) -> Option<(PullRef, bool)> {
-    let start = if url.starts_with("https://") { 8 } else if url.starts_with("http://") { 7 } else { return .None }
-    let parts = url[start..url.len()].clone().split("?")[0].clone().split("#")[0].clone().split("/")
-    if parts.len() < 5 { return .None }
-    let issue = parts[3] == "issues"
-    if !(issue || parts[3] == "pull" || parts[3] == "pulls") { return .None }
-    let number = (try std.num.parse_u64(parts[4])).ok()?
-    .Some((PullRef { host: std.text.lower(parts[0]), repo: "${parts[1]}/${parts[2]}", number }, issue))
-}
-
-/// Only forges that this workspace knows are asked, so that a text cannot make Noe call any address. `#12` can be both, and
-/// what is no pull request is an issue.
+/// Only forges and trackers that this workspace knows are asked, so that a text cannot make Noe call any address.
 priv fn World.pull_link(mut w: World, q: Req, url: str) -> Option<LinkAbout> needs { std.sys.Clock } {
-    let (at, _) = pull_in(url)?
+    if !url.starts_with("https://") && !url.starts_with("http://") { return .None }
+    if w.issue_of_url(q.workspace, url) is .Some(at) { return w.issue_link(q, url, at) }
+    let at = w.read_pull(q.workspace, "", url).ok()?
     let _ = w.forge_kind_at(q.workspace, at.host)?
-    let label = "${at.repo}#${at.number}"
     let s = match w.pull_seen(q.workspace, at) { .Some(x) => x, .None => {
         w.look_at_pull(q.workspace, at, false)
         return .None
     } }
     if s.heard == 0 && s.error.is_empty() { return .None }
-    if s.pull.number == 0 { return .Some(LinkAbout { url: url.clone(), kind: "issue", title: label }) }
+    // Clicks, cards and the choice to stay in Noe are in `pulls.js` and `issues.js`, so the link keeps its address.
+    if s.heard + LINK_FRESH < now() { w.look_at_pull(q.workspace, at, false) }
+    // `#12` in a text can be both, and what is no pull request is an issue.
+    if s.pull.number == 0 { return w.issue_link(q, url, IssueRef { host: at.host.clone(), scope: at.repo.clone(), key: "${at.number}" }) }
     let (state, tone) = if s.pull.draft { ("Draft", "idle") } else { match s.pull.state { .Open => ("Open", "good"), .Merged => ("Merged", "busy"), .Closed => ("Closed", "bad") } }
-    .Some(LinkAbout { url: url.clone(), kind: "pull", title: "${s.pull.title} #${at.number}", state, tone, more: label })
+    .Some(LinkAbout { url: url.clone(), kind: "pull", title: "${s.pull.title} #${at.number}", state, tone, more: "${at.repo}#${at.number}" })
+}
+
+priv fn World.issue_link(mut w: World, q: Req, url: str, at: IssueRef) -> Option<LinkAbout> needs { std.sys.Clock } {
+    let s = match w.issue_seen(q.workspace, at) { .Some(x) => x, .None => {
+        w.look_at_issue(q.workspace, at, false)
+        return .None
+    } }
+    if s.heard == 0 && s.error.is_empty() { return .None }
+    if s.heard + LINK_FRESH < now() { w.look_at_issue(q.workspace, at, false) }
+    let x = s.whole.issue.clone()
+    if x.title.is_empty() { return .Some(LinkAbout { url: url.clone(), kind: "issue", title: "${at.scope}#${at.key}" }) }
+    .Some(LinkAbout { url: url.clone(), kind: "issue", title: "${x.title} ${x.shown}", state: x.step.name.clone(), tone: if x.step.closed { "busy" } else { "good" }, more: "${at.scope} ${x.shown}" })
 }
 
 /// The page of the repository of a thread on the web, for `#12` in its texts.
