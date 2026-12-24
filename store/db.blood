@@ -237,13 +237,18 @@ priv fn open_database(q: std.sync.Mutex<Queue>, config: Config, collections: Vec
         DbError { status, message } => {
             if status != 404 { fail DbError { status, message } }
             let _ = request(q, config, .Post, "${config.url}/databases", "{\"name\":\"${config.database}\"}", "")?
+            // Every copy has to know it before something is written into it.
+            for _ in 0..50 { if (try ask(q, config, .Get, "/collections", "", "")).is_ok() { break } }
             "{}"
         }
     }
     for n in (std.json.decode<NamedPage>(listed) ?? NamedPage {}).items { have.push(n.name.clone()) }
     for name in collections {
         if have.contains(name) { continue }
-        let _ = ask(q, config, .Post, "/collections", "{\"name\":\"$name\"}", "")?
+        // The list can come from a copy that is a moment behind, so one that is there already is fine.
+        let _ = try { ask(q, config, .Post, "/collections", "{\"name\":\"$name\"}", "")? } catch {
+            DbError { status, message } => { if status != 409 { fail DbError { status, message } }; "" }
+        }
     }
     while send_batch(q, config)? > 0 {}
 }

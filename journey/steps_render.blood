@@ -27,7 +27,7 @@ priv fn render_models(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 /// Sends a first message to a cheap model in a new thread, and does not wait for the answer.
 priv fn render_ask(mut b: Browser, model: str, text: str) -> str needs { Drive } fails { Fault } {
     b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", text)?
     b.click_for("composer.send", .Page("/t/th_"))?
     b.where()?
@@ -208,7 +208,7 @@ priv fn render_repeat(mut b: Browser, w: World, name: str, text: str) -> str nee
     let file = "${w.folder}/$name.txt"
     std.sys.write_text(file, text) catch { _ => fail Fault.Wrong("$file cannot be written") }
     b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.attach("composer.attach", [std.sys.Fs.resolve(file) catch { _ => fail Fault.Wrong("$file is not there") }])?
     b.fill("composer.text", "Read the attached file. Then your whole answer is its text exactly, character by character: add nothing, leave nothing out, and do not put it into a code block.")?
     b.click_for("composer.send", .Page("/t/th_"))?

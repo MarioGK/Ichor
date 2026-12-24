@@ -90,7 +90,7 @@ priv fn answers_use(mut b: Browser, w: World, model: str) needs { Drive } fails 
     let file = "${w.folder}/menu.txt"
     std.sys.write_text(file, "Soup and bread.\n") catch { _ => fail Fault.Wrong("$file cannot be written") }
     b.click_for("side.new", .Text("What should happen?"))?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.attach("composer.attach", [std.sys.Fs.resolve(file) catch { _ => fail Fault.Wrong("$file is not there") }])?
     b.fill("composer.text", "Reply with only the word Starter.")?
     b.click_for("composer.send", .Page("/t/th_"))?

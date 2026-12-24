@@ -89,12 +89,13 @@ priv fn reading_top() -> str { "[...document.querySelectorAll('#scroll .mine')].
 priv fn reading_places(mut b: Browser, w: World, thread: str) needs { Drive } fails { Fault } {
     b.step("A thread opens where it was left, and otherwise at its end or at the last message")?
     let top = reading_top()
+    let _ = b.ask("(() => { window.kept = []; const was = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'noe-read') window.kept.push([v.slice(0, 160), Math.round(performance.now()), location.pathname, new Error().stack.split('\\n').slice(2, 6).map(l => l.trim().split('/').at(-1)).join(' < ')].join(' | ')); return was.call(this, k, v) } })()")?
     b.wait_for("somebody reads in the middle", "(async () => { document.querySelector('#i-it_reading_60').scrollIntoView(); await new Promise(r => setTimeout(r, 400)); return $top === 'i-it_reading_60' })()")?
     b.click_for("side.new", .Text("What should happen?"))?
     b.click_for("threads.list", .Text("Settle selected"))?
     b.pick("threads.open", "Log book", .Page("/t/th_reading"))?
     let place = b.read("JSON.stringify([JSON.parse(localStorage.getItem('noe-read'))['th_reading'], $top, $READING_BOX.scrollTop])")?
-    if !place.contains("\"i-it_reading_60\",") { fail Fault.Wrong("the thread opened at another place: $place") }
+    if !place.contains("\"i-it_reading_60\",") { fail Fault.Wrong("the thread opened at another place: $place ${b.read("window.kept.slice(-8).join(' ## ')")?}") }
     b.open(thread)?
     b.wait_for("also after the page was loaded anew", "$top === 'i-it_reading_60'")?
     b.wait_for("this device forgets it", "(localStorage.removeItem('noe-read'), true)")?

@@ -351,7 +351,7 @@
   }
   addEventListener('noe-page', askedFor)
   noe.features.main.push(reading)
-  reading(byId('main'), [])
+  if (byId('main')) reading(byId('main'), [])
   // `keys.js` makes this list, and it comes later.
   addEventListener('DOMContentLoaded', () => {
     noe.commands.find = () => openFind()

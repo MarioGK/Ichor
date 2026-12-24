@@ -227,5 +227,5 @@
   noe.features.main.push(chat)
   noe.chat = { copy, link, prompt, speak, fetchDetails, reveal, earlier, toast }
   // The first page has begun before this script ran.
-  chat(document.getElementById('main'), [])
+  if (document.getElementById('main')) chat(document.getElementById('main'), [])
 }

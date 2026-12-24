@@ -54,7 +54,7 @@ priv fn toolviews_files(mut b: Browser, w: World, model: str) needs { Drive } fa
     b.fill("project.name", "Tea house")?
     b.fill("project.url", render_repo(w, "teahouse")?)?
     b.click_for("project.save", .Page("/p/pr_"))?
-    b.choose("composer.model", model)?
+    tools_model(mut b, model)?
     b.fill("composer.text", "Do exactly these steps, one after the other, each with the tool that I name. 1: the Write tool creates the file tea/kettle.ts with exactly three lines: const kettle = 1 / const cup = 2 / const spoon = 3. 2: the Read tool reads that file. 3: the Edit tool replaces cup by mug in it. 4: the Bash tool runs: grep -rn kettle tea   Then reply with only the word Done.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     render_wait_end(mut b)?
