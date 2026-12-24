@@ -3,7 +3,10 @@
 # Blood stops a test after 30 seconds unless it is told otherwise, and the journey takes minutes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-900000}"
+# The tools part includes a real forge, its polling interval and up to two minutes per model turn.
+limit=900000
+if [[ " $* " == *" tools "* || $# == 0 ]]; then limit=1800000; fi
+export BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-$limit}"
 # NixOS keeps the headers of C outside the usual folders.
 if [[ -z ${BLOOD_CC:-} && -e /etc/NIXOS ]]; then BLOOD_CC=$(scripts/nix-cc.sh); export BLOOD_CC; fi
 # Some machines reach Claude Code through a gateway with a key of their own.

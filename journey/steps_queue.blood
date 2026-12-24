@@ -54,7 +54,7 @@ pub fn delegate_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
 pub fn queue_later(mut b: Browser, text: str, within: str) needs { Drive } fails { Fault } {
     let usual = b.patience_ms
     b.patience_ms = QUEUE_MS
-    let done = try b.see(text, within)
+    let done = if within == "#turns .it .md" { try tool_response(mut b, text) } else { try b.see(text, within) }
     b.patience_ms = usual
     done?
 }
