@@ -130,10 +130,10 @@ pub fn walls_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
 
     b.step("A server gets with a turn only what its own workspace has: secrets, and tokens for repositories")?
     // The agent is held for a moment, and the order that Ichor sends it is read as it is.
-    let to_acme = walls_order(w, boxes, "acme", "Acme", haiku)?
+    let to_acme = walls_order(w, boxes, "acme", acme, haiku)?
     if !to_acme.contains(LANTERN_WORD) || !to_acme.contains(WALLS_TOKEN) { fail Fault.Wrong("The order for Acme lacks its own secret or its token, so the check of the other one would prove nothing") }
     if to_acme.contains(ZOO_WORD) { fail Fault.Wrong("The server of Acme gets the secret of Zoo") }
-    let to_zoo = walls_order(w, boxes, "zoo", "Zoo", haiku)?
+    let to_zoo = walls_order(w, boxes, "zoo", zoo, haiku)?
     if !to_zoo.contains(ZOO_WORD) { fail Fault.Wrong("The order for Zoo lacks its own secret, so the check would prove nothing") }
     if to_zoo.contains(LANTERN_WORD) || to_zoo.contains(WALLS_TOKEN) { fail Fault.Wrong("The server of Zoo gets a secret or a token of Acme") }
 
@@ -251,9 +251,16 @@ priv fn walls_orders(w: World, x: Boxes, name: str) -> str needs { Drive } fails
 
 /// What Ichor sends to a server for a new thread in the repository and for one without. Both are stopped after that.
 priv fn walls_order(w: World, x: Boxes, name: str, workspace: str, model: str) -> str needs { Drive } fails { Fault } {
+    // Both workspaces have a project with this name.
+    let project = ""
+    for raw in w.documents("projects")? {
+        let p = std.json.decode<brain.Project>(raw) catch { _ => continue }
+        if p.workspace == workspace && p.url.contains(WALLS_REPOSITORY) { project = p.id.clone() }
+    }
+    if project.is_empty() { fail Fault.Wrong("The workspace $workspace has no project for $WALLS_REPOSITORY") }
     walls_signal(w, x, name, "STOP")?
     let made = try {
-        let one = w.start_thread("Hello-World", "Reply with only: no.", model, ["--workspace", workspace.clone()])?
+        let one = w.start_thread(project, "Reply with only: no.", model, ["--workspace", workspace.clone()])?
         let two = w.start_thread("-", "Reply with only: no.", model, ["--workspace", workspace.clone()])?
         let raw = walls_orders(w, x, name)?
         for id in [one, two] { let _ = w.direct(by_cookie(w.cookie), .Post, "/t/$id/stop", "")? }
