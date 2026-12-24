@@ -271,7 +271,7 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         }
         "sidebar" | "sidebarlive" | "sidebarlook" => {
             b.feature("Organizing threads")
-            let done = try sidebar_steps(name, mut b, mut w)
+            let done = try sidebar_steps(part, mut b, mut w)
             b.end_feature(move done)
         }
         "views" => {
