@@ -120,7 +120,8 @@ pub fn World.start_over(mut w: World, t: Thread, link: str, by: str, project: st
     w.set_pref(.Thread(t.id.clone()), "over.project", project)
     let request = w.move_of(t.id)
     let asked = match request { .Some(m) => m.step == .Asked && m.by_model, .None => false }
-    let prompt = match request { .Some(m) if asked || (m.step == .Failed && m.to == "$OVER$link") => m.prompt.clone(), _ => "" }
+    // What the model wrote to itself goes along when a person says yes, and when the same move is tried again.
+    let prompt = match request { .Some(m) => if asked || (m.step == .Failed && m.to == "$OVER$link") { m.prompt.clone() } else { "" }, .None => "" }
     w.put_move(Move { id: t.id.clone(), key: "mv-${random_hex(8)}", from: t.host.clone(), to: "$OVER$link", by: by.clone(), by_model: asked, prompt, go_on, at: now(), step: if t.turn.is_empty() || t.state == .Queued { .Packing } else { .Pending } })
     ""
 }

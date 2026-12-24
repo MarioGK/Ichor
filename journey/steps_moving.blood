@@ -20,20 +20,45 @@ priv fn moving_pending(mut b: Browser, w: World, project: str, model: str) needs
     b.see("when this turn ends. Sending a message keeps it here instead.", "#moving")?
     b.look("move-pending")?
     b.click_for("move.keep", .Gone("when this turn ends"))?
+    move_word(mut b, "maple")?
+    move_done(mut b)?
+    let id = move_id(mut b)?
+    let home = move_way(w, id)
+    moving_stayed(mut b, w, home, id)?
+    b.fill("composer.text", "Run the shell command sleep 26 now, and do nothing else. Then reply with the word birch in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("sleep 26", "item.command")?
     move_start(mut b, false)?
     b.see("when this turn ends", "#moving")?
-    b.fill("composer.text", "After that, reply with the word cedar in capital letters only.")?
+    b.fill("composer.text", "After that, reply with the word hazel in capital letters only.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.gone("when this turn ends", "#moving")?
+    move_word(mut b, "birch")?
+    move_word(mut b, "hazel")?
+    move_done(mut b)?
+    moving_stayed(mut b, w, home, id)?
+    b.step("A move that nobody cancels starts when the turn ends, and a waiting message goes along")?
+    b.fill("composer.text", "Run the shell command sleep 27 now, and do nothing else. Then reply with the word linden in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("sleep 27", "item.command")?
+    b.fill("composer.text", "After that, reply with the word cedar in capital letters only.")?
+    b.click_for("composer.send", .Sends("/say"))?
     move_start(mut b, false)?
     b.see("when this turn ends", "#moving")?
     move_landed(mut b, 1)?
-    move_word(mut b, "maple")?
+    move_word(mut b, "linden")?
     // The message that waited goes on over there.
     move_word(mut b, "cedar")?
-    let way = move_way(w, move_id(mut b)?)
-    let _ = way
+    let _ = move_tree(w, home.to, id)?
     b.proves("t3.threads.move.when-turn-ends")
+}
+
+/// A cancelled move leaves the thread, its folder and its server alone after the turn has ended.
+priv fn moving_stayed(mut b: Browser, w: World, home: MoveWay, id: str) needs { Drive } fails { Fault } {
+    nap(3000)
+    let _ = move_tree(w, home.from, id)?
+    if (try move_tree(w, home.to, id)).is_ok() { fail Fault.Wrong("A cancelled move made a folder on ${home.to_name}") }
+    b.gone("${home.to_name}", "#turns .note")?
 }
 
 priv fn moving_restart(mut b: Browser, mut w: World, model: str) needs { Drive } fails { Fault } {

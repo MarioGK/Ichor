@@ -81,6 +81,22 @@ priv fn lost_sign_in(mut b: Browser, w: World, model: str) needs { Drive } fails
     if refused.status < 400 || !refused.text.contains("Antigravity is not signed in on Spare server, where the files of this thread are.") { fail Fault.Wrong("The unavailable switch did not give the expected refusal: ${refused.text}") }
     let kept = w.command(by_cookie(w.cookie), "/api/configure_thread", "{\"thread\":\"$spare\"}", "")?
     if json_at(kept.text, "model")? != model { fail Fault.Wrong("the thread did not stay with its provider") }
+    // A question of the running session, and a message that nobody sent yet, stay when a switch is refused.
+    b.open("${w.origin}/t/$spare")?
+    b.fill("composer.text", "Call AskUserQuestion exactly once with one question: header Rope, question Which rope?, options Hemp and Wire. Then reply only with the chosen option.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "the question about the rope", "document.querySelector('form.questions')?.innerText.includes('Which rope?')")?
+    b.fill("composer.text", "a message for later")?
+    let during = w.command(by_cookie(w.cookie), "/api/configure_thread", "{\"thread\":\"$spare\",\"model\":\"$other\"}", "")?
+    if during.status < 400 { fail Fault.Wrong("The provider changed while a question was open: ${during.text}") }
+    b.see("Which rope?", "form.questions")?
+    if b.value("composer.text")? != "a message for later" { fail Fault.Wrong("The refused switch took the unsent message away") }
+    let same = w.command(by_cookie(w.cookie), "/api/configure_thread", "{\"thread\":\"$spare\"}", "")?
+    must_be("the model while the question is open", json_at(same.text, "model")?, model)?
+    b.pick("question.pick", "Hemp", .Any)?
+    move_done(mut b)?
+    if !std.text.lower(b.read(MOVE_ANSWER)?).contains("hemp") { fail Fault.Wrong("The session lost its question: ${b.read(MOVE_ANSWER)?}") }
+    b.fill("composer.text", "")?
     b.proves("t3.threads.context.refused-switch")
     let _ = b.start_thread(w, "-", "Reply only PRESENT. No tools.", other)?
     px_reply(mut b, "PRESENT")?
