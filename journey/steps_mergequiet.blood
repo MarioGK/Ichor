@@ -104,7 +104,7 @@ priv fn mergequiet_day(mut b: Browser, mut w: World, fj: ForgeServer) needs { Dr
     b.see("No pull requests", "#thread-prs")?
     let pear = ".prs-row[data-pull=\"$host/bob/orchard/1\"]"
     let _ = b.read("(document.querySelector('#turns .md a[href*=\"orchard/pulls/1\"]').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 400, clientY: 300})), 'ok')")?
-    b.click_for("link-menu.link-pull", .Text("Linked"))?
+    b.click_for("chat-pr.link", .Text("Linked"))?
     b.see("Plant a pear", pear)?
     take_action(mut b, "Link a pull request")?
     b.fill("palette.search", ids[0].1)?
@@ -114,7 +114,7 @@ priv fn mergequiet_day(mut b: Browser, mut w: World, fj: ForgeServer) needs { Dr
     b.fill("pull-link.pull", "${fj.web}/bob/garden/pulls/${ids[1].1}")?
     b.click_for("pull-link.save", .Text("Build the elm"))?
     let _ = b.read("(document.querySelector('#turns .md a[href*=\"orchard/pulls/1\"]').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 400, clientY: 300})), 'ok')")?
-    b.click_for("link-menu.unlink-pull", .Text("Unlinked"))?
+    b.click_for("chat-pr.unlink", .Text("Unlinked"))?
     b.gone("Plant a pear", "#thread-prs")?
     b.proves("t3.pr-links.manual")
 
@@ -122,7 +122,7 @@ priv fn mergequiet_day(mut b: Browser, mut w: World, fj: ForgeServer) needs { Dr
     let twig = mergemore_pull(fj, "twig", "elm", "")?
     mergemore_link(mut b, fj, twig)?
     b.wait_for("a layer lies on the one below", "document.querySelector('${merge_row(fj, twig)}').matches('.on-stack')")?
-    let _ = b.read("fetch('/t/th_quiet3/issue', {method: 'POST', body: new URLSearchParams({key: 'PEAR-7', title: 'Prune the pear', state: 'in_progress'})}).then(() => 'ok')")?
+    let _ = b.read("fetch('/t/th_quiet3/issue', {method: 'POST', body: new URLSearchParams({key: 'PEAR-7', title: 'Prune the pear', state: 'in_progress'})}).then(r => r.text()).then(() => 'ok')")?
     for text in ["Prune the pear", "PEAR-7", "In progress", "linked by hand"] { b.see(text, "[data-issue=\"PEAR-7\"]")? }
     b.choose("prs.sort", "number")?
     b.wait_for("the stack stays together and has the highest number", "[...document.querySelectorAll('.prs-row[data-pull]')].map(r => r.dataset.pull.split('/').at(-1)).join() === '${ids[1].1},$twig,${ids[0].1}'")?

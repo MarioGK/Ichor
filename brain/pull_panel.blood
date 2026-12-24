@@ -121,7 +121,7 @@ priv fn World.link_row(w: World, mut h: http.HtmlBuf, thread: str, l: PullLink, 
     let word = topic_word(l.at.path())
     let sign = link_sign(l)
     let seen = w.pull_seen(l.workspace, l.at)
-    kit.open(mut h, "article", [("class", if layer > 1 { "card prs-row on-stack" } else { "card prs-row" }), ("data-pull", l.at.path()), ("data-url", l.url.clone()), ("data-head", l.sha.clone()), kit.context("/menu/prs/$thread/$word")])
+    kit.open(mut h, "article", [("class", if layer > 1 { "card prs-row on-stack" } else { "card prs-row" }), ("data-pull", l.at.path()), ("data-url", l.url.clone()), ("data-head", l.sha.clone()), ("data-viewer", match seen { .Some(s) => s.viewer.clone(), .None => "" }), kit.context("/menu/prs/$thread/$word")])
     kit.div(mut h, "prs-line")
     kit.open(mut h, "span", [("role", "img"), ("title", sign.1.clone()), ("aria-label", sign.1.clone())])
     kit.icon(mut h, sign.0)
@@ -252,7 +252,7 @@ pub fn World.prs_menu(w: World, q: Req) -> Option<http.SafeHtml> {
             if can.logs { list.push(kit.Choice { control: "prs.rerun", label: "Run failed checks again", sign: "reload", act: .Post("$base/rerun") }) }
         }
         if forge_traits(kind).drafts { list.push(if l.draft { kit.Choice { control: "prs.to-ready", label: "Ready for review", sign: "check", act: .Post("$base/ready"), apart: true } } else { kit.Choice { control: "prs.to-draft", label: "Make it a draft", sign: "edit", act: .Post("$base/draft"), apart: true } }) }
-        if !s.pull.head_repo.is_empty() && forge_traits(kind).maintainer_edits {
+        if !s.pull.head_repo.is_empty() && forge_traits(kind).maintainer_edits && !s.viewer.is_empty() && s.viewer == s.pull.author.login {
             let on = s.pull.maintainer_edits
             list.push(kit.Choice { control: "prs.maintainers", label: "Maintainers may push to it", sign: "users", ticked: on, act: if on { .Post("$base/maintainers-off") } else { .Sure { url: "$base/maintainers-on", question: "Let maintainers push to this branch? Workflows that they change there can read secrets of the fork." } } })
         }

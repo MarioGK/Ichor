@@ -51,7 +51,17 @@ priv fn mergefork_day(mut b: Browser, w: World, fj: ForgeServer) needs { Drive }
     if fj.says("bob", "/repos/bob/garden/branches?limit=50")?.contains("pull-$n") { fail Fault.Wrong("the branch went into the repository of the project") }
     b.proves("t3.pr-create.fork-head")
 
-    b.step("Maintainers may push to it, after a warning, and then not any more")?
+    b.step("Only the author can let maintainers push to it, and Noe offers it to nobody else")?
+    merge_menu(mut b, "#$n")?
+    b.wait_for("Bob does not see it", "!document.querySelector('[data-c=\"prs.maintainers\"]')")?
+    open_settings(mut b, "source-control", "/settings/source")?
+    b.click_and_answer("forges.remove", true, .Text("Not signed in"))?
+    forge_sign_in(mut b, fj, "cid")?
+    b.open("${w.origin}/t/$thread?panel=prs")?
+    b.click_for("prs.refresh", .Sends("/refresh"))?
+    b.wait_for("the row is read as Cid", "document.querySelector('${merge_row(fj, n)}')?.dataset.viewer === 'cid'")?
+
+    b.step("After a warning, and then not any more")?
     merge_menu(mut b, "#$n")?
     b.click_and_answer("prs.maintainers", false, .Any)?
     if mergefork_open_to_all(fj, n)? { fail Fault.Wrong("it was allowed although the answer was no") }
@@ -64,6 +74,7 @@ priv fn mergefork_day(mut b: Browser, w: World, fj: ForgeServer) needs { Drive }
     b.look("prs-maintainers")?
     merge_menu(mut b, "#$n")?
     b.click_for("prs.maintainers", .Text("Saved."))?
+    b.proves("t3.pr-merge.maintainer-edits")
 }
 
 priv fn mergefork_open_to_all(s: ForgeServer, n: str) -> bool needs { Drive } fails { Fault } { s.says("cid", "/repos/bob/garden/pulls/$n")?.contains("\"allow_maintainer_edit\":true") }

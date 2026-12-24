@@ -126,8 +126,8 @@ pub fn World.web_link_menu(w: World, q: Req) -> Option<http.SafeHtml> {
         kit.Choice { control: "link-menu.copy", label: "Copy link", sign: "files", act: .Here("noe.links.copy($word, 'Link copied')") }
     ]
     if w.read_pull(t.workspace, t.project, url) is .Ok(at) {
-        list.push(if w.link_of(t.id, at).is_some() { kit.Choice { control: "link-menu.unlink-pull", label: "Take it away from this thread", sign: "x", act: .Post("/t/${t.id}/pull/unlink?text=${url_part(url)}"), apart: true } }
-            else { kit.Choice { control: "link-menu.link-pull", label: "Link to this thread", sign: "pull/green", act: .Post("/t/${t.id}/pull?text=${url_part(url)}"), apart: true } })
+        list.push(if w.link_of(t.id, at).is_some() { kit.Choice { control: "chat-pr.unlink", label: "Take it away from this thread", sign: "x", act: .Post("/t/${t.id}/pull/unlink?text=${url_part(url)}"), apart: true } }
+            else { kit.Choice { control: "chat-pr.link", label: "Link to this thread", sign: "pull/green", act: .Post("/t/${t.id}/pull?text=${url_part(url)}"), apart: true } })
     }
     .Some(kit.choices(short(url, 60), "", list, []))
 }

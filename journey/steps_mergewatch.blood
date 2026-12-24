@@ -128,15 +128,15 @@ priv fn mergewatch_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround
     b.click_for("thread.stop", .Any)?
     b.gone("watched", row)?
     b.click_for("prs.watch", .Text("watched"))?
-    let _ = b.read("fetch('/threads/settle', {method: 'POST', body: new URLSearchParams({thread: '${g.thread}'})}).then(() => 'ok')")?
+    let _ = b.read("fetch('/threads/settle', {method: 'POST', body: new URLSearchParams({thread: '${g.thread}'})}).then(r => r.text()).then(() => 'ok')")?
     b.gone("watched", row)?
-    let _ = b.read("fetch('/threads/open', {method: 'POST', body: new URLSearchParams({thread: '${g.thread}'})}).then(() => 'ok')")?
+    let _ = b.read("fetch('/threads/open', {method: 'POST', body: new URLSearchParams({thread: '${g.thread}'})}).then(r => r.text()).then(() => 'ok')")?
 
     b.step("Archiving ends it as well")?
     b.click_for("prs.watch", .Text("watched"))?
-    let _ = b.read("fetch('/threads/archive', {method: 'POST', body: new URLSearchParams({thread: '${g.thread}'})}).then(() => 'ok')")?
+    let _ = b.read("fetch('/threads/archive', {method: 'POST', body: new URLSearchParams({thread: '${g.thread}'})}).then(r => r.text()).then(() => 'ok')")?
     b.gone("watched", row)?
-    let _ = b.read("fetch('/threads/unarchive', {method: 'POST', body: new URLSearchParams({thread: '${g.thread}'})}).then(() => 'ok')")?
+    let _ = b.read("fetch('/threads/unarchive', {method: 'POST', body: new URLSearchParams({thread: '${g.thread}'})}).then(r => r.text()).then(() => 'ok')")?
 
     b.step("Without any check the model hears so after a while")?
     let bare = mergemore_pull(fj, "bare", "main", "")?

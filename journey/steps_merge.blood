@@ -374,6 +374,7 @@ priv fn merge_stack_steps(mut b: Browser, w: World, fj: ForgeServer, g: MergeGro
     fj.wait_for("bob", "/repos/bob/garden/pulls/$top", "\"merged\":true")?
 
     b.step("Take a link away")?
-    b.click_for("prs.menu", .Text("Take the link away"))?
-    b.click_for("prs.unlink", .Any)?
+    merge_linked(mut b, w, g)?
+    merge_menu(mut b, "#$top")?
+    b.click_for("prs.unlink", .Gone("Build the tower"))?
 }

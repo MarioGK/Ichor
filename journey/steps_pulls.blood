@@ -183,7 +183,7 @@ priv fn pull_projects(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer
 }
 
 /// Signs in to a forge with a token in Settings, Source control.
-priv fn forge_sign_in(mut b: Browser, s: ForgeServer, who: str) needs { Drive } fails { Fault } {
+pub fn forge_sign_in(mut b: Browser, s: ForgeServer, who: str) needs { Drive } fails { Fault } {
     b.click_for("forges.add", .Text("Sign in to a forge"))?
     if b.value("forge.kind")? != s.name { b.choose("forge.kind", s.name)? }
     b.fill("forge.address", s.web)?
