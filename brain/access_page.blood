@@ -128,6 +128,9 @@ pub fn World.devices_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     h.safe(w.draw_links(q.user))
     kit.div(mut h, "line")
     kit.button(mut h, "devices.others", "Sign out all other devices", "out", .Danger, .Sure { url: "/settings/devices/others", question: "Sign out every device and token except this one? They stop at once." })
+    if q.can(EVERYTHING) {
+        kit.button(mut h, "devices.reset", "Sign out everywhere", "out", .Danger, .Sure { url: "/settings/devices/reset", question: "Sign out here and on every device, revoke your tokens and cancel unused device and app codes? Make sure you can sign in again with TerraScale. Your TerraScale password stays the same." })
+    }
     kit.end(mut h)
     kit.card(mut h, "New devices", "Somebody with your password still needs a device that is signed in already.")
     kit.open(mut h, "label", [("class", "field switch")])
@@ -284,6 +287,10 @@ pub fn World.grant_from(w: World, q: Req) -> Result<Grant, str> {
 
 priv fn World.devices_act(mut w: World, q: Req) -> Reply needs { Change } {
     match q.at(2) {
+        "reset" => {
+            w.reset_sign_ins(q.user)
+            return .Leave("/")
+        }
         "token" => return w.make_token(q)
         "link" => return w.make_link(q)
         "address" => return w.address_act(q)

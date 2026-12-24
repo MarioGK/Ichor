@@ -321,6 +321,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /settings/devices/*/approve", "access.write", "Let a new device in")
         rule("POST /settings/devices/*/deny", "access.write", "Turned a new device away")
         rule("POST /settings/devices/approval", "people.write", "Changed whether new devices need approval")
+        rule("POST /settings/devices/reset", EVERYTHING, "Signed out everywhere and revoked unused access codes")
         rule("POST /settings/devices/**", "access.write")
         rule("GET /settings/import", "servers.manage")
         rule("POST /settings/import/scan/*", "servers.manage")

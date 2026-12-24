@@ -46,6 +46,9 @@ pub fn access_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.feature("The audit log")
     let audit = try audit_steps(mut b, w)
     b.end_feature(move audit)
+
+    b.feature("Owner sign-in and recovery")
+    b.end_feature(try owner_sign_in(mut b, mut w))
 }
 
 priv fn access_status(w: World, pass: Pass, method: http.Method, path: str, form: str, want: u64) -> str needs { Drive } fails { Fault } {

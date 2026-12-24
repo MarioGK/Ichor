@@ -1,0 +1,22 @@
+namespace brain
+
+/// TerraScale owns the password. End access issued by this installation, including grants awaiting redemption.
+pub fn World.reset_sign_ins(mut w: World, user: str) needs { Change } {
+    for p in w.open_pairings("device", user) { let _ = w.pairings.edit(p.id, { mut x => x.gone = true }) }
+    for id in w.apps.asks.keys() {
+        if w.apps.asks.get_cloned(id) is .Some(a) && a.done is .Granted(g) && g.user == user { let _ = w.apps.asks.remove(id) }
+    }
+    for id in w.apps.codes.keys() {
+        if w.apps.codes.get_cloned(id) is .Some(c) && c.grant.user == user { let _ = w.apps.codes.remove(id) }
+    }
+    for id in w.apps.passes.keys() {
+        if w.apps.passes.get_cloned(id) is .Some(p) && p.grant.user == user { let _ = w.apps.passes.remove(id) }
+    }
+    for id in w.linking.codes.keys() {
+        if w.linking.codes.get_cloned(id) is .Some(c) && c.user == user { let _ = w.linking.codes.remove(id) }
+    }
+    for id in w.linking.entries.keys() {
+        if w.linking.entries.get_cloned(id) is .Some(e) && e.user == user { let _ = w.linking.entries.remove(id) }
+    }
+    for s in w.sessions_of(user) { w.close_session(s.id) }
+}
