@@ -36,12 +36,13 @@ pub fn projectx_more(mut b: Browser, mut w: World, name: str) needs { Drive } fa
         "Scratch projects" => px_personal(mut b, w)?
         "Project commands" => px_commands(mut b, mut w)?
         "Named repositories" => px_collection(mut b, w)?
+        "Recover a project" => px_recover(mut b, w)?
         "Projects on two servers" => px_servers(mut b, mut w)?
         _ => px_many(mut b, w)?
     }
 }
 pub fn projectx_features() -> Vec<str> {
-    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns", "Clone protocols", "Project commands", "Named repositories", "Git addresses", "Projects on two servers"]
+    ["Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Cloning projects", "Project forge", "Scratch projects", "Project tools", "Publish completed turns", "Clone protocols", "Project commands", "Named repositories", "Git addresses", "Recover a project", "Projects on two servers"]
 }
 
 pub fn px_sh(w: World, script: str) -> str needs { Drive } fails { Fault } {
@@ -165,7 +166,6 @@ priv fn px_folder(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_and_answer("about.archive", true, .Page("/p"))?
     b.gone("Boat", "project.open")?
     b.gone("Boat", "side.project")?
-    b.proves("old.projects.archive")
     px_browse(mut b, w, "$code/boat")?
     b.click_for("folder.save", .Page("/p/pr_"))?
     b.see("Boat", "side.project")?

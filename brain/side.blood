@@ -185,7 +185,7 @@ pub fn World.has_agents_at_work(w: World, t: Thread) -> bool {
 }
 
 /// The more urgent of two states, for a folded heading.
-priv fn urgency(t: kit.Tone) -> u64 { match t { .Ask => 5, .Bad => 4, .Busy => 3, .Wait => 2, .Good => 1, .Idle => 0 } }
+pub fn urgency(t: kit.Tone) -> u64 { match t { .Ask => 5, .Bad => 4, .Busy => 3, .Wait => 2, .Good => 1, .Idle => 0 } }
 
 // --- The list ---
 
@@ -437,14 +437,17 @@ priv fn World.side_folder(w: World, mut h: http.HtmlBuf, v: SideView, p: Project
     kit.open(mut h, "a", [("class", "row"), ("href", "/p/${p.id}"), ("data-c", "side.project"), ("draggable", "false")])
     kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], p.name)
     let worst = Status { tone: .Idle, word: "" }
-    if folded { for t in mine {
-        let s = w.status_of(t)
-        if urgency(s.tone) > urgency(worst.tone) { worst = move s }
-    } }
+    for t in mine {
+        project_status(mut worst, t)
+        if folded && t.state == .Idle {
+            let s = w.status_of(t)
+            if urgency(s.tone) > urgency(worst.tone) { worst = move s }
+        }
+    }
     let wait: u64 = 0
     for member in members { wait += w.asks_of_project(member) }
     if wait > 0 { kit.elem(mut h, "span", [("class", "badge ask num"), ("title", "Questions that wait")], "$wait") }
-    if worst.tone != .Idle { kit.dot(mut h, worst.tone, worst.word) } else if folded && !mine.is_empty() { kit.elem(mut h, "small", [("class", "num")], "${mine.len()}") }
+    else if worst.tone != .Idle { kit.dot(mut h, worst.tone, worst.word) } else if folded && !mine.is_empty() { kit.elem(mut h, "small", [("class", "num")], "${mine.len()}") }
     kit.close(mut h, "a")
     kit.div(mut h, "side-do")
     kit.button(mut h, "side.new-in", "New thread in ${p.name}", "plus", .Icon, .Go("/p/${p.id}"))

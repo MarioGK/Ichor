@@ -122,16 +122,30 @@ pub fn World.project_page(w: World, q: Req) -> Option<Page> needs { std.sys.Cloc
 
 /// A project in the list, with what its threads do now.
 priv fn World.project_row(w: World, mut h: http.HtmlBuf, p: Project) {
-    let (busy, asks, failed): (u64, u64, u64) = (0, 0, 0)
-    w.threads.rows.for_each({ _, t => if t.project == p.id && !t.settled { match t.state { .Asking => asks += 1, .Running | .Queued => busy += 1, .Failed => failed += 1, .Idle => () } } })
+    let asks = w.asks_of_project(p.id)
+    let state = Status { tone: .Idle, word: "" }
+    w.threads.rows.for_each({ _, t => if t.project == p.id && !t.settled && !t.is_archived() { project_status(mut state, t) } })
     kit.open(mut h, "a", [("class", "item project-item"), ("href", "/p/${p.id}"), ("data-c", "project.open"), ("data-menu", "/menu/p/${p.id}")])
     w.draw_icon(mut h, p)
     kit.open(mut h, "span", [("class", "grow")])
     kit.elem(mut h, "b", [], p.name)
     kit.elem(mut h, "small", [], if p.folder.is_empty() { p.url.clone() } else { "${w.server_name(p.host)}: ${p.folder}" })
     kit.close(mut h, "span")
-    if asks > 0 { kit.badge(mut h, .Ask, if asks == 1 { "1 needs you" } else { "$asks need you" }) } else if busy > 0 { kit.badge(mut h, .Busy, "Working") } else if failed > 0 { kit.badge(mut h, .Bad, "Failed") }
+    if asks > 0 { kit.badge(mut h, .Ask, if asks == 1 { "1 request" } else { "$asks requests" }) }
+    else if state.tone != .Idle { kit.badge(mut h, state.tone, state.word) }
     kit.close(mut h, "a")
+}
+
+/// A failure stays visible at project level even after the thread was read.
+pub fn project_status(mut state: Status, t: Thread) {
+    let next = match t.state {
+        .Asking => Status { tone: .Ask, word: "Needs you" }
+        .Running => Status { tone: .Busy, word: "Working" }
+        .Queued => Status { tone: .Wait, word: "Waiting" }
+        .Failed => Status { tone: .Bad, word: "Failed" }
+        .Idle => return
+    }
+    if urgency(next.tone) > urgency(state.tone) { state = next }
 }
 
 pub fn World.project_act(mut w: World, q: Req, basic: bool = false) -> Reply needs { Change } {

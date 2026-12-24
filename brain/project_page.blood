@@ -70,7 +70,8 @@ pub fn World.project_location(w: World, p: Project) -> http.SafeHtml {
 /// How many threads a project has, and a mark that changes with any of them.
 priv fn World.threads_mark(w: World, project: str) -> (u64, str) {
     let all: Vec<str> = []
-    w.threads.rows.for_each({ id, t => if t.project == project { all.push("$id ${t.updated} ${t.turn}") } })
+    // Changes such as renaming or settling do not always advance the last message time.
+    w.threads.rows.for_each({ _, t => if t.project == project { all.push(sha256(std.json.encode(t))) } })
     all.sort()
     (all.len(), sha256(std.text.join(all, "\n"))[0..12].clone())
 }

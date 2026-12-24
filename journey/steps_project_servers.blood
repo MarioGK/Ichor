@@ -103,6 +103,12 @@ priv fn px_offline(mut b: Browser, w: World) -> str needs { Drive } fails { Faul
     b.gone("Netting", "side.project")?
     if px_command(w, ["app", folder.clone()])? != url || px_command(w, [folder.clone()])? != url { fail Fault.Wrong("Opening the folder changed its address") }
     b.see("Netting", "side.project")?
+    let _ = px_command(w, ["project", "archive", folder.clone()])?
+    b.open("${w.origin}/p")?
+    b.gone("Netting", "project.open")?
+    b.gone("Netting", "side.project")?
+    b.proves("old.projects.archive")
+    if px_command(w, ["project", "open", folder.clone()])? != url { fail Fault.Wrong("Opening the project did not restore it") }
     url
 }
 
