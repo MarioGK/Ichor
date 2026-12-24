@@ -179,7 +179,8 @@ pub fn World.workspace_of_topic(w: World, topic: str) -> Option<str> {
         "routine" => match w.routines.find(id) { .Some(r) => .Some(r.workspace.clone()), .None => .None }
         "review" => match w.reviews.find(id) { .Some(r) => .Some(w.workspace_of_bot(r.bot) ?? ""), .None => .None }
         "mtask" => match w.tasks.find(id) { .Some(t) => w.workspace_of_mission(t.mission), .None => .None }
-        "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" => w.workspace_of_mission(id)
+        "quest" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" => w.workspace_of_mission(id)
+        "board" => w.workspace_of_bot(id)
         _ => if kind == "bot" || kind.starts_with("bot-") { w.workspace_of_bot(id) } else { .None }
     }
 }

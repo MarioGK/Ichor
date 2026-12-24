@@ -16,8 +16,8 @@ namespace brain
 
 /// The word, what it says to people, and the longer form of it.
 pub const RIGHTS: [(str, str, str); 18] = [
-    ("threads.read", "Read threads", "Conversations, bots, missions, rooms and what happened"),
-    ("threads.write", "Write in threads", "Send messages, answer questions, run bots, missions and routines"),
+    ("threads.read", "Read threads", "Conversations, Gods, Quests, rooms and what happened"),
+    ("threads.write", "Write in threads", "Send messages, answer questions, run Gods, Quests and routines"),
     ("settings.write", "Change settings", "Projects, models, skills, events and other choices of a workspace"),
     ("accounts.manage", "Manage accounts and tools", "Sign-ins of the providers and MCP servers"),
     ("secrets.write", "Change secrets", "Add, replace and delete values of the vault"),
@@ -659,13 +659,15 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /rooms/new", "threads.write", "Made a room")
         rule("POST /rooms/*/stop|on|add|limit", "threads.write", "Changed a room")
         rule("POST /rooms/*/remove|host/*", "threads.write", "Changed a room")
-        rule("POST /m", "threads.write", "Started a mission")
+        rule("POST /m", "threads.write", "Started a Quest")
+        rule("POST /m/*/push/*/*", "git.write", "Approved a checked Quest revision for main")
+        rule("POST /p/*/quest", "settings.write", "Changed Quest delivery rules")
         rule("POST /m/work/add", "threads.write", "Added work")
         rule("POST /m/work/start|done/*", "threads.write", "Changed work")
         rule("POST /m/playbooks/*/save|delete", "threads.write", "Changed a playbook")
         rule("POST /m/playbooks/*/step|remove/*", "threads.write", "Changed a playbook step")
-        rule("POST /m/*/ask-plan|pause|resume|stop|edit|budget|playbook|add|move|take", "threads.write", "Changed a mission")
-        rule("POST /m/*/undo/*", "threads.write", "Undid a mission change")
+        rule("POST /m/*/ask-plan|pause|resume|stop|edit|budget|playbook|add|move|take", "threads.write", "Changed a Quest")
+        rule("POST /m/*/undo/*", "threads.write", "Undid a Quest change")
         rule("POST /m/*/task/*/edit|drop|up|down|again|done|check|wake|answer", "threads.write", "Changed a task")
         rule("POST /m/*/task/*/answer/*", "threads.write", "Answered a task")
         rule("POST /asks/*/secret", "secrets.write", "Gave a secret to a model")
@@ -1000,7 +1002,7 @@ priv fn topic_right(kind: str) -> str {
         "linked" | "overview" | "sidelist" | "details" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" | "bases" => "threads.read"
         "forge-said" => OWN
         "forges" => "diagnostics.read"
-        "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "linked-items" | "welcome" | "import" => "threads.read"
+        "quest" | "board" | "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "linked-items" | "welcome" | "import" => "threads.read"
         "widget" | "widgets" => "threads.read"
         "bot" | "bot-skills" | "bot-rules" | "bot-agents" | "bot-note" | "bot-face" | "bot-trials" => "threads.read"
         _ => DENIED

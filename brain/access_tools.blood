@@ -7,7 +7,7 @@ pub fn tool_right(name: str) -> Option<str> {
         "t3_widget_list" => .Some("threads.read")
         "t3_widget_set" | "t3_widget_delete" => .Some("threads.write")
         "read_board" => .Some("threads.read")
-        "edit_board" | "post_quest" => .Some("threads.write")
+        "edit_board" | "post_quest" | "start_quest" | "steer_quest" | "review_quest" | "quest_blocked" => .Some("threads.write")
         "report_problem" => .Some("threads.write")
         "project_create" | "project_clone" | "project_update" | "project_delete" => .Some("settings.write")
         "project_read" | "project_list" | "repo_status" | "worktree_status" | "list_worktrees" => .Some("files.read")

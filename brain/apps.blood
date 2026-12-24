@@ -27,7 +27,7 @@ pub fn app_levels() -> Vec<AppLevel> {
     [
         AppLevel { id: "read", name: "Read only", about: "Reads projects, threads and models. Cannot start, write or change anything.", rights: ["threads.read", "diagnostics.read"] }
         AppLevel { id: "supervised", name: "Own threads", about: "Also starts threads and goes on with them. It cannot write to other threads.", rights: work }
-        AppLevel { id: "full", name: "Full access", about: "Also writes to every thread, talks to bots, and manages projects, routines and missions.", rights: full }
+        AppLevel { id: "full", name: "Full access", about: "Also writes to every thread, talks to Gods, and manages projects, routines and Quests.", rights: full }
     ]
 }
 /// Only for the command line of the person, which stands for them.
