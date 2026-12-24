@@ -8,8 +8,6 @@ pub fn projectx_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.enter(w)?
     b.open("${w.origin}/fleet")?
     b.wait_for("both servers are connected", "document.querySelectorAll('#fleet [title=Connected]').length === 2")?
-    b.wait_for("colored workspace initials without a repository", "document.querySelector('#side .workspace-picture.letters[class*=pc-]')?.textContent.trim().length > 0")?
-    b.proves("ichor.picture.letters")
     px_folder(mut b, w)?
 }
 
@@ -19,6 +17,7 @@ pub fn projectx_more(mut b: Browser, mut w: World, name: str) needs { Drive } fa
         "Workspace pictures" => px_pictures(mut b, w)?
         "Organization picture" => px_org_picture(mut b, w)?
         "Local brand pictures" => px_brands(mut b, w)?
+        "First workspace picture" => px_first_picture(mut b, w)?
         "Icons of projects" => px_icons(mut b, w)?
         "Settings of projects" => px_layers(mut b, w)?
         "The file in the repository" => px_file(mut b, w)?
@@ -46,7 +45,7 @@ pub fn projectx_more(mut b: Browser, mut w: World, name: str) needs { Drive } fa
     }
 }
 pub fn projectx_features() -> Vec<str> {
-    ["Workspace pictures", "Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Project submodules", "Project layout commands", "Cloning projects", "Project lookup", "Clone protocols", "Scratch projects", "Project tools", "Named repositories", "Git addresses", "Recover a project", "Agent access in projects", "Project checks", "Publish completed turns", "Project forge", "Project commands", "Imported projects", "Projects on two servers", "Organization picture", "Local brand pictures"]
+    ["Workspace pictures", "Icons of projects", "Settings of projects", "The file in the repository", "Lists of projects", "New projects", "The work in a project", "Threads with several repositories", "Project submodules", "Project layout commands", "Cloning projects", "Project lookup", "Clone protocols", "Scratch projects", "Project tools", "Named repositories", "Git addresses", "Recover a project", "Agent access in projects", "Project checks", "Publish completed turns", "Project forge", "Project commands", "Imported projects", "Projects on two servers", "Organization picture", "Local brand pictures", "First workspace picture"]
 }
 
 pub fn px_sh(w: World, script: str) -> str needs { Drive } fails { Fault } {
@@ -105,6 +104,8 @@ priv fn px_folder(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.fill("folder.name", "Shop")?
     b.click_for("folder.save", .Page("/p/pr_"))?
     b.see("Shop", ".bar")?
+    b.wait_for("colored initials for the workspace without a picture", "[...document.querySelectorAll('#side [data-c=\"side.workspace\"]')].some(row=>row.querySelector('.name')?.textContent==='Main' && row.querySelector('.workspace-picture.letters[class*=pc-]')?.textContent==='MA')")?
+    b.proves("ichor.picture.letters")
     let shop = b.where()?
     px_browse(mut b, w, "$code/shop")?
     b.allow_status(422)
@@ -431,7 +432,7 @@ priv fn px_new(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Água Viva!", ".bar")?
     let made = px_sh(w, "find workers -type d -path '*projects/agua-viva' | head -1")?
     let _ = px_sh(w, "cd $made && test -f README.md && grep -q '<svg' icon.svg && test \"$$(git log --format=%s)\" = 'Start Água Viva!' && test -z \"$$(git status --porcelain)\"")?
-    b.wait_for("its own icon", "document.querySelector('#side img.picon[data-file=\"icon.svg\"]')")?
+    b.wait_for("its own icon", "document.querySelector('#project-heading-icon img.picon[data-file=\"icon.svg\"]')?.naturalWidth===192")?
     b.open("${w.origin}/p?add=new")?
     b.fill("newproject.name", "agua viva")?
     b.click_for("newproject.save", .Page("/p/pr_"))?
@@ -480,7 +481,7 @@ pub fn px_until(b: Browser, w: World, what: str, check: str) needs { Drive } fai
 pub fn px_expand(mut b: Browser, repo: str) needs { Drive } fails { Fault } {
     let row = "document.querySelector('#suite details[data-repo=\"$repo\"]')"
     b.wait_for("the changes in $repo", row)?
-    if b.words_of("String(${row}.open)")? != "true" { b.pick("suite.open", repo, .Any)? }
+    if b.words_of("String(${row}.open)")? != "true" { b.pick("suite.open", "Changes in $repo", .Any)? }
     b.wait_for("the actions of $repo", "$row?.open")?
 }
 
@@ -645,8 +646,10 @@ priv fn px_layout(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         for v in "T3_PROJECT_ROOT=${w.folder}/code/shop" "T3_WORKTREE_ROOT=${w.folder}/$tree" "T3_WORKTREE_PROJECT_PATH=${w.folder}/$tree" "T3_WORKTREE_BRANCH=ichor/$thread" T3_WORKTREE_BASE= "T3_WORKTREE_REPOSITORIES=${w.folder}/code/shop/api"; do grep -qxF "$$v" code/shop/layout.env; done
         """)?
     b.step("Run the command that removes the folder")?
-    b.wait_for("the row of the thread", "document.querySelector('#side [aria-current=page][data-c=\"side.thread\"]')")?
-    b.right_click("side.thread", b.words_of("document.querySelector('#side [aria-current=page][data-c=\"side.thread\"]').innerText.trim().split('\\n')[0]")?)?
+    b.open(shop)?
+    let layout_row = b.words_of("document.querySelector('[data-c=\"threads.open\"][href=\"/t/$thread\"]')?.textContent ?? ''")?
+    if layout_row.is_empty() { fail Fault.Wrong("The layout thread is absent from Shop.") }
+    b.right_click("threads.open", layout_row)?
     b.click_for("thread.delete", .Text("Delete the worktree too?"))?
     b.click("delete.tree")?
     b.click_for("delete.save", .Sends("/threads/forget"))?

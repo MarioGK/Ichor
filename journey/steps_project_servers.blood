@@ -74,28 +74,31 @@ pub fn px_collection(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.pick("project.open", "Dock Yard", .Page("/p/pr_dock-yard-"))?
     let model = px_live_model(w)?
     let read = "Call Ichor's project_read tool for Dock Yard."
-    let _ = b.start_thread(w, "Dock Yard", "$read Write the contents of engine/loose.txt followed by web/README.md into seen.txt in the project root. Do not change the repositories. Reply only DECKREADY.", model)?
+    let _ = b.start_thread(w, "Dock Yard", "$read From the project root run exactly `cat engine/loose.txt web/README.md > seen.txt`. Use the local checkouts, not the source folders. Do not change the repositories. Reply only DECKREADY.", model)?
     px_reply(mut b, "DECKREADY")?
     open_work(mut b)?
     let _ = px_sh(w, "cat '$root/engine/loose.txt' '$root/web/README.md' | cmp - '$root/seen.txt'")?
     let both = "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('engine (primary)') && e.textContent.includes('web') && e.textContent.includes('file://$code/boat') && e.textContent.includes('$code/engine'))"
     b.wait_for("both checkouts in the worker's tool result", both)?
-    let bot = px_offered(mut b, w)?
-    let _ = b.call_god(w, "Dockmaster", "Answer short questions about repositories.", bot)?
+    workspace_model(mut b, w, model)?
+    let _ = b.call_god(w, "Dockmaster", "Answer short questions about repositories.", model)?
     let usual = b.patience_ms
     b.patience_ms = 120_000
     defer { b.patience_ms = usual }
     b.wait_for("the first bot turn to finish", "!document.querySelector('[data-c=\"thread.stop\"]')")?
+    if b.words_of("document.querySelector('#head')?.dataset.model ?? ''")? != model { fail Fault.Missing("The approved workspace model is unavailable.") }
+    b.wait_for("the God and workspace use the same image", "document.querySelector('#head img.workspace-picture')?.naturalWidth===192 && document.querySelector('#head img.workspace-picture').src===document.querySelector('#side img.workspace-picture')?.src")?
+    let chat = b.where()?
+    b.open("${w.origin}/settings/workspaces")?
+    b.wait_for("Dockmaster uses the workspace image", "[...document.querySelectorAll('.place-card')].some(e=>e.querySelector('b')?.textContent==='Dockmaster' && e.querySelector('img.workspace-picture')?.naturalWidth===192 && e.querySelector('img.workspace-picture').src===document.querySelector('#side img.workspace-picture')?.src)")?
+    b.proves("ichor.picture.bot")
+    b.open(chat)?
     b.fill("composer.text", "$read Reply with the two aliases and their branches, primary first.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("the bot to answer", "[...document.querySelectorAll('#turns .it .md')].some(e=>e.innerText.includes('engine') && e.innerText.includes('web')) && !document.querySelector('[data-c=\"thread.stop\"]')")?
     open_work(mut b)?
     b.wait_for("both checkouts in the bot's tool result", both)?
     b.proves("old.projects.multi-repo")
-    b.step("Match the bot card to the workspace picture")?
-    b.open("${w.origin}/b")?
-    b.wait_for("Dockmaster uses the workspace image", "[...document.querySelectorAll('#bots .bot-name')].some(e=>e.textContent==='Dockmaster' && e.parentElement.querySelector('img.bot-picture')?.naturalWidth===192 && e.parentElement.querySelector('img.bot-picture').src===document.querySelector('#side img.workspace-picture')?.src)")?
-    b.proves("ichor.picture.bot")
 }
 
 priv fn px_command(w: World, args: Vec<str>) -> str needs { Drive } fails { Fault } {
@@ -157,15 +160,17 @@ priv fn px_offline(mut b: Browser, w: World) -> str needs { Drive } fails { Faul
     b.open(url)?
     b.see("Nets", ".bar")?
     let _ = px_command(w, ["project", "rename", folder.clone(), "Netting"])?
-    b.see("Netting", "side.project")?
+    b.open("${w.origin}/p")?
+    b.see("Netting", "project.open")?
     let _ = px_command(w, ["project", "remove", folder.clone()])?
-    b.gone("Netting", "side.project")?
+    b.open("${w.origin}/p")?
+    b.gone("Netting", "project.open")?
     if px_command(w, ["app", folder.clone()])? != url || px_command(w, [folder.clone()])? != url { fail Fault.Wrong("Opening the folder changed its address") }
-    b.see("Netting", "side.project")?
+    b.open("${w.origin}/p")?
+    b.see("Netting", "project.open")?
     let _ = px_command(w, ["project", "archive", folder.clone()])?
     b.open("${w.origin}/p")?
     b.gone("Netting", "project.open")?
-    b.gone("Netting", "side.project")?
     b.proves("old.projects.archive")
     if px_command(w, ["project", "open", folder.clone()])? != url { fail Fault.Wrong("Opening the project did not restore it") }
     url

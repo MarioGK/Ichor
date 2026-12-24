@@ -296,6 +296,7 @@ pub fn px_personal(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("seashell", "#head .title")?
     b.click_for("thread.menu", .Text("Turn into project"))?
     b.click_for("thread.to-project", .Sends("/project"))?
+    b.wait_for("the worker to register the scratch folder", "document.querySelector('#head')?.dataset.project?.startsWith('pr_')")?
     b.open("${w.origin}/p")?
     b.pick("project.open", "seashell", .Page("/p/pr_"))?
     let project = b.where()?
@@ -349,11 +350,13 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     px_reply(mut b, "PADDLESTART")?
     px_say(mut b, model, "$only Call project_clone for repository file://${w.folder}/code/boat and destination $to. Then project_create with folder $to and title Paddle. Reply only CLONEDPADDLE.", "CLONEDPADDLE")?
     let _ = px_sh(w, "test -f code/by-model/README.md; test \"$$(git -C code/by-model remote get-url origin)\" = 'file://${w.folder}/code/boat'")?
+    let tools = b.where()?
     px_listed(mut b, "Paddle", true)?
     b.proves("t3.projects.tool-clone")
     b.step("Update, list and read the registered project")?
     px_say(mut b, model, "$only Call project_update for Paddle to set name Canoe, icon letters:CN:blue, tracked [${w.folder}/code/lib], settings [project.pull=on] and scripts JSON with a single action Sail running echo sailing. Call project_list with limit 1, then with search Canoe, then project_read for Canoe. Reply only READCANOE.", "READCANOE")?
     px_listed(mut b, "Canoe", true)?
+    px_listed(mut b, "Paddle", false)?
     open_work(mut b)?
     for text in ["Go on with skip 1.", "Canoe", to, "Tracked folder: ${w.folder}/code/lib", "Sail: echo sailing", "project.pull = on", "Icon: Your choice"] {
         b.wait_for("the tool answer to include $text", "[...document.querySelectorAll('#turns details pre')].some(e=>e.textContent.includes(${quoted(text)}))")?
@@ -369,20 +372,29 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.step("Remove the model's project and keep its folder")?
     px_say(mut b, model, "$only Call project_delete for Canoe. Reply only REMOVEDCANOE.", "REMOVEDCANOE")?
     px_listed(mut b, "Canoe", false)?
+    b.open("${w.origin}/settings/projects")?
+    b.gone("Canoe", ".project-line")?
+    b.open(tools)?
     let _ = px_sh(w, "test -f code/by-model/README.md; test -d code/by-model-moved")?
     b.step("Create a missing project folder with its tracked folders and actions")?
     let another = "${w.folder}/code/by-model-new/nested"
     px_say(mut b, model, "$only Call project_create with title Rudder, folder $another, create_folder true, tracked [${w.folder}/code/lib] and scripts JSON with action Steer running echo steering. Then project_read for Rudder. Reply only READRUDDER.", "READRUDDER")?
-    open_work(mut b)?
-    for text in [another.clone(), "Steer: echo steering", "Tracked folder: ${w.folder}/code/lib"] {
-        b.wait_for("the new project to include $text", "[...document.querySelectorAll('#turns > .turn:last-of-type details pre')].some(e=>e.textContent.includes('Actions:')&&e.textContent.includes(${quoted(text)}))")?
-    }
+    b.open("${w.origin}/settings/projects")?
+    b.pick("projects.settings", "Rudder", .Page("/settings"))?
+    b.see(another, "#project-location")?
+    b.see("${w.folder}/code/lib", "#project-facts .repo-row")?
+    b.click_for("project.back", .Page("/p/pr_"))?
+    b.click_for("project.actions", .Page("/actions"))?
+    b.see("Steer", "#main")?
+    b.see("echo steering", "#main")?
+    b.open(tools)?
     let _ = px_sh(w, "test -d '$another'; test ! -e '$another/.git'")?
     b.step("Create a new repository, archive it and require force to delete its thread")?
     let original = b.where()?
     px_say(mut b, model, "$only Call project_create with only the title Starboard. Then call project_update to archive Starboard. Reply only STARBOARDDONE.", "STARBOARDDONE")?
     b.open("${w.origin}/settings/projects")?
     b.see("Starboard", ".project-line")?
+    b.wait_for("Starboard is archived", "[...document.querySelectorAll('.project-line')].some(e=>e.textContent.includes('Starboard') && e.querySelector('[data-c=\"projects.unarchive\"]'))")?
     px_listed(mut b, "Starboard", false)?
     b.pick("projects.settings", "Starboard", .Page("/settings"))?
     let folder = b.words_of("document.querySelector('#project-location').textContent.split(': ')[1]")?
@@ -397,6 +409,8 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     px_listed(mut b, "Starboard", true)?
     px_say(mut b, model, "$only Delete the test project Starboard and its thread with project_delete and force true. Reply only BOARDCLEARED.", "BOARDCLEARED")?
     px_listed(mut b, "Starboard", false)?
+    b.open("${w.origin}/settings/projects")?
+    b.gone("Starboard", ".project-line")?
     let _ = px_sh(w, "test -d '$folder/.git'; test -f '$folder/README.md'")?
     b.proves("t3.projects.tool-create-update")
 }

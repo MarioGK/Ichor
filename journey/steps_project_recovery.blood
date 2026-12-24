@@ -2,7 +2,7 @@
 namespace journey
 
 priv fn px_lost_send(mut b: Browser, model: str, name: str) needs { Drive } fails { Fault } {
-    if b.read("document.querySelector('#head').dataset.model")? != model { fail Fault.Missing("The approved project model is unavailable.") }
+    if b.read("document.querySelector('#head')?.dataset.model ?? ''")? != model { fail Fault.Missing("The approved project model is unavailable.") }
     b.fill("composer.text", "Reply only BLUE.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("The folder of $name is gone", "#lost-folder")?
@@ -27,6 +27,10 @@ pub fn px_recover(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("The folder of Beacon is gone", "#lost-folder")?
     let thread = b.where()?
     b.look("project-recovery")?
+    let row = "[data-c=\"project.open\"][href=\"${project.replace(w.origin, "")}\"]"
+    b.open("${w.origin}/p")?
+    b.see("Failed", row)?
+    b.open(thread)?
     b.fill("composer.text", "Reply only GREEN.")?
     b.click_for("composer.send", .Text("Choose below what should happen."))?
     b.gone("Reply only GREEN.", "#turns")?
@@ -67,7 +71,6 @@ pub fn px_recover(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open(project)?
     let _ = b.start_thread(w, "Beacon", "First run `sleep 12` in the foreground. Then use Ichor's ask_user tool to ask 'Which light?' with options Blue and Green and end your turn. When the answer comes reply only LIGHTDONE.", model)?
     let question = b.where()?
-    let row = "[data-c=\"project.open\"][href=\"${project.replace(w.origin, "")}\"]"
     b.see("Working", "#head")?
     b.go("/p")?
     b.wait_for("Beacon is working", "document.querySelector('$row .badge.busy')?.innerText === 'Working'")?

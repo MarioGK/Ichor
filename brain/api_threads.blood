@@ -225,7 +225,9 @@ priv fn World.api_start_thread(mut w: World, q: Req, args: str, way: str) -> Res
         w.set_pref(.Thread(id.clone()), "start.base", a.base.trim())
         w.set_pref(.Thread(id.clone()), "suite.base", a.base.trim())
         w.set_pref(.Thread(id.clone()), "start.mode", "worktree")
-        let _ = w.threads.edit(id, { mut t => t.folder = "" })
+        // A folder starts on its shared branch. A private worktree needs its own branch,
+        // even when the requested base is the branch of the shared checkout.
+        let _ = w.threads.edit(id, { mut t => { t.folder = ""; t.branch = "" } })
     }
     if a.base.trim().is_empty() && a.branch.trim().is_empty() {
         let t = w.api_find_thread(id)?

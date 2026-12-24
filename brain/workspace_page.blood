@@ -215,12 +215,15 @@ pub fn World.add_repositories(mut w: World, workspace: str, list: Vec<str>) -> u
                 n += 1
             }
             .None => {
-                w.projects.put(Project { id: new_id("pr"), workspace: workspace.clone(), name: short(one_line(repo_short_name(url)), 60), url: url.clone(), base: "", created: now() })
+                let p = Project { id: new_id("pr"), workspace: workspace.clone(), name: short(one_line(repo_short_name(url)), 60), url: url.clone(), base: "", created: now() }
+                // The picture worker can look before a Leader starts the first worktree.
+                w.set_pref(.Project(p.id.clone()), "workspace.source", url)
+                w.projects.put(move p)
                 n += 1
             }
         }
     }
-    w.touch("side")
+    w.touch_pictures(workspace)
     n
 }
 
@@ -312,6 +315,6 @@ pub fn World.repositories_act(mut w: World, q: Req, id: str) -> Reply needs { Ch
     let .Some(p) = w.projects.rows.get_cloned(q.at(5)) else { return .Missing }
     if p.workspace != id || (q.at(4) != "remove" && q.at(4) != "back") { return .Missing }
     let _ = w.projects.edit(p.id, { mut x => x.archived = q.at(4) == "remove" })
-    w.touch("side")
+    w.touch_pictures(id)
     .Go(url)
 }

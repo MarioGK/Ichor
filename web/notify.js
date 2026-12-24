@@ -383,7 +383,7 @@
     }
   }
   // A tab in the background has slow clocks, so changes are not left to them.
-  new MutationObserver(() => { count(); processNoticeState() }).observe(root, { subtree: true, childList: true, attributeFilter: ['data-done', 'data-failed', 'data-events', 'data-cleared', 'data-badge', 'data-quiet-tab'] })
+  new MutationObserver(() => { count(); processNoticeState() }).observe(root, { subtree: true, childList: true, attributeFilter: ['data-done', 'data-failed', 'data-events', 'data-cleared', 'data-badge', 'data-quiet-tab', 'src'] })
   new MutationObserver(count).observe(document.head, { subtree: true, childList: true, characterData: true })
 
   async function start() {

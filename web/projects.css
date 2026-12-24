@@ -54,6 +54,7 @@ dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; overflow-wrap: any
 .suite-row { border: 1px solid var(--line); border-radius: 8px; background: var(--card); min-width: 0; }
 .suite-row summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; min-height: 40px; padding: 6px 12px; cursor: pointer; list-style: none; }
 .suite-row summary::-webkit-details-marker { display: none; }
+.suite-state { display: contents; }
 .suite-row summary b { min-width: min(100%, 7em); overflow-wrap: anywhere; }
 .suite-row summary small:first-of-type { max-width: 45%; }
 .suite-row summary small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

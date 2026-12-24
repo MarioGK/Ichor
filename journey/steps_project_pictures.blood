@@ -12,7 +12,8 @@ priv fn picture_picker(mut b: Browser) needs { Drive } fails { Fault } {
 
 pub fn px_pictures(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Rank the pictures in two repositories and ignore badges, screenshots and unsafe files")?
-    let _ = px_sh(w, "mkdir -p code/fleet/marine/vendor code/fleet/radio; for r in marine radio; do git init -q -b main code/fleet/$$r; done")?
+    let _ = px_sh(w, "mkdir -p code/fleet/marine/vendor code/fleet/marine/icons code/fleet/radio; for r in marine radio; do git init -q -b main code/fleet/$$r; done")?
+    picture_fixture(w, "marine/icons/icon-delete", "salmon")?
     for (path, color) in [("marine/marine-logo", "navy"), ("marine/favicon", "orange"), ("marine/app-icon", "red"), ("marine/flag", "teal"), ("marine/whale", "purple"), ("marine/buoy", "green"), ("radio/antenna", "cyan"), ("marine/vendor/logo", "white"), ("marine/screenshot-logo", "pink"), ("marine/logo-badge", "brown")] { picture_fixture(w, path, color)? }
     picture_fixture(w, "marine/marine-logo-wide", "gold", 384)?
     w.write("code/fleet/marine/logo-broken.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>throw Error('unsafe')</script></svg>")?
@@ -30,7 +31,7 @@ pub fn px_pictures(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/workspaces")?
     picture_picker(mut b)?
     for path in ["marine-logo.svg", "marine-logo-wide.svg", "app-icon.svg", "favicon.svg", "whale.svg", "buoy.svg", "flag.svg", "antenna.svg"] { b.see(path, ".picture-picker")? }
-    for path in ["vendor/", "badge", "screenshot", "broken"] { b.gone(path, ".picture-picker")? }
+    for path in ["vendor/", "badge", "screenshot", "broken", "icon-delete"] { b.gone(path, ".picture-picker")? }
     b.proves("ichor.picture.discovery")
     let active = "document.querySelector('.picture-choice[aria-pressed=true]')"
     let preview = "document.querySelector('.workspace-preview')"
@@ -44,9 +45,19 @@ pub fn px_pictures(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.open("${w.origin}/settings/workspaces")?
     picture_picker(mut b)?
     b.wait_for("the saved selection", "$active?.textContent.includes('whale.svg')")?
-    w.write("own-workspace.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\"><circle cx=\"24\" cy=\"24\" r=\"23\" fill=\"blue\"/></svg>")?
+    w.write("own-workspace.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 48 48\"><circle cx=\"24\" cy=\"24\" r=\"23\" fill=\"white\"/></svg>")?
     b.attach("picture.upload", ["${w.folder}/own-workspace.svg"])?
     b.wait_for("the uploaded picture", "document.querySelector('.picture-picker')?.textContent.includes('Using your upload') && $preview?.complete && $preview.naturalWidth === 192 && $preview.naturalHeight === 192 && $menu?.src === $preview.src")?
+    b.wait_for("contrast behind a white logo", "fetch($preview.src).then(r=>r.text()).then(s=>s.includes('#20232a'))")?
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.mode", "Light")?
+    b.wait_for("light appearance", "getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'")?
+    b.open("${w.origin}/settings/workspaces")?
+    b.wait_for("the same upload against a white page", "$menu?.naturalWidth === 192 && $preview?.src === $menu.src && getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'")?
+    b.look("workspace-picture-light")?
+    b.open("${w.origin}/settings/look")?
+    b.choose("look.mode", "Dark")?
+    b.wait_for("black appearance", "getComputedStyle(document.body).backgroundColor === 'rgb(0, 0, 0)'")?
     b.open(project)?
     b.wait_for("the repository pictures stayed independent", "${own}.includes('marine-logo.svg') && ${own}.includes('antenna.svg')")?
     b.open("${w.origin}/settings/workspaces")?
@@ -70,6 +81,7 @@ pub fn px_pictures(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let before = b.words_of("$menu.src")?
     picture_fixture(w, "marine/marine-logo", "coral")?
     b.wait_for("the changed logo without a page reload", "$menu?.src !== ${quoted(before)} && $menu?.naturalWidth === 192")?
+    b.wait_for("the updated tab and home screen icons", "['icon','apple-touch-icon'].every(rel=>document.querySelector('link[rel='+rel+']')?.href === $menu.src)")?
     b.proves("ichor.picture.refresh")
 }
 
@@ -83,6 +95,24 @@ pub fn px_org_picture(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     if b.words_of("document.querySelector('.repo-row img')?.dataset.file ?? ''")? != "GitHub · github" { fail Fault.Missing("The worker did not obtain a GitHub organization picture.") }
     b.wait_for("the organization avatar", "document.querySelector('.repo-row img')?.naturalWidth === 192")?
     b.proves("ichor.picture.organization")
+}
+
+pub fn px_first_picture(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Find a new workspace's logo before the first message and refresh its open chat")?
+    let _ = px_sh(w, "git init -q -b main code/fleet/lighthouse")?
+    picture_fixture(w, "lighthouse/lighthouse-logo", "white")?
+    let _ = b.new_workspace(w, "Lighthouse", "${w.folder}/code/fleet/lighthouse")?
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    defer { b.patience_ms = usual }
+    let menu = "document.querySelector('#side [aria-current=page] img.workspace-picture')"
+    let header = "document.querySelector('#head img.workspace-picture')"
+    let same = "$menu?.naturalWidth===192 && $header?.naturalWidth===192 && $menu.src===$header.src"
+    b.wait_for("the logo in the workspace and its chat", same)?
+    let before = b.words_of("$menu.src")?
+    picture_fixture(w, "lighthouse/lighthouse-logo", "crimson")?
+    b.wait_for("the same new image in both places", "$same && $menu.src!==${quoted(before)}")?
+    b.look("workspace-first-picture")?
 }
 
 /// Optional read-only copies of real brand assets supplied for a local run.

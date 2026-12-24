@@ -81,7 +81,7 @@ priv fn picture_paths(setup: Setup, t: ProjectTree, named: str, project: str) ->
         let base = file.split(".")[0].clone()
         let brand = name.len() >= 3 && base.contains(name)
         let logo = (base.starts_with("logo") || base.contains("-logo") || base.contains("_logo") || (brand && base.contains("logo"))) && !base.contains("logos")
-        let app = base == "icon" || base.starts_with("icon-") || base.starts_with("appicon") || base.starts_with("app-icon") || base.starts_with("apple-touch-icon") || base.starts_with("android-chrome")
+        let app = base == "icon" || (base.starts_with("icon-") && base.len() > 5 && base.byte(5) >= '0' && base.byte(5) <= '9') || base.starts_with("appicon") || base.starts_with("app-icon") || base.starts_with("apple-touch-icon") || base.starts_with("android-chrome")
         let score = refs.lookup(path) ?? 0
         if logo { score = std.num.max(score, 500) }
         else if app { score = std.num.max(score, 310) }
@@ -92,7 +92,7 @@ priv fn picture_paths(setup: Setup, t: ProjectTree, named: str, project: str) ->
         if low.contains("brand/") { score += 90 }
         if low.ends_with(".svg") { score += 70 }
         if pieces.len() == 1 { score += 40 }
-        if low.contains("/icons/") && !app && !brand && !refs.contains(path) { continue }
+        if (low.starts_with("icons/") || low.contains("/icons/")) && !app && !brand && !refs.contains(path) { continue }
         out.push((path.clone(), score - std.num.min(100, pieces.len()*6)))
     }
     out.sort_by({ a, b => if a.1 == b.1 { a.0.cmp(b.0) } else { b.1.cmp(a.1) } })
@@ -112,12 +112,6 @@ priv fn picture_candidates(setup: Setup, t: ProjectTree, named: str, project: st
         if (small < 12 && icon.mime != "image/svg+xml") || large > small * 6 { continue }
         icon.repo = repo.clone()
         icon.score = priority + (100 * small / large) + std.num.min(small,512)/8
-        let low = std.text.lower(path)
-        icon.on_dark = low.contains("white") || low.contains("on-dark")
-        if icon.mime == "image/svg+xml" {
-            let svg = std.text.ascii_lower_str(std.bytes.to_str(bytes) ?? "")
-            if svg.contains("#fff") || svg.contains("#ffd") || svg.contains("\"white\"") { icon.on_dark = true }
-        }
         out.push(icon)
     }
     out.sort_by({ a, b => if a.score == b.score { a.path.cmp(b.path) } else { b.score.cmp(a.score) } })
@@ -136,7 +130,8 @@ pub fn scan_pictures(setup: Setup, root: ProjectTree, project: str, named: str, 
         let explicit = named.clone()
         let title = project.clone()
         if !r.path.is_empty() {
-            let path = if r.added { project_path(setup, r.path) catch { _ => continue } } else { inside(root.folder, r.path) catch { _ => continue } }
+            let resolved = if r.added { try project_path(setup, r.path) } else { try inside(root.folder, r.path) }
+            let .Ok(path) = resolved else { continue }
             tree = ProjectTree { folder: path.clone() }
             title = path[(path.rfind("/") ?? 0)+1..path.len()].clone()
             explicit = project_json(path).icon
@@ -163,19 +158,25 @@ pub fn scan_pictures(setup: Setup, root: ProjectTree, project: str, named: str, 
 pub fn organization_picture(owner: str) -> wire.ProjectIcon needs { http.Client } {
     if owner.is_empty() || owner.len() > 39 { return wire.ProjectIcon {} }
     for c in owner.chars() { if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') { return wire.ProjectIcon {} } }
-    let result = try {
-        let req = http.ClientRequest.get("https://api.github.com/orgs/$owner").with_header("User-Agent", "Ichor")?.with_timeout(http.ClientTimeout { total_ms: 5000 }).with_max_response_bytes(64_000)
-        let res = http.Client.execute(req)?.filter_status_ok()?
-        let id = std.json.Cursor.new(res.bytes()).field("id")?.as_u64()?
-        let avatar = http.ClientRequest.get("https://avatars.githubusercontent.com/u/$id?s=192").with_header("User-Agent", "Ichor")?.with_timeout(http.ClientTimeout { total_ms: 5000 }).with_max_response_bytes(wire.ICON_BYTES)
-        let image = http.Client.execute(avatar)?.filter_status_ok()?
-        std.enc.base64_str(image.bytes(), .Standard)
-    } catch { _ => return wire.ProjectIcon {} }
-    let bytes = std.enc.base64_decode_vec(result, .Standard) ?? []
+    let .Some(bytes) = avatar_bytes(owner) else { return wire.ProjectIcon {} }
     for mime in ["image/png", "image/jpeg", "image/webp"] {
-        if wire.picture_size(mime, bytes).is_some() { return wire.ProjectIcon { mime: mime.clone(), path: "GitHub · $owner", data: result.clone(), hash: digest(result)[0..16].clone(), score: 1 } }
+        if wire.picture_size(mime, bytes).is_some() {
+            let data = std.enc.base64_str(bytes, .Standard)
+            return wire.ProjectIcon { mime: mime.clone(), path: "GitHub · $owner", hash: digest(data)[0..16].clone(), data, score: 1 }
+        }
     }
     wire.ProjectIcon {}
+}
+
+priv fn avatar_bytes(owner: str) -> Option<Vec<u8>> needs { http.Client } {
+    let req = (try http.ClientRequest.get("https://api.github.com/orgs/$owner").with_header("User-Agent", "Ichor")).ok()?.with_timeout(http.ClientTimeout { total_ms: 5000 }).with_max_response_bytes(64_000)
+    let res = (try http.Client.execute(req)).ok()?
+    if res.status != 200 { return .None }
+    let id = (std.json.Cursor.new(res.bytes()).opt_u64("id") ?? .None)?
+    let avatar = (try http.ClientRequest.get("https://avatars.githubusercontent.com/u/$id?s=192").with_header("User-Agent", "Ichor")).ok()?.with_timeout(http.ClientTimeout { total_ms: 5000 }).with_max_response_bytes(wire.ICON_BYTES)
+    let image = (try http.Client.execute(avatar)).ok()?
+    if image.status != 200 { return .None }
+    .Some(image.body)
 }
 
 pub fn picture_org(url: str) -> str {

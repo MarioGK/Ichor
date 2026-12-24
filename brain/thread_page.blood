@@ -241,6 +241,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     let h = http.HtmlBuf.new()
     kit.open(mut h, "header", [
         ("id", "head"), ("data-menu", if w.quest_read_only(t) { "" } else { "/menu/t/${t.id}" }), ("data-part", was_part(t)), ("data-mark", stamp_of(t)),
+        ("data-project", t.project.clone()),
         // Usage follows the running model even when the owner has chosen a different one for the next answer.
         ("data-model", if w.selected_profile(t) is .Some(a) { "${t.provider.name()}@${a.id}/${t.model}" } else { model_key(t.provider, t.model) }),
     ])

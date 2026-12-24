@@ -80,7 +80,10 @@ pub fn World.touch_pictures(mut w: World, workspace: str) {
     w.touch("bots")
     let ids: Vec<str> = []
     for b in w.bots.rows.values() { if b.workspace == workspace { ids.push(b.id.clone()) } }
-    for id in ids { w.touch("bot-face:$id") }
+    for id in ids {
+        w.touch("bot-face:$id")
+        if w.bots.find(id) is .Some(b) && !b.main.is_empty() { w.touch("head:${b.main}") }
+    }
 }
 
 /// Include uncommitted file changes, even with auto-fetch off. Limit background work
@@ -114,15 +117,15 @@ pub fn World.picture_settings(w: World, mut h: http.HtmlBuf, workspace: str) {
         for i in s.facts.pictures {
             if i.data.is_empty() || !seen.insert(i.hash.clone()) { continue }
             let src = "/picture/$key/${i.hash}"
-            let label = if i.repo.is_empty() { p.name.clone() } else { last_name("/${i.repo}") }
+            let label = if i.repo.is_empty() { "${p.name} · ${i.path}" } else { "${last_name("/${i.repo}")} · ${i.path}" }
             kit.open(mut h, "button", [("class", "btn ghost picture-choice"), ("type", "button"), ("data-c", "picture.use"), ("aria-pressed", if src == current { "true" } else { "false" }), ("data-on:click", "@post('$base/${picture_key(p.id, i)}')")])
             kit.open(mut h, "img", [("class", "picon large"), ("src", src), ("alt", ""), ("loading", "lazy")])
-            kit.elem(mut h, "span", [("translate", "no")], "$label · ${i.path}")
+            kit.elem(mut h, "span", [("translate", "no")], label)
             kit.close(mut h, "button")
         }
     }
     kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "0"), ("data-on:ichor-upload", "@post('$base/upload', {contentType: 'form'})")])
-    h.raw("<input hidden type=\"file\" accept=\".gif,.ico,.jpg,.jpeg,.png,.svg,.webp\">")
+    h.raw("<input hidden type=\"file\" accept=\".avif,.gif,.ico,.jpg,.jpeg,.png,.svg,.webp\">")
     hidden(mut h, "picture", "")
     hidden(mut h, "name", "")
     kit.button(mut h, "picture.upload", "Upload an image", "image", .Plain, .Here("ichor.pickIcon(el.form)"))
@@ -157,10 +160,11 @@ pub fn World.save_picture(mut w: World, q: Req, workspace: str) -> Reply needs {
 pub fn uploaded_icon(q: Req) -> Option<wire.ProjectIcon> {
     let data = q.field("picture")
     if data.len() > 350_000 { return .None }
-    let bytes = std.enc.base64_decode_vec(data, .Standard) catch { _ => return .None }
+    let bytes = (try std.enc.base64_decode_vec(data, .Standard)).ok()?
     for mime in ["image/svg+xml", "image/png", "image/x-icon", "image/jpeg", "image/gif", "image/webp", "image/avif"] {
         if wire.picture_size(mime, bytes).is_some() {
-            return .Some(wire.ProjectIcon { path: short(q.field("name"), 200), mime: mime.clone(), hash: sha256(data)[0..16].clone(), data })
+            let path = short(q.field("name"), 200)
+            return .Some(wire.ProjectIcon { on_dark: wire.picture_on_dark(path, mime, bytes), path, mime: mime.clone(), hash: sha256(data)[0..16].clone(), data })
         }
     }
     .None

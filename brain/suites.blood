@@ -205,13 +205,15 @@ priv fn World.is_own_suite(w: World, id: str) -> bool { match w.threads.find(id)
 /// One changed repository: its state in the first line, and what can be done with it below.
 priv fn World.suite_row(w: World, mut h: http.HtmlBuf, id: str, r: wire.SuiteRepo, i: u64) {
     kit.open(mut h, "details", [("id", "suite-row-$id-${sha256(r.path)[0..16]}"), ("class", "suite-row"), ("data-repo", r.path.clone()), ("data-preserve-attr", "open")])
-    kit.open(mut h, "summary", [("data-c", "suite.open")])
+    kit.open(mut h, "summary", [("data-c", "suite.open"), ("aria-label", "Changes in ${repo_title(r)}"), ("aria-describedby", "suite-state-$id-$i")])
     kit.icon(mut h, "fork/teal")
     kit.elem(mut h, "b", [("class", "grow")], repo_title(r))
+    kit.open(mut h, "span", [("id", "suite-state-$id-$i"), ("class", "suite-state")])
     kit.elem(mut h, "small", [], r.branch)
     if r.ahead > 0 { kit.elem(mut h, "small", [("title", "Commits that ${r.base} does not have")], "↑${r.ahead}") }
     if r.behind > 0 { kit.elem(mut h, "small", [("title", "Commits of ${r.base} that are missing here")], "↓${r.behind}") }
     if r.files > 0 { kit.elem(mut h, "small", [("title", "Files that are not committed")], "${r.files} ${if r.files == 1 { "file" } else { "files" }} +${r.added} −${r.removed}") }
+    kit.close(mut h, "span")
     kit.close(mut h, "summary")
     kit.div(mut h, "stack")
     if r.module { kit.say(mut h, "muted small", "A submodule. The repository around it shows the commit that it points to.") }

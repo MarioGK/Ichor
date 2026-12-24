@@ -113,7 +113,7 @@ priv fn icon_at(setup: Setup, t: ProjectTree, path: str) -> Option<wire.ProjectI
     }
     if wire.picture_size(mime, bytes).is_none() { return .None }
     let data = std.enc.base64_str(bytes, .Standard)
-    .Some(wire.ProjectIcon { path: path.clone(), mime, hash: digest(data)[0..16].clone(), data })
+    .Some(wire.ProjectIcon { path: path.clone(), on_dark: wire.picture_on_dark(path, mime, bytes), mime, hash: digest(data)[0..16].clone(), data })
 }
 
 /// The largest PNG that is small enough, from an icon of macOS: `icns`, the length, and then parts with a name and length.
@@ -247,7 +247,10 @@ pub fn project_work(setup: Setup, place: wire.Place, work: wire.ProjectWork) -> 
         .PublishNow { thread, token, target } => publish_now(setup, place, thread, token, target)?
         .Repositories(plan) => prepare_repositories(setup, plan)?
         .Browse { path, create } => std.json.encode(browse(setup, path, create)?)
-        .Facts { at, icon, have, known, org } => std.json.encode(project_facts(setup, at, icon, have, known, org))
+        .Facts { at, icon, have, known, org, prepare } => {
+            let source = if prepare { workspace_source(setup, at)? } else { at.clone() }
+            std.json.encode(project_facts(setup, source, icon, have, known, org))
+        }
         .Images { at, search } => {
             let t = project_tree(setup, at) ?? fail Refused { text: "The project is not on this server yet." }
             let out: Vec<str> = []
@@ -289,6 +292,21 @@ pub fn project_work(setup: Setup, place: wire.Place, work: wire.ProjectWork) -> 
             "Initialized Git on main."
         }
     }
+}
+
+/// Use local working files, including uncommitted artwork. A hosted repository uses the same
+/// locked bare clone as later worktrees; this step never creates a worktree or runs setup.
+priv fn workspace_source(setup: Setup, at: wire.ProjectAt) -> wire.ProjectAt needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    check_url(at.url)?
+    if at.url.starts_with("/") || at.url.starts_with("file:///") {
+        let path = project_path(setup, if at.url.starts_with("/") { at.url.clone() } else { at.url[7..].clone() })?
+        if has("$path/.git") { return wire.ProjectAt { folder: path, base: at.base.clone() } }
+        if !has("$path/HEAD") || !is_folder("$path/objects") { return at.clone() }
+    }
+    let held = hold(setup, url_key(at.url))?
+    defer std.sys.Fs.close_quiet(move held)
+    provide { NoSteps } { let _ = ready_clone(setup, TreeWish { url: at.url.clone(), base: at.base.clone(), thread: "", branch: "" }, false)? }
+    at.clone()
 }
 
 priv fn project_facts(setup: Setup, at: wire.ProjectAt, chosen: str, have: str, known: Vec<str>, org: str) -> wire.ProjectFacts needs { std.sys.Process, std.sys.Fs, http.Client } {

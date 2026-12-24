@@ -349,7 +349,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     }
     if topic.starts_with("models:") { return w.models_parts(topic) }
     if topic.starts_with("project:") { return [topic.clone(), "icon-now:${split_part(topic).1}", "project-location:${split_part(topic).1}"] }
-    if topic.starts_with("clone:") || topic.starts_with("new-suite:") || topic.starts_with("browse:") { return [topic.clone()] }
+    if topic.starts_with("clone:") || topic.starts_with("new-suite:") || topic.starts_with("project-heading-icon:") || topic.starts_with("browse:") { return [topic.clone()] }
     if topic.starts_with("texts:") || topic.starts_with("voice:") || topic.starts_with("limits:") { return [topic.clone()] }
     if topic.starts_with("shell:") { return ["shells:${topic[6..topic.len()]}", "ports:${topic[6..topic.len()]}"] }
     if topic.starts_with("welcome:") { return [topic.clone(), "welcome-footer:${topic[8..topic.len()]}"] }

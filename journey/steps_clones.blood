@@ -120,7 +120,10 @@ pub fn px_protocol(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     // real client an empty configuration and no keys for this sign-in rejection.
     w.stop_workers()?
     let kept = w.worker_env.clone()
-    w.worker_env.push("GIT_SSH_COMMAND=ssh -F /dev/null -o IdentityAgent=none -o IdentityFile=none -o ConnectTimeout=10 -o BatchMode=yes -o UserKnownHostsFile=${w.folder}/workers/known_hosts -o StrictHostKeyChecking=accept-new")
+    // Ignore machine-wide Git URL rewrites as well as inherited SSH identities.
+    w.worker_env.push("GIT_CONFIG_NOSYSTEM=1")
+    w.worker_env.push("GIT_CONFIG_GLOBAL=/dev/null")
+    w.worker_env.push("GIT_SSH_COMMAND=ssh -F /dev/null -o IdentityAgent=none -o IdentityFile=none -o PubkeyAuthentication=no -o ConnectTimeout=10 -o BatchMode=yes -o UserKnownHostsFile=${w.folder}/workers/known_hosts -o StrictHostKeyChecking=accept-new")
     w.start_workers()?
     let result = try px_protocol_isolated(mut b, w)
     if result.is_err() { let _ = try b.look("clone-protocol-result") }
@@ -157,7 +160,7 @@ priv fn px_protocol_isolated(mut b: Browser, w: World) needs { Drive } fails { F
     b.click_for("clone.remove", .Page("/p"))?
     px_clone(mut b, w, "git@github.com:octocat/Hello-World.git", "$code/by-itself")?
     b.see("Cloned into", ".clone-done")?
-    let _ = px_sh(w, "test \"$$(git -C code/by-itself remote get-url origin)\" = https://github.com/octocat/Hello-World.git")?
+    let _ = px_sh(w, "test \"$$(git -C code/by-itself config --get remote.origin.url)\" = https://github.com/octocat/Hello-World.git")?
     // GitHub asks for a login for an unknown repository. With no sign-in the
     // automatic retry reaches the real SSH server, which refuses the empty key list.
     let absent = "https://github.com/octocat/ichor-journey-${brain.random_hex(12)}.git"

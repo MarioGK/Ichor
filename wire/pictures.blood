@@ -10,9 +10,9 @@ pub fn picture_size(mime: str, bytes: Vec<u8>) -> Option<(u64, u64)> {
     if bytes.len() < 12 || bytes.len() > ICON_BYTES { return .None }
     let (x, y): (u64, u64) = (0, 0)
     if mime == "image/svg+xml" {
-        let text = std.text.ascii_lower_str(std.bytes.to_str(bytes) catch { _ => return .None })
-        let start = text.find("<svg") catch { _ => return .None }
-        let end = text.find_from(">", start) catch { _ => return .None }
+        let text = std.text.ascii_lower_str((try std.bytes.to_str(bytes)).ok()?)
+        let start = (try text.find("<svg")).ok()?
+        let end = (try text.find_from(">", start)).ok()?
         if !text.contains("</svg>") && !text[0..end].ends_with("/") { return .None }
         for bad in ["<!doctype", "<!entity", "<script", "<foreignobject", "javascript:", "onload=", "onerror=", "<?xml-stylesheet", "@import", "<iframe", "<animate", "<set "] { if text.contains(bad) { return .None } }
         let tag = text[start..end].clone().replace("'", "\"").replace(",", " ")
@@ -63,8 +63,17 @@ pub fn picture_size(mime: str, bytes: Vec<u8>) -> Option<(u64, u64)> {
     .Some((x, y))
 }
 
+/// Keep pale marks legible on a light page. The frame also travels with the installed icon.
+pub fn picture_on_dark(path: str, mime: str, bytes: Vec<u8>) -> bool {
+    let low = std.text.lower(path)
+    if low.contains("white") || low.contains("on-dark") { return true }
+    if mime != "image/svg+xml" { return false }
+    let svg = std.text.ascii_lower_str(std.bytes.to_str(bytes) ?? "")
+    svg.contains("#fff") || svg.contains("#ffd") || svg.contains("\"white\"") || svg.contains("'white'") || svg.contains(":white")
+}
+
 pub fn picture_frame(icon: ProjectIcon) -> Option<str> {
-    let bytes = std.enc.base64_decode_vec(icon.data, .Standard) catch { _ => return .None }
+    let bytes = (try std.enc.base64_decode_vec(icon.data, .Standard)).ok()?
     let _ = picture_size(icon.mime, bytes)?
     let data = std.enc.base64_str(bytes, .Standard)
     let background = if icon.on_dark { "#20232a" } else { "#f5f6f8" }

@@ -49,7 +49,22 @@ pub fn World.ask_facts(mut w: World, p: Project) needs { Change } {
         for i in s.facts.pictures { if !i.data.is_empty() { known.push(i.hash.clone()) } }
         if w.seen.get_view("picture-org:${p.id}") is .Some(a) && a.at + 86_400_000 > now() { org = s.facts.org.clone() }
     }
-    w.look(host, .Packs, .Agent(.Projects(.Facts { at: project_at(p), icon: chosen, have, known, org })), "facts:${p.id}/$host")
+    let prepare = false
+    let login: Vec<wire.Pair> = []
+    if p.folder.is_empty() && !p.url.is_empty() && w.pref(.Project(p.id.clone()), "workspace.source") == p.url {
+        if p.url.starts_with("/") || p.url.starts_with("file:///") { prepare = true }
+        else if w.repo_at(p.workspace, p.url) is .Some((site, _)) && w.forge_kind_at(p.workspace, site).is_some() && !w.forge_off(p.workspace, site) {
+            // Only the first lookup needs a clone. Back off when a host or account is unavailable.
+            let key = "picture-prepare:${p.id}/$host"
+            let there = match w.project_facts.find(p.id) { .Some(s) => s.host == host && s.facts.there, .None => false }
+            if !there && (w.seen.get_cloned(key) ?? Answer {}).at + 600_000 < now() {
+                w.seen.insert(key, Answer { at: now() })
+                login = w.git_login(p.workspace, p.url)
+                prepare = true
+            }
+        }
+    }
+    w.look(host, .Packs, .Agent(.Projects(.Facts { at: project_at(p), icon: chosen, have, known, org, prepare })), "facts:${p.id}/$host", login)
 }
 
 /// The answer of `World.ask_facts`.
