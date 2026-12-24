@@ -127,7 +127,10 @@ pub fn World.undo_edition(mut w: World, e: Edition) -> Result<(), str> needs { C
     }
     let _ = w.editions.edit(e.id, { mut x => x.undone = true })
     for leader in e.credited {
-        let _ = w.agents.edit(leader, { mut a => a.skills.retain({ name => name != e.name }) })
+        if w.agents.rows.get_cloned(leader) is .Some(a) {
+            let kept = a.skills.filter { name => name != e.name }
+            let _ = w.agents.edit(leader, { mut x => x.skills = kept.clone() })
+        }
         w.touch("bot-agents:${e.bot}")
         if w.agents.rows.get_cloned(leader) is .Some(a) { for quest in a.history { w.touch_mission(quest) } }
     }
