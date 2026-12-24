@@ -102,7 +102,7 @@ priv fn places_views(mut b: Browser, w: World, south: str) needs { Drive } fails
     b.click_for("palette.keep-view", .Text("View saved."))?
     b.open("${w.origin}/asks")?
     views(mut b)?
-    b.pick("palette.view", "South pier", .Page(south))?
+    b.pick("palette.view", "South pier", .Page(south.clone()))?
 }
 
 priv fn views(mut b: Browser) needs { Drive } fails { Fault } {
