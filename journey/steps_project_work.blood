@@ -149,7 +149,28 @@ priv fn px_forge_day(mut b: Browser, w: World, s: ForgeServer) needs { Drive } f
 
 pub fn px_live_model(w: World) -> str fails { Fault } {
     if (try w.model(.Codex)) is .Ok(id) { return "codex/$id" }
+    if (try w.model(.Antigravity)) is .Ok(id) { return "antigravity/$id" }
     "claude/${w.model(.Claude)?}"
+}
+
+/// Public, read-only checks in a disposable repository. No sign-in or push is needed.
+pub fn px_checks(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Read compiler and test annotations, then wait for a completed deployment")?
+    let repo = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_REPO") ?? fail Fault.Missing("Project checks need a public disposable NOE_TEST_GITHUB_REPO.")
+    let failed = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_FAILED_SHA") ?? ""
+    let deployed = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_DEPLOYED_SHA") ?? ""
+    if repo.split("/").len() != 2 || repo.contains("..") || failed == deployed || failed.len() != 40 || deployed.len() != 40 { fail Fault.Missing("Project checks need distinct failed and deployed test commits.") }
+    for c in "$failed$deployed".chars() { if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { fail Fault.Wrong("Invalid test commit ID.") } }
+    let model = px_live_model(w)?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Check results")?
+    b.fill("project.url", "https://github.com/$repo.git")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    px_say(mut b, model, "Write 'local' into check-local.txt. Call Noe's repo_status tool for revision $failed with wait false. Do not run Git. Reply only CHECKREAD.", "CHECKREAD")?
+    b.wait_for("local edits, a compiler error and a failed test in the result", "[...document.querySelectorAll('#turns details')].some(e=>{const t=e.textContent;return t.includes('Commit $failed') && t.includes('check-local.txt') && t.includes(': failure') && /:\\d+ [^\\n]*(compiler|error [A-Z]+\\d+)/i.test(t) && /:\\d+ [^\\n]*test[^\\n]*fail/i.test(t)})")?
+    px_say(mut b, model, "Call Noe's repo_status tool for revision $deployed with wait true. Do not run Git. Reply only DEPLOYREAD.", "DEPLOYREAD")?
+    b.wait_for("successful checks and deployment of the right commit", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('Commit $deployed') && e.textContent.includes(': success') && e.textContent.includes('Deployment: success') && !e.textContent.includes(': running'))")?
+    b.proves("old.projects.ci-status")
 }
 
 pub fn px_publish(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {

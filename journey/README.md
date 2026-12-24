@@ -43,6 +43,10 @@ binary and checks its checksum. Two other steps need explicitly designated test 
 
 When a resource is absent, the journey reports the corresponding step as missing.
 
+The `projectx` check for `repo_status` reads a disposable public `NOE_TEST_GITHUB_REPO` without credentials.
+`NOE_TEST_GITHUB_FAILED_SHA` names a commit with compiler and failed-test annotations. `NOE_TEST_GITHUB_DEPLOYED_SHA`
+names a different commit with a successful check and `deploy/` status. Use full commit IDs reachable from branches.
+
 ### Pull requests
 
 `journey/run.sh pulls pullread pullcode pullguide pullhub pullroute` runs the list, conversation, reviews, guides, GitHub and linked Noe
