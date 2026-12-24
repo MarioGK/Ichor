@@ -70,9 +70,6 @@ pub fn tools_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.feature("Appearance of the signed-in person")
     let look = try tool_appearance_steps(mut b, w, model)
     b.end_feature(move look)
-    b.feature("Device tools")
-    let devices = try tool_device_steps(mut b, w, model)
-    b.end_feature(move devices)
     b.feature("Continuous integration")
     let ci = try tool_ci_steps(mut b, w, model)
     b.end_feature(move ci)
@@ -94,37 +91,6 @@ priv fn tool_issue_links(mut b: Browser, w: World, model: str) needs { Drive } f
     b.see("No issues linked yet.", ".linked-items-pane")?
     b.gone("FRUIT-47", ".linked-items-pane")?
     b.proves("t3.tools.issue-links")
-}
-
-/// Do not choose the first phone on a worker: it could belong to someone. Only a dedicated,
-/// stopped emulator can be booted, tapped and shut down here.
-priv fn tool_device_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {
-    b.step("A worker boots the test emulator, shows it, taps, captures the screen and powers it off")?
-    b.open("${w.origin}/settings")?
-    if !b.controls()?.contains("settings.simulators") { fail Fault.Missing("The device worker and simulator settings are unavailable on this server.") }
-    let avd = std.sys.Env.var_non_empty("NOE_TEST_ANDROID_AVD") ?? fail Fault.Missing("Device tools need a dedicated stopped Android emulator named by NOE_TEST_ANDROID_AVD.")
-    if !avd.starts_with("noe_") || avd.len() > 64 { fail Fault.Wrong("Use a dedicated noe_ test emulator.") }
-    for c in avd.chars() { if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) { fail Fault.Wrong("Invalid test emulator name.") } }
-    b.click_for("settings.simulators", .Page("/settings/simulators"))?
-    b.click_for("simulators.toggle-use", .Text("Device hub is enabled"))?
-    b.click_for("simulators.agent-host", .Text("Allowed"))?
-    let _ = queue_start(mut b, w, model, "Call only device_list with hostId local. Do not open anything. Reply only LIST47.")?
-    queue_says(mut b, "LIST47")?
-    let name = avd.replace("_", " ")
-    let stopped = "id=$avd host=local platform=android name=\"$name\" version=\"Android Emulator\" stopped"
-    tool_heard(mut b, stopped)?
-    queue_send(mut b, "Use device_open with deviceId $avd and hostId local. Only on this exact emulator, run the returned agent-device command with tap 30 40. Call device_screenshot on that same device. Leave it open. Reply only CAPTURED47.")?
-    b.wait_for("the agent opened the floating phone", "document.querySelector('#device-float:not([hidden])') !== null")?
-    queue_says(mut b, "CAPTURED47")?
-    tool_heard(mut b, "Drive it with: agent-device --device")?
-    b.wait_for("the device helper confirmed the tap", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.includes('agent-device') && e.textContent.includes('Tapped 30, 40.'))")?
-    tool_heard(mut b, "Screenshot of $name")?
-    b.wait_for("a PNG screenshot is visible", "document.querySelector('#turns .it .attachment')?.naturalWidth > 0")?
-    queue_send(mut b, "Call device_close with hostId local, deviceId $avd and shutdown true. Then call device_list for local again. Reply only CLOSED47.")?
-    queue_says(mut b, "CLOSED47")?
-    tool_heard(mut b, "Closed and powered off the device.")?
-    b.wait_for("the emulator stopped and the thread has no open device", "[...document.querySelectorAll('#turns .turn:last-child details pre:last-child')].some(e=>e.textContent.includes(${std.json.encode(stopped)}) && !e.textContent.includes('Open in this thread:'))")?
-    b.proves("t3.tools.devices")
 }
 
 priv fn tool_report_steps(mut b: Browser, w: World, model: str) needs { Drive } fails { Fault } {

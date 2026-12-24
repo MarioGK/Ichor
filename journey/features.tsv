@@ -691,20 +691,20 @@ t3.desktop.quit-guard	native	Protection against quitting by accident	mod+q must 
 t3.desktop.spellcheck	proven	Spell checking and context menu	Suggestions, copy link, copy image, copy email address, languages of the system.
 t3.desktop.system-wake	proven	React to sleep and wake	After waking, connections are checked at once; low power mode reduces work.
 t3.desktop.zoom	proven	Zoom of the window	Zoom in, out and actual size by menu and mod+=, mod+-, mod+0.
-t3.device-settings.agent-access	open	Allow agents to drive devices	Agents can use devices, default off, per machine or project.
-t3.device-settings.sources	open	Device sources on other machines	Machine over SSH, Expo cloud simulators or a Simlock pool, each with a connection test.
-t3.device-settings.use	open	Use phones and simulators	Use devices, default off: starts the device hub, checks Xcode and Android tools, shows versions, stops the helpers when switched off.
-t3.devices.3d	open	Phone in 3D	Models of iPhone and iPad that can be turned, folded and stood up; flat view on a button.
-t3.devices.agent	open	Agents drive devices	device_list, device_open, device_screenshot, device_close and the program agent-device; off by default, by machine or project.
-t3.devices.expo	open	Expo Simulators in the cloud	Token, project, longest session (1 to 115 minutes, 30), idle time (10) and number at once (2); costs run on the Expo account.
-t3.devices.float	open	Device floats over the chat	Small picture over the chat; opens by itself when an agent uses it.
-t3.devices.input	open	Touch, type and buttons	Click, drag and type on the picture; home, back, recent apps, rotate, power, fold.
-t3.devices.panel	open	Simulator or phone beside the thread	Live picture of an iOS Simulator, Android Emulator or Android phone; start, attach, several at once; closing the tab leaves it on.
-t3.devices.setup	open	First setup	Checks Xcode and the Android SDK, says what is missing, starts the helper and asks whether agents may use devices.
-t3.devices.simlock	open	Simlock pool of devices	Address and token of a gateway, leases (2) and longest lease (60 minutes); real phones that are enrolled; giving back wipes simulators.
-t3.devices.ssh-host	open	Devices of another machine by SSH	Name, user@host, key and port; 'Test connection' checks Node, npm and SDKs; helpers are installed there.
-t3.devices.tools-drawer	open	Tools for the device	Open address or app, end or restart it, light and dark, text size, contrast, less motion, color filter, borders, VoiceOver, place, permissions, network, push message (iOS), element frames, event log.
-t3.devices.versions	open	Versions of the helpers	Shows running, required and installed versions of hub and agent-device; the server updates them.
+t3.device-settings.agent-access	dropped	Allow agents to drive devices	Agents can use devices, default off, per machine or project.
+t3.device-settings.sources	dropped	Device sources on other machines	Machine over SSH, Expo cloud simulators or a Simlock pool, each with a connection test.
+t3.device-settings.use	dropped	Use phones and simulators	Use devices, default off: starts the device hub, checks Xcode and Android tools, shows versions, stops the helpers when switched off.
+t3.devices.3d	dropped	Phone in 3D	Models of iPhone and iPad that can be turned, folded and stood up; flat view on a button.
+t3.devices.agent	dropped	Agents drive devices	device_list, device_open, device_screenshot, device_close and the program agent-device; off by default, by machine or project.
+t3.devices.expo	dropped	Expo Simulators in the cloud	Token, project, longest session (1 to 115 minutes, 30), idle time (10) and number at once (2); costs run on the Expo account.
+t3.devices.float	dropped	Device floats over the chat	Small picture over the chat; opens by itself when an agent uses it.
+t3.devices.input	dropped	Touch, type and buttons	Click, drag and type on the picture; home, back, recent apps, rotate, power, fold.
+t3.devices.panel	dropped	Simulator or phone beside the thread	Live picture of an iOS Simulator, Android Emulator or Android phone; start, attach, several at once; closing the tab leaves it on.
+t3.devices.setup	dropped	First setup	Checks Xcode and the Android SDK, says what is missing, starts the helper and asks whether agents may use devices.
+t3.devices.simlock	dropped	Simlock pool of devices	Address and token of a gateway, leases (2) and longest lease (60 minutes); real phones that are enrolled; giving back wipes simulators.
+t3.devices.ssh-host	dropped	Devices of another machine by SSH	Name, user@host, key and port; 'Test connection' checks Node, npm and SDKs; helpers are installed there.
+t3.devices.tools-drawer	dropped	Tools for the device	Open address or app, end or restart it, light and dark, text size, contrast, less motion, color filter, borders, VoiceOver, place, permissions, network, push message (iOS), element frames, event log.
+t3.devices.versions	dropped	Versions of the helpers	Shows running, required and installed versions of hub and agent-device; the server updates them.
 t3.diagnostics.app-io	proven	Reads and writes by operation	Logical bytes, count and time for each component and operation of the server.
 t3.diagnostics.host-state	proven	Power state of the machine	Power source, low power mode, idle, locked, suspended, heat and CPU speed limit.
 t3.diagnostics.mobile-crash-log	proven	Startup crashes of the app	Crashes at launch of the last 7 days can be read and copied for a report.
@@ -1804,7 +1804,7 @@ t3.tools.create-threads	proven	Tool: start several threads at once	create_thread
 t3.tools.delegate	proven	Tool: delegate a task to a child	delegate_task with only the task text: other account, model and options, title, role (implementation, research, review, design, test, general), async or wait up to 45 seconds. The result wakes the parent once.
 t3.tools.delegate-remote	proven	Tool: child on another machine	target.environmentId runs the child on a linked machine in the project with the same repository.
 t3.tools.delegate-worktree	proven	Tool: child with its own checkout	isolation worktree gives the child a new prepared checkout from the commit of the parent; shared works in the same folder.
-t3.tools.devices	open	Tool: phone simulators	device_list, device_open (boots it and shows it to the person), device_screenshot and device_close for iOS simulators and Android emulators on device hosts; taps go through the agent-device program.
+t3.tools.devices	dropped	Tool: phone simulators	device_list, device_open (boots it and shows it to the person), device_screenshot and device_close for iOS simulators and Android emulators on device hosts; taps go through the agent-device program.
 t3.tools.environment-links	proven	Tool: linked machines	t3_environment_links lists the other machines and whether they answer, t3_environment_link asks the person to link one in a card, t3_environment_unlink forgets one.
 t3.tools.environment-read	proven	Tool: machine and its load	t3_environment_read gives name, version, system, preferences and pressure of memory, CPU, disk and IO; t3_environment_preferences_update changes some.
 t3.tools.feedback	open	Tool: report a problem of T3	t3_feedback with kind, subject, expected, actual, workaround and the number of turns to offer.

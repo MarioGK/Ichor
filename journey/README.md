@@ -38,8 +38,6 @@ binary and checks its checksum. Two other steps need explicitly designated test 
 - `NOE_TEST_GITHUB_REPO` (`owner/name`), `NOE_TEST_GITHUB_TOKEN`, `NOE_TEST_GITHUB_CI_PULL` (number) and
   `NOE_TEST_GITHUB_CI_CHECK` (exact job name) select a failed GitHub Actions job. The step reads the end of its log
   and **reruns the job**. Use a disposable repository and a token scoped to that repository alone.
-- `NOE_TEST_ANDROID_AVD` selects a dedicated, stopped Android emulator whose name starts with `noe_` and contains
-  only lowercase letters, digits and underscores. The step boots it, taps the screen, takes a screenshot and powers it off.
 
 When a resource is absent, the journey reports the corresponding step as missing.
 
@@ -104,7 +102,8 @@ them it really used, and prints the score. The whole list with yes and NO is in 
 - After a step saw the effect of a feature, it says `b.proves("t3.threads.snooze.until")`. That counts only when the whole
   step passes. Say it only when everything in the fourth column of the list happened, not when a page opened.
 - `open` is not built yet. `proven` has a step: a full run in which it is not proven any more fails. `native` is impossible
-  in a browser, and `dead` never worked in the old Noe either. These two are not counted.
+  in a browser, and `dead` never worked in the old Noe either. `dropped` is what the
+  owner does not want. These three are not counted.
 - `NOE_BENCHMARK=full journey/run.sh` passes only when every counted feature is proven.
 
 ## Texts without a translation

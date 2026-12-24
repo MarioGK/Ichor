@@ -208,10 +208,8 @@ Add *	* 추가
 Add * as a project first, so that a server can read it.	서버가 읽을 수 있도록 * 프로젝트를 먼저 추가하세요.
 Add * in Noe	Noe에 * 추가
 Add * in Settings, Secrets, and name it below.	설정, 시크릿에서 *을(를) 추가하고 아래에 이름을 입력하세요.
-Add Expo Simulators	Expo 시뮬레이터 추가
 Add MCP server	MCP 서버 추가
 Add SSH machine	SSH 머신 추가
-Add Simlock pool	Simlock 풀 추가
 Add a condition	조건 추가
 Add a key for OpenCode	OpenCode용 키 추가
 Add a project	프로젝트 추가
@@ -311,7 +309,6 @@ Agent token	에이전트 토큰
 Agents	에이전트
 Agents allowed	허용된 에이전트
 Agents at work	작업 중인 에이전트
-Agents can call device_list, device_open, device_screenshot, device_close and the agent-device CLI. Off by default, per machine or project.	에이전트가 device_list, device_open, device_screenshot, device_close와 agent-device CLI를 호출할 수 있습니다. 기본값은 꺼짐이며 머신 또는 프로젝트별로 설정합니다.
 Agents of this thread	이 스레드의 에이전트
 AggregateError	AggregateError
 Alert text or JSON	알림 텍스트 또는 JSON
@@ -353,7 +350,6 @@ Allow a program to check this installation and manage all database backups for a
 Allow about # min per removal based on the last verification. No restart is needed.	마지막 검증 기준으로 제거 한 번당 약 #분 허용. 재시작은 필요 없습니다.
 Allow addresses	주소 허용
 Allow agents	에이전트 허용
-Allow agents on this worker to open devices, take screenshots and use agent-device. Off by default.	이 워커의 에이전트가 기기를 열고, 스크린샷을 찍고, agent-device를 사용하도록 허용합니다. 기본값은 꺼짐.
 Allow agents to drive devices	에이전트가 기기를 조작하도록 허용
 Allow anyone, including strangers, to start *?	낯선 사람을 포함해 누구나 *을(를) 시작할 수 있게 할까요?
 Allow background fetches on this project	이 프로젝트에서 백그라운드 가져오기 허용
@@ -383,9 +379,6 @@ An attached file is gone. Attach it again.	첨부한 파일이 없습니다. 다
 An empty field removes the key.	빈 필드는 키를 삭제합니다.
 An empty file.	빈 파일입니다.
 Android	Android
-Android Emulators and Phones	Android 에뮬레이터 및 휴대폰
-Android SDK and emulator available.	Android SDK 및 에뮬레이터 사용 가능.
-Android SDK is available.	Android SDK를 사용할 수 있습니다.
 Another Noe	다른 Noe
 Another address	다른 주소
 Another address like OpenAI	OpenAI 같은 다른 주소
@@ -782,7 +775,6 @@ Changed guest links setting	게스트 링크 설정 변경됨
 Changed guest sharing of a thread	스레드의 게스트 공유 변경됨
 Changed local usage collection	로컬 사용량 수집 변경됨
 Changed organization policy	조직 정책 변경됨
-Changed phone and simulator settings	휴대폰 및 시뮬레이터 설정 변경됨
 Changed release track	릴리스 트랙 변경됨
 Changed server or workspace settings	서버 또는 워크스페이스 설정 변경됨
 Changed several threads	여러 스레드 변경됨
@@ -868,8 +860,6 @@ Checkout	체크아웃
 Checkout for new threads	새 스레드용 체크아웃
 Checks	검사
 Checks X-Noe-Sent-At (Unix milliseconds) and how long the request waited in Noe.	X-Noe-Sent-At(Unix 밀리초) 값과 요청이 Noe에서 대기한 시간을 확인합니다.
-Checks Xcode (macOS) and Android SDK tools on each worker, and manages device hub and agent-device versions.	각 워커의 Xcode(macOS)와 Android SDK 도구를 확인하고 device hub 및 agent-device 버전을 관리합니다.
-Checks Xcode (macOS) and Android SDK tools on this worker. Missing one platform does not block the other.	이 워커의 Xcode(macOS)와 Android SDK 도구를 확인합니다. 한 플랫폼이 없어도 다른 플랫폼은 막히지 않습니다.
 Checks fail	검사 실패
 Checks failed	검사 실패함
 Checks pass	검사 통과
@@ -1077,8 +1067,6 @@ Connect a worker server first.	먼저 워커 서버를 연결하세요.
 Connect a worker server to import sessions.	세션을 가져오려면 워커 서버를 연결하세요.
 Connect a worker server to scan sessions.	세션을 검사하려면 워커 서버를 연결하세요.
 Connect again	다시 연결
-Connect an Android phone with USB debugging, install the Android emulator tools, or add a remote Mac or Simlock source in Settings.	USB 디버깅을 켠 안드로이드 폰을 연결하거나, 안드로이드 에뮬레이터 도구를 설치하거나, 설정에서 원격 Mac 또는 Simlock 소스를 추가하세요.
-Connect simulators and phones on another machine over SSH, Expo Simulators in the cloud, or a Simlock pool.	SSH로 다른 컴퓨터의 시뮬레이터와 폰을 연결하거나, 클라우드의 Expo Simulators 또는 Simlock 풀을 연결하세요.
 Connect to interact	상호작용하려면 연결하세요
 Connected	연결됨
 Connected now	지금 연결됨
@@ -1436,10 +1424,8 @@ Empty takes the main one	비워 두면 기본 항목을 사용
 Empty takes the name of the service.	비워 두면 서비스 이름을 사용.
 Empty takes the usual one. Another one is for example http://localhost:#/v#. A server calls it, so localhost is that server.	비워 두면 기본값을 씁니다. 예: http://localhost:#/v#. 서버가 이 주소를 호출하므로 localhost는 그 서버입니다.
 Empty: *	비어 있음: *
-Emulator name	에뮬레이터 이름
 Enable	사용
 Enable device hub	기기 허브 사용
-Enable this worker to open Android Emulators, USB phones and iOS Simulators.	이 워커에서 Android 에뮬레이터, USB 휴대폰, iOS 시뮬레이터를 열 수 있게 합니다.
 Enable workflows	워크플로 사용
 Enable workflows first.	먼저 워크플로를 사용하세요.
 Enabled	사용됨
@@ -1532,11 +1518,6 @@ Expired	만료됨
 Expired after *	* 후 만료됨
 Expires in # *. Manage links in Settings, Shared links.	# * 후 만료됩니다. 설정의 공유 링크에서 링크를 관리하세요.
 Expires in days	며칠 후 만료
-Expo	Expo
-Expo Cloud	Expo Cloud
-Expo Simulators requires a paid Expo account. Sessions bill the Expo account until they stop.	Expo 시뮬레이터에는 유료 Expo 계정이 필요합니다. 세션은 중지될 때까지 Expo 계정에 요금이 청구됩니다.
-Expo access token	Expo 액세스 토큰
-Expo project	Expo 프로젝트
 Export	내보내기
 Export JSON	JSON 내보내기
 Export logs	로그 내보내기
@@ -1714,7 +1695,6 @@ From # to $SHARE_MAX_DAYS (default $SHARE_DEFAULT_DAYS)	#일부터 $SHARE_MAX_DA
 From a linked Noe	연결된 Noe에서
 From a message	메시지에서
 From here on * answers. It reads the conversation above first.	지금부터 * 답변입니다. 먼저 위의 대화를 읽습니다.
-From simlock --gateway token create --role agent	simlock --gateway token create --role agent에서
 From the start	처음부터
 From the start of the thread to this turn	스레드 시작부터 이 턴까지
 Frozen snapshot links	고정된 스냅샷 링크
@@ -1971,9 +1951,6 @@ Input, input from the cache and output	입력, 캐시에서 가져온 입력, �
 Insert new line	새 줄 삽입
 Inside this agent’s projects folder. Leave blank for the default.	이 에이전트의 프로젝트 폴더 안. 기본값을 쓰려면 비워 두세요.
 Install	설치
-Install Android tools	Android 도구 설치
-Install Android tools and emulator image	Android 도구와 에뮬레이터 이미지 설치
-Install Android tools and image	Android 도구와 이미지 설치
 Install Git from https://git-scm.com. Without it no project works here.	https://git-scm.com에서 Git을 설치하세요. 없으면 여기서는 어떤 프로젝트도 작동하지 않습니다.
 Install Noe	Noe 설치
 Install a Linux agent	Linux 에이전트 설치
@@ -1998,7 +1975,6 @@ Installed	설치됨
 Installed noe-workflows.	noe-workflows를 설치했습니다.
 Installed · sign in below	설치됨 · 아래에서 로그인
 Installing	설치 중
-Installing Android tools…	Android 도구 설치 중…
 Installing · waiting for reconnection	설치 중 · 재연결 대기 중
 Installing…	설치 중…
 Instead of green and red, for people who cannot tell those apart.	녹색과 빨간색 대신, 두 색을 구별하기 어려운 사람을 위한 표시 방식.
@@ -2202,7 +2178,6 @@ Learned	학습 완료
 Lease minutes must be between # and #.	임대 시간은 #분 이상 #분 이하여야 합니다.
 Leases at once	동시 임대 수
 Leases at once must be between # and #.	동시 임대 수는 # 이상 # 이하여야 합니다.
-Leases simulators and enrolled physical phones from your Simlock gateway. Returning a simulator wipes it.	Simlock 게이트웨이에서 시뮬레이터와 등록된 실제 휴대폰을 임대합니다. 시뮬레이터를 반납하면 데이터가 모두 삭제됩니다.
 Leave empty for the project's base branch.	비워 두면 프로젝트의 기본 브랜치를 사용합니다.
 Leave folder out for a fresh checkout on another worker.	폴더를 지정하지 않으면 다른 워커에서 새로 체크아웃합니다.
 Leave it empty and Noe makes one.	비워 두면 Noe가 자동으로 만듭니다.
@@ -2929,7 +2904,6 @@ Only for: *	다음에만 적용: *
 Only idle, unshared worktrees with all commits pushed. Local files, including ignored files, prevent removal. Branches stay.	모든 커밋이 푸시되고 유휴 상태이며 공유되지 않은 워크트리만 가능합니다. 무시된 파일을 포함한 로컬 파일이 있으면 제거할 수 없습니다. 브랜치는 남습니다.
 Only in *.	*에서만.
 Only its own conversation	해당 대화에만
-Only local simulators on connected workers are configured.	연결된 워커의 로컬 시뮬레이터만 구성됩니다.
 Only messages of people can be changed.	사람이 보낸 메시지만 수정할 수 있어요.
 Only names that contain this	이것을 포함한 이름만
 Only pages of this address itself can use it.	이 주소의 페이지만 사용할 수 있습니다.
@@ -3153,7 +3127,6 @@ Phone	전화
 Phone appearance, haptics and keyboard	휴대폰 화면, 햅틱, 키보드
 Phone pairing QR code	휴대폰 페어링 QR 코드
 Phone pairing code (valid # minutes, one use)	휴대폰 페어링 코드 (#분 동안 유효, 한 번만 사용 가능)
-Phones & simulators	휴대폰 및 시뮬레이터
 Phones show a PDF only by itself.	휴대폰에서는 PDF만 단독으로 표시
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	휴대폰에는 사용 중인 탭 중 처음 네 개와 하단의 설정이 표시됩니다. 이 기기에 저장됩니다.
 Photos	사진
@@ -3530,7 +3503,6 @@ Review the change before increasing collection.	수집을 늘리기 전에 변�
 Review the changes before applying settings.	설정을 적용하기 전에 변경 사항을 검토하세요.
 Review the delegated result against the original request. Report gaps and missing evidence.	위임된 결과를 원래 요청과 대조해 검토하세요. 누락된 부분과 근거가 없는 부분을 보고하세요.
 Review updates	업데이트 검토
-Review what runs on this worker before using simulators and emulators.	시뮬레이터와 에뮬레이터를 쓰기 전에 이 워커에서 무엇이 실행되는지 검토하세요.
 Review · #	검토 · #
 Reviewed an unconfirmed operation	확인되지 않은 작업을 검토함
 Reviewers	검토자
@@ -3590,9 +3562,7 @@ Sat	토
 Saturday	토요일
 Save	저장
 Save *	* 저장
-Save Expo source	Expo 소스 저장
 Save SSH machine	SSH 머신 저장
-Save Simlock pool	Simlock 풀 저장
 Save an address and restart its exporter to send a measurement every minute. A test sends an empty request. Clearing the address and saving stops export immediately.	주소를 저장하고 익스포터를 다시 시작하면 1분마다 측정값을 보냅니다. 테스트는 빈 요청을 보냅니다. 주소를 비우고 저장하면 내보내기가 바로 멈춥니다.
 Save and check	저장 후 확인
 Save and use	저장하고 사용
@@ -3801,7 +3771,6 @@ Set up all	모두 설정
 Set up an agent above to enable Start, or continue without an agent.	시작을 사용하려면 위에서 에이전트를 설정하거나, 에이전트 없이 계속하세요.
 Set up an agent from Welcome	시작 화면에서 에이전트 설정
 Set up at least one agent first, or choose Start without an agent.	먼저 에이전트를 하나 이상 설정하거나, 에이전트 없이 시작을 선택하세요.
-Set up phones and simulators	휴대폰 및 시뮬레이터 설정
 Set up your agents, import old CLI conversations, and connect your phone.	에이전트를 설정하고, 이전 CLI 대화를 가져오고, 휴대폰을 연결하세요.
 Set-Cookie	Set-Cookie
 Set: *	설정: *
@@ -3976,9 +3945,6 @@ Signed out of a forge	코드 호스팅 서비스에서 로그아웃됨
 Signed out there, so nothing is sent	거기서 로그아웃되어 아무것도 전송되지 않음
 Signing in is not set up yet. Add the OAuth client of TerraScale.	로그인이 아직 설정되지 않았습니다. TerraScale의 OAuth 클라이언트를 추가하세요.
 Signing out…	로그아웃하는 중…
-Simlock	Simlock
-Simlock Pool	Simlock 풀
-Simulators	시뮬레이터
 Single sentences that * and its agents follow in every turn. What you write to it with always, never, when, or from now on is added here by itself.	*와 에이전트들이 모든 턴에서 따르는 한 줄짜리 지침입니다. always, never, when, from now on과 함께 적은 내용은 여기에 자동으로 추가됩니다.
 Size	크기
 Size in the composer	입력창 크기
@@ -4149,7 +4115,6 @@ Storage	저장소
 Storage cleanup	저장소 정리
 Store key	키 저장
 Stored * bytes. Showing a preview.	* 바이트를 저장했습니다. 미리보기를 표시합니다.
-Stream live Android Emulators, Android phones and iOS Simulators beside any thread. Off by default.	안드로이드 에뮬레이터, 안드로이드 휴대폰, iOS 시뮬레이터 화면을 어느 스레드 옆에서나 실시간으로 스트리밍합니다. 기본값은 꺼짐입니다.
 Streaming haptics	햅틱 스트리밍
 Strict-Transport-Security	Strict-Transport-Security
 Style	스타일
@@ -5200,7 +5165,6 @@ Turn on *	* 켜기
 Turn on Guest links in Settings, Shared links first.	먼저 설정 > 공유 링크에서 게스트 링크를 켜세요.
 Turn on guest links	게스트 링크 켜기
 Turn on notifications	알림 켜기
-Turn on to start the device hub and check Xcode and Android tools on workers.	켜면 디바이스 허브를 시작하고 워커에서 Xcode와 Android 도구를 확인합니다.
 Turn: *	턴: *
 Turns	턴
 Turns that run now keep the version that they have.	지금 실행 중인 턴은 현재 버전을 유지합니다.
@@ -5357,7 +5321,6 @@ Use normal priority for new jobs? Existing jobs keep their current priority.	새
 Use one emoji, or one or two letters.	이모지 하나 또는 한두 글자를 사용하세요.
 Use only the workspaces and machines you have permission to access. The owner controls access and can review activity. Each connected provider applies its own terms. Noe is distributed under the MIT license, without warranty.	접근 권한이 있는 워크스페이스와 머신만 사용하세요. 소유자가 접근을 관리하고 활동을 검토할 수 있습니다. 연결된 각 제공자는 자체 약관을 적용합니다. Noe는 MIT 라이선스에 따라 보증 없이 배포됩니다.
 Use pasted link	붙여넣은 링크 사용
-Use phones and simulators	휴대폰 및 시뮬레이터 사용
 Use read, comment, close, merge or wait.	읽기, 댓글, 닫기, 병합 또는 대기를 사용합니다.
 Use run_command IDs from this thread. Check command_status.	이 스레드의 run_command ID를 사용하세요. command_status를 확인하세요.
 Use schemaVersion # and an organization. Remove unknown or duplicate fields.	schemaVersion #과 조직을 사용하세요. 알 수 없거나 중복된 필드를 제거하세요.
@@ -5700,8 +5663,6 @@ Written here	여기에 작성됨
 Wrote a message	메시지를 작성함
 Wrote to *	*에 씀
 Wrote to a bot	봇에게 씀
-Xcode and iOS Simulator are available.	Xcode와 iOS 시뮬레이터를 사용할 수 있습니다.
-Xcode and iOS Simulator available.	Xcode와 iOS 시뮬레이터 사용 가능
 Xcode: *	Xcode: *
 Yellow	노란색
 Yes	예
@@ -5729,7 +5690,6 @@ You may not change files here. Go back without them.	여기서는 파일을 변�
 You may not do that any more. Load the page again.	더 이상 그렇게 할 수 없어요. 페이지를 다시 불러오세요.
 You may not do that.	그렇게 할 수 없어요.
 You may not link another Noe.	다른 Noe는 연결할 수 없습니다.
-You must accept the Android SDK License Agreement first.	먼저 Android SDK 사용권 계약에 동의해야 합니다.
 You need no account and no password. This browser stays signed in while you use it.	계정과 비밀번호가 필요하지 않습니다. 이 브라우저는 사용하는 동안 로그인 상태를 유지합니다.
 You need permission to manage accounts.	계정을 관리하려면 권한이 필요합니다.
 You stopped the lead. Write in its thread to go on.	리드를 멈췄어요. 계속하려면 리드의 스레드에 글을 쓰세요.

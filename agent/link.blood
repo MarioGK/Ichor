@@ -228,9 +228,6 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
         }
         .RefreshOffers => crew.orders.with { mut o => o.refresh_offers = true }
         .Update { version, mirror } => update_to(crew, version, mirror)
-        .Devices { what } => {
-            let _ = crew.devices.orders.try_send(what.clone())
-        }
         .Programs { list, mark, choices } => crew.keep_programs(list, mark, choices)
         .Reach { id: work_id, work } => { if crew.terminals.expect(work_id) { let _ = crew.work.try_send(.Reach { id: work_id.clone(), work: work.clone() }) } }
         .Service { what } => service_step(crew, what)

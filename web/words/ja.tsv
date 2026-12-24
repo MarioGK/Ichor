@@ -208,10 +208,8 @@ Add *	* を追加
 Add * as a project first, so that a server can read it.	サーバーが読み取れるように、先に * をプロジェクトとして追加してください。
 Add * in Noe	Noe に * を追加
 Add * in Settings, Secrets, and name it below.	設定のシークレットに * を追加し、以下に名前を入力してください。
-Add Expo Simulators	Expo シミュレーターを追加
 Add MCP server	MCP サーバーを追加
 Add SSH machine	SSH マシンを追加
-Add Simlock pool	Simlock プールを追加
 Add a condition	条件を追加
 Add a key for OpenCode	OpenCode 用のキーを追加
 Add a project	プロジェクトを追加
@@ -311,7 +309,6 @@ Agent token	エージェントトークン
 Agents	エージェント
 Agents allowed	許可されたエージェント
 Agents at work	作業中のエージェント
-Agents can call device_list, device_open, device_screenshot, device_close and the agent-device CLI. Off by default, per machine or project.	エージェントは device_list、device_open、device_screenshot、device_close と agent-device CLI を呼び出せます。既定ではオフです。マシンごとまたはプロジェクトごとに設定できます。
 Agents of this thread	このスレッドのエージェント
 AggregateError	AggregateError
 Alert text or JSON	アラートのテキストまたは JSON
@@ -353,7 +350,6 @@ Allow a program to check this installation and manage all database backups for a
 Allow about # min per removal based on the last verification. No restart is needed.	前回の検証に基づき、削除ごとに約 # 分かかります。再起動は不要です。
 Allow addresses	アドレスを許可
 Allow agents	エージェントを許可
-Allow agents on this worker to open devices, take screenshots and use agent-device. Off by default.	このワーカーのエージェントに、デバイスを開く、スクリーンショットを撮る、agent-device を使う操作を許可します。既定ではオフです。
 Allow agents to drive devices	エージェントにデバイスの操作を許可
 Allow anyone, including strangers, to start *?	見知らぬ人を含むすべての人に * の開始を許可しますか?
 Allow background fetches on this project	このプロジェクトでバックグラウンドの取得を許可
@@ -383,9 +379,6 @@ An attached file is gone. Attach it again.	添付ファイルがなくなって�
 An empty field removes the key.	空欄にするとキーが削除されます
 An empty file.	空のファイル
 Android	Android
-Android Emulators and Phones	Android エミュレーターとスマートフォン
-Android SDK and emulator available.	Android SDK とエミュレーターが利用可能です
-Android SDK is available.	Android SDK が利用可能です
 Another Noe	別の Noe
 Another address	別のアドレス
 Another address like OpenAI	OpenAIのような別のアドレス
@@ -782,7 +775,6 @@ Changed guest links setting	ゲストリンクの設定を変更しました
 Changed guest sharing of a thread	スレッドのゲスト共有を変更しました
 Changed local usage collection	ローカルの利用状況の収集を変更しました
 Changed organization policy	組織のポリシーを変更しました
-Changed phone and simulator settings	電話とシミュレーターの設定を変更しました
 Changed release track	リリーストラックを変更しました
 Changed server or workspace settings	サーバーまたはワークスペースの設定を変更しました
 Changed several threads	複数のスレッドを変更しました
@@ -868,8 +860,6 @@ Checkout	チェックアウト
 Checkout for new threads	新しいスレッドのチェックアウト
 Checks	チェック
 Checks X-Noe-Sent-At (Unix milliseconds) and how long the request waited in Noe.	X-Noe-Sent-At（Unix ミリ秒）を確認し、リクエストが Noe で待機した時間を調べます。
-Checks Xcode (macOS) and Android SDK tools on each worker, and manages device hub and agent-device versions.	各ワーカーで Xcode（macOS）と Android SDK ツールを確認し、デバイスハブと agent-device のバージョンを管理します。
-Checks Xcode (macOS) and Android SDK tools on this worker. Missing one platform does not block the other.	このワーカーで Xcode（macOS）と Android SDK ツールを確認します。一方のプラットフォームがなくても、もう一方の確認はブロックされません。
 Checks fail	チェックが失敗する
 Checks failed	チェックが失敗しました
 Checks pass	チェックが通過する
@@ -1077,8 +1067,6 @@ Connect a worker server first.	先にワーカーサーバーに接続してく�
 Connect a worker server to import sessions.	セッションをインポートするには、ワーカーサーバーに接続してください。
 Connect a worker server to scan sessions.	セッションをスキャンするには、ワーカーサーバーに接続してください。
 Connect again	再接続
-Connect an Android phone with USB debugging, install the Android emulator tools, or add a remote Mac or Simlock source in Settings.	USB デバッグを有効にした Android スマートフォンを接続するか、Android エミュレーターツールをインストールするか、設定でリモートの Mac または Simlock ソースを追加してください。
-Connect simulators and phones on another machine over SSH, Expo Simulators in the cloud, or a Simlock pool.	SSH 経由で別のマシンのシミュレーターとスマートフォン、クラウドの Expo Simulators、または Simlock プールに接続してください。
 Connect to interact	操作するには接続してください
 Connected	接続済み
 Connected now	接続しました
@@ -1436,10 +1424,8 @@ Empty takes the main one	空欄の場合はメインのものを使います
 Empty takes the name of the service.	空欄の場合はサービス名を使います。
 Empty takes the usual one. Another one is for example http://localhost:#/v#. A server calls it, so localhost is that server.	空欄の場合は通常のものを使います。別の例は http://localhost:#/v# です。サーバーがこれを呼び出すため、localhost はそのサーバーを指します。
 Empty: *	空: *
-Emulator name	エミュレーター名
 Enable	有効にする
 Enable device hub	デバイスハブを有効にする
-Enable this worker to open Android Emulators, USB phones and iOS Simulators.	このワーカーで Android エミュレーター、USB 接続のスマートフォン、iOS シミュレーターを開けるようにします。
 Enable workflows	ワークフローを有効にする
 Enable workflows first.	先にワークフローを有効にしてください。
 Enabled	有効
@@ -1532,11 +1518,6 @@ Expired	期限切れ
 Expired after *	*後に期限切れ
 Expires in # *. Manage links in Settings, Shared links.	#*後に期限切れ。リンクは設定の共有リンクで管理できます。
 Expires in days	日後に期限切れ
-Expo	Expo
-Expo Cloud	Expo Cloud
-Expo Simulators requires a paid Expo account. Sessions bill the Expo account until they stop.	Expo Simulators には有料の Expo アカウントが必要です。セッションは停止するまで Expo アカウントに課金されます。
-Expo access token	Expo アクセストークン
-Expo project	Expo プロジェクト
 Export	エクスポート
 Export JSON	JSON を書き出す
 Export logs	ログを書き出す
@@ -1714,7 +1695,6 @@ From # to $SHARE_MAX_DAYS (default $SHARE_DEFAULT_DAYS)	#から$SHARE_MAX_DAYS�
 From a linked Noe	リンクされた Noe から
 From a message	メッセージから
 From here on * answers. It reads the conversation above first.	ここから先は*が回答します。まず上の会話を読みます。
-From simlock --gateway token create --role agent	simlock --gateway token create --role agent から
 From the start	最初から
 From the start of the thread to this turn	スレッドの最初からこのターンまで
 Frozen snapshot links	凍結されたスナップショットのリンク
@@ -1971,9 +1951,6 @@ Input, input from the cache and output	入力、キャッシュからの入力�
 Insert new line	改行を挿入
 Inside this agent’s projects folder. Leave blank for the default.	このエージェントのプロジェクトフォルダー内。空欄のままにするとデフォルトになります。
 Install	インストール
-Install Android tools	Android ツールをインストール
-Install Android tools and emulator image	Android ツールとエミュレーターイメージをインストール
-Install Android tools and image	Android ツールとイメージをインストール
 Install Git from https://git-scm.com. Without it no project works here.	https://git-scm.com から Git をインストールしてください。Git がないと、ここではどのプロジェクトも動作しません。
 Install Noe	Noe をインストール
 Install a Linux agent	Linux エージェントをインストール
@@ -1998,7 +1975,6 @@ Installed	インストール済み
 Installed noe-workflows.	noe-workflows をインストールしました。
 Installed · sign in below	インストール済み · 下でサインイン
 Installing	インストール中
-Installing Android tools…	Android ツールをインストール中…
 Installing · waiting for reconnection	インストール中 · 再接続を待っています
 Installing…	インストール中…
 Instead of green and red, for people who cannot tell those apart.	緑と赤の代わりに、色の区別がつきにくい人向けの配色を使います。
@@ -2202,7 +2178,6 @@ Learned	学習済み
 Lease minutes must be between # and #.	リースの時間は#分から#分の間で指定してください。
 Leases at once	同時のリース数
 Leases at once must be between # and #.	同時のリース数は#から#の間で指定してください。
-Leases simulators and enrolled physical phones from your Simlock gateway. Returning a simulator wipes it.	Simlock ゲートウェイから、シミュレーターと登録済みの実機スマートフォンをリースします。シミュレーターを返却すると、データは消去されます。
 Leave empty for the project's base branch.	空欄にすると、プロジェクトのベースブランチを使用します。
 Leave folder out for a fresh checkout on another worker.	フォルダーを指定しないと、別のワーカーで新しくチェックアウトします。
 Leave it empty and Noe makes one.	空のままにすると Noe が作成します。
@@ -2929,7 +2904,6 @@ Only for: *	対象のみ: *
 Only idle, unshared worktrees with all commits pushed. Local files, including ignored files, prevent removal. Branches stay.	アイドル状態で共有されておらず、すべてのコミットがプッシュ済みのワークツリーのみ。無視されたファイルを含むローカルファイルがあると削除できません。ブランチは残ります。
 Only in *.	*内のみ
 Only its own conversation	それ自身の会話のみ
-Only local simulators on connected workers are configured.	接続されたワーカー上のローカルシミュレーターのみ設定されます。
 Only messages of people can be changed.	変更できるのは人のメッセージのみです。
 Only names that contain this	これを含む名前のみ
 Only pages of this address itself can use it.	このアドレス自体のページのみが使用できます。
@@ -3153,7 +3127,6 @@ Phone	電話
 Phone appearance, haptics and keyboard	スマホの外観、ハプティクス、キーボード
 Phone pairing QR code	スマホ連携用 QR コード
 Phone pairing code (valid # minutes, one use)	スマホ連携コード（有効 # 分、1 回限り）
-Phones & simulators	スマホとシミュレーター
 Phones show a PDF only by itself.	スマートフォンではPDFを単独で表示します。
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	スマホでは、有効なタブのうち最初の4つと、下部の設定を表示します。この端末に保存されます。
 Photos	写真
@@ -3530,7 +3503,6 @@ Review the change before increasing collection.	収集を増やす前に変更�
 Review the changes before applying settings.	設定を適用する前に変更を確認してください。
 Review the delegated result against the original request. Report gaps and missing evidence.	委任された結果を元の依頼と照らして確認してください。不足している点と根拠の欠けている箇所を報告してください。
 Review updates	アップデートを確認
-Review what runs on this worker before using simulators and emulators.	シミュレーターとエミュレーターを使う前に、このワーカーで実行される内容を確認してください。
 Review · #	確認 · #
 Reviewed an unconfirmed operation	未確認の操作を確認しました
 Reviewers	レビュー担当者
@@ -3590,9 +3562,7 @@ Sat	土
 Saturday	土曜日
 Save	保存
 Save *	* を保存
-Save Expo source	Expo のソースを保存
 Save SSH machine	SSH マシンを保存
-Save Simlock pool	Simlock プールを保存
 Save an address and restart its exporter to send a measurement every minute. A test sends an empty request. Clearing the address and saving stops export immediately.	アドレスを保存してエクスポーターを再起動すると、1 分ごとに計測値を送信します。テストでは空のリクエストを送信します。アドレスを消去して保存すると、すぐにエクスポートが停止します。
 Save and check	保存して確認
 Save and use	保存して使用
@@ -3801,7 +3771,6 @@ Set up all	すべてセットアップ
 Set up an agent above to enable Start, or continue without an agent.	上でエージェントを設定して「開始」を有効にするか、エージェントなしで続けてください。
 Set up an agent from Welcome	ようこそ画面からエージェントを設定
 Set up at least one agent first, or choose Start without an agent.	まず少なくとも1つのエージェントを設定するか、「エージェントなしで開始」を選んでください。
-Set up phones and simulators	スマートフォンとシミュレーターを設定
 Set up your agents, import old CLI conversations, and connect your phone.	エージェントを設定し、以前の CLI の会話をインポートして、スマートフォンを接続してください。
 Set-Cookie	Set-Cookie
 Set: *	設定: *
@@ -3976,9 +3945,6 @@ Signed out of a forge	フォージからサインアウトしました
 Signed out there, so nothing is sent	そこでサインアウトしたため、何も送信されません
 Signing in is not set up yet. Add the OAuth client of TerraScale.	サインインはまだ設定されていません。TerraScaleのOAuthクライアントを追加してください。
 Signing out…	サインアウト中…
-Simlock	Simlock
-Simlock Pool	Simlock Pool
-Simulators	シミュレーター
 Single sentences that * and its agents follow in every turn. What you write to it with always, never, when, or from now on is added here by itself.	*とそのエージェントが毎ターン従う一文です。「always」「never」「when」「from now on」と書いた内容は、ここに自動で追加されます。
 Size	サイズ
 Size in the composer	入力欄のサイズ
@@ -4149,7 +4115,6 @@ Storage	ストレージ
 Storage cleanup	ストレージのクリーンアップ
 Store key	キーを保存
 Stored * bytes. Showing a preview.	* バイトを保存しました。プレビューを表示しています。
-Stream live Android Emulators, Android phones and iOS Simulators beside any thread. Off by default.	任意のスレッドの横で、Androidエミュレーター、Androidスマートフォン、iOSシミュレーターのライブ映像を配信します。既定ではオフです。
 Streaming haptics	ストリーミングハプティクス
 Strict-Transport-Security	Strict-Transport-Security
 Style	スタイル
@@ -5200,7 +5165,6 @@ Turn on *	* をオン
 Turn on Guest links in Settings, Shared links first.	設定の「共有リンク」でゲストリンクをオンにしてください。
 Turn on guest links	ゲストリンクを有効にする
 Turn on notifications	通知をオンにする
-Turn on to start the device hub and check Xcode and Android tools on workers.	オンにすると、デバイスハブを起動し、ワーカーのXcodeとAndroidツールを確認します。
 Turn: *	ターン: *
 Turns	ターン
 Turns that run now keep the version that they have.	実行中のターンは、そのときのバージョンを維持します。
@@ -5357,7 +5321,6 @@ Use normal priority for new jobs? Existing jobs keep their current priority.	新
 Use one emoji, or one or two letters.	絵文字を1つ、または1〜2文字で入力してください
 Use only the workspaces and machines you have permission to access. The owner controls access and can review activity. Each connected provider applies its own terms. Noe is distributed under the MIT license, without warranty.	アクセス権があるワークスペースとマシンのみを使用してください。オーナーがアクセスを管理し、アクティビティを確認できます。接続された各プロバイダーには、それぞれの利用規約が適用されます。Noeは MITライセンスのもと、無保証で配布されています。
 Use pasted link	貼り付けたリンクを使用
-Use phones and simulators	スマートフォンとシミュレーターを使用
 Use read, comment, close, merge or wait.	読み取り、コメント、クローズ、マージ、待機を使用
 Use run_command IDs from this thread. Check command_status.	このスレッドの run_command ID を使用してください。command_status を確認してください。
 Use schemaVersion # and an organization. Remove unknown or duplicate fields.	schemaVersion # と組織を使用してください。不明なフィールドや重複するフィールドを削除してください。
@@ -5700,8 +5663,6 @@ Written here	ここに書かれている
 Wrote a message	メッセージを書いた
 Wrote to *	* に書き込んだ
 Wrote to a bot	ボットに書き込んだ
-Xcode and iOS Simulator are available.	Xcode と iOS Simulator が利用できます
-Xcode and iOS Simulator available.	Xcode と iOS Simulator 利用可能
 Xcode: *	Xcode: *
 Yellow	黄色
 Yes	はい
@@ -5729,7 +5690,6 @@ You may not change files here. Go back without them.	ここではファイルを
 You may not do that any more. Load the page again.	もうその操作はできません。ページを再読み込みしてください。
 You may not do that.	その操作はできません。
 You may not link another Noe.	別の Noe にリンクすることはできません。
-You must accept the Android SDK License Agreement first.	先に Android SDK ライセンス契約に同意する必要があります。
 You need no account and no password. This browser stays signed in while you use it.	アカウントもパスワードも必要ありません。このブラウザーは、使用中はサインインしたままになります。
 You need permission to manage accounts.	アカウントを管理する権限が必要です。
 You stopped the lead. Write in its thread to go on.	リードを停止しました。続けるには、そのスレッドに書き込んでください。

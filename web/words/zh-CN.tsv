@@ -208,10 +208,8 @@ Add *	添加 *
 Add * as a project first, so that a server can read it.	请先将 * 添加为项目，以便服务器读取。
 Add * in Noe	在 Noe 中添加 *
 Add * in Settings, Secrets, and name it below.	请在设置的密钥中添加 *，并在下方为其命名。
-Add Expo Simulators	添加 Expo 模拟器
 Add MCP server	添加 MCP 服务器
 Add SSH machine	添加 SSH 机器
-Add Simlock pool	添加 Simlock 池
 Add a condition	添加条件
 Add a key for OpenCode	为 OpenCode 添加密钥
 Add a project	添加项目
@@ -311,7 +309,6 @@ Agent token	智能体令牌
 Agents	代理
 Agents allowed	允许的智能体
 Agents at work	工作中的代理
-Agents can call device_list, device_open, device_screenshot, device_close and the agent-device CLI. Off by default, per machine or project.	智能体可以调用 device_list、device_open、device_screenshot、device_close 和 agent-device 命令行工具。默认关闭，可按机器或项目设置。
 Agents of this thread	此线程的智能体
 AggregateError	AggregateError
 Alert text or JSON	提醒文本或 JSON
@@ -353,7 +350,6 @@ Allow a program to check this installation and manage all database backups for a
 Allow about # min per removal based on the last verification. No restart is needed.	根据上次验证，每次移除约需 # 分钟。无需重启。
 Allow addresses	允许的地址
 Allow agents	允许智能体
-Allow agents on this worker to open devices, take screenshots and use agent-device. Off by default.	允许此工作进程上的智能体打开设备、截图并使用 agent-device。默认关闭。
 Allow agents to drive devices	允许智能体操控设备
 Allow anyone, including strangers, to start *?	允许任何人（包括陌生人）启动 *？
 Allow background fetches on this project	允许此项目进行后台拉取
@@ -383,9 +379,6 @@ An attached file is gone. Attach it again.	附件已失效。请重新添加。
 An empty field removes the key.	留空字段将删除该键。
 An empty file.	空文件。
 Android	Android
-Android Emulators and Phones	Android 模拟器和手机
-Android SDK and emulator available.	Android SDK 和模拟器可用
-Android SDK is available.	Android SDK 可用
 Another Noe	另一个 Noe
 Another address	另一个地址
 Another address like OpenAI	其他地址，例如 OpenAI
@@ -782,7 +775,6 @@ Changed guest links setting	已更改访客链接设置
 Changed guest sharing of a thread	已更改线程的访客共享
 Changed local usage collection	已更改本地使用情况收集
 Changed organization policy	已更改组织策略
-Changed phone and simulator settings	已更改手机和模拟器设置
 Changed release track	已更改发布通道
 Changed server or workspace settings	已更改服务器或工作区设置
 Changed several threads	已更改多个线程
@@ -868,8 +860,6 @@ Checkout	检出
 Checkout for new threads	新线程的检出
 Checks	检查
 Checks X-Noe-Sent-At (Unix milliseconds) and how long the request waited in Noe.	检查 X-Noe-Sent-At（Unix 毫秒时间戳）以及请求在 Noe 中等待的时长
-Checks Xcode (macOS) and Android SDK tools on each worker, and manages device hub and agent-device versions.	检查每个工作节点上的 Xcode（macOS）和 Android SDK 工具，并管理设备中心与 agent-device 版本
-Checks Xcode (macOS) and Android SDK tools on this worker. Missing one platform does not block the other.	检查此工作节点上的 Xcode（macOS）和 Android SDK 工具。缺少其中一个平台不会阻止另一个
 Checks fail	检查失败
 Checks failed	检查失败
 Checks pass	检查通过
@@ -1075,8 +1065,6 @@ Connect a worker server first.	请先连接工作服务器。
 Connect a worker server to import sessions.	连接工作服务器以导入会话。
 Connect a worker server to scan sessions.	连接工作服务器以扫描会话。
 Connect again	重新连接
-Connect an Android phone with USB debugging, install the Android emulator tools, or add a remote Mac or Simlock source in Settings.	通过 USB 调试连接 Android 手机，安装 Android 模拟器工具，或在设置中添加远程 Mac 或 Simlock 源。
-Connect simulators and phones on another machine over SSH, Expo Simulators in the cloud, or a Simlock pool.	通过 SSH 连接其他机器上的模拟器和手机，使用云端 Expo Simulators，或连接 Simlock 池。
 Connect to interact	连接后即可互动
 Connected	已连接
 Connected now	现已连接
@@ -1434,10 +1422,8 @@ Empty takes the main one	留空则使用主要的那个
 Empty takes the name of the service.	留空则使用服务的名称。
 Empty takes the usual one. Another one is for example http://localhost:#/v#. A server calls it, so localhost is that server.	留空则使用默认值。另一示例为 http://localhost:#/v#。服务器会调用它,因此 localhost 指的就是该服务器。
 Empty: *	空：*
-Emulator name	模拟器名称
 Enable	启用
 Enable device hub	启用设备中心
-Enable this worker to open Android Emulators, USB phones and iOS Simulators.	允许此工作进程打开 Android 模拟器、USB 手机和 iOS 模拟器
 Enable workflows	启用工作流
 Enable workflows first.	请先启用工作流
 Enabled	已启用
@@ -1530,11 +1516,6 @@ Expired	已过期
 Expired after *	* 后已过期
 Expires in # *. Manage links in Settings, Shared links.	将在 # * 后过期。可在“设置”的“共享链接”中管理链接
 Expires in days	天后过期
-Expo	Expo
-Expo Cloud	Expo Cloud
-Expo Simulators requires a paid Expo account. Sessions bill the Expo account until they stop.	Expo Simulators 需要付费的 Expo 账户。会话在停止前会持续向该账户计费
-Expo access token	Expo 访问令牌
-Expo project	Expo 项目
 Export	导出
 Export JSON	导出 JSON
 Export logs	导出日志
@@ -1711,7 +1692,6 @@ From # to $SHARE_MAX_DAYS (default $SHARE_DEFAULT_DAYS)	从 # 天到 $SHARE_MAX_
 From a linked Noe	来自已关联的 Noe
 From a message	来自一条消息
 From here on * answers. It reads the conversation above first.	从这里起由 * 回答。它会先阅读上方的对话。
-From simlock --gateway token create --role agent	来自 simlock --gateway token create --role agent
 From the start	从头开始
 From the start of the thread to this turn	从线程开头到本轮次
 Frozen snapshot links	冻结的快照链接
@@ -1968,9 +1948,6 @@ Input, input from the cache and output	输入、来自缓存的输入和输出
 Insert new line	插入换行
 Inside this agent’s projects folder. Leave blank for the default.	位于此代理的项目文件夹中。留空则使用默认值。
 Install	安装
-Install Android tools	安装 Android 工具
-Install Android tools and emulator image	安装 Android 工具和模拟器镜像
-Install Android tools and image	安装 Android 工具和镜像
 Install Git from https://git-scm.com. Without it no project works here.	请从 https://git-scm.com 安装 Git。没有它，这里的项目都无法使用。
 Install Noe	安装 Noe
 Install a Linux agent	安装 Linux 代理
@@ -1995,7 +1972,6 @@ Installed	已安装
 Installed noe-workflows.	已安装 noe-workflows。
 Installed · sign in below	已安装 · 请在下方登录
 Installing	安装中
-Installing Android tools…	正在安装 Android 工具…
 Installing · waiting for reconnection	安装中 · 等待重新连接
 Installing…	安装中…
 Instead of green and red, for people who cannot tell those apart.	用于替代绿色和红色，供无法区分这两种颜色的用户使用。
@@ -2198,7 +2174,6 @@ Learned	已学习
 Lease minutes must be between # and #.	租用分钟数必须在 # 到 # 之间。
 Leases at once	同时租用数
 Leases at once must be between # and #.	同时租用数必须在 # 到 # 之间。
-Leases simulators and enrolled physical phones from your Simlock gateway. Returning a simulator wipes it.	从你的 Simlock 网关租用模拟器和已注册的实体手机。归还模拟器会清空其数据。
 Leave empty for the project's base branch.	留空则使用项目的基础分支。
 Leave folder out for a fresh checkout on another worker.	留空文件夹，以便在其他工作节点上全新检出。
 Leave it empty and Noe makes one.	留空，Noe 会自动生成一个。
@@ -2925,7 +2900,6 @@ Only for: *	仅适用于：*
 Only idle, unshared worktrees with all commits pushed. Local files, including ignored files, prevent removal. Branches stay.	只有空闲且未共享、所有提交都已推送的工作树可以移除。本地文件（包括被忽略的文件）会阻止移除。分支会保留。
 Only in *.	仅在 *。
 Only its own conversation	仅限其自己的对话
-Only local simulators on connected workers are configured.	仅配置已连接工作节点上的本地模拟器。
 Only messages of people can be changed.	只能修改真人发送的消息。
 Only names that contain this	仅包含此内容的名称
 Only pages of this address itself can use it.	只有此地址本身的页面可以使用它。
@@ -3149,7 +3123,6 @@ Phone	手机
 Phone appearance, haptics and keyboard	手机外观、触感反馈和键盘
 Phone pairing QR code	手机配对二维码
 Phone pairing code (valid # minutes, one use)	手机配对码（有效期 # 分钟，仅限使用一次）
-Phones & simulators	手机和模拟器
 Phones show a PDF only by itself.	手机只能单独显示 PDF。
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	手机会显示前四个已启用的页签，以及底部的设置。保存在此设备上。
 Photos	照片
@@ -3526,7 +3499,6 @@ Review the change before increasing collection.	在增加收集量之前，请�
 Review the changes before applying settings.	应用设置前，请先审阅更改。
 Review the delegated result against the original request. Report gaps and missing evidence.	对照原始请求审阅委派的结果。报告缺口和缺失的证据。
 Review updates	查看更新
-Review what runs on this worker before using simulators and emulators.	使用模拟器和仿真器前，请检查此工作进程上运行的内容
 Review · #	审阅 · #
 Reviewed an unconfirmed operation	已审阅未确认的操作
 Reviewers	审阅者
@@ -3586,9 +3558,7 @@ Sat	周六
 Saturday	星期六
 Save	保存
 Save *	保存 *
-Save Expo source	保存 Expo 源
 Save SSH machine	保存 SSH 机器
-Save Simlock pool	保存 Simlock 池
 Save an address and restart its exporter to send a measurement every minute. A test sends an empty request. Clearing the address and saving stops export immediately.	保存地址并重启其导出器，以每分钟发送一次测量。测试会发送一个空请求。清空地址并保存会立即停止导出。
 Save and check	保存并检查
 Save and use	保存并使用
@@ -3795,7 +3765,6 @@ Set up all	全部配置
 Set up an agent above to enable Start, or continue without an agent.	请先在上方配置一个代理以启用“开始”，或不使用代理继续。
 Set up an agent from Welcome	从欢迎页配置代理
 Set up at least one agent first, or choose Start without an agent.	请先至少配置一个代理，或选择不使用代理开始。
-Set up phones and simulators	配置手机和模拟器
 Set up your agents, import old CLI conversations, and connect your phone.	配置你的代理、导入旧的 CLI 对话，并连接你的手机。
 Set-Cookie	Set-Cookie
 Set: *	已设置：*
@@ -3970,9 +3939,6 @@ Signed out of a forge	已退出代码托管平台
 Signed out there, so nothing is sent	已在那边退出，因此不会发送任何内容
 Signing in is not set up yet. Add the OAuth client of TerraScale.	尚未设置登录功能。请添加 TerraScale 的 OAuth 客户端。
 Signing out…	正在退出登录…
-Simlock	Simlock
-Simlock Pool	Simlock 池
-Simulators	模拟器
 Single sentences that * and its agents follow in every turn. What you write to it with always, never, when, or from now on is added here by itself.	* 及其代理在每一轮次中都遵循的单句指令。你用“始终”“从不”“当……时”或“从现在起”写入的内容会自动添加到这里。
 Size	大小
 Size in the composer	编辑框中的大小
@@ -4143,7 +4109,6 @@ Storage	存储
 Storage cleanup	存储清理
 Store key	保存密钥
 Stored * bytes. Showing a preview.	已存储 * 字节。正在显示预览。
-Stream live Android Emulators, Android phones and iOS Simulators beside any thread. Off by default.	在任意线程旁边串流 Android 模拟器、Android 手机和 iOS 模拟器的实时画面。默认关闭。
 Streaming haptics	串流触感反馈
 Strict-Transport-Security	Strict-Transport-Security
 Style	样式
@@ -5194,7 +5159,6 @@ Turn on *	开启 *
 Turn on Guest links in Settings, Shared links first.	请先在设置的共享链接中开启访客链接
 Turn on guest links	开启访客链接
 Turn on notifications	开启通知
-Turn on to start the device hub and check Xcode and Android tools on workers.	开启后将启动设备中心，并检查工作节点上的 Xcode 和 Android 工具。
 Turn: *	轮次：*
 Turns	轮次
 Turns that run now keep the version that they have.	正在运行的轮次将保留其当前版本。
@@ -5351,7 +5315,6 @@ Use normal priority for new jobs? Existing jobs keep their current priority.	为
 Use one emoji, or one or two letters.	请使用一个表情符号，或一到两个字母
 Use only the workspaces and machines you have permission to access. The owner controls access and can review activity. Each connected provider applies its own terms. Noe is distributed under the MIT license, without warranty.	仅使用你有权访问的工作区和机器。所有者控制访问权限，并可查看活动记录。每个已连接的提供商都适用其自身条款。Noe 依据 MIT 许可证分发，不提供任何担保。
 Use pasted link	使用粘贴的链接
-Use phones and simulators	使用手机和模拟器
 Use read, comment, close, merge or wait.	使用读取、评论、关闭、合并或等待。
 Use run_command IDs from this thread. Check command_status.	使用本线程中的 run_command ID。检查 command_status。
 Use schemaVersion # and an organization. Remove unknown or duplicate fields.	使用 schemaVersion # 和组织。移除未知或重复的字段。
@@ -5694,8 +5657,6 @@ Written here	在此处写下
 Wrote a message	已写下一条消息
 Wrote to *	已写给 *
 Wrote to a bot	已写给机器人
-Xcode and iOS Simulator are available.	Xcode 和 iOS 模拟器可用。
-Xcode and iOS Simulator available.	Xcode 和 iOS 模拟器可用
 Xcode: *	Xcode：*
 Yellow	黄色
 Yes	是
@@ -5723,7 +5684,6 @@ You may not change files here. Go back without them.	你不能在此更改文件
 You may not do that any more. Load the page again.	你已无权执行此操作。请重新加载页面。
 You may not do that.	你无权执行此操作。
 You may not link another Noe.	你不能关联另一个 Noe。
-You must accept the Android SDK License Agreement first.	请先接受 Android SDK 许可协议。
 You need no account and no password. This browser stays signed in while you use it.	无需账户和密码。使用期间，此浏览器将保持登录状态。
 You need permission to manage accounts.	你需要权限才能管理账户。
 You stopped the lead. Write in its thread to go on.	你已停止主代理。要继续，请在其线程中发消息。

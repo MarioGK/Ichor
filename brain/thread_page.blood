@@ -206,7 +206,6 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     w.draw_incoming_prompt(mut h, q)
     kit.end(mut h)
     w.room_dialog(mut h, id)
-    h.safe(w.draw_device_float(id))
     pull_said(mut h)
     message_menu(mut h)
     .Some(Page { title: t.title.clone(), on: ["thread:$id", "forge-said:${person_key(q.user)}"], main: h.finish() })

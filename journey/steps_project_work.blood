@@ -382,28 +382,23 @@ pub fn px_model_tools(mut b: Browser, w: World) needs { Drive } fails { Fault } 
 }
 
 pub fn px_access(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Set browser and device access for all projects")?
+    b.step("Keep agents out of the browser in all projects")?
     let model = px_live_model(w)?
-    b.open("${w.origin}/settings/simulators")?
-    b.click_for("simulators.toggle-use", .Text("Device hub is enabled"))?
     b.open("${w.origin}/settings/projects")?
     px_set(mut b, "access.browser", "No", "off")?
-    px_set(mut b, "devices.agent", "Yes", "on")?
     let _ = px_sh(w, "mkdir -p code/access")?
     px_browse(mut b, w, "${w.folder}/code/access")?
     b.click_for("folder.save", .Page("/p/pr_"))?
     let project = b.where()?
-    let ask = "Use Noe tools to check access, including t3_tool_search if needed. If available, call device_list with hostId local. Do not open or control any device. If available, call browser_open with about:blank. Never use the shell. Reply only DEVICESONLY if only device_list is available, BROWSERONLY if only browser_open is available, or BOTHORNEITHER otherwise."
-    px_say(mut b, model, ask, "DEVICESONLY")?
-    b.wait_for("the device call", "[...document.querySelectorAll('#turns details')].some(e=>e.textContent.toLowerCase().replaceAll('_',' ').includes('device list'))")?
-    b.step("Override both settings for the next session of one project")?
+    let ask = "Use Noe tools to check access, including t3_tool_search if needed. If available, call browser_open with about:blank. Never use the shell. Reply only BROWSEROPENED if you could call browser_open, or NOBROWSER if that tool is not available."
+    px_say(mut b, model, ask, "NOBROWSER")?
+    b.step("Allow it again for the next session of one project")?
     b.open("$project/settings")?
     px_set(mut b, "access.browser", "Yes", "on")?
-    px_set(mut b, "devices.agent", "No", "off")?
     b.open(project)?
-    px_say(mut b, model, ask, "BROWSERONLY")?
+    px_say(mut b, model, ask, "BROWSEROPENED")?
     b.wait_for("the browser call", "[...document.querySelectorAll('#turns .step')].some(e=>e.textContent.includes('browser_open'))")?
     b.open("${w.origin}/settings/projects")?
-    if b.value("setting.access-browser")? != "off" || b.value("setting.devices-agent")? != "on" { fail Fault.Wrong("A project override changed the workspace.") }
+    if b.value("setting.access-browser")? != "off" { fail Fault.Wrong("A project override changed the workspace.") }
     b.proves("t3.project-settings.agent-access")
 }

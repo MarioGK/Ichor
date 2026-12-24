@@ -14,7 +14,6 @@ pub struct Crew {
     pub setup: Setup,
     pub turns: Desk<Note>,
     pub browsers: Browsers,
-    pub devices: Devices,
     pub terminals: Desk<wire.Key>,
     /// The ports of threads, and how many lines the brain wants. See `port_watch.blood` and `port_lines.blood`.
     pub ports: std.sync.Channel<PortOrder>,
@@ -141,11 +140,6 @@ priv fn run_in(crew: Crew, me: u64, turn: wire.Turn, folder: Folder) -> wire.End
     }
     env = with_env(with_env(env, "NOE_BRAIN", crew.setup.brain), "NOE_TOKEN", turn.token)
     env = with_env(with_env(env, "NOE_BROWSER", if turn.browses { "${crew.browsers.port}" } else { "" }), "NOE_THREAD", turn.thread)
-    let dev_bin = device_bin_dir(crew.setup)
-    if has("$dev_bin/agent-device") {
-        let cur_path = env_get(env, "PATH")
-        env = with_env(env, "PATH", if cur_path.is_empty() { dev_bin } else { "$dev_bin:$cur_path" })
-    }
     // Scripts find their own thread and its folder.
     env = with_env(env, "NOE_FOLDER", folder.path)
     env = opener_env(crew.setup, gate_env(crew.setup, turn, env)?)
@@ -235,10 +229,9 @@ priv fn file_name(name: str) -> str {
 }
 
 pub fn Crew.close(move c: Crew) needs { std.sys.Net } {
-    let Crew { setup: _, turns, browsers, devices, terminals, ports, lines, shells, shells_busy, work, asks, setups, orders, offers, programs, plans, look_every: _, stopping: _, asking: _, about: _, route, again: _, rerouted: _ } = move c
+    let Crew { setup: _, turns, browsers, terminals, ports, lines, shells, shells_busy, work, asks, setups, orders, offers, programs, plans, look_every: _, stopping: _, asking: _, about: _, route, again: _, rerouted: _ } = move c
     turns.close()
     browsers.close()
-    devices.close()
     terminals.close()
     std.sync.Channel.release(move work)
     std.sync.Channel.release(move asks)

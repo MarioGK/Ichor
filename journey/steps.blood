@@ -56,7 +56,6 @@ pub fn all_parts() -> Vec<str> {
         "terminal",
         "editor", "editing", "finding", "filelinks", "previews", "papers",
         "browserx",
-        "devices",
         "git",
         "pulls", "pullread", "pullcode", "pullguide", "pullhub", "pullroute",
         "merge", "mergewatch", "mergetools", "mergemore", "mergefork", "mergeci", "mergequiet",
@@ -515,11 +514,6 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "browserx" => {
             b.feature("The browser of a person")
             let done = try browserx_steps(mut b, mut w)
-            b.end_feature(move done)
-        }
-        "devices" => {
-            b.feature("Devices and simulators")
-            let done = try devices_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "git" => {

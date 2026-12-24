@@ -606,7 +606,6 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
     let heads: Vec<str> = []
     if !changed.is_empty() { w.threads.rows.for_each({ _, t => if changed.contains(t.provider) && !t.is_archived() { heads.push(t.id.clone()) } }) }
     for id in heads { w.touch("head:$id") }
-    w.on_worker_devices_hello(host)
     w.dispatch()
 }
 

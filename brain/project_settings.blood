@@ -13,7 +13,6 @@ pub fn layered() -> Vec<Layered> {
         Layered { name: "project.pull", label: "Automatically pull", hint: "Moves the folder of a project forward when it is on its main branch and has no changes or commits of its own.", usual: "off", options: [("on", "Yes"), ("off", "No")] },
         Layered { name: "permission.mode", label: "Permission of new threads", hint: "What a thread may do without asking. Bots always have full permission.", usual: "full", options: [("ask", "Ask first"), ("edits", "Accept edits"), ("auto", "Automatic"), ("full", "Full permission")], host: false },
         Layered { name: "access.browser", label: "Agents may use the browser", hint: "Counts from the next message.", usual: "on", options: [("on", "Yes"), ("off", "No")] },
-        Layered { name: "devices.agent", label: "Agents may use phones and simulators", hint: "Requires Devices in Settings, Simulators.", usual: "off", options: [("on", "Yes"), ("off", "No")] },
         Layered { name: "git.modules", label: "Submodules in new worktrees", hint: "Choose which submodules to check out in project folders.", usual: "all", options: [("all", "Include nested submodules"), ("top", "Top level only"), ("off", "None")], file: "worktreeSubmodules" },
         Layered { name: "git.sparse", label: "Sparse checkout patterns", hint: "Path in the repository. Clear it to inherit the setting.", usual: "", options: [], file: "worktreeSparsePatternsPath" },
     ]

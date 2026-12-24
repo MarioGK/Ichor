@@ -208,10 +208,8 @@ Add *	Añadir *
 Add * as a project first, so that a server can read it.	Añade * como proyecto primero, para que un servidor pueda leerlo.
 Add * in Noe	Añadir * en Noe
 Add * in Settings, Secrets, and name it below.	Añade * en Ajustes, en Secretos, y dale el nombre de abajo.
-Add Expo Simulators	Añadir simuladores de Expo
 Add MCP server	Añadir servidor MCP
 Add SSH machine	Añadir máquina por SSH
-Add Simlock pool	Añadir grupo de Simlock
 Add a condition	Añadir una condición
 Add a key for OpenCode	Añadir una clave para OpenCode
 Add a project	Añadir un proyecto
@@ -311,7 +309,6 @@ Agent token	Token del agente
 Agents	Agentes
 Agents allowed	Agentes permitidos
 Agents at work	Agentes trabajando
-Agents can call device_list, device_open, device_screenshot, device_close and the agent-device CLI. Off by default, per machine or project.	Los agentes pueden llamar a device_list, device_open, device_screenshot, device_close y a la CLI de agent-device. Desactivado de forma predeterminada, por máquina o por proyecto.
 Agents of this thread	Agentes de este hilo
 AggregateError	AggregateError
 Alert text or JSON	Texto de la alerta o JSON
@@ -353,7 +350,6 @@ Allow a program to check this installation and manage all database backups for a
 Allow about # min per removal based on the last verification. No restart is needed.	Se permiten unos # min por eliminación según la última verificación. No hace falta reiniciar.
 Allow addresses	Permitir direcciones
 Allow agents	Permitir agentes
-Allow agents on this worker to open devices, take screenshots and use agent-device. Off by default.	Permite que los agentes de este worker abran dispositivos, hagan capturas de pantalla y usen agent-device. Desactivado de forma predeterminada.
 Allow agents to drive devices	Permitir que los agentes controlen dispositivos
 Allow anyone, including strangers, to start *?	¿Permitir que cualquiera, incluidos desconocidos, inicie *?
 Allow background fetches on this project	Permitir búsquedas en segundo plano en este proyecto
@@ -383,9 +379,6 @@ An attached file is gone. Attach it again.	Un archivo adjunto ya no está. Adjú
 An empty field removes the key.	Un campo vacío elimina la clave.
 An empty file.	Un archivo vacío.
 Android	Android
-Android Emulators and Phones	Emuladores y teléfonos Android
-Android SDK and emulator available.	SDK y emulador de Android disponibles.
-Android SDK is available.	El SDK de Android está disponible.
 Another Noe	Otro Noe
 Another address	Otra dirección
 Another address like OpenAI	Otra dirección, como la de OpenAI
@@ -782,7 +775,6 @@ Changed guest links setting	Cambió el ajuste de enlaces de invitado
 Changed guest sharing of a thread	Cambió el uso compartido de un hilo con invitados
 Changed local usage collection	Cambió la recopilación de uso local
 Changed organization policy	Cambió la política de la organización
-Changed phone and simulator settings	Cambió los ajustes de teléfono y simulador
 Changed release track	Cambió el canal de lanzamiento
 Changed server or workspace settings	Cambió los ajustes del servidor o del espacio de trabajo
 Changed several threads	Varios hilos cambiados
@@ -868,8 +860,6 @@ Checkout	Checkout
 Checkout for new threads	Checkout para hilos nuevos
 Checks	Comprobaciones
 Checks X-Noe-Sent-At (Unix milliseconds) and how long the request waited in Noe.	Comprueba X-Noe-Sent-At (milisegundos Unix) y cuánto tiempo esperó la solicitud en Noe.
-Checks Xcode (macOS) and Android SDK tools on each worker, and manages device hub and agent-device versions.	Comprueba Xcode (macOS) y las herramientas del SDK de Android en cada worker, y gestiona las versiones de device hub y agent-device.
-Checks Xcode (macOS) and Android SDK tools on this worker. Missing one platform does not block the other.	Comprueba Xcode (macOS) y las herramientas del SDK de Android en este worker. Que falte una plataforma no bloquea la otra.
 Checks fail	Las comprobaciones fallan
 Checks failed	Comprobaciones fallidas
 Checks pass	Las comprobaciones pasan
@@ -1077,8 +1067,6 @@ Connect a worker server first.	Conecta primero un servidor de trabajo.
 Connect a worker server to import sessions.	Conecta un servidor de trabajo para importar sesiones.
 Connect a worker server to scan sessions.	Conecta un servidor de trabajo para analizar sesiones.
 Connect again	Volver a conectar
-Connect an Android phone with USB debugging, install the Android emulator tools, or add a remote Mac or Simlock source in Settings.	Conecta un teléfono Android con depuración USB, instala las herramientas del emulador de Android o añade un Mac remoto o un origen de Simlock en ajustes.
-Connect simulators and phones on another machine over SSH, Expo Simulators in the cloud, or a Simlock pool.	Conecta simuladores y teléfonos de otra máquina por SSH, Expo Simulators en la nube o un grupo de Simlock.
 Connect to interact	Conecta para interactuar
 Connected	Conectado
 Connected now	Conectado ahora
@@ -1436,10 +1424,8 @@ Empty takes the main one	Vacío usa el principal
 Empty takes the name of the service.	Vacío toma el nombre del servicio.
 Empty takes the usual one. Another one is for example http://localhost:#/v#. A server calls it, so localhost is that server.	Vacío usa el habitual. Otro es, por ejemplo, http://localhost:#/v#. Un servidor lo llama, así que localhost es ese servidor.
 Empty: *	Vacío: *
-Emulator name	Nombre del emulador
 Enable	Activar
 Enable device hub	Activar hub de dispositivos
-Enable this worker to open Android Emulators, USB phones and iOS Simulators.	Permite que este worker abra emuladores de Android, teléfonos USB y simuladores de iOS.
 Enable workflows	Activar flujos de trabajo
 Enable workflows first.	Activa primero los flujos de trabajo.
 Enabled	Activado
@@ -1532,11 +1518,6 @@ Expired	Caducado
 Expired after *	Caducó después de *
 Expires in # *. Manage links in Settings, Shared links.	Caduca en # *. Gestiona los enlaces en Ajustes, Enlaces compartidos.
 Expires in days	Caduca en días
-Expo	Expo
-Expo Cloud	Expo Cloud
-Expo Simulators requires a paid Expo account. Sessions bill the Expo account until they stop.	Expo Simulators requiere una cuenta de pago de Expo. Las sesiones se cobran a la cuenta de Expo hasta que se detengan.
-Expo access token	Token de acceso de Expo
-Expo project	Proyecto de Expo
 Export	Exportar
 Export JSON	Exportar JSON
 Export logs	Exportar registros
@@ -1714,7 +1695,6 @@ From # to $SHARE_MAX_DAYS (default $SHARE_DEFAULT_DAYS)	De # a $SHARE_MAX_DAYS (
 From a linked Noe	Desde un Noe vinculado
 From a message	Desde un mensaje
 From here on * answers. It reads the conversation above first.	A partir de ahora, * responde. Antes lee la conversación de arriba.
-From simlock --gateway token create --role agent	Desde simlock --gateway token create --role agent
 From the start	Desde el principio
 From the start of the thread to this turn	Desde el principio del hilo hasta este turno
 Frozen snapshot links	Enlaces de instantánea congelados
@@ -1971,9 +1951,6 @@ Input, input from the cache and output	Entrada, entrada desde la caché y salida
 Insert new line	Insertar salto de línea
 Inside this agent’s projects folder. Leave blank for the default.	Dentro de la carpeta de proyectos de este agente. Déjalo en blanco para usar la predeterminada.
 Install	Instalar
-Install Android tools	Instalar herramientas de Android
-Install Android tools and emulator image	Instalar herramientas de Android e imagen del emulador
-Install Android tools and image	Instalar herramientas de Android e imagen
 Install Git from https://git-scm.com. Without it no project works here.	Instala Git desde https://git-scm.com. Sin él, ningún proyecto funciona aquí.
 Install Noe	Instalar Noe
 Install a Linux agent	Instala un agente de Linux
@@ -1998,7 +1975,6 @@ Installed	Instalado
 Installed noe-workflows.	noe-workflows instalado.
 Installed · sign in below	Instalado · inicia sesión abajo
 Installing	Instalando
-Installing Android tools…	Instalando herramientas de Android…
 Installing · waiting for reconnection	Instalando · esperando reconexión
 Installing…	Instalando…
 Instead of green and red, for people who cannot tell those apart.	En lugar de verde y rojo, para personas que no distinguen estos colores.
@@ -2202,7 +2178,6 @@ Learned	Aprendido
 Lease minutes must be between # and #.	Los minutos de alquiler deben estar entre # y #.
 Leases at once	Alquileres simultáneos
 Leases at once must be between # and #.	Los alquileres simultáneos deben estar entre # y #.
-Leases simulators and enrolled physical phones from your Simlock gateway. Returning a simulator wipes it.	Alquila simuladores y teléfonos físicos registrados desde tu pasarela de Simlock. Devolver un simulador lo borra por completo.
 Leave empty for the project's base branch.	Déjalo vacío para usar la rama base del proyecto.
 Leave folder out for a fresh checkout on another worker.	Omite la carpeta para obtener una copia nueva en otro worker.
 Leave it empty and Noe makes one.	Déjalo vacío y Noe creará uno.
@@ -2929,7 +2904,6 @@ Only for: *	Solo para: *
 Only idle, unshared worktrees with all commits pushed. Local files, including ignored files, prevent removal. Branches stay.	Solo árboles de trabajo inactivos y no compartidos, con todos los commits subidos. Los archivos locales, incluidos los ignorados, impiden eliminarlos. Las ramas se conservan.
 Only in *.	Solo en *.
 Only its own conversation	Solo su propia conversación
-Only local simulators on connected workers are configured.	Solo se configuran simuladores locales en los workers conectados.
 Only messages of people can be changed.	Solo se pueden cambiar los mensajes de personas.
 Only names that contain this	Solo nombres que contengan esto
 Only pages of this address itself can use it.	Solo las páginas de esta misma dirección pueden usarlo.
@@ -3153,7 +3127,6 @@ Phone	Teléfono
 Phone appearance, haptics and keyboard	Apariencia, vibración y teclado del teléfono
 Phone pairing QR code	Código QR para emparejar el teléfono
 Phone pairing code (valid # minutes, one use)	Código para emparejar el teléfono (válido # {minuto|minutos}, un uso)
-Phones & simulators	Teléfonos y simuladores
 Phones show a PDF only by itself.	En los teléfonos, un PDF solo se muestra por sí mismo
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	Los teléfonos muestran las primeras cuatro pestañas activadas y Ajustes abajo. Se guarda en este dispositivo.
 Photos	Fotos
@@ -3530,7 +3503,6 @@ Review the change before increasing collection.	Revisa el cambio antes de aument
 Review the changes before applying settings.	Revisa los cambios antes de aplicar los ajustes
 Review the delegated result against the original request. Report gaps and missing evidence.	Revisa el resultado delegado frente a la solicitud original. Informa de las lagunas y de las pruebas que falten.
 Review updates	Revisar actualizaciones
-Review what runs on this worker before using simulators and emulators.	Revisa qué se ejecuta en este worker antes de usar simuladores y emuladores
 Review · #	Revisión · #
 Reviewed an unconfirmed operation	Revisó una operación no confirmada
 Reviewers	Revisores
@@ -3590,9 +3562,7 @@ Sat	sáb
 Saturday	Sábado
 Save	Guardar
 Save *	Guardar *
-Save Expo source	Guardar fuente de Expo
 Save SSH machine	Guardar máquina SSH
-Save Simlock pool	Guardar pool de Simlock
 Save an address and restart its exporter to send a measurement every minute. A test sends an empty request. Clearing the address and saving stops export immediately.	Guarda una dirección y reinicia su exportador para enviar una medición cada minuto. Una prueba envía una solicitud vacía. Borrar la dirección y guardar detiene la exportación de inmediato
 Save and check	Guardar y comprobar
 Save and use	Guardar y usar
@@ -3801,7 +3771,6 @@ Set up all	Configurar todo
 Set up an agent above to enable Start, or continue without an agent.	Configura un agente arriba para activar Iniciar, o continúa sin agente.
 Set up an agent from Welcome	Configura un agente desde Bienvenida
 Set up at least one agent first, or choose Start without an agent.	Configura al menos un agente primero o elige Iniciar sin agente.
-Set up phones and simulators	Configurar teléfonos y simuladores
 Set up your agents, import old CLI conversations, and connect your phone.	Configura tus agentes, importa conversaciones antiguas de la CLI y conecta tu teléfono.
 Set-Cookie	Set-Cookie
 Set: *	Definido: *
@@ -3976,9 +3945,6 @@ Signed out of a forge	Sesión cerrada en una forja
 Signed out there, so nothing is sent	Sesión cerrada allí, así que no se envía nada
 Signing in is not set up yet. Add the OAuth client of TerraScale.	El inicio de sesión aún no está configurado. Añade el cliente OAuth de TerraScale.
 Signing out…	Cerrando sesión…
-Simlock	Simlock
-Simlock Pool	Pool de Simlock
-Simulators	Simuladores
 Single sentences that * and its agents follow in every turn. What you write to it with always, never, when, or from now on is added here by itself.	Frases sueltas que * y sus agentes siguen en cada turno. Lo que escribas aquí con siempre, nunca, cuando o a partir de ahora se añade solo.
 Size	Tamaño
 Size in the composer	Tamaño en el redactor
@@ -4149,7 +4115,6 @@ Storage	Almacenamiento
 Storage cleanup	Limpieza de almacenamiento
 Store key	Guardar clave
 Stored * bytes. Showing a preview.	Se han guardado * bytes. Mostrando una vista previa.
-Stream live Android Emulators, Android phones and iOS Simulators beside any thread. Off by default.	Transmite en directo emuladores de Android, teléfonos Android y simuladores de iOS junto a cualquier hilo. Desactivado por defecto.
 Streaming haptics	Respuesta háptica en streaming
 Strict-Transport-Security	Strict-Transport-Security
 Style	Estilo
@@ -5150,7 +5115,6 @@ Turn on *	Activar *
 Turn on Guest links in Settings, Shared links first.	Activa los enlaces de invitado en Ajustes, primero en Enlaces compartidos.
 Turn on guest links	Activar enlaces de invitado
 Turn on notifications	Activar notificaciones
-Turn on to start the device hub and check Xcode and Android tools on workers.	Actívalo para iniciar el centro de dispositivos y comprobar las herramientas de Xcode y Android en los trabajadores.
 Turn: *	Turno: *
 Turns	Turnos
 Turns that run now keep the version that they have.	Los turnos que se ejecutan ahora conservan la versión que tienen.
@@ -5307,7 +5271,6 @@ Use normal priority for new jobs? Existing jobs keep their current priority.	¿U
 Use one emoji, or one or two letters.	Usa un emoji o una o dos letras.
 Use only the workspaces and machines you have permission to access. The owner controls access and can review activity. Each connected provider applies its own terms. Noe is distributed under the MIT license, without warranty.	Usa solo los espacios de trabajo y las máquinas a los que tengas permiso de acceso. El propietario controla el acceso y puede revisar la actividad. Cada proveedor conectado aplica sus propias condiciones. Noe se distribuye bajo la licencia MIT, sin garantía.
 Use pasted link	Usar enlace pegado
-Use phones and simulators	Usar teléfonos y simuladores
 Use read, comment, close, merge or wait.	Usar leer, comentar, cerrar, fusionar o esperar.
 Use run_command IDs from this thread. Check command_status.	Usa los IDs de run_command de este hilo. Comprueba command_status.
 Use schemaVersion # and an organization. Remove unknown or duplicate fields.	Usa schemaVersion # y una organización. Elimina los campos desconocidos o duplicados.
@@ -5650,8 +5613,6 @@ Written here	Escrito aquí
 Wrote a message	Escribió un mensaje
 Wrote to *	Escribió a *
 Wrote to a bot	Escribió a un bot
-Xcode and iOS Simulator are available.	Xcode y el simulador de iOS están disponibles.
-Xcode and iOS Simulator available.	Xcode y el simulador de iOS disponibles.
 Xcode: *	Xcode: *
 Yellow	Amarillo
 Yes	Sí
@@ -5679,7 +5640,6 @@ You may not change files here. Go back without them.	Aquí no puedes modificar a
 You may not do that any more. Load the page again.	Ya no puedes hacer eso. Vuelve a cargar la página.
 You may not do that.	No puedes hacer eso.
 You may not link another Noe.	No puedes vincular otro Noe.
-You must accept the Android SDK License Agreement first.	Primero debes aceptar el Acuerdo de licencia del SDK de Android.
 You need no account and no password. This browser stays signed in while you use it.	No necesitas cuenta ni contraseña. Este navegador mantiene la sesión iniciada mientras lo usas.
 You need permission to manage accounts.	Necesitas permiso para gestionar cuentas.
 You stopped the lead. Write in its thread to go on.	Has detenido al líder. Escribe en su hilo para continuar.

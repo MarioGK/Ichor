@@ -140,10 +140,9 @@ pub fn World.browser_seen(mut w: World, host: str, view: wire.BrowserView, mut f
 /// Keeps a picture that a model took, and shows it in the thread.
 pub fn World.browser_picture(mut w: World, host: str, turn: str, title: str, picture: wire.Attachment) needs { Change } {
     let .Some(x) = w.turns.rows.get_cloned(turn) else { return }
-    if x.host != host || (picture.mime != "image/jpeg" && picture.mime != "image/png") || picture.data.len() > 13_981_016 { return }
+    if x.host != host || picture.mime != "image/jpeg" || picture.data.len() > 13_981_016 { return }
     let id = new_id("im")
-    let ext = if picture.mime == "image/png" { "png" } else { "jpg" }
-    w.files.put(File { id: id.clone(), name: "$id.$ext", mime: picture.mime.clone(), data: picture.data.clone(), at: now() })
+    w.files.put(File { id: id.clone(), name: "$id.jpg", mime: picture.mime.clone(), data: picture.data.clone(), at: now() })
     let text = short(w.mask(title).replace("\n", " ").replace("[", "(").replace("]", ")"), 200)
     w.add_item(Item {
         id: new_id("it"), thread: x.thread.clone(), turn: turn.clone(), n: w.next_n(x.thread), author: .Model, kind: .Notice, text,

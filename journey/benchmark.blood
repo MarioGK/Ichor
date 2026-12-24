@@ -8,6 +8,7 @@ namespace journey
 pub struct Feature {
     pub id: str,
     /// `open`: still to build. `proven`: a step must prove it, or the journey fails. `native`: impossible in a browser. `dead`: never worked in the old Noe either.
+    /// `dropped`: the owner does not want it.
     pub state: str = "open",
     pub name: str = "",
     pub what: str = "",
@@ -50,7 +51,7 @@ pub fn score(ends: Vec<Ending>, complete: bool) -> bool needs { std.sys.Stdio, s
             wanted += 1
             if seen { have += 1 }
         }
-        let word = if seen { "yes" } else if f.state == "native" || f.state == "dead" { f.state.clone() } else { "NO" }
+        let word = if seen { "yes" } else if f.state == "native" || f.state == "dead" || f.state == "dropped" { f.state.clone() } else { "NO" }
         lines.push("$word\t${f.id}\t${f.name}")
         if complete && f.state == "proven" && !seen { wrong.push("${f.id} was proven before and is not any more: ${f.name}") }
         if seen && f.state == "open" { lines.push("\tmark ${f.id} as proven in $FEATURES") }

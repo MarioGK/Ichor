@@ -61,3 +61,10 @@ pub fn prepare_repositories(setup: Setup, plan: wire.RepositoryPlan) -> str need
     std.sys.Fs.rename(ready, final) catch { e => fail refused(e) }
     folder
 }
+
+/// The value of a variable in the list `NAME=value` that a program gets.
+priv fn env_get(env: Vec<str>, name: str) -> str {
+    let prefix = "$name="
+    for e in env { if e.starts_with(prefix) { return e[prefix.len()..e.len()].clone() } }
+    ""
+}

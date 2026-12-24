@@ -51,8 +51,6 @@ pub enum Do {
     /// What a person does in the browser of a thread. `site` is the address of Noe itself, which no browser may open.
     Browser { thread: str, place: Place, site: str = "", what: BrowserHand },
     /// All programs that somebody added. Only for agents that say `Hello.programs`.
-    /// Phones, emulators and simulators on this worker. See `devices.blood`.
-    Devices { what: DeviceDo },
     /// `choices` are those of this server, such as ("chrome", "off").
     Programs { list: Vec<Program>, mark: str, choices: Vec<Pair> = [] },
 }
@@ -376,12 +374,6 @@ pub enum Said {
     Browser { view: BrowserView },
     /// A picture that a model took in its browser.
     Picture { turn: str, title: str, picture: Attachment },
-    /// State of phones, emulators and simulators on this worker. Never numbered.
-    DeviceHost { report: DeviceHostReport },
-    /// Live picture and state of a thread's open device. Never numbered.
-    DeviceView { view: DevicePanelView },
-    /// Answer to an agent device tool call or remote source test.
-    DeviceResult { result: DeviceCallResult },
     /// The agent goes and comes back: `update` when another version is installed first, or `restart`.
     Bye { why: str },
     Reached { state: Reached },

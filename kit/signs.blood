@@ -70,7 +70,6 @@ pub fn sign_of(name: str) -> str {
         "Memory reviews" | "Memory review" => "brain/pink"
         "Devices" => "globe/blue"
         "Shared links" => "out/blue"
-        "Simulators" | "Phones & simulators" => "phone/sky"
         "New devices" => "key/green"
         "Copies on this device" => "archive/sky"
         "Page not found" => "search/slate"

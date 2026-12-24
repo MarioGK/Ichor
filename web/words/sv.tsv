@@ -208,10 +208,8 @@ Add *	Lägg till *
 Add * as a project first, so that a server can read it.	Lägg till * som projekt först, så att en server kan läsa det.
 Add * in Noe	Lägg till * i Noe
 Add * in Settings, Secrets, and name it below.	Lägg till * i Inställningar, Hemligheter, och ange ett namn nedan.
-Add Expo Simulators	Lägg till Expo-simulatorer
 Add MCP server	Lägg till MCP-server
 Add SSH machine	Lägg till SSH-maskin
-Add Simlock pool	Lägg till Simlock-pool
 Add a condition	Lägg till ett villkor
 Add a key for OpenCode	Lägg till en nyckel för OpenCode
 Add a project	Lägg till ett projekt
@@ -311,7 +309,6 @@ Agent token	Agenttoken
 Agents	Agenter
 Agents allowed	Agenter tillåtna
 Agents at work	Agenter som arbetar
-Agents can call device_list, device_open, device_screenshot, device_close and the agent-device CLI. Off by default, per machine or project.	Agenter kan anropa device_list, device_open, device_screenshot, device_close och agent-device-CLI:t. Av som standard, per maskin eller projekt.
 Agents of this thread	Agenter i den här tråden
 AggregateError	AggregateError
 Alert text or JSON	Varningstext eller JSON
@@ -353,7 +350,6 @@ Allow a program to check this installation and manage all database backups for a
 Allow about # min per removal based on the last verification. No restart is needed.	Tillåt ungefär # min per borttagning baserat på senaste verifieringen. Ingen omstart krävs.
 Allow addresses	Tillåt adresser
 Allow agents	Tillåt agenter
-Allow agents on this worker to open devices, take screenshots and use agent-device. Off by default.	Tillåt agenter på den här arbetaren att öppna enheter, ta skärmbilder och använda agent-device. Av som standard.
 Allow agents to drive devices	Tillåt agenter att styra enheter
 Allow anyone, including strangers, to start *?	Tillåt vem som helst, även främlingar, att starta *?
 Allow background fetches on this project	Tillåt bakgrundshämtningar i det här projektet
@@ -383,9 +379,6 @@ An attached file is gone. Attach it again.	En bifogad fil är borta. Bifoga den 
 An empty field removes the key.	Ett tomt fält tar bort nyckeln.
 An empty file.	En tom fil.
 Android	Android
-Android Emulators and Phones	Android-emulatorer och telefoner
-Android SDK and emulator available.	Android SDK och emulator är tillgängliga.
-Android SDK is available.	Android SDK är tillgänglig.
 Another Noe	En annan Noe
 Another address	En annan adress
 Another address like OpenAI	En annan adress, till exempel OpenAI
@@ -782,7 +775,6 @@ Changed guest links setting	Ändrade inställningen för gästlänkar
 Changed guest sharing of a thread	Ändrade gästdelning av en tråd
 Changed local usage collection	Ändrade lokal insamling av användning
 Changed organization policy	Ändrade organisationens policy
-Changed phone and simulator settings	Ändrade inställningar för telefon och simulator
 Changed release track	Ändrade releasekanal
 Changed server or workspace settings	Ändrade inställningar för server eller arbetsyta
 Changed several threads	Ändrade flera trådar
@@ -868,8 +860,6 @@ Checkout	Checkout
 Checkout for new threads	Checkout för nya trådar
 Checks	Kontroller
 Checks X-Noe-Sent-At (Unix milliseconds) and how long the request waited in Noe.	Kontrollerar X-Noe-Sent-At (Unix-millisekunder) och hur länge begäran väntade i Noe.
-Checks Xcode (macOS) and Android SDK tools on each worker, and manages device hub and agent-device versions.	Kontrollerar Xcode (macOS) och Android SDK-verktyg på varje arbetare och hanterar versioner av device hub och agent-device.
-Checks Xcode (macOS) and Android SDK tools on this worker. Missing one platform does not block the other.	Kontrollerar Xcode (macOS) och Android SDK-verktyg på den här arbetaren. Om en plattform saknas hindrar det inte den andra.
 Checks fail	Kontroller misslyckas
 Checks failed	Kontroller misslyckades
 Checks pass	Kontroller går igenom
@@ -1075,8 +1065,6 @@ Connect a worker server first.	Anslut en server först.
 Connect a worker server to import sessions.	Anslut en server för att importera sessioner.
 Connect a worker server to scan sessions.	Anslut en server för att söka igenom sessioner.
 Connect again	Anslut igen
-Connect an Android phone with USB debugging, install the Android emulator tools, or add a remote Mac or Simlock source in Settings.	Anslut en Android-telefon med USB-felsökning, installera Android-emulatorverktygen eller lägg till en fjärrstyrd Mac eller Simlock-källa i inställningarna.
-Connect simulators and phones on another machine over SSH, Expo Simulators in the cloud, or a Simlock pool.	Anslut simulatorer och telefoner på en annan maskin via SSH, Expo Simulators i molnet eller en Simlock-pool.
 Connect to interact	Anslut för att interagera
 Connected	Ansluten
 Connected now	Ansluten nu
@@ -1434,10 +1422,8 @@ Empty takes the main one	Tomt väljer den huvudsakliga.
 Empty takes the name of the service.	Tomt väljer namnet på tjänsten.
 Empty takes the usual one. Another one is for example http://localhost:#/v#. A server calls it, so localhost is that server.	Tomt väljer den vanliga. En annan är till exempel http://localhost:#/v#. En server anropar den, så localhost är den servern.
 Empty: *	Tom: *
-Emulator name	Emulatornamn
 Enable	Aktivera
 Enable device hub	Aktivera enhetshubb
-Enable this worker to open Android Emulators, USB phones and iOS Simulators.	Låt den här arbetaren öppna Android-emulatorer, USB-telefoner och iOS-simulatorer.
 Enable workflows	Aktivera rutiner
 Enable workflows first.	Aktivera rutiner först.
 Enabled	Aktiverad
@@ -1530,11 +1516,6 @@ Expired	Utgången
 Expired after *	Gick ut efter *
 Expires in # *. Manage links in Settings, Shared links.	Går ut om # *. Hantera länkar under Inställningar, Delade länkar.
 Expires in days	Går ut om dagar
-Expo	Expo
-Expo Cloud	Expo Cloud
-Expo Simulators requires a paid Expo account. Sessions bill the Expo account until they stop.	Expo Simulators kräver ett betalt Expo-konto. Sessioner faktureras mot Expo-kontot tills de stoppas.
-Expo access token	Expo-åtkomsttoken
-Expo project	Expo-projekt
 Export	Exportera
 Export JSON	Exportera JSON
 Export logs	Exportera loggar
@@ -1711,7 +1692,6 @@ From # to $SHARE_MAX_DAYS (default $SHARE_DEFAULT_DAYS)	Från # till $SHARE_MAX_
 From a linked Noe	Från en länkad Noe
 From a message	Från ett meddelande
 From here on * answers. It reads the conversation above first.	Från och med här svarar *. Den läser först tråden ovan.
-From simlock --gateway token create --role agent	Från simlock --gateway token create --role agent
 From the start	Från början
 From the start of the thread to this turn	Från trådens början till den här turen
 Frozen snapshot links	Frysta ögonblicksbildslänkar
@@ -1968,9 +1948,6 @@ Input, input from the cache and output	Indata, indata från cachen och utdata
 Insert new line	Infoga ny rad
 Inside this agent’s projects folder. Leave blank for the default.	I den här agentens projektmapp. Lämna tomt för standardvärdet.
 Install	Installera
-Install Android tools	Installera Android-verktyg
-Install Android tools and emulator image	Installera Android-verktyg och emulatorbild
-Install Android tools and image	Installera Android-verktyg och bild
 Install Git from https://git-scm.com. Without it no project works here.	Installera Git från https://git-scm.com. Utan det fungerar inga projekt här.
 Install Noe	Installera Noe
 Install a Linux agent	Installera en Linux-agent
@@ -1995,7 +1972,6 @@ Installed	Installerad
 Installed noe-workflows.	Installerade noe-workflows.
 Installed · sign in below	Installerad · logga in nedan
 Installing	Installerar
-Installing Android tools…	Installerar Android-verktyg…
 Installing · waiting for reconnection	Installerar · väntar på återanslutning
 Installing…	Installerar…
 Instead of green and red, for people who cannot tell those apart.	I stället för grönt och rött, för personer som inte kan skilja på dem.
@@ -2198,7 +2174,6 @@ Learned	Lärt
 Lease minutes must be between # and #.	Lånetiden måste vara mellan # och # minuter.
 Leases at once	Lån samtidigt
 Leases at once must be between # and #.	Antalet lån samtidigt måste vara mellan # och #.
-Leases simulators and enrolled physical phones from your Simlock gateway. Returning a simulator wipes it.	Lånar simulatorer och inregistrerade fysiska telefoner från din Simlock-gateway. Om du lämnar tillbaka en simulator rensas den.
 Leave empty for the project's base branch.	Lämna tomt för projektets basgren.
 Leave folder out for a fresh checkout on another worker.	Lämna mappen tom för en ny utcheckning på en annan worker.
 Leave it empty and Noe makes one.	Lämna tomt, så skapar Noe ett
@@ -2925,7 +2900,6 @@ Only for: *	Bara för: *
 Only idle, unshared worktrees with all commits pushed. Local files, including ignored files, prevent removal. Branches stay.	Endast overksamma, ej delade arbetskopior med alla commits pushade. Lokala filer, även ignorerade filer, hindrar borttagning. Grenar finns kvar.
 Only in *.	Bara i *.
 Only its own conversation	Bara sin egen konversation
-Only local simulators on connected workers are configured.	Endast lokala simulatorer på anslutna arbetare är konfigurerade.
 Only messages of people can be changed.	Bara meddelanden från personer kan ändras.
 Only names that contain this	Bara namn som innehåller detta
 Only pages of this address itself can use it.	Bara sidor på just den här adressen kan använda den.
@@ -3149,7 +3123,6 @@ Phone	Telefon
 Phone appearance, haptics and keyboard	Telefonens utseende, haptik och tangentbord
 Phone pairing QR code	QR-kod för parning av telefon
 Phone pairing code (valid # minutes, one use)	Parningskod för telefon (giltig i # {minut|minuter}, engångsbruk)
-Phones & simulators	Telefoner och simulatorer
 Phones show a PDF only by itself.	Telefoner visar en PDF ensam.
 Phones show the first four enabled tabs plus Settings at the bottom. Saved on this device.	Telefoner visar de första fyra aktiverade flikarna plus Inställningar längst ned. Sparas på den här enheten.
 Photos	Foton
@@ -3526,7 +3499,6 @@ Review the change before increasing collection.	Granska ändringen innan du öka
 Review the changes before applying settings.	Granska ändringarna innan du tillämpar inställningarna.
 Review the delegated result against the original request. Report gaps and missing evidence.	Granska det delegerade resultatet mot den ursprungliga begäran. Rapportera luckor och saknade belägg.
 Review updates	Granska uppdateringar
-Review what runs on this worker before using simulators and emulators.	Granska vad som körs på den här arbetaren innan du använder simulatorer och emulatorer.
 Review · #	Granska · #
 Reviewed an unconfirmed operation	Granskade en obekräftad åtgärd
 Reviewers	Granskare
@@ -3586,9 +3558,7 @@ Sat	lör
 Saturday	Lördag
 Save	Spara
 Save *	Spara *
-Save Expo source	Spara Expo-källa
 Save SSH machine	Spara SSH-maskin
-Save Simlock pool	Spara Simlock-pool
 Save an address and restart its exporter to send a measurement every minute. A test sends an empty request. Clearing the address and saving stops export immediately.	Spara en adress och starta om exportören för att skicka en mätning varje minut. Ett test skickar en tom förfrågan. Om du rensar adressen och sparar stoppas exporten direkt.
 Save and check	Spara och kontrollera
 Save and use	Spara och använd
@@ -3795,7 +3765,6 @@ Set up all	Konfigurera alla
 Set up an agent above to enable Start, or continue without an agent.	Konfigurera en agent ovan för att aktivera Starta, eller fortsätt utan agent.
 Set up an agent from Welcome	Konfigurera en agent från välkomstsidan
 Set up at least one agent first, or choose Start without an agent.	Konfigurera minst en agent först, eller välj Starta utan agent.
-Set up phones and simulators	Konfigurera telefoner och simulatorer
 Set up your agents, import old CLI conversations, and connect your phone.	Konfigurera dina agenter, importera gamla CLI-konversationer och anslut din telefon.
 Set-Cookie	Set-Cookie
 Set: *	Inställd: *
@@ -3970,9 +3939,6 @@ Signed out of a forge	Utloggad från en forge
 Signed out there, so nothing is sent	Utloggad där, så inget skickas
 Signing in is not set up yet. Add the OAuth client of TerraScale.	Inloggning är inte inställd ännu. Lägg till OAuth-klienten för TerraScale.
 Signing out…	Loggar ut…
-Simlock	Simlock
-Simlock Pool	Simlock Pool
-Simulators	Simulatorer
 Single sentences that * and its agents follow in every turn. What you write to it with always, never, when, or from now on is added here by itself.	Enskilda meningar som * och dess agenter följer i varje tur. Det du skriver till den med always, never, when eller from now on läggs till här av sig själv.
 Size	Storlek
 Size in the composer	Storlek i skrivfältet
@@ -4143,7 +4109,6 @@ Storage	Lagring
 Storage cleanup	Rensning av lagring
 Store key	Spara nyckel
 Stored * bytes. Showing a preview.	Lagrade * byte. Visar en förhandsvisning.
-Stream live Android Emulators, Android phones and iOS Simulators beside any thread. Off by default.	Strömma live Android-emulatorer, Android-telefoner och iOS-simulatorer bredvid valfri tråd. Av som standard.
 Streaming haptics	Haptisk strömning
 Strict-Transport-Security	Strict-Transport-Security
 Style	Stil
@@ -5194,7 +5159,6 @@ Turn on *	Slå på *
 Turn on Guest links in Settings, Shared links first.	Slå på gästlänkar i inställningar, under delade länkar först
 Turn on guest links	Aktivera gästlänkar
 Turn on notifications	Slå på aviseringar
-Turn on to start the device hub and check Xcode and Android tools on workers.	Aktivera för att starta enhetshubben och kontrollera Xcode- och Android-verktygen på arbetarna.
 Turn: *	Tur: *
 Turns	Turer
 Turns that run now keep the version that they have.	Turer som körs nu behåller den version de har.
@@ -5351,7 +5315,6 @@ Use normal priority for new jobs? Existing jobs keep their current priority.	Anv
 Use one emoji, or one or two letters.	Använd en emoji eller en eller två bokstäver.
 Use only the workspaces and machines you have permission to access. The owner controls access and can review activity. Each connected provider applies its own terms. Noe is distributed under the MIT license, without warranty.	Använd bara arbetsytor och maskiner du har behörighet till. Ägaren styr åtkomsten och kan granska aktiviteten. Varje ansluten leverantör tillämpar sina egna villkor. Noe distribueras under MIT-licensen, utan garanti.
 Use pasted link	Använd inklistrad länk
-Use phones and simulators	Använd telefoner och simulatorer
 Use read, comment, close, merge or wait.	Läs, kommentera, stäng, slå ihop eller vänta.
 Use run_command IDs from this thread. Check command_status.	Använd run_command-ID:n från den här tråden. Kontrollera command_status.
 Use schemaVersion # and an organization. Remove unknown or duplicate fields.	Använd schemaVersion # och en organisation. Ta bort okända eller dubbla fält.
@@ -5694,8 +5657,6 @@ Written here	Skrivet här
 Wrote a message	Skrev ett meddelande
 Wrote to *	Skrev till *
 Wrote to a bot	Skrev till en bot
-Xcode and iOS Simulator are available.	Xcode och iOS-simulatorn är tillgängliga.
-Xcode and iOS Simulator available.	Xcode och iOS-simulatorn finns.
 Xcode: *	Xcode: *
 Yellow	Gul
 Yes	Ja
@@ -5723,7 +5684,6 @@ You may not change files here. Go back without them.	Du får inte ändra filer h
 You may not do that any more. Load the page again.	Du får inte göra det längre. Ladda om sidan.
 You may not do that.	Du får inte göra det.
 You may not link another Noe.	Du får inte länka en annan Noe.
-You must accept the Android SDK License Agreement first.	Du måste först godkänna licensavtalet för Android SDK.
 You need no account and no password. This browser stays signed in while you use it.	Du behöver inget konto och inget lösenord. Den här webbläsaren förblir inloggad så länge du använder den.
 You need permission to manage accounts.	Du behöver behörighet för att hantera konton.
 You stopped the lead. Write in its thread to go on.	Du stoppade ledaren. Skriv i dess tråd för att fortsätta.

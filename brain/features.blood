@@ -87,7 +87,6 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if w.pull_pages(q) is .Some(p) { return .Some(p) }
     if w.issue_pages(q) is .Some(p) { return .Some(p) }
     if w.connection_pages(q) is .Some(p) { return .Some(p) }
-    if w.simulators_page(q) is .Some(p) { return .Some(p) }
     match q.at(0) {
         "" => .Some(w.home_page(q))
         "welcome" => .Some(w.welcome_page(q))
@@ -159,7 +158,6 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
     if w.pull_acts(q) is .Some(r) { return r }
     if w.issue_acts(q) is .Some(r) { return r }
     if w.connection_acts(q) is .Some(r) { return r }
-    if w.simulators_act(q) is .Some(r) { return r }
     match q.at(0) {
         "t" => w.thread_act_once(q)
         "welcome" => w.welcome_act(q)
@@ -232,7 +230,6 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     if w.draw_pull_part(kind, id) is .Some(d) { return .Some(d) }
     if w.draw_issue_part(kind, id) is .Some(d) { return .Some(d) }
     if w.draw_connection_part(kind, id) is .Some(d) { return .Some(d) }
-    if w.simulators_draw(kind, id) is .Some(d) { return .Some(d) }
     match kind {
         "commit-text" => .Some(w.draw_commit_text(id))
         "action" => w.draw_action(id)
@@ -323,7 +320,6 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         parts.push("machine:$id")
         parts.push("turns:$id")
         parts.push("guest-requests:$id")
-        parts.push("phone-float:$id")
         if w.rooms.has(id) {
             parts.push("room:$id")
             parts.push("roomset:$id")
@@ -338,7 +334,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("side-panel:") { return ["side-turns:${topic[11..topic.len()]}"] }
     if topic.starts_with("welcome:") { return [topic.clone(), "welcome-footer:${topic[8..topic.len()]}"] }
     if topic.starts_with("prs:") { return [topic.clone()] }
-    if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("beside:") || topic.starts_with("strip:") || topic.starts_with("linked-items:") || topic.starts_with("import:") || topic.starts_with("phone:") || topic.starts_with("simulators:") { return [topic.clone()] }
+    if topic.starts_with("browser:") || topic.starts_with("team:") || topic.starts_with("beside:") || topic.starts_with("strip:") || topic.starts_with("linked-items:") || topic.starts_with("import:") { return [topic.clone()] }
     if topic == "fleet" { return ["fleet", "fleetmap", "ways"] }
     if topic.starts_with("joins:") { return [topic.clone()] }
     if topic.starts_with("reach:") { return ["reach:${split_part(split_part(topic).1).1}"] }

@@ -55,7 +55,6 @@ pub fn World.tools_for(w: World, by: Caller) -> Vec<str> needs { std.sys.Clock }
     if w.mcp_files_allowed(by) { list.append_move(mcp_file_tools()) }
     if w.mcp_owner(by).is_some() { list.append_move([McpRun.entry(), McpStatus.entry(), McpStop.entry()]) }
     list.append_move(w.thread_tool_entries(by))
-    list.append_move(w.device_tools(by))
     list.append_move(look_tools())
     w.allowed_tools(by, list)
 }
@@ -75,7 +74,6 @@ pub fn World.use_tool(mut w: World, by: Caller, name: str, args: str) -> Result<
     if w.host_tool(by, name, args) is .Some(done) { return done }
     if w.connection_tool(by, name, args) is .Some(done) { return done }
     if w.delegate_tool(by, name, args) is .Some(done) { return done }
-    if w.device_tool(by, name, args) is .Some(done) { return done }
     if w.look_tool(by, name, args) is .Some(done) { return done }
     if w.report_tool(by, name, args) is .Some(done) { return done }
     match name {
@@ -180,7 +178,6 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     if what == "call" && (http.Form.get_cloned(query, "id") ?? "").starts_with("command_") { return http.Response.json(200, w.mcp_command_result(by, http.Form.get_cloned(query, "id") ?? "")) }
     if what == "call" && (http.Form.get_cloned(query, "id") ?? "").starts_with("as_") { return http.Response.json(200, w.secret_call(by, http.Form.get_cloned(query, "id") ?? "")) }
     if what == "call" { if w.wait_result(by, http.Form.get_cloned(query, "id") ?? "") is .Some(done) { return http.Response.json(200, done) } }
-    if what == "call" { if w.device_wait_result(by, http.Form.get_cloned(query, "id") ?? "") is .Some(done) { return http.Response.json(200, done) } }
     if what == "call" { return http.Response.json(200, w.call_result(by, http.Form.get_cloned(query, "id") ?? "")) }
     if what == "skill" { return w.skill_download(by, http.Form.get_cloned(query, "id") ?? "") }
     let call = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }
