@@ -298,8 +298,9 @@ priv fn agents_folder(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.open("${w.origin}/agents")?
     b.see("Runs sleep 15", "#agentlist")?
     b.see("Orchard (", "#agentlist")?
-    b.see("1 work", "#agentlist")?
-    b.see("1", "side.agents .badge")?
+    // The routine from before can be at work too.
+    b.wait_for("the list and the side say how many work", "(n => n > 0 && document.querySelector('[data-c=\"side.agents\"] .badge')?.textContent.trim() === String(n))(document.querySelectorAll('#agentlist section[aria-label=\"Working now\"] a.agent-line').length)")?
+    b.wait_for("the line has the sum", "/[1-9] works?, 0 wait/.test(document.querySelector('#agentlist').innerText)")?
     b.proves("old.agents.page")
     b.fill("agents.search", "orchard")?
     b.press("Enter")?
@@ -334,6 +335,12 @@ priv fn agents_folder(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.open("${w.origin}/t/th_limited")?
     queue_later(mut b, "COCOA", "#turns .it .md")?
     b.proves("t3.queue.limit-recovery")
+
+    b.step("The message that was sent once more has its answer")?
+    b.open("${w.origin}/t/th_signed")?
+    queue_later(mut b, "MARZIPAN", "#turns .it .md")?
+    b.proves("t3.tool.retry")
+    b.proves("old.chat.retry")
 }
 
 /// Runs Git in a folder of this run and returns what it printed.
@@ -365,7 +372,8 @@ priv fn agents_errors(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.proves("old.chat.failure-cause")
     b.open("${w.origin}/t/th_signed")?
     b.click_for("turn.retry", .Gone("This turn failed."))?
-    b.see("MARZIPAN", "#turns .it .md")?
-    b.proves("t3.tool.retry")
-    b.proves("old.chat.retry")
+    // No server takes work yet. The answer is looked at when one does, see `agents_folder`.
+    b.see("MARZIPAN", "#turns .mine")?
+    b.see("Waiting for a server", "#head")?
+    b.gone("The last turn failed", "#cards")?
 }

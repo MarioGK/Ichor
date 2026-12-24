@@ -38,8 +38,8 @@ old.bot.files	proven	Private files of the bot	Files under @bot/ live outside of 
 old.bot.instructions	proven	Instructions apart from the soul	INSTRUCTIONS.md holds commands and conventions of the project in its own tab.
 old.bot.one-per-project	proven	One lasting bot for each project	Creating a project creates its bot with one endless conversation.
 old.bot.peer-list	proven	List other bots of the workspace	Tool projects.list gives other projects with their bot, its state and repositories.
-old.bot.peer-send	open	A bot asks another bot	bots.send sends a question (read only) or a command to the bot of another project. Its final answer starts a new turn for the sender. At most 50 messages follow from one message of a person.
-old.bot.peer-wait	open	Wait for the answer of a bot	bots.messages shows the last 5 exchanges and waits up to 2 minutes for an open answer.
+old.bot.peer-send	proven	A bot asks another bot	bots.send sends a question (read only) or a command to the bot of another project. Its final answer starts a new turn for the sender. At most 50 messages follow from one message of a person.
+old.bot.peer-wait	proven	Wait for the answer of a bot	bots.messages shows the last 5 exchanges and waits up to 2 minutes for an open answer.
 old.bot.rule-capture	proven	Rules caught from what you write	Sentences such as "always ...", "never ...", "when ...", "from now on", also "sempre", "nunca", "quando", become rules by themselves. Questions and code are ignored.
 old.bot.rule-pin	proven	Pin a rule	A pinned rule comes first and wins over others.
 old.bot.rule-undo	proven	Undo a captured rule in the chat	The chat shows "Saved to Bot Soul" with the rule and the buttons Undo and Edit.
@@ -567,17 +567,17 @@ t3.browser.terminal-setup	open	Prepare a Linux host	'sudo t3 browser setup' inst
 t3.browser.unreachable	open	Page cannot be reached	Plain text for DNS, refused, timeout, certificate and more, with hints and Reload.
 t3.browser.viewport	open	Sizes of phones and tablets	Fill, free size (240 to 3840) or 17 devices, portrait or landscape, drag at the edges, lock the ratio.
 t3.browser.zoom	open	Zoom	17 steps from 25% to 500%, mod with +, - and 0; default in Settings.
-t3.card.automation-result	open	Runs of automations in the thread	A message of a scheduled task names the automation, folds and links to it; its tasks can be run, paused and changed beside the thread.
+t3.card.automation-result	proven	Runs of automations in the thread	A message of a scheduled task names the automation, folds and links to it; its tasks can be run, paused and changed beside the thread.
 t3.card.branch-changed	open	Notice when the branch changed	When the folder is on another branch than at the last turn, a notice offers Restore branch or Dismiss.
-t3.card.error	open	Error of the thread above the composer	The last error stays visible with Dismiss; a workspace limit of ChatGPT offers a request text for the admin to copy.
+t3.card.error	proven	Error of the thread above the composer	The last error stays visible with Dismiss; a workspace limit of ChatGPT offers a request text for the admin to copy.
 t3.card.feedback	open	Agent proposes a report to the makers	A card shows the whole report before it leaves, with 'Include the conversation', Send and Don't send. Setting: off, when asked, or automatic.
 t3.card.guest-messages	proven	Messages of guests wait for you	With a guest link a guest sees the thread live; each message shows with its name above the composer until Send or Dismiss, and sent ones are marked as from the guest.
 t3.card.handoff	proven	Agent asks to move the thread	A card offers to move the thread with conversation and uncommitted changes to another machine: choose machine and project, Move or Not now. The old copy becomes read-only and links to the new one.
 t3.card.link-machine	proven	Agent asks to link a machine	A card lets the owner review and allow or decline a link to another machine, with address, pairing code and access level.
 t3.card.read-only	proven	Read-only view of a thread	A moved thread, a thread on a linked machine and one without rights show without composer and say why.
-t3.card.status-line	open	Snoozed or settled shows at the end	The end of the thread says 'Snoozed, 3 h left' with Wake now or 'Settled' with Un-settle.
-t3.card.workflow	open	Start of a workflow in the thread	A thread started by a workflow shows its phases and script, folded with 'Show full script', and links to the threads of each phase.
-t3.card.worktree-setup	open	Progress of the worktree setup	A card in the thread shows project, branch, base, path and setup script while the folder is made, with output, Open terminal, Work locally and Cancel, and it stays when the setup failed.
+t3.card.status-line	proven	Snoozed or settled shows at the end	The end of the thread says 'Snoozed, 3 h left' with Wake now or 'Settled' with Un-settle.
+t3.card.workflow	proven	Start of a workflow in the thread	A thread started by a workflow shows its phases and script, folded with 'Show full script', and links to the threads of each phase.
+t3.card.worktree-setup	proven	Progress of the worktree setup	A card in the thread shows project, branch, base, path and setup script while the folder is made, with output, Open terminal, Work locally and Cancel, and it stays when the setup failed.
 t3.checkpoints.capture	proven	Snapshot of files at every turn	Before and after each turn the state of the files, untracked ones included, is kept in hidden Git refs, without touching branch or index.
 t3.checkpoints.no-git	proven	Changed files without a repository	Folders without Git have no snapshots; edits reported by the provider are still shown.
 t3.checkpoints.revert-files	proven	Undo files with a rewind	Going back to an earlier message offers 'Revert repositories too', which puts all files back to that point and also undoes own edits made since; without it files stay.

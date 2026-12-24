@@ -102,7 +102,7 @@ priv fn botwork_rules(mut b: Browser, home: str) needs { Drive } fails { Fault }
     b.pick("rule.pin", "", .Gone("Pinned"))?
     botwork_row(mut b, "BLUE", "rule.pin")?
     b.wait_for("the last one is first now", "(e => e.innerText.includes('BLUE') && e.innerText.includes('Pinned'))(document.querySelector('#bot-rules .bot-rule'))")?
-    botwork_say(mut b, home, "Greet me in three words.")?
+    botwork_say(mut b, home, "Say hello to me in one short sentence.")?
     queue_later(mut b, "BLUE", "#turns .it .md")?
     queue_quiet(mut b)?
     b.gone("RED", "#turns .it .md")?
@@ -110,7 +110,7 @@ priv fn botwork_rules(mut b: Browser, home: str) needs { Drive } fails { Fault }
     b.open("$home/rules")?
     botwork_row(mut b, "BLUE", "rule.on")?
     b.wait_for("it is off", "![...document.querySelectorAll('#bot-rules .bot-rule')].find(e => e.innerText.includes('BLUE')).querySelector('input').checked")?
-    botwork_say(mut b, home, "Greet me in three words.")?
+    botwork_say(mut b, home, "Say hello to me in one short sentence.")?
     queue_later(mut b, "RED", "#turns .it .md")?
     queue_quiet(mut b)?
     b.gone("BLUE", "#turns .it .md")?

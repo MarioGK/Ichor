@@ -555,15 +555,15 @@ priv fn queue_says(mut b: Browser, text: str) needs { Drive } fails { Fault } {
 }
 
 /// Opens everything that is folded in the conversation. Finished work and long steps load when somebody opens them.
-priv const OPEN_STEPS: str = "document.querySelectorAll('#turns details[data-load]:not([open])').forEach(e => e.open = true)"
+priv const OPEN_STEPS: str = "document.querySelectorAll('#turns details:is([data-load], .turn-group):not([open])').forEach(e => e.open = true)"
 
 /// What a tool answered in the open thread, in any call of it. Some tools are shown as a sentence instead of their name.
 pub fn queue_tool(mut b: Browser, title: str, text: str) needs { Drive } fails { Fault } {
     let shown = match title {
-        "list projects" => "listed the projects", "read thread" => "read", "message thread" => "wrote to", "stop thread" => "stopped"
+        "list projects" => "listed the projects|list the projects", "read thread" => "read", "message thread" => "wrote to|write to", "stop thread" => "stopped|stop"
         _ => title
     }
-    queue_until(mut b, "the tool \"$title\" says \"$text\"", "($OPEN_STEPS, [...document.querySelectorAll('#turns details')].some(e => (t => t.includes(${std.json.encode(title)}) || t.startsWith(${std.json.encode(shown)}))(e.querySelector('summary').textContent.trim().toLowerCase()) && e.textContent.includes(${std.json.encode(text)})))")?
+    queue_until(mut b, "the tool \"$title\" says \"$text\"", "($OPEN_STEPS, [...document.querySelectorAll('#turns details')].some(e => (t => ${std.json.encode("$title|$shown")}.split('|').some(x => t.includes(x)))(e.querySelector('summary').textContent.trim().toLowerCase()) && e.textContent.includes(${std.json.encode(text)})))")?
 }
 
 /// Any step of the conversation has this text, or fits this condition on a row `e`.
