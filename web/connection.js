@@ -278,8 +278,10 @@
   addEventListener('load', () => {
     // A blocked module can fail before this deferred script attaches its listener.
     const module = document.querySelector('script[src*="/datastar.js"]')
-    if (module && !started) missingAsset(module.src)
-    if (!assetFailed) { try { sessionStorage.removeItem('ichor-again') } catch {} }
+    const fine = () => { if (!assetFailed) { try { sessionStorage.removeItem('ichor-again') } catch {} } }
+    if (!module || started) return fine()
+    // A busy machine can run it later than this event. The same module again is not run twice, and fails only when it did.
+    import(module.src).then(fine, () => started ? fine() : missingAsset(module.src))
   }, { once: true })
 
   // --- Why it does not work ---
