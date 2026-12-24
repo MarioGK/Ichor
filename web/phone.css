@@ -7,7 +7,10 @@
   .app:has(> #main[data-view="/"]) #side .side-head b { font-size: 22px; }
   #side .row.place { min-height: 60px; gap: 14px; padding: 8px 12px; font-size: 16px; }
   #side .place :is(.g-god, .place-picture) { width: 42px; height: 42px; font-size: 15px; }
-  #side .place-last { font-size: 13.5px; }
+  #side .place-line { font-size: 13.5px; }
+  /* Trouble with a server is a small sign beside the plus. */
+  #side .strain { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 60px; width: 44px; min-height: 44px; padding: 0; justify-content: center; background: none; }
+  #side .strain span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   #side .side-list { overscroll-behavior: contain; }
   #side .side-foot .item, #side .side-head .btn, .bar .open-side .btn, #context-menu .item { min-height: 44px; min-width: 44px; }
   .bar .open-side .btn svg { display: none; }

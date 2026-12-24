@@ -126,7 +126,14 @@ priv fn menu_make(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     places_are(mut b, "the workspace stands in the menu", ["Lighthouse"])?
     b.wait_for("its line is the open one", "document.querySelector('#side [data-c=\"side.workspace\"]').getAttribute('aria-current') === 'page'")?
     b.wait_for("the field says to whom the words go", "document.querySelector('#composer [name=text]')?.placeholder === 'Write to Lighthouse'")?
+    b.see("I am the God of this workspace.", "#turns .hello")?
+    b.see("What needs attention?", "hello.tap")?
     b.look("menu-first-chat")?
+    b.pick("hello.tap", "Look through the repositories", .Any)?
+    b.wait_for("it comes into the field", "document.querySelector('#composer [name=text]').value === 'Look through the repositories'")?
+    b.fill("composer.text", "")?
+    b.proves("ichor.chat.hello")
+    b.see("Nothing is open", "side.workspace")?
     let gods = w.documents("bots")?.filter { row => row.contains("\"name\":\"Lighthouse\"") }
     if gods.len() != 1 { fail Fault.Wrong("There are ${gods.len()} Gods for one workspace") }
     let repos = w.documents("projects")?
@@ -169,12 +176,45 @@ priv fn menu_says(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     w.write_rows(rows)?
     w.start_brain()?
     b.open(w.origin)?
-    place_says(mut b, "Garden", "Asks you something")?
+    place_says(mut b, "Garden", "Needs you")?
+    b.see("Asks: Tulips or roses?", "side.workspace")?
+    places_are(mut b, "who asks stands on top", ["Garden", "Lighthouse"])?
+    b.wait_for("its ring is amber too", "document.querySelector('#side [data-c=\"side.workspace\"] .g-god').dataset.mood === 'waits'")?
     b.look("menu-amber")?
     b.open("${w.origin}/t/$chat")?
     b.pick("asks.option", "Tulips", .Sends("/asks/as_garden/pick/0"))?
-    b.wait_for("the amber dot is gone", "![...document.querySelectorAll('#side .place .dot')].some(e => (e.getAttribute('aria-label') ?? e.title) === 'Asks you something')")?
+    b.wait_for("the amber dot is gone", "![...document.querySelectorAll('#side .place .dot')].some(e => (e.getAttribute('aria-label') ?? e.title) === 'Needs you')")?
     b.proves("ichor.menu.dots")
+
+    b.step("One line says what happens in each workspace now")?
+    let gods: Map<str, (str, str)> = Map.new()
+    for row in w.documents("bots")? {
+        let god = std.json.decode<brain.Bot>(row) ?? continue
+        gods.insert(god.name.clone(), (god.id.clone(), god.workspace.clone()))
+    }
+    let (busy, home) = gods.get_cloned("Lighthouse") ?? fail Fault.Wrong("Lighthouse has no God")
+    let (calm, bed) = gods.get_cloned("Garden") ?? fail Fault.Wrong("Garden has no God")
+    b.open("about:blank")?
+    w.stop_brain()?
+    let at = brain.now()
+    let quests: Vec<brain.Mission> = [
+        brain.Mission { id: "mi_lamp", workspace: home.clone(), bot: busy.clone(), title: "Clean the lamp", state: .Running, created: at }
+        brain.Mission { id: "mi_stairs", workspace: home.clone(), bot: busy.clone(), title: "Mend the stairs", state: .Running, created: at }
+        brain.Mission { id: "mi_beds", workspace: bed.clone(), bot: calm.clone(), title: "Weed the beds", state: .Done, created: at - 900_000, ended: at - 300_000 }
+    ]
+    w.write_rows(quests)?
+    w.start_brain()?
+    b.open(w.origin)?
+    b.see("2 quests are under way", "side.workspace")?
+    b.wait_for("the other one delivered", "/Delivered a quest [5-7] min ago/.test(document.querySelector('#side .side-places').innerText)")?
+    b.look("menu-quests")?
+    b.proves("ichor.menu.line")
+    // The rest of the day has no quests.
+    b.open("about:blank")?
+    w.stop_brain()?
+    let over: Vec<brain.Mission> = quests.map { q => brain.Mission { state: .Dropped, ended: 1, ..q.clone() } }
+    w.write_rows(over)?
+    w.start_brain()?
 }
 
 priv fn menu_settings(mut b: Browser, w: World) needs { Drive } fails { Fault } {
@@ -275,10 +315,9 @@ priv fn menu_older(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
         brain.Thread { id: "th_rosemary", title: "Herbs of last year", named: true, bot: "bo_rosemary", created: at, updated: at }
         brain.Thread { id: "th_basil", title: "Basil", named: true, bot: "bo_basil", created: later, updated: later }
         brain.Thread { id: "th_sage", title: "Sage", named: true, bot: "bo_sage", created: at, updated: at }
-    ], [brain.Item { id: "it_sage", thread: "th_sage", text: "The **basil** is ready, see [the list](https://example.com/list).", at }, brain.Item { id: "it_rosemary", thread: "th_rosemary", text: "The thyme needs less water.", at }])?
+    ], [brain.Item { id: "it_sage", thread: "th_sage", text: "The basil is ready.", at }, brain.Item { id: "it_rosemary", thread: "th_rosemary", text: "The thyme needs less water.", at }])?
     w.start_brain()?
     b.open(w.origin)?
-    b.wait_for("the last words stand below the name, without marks", "[...document.querySelectorAll('#side .place-last')].some(e => e.textContent === 'The basil is ready, see the list.')")?
     b.pick("side.workspace", "Main", .Page("/t/th_sage"))?
     b.proves("ichor.workspace.oldest-god")
     b.open("${w.origin}/settings/workspaces/first")?

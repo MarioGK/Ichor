@@ -2,12 +2,12 @@
 /// is away. Every place that shows a god uses `World.draw_god`.
 namespace brain
 
-/// `listens`, `thinks`, `waits` or `rests`. It answers first, then it says what it needs.
+/// `listens`, `thinks`, `waits` or `rests`. What it asks a person comes before everything else.
 pub fn World.god_mood(w: World, bot: str) -> str needs { std.sys.Clock } {
     let .Some(b) = w.bots.find(bot) else { return "rests" }
     if b.archived || b.paused { return "rests" }
+    if w.god_needs(bot) > 0 || w.asks_in(b.workspace).any({ a => w.bot_of_ask(a) == bot }) { return "waits" }
     if w.is_busy(b.main) { return "thinks" }
-    if w.god_needs(bot) > 0 { return "waits" }
     if w.hosts.rows.len() > 0 && !w.hosts.rows.keys().any({ id => w.reachable(id) }) { return "rests" }
     "listens"
 }
@@ -41,3 +41,6 @@ pub fn World.draw_god_of(w: World, mut h: http.HtmlBuf, workspace: str, size: st
     w.picture(mut h, .Workspace(workspace.clone()))
     kit.guild_god_close(mut h)
 }
+
+/// The bot whose thread asked, or nothing.
+priv fn World.bot_of_ask(w: World, a: Ask) -> str { match w.threads.find(a.thread) { .Some(t) => t.bot.clone(), .None => "" } }

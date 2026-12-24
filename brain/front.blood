@@ -13,8 +13,8 @@ pub struct Place {
     pub unread: bool = false,
     /// When its chat was used last.
     pub at: u64 = 0,
-    /// The last words of its chat, short and without marks.
-    pub last: str = "",
+    /// What happens there now, in a few quiet words.
+    pub line: str = "",
 }
 
 /// The first workspace is there from the beginning. It has no place in the menu while it holds nothing and has no name.
@@ -34,47 +34,79 @@ pub fn World.menu_places(w: World, session: str) -> Vec<Place> needs { std.sys.C
     for id in w.workspace_ids() {
         if !w.session_enters(session, user, id) || !w.rights_in(session, id).contains("threads.read") || w.is_bare(id) { continue }
         let p = Place { workspace: id.clone(), name: w.workspace_name(id), chat: w.workspace_chat(id) ?? "", at: w.workspace_doc(id).created }
-        p.tone = if !w.asks_in(id).is_empty() { .Ask } else if running.contains(workspace_key(id)) { .Busy } else { .Idle }
+        let asks = !w.asks_in(id).is_empty() || (match w.first_bot(id) { .Some(b) => w.god_needs(b.id) > 0, .None => false })
+        p.tone = if asks { .Ask } else if running.contains(workspace_key(id)) { .Busy } else { .Idle }
         if w.threads.find(p.chat) is .Some(t) {
             p.unread = t.unread
             p.at = std.num.max(p.at, t.updated)
-            p.last = w.last_said(t.id)
         }
+        p.line = w.place_line(id, p.chat)
         out.push(move p)
     }
-    out.sort_by({ a, b => b.at.cmp(a.at) })
+    // Who waits for a person stands on top, and then the one that was used last.
+    out.sort_by({ a, b => if (a.tone == .Ask) != (b.tone == .Ask) { if a.tone == .Ask { .Less } else { .Greater } } else { b.at.cmp(a.at) } })
     out
 }
 
-/// What was said last in a chat, for one line of the menu. It looks at the newest entries only.
-pub fn World.last_said(w: World, thread: str) -> str {
-    let .Some(ids) = w.by_thread.get_view(thread) else { return "" }
-    let i = ids.len()
-    let least = ids.len() - std.num.min(ids.len(), 40)
-    while i > least {
-        i -= 1
-        let .Some(item) = w.items.find(ids[i]) else { continue }
-        if item.kind != .Text || item.author == .Ichor || item.text.trim().is_empty() { continue }
-        let words = short(without_links(plain(short(item.text, 400))), 90)
-        return if item.author == .Person { "You: $words" } else { words }
+/// One quiet line for a workspace: what it asks, else what is under way, else what came last.
+pub fn World.place_line(w: World, workspace: str, chat: str) -> str needs { std.sys.Clock } {
+    let asks = w.asks_in(workspace)
+    if !asks.is_empty() {
+        let words = short(one_line(plain(asks[0].question)), 80)
+        return if words.is_empty() { "Needs you" } else { "Asks: $words" }
     }
-    ""
+    let .Some(god) = w.first_bot(workspace) else { return "Has no God yet" }
+    let (going, stuck, waits): (u64, str, str) = (0, "", "")
+    let last: Option<Mission> = .None
+    w.missions.rows.for_each({ _, m =>
+        if m.bot != god.id { return }
+        if m.state == .Planning || m.state == .Running {
+            going += 1
+            if !m.problem.is_empty() { stuck = m.title.clone() } else if w.quest_waits_for_go(m) { waits = m.title.clone() }
+        }
+        if m.state == .Done && m.ended > (match last { .Some(x) => x.ended, .None => 0 }) { last = .Some(m.clone()) }
+    })
+    if !waits.is_empty() { return "Waits for your go: ${short(waits, 60)}" }
+    if !stuck.is_empty() { return "Is stuck: ${short(stuck, 60)}" }
+    if going > 0 { return if going == 1 { "1 quest is under way" } else { "$going quests are under way" } }
+    if god.paused { return "Paused" }
+    if w.is_busy(chat) { return "Is answering" }
+    let notes = w.board_for(god.id).len()
+    if notes > 0 { return if notes == 1 { "1 note is on the board" } else { "$notes notes are on the board" } }
+    if last is .Some(m) { if m.ended + 86_400_000 > now() { return "Delivered a quest ${ago(m.ended, now())}" } }
+    "Nothing is open"
 }
 
-/// "[the name](address)" becomes "the name".
-priv fn without_links(text: str) -> str {
-    let out = ""
-    let rest = text.clone()
-    loop {
-        let at = rest.find("](") ?? break
-        let before = rest[0..at].clone()
-        out.push(before.replace("[", ""))
-        let after = rest[at + 2..rest.len()].clone()
-        let end = after.find(")") ?? return out
-        rest = after[end + 1..after.len()].clone()
+/// Once a minute: the lines that say how long ago something was delivered.
+pub fn World.tick_menu(mut w: World) needs { Change } {
+    let at = now()
+    let fresh = false
+    w.missions.rows.for_each({ _, m => if m.state == .Done && m.ended + 3_660_000 > at { fresh = true } })
+    if fresh { w.touch("side") }
+}
+
+/// The God of an empty chat, who it is, and things to tap that fit its repositories. They come into the field, so that a
+/// person can still change them.
+pub fn World.draw_hello(w: World, mut h: http.HtmlBuf, thread: str) needs { std.sys.Clock } {
+    let .Some(t) = w.threads.find(thread) else { return }
+    if !w.at_board(t) { return }
+    let .Some(b) = w.bots.find(t.bot) else { return }
+    let repos: Vec<str> = []
+    for p in w.projects.rows.values() { if p.workspace == t.workspace && !p.archived { repos.push(p.name.clone()) } }
+    kit.open(mut h, "section", [("class", "hello"), ("aria-label", "The beginning")])
+    w.draw_god(mut h, b.id, "huge")
+    kit.elem(mut h, "h2", [("translate", "no")], b.name)
+    kit.elem(mut h, "p", [("class", "muted")], if b.purpose.trim().is_empty() { "I am the God of this workspace. Tell me what you need, and I make quests of it." } else { short(one_line(b.purpose), 160) })
+    kit.div(mut h, "hello-taps")
+    let taps: Vec<str> = match repos.len() {
+        0 => ["What can you do for me?", "How do we begin?"]
+        1 => ["Look through ${repos[0]}", "What needs attention?", "Which tests fail right now?", "What changed this week?"]
+        _ => ["Look through the repositories", "What needs attention?", "Which tests fail right now?", "What changed this week?"]
     }
-    out.push(rest)
-    out
+    for text in taps { kit.button(mut h, "hello.tap", text, "", .Plain, .Here("(f => { f.value = ${kit.js(text)}; f.dispatchEvent(new Event('input', { bubbles: true })); f.focus() })(document.querySelector('#composer [name=text]'))")) }
+    if repos.is_empty() { kit.button(mut h, "hello.repositories", "Add a repository", "folder/teal", .Plain, .Go("/settings/workspaces/${workspace_key(t.workspace)}/repositories")) }
+    kit.end(mut h)
+    kit.close(mut h, "section")
 }
 
 /// Where a click on a workspace leads. One without a God offers to call it, on the page with its settings.
@@ -119,7 +151,7 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
 }
 
 priv fn World.side_place_row(w: World, mut h: http.HtmlBuf, p: Place, here: bool) needs { std.sys.Clock } {
-    let word = if p.tone == .Ask { "Asks you something" } else if p.tone == .Busy { "Work is running" } else { "" }
+    let word = if p.tone == .Ask { "Needs you" } else if p.tone == .Busy { "Work is running" } else { "" }
     let attrs: Vec<(str, str)> = [
         ("class", if p.unread { "row place unread" } else { "row place" }), ("href", p.address()), ("data-c", "side.workspace"),
         ("data-workspace-key", workspace_key(p.workspace)), kit.context("/menu/w/${workspace_key(p.workspace)}"),
@@ -130,7 +162,7 @@ priv fn World.side_place_row(w: World, mut h: http.HtmlBuf, p: Place, here: bool
     kit.open(mut h, "span", [("class", "grow place-words")])
     kit.elem(mut h, "span", [("class", "name"), ("translate", "no")], p.name)
     if p.unread { kit.elem(mut h, "span", [("class", "only-heard")], "New message") }
-    if !p.last.is_empty() { kit.elem(mut h, "small", [("class", "place-last"), ("dir", "auto")], p.last) }
+    kit.elem(mut h, "small", [("class", "place-line"), ("dir", "auto")], p.line)
     kit.close(mut h, "span")
     if !word.is_empty() { kit.dot(mut h, p.tone, word) }
     kit.close(mut h, "a")

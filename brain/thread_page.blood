@@ -349,6 +349,7 @@ priv fn World.draw_turns(w: World, thread: str, older: u64) -> http.SafeHtml nee
     // The style hides it while the older turns are above.
     if from > 0 { older_button(mut h, thread, from, 0) }
     if from == 0 { w.draw_first_marks(mut h, thread, marks) }
+    if ids.is_empty() { w.draw_hello(mut h, thread) }
     for i in from..ids.len() { w.draw_turn_and_marks(mut h, thread, ids[i], marks) }
     kit.end(mut h)
     h.finish()

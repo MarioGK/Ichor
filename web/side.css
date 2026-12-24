@@ -4,7 +4,7 @@
 .row.place:hover { background: var(--raised); color: var(--text); }
 .place-words { display: grid; min-width: 0; line-height: 1.35; }
 .place-words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.place-last { color: var(--muted); font-weight: 400; font-size: 12.5px; }
+.place-line { color: var(--muted); font-weight: 400; font-size: 12.5px; }
 .place-picture { flex: none; width: 28px; height: 28px; border-radius: 30%; }
 .place .g-god { margin: 3px; }
 .g-god > .picon { width: 100%; height: 100%; border-radius: 30%; font-size: 13px; }
@@ -73,3 +73,13 @@
 /* Gone, it leaves its room to the title. */
 .title-said.over { animation: said-over .3s 8s forwards; }
 @keyframes said-over { to { opacity: 0; visibility: hidden; max-width: 0; margin-left: -8px; } }
+
+/* An empty chat: its God, and things to tap */
+.hello { display: grid; justify-items: center; align-content: center; gap: 10px; min-height: min(52vh, 460px); text-align: center; padding: 24px 8px; }
+.hello h2 { margin: 14px 0 0; font-size: 22px; letter-spacing: -.01em; }
+.hello p { margin: 0; max-width: 44ch; }
+.hello .g-god { width: 84px; height: 84px; }
+.hello .g-god > .picon { font-size: 30px; }
+.hello-taps { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; max-width: 560px; }
+.hello-taps .btn { min-height: 40px; border-radius: 99px; padding-inline: 16px; }
+#turns:has(> .hello):has(.turn, .mine) > .hello { display: none; }

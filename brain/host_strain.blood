@@ -158,7 +158,8 @@ pub fn World.side_strain(w: World, mut h: http.HtmlBuf, session: str) needs { st
             if !hosts.contains(x.id) { hosts.push(x.id.clone()) }
         }
     }
-    if list.is_empty() { return }
+    // Only who can do something about it hears of it here.
+    if list.is_empty() || !w.workspace_ids().any({ id => w.rights_in(session, id).contains("servers.manage") }) { return }
     let severe = list.any({ x => x.1.level == .Severe })
     let text = if hosts.len() == 1 {
         let words: Vec<str> = []
@@ -166,7 +167,7 @@ pub fn World.side_strain(w: World, mut h: http.HtmlBuf, session: str) needs { st
         "${w.server_name(hosts[0])} is ${std.text.join(words, " and ")}"
     } else { "${hosts.len()} servers are in trouble" }
     let to = if hosts.len() == 1 { "/menu/h/${hosts[0]}" } else { "/menu/h" }
-    kit.open(mut h, "button", [("type", "button"), ("class", if severe { "item strain severe" } else { "item strain" }), ("data-c", "side.strain"), ("data-menu-open", to), ("aria-haspopup", "menu")])
+    kit.open(mut h, "button", [("type", "button"), ("class", if severe { "item strain severe" } else { "item strain" }), ("data-c", "side.strain"), ("title", text.clone()), ("data-menu-open", to), ("aria-haspopup", "menu")])
     kit.icon(mut h, "pulse")
     kit.elem(mut h, "span", [("class", "grow")], text)
     kit.close(mut h, "button")
