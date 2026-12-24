@@ -89,10 +89,10 @@ priv fn quest_retry(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 
 priv fn quest_workers(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Connect a second real worker and make an isolated repository")?
-    let model = flow_model(mut b,w,true)?
     connect_spare(mut b,mut w)?
-    let provider = model.split("/")[0].clone()
-    b.wait_for("all three servers offer the approved provider", "[...document.querySelectorAll('#fleet .offer')].filter(e=>e.innerText.toLowerCase().includes('$provider') && e.querySelector('.dot.good')).length===3")?
+    let model = flow_model(mut b,w,true,3)?
+    workspace_model(mut b,w,model)?
+    b.say("The God and both worker servers offer $model.")
     let folder = "${w.folder}/parallel"
     make_folder(folder)?
     let _ = move_shell(w,folder,"git init -q -b main\ngit commit --allow-empty -qm Initial\ngit clone -q --bare . ../fleet.git")?

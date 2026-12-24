@@ -2,15 +2,15 @@
 namespace journey
 
 /// A local credential can expire before the worker starts. Only pick an approved model offered in Noe.
-pub fn flow_model(mut b: Browser,w: World, both: bool = false) -> str needs { Drive } fails { Fault } {
+pub fn flow_model(mut b: Browser,w: World, all_servers: bool = false, servers: u64 = 2) -> str needs { Drive } fails { Fault } {
     b.open("${w.origin}/fleet")?
-    b.wait_for("both agents are reporting", "document.querySelectorAll('#fleet [title=Connected]').length===2")?
+    b.wait_for("$servers agents are reporting", "document.querySelectorAll('#fleet [title=Connected]').length===$servers")?
     for (provider,label) in [(wire.Provider.Antigravity,"Antigravity"),(wire.Provider.Claude,"Claude")] {
         let .Ok(model) = try w.model(provider) else { continue }
         let count = b.read("String([...document.querySelectorAll('#fleet .offer')].filter(e=>e.innerText.includes('$label') && e.querySelector('.dot.good')).length)")?
-        if count == "2" || (!both && count == "1" && provider == .Antigravity) { return "${brain.name_of(provider)}/$model" }
+        if count == "$servers" || (!all_servers && count == "1" && provider == .Antigravity) { return "${brain.name_of(provider)}/$model" }
     }
-    fail Fault.Missing("No signed-in server offers an approved Antigravity or Claude model for this step.")
+    fail Fault.Missing("The required servers do not offer a common approved Antigravity or Claude model for this step.")
 }
 
 pub fn flows_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
