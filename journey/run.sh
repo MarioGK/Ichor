@@ -20,6 +20,11 @@ for name in node claude codex agy opencode; do
     real=$(mise which "$name" 2>/dev/null || command -v "$name" || true)
     if [[ -n $real ]]; then ln -sfn "$(readlink -f "$real")" "$tools/$name"; else rm -f "$tools/$name"; fi
 done
+# npm and npx belong to that Node.
+for name in npm npx; do
+    real=$(dirname "$(readlink -f "$tools/node" 2>/dev/null || echo /none/node)")/$name
+    if [[ -e $real ]]; then ln -sfn "$(readlink -f "$real")" "$tools/$name"; fi
+done
 # The program that keeps the accounts, the same version as in deploy/Containerfile. Without it their steps are reported
 # as missing.
 case "$(uname -sm)" in

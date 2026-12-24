@@ -71,6 +71,7 @@ pub struct Program {
     pub command: str = "",
     pub args: Vec<str> = [],
     pub env: Vec<Pair> = [],
+    pub services: Vec<Service> = [],
 }
 
 /// An agent of the ACP Registry, as one kind of server can run it.
@@ -93,3 +94,29 @@ pub struct RegistryAgent {
 /// How somebody signs in to a program. `kind` is "terminal", "browser" or "key"; `names` are variables for a key.
 @derive(std.Json, std.Eq)
 pub struct SignInWay { pub id: str, pub name: str = "", pub about: str = "", pub kind: str = "browser", pub args: Vec<str> = [], pub names: Vec<str> = [] }
+
+/// Where an agent that speaks ACP sends the requests to models, as a person chose it. An agent forgets it when it ends, so
+/// it hears it at each start.
+@derive(std.Json, std.Eq)
+pub struct Service { pub id: str, pub api: str = "", pub url: str = "", pub headers: Vec<Pair> = [], pub off: bool = false }
+
+/// What a person does with the sessions and services of an agent that speaks ACP, for `Question.Acp`.
+@derive(std.Json)
+pub enum AcpWork {
+    /// Its sessions, page by page. With `url` only those in a folder of that Git repository. The answer is `AcpSessions`.
+    Sessions { url: str = "", cursor: str = "" },
+    /// What was said in a session. The answer is `Vec<AcpSaid>`.
+    Load { session: str, folder: str },
+    Delete { session: str },
+    /// The services that can be configured. The answer is `Vec<AcpService>`.
+    Services,
+    SignOut,
+}
+@derive(std.Json, std.Eq)
+pub struct AcpSession { pub id: str, pub folder: str = "", pub title: str = "", pub at: str = "" }
+@derive(std.Json, std.Eq)
+pub struct AcpSessions { pub list: Vec<AcpSession> = [], pub next: str = "" }
+@derive(std.Json, std.Eq)
+pub struct AcpSaid { pub person: bool = false, pub item: Item }
+@derive(std.Json, std.Eq)
+pub struct AcpService { pub id: str, pub supported: Vec<str> = [], pub required: bool = false, pub api: str = "", pub url: str = "" }

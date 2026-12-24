@@ -7,7 +7,8 @@ priv const REGISTRY: str = "https://cdn.agentclientprotocol.com/registry/v1/late
 const REGISTRY_MS: u64 = 6 * 3_600_000
 priv const PROGRAMS_MS: u64 = 30 * 60_000
 /// The time that a program has to say what it offers.
-priv const PROBE_MS: u64 = 25_000
+const PROBE_MS: u64 = 25_000
+const FETCH_MS: u64 = 180_000
 priv const REGISTRY_MOST: u64 = 512
 
 /// Installations at the same time.
@@ -20,7 +21,7 @@ pub struct Programs { pub list: Vec<wire.Program> = [], pub mark: str = "none", 
 }
 
 /// How to start a program: the command first, then its arguments.
-pub struct Launch { pub words: Vec<str>, pub env: Vec<wire.Pair> = [] }
+pub struct Launch { pub words: Vec<str>, pub env: Vec<wire.Pair> = [], pub services: Vec<wire.Service> = [] }
 
 /// The folder with programs that Noe installed itself. It is the last one in `PATH`, so the ones of the server go first.
 pub fn tools_folder(data: str) -> str { "$data/tools" }
@@ -70,7 +71,10 @@ pub fn launch_of(setup: Setup, list: Vec<wire.Program>, provider: wire.Provider)
         let .Some(p) = added else { fail Refused { text: "This server does not know ${provider.title()} yet. Try again in a minute." } }
         if p.registry.is_empty() { Launch { words: with_first(p.command, p.args) } } else { installed_launch(setup, p.registry)? }
     }
-    if added is .Some(p) { l.env.append_cloned(p.env) }
+    if added is .Some(p) {
+        l.env.append_cloned(p.env)
+        l.services = p.services.clone()
+    }
     let .Some(path) = find_cli(setup.env, l.words[0]) else { fail Refused { text: "The program ${l.words[0]} is not installed on this server." } }
     l.words[0] = path
     if id == "pi" {

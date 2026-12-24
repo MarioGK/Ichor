@@ -1,0 +1,316 @@
+/// On the page of an agent that speaks ACP: the sessions that it keeps itself, which can become threads, and the services
+/// to which it sends its requests. The agent forgets a service when it ends, so Noe keeps the choice.
+namespace brain
+
+/// Where an agent sends its requests to models. The headers are sealed and never shown.
+@derive(std.Json)
+pub struct ProgramService { pub id: str, pub api: str = "", pub url: str = "", pub sealed: str = "", pub names: Vec<str> = [], pub off: bool = false }
+
+/// What a server said about the sessions of an agent, page after page. Only in memory.
+pub struct AcpShelf { pub project: str = "", pub list: Vec<wire.AcpSession> = [], pub next: str = "", pub busy: bool = true, pub error: str = "" }
+
+/// A session on its way to become a thread.
+pub struct AcpImport { pub host: str, pub provider: wire.Provider, pub session: wire.AcpSession, pub project: str = "", pub workspace: str = "", pub user: str = "" }
+
+priv fn acp_key(host: str, p: wire.Provider) -> str { "$host/${p.name()}" }
+priv fn service_value(program: str, service: str) -> str { "acp-service:$program/$service" }
+
+/// The thread that goes on with a session, or nothing.
+priv fn World.thread_of_session(w: World, p: wire.Provider, session: str) -> Option<str> {
+    let found: Option<str> = .None
+    w.threads.rows.for_each({ id, t => if t.provider == p && t.session == session { found = .Some(id.clone()) } })
+    found
+}
+
+// Drawing.
+
+pub fn World.draw_acp(w: World, mut h: http.HtmlBuf, x: Host, o: wire.Offer, url: str) needs { std.sys.Clock } {
+    if !w.online(x.id) || x.programs.is_empty() || o.path.is_empty() { return }
+    if o.can.contains("services") { w.draw_acp_services(mut h, x, o, url) }
+    if o.can.contains("sessions") { w.draw_acp_sessions(mut h, x, o, url) }
+    if o.can.contains("logout") {
+        kit.div(mut h, "line")
+        kit.button(mut h, "acp.logout", "Sign out", "", .Ghost, .Sure { url: "$url/logout", question: "Sign ${w.provider_title(o.provider)} out on ${x.name}? Threads that use it wait for a new sign-in." })
+        kit.end(mut h)
+    }
+}
+
+priv fn World.draw_acp_sessions(w: World, mut h: http.HtmlBuf, x: Host, o: wire.Offer, url: str) {
+    let shelf = w.acp_shelves.get_view(acp_key(x.id, o.provider))
+    let chosen = match shelf { .Some(s) => s.project.clone(), .None => "" }
+    kit.card(mut h, "Its sessions", "Conversations that ${w.provider_title(o.provider)} keeps on ${x.name} itself. An import becomes a thread that goes on with the same session.")
+    kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('$url/sessions', {contentType: 'form'})")])
+    let places: Vec<(str, str)> = [("", "In every folder")]
+    for p in w.projects.rows.values() { if !p.archived { places.push((p.id.clone(), p.name.clone())) } }
+    select(mut h, "acp.project", "project", "Project", places, chosen)
+    kit.button(mut h, "acp.list", "List sessions", "list", .Plain, .Submit)
+    kit.close(mut h, "form")
+    if shelf is .Some(s) {
+        if !s.error.is_empty() { kit.elem(mut h, "p", [("class", "wrong wraps"), ("role", "status")], s.error) }
+        else if s.list.is_empty() { kit.say(mut h, "muted", if s.busy { "Asking the agent…" } else { "It has no sessions there." }) }
+        for one in s.list {
+            let to = "$url/session/"
+            std.url.encode_component(mut to, one.id)
+            kit.div(mut h, "line acp-session")
+            kit.div(mut h, "grow")
+            kit.say(mut h, "strong wraps", if one.title.is_empty() { "Session ${short(one.id, 12)}" } else { one.title })
+            kit.say(mut h, "muted small wraps", "${one.folder}${if one.at.is_empty() { "" } else { " · ${one.at[0..std.num.min(one.at.len(), 10)]}" }}")
+            kit.end(mut h)
+            if w.thread_of_session(o.provider, one.id) is .Some(thread) { kit.button(mut h, "acp.thread", "Open thread", "", .Plain, .Go("/t/$thread")) }
+            else if o.can.contains("load") { kit.button(mut h, "acp.import", "Import", "", .Plain, .Post("$to/import")) }
+            if o.can.contains("delete") { kit.button(mut h, "acp.delete", "Delete", "trash", .Icon, .Sure { url: "$to/delete", question: "Delete this session of ${w.provider_title(o.provider)}? Nobody can bring it back." }) }
+            kit.end(mut h)
+        }
+        if !s.next.is_empty() { kit.button(mut h, "acp.more", if s.busy { "Asking the agent…" } else { "More" }, "down", .Ghost, .Post("$url/sessions?more=1")) }
+    }
+    kit.end(mut h)
+}
+
+priv fn World.draw_acp_services(w: World, mut h: http.HtmlBuf, x: Host, o: wire.Offer, url: str) {
+    let seen = w.seen.get_view("acp-services:${acp_key(x.id, o.provider)}")
+    kit.card(mut h, "Model services", "Where ${w.provider_title(o.provider)} sends its requests to models. A choice counts on every server from the next turn on.")
+    match seen {
+        .None => kit.button(mut h, "acp.services", "Show services", "", .Plain, .Post("$url/services"))
+        .Some(a) => {
+            if !a.error.is_empty() { kit.elem(mut h, "p", [("class", "wrong wraps"), ("role", "status")], a.error) }
+            let list = std.json.decode<Vec<wire.AcpService>>(a.text) catch { _ => [] }
+            if list.is_empty() && a.error.is_empty() { kit.say(mut h, "muted", "It has no service that can be changed.") }
+            for s in list { w.draw_acp_service(mut h, o.provider, s, url) }
+        }
+    }
+    kit.end(mut h)
+}
+
+priv fn World.draw_acp_service(w: World, mut h: http.HtmlBuf, p: wire.Provider, s: wire.AcpService, url: str) {
+    let own: Option<ProgramService> = .None
+    if w.programs.find(p.name()) is .Some(d) { for x in d.services { if x.id == s.id { own = .Some(x.clone()) } } }
+    let off = match own { .Some(x) => x.off, .None => false }
+    let api = match own { .Some(x) => if x.api.is_empty() { s.api.clone() } else { x.api.clone() }, .None => s.api.clone() }
+    let at = match own { .Some(x) => if x.url.is_empty() { s.url.clone() } else { x.url.clone() }, .None => s.url.clone() }
+    let to = "$url/service/"
+    std.url.encode_component(mut to, s.id)
+    kit.open(mut h, "form", [("class", "form acp-service"), ("data-on:submit__prevent", "@post('$to/save', {contentType: 'form'})")])
+    kit.div(mut h, "line")
+    kit.elem(mut h, "b", [("class", "grow")], s.id)
+    kit.badge(mut h, if off { .Idle } else { .Good }, if off { "Disabled" } else if own is .Some(_) { "Set in Noe" } else { "As the agent has it" })
+    kit.end(mut h)
+    menu_field(mut h, "Protocol")
+    let kinds: Vec<(str, str)> = []
+    for k in s.supported { kinds.push((k.clone(), k.clone())) }
+    select(mut h, "acp.api", "api", "Protocol", kinds, api)
+    kit.close(mut h, "label")
+    kit.input(mut h, "acp", kit.field(at, "url", "Address", "Begins with https://, or http:// inside the own network", "text", "", true))
+    let names = match own { .Some(x) => std.text.join(x.names, ", "), .None => "" }
+    kit.input(mut h, "acp", kit.Field { name: "value", label: "Headers", value: "", kind: "area", hint: if names.is_empty() { "One in each line, such as Authorization: Bearer key. Nobody can read them again." } else { "Kept: $names. Write new ones to replace them." } })
+    kit.div(mut h, "form-foot")
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("acp-service"))], "")
+    if own is .Some(_) { kit.button(mut h, "acp.reset", "As the agent has it", "", .Ghost, .Post("$to/reset")) }
+    if !s.required { kit.button(mut h, "acp.off", if off { "Enable" } else { "Disable" }, "", .Plain, .Post("$to/${if off { "reset" } else { "off" }}")) }
+    kit.button(mut h, "acp.save", "Save", "", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+}
+
+// Changes: `/settings/providers/<server>/<provider>/<what>/<id>/<how>`
+
+pub fn World.acp_act(mut w: World, q: Req, host: Host, p: wire.Provider) -> Reply needs { Change } {
+    let key = acp_key(host.id, p)
+    match q.at(4) {
+        "sessions" => {
+            let more = q.asked("more") == "1"
+            let shelf = if more { w.acp_shelves.remove(key) ?? AcpShelf {} } else { AcpShelf { project: q.field("project") } }
+            let url = ""
+            if !shelf.project.is_empty() {
+                let .Some(x) = w.projects.find(shelf.project) else { return .Missing }
+                url = x.url.clone()
+            }
+            shelf.busy = true
+            let cursor = if more { shelf.next.clone() } else { "" }
+            w.acp_shelves.insert(key.clone(), move shelf)
+            w.look(host.id, .Packs, .Acp { provider: p.name(), work: .Sessions { url, cursor } }, "acp-sessions:$key")
+            w.touch("providerone:$key")
+            .Done
+        }
+        "session" => {
+            let one: Option<wire.AcpSession> = .None
+            let project = ""
+            if w.acp_shelves.get_view(key) is .Some(s) {
+                project = s.project.clone()
+                for x in s.list { if x.id == q.at(5) { one = .Some(x.clone()) } }
+            }
+            let .Some(session) = one else { return .Say("List the sessions again.") }
+            if q.at(6) == "delete" {
+                w.look(host.id, .Packs, .Acp { provider: p.name(), work: .Delete { session: session.id.clone() } }, "acp-delete:$key/${session.id}")
+                return .Say("Deleting it…")
+            }
+            if q.at(6) != "import" { return .Missing }
+            let part = "acp-load:${new_id("im")}"
+            w.acp_imports.insert(part.clone(), AcpImport { host: host.id.clone(), provider: p.clone(), session: session.clone(), project, workspace: q.workspace.clone(), user: q.user.clone() })
+            w.look(host.id, .Packs, .Acp { provider: p.name(), work: .Load { session: session.id.clone(), folder: session.folder.clone() } }, part)
+            .Say("Reading the session…")
+        }
+        "services" => {
+            w.look(host.id, .Packs, .Acp { provider: p.name(), work: .Services }, "acp-services:$key")
+            .Say("Asking the agent…")
+        }
+        "service" => w.acp_service_act(q, p)
+        "logout" => {
+            w.look(host.id, .Packs, .Acp { provider: p.name(), work: .SignOut }, "acp-logout:$key")
+            .Say("Signing out…")
+        }
+        _ => .Missing
+    }
+}
+
+priv fn World.acp_service_act(mut w: World, q: Req, p: wire.Provider) -> Reply needs { Change } {
+    let id = q.at(5)
+    let program = p.name()
+    let .Some(d) = w.programs.rows.get_cloned(program) else { return .Missing }
+    let old: Option<ProgramService> = .None
+    for x in d.services { if x.id == id { old = .Some(x.clone()) } }
+    let kept = d.services.filter { x => x.id != id }
+    let value = service_value(program, id)
+    match q.at(6) {
+        "reset" => { let _ = w.values.remove(value) }
+        "off" => kept.push(ProgramService { id: id.clone(), off: true })
+        "save" => {
+            let url = q.field("url").trim()
+            if !url.starts_with("https://") && !url.starts_with("http://") { return .Wrong { form: "acp-service", message: "The address begins with https:// or http://." } }
+            let next = ProgramService { id: id.clone(), api: q.field("api"), url: url.clone() }
+            let text = q.field("value")
+            if text.trim().is_empty() {
+                if old is .Some(o) { if !o.off { next.sealed = o.sealed.clone(); next.names = o.names.clone() } }
+            } else {
+                let headers = read_headers(text)
+                if headers.is_empty() { return .Wrong { form: "acp-service", message: "Write each header in its own line, as Name: value." } }
+                let problem = value_problem(q)
+                if !problem.is_empty() { return .Wrong { form: "acp-service", message: problem } }
+                for x in headers {
+                    next.names.push(x.name.clone())
+                    w.mask_too(x.value, x.name)
+                }
+                next.sealed = q.field("sealed")
+                w.values.insert(value.clone(), text.clone())
+            }
+            kept.push(next)
+        }
+        _ => return .Missing
+    }
+    let _ = w.programs.edit(program, { mut x => x.services = kept.clone() })
+    w.send_programs()
+    w.touch_providers()
+    .Say("Saved. It counts from the next turn on.")
+}
+
+/// Lines such as `Authorization: Bearer key`.
+priv fn read_headers(text: str) -> Vec<wire.Pair> {
+    let out: Vec<wire.Pair> = []
+    for line in text.lines() {
+        if line.trim().is_empty() { continue }
+        let at = line.find(":") ?? 0
+        let name = line[0..at].trim().clone()
+        if at == 0 || name.contains(" ") { return [] }
+        out.push(wire.Pair { name, value: line[at + 1..line.len()].trim().clone() })
+    }
+    out
+}
+
+/// The services of an agent for its servers, with their headers.
+pub fn World.services_for(w: World, d: ProgramDoc) -> Vec<wire.Service> {
+    let out: Vec<wire.Service> = []
+    for s in d.services {
+        let headers = read_headers(w.values.get_cloned(service_value(d.id, s.id)) ?? "")
+        out.push(wire.Service { id: s.id.clone(), api: s.api.clone(), url: s.url.clone(), headers, off: s.off })
+    }
+    out
+}
+
+/// Reads the headers into memory at the start.
+pub fn World.open_services(mut w: World, key_file: str) needs { std.sys.Process, std.sys.Stdio } {
+    let all: Vec<(str, str)> = []
+    for d in w.programs.rows.values() { for s in d.services { if !s.sealed.is_empty() { all.push((service_value(d.id, s.id), s.sealed.clone())) } } }
+    for x in all {
+        match unseal(key_file, x.1) {
+            .Ok(text) => {
+                for p in read_headers(text) { w.mask_too(p.value, p.name) }
+                w.values.insert(x.0.clone(), text.clone())
+            }
+            .Err(why) => std.sys.Stdio.eprintln("the headers of ${x.0} cannot be read: $why")
+        }
+    }
+}
+
+// Answers of the servers.
+
+pub fn World.acp_answered(mut w: World, part: str, answer: Answer) needs { Change } {
+    if part.starts_with("acp-load:") { w.acp_loaded(part, answer); return }
+    let (kind, key) = split_part(part)
+    match kind {
+        "acp-sessions" => {
+            let shelf = w.acp_shelves.remove(key) ?? AcpShelf {}
+            shelf.busy = false
+            shelf.error = answer.error.clone()
+            let page = std.json.decode<wire.AcpSessions>(answer.text) catch { _ => wire.AcpSessions {} }
+            for s in page.list { if !shelf.list.any({ x => x.id == s.id }) { shelf.list.push(s.clone()) } }
+            shelf.next = page.next.clone()
+            w.acp_shelves.insert(key.clone(), move shelf)
+            w.touch("providerone:$key")
+        }
+        "acp-delete" => {
+            let words = key.split("/")
+            if words.len() < 3 { return }
+            let at = "${words[0]}/${words[1]}"
+            let id = std.text.join(words.slice(2, words.len()), "/")
+            if w.acp_shelves.remove(at) is .Some(shelf) {
+                shelf.error = answer.error.clone()
+                if answer.error.is_empty() { shelf.list = shelf.list.filter { s => s.id != id } }
+                w.acp_shelves.insert(at.clone(), move shelf)
+            }
+            w.touch("providerone:$at")
+        }
+        "acp-services" => w.touch("providerone:$key")
+        "acp-logout" => {
+            let words = key.split("/")
+            if w.hosts.rows.get_cloned(words[0]) is .Some(h) { let _ = w.check_providers(h) }
+        }
+        _ => {}
+    }
+}
+
+/// Makes the thread of an imported session, with everything that was said in it.
+priv fn World.acp_loaded(mut w: World, part: str, answer: Answer) needs { Change } {
+    let .Some(im) = w.acp_imports.remove(part) else { return }
+    let key = acp_key(im.host, im.provider)
+    let said = std.json.decode<Vec<wire.AcpSaid>>(answer.text) catch { _ => [] }
+    if !answer.error.is_empty() || w.thread_of_session(im.provider, im.session.id).is_some() {
+        if w.acp_shelves.remove(key) is .Some(s) { s.error = answer.error.clone(); w.acp_shelves.insert(key.clone(), move s) }
+        w.touch("providerone:$key")
+        return
+    }
+    let model = ""
+    if w.hosts.find(im.host) is .Some(h) { if offer_in(h, im.provider) is .Some(o) { if !o.models.is_empty() { model = o.models[0].clone() } } }
+    let title = if im.session.title.is_empty() { "Imported session" } else { short(im.session.title, 80) }
+    let thread = w.create_thread(NewThread { title, project: im.project.clone(), workspace: im.workspace.clone(), host: im.host.clone(), provider: .Some(im.provider.clone()), model })
+    let turn = ""
+    let turns: Vec<str> = []
+    let n: u64 = 0
+    for s in said {
+        if s.person || turn.is_empty() {
+            turn = new_id("tu")
+            turns.push(turn.clone())
+        }
+        n += 1
+        w.add_item(Item {
+            id: new_id("it"), thread: thread.clone(), turn: turn.clone(), n, author: if s.person { .Person } else { .Model }, from: if s.person { im.user.clone() } else { "" }, kind: s.item.kind,
+            text: s.item.text.clone(), tool: s.item.tool.clone(), input: s.item.input.clone(), output: s.item.output.clone(), done: true, failed: s.item.failed, at: now(),
+        })
+    }
+    for id in turns {
+        let at = now()
+        w.turns.put(Turn { id: id.clone(), thread: thread.clone(), state: .Finished, host: im.host.clone(), provider: im.provider.clone(), queued: at, started: at, ended: at, session: im.session.id.clone() })
+    }
+    let _ = w.threads.edit(thread, { mut x => x.session = im.session.id.clone() })
+    w.touch("side")
+    w.touch("turns:$thread")
+    w.touch("providerone:$key")
+}

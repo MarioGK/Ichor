@@ -259,6 +259,7 @@ pub fn World.draw_side(w: World, workspace: str, session: str) -> http.SafeHtml 
     w.side_part(mut h, v, "settled", "Settled", "check/green", l.settled, SIDE_SETTLED)
     kit.end(mut h)
     kit.div(mut h, "side-foot")
+    w.side_updates(mut h)
     kit.button(mut h, "side.settings", "Settings", "gear/slate", .Item, .Go("/settings"))
     kit.button(mut h, "side.view", "Arrange and filter this list", "sliders", .Icon, .Menu("/menu/side"))
     kit.end(mut h)

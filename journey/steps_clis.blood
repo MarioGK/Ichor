@@ -19,10 +19,16 @@ pub fn clis_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     cli_alone(mut b, mut w)?
 }
 
-/// Runs a shell command for the ground of a step.
-priv fn cli_run(command: str, what: str) needs { Drive } fails { Fault } {
+/// Runs a shell command for the ground of a step. `env` is for values that nobody may read in the list of processes.
+fn cli_run(command: str, what: str, env: Vec<str> = []) needs { Drive } fails { Fault } {
     let c = std.sys.command("bash")
     c.args = ["-c", "set -euo pipefail; $command"]
+    if !env.is_empty() {
+        let all: Vec<str> = []
+        for v in std.sys.Env.vars() { if !env.any({ e => e.starts_with("${v.0}=") }) { all.push("${v.0}=${v.1}") } }
+        all.append_cloned(env)
+        c.env = .Some(all)
+    }
     c.stderr = .MergeStdout
     let out = std.sys.run_bytes(c, 1_000_000) catch { e => fail Fault.Wrong("$what: $e") }
     if !(out.status is .Code(0)) { fail Fault.Wrong("$what: ${std.bytes.to_str(out.stdout) ?? ""}") }
@@ -34,12 +40,16 @@ priv fn cli_ground(mut w: World) needs { Drive } fails { Fault } {
     w.stop_agents()?
     let bin = "${w.folder}/plain-bin"
     cli_run("""
-        mkdir -p '$bin'; IFS=:; for d in $$PATH; do case "$$d" in */shims|*/tools|*/.local/bin) continue;; esac; [ -d "$$d" ] || continue
-        find "$$d" -maxdepth 1 \\( -type f -o -type l \\) -perm -u+x -exec ln -s -t '$bin' {} + 2>/dev/null || true; done
-        cd '$bin'; rm -f claude codex agy opencode pi fx bun kiro-cli muse cursor-agent agent
+        mkdir -p '$bin'; tools='${here("out/journey/tools")?}'
+        for n in node npm npx; do ln -s "$$(readlink -f "$$tools/$$n")" '$bin'/$$n; done
+        own='claude|codex|agy|opencode|pi|fx|bun|kiro-cli|muse|cursor-agent|agent'; IFS=:
+        for d in $$PATH; do
+            case "$$d" in */shims|*/tools|*/.local/bin) continue;; esac; [ -d "$$d" ] || continue
+            find "$$d" -maxdepth 1 \\( -type f -o -type l \\) -perm -u+x | grep -vE "/($$own)$$" | while read -r f; do [ -e '$bin'/"$${f##*/}" ] || ln -s "$$f" '$bin'; done
+        done
         """, "the folder of plain programs cannot be made")?
     cli_run("""
-        t='${w.folder}/workers/data/tools'; mkdir -p "$$t/fx/0.0.19" "$$t/bin"
+        export PATH='$bin'; t='${w.folder}/workers/data/tools'; mkdir -p "$$t/fx/0.0.19" "$$t/bin"
         curl -fsSL --retry 3 https://releases.fx.sh/v0.0.19/fx-linux-x86_64.tar.gz | tar xz -C "$$t/fx/0.0.19" fx; ln -s "$$t/fx/0.0.19/fx" "$$t/bin/fx"
         export HOME='${w.folder}/workers'; npm install --silent --no-audit --no-fund --ignore-scripts -g --prefix "$$HOME/npm" @earendil-works/pi-coding-agent@1.10.0 &
         b='${w.folder}/bots/.bun/install/global'; mkdir -p "$$b" '${w.folder}/bots/.bun/bin'
@@ -114,8 +124,8 @@ priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
 priv fn cli_alone(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A server updates its programs by itself after the release has rested")?
     w.stop_agents()?
-    // The newest fx makes place for the old one again.
-    cli_run("cd '${w.folder}/workers/data/tools'; rm -rf fx/0.0.2*; ln -sfn \"$$PWD/fx/0.0.19/fx\" bin/fx", "the old fx cannot come back")?
+    // The link leads to the old fx again.
+    cli_run("cd '${w.folder}/workers/data/tools'; ln -sfn \"$$PWD/fx/0.0.19/fx\" bin/fx", "the old fx cannot come back")?
     w.brain_env = ["NOE_RELEASE_REST_SECONDS=5"]
     w.restart_brain()?
     w.start_agents_again()?

@@ -17,6 +17,8 @@ pub struct ProgramDoc {
     /// The address of its picture in the registry.
     pub icon: str = "",
     pub at: u64 = 0,
+    /// Where it sends requests to models. See `acp_sessions.blood`.
+    pub services: Vec<ProgramService> = [],
 }
 
 pub const REGISTRY_QUERY: u64 = 120
@@ -51,7 +53,7 @@ priv fn World.program_list(w: World) -> (Vec<wire.Program>, str) {
     for x in w.programs.rows.values() {
         let env: Vec<wire.Pair> = []
         for k in x.keys { if w.secret_of(k, "", "") is .Some(s) { env.push(wire.Pair { name: k.clone(), value: w.values.get_cloned(s.id) ?? "" }) } }
-        out.push(wire.Program { id: x.id.clone(), name: x.name.clone(), registry: x.registry.clone(), command: x.command.clone(), args: x.args.clone(), env })
+        out.push(wire.Program { id: x.id.clone(), name: x.name.clone(), registry: x.registry.clone(), command: x.command.clone(), args: x.args.clone(), env, services: w.services_for(x) })
     }
     // The further CLIs get their keys in the same way.
     for (id, key) in PROGRAM_KEYS {
@@ -222,6 +224,8 @@ pub fn plain_version(text: str) -> str {
 
 /// `/settings/providers/<server>/<provider>`
 priv fn World.provider_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    // It names projects of every workspace.
+    if !w.in_all(q.user) { return .None }
     let host = w.hosts.rows.get_cloned(q.at(2))?
     let p = provider_of(q.at(3))?
     let h = http.HtmlBuf.new()
@@ -261,6 +265,7 @@ pub fn World.draw_provider(w: World, host: str, p: wire.Provider) -> http.SafeHt
         kit.end(mut h)
         w.provider_setup(mut h, x, s, url)
         if s.offer is .Some(o) { if o.busy.is_empty() { w.provider_sign_in(mut h, x, o, url) } }
+        if s.offer is .Some(o) { if o.busy.is_empty() { w.draw_acp(mut h, x, o, url) } }
         if w.programs.find(p.name()) is .Some(d) { w.program_keys(mut h, d, url) }
     }
     kit.end(mut h)
@@ -475,6 +480,7 @@ pub fn World.providers_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.dispatch()
             .Done
         }
+        "sessions" | "session" | "services" | "service" | "logout" => w.acp_act(q, host, p)
         "install" | "update" | "uninstall" | "cancel" => w.set_up_provider(host, p, if q.at(4) == "uninstall" { "remove" } else { q.at(4) })
         "remove" => {
             if !w.programs.has(p.name()) { return .Missing }
@@ -510,7 +516,7 @@ pub fn World.set_up_provider(mut w: World, host: Host, p: wire.Provider, what: s
     .Done
 }
 
-priv fn World.check_providers(mut w: World, host: Host) -> Reply needs { Change } {
+pub fn World.check_providers(mut w: World, host: Host) -> Reply needs { Change } {
     if !w.online(host.id) { return .Say("${host.name} is not connected.") }
     if host.programs.is_empty() { return .Say("${host.name} runs an older version of Noe. It checks by itself every five minutes.") }
     w.look(host.id, .Packs, .Probe, "probe:${host.id}")

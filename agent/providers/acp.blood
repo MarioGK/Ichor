@@ -11,7 +11,9 @@ namespace agent
 
 /// The code for "sign in first".
 priv const ACP_SIGN_IN: i64 = -32000
-priv const ACP_HELLO: str = r#"{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"auth":{"terminal":true},"elicitation":{"url":{}}},"clientInfo":{"name":"noe","title":"Noe","version":"1"}}"#
+/// The ids of requests about services begin here.
+priv const ACP_SERVE: u64 = 1_000_000
+const ACP_HELLO: str = r#"{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"auth":{"terminal":true},"elicitation":{"url":{}}},"clientInfo":{"name":"noe","title":"Noe","version":"1"}}"#
 
 // Asking outside of a turn.
 
@@ -52,7 +54,7 @@ pub fn AcpTalk.ask(mut t: AcpTalk, method: str, params: str, end: u64) -> std.js
             let v = std.json.Value.parse(line) ?? .Null
             if word(v, "method") != "" {
                 if !field(v, "id").is_null() { let _ = try t.child.write_all(std.bytes.of_str("${acp_reply(v, false)}\n").view_of()) }
-                if t.notes.len() < 5000 { t.notes.push(v) }
+                if t.notes.len() < 100_000 { t.notes.push(v) }
                 continue
             }
             if count(v, "id") != id || field(v, "id").is_null() { continue }
@@ -128,9 +130,9 @@ priv fn acp_reply(v: std.json.Value, allow: bool) -> str {
 fn acp_offer(setup: Setup, launch: Launch, mut o: wire.Offer) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused } {
     let folder = "${setup.data}/tmp/probe"
     make_folder(folder)?
-    let end = std.sys.Clock.now() + probe_ms(setup.env, o.provider, PROBE_MS) * 1_000_000
+    let end = std.sys.Clock.now() + probe_ms(setup.env, o.provider, if fetches_first(launch.words[0]) { FETCH_MS } else { PROBE_MS }) * 1_000_000
     let t = acp_start(setup, launch, folder)?
-    let done = try acp_look(mut t, folder, end, mut o)
+    let done = try acp_look(mut t, launch.services, folder, end, mut o)
     AcpTalk.end(move t)
     if done is .Err(no) {
         o.note = no.text.clone()
@@ -139,13 +141,16 @@ fn acp_offer(setup: Setup, launch: Launch, mut o: wire.Offer) needs { std.sys.Fs
     }
 }
 
+/// These download a program before they start it for the first time.
+priv fn fetches_first(program: str) -> bool { program.ends_with("/npx") || program.ends_with("/uvx") || program.ends_with("/bunx") || program.ends_with("/pnpm") }
+
 /// Whether the words of a program say that somebody has to sign in.
 fn is_sign_in(text: str) -> bool {
     let t = std.text.lower(text)
     t.contains("authentication required") || t.contains("not logged in") || t.contains("log in to") || t.contains("please log in") || t.contains("sign in") || t.contains("unauthorized") || t.contains("auth_required")
 }
 
-priv fn acp_look(mut t: AcpTalk, folder: str, end: u64, mut o: wire.Offer) needs { std.sys.Clock } fails { AcpNo } {
+priv fn acp_look(mut t: AcpTalk, services: Vec<wire.Service>, folder: str, end: u64, mut o: wire.Offer) needs { std.sys.Clock } fails { AcpNo } {
     let hello = t.ask("initialize", ACP_HELLO, end)?
     if o.name == "" { o.name = word(hello, "agentInfo.title") }
     o.version = word(hello, "agentInfo.version")
@@ -160,6 +165,7 @@ priv fn acp_look(mut t: AcpTalk, folder: str, end: u64, mut o: wire.Offer) needs
         let kind = match word(m, "type") { "terminal" => "terminal", "env_var" => "key", _ => "browser" }
         o.ways.push(wire.SignInWay { id: word(m, "id"), name: clip(word(m, "name"), 256), about: clip(word(m, "description"), 1000), kind, args: model_words(field(m, "args")), names })
     }
+    t.serve(services, end)?
     let s = t.ask("session/new", "{\"cwd\":${quoted(folder)},\"mcpServers\":[]}", end)?
     o.signed_in = true
     o.details = acp_models(s)
@@ -244,7 +250,7 @@ fn Live.acp_flush(mut l: Live) needs { Report } {
     l.active = ""
 }
 
-priv fn Live.acp_update(mut l: Live, u: std.json.Value) needs { Report } {
+fn Live.acp_update(mut l: Live, u: std.json.Value) needs { Report } {
     match word(u, "sessionUpdate") {
         "agent_message_chunk" | "agent_thought_chunk" => {
             let kind: wire.ItemKind = if word(u, "sessionUpdate") == "agent_message_chunk" { .Text } else { .Thinking }
@@ -386,7 +392,16 @@ fn Live.acp_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
         return
     }
     let result = field(v, "result")
-    if id == 1 { l.acp_open(job, result); return }
+    if id == 1 { l.hello = result.clone() }
+    // Its services one after the other, then the session.
+    if id == 1 || id >= ACP_SERVE {
+        let next = if id == 1 { 0 } else { id - ACP_SERVE + 1 }
+        if next < job.services.len() {
+            let (how, params) = acp_service(job.services[next])
+            l.rpc(ACP_SERVE + next, how, params)
+        } else { let hello = l.hello.clone(); l.acp_open(job, hello) }
+        return
+    }
     if id >= 2 && id <= 5 {
         if id == 2 {
             l.started(if job.turn.session == "" || job.turn.fork != "" { word(result, "sessionId") } else { job.turn.session.clone() })

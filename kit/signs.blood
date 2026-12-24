@@ -41,6 +41,8 @@ pub fn sign_of(name: str) -> str {
         "Providers" | "Program" => "code/clay"
         "Updates" => "reload/green"
         "Sign in" => "key/violet"
+        "Its sessions" => "chat/blue"
+        "Model services" => "cloud/sky"
         "Tools" => "tool/orange"
         "Skills" => "book/pink"
         "Routines" | "Routine" | "New routine" | "Edit routine" => "clock/teal"

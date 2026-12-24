@@ -21,6 +21,7 @@ pub struct Job {
     pub data: str = "",
     /// For the programs beside the four built-in ones: the command with its full path, and its arguments.
     pub launch: Vec<str> = [],
+    pub services: Vec<wire.Service> = [],
 }
 
 /// What reaches a turn while it runs. `order` is answered when the model has the text.

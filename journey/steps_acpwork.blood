@@ -1,0 +1,151 @@
+/// The sessions that an agent keeps itself, and the services to which it sends its requests. The agents are real: the ACP
+/// adapter of Claude, and OpenCode for the pages of a long list.
+namespace journey
+
+pub fn acpwork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.enter(w)?
+    acp_sessions_steps(mut b, w)?
+    acp_pages(mut b, w)?
+    acp_services_steps(mut b, mut w)?
+}
+
+/// Adds an own agent and waits until the worker has asked it. Returns its key for models.
+fn acp_add(mut b: Browser, w: World, name: str, command: str, args: str) -> str needs { Drive } fails { Fault } {
+    b.open("${w.origin}/settings/providers/add")?
+    b.click_for("registry.command", .Text("Any agent that speaks ACP"))?
+    b.fill("program.name", name)?
+    b.fill("program.command", command)?
+    b.fill("program.args", args)?
+    b.click_for("program.save", .Page("/settings/providers"))?
+    provider_shows(mut b, "Work server", name, "Ready", 120)?
+    b.read("${provider_row("Work server", name)}.getAttribute('href').split('/').pop()")?
+}
+
+/// The session of the thread that an own agent runs, as the database has it.
+priv fn acp_thread_session(w: World) -> str needs { Drive } fails { Fault } {
+    for text in w.documents("threads")? {
+        let t = std.json.decode<brain.Thread>(text) catch { _ => continue }
+        if t.provider.is_acp() && !t.session.is_empty() { return t.session.clone() }
+    }
+    fail Fault.Wrong("No thread of an own agent has a session")
+}
+
+priv fn acp_sessions_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("An agent has sessions from outside of Noe")?
+    let haiku = w.model(.Claude)?
+    // Somebody worked with Claude Code itself on this server: once in a copy of the project, and once somewhere else.
+    let env: Vec<str> = ["HOME=${w.folder}/workers"]
+    env.append_cloned(w.claude_env)
+    cli_run("""
+        f='${w.folder}'; tool='${here("out/journey/tools/claude")?}'
+        git init -q -b main "$$f/book"; cd "$$f/book"; echo book > README.md; git add .; git -c user.name=J -c user.email=j@example.com commit -qm start
+        git clone -q "$$f/book" "$$f/copy"; mkdir -p "$$f/other"
+        (cd "$$f/copy" && "$$tool" -p --model $haiku 'Remember the secret word topaz. Answer only with: noted') &
+        (cd "$$f/other" && "$$tool" -p --model $haiku 'Remember the number 5177. Answer only with: noted') & wait
+        """, "Claude Code did not make the sessions", env)?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Session book")?
+    b.fill("project.url", "${w.folder}/book")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let agent = acp_add(mut b, w, "Session agent", "npx", "--yes\n@agentclientprotocol/claude-agent-acp@0.119.2")?
+
+    b.step("List its sessions for a project, and import one as a thread")?
+    provider_open(mut b, w, "Work server", "Session agent")?
+    b.choose("acp.project", "Session book")?
+    b.click_for("acp.list", .Sends("/sessions"))?
+    provider_wait(mut b, "only the session of the project", "(r => r.length === 1 && r[0].innerText.includes('/copy'))([...document.querySelectorAll('.acp-session')])", 60)?
+    b.look("acp-sessions")?
+    b.click_for("acp.import", .Sends("/import"))?
+    provider_wait(mut b, "the thread of the session", "document.querySelector('[data-c=\"acp.thread\"]')", 60)?
+    b.click_for("acp.thread", .Page("/t/th_"))?
+    b.see("Remember the secret word topaz.", "#turns")?
+    b.see("noted", "#turns .it .md")?
+    b.look("acp-imported")?
+    let id = acp_thread_session(w)?
+
+    b.step("The imported thread goes on with the same session")?
+    b.choose("composer.model", "$agent/$haiku")?
+    b.fill("composer.text", "Which secret word did I tell you? Answer with that word in capital letters.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    provider_wait(mut b, "the word from the session", "[...document.querySelectorAll('#turns .it .md')].some(e => e.innerText.includes('TOPAZ'))", 90)?
+    b.gone("Stop", "#head")?
+    if acp_thread_session(w)? != id { fail Fault.Wrong("The thread went on in another session than the imported one") }
+
+    b.step("Delete a session of an agent")?
+    provider_open(mut b, w, "Work server", "Session agent")?
+    b.choose("acp.project", "In every folder")?
+    b.click_for("acp.list", .Sends("/sessions"))?
+    provider_wait(mut b, "the sessions of both folders", "(t => t.includes('/copy') && t.includes('/other'))(document.querySelector('#provider').innerText)", 60)?
+    b.wait_for("the thread instead of a second import", "[...document.querySelectorAll('.acp-session')].find(r => r.innerText.includes('/copy')).querySelector('[data-c=\"acp.thread\"]')")?
+    b.click_and_answer("acp.delete", true, .Sends("/delete"), "/other")?
+    provider_wait(mut b, "the session to be gone", "!document.querySelector('#provider').innerText.includes('/other')", 60)?
+    b.click_for("acp.list", .Sends("/sessions"))?
+    provider_wait(mut b, "the list without it", "(t => t.includes('/copy') && !t.includes('/other'))(document.querySelector('#provider').innerText)", 60)?
+}
+
+priv fn acp_pages(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A long list of sessions comes page by page")?
+    // OpenCode makes a session without asking a model.
+    cli_run("""
+        cd '${w.folder}/other'; mkfifo ask; tool='${here("out/journey/tools/opencode")?}'
+        HOME='${w.folder}/workers' timeout 90 "$$tool" acp < ask > said & exec 5> ask
+        echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' >&5
+        for i in $$(seq 2 141); do echo '{"jsonrpc":"2.0","id":'$$i',"method":"session/new","params":{"cwd":"${w.folder}/other","mcpServers":[]}}' >&5; done
+        for _ in $$(seq 300); do [ "$$(grep -c '"sessionId"' said || true)" -ge 140 ] && break; sleep 0.2; done; exec 5>&-; wait || true
+        """, "OpenCode did not make the sessions")?
+    let _ = acp_add(mut b, w, "Paging agent", "opencode", "acp")?
+    provider_open(mut b, w, "Work server", "Paging agent")?
+    b.click_for("acp.list", .Sends("/sessions"))?
+    provider_wait(mut b, "the first page", "document.querySelectorAll('.acp-session').length > 10 && document.querySelector('[data-c=\"acp.more\"]')", 60)?
+    let first = b.read("String(document.querySelectorAll('.acp-session').length)")?
+    b.click_for("acp.more", .Sends("more=1"))?
+    provider_wait(mut b, "the next page below it", "document.querySelectorAll('.acp-session').length > $first", 60)?
+    b.proves("t3.providers.acp-sessions")
+}
+
+priv fn acp_services_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("An agent sends its requests to the service that a person chose")?
+    let haiku = w.model(.Claude)?
+    let (url, key) = ("", "")
+    for e in w.claude_env {
+        if e.starts_with("ANTHROPIC_BASE_URL=") { url = e[19..e.len()].clone() }
+        if e.starts_with("ANTHROPIC_AUTH_TOKEN=") { key = e[21..e.len()].clone() }
+    }
+    if key.is_empty() { fail Fault.Missing("This machine reaches Claude with a sign-in and not with a key for an address") }
+    w.vault()?
+    // From here the server itself has a key that is wrong, so only the choice in Noe can make the agent answer.
+    w.stop_agents()?
+    w.agent_env = ["ANTHROPIC_AUTH_TOKEN=not-a-key"]
+    w.start_agents_again()?
+    let agent = acp_add(mut b, w, "Routed agent", "npx", "--yes\n@agentclientprotocol/claude-agent-acp@0.119.2")?
+    provider_open(mut b, w, "Work server", "Routed agent")?
+    b.click_for("acp.services", .Sends("/services"))?
+    provider_wait(mut b, "the service with its protocols", "document.querySelector('.acp-service b')?.innerText === 'main' && document.querySelectorAll('[data-c=\"acp.api\"] option').length === 3", 60)?
+    b.look("acp-services")?
+    b.choose("acp.api", "bedrock")?
+    b.choose("acp.api", "anthropic")?
+    b.fill("acp.url", "http://127.0.0.1:9")?
+    b.click_for("acp.save", .Text("Saved."))?
+    provider_wait(mut b, "the reason why the wrong address does not work", "document.querySelector('.provider-note')?.innerText.includes('Model discovery')", 90)?
+    b.fill("acp.url", url)?
+    b.fill("acp.value", "x-api-key: $key")?
+    b.click_for("acp.save", .Text("Saved."))?
+    b.see("Kept: x-api-key.", ".acp-service")?
+    provider_wait(mut b, "the agent to be ready again", "document.querySelector('#provider .badge').innerText === 'Ready'", 90)?
+    // The headers are still there after a restart, and nobody can read them.
+    w.restart_brain()?
+    provider_open(mut b, w, "Work server", "Routed agent")?
+    if b.read("document.documentElement.outerHTML")?.contains(key) { fail Fault.Wrong("The page shows the header") }
+    if !w.places_with(key)?.is_empty() { fail Fault.Wrong("The header is written down readable") }
+    provider_wait(mut b, "the agent to be ready", "document.querySelector('#provider .badge').innerText === 'Ready'", 90)?
+    provider_answer(mut b, w, "$agent/$haiku", "Malachite")?
+
+    b.step("Disable a service of an agent, and give it back")?
+    provider_open(mut b, w, "Work server", "Routed agent")?
+    b.click_for("acp.services", .Sends("/services"))?
+    provider_wait(mut b, "the service", "document.querySelector('.acp-service')", 60)?
+    b.click_for("acp.off", .Text("Disabled"))?
+    b.see("Disabled", ".acp-service .badge")?
+    b.click_for("acp.off", .Text("As the agent has it"))?
+    b.proves("t3.providers.acp-routing")
+}

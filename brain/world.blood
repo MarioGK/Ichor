@@ -151,6 +151,9 @@ pub struct World {
     /// How long a release rests before a server installs it by itself, and when that was looked at last.
     pub release_rest: u64 = RELEASE_REST_MS,
     pub updates_at: u64 = 0,
+    /// Sessions of agents that speak ACP, by server and provider, and the ones that become threads.
+    pub acp_shelves: Map<str, AcpShelf> = Map.new(),
+    pub acp_imports: Map<str, AcpImport> = Map.new(),
     pub pool_base: u64 = 0,
     /// The tabs in front of people, and the keys for notifications. See `notify.blood` and `push.blood`.
     pub watching: Map<str, Watching> = Map.new(),

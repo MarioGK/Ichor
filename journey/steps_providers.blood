@@ -68,6 +68,8 @@ fn provider_health(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("providers.add", .Page("/settings/providers/add"))?
     b.click_for("registry.command", .Text("Any agent that speaks ACP"))?
     b.look("add-command")?
+    b.click_for("add-command.close", .Gone("Any agent that speaks ACP"))?
+    b.click_for("registry.command", .Text("Any agent that speaks ACP"))?
     b.fill("program.name", "Broken agent")?
     b.fill("program.command", "no-such-agent")?
     b.fill("program.args", "acp")?
@@ -76,8 +78,11 @@ fn provider_health(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     provider_open(mut b, w, "Work server", "Broken agent")?
     b.see("The program no-such-agent is not installed on this server.", ".provider-note")?
     b.proves("t3.providers.health")
+    b.fill("provider-keys.keys", "NO_SUCH_SECRET")?
+    b.click_for("provider-keys.save", .Text("There is no secret NO_SUCH_SECRET"))?
     b.click_and_answer("provider.remove", true, .Page("/settings/providers"))?
     b.gone("Broken agent", "#providers")?
+    b.click_for("providers.check", .Text("Checking"))?
 }
 
 /// A new thread with this model, and its short answer.

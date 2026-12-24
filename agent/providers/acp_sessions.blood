@@ -1,0 +1,150 @@
+/// The sessions and the model services of an agent that speaks ACP, for the page of a provider. Each question starts the
+/// agent, asks and ends it. No model is called.
+namespace agent
+
+priv const ACP_WORK_MS: u64 = 60_000
+/// Pages that are read until one has a session of the project.
+priv const ACP_PAGES: u64 = 20
+priv const ACP_HISTORY: u64 = 4_000_000
+
+/// Tells an agent about the services that a person chose. The first one that it refuses ends it.
+pub fn AcpTalk.serve(mut t: AcpTalk, services: Vec<wire.Service>, end: u64) needs { std.sys.Clock } fails { AcpNo } {
+    for s in services {
+        let (method, params) = acp_service(s)
+        let _ = t.ask(method, params, end)?
+    }
+}
+
+/// The request for one service.
+fn acp_service(s: wire.Service) -> (str, str) {
+    if s.off { return ("providers/disable", "{\"providerId\":${quoted(s.id)}}") }
+    let headers = ""
+    for h in s.headers {
+        if !headers.is_empty() { headers.push(",") }
+        headers.push("${quoted(h.name)}:${quoted(h.value)}")
+    }
+    ("providers/set", "{\"providerId\":${quoted(s.id)},\"apiType\":${quoted(s.api)},\"baseUrl\":${quoted(s.url)}${if headers.is_empty() { "" } else { ",\"headers\":{$headers}" }}}")
+}
+
+pub fn acp_answer(crew: Crew, provider: str, work: wire.AcpWork) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Refused } {
+    let setup: view Setup = crew.setup
+    let p: wire.Provider = .Other { id: provider.clone() }
+    let launch = launch_of(setup, crew.programs.with({ mut x => x.list.clone() }), p)?
+    let folder = "${setup.data}/tmp/probe"
+    make_folder(folder)?
+    let t = acp_start(setup, launch, folder)?
+    let end = std.sys.Clock.now() + ACP_WORK_MS * 1_000_000
+    let done = try {
+        let _ = t.ask("initialize", ACP_HELLO, end)?
+        match work {
+            // A service that does not answer must not hide the page on which it can be changed.
+            .Services => {}
+            _ => t.serve(launch.services, end)?
+        }
+        acp_do(setup, mut t, work, end)?
+    }
+    AcpTalk.end(move t)
+    match done { .Ok(text) => text.clone(), .Err(no) => fail Refused { text: no.text.clone() } }
+}
+
+priv fn acp_do(setup: Setup, mut t: AcpTalk, work: wire.AcpWork, end: u64) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { AcpNo } {
+    match work {
+        .Sessions { url, cursor } => {
+            let out = wire.AcpSessions { next: cursor.clone() }
+            let known: Map<str, bool> = Map.new()
+            for _ in 0..ACP_PAGES {
+                let r = t.ask("session/list", if out.next.is_empty() { "{}" } else { "{\"cursor\":${quoted(out.next)}}" }, end)?
+                let list = field(r, "sessions")
+                for i in 0..std.num.min(list.len(), 1000) {
+                    let s = list.at(i) ?? .Null
+                    let cwd = word(s, "cwd")
+                    if !url.is_empty() {
+                        if !known.contains(cwd) { known.insert(cwd.clone(), cwd.starts_with("/") && has(cwd) && (git(setup, cwd, ["config", "--get", "remote.origin.url"]) ?? "").trim() == url) }
+                        if !(known.lookup(cwd) ?? false) { continue }
+                    }
+                    out.list.push(wire.AcpSession { id: clip(word(s, "sessionId"), 1024), folder: clip(cwd, 4096), title: clip(word(s, "title"), 300), at: clip(word(s, "updatedAt"), 60) })
+                }
+                out.next = word(r, "nextCursor")
+                if out.next.is_empty() || !out.list.is_empty() { break }
+            }
+            std.json.encode(out)
+        }
+        .Load { session, folder } => {
+            let cwd = if has(folder) { folder.clone() } else { "${setup.data}/tmp/probe" }
+            let _ = t.ask("session/load", "{\"sessionId\":${quoted(session)},\"cwd\":${quoted(cwd)},\"mcpServers\":[]}", end)?
+            acp_history(std.mem.replace(mut t.notes, []))
+        }
+        .Delete { session } => {
+            let _ = t.ask("session/delete", "{\"sessionId\":${quoted(session)}}", end)?
+            ""
+        }
+        .Services => {
+            let list = field(t.ask("providers/list", "{}", end)?, "providers")
+            let out: Vec<wire.AcpService> = []
+            for i in 0..std.num.min(list.len(), 64) {
+                let s = list.at(i) ?? .Null
+                out.push(wire.AcpService { id: word(s, "providerId"), supported: model_words(field(s, "supported")), required: field(s, "required").as_bool() ?? false, api: word(s, "current.apiType"), url: word(s, "current.baseUrl") })
+            }
+            std.json.encode(out)
+        }
+        .SignOut => {
+            let _ = t.ask("logout", "{}", end)?
+            ""
+        }
+    }
+}
+
+/// Hears a session that is told again.
+priv layer AcpRetold(heard: std.sync.Mutex<Vec<wire.AcpSaid>>): Report {
+    fn say(said: wire.Said) {
+        if said is .Item { turn: _, item } {
+            heard.with { mut h =>
+                let old = h.find_index({ x => !x.person && x.item.id == item.id })
+                if old is .Some(i) { h[i].item = item.clone() } else { h.push(wire.AcpSaid { item: item.clone() }) }
+            }
+        }
+    }
+    fn show(said: wire.Said) {}
+}
+
+/// The updates of a loaded session as items. Of a very long one the end counts.
+priv fn acp_history(notes: Vec<std.json.Value>) -> str {
+    let heard = std.sync.Mutex.new<Vec<wire.AcpSaid>>([])
+    acp_retell(notes, heard)
+    let all = std.sync.Mutex.into_inner(move heard)
+    let from = all.len()
+    let size: u64 = 0
+    while from > 0 && size < ACP_HISTORY {
+        from -= 1
+        size += all[from].item.text.len() + all[from].item.input.len() + all[from].item.output.len() + 200
+    }
+    std.json.encode(all.slice(from, all.len()))
+}
+
+priv fn acp_retell(notes: Vec<std.json.Value>, heard: std.sync.Mutex<Vec<wire.AcpSaid>>) {
+    provide { AcpRetold(heard) } {
+        let l = Live { turn: "", end: wire.End { result: .Finished } }
+        let person = ""
+        let n: u64 = 0
+        for v in notes {
+            let u = field(v, "params.update")
+            let kind = word(u, "sessionUpdate")
+            if kind == "user_message_chunk" {
+                l.acp_flush()
+                person.push(word(u, "content.text"))
+                continue
+            }
+            if person != "" && (kind.starts_with("agent_") || kind.starts_with("tool_call")) {
+                n += 1
+                acp_person(heard, std.mem.replace(mut person, ""), n)
+            }
+            l.acp_update(u)
+        }
+        l.acp_flush()
+        if person != "" { acp_person(heard, person, n + 1) }
+    }
+}
+
+priv fn acp_person(heard: std.sync.Mutex<Vec<wire.AcpSaid>>, text: str, n: u64) {
+    heard.with { mut h => h.push(wire.AcpSaid { person: true, item: wire.Item { id: "person-$n", kind: .Text, text: text.clone() } }) }
+}

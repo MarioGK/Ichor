@@ -20,6 +20,7 @@ priv fn provider_registry(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.wait_for("version, license, source and icon", """
         (r => /\\d+\\.\\d+/.test(r.innerText) && r.innerText.includes('proprietary') && r.querySelector('a').href.startsWith('https://') && r.querySelector('img').naturalWidth > 0)([...document.querySelectorAll('.registry-row')].find(r => r.innerText.includes('GitHub Copilot')))
         """)?
+    b.pick("registry.source", "Source", .Any)?
     b.fill("registry.find", "claude agent")?
     b.see("download with checksum", "#registry")?
     b.pick("registry.add", "Claude Agent", .Text("Added"))?

@@ -250,7 +250,8 @@ pub fn World.may_hear(w: World, user: str, topic: str) -> bool {
         "screen" | "mine" => return id == sha256(user)
         "devices" | "sessions" | "keys" | "keylist" => return id == person_key(user)
         "sidelist" => if !(match w.side_session(split_part(rest).1) { .Some(s) => s.user == user, .None => false }) { return false }
-        "fleet" | "providers" | "providerone" | "registry" | "updates" => return true
+        "fleet" | "providers" | "registry" | "updates" => return true
+        "providerone" => return w.in_all(user)
         "elastic" => return w.in_all(user)
         "activity" => if rest.split("/").get_cloned(1) != .Some(person_key(user)) { return false }
         _ => ()

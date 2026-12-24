@@ -192,6 +192,8 @@ pub enum Question {
     ForgeToken { program: str, web: str, user: str = "" },
     /// The agents of the ACP Registry. The answer is `Vec<RegistryAgent>`. `fresh` asks the registry again.
     Registry { fresh: bool = false },
+    /// Sessions and services of an agent that speaks ACP. See `provider.blood`.
+    Acp { provider: str, work: AcpWork },
     /// Installs, updates or removes the program of a provider: "install", "update", "remove", or "cancel" for what runs
     /// right now. The answer comes when it is done.
     SetUp { provider: str, what: str },

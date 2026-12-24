@@ -39,6 +39,8 @@ struct Live {
     can: Vec<str> = [],
     options: std.json.Value = std.json.Value.Null,
     stage: u64 = 0,
+    /// What it said when it was greeted, while it hears about its services.
+    hello: std.json.Value = std.json.Value.Null,
     /// What the running request or prompt has used so far.
     during: wire.Used = wire.Used {},
     /// The subagent that the entry in hand belongs to, and everything else beside the turn. See `helpers.blood`.
