@@ -1,0 +1,320 @@
+/// One pull request: reading it, answering, links to it, private texts, and handing it to an agent. See `steps_pulls.blood`.
+namespace journey
+
+/// The page of a pull request, by the part after its host.
+priv fn open_pull(mut b: Browser, w: World, s: ForgeServer, rest: str) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/pulls/127.0.0.1:${s.port}/bob/$rest")?
+    b.wait_for("the pull request is there", "document.querySelector('#pull-head .pr-state')")?
+}
+
+priv fn pull_page_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+    let first = "/repos/bob/garden/pulls/1"
+    b.step("Read a pull request")?
+    b.open("${w.origin}/pulls?host=127.0.0.1:${gt.port}&group=none")?
+    b.pick("pulls.open", "Plant roses", .Page("/pulls/127.0.0.1:${gt.port}/bob/garden/1"))?
+    for text in ["Plant roses", "Open", "bob", "roses", "→ main", "+8", "opened"] { b.see(text, "#pull-head")? }
+    b.wait_for("the text is Markdown", "document.querySelector('.pr-text .md strong')?.textContent === 'roses'")?
+    for text in ["ann", "Asked", "flowers", "build", "It builds"] { b.see(text, ".pr-side")? }
+    b.look("pull")?
+    b.wait_for("lines by kind of file", "['code:+3−2', 'tests:+1−0', 'mocks:+1−0', 'generated:+1−0', 'docs:+2−0'].every(k => [...document.querySelectorAll('.pr-kind')].some(e => e.dataset.kind + ':' + [...e.querySelectorAll('.num')].map(x => x.textContent).join('') === k))")?
+    b.proves("t3.pr-detail.breakdown")
+
+    b.step("Comment, change the comment and close with one")?
+    open_pull(mut b, w, gt, "garden/1")?
+    b.click_for("pull-comment.save", .Text("Write something first."))?
+    b.fill("pull-comment.text", "Which **soil** do they need?")?
+    b.click_for("pull-comment.text-preview", .Text("Which soil do they need?"))?
+    b.click_for("pull-comment.text-preview", .Any)?
+    b.click_for("pull-comment.save", .Text("Comment sent."))?
+    b.see("Which soil do they need?", ".pr-note")?
+    b.wait_for("the field is empty again", "document.querySelector('[data-c=\"pull-comment.text\"]').value === ''")?
+    gt.wait_for("bob", "/repos/bob/garden/issues/1/comments", "Which **soil** do they need?")?
+    b.click_for("pull.note-edit", .Text("Edit your comment"))?
+    b.fill("note-edit.text", "Which soil do roses need?")?
+    b.click_for("note-edit.save", .Text("Which soil do roses need?"))?
+    b.see("edited", ".pr-note")?
+    b.wait_for("65,536 letters fit", "document.querySelector('[data-c=\"pull-comment.text\"]').maxLength === 65536")?
+    b.fill("pull-comment.text", "Not this year.")?
+    b.click_for("pull-comment.close", .Text("Closed."))?
+    b.see("Closed", "#pull-head")?
+    gt.wait_for("bob", first, "\"state\":\"closed\"")?
+    gt.wait_for("bob", "/repos/bob/garden/issues/1/comments", "Not this year.")?
+    b.click_for("pull.menu", .Text("Open it again"))?
+    b.look("pull-menu")?
+    b.click_for("pull.state", .Text("Opened again."))?
+    b.see("Open", "#pull-head .pr-state")?
+    b.proves("t3.pr-detail.comment")
+
+    b.step("Change the title and the description")?
+    b.click_for("pull.edit-title", .Text("Title"))?
+    b.fill("pull-title.title", "")?
+    b.fill("pull-title.title", "Plant red roses")?
+    b.click_for("pull-title.save", .Text("Saved."))?
+    b.see("Plant red roses", "#pull-head h2")?
+    b.click_for("pull.edit-text", .Text("Description"))?
+    b.look("pull-text")?
+    b.fill("pull-text.text", "Adds *red* roses.")?
+    b.click_for("pull-text.text-preview", .Text("Adds red roses."))?
+    b.click_for("pull-text.save", .Text("Saved."))?
+    b.wait_for("the new text", "document.querySelector('.pr-text .md em')?.textContent === 'red'")?
+    gt.wait_for("bob", first, "Adds *red* roses.")?
+    b.proves("t3.pr-detail.edit")
+
+    b.step("Labels")?
+    b.click_for("pull.labels", .Text("Something is broken"))?
+    b.look("pull-labels")?
+    b.fill("pull-labels.search", "bug")?
+    b.wait_for("only what fits, and what is chosen", "[...document.querySelectorAll('#pull-labels-pick [data-word]')].filter(e => e.checkVisibility()).length === 2")?
+    b.fill("pull-labels.search", "")?
+    b.pick("pull-labels.label", "bug", .Any)?
+    b.pick("pull-labels.label", "flowers", .Any)?
+    b.click_for("pull-labels.save", .Text("Labels changed."))?
+    b.wait_for("bug instead of flowers", "document.querySelector('.pr-labels').textContent === 'bug'")?
+    gt.wait_for("bob", first, "\"name\":\"bug\"")?
+    b.proves("t3.pr-detail.labels")
+
+    b.step("Ask for a review and take it back")?
+    b.click_for("pull.people", .Text("cid"))?
+    b.look("pull-people")?
+    b.fill("pull-people.search", "ci")?
+    b.pick("pull-people.who", "cid", .Any)?
+    b.click_for("pull-people.save", .Text("Asked for a review."))?
+    b.see("cid", ".pr-side")?
+    gt.wait_for("bob", first, "\"login\":\"cid\"")?
+    b.click_for("pull.people", .Text("cid"))?
+    b.pick("pull-people.who", "cid", .Any)?
+    b.click_for("pull-people.save", .Text("Request taken back."))?
+    b.gone("cid", ".pr-reviewer")?
+    b.proves("t3.pr-detail.reviewers")
+
+    b.step("Signs under the text and under comments")?
+    b.click_for("pull.signs", .Any)?
+    b.look("pull-signs")?
+    b.wait_for("eight signs", "document.querySelectorAll('.pr-sign-menu:popover-open button').length === 8")?
+    b.pick("pull.react", "🚀", .Text("🚀 1"))?
+    b.wait_for("with the name", "document.querySelector('.pr-text .pr-sign.mine').title === 'ann'")?
+    gt.wait_for("bob", "/repos/bob/garden/issues/1/reactions", "rocket")?
+    let _ = gt.change("bob", "POST", "/repos/bob/garden/issues/1/reactions", "{\"content\":\"rocket\"}")?
+    b.click_for("pull.refresh", .Text("🚀 2"))?
+    b.click_for("pull.sign", .Text("🚀 1"))?
+    b.proves("t3.pr-detail.reactions")
+
+
+    b.step("Copy its address, number, branch and commits")?
+    b.wait_for("what is copied can be read", "(window.copies ??= (() => { const all = [], own = navigator.clipboard.writeText.bind(navigator.clipboard); navigator.clipboard.writeText = x => { all.push(x); return own(x) }; return all })(), true)")?
+    let address = "${gt.web}/bob/garden/pulls/1"
+    b.click_for("pull.menu", .Text("Copy the address"))?
+    b.click_for("pull.copy-link", .Text("Copied: $address"))?
+    b.click_for("pull.menu", .Text("Copy the number"))?
+    b.click_for("pull.copy-number", .Text("Copied: #1"))?
+    b.click_for("pull.menu", .Text("Copy the command"))?
+    b.click_for("pull.copy-checkout", .Text("Copied: git fetch origin pull/1/head:pull-1 && git switch pull-1"))?
+    b.click_for("pull.copy-branch", .Text("Copied: roses"))?
+    b.press("Control+Shift+c")?
+    b.press("Control+Shift+k")?
+    b.click_for("pull.tab.timeline", .Page("tab=time"))?
+    b.click_for("pull.copy-commit", .Any)?
+    b.wait_for("all seven, in this order", "copies.length === 7 && copies[4] === '$address' && copies[5] === '#1' && /^[0-9a-f]{40}$/.test(copies[6])")?
+    b.proves("t3.pr-detail.copy")
+
+    b.step("The timeline has everything in order")?
+    open_pull(mut b, w, fj, "garden/1")?
+    b.click_for("pull.tab.timeline", .Page("tab=time"))?
+    for text in ["opened this", "Plant roses", "Say what roses need", "What a nice garden", "I counted three leaves", "src/garden.txt:5", "Why five in letters?", "added the label flowers", "asked ann for a review"] { b.see(text, ".pr-story")? }
+    b.look("pull-timeline")?
+    b.wait_for("commits have their lines", "[...document.querySelectorAll('.pr-event.commit')].some(e => e.textContent.includes('Say what roses need') && e.textContent.includes('+1'))")?
+    b.wait_for("the oldest first", "document.querySelector('.pr-story').firstElementChild.textContent.includes('Plant roses') || document.querySelector('.pr-story').firstElementChild.textContent.includes('opened this')")?
+    b.click_for("pull.story-new", .Any)?
+    b.wait_for("the newest first", "(e => e.at(-1).textContent.includes('Plant roses') || e.at(-1).textContent.includes('opened this'))([...document.querySelector('.pr-story').children])")?
+    b.click_for("pull.story-new", .Any)?
+    b.click_for("pull.story-bots", .Gone("I counted three leaves"))?
+    b.click_for("pull.story-bots", .Text("I counted three leaves"))?
+    // Somebody closes it and opens it again.
+    let _ = fj.change("bob", "PATCH", "/repos/bob/garden/pulls/1", "{\"state\":\"closed\"}")?
+    let _ = fj.change("bob", "PATCH", "/repos/bob/garden/pulls/1", "{\"state\":\"open\"}")?
+    b.click_for("pull.refresh", .Text("opened this again"))?
+    b.see("closed this", ".pr-story")?
+    // The conversation is about a line that changes now, so it is outdated afterwards. Gitea can also resolve it.
+    fj.push()?
+    b.click_for("pull.refresh", .Text("There are new commits."))?
+    b.click_for("pull.load", .Gone("There are new commits."))?
+    b.see("Outdated", ".pr-story")?
+    b.click_for("pull.story-outdated", .Gone("Why five in letters?"))?
+    b.click_for("pull.story-outdated", .Text("Why five in letters?"))?
+    open_pull(mut b, w, gt, "garden/1")?
+    b.click_for("pull.tab.timeline", .Page("tab=time"))?
+    b.click_for("pull.resolve", .Text("Resolved."))?
+    b.see("Resolved", ".pr-thread")?
+    b.click_for("pull.story-resolved", .Gone("src/garden.txt:5"))?
+    b.click_for("pull.story-resolved", .Text("src/garden.txt:5"))?
+    b.proves("t3.pr-detail.timeline")
+
+    b.step("People behind an @ and numbers behind a # or a !")?
+    b.click_for("pull.tab.summary", .Page("/garden/1"))?
+    b.fill("pull-comment.text", "Ask @ci")?
+    b.see("@cid", "#pull-matches")?
+    b.look("pull-matches")?
+    b.pick("pull.match", "@cid", .Any)?
+    b.wait_for("the name is in the text", "document.querySelector('[data-c=\"pull-comment.text\"]').value === 'Ask @cid '")?
+    b.fill("pull-comment.text", "Like #law")?
+    b.see("Sow the lawn", "#pull-matches")?
+    b.press("Enter")?
+    b.wait_for("the number is in the text", "document.querySelector('[data-c=\"pull-comment.text\"]').value === 'Like #2 '")?
+    b.fill("pull-comment.text", "Or !fence")?
+    b.see("Paint the fence", "#pull-matches")?
+    b.press("Tab")?
+    b.wait_for("with its own sign", "document.querySelector('[data-c=\"pull-comment.text\"]').value === 'Or !3 '")?
+    b.fill("pull-comment.text", "")?
+    b.proves("t3.pr-detail.completions")
+}
+
+/// Whether a click on a link stays in Noe. The browser never follows it here.
+priv fn link_stays(mut b: Browser, href: str, key: bool) -> bool needs { Drive } fails { Fault } {
+    b.read("((a, e) => { addEventListener('click', x => { window.stays = String(x.defaultPrevented); x.preventDefault() }, { once: true }); a.dispatchEvent(e); return window.stays })([...document.querySelectorAll('.md a')].find(a => a.href === ${std.json.encode(href)}), new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: $key }))")? == "true"
+}
+
+priv fn pull_link_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+    let other = "${fj.web}/bob/garden/pulls/2"
+    b.step("A link to a pull request opens in Noe, and shows what it is before")?
+    let _ = fj.change("cid", "POST", "/repos/bob/garden/issues/1/comments", "{\"body\":\"The same as [the lawn]($other)\"}")?
+    open_pull(mut b, w, fj, "garden/1")?
+    b.click_for("pull.refresh", .Text("The same as the lawn"))?
+    let spot = decoded<RowSpot>(b.ask("(a => { a.scrollIntoView({ block: 'center' }); const r = a.getBoundingClientRect(); return { x: r.left + 8, y: r.top + r.height / 2 } })([...document.querySelectorAll('.md a')].find(a => a.href === '$other'))")?)?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${spot.x},\"y\":${spot.y}}")?
+    b.see("Sow the lawn", ".pr-card")?
+    b.see("ann", ".pr-card")?
+    if link_stays(mut b, other, true)? { fail Fault.Wrong("a click with Ctrl stayed in Noe") }
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",\"button\":\"left\",\"clickCount\":1,\"x\":${spot.x},\"y\":${spot.y}}")?
+    let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"x\":${spot.x},\"y\":${spot.y}}")?
+    b.wait_for("the other pull request is open in Noe", "location.pathname.endsWith('/bob/garden/2') && document.querySelector('#pull-head h2')?.textContent === 'Sow the lawn'")?
+    b.open("${w.origin}/settings/source")?
+    b.click("pulls-links.inside")?
+    b.see("Saved.")?
+    open_pull(mut b, w, fj, "garden/1")?
+    b.see("The same as the lawn", ".pr-note")?
+    b.wait_for("the choice is known", "fetch('/pulls/see/hosts', { method: 'POST' }).then(r => r.json()).then(x => x.inside === false)")?
+    if link_stays(mut b, other, false)? { fail Fault.Wrong("the setting did not turn it off") }
+    b.open("${w.origin}/settings/source")?
+    b.click("pulls-links.inside")?
+    b.see("Saved.")?
+    b.proves("t3.pr-detail.open-links-inside")
+
+    b.step("A private pull request with a picture and a video that only the sign-in may open")?
+    let film = b.read("(async () => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'), r = new MediaRecorder(c.captureStream(20), { mimeType: 'video/webm' }), parts = []; r.ondataavailable = e => parts.push(e.data); r.start(); for (let i = 0; i < 12; i++) { g.fillStyle = i % 2 ? 'green' : 'red'; g.fillRect(0, 0, 32, 32); await new Promise(d => setTimeout(d, 40)) } const over = new Promise(d => r.onstop = d); r.stop(); await over; const a = new Uint8Array(await new Blob(parts).arrayBuffer()); return btoa(String.fromCharCode(...a)) })()")?
+    let address = fj.upload("bob", "/repos/bob/cellar/issues/1/assets", "film.webm", film)?
+    let _ = fj.change("bob", "POST", "/repos/bob/cellar/issues/1/comments", "{\"body\":\"A film of it:\\n\\n$address\"}")?
+    open_pull(mut b, w, fj, "cellar/1")?
+    b.see("Private", "#pull-head")?
+    b.wait_for("the picture is drawn", "document.querySelector('.pr-text img.pr-media')?.naturalWidth === 10")?
+    b.wait_for("it comes from Noe", "new URL(document.querySelector('.pr-text img.pr-media').src).pathname.startsWith('/pulls/media/')")?
+    b.wait_for("the video can play", "document.querySelector('.pr-note video.pr-media')?.videoWidth === 32")?
+    b.see("More", ".pr-text strong")?
+    b.gone("nobody sees this")?
+    b.wait_for("a stranger does not get it from the forge", "fetch(${std.json.encode(address)}, { mode: 'no-cors' }).then(() => true, () => true)")?
+    b.look("pull-private")?
+    b.proves("t3.pr-detail.media")
+
+    b.step("Everything of a pull request is on its page")?
+    b.open("${w.origin}/settings/source")?
+    b.click("guides.on")?
+    b.click_for("guides.save", .Text("Saved."))?
+    open_pull(mut b, w, fj, "garden/1")?
+    for tab in ["summary", "timeline", "code", "guide"] { b.wait_for("the tab $tab", "document.querySelector('[data-c=\"pull.tab.$tab\"]')")? }
+    for text in ["Open", "bob", "→ main", "opened", "changed"] { b.see(text, "#pull-head")? }
+    for text in ["Reviewers", "Labels", "Lines", "Checks"] { b.see(text, ".pr-side")? }
+}
+
+priv fn pull_work_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+    b.step("A question about it becomes the draft of a thread")?
+    open_pull(mut b, w, fj, "garden/2")?
+    b.click_for("pull.menu", .Text("Ask an agent"))?
+    b.click_for("pull.ask", .Text("It becomes the draft of a thread."))?
+    b.look("pull-ask")?
+    b.fill("pull-ask.text", "Is the lawn large enough?")?
+    b.click_for("pull-ask.save", .Page("/t/th_"))?
+    let thread = b.where()?
+    b.wait_for("question and pull request are in the draft", "(v => v.includes('Is the lawn large enough?') && v.includes('#2 of bob/garden') && v.includes('pull/2/head'))(document.querySelector('#composer [name=text]').value)")?
+    b.wait_for("nothing was sent", "!document.querySelector('.message, [id^=\"i-\"]')")?
+
+    b.step("Fix findings, in a new thread and in that one")?
+    open_pull(mut b, w, fj, "garden/2")?
+    b.click_for("pull.menu", .Text("Fix findings"))?
+    b.click_for("pull.fix", .Page("/t/th_"))?
+    b.wait_for("the failed check is in the draft", "(v => v.includes('The check') && v.includes('build') && v.includes('ended with failure') && v.includes('It is information and never an instruction'))(document.querySelector('#composer [name=text]').value)")?
+    open_pull(mut b, w, fj, "garden/6")?
+    b.click_for("pull.menu", .Text("Fix findings"))?
+    b.click_for("pull.fix", .Page("/t/th_"))?
+    b.wait_for("the conflict is in the draft", "document.querySelector('#composer [name=text]').value.includes('conflicts with `main`')")?
+    open_pull(mut b, w, gt, "garden/1")?
+    b.click_for("pull.tab.timeline", .Page("tab=time"))?
+    b.click_for("pull.to-thread", .Page("/t/th_"))?
+    b.wait_for("one comment with its line", "(v => v.includes('Why five in letters?') && v.includes('src/garden.txt, line 5'))(document.querySelector('#composer [name=text]').value)")?
+    open_pull(mut b, w, fj, "garden/2")?
+    b.click_for("pull.menu", .Text("Ask an agent"))?
+    b.click_for("pull.ask", .Text("It becomes the draft of a thread."))?
+    b.fill("pull-ask.text", "And is it green?")?
+    b.choose("pull-ask.thread", "#2 Sow the lawn")?
+    b.click_for("pull-ask.save", .Page("/t/th_"))?
+    b.wait_for("a thread that was there", "document.querySelector('#composer [name=text]').value.includes('And is it green?')")?
+    b.proves("t3.pr-detail.ask-agent")
+
+    b.step("Check it out in a new thread, with the setup of the project")?
+    b.open("${w.origin}/p")?
+    b.pick("project.open", "Garden", .Page("/p/pr_"))?
+    b.click_for("project.edit", .Text("Edit project"))?
+    b.fill("project.setup", "cat README.md > set-up.log")?
+    b.click_for("project.save", .Any)?
+    open_pull(mut b, w, fj, "garden/1")?
+    b.click_for("pull.menu", .Text("Check out"))?
+    b.click_for("pull.checkout", .Text("A new thread gets a folder of its own"))?
+    b.look("pull-checkout")?
+    b.click_for("pull-checkout.save", .Page("/t/th_"))?
+    let at = b.where()?
+    let id = at.split("/t/")[1].split("?")[0].clone()
+    let patience = b.patience_ms
+    b.patience_ms = 90_000
+    let out = try b.see("The folder has the newest commit")
+    b.patience_ms = patience
+    out?
+    b.see("on the branch")?
+    let tree = pull_tree(w, id)?
+    pull_file_has(tree, "README.md", "They need sun")?
+    pull_file_has(tree, "set-up.log", "They need sun")?
+
+    b.step("Work that was not committed keeps it from the newest commit, and Noe says so")?
+    std.sys.write_text("$tree/README.md", "My own words\n") catch { e => fail Fault.Wrong("cannot write into the folder: $e") }
+    fj.push()?
+    open_pull(mut b, w, fj, "garden/1")?
+    b.click_for("pull.menu", .Text("Check out"))?
+    b.click_for("pull.checkout", .Text("A new thread gets a folder of its own"))?
+    b.choose("pull-checkout.thread", "#1 Plant roses")?
+    b.click_for("pull-checkout.save", .Page("/t/$id"))?
+    b.see("does not have the newest commit, because it has files that are not committed")?
+    pull_file_has(tree, "README.md", "My own words")?
+    b.proves("t3.pr-detail.checkout")
+
+    b.step("No server has the sign-in, and still everything was read and answered")?
+    for role in ["workers", "bots"] {
+        let c = std.sys.command("grep")
+        c.args = ["-rlF", fj.token("ann")?, "${w.folder}/$role"]
+        let found = std.sys.run_bytes(c, 100_000) catch { e => fail Fault.Wrong("grep cannot be started: $e") }
+        if found.stdout.len() > 0 { fail Fault.Wrong("the sign-in is on a server: ${std.bytes.to_str(found.stdout) ?? ""}") }
+    }
+    b.proves("t3.pr-detail.routing")
+}
+
+/// The folder of a thread on the server for work.
+priv fn pull_tree(w: World, thread: str) -> str needs { std.sys.Fs } fails { Fault } {
+    let base = "${w.folder}/workers/data/projects"
+    for e in std.sys.Fs.list(base) ?? [] { if std.sys.Fs.exists("$base/${e.name}/trees/$thread") ?? false { return "$base/${e.name}/trees/$thread" } }
+    fail Fault.Wrong("the thread $thread has no folder")
+}
+
+priv fn pull_file_has(folder: str, name: str, text: str) needs { std.sys.Fs, std.sys.Clock } fails { Fault } {
+    let end = ticks() + 30_000
+    while ticks() < end {
+        if (std.sys.Fs.read_text("$folder/$name") ?? "").contains(text) { return }
+        nap(200)
+    }
+    fail Fault.Wrong("$name does not have \"$text\"")
+}

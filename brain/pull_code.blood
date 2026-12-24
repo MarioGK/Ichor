@@ -197,7 +197,7 @@ priv fn add_slot(mut slots: Map<str, http.SafeHtml>, key: str, html: http.SafeHt
 }
 
 /// A comment that is not sent yet.
-priv fn World.draft_note(w: World, mut h: http.HtmlBuf, l: PullLook, n: LineNote) {
+pub fn World.draft_note(w: World, mut h: http.HtmlBuf, l: PullLook, n: LineNote) {
     kit.open(mut h, "article", [("class", "pr-note draft"), ("id", "draft-${n.id}")])
     kit.div(mut h, "pr-note-head small")
     kit.badge(mut h, .Wait, "Draft")
@@ -219,7 +219,7 @@ priv fn World.draft_note(w: World, mut h: http.HtmlBuf, l: PullLook, n: LineNote
 
 // --- The review ---
 
-priv fn World.review_box(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen, desk: PullDesk) {
+pub fn World.review_box(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen, desk: PullDesk) {
     let x = s.pull.clone()
     kit.dialog(mut h, "pull-review-box", "Send a review")
     kit.form_open(mut h, "pull-review", "${l.act("review")}?sha=${s.shown}")
@@ -295,6 +295,7 @@ pub fn World.pull_desk_act(mut w: World, q: Req) -> Reply needs { Change } {
     let l = PullLook { workspace: q.workspace.clone(), user: q.user.clone(), at: at.clone() }
     match q.at(3) {
         "story" => return w.pull_story_act(q)
+        "stop" => return w.guide_read(q, at)
         "code" => {
             if !CODE_CHOICES.any({ c => c.0 == q.at(4) }) { return .Missing }
             w.set_pref(.Person(q.user.clone()), "pulls.code.${q.at(4)}", if w.code_choice(q.user, q.at(4)) { "" } else { "1" })

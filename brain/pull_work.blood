@@ -29,6 +29,12 @@ pub fn World.pull_work(mut w: World, q: Req) -> Reply needs { Change } {
             if words.is_empty() { return .Missing }
             "Look at this comment on ${pull_words_for_agent(x)}\n${how_to_read(x)}\n\n${outside(words)}"
         }
+        "stop" => {
+            let words = w.stop_words(q.workspace, at, std.num.parse_u64(q.asked("n")) ?? 999)
+            if words.is_empty() { return .Missing }
+            "Explain this part of ${pull_words_for_agent(x)}\n${how_to_read(x)}\n\nA model wrote this about it:\n\n${quoted(words)}"
+        }
+        "guide" => return match w.write_guide(q.workspace, at, q.user) { .Ok(_) => .Done, .Err(why) => .Say(why.clone()) }
         "checkout" => {
             let .Some(p) = w.project_of_pull(q.workspace, at) else { return .Missing }
             return w.pull_checkout(q, x, p, thread)

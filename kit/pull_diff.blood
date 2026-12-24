@@ -160,7 +160,7 @@ pub struct PullLines {
 pub fn pull_lines(mut h: http.HtmlBuf, p: PullLines) {
     let files = read_patch("--- a\n+++ b\n${p.patch}")
     let .Some(f) = files.get_view(0) else { return }
-    div(mut h, "hunks pr-lines")
+    if p.control.is_empty() { div(mut h, "hunks pr-lines") } else { open(mut h, "div", [("class", "hunks pr-lines"), ("tabindex", "0"), ("role", "group"), ("aria-label", "Lines of ${p.path}. The arrows choose a line, and Enter comments on it.")]) }
     let left = MAX_LINES
     for k in 0..f.hunks.len() {
         if left == 0 { break }
@@ -256,4 +256,35 @@ pub fn line_of_patch(patch: str, old: bool, number: u64) -> Option<str> {
         }
     }
     .None
+}
+
+/// Only the lines `from` to `to` of a patch, counted in the old or the new file. Empty when the patch shows none of them.
+pub fn patch_between(patch: str, old: bool, from: u64, to: u64) -> str {
+    let out = ""
+    for f in read_patch("--- a\n+++ b\n$patch") {
+        for i in 0..f.hunks.len() {
+            let .Some(k) = f.hunks.get_view(i) else { continue }
+            let body = ""
+            let olds: u64 = 0
+            let news: u64 = 0
+            let first_old: u64 = 0
+            let first_new: u64 = 0
+            // Where a line of the other side stands among those of this one.
+            let at: u64 = 0
+            for j in 0..k.lines.len() {
+                let .Some(l) = k.lines.get_view(j) else { continue }
+                let own = if old { l.old } else { l.new }
+                if own > 0 { at = own }
+                let here = if own > 0 { own >= from && own <= to } else { at + 1 >= from && at < to }
+                if !here { continue }
+                if l.sign != '+' { olds += 1; if first_old == 0 { first_old = l.old } }
+                if l.sign != '-' { news += 1; if first_new == 0 { first_new = l.new } }
+                body.push(match l.sign { '+' => "+", '-' => "-", _ => " " })
+                body.push(l.text)
+                body.push("\n")
+            }
+            if !body.is_empty() { out.push("@@ -$first_old,$olds +$first_new,$news @@\n$body") }
+        }
+    }
+    out
 }

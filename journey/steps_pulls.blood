@@ -2,7 +2,14 @@
 /// GitHub only a public repository is read. Steps that write at GitHub need a repository and a token for tests.
 namespace journey
 
-pub fn pulls_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } {
+/// The list. Reading one, its changes, guides and GitHub are parts of their own, so that they run at the same time.
+pub fn pulls_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } { with_forges(mut b, mut w, "list")? }
+pub fn pullread_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } { with_forges(mut b, mut w, "read")? }
+pub fn pullcode_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } { with_forges(mut b, mut w, "code")? }
+pub fn pullguide_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } { with_forges(mut b, mut w, "guide")? }
+
+/// Starts both forges, does one part, and ends them whatever happened.
+priv fn with_forges(mut b: Browser, mut w: World, part: str) needs { Drive, std.tasks.Tasks } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
     w.vault()?
@@ -15,44 +22,82 @@ pub fn pulls_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks 
             fail f
         }
     }
-    let done: Result<(), Fault> = .Ok(())
     let one = (fj.folder.clone(), fj.port)
     let two = (gt.folder.clone(), gt.port)
     let wrong = ""
     scope {
         let a = fork { forge_ready(one.0, one.1) }
-        let b2 = fork { forge_ready(two.0, two.1) }
-        wrong = "${a.join_ok()}${b2.join_ok()}"
+        let c = fork { forge_ready(two.0, two.1) }
+        wrong = "${a.join_ok()}${c.join_ok()}"
     }
-    done = if wrong.is_empty() { try pull_day(mut b, mut w, fj, gt) } else { .Err(Fault.Wrong(wrong)) }
+    let done: Result<(), Fault> = if wrong.is_empty() { try pull_part(mut b, mut w, fj, gt, part) } else { .Err(Fault.Wrong(wrong)) }
     gt.stop()
     fj.stop()
     done?
 }
 
-priv fn pull_day(mut b: Browser, mut w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
-    pull_sign_ins(mut b, w, fj, gt)?
+priv fn pull_part(mut b: Browser, mut w: World, fj: ForgeServer, gt: ForgeServer, part: str) needs { Drive } fails { Fault } {
+    if part == "list" { pull_sign_ins(mut b, w, fj, gt)? } else { pull_ready(mut b, w, fj, gt)? }
     b.end_feature(.Ok(()))
+    match part {
+        "list" => {
+            b.feature("The list of pull requests")
+            let list = try pull_list_steps(mut b, w, fj, gt)
+            b.end_feature(move list)
+            b.feature("Finding pull requests")
+            let filters = try pull_filter_steps(mut b, w, fj, gt)
+            b.end_feature(move filters)
+            b.feature("Changes from the list")
+            let live = try pull_live_steps(mut b, mut w, fj, gt)
+            b.end_feature(move live)
+        }
+        "read" => {
+            b.feature("Reading and answering")
+            let one = try pull_page_steps(mut b, w, fj, gt)
+            b.end_feature(move one)
+            b.feature("Links and private texts")
+            let links = try pull_link_steps(mut b, w, fj, gt)
+            b.end_feature(move links)
+            b.feature("Pull requests for agents")
+            let work = try pull_work_steps(mut b, w, fj, gt)
+            b.end_feature(move work)
+        }
+        "code" => {
+            b.feature("Reading changes")
+            let code = try pull_code_steps(mut b, w, fj, gt)
+            b.end_feature(move code)
+            b.feature("Reviews")
+            let review = try pull_review_steps(mut b, w, fj, gt)
+            b.end_feature(move review)
+            b.feature("Conversations")
+            let talk = try pull_talk_steps(mut b, w, fj, gt)
+            b.end_feature(move talk)
+        }
+        _ => {
+            b.feature("Guides")
+            let guide = try pull_guide_steps(mut b, w, fj)
+            b.end_feature(move guide)
+        }
+    }
+}
 
-    b.feature("The list of pull requests")
-    let list = try pull_list_steps(mut b, w, fj, gt)
-    b.end_feature(move list)
+/// Both sign-ins and the projects, without looking at everything on the way.
+priv fn pull_ready(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+    b.step("Sign in to both forges")?
+    b.open("${w.origin}/settings/source")?
+    forge_sign_in(mut b, fj, "ann")?
+    forge_sign_in(mut b, gt, "ann")?
+    pull_projects(mut b, w, fj, gt)?
+}
 
-    b.feature("Finding pull requests")
-    let filters = try pull_filter_steps(mut b, w, fj, gt)
-    b.end_feature(move filters)
-
-    b.feature("Changes from the list")
-    let live = try pull_live_steps(mut b, w, fj, gt)
-    b.end_feature(move live)
-
-    b.feature("One pull request")
-    let one = try pull_page_steps(mut b, w, fj, gt)
-    b.end_feature(move one)
-
-    b.feature("Reviewing changes")
-    let code = try pull_code_steps(mut b, w, fj, gt)
-    b.end_feature(move code)
+priv fn pull_projects(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+    b.step("Projects on both forges")?
+    for (name, url) in [("Garden", "${fj.web}/bob/garden.git"), ("Greenhouse", "${gt.web}/bob/garden.git"), ("Cellar", "${fj.web}/bob/cellar.git")] {
+        b.open("${w.origin}/p")?
+        b.fill("project.name", name)?
+        b.fill("project.url", url)?
+        b.click_for("project.save", .Page("/p/pr_"))?
+    }
 }
 
 /// Signs in to a forge with a token in Settings, Source control.
@@ -90,13 +135,40 @@ priv fn pull_sign_ins(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer
     let places = w.places_with(fj.token("ann")?)?
     if !places.is_empty() { fail Fault.Wrong("the token of the forge can be read in ${std.text.join(places, ", ")}") }
 
-    b.step("Projects on both forges")?
-    for (name, url) in [("Garden", "${fj.web}/bob/garden.git"), ("Greenhouse", "${gt.web}/bob/garden.git"), ("Cellar", "${fj.web}/bob/cellar.git")] {
-        b.open("${w.origin}/p")?
-        b.fill("project.name", name)?
-        b.fill("project.url", url)?
-        b.click_for("project.save", .Page("/p/pr_"))?
+    b.step("Two people at one forge, and a host that is switched off")?
+    forge_sign_in(mut b, fj, "cid")?
+    b.wait_for("both are there", "[...document.querySelectorAll('.forge-login')].map(e => e.textContent.trim()).join().includes('ann') && document.querySelectorAll('.forge-login').length === 3")?
+    pull_projects(mut b, w, fj, gt)?
+    b.step("Choose who counts for a host, an owner and a repository")?
+    // The page of the pull request says which rights the person has there: only Cid sees that Ann was asked.
+    let one = "${w.origin}/pulls/127.0.0.1:${fj.port}/bob/garden/1"
+    for (place, who) in [("Everywhere on 127.0.0.1:${fj.port}", "cid"), ("Repositories of bob", "ann"), ("bob/garden", "cid")] {
+        b.open("${w.origin}/settings/source")?
+        pull_choose(mut b, place, who)?
+        b.open(one)?
+        b.wait_for("the pull request is there", "document.querySelector('#pull-head .pr-state')")?
+        b.click_for("pull.signs", .Any)?
+        b.pick("pull.react", "👀", .Text("👀 1"))?
+        b.wait_for("$who gave the sign", "document.querySelector('.pr-text .pr-sign.mine')?.title === '$who'")?
+        b.click_for("pull.sign", .Gone("👀 1"))?
     }
+    b.open("${w.origin}/settings/source")?
+    b.look("settings-source-choices")?
+    for place in ["bob/garden", "Repositories of bob", "Everywhere on 127.0.0.1:${fj.port}"] { pull_choose(mut b, place, "")? }
+    b.click_and_answer("forges.remove", true, .Any, "cid")?
+    b.wait_for("Cid is signed out", "![...document.querySelectorAll('.forge-login')].some(e => e.textContent.includes('cid'))")?
+    b.pick("forges.switch", "Switch off", .Any)?
+    b.open("${w.origin}/settings/source")?
+    b.see("Noe asks nothing here.", "#forge-list")?
+    b.pick("forges.switch", "Switch on", .Gone("Noe asks nothing here."))?
+    b.proves("t3.forge-github.accounts")
+}
+
+/// Uses the list beside a place, in Settings, Source control.
+priv fn pull_choose(mut b: Browser, place: str, who: str) needs { Drive } fails { Fault } {
+    b.wait_for("the choice for $place", "(row => { if (!row) return false; const s = row.querySelector('select'), o = [...s.options].find(o => ${if who.is_empty() { "!o.value" } else { "o.text === '$who'" }}); if (s.value === o.value) return true; s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); return true })([...document.querySelectorAll('.forge-choices label')].find(l => l.querySelector('span').textContent === ${std.json.encode(place)}))")?
+    b.see("Saved.")?
+    let _ = b.used.insert("forges.choice")
 }
 
 /// Rows of the list, as `number@host:port` in the order of the page.
@@ -118,7 +190,7 @@ priv fn pull_list_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     b.open("${w.origin}/pulls")?
     b.wait_for("nine open ones of two forges", "document.querySelectorAll('.pl-row').length === 9")?
     let row = "[data-pull=\"127.0.0.1:$f/bob/garden/1\"]"
-    for text in ["Plant roses", "bob/garden #1", "bob", "roses → main", "flowers", "+7", "Review required"] { b.see(text, row)? }
+    for text in ["Plant roses", "bob/garden #1", "bob", "roses → main", "flowers", "+8", "Review required"] { b.see(text, row)? }
     b.wait_for("its state and its checks", "['Open', 'Checks pass'].every(t => document.querySelector(${std.json.encode(row)} + ' [aria-label=\"' + t + '\"]'))")?
     b.see("Conflicts", "[data-pull=\"127.0.0.1:$f/bob/garden/6\"]")?
     b.wait_for("the failed checks", "document.querySelector('[data-pull=\"127.0.0.1:$f/bob/garden/2\"] [aria-label=\"Checks fail\"]') && document.querySelector('[data-pull=\"127.0.0.1:$f/bob/garden/3\"] [aria-label=\"Draft\"]')")?
@@ -260,7 +332,7 @@ priv fn pull_filter_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeSe
     b.proves("t3.pr-list.saved-views")
 }
 
-priv fn pull_live_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+priv fn pull_live_steps(mut b: Browser, mut w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
     let f = "127.0.0.1:${fj.port}"
     b.step("The button asks all forges again")?
     b.open("${w.origin}/pulls?host=$f&group=none")?
@@ -305,10 +377,90 @@ priv fn pull_live_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     for n in ["3", "6"] { gt.wait_for("bob", "/repos/bob/garden/pulls/$n", "\"state\":\"closed\"")? }
     b.proves("t3.pr-list.row-actions")
 
-    b.step("The list follows what others do")?
-    b.open("${w.origin}/pulls?host=$f&group=none")?
+    b.step("Hosts and projects that cannot be read are named, and the rest is there")?
+    for (name, url) in [("Nowhere", "https://git.nowhere.example/a/b.git"), ("Lost", "${fj.web}/bob/lost.git")] {
+        b.open("${w.origin}/p")?
+        b.fill("project.name", name)?
+        b.fill("project.url", url)?
+        b.click_for("project.save", .Page("/p/pr_"))?
+    }
+    b.open("${w.origin}/pulls")?
+    b.see("git.nowhere.example", ".pl-trouble")?
+    b.see("Sign in to it in Settings, Source control.", ".pl-trouble")?
+    b.see("Lost", ".pl-trouble")?
+    b.see("does not know this", ".pl-trouble")?
     b.see("Plant roses", ".pl-all")?
-    let _ = fj.change("bob", "PATCH", "/repos/bob/garden/pulls/1", "{\"title\":\"Plant red roses\"}")?
+    b.look("pulls-trouble")?
+    b.click_for("pulls.sign-in", .Page("/settings/source"))?
+    b.proves("t3.pr-list.errors")
+
+    b.step("The list follows turns, pushes and own actions")?
+    b.open("${w.origin}/pulls?project=")?
+    b.see("Plant roses", ".pl-all")?
+    let _ = fj.change("bob", "PATCH", "/repos/bob/garden/pulls/2", "{\"title\":\"Sow the wide lawn\"}")?
+    b.wait_for("a second window", "(window.twin = window.open('/p')) && true")?
+    let project = pull_project(mut b, w, "Garden")?
+    b.wait_for("it is loaded", "window.twin.document.querySelector('#main') && window.twin.noe")?
+    let model = w.model(.Claude)?
+    b.wait_for("a turn in the project begins", "(window.started ??= window.twin.fetch('/t', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ text: 'Answer with the word ready and nothing else.', project: '$project', model: 'claude/$model' }) }), true)")?
+    let patience = b.patience_ms
+    b.patience_ms = 120_000
+    let followed = try b.see("Sow the wide lawn", ".pl-all")
+    b.patience_ms = patience
+    followed?
+    b.wait_for("the other window closes", "(window.twin.close(), true)")?
+    b.proves("t3.pr-list.live")
+
+    b.step("A hundred projects at once, and more on request")?
+    b.open("${w.origin}/settings/workspaces")?
+    b.click_for("workspaces.new", .Text("Create workspace"))?
+    b.fill("workspace-new.name", "Many")?
+    b.click_for("workspace-new.save", .Page("/settings/accounts"))?
+    b.see("Many", "side.workspace")?
+    b.wait_for("a hundred and three projects", "(window.made ??= (async () => { for (let i = 0; i < 103; i++) await fetch('/p', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ name: 'P' + i, url: 'https://git.nowhere.example/many/r' + i, base: 'main' }) }); window.madeAll = true })(), window.madeAll === true)")?
+    b.open("${w.origin}/pulls")?
+    b.see("3 more projects")?
+    b.click_for("pulls.projects", .Gone("more projects"))?
+    b.proves("t3.pr-list.page")
+
+    b.step("Read what was open without a connection")?
+    b.click_for("side.workspace", .Text("Manage workspaces"))?
+    b.pick("workspace.open", "Main", .Text("What should happen?"))?
+    b.open("${w.origin}/settings/source")?
+    b.click("pulls-links.keep")?
+    b.see("Pull requests that you open are kept on this device.")?
+    b.wait_for("the service worker runs", "navigator.serviceWorker.controller || (navigator.serviceWorker.ready.then(() => true), false)")?
+    b.open("${w.origin}/pulls?host=$f")?
+    b.see("Plant roses", ".pl-all")?
+    b.wait_for("the list is kept", "document.documentElement.dataset.pullsKept")?
+    b.pick("pulls.open", "Plant roses", .Page("/bob/garden/1"))?
+    b.wait_for("the pull request is there", "document.querySelector('#pull-head .pr-state')")?
+    b.wait_for("it is kept", "(document.documentElement.dataset.pullsKept ?? '').includes('/garden/1')")?
+    w.stop_brain()?
+    let offline = try pull_offline(mut b, w, f)
+    w.start_brain()?
+    offline?
+    b.proves("t3.pr-list.offline")
+}
+
+priv fn pull_offline(mut b: Browser, w: World, host: str) needs { Drive } fails { Fault } {
+    b.allow_status(503)
+    b.open("${w.origin}/pulls?host=$host")?
+    b.see("No connection. This copy is from")?
+    b.see("Plant roses", ".pl-all")?
+    b.open("${w.origin}/pulls/$host/bob/garden/1")?
+    b.see("Adds roses to the garden.", ".pr-text")?
+    b.open("${w.origin}/pulls/$host/bob/garden/1?tab=code")?
+    b.see("line five of the garden", ".pr-files")?
+    b.open("${w.origin}/pulls/$host/bob/garden/1?tab=time")?
+    b.see("What a nice garden", ".pr-story")?
+}
+
+/// The id of a project by its name.
+priv fn pull_project(mut b: Browser, w: World, name: str) -> str needs { Drive } fails { Fault } {
+    let at = b.read("[...document.querySelectorAll('#side a[href^=\"/p/\"]')].find(a => a.textContent.trim() === ${std.json.encode(name)})?.getAttribute('href') ?? ''")?
+    if !at.starts_with("/p/") { fail Fault.Wrong("the project $name is not in the menu") }
+    at[3..at.len()].clone()
 }
 
 @derive(std.Json)
@@ -331,113 +483,4 @@ priv fn pull_over(mut b: Browser, from: str, to: str, end: bool) needs { Drive }
     }
     b.wait_for("both rows are marked", "document.querySelectorAll('.pl-marked').length === 2")?
     if end { let _ = b.call("Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",\"button\":\"left\",\"clickCount\":1,\"modifiers\":8,\"x\":${q.x},\"y\":${q.y}}")? }
-}
-
-// --- One pull request ---
-
-/// The page of a pull request, by the part after its host.
-priv fn open_pull(mut b: Browser, w: World, s: ForgeServer, rest: str) needs { Drive } fails { Fault } {
-    b.open("${w.origin}/pulls/127.0.0.1:${s.port}/bob/$rest")?
-    b.wait_for("the pull request is there", "document.querySelector('#pull-head .pr-state')")?
-}
-
-priv fn pull_page_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
-    let first = "/repos/bob/garden/pulls/1"
-    b.step("Read a pull request")?
-    b.open("${w.origin}/pulls?host=127.0.0.1:${gt.port}&group=none")?
-    b.pick("pulls.open", "Plant roses", .Page("/pulls/127.0.0.1:${gt.port}/bob/garden/1"))?
-    for text in ["Plant roses", "Open", "bob", "roses", "→ main", "+8", "opened"] { b.see(text, "#pull-head")? }
-    b.wait_for("the text is Markdown", "document.querySelector('.pr-text .md strong')?.textContent === 'roses'")?
-    for text in ["ann", "Asked", "flowers", "build", "It builds"] { b.see(text, ".pr-side")? }
-    b.look("pull")?
-    b.wait_for("lines by kind of file", "['code:+3−2', 'tests:+1−0', 'mocks:+1−0', 'generated:+1−0', 'docs:+2−0'].every(k => [...document.querySelectorAll('.pr-kind')].some(e => e.dataset.kind + ':' + [...e.querySelectorAll('.num')].map(x => x.textContent).join('') === k))")?
-    b.proves("t3.pr-detail.breakdown")
-
-    b.step("Comment, change the comment and close with one")?
-    open_pull(mut b, w, gt, "garden/1")?
-    b.click_for("pull-comment.save", .Text("Write something first."))?
-    b.fill("pull-comment.text", "Which **soil** do they need?")?
-    b.click_for("pull-comment.text-preview", .Text("Which soil do they need?"))?
-    b.click_for("pull-comment.text-preview", .Any)?
-    b.click_for("pull-comment.save", .Text("Comment sent."))?
-    b.see("Which soil do they need?", ".pr-note")?
-    b.wait_for("the field is empty again", "document.querySelector('[data-c=\"pull-comment.text\"]').value === ''")?
-    gt.wait_for("bob", "/repos/bob/garden/issues/1/comments", "Which **soil** do they need?")?
-    b.click_for("pull.note-edit", .Text("Edit your comment"))?
-    b.fill("note-edit.text", "Which soil do roses need?")?
-    b.click_for("note-edit.save", .Text("Which soil do roses need?"))?
-    b.see("edited", ".pr-note")?
-    b.wait_for("65,536 letters fit", "document.querySelector('[data-c=\"pull-comment.text\"]').maxLength === 65536")?
-    b.fill("pull-comment.text", "Not this year.")?
-    b.click_for("pull-comment.close", .Text("Closed."))?
-    b.see("Closed", "#pull-head")?
-    gt.wait_for("bob", first, "\"state\":\"closed\"")?
-    gt.wait_for("bob", "/repos/bob/garden/issues/1/comments", "Not this year.")?
-    b.click_for("pull.menu", .Text("Open it again"))?
-    b.look("pull-menu")?
-    b.click_for("pull.state", .Text("Opened again."))?
-    b.see("Open", "#pull-head .pr-state")?
-    b.proves("t3.pr-detail.comment")
-
-    b.step("Change the title and the description")?
-    b.click_for("pull.edit-title", .Text("Title"))?
-    b.fill("pull-title.title", "")?
-    b.fill("pull-title.title", "Plant red roses")?
-    b.click_for("pull-title.save", .Text("Saved."))?
-    b.see("Plant red roses", "#pull-head h2")?
-    b.click_for("pull.edit-text", .Text("Description"))?
-    b.look("pull-text")?
-    b.fill("pull-text.text", "Adds *red* roses.")?
-    b.click_for("pull-text.text-preview", .Text("Adds red roses."))?
-    b.click_for("pull-text.save", .Text("Saved."))?
-    b.wait_for("the new text", "document.querySelector('.pr-text .md em')?.textContent === 'red'")?
-    gt.wait_for("bob", first, "Adds *red* roses.")?
-    b.proves("t3.pr-detail.edit")
-
-    b.step("Labels")?
-    b.click_for("pull.labels", .Text("Something is broken"))?
-    b.look("pull-labels")?
-    b.fill("pull-labels.search", "bug")?
-    b.wait_for("only what fits, and what is chosen", "[...document.querySelectorAll('#pull-labels-pick [data-word]')].filter(e => e.checkVisibility()).length === 2")?
-    b.fill("pull-labels.search", "")?
-    b.pick("pull-labels.label", "bug", .Any)?
-    b.pick("pull-labels.label", "flowers", .Any)?
-    b.click_for("pull-labels.save", .Text("Labels changed."))?
-    b.wait_for("bug instead of flowers", "document.querySelector('.pr-labels').textContent === 'bug'")?
-    gt.wait_for("bob", first, "\"name\":\"bug\"")?
-    b.proves("t3.pr-detail.labels")
-
-    b.step("Ask for a review and take it back")?
-    b.click_for("pull.people", .Text("cid"))?
-    b.look("pull-people")?
-    b.fill("pull-people.search", "ci")?
-    b.pick("pull-people.who", "cid", .Any)?
-    b.click_for("pull-people.save", .Text("Asked for a review."))?
-    b.see("cid", ".pr-side")?
-    gt.wait_for("bob", first, "\"login\":\"cid\"")?
-    b.click_for("pull.people", .Text("cid"))?
-    b.pick("pull-people.who", "cid", .Any)?
-    b.click_for("pull-people.save", .Text("Request taken back."))?
-    b.gone("cid", ".pr-reviewer")?
-    b.proves("t3.pr-detail.reviewers")
-
-    b.step("Signs under the text and under comments")?
-    b.click_for("pull.signs", .Any)?
-    b.look("pull-signs")?
-    b.wait_for("eight signs", "document.querySelectorAll('.pr-sign-menu:popover-open button').length === 8")?
-    b.pick("pull.react", "🚀", .Text("🚀 1"))?
-    b.wait_for("with the name", "document.querySelector('.pr-text .pr-sign.mine').title === 'ann'")?
-    gt.wait_for("bob", "/repos/bob/garden/issues/1/reactions", "rocket")?
-    let _ = gt.change("bob", "POST", "/repos/bob/garden/issues/1/reactions", "{\"content\":\"rocket\"}")?
-    b.click_for("pull.refresh", .Text("🚀 2"))?
-    b.click_for("pull.sign", .Text("🚀 1"))?
-    b.proves("t3.pr-detail.reactions")
-}
-
-priv fn pull_code_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
-    b.step("Read the changes")?
-    open_pull(mut b, w, gt, "garden/1")?
-    b.click_for("pull.tab.code", .Page("tab=code"))?
-    b.see("line five of the garden", ".pr-files")?
-    b.look("pull-code")?
 }

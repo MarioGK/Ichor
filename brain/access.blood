@@ -536,6 +536,8 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /pulls/do/*/review", "source.write", "Sent a review")
         rule("POST /pulls/do/**", "source.write", "Changed a pull request")
         rule("POST /pulls/work/**", "threads.write", "Gave a pull request to a model")
+        rule("POST /settings/source/reading", OWN)
+        rule("POST /settings/source/guides", "settings.write", "Changed the review guides")
         rule("POST /settings/source/token", "accounts.manage", "Signed in to a forge")
         rule("POST /settings/source/remove/*", "accounts.manage", "Signed out of a forge")
         rule("POST /settings/source/**", "accounts.manage", "Changed the sign-ins to forges")

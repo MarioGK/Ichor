@@ -248,6 +248,12 @@ noe.features.main.push((root, later) => {
     to = l; mark()
   }
   const up = () => { if (!pulling) return; pulling = false; write() }
+  // Marking text to copy it is no click.
+  const click = e => {
+    const l = line(e)
+    if (!l || e.target.closest('i') || !getSelection().isCollapsed) return
+    from = l; to = null; mark(); write()
+  }
   const key = e => {
     const file = e.target.closest?.('.pr-lines')
     if (!file || e.target !== file || !place()?.dataset.may) return
@@ -264,6 +270,7 @@ noe.features.main.push((root, later) => {
   }
   root.addEventListener('mousedown', down)
   root.addEventListener('mouseover', move)
+  root.addEventListener('click', click)
   addEventListener('mouseup', up)
   root.addEventListener('keydown', key)
   later.push(() => removeEventListener('mouseup', up))
@@ -319,6 +326,7 @@ document.addEventListener('click', e => {
   e.preventDefault()
   noe.visit('/pulls/' + to.path)
 })
+noe.pullLinks = inside => { if (pullPlaces) pullPlaces.inside = inside }
 let pullCard, pullRest
 const pullCardAway = () => { clearTimeout(pullRest); pullCard?.remove(); pullCard = null }
 document.addEventListener('pointerover', e => {
@@ -348,3 +356,57 @@ document.addEventListener('pointerover', e => {
 }, { passive: true })
 addEventListener('noe-page', pullCardAway)
 if (document.body.dataset.workspace !== undefined) pullKnown()
+
+// --- Reading without a connection ---
+
+// On devices where somebody wants that, every pull request that they open is kept with its tabs, and so is each list. The
+// service worker shows the copies while Noe does not answer.
+const pullKeeps = () => localStorage.getItem('noe-keep-pulls') === '1'
+async function pullKeep() {
+  const box = await caches.open('noe-pulls'), here = location.pathname + location.search
+  const word = document.querySelector('[data-pull]')?.dataset.pull
+  if (word) await pullPost(`/pulls/see/${word}/more?limit=300&commit=`, {})
+  const all = word ? ['', '?tab=time', '?tab=code', '?tab=guide'].map(tab => location.pathname + tab) : [here]
+  for (const url of all) {
+    // Such a request marks nothing as seen.
+    const answer = await fetch(url, { headers: { 'Noe-Early': '1' } })
+    if (answer.ok && new URL(answer.url).pathname === location.pathname) await box.put(url, answer)
+  }
+  for (const el of document.querySelectorAll('link[rel=stylesheet], script[src]')) {
+    const url = new URL(el.href || el.src)
+    if (!await box.match(url.pathname)) { const file = await fetch(url); if (file.ok) await box.put(url.pathname, file) }
+  }
+  // The oldest go first when there are many.
+  const kept = (await box.keys()).filter(r => new URL(r.url).pathname.startsWith('/pulls'))
+  for (const r of kept.slice(0, Math.max(0, kept.length - 200))) await box.delete(r)
+  document.documentElement.dataset.pullsKept = here
+}
+noe.features.main.push((root, later) => {
+  const part = root.querySelector('#pull-list, #pull-tab')
+  if (!part || !pullKeeps() || document.querySelector('.pr-offline')) return
+  let wait
+  const soon = () => { clearTimeout(wait); wait = setTimeout(() => pullKeep().catch(() => {}), 1500) }
+  const seen = new MutationObserver(soon)
+  seen.observe(part.parentElement, { childList: true, subtree: true })
+  soon()
+  later.push(() => { clearTimeout(wait); seen.disconnect() })
+})
+noe.features.main.push(root => {
+  const box = root.querySelector('#pulls-keep')
+  if (!box) return
+  box.checked = pullKeeps()
+  box.addEventListener('change', async e => {
+    e.stopPropagation()
+    if (box.checked) {
+      localStorage.setItem('noe-keep-pulls', '1')
+      await navigator.serviceWorker?.register('/web/sw.js', { scope: '/', updateViaCache: 'none' })
+      pullToast('Pull requests that you open are kept on this device.')
+    } else {
+      localStorage.removeItem('noe-keep-pulls')
+      await caches.delete('noe-pulls')
+      pullToast('The copies are gone.')
+    }
+  })
+})
+// Whoever signs out leaves nothing behind.
+document.addEventListener('click', e => { if (e.target.closest?.('[data-c="settings.logout"]')) { caches.delete('noe-pulls'); localStorage.removeItem('noe-keep-pulls') } }, true)

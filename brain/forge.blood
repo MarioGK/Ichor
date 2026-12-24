@@ -639,7 +639,7 @@ pub fn forge_resolve(p: ForgePlace, x: Pull, thread: PullThread, done: bool) -> 
 pub fn forge_more_replies(p: ForgePlace, x: Pull, thread: PullThread) -> Result<PullThread, ForgeFault> needs { Outside } {
     match p.kind {
         .GitHub => github_more_replies(p, x, thread)
-        .Forgejo | .Gitea => .Ok(thread.clone())
+        .Forgejo | .Gitea => forgejo_more_replies(p, x, thread)
         _ => .Ok(thread.clone())
     }
 }
@@ -1016,7 +1016,7 @@ pub fn person_of(v: std.json.Value) -> ForgePerson {
     if name.is_empty() { name = jtext(v, "name") }
     ForgePerson {
         name, picture: jtext(v, "avatar_url"), id: "${jnumber(v, "id")}",
-        bot: jtext(v, "type") == "Bot" || login.ends_with("[bot]"), login,
+        bot: jtext(v, "type") == "Bot" || login.ends_with("[bot]") || std.text.lower(login).ends_with("-bot"), login,
     }
 }
 

@@ -9,6 +9,8 @@ pub fn World.forge_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     settings_frame(mut h, "Source control")
     kit.say(mut h, "muted", "Noe reads and writes pull requests with these sign-ins. They belong to this workspace, and no server gets them.")
     h.safe(w.draw_forges(q.workspace))
+    w.pull_reading(mut h, q)
+    w.guide_settings(mut h, q.workspace, q.asked("project"))
     kit.end(mut h)
     kit.end(mut h)
     kit.dialog(mut h, "forge-add", "Sign in to a forge")
@@ -103,6 +105,11 @@ pub fn World.forge_act(mut w: World, q: Req) -> Reply needs { Change } {
             w.touch("forges:$ws")
             .Done
         }
+        "guides" => w.guide_settings_act(q)
+        "reading" => {
+            w.set_pref(.Person(q.user.clone()), "pulls.links", if q.field("inside") == "on" { "" } else { "out" })
+            .Say("Saved.")
+        }
         "remove" => {
             let .Some(l) = w.forge_logins.rows.get_cloned(q.at(3)) else { return .Missing }
             if l.workspace != ws { return .Missing }
@@ -147,4 +154,18 @@ pub fn World.draw_forge_said(w: World, key: str) -> Option<Drawn> {
     let h = http.HtmlBuf.new()
     kit.elem(mut h, "div", [("id", "forge-said"), ("hidden", ""), ("data-n", "${s.n}"), ("data-form", s.form.clone()), ("data-good", if s.good { "1" } else { "" })], s.text)
     .Some(Drawn { topic: "forge-said:$key", html: h.finish() })
+}
+
+/// What a person chooses for themselves about links.
+priv fn World.pull_reading(w: World, mut h: http.HtmlBuf, q: Req) {
+    kit.card(mut h, "Links to pull requests", "")
+    kit.open(mut h, "form", [("class", "form"), ("data-on:change", "@post('/settings/source/reading', {contentType: 'form'}); noe.pullLinks(evt.target.checked)")])
+    kit.input(mut h, "pulls-links", kit.Field { name: "inside", label: "Open them in Noe", value: if w.pref(.Person(q.user.clone()), "pulls.links") == "out" { "" } else { "on" }, kind: "switch", hint: "With Ctrl or Cmd a click always opens the page of the forge." })
+    kit.open(mut h, "label", [("class", "field switch")])
+    kit.elem(mut h, "span", [("class", "label")], "Keep pull requests on this device")
+    kit.open(mut h, "input", [("type", "checkbox"), ("data-c", "pulls-links.keep"), ("id", "pulls-keep")])
+    kit.elem(mut h, "small", [], "What you open here can be read again without a connection. Signing out removes it.")
+    kit.close(mut h, "label")
+    kit.close(mut h, "form")
+    kit.end(mut h)
 }

@@ -44,7 +44,9 @@ pub fn World.pull_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock }
     let seen = w.pull_seen(q.workspace, at)
     let title = match seen { .Some(s) => if s.pull.title.is_empty() { at.path() } else { s.pull.title.clone() }, .None => at.path() }
     let h = http.HtmlBuf.with_capacity(65_536)
-    bar(mut h, "${at.repo} #${at.number}", "Pull requests")
+    // GitLab has merge requests, and writes their numbers with another sign.
+    let of = forge_traits(match seen { .Some(s) => if s.heard > 1 { s.kind } else { w.forge_kind_at(q.workspace, at.host) ?? .GitHub }, .None => w.forge_kind_at(q.workspace, at.host) ?? .GitHub })
+    bar(mut h, "${std.text.upper(of.word[0..1])}${of.word[1..of.word.len()]} ${of.sign}${at.number} · ${at.repo}", "Pull requests")
     kit.button(mut h, "pull.back", "All pull requests", "left", .Icon, .Go("/pulls"))
     kit.button(mut h, "pull.refresh", "Ask the forge again", "reload", .Icon, .Post("/pulls/see/${look.word()}/refresh"))
     kit.button(mut h, "pull.menu", "More", "more", .Icon, .Show("pull-menu"))
@@ -215,7 +217,7 @@ priv fn World.pull_menu(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen)
     copy_item(mut h, "pull.copy-checkout", "Copy the command to check it out", "terminal/slate", checkout_command(x))
     kit.open(mut h, "a", [("class", "item"), ("href", if kit.safe_url(x.url) { x.url.clone() } else { "#" }), ("target", "_blank"), ("rel", "noopener noreferrer"), ("data-c", "pull.open-there"), ("data-outside", "")])
     kit.icon(mut h, "out")
-    kit.elem(mut h, "span", [], "Open on ${t.name}")
+    kit.elem(mut h, "span", [], "Open this ${t.short} on ${t.name}")
     kit.close(mut h, "a")
     h.raw("<hr>")
     if w.project_of_pull(l.workspace, l.at) is .Some(_) { kit.button(mut h, "pull.checkout", "Check out", "fork/blue", .Item, .Show("pull-checkout")) }
@@ -864,7 +866,7 @@ pub fn World.pull_do(mut w: World, q: Req) -> Reply needs { Change } {
         "draft" => .Change(.Draft)
         "merge" => {
             let .Some(x) = row else { return .Say("Load the pull request first.") }
-            .Change(.Merge { how: w.merge_way(q.user, x), sha: x.head_sha.clone() })
+            .Change(.Merge { how: w.merge_way(q.user, x), sha: match seen { .Some(s) => if s.shown.is_empty() || s.looked + FORGE_LOOK_MS < now() { x.head_sha.clone() } else { s.shown.clone() }, .None => x.head_sha.clone() } })
         }
         "comment" => {
             form = "pull-comment"

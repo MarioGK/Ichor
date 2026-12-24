@@ -38,7 +38,7 @@ pub fn all_parts() -> Vec<str> {
         "browserx",
         "devices",
         "git",
-        "pulls",
+        "pulls", "pullread", "pullcode", "pullguide", "pullhub",
         "merge",
         "forges",
         "issues",
@@ -373,6 +373,26 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "pulls" => {
             b.feature("Pull requests")
             let done = try pulls_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "pullread" => {
+            b.feature("One pull request")
+            let done = try pullread_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "pullcode" => {
+            b.feature("Changes and reviews")
+            let done = try pullcode_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "pullguide" => {
+            b.feature("Guides through pull requests")
+            let done = try pullguide_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "pullhub" => {
+            b.feature("Pull requests at GitHub")
+            let done = try pullhub_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "merge" => {

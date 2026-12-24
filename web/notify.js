@@ -299,7 +299,7 @@
           await post('remove/' + await digest(sub.endpoint), {})
           await sub.unsubscribe()
         }
-        if (!installed) await (await navigator.serviceWorker.getRegistration('/'))?.unregister()
+        if (!installed && !localStorage.getItem('noe-keep-pulls')) await (await navigator.serviceWorker.getRegistration('/'))?.unregister()
         device = ''
       } catch (e) { say('This browser could not turn off notifications: ' + e.message) }
       finally { paint() }

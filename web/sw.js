@@ -1,6 +1,6 @@
 // The service worker of Noe. It shows notifications (one per thread replaced on state change, with actions),
 // clears them when read on any device, updates the app badge, and shows an offline page when Noe cannot be reached.
-// It keeps no copy of anything, so it can never show an old page or an old style.
+// Only pull requests saved by pulls.js for offline reading are available when Noe cannot answer.
 const OFFLINE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="refresh" content="10"><title>Noe cannot be reached</title><style>
 :root { color-scheme: dark; } body { margin: 0; min-height: 100dvh; display: grid; place-content: center; gap: 12px; padding: 24px; background: #000; color: #fafafa; font: 15px/1.55 ui-sans-serif, system-ui, sans-serif; text-align: center; }
@@ -13,12 +13,31 @@ addEventListener('activate', event => event.waitUntil((async () => {
   await clients.claim()
 })()))
 
+// A copy of a pull request or of a file that its page needs, with a line that says how old it is.
+async function kept(request) {
+  if (!await caches.has('noe-pulls')) return
+  const url = new URL(request.url)
+  const copy = await (await caches.open('noe-pulls')).match(url.pathname.startsWith('/web/') ? url.pathname : url.pathname + url.search, { ignoreSearch: url.pathname.startsWith('/web/') })
+  if (!copy || url.pathname.startsWith('/web/')) return copy
+  const when = new Date(copy.headers.get('Date') ?? Date.now()).toLocaleString()
+  const html = (await copy.text()).replace('<div id="toasts"', `<p class="pr-offline" role="status">No connection. This copy is from ${when}.</p><div id="toasts"`)
+  return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': copy.headers.get('Content-Security-Policy') ?? '' } })
+}
+
 addEventListener('fetch', event => {
   const { request } = event
-  // Only whole GET pages. Signing in and POST share_target go straight to the server.
-  if (request.method !== 'GET' || request.mode !== 'navigate' || request.destination !== 'document' || new URL(request.url).pathname.startsWith('/auth/')) return
+  if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return
+  const path = new URL(request.url).pathname
+  if (request.mode !== 'navigate' && (path.startsWith('/web/') || /^\/pulls(\/|$)/.test(path))) {
+    event.respondWith(fetch(request).catch(async error => { const copy = await kept(request); if (copy) return copy; throw error }))
+    return
+  }
+  // Only whole pages. Signing in is left alone, because it leads to another site.
+  if (request.mode !== 'navigate' || request.destination !== 'document' || path.startsWith('/auth/')) return
   event.respondWith((async () => {
     try { return await event.preloadResponse ?? await fetch(request) } catch {
+      const copy = await kept(request)
+      if (copy) return copy
       return new Response(OFFLINE, { status: 503, headers: {
         'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
       } })

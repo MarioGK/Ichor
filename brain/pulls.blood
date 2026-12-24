@@ -389,7 +389,7 @@ priv fn waits_for_me(x: Pull, viewer: str) -> u64 {
 }
 
 /// A row with where it came from.
-priv struct PullRow { pull: Pull, project: str, viewer: str, score: u64 = 0 }
+priv struct PullRow { pull: Pull, project: str, viewer: str, sign: str = "#", score: u64 = 0 }
 
 /// How well a text fits: the number, the title, the branch, the author.
 priv fn text_score(x: Pull, text: str) -> u64 {
@@ -434,7 +434,7 @@ pub fn World.draw_pulls(w: World, workspace: str, asked: PullsView, user: str) -
             if !fits_view(x, v, viewer) { continue }
             if !comma_list(v.labels).all({ group => group.split("|").any({ n => has_label(x, n) }) }) { continue }
             if comma_list(v.without).any({ n => has_label(x, n) }) { continue }
-            rows.push(PullRow { pull: x.clone(), project: r.name.clone(), viewer: viewer.clone(), score: if v.q.is_empty() { 0 } else { text_score(x, v.q) } })
+            rows.push(PullRow { pull: x.clone(), project: r.name.clone(), viewer: viewer.clone(), sign: forge_traits(w.forge_kind_at(workspace, r.host) ?? .GitHub).sign, score: if v.q.is_empty() { 0 } else { text_score(x, v.q) } })
         }
     }
     sort_rows(mut rows, v.sort)
@@ -551,7 +551,7 @@ priv fn pull_row(mut h: http.HtmlBuf, r: PullRow, time: u64) {
     kit.div(mut h, "pl-about muted small")
     // Two forges can have repositories of the same name.
     if !std.text.lower(x.repo).ends_with("/${std.text.lower(r.project)}") { kit.elem(mut h, "span", [("title", x.host.clone())], r.project) }
-    kit.elem(mut h, "span", [], "${x.repo} #${x.number}")
+    kit.elem(mut h, "span", [], "${x.repo} ${r.sign}${x.number}")
     kit.elem(mut h, "span", [], x.author.login)
     if !x.head.is_empty() { kit.elem(mut h, "span", [("class", "pl-branch")], "${x.head} → ${x.base}") }
     kit.elem(mut h, "span", [("title", "Changed ${time_text(x.updated)}")], ago(x.updated, time))

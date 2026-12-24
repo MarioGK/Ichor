@@ -183,6 +183,10 @@ pub fn forgejo_timeline(p: ForgePlace, x: Pull) -> Result<PullTimeline, ForgeFau
     for t in mut out.threads {
         t.notes.sort_by({ a, b => a.at.cmp(b.at) })
         t.count = t.notes.len()
+        if t.notes.len() > FJ_REPLIES {
+            t.notes.truncate(FJ_REPLIES)
+            t.more = "all"
+        }
     }
     let signs: u64 = 0
     for n in mut out.notes {
@@ -266,11 +270,44 @@ priv fn fj_event(p: ForgePlace, e: std.json.Value, mut out: PullTimeline) {
     out.events.push(PullEvent { what: sort, author: person_of(jpart(e, "user")), at: jtime(e, "created_at"), text: words })
 }
 
-/// The whole diff comes as one text.
+/// Comments of a conversation that come along at first, and letters of one file.
+priv const FJ_REPLIES: u64 = 20
+priv const FJ_LARGE: u64 = 150_000
+
+/// All comments of a conversation. They come with the reviews, so these are read once more.
+pub fn forgejo_more_replies(p: ForgePlace, x: Pull, t: PullThread) -> Result<PullThread, ForgeFault> needs { Outside } {
+    let all: Vec<PullThread> = []
+    let reviews = forge_get(p, "${fj_pull(x)}/reviews?limit=$FJ_PAGE")?
+    for i in 0..reviews.len() {
+        let .Some(r) = reviews.at_view(i) else { continue }
+        if jnumber(r, "comments_count") == 0 { continue }
+        let id = "${jnumber(r, "id")}"
+        let list = forge_get(p, "${fj_pull(x)}/reviews/$id/comments")?
+        for k in 0..list.len() { if list.at_view(k) is .Some(c) { fj_line_comment(p, c, id, mut all) } }
+    }
+    for o in all {
+        if o.path != t.path || o.line != t.line || o.old != t.old { continue }
+        let out = t.clone()
+        out.notes = o.notes.clone()
+        out.notes.sort_by({ a, b => a.at.cmp(b.at) })
+        out.count = out.notes.len()
+        out.more = ""
+        return .Ok(out)
+    }
+    .Err(.Missing("This conversation is gone."))
+}
+
+/// The whole diff comes as one text. A very large file is held back, like GitHub does it, and can be loaded alone.
 pub fn forgejo_files(p: ForgePlace, x: Pull, commit: str, _more: str) -> Result<PullFiles, ForgeFault> needs { Outside } {
     let path = if commit.is_empty() { "${fj_pull(x)}.diff" } else { "${fj_repo(x.repo)}/git/commits/${url_part(commit)}.diff" }
     let diff = forge_text_of(p, ForgeAsk { path, accept: "text/plain" })?
-    .Ok(PullFiles { files: files_of_diff(diff) })
+    let files = files_of_diff(diff)
+    for f in mut files {
+        if f.patch.len() <= FJ_LARGE { continue }
+        f.patch = ""
+        f.held = true
+    }
+    .Ok(PullFiles { files })
 }
 
 pub fn forgejo_text(p: ForgePlace, repo: str, path: str, sha: str) -> Result<str, ForgeFault> needs { Outside } {
@@ -390,6 +427,13 @@ pub fn forgejo_matches(p: ForgePlace, repo: str, sign: str, term: str) -> Result
     }
     let out: Vec<ForgeMatch> = []
     let number = std.num.parse_u64(term) ?? 0
+    // With this sign only pull requests are meant.
+    if sign == "!" {
+        for m in jeach(forge_get(p, "${fj_repo(repo)}/issues?state=all&type=pulls&limit=8&q=${if number > 0 { "" } else { url_part(term) }}")?, { i => ref_of_rest(i) }) {
+            if number == 0 || m.text.starts_with("#$term") { out.push(ForgeMatch { text: m.text.replace("#", "!"), ..m.clone() }) }
+        }
+        return .Ok(out)
+    }
     if number > 0 { if forge_get(p, "${fj_repo(repo)}/issues/$number") is .Ok(v) { out.push(ref_of_rest(v)) } }
     for m in jeach(forge_get(p, "${fj_repo(repo)}/issues?state=all&limit=8&q=${url_part(term)}")?, { i => ref_of_rest(i) }) { if !out.any({ o => o.text == m.text }) { out.push(m.clone()) } }
     .Ok(out)

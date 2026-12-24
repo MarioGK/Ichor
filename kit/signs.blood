@@ -28,7 +28,7 @@ pub fn sign_of(name: str) -> str {
         "Pull requests" | "Source control" => "pull/green"
         "Summary" => "book/sky"
         "Artifacts" => "files/pink"
-        "Guide" => "map/violet"
+        "Guide" | "Review guides" => "map/violet"
         "Terminal" | "Terminals" => "terminal/slate"
         "Actions" => "play/green"
         "Ports" | "Forwarded ports" => "out/sky"
