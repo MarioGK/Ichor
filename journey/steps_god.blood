@@ -54,7 +54,7 @@ pub fn god_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("Pause at the composer, keep a waiting note and resume from settings")?
     b.click_for("god.pause", .Sends("/settings/models/chat"))?
     b.wait_for("God is paused", "document.querySelector('.god-pause').ariaPressed === 'true'")?
-    b.fill("composer.text", "What is our orchard district according to your instructions? Answer only with the district name.")?
+    b.fill("composer.text", "What is our orchard district? Answer only with the district name.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("the question is visible", "document.querySelector('#turns').innerText.includes('orchard district')")?
     b.click_for("god.settings", .Page("/settings/workspaces"))?

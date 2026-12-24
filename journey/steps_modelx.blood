@@ -49,7 +49,7 @@ priv fn model_chat(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.patience_ms = usual
     done?
     b.wait_for("the selected model is running", "document.querySelector('[data-model=\"$key\"]')")?
-    mcp_bot_say(mut b, "Call model_rules to read the instructions and limits. Then call model_rules with change=true and text exactly: $after", "SAVED")?
+    mcp_bot_say(mut b, "Call model_rules to read the instructions and limits. Replace all routing instructions by calling model_rules with change=true and text exactly ${quoted(after)}. Answer the note with edit_board.", "SAVED")?
     b.see("Which model for what changed.", "#turns")?
     b.see("Before: $previous", "#turns")?
     b.see("Now: $after", "#turns")?
