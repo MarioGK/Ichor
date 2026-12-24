@@ -120,7 +120,9 @@ pub fn World.dispatch(mut w: World) needs { Change } {
     for id in waiting {
         let .Some(turn) = w.turns.rows.get_cloned(id) else { continue }
         if turn.state != .Queued || turn.not_before > at { continue }
+        if w.is_moving(turn.thread) { continue }
         if w.is_homeless(turn.thread) { w.move_thread(turn.thread) }
+        if w.is_moving(turn.thread) { continue }
         let .Some(t) = w.threads.rows.get_cloned(turn.thread) else { continue }
         if w.bots.find(t.bot) is .Some(b) { if b.paused && t.agent.is_empty() { continue } }
         if !w.is_open(t.workspace) { continue }
@@ -357,6 +359,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
         })
     }
     let retry = state == .Quota && end.retry_at > 0
+    let hold = w.move_holds(turn.thread)
     let next: Option<Waiting> = .None
     let _ = w.threads.edit(turn.thread, { mut x =>
         x.turn = ""
@@ -366,7 +369,7 @@ pub fn World.end_turn(mut w: World, id: str, end: wire.End) needs { Change } {
         if end.context_tokens > 0 && x.epoch == turn.epoch { x.context = end.context_tokens }
         if end.context_limit > 0 { x.context_limit = end.context_limit }
         // Stopping also holds the queue, so that a person can change it first.
-        if !retry {
+        if !retry && !hold {
             next = take_chosen(mut x)
             if next is .None && state != .Stopped { next = take_waiting(mut x.queue) }
         }
@@ -425,6 +428,7 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
         h.system = hello.system.clone()
         h.offers = hello.providers.clone()
         h.gate = hello.gate
+        h.moves = hello.moves
         h.seen = now()
     })
     let lost: Vec<str> = []

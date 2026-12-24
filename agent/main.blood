@@ -103,6 +103,7 @@ priv fn work(move setup: Setup, signals: std.sys.SignalWatcher)
     forget_google(setup)
     let _ = try std.sys.Fs.remove_tree("${setup.data}/copying")
     clean_files(setup)
+    clean_moves(setup)
     let found = offers()
     let browsers = Browsers.open() catch {
         e => {

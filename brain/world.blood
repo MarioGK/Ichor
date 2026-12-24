@@ -55,6 +55,8 @@ pub struct World {
     pub lines: Map<str, u64> = Map.new(),
     /// People whose rights have changed, so that their open pages load again.
     pub reranked: Vec<str> = [],
+    pub moves: store.Table<Move>,
+    pub safe_copies: store.Table<SafeCopy>,
     /// Agent 37, only while the brain runs.
     pub cloud: Cloud = Cloud {},
 
@@ -132,6 +134,15 @@ pub struct World {
     pub rates: Map<str, Rate> = Map.new(),
     /// People who went back and wait for the files. See `undo_files.blood`.
     pub files_back: Map<str, FilesBack> = Map.new(),
+    /// Files between two servers, orders for moves with the time when they are given again, and safe copies that are due or
+    /// on their way. See `ferry.blood`, `moves.blood` and `safe_copies.blood`.
+    pub cargo: Map<str, Cargo> = Map.new(),
+    pub move_asks: Map<str, u64> = Map.new(),
+    pub move_names: Map<str, str> = Map.new(),
+    pub safe_due: Map<str, u64> = Map.new(),
+    pub safe_work: Map<str, SafeWork> = Map.new(),
+    pub safe_looked: u64 = 0,
+    pub lost_looked: u64 = 0,
     /// Words of all messages. See `search.blood`.
     pub search: SearchIndex = SearchIndex.new(std.crypto.SipKey.from_bytes([0; 16])),
 }
@@ -157,6 +168,7 @@ pub fn collections() -> Vec<str> {
         "chips",
         "forge_logins", "pull_desks",
         "members", "audit",
+        "moves", "safe_copies",
     ]
 }
 
@@ -177,6 +189,7 @@ pub fn World.load() -> World needs { store.Db, std.sys.Stdio } fails { store.DbE
         chips: store.Table.load()?,
         forge_logins: store.Table.load()?, pull_desks: store.Table.load()?,
         members: store.Table.load()?, audit: store.Table.load()?,
+        moves: store.Table.load()?, safe_copies: store.Table.load()?,
         by_thread: Map.new(), partial: Map.new(), dirty: Set.new(), orders: Map.new(), terminals: Map.new(), looks: Map.new(), seen: Map.new(),
         values: Map.new(), masks: [], zones: Map.new(),
         loads: Map.new(), heard: Map.new(),

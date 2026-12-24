@@ -8,6 +8,9 @@ priv const HITS: u64 = 200
 pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, what: wire.Question) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } fails { Refused } {
     // These need no folder, or must not make one.
     if what is .Park { return park(setup, place)? }
+    if what is .Leave { what: leaving } { return std.json.encode(leave(setup, place, leaving)?) }
+    if what is .Arrive { luggage, safe } { return std.json.encode(arrive(setup, place, luggage, safe)?) }
+    if what is .Left { luggage } { return std.json.encode(left_behind(setup, place, luggage)?) }
     if what is .Tools { call } { return local_tools(setup, call)? }
     if what is .Compose { kind, url, key, model, prompt } { return ask_service(kind, url, key, model, prompt)? }
     if what is .Skill { url, branch, folder } && !url.is_empty() { return fetch_skill(setup, url, branch, folder)? }
@@ -46,7 +49,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     }
 }
 
-priv fn digest(text: str) -> str {
+pub fn digest(text: str) -> str {
     let out = std.bytes.Bytes.new()
     for b in std.crypto.sha256(text) { out.push_hex(b.to_u64(), 2, .Lower) }
     out.to_str() ?? ""

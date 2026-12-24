@@ -47,6 +47,8 @@ pub enum Place {
     Beside { thread: str },
     /// Folders that were packed for a download. They go away after an hour.
     Packs,
+    /// Safe copies of threads that live on other servers. See `moves.blood`.
+    Safe,
 }
 
 @derive(std.Json)
@@ -122,6 +124,12 @@ pub enum Question {
     /// Saves everything in the folder at the server of its project, also what is not committed, so that this machine
     /// can go. The next machine that gets the thread finds it there. The answer is the commit, or empty.
     Park,
+    /// Packs the folder so that the thread can go on on another server. The answer is `Luggage`. See `moves.blood`.
+    Leave { what: Leaving },
+    /// Makes the folder from a pack in `Place.Packs`, or in `Place.Safe` when `safe` is set. The answer is `Arrived`.
+    Arrive { luggage: Luggage, safe: bool = false },
+    /// The thread lives on another server now. The folder stays for two weeks. The answer is `LeftBehind`.
+    Left { luggage: Luggage },
     /// Takes a commit back with a new commit.
     Revert { commit: str },
     /// Merges a branch into the current one. The answer is the new commit.
@@ -236,6 +244,8 @@ pub struct Hello {
     pub turns: Vec<str> = [],
     /// It can use the accounts that Noe has. An older agent would take the sign-in of its server instead.
     pub gate: bool = false,
+    /// It knows `Question.Leave` and what belongs to it.
+    pub moves: bool = false,
 }
 
 @derive(std.Json, std.Eq)

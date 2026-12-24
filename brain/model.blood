@@ -75,6 +75,8 @@ pub struct Host {
     pub kept: u64 = 0,
     /// Its agent can use the accounts of Noe.
     pub gate: bool = false,
+    /// Its agent can pack and unpack threads that move.
+    pub moves: bool = false,
     /// The machine at Agent 37 that this is, see `elastic.blood`. Empty for an own server.
     pub machine: str = "",
 }

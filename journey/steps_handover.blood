@@ -1,0 +1,7 @@
+/// Another model, another provider, a smaller or an empty memory: what the model knows after each change.
+namespace journey
+
+pub fn handover_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe")?
+    b.enter(w)?
+}

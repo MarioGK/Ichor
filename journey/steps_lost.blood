@@ -1,0 +1,59 @@
+/// A server that is lost: the safe copy of its threads lies on another one, and they go on there.
+namespace journey
+
+pub fn lost_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    let usual = b.patience_ms
+    let model = move_begin(mut b, mut w)?
+    defer move_patience(mut b, usual)
+    let project = move_project(mut b, w)?
+
+    b.step("After a turn another server keeps a safe copy")?
+    b.open(project)?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "The secret color is teal. Run exactly this shell command once: printf 'saved\\n' > saved.txt; printf 'four\\n' >> pier.txt; git add pier.txt; git commit -m 'Four'; printf 'five\\n' >> pier.txt\nThen reply with the word maple in capital letters only.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("MAPLE", "#turns .it .md")?
+    move_done(mut b)?
+    let id = move_id(mut b)?
+    let thread = b.where()?
+    let way = move_way(w, id)
+    let from = move_tree(w, way.from, id)?
+    let before = move_shell(w, from, "git status --porcelain; git log --format=%s; cat pier.txt saved.txt")?
+    let limit = ticks() + 40_000
+    while move_shell(w, w.folder, "ls ${way.to}/data/safe 2>/dev/null | grep -c bundle || true")? != "1" {
+        if ticks() > limit { fail Fault.Wrong("there is no safe copy on ${way.to_name}") }
+        nap(300)
+    }
+
+    b.step("Threads go on by themselves when their server is lost")?
+    b.open("${w.origin}/settings/threads")?
+    b.see("Keep a safe copy on another server", "#form-move-settings")?
+    b.look("move-settings")?
+    if b.value("move-settings.minutes")? != "15" { fail Fault.Wrong("the time until a thread goes on is not 15 minutes at first") }
+    b.fill("move-settings.minutes", "99999")?
+    b.click_for("move-settings.save", .Text("Enter a number of minutes from 0 to 10000."))?
+    b.fill("move-settings.minutes", "1")?
+    b.click_for("move-settings.save", .Text("Settings saved."))?
+    b.open(thread)?
+    if way.from == "spare" { w.stop_spare()? } else { w.stop_workers()? }
+    b.fill("composer.text", "Which secret color did I tell you? And what is the last line of pier.txt? Run nothing but cat. Answer with these two words.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.see("is not connected. This thread waits until it is back.", "#queue")?
+    move_open_lost(mut b)?
+    move_landed(mut b, 1)?
+    b.see("the files are those of the safe copy from", "#turns .note")?
+    move_same("the work", before, move_shell(w, move_tree(w, way.to, id)?, "git status --porcelain; git log --format=%s; cat pier.txt saved.txt")?)?
+    move_done(mut b)?
+    let answer = std.text.lower(b.read(MOVE_ANSWER)?)
+    if !answer.contains("teal") || !answer.contains("five") { fail Fault.Wrong("the model does not go on with the work. It answered $answer") }
+    b.proves("old.fleet.move")
+}
+
+/// The dialog tells what a person gets when the server is gone.
+priv fn move_open_lost(mut b: Browser) needs { Drive } fails { Fault } {
+    b.press("Escape")?
+    b.click_for("thread.menu", .Text("Continue on another server"))?
+    b.click_for("thread.continue", .Text("There is a safe copy of the files from"))?
+    b.look("move-dialog-lost")?
+    b.click_for("move-thread.close", .Any)?
+}

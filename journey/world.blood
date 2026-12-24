@@ -39,6 +39,9 @@ pub struct World {
     priv bots: Option<Program> = Option.None,
     priv workers: Option<Program> = Option.None,
     priv accounts: Option<Program> = Option.None,
+    /// A second server for work, see `World.start_spare`.
+    priv spare: Option<Program> = Option.None,
+    priv spare_token: str = "",
     /// The secret and the port of the accounts, see `World.start_accounts`.
     priv accounts_key: str,
     priv accounts_port: u16 = 0,
@@ -453,6 +456,25 @@ pub fn World.start_workers(mut w: World) needs { Drive } fails { Fault } {
     stop(std.mem.replace(mut w.workers, .Some(move workers)))
 }
 
+/// Starts a second server for work with the token that the page of servers gave. It has its own home and data, and the same
+/// sign-ins as the first one. Without a token it comes back with the one from before.
+pub fn World.start_spare(mut w: World, token: str) needs { Drive } fails { Fault } {
+    if on_stage() { fail Fault.Missing("a rehearsal has only its own servers") }
+    if !token.is_empty() {
+        w.spare_token = token.clone()
+        for path in [".claude/.credentials.json", ".codex/auth.json", ".codex/models_cache.json", ".gemini/antigravity-cli/antigravity-oauth-token", ".local/share/opencode/auth.json"] {
+            let text = std.sys.Fs.read_text("${w.folder}/workers/$path") catch { _ => continue }
+            make_folder(std.path.parent("${w.folder}/spare/$path") ?? w.folder)?
+            w.write("spare/$path", text)?
+        }
+    }
+    let spare = w.start_agent("spare", w.spare_token)?
+    stop(std.mem.replace(mut w.spare, .Some(move spare)))
+}
+
+/// Ends the second server for work, as if its machine was gone.
+pub fn World.stop_spare(mut w: World) needs { Drive } fails { Fault } { stop(std.mem.replace(mut w.spare, .None)) }
+
 /// Where a text can be read in what Noe wrote down: its log, its journal and its database.
 pub fn World.places_with(w: World, text: str) -> Vec<str> needs { Drive } fails { Fault } {
     let found: Vec<str> = []
@@ -571,9 +593,10 @@ priv fn stop(move p: Option<Program>) needs { std.sys.Process } {
 pub fn World.close(move w: World) -> Option<str> needs { Drive, http.HostLookup, std.sys.TlsRoots } {
     let key = w.key() ?? ""
     if on_stage() { let _ = try stage(["down"]) }
-    let World { workers, bots, brain, caddy, accounts, api, database, made, .. } = move w
+    let World { workers, spare, bots, brain, caddy, accounts, api, database, made, .. } = move w
     stop(move accounts)
     stop(move workers)
+    stop(move spare)
     stop(move bots)
     stop(move brain)
     let left = if made { delete_database(api, key, database) } else { Option<str>.None }

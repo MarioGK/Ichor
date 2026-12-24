@@ -23,6 +23,7 @@ pub fn World.after_turn(mut w: World, thread: str, turn: str) needs { Change } {
     w.activity_after_turn(thread, turn)
     w.ask_title(thread)
     w.forge_after_turn(thread)
+    w.safe_after_turn(thread)
 }
 
 /// Runs every second: routines, waits, quotas and the tidy-up at night.
@@ -33,6 +34,10 @@ pub fn World.tick(mut w: World) needs { Change } {
     w.tick_tidy()
     w.tick_elastic()
     w.tick_rooms()
+    w.tick_moves()
+    w.tick_ferry()
+    w.tick_safe()
+    w.tick_lost()
     w.dispatch()
     w.run_missions()
     w.update_fleet()
@@ -52,6 +57,9 @@ pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change }
     w.routine_checked(part, answer)
     if part.starts_with("setup:") { w.setup_done(part, answer) }
     if part.starts_with("action:") && answer.error.is_empty() { w.refresh_changes(part[7..part.len()].clone()) }
+    if part.starts_with("moving:") { w.moving_answer(part, answer) }
+    if part.starts_with("ferry:") { w.ferry_answer(part, answer) }
+    if part.starts_with("safe:") { w.safe_answer(part, answer) }
     w.bot_answer(part, answer)
     w.accounts_answer(part, answer)
     w.rewind_answer(part, answer)

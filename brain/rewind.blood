@@ -13,12 +13,7 @@ pub fn World.rewind_act(mut w: World, q: Req, t: Thread) -> Option<Reply> needs 
     let what = q.at(2)
     if what == "queue" { return .Some(w.queue_act(q, t)) }
     if what == "recall" { return .Some(.Draw(w.recall_list(t))) }
-    if what == "move" {
-        if !w.may_move(t) { return .Some(.Say("This thread stays with its server.")) }
-        w.move_thread(id)
-        w.dispatch()
-        return .Some(.Done)
-    }
+    if what == "move" { return .Some(w.thread_move_act(q, t)) }
     if what == "away" {
         let .Some(a) = w.away_named(t, q.at(3)) else { return .Some(.Missing) }
         return .Some(.Draw(w.draw_away_items(t, a).into_str()))
@@ -342,6 +337,34 @@ pub fn World.move_thread(mut w: World, thread: str) needs { Change } {
     let old = match w.hosts.find(t.host) { .Some(h) => h.name.clone(), .None => "its server" }
     let bot_home = ""
     if w.place_of(t, t.branch) is .Bot { .. } { if w.bots.find(t.bot) is .Some(b) { bot_home = b.host.clone() } }
+    w.give_up_turn(t)
+    let m = Move { id: thread.clone(), key: "mv-${random_hex(8)}", from: t.host.clone(), at: now() }
+    if bot_home.is_empty() && w.pack_from_safe(mut m) {
+        m.to = w.best_target(t, m.keeper)
+        if !m.to.is_empty() {
+            w.put_move(move m)
+            return
+        }
+    }
+    let _ = w.seen.remove("setup:$thread")
+    let _ = w.seen.remove("copy:$thread")
+    let _ = w.threads.edit(thread, { mut x =>
+        x.host = bot_home.clone()
+        if bot_home.is_empty() && x.folder.is_empty() { x.branch = "" }
+        x.session = ""
+        x.source = Source {}
+        x.copy_from = ""
+        x.epoch += 1
+        x.context = 0
+    })
+    w.tell_thread(thread, "This thread goes on on another server, because $old does not answer or is gone. Files that were not pushed stayed there. The model reads the conversation above first.")
+    w.touch("head:$thread")
+    w.touch("side")
+}
+
+/// The server of a thread does not answer any more. A turn that it never took waits for another one, and one that ran ends.
+pub fn World.give_up_turn(mut w: World, t: Thread) needs { Change } {
+    let thread = t.id.clone()
     if w.turns.rows.get_cloned(t.turn) is .Some(turn) {
         if turn.state == .Sent && w.has_order(turn.host, turn.id) {
             // The server never took it, so another one can.
@@ -359,20 +382,6 @@ pub fn World.move_thread(mut w: World, thread: str) needs { Change } {
             w.end_turn(turn.id, wire.End { result: .Stopped, error: "The server did not answer any more, so this was given up." })
         }
     }
-    let _ = w.seen.remove("setup:$thread")
-    let _ = w.seen.remove("copy:$thread")
-    let _ = w.threads.edit(thread, { mut x =>
-        x.host = bot_home.clone()
-        if bot_home.is_empty() && x.folder.is_empty() { x.branch = "" }
-        x.session = ""
-        x.source = Source {}
-        x.copy_from = ""
-        x.epoch += 1
-        x.context = 0
-    })
-    w.tell_thread(thread, "This thread goes on on another server, because $old does not answer or is gone. Files that were not pushed stayed there. The model reads the conversation above first.")
-    w.touch("head:$thread")
-    w.touch("side")
 }
 
 /// Before a server is removed: what runs there ends now, because nobody would ever report its end.

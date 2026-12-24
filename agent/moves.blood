@@ -1,0 +1,595 @@
+/// A thread that goes to another server: its folder is packed here, or unpacked here.
+///
+/// Work in Git becomes a bundle. It has the commits that the server of the project does not have, and two more on top:
+/// one with what was staged and one with everything. The new server makes the folder from them, so the same changes are
+/// staged, changed and new there, and nothing is committed. A folder without Git becomes a plain archive.
+///
+/// Nothing here changes the old folder, and no hook of a repository runs. What would be lost on the way is refused with
+/// the path and what to do about it.
+namespace agent
+
+priv const LEFT_MS: u64 = 1_209_600_000
+priv const MODULE_DEPTH: u64 = 16
+priv const MODULE_NS: u64 = 120_000_000_000
+
+/// Git without hooks and without downloads from an address that a repository names.
+priv fn quiet(args: Vec<str>) -> Vec<str> {
+    let all: Vec<str> = [
+        "-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false", "-c", "filter.lfs.process=", "-c", "filter.lfs.smudge=cat",
+        "-c", "filter.lfs.clean=cat", "-c", "filter.lfs.required=false", "-c", "user.name=Noe", "-c", "user.email=noe@localhost", "-c", "commit.gpgsign=false",
+    ]
+    all.append_cloned(args)
+    all
+}
+
+priv fn mgit(setup: Setup, folder: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Refused } { git(setup, folder, quiet(args))? }
+
+priv fn mgit_ok(setup: Setup, folder: str, args: Vec<str>) -> bool needs { std.sys.Process } { git_ok(setup, folder, quiet(args)) }
+
+priv fn mgit_index(setup: Setup, folder: str, args: Vec<str>, index: str) -> str needs { std.sys.Process } fails { Refused } {
+    let out = git_raw(setup, folder, quiet(args), index)?
+    if out.status is .Code { code: 0 } { return out.stdout.clone() }
+    fail Refused { text: clip(out.stderr.trim(), 4000) }
+}
+
+priv fn move_ref(id: str, name: str) -> str { "refs/noe/move/$id/$name" }
+
+/// Where the folder of a thread is, without making it.
+priv struct Home { path: str, thread: str, lock: str = "", repo: str = "", url: str = "", branch: str = "" }
+
+priv fn home_of(setup: Setup, place: wire.Place) -> Home fails { Refused } {
+    match place {
+        .Project { project: _, thread, url, base: _, branch } => {
+            check_id(thread)?
+            check_branch(branch)?
+            check_url(url)?
+            let key = url_key(url)
+            Home { path: "${setup.data}/projects/$key/trees/$thread", thread: thread.clone(), lock: key, repo: "${setup.data}/projects/$key/repo.git", url: url.clone(), branch: branch.clone() }
+        }
+        .Scratch { thread } => {
+            check_id(thread)?
+            Home { path: "${setup.data}/scratch/$thread", thread: thread.clone(), lock: "scratch-$thread" }
+        }
+        _ => fail Refused { text: "This folder stays with its server." }
+    }
+}
+
+// --- Leaving ---
+
+pub fn leave(setup: Setup, place: wire.Place, what: wire.Leaving) -> wire.Luggage needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    check_id(what.id)?
+    wait_for_copy(setup, place)
+    let home = home_of(setup, place)?
+    if !has(home.path) { return wire.Luggage { id: what.id.clone(), print: "nothing" } }
+    let held = hold(setup, home.lock)?
+    defer std.sys.Fs.close_quiet(move held)
+    make_folder("${setup.data}/tmp")?
+    make_folder("${setup.data}/packs")?
+    if has("${home.path}/.git") && mgit_ok(setup, home.path, ["rev-parse", "--verify", "--quiet", "HEAD"]) { return leave_git(setup, home, what)? }
+    if !home.url.is_empty() { fail Refused { text: "The folder is not a Git repository with a commit any more." } }
+    leave_plain(setup, home, what)?
+}
+
+/// What the folder holds right now: the last commit, and trees with what is staged and with everything.
+priv struct State { head: str, branch: str, staged: str, all: str }
+priv fn State.print(s: State) -> str { "${s.head}:${s.staged}:${s.all}:${s.branch}" }
+
+priv fn state_of(setup: Setup, path: str) -> State needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let index = "${setup.data}/tmp/move-${digest(path)[0..12]}-${std.sys.Clock.now()}"
+    let real = mgit(setup, path, ["rev-parse", "--path-format=absolute", "--git-path", "index"])?.trim()
+    let _ = try std.sys.Fs.copy_file(real, index)
+    let made = try {
+        // Large files of LFS that are not pushed stay what they are here, so that the check below can see them.
+        let staged = mgit_index(setup, path, ["write-tree"], index)?.trim()
+        let _ = mgit_index(setup, path, ["add", "-A"], index)?
+        let all = mgit_index(setup, path, ["write-tree"], index)?.trim()
+        State { head: head(setup, path)?, branch: mgit(setup, path, ["branch", "--show-current"])?.trim(), staged, all }
+    }
+    let _ = try std.sys.Fs.remove(index)
+    let _ = try std.sys.Fs.remove("$index.lock")
+    match made { .Ok(s) => State { head: s.head.clone(), branch: s.branch.clone(), staged: s.staged.clone(), all: s.all.clone() }, .Err(e) => fail Refused { text: e.text.clone() } }
+}
+
+priv fn commit_of(setup: Setup, path: str, tree: str, parent: str, what: str) -> str needs { std.sys.Process } fails { Refused } {
+    mgit(setup, path, ["commit-tree", tree.clone(), "-p", parent.clone(), "-m", what.clone()])?.trim()
+}
+
+priv fn leave_git(setup: Setup, home: Home, what: wire.Leaving) -> wire.Luggage needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let path = home.path.clone()
+    unfinished(setup, path)?
+    let modules = check_modules(setup, path, "", 0)?
+    let s = state_of(setup, path)?
+    let print = s.print()
+    let out = wire.Luggage { id: what.id.clone(), kind: .Git, print: print.clone(), branch: s.branch.clone(), head: s.head.clone(), modules, folder: path.clone() }
+    if print == what.known { return out }
+    check_embedded(setup, path, s.all)?
+    // Only what the server of the project has at this moment can be left out.
+    let remote = mgit_ok(setup, path, ["remote", "get-url", "origin"])
+    if remote { let _ = git_ok(setup, path, fetch_args(["--prune"])) }
+    out.lfs = check_large(setup, path, s)?
+    out.index = commit_of(setup, path, s.staged, s.head, "Noe: what was staged")?
+    out.tree = commit_of(setup, path, s.all, s.head, "Noe: everything in the folder")?
+    out.stays = stays_of(setup, path)?
+    let refs: Vec<str> = [move_ref(what.id, "head"), move_ref(what.id, "index"), move_ref(what.id, "tree")]
+    let tips: Vec<str> = [s.head.clone(), out.index.clone(), out.tree.clone()]
+    for i in 0..refs.len() { let _ = mgit(setup, path, ["update-ref", refs[i].clone(), tips[i].clone()])? }
+    let done = try { pack_bundle(setup, home, what, mut out, refs)? }
+    // The names are only for the bundle.
+    drop_refs(setup, path, what.id)
+    if done is .Err(e) { fail Refused { text: e.text.clone() } }
+    out
+}
+
+priv fn drop_refs(setup: Setup, repo: str, id: str) needs { std.sys.Process } {
+    let list = mgit(setup, repo, ["for-each-ref", "--format=%(refname)", "refs/noe/move/$id/"]) ?? ""
+    for name in list.lines() { if !name.trim().is_empty() { let _ = mgit_ok(setup, repo, ["update-ref", "-d", name.trim().clone()]) } }
+}
+
+priv fn pack_bundle(setup: Setup, home: Home, what: wire.Leaving, mut out: wire.Luggage, refs: Vec<str>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let own = refs.clone()
+    let all = refs.clone()
+    for i in 0..what.helpers.len() {
+        let x = what.helpers[i].clone()
+        let c = wire.Carried { branch: x.branch.clone() }
+        let made = try { helper_commit(setup, home, x)? }
+        match made { .Ok(commit) => c.commit = commit.clone(), .Err(e) => c.left = e.text.clone() }
+        if !c.commit.is_empty() {
+            let name = move_ref(what.id, "helper-$i")
+            let _ = mgit(setup, home.path, ["update-ref", name.clone(), c.commit.clone()])?
+            all.push(name)
+        }
+        out.helpers.push(c)
+    }
+    // A folder of its own can have more branches, and no server has them.
+    let extra: Vec<str> = if home.url.is_empty() { ["--branches", "--tags"] } else { [] }
+    out.pack = "${wall_ms()}-move-${what.id}.bundle"
+    let file = "${setup.data}/packs/${out.pack}"
+    let size = write_bundle(setup, home.path, file, all, extra)?
+    if size > wire.MOVE_BYTES && all.len() > own.len() {
+        // The thread itself goes first.
+        for c in mut out.helpers { if !c.commit.is_empty() { c.left = "it is too large to go along"; c.commit = "" } }
+        size = write_bundle(setup, home.path, file, own, extra)?
+    }
+    if size > wire.MOVE_BYTES {
+        let _ = try std.sys.Fs.remove(file)
+        fail Refused { text: "The work that was not pushed is ${(size + 1_048_575) / 1_048_576} MB, and ${wire.MOVE_BYTES / 1_048_576} MB go along at most. Push the branch, then move the thread again." }
+    }
+    out.size = size
+    out.sum = sum_of(file)?
+}
+
+priv fn write_bundle(setup: Setup, path: str, file: str, refs: Vec<str>, extra: Vec<str>) -> u64 needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let args: Vec<str> = ["bundle", "create", "--quiet", file.clone()]
+    args.append_cloned(refs)
+    args.append_cloned(extra)
+    args.push("--not")
+    args.push("--remotes=origin")
+    let _ = mgit(setup, path, args)?
+    (std.sys.Fs.stat(file) catch { e => fail refused(e) }).len
+}
+
+priv fn sum_of(file: str) -> str needs { std.sys.Fs } fails { Refused } {
+    let bytes = std.sys.Fs.read(file) catch { e => fail refused(e) }
+    let out = std.bytes.Bytes.new()
+    for b in std.crypto.sha256(bytes) { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
+}
+
+/// The work of a thread that worked for this one, with what it did not commit as a last commit.
+priv fn helper_commit(setup: Setup, home: Home, x: wire.Helper) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    check_branch(x.branch)?
+    let its = home_of(setup, x.place)?
+    if its.repo != home.repo || home.repo.is_empty() { fail Refused { text: "it belongs to another project" } }
+    if !has(its.path) { fail Refused { text: "it has no folder on this server" } }
+    unfinished(setup, its.path)?
+    let s = state_of(setup, its.path)?
+    if s.all == mgit(setup, its.path, ["rev-parse", "HEAD^{tree}"])?.trim() { return s.head }
+    commit_of(setup, its.path, s.all, s.head, "Noe: what was not committed")?
+}
+
+/// Refuses a folder in the middle of something that only this folder knows.
+priv fn unfinished(setup: Setup, path: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let open: Vec<str> = []
+    for line in zero_list(mgit(setup, path, ["ls-files", "--unmerged", "-z"])?) {
+        let name = line.split("\t").get_cloned(1) ?? ""
+        if !name.is_empty() && !open.contains(name) { open.push(name) }
+    }
+    if !open.is_empty() { fail Refused { text: "There are merge conflicts in ${std.text.join(open, ", ")}. Solve them first, then move the thread again." } }
+    for x in [("MERGE_HEAD", "merge"), ("rebase-merge", "rebase"), ("rebase-apply", "rebase"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert")] {
+        let at = mgit(setup, path, ["rev-parse", "--path-format=absolute", "--git-path", x.0.clone()])?.trim()
+        if has(at) { fail Refused { text: "A ${x.1} is not finished. Finish or abort it first, then move the thread again." } }
+    }
+}
+
+/// The repositories inside of an index, as path and commit.
+priv fn inner_repos(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for line in zero_list(text) {
+        if !line.starts_with("160000 ") { continue }
+        let two = line.split("\t")
+        let words = two[0].split(" ")
+        if two.len() == 2 && words.len() >= 3 { out.push((two[1].clone(), words[1].clone())) }
+    }
+    out
+}
+
+/// Whether there are submodules that are checked out. Each one must be clean and pushed, because only its commit goes along.
+priv fn check_modules(setup: Setup, path: str, above: str, depth: u64) -> bool needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    let list = inner_repos(mgit(setup, path, ["ls-files", "--stage", "-z"])?)
+    if list.is_empty() { return false }
+    if depth >= MODULE_DEPTH { fail Refused { text: "The submodules in $above are nested deeper than $MODULE_DEPTH times." } }
+    let declared = mgit(setup, path, ["config", "--file", ".gitmodules", "--get-regexp", "\\.path$$"]) ?? ""
+    let used = false
+    for m in list {
+        let name = if above.is_empty() { m.0.clone() } else { "$above/${m.0}" }
+        if !declared.lines().any({ l => l.ends_with(" ${m.0}") }) { fail Refused { text: "$name is a repository inside of this one and not a submodule. Add it to .gitmodules or move it away." } }
+        let full = "$path/${m.0}"
+        if !has("$full/.git") { continue }
+        used = true
+        if !mgit(setup, full, ["status", "--porcelain"])?.trim().is_empty() { fail Refused { text: "The submodule $name has changes that are not committed. Commit and push them first." } }
+        if head(setup, full)? != m.1 { fail Refused { text: "The submodule $name is at another commit than the one that is staged. Stage it or go back to it first." } }
+        if !mgit(setup, full, ["rev-list", "--max-count=1", "HEAD", "--not", "--remotes"])?.trim().is_empty() { fail Refused { text: "The submodule $name has commits that were not pushed. Push them first." } }
+        if has("$full/.gitattributes") && (std.sys.Fs.read_text("$full/.gitattributes") ?? "").contains("filter=lfs") { fail Refused { text: "The submodule $name uses Git LFS, and its files cannot go along." } }
+        let _ = check_modules(setup, full, name, depth + 1)?
+    }
+    used
+}
+
+/// A repository that nobody added yet would arrive as an empty folder.
+priv fn check_embedded(setup: Setup, path: str, tree: str) needs { std.sys.Process } fails { Refused } {
+    let known = inner_repos(mgit(setup, path, ["ls-files", "--stage", "-z"])?)
+    for line in zero_list(mgit(setup, path, ["ls-tree", "-r", "-z", tree.clone()])?) {
+        if !line.starts_with("160000 ") { continue }
+        let name = line.split("\t").get_cloned(1) ?? ""
+        if !known.any({ k => k.0 == name }) { fail Refused { text: "$name is a repository inside of this one and not a submodule. Add it to .gitmodules or move it away." } }
+    }
+}
+
+/// Whether the project keeps large files with Git LFS. Those that its server does not have cannot go along.
+priv fn check_large(setup: Setup, path: str, s: State) -> bool needs { std.sys.Process } fails { Refused } {
+    let uses = false
+    for f in zero_list((git_raw(setup, path, ["grep", "-l", "-z", "-F", "filter=lfs", s.all.clone()], "")?).stdout) { if f.ends_with(".gitattributes") { uses = true } }
+    if !uses { return false }
+    let changed: Vec<str> = []
+    let texts = [
+        mgit(setup, path, ["log", "--format=", "--name-only", "--no-renames", "--diff-filter=d", "-z", s.head.clone(), "--not", "--remotes=origin"])?,
+        mgit(setup, path, ["diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", s.head.clone(), s.all.clone()])?,
+    ]
+    for text in texts { for f in zero_list(text) { let name = f.trim().clone(); if !name.is_empty() && !changed.contains(name) { changed.push(name) } } }
+    let from: u64 = 0
+    while from < changed.len() {
+        let args: Vec<str> = ["check-attr", "-z", "filter", "--"]
+        let to = std.num.min(from + 200, changed.len())
+        for i in from..to { args.push(changed[i].clone()) }
+        from = to
+        let words = git(setup, path, args)?.split("\0")
+        let i: u64 = 0
+        while i + 2 < words.len() {
+            if words[i + 2] == "lfs" { fail Refused { text: "${words[i]} is a file of Git LFS that the server of the project does not have. Commit and push it first, then move the thread again." } }
+            i += 3
+        }
+    }
+    true
+}
+
+/// What nobody packs, in words.
+priv fn stays_of(setup: Setup, path: str) -> Vec<str> needs { std.sys.Process } fails { Refused } {
+    let out: Vec<str> = []
+    let ignored = zero_list(mgit(setup, path, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])?)
+    if !ignored.is_empty() {
+        let names: Vec<str> = []
+        // Settings are what a person misses first.
+        for f in ignored { if (std.path.file_name(f) ?? "").starts_with(".env") { names.push(f.clone()) } }
+        for f in ignored { if names.len() < 8 && !names.contains(f) { names.push(f.clone()) } }
+        out.push("files that Git ignores: ${std.text.join(names, ", ")}${if ignored.len() > names.len() { " and ${ignored.len() - names.len()} more" } else { "" }}")
+    }
+    let stash = mgit(setup, path, ["stash", "list"])?.lines().filter { l => !l.trim().is_empty() }
+    if !stash.is_empty() { out.push(if stash.len() == 1 { "1 entry in the stash of Git" } else { "${stash.len()} entries in the stash of Git" }) }
+    out
+}
+
+/// A folder without Git, as a plain archive.
+priv fn leave_plain(setup: Setup, home: Home, what: wire.Leaving) -> wire.Luggage needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let out = wire.Luggage { id: what.id.clone(), kind: .Plain, folder: home.path.clone() }
+    let names = plain_files(setup, home.path, true)?
+    out.files = names.len()
+    out.print = plain_print(home.path, names)
+    if out.print == what.known { return out }
+    out.stays = ["files that .gitignore names, node_modules, .env and .env.*"]
+    if names.is_empty() { return out }
+    let list = "${setup.data}/tmp/list-${what.id}"
+    write_file(list, "${std.text.join(names, "\0")}\0")?
+    defer { let _ = try std.sys.Fs.remove(list) }
+    out.pack = "${wall_ms()}-move-${what.id}.tar"
+    let file = "${setup.data}/packs/${out.pack}"
+    tar(setup, ["-cf", file.clone(), "-C", home.path.clone(), "--no-recursion", "--null", "--verbatim-files-from", "-T", list.clone()])?
+    out.size = (std.sys.Fs.stat(file) catch { e => fail refused(e) }).len
+    if out.size > wire.MOVE_BYTES {
+        let _ = try std.sys.Fs.remove(file)
+        fail Refused { text: "The folder has ${(out.size + 1_048_575) / 1_048_576} MB, and ${wire.MOVE_BYTES / 1_048_576} MB go along at most. Delete what nobody needs, then move the thread again." }
+    }
+    out.sum = sum_of(file)?
+    out
+}
+
+priv fn tar(setup: Setup, args: Vec<str>) needs { std.sys.Process } fails { Refused } {
+    let cmd = std.sys.command("tar")
+    cmd.args = args.clone()
+    cmd.env = .Some(setup.env.clone())
+    cmd.timeout_ns = 600_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { e => fail Refused { text: "The files could not be packed: $e" } }
+    if !(out.status is .Code { code: 0 }) { fail Refused { text: "The files could not be packed. ${clip(out.stderr.trim(), 1000)}" } }
+}
+
+/// The files of a folder without Git that go along. With `strict` it refuses what an archive cannot carry safely.
+priv fn plain_files(setup: Setup, path: str, strict: bool) -> Vec<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    // An empty repository beside the folder, only to understand .gitignore.
+    let bare = "${setup.data}/tmp/ignore-${digest(path)[0..12]}-${std.sys.Clock.now()}"
+    let _ = mgit(setup, path, ["init", "--quiet", "--bare", bare.clone()])?
+    defer { let _ = try std.sys.Fs.remove_tree(bare) }
+    let list = zero_list(mgit(setup, path, ["--git-dir=$bare", "--work-tree=$path", "ls-files", "--others", "--exclude-standard", "-z"])?)
+    let out: Vec<str> = []
+    for f in list {
+        if f.ends_with("/") { if strict { fail Refused { text: "$f is a Git repository inside of this folder. Push it to a server or move it away first." } } else { continue } }
+        let skip = false
+        for part in f.split("/") { if part == "node_modules" || part == ".env" || part.starts_with(".env.") { skip = true } }
+        if skip { continue }
+        if strict {
+            if f.contains(":") || f.contains("\\") { fail Refused { text: "$f has a colon or backslash in its name. Rename it first." } }
+            let st = std.sys.Fs.lstat("$path/$f") catch { e => fail refused(e) }
+            if st.kind != .File { fail Refused { text: "$f is a link or a special file. Remove it first." } }
+            if out.len() >= wire.MOVE_FILES { fail Refused { text: "The folder has more than ${wire.MOVE_FILES} files. Delete what nobody needs, then move the thread again." } }
+        }
+        out.push(f.clone())
+    }
+    out
+}
+
+priv fn plain_print(path: str, names: Vec<str>) -> str needs { std.sys.Fs } {
+    let all = std.bytes.Bytes.new()
+    for n in names {
+        let st = std.sys.Fs.lstat("$path/$n") catch { _ => continue }
+        all.push_str("$n\0${st.len}\0${st.modified.ns}\0")
+    }
+    "plain:${names.len()}:${digest(all.to_str() ?? "")}"
+}
+
+// --- Arriving ---
+
+priv fn note_file(setup: Setup, kind: str, thread: str) -> str { "${setup.data}/moves/$kind-$thread" }
+
+/// What this server wrote down about a thread that arrived or left: the id of the move, the state of the folder, and the answer.
+@derive(std.Json)
+priv struct MoveNote { id: str = "", print: str = "", head: str = "", at: u64 = 0, path: str = "", repo: str = "", branch: str = "", answer: wire.Arrived = wire.Arrived {} }
+
+priv fn read_note(setup: Setup, kind: str, thread: str) -> MoveNote needs { std.sys.Fs } {
+    std.json.decode<MoveNote>(std.sys.Fs.read_text(note_file(setup, kind, thread)) ?? "") ?? MoveNote {}
+}
+
+priv fn write_note(setup: Setup, kind: str, thread: str, n: MoveNote) needs { std.sys.Fs } fails { Refused } {
+    make_folder("${setup.data}/moves")?
+    std.sys.Fs.write_atomic(note_file(setup, kind, thread), std.json.encode(n)) catch { e => fail refused(e) }
+}
+
+priv fn drop_note(setup: Setup, kind: str, thread: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(note_file(setup, kind, thread)) }
+
+/// Whether nobody changed a folder since the thread left it or arrived in it.
+priv fn is_as_noted(setup: Setup, home: Home) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let now = print_now(setup, home) ?? ""
+    if now.is_empty() { return false }
+    now == read_note(setup, "left", home.thread).print || now == read_note(setup, "arrived", home.thread).print
+}
+
+priv fn print_now(setup: Setup, home: Home) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    make_folder("${setup.data}/tmp")?
+    if has("${home.path}/.git") { state_of(setup, home.path)?.print() } else { plain_print(home.path, plain_files(setup, home.path, false)?) }
+}
+
+pub fn arrive(setup: Setup, place: wire.Place, l: wire.Luggage, safe: bool) -> wire.Arrived needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    check_id(l.id)?
+    let home = home_of(setup, place)?
+    let held = hold(setup, home.lock)?
+    defer std.sys.Fs.close_quiet(move held)
+    // The brain asks again when it did not hear the answer.
+    let before = read_note(setup, "arrived", home.thread)
+    if before.id == l.id && has(home.path) { return before.answer }
+    if l.kind == .Nothing || l.pack.is_empty() {
+        // An empty folder of the thread is all there is.
+        if l.kind == .Plain { make_folder(home.path)? }
+        return wire.Arrived { folder: home.path.clone() }
+    }
+    for part in l.pack.split("/") { check_id(part)? }
+    let file = "${setup.data}/${if safe { "safe" } else { "packs" }}/${l.pack}"
+    let size = (std.sys.Fs.stat(file) catch { _ => fail Refused { text: "The files did not arrive. Try again." } }).len
+    if size != l.size || sum_of(file)? != l.sum { fail Refused { text: "The files arrived broken. Try again." } }
+    let done = if l.kind == .Git { arrive_git(setup, home, l, file)? } else { arrive_plain(setup, home, l, file)? }
+    let head = if l.kind == .Git { l.head.clone() } else { "" }
+    write_note(setup, "arrived", home.thread, MoveNote { id: l.id.clone(), print: print_now(setup, home) ?? "", head, at: wall_ms(), path: home.path.clone(), answer: done.clone() })?
+    drop_note(setup, "left", home.thread)
+    if !safe { let _ = try std.sys.Fs.remove(file) }
+    done
+}
+
+/// Puts a folder out of the way that has changes nobody took along.
+priv fn put_aside(setup: Setup, home: Home, mut notes: Vec<str>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let to = "${home.path}.old-${wall_ms()}"
+    if home.repo.is_empty() || !mgit_ok(setup, home.path, ["checkout", "--quiet", "--detach"]) || !mgit_ok(setup, home.repo, ["worktree", "move", home.path.clone(), to.clone()]) {
+        std.sys.Fs.rename(home.path, to) catch { e => fail refused(e) }
+        if !home.repo.is_empty() { let _ = mgit_ok(setup, home.repo, ["worktree", "repair", to.clone()]) }
+    }
+    notes.push("An older folder of this thread on this server had changes of its own. It is now $to.")
+}
+
+priv fn arrive_git(setup: Setup, home: Home, l: wire.Luggage, file: str) -> wire.Arrived needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    for id in [l.head.clone(), l.index.clone(), l.tree.clone()] { check_hash(id)? }
+    if !l.branch.is_empty() { check_branch(l.branch)? }
+    let notes: Vec<str> = []
+    let own = home.repo.is_empty()
+    // A folder without a project is its own repository.
+    if own {
+        if has(home.path) { if !(std.sys.Fs.list(home.path) ?? []).is_empty() { if is_as_noted(setup, home) { std.sys.Fs.remove_tree(home.path) catch { e => fail refused(e) } } else { put_aside(setup, home, mut notes)? } } }
+        make_folder(home.path)?
+        let _ = mgit(setup, home.path, ["init", "--quiet"])?
+        name_author(setup, home.path)?
+    } else {
+        let above = std.path.parent(home.repo) ?? ""
+        if has(home.repo) { let _ = try fetch(setup, home.repo) } else { clone(setup, home.url, above, home.repo)? }
+        make_folder("$above/trees")?
+    }
+    let repo = if own { home.path.clone() } else { home.repo.clone() }
+    if !mgit_ok(setup, repo, ["bundle", "verify", "--quiet", file.clone()]) {
+        fail Refused { text: "The commits that this work builds on are not on the server of the project any more. Push the branch on the old server, then move the thread again." }
+    }
+    let _ = mgit(setup, repo, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", file.clone(), "+refs/noe/move/${l.id}/*:refs/noe/move/${l.id}/*"])?
+    defer drop_refs(setup, repo, l.id)
+    if own {
+        let _ = mgit_ok(setup, repo, ["fetch", "--quiet", "--no-write-fetch-head", "--update-head-ok", file.clone(), "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"])
+        settle_tree(setup, home.path, l, l.branch)?
+        return wire.Arrived { folder: home.path.clone(), branch: l.branch.clone(), notes }
+    }
+    let _ = mgit(setup, repo, ["worktree", "prune"])?
+    let stay = has(home.path) && has("${home.path}/.git") && is_as_noted(setup, home)
+    // First everything that can refuse, so that a refusal leaves this server as it was.
+    let branch = branch_for(setup, home, l, mut notes)?
+    if has(home.path) && !stay { put_aside(setup, home, mut notes)? }
+    let old = if branch.is_empty() { "" } else { (mgit(setup, repo, ["rev-parse", "--verify", "--quiet", "refs/heads/$branch"]) ?? "").trim() }
+    try {
+        if stay {
+            // The files that Git ignores are still here, and the thread gets them back.
+            let _ = mgit(setup, home.path, ["checkout", "--quiet", "--detach"])?
+            let _ = mgit(setup, home.path, ["add", "-A"])?
+            let _ = mgit(setup, home.path, ["read-tree", "--reset", "-u", l.tree.clone()])?
+        } else { let _ = mgit(setup, repo, ["worktree", "add", "--quiet", "--detach", home.path.clone(), l.tree.clone()])? }
+        settle_tree(setup, home.path, l, branch)?
+    } catch {
+        e => {
+            // Nothing half done stays behind.
+            if !stay { let _ = mgit_ok(setup, repo, ["worktree", "remove", "--force", home.path.clone()]) }
+            if !branch.is_empty() { let _ = if old.is_empty() { mgit_ok(setup, repo, ["update-ref", "-d", "refs/heads/$branch"]) } else { mgit_ok(setup, repo, ["update-ref", "refs/heads/$branch", old.clone()]) } }
+            fail e
+        }
+    }
+    for c in l.helpers {
+        if c.commit.is_empty() { continue }
+        check_hash(c.commit)?
+        check_branch(c.branch)?
+        if !mgit_ok(setup, repo, ["update-ref", "refs/heads/${c.branch}", c.commit.clone()]) { notes.push("The branch ${c.branch} did not arrive.") }
+    }
+    if l.modules { bring_modules(setup, home.path, mut notes) }
+    wire.Arrived { folder: home.path.clone(), branch, notes }
+}
+
+priv fn check_hash(id: str) fails { Refused } {
+    let good = id.len() >= 40 && id.len() <= 64
+    for i in 0..id.len() { if !is_digit(id.byte(i)) && !(id.byte(i) >= 'a' && id.byte(i) <= 'f') { good = false } }
+    if !good { fail Refused { text: "This is not the id of a commit." } }
+}
+
+/// The files are those of `l.tree`. Now the commit, the branch and what is staged become the ones of the old folder.
+priv fn settle_tree(setup: Setup, path: str, l: wire.Luggage, branch: str) needs { std.sys.Process } fails { Refused } {
+    let _ = mgit(setup, path, ["read-tree", "--reset", "-u", l.tree.clone()])?
+    if branch.is_empty() { let _ = mgit(setup, path, ["update-ref", "--no-deref", "HEAD", l.head.clone()])? } else {
+        let _ = mgit(setup, path, ["update-ref", "refs/heads/$branch", l.head.clone()])?
+        let _ = mgit(setup, path, ["symbolic-ref", "HEAD", "refs/heads/$branch"])?
+    }
+    let _ = mgit(setup, path, ["read-tree", l.index.clone()])?
+    let _ = mgit_ok(setup, path, ["update-index", "--quiet", "--refresh"])
+}
+
+/// The branch for the new folder. One of the same name here only moves forward. Empty when another folder has it.
+priv fn branch_for(setup: Setup, home: Home, l: wire.Luggage, mut notes: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    if l.branch.is_empty() { return "" }
+    let name = "refs/heads/${l.branch}"
+    let tip = (mgit(setup, home.repo, ["rev-parse", "--verify", "--quiet", name.clone()]) ?? "").trim()
+    if tip.is_empty() { return l.branch.clone() }
+    // The commits that left with this thread came back with it, also when it changed them since.
+    let ours = tip == l.head || tip == read_note(setup, "left", home.thread).head || tip == read_note(setup, "arrived", home.thread).head
+    if !ours && !mgit_ok(setup, home.repo, ["merge-base", "--is-ancestor", tip.clone(), l.head.clone()]) {
+        fail Refused { text: "The branch ${l.branch} on the new server has commits that this thread does not have. Bring the two branches together, then move the thread again." }
+    }
+    let at = ""
+    for line in mgit(setup, home.repo, ["worktree", "list", "--porcelain"])?.lines() {
+        if line.starts_with("worktree ") { at = line[9..line.len()].clone() }
+        if line == "branch $name" && at != home.path {
+            notes.push("The branch ${l.branch} is open in another folder of this server, so this folder is at its commit without a branch.")
+            return ""
+        }
+    }
+    l.branch.clone()
+}
+
+priv fn bring_modules(setup: Setup, path: str, mut notes: Vec<str>) needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    cmd.args = quiet(["submodule", "update", "--init", "--recursive", "--quiet"])
+    cmd.cwd = path.clone()
+    cmd.env = .Some(with_env(setup.env, "GIT_TERMINAL_PROMPT", "0"))
+    cmd.timeout_ns = MODULE_NS
+    let out = std.sys.Process.run_status(cmd) catch { _ => { notes.push("The submodules took too long and are missing. Run `git submodule update --init --recursive`."); return } }
+    if !(out.status is .Code { code: 0 }) { notes.push("The submodules are missing. Git says: ${clip(out.stderr.trim(), 300)}") }
+}
+
+priv fn arrive_plain(setup: Setup, home: Home, l: wire.Luggage, file: str) -> wire.Arrived needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let notes: Vec<str> = []
+    let part = "${home.path}.part"
+    std.sys.Fs.remove_tree(part) catch { e => fail refused(e) }
+    make_folder(part)?
+    let done = try {
+        tar(setup, ["-xf", file.clone(), "-C", part.clone(), "--no-same-owner"])?
+        let names: Vec<str> = []
+        walk_all(part, "", mut names)
+        // A disk that knows no capital letters puts two files into one.
+        if names.len() != l.files { fail Refused { text: "Some files have names that differ only in capital letters, and the disk of the new server cannot keep them apart. Rename them first." } }
+    }
+    if done is .Err(e) {
+        let _ = try std.sys.Fs.remove_tree(part)
+        fail Refused { text: e.text.clone() }
+    }
+    if has(home.path) {
+        if (std.sys.Fs.list(home.path) ?? []).is_empty() || is_as_noted(setup, home) { std.sys.Fs.remove_tree(home.path) catch { e => fail refused(e) } }
+        else { put_aside(setup, home, mut notes)? }
+    }
+    std.sys.Fs.rename(part, home.path) catch { e => fail refused(e) }
+    wire.Arrived { folder: home.path.clone(), notes }
+}
+
+priv fn walk_all(root: str, folder: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    for e in (std.sys.Fs.list(if folder.is_empty() { root } else { "$root/$folder" }) ?? []) {
+        let path = if folder.is_empty() { e.name.clone() } else { "$folder/${e.name}" }
+        if e.kind == .Dir { walk_all(root, path, mut out) } else { out.push(path) }
+    }
+}
+
+// --- After the move ---
+
+pub fn left_behind(setup: Setup, place: wire.Place, l: wire.Luggage) -> wire.LeftBehind needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
+    check_id(l.id)?
+    let home = home_of(setup, place)?
+    if !l.pack.is_empty() && !l.pack.contains("/") { let _ = try std.sys.Fs.remove("${setup.data}/packs/${l.pack}") }
+    if !has(home.path) { return wire.LeftBehind {} }
+    let held = hold(setup, home.lock)?
+    defer std.sys.Fs.close_quiet(move held)
+    let now = print_now(setup, home) ?? ""
+    write_note(setup, "left", home.thread, MoveNote { id: l.id.clone(), print: l.print.clone(), head: l.head.clone(), at: wall_ms(), path: home.path.clone(), repo: home.repo.clone(), branch: l.branch.clone() })?
+    drop_note(setup, "arrived", home.thread)
+    wire.LeftBehind { folder: home.path.clone(), changed: now != l.print }
+}
+
+/// Old folders of threads that went somewhere else. After two weeks they go, unless there is something in them that did
+/// not go along.
+pub fn clean_moves(setup: Setup) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    for e in (std.sys.Fs.list("${setup.data}/moves") ?? []) {
+        if !e.name.starts_with("left-") { continue }
+        let thread = e.name[5..e.name.len()].clone()
+        let n = read_note(setup, "left", thread)
+        if n.at == 0 || n.at + LEFT_MS > wall_ms() || !has(n.path) { continue }
+        let home = Home { path: n.path.clone(), thread: thread.clone(), repo: n.repo.clone() }
+        if !is_as_noted(setup, home) { continue }
+        if n.repo.is_empty() { let _ = try std.sys.Fs.remove_tree(n.path) } else {
+            let kept = stays_of(setup, n.path) ?? ["unknown"]
+            if kept.any({ k => k.contains(".env") || k == "unknown" }) { continue }
+            let _ = mgit_ok(setup, n.repo, ["worktree", "remove", "--force", n.path.clone()])
+            if !n.branch.is_empty() && (mgit(setup, n.repo, ["rev-parse", "refs/heads/${n.branch}"]) ?? "").trim() == n.head { let _ = mgit_ok(setup, n.repo, ["update-ref", "-d", "refs/heads/${n.branch}"]) }
+        }
+        drop_note(setup, "left", thread)
+    }
+}

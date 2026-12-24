@@ -157,6 +157,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
         "fleet" => .Some(Drawn { topic: "fleet", html: w.draw_fleet() })
         "elastic" => .Some(Drawn { topic: "elastic", html: w.draw_elastic() })
         "room" | "roomset" => w.draw_room_part(kind, id)
+        "moving" => .Some(Drawn { topic: "thread:$id", html: w.draw_moving(id) })
         "head" | "queue" | "turns" | "turn" | "item" => w.draw_thread_part(kind, id)
         _ => w.draw_mission_part(kind, id)
     }
@@ -174,6 +175,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
         let parts = w.care_parts(topic)
         parts.push("head:$id")
         parts.push("queue:$id")
+        parts.push("moving:$id")
         parts.push("turns:$id")
         if w.rooms.has(id) {
             parts.push("room:$id")

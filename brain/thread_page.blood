@@ -103,6 +103,8 @@ pub fn World.thread_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock
     h.safe(w.draw_room(id))
     h.safe(w.draw_asks(id))
     h.raw(edit_closed())
+    h.raw("<div id=\"move-box\"></div>")
+    h.safe(w.draw_moving(id))
     h.safe(w.draw_queue(t))
     w.composer(mut h, q, id, "/t/$id/say")
     kit.end(mut h)
@@ -164,6 +166,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
         if !(w.place_of(t, t.branch) is .Bot { .. }) && !t.host.is_empty() { kit.button(mut h, "thread.fork-same", "Fork in the same folder", "folder", .Item, .Post("/t/${t.id}/fork?folder=same")) }
         kit.button(mut h, "thread.fresh", "Start with a fresh memory", "undo", .Item, .Post("/t/${t.id}/fresh"))
     }
+    if !room { kit.button(mut h, "thread.continue", "Continue on another server…", "server", .Item, .Post("/t/${t.id}/move/open")) }
     kit.button(mut h, "thread.usage", "Usage", "gear", .Item, .Show("thread-usage"))
     kit.button(mut h, "thread.settle", if t.settled { "Open again" } else { "Settle" }, "check", .Item, .Post("/t/${t.id}/settle"))
     kit.end(mut h)
@@ -327,6 +330,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
                 x.draft = ""
                 x.draft_files = []
             })
+            w.keep_here(id)
             w.speak(id, q.user, text, all)
             if !t.turn.is_empty() { w.steer_if_wanted(id, q.field("way") == "other") }
             return accepted("")

@@ -157,14 +157,15 @@ pub fn World.preparing(mut w: World, t: Thread, host: str) -> bool needs { Chang
         w.fetch_files(t.id)
         return true
     }
-    if !t.branch.is_empty() || t.project.is_empty() || (!t.bot.is_empty() && t.agent.is_empty()) { return false }
+    let again = w.pref(.Thread(t.id.clone()), "move.setup") == "1"
+    if (!t.branch.is_empty() && !again) || t.project.is_empty() || (!t.bot.is_empty() && t.agent.is_empty()) { return false }
     let .Some(p) = w.projects.rows.get_cloned(t.project) else { return false }
     if p.setup.trim().is_empty() { return false }
     let part = "setup:${t.id}"
     if w.seen.contains(part) { return true }
     let _ = w.threads.edit(t.id, { mut x => x.host = host.clone() })
     w.seen.insert(part.clone(), Answer {})
-    w.look(host, w.place_of(t, "noe/${t.id}"), .Run { command: p.setup.clone() }, part)
+    w.look(host, w.place_of(t, if again { t.branch.clone() } else { "noe/${t.id}" }), .Run { command: p.setup.clone() }, part)
     true
 }
 
@@ -172,13 +173,14 @@ pub fn World.setup_done(mut w: World, part: str, answer: Answer) needs { Change 
     let id = part[6..part.len()].clone()
     let _ = w.seen.remove(part)
     let .Some(t) = w.threads.rows.get_cloned(id) else { return }
+    w.set_pref(.Thread(id.clone()), "move.setup", "")
     let error = answer.error.clone()
     if error.is_empty() {
         let ran = std.json.decode<wire.Ran>(answer.text) ?? wire.Ran { exit: 1, output: "The server did not return a result." }
         if ran.exit != 0 { error = "Setup exited with ${ran.exit}. ${short(ran.output, 2000)}" }
     }
     if error.is_empty() {
-        let _ = w.threads.edit(id, { mut x => x.branch = "noe/$id" })
+        let _ = w.threads.edit(id, { mut x => if x.branch.is_empty() { x.branch = "noe/$id" } })
         w.dispatch()
     } else if !t.turn.is_empty() { w.end_turn(t.turn, wire.End { result: .Failed, error }) }
 }

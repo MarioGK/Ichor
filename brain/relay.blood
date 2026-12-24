@@ -50,7 +50,8 @@ pub struct Passage {
     at: u64 = 0,
 }
 
-pub struct Relays { list: Map<u64, Passage> = Map.new() }
+/// `ferry` has the pieces between two servers, see `ferry.blood`.
+pub struct Relays { list: Map<u64, Passage> = Map.new(), pub ferry: Map<str, FerryPiece> = Map.new() }
 
 /// `GET /raw/...` reads a file, `POST /put/...` sends one, and `POST /shelf/...` changes something.
 pub fn passage_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.sync.Mutex<Relays>, meta: http.RequestMeta, req: http.Request, q: Req) -> http.Outcome needs { Change } {
@@ -190,6 +191,7 @@ pub fn piece_call(world: std.sync.Shared<std.sync.Mutex<World>>, relays: std.syn
     let at = now()
     let body = std.bytes.Bytes.new()
     if bring { body.push_bytes(req.body_bytes()) }
+    if ferry_call(world, relays, host, id, bring, mut body) is .Some(done) { return done }
     let found = false
     relays.with { mut r =>
         for conn in r.list.keys() {

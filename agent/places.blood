@@ -42,6 +42,10 @@ pub fn folder_of(setup: Setup, place: wire.Place) -> Folder needs { std.sys.Proc
             make_folder("${setup.data}/packs")?
             Folder { path: "${setup.data}/packs" }
         }
+        .Safe => {
+            make_folder("${setup.data}/safe")?
+            Folder { path: "${setup.data}/safe" }
+        }
     }
 }
 
@@ -96,7 +100,7 @@ pub fn fetch(setup: Setup, repo: str) needs { std.sys.Process } fails { Refused 
 }
 
 /// Clones beside the final name, so that a broken download is never taken for a clone.
-priv fn clone(setup: Setup, url: str, home: str, repo: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+pub fn clone(setup: Setup, url: str, home: str, repo: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     let part = "$repo.part"
     std.sys.Fs.remove_tree(part) catch { e => fail refused(e) }
     make_folder(home)?
@@ -116,7 +120,7 @@ priv fn base_of(setup: Setup, repo: str, base: str) -> str needs { std.sys.Proce
 }
 
 /// Commits need a name. The one of this machine is used when there is one.
-priv fn name_author(setup: Setup, repo: str) needs { std.sys.Process } fails { Refused } {
+pub fn name_author(setup: Setup, repo: str) needs { std.sys.Process } fails { Refused } {
     if git_ok(setup, repo, ["config", "user.email"]) { return }
     let _ = git(setup, repo, ["config", "user.name", "Noe"])?
     let _ = git(setup, repo, ["config", "user.email", "noe@localhost"])?
@@ -172,7 +176,7 @@ priv fn new_bot(setup: Setup, bot: str, repo: str) needs { std.sys.Process, std.
 /// Removes the folder of a finished thread. Work that exists nowhere else stays, and the reason is returned.
 pub fn forget(setup: Setup, place: wire.Place) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
     match place {
-        .Login { .. } | .Beside { .. } | .Packs => {}
+        .Login { .. } | .Beside { .. } | .Packs | .Safe => {}
         .Scratch { thread } => {
             check_id(thread)?
             let path = "${setup.data}/scratch/$thread"
