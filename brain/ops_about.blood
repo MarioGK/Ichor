@@ -100,7 +100,12 @@ priv fn ops_notices(mut h: http.HtmlBuf, text: str) {
         kit.open(mut h, "details", [("class", "ops-license"), ("data-notice", "$title $component")])
         kit.elem(mut h, "summary", [("data-c", "licenses.open")], "$title · $component")
         kit.div(mut h, "md")
-        if !url.is_empty() { kit.elem(mut h, "a", [("href", url), ("target", "_blank"), ("rel", "noopener noreferrer")], "Project website") }
+        if !url.is_empty() {
+            // A local icon keeps the notice readable without contacting the project.
+            kit.open(mut h, "a", [("href", url), ("target", "_blank"), ("rel", "noopener noreferrer")])
+            kit.icon(mut h, "out")
+            h.raw("Project website</a>")
+        }
         kit.elem(mut h, "p", [], section[end..].trim())
         h.raw("</div></details>")
     }

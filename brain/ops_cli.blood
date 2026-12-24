@@ -3,12 +3,13 @@
 namespace brain
 
 priv fn ops_request(origin: str, token: str, path: str, post: bool = false) -> Option<str> needs { http.Client } {
-    try {
+    let result: Option<str> = try {
         let req = http.ClientRequest.new(if post { .Post } else { .Get }, "$origin$path").with_bearer(token)?.with_timeout(http.ClientTimeout { total_ms: 15_000 })
         let answer = http.Client.execute(req)?
         if answer.status != 200 { return .None }
-        .Some(answer.text()?)
-    } catch { _ => .None }
+        answer.text()?
+    }
+    result
 }
 
 priv fn ops_doctor_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { http.Client, std.sys.Stdio, std.sys.Clock } {
@@ -36,7 +37,7 @@ priv fn ops_doctor_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { ht
     }
     let strict = args.contains("--strict")
     let json = ops_request(origin, token, "/api/doctor?strict=$strict") ?? ""
-    let report = std.json.decode<OpsReport>(json) catch { _ => { std.sys.Stdio.eprintln("Could not read the report. Check the address and maintenance token."); return 2 } }
+    let report = std.json.decode<OpsReport>(json) catch { std.json.Bad { .. } => { std.sys.Stdio.eprintln("Could not read the report. Check the address and maintenance token."); return 2 } }
     let text = ""
     if args.contains("--json") { text = "$json\n" }
     else {
@@ -47,7 +48,7 @@ priv fn ops_doctor_cli(args: Vec<str>, origin: str, token: str) -> u8 needs { ht
             text.push("$state\t${item.name}\t${item.hint}\n")
         }
     }
-    std.sys.Stdio.write_out(text) catch { _ => return 2 }
+    std.sys.Stdio.write_out(text) catch { std.sys.IoError { .. } => return 2 }
     if report.ok { 0 } else { 1 }
 }
 
@@ -81,14 +82,14 @@ priv fn ops_backup_cli(job: str, id: str, origin: str, token: str) -> u8 needs {
     }
     for _ in 0..3600 {
         let json = ops_request(origin, token, "/api/backups") ?? ""
-        let report = std.json.decode<BackupStatus>(json) catch { _ => { std.sys.Stdio.eprintln("Cannot read backup status. Check the address and maintenance token."); return 2 } }
+        let report = std.json.decode<BackupStatus>(json) catch { std.json.Bad { .. } => { std.sys.Stdio.eprintln("Cannot read backup status. Check the address and maintenance token."); return 2 } }
         if job == "list" {
-            for c in report.copies { std.sys.Stdio.write_out("${c.id}\t${c.at}\t${c.count} documents\t${c.bytes} bytes\n") catch { _ => return 2 } }
+            for c in report.copies { std.sys.Stdio.write_out("${c.id}\t${c.at}\t${c.count} documents\t${c.bytes} bytes\n") catch { std.sys.IoError { .. } => return 2 } }
             return 0
         }
         if report.request != request { std.sys.Stdio.eprintln("Another operation has started. Check the operations log."); return 2 }
         if !report.busy {
-            std.sys.Stdio.write_out("${report.status}\n") catch { _ => return 2 }
+            std.sys.Stdio.write_out("${report.status}\n") catch { std.sys.IoError { .. } => return 2 }
             return if report.status.starts_with("Backup complete.") || report.status.starts_with("Verified ") || report.status.starts_with("Rehearsal passed.") || report.status.starts_with("Restored and checked ") || report.status.starts_with("Removed old backup ") { 0 } else { 1 }
         }
         std.sys.Clock.sleep(std.time.millis(500))

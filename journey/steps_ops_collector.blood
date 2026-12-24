@@ -39,6 +39,10 @@ pub fn ops_collector(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     started?
     b.open("${w.origin}/settings/servers")?
     b.wait_for("worker back online", "document.querySelectorAll('#fleet [title=Connected]').length===2")?
+    b.open(thread_address(w, "terminal"))?
+    open_terminal(mut b)?
+    shell_run(mut b, "if ! env | grep -qE '^(OTEL_EXPORTER_|T3CODE_OTLP_)' && test \"$$OTEL_SDK_DISABLED\" = true; then echo collector-private; fi")?
+    shell_says(mut b, "collector-private")?
     b.open("${w.origin}/settings/exports/ho_workers")?
     b.fill("otlp.logs", "${w.origin}/v1/logs")?
     b.pick("otlp.test", "Test logs", .Text("Locked by OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"))?

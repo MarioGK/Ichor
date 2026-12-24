@@ -457,6 +457,7 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /terminal/**", "terminals.use")
         rule("POST /changes/*/write", "threads.write")
         rule("POST /changes/*/commit", "git.write", "Committed")
+        rule("POST /changes/*/project-guide", "git.write", "Requested a guide to working changes")
         rule("POST /changes/*/push", "git.write", "Pushed")
         rule("POST /changes/*/revert/*", "git.write", "Reverted a commit")
         rule("POST /changes/**", "git.write", "Changed Git")

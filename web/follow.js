@@ -22,8 +22,9 @@
   let now = null
 
   function reading(main, later) {
-    const box = main.querySelector('#scroll'), thread = threadOf()
     now = null
+    if (!main) return
+    const box = main.querySelector('#scroll'), thread = threadOf()
     if (!box) return
     const button = byId('to-end'), turns = byId('turns')
     const ids = () => [...box.querySelectorAll('article[id^="i-"]')].map(e => e.id)

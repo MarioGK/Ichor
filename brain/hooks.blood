@@ -102,6 +102,7 @@ pub fn World.tick(mut w: World) needs { Change } {
 
 /// Runs when an agent answered a `World.look`, for features that go on with the answer.
 pub fn World.on_answer(mut w: World, part: str, answer: Answer) needs { Change } {
+    if part.starts_with("review-patch:") || part.starts_with("review-guide:") { w.ops_guide_answer(part, answer); return }
     w.own_skill_answer(part, answer)
     w.branch_answer(part, answer)
     if part.starts_with("stage-tool:") { w.staged_file(part, answer); return }

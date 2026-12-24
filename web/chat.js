@@ -236,6 +236,7 @@
   addEventListener('storage', e => { if (e.key === 'noe-chat') { Object.assign(chosen, USUAL, JSON.parse(e.newValue || '{}')); wear() } })
 
   function chat(main, later) {
+    if (!main) return
     choices(main)
     tick()
     offer()

@@ -10,6 +10,8 @@ priv fn World.background_send(mut w: World, host: str) needs { Change } {
     let at = now()
     let active = false
     let repos: Vec<str> = []
+    let plan = w.activity_plan(host)
+    plan.pull_bases.clear()
     for seen in w.watching.values() {
         if seen.until <= at { continue }
         active = true
@@ -17,10 +19,13 @@ priv fn World.background_send(mut w: World, host: str) needs { Change } {
         let .Some(t) = w.threads.find(seen.page[3..]) else { continue }
         if t.host != host || t.is_archived() || t.settled { continue }
         if w.pref(.Project(t.project.clone()), "fetch") == "off" { continue }
-        if w.projects.find(t.project) is .Some(p) && !p.archived && !repos.contains(p.url) && repos.len() < 8 { repos.push(p.url.clone()) }
+        if w.projects.find(t.project) is .Some(p) && !p.archived && !repos.contains(p.url) && repos.len() < 8 {
+            repos.push(p.url.clone())
+            let pull = w.pref(.Project(p.id.clone()), "auto-pull") == "on" && !w.projects.rows.values().any({ other => other.id != p.id && !other.archived && other.url == p.url })
+            plan.pull_bases.push(if pull { p.base.clone() } else { "" })
+        }
     }
     let watching = w.pull_links.rows.values().any({ link => link.watch.works() && (match w.threads.find(link.thread) { .Some(t) => t.host == host && !t.settled && !t.is_archived(), .None => false }) })
-    let plan = w.activity_plan(host)
     if !w.policy.updates { plan.checks = false }
     let part = "background:$host"
     let busy = false
@@ -58,6 +63,7 @@ pub fn World.background_page(w: World, q: Req) -> Option<Page> needs { std.sys.C
     kit.say(mut h, "hint", "Existing clones stay in place. Local addresses use localhost. Each repository keeps a separate address ID.")
     kit.input(mut h, "background", kit.field("${plan.git}", "git", "Fetch interval in seconds", "0 turns it off. Otherwise 15 to 3600.", "number", "", true))
     kit.input(mut h, "background", kit.field("${plan.providers}", "providers", "Provider checks in minutes", "1 to 60.", "number", "", true))
+    kit.input(mut h, "background", kit.field(plan.metered, "metered", "Treat this connection as metered", "Only download agent releases on request, even if the network reports no limit.", "", "", false))
     for (key, label, value) in [("locked", "Pause when locked", plan.locked), ("low", "Pause on low power", plan.low), ("battery", "Pause on battery", plan.battery), ("awake", "Keep awake during turns and pull request checks", plan.awake), ("checks", "Look for provider updates", plan.checks)] {
         kit.input(mut h, "background", kit.field(value, key, label, "", "", "", false))
     }
@@ -78,6 +84,7 @@ pub fn World.background_act(mut w: World, q: Req) -> Reply needs { Change } {
     let plan = wire.activity_preset(name)
     plan.awake = old.awake
     plan.checks = old.checks
+    plan.metered = old.metered
     plan.folder = old.folder.clone()
     plan.ghq = old.ghq
     if name == "save" {
@@ -93,8 +100,10 @@ pub fn World.background_act(mut w: World, q: Req) -> Reply needs { Change } {
         plan.battery = q.field("battery") == "on"
         plan.awake = q.field("awake") == "on"
         plan.checks = q.field("checks") == "on"
+        plan.metered = q.field("metered") == "on"
     } else if plan.profile != name { return .Missing }
     w.set_pref(.Host(id.clone()), "activity.plan", std.json.encode(plan))
+    if old.metered != plan.metered { let _ = w.asked_prepare.remove(id) }
     if w.activity_due.contains(id) && w.reachable(id) {
         w.background_send(id)
         w.activity_due.insert(id.clone(), now() + 1_000)

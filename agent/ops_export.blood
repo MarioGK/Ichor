@@ -71,7 +71,7 @@ pub fn export_otlp(signal: str, endpoint: str, probe: bool) -> str needs { std.s
         let done = child.close()?
         if sent.is_err() { return "Unreachable" }
         done
-    } catch { _ => return "Cannot start the HTTP client." }
+    } catch { std.sys.IoError { .. } => return "Cannot start the HTTP client." }
     if out.status is .Code(28) { return "Timed out" }
     if !(out.status is .Code(0)) { return "Unreachable" }
     let code = std.num.parse_u64(out.stdout.trim()) ?? 0

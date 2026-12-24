@@ -96,6 +96,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     b.feature("Background activity")
     let activity = try ops_activity_steps(mut b, w)
     b.end_feature(move activity)
+    b.feature("Project review instructions")
+    let guide = try ops_guide_steps(mut b, w)
+    b.end_feature(move guide)
     b.feature("Clone locations")
     let locations = try ops_clone_steps(mut b, mut w)
     b.end_feature(move locations)
@@ -116,6 +119,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup } 
     b.feature("Interrupted work")
     let live = try ops_live_steps(mut b, mut w)
     b.end_feature(move live)
+    b.feature("Orca Server Balancer")
+    let orca = try ops_orca_steps(mut b, w)
+    b.end_feature(move orca)
     b.feature("Sleep during checks")
     ops_sleep_steps(mut b, mut w)?
 }
@@ -273,7 +279,16 @@ priv fn ops_settings_steps(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.press("Control+k")?
     b.fill("palette.search", "typeface")?
     b.pick("palette.setting", "Font of the composer", .Page("/settings/look?setting=look.font.prompt"))?
+    b.wait_for("marked separate fonts switch", "document.activeElement?.dataset.c==='look.fonts' && document.activeElement.closest('.ops-mark')")?
+    b.click("look.fonts")?
+    b.wait_for("composer font available", "document.querySelector('[data-c=\"look.font.prompt\"]').checkVisibility()")?
+    b.open("${w.origin}/settings/look?setting=look.font.prompt")?
     b.wait_for("marked composer font", "document.activeElement?.dataset.c==='look.font.prompt' && document.activeElement.closest('.ops-mark')")?
+    b.click("look.fonts")?
+    b.press("Control+k")?
+    b.fill("palette.search", ":quota")?
+    b.pick("palette.setting", "Show used or remaining", .Page("/settings/usage?view=limits&setting=limits.shows"))?
+    b.wait_for("the quota choice in Limits", "document.activeElement?.dataset.c==='limits.shows' && document.activeElement.closest('.ops-mark')")?
     b.proves("t3.settings.search")
     b.step("Reset one browser preference, cancel restoring the rest and then confirm it")?
     b.open("${w.origin}/settings/reading")?
@@ -281,14 +296,13 @@ priv fn ops_settings_steps(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.click("reading.title")?
     b.wait_for("two changes", "document.querySelectorAll('[data-c=\"settings.reset\"]:not([hidden])').length===2")?
     b.pick("settings.reset", "What a screen reader hears", .Any)?
-    let titled = "String(document.querySelector('[data-c=\"reading.title\"]').checked)"
-    if !b.value("reading.announce")?.is_empty() || b.read(titled)? != "true" { fail Fault.Wrong("A single reset changed the wrong field") }
+    if !b.value("reading.announce")?.is_empty() || b.read("String(document.querySelector('[data-c=\"reading.title\"]').checked)")? != "true" { fail Fault.Wrong("A single reset changed the wrong field") }
     b.click_and_answer("settings.restore", false, .Any)?
-    if !b.asked.any({ text => text.contains("Restore defaults") && text.contains("Status in the title of the window") && !text.contains("What a screen reader hears") }) { fail Fault.Wrong("The reset dialog did not name only changed fields") }
-    if b.read(titled)? != "true" { fail Fault.Wrong("Cancelled reset changed the title") }
+    if !b.asked.any({ text => text.contains("Restore defaults") && text.contains("Status in the title") && !text.contains("screen reader") }) { fail Fault.Wrong("The reset dialog did not name only changed fields") }
+    b.wait_for("cancel kept the title setting", "document.querySelector('[data-c=\"reading.title\"]').checked")?
     b.click_and_answer("settings.restore", true, .Gone("Restore defaults"))?
     b.open("${w.origin}/settings/reading")?
-    b.wait_for("browser back to its normal reading", "!document.querySelector('[data-c=\"reading.title\"]').checked && document.querySelector('[data-c=\"reading.announce\"]').value === ''")?
+    b.wait_for("browser back to its usual reading settings", "!document.querySelector('[data-c=\"reading.title\"]').checked && !document.querySelector('[data-c=\"reading.announce\"]').value")?
     b.open("${w.origin}/settings")?
     b.fill("settings.hour", "14")?
     b.click_for("settings.save", .Text("Settings saved."))?
@@ -608,6 +622,7 @@ priv fn ops_about(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.click_for("licenses.open", .Text("Star Federation"))?
     b.see("OTHER DEALINGS IN THE SOFTWARE")?
     b.wait_for("link to Datastar", "document.querySelector('details[open] a')?.href === 'https://data-star.dev/'")?
+    b.wait_for("no remote icons while reading notices", "!document.querySelector('.ops-license img') && !performance.getEntriesByType('resource').some(r=>r.name.startsWith('https://data-star.dev/'))")?
     b.look("notice")?
     b.proves("t3.licenses.page")
 
@@ -657,6 +672,7 @@ priv fn ops_reload(mut b: Browser, mut w: World, second: str) needs { Drive, htt
     b.wait_for("version changed without navigating", "document.body?.dataset.noeVersion === 'journey-restart'")?
     b.wait_for("unsent text", "document.querySelector('#composer [name=text]')?.value === 'An unfinished message for later'")?
     other.wait_for("the other client postponed only its own reload", "document.body.dataset.noeVersion === ${quoted(before)} && !document.querySelector('#release-countdown')")?
+    b.include_device(mut other)?
     b.expect_offline(false)
     b.proves("old.ops.auto-refresh")
     b.step("Do Not Track locks local collection off even when Full is configured")?
@@ -724,7 +740,22 @@ priv fn ops_backups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     std.sys.write_text(file, original) catch { _ => fail Fault.Wrong("Cannot put the page back") }
     b.click_for("backup.verify", .Text("SHA-256 hashes."))?
     b.step("Rehearse, then restore to a fresh TerraScale database and decrypt its vault entry")?
+    let steps = (exported.trim().lines().len() - 1) * 2
+    b.wait_for("observe page counts during both halves of recovery", """
+        (() => {
+          window.recoverySteps = []
+          window.recoveryWatch = new MutationObserver(() => {
+            const text = document.querySelector('#backups [role=status]')?.textContent || ''
+            const progress = text.match(/step ([0-9]+) of ([0-9]+)/)
+            if (progress) recoverySteps.push([Number(progress[1]), Number(progress[2])])
+          })
+          recoveryWatch.observe(document.querySelector('#main'), {subtree:true, childList:true, characterData:true})
+          return true
+        })()
+        """)?
     b.click_for("backup.drill", .Text("Rehearsal passed."))?
+    b.wait_for("step counts cover restoration and read-back", "recoverySteps.some(([n])=>n <= $steps/2) && recoverySteps.some(([n])=>n > $steps/2) && recoverySteps.every(([n,total])=>n>0 && n<=total && total===$steps)")?
+    let _ = b.read("(recoveryWatch.disconnect(),'ok')")?
     b.click_and_answer("backup.restore", true, .Text("documents in quarantine: restore_"))?
     let name = b.read("document.querySelector('#backups [role=status]').textContent.split(' ').pop()")?
     w.check_recovery(name, marker, value)?
@@ -738,7 +769,7 @@ priv fn ops_backups(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     defer { let _ = try std.sys.Fs.remove(file) }
     let denied = w.direct(by_token(token), .Get, "/settings/secrets")?
     if denied.status != 403 { fail Fault.Wrong("Maintenance access should not open the vault") }
-    for path in ["/settings/diagnostics", "/settings/diagnostics/ho_workers", "/settings/exports/ho_workers", "/api/diagnostics/logs", "/api/diagnostics/files"] {
+    for path in ["/settings/diagnostics", "/settings/diagnostics/ho_workers", "/settings/exports/ho_workers", "/api/diagnostics/logs", "/api/diagnostics/files", "/api/diagnostics/memory", "/api/releases"] {
         if w.direct(by_token(token), .Get, path)?.status != 403 { fail Fault.Wrong("Maintenance access should not open $path") }
     }
     let created = ops_command(w, ["backup", "create"])?

@@ -123,10 +123,14 @@ priv fn prepare(brain: str, token_file: str, data: str) -> Setup needs { std.sys
     for e in std.sys.Env.vars_bytes() {
         // Names and values that are not text cannot be passed on.
         let name = e.key.to_str() catch { _ => continue }
+        // The agent alone reads the collector settings. Never let a terminal,
+        // provider SDK or installer inherit the address or private headers.
+        if name.starts_with("OTEL_") || name.starts_with("T3CODE_OTLP_") || name == "CLAUDE_CODE_ENABLE_TELEMETRY" { continue }
         let value = e.value.to_str() catch { _ => continue }
         env.push("$name=$value")
     }
-    // What Noe installed itself comes last, so that the programs of the server go first.
+    env = with_env(with_env(with_env(env, "OTEL_SDK_DISABLED", "true"), "DO_NOT_TRACK", "1"), "DISABLE_TELEMETRY", "1")
+    // Managed tools take precedence over the server's PATH.
     let path = "${tools_folder(full)}/bin"
     for e in env { if e.starts_with("PATH=") { path = "$path:${e[5..e.len()]}" } }
     env = with_env(env, "PATH", path)

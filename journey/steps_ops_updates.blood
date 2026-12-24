@@ -1,0 +1,70 @@
+namespace journey
+
+/// Reuse only the temporary worker's token and the official OpenCode download.
+/// Stop its standalone agent before starting the service in a private home.
+pub fn ops_update_all(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Retry a failed provider installation, then update a managed provider and its server in order")?
+    b.open("${w.origin}/settings/providers")?
+    b.wait_for("automatic update enabled on the temporary worker", "document.querySelector('[data-c=\"providers.auto\"][aria-label$=\"Work server\"]')?.getAttribute('aria-checked') === 'true'")?
+    b.pick("providers.auto", "Work server", .Sends("/auto"))?
+    b.wait_for("automatic update disabled", "document.querySelector('[data-c=\"providers.auto\"][aria-label$=\"Work server\"]')?.getAttribute('aria-checked') === 'false'")?
+    b.open("about:blank")?
+    w.stop_agents()?
+    let home = "${w.folder}/batch-service"
+    let root = "$home/.local/share/noe-agent"
+    let tools = "$root/data/tools"
+    make_folder("$home/tmp")?
+    let agent = here("out/journey/bin/noe-agent")?
+    let version = move_shell(w, home, "git -C '${here(".")?}' rev-parse HEAD")?
+    let target = move_shell(w, home, "sha256sum < '$agent' | cut -d' ' -f1")?
+    let _ = move_shell(w, home, """
+        HOME='$home' bash '${here("install/agent.sh")?}' --offline --brain '${w.origin}' --version '$version' --token-file '${w.folder}/workers/token' --binary '$agent'
+        mkdir -p '$tools/bin' '$tools/opencode/2.6.5'
+        cp '${w.folder}/workers/data/tools/opencode/2.6.5/opencode' '$tools/opencode/2.6.5/opencode'
+        ln -s '$tools/opencode/2.6.5/opencode' '$tools/bin/opencode'
+        cp '$agent' '$root/$target'
+        echo '$target' > '$root/$target.sum'
+        chmod 500 '$tools/bin'
+        """)?
+    defer { let _ = try move_shell(w, home, "chmod 700 '$tools/bin'") }
+    // Give the owner time to choose; never run automatic updates on another PATH.
+    w.brain_env = ["NOE_VERSION=$target"]
+    w.restart_brain()?
+    let env = bare_env(home)
+    env.retain({ e => !e.starts_with("PATH=") })
+    env.push("PATH=${w.folder}/plain-bin")
+    let supervisor = Program.start("Update service", "bash", ["$root/service", "--offline", "--run"], move env, home, "$home/service.log")?
+    defer Program.stop(move supervisor)
+    b.open("${w.origin}/settings/providers/updates")?
+    let row = "[...document.querySelectorAll('#updates .update-row')].find(r=>r.innerText.includes('OpenCode'))"
+    provider_wait(mut b, "managed OpenCode and release updates", "$row?.innerText.includes('2.6.5') && document.querySelector('#updates').innerText.includes('${version[0..7]}')", 180)?
+    b.pick("updates.one", "OpenCode", .Sends("/updates/one/ho_workers/opencode"))?
+    provider_wait(mut b, "the failed link has a retry button", "$row?.innerText.includes('Retry') && $row.querySelector('[role=status]')", 180)?
+    if !(std.sys.Fs.resolve("$tools/bin/opencode") ?? "").contains("/2.6.5/") { fail Fault.Wrong("A failed install replaced OpenCode") }
+    let _ = move_shell(w, home, "chmod 700 '$tools/bin'")?
+    b.click_and_answer("updates.all", false, .Any)?
+    if !b.asked.any({ text => text.contains("Work server · OpenCode") && text.contains("Work server · Noe") && text.contains("Bot server · Skipped: offline") && text.contains("nothing pauses") }) { fail Fault.Wrong("The batch did not preview the release, program and offline machine") }
+    for text in b.asked {
+        if !text.contains("Work server · Noe") { continue }
+        let actions = text.lines().filter { line => line.starts_with("Work server · ") && !line.contains(" · Skipped:") }
+        if actions.len() != 2 || !actions.any({ line => line.starts_with("Work server · Noe · ") }) || !actions.any({ line => line.starts_with("Work server · OpenCode · ") }) { fail Fault.Wrong("Unexpected programs on the isolated worker") }
+    }
+    b.click_and_answer("updates.all", true, .Text("Waiting for other work"))?
+    if b.read("fetch('/api/releases').then(r=>r.json()).then(r=>String(r.updating))")? != "true" { fail Fault.Wrong("The app did not defer reloading during the update") }
+    let by = ticks() + 180_000
+    while (std.sys.Fs.resolve("$tools/bin/opencode") ?? "").contains("/2.6.5/") {
+        if ticks() > by || (std.sys.Fs.exists("$root/update") ?? true) || (std.sys.Fs.read_text("$root/current") ?? "").trim() != version { fail Fault.Wrong("The server attempted to restart before OpenCode was updated") }
+        nap(100)
+    }
+    if !(std.sys.Fs.resolve("$tools/bin/opencode") ?? "").starts_with("$tools/opencode/") { fail Fault.Wrong("The managed executable is missing") }
+    while (std.sys.Fs.read_text("$root/current") ?? "").trim() != target {
+        if ticks() > by { fail Fault.Wrong("The approved release failed to activate") }
+        nap(200)
+    }
+    b.open("${w.origin}/settings/updates")?
+    b.see("$target · Up to date")?
+    if b.read("fetch('/api/releases').then(r=>r.json()).then(r=>String(r.updating))")? != "false" { fail Fault.Wrong("The app did not release the pending reload") }
+    b.open("${w.origin}/settings/providers/updates")?
+    b.see("Everything is up to date")?
+    b.proves("t3.update.everything")
+}

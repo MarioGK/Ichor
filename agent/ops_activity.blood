@@ -32,20 +32,43 @@ pub fn background_report(crew: Crew, plan: wire.ActivityPlan, active: bool, watc
     else if !repos.is_empty() && state.fetched + std.num.clamp(plan.git, 15, 3600) * 1000 <= at {
         let count: u64 = 0
         let failed: u64 = 0
-        for url in repos {
+        for i in 0..repos.len() {
+            let url = repos[i]
             let key = url_key(url)
-            let relative = clone_home(crew.setup, url) catch { _ => continue }
+            let relative = clone_home(crew.setup, url) catch { Refused { .. } => { failed += 1; continue } }
             let repo = "${crew.setup.data}/$relative/repo.git"
             if (std.sys.Fs.resolve(repo) ?? "") != repo || (try check_url(url)).is_err() { continue }
-            let held = open_lock(crew.setup, key, .ExclusiveNonBlocking, wire.AT_WORK) catch { _ => continue }
+            let held = open_lock(crew.setup, key, .ExclusiveNonBlocking, wire.AT_WORK) catch { Refused { .. } => continue }
             defer std.sys.Fs.close_quiet(move held)
             if (git(crew.setup, repo, ["remote", "get-url", "origin"]) ?? "").trim() != url { continue }
-            if (try fetch(crew.setup, repo)).is_ok() { count += 1 } else { failed += 1 }
+            if (try fetch(crew.setup, repo)).is_err() { failed += 1; continue }
+            count += 1
+            let base = plan.pull_bases.get_cloned(i) ?? ""
+            if !base.is_empty() && (try ops_pull(crew, relative, key, base)).is_err() { failed += 1 }
         }
         result = "Fetched $count · $failed failed"
         crew.programs.with { mut p => p.background.fetched = at; p.background.last_fetch = result.clone() }
     }
     "Active · Git ${plan.git} s · Providers ${plan.providers} min · $result. Keep awake: $sleep."
+}
+
+/// Only the shared local checkout may advance. Never update another thread's
+/// worktree, reset a branch, stash files or merge diverged history.
+priv fn ops_pull(crew: Crew, relative: str, key: str, base: str) needs { std.sys.Process, std.sys.Fs } fails { Refused } {
+    check_branch(base)?
+    let setup: view Setup = crew.setup
+    let home = "${setup.data}/$relative"
+    let path = "$home/trees/local"
+    if !has(path) || (std.sys.Fs.resolve(path) ?? "") != path || !crew.turns.names().is_empty() { return }
+    let f = Folder { path: path.clone(), lock: key.clone(), branch: base.clone() }
+    let alone = open_lock(setup, work_lock(f), .ExclusiveNonBlocking, wire.AT_WORK) catch { Refused { .. } => return }
+    defer std.sys.Fs.close_quiet(move alone)
+    if git(setup, path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim() != "$home/repo.git" { return }
+    if (git(setup, path, ["symbolic-ref", "HEAD"]) ?? "").trim() != "refs/heads/$base" { return }
+    let tip = "refs/remotes/origin/$base"
+    if !git_ok(setup, path, ["merge-base", "--is-ancestor", "HEAD", tip.clone()]) { return }
+    if !git(setup, path, ["--no-optional-locks", "status", "--porcelain", "--ignored", "--ignore-submodules=none"])?.is_empty() { return }
+    let _ = git(setup, path, ["-c", "core.hooksPath=/dev/null", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", tip])?
 }
 
 priv fn wants_awake(crew: Crew) -> bool needs { std.sys.Clock } {
@@ -54,7 +77,8 @@ priv fn wants_awake(crew: Crew) -> bool needs { std.sys.Clock } {
     !crew.is_stopping() && crew.programs.with({ mut p => p.background.plan.awake && (busy || p.background.watching_until > at) })
 }
 
-/// logind's sleep lock does not change the lid switch or the display. When
+/// logind's idle inhibitor prevents automatic suspend, keeping explicit sleep
+/// and lid-close actions available even for a headless user service. When
 /// the agent exits its pipe closes, so an orphan cannot hold the lock.
 pub fn hold_awake(crew: Crew) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
     let retry: u64 = 0
@@ -65,8 +89,8 @@ pub fn hold_awake(crew: Crew) needs { std.sys.Process, std.sys.Clock, std.sys.Fs
         // On a Mac `caffeinate` ends with the agent, because the pipe of `cat` closes.
         let mac = std.os.target() is .MacOs
         let cmd = std.sys.command(if mac { "caffeinate" } else { "systemd-inhibit" })
-        cmd.args = if mac { ["-i", "cat"] } else { ["--no-ask-password", "--what=sleep", "--mode=block", "--who=Noe $pid", "--why=Turn or pull request checks in progress", "cat"] }
-        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { _ => {
+        cmd.args = if mac { ["-i", "cat"] } else { ["--no-ask-password", "--what=idle", "--mode=block", "--who=Noe $pid", "--why=Turn or pull request checks in progress", "cat"] }
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => {
             crew.programs.with { mut p => p.background.sleep = "Unavailable" }
             retry = wall_ms() + 60_000
             continue
@@ -76,9 +100,11 @@ pub fn hold_awake(crew: Crew) needs { std.sys.Process, std.sys.Clock, std.sys.Fs
             if (child.wait_within(1_000_000_000) ?? .None).is_some() { failed = true; break }
             crew.programs.with { mut p => p.background.sleep = "Holding sleep lock" }
         }
+        let issue = std.bytes.Bytes.new()
+        if failed { let _ = child.read_stderr_within(mut issue, 100_000_000) ?? 0 }
         child.close_stdin()
         child.abort()
-        crew.programs.with { mut p => p.background.sleep = if failed { "Unavailable" } else { "Idle" } }
+        crew.programs.with { mut p => p.background.sleep = if failed { "Unavailable: ${clip(std.text.from_utf8_lossy(issue.view_of()).trim(), 180)}" } else { "Idle" } }
         if failed { retry = wall_ms() + 60_000 }
     }
 }

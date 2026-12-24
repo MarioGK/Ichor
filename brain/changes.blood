@@ -160,6 +160,7 @@ pub fn World.changes_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         "write" => return w.write_commit(t)
         "commit" | "push" if w.has_git(t) => return w.git_go(t, q)
+        "project-guide" => return w.ops_guide_start(t, q)
         "commit" => {
             if q.field("message").trim().is_empty() { return .Say("Enter a commit message.") }
             .Commit { message: q.field("message") }

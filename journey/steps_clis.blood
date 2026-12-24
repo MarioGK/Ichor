@@ -4,15 +4,16 @@ namespace journey
 
 pub fn clis_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.enter(w)?
-    if std.sys.Env.var_non_empty("NOE_SKIP_MODELS").is_some() {
+    if std.sys.Env.var_non_empty("NOE_SKIP_MODELS").is_some() || std.sys.Env.var_non_empty("NOE_JOURNEY_ONLY_AGY").is_some() {
         b.step("Install older official programs in the isolated agent homes without starting a model")?
         cli_ground(mut w)?
         b.open("${w.origin}/settings/providers")?
         cli_old(mut b)?
         cli_update(mut b, w)?
         cli_alone(mut b, mut w)?
+        ops_update_all(mut b, mut w)?
         b.step("Claude answers after installation")?
-        fail Fault.Missing("Live provider calls disabled by NOE_SKIP_MODELS")
+        fail Fault.Missing("Claude calls are disabled for this run")
     }
     b.step("Servers start with old programs, or without any")?
     cli_ground(mut w)?
@@ -21,6 +22,7 @@ pub fn clis_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     cli_install(mut b, w)?
     cli_update(mut b, w)?
     cli_alone(mut b, mut w)?
+    ops_update_all(mut b, mut w)?
 }
 
 /// The worker shows the old OpenCode that it has.
@@ -149,7 +151,7 @@ priv fn cli_update(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let failed = try cli_failed(mut b)
     cli_run("chmod 700 '$old_folder'", "the folder of OpenCode cannot be opened")?
     failed?
-    b.pick("updates.one", "Retry", .Text("At work"))?
+    b.pick("updates.one", "Retry", .Sends("/updates/one/ho_workers/opencode"))?
     provider_wait(mut b, "OpenCode to leave the list", "![...document.querySelectorAll('#updates .update-row')].some(r => r.innerText.includes('OpenCode'))", 90)?
     let real = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/opencode") ?? ""
     if !real.starts_with("${w.folder}/workers/data/tools/opencode/") || real.contains("/2.6.5/") { fail Fault.Wrong("The update did not switch the worker's executable") }
@@ -171,9 +173,12 @@ priv fn cli_failed(mut b: Browser) needs { Drive } fails { Fault } {
 /// A release that rested for long enough, while nothing runs.
 priv fn cli_alone(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A server updates its programs by itself after the release has rested")?
+    b.open("about:blank")?
     w.stop_agents()?
     // The link leads to the old OpenCode again.
-    cli_run("cd '${w.folder}/workers/data/tools'; ln -sfn \"$$PWD/opencode/2.6.5/opencode\" bin/opencode", "the old OpenCode cannot come back")?
+    let tools = "${w.folder}/workers/data/tools"
+    cli_run("cd '$tools'; ln -sfn \"$$PWD/opencode/2.6.5/opencode\" bin/opencode; chmod 500 bin", "the old OpenCode cannot come back")?
+    defer { let _ = try move_shell(w, tools, "chmod 700 bin") }
     w.brain_env = ["NOE_RELEASE_REST_SECONDS=5"]
     w.restart_brain()?
     w.start_agents_again()?
@@ -181,13 +186,18 @@ priv fn cli_alone(mut b: Browser, mut w: World) needs { Drive } fails { Fault } 
     provider_wait(mut b, "the old OpenCode", "${provider_row("Work server", "OpenCode")}?.querySelector('.provider-version')?.textContent === '2.6.5'", 60)?
     let off = b.read("document.querySelector('[data-c=\"providers.auto\"]').getAttribute('aria-checked')")?
     if off != "false" { fail Fault.Wrong("Updates by itself are on without a choice") }
-    // The switch of the worker is the second one, so its page is asked for by the name of the server.
-    let _ = b.read("(document.querySelector('[data-c=\"providers.auto\"][aria-label$=\"Bot server\"]').remove(), 'ok')")?
-    b.click_for("providers.auto", .Sends("/auto"))?
+    b.pick("providers.auto", "Work server", .Sends("/auto"))?
     b.wait_for("the switch of the worker is on", "document.querySelector('[data-c=\"providers.auto\"][aria-label$=\"Work server\"]')?.getAttribute('aria-checked') === 'true'")?
+    let began = ticks()
+    b.open("${w.origin}/settings/providers/updates")?
+    provider_wait(mut b, "the automatic installer could not replace a read-only link", "[...document.querySelectorAll('#updates .update-row')].some(e=>e.innerText.includes('OpenCode') && e.innerText.includes('Retry') && e.querySelector('[role=status]'))", 100)?
+    if ticks() < began + 5_000 || !(std.sys.Fs.resolve("$tools/bin/opencode") ?? "").contains("/2.6.5/") { fail Fault.Wrong("The release did not rest, or the failed update replaced the existing program") }
+    let retry = ticks()
+    let _ = move_shell(w, tools, "chmod 700 bin")?
+    b.open("${w.origin}/settings/providers")?
     provider_wait(mut b, "the new OpenCode without a click", "(v => v && v !== '2.6.5')(${provider_row("Work server", "OpenCode")}?.querySelector('.provider-version')?.textContent)", 150)?
     let path = std.sys.Fs.resolve("${w.folder}/workers/data/tools/bin/opencode") ?? ""
-    if !path.starts_with("${w.folder}/workers/data/tools/opencode/") || path.contains("/2.6.5/") { fail Fault.Wrong("The automatic update did not change the worker's executable") }
+    if ticks() < retry + 5_000 || !path.starts_with("$tools/opencode/") || path.contains("/2.6.5/") { fail Fault.Wrong("The delayed automatic retry did not change the worker's executable") }
     b.proves("t3.providers.auto-update")
     b.proves("t3.update.provider-auto")
 }

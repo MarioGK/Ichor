@@ -133,7 +133,7 @@ pub fn World.draw_providers(w: World) -> http.SafeHtml needs { std.sys.Clock } {
             let on = w.updates_itself(x.id)
             kit.div(mut h, "line")
             kit.div(mut h, "grow")
-            kit.say(mut h, "", "Update programs by itself")
+            kit.say(mut h, "", "Automatically update programs on ${x.name}")
             kit.say(mut h, "muted small", "A release is installed after it has been the newest for a day, while no agent works.")
             kit.end(mut h)
             model_switch(mut h, "providers.auto", "Update programs by itself on ${x.name}", on, "/settings/providers/${x.id}/auto")
@@ -249,7 +249,8 @@ priv fn World.provider_setup(w: World, mut h: http.HtmlBuf, x: Host, s: Provider
         if o.path.is_empty() {
             let need = if s.provider == .Antigravity { " Antigravity needs 1.25 GB of free space." } else { "" }
             if !need.is_empty() { kit.say(mut h, "muted small", need.trim()) }
-        } else if o.newest.is_empty() { kit.say(mut h, "muted small", "The newest version is not known yet.") }
+        } else if !known_version(o.version) { kit.say(mut h, "muted small", "The installed version could not be read. Check the program before updating.") }
+        else if o.newest.is_empty() { kit.say(mut h, "muted small", "The newest version is not known yet.") }
         else { kit.say(mut h, if old { "" } else { "muted small" }, if old { "Version ${plain_version(o.newest)} is out. This server has ${plain_version(o.version)}." } else { "This is the newest version." }) }
         if old && !o.updates {
             kit.say(mut h, "muted small", "Noe cannot run its updater here.")
@@ -269,8 +270,15 @@ priv fn World.provider_setup(w: World, mut h: http.HtmlBuf, x: Host, s: Provider
 
 pub fn setup_part(host: str, p: wire.Provider) -> str { "setup-provider:$host/${p.name()}" }
 
-/// Whether `newest` is a later version than `version`.
-pub fn is_newer(newest: str, version: str) -> bool { version_number(plain_version(newest)) > version_number(plain_version(version)) }
+/// A missing version or a shim's error message is not an old release.
+priv fn known_version(version: str) -> bool {
+    let installed = plain_version(version).split("-")[0].split(".")
+    installed.len() >= 2 && (std.num.parse_u64(installed[0]) ?? std.u64.MAX) != std.u64.MAX && (std.num.parse_u64(installed[1]) ?? std.u64.MAX) != std.u64.MAX
+}
+
+pub fn is_newer(newest: str, version: str) -> bool {
+    known_version(version) && known_version(newest) && version_number(plain_version(newest)) > version_number(plain_version(version))
+}
 
 priv fn version_number(text: str) -> u64 {
     let rank: u64 = 0

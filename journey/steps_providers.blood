@@ -36,6 +36,7 @@ fn provider_open(mut b: Browser, w: World, server: str, name: str) needs { Drive
 fn provider_health(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Every server shows the state of each provider with its reason")?
     open_settings(mut b, "providers", "/settings/providers")?
+    let _ = w.model(.Claude)?
     provider_shows(mut b, "Work server", "Claude", "Ready", 60)?
     b.wait_for("the programs that are not there", "document.querySelector('.provider-missing summary').innerText.startsWith('Not installed')")?
     b.click("providers.missing")?

@@ -5,7 +5,10 @@ pub struct ActivityPlan {
     pub profile: str = "balanced", pub git: u64 = 30, pub providers: u64 = 5,
     pub locked: bool = true, pub low: bool = true, pub battery: bool = false,
     pub awake: bool = true, pub checks: bool = true,
+    pub metered: bool = false,
     pub folder: str = "", pub ghq: bool = false,
+    /// Only present on a background order. Matches the order of repos.
+    pub pull_bases: Vec<str> = [],
 }
 
 pub fn clone_folder_ok(folder: str) -> bool {

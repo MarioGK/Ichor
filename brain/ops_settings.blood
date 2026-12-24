@@ -27,7 +27,7 @@ pub fn World.ops_settings_found(w: World, mut found: Vec<PaletteRow>, q: Req) {
         ("Terminal", "Ask before closing a terminal", "/terminal", "terminal-look.confirm", "confirmation fechar terminal"),
         ("Terminal", "Terminal font", "/terminal", "terminal-look.font", "monospace fonte"),
         ("Terminal", "Terminal font size", "/terminal", "terminal-look.size", "pixels tamanho"),
-        ("Usage", "Show used or remaining", "/usage", "usage.direction", "quota limits consumed consumo limites"),
+        ("Usage", "Show used or remaining", "/usage", "limits.shows", "quota limits consumed consumo limites"),
         ("About", "Open source licenses", "/about", "about.licenses", "legal notices licenças"),
         ("About", "Privacy", "/about", "about.privacy", "legal privacidade"),
         ("About", "Terms of use", "/about", "about.terms", "legal termos de uso"),
@@ -41,7 +41,8 @@ pub fn World.ops_settings_found(w: World, mut found: Vec<PaletteRow>, q: Req) {
         let url = "/settings${item.2}"
         let path = url[1..].clone().split("/")
         if !q.can(w.rule_at(false, path).right) { continue }
-        found.push(PaletteRow { control: "palette.setting", name: item.1.clone(), sign: "gear/slate", note: item.0.clone(), keywords: "${item.0} ${item.4}", url: "$url?setting=${item.3}", under: "In Settings" })
+        let view = if item.3 == "limits.shows" { "view=limits&" } else { "" }
+        found.push(PaletteRow { control: "palette.setting", name: item.1.clone(), sign: "gear/slate", note: item.0.clone(), keywords: "${item.0} ${item.4}", url: "$url?${view}setting=${item.3}", under: "In Settings" })
     }
     // Every choice of the look and of Labs finds itself, see `look.blood`.
     for c in look_choices() {

@@ -23,7 +23,7 @@ priv fn World.ops_apply_json(mut w: World, q: Req) -> Reply needs { Change } {
     let bad = Reply.Say("Cannot read settings.json. Use a JSON object with unique keys. Nothing changed.")
     if text.len() > 65_536 { return .Say("settings.json exceeds 64 KiB. Nothing changed.") }
     if q.field("revision") != sha256(w.ops_preferences_json(q.workspace)) { return .Say("These settings changed elsewhere. Reload before applying your changes.") }
-    let v = std.json.Value.parse(text) catch { _ => return bad.clone() }
+    let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return bad.clone() }
     let .Object { keys, values } = v else { return bad.clone() }
     let known: Set<str> = Set.new()
     let extra: Vec<str> = []
@@ -157,8 +157,9 @@ pub fn World.ops_preferences_act(mut w: World, q: Req) -> Reply needs { Change }
     if !host.is_empty() && !w.hosts.has(host) { return .Missing }
     if action != "show" {
         if action != "on" && action != "off" && action != "inherit" { return .Missing }
+        let value = if action == "inherit" { "" } else { action.clone() }
         for id in w.hosts.rows.keys() {
-            if (host.is_empty() || id == host) && w.online(id) { w.set_pref(.Host(id.clone()), "go-on", if action == "inherit" { "" } else { action.clone() }) }
+            if (host.is_empty() || id == host) && w.online(id) { w.set_pref(.Host(id.clone()), "go-on", value) }
         }
         w.touch("fleet")
     }

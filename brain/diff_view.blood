@@ -166,6 +166,9 @@ pub fn World.diff_panel(w: World, mut h: http.HtmlBuf, t: Thread, q: Req) needs 
     kit.end(mut h)
     kit.open(mut h, "div", [("id", "diff-options"), ("popover", "auto"), ("class", "menu diff-options"), ("role", "dialog"), ("aria-label", "How changes look")])
     w.diff_choices(mut h, q.user, false)
+    if !t.project.is_empty() && q.can("git.write") && q.can("threads.write") && q.can("files.read") && view == "working" {
+        kit.button(mut h, "changes.project-guide", "Guide to working changes", "", .Item, .Sure { url: "/changes/${t.id}/project-guide", question: "Send the current uncommitted changes (up to 16 KiB) to the review model selected in Settings, Texts?" })
+    }
     kit.button(mut h, "changes.plain", if q.asked("plain") == "1" { "Show the files" } else { "Show the patch as text" }, "code", .Item, .Go("${diff_page(t.id, view, q.asked("repo"), q.asked("base"), "")}${if q.asked("plain") == "1" { "" } else { "&plain=1" }}"))
     kit.button(mut h, "changes.settings", "More in Settings", "gear", .Item, .Go("/settings/diffs"))
     kit.end(mut h)

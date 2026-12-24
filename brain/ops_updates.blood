@@ -7,12 +7,20 @@ pub fn ops_commit(version: str) -> bool {
 }
 
 @derive(std.Json)
-priv struct ReleaseCheck { current: str, available: str = "", notes: str = "", seconds: u64 = 0 }
+priv struct ReleaseCheck { current: str, available: str = "", notes: str = "", seconds: u64 = 0, updating: bool = false }
+
+pub fn World.ops_updating(w: World) -> bool needs { std.sys.Clock } {
+    let at = now()
+    let busy = !w.release_queue.is_empty()
+    w.asked_update.for_each({ id, sent => if sent + 600_000 > at && w.hosts.has(id) { busy = true } })
+    w.looks.for_each({ _, x => if x.part.starts_with("setup-provider:") { busy = true } })
+    busy
+}
 
 /// The builder publishes a pointer only after both binaries and the web bundle
 /// are ready. Checking it needs no network request or repository on the brain.
-pub fn ops_release(config: Config) -> http.Response needs { std.sys.Fs } {
-    let info = ReleaseCheck { current: config.version.clone() }
+pub fn ops_release(config: Config, updating: bool) -> http.Response needs { std.sys.Fs } {
+    let info = ReleaseCheck { current: config.version.clone(), updating }
     let pointer = if ops_track(config).name == "nightly" { "nightly" } else { "current" }
     let version = (std.sys.Fs.read_text("${config.releases}/$pointer") ?? "").trim()
     if ops_commit(version) {
@@ -62,6 +70,7 @@ pub fn World.ops_updates(w: World) -> Page needs { std.sys.Clock } {
         kit.elem(mut h, "b", [], server.name)
         kit.say(mut h, "hint", "${server.version} · ${w.ops_version_state(server)}")
         if w.policy.updates && w.prepares.contains(server.id) && w.online(server.id) && ops_commit(w.version) && w.version != server.version {
+            if w.activity_plan(server.id).metered { kit.say(mut h, "hint", "Metered connection · automatic downloads paused.") }
             let part = "prepare:${server.id}"
             let waiting = false
             w.looks.for_each({ _, x => if x.part == part { waiting = true } })
@@ -97,6 +106,7 @@ pub fn World.ops_updates(w: World) -> Page needs { std.sys.Clock } {
 
 pub fn World.prepare_release(mut w: World, id: str, auto: bool) needs { Change } {
     if !w.policy.updates || !w.prepares.contains(id) || !w.online(id) || !ops_commit(w.version) { return }
+    if auto && w.activity_plan(id).metered { return }
     let part = "prepare:$id"
     let busy = false
     w.looks.for_each({ _, x => if x.part == part { busy = true } })

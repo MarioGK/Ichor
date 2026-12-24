@@ -83,6 +83,7 @@
     }
   }
   function size(t) {
+    if (t.closing) return
     if (shown(t) && !t.looked) return begin(t)
     if (!shown(t) || !mine(t) || consoleOf(t).classList.contains('ended')) return
     const m = measure(t), key = `${m.cols}x${m.rows}`
@@ -655,9 +656,16 @@
   }
   function closeTab(tab) {
     const list = inTab(tab.closest('.terms-box'), tab.dataset.tab).filter(t => mine(t) || consoleOf(t).dataset.action)
-    if (list.length && mayClose(list)) for (const t of list) ask(t.url + '/close', {}).catch(x => toast(x.message))
+    if (list.length && mayClose(list)) for (const t of list) closeOne(t)
   }
-  function close(t) { if (mayClose([t])) ask(t.url + '/close', {}).catch(e => toast(e.message)) }
+  function close(t) { if (mayClose([t])) closeOne(t) }
+  function closeOne(t) {
+    // Removing one split resizes the rest while their close requests are in flight.
+    if (t.closing) return
+    t.closing = true
+    clearTimeout(t.later)
+    ask(t.url + '/close', {}).catch(e => { t.closing = false; size(t); toast(e.message) })
+  }
 
   document.addEventListener('click', e => {
     const at = e.target.closest?.('[data-c^="terminal."], [data-c="code.run"], [data-run^="/"]')

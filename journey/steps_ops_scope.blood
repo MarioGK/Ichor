@@ -7,7 +7,7 @@ pub fn ops_scope_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     let coast = b.where()?
     b.click_for("project.edit", .Text("Edit project"))?
     b.click_for("project.overrides", .Text("Default merge method"))?
-    let choices = [("pulls.settle", "off"), ("pulls.keep", "on"), ("pulls.no-credits", "on"), ("fetch", "off"), ("stream", "off"), ("merge", "squash"), ("origin", "off"), ("submodules", "on")]
+    let choices = [("pulls.settle", "off"), ("pulls.keep", "on"), ("pulls.no-credits", "on"), ("fetch", "off"), ("stream", "off"), ("merge", "squash"), ("origin", "off"), ("submodules", "on"), ("auto-pull", "on"), ("devices.agent", "off")]
     for (name, value) in choices { b.choose("project.$name", value)? }
     b.fill("project.quiet", "3651")?
     b.fill("project.keep", "0")?
@@ -17,6 +17,7 @@ pub fn ops_scope_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.click_for("project.save", .Gone("Edit project"))?
     b.open(coast)?
     b.wait_for("the project dictionary reached the composer", "document.querySelector('#composer')?.dataset.dictionary.includes('HarborView')")?
+    b.wait_for("Coast defaults to the local branch", "document.querySelector('[data-c=\"composer.from-origin\"]')?.checked===false")?
     b.click_for("project.edit", .Text("Edit project"))?
     b.click_for("project.overrides", .Text("Default merge method"))?
     for (name, value) in choices { if b.value("project.$name")? != value { fail Fault.Wrong("The override for $name did not persist") } }
@@ -24,9 +25,10 @@ pub fn ops_scope_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.click_for("project.text-defaults", .Page("/settings/texts?project=pr_"))?
     b.fill("texts.prefix", "coast")?
     b.fill("texts.rules.title", "Use a short harbor name.")?
+    b.fill("texts.rules.review", "Begin with the word Seawall, then name the changed file.")?
     b.click_for("texts.save", .Sends("/settings/texts/save"))?
     b.open("${w.origin}/settings/texts")?
-    if !b.value("texts.prefix")?.is_empty() || !b.value("texts.rules.title")?.is_empty() { fail Fault.Wrong("A project changed the workspace writing rules") }
+    if !b.value("texts.prefix")?.is_empty() || !b.value("texts.rules.title")?.is_empty() || !b.value("texts.rules.review")?.is_empty() { fail Fault.Wrong("A project changed the workspace writing rules") }
     b.choose("texts.place", "Only Coast")?
     b.wait_for("the saved project rules", "document.querySelector('[data-c=\"texts.prefix\"]').value==='coast' && document.querySelector('[data-c=\"texts.rules.title\"]').value.includes('harbor')")?
     b.open("${w.origin}/p")?
@@ -35,4 +37,33 @@ pub fn ops_scope_steps(mut b: Browser, w: World) needs { Drive } fails { Fault }
     b.click_for("project.overrides", .Text("Default merge method"))?
     for (name, _) in choices { if !b.value("project.$name")?.is_empty() { fail Fault.Wrong("$name affected an unrelated project") } }
     if !b.value("project.keep")?.is_empty() || !b.value("project.quiet")?.is_empty() { fail Fault.Wrong("Retention reached an unrelated project") }
+    b.open("${w.origin}/settings/simulators")?
+    b.wait_for("only Coast denies device access in Simulators", "document.querySelector('[aria-label=\"Agent device access for Coast\"]')?.value==='off' && document.querySelector('[aria-label=\"Agent device access for Inland\"]')?.value===''")?
+    b.open("${w.origin}/settings/threads")?
+    b.wait_for("Threads sees the same merge choices", "document.querySelector('[aria-label=\"Way to merge in Coast\"]')?.value==='squash' && document.querySelector('[aria-label=\"Way to merge in Inland\"]')?.value===''")?
+}
+
+pub fn ops_guide_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A working changes guide uses only the chosen project's model and instructions")?
+    let page = "${w.origin}/t/th_ops_base?panel=changes"
+    b.open(page)?
+    b.click_for("changes.options", .Text("Guide to working changes"))?
+    b.click_and_answer("changes.project-guide", true, .Text("No working changes to review."))?
+    let model = if std.sys.Env.var_non_empty("NOE_JOURNEY_ONLY_AGY").is_some() { "antigravity/${w.model(.Antigravity)?}" } else { "claude/${w.model(.Claude)?}" }
+    b.open("${w.origin}/settings/texts")?
+    b.choose("texts.place", "Only Coast")?
+    b.wait_for("Coast instructions", "document.querySelector('[data-c=\"texts.rules.review\"]')?.value.includes('Seawall')")?
+    ops_choose_approved(mut b, "texts.model-review", model)?
+    b.click_for("texts.save", .Sends("/settings/texts/save"))?
+    b.open("${w.origin}/settings/texts")?
+    if !b.value("texts.model-review")?.is_empty() { fail Fault.Wrong("Review guide model escaped the project") }
+    b.choose("texts.place", "Only Coast")?
+    b.wait_for("the approved model", "document.querySelector('[data-c=\"texts.model-review\"]')?.value===${quoted(model)}")?
+    let home = "${w.folder}/workers/data/projects/${brain.sha256("${w.folder}/Coast")[0..20]}/trees/th_ops_base"
+    let _ = move_shell(w, home, "echo shore >> tide")?
+    b.open(page)?
+    b.click_for("changes.options", .Text("Guide to working changes"))?
+    b.click_and_answer("changes.project-guide", true, .Sends("/project-guide"))?
+    provider_wait(mut b, "the project-specific guide names the changed file", "(s=>s.includes('Review guide:') && s.includes('Seawall') && s.includes('tide'))(document.querySelector('#action').innerText)", 90)?
+    b.proves("t3.settings.scope-project")
 }

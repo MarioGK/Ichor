@@ -1113,6 +1113,15 @@ pub fn Browser.take_ledger(mut b: Browser) -> (Vec<(str, str)>, Vec<str>, Vec<st
     (seen, used, unsent)
 }
 
+/// A second device in the same journey can see and use different controls.
+pub fn Browser.include_device(mut b: Browser, mut other: Browser) needs { Drive } fails { Fault } {
+    let (seen, used, _) = other.take_ledger()?
+    other.check()?
+    for (control, address) in seen { if !b.seen.contains(control) { b.seen.insert(control.clone(), address.clone()) } }
+    for control in used { let _ = b.used.insert(control.clone()) }
+    b.typed.append_cloned(other.typed)
+}
+
 /// Drags a control to the side by so many pixels.
 pub fn Browser.drag_by(mut b: Browser, control: str, x: i64) needs { Drive } fails { Fault } {
     let from = b.reach(control, "")?

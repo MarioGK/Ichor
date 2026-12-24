@@ -406,9 +406,10 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         if first == "api" && second == "diagnostics" { return .Reply(ops_api(world, q)) }
         if first == "api" && second == "releases" {
             let enabled = false
-            world.with_mutex { mut w => enabled = w.policy.updates }
+            let updating = false
+            world.with_mutex { mut w => enabled = w.policy.updates; updating = w.ops_updating() }
             if !enabled { return .Reply(http.Response.text(403, "Updates disabled by organization policy.")) }
-            return .Reply(ops_release(config))
+            return .Reply(ops_release(config, updating))
         }
         if first == "settings" && second == "updates" {
             let track = ops_track(config)

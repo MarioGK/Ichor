@@ -13,7 +13,10 @@ unit="$HOME/.config/systemd/user/noe-agent.service"
 envfile="$HOME/.config/noe/service.env"
 offline=false
 # On NixOS the programs of the system come first: `claude` there knows how this machine signs in.
-export PATH="$HOME/.local/bin:/run/current-system/sw/bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"
+# An offline image supplies its own PATH. Host shims can select unrelated programs.
+if [[ ${1:-} != --offline ]]; then
+    export PATH="$HOME/.local/bin:/run/current-system/sw/bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"
+fi
 # A mirror has the same files at the same places.
 releases=${NOE_RELEASES:-https://github.com/MarioGK/Noe/releases}
 case "$(uname -sm)" in
@@ -32,7 +35,7 @@ fi
 plist="$HOME/Library/LaunchAgents/$label.plist"
 
 say() { echo "$*" >&2; }
-sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 fetch() {
     # Only a mirror on this machine may do without encryption.
     local proto='=https'

@@ -5,7 +5,7 @@ pub fn archive_recipient(key: str) -> str needs { std.sys.Process } {
     let cmd = std.sys.command("age-keygen")
     cmd.args = ["-y", key.clone()]
     cmd.timeout_ns = 5_000_000_000
-    let result = std.sys.Process.run_status(cmd) catch { _ => return "" }
+    let result = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return "" }
     let public = result.stdout.trim()
     if result.status is .Code(0) && wire.archive_recipient_valid(public) { public.clone() } else { "" }
 }

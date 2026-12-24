@@ -5,9 +5,10 @@ namespace brain
 priv const TEXT_RULES: u64 = 8000
 
 /// What the menus for models name first, for each kind.
-priv const TEXT_USES: [(str, str, str); 3] = [
+priv const TEXT_USES: [(str, str, str); 4] = [
     ("small", "Titles and small texts", "Used for everything below that has no model of its own.")
     ("git", "Commits, pull requests and branches", "")
+    ("review", "Uncommitted changes", "Used when you request a guide in Changes. Pull request guides have their own settings under Source control.")
     ("voice", "Cleaning up dictation", "Type /clean-dictation at the end of a draft to add punctuation and remove filler words.")
 ]
 
@@ -66,6 +67,9 @@ pub fn World.texts_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
         text_choice_field(mut h, "next", "Suggest it", [("on", "Yes"), ("off", "No")], w.pref(at, "texts.next"), false)
         kit.end(mut h)
     }
+    kit.card(mut h, "Review uncommitted changes", "")
+    kit.input(mut h, "texts", kit.Field { name: "rules.review", label: "Review instructions", value: w.pref(at, "texts.rules.review"), kind: "area", hint: "For example: focus on data loss and changes to public APIs." })
+    kit.end(mut h)
 
     kit.card(mut h, "Commits and pull requests", "")
     text_choice_field(mut h, "style", "Style", [("repository", "Like the latest commits of the repository"), ("conventional", "Conventional Commits"), ("own", "By the rules below")], w.pref(at, "texts.style"), inherit)
@@ -320,7 +324,7 @@ priv fn World.save_texts(mut w: World, q: Req) -> Reply needs { Change } {
         if !value.is_empty() && !all.split("|").contains(value) { return .Wrong { form: "texts", message: "Choose one of the options." } }
         w.set_pref(of, "texts.$name", value)
     }
-    for name in ["title", "git", "branch"] { w.set_pref(of, "texts.rules.$name", short(q.field("rules.$name").trim(), TEXT_RULES)) }
+    for name in ["title", "git", "branch", "review"] { w.set_pref(of, "texts.rules.$name", short(q.field("rules.$name").trim(), TEXT_RULES)) }
     w.set_pref(of, "texts.prefix", short(q.field("prefix").trim(), 60))
     .Go("/settings/texts${if project.is_empty() { "" } else { "?project=$project" }}")
 }

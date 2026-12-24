@@ -172,8 +172,19 @@ That takes `unzip`, `bsdtar` or `python3`, and the libraries of Chromium on the 
 is the easy way. `NOE_BROWSER_PROGRAM` names another program. Chromium needs user namespaces for its sandbox. Where the
 machine itself is the border, such as a sandbox or container, `NOE_BROWSER_SANDBOX=optional` lets it run without.
 
-When nothing runs on a server that has an older version than the brain, the
-brain asks it to update. The agent writes the wanted commit to
+Under **Settings → Updates**, the owner can check release notes, review offline machines and copy the install command. Managed Linux services can prepare a verified release in advance. Automatic downloads skip metered or unknown networks. Choose **Update now** to install it. Other release agents follow the brain when idle. An agent waits for provider installations and service operations before restarting.
+
+The agent writes the wanted commit to
 `NOE_UPDATE_FILE` and ends. The service then checks the checksum of the release,
 tries the program and keeps it when it is alive after 10 seconds. Otherwise the
 old version starts again, and the brain asks again after ten minutes.
+
+The stable feed is `releases/current`. Installations with a separately published `releases/nightly` can also switch tracks from Updates. Both pointers name complete read-only release directories. Switching requires `noe-brain`, `noe-agent`, `web/` and a matching `data-format` marker (`noe-docs-v1`). Only publish that marker for builds that can read the same stored documents. The switch waits for the journal and any backup. Noe adds defaults for new fields and does not run an in-place database migration.
+
+## Recovery and diagnostics
+
+1. In **Settings → Backups**, create a snapshot, download it and verify it. Keep the vault identity separately. Database pages and the manifest are encrypted with age. Repository and attachment archives are separate: the worker encrypts them using only the public recipient.
+2. Choose **Rehearse** to restore and read back every page in a fresh database, then delete that database. **Restore** keeps the new database in quarantine. Neither operation replaces the running database or dispatches work from a restored queue.
+3. **Settings → Storage** shows the JSON size at the last snapshot, current brain memory and the space used by older encrypted backups. Removal verifies the newest copy and preserves the latest two. TerraScale manages physical compaction.
+
+Usage counts and scrubbed client errors stay inside Noe. OpenTelemetry export starts only after the owner enters and saves a destination for that agent and signal, then restarts the exporter. Testing sends an empty request. Clearing the field and saving stops export. A configured environment endpoint restricts the address; headers stay with the agent. Use HTTPS outside a trusted private network.

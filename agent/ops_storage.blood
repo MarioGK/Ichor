@@ -11,7 +11,7 @@ priv fn storage_files(mut report: wire.StorageReport, base: str, relative: str, 
     let dir = "$base/$relative"
     if !(std.sys.Fs.exists(dir) ?? false) { return }
     if !storage_directory(base, relative) { report.record(wire.StorageEntry { path: relative.clone(), thread: thread.clone(), outcome: "Kept", reason: "Not a local directory" }); return }
-    let files = std.sys.Fs.list(dir) catch { _ => { report.record(wire.StorageEntry { path: relative.clone(), thread: thread.clone(), outcome: "Failed", reason: "Cannot list directory" }); return } }
+    let files = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => { report.record(wire.StorageEntry { path: relative.clone(), thread: thread.clone(), outcome: "Failed", reason: "Cannot list directory" }); return } }
     for f in files {
         if f.kind != .File || !f.name.starts_with(prefix) || !f.name.ends_with(suffix) || f.name.len() <= prefix.len() + suffix.len() { continue }
         let stem = f.name[prefix.len()..f.name.len() - suffix.len()].clone()
@@ -19,7 +19,7 @@ priv fn storage_files(mut report: wire.StorageReport, base: str, relative: str, 
         if (std.num.parse_u64(number) ?? 0) == 0 { continue }
         let path = "$dir/${f.name}"
         let entry = wire.StorageEntry { thread: thread.clone(), path: "$relative/${f.name}", outcome: "Kept", reason: "Retention off" }
-        let st = std.sys.Fs.lstat(path) catch { _ => { entry.outcome = "Failed"; entry.reason = "Cannot inspect file"; report.record(move entry); continue } }
+        let st = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => { entry.outcome = "Failed"; entry.reason = "Cannot inspect file"; report.record(move entry); continue } }
         if st.kind != .File { continue }
         entry.bytes = st.len
         if days > 0 && days <= 3650 {
@@ -52,7 +52,7 @@ pub fn clean_storage(setup: Setup, captures: u64, logs: u64, manual: bool, trees
     storage_files(mut report, base, "tmp", "", logs, "server-", ".log")
     for tree in trees {
         let row = wire.StorageEntry { path: "trees/${tree.thread}", thread: tree.thread.clone(), outcome: "Kept", reason: tree.reason.clone() }
-        let present = storage_tree(setup, base, tree, mut row) catch { _ => { row.outcome = "Failed"; row.reason = "Check repository and worktree permissions"; true } }
+        let present = storage_tree(setup, base, tree, mut row) catch { Refused { .. } => { row.outcome = "Failed"; row.reason = "Check repository and worktree permissions"; true } }
         if present { report.record(move row) }
     }
     std.json.encode(report)
@@ -77,9 +77,9 @@ priv fn storage_tree(setup: Setup, base: str, tree: wire.StorageTree, mut row: w
     row.bytes = std.num.parse_u64(out.stdout.split("\t")[0]) ?? 0
     if !row.reason.is_empty() { return true }
     let f = Folder { path: path.clone(), lock: key.clone(), branch: tree.branch.clone() }
-    let alone = open_lock(setup, work_lock(f), .ExclusiveNonBlocking, wire.AT_WORK) catch { _ => { row.reason = "In use"; return true } }
+    let alone = open_lock(setup, work_lock(f), .ExclusiveNonBlocking, wire.AT_WORK) catch { Refused { .. } => { row.reason = "In use"; return true } }
     defer std.sys.Fs.close_quiet(move alone)
-    let held = open_lock(setup, key, .ExclusiveNonBlocking, wire.AT_WORK) catch { _ => { row.reason = "Repository busy"; return true } }
+    let held = open_lock(setup, key, .ExclusiveNonBlocking, wire.AT_WORK) catch { Refused { .. } => { row.reason = "Repository busy"; return true } }
     defer std.sys.Fs.close_quiet(move held)
     if git(setup, path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim() != repo || git(setup, path, ["symbolic-ref", "--short", "HEAD"])?.trim() != tree.branch { row.reason = "Checkout changed"; return true }
     if !git(setup, path, ["status", "--porcelain", "--ignored", "--untracked-files=normal", "--ignore-submodules=none"])?.is_empty() { row.reason = "Local files or edits"; return true }

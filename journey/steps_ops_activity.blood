@@ -53,4 +53,25 @@ pub fn ops_activity_steps(mut b: Browser, w: World) needs { Drive } fails { Faul
     shell_run(mut b, "cat tide")?
     shell_says(mut b, "water")?
     if move_shell(w, home, "git -C trees/th_ops_base rev-parse HEAD")? != before || move_shell(w, home, "git --git-dir=repo.git rev-parse refs/remotes/origin/main")? != tip { fail Fault.Wrong("The project did not start from the local base branch") }
+    b.step("Fast-forward the shared local checkout only after its edits are gone and leave the task worktree alone")?
+    b.open("${w.origin}/settings/background/ho_workers")?
+    b.pick("background.preset", "Performance", .Sends("/performance"))?
+    let _ = move_shell(w, home, "git --git-dir=repo.git worktree add trees/local main; echo local >> trees/local/tide")?
+    let newer = move_shell(w, source, "echo wave >> tide; git commit -qam wave; git rev-parse HEAD")?
+    b.open("${w.origin}/t/th_ops_beside")?
+    let fetched = ticks() + 42_000
+    while move_shell(w, home, "git --git-dir=repo.git rev-parse refs/remotes/origin/main")? != newer {
+        if ticks() > fetched { fail Fault.Wrong("The remote change was not fetched") }
+        nap(250)
+    }
+    if move_shell(w, home, "git -C trees/local rev-parse HEAD")? != before || move_shell(w, home, "tail -1 trees/local/tide")? != "local" { fail Fault.Wrong("Auto-pull changed a dirty checkout") }
+    let _ = move_shell(w, home, "git -C trees/local restore tide")?
+    let pulled = ticks() + 42_000
+    while move_shell(w, home, "git -C trees/local rev-parse HEAD")? != newer {
+        if ticks() > pulled { fail Fault.Wrong("The clean checkout did not fast-forward") }
+        nap(250)
+    }
+    if move_shell(w, home, "git -C trees/th_ops_base rev-parse HEAD")? != before || move_shell(w, home, "tail -1 trees/local/tide")? != "wave" { fail Fault.Wrong("Auto-pull changed the wrong checkout") }
+    b.open("${w.origin}/settings/background/ho_workers")?
+    b.pick("background.preset", "Balanced", .Sends("/balanced"))?
 }

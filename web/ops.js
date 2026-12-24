@@ -134,10 +134,16 @@ noe.checkRelease = async () => {
 // The composer persists drafts on input. Keep an unsaved settings form intact.
 if (document.body.dataset.noeVersion) {
   const current = document.body.dataset.noeVersion
+  if (sessionStorage.getItem('noe.reload') === current) sessionStorage.removeItem('noe.reload')
   let checking = false
   let later = 0
   let pending = null
-  const editing = () => document.querySelector('form:not(#composer) :is(input,textarea,select):focus') || document.querySelector('#updates .update-row .badge')
+  const editing = () => document.querySelector('form:not(#composer) :is(input,textarea,select):focus') || document.querySelector('#updates .update-row .badge, dialog[open]')
+  const updating = async () => {
+    if (document.body.hasAttribute('data-rights')) return false
+    const release = await fetch('/api/releases', {cache: 'no-store'})
+    return release.ok && (await release.json()).updating
+  }
   const offerReload = version => {
     const box = document.createElement('aside')
     box.id = 'release-countdown'
@@ -171,7 +177,7 @@ if (document.body.dataset.noeVersion) {
       if (!response.ok) return
       const {version} = await response.json()
       if (!version || version === current || sessionStorage.getItem('noe.reload') === version) return
-      if (!editing()) offerReload(version)
+      if (!editing() && !await updating()) offerReload(version)
     } catch { /* A restarting brain can be offline briefly. */ }
     finally { checking = false }
   }
@@ -192,7 +198,8 @@ noe.onMain((root, ending) => {
   }
   const target = new URLSearchParams(location.search).get('setting')
   if (target) requestAnimationFrame(() => {
-    const field = root.querySelector(`[data-c="${CSS.escape(target)}"]`)
+    let field = root.querySelector(`[data-c="${CSS.escape(target)}"]`)
+    if (field && !field.getClientRects().length && ['look.font.prompt', 'look.size.prompt'].includes(target)) field = root.querySelector('[data-c="look.fonts"]')
     if (!field?.isConnected) return
     const row = field.closest('label, .look-row') || field
     row.classList.add('ops-mark')
@@ -202,7 +209,7 @@ noe.onMain((root, ending) => {
   // Use each form's normal saving path, including the local-only Reading page.
   const defaults = new Map([
     ['settings.hour', '3'], ['settings.zone', 'UTC'], ['settings.model', ''],
-    ['reading.announce', ''], ['reading.title', false], ['reading.modifier', false], ['reading.quietTab', false],
+    ['reading.announce', ''], ['reading.title', false], ['reading.modifier', false], ['reading.quietTab', false], ['reading.nonotes', false],
     ['list-ask.delete', true], ['list-ask.unpin', false], ['list-ask.archive', false],
     ['list-groups.tint', false], ['list-tags.on', false], ['list-tags.tags', ''],
     ['thread-settings.enter', 'wait'], ['thread-settings.days', '7'], ['thread-settings.mode', ''],

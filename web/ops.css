@@ -10,6 +10,7 @@
 .ops-license { margin-top: 10px; border-top: 1px solid var(--line); }
 .ops-license summary { cursor: pointer; padding: 12px 0; line-height: 1.5; }
 .ops-license p { white-space: pre-wrap; }
+.ops-license a { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
 #ops-monitor { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 #ops-monitor h3 { margin-top: 22px; }
 #ops-monitor select { max-width: min(230px, 58vw); }

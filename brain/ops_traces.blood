@@ -62,10 +62,10 @@ pub fn ops_folder(data: str, name: str) -> http.Response needs { std.sys.Fs, std
     for file in ops_segments(dir) {
         let stamp = std.num.parse_u64(file[0..file.len() - 6]) ?? 0
         if stamp > at || at - stamp >= OPS_KEEP { continue }
-        let size = (std.sys.Fs.stat("$dir/$file") catch { _ => continue }).len
+        let size = (std.sys.Fs.stat("$dir/$file") catch { std.sys.IoError { .. } => continue }).len
         if size > OPS_BLOCK { continue }
         if file == name {
-            let text = std.sys.Fs.read_text("$dir/$file") catch { _ => return http.Response.status(404) }
+            let text = std.sys.Fs.read_text("$dir/$file") catch { std.sys.IoError { .. } => return http.Response.status(404), std.Malformed { .. } => return http.Response.status(422) }
             return http.Response.text(200, text).with_header("Cache-Control", "no-store").with_header("Content-Disposition", "attachment; filename=$file")
         }
         out.push(OpsFile { name: file.clone(), bytes: size })
@@ -83,7 +83,7 @@ pub fn ops_read_traces(folder: str) -> OpsTraces needs { std.sys.Fs, std.sys.Clo
     let bytes: u64 = 0
     while first > 0 {
         let file = files[first - 1]
-        let st = std.sys.Fs.lstat("$dir/$file") catch { _ => break }
+        let st = std.sys.Fs.lstat("$dir/$file") catch { std.sys.IoError { .. } => break }
         if st.kind != .File || st.len > OPS_CAP - bytes { break }
         bytes += st.len
         first -= 1
@@ -92,7 +92,7 @@ pub fn ops_read_traces(folder: str) -> OpsTraces needs { std.sys.Fs, std.sys.Clo
         let stamp = std.num.parse_u64(files[i][0..files[i].len() - 6]) ?? 0
         if stamp > at || at - stamp >= OPS_KEEP { continue }
         for line in (std.sys.Fs.read_text("$dir/${files[i]}") ?? "").lines() {
-            let span = std.json.decode<OpsSpan>(line) catch { _ => continue }
+            let span = std.json.decode<OpsSpan>(line) catch { std.json.Bad { .. } => continue }
             if span.at <= at && at - span.at < OPS_KEEP { log.add(move span) }
         }
     }
@@ -106,10 +106,10 @@ priv fn ops_rotate(dir: str, at: u64, active: u64) -> u64 needs { std.sys.Fs, st
     for i in 0..files.len() {
         let name = files[files.len() - 1 - i]
         let stamp = std.num.parse_u64(name[0..name.len() - 6]) ?? at
-        let st = std.sys.Fs.lstat("$dir/$name") catch { _ => continue }
+        let st = std.sys.Fs.lstat("$dir/$name") catch { std.sys.IoError { .. } => continue }
         if st.kind != .File { continue }
         if stamp != active && (st.len > OPS_CAP - total || (stamp <= at && at - stamp >= OPS_KEEP)) {
-            std.sys.Fs.remove("$dir/$name") catch { _ => std.sys.Stdio.eprintln("Cannot remove an expired diagnostics segment") }
+            std.sys.Fs.remove("$dir/$name") catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot remove an expired diagnostics segment") }
         } else { total += std.num.min(st.len, OPS_CAP - total) }
     }
     total
@@ -120,7 +120,7 @@ priv fn ops_expire_logs(dir: str, active: u64, days: u64, manual: bool) -> wire.
     for file in ops_segments(dir) {
         let stamp = std.num.parse_u64(file[0..file.len() - 6]) ?? 0
         let row = wire.StorageEntry { path: "logs/$file", outcome: "Kept", reason: "Retention off" }
-        let st = std.sys.Fs.lstat("$dir/$file") catch { _ => { row.outcome = "Failed"; row.reason = "Cannot inspect log"; r.record(move row); continue } }
+        let st = std.sys.Fs.lstat("$dir/$file") catch { std.sys.IoError { .. } => { row.outcome = "Failed"; row.reason = "Cannot inspect log"; r.record(move row); continue } }
         let modified = (std.num.max(0, st.modified.ns) / 1_000_000).to_u64()
         row.bytes = st.len
         if stamp == active { row.reason = "Current log" }
@@ -139,7 +139,7 @@ pub fn ops_log_stream(world: std.sync.Shared<std.sync.Mutex<World>>, folder: str
     let dir = "$folder/logs"
     let began: u64 = 0
     let size: u64 = 0
-    std.sys.Fs.make_dir_all(dir) catch { _ => { std.sys.Stdio.eprintln("Cannot create the diagnostics folder"); return } }
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Cannot create the diagnostics folder"); return } }
     let total = ops_rotate(dir, now(), 0)
     let next = now() + 3_600_000
     loop {
@@ -175,7 +175,7 @@ pub fn ops_log_stream(world: std.sync.Shared<std.sync.Mutex<World>>, folder: str
                 std.sys.Fs.write_all(fd, line)?
                 size += line.len()
                 total += line.len()
-            } catch { _ => std.sys.Stdio.eprintln("Could not append a diagnostic entry") }
+            } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Could not append a diagnostic entry") }
         }
         let at = now()
         if total > OPS_CAP || at >= next {
@@ -254,7 +254,7 @@ pub fn ops_summary(folder: str, args: Vec<str>) -> u8 needs { std.sys.Clock, std
     let dir = "$folder/logs"
     for file in ops_segments(dir) {
         for line in (std.sys.Fs.read_text("$dir/$file") ?? "").lines() {
-            let s = std.json.decode<OpsSpan>(line) catch { _ => continue }
+            let s = std.json.decode<OpsSpan>(line) catch { std.json.Bad { .. } => continue }
             if s.at > at || at - s.at > since { continue }
             first = std.num.min(first, s.at)
             let t = totals.remove(s.operation) ?? OpsTotal { name: s.operation.clone() }
@@ -273,6 +273,6 @@ pub fn ops_summary(folder: str, args: Vec<str>) -> u8 needs { std.sys.Clock, std
         let t = rows[j]
         out.push("${t.calls}\t${t.calls * 60_000 / std.num.max(at - first, 1000)}\t${t.total / t.calls}\t${t.peak}\t${t.interrupted}\t${t.failed}\t${t.name}\n")
     }
-    std.sys.Stdio.write_out(out) catch { _ => return 1 }
+    std.sys.Stdio.write_out(out) catch { std.sys.IoError { .. } => return 1 }
     0
 }

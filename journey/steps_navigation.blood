@@ -158,7 +158,7 @@ priv fn watch_menu(mut b: Browser) needs { Drive } fails { Fault } {
               const el = m.target.nodeType === 1 ? m.target : m.target.parentElement
               if (m.attributeName === 'aria-current') continue
               // Provider probes keep reporting versions while navigating.
-              if (m.type === 'characterData' && el?.matches('[data-c="side.updates"] .num') && /^[0-9]+$$/.test(m.target.data)) continue
+              if (el?.closest('#side-update-notice')) continue
               menu.drawn.push([m.type,m.attributeName,el?.id,el?.dataset?.c,el?.className,el?.parentElement?.dataset?.c].join(' '))
             }
           }).observe(side, { subtree: true, childList: true, characterData: true, attributes: true })

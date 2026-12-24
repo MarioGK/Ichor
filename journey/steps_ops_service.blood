@@ -16,6 +16,9 @@ priv fn ops_service_priority(mut b: Browser, w: World) needs { Drive } fails { F
     b.see("0 turns")?
     b.wait_for("standalone worker offers no system changes", "!document.querySelector('[data-c=\"service.restart\"]')")?
     b.step("Preview process protection and verify kernel priorities in new worker terminals")?
+    // The build gate may already make all descendants easier to reclaim.
+    let inherited = std.num.parse_i64((std.sys.Fs.read_text("/proc/self/oom_score_adj") ?? "").trim()) ?? fail Fault.Wrong("Cannot read the journey's inherited OOM score adjustment")
+    let protected_score = if inherited > 500 { inherited } else { 500 }
     b.click_and_answer("service.protect", false, .Any)?
     if !b.asked.any({ text => text.contains("nice 10") && text.contains("500") }) { fail Fault.Wrong("Missing priority preview") }
     b.see("New jobs: normal priority")?
@@ -23,13 +26,13 @@ priv fn ops_service_priority(mut b: Browser, w: World) needs { Drive } fails { F
     b.open(thread_address(w, "terminal"))?
     open_terminal(mut b)?
     shell_run(mut b, "echo priority $$(cat /proc/$$$$/oom_score_adj) $$(ps -o ni= -p $$$$)")?
-    shell_says(mut b, "priority 500 10")?
+    shell_says(mut b, "priority $protected_score 10")?
     b.open("${w.origin}/settings/service/ho_workers")?
     b.click_and_answer("service.undo", true, .Text("New jobs: normal priority"))?
     b.open(thread_address(w, "terminal"))?
     open_terminal(mut b)?
     shell_run(mut b, "echo normal $$(cat /proc/$$$$/oom_score_adj) $$(ps -o ni= -p $$$$)")?
-    b.wait_for("the normal process settings returned", "[...document.activeElement.querySelectorAll('.vt-line')].some(el => /^normal -?[0-9]+ -?[0-9]+$$/.test(el.textContent.trim()) && el.textContent.trim() !== 'normal 500 10')")?
+    shell_says(mut b, "normal $inherited 0")?
     b.proves("t3.service.protect")
 }
 
@@ -75,7 +78,8 @@ priv fn ops_service_install(mut b: Browser, mut w: World) needs { Drive } fails 
     let supervisor = Program.start("Installed agent", "bash", ["$root/service", "--offline", "--run"], bare_env(home), home, "$home/service.log")?
     defer Program.stop(move supervisor)
     b.open("${w.origin}/settings/servers")?
-    b.wait_for("installed agent connected", "[...document.querySelectorAll('#fleet .card')].some(e=>e.innerText.includes('Service test') && e.innerText.includes('$version') && e.querySelector('[title=Connected]'))")?
+    let connected = "[...document.querySelectorAll('#fleet .card')].some(e=>e.innerText.includes('Service test') && e.innerText.includes('${brain.short_version(version)}') && e.querySelector('[title=Connected]'))"
+    b.wait_for("installed agent connected", connected)?
     b.proves("t3.install.one-line")
     b.open("${w.origin}/settings/updates")?
     b.pick("updates.service", "Service test", .Page("/settings/service/"))?
@@ -106,7 +110,7 @@ priv fn ops_service_install(mut b: Browser, mut w: World) needs { Drive } fails 
         nap(100)
     }
     b.open("${w.origin}/settings/servers")?
-    b.wait_for("the original agent reconnected", "[...document.querySelectorAll('#fleet .card')].some(e=>e.innerText.includes('Service test') && e.innerText.includes('$version') && e.querySelector('[title=Connected]'))")?
+    b.wait_for("the original agent reconnected", connected)?
     b.open(service_page)?
     b.click_for("service.status", .Text("Startup failed. Restored previous version."))?
     b.see("Running $version")?
@@ -134,10 +138,24 @@ priv fn ops_service_install(mut b: Browser, mut w: World) needs { Drive } fails 
     b.see("Prepared $target")?
     if (std.sys.Fs.read_text("$root/current") ?? "").trim() != version || !(std.sys.Fs.exists("$root/$target.sum") ?? false) { fail Fault.Wrong("Preparing an update changed the running version or did not verify its digest") }
     b.step("Reconnect with a damaged cache and check that the local inbox prepares a verified image without installing it")?
+    b.pick("updates.background", "Service test", .Page("/settings/background/"))?
+    let network = b.where()?
+    b.click("background.metered")?
+    b.click_for("background.save", .Sends("/save"))?
     let _ = move_shell(w, root, "chmod 600 '$target'; echo corrupt > '$target'; chmod 700 '$target'")?
     b.open("about:blank")?
     w.restart_brain()?
     let _ = w.brain_env.pop() ?? ""
+    b.open("${w.origin}/settings/servers")?
+    b.wait_for("metered agent connected", "[...document.querySelectorAll('#fleet .card')].some(e=>e.innerText.includes('Service test') && e.querySelector('[title=Connected]'))")?
+    b.open("${w.origin}/settings/updates")?
+    b.see("Metered connection · automatic downloads paused.")?
+    b.open(service_page)?
+    b.click_for("service.status", .Text("Running $version"))?
+    if move_shell(w, root, "sha256sum < '$target' | cut -d' ' -f1")? == target { fail Fault.Wrong("Downloaded a release on a metered connection") }
+    b.open(network)?
+    b.click("background.metered")?
+    b.click_for("background.save", .Sends("/save"))?
     let staged_by = ticks() + 45_000
     while move_shell(w, root, "sha256sum < '$target' | cut -d' ' -f1")? != target {
         if ticks() > staged_by { fail Fault.Wrong("No automatic preparation after reconnection") }

@@ -16,8 +16,11 @@ pub fn ops_unknown_steps(mut b: Browser, mut w: World, script: bool = false) nee
     b.click_for("otlp.test", .Sends("/test"))?
     let end = ticks() + 4500
     loop {
-        if ticks() > end { fail Fault.Wrong("The first request did not arrive") }
-        let fd = std.sys.Net.accept_nonblocking(listener) catch { _ => { nap(20); continue } }
+        let fd = std.sys.Net.accept_nonblocking(listener) catch { e => {
+            if ticks() > end { fail Fault.Wrong("The first request did not arrive: $e") }
+            nap(20)
+            continue
+        } }
         defer std.sys.Net.close_quiet(move fd)
         while (std.sys.Net.readable(fd) ?? 0) == 0 { if ticks() > end { fail Fault.Wrong("The request was empty") }; nap(10) }
         // A graceful stop can finish the HTTP call and record a timeout.

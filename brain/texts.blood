@@ -7,7 +7,7 @@ namespace brain
 
 /// What a text is for. Each kind can have a model of its own, and `Small` stands for all of them.
 @derive(Copy, std.Eq)
-pub enum TextKind { Small, Git, Voice }
+pub enum TextKind { Small, Git, Voice, Review }
 
 /// One text to write.
 pub struct TextJob {
@@ -51,7 +51,7 @@ priv const TEXT_KINDS: [(str, str, str); 4] = [
     ("openrouter", "OpenRouter", "https://openrouter.ai/api/v1"), ("other", "Another address like OpenAI", ""),
 ]
 
-priv fn text_kind_word(kind: TextKind) -> str { match kind { .Small => "small", .Git => "git", .Voice => "voice" } }
+priv fn text_kind_word(kind: TextKind) -> str { match kind { .Small => "small", .Git => "git", .Voice => "voice", .Review => "review" } }
 
 /// What was chosen for a project, or else for its workspace.
 pub fn World.text_choice(w: World, workspace: str, project: str, name: str, usual: str) -> str {
@@ -109,6 +109,7 @@ priv fn World.text_writer(w: World, job: TextJob) -> Option<TextWriter> needs { 
             }
         }
     }
+    if job.kind == .Review && !key.is_empty() { return .None }
     let found: Option<TextWriter> = .None
     for h in hosts {
         for o in w.offers_on(h, job.workspace) {

@@ -39,7 +39,7 @@ pub fn backup_list(config: Config) -> Backups needs { std.sys.Fs } {
     for entry in std.sys.Fs.list(root) ?? [] {
         if !backup_id(entry.name) { continue }
         let raw = std.sys.Fs.read_text("$root/${entry.name}/index.json") ?? ""
-        let copy = std.json.decode<Backup>(raw) catch { _ => { b.status = "A backup has an unreadable index."; continue } }
+        let copy = std.json.decode<Backup>(raw) catch { std.json.Bad { .. } => { b.status = "A backup has an unreadable index."; continue } }
         if copy.id == entry.name { b.copies.push(move copy) }
     }
     b.copies.sort_by({ a, z => z.at.cmp(a.at) })
@@ -154,7 +154,7 @@ pub fn backup_export(world: std.sync.Shared<std.sync.Mutex<World>>, config: Conf
     let allowed = false
     world.with_mutex { mut w => allowed = w.backups.copies.any({ c => c.id == id && part <= c.hashes.len() }) }
     if !allowed || !backup_id(id) { return http.Response.status(404) }
-    let text = std.sys.Fs.read_text("${config.data}/backups/$id/$part.age") catch { _ => return http.Response.status(404) }
+    let text = std.sys.Fs.read_text("${config.data}/backups/$id/$part.age") catch { std.sys.IoError { .. } => return http.Response.status(404), std.Malformed { .. } => return http.Response.status(422) }
     http.Response.text(200, text).with_header("Cache-Control", "no-store")
 }
 

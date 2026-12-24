@@ -16,7 +16,8 @@ export HOME=/data NOE_DATA=/data NOE_PORT=8081 NOE_TERRASCALE_URL=http://127.0.0
     NOE_ACCOUNTS_KEY_FILE=/dev/shm/noe/accounts NOE_PUSH_URL=http://127.0.0.1:8792 NOE_AGENT37_URL=http://127.0.0.1:8794
 # Only Caddy knows this word, so nobody else can ask the brain for the keys of the accounts. Port 9 refuses.
 NOE_DOOR=$(head -c 32 /dev/urandom | sha256sum | cut -d' ' -f1)
-export NOE_DOOR NOE_ACCOUNTS=${NOE_ACCOUNTS:-} NOE_ACCOUNTS_AT=${NOE_ACCOUNTS:-127.0.0.1:9}
+export NOE_DOOR NOE_ACCOUNTS=${NOE_ACCOUNTS:-}
+export NOE_ACCOUNTS_AT=${NOE_ACCOUNTS:-127.0.0.1:9}
 
 # `https://*.apps.example.com` gives every port of a thread a host name. Caddy needs only the name.
 NOE_PORTS=${NOE_PORTS:-}
