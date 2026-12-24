@@ -17,7 +17,7 @@ export type PushPrefs = {
   from: string
   to: string
 }
-export type PushPayload = { title: string; body: string; tag: string; url: string; badge: number; test?: true }
+export type PushPayload = { title: string; body: string; tag: string; url: string; badge: number; kind?: QueueKind; test?: true }
 type QueueData = { ref: "quest"; id: string; state: QuestState } | { ref: "message"; id: string } | { ref: "test" }
 
 const MAX_DEVICES = 20
@@ -246,12 +246,28 @@ export function setPrefs(me: Me, endpoint: string, patch: Record<string, unknown
   return prefs
 }
 
-export function enqueueTest(me: Me, endpoint: string) {
+export async function sendTest(me: Me, endpoint: string): Promise<{ ok: true } | { ok: false; status: number; wrong: string; gone?: true }> {
   if (!endpoint || endpoint.length > 2_000) throw new Error("Notifications are not turned on for this device.")
   const id = sha(endpoint), d = qDevice.get(id)
   if (!d || d.user !== me.id) throw new Error("Notifications are not turned on for this device.")
+  const host = pushHost(d.endpoint)
+  if (!host) throw new Error("Ichor does not know the push service of this browser.")
   if (d.session !== me.session) qTouchSession.run(me.session, id, me.id)
-  qPutQueue.run(d.id, "test", JSON.stringify({ ref: "test" } satisfies QueueData), "test", Date.now(), 0)
+  const built = buildPayload(me, "test", { ref: "test" })!
+  const keys = await loadKeys()
+  const subject = https ? origin : "mailto:ichor@example.com"
+  const status = await send(
+    { endpoint: d.endpoint, p256dh: d.p256dh, auth: d.auth },
+    JSON.stringify(built.payload),
+    { keys, subject, tag: built.payload.tag, urgency: built.urgency },
+  )
+  if (status >= 200 && status < 300) return { ok: true }
+  console.error("Push:", host, status)
+  if (status === 404 || status === 410) {
+    deleteDevice(d.id)
+    return { ok: false, status: 410, gone: true, wrong: "This browser's subscription expired. Turn notifications on again." }
+  }
+  return { ok: false, status: 502, wrong: status ? `The push service answered ${status}.` : "The push service did not answer." }
 }
 
 // --- Who gets what ---
@@ -306,6 +322,7 @@ function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payload: Push
         tag: "test",
         url: "/#settings",
         badge: badgeOf(me),
+        kind: "test",
         test: true,
       },
       urgency: "high",
@@ -333,7 +350,7 @@ function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payload: Push
       body = clip([q.title, q.plan?.summary].filter(Boolean).join(" — "), 300)
     } else return
     const url = me.owner ? `/#w/${q.project}/board/${q.id}` : `/#r/${q.room}/board/${q.id}`
-    return { payload: { title, body, tag: `quest-${q.id}`, url, badge: badgeOf(me) }, urgency: kind === "delivered" ? "normal" : "high" }
+    return { payload: { title, body, tag: `quest-${q.id}`, url, badge: badgeOf(me), kind }, urgency: kind === "delivered" ? "normal" : "high" }
   }
   const raw = get("message", data.id)
   if (!raw || isOwnMessage(me, raw)) return
@@ -360,7 +377,7 @@ function buildPayload(me: Me, kind: QueueKind, data: QueueData): { payload: Push
     tag = `chat-${m.room ?? m.project}`
   }
   const url = m.room ? `/#r/${m.room}` : `/#w/${m.project}`
-  return { payload: { title, body: clip(m.text, 300), tag, url, badge: badgeOf(me) }, urgency: "high" }
+  return { payload: { title, body: clip(m.text, 300), tag, url, badge: badgeOf(me), kind }, urgency: "high" }
 }
 
 // --- Store listener ---
@@ -578,9 +595,8 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
   }
   if (action === "test") {
     if (tooMany(`push.test ${me.id}`, 10)) return wrong(429, "That was too much at once. Wait a moment.")
-    enqueueTest(me, endpoint)
-    if (!flushing) { flushing = true; void flushOnce().catch(e => console.error("Push:", e instanceof Error ? e.message : "error")).finally(() => { flushing = false }) }
-    return Response.json({ ok: true })
+    const res = await sendTest(me, endpoint)
+    return res.ok ? Response.json({ ok: true }) : Response.json({ wrong: res.wrong, ...(res.gone ? { gone: true } : {}) }, { status: res.status })
   }
   if (action === "look") {
     if (typeof x.visible !== "boolean") throw new Error("That is a yes or a no.")

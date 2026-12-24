@@ -174,7 +174,7 @@ addEventListener("push", event => event.waitUntil((async () => {
     body: typeof data.body === "string" ? data.body : "",
     icon: "/app-192.png",
     badge: "/badge.png",
-    data: { url: typeof data.url === "string" ? data.url : "/" },
+    data: { url: typeof data.url === "string" ? data.url : "/", kind: typeof data.kind === "string" ? data.kind : undefined },
   }
   if (tag) { opts.tag = tag; opts.renotify = true }
   await registration.showNotification(title, opts)
