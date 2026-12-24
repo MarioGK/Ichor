@@ -453,10 +453,13 @@ pub fn World.mission_text(w: World, m: Mission) -> str {
 /// What a turn is told about its part in a mission. Empty for every other thread.
 pub fn World.mission_system(w: World, t: Thread) -> str needs { std.sys.Clock } {
     let .Some(m) = w.mission_of(t) else { return "" }
-    if t.checks { return "$CHECKER${w.check_lesson(m, t.task)}" }
+    if t.checks {
+        let kept = if m.project.is_empty() { "\nThis scratch folder is a Git repository that Ichor keeps. Ichor itself makes its commits “Start task” and “Task result”. They are no claim of the Party, so never fail work because of them." } else { "" }
+        return "$CHECKER$kept${w.check_lesson(m, t.task)}"
+    }
     if !t.task.is_empty() {
         let place = if is_at_home(t) { "You work in your own repository. The other tasks do not see its files, so put what they need into the evidence and the summary." }
-            else if m.project.is_empty() { "Your current working directory is already a private scratch worktree. Keep every deliverable here, using relative paths. A separate temporary directory is outside the checked result. Include the actual output in your evidence." }
+            else if m.project.is_empty() { "Your current working directory is already a private scratch worktree. Keep every deliverable here, using relative paths. A separate temporary directory is outside the checked result. Include the actual output in your evidence. Ichor commits the files itself when you finish, as “Task result”." }
             else { "Commit your work on your own branch. Never push. Ichor handles delivery." }
         return "$WORKER\n$place${if t.agent.is_empty() { "" } else { "\nFor this task `task_blocked` takes the place of `message_bot` with `wait`, and `finish_task` the place of a last message with the result." }}"
     }

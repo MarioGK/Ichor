@@ -927,6 +927,11 @@ pub fn flow_mission(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     // Wait for the actual worker's question before comparing the three persisted timestamps.
     b.pick("mission.row","Signal",.Text("Raise flag?"))?
     b.see("Raising", "#task-panel")?
+    let saved = ticks() + 15_000
+    while !quest_tasks(w,mission.split("/m/")[1].split("/")[0].clone())?.any({ t => t.title == "Signal" && t.started > 0 }) {
+        if ticks() >= saved { fail Fault.Wrong("The start of Signal was never saved.") }
+        nap(250)
+    }
     let predecessors: Vec<brain.Task> = []
     let signal: Option<brain.Task> = .None
     for raw in w.documents("tasks")? {

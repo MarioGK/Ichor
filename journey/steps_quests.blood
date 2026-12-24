@@ -60,20 +60,33 @@ priv fn quest_model_only(mut b: Browser, w: World, model: str) needs { Drive } f
 }
 
 priv fn quest_choices(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Run a task with the approved provider and inspect any quota handoff")?
-    let model = flow_model(mut b,w,true)?
+    b.step("Run a task on a provider whose plan may be used up and inspect the handoff")?
+    // A plan of Codex that is really used up refuses the worker. Nothing here pretends a limit.
+    let model = if (try w.model(.Codex)).ok() is .Some(m) { "codex/$m" } else { flow_model(mut b,w,true)? }
+    let from = model.split("/")[0].clone()
     b.open("${w.origin}/m")?
     b.fill("missions.goal", "Use plan_mission with one task, title Count, model $model. Check the number of letters in PORT using printf PORT | wc -c. The output must be 4. Include the command and output as evidence.")?
     b.click_for("missions.start", .Page("/m/mi_"))?
-    b.click_for("mission.timeline", .Page("/timeline"))?
-    b.wait_for("a real limit or the result of Count", "[...document.querySelectorAll('#mission-time .event')].some(e=>e.querySelector('.of')?.innerText.includes('Count') && (e.classList.contains('quota') || e.innerText.includes('Passed.'))) || !!document.querySelector('#mission-time .event.failure')")?
-    let limited = "[...document.querySelectorAll('#mission-time .event.quota')].some(e=>e.querySelector('.of')?.innerText.includes('Count') && e.innerText.includes('Provider limit reached: Party member · $model.'))"
-    if b.read("String($limited)")? != "true" { fail Fault.Missing("No live worker reached a limit on $model with another approved provider available.") }
-    b.pick("mission.event", "Count", .Page("/timeline/ta_"))?
-    b.see("Check passed", "#task-panel")?
-    let worker = b.read("[...document.querySelectorAll('#task-panel [data-c=\"task.thread\"] .name')].find(e=>e.innerText.startsWith('Work, '))?.innerText || ''")?
-    if worker.is_empty() || worker.starts_with("Work, ${model.split("/")[0]} ") { fail Fault.Wrong("The worker never switched away from the limited provider") }
-    b.say("$model reached quota. $worker passed independent verification.")
+    let id = b.read("location.pathname.split('/')[2]")?
+    b.click_for("mission.list", .Page("/list"))?
+    b.wait_for("the checked result of Count", "document.querySelector('#mission-list .task-row.done')?.innerText.includes('Count')")?
+    let .Some(task) = quest_tasks(w,id)?.find({ t => t.title == "Count" }) else { fail Fault.Wrong("Count is missing.") }
+    let refused: u64 = 0
+    let done = ""
+    for raw in w.documents("turns")? {
+        let turn = std.json.decode<brain.Turn>(raw) ?? continue
+        if turn.thread != task.thread || turn.started == 0 { continue }
+        if turn.state == .Quota && turn.provider.name() == from { refused = turn.ended }
+        if turn.state == .Finished { done = brain.model_key(turn.provider,turn.model) }
+    }
+    let said = ""
+    for e in guild_events(w,id)? { if e.text.contains("limit") && e.text.contains(model) { said = e.text.clone() } }
+    b.say("Count was asked for $model and finished on $done. Refused by the provider: ${refused > 0}. $said")
+    if refused == 0 { fail Fault.Missing("No worker of $model was refused by its provider. The task finished on $done.") }
+    if done.is_empty() || done.starts_with("$from/") || !task.verified { fail Fault.Wrong("The task did not go on with another provider after the limit: $done") }
+    if !said.contains("Provider limit reached: Party member") && !said.contains("reached its limit") { fail Fault.Wrong("The timeline does not name the limit.") }
+    b.pick("mission.row", "Count", .Text("Check passed"))?
+    b.see("Work, ${done.replace("/", " ")}", "#task-panel")?
     b.proves("ichor.quest.quota")
 }
 

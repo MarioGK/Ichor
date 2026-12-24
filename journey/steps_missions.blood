@@ -19,11 +19,12 @@ pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
 
     b.step("A bot starts a mission and leads it")?
     let claude = w.model(.Claude)?
-    let codex = w.model(.Codex)?
-    quest_model_only(mut b, w, "codex/$codex")?
+    // The Judge comes from another provider. Codex can be out of its plan for days, so Antigravity comes first.
+    let judge = if (try w.model(.Antigravity)).ok() is .Some(m) { "antigravity/$m" } else { "codex/${w.model(.Codex)?}" }
+    quest_model_only(mut b, w, judge)?
     quest_model_only(mut b, w, "claude/$claude")?
     release_servers(mut b)?
-    let (asked, fruit) = bot_starts_mission(mut b, w, claude, codex)?
+    let (asked, fruit) = bot_starts_mission(mut b, w, claude, judge)?
     let color = person_starts_mission(mut b, w)?
 
     b.step("A person answers the worker of the bot")?
@@ -35,7 +36,7 @@ pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.gone("Needs you", "#task-panel")?
 
     change_while_it_runs(mut b, color)?
-    work_is_checked(mut b, codex)?
+    work_is_checked(mut b, judge)?
     playbook_steps(mut b)?
 
     b.step("The report arrives where the bot asked for it")?
@@ -46,7 +47,7 @@ pub fn missions_steps(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.open(fruit)?
     b.see("plum", "#guild-quest .g-report")?
     b.click_for("mission.threads", .Page("/threads"))?
-    b.see("Judge · codex $codex")?
+    b.see("Judge · ${judge.replace("/", " ")}")?
 
     start_from_playbook(mut b, w)?
 }
@@ -346,11 +347,11 @@ priv fn await_text(mut b: Browser, text: str, within: str) needs { Drive } fails
 }
 
 /// Makes a bot and lets it start a mission. Returns the addresses of the conversation and of the mission.
-priv fn bot_starts_mission(mut b: Browser, w: World, claude: str, codex: str) -> (str, str) needs { Drive } fails { Fault } {
+priv fn bot_starts_mission(mut b: Browser, w: World, claude: str, judge: str) -> (str, str) needs { Drive } fails { Fault } {
     quest_home(mut b,w,"Fern","Knows which fruit people like.","claude/$claude")?
     let asked = b.where()?
     b.fill("composer.text", """
-        Post one small Quest now in a scratch worktree. Tell its Leader to use the independent Judge codex/$codex and exactly this goal:
+        Post one small Quest now in a scratch worktree. Tell its Leader to use the independent Judge $judge and exactly this goal:
 
         Write one word into a file. Plan exactly one task for a worker, with this detail: "First call task_blocked with the question 'Which fruit?' and the options plum and fig, and end your turn. After the answer write only that word into the file fruit.txt, add the output of cat fruit.txt as evidence, and call finish_task." It is done when fruit.txt contains only the chosen word. The report at the end is one sentence that names the fruit.
 
@@ -421,7 +422,7 @@ priv fn change_while_it_runs(mut b: Browser, color: str) needs { Drive } fails {
 }
 
 /// Evidence, a check by another model and the report arrive while the page stays open.
-priv fn work_is_checked(mut b: Browser, codex: str) needs { Drive } fails { Fault } {
+priv fn work_is_checked(mut b: Browser, judge: str) needs { Drive } fails { Fault } {
     b.step("Answer the worker and watch it finish")?
     await_text(mut b, "How big?", "mission.needs-you")?
     b.click_for("mission.needs-you", .Page("/map/ta_"))?
@@ -435,7 +436,7 @@ priv fn work_is_checked(mut b: Browser, codex: str) needs { Drive } fails { Faul
     is_same_page(mut b)?
 
     b.step("Stop the check and start it again")?
-    await_text(mut b, "Check, codex", "#task-panel")?
+    await_text(mut b, "Check, ${judge.split("/")[0]}", "#task-panel")?
     b.pick("task.thread", "Check", .Page("/t/th_"))?
     // A quick checker can be done before this. Then there is nothing to stop.
     if b.controls()?.contains("thread.stop") { b.click_for("thread.stop", .Sends("/stop"))? }
@@ -450,7 +451,7 @@ priv fn work_is_checked(mut b: Browser, codex: str) needs { Drive } fails { Faul
     b.step("The check passes and the lead reports")?
     mark_page(mut b)?
     await_text(mut b, "Check passed", "#task-panel")?
-    b.see("Check, codex $codex", "#task-panel")?
+    b.see("Check, ${judge.replace("/", " ")}", "#task-panel")?
     await_text(mut b, "blue", "#mission-head .report")?
     is_same_page(mut b)?
     b.look("mission-done")?
