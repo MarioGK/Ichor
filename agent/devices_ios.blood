@@ -1,0 +1,302 @@
+/// iOS Simulators on macOS workers via `xcrun simctl`.
+/// Built completely for macOS; on Linux workers it reports cleanly that Xcode and macOS are required.
+namespace agent
+
+/// Probes Xcode / `xcrun simctl` availability and lists available iOS Simulators.
+pub fn probe_ios_devices(setup: Setup) -> (wire.DevicePlatformInfo, Vec<wire.DeviceInfo>, str) needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) {
+        return (
+            wire.DevicePlatformInfo { platform: "ios", available: false, reason: "iOS Simulators require a worker on macOS with Xcode." },
+            [], "",
+        )
+    }
+    let simctl_ver = match run_cmd_out(setup, "xcrun", ["simctl", "help"], 6_000) {
+        .Ok(_) => match run_cmd_out(setup, "xcodebuild", ["-version"], 6_000) {
+            .Ok(v) => v.lines().get_cloned(0) ?? "Xcode"
+            .Err(_) => "simctl"
+        }
+        .Err(_) => {
+            return (
+                wire.DevicePlatformInfo { platform: "ios", available: false, reason: "Xcode Command Line Tools (xcrun simctl) were not found on this Mac." },
+                [], "",
+            )
+        }
+    }
+    let json = match run_cmd_out(setup, "xcrun", ["simctl", "list", "devices", "available", "--json"], 12_000) {
+        .Ok(s) => s
+        .Err(e) => {
+            return (wire.DevicePlatformInfo { platform: "ios", available: false, reason: e }, [], simctl_ver)
+        }
+    }
+    let devices = parse_simctl_devices(json)
+    let reason = if devices.is_empty() { "Xcode is installed, but no iOS Simulator runtime is installed." } else { "" }
+    (wire.DevicePlatformInfo { platform: "ios", available: true, reason }, devices, simctl_ver)
+}
+
+@derive(std.Json)
+priv struct SimctlList { devices: Map<str, Vec<SimctlDevice>> = Map.new() }
+
+@derive(std.Json)
+priv struct SimctlDevice { udid: str = "", name: str = "", state: str = "", isAvailable: bool = true }
+
+/// Parses `xcrun simctl list devices available --json`.
+priv fn parse_simctl_devices(json: str) -> Vec<wire.DeviceInfo> {
+    let out: Vec<wire.DeviceInfo> = []
+    let parsed = std.json.decode<SimctlList>(json) catch { _ => return out }
+    parsed.devices.for_each({ runtime, list =>
+        if !runtime.contains("iOS") { return }
+        let ver = format_ios_runtime(runtime)
+        for d in list {
+            if !d.isAvailable || d.udid.is_empty() || d.name.is_empty() { continue }
+            out.push(wire.DeviceInfo {
+                host_id: "local", host_label: "This machine", host_kind: "local",
+                id: d.udid.clone(), platform: "ios", name: d.name.clone(), version: ver.clone(),
+                booted: d.state == "Booted", physical: false,
+            })
+        }
+    })
+    out
+}
+
+priv fn format_ios_runtime(runtime: str) -> str {
+    let marker = "SimRuntime.iOS-"
+    if (try runtime.find(marker)).ok() is .Some(at) {
+        let rest = runtime[at + marker.len()..runtime.len()].clone()
+        return "iOS ${rest.replace("-", ".")}"
+    }
+    "iOS"
+}
+
+pub fn ios_boot(setup: Setup, udid: str) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker with Xcode.") }
+    let _ = run_cmd_out(setup, "xcrun", ["simctl", "boot", udid.clone()], 30_000)
+    let _ = run_cmd_out(setup, "xcrun", ["simctl", "bootstatus", udid.clone(), "-b"], 60_000)?
+    .Ok(())
+}
+
+pub fn ios_shutdown(setup: Setup, udid: str) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Ok(()) }
+    let _ = run_cmd_out(setup, "xcrun", ["simctl", "shutdown", udid.clone()], 15_000)
+    .Ok(())
+}
+
+pub fn ios_shutdown_all(setup: Setup) needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return }
+    let _ = run_cmd_out(setup, "xcrun", ["simctl", "shutdown", "all"], 15_000)
+}
+
+pub fn ios_screencap(setup: Setup, udid: str) -> Result<Vec<u8>, str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    run_cmd_bytes(setup, "xcrun", ["simctl", "io", udid.clone(), "screenshot", "--type=png", "-"], 10_000)
+}
+
+pub fn ios_tap(setup: Setup, udid: str, x: f64, y: f64) -> Result<(), str> needs { std.sys.Process, std.sys.Fs } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    if which_in_env(setup.env, "idb") is .Some(idb) {
+        let _ = run_cmd_out(setup, idb, ["ui", "tap", "--udid", udid.clone(), "${x.to_u64()}", "${y.to_u64()}"], 6_000)?
+        return .Ok(())
+    }
+    .Err("Touch input on iOS Simulator needs fb-idb or Xcode UI runner on the macOS worker.")
+}
+
+pub fn ios_swipe(setup: Setup, udid: str, x1: f64, y1: f64, x2: f64, y2: f64, duration_ms: u64) -> Result<(), str> needs { std.sys.Process, std.sys.Fs } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    if which_in_env(setup.env, "idb") is .Some(idb) {
+        let secs = "${duration_ms.to_f64() / 1000.0}"
+        let _ = run_cmd_out(setup, idb, ["ui", "swipe", "--udid", udid.clone(), "${x1.to_u64()}", "${y1.to_u64()}", "${x2.to_u64()}", "${y2.to_u64()}", "--duration", secs], 6_000)?
+        return .Ok(())
+    }
+    .Err("Swipe input on iOS Simulator needs fb-idb on the macOS worker.")
+}
+
+pub fn ios_type(setup: Setup, udid: str, text: str) -> Result<(), str> needs { std.sys.Process, std.sys.Fs } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    if which_in_env(setup.env, "idb") is .Some(idb) {
+        let _ = run_cmd_out(setup, idb, ["ui", "text", "--udid", udid.clone(), text.clone()], 6_000)?
+        return .Ok(())
+    }
+    // Fallback: put text on simulator pasteboard so user/app can paste.
+    let c = std.sys.command("xcrun")
+    c.args = ["simctl", "pbcopy", udid.clone()]
+    c.env = .Some(setup.env.clone())
+    let child = std.sys.spawn_stdin(c) catch { e => return .Err("simctl pbcopy: $e") }
+    let _ = try child.write_all(std.bytes.of_str(text).view_of())
+    let _ = child.close() catch { _ => return .Err("simctl pbcopy failed.") }
+    .Ok(())
+}
+
+pub fn ios_key(setup: Setup, udid: str, key: str) -> Result<(), str> needs { std.sys.Process, std.sys.Fs } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let low = std.text.ascii_lower_str(key)
+    if low == "shake" {
+        let _ = run_cmd_out(setup, "xcrun", ["simctl", "spawn", udid.clone(), "notifyutil", "-p", "com.apple.UIKit.SimulatorShake"], 6_000)?
+        return .Ok(())
+    }
+    if which_in_env(setup.env, "idb") is .Some(idb) {
+        let btn = match low { "home" => "HOME", "power" => "LOCK", _ => "HOME" }
+        let _ = run_cmd_out(setup, idb, ["ui", "button", "--udid", udid.clone(), btn], 6_000)?
+        return .Ok(())
+    }
+    .Ok(())
+}
+
+pub fn ios_rotate(setup: Setup, _udid: str, orientation: str) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let item = match orientation {
+        "landscape_left" => "Rotate Left"
+        "landscape_right" => "Rotate Right"
+        _ => "Rotate Left"
+    }
+    let script = "tell application \"System Events\" to tell process \"Simulator\" to click menu item \"$item\" of menu \"Device\" of menu bar 1"
+    let _ = run_cmd_out(setup, "osascript", ["-e", script], 6_000)
+    .Ok(())
+}
+
+pub fn ios_open_url(setup: Setup, udid: str, url: str) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let _ = run_cmd_out(setup, "xcrun", ["simctl", "openurl", udid.clone(), url.clone()], 8_000)?
+    .Ok(())
+}
+
+pub fn ios_launch_app(setup: Setup, udid: str, app_id: str) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let _ = run_cmd_out(setup, "xcrun", ["simctl", "launch", udid.clone(), app_id.clone()], 10_000)?
+    .Ok(())
+}
+
+pub fn ios_terminate_app(setup: Setup, udid: str, app_id: str) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let _ = run_cmd_out(setup, "xcrun", ["simctl", "terminate", udid.clone(), app_id.clone()], 8_000)?
+    .Ok(())
+}
+
+pub fn ios_install_app(setup: Setup, udid: str, path: str) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let _ = run_cmd_out(setup, "xcrun", ["simctl", "install", udid.clone(), path.clone()], 60_000)?
+    .Ok(())
+}
+
+pub fn ios_set_appearance(setup: Setup, udid: str, value: str) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let mode = if value == "dark" { "dark" } else { "light" }
+    let _ = run_cmd_out(setup, "xcrun", ["simctl", "ui", udid.clone(), "appearance", mode], 6_000)?
+    .Ok(())
+}
+
+pub fn ios_set_text_size(setup: Setup, udid: str, value: str) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let sz = match value { "small" => "small", "large" => "extra-large", "extra-large" => "accessibility-large", _ => "medium" }
+    let _ = run_cmd_out(setup, "xcrun", ["simctl", "ui", udid.clone(), "content_size", sz], 6_000)?
+    .Ok(())
+}
+
+pub fn ios_set_toggle(setup: Setup, udid: str, setting: str, value: bool) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let on = if value { "enabled" } else { "disabled" }
+    match setting {
+        "increaseContrast" => { let _ = run_cmd_out(setup, "xcrun", ["simctl", "ui", udid.clone(), "increase_contrast", on], 6_000)? }
+        "reduceMotion" => {
+            let b = if value { "true" } else { "false" }
+            let _ = run_cmd_out(setup, "xcrun", ["simctl", "spawn", udid.clone(), "defaults", "write", "com.apple.Accessibility", "ReduceMotionEnabled", "-bool", b], 6_000)?
+        }
+        "reduceTransparency" => {
+            let b = if value { "true" } else { "false" }
+            let _ = run_cmd_out(setup, "xcrun", ["simctl", "spawn", udid.clone(), "defaults", "write", "com.apple.Accessibility", "EnhancedBackgroundContrastEnabled", "-bool", b], 6_000)?
+        }
+        "showBorders" => {
+            let b = if value { "true" } else { "false" }
+            let _ = run_cmd_out(setup, "xcrun", ["simctl", "spawn", udid.clone(), "defaults", "write", "com.apple.Accessibility", "ButtonShapesEnabled", "-bool", b], 6_000)?
+        }
+        "voiceOver" => {
+            let b = if value { "true" } else { "false" }
+            let _ = run_cmd_out(setup, "xcrun", ["simctl", "spawn", udid.clone(), "defaults", "write", "com.apple.Accessibility", "VoiceOverTouchEnabled", "-bool", b], 6_000)?
+        }
+        _ => {}
+    }
+    .Ok(())
+}
+
+pub fn ios_set_color_filter(setup: Setup, udid: str, value: str) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let enabled = if value == "none" { "false" } else { "true" }
+    let _ = run_cmd_out(setup, "xcrun", ["simctl", "spawn", udid.clone(), "defaults", "write", "com.apple.Accessibility", "GrayscaleDisplay", "-bool", enabled], 6_000)?
+    .Ok(())
+}
+
+pub fn ios_set_location(setup: Setup, udid: str, latitude: f64, longitude: f64) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let _ = run_cmd_out(setup, "xcrun", ["simctl", "location", udid.clone(), "set", "$latitude,$longitude"], 6_000)?
+    .Ok(())
+}
+
+pub fn ios_clear_location(setup: Setup, udid: str) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let _ = run_cmd_out(setup, "xcrun", ["simctl", "location", udid.clone(), "clear"], 6_000)?
+    .Ok(())
+}
+
+pub fn ios_set_permission(setup: Setup, udid: str, app_id: str, permission: str, decision: str) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let action = match decision { "grant" => "grant", "revoke" => "revoke", _ => "reset" }
+    let _ = run_cmd_out(setup, "xcrun", ["simctl", "privacy", udid.clone(), action, permission.clone(), app_id.clone()], 6_000)?
+    .Ok(())
+}
+
+pub fn ios_send_push(setup: Setup, udid: str, app_id: str, payload: str) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let body = if payload.trim().starts_with("{") { payload.clone() } else { "{\"aps\":{\"alert\":${std.json.encode(payload)}}}" }
+    let c = std.sys.command("xcrun")
+    c.args = ["simctl", "push", udid.clone(), app_id.clone(), "-"]
+    c.env = .Some(setup.env.clone())
+    let child = std.sys.spawn_stdin(c) catch { e => return .Err("simctl push: $e") }
+    let _ = try child.write_all(std.bytes.of_str(body).view_of())
+    let out = child.close() catch { e => return .Err("simctl push: $e") }
+    if out.status is .Code { code: 0 } { return .Ok(()) }
+    .Err(clip(out.stderr.trim(), 300))
+}
+
+pub fn ios_read_detail(setup: Setup, udid: str) -> (str, wire.DeviceLiveSettings) needs { std.sys.Process } {
+    let st = wire.DeviceLiveSettings {}
+    if !(std.os.target() is .MacOs) { return ("", st) }
+    if run_cmd_out(setup, "xcrun", ["simctl", "ui", udid.clone(), "appearance"], 4_000) is .Ok(out) {
+        st.appearance = if out.trim() == "dark" { "dark" } else { "light" }
+    }
+    ("", st)
+}
+
+pub fn ios_logs(setup: Setup, udid: str, filter: str) -> Vec<str> needs { std.sys.Process } {
+    let out: Vec<str> = []
+    if !(std.os.target() is .MacOs) { return out }
+    if run_cmd_out(setup, "xcrun", ["simctl", "spawn", udid.clone(), "log", "show", "--last", "30s", "--style", "compact"], 10_000) is .Ok(text) {
+        let needle = std.text.ascii_lower_str(filter.trim())
+        for line in text.lines() {
+            let t = line.trim()
+            if t.is_empty() { continue }
+            if needle.is_empty() || std.text.ascii_lower_str(t).contains(needle) { out.push(t) }
+            if out.len() >= 60 { break }
+        }
+    }
+    out
+}
+
+pub fn ios_record_start(crew: Crew, thread: str, udid: str, local_path: str) -> Result<(), str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .Err("iOS Simulators require a macOS worker.") }
+    let pid = spawn_bg_pid(crew.setup.env.clone(), "xcrun", ["simctl", "io", udid.clone(), "recordVideo", "--force", local_path.clone()], "/dev/null")?
+    crew.devices.state.with { mut s =>
+        s.recordings.insert(thread.clone(), ActiveRecording {
+            device_id: udid.clone(), platform: "ios", pid, local_path: local_path.clone(),
+        })
+    }
+    .Ok(())
+}
+
+pub fn ios_record_stop(crew: Crew, thread: str) -> Result<str, str> needs { std.sys.Process, std.sys.Clock } {
+    let .Some(rec) = crew.devices.state.with({ mut s => s.recordings.remove(thread) }) else { return .Err("No active recording.") }
+    if rec.pid > 0 {
+        let c = std.sys.command("kill")
+        c.args = ["-INT", "${rec.pid}"]
+        let _ = try std.sys.Process.run_status(c)
+        std.sys.Clock.sleep(ms(600))
+    }
+    .Ok(rec.local_path)
+}

@@ -1,7 +1,396 @@
-/// Devices and simulators.
+/// Devices and simulators: settings, helper versions, agent access, remote sources (SSH, Expo, Simlock),
+/// first-time setup, in-page Android SDK install with license, live Android emulator, touch/type/buttons,
+/// 3D phone/iPad/foldable view, Tools drawer, screenshots, recordings, logs, floating preview and agent tools.
 namespace journey
 
 pub fn devices_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    b.step("Open Noe and create a project for per-project device settings")?
     b.enter(w)?
+    let repo = "${w.folder}/dev-repo"
+    make_folder(repo)?
+    let _ = devices_git(repo, ["init", "-b", "main"])?
+    std.sys.write_text("$repo/README.md", "# Device test\n") catch { e => fail Fault.Wrong("write README: $e") }
+    let _ = devices_git(repo, ["add", "."])?
+    let _ = devices_git(repo, ["-c", "user.name=Journey", "-c", "user.email=j@example.com", "commit", "-m", "init"])?
+
+    b.click_for("project.list", .Page("/p"))?
+    b.fill("project.name", "Mobile App")?
+    b.fill("project.url", repo)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+
+    settings_and_versions(mut b, w)?
+    remote_sources(mut b, w)?
+    let thread_url = start_worker_thread(mut b, w)?
+    first_setup_and_android_install(mut b, w, thread_url)?
+    live_android_emulator(mut b, w, thread_url)?
+    agent_drives_device(mut b, w, thread_url)?
+    check_missing_platforms(mut b)?
+}
+
+priv fn devices_git(dir: str, args: Vec<str>) -> str needs { Drive } fails { Fault } {
+    let c = std.sys.command("git")
+    c.args = args.clone()
+    c.cwd = dir.clone()
+    let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("git failed: $e") }
+    if !(out.status is .Code { code: 0 }) { fail Fault.Wrong("git failed: ${out.stderr}") }
+    out.stdout
+}
+
+/// Proves t3.device-settings.use, t3.devices.versions, and t3.device-settings.agent-access.
+priv fn settings_and_versions(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Device support is off by default, starts hub and shows helper versions")?
+    open_settings(mut b, "simulators", "/settings/simulators")?
+    b.gone("No worker server is connected", "#simulators-settings")?
+    b.see("Off", "#simulators-settings")?
+    b.look("simulators-off")?
+
+    b.click_for("simulators.toggle-use", .Text("Device hub is enabled"))?
+    b.see("ready", "#simulators-settings")?
+    b.see("Device hub", "#simulators-settings")?
+    b.see("agent-device", "#simulators-settings")?
+    b.see("running 1.0.0", "#simulators-settings")?
+    b.see("required 1.0.0", "#simulators-settings")?
+    b.see("installed 1.0.0", "#simulators-settings")?
+    b.see("iOS", "#simulators-settings")?
+    b.see("Android", "#simulators-settings")?
+    b.look("simulators-on")?
+
+    b.click_for("simulators.check-versions", .Sends("/settings/simulators/probe"))?
+    b.click_for("simulators.update-tools", .Text("Checking and updating device helpers"))?
+    b.proves("t3.devices.versions")
+
+    b.click_for("simulators.toggle-float", .Text("Auto-float: Off"))?
+    b.click_for("simulators.toggle-float", .Text("Auto-float: On"))?
+
+    b.step("Allow agents to drive devices is off by default, per machine or project")?
+    b.see("Mobile App", "#simulators-settings")?
+    b.click_for("simulators.agent-host", .Text("Allowed"))?
+    b.choose("simulators.agent-project-mode", "off")?
+    b.click_for("simulators.agent-project-save", .Text("Saved project device access."))?
+    b.choose("simulators.agent-project-mode", "")?
+    b.click_for("simulators.agent-project-save", .Text("Saved project device access."))?
+    b.proves("t3.device-settings.agent-access")
+
+    b.step("Turning off device support stops helpers")?
+    b.click_for("simulators.toggle-use", .Text("disabled"))?
+    b.see("Not running", "#simulators-settings")?
+    b.proves("t3.device-settings.use")
+    // Turn back on for remote source checks
+    b.click_for("simulators.toggle-use", .Text("Device hub is enabled"))?
+    b.see("ready", "#simulators-settings")?
+}
+
+/// Proves t3.devices.ssh-host and t3.device-settings.sources (plus Expo & Simlock configuration & test).
+priv fn remote_sources(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Configure and test remote device sources: SSH machine, Expo and Simlock")?
+    let (sshd_proc, ssh_port, ssh_key) = start_local_sshd(w)?
+    let done = try {
+        let user = std.sys.Env.var("USER") ?? "mariogk"
+        // 1. Machine over SSH against real local sshd
+        b.click_for("simulators.add-ssh", .Text("Add machine over SSH"))?
+        b.click_for("source-ssh-new.close", .Any)?
+        b.click_for("simulators.add-ssh", .Text("Add machine over SSH"))?
+        b.fill("src-ssh.label", "Local SSH Host")?
+        b.fill("src-ssh.target", "$user@127.0.0.1")?
+        b.fill("src-ssh.identity_file", ssh_key)?
+        b.fill("src-ssh.port", "$ssh_port")?
+        b.click_for("simulators.save-ssh", .Text("Local SSH Host"))?
+        b.click_for("simulators.test-source", .Text("Helpers ready."))?
+        b.see("Node:", "#simulators-settings")?
+        b.see("npm:", "#simulators-settings")?
+        b.proves("t3.devices.ssh-host")
+
+        // 2. Expo Simulators: verify defaults (30, 10, 2), validation, save and test
+        b.click_for("simulators.add-expo", .Text("Add Expo Simulators"))?
+        b.click_for("source-expo-new.close", .Any)?
+        b.click_for("simulators.add-expo", .Text("Add Expo Simulators"))?
+        if b.value("src-expo.max_session_minutes")? != "30" || b.value("src-expo.idle_minutes")? != "10" || b.value("src-expo.max_concurrent")? != "2" {
+            fail Fault.Wrong("Expo defaults were not 30 / 10 / 2")
+        }
+        b.fill("src-expo.label", "Team Expo")?
+        b.fill("src-expo.value", "")?
+        b.fill("src-expo.app_id", "@org/mobile")?
+        b.fill("src-expo.max_session_minutes", "30")?
+        b.fill("src-expo.max_concurrent", "2")?
+        b.fill("src-expo.idle_minutes", "35")?
+        b.click_for("simulators.save-expo", .Text("Idle minutes must be smaller than session minutes."))?
+        b.fill("src-expo.idle_minutes", "10")?
+        b.click_for("simulators.save-expo", .Text("Team Expo"))?
+        b.pick("simulators.test-source", "Team Expo", .Text("No Expo access token configured"))?
+
+        // 3. Simlock pool: verify defaults (2 leases, 60 min), save and test
+        b.click_for("simulators.add-simlock", .Text("Add Simlock pool"))?
+        b.click_for("source-simlock-new.close", .Any)?
+        b.click_for("simulators.add-simlock", .Text("Add Simlock pool"))?
+        if b.value("src-simlock.max_leases")? != "2" || b.value("src-simlock.max_lease_minutes")? != "60" {
+            fail Fault.Wrong("Simlock defaults were not 2 / 60")
+        }
+        b.fill("src-simlock.label", "Lab Pool")?
+        b.fill("src-simlock.gateway_url", "http://127.0.0.1:1")?
+        b.fill("src-simlock.value", "")?
+        b.fill("src-simlock.max_leases", "2")?
+        b.fill("src-simlock.max_lease_minutes", "60")?
+        b.click_for("simulators.save-simlock", .Text("Lab Pool"))?
+        b.pick("simulators.test-source", "Lab Pool", .Text("Simlock gateway check failed"))?
+        b.look("simulators-sources")?
+        b.proves("t3.device-settings.sources")
+
+        // Clean up the three test sources (sorted alphabetically: Lab Pool, Local SSH Host, Team Expo)
+        for name in ["Lab Pool", "Local SSH Host", "Team Expo"] {
+            b.click_and_answer("simulators.remove-source", true, .Gone(name.clone()))?
+        }
+    }
+    devices_stop_opt(move sshd_proc)
+    if done is .Err(f) { fail f.clone() }
+}
+
+priv fn devices_stop_opt(move p: Option<Program>) needs { Drive } {
+    match move p { .Some(prog) => Program.stop(move prog), .None => {} }
+}
+
+/// Starts a real temporary OpenSSH daemon on 127.0.0.1 with an ephemeral keypair in `w.folder`.
+priv fn start_local_sshd(w: World) -> (Option<Program>, u16, str) needs { Drive } fails { Fault } {
+    let sshd = find_program("", ["sshd"], ["/run/current-system/sw/bin/sshd", "/usr/sbin/sshd", "/sbin/sshd"])
+        ?? fail Fault.Missing("sshd is not installed on this machine")
+    let keygen = find_program("", ["ssh-keygen"], ["/run/current-system/sw/bin/ssh-keygen", "/usr/bin/ssh-keygen"])
+        ?? fail Fault.Missing("ssh-keygen is not installed on this machine")
+    let dir = "${w.folder}/sshd"
+    make_folder(dir)?
+    let host_key = "$dir/host_ed25519"
+    let user_key = "$dir/user_ed25519"
+    for k in [host_key.clone(), user_key.clone()] {
+        let c = std.sys.command(keygen)
+        c.args = ["-q", "-t", "ed25519", "-N", "", "-f", k.clone()]
+        let out = std.sys.Process.run_status(c) catch { e => fail Fault.Wrong("ssh-keygen: $e") }
+        if !(out.status is .Code { code: 0 }) { fail Fault.Wrong("ssh-keygen failed: ${out.stderr}") }
+    }
+    let pub_key = try { std.sys.Fs.read_text("$user_key.pub")? } catch { _ => fail Fault.Wrong("cannot read generated ssh pub key") }
+    std.sys.write_text("$dir/authorized_keys", pub_key) catch { e => fail Fault.Wrong("write authorized_keys: $e") }
+    let ch = std.sys.command("chmod")
+    ch.args = ["600", host_key.clone(), user_key.clone(), "$dir/authorized_keys"]
+    let _ = try std.sys.Process.run_status(ch)
+
+    let port = free_port()?
+    let cfg = """
+        Port $port
+        ListenAddress 127.0.0.1
+        HostKey $host_key
+        AuthorizedKeysFile $dir/authorized_keys
+        PidFile $dir/sshd.pid
+        StrictModes no
+        PasswordAuthentication no
+        KbdInteractiveAuthentication no
+        UsePAM no
+        PubkeyAuthentication yes
+        PermitRootLogin no
+        """
+    std.sys.write_text("$dir/sshd_config", cfg) catch { e => fail Fault.Wrong("write sshd_config: $e") }
+    let env = bare_env(dir)
+    let prog = Program.start("Local sshd", sshd, ["-D", "-e", "-f", "$dir/sshd_config"], move env, dir, "$dir/sshd.log")?
+    let ready = try prog.wait_for_port(port, 10_000)
+    if ready is .Err(f) {
+        Program.stop(move prog)
+        fail f.clone()
+    }
+    (.Some(move prog), port, user_key)
+}
+
+priv fn devices_model(w: World) -> str fails { Fault } {
+    if (try w.model(.Antigravity)).ok() is .Some(m) { return "antigravity/$m" }
+    if (try w.model(.Claude)).ok() is .Some(m) { return "claude/$m" }
+    "codex/${w.model(.Codex)?}"
+}
+
+/// Starts a real thread on the worker so we have a thread with a worker host.
+priv fn start_worker_thread(mut b: Browser, w: World) -> str needs { Drive } fails { Fault } {
+    b.step("Create a thread on the worker")?
+    let model = devices_model(w)?
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    defer devices_patience(mut b, usual)
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.choose("composer.model", model)?
+    b.fill("composer.text", "Reply with only the word: ready")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    b.see("ready", "#turns .it .md")?
+    b.gone("Stop", "#head")?
+    b.where()?
+}
+
+priv fn devices_patience(mut b: Browser, patience: u64) { b.patience_ms = patience }
+
+/// Proves t3.devices.setup and installs the Android SDK & small emulator image in ~/.cache/noe/android with license acceptance if not cached.
+priv fn first_setup_and_android_install(mut b: Browser, w: World, thread_url: str) needs { Drive } fails { Fault } {
+    b.step("Run the first-time device setup wizard in the Devices panel")?
+    // Disable device support first so the setup wizard starts cleanly at step 1
+    open_settings(mut b, "simulators", "/settings/simulators")?
+    if b.sees("Turn off", "#simulators-settings")? {
+        b.click_for("simulators.toggle-use", .Text("disabled"))?
+    }
+    b.open(thread_url)?
+    open_panel(mut b, "devices")?
+    b.see("Set up phones and simulators", "#device-panel-body")?
+    b.look("devices-setup-step1")?
+    b.click_for("devices.setup-enable", .Text("Checks Xcode"))?
+    b.see("iOS", "#device-panel-body")?
+    b.see("Android", "#device-panel-body")?
+    b.click_for("devices.setup-check", .Sends("/refresh"))?
+    b.click_for("devices.setup-back", .Text("Enable this worker"))?
+    b.click_for("devices.setup-next", .Text("Checks Xcode"))?
+    b.click_for("devices.setup-next", .Text("Allow agents on this worker"))?
+    b.click_for("devices.setup-agent", .Text("Agents allowed"))?
+    b.click_for("devices.setup-done", .Text("Refresh devices"))?
+    b.proves("t3.devices.setup")
+
+    // Check KVM before trying to install/boot the Android emulator
+    if !(std.sys.Fs.exists("/dev/kvm") ?? false) {
+        fail Fault.Missing("/dev/kvm is not available on this machine for Android Emulator")
+    }
+
+    b.step("Ensure Android SDK and small emulator image are installed via the web page with license")?
+    b.click_for("devices.refresh", .Sends("/refresh"))?
+    if !b.sees("noe phone", "#device-panel-body")? {
+        b.click_for("devices.settings-link", .Page("/settings/simulators"))?
+        b.see("Install Android tools and image", "#simulators-settings")?
+        b.click_for("simulators.android-setup", .Text("Android Software Development Kit License Agreement"))?
+        b.look("simulators-android-license")?
+        b.click_for("simulators.android-accept", .Any)?
+        let usual = b.patience_ms
+        b.patience_ms = 600_000
+        defer devices_patience(mut b, usual)
+        b.click_for("simulators.android-install-go", .Page("/settings/simulators"))?
+        b.see("are ready.", "#simulators-settings")?
+        b.open(thread_url)?
+        open_panel(mut b, "devices")?
+        b.click_for("devices.refresh", .Text("noe phone"))?
+    }
+}
+
+/// Proves t3.devices.panel, t3.devices.input, t3.devices.3d, and t3.devices.tools-drawer against the real Android emulator.
+priv fn live_android_emulator(mut b: Browser, w: World, thread_url: str) needs { Drive } fails { Fault } {
+    b.step("Start the Android emulator and see its live picture in the Devices panel")?
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    defer devices_patience(mut b, usual)
+
+    b.see("noe phone", "#device-panel-body")?
+    b.click_for("devices.open", .Sends("/open"))?
+    b.wait_for("live Android screen image", "document.querySelector('#device-screen-img')?.naturalWidth > 0")?
+    b.look("devices-live-panel")?
+
+    b.step("Touch, swipe, type and press buttons on the live device")?
+    b.click_for("devices.screen", .Sends("/tap"))?
+    b.fill("devices.text", "hello")?
+    b.click_for("devices.type", .Sends("/type"))?
+    b.click_for("devices.enter", .Sends("/key"))?
+    b.click_for("devices.home", .Sends("/key"))?
+    b.click_for("devices.back", .Sends("/key"))?
+    b.click_for("devices.recents", .Sends("/key"))?
+    b.click_for("devices.home", .Sends("/key"))?
+    b.click_for("devices.rotate", .Sends("/rotate"))?
+    b.click_for("devices.rotate", .Sends("/rotate"))?
+    b.click_for("devices.fold", .Sends("/fold"))?
+    b.click_for("devices.fold", .Sends("/fold"))?
+    b.click_for("devices.fold", .Sends("/fold"))?
+    b.click_for("devices.power", .Sends("/key"))?
+    b.click_for("devices.power", .Sends("/key"))?
+    b.proves("t3.devices.input")
+
+    b.step("Capture a screenshot and a recording from the live device")?
+    b.click_for("devices.screenshot", .Text("Screenshot saved."))?
+    b.click_for("devices.record-start", .Text("Stop recording"))?
+    nap(1200)
+    b.click_for("devices.record-stop", .Text("Recording saved"))?
+
+    b.step("Switch to 3D view (iPhone, iPad stand, Foldable) and back to Flat view")?
+    b.click_for("devices.view-3d", .Text("iPad / Stand"))?
+    b.click_for("devices.chassis-ipad", .Sends("/chassis"))?
+    b.click_for("devices.chassis-fold", .Sends("/chassis"))?
+    b.click_for("devices.chassis-phone", .Sends("/chassis"))?
+    b.click_for("devices.view-reset", .Any)?
+    b.look("devices-3d-view")?
+    b.click_for("devices.view-flat", .Gone("iPad / Stand"))?
+    b.proves("t3.devices.3d")
+
+    b.step("Use the Tools drawer: app, appearance, accessibility, location, permissions, element frames and logs")?
+    b.click_for("devices.tools-toggle", .Text("Display and accessibility"))?
+    b.click_for("devices.appearance-dark", .Sends("/tool"))?
+    b.click_for("devices.appearance-light", .Sends("/tool"))?
+    b.choose("devices.text-size", "large")?
+    b.click_for("devices.text-size-apply", .Sends("/tool"))?
+    b.choose("devices.text-size", "default")?
+    b.click_for("devices.text-size-apply", .Sends("/tool"))?
+    b.choose("devices.color-filter", "grayscale")?
+    b.click_for("devices.color-filter-apply", .Sends("/tool"))?
+    b.choose("devices.color-filter", "none")?
+    b.click_for("devices.color-filter-apply", .Sends("/tool"))?
+    b.click_for("devices.toggle-motion", .Sends("/tool"))?
+    b.click_for("devices.toggle-contrast", .Sends("/tool"))?
+    b.click_for("devices.toggle-borders", .Sends("/tool"))?
+    b.click_for("devices.toggle-borders", .Sends("/tool"))?
+    b.click_for("devices.toggle-network", .Sends("/tool"))?
+    b.click_for("devices.toggle-network", .Sends("/tool"))?
+    b.click_for("devices.toggle-overlay", .Sends("/tool"))?
+    b.wait_for("element frames overlay", "document.querySelectorAll('.dev-ax-box').length > 0")?
+    b.click_for("devices.toggle-overlay", .Sends("/tool"))?
+    b.fill("devices.loc-lat", "51.5074")?
+    b.fill("devices.loc-lon", "-0.1278")?
+    b.click_for("devices.loc-set", .Sends("/tool"))?
+    b.fill("devices.open-url-input", "https://example.com")?
+    b.click_for("devices.open-url", .Sends("/tool"))?
+    b.fill("devices.launch-app-input", "com.android.settings")?
+    b.click_for("devices.launch-app", .Sends("/tool"))?
+    b.fill("devices.perm-app", "com.android.settings")?
+    b.choose("devices.perm-kind", "camera")?
+    b.choose("devices.perm-decision", "grant")?
+    b.click_for("devices.perm-apply", .Sends("/tool"))?
+    b.click_for("devices.logs-refresh", .Sends("/tool"))?
+    b.look("devices-tools-drawer")?
+    b.click_for("devices.tools-toggle", .Gone("Display and accessibility"))?
+    b.proves("t3.devices.tools-drawer")
+
+    b.step("Closing the tab leaves the emulator running; floating over chat works")?
+    b.click_for("devices.add-another", .Text("Refresh devices"))?
+    b.click_for("devices.select", .Sends("/select"))?
+    b.click_for("devices.float", .Text("Floating device preview"))?
+    b.wait_for("floating screen image", "document.querySelector('#device-float-img')?.naturalWidth > 0")?
+    b.look("devices-float")?
+    b.click_for("devices.float-home", .Sends("/key"))?
+    b.click_for("devices.float-screen", .Sends("/tap"))?
+    b.click_for("devices.float-panel", .Text("Add device"))?
+    b.click_for("devices.float-close", .Any)?
+    b.click_for("devices.close-tab", .Text("Running"))?
+    b.proves("t3.devices.panel")
+}
+
+/// Proves t3.devices.agent and t3.devices.float (opens floating preview automatically when an agent opens a device).
+priv fn agent_drives_device(mut b: Browser, w: World, thread_url: str) needs { Drive } fails { Fault } {
+    b.step("Agent lists, opens, drives with agent-device, screenshots and closes the device; float opens automatically")?
+    let usual = b.patience_ms
+    b.patience_ms = 120_000
+    defer devices_patience(mut b, usual)
+    close_panel(mut b)?
+    b.fill("composer.text", "Use Noe's device tools and agent-device. 1) Call device_list. 2) Call device_open for the running Android emulator. 3) Run `agent-device version` in your shell. 4) Call device_screenshot. 5) Call device_close with shutdown=true so the emulator stops cleanly. Reply with the exact agent-device version output.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    b.wait_for("floating preview opened by agent", "document.querySelector('#device-float:not([hidden])') !== null")?
+    b.proves("t3.devices.float")
+    b.wait_for("device screenshot in thread", "document.querySelector('#turns .it .attachment')?.naturalWidth > 0")?
+    b.see("1.0.0", "#turns .it .md")?
+    b.gone("Stop", "#head")?
+    if b.sees("Failed", "#head")? { fail Fault.Wrong("The turn driving the device failed") }
+    b.proves("t3.devices.agent")
+
+    // Safety net: ensure emulator is stopped even if model skipped shutdown=true
+    open_panel(mut b, "devices")?
+    b.click_for("devices.refresh", .Sends("/refresh"))?
+    if b.sees("Stop all", "#device-panel-body")? {
+        b.click_for("devices.stop-all", .Gone("Running"))?
+    }
+}
+
+priv fn check_missing_platforms(mut b: Browser) needs { Drive } fails { Fault } {
+    b.step("Check iOS Simulator, paid Expo Simulators cloud and Simlock pool")?
+    if !(std.os.target() is .MacOs) {
+        fail Fault.Missing("iOS Simulators require a macOS worker with Xcode; Expo cloud simulators require a paid EXPO_TOKEN; Simlock pool requires a running Simlock gateway.")
+    }
 }

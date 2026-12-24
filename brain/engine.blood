@@ -544,6 +544,7 @@ pub fn World.on_hello(mut w: World, host: str, hello: wire.Hello) needs { Change
     w.touch("accounts")
     w.touch_models()
     w.programs_heard(host, hello.programs)
+    w.on_worker_devices_hello(host)
     w.dispatch()
 }
 

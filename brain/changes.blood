@@ -3,7 +3,7 @@ namespace brain
 
 /// The tabs of the right panel: the word in the address, and the name. A new tab is one line here and one line in
 /// `World.work_panel`.
-pub fn panel_tabs() -> Vec<(str, str)> { [("missions", "Missions"), ("changes", "Changes"), ("files", "Files"), ("terminal", "Terminal"), ("browser", "Browser"), ("subagents", "Subagents")] }
+pub fn panel_tabs() -> Vec<(str, str)> { [("missions", "Missions"), ("changes", "Changes"), ("files", "Files"), ("terminal", "Terminal"), ("browser", "Browser"), ("devices", "Devices"), ("subagents", "Subagents")] }
 
 /// What the panel is about: `home`, a `bot`, a `project` or a `thread`.
 pub struct About { pub kind: str, pub id: str = "", pub thread: Option<Thread> = Option.None }
@@ -122,6 +122,10 @@ pub fn World.work_panel(w: World, a: About, q: Req, mut on: Vec<str>) -> http.Sa
                 "browser" => {
                     on.push("browser:${t.id}")
                     w.browser_panel(mut h, t)
+                }
+                "devices" => {
+                    on.push("phone:${t.id}")
+                    w.devices_panel(mut h, t)
                 }
                 _ => {}
             }

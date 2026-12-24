@@ -1,0 +1,122 @@
+/* Phones, emulators and simulators in the right panel, Settings and floating over chat. */
+.devices-panel { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.devices-panel .btn { max-width: 100%; }
+.devices-panel .btn span { overflow: hidden; text-overflow: ellipsis; }
+
+.dev-tabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.dev-tabs [aria-pressed="true"] { background: var(--active); color: var(--text); }
+
+.dev-controls { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.dev-3d-bar { flex-wrap: wrap; }
+.dev-toggles { flex-wrap: wrap; }
+
+.dev-list-row, .dev-worker-row, .dev-source-row {
+  display: grid; gap: 6px; padding: 10px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--card);
+}
+.dev-list-row { display: flex; align-items: center; gap: 8px; }
+.stack-tight { display: grid; gap: 2px; min-width: 0; }
+.dev-versions { display: grid; gap: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
+.dev-license {
+  max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  padding: 10px; margin: 0 0 10px 0; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); font-size: 12px; line-height: 1.45;
+}
+
+/* Live device screen — Flat and interactive 3D phone / iPad / foldable chassis */
+.dev-stage {
+  position: relative; display: grid; place-items: center;
+  min-height: 240px; padding: 8px;
+  border: 1px solid var(--line-strong); border-radius: 10px;
+  background: var(--card); overflow: hidden;
+  user-select: none; -webkit-user-select: none;
+}
+.dev-chassis-body {
+  position: relative; max-width: 100%; display: grid; place-items: center;
+  transition: transform 0.25s ease;
+}
+.dev-screen {
+  position: relative; max-width: 100%; min-width: 120px; min-height: 180px;
+  border-radius: 6px; overflow: hidden; background: #000;
+  cursor: pointer; touch-action: none;
+}
+.dev-screen:focus-visible { outline: 2px solid var(--edge); outline-offset: 2px; }
+.dev-screen img { display: block; max-width: 100%; max-height: 520px; width: auto; height: auto; pointer-events: none; }
+.dev-screen img[hidden] { display: none; }
+
+/* 3D mode: realistic CSS 3D hardware chassis that turns, folds and stands up */
+.dev-stage-3d {
+  perspective: 1100px;
+  padding: 24px 16px 32px;
+  background: radial-gradient(circle at 50% 35%, rgba(255,255,255,0.06), transparent 70%), var(--card);
+  cursor: grab;
+}
+.dev-stage-3d:active { cursor: grabbing; }
+.dev-stage-3d .dev-chassis-body {
+  transform-style: preserve-3d;
+  transform: rotateX(var(--dev-rx, 10deg)) rotateY(var(--dev-ry, -16deg));
+  padding: 12px;
+  border-radius: 28px;
+  border: 2px solid rgba(255,255,255,0.22);
+  background: linear-gradient(145deg, #27272a, #09090b);
+  box-shadow: 0 22px 42px rgba(0,0,0,0.55), inset 0 1px 1px rgba(255,255,255,0.2);
+}
+.dev-stage-3d.dev-chassis-ipad .dev-chassis-body {
+  border-radius: 18px; padding: 14px;
+}
+.dev-stage-3d.dev-chassis-foldable .dev-chassis-body {
+  border-radius: 20px; padding: 10px;
+}
+.dev-stage-3d.dev-chassis-foldable[data-dev-fold="90"] .dev-chassis-body {
+  transform: rotateX(var(--dev-rx, 16deg)) rotateY(var(--dev-ry, -26deg)) skewY(-3deg);
+}
+.dev-stage-3d.dev-chassis-foldable[data-dev-fold="0"] .dev-chassis-body {
+  transform: rotateX(var(--dev-rx, 24deg)) rotateY(var(--dev-ry, -36deg)) scaleX(0.62);
+}
+.dev-stage-3d .dev-screen { border-radius: 18px; }
+.dev-stage-3d.dev-chassis-ipad .dev-screen { border-radius: 10px; }
+.dev-stand {
+  width: 72%; height: 14px; margin-top: 8px;
+  border-radius: 4px 4px 10px 10px;
+  background: linear-gradient(180deg, #3f3f46, #18181b);
+  border: 1px solid rgba(255,255,255,0.18);
+  transform: rotateX(-55deg);
+}
+
+/* Accessibility element frames overlay */
+.dev-ax-overlay { position: absolute; inset: 0; pointer-events: none; }
+.dev-ax-box {
+  position: absolute; box-sizing: border-box;
+  border: 1px solid #38bdf8; background: rgba(56, 189, 248, 0.12);
+}
+
+/* Tools drawer */
+.dev-tools { gap: 8px; }
+.dev-tools form { flex-wrap: wrap; }
+.dev-log {
+  max-height: 180px; overflow: auto; padding: 8px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg);
+  font-size: 11px; line-height: 1.45; word-break: break-word;
+}
+
+/* Floating mini-device over the chat */
+.dev-float {
+  position: fixed; right: 16px; bottom: 88px; z-index: 40;
+  width: 220px; max-width: calc(100vw - 24px);
+  border: 1px solid var(--line-strong); border-radius: 12px;
+  background: var(--bg); box-shadow: 0 12px 32px rgba(0,0,0,0.55);
+  overflow: hidden;
+}
+.dev-float[hidden] { display: none; }
+.dev-float-head {
+  padding: 4px 6px; border-bottom: 1px solid var(--line);
+  background: var(--card); cursor: move;
+}
+.dev-float-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-float-screen { min-height: 140px; border-radius: 0; }
+.dev-float-screen img { max-height: 300px; width: 100%; height: auto; }
+
+@media (max-width: 600px) {
+  .dev-float { width: 170px; right: 8px; bottom: 76px; }
+  .dev-screen img { max-height: 360px; }
+}

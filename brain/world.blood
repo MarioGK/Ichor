@@ -139,6 +139,8 @@ pub struct World {
     pub ingress: str = "",
     /// What the browser of a thread showed last, only while somebody may look. See `browser_panel.blood`.
     pub browsers: Map<str, wire.BrowserView> = Map.new(),
+    /// Phones, emulators and simulators across workers and threads. See `devices.blood`.
+    pub phone_hub: DeviceHubState = DeviceHubState {},
     /// When each server was asked to update last.
     pub asked_update: Map<str, u64> = Map.new(),
     pub prepares: Set<str> = Set.new(),

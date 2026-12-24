@@ -401,6 +401,9 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /browser/*/open", "browser.use", "Opened a page in the browser of a thread")
         rule("POST /browser/*/take", "browser.use", "Took over the browser of a thread")
         rule("POST /browser/**", "browser.use")
+        rule("POST /devices/*/look", "threads.read")
+        rule("POST /devices/**", "browser.use")
+        rule("POST /settings/simulators/**", "settings.write", "Changed phone and simulator settings")
         rule("POST /terminal/*/look", "terminals.read")
         rule("POST /terminal/*/drawer", "terminals.read")
         rule("POST /terminal/*/new", "terminals.use", "Opened a terminal")
@@ -615,10 +618,10 @@ priv fn topic_right(kind: str) -> str {
         "flows" | "flow-run" => "diagnostics.read"
         "mine" | "devices" | "keys" | "keylist" => OWN
         "sessions" => "access.read"
-        "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "connectionlist" | "skilllist" | "connection" | "skill" => "diagnostics.read"
+        "secrets" | "accounts" | "fleet" | "elastic" | "events" | "texts" | "connectionlist" | "skilllist" | "connection" | "skill" | "simulators" => "diagnostics.read"
         "bot-files" | "bot-history" | "bot-commit" | "bot-compare" => "files.read"
         "noes" => "access.read"
-        "linked" | "overview" | "sidelist" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" => "threads.read"
+        "linked" | "overview" | "sidelist" | "archive" | "asks" | "routines" | "reviews" | "missions" | "bots" | "models" | "activity" | "around" | "thread" | "browser" | "phone" | "phone-float" | "room" | "roomset" | "team" | "beside" | "strip" | "agents" | "routine" | "review" => "threads.read"
         "mtask" | "mhead" | "mmap" | "mlist" | "mtime" | "mthreads" | "guest" | "side-panel" | "linked-items" | "welcome" | "import" => "threads.read"
         _ => if kind == "bot" || kind.starts_with("bot-") { "threads.read" } else { EVERYTHING }
     }

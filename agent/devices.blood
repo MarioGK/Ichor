@@ -1,0 +1,1070 @@
+/// Phones, emulators and simulators on this worker.
+/// Mirrors the browser panel pattern (`agent/browser.blood` + `agent/browser_view.blood`):
+/// live pictures only leave the worker while a page is looking, and only when the screen or state changed.
+namespace agent
+
+pub const DEVICE_HUB_VERSION: str = "1.0.0"
+pub const AGENT_DEVICE_VERSION: str = "1.0.0"
+
+priv const DEVICE_LOOK_MS: u64 = 30_000
+priv const DEVICE_QUICK_MS: u64 = 500
+priv const DEVICE_SLOW_MS: u64 = 1_500
+
+/// Everything about phones and simulators shared by tasks of the agent.
+pub struct Devices {
+    pub orders: std.sync.Channel<wire.DeviceDo>,
+    pub state: std.sync.Mutex<DeviceState>,
+}
+
+pub struct DeviceState {
+    pub enabled: bool = false,
+    pub status: str = "disabled",
+    pub detail: str = "",
+    pub android_installing: bool = false,
+    pub android_note: str = "",
+    pub sources: Vec<wire.DeviceSourceSpec> = [],
+    pub last_report: wire.DeviceHostReport = wire.DeviceHostReport {},
+    /// Open device sessions per thread.
+    pub threads: Map<str, ThreadDevices> = Map.new(),
+    /// Live panel watchers per thread.
+    pub watches: Map<str, DeviceWatch> = Map.new(),
+    /// Emulator processes started by Noe (`avd_name` -> pid), so disabling or stopping can end them cleanly.
+    pub emu_pids: Map<str, u64> = Map.new(),
+    /// Active screen recordings (`thread` -> remote/local recording state).
+    pub recordings: Map<str, ActiveRecording> = Map.new(),
+    /// Last discovered devices, for resolving avd/serial/platform.
+    pub known: Vec<wire.DeviceInfo> = [],
+}
+
+pub struct ThreadDevices {
+    pub open: Vec<wire.OpenDevice> = [],
+    pub active_host: str = "",
+    pub active_id: str = "",
+    pub orientation: str = "portrait",
+    pub fold_angle: u64 = 180,
+    pub note: str = "",
+    pub foreground_app: str = "",
+    pub settings: wire.DeviceLiveSettings = wire.DeviceLiveSettings {},
+    pub elements: Vec<wire.DeviceElement> = [],
+    pub events: Vec<str> = [],
+    pub overlay_on: bool = false,
+    pub last_screenshot_id: str = "",
+    pub last_recording_path: str = "",
+}
+
+pub struct DeviceWatch {
+    pub until: u64 = 0,
+    pub next: u64 = 0,
+    pub moved: u64 = 0,
+    pub picture: str = "",
+    pub said: str = "",
+}
+
+pub struct ActiveRecording {
+    pub device_id: str,
+    pub platform: str,
+    pub pid: u64 = 0,
+    pub remote_path: str = "",
+    pub local_path: str = "",
+}
+
+pub fn Devices.new() -> Devices {
+    Devices {
+        orders: std.sync.Channel.new<wire.DeviceDo>(0),
+        state: std.sync.Mutex.new<DeviceState>(DeviceState {}),
+    }
+}
+
+pub fn Devices.close(move d: Devices) {
+    let Devices { orders, state } = move d
+    std.sync.Channel.release(move orders)
+    let _ = std.sync.Mutex.into_inner(move state)
+}
+
+pub fn device_now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+/// Folder where the worker keeps its managed `agent-device` CLI wrapper.
+pub fn device_bin_dir(setup: Setup) -> str { "${setup.data}/devices/bin" }
+
+/// Writes or updates the managed `agent-device` helper wrapper on this worker.
+pub fn ensure_agent_device_helper(setup: Setup) -> str needs { std.sys.Fs, std.sys.Process } {
+    let dir = device_bin_dir(setup)
+    let _ = try make_folder(dir)
+    let script = "$dir/agent-device"
+    let body = """
+        #!/bin/sh
+        # Managed by Noe (agent-device $AGENT_DEVICE_VERSION)
+        exec "${setup.program}" device "$@"
+        """
+    let _ = try write_file(script, body)
+    let ch = std.sys.command("chmod")
+    ch.args = ["+x", script.clone()]
+    let _ = try std.sys.Process.run_status(ch)
+    let _ = try write_file("${setup.data}/devices/agent-device.version", "$AGENT_DEVICE_VERSION\n")
+    script
+}
+
+/// Installed versions of `agent-device` on this worker.
+pub fn agent_device_versions(setup: Setup) -> wire.DeviceToolVersionInfo needs { std.sys.Fs } {
+    let script = "${device_bin_dir(setup)}/agent-device"
+    let installed: Vec<str> = []
+    let running = ""
+    if has(script) {
+        let ver = (std.sys.Fs.read_text("${setup.data}/devices/agent-device.version") ?? AGENT_DEVICE_VERSION).trim()
+        if !ver.is_empty() {
+            installed.push(ver.clone())
+            running = ver
+        }
+    }
+    wire.DeviceToolVersionInfo { required: AGENT_DEVICE_VERSION.clone(), running, installed }
+}
+
+/// Runs device order handling and frame streaming together so `agent.work` stays compact.
+pub fn mind_devices(crew: Crew) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    scope {
+        let b = fork { tend_devices(crew) }
+        let c = fork { show_devices(crew) }
+        std.tasks.Task.join_ok(move b)
+        std.tasks.Task.join_ok(move c)
+    }
+}
+
+/// Processes device orders from the brain, in order.
+pub fn tend_devices(crew: Crew) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    while !crew.is_stopping() {
+        let next = crew.devices.orders.recv() catch { _ => break }
+        handle_device_order(crew, next)
+    }
+    stop_all_managed_emulators(crew)
+}
+
+/// Streams live frames for threads that have a viewer looking at the Devices panel or floating preview.
+pub fn show_devices(crew: Crew) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    while !crew.is_stopping() {
+        std.sys.Clock.sleep(ms(100))
+        let now = device_now()
+        let due = crew.devices.state.with({ mut s => s.device_looks_due(now) })
+        for thread in due { push_device_view(crew, thread) }
+    }
+}
+
+fn DeviceState.device_looks_due(mut s: DeviceState, now: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let over: Vec<str> = []
+    s.watches.for_each({ thread, w => if w.until < now { over.push(thread.clone()) } else if w.next <= now { out.push(thread.clone()) } })
+    for t in over { let _ = s.watches.remove(t) }
+    out
+}
+
+/// Stops all emulators started by Noe when disabling device support or stopping the agent.
+pub fn stop_all_managed_emulators(crew: Crew) needs { std.sys.Process, std.sys.Fs } {
+    let pids: Vec<u64> = []
+    crew.devices.state.with { mut s =>
+        s.emu_pids.for_each({ _, pid => pids.push(pid) })
+        s.emu_pids = Map.new()
+        s.recordings = Map.new()
+    }
+    if !pids.is_empty() {
+        for pid in pids { kill_pid_quiet(pid) }
+    }
+    if android_adb_bin(crew.setup) is .Some(adb) {
+        for serial in android_running_serials(crew.setup, adb) {
+            if serial.starts_with("emulator-") {
+                let _ = run_cmd_out(crew.setup, adb, ["-s", serial.clone(), "emu", "kill"], 5_000)
+            }
+        }
+    }
+}
+
+priv fn kill_pid_quiet(pid: u64) needs { std.sys.Process } {
+    if pid == 0 { return }
+    let c = std.sys.command("kill")
+    c.args = ["-TERM", "$pid"]
+    c.timeout_ns = 3_000_000_000
+    let _ = try std.sys.Process.run_status(c)
+}
+
+priv fn handle_device_order(crew: Crew, order: wire.DeviceDo) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    match order {
+        .Enable { on } => {
+            if !on {
+                stop_all_managed_emulators(crew)
+                let report = wire.DeviceHostReport {
+                    enabled: false, status: "disabled", detail: "", kvm: has("/dev/kvm"),
+                    versions: wire.DeviceVersions {
+                        hub: wire.DeviceToolVersionInfo { required: DEVICE_HUB_VERSION.clone(), running: "", installed: [DEVICE_HUB_VERSION.clone()] },
+                        agent: agent_device_versions(crew.setup),
+                    },
+                }
+                crew.devices.state.with { mut s =>
+                    s.enabled = false
+                    s.status = "disabled"
+                    s.detail = ""
+                    s.threads = Map.new()
+                    s.watches = Map.new()
+                    s.last_report = report.clone()
+                }
+                Report.show(.DeviceHost { report })
+                return
+            }
+            let _ = ensure_agent_device_helper(crew.setup)
+            crew.devices.state.with { mut s =>
+                s.enabled = true
+                s.status = "starting"
+                s.detail = "Checking iOS and Android tools…"
+            }
+            let sources = crew.devices.state.with({ mut s => s.sources.clone() })
+            let report = probe_all_devices(crew, sources)
+            Report.show(.DeviceHost { report })
+        }
+        .Probe { sources } => {
+            crew.devices.state.with { mut s => s.sources = sources.clone() }
+            let enabled = crew.devices.state.with({ mut s => s.enabled })
+            if !enabled {
+                let report = probe_disabled_report(crew.setup)
+                crew.devices.state.with { mut s => s.last_report = report.clone() }
+                Report.show(.DeviceHost { report })
+                return
+            }
+            let report = probe_all_devices(crew, sources)
+            Report.show(.DeviceHost { report })
+        }
+        .UpdateTools => {
+            let _ = ensure_agent_device_helper(crew.setup)
+            let sources = crew.devices.state.with({ mut s => s.sources.clone() })
+            let enabled = crew.devices.state.with({ mut s => s.enabled })
+            let report = if enabled { probe_all_devices(crew, sources) } else { probe_disabled_report(crew.setup) }
+            Report.show(.DeviceHost { report })
+        }
+        .InstallAndroid { accept_license, avd_name } => {
+            if !accept_license {
+                crew.devices.state.with { mut s => s.android_note = "You must accept the Android SDK license before installing." }
+                let sources = crew.devices.state.with({ mut s => s.sources.clone() })
+                Report.show(.DeviceHost { report: probe_all_devices(crew, sources) })
+                return
+            }
+            install_android_tools(crew, if avd_name.trim().is_empty() { "noe_phone" } else { avd_name.trim() })
+        }
+        .TestSource { call_id, source } => {
+            let res = test_remote_source(crew.setup, call_id, source)
+            Report.say(.DeviceResult { result: res })
+        }
+        .Look { thread, all } => {
+            let now = device_now()
+            crew.devices.state.with { mut s =>
+                let w = s.watches.remove(thread) ?? DeviceWatch {}
+                if all || w.until < now {
+                    w.picture = ""
+                    w.said = ""
+                    w.next = 0
+                }
+                w.until = now + DEVICE_LOOK_MS
+                s.watches.insert(thread.clone(), move w)
+            }
+        }
+        .Open { thread, host_id, device_id, platform, boot, sources } => {
+            if !sources.is_empty() { crew.devices.state.with { mut s => s.sources = sources.clone() } }
+            let res = open_device_for_thread(crew, thread, host_id, device_id, platform, boot)
+            if res is .Err(why) {
+                crew.devices.state.with { mut s =>
+                    let td = s.threads.remove(thread) ?? ThreadDevices {}
+                    td.note = why.clone()
+                    s.threads.insert(thread.clone(), move td)
+                }
+            }
+            let src = crew.devices.state.with({ mut s => s.sources.clone() })
+            Report.show(.DeviceHost { report: probe_all_devices(crew, src) })
+            nudge_device_watch(crew, thread)
+            push_device_view(crew, thread)
+        }
+        .Close { thread, host_id, device_id, shutdown } => {
+            close_device_for_thread(crew, thread, host_id, device_id, shutdown)
+            if shutdown {
+                let src = crew.devices.state.with({ mut s => s.sources.clone() })
+                Report.show(.DeviceHost { report: probe_all_devices(crew, src) })
+            }
+            nudge_device_watch(crew, thread)
+            push_device_view(crew, thread)
+        }
+        .StopDevice { host_id, device_id, platform, sources } => {
+            if !sources.is_empty() { crew.devices.state.with { mut s => s.sources = sources.clone() } }
+            let _ = stop_single_device(crew, host_id, device_id, platform)
+            let src = crew.devices.state.with({ mut s => s.sources.clone() })
+            Report.show(.DeviceHost { report: probe_all_devices(crew, src) })
+        }
+        .StopAll { sources } => {
+            if !sources.is_empty() { crew.devices.state.with { mut s => s.sources = sources.clone() } }
+            stop_all_managed_emulators(crew)
+            ios_shutdown_all(crew.setup)
+            let src = crew.devices.state.with({ mut s => s.sources.clone() })
+            Report.show(.DeviceHost { report: probe_all_devices(crew, src) })
+        }
+        .Select { thread, host_id, device_id } => {
+            crew.devices.state.with { mut s =>
+                if s.threads.remove(thread) is .Some(td) {
+                    if td.open.any({ d => d.host_id == host_id && d.device_id == device_id }) {
+                        td.active_host = host_id.clone()
+                        td.active_id = device_id.clone()
+                        td.note = ""
+                    }
+                    s.threads.insert(thread.clone(), move td)
+                }
+            }
+            nudge_device_watch(crew, thread)
+            push_device_view(crew, thread)
+        }
+        .Tap { thread, x, y } => {
+            let note = run_on_active(crew, thread, { d => device_tap(crew, d, x, y) })
+            record_device_event(crew, thread, "Tap (${x.to_u64()}, ${y.to_u64()})", note)
+            nudge_device_watch(crew, thread)
+        }
+        .Swipe { thread, x1, y1, x2, y2, duration_ms } => {
+            let note = run_on_active(crew, thread, { d => device_swipe(crew, d, x1, y1, x2, y2, duration_ms) })
+            record_device_event(crew, thread, "Swipe (${x1.to_u64()},${y1.to_u64()}) -> (${x2.to_u64()},${y2.to_u64()})", note)
+            nudge_device_watch(crew, thread)
+        }
+        .Type { thread, text } => {
+            let note = run_on_active(crew, thread, { d => device_type(crew, d, text) })
+            record_device_event(crew, thread, "Typed text", note)
+            nudge_device_watch(crew, thread)
+        }
+        .Key { thread, key } => {
+            let note = run_on_active(crew, thread, { d => device_key(crew, d, key) })
+            record_device_event(crew, thread, "Key: $key", note)
+            nudge_device_watch(crew, thread)
+        }
+        .Fold { thread, angle } => {
+            let clamped = std.num.min(angle, 180)
+            let note = run_on_active(crew, thread, { d => device_fold(crew, d, clamped) })
+            crew.devices.state.with { mut s =>
+                if s.threads.remove(thread) is .Some(td) {
+                    td.fold_angle = clamped
+                    s.threads.insert(thread.clone(), move td)
+                }
+            }
+            record_device_event(crew, thread, "Fold angle ${clamped}°", note)
+            nudge_device_watch(crew, thread)
+            push_device_view(crew, thread)
+        }
+        .Rotate { thread, orientation } => {
+            let note = run_on_active(crew, thread, { d => device_rotate(crew, d, orientation) })
+            crew.devices.state.with { mut s =>
+                if s.threads.remove(thread) is .Some(td) {
+                    td.orientation = orientation.clone()
+                    s.threads.insert(thread.clone(), move td)
+                }
+            }
+            record_device_event(crew, thread, "Rotated to $orientation", note)
+            nudge_device_watch(crew, thread)
+            push_device_view(crew, thread)
+        }
+        .Tool { thread, action } => {
+            handle_device_tool(crew, thread, action)
+            nudge_device_watch(crew, thread)
+            push_device_view(crew, thread)
+        }
+        .AgentCall { call_id, thread, turn, name, args, sources } => {
+            if !sources.is_empty() { crew.devices.state.with { mut s => s.sources = sources.clone() } }
+            let res = handle_agent_device_call(crew, call_id, thread, turn, name, args)
+            Report.say(.DeviceResult { result: res })
+        }
+    }
+}
+
+priv fn nudge_device_watch(crew: Crew, thread: str) needs { std.sys.Clock } {
+    let now = device_now()
+    crew.devices.state.with { mut s =>
+        if s.watches.remove(thread) is .Some(w) {
+            w.moved = now
+            w.next = 0
+            s.watches.insert(thread.clone(), move w)
+        }
+    }
+}
+
+priv fn record_device_event(crew: Crew, thread: str, label: str, err: str) {
+    crew.devices.state.with { mut s =>
+        if s.threads.remove(thread) is .Some(td) {
+            if !err.is_empty() { td.note = err.clone() } else { td.note = "" }
+            let entry = if err.is_empty() { label.clone() } else { "$label ($err)" }
+            if td.events.len() >= 100 { td.events.drop_front(1) }
+            td.events.push(clip(entry, 240))
+            s.threads.insert(thread.clone(), move td)
+        }
+    }
+}
+
+priv fn probe_disabled_report(setup: Setup) -> wire.DeviceHostReport needs { std.sys.Fs } {
+    wire.DeviceHostReport {
+        enabled: false,
+        status: "disabled",
+        detail: "",
+        kvm: has("/dev/kvm"),
+        versions: wire.DeviceVersions {
+            hub: wire.DeviceToolVersionInfo { required: DEVICE_HUB_VERSION.clone(), running: "", installed: [DEVICE_HUB_VERSION.clone()] },
+            agent: agent_device_versions(setup),
+        },
+        android_sdk: android_adb_bin(setup).is_some(),
+        android_avd: false,
+    }
+}
+
+/// Probes local iOS & Android SDKs, versions, devices and all configured remote sources.
+pub fn probe_all_devices(crew: Crew, sources: Vec<wire.DeviceSourceSpec>) -> wire.DeviceHostReport needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let _ = ensure_agent_device_helper(crew.setup)
+    let devices: Vec<wire.DeviceInfo> = []
+    let platforms: Vec<wire.DevicePlatformInfo> = []
+    let (ios_info, ios_devs, simctl_ver) = probe_ios_devices(crew.setup)
+    platforms.push(move ios_info)
+    for d in ios_devs { devices.push(d.clone()) }
+    let (and_info, and_devs, adb_ver, emu_ver, has_sdk, has_avd) = probe_android_devices(crew.setup)
+    platforms.push(move and_info)
+    for d in and_devs { devices.push(d.clone()) }
+
+    let source_statuses: Vec<wire.DeviceSourceStatus> = []
+    for src in sources {
+        let (st, sdevs) = probe_remote_source(crew.setup, src)
+        source_statuses.push(move st)
+        for d in sdevs { devices.push(d.clone()) }
+    }
+
+    let (installing, note) = crew.devices.state.with({ mut s => (s.android_installing, s.android_note.clone()) })
+    let report = wire.DeviceHostReport {
+        enabled: true,
+        status: if installing { "installing" } else { "ready" },
+        detail: "",
+        kvm: has("/dev/kvm"),
+        platforms,
+        versions: wire.DeviceVersions {
+            hub: wire.DeviceToolVersionInfo { required: DEVICE_HUB_VERSION.clone(), running: DEVICE_HUB_VERSION.clone(), installed: [DEVICE_HUB_VERSION.clone()] },
+            agent: agent_device_versions(crew.setup),
+            adb: adb_ver,
+            emulator: emu_ver,
+            simctl: simctl_ver,
+        },
+        devices: devices.clone(),
+        source_statuses,
+        android_sdk: has_sdk,
+        android_avd: has_avd,
+        android_installing: installing,
+        android_note: note,
+    }
+    crew.devices.state.with { mut s =>
+        s.enabled = true
+        s.status = report.status.clone()
+        s.known = devices.clone()
+        s.last_report = report.clone()
+    }
+    report
+}
+
+priv fn find_known_device(crew: Crew, host_id: str, device_id: str) -> Option<wire.DeviceInfo> {
+    crew.devices.state.with({ mut s =>
+        for d in s.known {
+            if d.host_id == host_id && (d.id == device_id || (!d.serial.is_empty() && d.serial == device_id)) {
+                return .Some(d.clone())
+            }
+        }
+        .None
+    })
+}
+
+priv fn active_device_of(crew: Crew, thread: str) -> Option<wire.DeviceInfo> {
+    let (host, id, open_info) = crew.devices.state.with({ mut s =>
+        match s.threads.get_view(thread) {
+            .Some(td) => {
+                let matched: Option<wire.OpenDevice> = .None
+                for o in td.open {
+                    if o.host_id == td.active_host && o.device_id == td.active_id { matched = .Some(o.clone()) }
+                }
+                (td.active_host.clone(), td.active_id.clone(), matched)
+            }
+            .None => ("", "", Option<wire.OpenDevice>.None)
+        }
+    })
+    if id.is_empty() { return .None }
+    if find_known_device(crew, host, id) is .Some(d) { return .Some(d) }
+    match open_info {
+        .Some(o) => .Some(wire.DeviceInfo {
+            host_id: o.host_id, host_kind: o.host_kind, id: o.device_id.clone(), platform: o.platform, name: o.name, booted: true, serial: o.device_id,
+        })
+        .None => .None
+    }
+}
+
+priv fn run_on_active(crew: Crew, thread: str, work: |wire.DeviceInfo| -> Result<(), str>) -> str {
+    let .Some(dev) = active_device_of(crew, thread) else { return "Open a device first." }
+    match work(dev) { .Ok(_) => "", .Err(e) => e }
+}
+
+priv fn open_device_for_thread(crew: Crew, thread: str, host_id: str, device_id: str, platform: str, boot: bool) -> Result<wire.DeviceInfo, str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let resolved_host = if host_id.is_empty() { "local" } else { host_id.clone() }
+    let known = find_known_device(crew, resolved_host, device_id)
+    let dev = match known {
+        .Some(d) => d.clone()
+        .None => wire.DeviceInfo {
+            host_id: resolved_host.clone(),
+            host_label: if resolved_host == "local" { "This machine" } else { resolved_host.clone() },
+            host_kind: if resolved_host == "local" { "local" } else { "ssh" },
+            id: device_id.clone(),
+            platform: if platform.is_empty() { "android" } else { platform.clone() },
+            name: device_id.clone(),
+            booted: false,
+            physical: false,
+        }
+    }
+    if !dev.booted && boot {
+        if dev.host_kind == "local" {
+            if dev.platform == "android" {
+                let serial = android_boot_avd(crew, dev.id)?
+                dev.booted = true
+                dev.serial = serial
+            } else if dev.platform == "ios" {
+                ios_boot(crew.setup, dev.id)?
+                dev.booted = true
+            }
+        } else if dev.host_kind == "ssh" {
+            let src = find_source_spec(crew, dev.host_id)
+            if src is .Some(s) {
+                ssh_boot_device(crew.setup, s, dev.platform, dev.id)?
+                dev.booted = true
+            }
+        } else if dev.host_kind == "simlock" {
+            let src = find_source_spec(crew, dev.host_id)
+            if src is .Some(s) {
+                simlock_lease_device(crew.setup, s, dev.id)?
+                dev.booted = true
+            }
+        }
+    }
+    // Read initial detail (foreground app + settings) if local and booted.
+    let (fg, live_settings) = if dev.host_kind == "local" && dev.booted {
+        if dev.platform == "android" { android_read_detail(crew.setup, device_serial(dev)) }
+        else { ios_read_detail(crew.setup, dev.id) }
+    } else { ("", wire.DeviceLiveSettings {}) }
+
+    crew.devices.state.with { mut s =>
+        let td = s.threads.remove(thread) ?? ThreadDevices {}
+        let entry = wire.OpenDevice {
+            host_id: dev.host_id.clone(), device_id: dev.id.clone(), name: dev.name.clone(),
+            platform: dev.platform.clone(), host_kind: dev.host_kind.clone(),
+        }
+        if !td.open.any({ o => o.host_id == entry.host_id && o.device_id == entry.device_id }) { td.open.push(entry) }
+        td.active_host = dev.host_id.clone()
+        td.active_id = dev.id.clone()
+        td.foreground_app = fg
+        td.settings = live_settings
+        td.note = ""
+        if td.events.len() >= 100 { td.events.drop_front(1) }
+        td.events.push("Opened ${dev.name}")
+        s.threads.insert(thread.clone(), move td)
+    }
+    .Ok(dev)
+}
+
+priv fn close_device_for_thread(crew: Crew, thread: str, host_id: str, device_id: str, shutdown: bool) needs { std.sys.Process, std.sys.Fs } {
+    let target_devs: Vec<wire.OpenDevice> = []
+    crew.devices.state.with { mut s =>
+        if s.threads.remove(thread) is .Some(td) {
+            if device_id.is_empty() {
+                for o in td.open { target_devs.push(o.clone()) }
+                td.open = []
+                td.active_host = ""
+                td.active_id = ""
+            } else {
+                let kept: Vec<wire.OpenDevice> = []
+                for o in td.open {
+                    if (host_id.is_empty() || o.host_id == host_id) && o.device_id == device_id {
+                        target_devs.push(o.clone())
+                    } else {
+                        kept.push(o.clone())
+                    }
+                }
+                td.open = kept
+                if td.active_id == device_id && (host_id.is_empty() || td.active_host == host_id) {
+                    if !td.open.is_empty() {
+                        td.active_host = td.open[td.open.len() - 1].host_id.clone()
+                        td.active_id = td.open[td.open.len() - 1].device_id.clone()
+                    } else {
+                        td.active_host = ""
+                        td.active_id = ""
+                    }
+                }
+            }
+            s.threads.insert(thread.clone(), move td)
+        }
+    }
+    if shutdown {
+        for d in target_devs { let _ = stop_single_device(crew, d.host_id, d.device_id, d.platform) }
+    }
+}
+
+priv fn stop_single_device(crew: Crew, host_id: str, device_id: str, platform: str) -> Result<(), str> needs { std.sys.Process, std.sys.Fs } {
+    let resolved_host = if host_id.is_empty() { "local" } else { host_id.clone() }
+    let known = find_known_device(crew, resolved_host, device_id)
+    let kind = match known { .Some(d) => d.host_kind.clone(), .None => if resolved_host == "local" { "local" } else { "ssh" } }
+    if kind == "local" {
+        if platform == "ios" {
+            return ios_shutdown(crew.setup, device_id)
+        }
+        let serial = match known { .Some(d) => device_serial(d), .None => device_id.clone() }
+        return android_stop_device(crew, device_id, serial)
+    }
+    if kind == "simlock" {
+        if find_source_spec(crew, resolved_host) is .Some(src) {
+            return simlock_release_device(crew.setup, src, device_id)
+        }
+    }
+    .Ok(())
+}
+
+pub fn find_source_spec(crew: Crew, id: str) -> Option<wire.DeviceSourceSpec> {
+    crew.devices.state.with({ mut s =>
+        for src in s.sources { if src.id == id { return .Some(src.clone()) } }
+        .None
+    })
+}
+
+pub fn device_serial(d: wire.DeviceInfo) -> str {
+    if !d.serial.is_empty() { d.serial.clone() } else { d.id.clone() }
+}
+
+priv fn device_tap(crew: Crew, d: wire.DeviceInfo, x: f64, y: f64) -> Result<(), str> needs { std.sys.Process, std.sys.Fs } {
+    if d.platform == "ios" { return ios_tap(crew.setup, d.id, x, y) }
+    android_tap(crew.setup, device_serial(d), x, y)
+}
+
+priv fn device_swipe(crew: Crew, d: wire.DeviceInfo, x1: f64, y1: f64, x2: f64, y2: f64, duration_ms: u64) -> Result<(), str> needs { std.sys.Process, std.sys.Fs } {
+    if d.platform == "ios" { return ios_swipe(crew.setup, d.id, x1, y1, x2, y2, duration_ms) }
+    android_swipe(crew.setup, device_serial(d), x1, y1, x2, y2, duration_ms)
+}
+
+priv fn device_type(crew: Crew, d: wire.DeviceInfo, text: str) -> Result<(), str> needs { std.sys.Process, std.sys.Fs } {
+    if d.platform == "ios" { return ios_type(crew.setup, d.id, text) }
+    android_type(crew.setup, device_serial(d), text)
+}
+
+priv fn device_key(crew: Crew, d: wire.DeviceInfo, key: str) -> Result<(), str> needs { std.sys.Process, std.sys.Fs } {
+    if d.platform == "ios" { return ios_key(crew.setup, d.id, key) }
+    android_key(crew.setup, device_serial(d), key)
+}
+
+priv fn device_fold(crew: Crew, d: wire.DeviceInfo, angle: u64) -> Result<(), str> needs { std.sys.Process, std.sys.Fs } {
+    if d.platform == "ios" { return .Ok(()) }
+    android_fold(crew.setup, device_serial(d), angle)
+}
+
+priv fn device_rotate(crew: Crew, d: wire.DeviceInfo, orientation: str) -> Result<(), str> needs { std.sys.Process, std.sys.Fs } {
+    if d.platform == "ios" { return ios_rotate(crew.setup, d.id, orientation) }
+    android_rotate(crew.setup, device_serial(d), orientation)
+}
+
+priv fn handle_device_tool(crew: Crew, thread: str, action: wire.DeviceToolAction) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let .Some(dev) = active_device_of(crew, thread) else {
+        record_device_event(crew, thread, "Tool", "Open a device first.")
+        return
+    }
+    let serial = device_serial(dev)
+    match action {
+        .OpenUrl { url } => {
+            let r = if dev.platform == "ios" { ios_open_url(crew.setup, dev.id, url) } else { android_open_url(crew.setup, serial, url) }
+            record_device_event(crew, thread, "Open URL $url", err_of(r))
+        }
+        .LaunchApp { app_id } => {
+            let r = if dev.platform == "ios" { ios_launch_app(crew.setup, dev.id, app_id) } else { android_launch_app(crew.setup, serial, app_id) }
+            record_device_event(crew, thread, "Launch $app_id", err_of(r))
+            refresh_thread_detail(crew, thread, dev)
+        }
+        .TerminateApp { app_id } => {
+            let r = if dev.platform == "ios" { ios_terminate_app(crew.setup, dev.id, app_id) } else { android_terminate_app(crew.setup, serial, app_id) }
+            record_device_event(crew, thread, "Terminate $app_id", err_of(r))
+            refresh_thread_detail(crew, thread, dev)
+        }
+        .InstallApp { path } => {
+            let r = if dev.platform == "ios" { ios_install_app(crew.setup, dev.id, path) } else { android_install_app(crew.setup, serial, path) }
+            record_device_event(crew, thread, "Install $path", err_of(r))
+        }
+        .SetAppearance { value } => {
+            let r = if dev.platform == "ios" { ios_set_appearance(crew.setup, dev.id, value) } else { android_set_appearance(crew.setup, serial, value) }
+            if r.is_ok() { update_setting(crew, thread, { mut x => x.appearance = value.clone() }) }
+            record_device_event(crew, thread, "Appearance: $value", err_of(r))
+        }
+        .SetTextSize { value } => {
+            let r = if dev.platform == "ios" { ios_set_text_size(crew.setup, dev.id, value) } else { android_set_text_size(crew.setup, serial, value) }
+            if r.is_ok() { update_setting(crew, thread, { mut x => x.text_size = value.clone() }) }
+            record_device_event(crew, thread, "Text size: $value", err_of(r))
+        }
+        .SetToggle { setting, value } => {
+            let r = if dev.platform == "ios" { ios_set_toggle(crew.setup, dev.id, setting, value) } else { android_set_toggle(crew.setup, serial, setting, value) }
+            if r.is_ok() {
+                update_setting(crew, thread, { mut x =>
+                    match setting {
+                        "reduceMotion" => { x.reduce_motion = value }
+                        "increaseContrast" => { x.increase_contrast = value }
+                        "reduceTransparency" => { x.reduce_transparency = value }
+                        "showBorders" => { x.show_borders = value }
+                        "voiceOver" => { x.voice_over = value }
+                        "networkEnabled" => { x.network_enabled = value }
+                        _ => {}
+                    }
+                })
+            }
+            record_device_event(crew, thread, "$setting = $value", err_of(r))
+        }
+        .SetColorFilter { value } => {
+            let r = if dev.platform == "ios" { ios_set_color_filter(crew.setup, dev.id, value) } else { android_set_color_filter(crew.setup, serial, value) }
+            if r.is_ok() { update_setting(crew, thread, { mut x => x.color_filter = value.clone() }) }
+            record_device_event(crew, thread, "Color filter: $value", err_of(r))
+        }
+        .SetLocation { latitude, longitude } => {
+            let r = if dev.platform == "ios" { ios_set_location(crew.setup, dev.id, latitude, longitude) } else { android_set_location(crew.setup, serial, latitude, longitude) }
+            if r.is_ok() { update_setting(crew, thread, { mut x => x.location = "$latitude, $longitude" }) }
+            record_device_event(crew, thread, "Location $latitude, $longitude", err_of(r))
+        }
+        .ClearLocation => {
+            let r: Result<(), str> = if dev.platform == "ios" { ios_clear_location(crew.setup, dev.id) } else { Result<(), str>.Ok(()) }
+            if r.is_ok() { update_setting(crew, thread, { mut x => x.location = "" }) }
+            record_device_event(crew, thread, "Cleared location", err_of(r))
+        }
+        .SetPermission { app_id, permission, decision } => {
+            let r = if dev.platform == "ios" { ios_set_permission(crew.setup, dev.id, app_id, permission, decision) } else { android_set_permission(crew.setup, serial, app_id, permission, decision) }
+            record_device_event(crew, thread, "Permission $permission $decision ($app_id)", err_of(r))
+        }
+        .SendPush { app_id, payload } => {
+            let r: Result<(), str> = if dev.platform == "ios" { ios_send_push(crew.setup, dev.id, app_id, payload) } else { Result<(), str>.Err("Push notifications are only supported on iOS Simulators.") }
+            record_device_event(crew, thread, "Push to $app_id", err_of(r))
+        }
+        .SetOverlay { on } => {
+            let elems: Vec<wire.DeviceElement> = if on {
+                if dev.platform == "ios" { [] } else { android_dump_elements(crew.setup, serial) }
+            } else { [] }
+            crew.devices.state.with { mut s =>
+                if s.threads.remove(thread) is .Some(td) {
+                    td.overlay_on = on
+                    td.elements = elems
+                    s.threads.insert(thread.clone(), move td)
+                }
+            }
+            record_device_event(crew, thread, if on { "Element frames on" } else { "Element frames off" }, "")
+        }
+        .RefreshLogs { filter } => {
+            let lines = if dev.platform == "ios" { ios_logs(crew.setup, dev.id, filter) } else { android_logs(crew.setup, serial, filter) }
+            crew.devices.state.with { mut s =>
+                if s.threads.remove(thread) is .Some(td) {
+                    for line in lines {
+                        if td.events.len() >= 120 { td.events.drop_front(1) }
+                        td.events.push(clip(line, 240))
+                    }
+                    s.threads.insert(thread.clone(), move td)
+                }
+            }
+        }
+        .Screenshot { turn } => {
+            match capture_device_png(crew.setup, dev) {
+                .Ok((b64, _, _)) => {
+                    let save_dir = "${crew.setup.data}/devices/screenshots/$thread"
+                    let _ = try make_folder(save_dir)
+                    let stamp = wall_ms()
+                    let file = "$save_dir/shot-$stamp.png"
+                    if (try std.enc.base64_decode_vec(b64, .Standard)).ok() is .Some(raw) {
+                        let _ = try std.sys.Fs.write(file, raw)
+                    }
+                    if !turn.is_empty() {
+                        Report.say(.Picture {
+                            turn: turn.clone(),
+                            title: "${dev.name} screenshot",
+                            picture: wire.Attachment { name: "device.png", mime: "image/png", data: b64 },
+                        })
+                    }
+                    crew.devices.state.with { mut s =>
+                        if s.threads.remove(thread) is .Some(td) {
+                            td.last_screenshot_id = file.clone()
+                            td.note = "Screenshot saved."
+                            if td.events.len() >= 100 { td.events.drop_front(1) }
+                            td.events.push("Saved screenshot: shot-$stamp.png")
+                            s.threads.insert(thread.clone(), move td)
+                        }
+                    }
+                }
+                .Err(e) => record_device_event(crew, thread, "Screenshot failed", e)
+            }
+        }
+        .RecordStart => {
+            let dir = "${crew.setup.data}/devices/recordings/$thread"
+            let _ = try make_folder(dir)
+            let local_path = "$dir/rec-${wall_ms()}.mp4"
+            let r = if dev.platform == "ios" { ios_record_start(crew, thread, dev.id, local_path) } else { android_record_start(crew, thread, serial, local_path) }
+            record_device_event(crew, thread, "Recording started", err_of(r))
+        }
+        .RecordStop { .. } => {
+            let r = if dev.platform == "ios" { ios_record_stop(crew, thread) } else { android_record_stop(crew, thread, serial) }
+            match r {
+                .Ok(path) => {
+                    crew.devices.state.with { mut s =>
+                        if s.threads.remove(thread) is .Some(td) {
+                            td.last_recording_path = path.clone()
+                            td.note = "Recording saved to $path"
+                            if td.events.len() >= 100 { td.events.drop_front(1) }
+                            td.events.push("Recording saved: $path")
+                            s.threads.insert(thread.clone(), move td)
+                        }
+                    }
+                }
+                .Err(e) => record_device_event(crew, thread, "Recording stop failed", e)
+            }
+        }
+        .RefreshDetail => refresh_thread_detail(crew, thread, dev)
+    }
+}
+
+priv fn err_of(r: Result<(), str>) -> str { match r { .Ok(_) => "", .Err(e) => e.clone() } }
+
+priv fn update_setting(crew: Crew, thread: str, change: |mut wire.DeviceLiveSettings| -> ()) {
+    crew.devices.state.with { mut s =>
+        if s.threads.remove(thread) is .Some(td) {
+            change(mut td.settings)
+            s.threads.insert(thread.clone(), move td)
+        }
+    }
+}
+
+priv fn refresh_thread_detail(crew: Crew, thread: str, dev: wire.DeviceInfo) needs { std.sys.Process, std.sys.Fs } {
+    let (fg, st) = if dev.platform == "ios" { ios_read_detail(crew.setup, dev.id) } else { android_read_detail(crew.setup, device_serial(dev)) }
+    crew.devices.state.with { mut s =>
+        if s.threads.remove(thread) is .Some(td) {
+            td.foreground_app = fg
+            td.settings = st
+            s.threads.insert(thread.clone(), move td)
+        }
+    }
+}
+
+/// Captures the active screen of a thread and sends `wire.Said.DeviceView` only when the frame or state changed.
+priv fn push_device_view(crew: Crew, thread: str) needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let dev = active_device_of(crew, thread)
+    let (view, w_opt) = crew.devices.state.with({ mut s =>
+        let w = s.watches.get_cloned(thread)
+        let td = s.threads.get_cloned(thread) ?? ThreadDevices {}
+        let rec = s.recordings.contains(thread)
+        let v = wire.DevicePanelView {
+            thread: thread.clone(),
+            active_host: td.active_host.clone(),
+            active_id: td.active_id.clone(),
+            active_name: match dev { .Some(d) => d.name.clone(), .None => "" },
+            active_platform: match dev { .Some(d) => d.platform.clone(), .None => "" },
+            active_host_kind: match dev { .Some(d) => d.host_kind.clone(), .None => "local" },
+            open: td.open.clone(),
+            orientation: td.orientation.clone(),
+            fold_angle: td.fold_angle,
+            recording: rec,
+            note: td.note.clone(),
+            foreground_app: td.foreground_app.clone(),
+            settings: td.settings.clone(),
+            elements: td.elements.clone(),
+            events: td.events.clone(),
+            overlay_on: td.overlay_on,
+            last_screenshot_id: td.last_screenshot_id.clone(),
+            last_recording_path: td.last_recording_path.clone(),
+        }
+        (v, w)
+    })
+    let image = ""
+    if dev is .Some(d) && d.booted {
+        if capture_device_png(crew.setup, d) is .Ok((b64, width, height)) {
+            image = b64
+            view.width = width
+            view.height = height
+        }
+    }
+    let prev_pic = match w_opt { .Some(w) => w.picture.clone(), .None => "" }
+    let prev_said = match w_opt { .Some(w) => w.said.clone(), .None => "" }
+    let picture = if view.active_id.is_empty() { "" } else if image.is_empty() { prev_pic.clone() } else { digest(image) }
+    let changed = picture != prev_pic
+    let said = std.json.encode(view)
+    if changed || said != prev_said || w_opt.is_none() {
+        view.image = move image
+        view.image_mime = "image/png"
+        Report.show(.DeviceView { view })
+    }
+    let now = device_now()
+    crew.devices.state.with { mut s =>
+        if s.watches.remove(thread) is .Some(x) {
+            if x.said == prev_said && x.picture == prev_pic {
+                x.said = said
+                x.picture = picture
+            }
+            if changed { x.moved = now }
+            x.next = now + (if now < x.moved + 3_000 { DEVICE_QUICK_MS } else { DEVICE_SLOW_MS })
+            s.watches.insert(thread.clone(), move x)
+        }
+    }
+}
+
+/// Captures a PNG screenshot of a device and returns `(base64, width, height)`.
+pub fn capture_device_png(setup: Setup, d: wire.DeviceInfo) -> Result<(str, u64, u64), str> needs { std.sys.Process, std.sys.Fs } {
+    let raw = if d.platform == "ios" { ios_screencap(setup, d.id)? } else { android_screencap(setup, device_serial(d))? }
+    let (w, h) = png_dimensions(raw.view_of())
+    .Ok((std.enc.base64_str(raw.view_of(), .Standard), w, h))
+}
+
+/// Parses PNG width and height from the 24-byte IHDR header.
+pub fn png_dimensions(data: [u8]) -> (u64, u64) {
+    if data.len() < 24 || data[0] != 0x89 || data[1] != 0x50 || data[2] != 0x4E || data[3] != 0x47 { return (0, 0) }
+    let w = (data[16].to_u64() << 24) | (data[17].to_u64() << 16) | (data[18].to_u64() << 8) | data[19].to_u64()
+    let h = (data[20].to_u64() << 24) | (data[21].to_u64() << 16) | (data[22].to_u64() << 8) | data[23].to_u64()
+    (w, h)
+}
+
+/// Executes an MCP device tool call on this worker (`device_list`, `device_open`, `device_screenshot`, `device_close`).
+priv fn handle_agent_device_call(crew: Crew, call_id: str, thread: str, turn: str, name: str, args: str) -> wire.DeviceCallResult needs { Report, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let sources = crew.devices.state.with({ mut s => s.sources.clone() })
+    match name {
+        "device_list" => {
+            let report = probe_all_devices(crew, sources)
+            Report.show(.DeviceHost { report: report.clone() })
+            let open = crew.devices.state.with({ mut s =>
+                match s.threads.get_view(thread) { .Some(td) => td.open.clone(), .None => [] }
+            })
+            let lines: Vec<str> = []
+            lines.push("Platforms:")
+            for p in report.platforms {
+                lines.push("- ${p.platform}: ${if p.available { "available" } else { "unavailable (${p.reason})" }}")
+            }
+            lines.push("Devices (${report.devices.len()}):")
+            for d in report.devices {
+                lines.push("- id=${d.id} host=${d.host_id} platform=${d.platform} name=\"${d.name}\" version=\"${d.version}\" ${if d.booted { "running" } else { "stopped" }}${if d.physical { " physical" } else { "" }}")
+            }
+            if !open.is_empty() {
+                lines.push("Open in this thread:")
+                for o in open { lines.push("- ${o.name} (${o.platform}, id=${o.device_id}, host=${o.host_id})") }
+            }
+            wire.DeviceCallResult { call_id: call_id.clone(), text: std.text.join(lines, "\n") }
+        }
+        "device_open" => {
+            let (req_id, req_host, req_plat) = parse_device_open_args(args)
+            let report = probe_all_devices(crew, sources)
+            Report.show(.DeviceHost { report: report.clone() })
+            let chosen: Option<wire.DeviceInfo> = .None
+            for d in report.devices {
+                if !req_id.is_empty() {
+                    if d.id == req_id && (req_host.is_empty() || d.host_id == req_host) { chosen = .Some(d.clone()); break }
+                } else {
+                    if (req_host.is_empty() || d.host_id == req_host) && (req_plat.is_empty() || d.platform == req_plat) {
+                        if chosen.is_none() || d.booted { chosen = .Some(d.clone()) }
+                    }
+                }
+            }
+            let .Some(dev) = chosen else {
+                return wire.DeviceCallResult { call_id: call_id.clone(), text: "No matching device was found. Call device_list first.", failed: true }
+            }
+            match open_device_for_thread(crew, thread, dev.host_id, dev.id, dev.platform, true) {
+                .Ok(opened) => {
+                    let _ = ensure_agent_device_helper(crew.setup)
+                    let r2 = probe_all_devices(crew, sources)
+                    Report.show(.DeviceHost { report: r2 })
+                    push_device_view(crew, thread)
+                    let serial = device_serial(opened)
+                    let cli = "agent-device --device $serial --platform ${opened.platform}"
+                    let text = "Opened ${opened.name} (${opened.platform}, id=${opened.id}, serial=$serial).\nDrive it with: $cli <tap|swipe|type|key|open|launch|terminate|install|screenshot|logs|tree|rotate> ..."
+                    wire.DeviceCallResult { call_id: call_id.clone(), text, opened_thread: thread.clone(), opened_device: opened.id }
+                }
+                .Err(e) => wire.DeviceCallResult { call_id: call_id.clone(), text: e, failed: true }
+            }
+        }
+        "device_screenshot" => {
+            let (req_id, req_host, _) = parse_device_open_args(args)
+            let dev = if !req_id.is_empty() {
+                find_known_device(crew, if req_host.is_empty() { "local" } else { req_host }, req_id)
+            } else {
+                active_device_of(crew, thread)
+            }
+            let .Some(d) = dev else {
+                return wire.DeviceCallResult { call_id: call_id.clone(), text: "No device is open in this thread. Call device_open first.", failed: true }
+            }
+            match capture_device_png(crew.setup, d) {
+                .Ok((b64, w, h)) => {
+                    if !turn.is_empty() {
+                        Report.say(.Picture {
+                            turn: turn.clone(),
+                            title: "${d.name} (${w}x${h})",
+                            picture: wire.Attachment { name: "device.png", mime: "image/png", data: b64.clone() },
+                        })
+                    }
+                    wire.DeviceCallResult {
+                        call_id: call_id.clone(),
+                        text: "Screenshot of ${d.name} (${w}x${h}).",
+                        image_mime: "image/png",
+                        image_data: b64,
+                    }
+                }
+                .Err(e) => wire.DeviceCallResult { call_id: call_id.clone(), text: e, failed: true }
+            }
+        }
+        "device_close" => {
+            let (req_id, req_host, shutdown) = parse_device_close_args(args)
+            close_device_for_thread(crew, thread, req_host, req_id, shutdown)
+            if shutdown { Report.show(.DeviceHost { report: probe_all_devices(crew, sources) }) }
+            push_device_view(crew, thread)
+            wire.DeviceCallResult { call_id: call_id.clone(), text: if shutdown { "Closed and powered off the device." } else { "Closed the device panel tab." } }
+        }
+        _ => wire.DeviceCallResult { call_id: call_id.clone(), text: "Unknown device tool: $name", failed: true }
+    }
+}
+
+priv fn parse_device_open_args(args: str) -> (str, str, str) {
+    try {
+        let c = std.json.Cursor.new(if args.trim().is_empty() { "{}" } else { args })
+        (c.str_or("deviceId", "")?, c.str_or("hostId", "")?, c.str_or("platform", "")?)
+    } catch { _ => ("", "", "") }
+}
+
+priv fn parse_device_close_args(args: str) -> (str, str, bool) {
+    try {
+        let c = std.json.Cursor.new(if args.trim().is_empty() { "{}" } else { args })
+        (c.str_or("deviceId", "")?, c.str_or("hostId", "")?, c.bool_or("shutdown", false)?)
+    } catch { _ => ("", "", false) }
+}
+
+/// Spawns a detached background command with stderr redirected to `log_path` and returns its PID.
+pub fn spawn_bg_pid(env: Vec<str>, program: str, args: Vec<str>, log_path: str) -> Result<u64, str> needs { std.sys.Process } {
+    let c = std.sys.command("/bin/sh")
+    let sh_args: Vec<str> = [
+        "-c",
+        r#"log=$1; shift; nohup "$@" </dev/null >/dev/null 2>"$log" & echo $!"#,
+        "sh",
+        if log_path.is_empty() { "/dev/null" } else { log_path.clone() },
+        program.clone(),
+    ]
+    for a in args { sh_args.push(a.clone()) }
+    c.args = sh_args
+    c.env = .Some(env.clone())
+    c.timeout_ns = 10_000_000_000
+    let out = std.sys.Process.run_status(c) catch { e => return .Err("Could not start $program: $e") }
+    if !(out.status is .Code { code: 0 }) { return .Err("Could not start $program: ${clip(out.stderr.trim(), 240)}") }
+    let pid = std.num.parse_u64(out.stdout.trim()) ?? 0
+    if pid == 0 { return .Err("Started $program but did not get its process id.") }
+    .Ok(pid)
+}
+
+/// Runs a command with the worker's environment and returns stdout on success.
+pub fn run_cmd_out(setup: Setup, program: str, args: Vec<str>, timeout_ms: u64 = 15_000) -> Result<str, str> needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    c.env = .Some(setup.env.clone())
+    c.timeout_ns = timeout_ms * 1_000_000
+    let out = std.sys.Process.run_status(c) catch { e => return .Err("$program: $e") }
+    if out.status is .Code { code: 0 } { return .Ok(out.stdout) }
+    let err = if out.stderr.trim().is_empty() { out.stdout.trim() } else { out.stderr.trim() }
+    .Err(if err.is_empty() { "$program exited with an error." } else { clip(err, 400) })
+}
+
+/// Runs a command and returns raw stdout bytes on success.
+pub fn run_cmd_bytes(setup: Setup, program: str, args: Vec<str>, timeout_ms: u64 = 15_000) -> Result<Vec<u8>, str> needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    c.env = .Some(setup.env.clone())
+    c.timeout_ns = timeout_ms * 1_000_000
+    let out = std.sys.run_bytes(c, 32_000_000) catch { e => return .Err("$program: $e") }
+    if out.status is .Code { code: 0 } { return .Ok(out.stdout) }
+    .Err("$program failed.")
+}

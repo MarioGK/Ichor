@@ -1,0 +1,320 @@
+/// Phones, emulators and simulators in the brain: settings, remote device sources, live panel state,
+/// floating preview state and routing. The brain never runs adb, emulator or simctl: every operation is
+/// ordered on the worker agent.
+namespace brain
+
+/// Largest device frame passed through, as base64.
+priv const DEVICE_IMAGE_LIMIT: u64 = 6_000_000
+
+/// Saved remote device source (stored as JSON in `World.prefs` under `devices.source.<id>`).
+/// Tokens are never stored in plaintext here: they live in `World.secrets` (sealed with age) or `secret_id`.
+@derive(std.Json, std.Eq)
+pub struct DeviceSource {
+    pub id: str,
+    /// `ssh`, `eas`, or `simlock`.
+    pub kind: str,
+    pub label: str,
+    pub target: str = "",
+    pub identity_file: str = "",
+    pub port: u64 = 0,
+    pub app_id: str = "",
+    pub gateway_url: str = "",
+    /// Id of the sealed secret in `World.secrets` holding the Expo or Simlock token, if set.
+    pub secret_id: str = "",
+    pub max_session_minutes: u64 = 30,
+    pub idle_minutes: u64 = 10,
+    pub max_concurrent: u64 = 2,
+    pub max_leases: u64 = 2,
+    pub max_lease_minutes: u64 = 60,
+}
+
+/// Result of the latest connection test for a remote source, kept in memory.
+pub struct SourceTestState {
+    pub pending: bool = false,
+    pub ok: bool = false,
+    pub detail: str = "",
+    pub at: u64 = 0,
+}
+
+/// Pending MCP tool call waiting for a worker's `DeviceResult`.
+pub struct DeviceCallWait {
+    pub turn: str,
+    pub thread: str,
+    pub tool: str,
+    pub until: u64,
+    pub done: Option<wire.DeviceCallResult> = Option.None,
+}
+
+/// All in-memory device hub state on `World`.
+pub struct DeviceHubState {
+    /// Latest host report per worker host id.
+    pub hosts: Map<str, wire.DeviceHostReport> = Map.new(),
+    /// Latest live device view per thread id.
+    pub views: Map<str, wire.DevicePanelView> = Map.new(),
+    /// Threads currently showing the floating mini-device over chat.
+    pub floating: Set<str> = Set.new(),
+    /// Threads with the Tools drawer open in the panel.
+    pub tools_open: Set<str> = Set.new(),
+    /// Threads currently in 3D view (`3d` vs `flat`) and chosen 3D chassis (`phone` | `ipad` | `foldable`).
+    pub view_3d: Set<str> = Set.new(),
+    pub chassis: Map<str, str> = Map.new(),
+    /// Latest test result per source id.
+    pub source_tests: Map<str, SourceTestState> = Map.new(),
+    /// Pending `device_*` MCP tool calls, keyed by `dev_<id>`.
+    pub waits: Map<str, DeviceCallWait> = Map.new(),
+    /// Which first-setup wizard step each workspace is on (`0`, `1`, `2`).
+    pub setup_step: Map<str, u64> = Map.new(),
+}
+
+// --- Preferences helpers ---
+
+pub fn World.devices_enabled(w: World, workspace: str) -> bool {
+    w.pref(.Workspace(workspace_key(workspace)), "devices.use") == "1"
+}
+
+pub fn World.devices_setup_done(w: World, workspace: str) -> bool {
+    w.pref(.Workspace(workspace_key(workspace)), "devices.setup_done") == "1"
+}
+
+pub fn World.devices_auto_float(w: World, workspace: str) -> bool {
+    w.pref(.Workspace(workspace_key(workspace)), "devices.auto_float") != "0"
+}
+
+/// Whether agents may drive devices on a worker host (default off).
+pub fn World.host_device_agent(w: World, host_id: str) -> bool {
+    !host_id.is_empty() && w.pref(.Host(host_id.clone()), "devices.agent") == "on"
+}
+
+/// Per-project override for agent device access: `""` (inherit), `"on"`, or `"off"`.
+pub fn World.project_device_agent(w: World, project_id: str) -> str {
+    if project_id.is_empty() { return "" }
+    w.pref(.Project(project_id.clone()), "devices.agent")
+}
+
+/// Whether a thread's model is allowed to use `device_*` tools (off by default, by machine or project).
+pub fn World.agent_can_use_devices(w: World, t: Thread) -> bool {
+    if !w.devices_enabled(t.workspace) { return false }
+    if !t.project.is_empty() {
+        let proj = w.project_device_agent(t.project)
+        if proj == "on" { return true }
+        if proj == "off" { return false }
+    }
+    w.host_device_agent(t.host)
+}
+
+/// Configured remote device sources of a workspace.
+pub fn World.device_sources(w: World, workspace: str) -> Vec<DeviceSource> {
+    let out: Vec<DeviceSource> = []
+    for p in w.prefs_from(.Workspace(workspace_key(workspace)), "devices.source.") {
+        if (try std.json.decode<DeviceSource>(p.value)).ok() is .Some(src) { out.push(src) }
+    }
+    out.sort_by({ a, b => a.label.cmp(b.label) })
+    out
+}
+
+pub fn World.device_source(w: World, workspace: str, id: str) -> Option<DeviceSource> {
+    let raw = w.pref(.Workspace(workspace_key(workspace)), "devices.source.$id")
+    if raw.is_empty() { return .None }
+    (try std.json.decode<DeviceSource>(raw)).ok()
+}
+
+pub fn World.save_device_source(mut w: World, workspace: str, src: DeviceSource) needs { store.Db } {
+    w.set_pref(.Workspace(workspace_key(workspace)), "devices.source.${src.id}", std.json.encode(src))
+}
+
+pub fn World.remove_device_source(mut w: World, workspace: str, id: str) needs { store.Db } {
+    if w.device_source(workspace, id) is .Some(src) {
+        if !src.secret_id.is_empty() && w.secrets.has(src.secret_id) {
+            w.secrets.drop(src.secret_id)
+            let _ = w.values.remove(src.secret_id)
+        }
+    }
+    w.set_pref(.Workspace(workspace_key(workspace)), "devices.source.$id", "")
+    let _ = w.phone_hub.source_tests.remove(id)
+}
+
+/// Converts workspace sources to wire specs, resolving sealed tokens from memory.
+pub fn World.device_source_specs(w: World, workspace: str) -> Vec<wire.DeviceSourceSpec> {
+    let out: Vec<wire.DeviceSourceSpec> = []
+    for src in w.device_sources(workspace) { out.push(w.source_to_spec(src)) }
+    out
+}
+
+pub fn World.source_to_spec(w: World, src: DeviceSource) -> wire.DeviceSourceSpec {
+    let token = if src.secret_id.is_empty() { "" } else { w.values.get_cloned(src.secret_id) ?? "" }
+    wire.DeviceSourceSpec {
+        kind: src.kind.clone(), id: src.id.clone(), label: src.label.clone(), target: src.target.clone(),
+        identity_file: src.identity_file.clone(), port: src.port, app_id: src.app_id.clone(),
+        gateway_url: src.gateway_url.clone(), token,
+        max_session_minutes: src.max_session_minutes, idle_minutes: src.idle_minutes,
+        max_concurrent: src.max_concurrent, max_leases: src.max_leases,
+        max_lease_minutes: src.max_lease_minutes,
+    }
+}
+
+/// All connected worker hosts.
+pub fn World.worker_hosts(w: World) -> Vec<Host> needs { std.sys.Clock } {
+    let out: Vec<Host> = []
+    for h in w.hosts.rows.values() {
+        if h.role == .Workers && w.online(h.id) { out.push(h.clone()) }
+    }
+    out.sort_by({ a, b => a.name.cmp(b.name) })
+    out
+}
+
+/// First connected worker host, for operations without a thread host.
+pub fn World.any_worker_host(w: World) -> Option<str> needs { std.sys.Clock } {
+    let workers = w.worker_hosts()
+    if workers.is_empty() { .None } else { .Some(workers[0].id.clone()) }
+}
+
+/// Called when an agent connects (`World.on_hello`): refreshes simulator settings and syncs enabled workers.
+pub fn World.on_worker_devices_hello(mut w: World, host: str) needs { Change } {
+    let .Some(h) = w.hosts.find(host) else { return }
+    if h.role != .Workers { return }
+    for ws in w.workspace_ids() {
+        w.touch("simulators:${workspace_key(ws)}")
+        if w.devices_enabled(ws) {
+            let _ = w.order(host, .Devices { what: .Enable { on: true } })
+            let _ = w.order(host, .Devices { what: .Probe { sources: w.device_source_specs(ws) } })
+        }
+    }
+}
+
+/// Orders all connected workers to enable/disable or probe devices.
+pub fn World.sync_worker_devices(mut w: World, workspace: str, enable: Option<bool>) needs { Change } {
+    let specs = w.device_source_specs(workspace)
+    let workers = w.worker_hosts()
+    for h in workers {
+        if enable is .Some(on) {
+            let _ = w.order(h.id, .Devices { what: .Enable { on } })
+        }
+        if enable ?? w.devices_enabled(workspace) {
+            let _ = w.order(h.id, .Devices { what: .Probe { sources: specs.clone() } })
+        }
+    }
+}
+
+// --- Events from agents ---
+
+pub fn World.device_host_seen(mut w: World, host: str, report: wire.DeviceHostReport) {
+    let clean = report.clone()
+    clean.detail = w.mask(clean.detail)
+    clean.android_note = w.mask(clean.android_note)
+    w.phone_hub.hosts.insert(host.clone(), move clean)
+    for ws in w.workspace_ids() { w.touch("simulators:${workspace_key(ws)}") }
+    // Refresh any open device panels on threads belonging to this worker.
+    let threads: Vec<str> = []
+    w.threads.rows.for_each({ id, t => if t.host == host { threads.push(id.clone()) } })
+    for id in threads { w.touch("phone:$id") }
+}
+
+pub fn World.device_view_seen(mut w: World, host: str, view: wire.DevicePanelView, mut frames: Vec<(str, http.SseFrame)>) {
+    let id = view.thread.clone()
+    let .Some(t) = w.threads.find(id) else { return }
+    if t.host != host || view.image.len() > DEVICE_IMAGE_LIMIT { return }
+    let old = w.phone_hub.views.remove(id)
+    let v = view.clone()
+    v.note = w.mask(v.note)
+    v.foreground_app = w.mask(v.foreground_app)
+    let masked_events: Vec<str> = []
+    for e in v.events { masked_events.push(w.mask(e)) }
+    v.events = masked_events
+
+    let before = old ?? wire.DevicePanelView { thread: id.clone() }
+    let gone = v.active_id.is_empty() && !before.active_id.is_empty()
+    let has_new_image = !v.image.is_empty()
+    if !has_new_image && !gone { v.image = before.image.clone() }
+    if v.width == 0 && !gone { v.width = before.width }
+    if v.height == 0 && !gone { v.height = before.height }
+
+    let topic = "phone:$id"
+    if has_new_image || gone {
+        let h = http.HtmlBuf.new()
+        device_screen_img(mut h, v)
+        frames.push((topic.clone(), patch(h.finish().as_str())))
+        if w.phone_hub.floating.contains(id) {
+            let fh = http.HtmlBuf.new()
+            device_float_img(mut fh, v)
+            frames.push(("thread:$id", patch(fh.finish().as_str())))
+        }
+    }
+    let meta_changed = v.active_id != before.active_id
+        || v.open != before.open
+        || v.orientation != before.orientation
+        || v.fold_angle != before.fold_angle
+        || v.recording != before.recording
+        || v.note != before.note
+        || v.foreground_app != before.foreground_app
+        || v.settings != before.settings
+        || v.elements != before.elements
+        || v.events != before.events
+        || v.overlay_on != before.overlay_on
+        || v.last_screenshot_id != before.last_screenshot_id
+        || v.last_recording_path != before.last_recording_path
+
+    if w.phone_hub.views.len() >= 20 { w.phone_hub.views.clear() }
+    w.phone_hub.views.insert(id.clone(), move v)
+    if meta_changed || gone {
+        w.touch("phone:$id")
+        if w.phone_hub.floating.contains(id) { w.touch("phone-float:$id") }
+    }
+}
+
+pub fn World.device_result_seen(mut w: World, host: str, res: wire.DeviceCallResult) needs { Change } {
+    if !res.test_source_id.is_empty() {
+        w.phone_hub.source_tests.insert(res.test_source_id.clone(), SourceTestState {
+            pending: false,
+            ok: res.test_ok,
+            detail: w.mask(res.test_detail),
+            at: now(),
+        })
+        for ws in w.workspace_ids() { w.touch("simulators:${workspace_key(ws)}") }
+    }
+    if !res.opened_thread.is_empty() {
+        if w.threads.find(res.opened_thread) is .Some(t) {
+            if w.devices_auto_float(t.workspace) {
+                let _ = w.phone_hub.floating.insert(res.opened_thread.clone())
+                w.touch("phone-float:${res.opened_thread}")
+                // Start live frames so the floating preview gets pictures immediately.
+                let _ = w.order(host, .Devices { what: .Look { thread: res.opened_thread.clone(), all: true } })
+            }
+        }
+    }
+    if w.phone_hub.waits.remove(res.call_id) is .Some(wait) {
+        wait.done = .Some(res.clone())
+        w.phone_hub.waits.insert(res.call_id.clone(), move wait)
+    }
+}
+
+// --- Routing join points ---
+
+pub fn World.simulators_page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
+    if q.at(0) == "settings" && q.at(1) == "simulators" { return .Some(w.simulators_settings_page(q)) }
+    .None
+}
+
+pub fn World.simulators_act(mut w: World, q: Req) -> Option<Reply> needs { Change } {
+    if q.at(0) == "settings" && q.at(1) == "simulators" { return .Some(w.simulators_settings_act(q)) }
+    if q.at(0) == "devices" { return .Some(w.device_panel_act(q)) }
+    .None
+}
+
+pub fn World.simulators_draw(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
+    match kind {
+        "simulators" => .Some(Drawn { topic: "simulators:$id", html: w.draw_simulators_settings(workspace_id(id)) })
+        "phone" => w.draw_device_panel(id)
+        "phone-float" => .Some(Drawn { topic: "thread:$id", html: w.draw_device_float(id) })
+        _ => .None
+    }
+}
+
+/// Removes queued look orders for the same thread so they do not pile up.
+pub fn World.forget_device_looks(mut w: World, host: str, thread: str) {
+    let left: Vec<wire.Order> = []
+    for o in w.orders.remove(host) ?? [] {
+        let old = match o.body { .Devices { what: .Look { thread: t, .. } } => t == thread, _ => false }
+        if !old { left.push(o.clone()) }
+    }
+    w.orders.insert(host.clone(), move left)
+}

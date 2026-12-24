@@ -1,0 +1,429 @@
+/// `/settings/simulators`: enable/disable phones & simulators, check Xcode and Android tools,
+/// install Android SDK & small emulator image with explicit license acceptance, inspect/update helper versions,
+/// configure per-machine and per-project agent access, and manage remote device sources (SSH, Expo, Simlock).
+namespace brain
+
+pub const ANDROID_SDK_LICENSE_TEXT: str = """
+Android Software Development Kit License Agreement (Summary)
+
+By accepting this license, you agree to Google's Android SDK Terms and Conditions:
+1. The Android SDK (command-line tools, platform-tools, Android Emulator, and system images) is licensed by Google LLC, not sold.
+2. You may use the SDK to develop and test applications for Android.
+3. You may not redistribute the SDK packages or reverse engineer components outside the terms of the agreement.
+4. Full terms: https://developer.android.com/studio/terms
+
+Noe downloads the tools and one small Android 11 (API 30) emulator image onto your worker inside ~/.cache/noe/android only after you click Accept and install.
+"""
+
+pub fn World.simulators_settings_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
+    let ws = q.workspace.clone()
+    let key = workspace_key(ws)
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Simulators", "Simulators")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Simulators")
+    kit.open(mut h, "div", [("data-init", "@post('/settings/simulators/probe')")])
+    h.safe(w.draw_simulators_settings(ws))
+    kit.end(mut h)
+    h.raw("</div></div>")
+    w.simulators_source_dialogs(mut h, ws)
+    Page { title: "Phones & simulators", on: ["simulators:$key"], main: h.finish() }
+}
+
+pub fn World.draw_simulators_settings(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let enabled = w.devices_enabled(workspace)
+    let auto_float = w.devices_auto_float(workspace)
+    let workers = w.worker_hosts()
+    let h = http.HtmlBuf.with_capacity(16_384)
+    kit.open(mut h, "div", [("id", "simulators-settings"), ("class", "stack")])
+
+    // 1. Use phones and simulators (default off)
+    kit.card(mut h, "Use phones and simulators", "Stream live Android Emulators, Android phones and iOS Simulators beside any thread. Off by default.")
+    kit.div(mut h, "line")
+    kit.badge(mut h, if enabled { .Good } else { .Idle }, if enabled { "On" } else { "Off" })
+    kit.elem(mut h, "span", [("class", "grow muted small")], if enabled {
+        "Device hub is enabled on connected workers."
+    } else {
+        "Turn on to start the device hub and check Xcode and Android tools on workers."
+    })
+    kit.button(mut h, "simulators.toggle-use", if enabled { "Turn off" } else { "Turn on" }, if enabled { "stop" } else { "play" }, if enabled { .Plain } else { .Main }, .Post("/settings/simulators/use?on=${if enabled { "0" } else { "1" }}"))
+    kit.end(mut h)
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "grow small")], "Float device over chat automatically when an agent opens one")
+    kit.button(mut h, "simulators.toggle-float", if auto_float { "Auto-float: On" } else { "Auto-float: Off" }, "", .Plain, .Post("/settings/simulators/auto-float?on=${if auto_float { "0" } else { "1" }}"))
+    kit.end(mut h)
+    kit.end(mut h)
+
+    // 2. Worker SDK status & helper versions
+    kit.card(mut h, "Workers, SDKs and helper versions", "Checks Xcode (macOS) and Android SDK tools on each worker, and manages device hub and agent-device versions.")
+    kit.div(mut h, "line")
+    kit.button(mut h, "simulators.check-versions", "Check tools and versions", "reload", .Plain, .Post("/settings/simulators/probe"))
+    kit.button(mut h, "simulators.update-tools", "Update helpers", "out", .Plain, .Post("/settings/simulators/update-tools"))
+    kit.end(mut h)
+    if workers.is_empty() {
+        kit.say(mut h, "muted small", "No worker server is connected right now.")
+    } else {
+        for host in workers {
+            let rep = w.phone_hub.hosts.get_cloned(host.id) ?? wire.DeviceHostReport {}
+            kit.div(mut h, "dev-worker-row")
+            kit.div(mut h, "line")
+            kit.elem(mut h, "strong", [("class", "grow")], host.name)
+            kit.badge(mut h, if rep.status == "ready" { .Good } else if rep.status == "installing" || rep.status == "starting" { .Busy } else if rep.status == "failed" { .Bad } else { .Idle }, rep.status)
+            kit.end(mut h)
+
+            // Platform statuses
+            if !rep.platforms.is_empty() {
+                kit.div(mut h, "stack small")
+                for p in rep.platforms {
+                    kit.div(mut h, "line")
+                    kit.badge(mut h, if p.available { .Good } else { .Idle }, if p.platform == "ios" { "iOS" } else { "Android" })
+                    kit.elem(mut h, "span", [("class", "muted grow")], if p.reason.is_empty() {
+                        if p.platform == "ios" { "Xcode and iOS Simulator available." } else { "Android SDK and emulator available." }
+                    } else { p.reason })
+                    kit.end(mut h)
+                }
+                kit.end(mut h)
+            }
+
+            // Helper versions table: hub + agent-device
+            kit.div(mut h, "dev-versions small")
+            version_line(mut h, "Device hub", rep.versions.hub)
+            version_line(mut h, "agent-device", rep.versions.agent)
+            if !rep.versions.adb.is_empty() { kit.say(mut h, "muted mono", "adb: ${rep.versions.adb}") }
+            if !rep.versions.emulator.is_empty() { kit.say(mut h, "muted mono", "emulator: ${rep.versions.emulator}") }
+            if !rep.versions.simctl.is_empty() { kit.say(mut h, "muted mono", "Xcode: ${rep.versions.simctl}") }
+            kit.end(mut h)
+
+            // Android SDK installer trigger (explicit license shown before install)
+            if enabled {
+                if !rep.android_note.is_empty() { kit.say(mut h, "small muted", rep.android_note) }
+                if !rep.android_sdk || !rep.android_avd {
+                    kit.div(mut h, "line")
+                    if !rep.kvm {
+                        kit.say(mut h, "muted small grow", "KVM (/dev/kvm) is not present on this worker. Real phones over USB still work with adb.")
+                    }
+                    kit.button(mut h, "simulators.android-setup", if rep.android_installing { "Installing Android tools…" } else { "Install Android tools and image" }, "phone", .Plain, .Show("install-android"))
+                    kit.end(mut h)
+                }
+            }
+            kit.end(mut h)
+        }
+    }
+    kit.end(mut h)
+
+    // 3. Agent access (default off, per machine or project)
+    kit.card(mut h, "Allow agents to drive devices", "Agents can call device_list, device_open, device_screenshot, device_close and the agent-device CLI. Off by default, per machine or project.")
+    kit.elem(mut h, "h3", [("class", "small muted")], "By machine")
+    if workers.is_empty() {
+        kit.say(mut h, "muted small", "No connected worker machines.")
+    } else {
+        for host in workers {
+            let on = w.host_device_agent(host.id)
+            kit.div(mut h, "line")
+            kit.elem(mut h, "span", [("class", "grow")], host.name)
+            kit.badge(mut h, if on { .Good } else { .Idle }, if on { "Allowed" } else { "Off" })
+            kit.button(mut h, "simulators.agent-host", if on { "Turn off" } else { "Allow agents" }, "", .Plain, .Post("/settings/simulators/agent-host/${host.id}?on=${if on { "0" } else { "1" }}"))
+            kit.end(mut h)
+        }
+    }
+    let projects: Vec<Project> = []
+    w.projects.rows.for_each({ _, p => if !p.archived && p.workspace == workspace { projects.push(p.clone()) } })
+    projects.sort_by({ a, b => a.name.cmp(b.name) })
+    if !projects.is_empty() {
+        kit.elem(mut h, "h3", [("class", "small muted")], "By project")
+        for p in projects {
+            let cur = w.project_device_agent(p.id)
+            kit.open(mut h, "form", [("class", "line"), ("data-on:submit__prevent", "@post('/settings/simulators/agent-project/${p.id}', {contentType: 'form'})")])
+            kit.elem(mut h, "span", [("class", "grow")], p.name)
+            select(mut h, "simulators.agent-project-mode", "mode", "Agent device access for ${p.name}", [("", "Follow machine (off)"), ("on", "Allow"), ("off", "Deny")], cur)
+            kit.button(mut h, "simulators.agent-project-save", "Save", "", .Plain, .Submit)
+            kit.close(mut h, "form")
+        }
+    }
+    kit.end(mut h)
+
+    // 4. Device sources on other machines (SSH, Expo, Simlock)
+    kit.card(mut h, "Device sources", "Connect simulators and phones on another machine over SSH, Expo Simulators in the cloud, or a Simlock pool.")
+    kit.div(mut h, "line")
+    kit.button(mut h, "simulators.add-ssh", "Add SSH machine", "plus", .Plain, .Show("source-ssh-new"))
+    kit.button(mut h, "simulators.add-expo", "Add Expo Simulators", "plus", .Plain, .Show("source-expo-new"))
+    kit.button(mut h, "simulators.add-simlock", "Add Simlock pool", "plus", .Plain, .Show("source-simlock-new"))
+    kit.end(mut h)
+
+    let sources = w.device_sources(workspace)
+    if sources.is_empty() {
+        kit.say(mut h, "muted small", "Only local simulators on connected workers are configured.")
+    } else {
+        kit.div(mut h, "stack")
+        for src in sources {
+            let checked = w.phone_hub.source_tests.get_cloned(src.id)
+            kit.div(mut h, "dev-source-row")
+            kit.div(mut h, "line")
+            kit.badge(mut h, .Idle, match src.kind { "ssh" => "SSH", "eas" => "Expo", "simlock" => "Simlock", _ => src.kind })
+            kit.elem(mut h, "strong", [("class", "grow")], src.label)
+            kit.button(mut h, "simulators.test-source", "Test connection", "pulse", .Plain, .Post("/settings/simulators/test-source/${src.id}"))
+            kit.button(mut h, "simulators.remove-source", "Remove", "trash", .Ghost, .Sure { url: "/settings/simulators/remove-source/${src.id}", question: "Remove device source ${src.label}?" })
+            kit.end(mut h)
+            let summary = match src.kind {
+                "ssh" => "${src.target}${if src.port > 0 { " (port ${src.port})" } else { "" }}${if !src.identity_file.is_empty() { " · key ${src.identity_file}" } else { "" }}"
+                "eas" => "Session ${src.max_session_minutes} min · idle ${src.idle_minutes} min · ${src.max_concurrent} at once${if !src.app_id.is_empty() { " · project ${src.app_id}" } else { "" }}"
+                "simlock" => "${src.gateway_url} · ${src.max_leases} leases · ${src.max_lease_minutes} min max"
+                _ => ""
+            }
+            kit.say(mut h, "muted small mono", summary)
+            if checked is .Some(t) {
+                kit.div(mut h, "line small")
+                kit.badge(mut h, if t.pending { .Busy } else if t.ok { .Good } else { .Bad }, if t.pending { "Testing" } else if t.ok { "Connected" } else { "Failed" })
+                kit.elem(mut h, "span", [("class", "muted")], t.detail)
+                kit.end(mut h)
+            }
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+    }
+    kit.end(mut h)
+    kit.end(mut h)
+    h.finish()
+}
+
+priv fn version_line(mut h: http.HtmlBuf, label: str, info: wire.DeviceToolVersionInfo) {
+    let running = if info.running.is_empty() { "Not running" } else { info.running }
+    let required = if info.required.is_empty() { "-" } else { info.required }
+    let installed = if info.installed.is_empty() { "None" } else { std.text.join(info.installed, ", ") }
+    kit.div(mut h, "line")
+    kit.elem(mut h, "span", [("class", "grow")], label)
+    kit.elem(mut h, "span", [("class", "muted mono")], "running $running · required $required · installed $installed")
+    kit.end(mut h)
+}
+
+priv fn World.simulators_source_dialogs(w: World, mut h: http.HtmlBuf, workspace: str) needs { std.sys.Clock } {
+    // Android SDK license & install dialog (targets connected worker)
+    kit.dialog(mut h, "install-android", "Install Android tools and emulator image")
+    kit.elem(mut h, "pre", [("class", "dev-license")], ANDROID_SDK_LICENSE_TEXT)
+    kit.open(mut h, "form", [("class", "form"), ("data-on:submit__prevent", "@post('/settings/simulators/install-android', {contentType: 'form'})")])
+    kit.open(mut h, "label", [("class", "line")])
+    kit.open(mut h, "input", [("type", "checkbox"), ("name", "accept"), ("value", "1"), ("required", ""), ("data-c", "simulators.android-accept")])
+    kit.elem(mut h, "span", [], "I have read and accept the Android SDK License Agreement")
+    kit.close(mut h, "label")
+    kit.input(mut h, "android-install", kit.field("noe_phone", "avd", "Emulator name", "Small Android 11 x86_64 image (~1.5 GB RAM)", "text", "", true))
+    kit.div(mut h, "form-foot")
+    kit.button(mut h, "simulators.android-install-go", "Accept license and install", "phone", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+
+    // Add SSH device host dialog
+    kit.dialog(mut h, "source-ssh-new", "Add machine over SSH")
+    kit.open(mut h, "form", [("class", "form"), ("data-on:submit__prevent", "@post('/settings/simulators/source/ssh', {contentType: 'form'})")])
+    kit.input(mut h, "src-ssh", kit.field("", "label", "Name", "For example Mac mini", "text", "", true))
+    kit.input(mut h, "src-ssh", kit.field("", "target", "SSH target", "user@host or SSH alias", "text", "", true))
+    kit.input(mut h, "src-ssh", kit.field("", "identity_file", "Identity file", "Optional path to SSH key on worker", "text", "", false))
+    kit.input(mut h, "src-ssh", kit.field("", "port", "Port", "Optional, 1 to 65535", "number", "", false))
+    kit.div(mut h, "form-foot")
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("src-ssh"))], "")
+    kit.button(mut h, "simulators.save-ssh", "Save SSH machine", "", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+
+    // Add Expo Simulators dialog
+    kit.dialog(mut h, "source-expo-new", "Add Expo Simulators")
+    kit.say(mut h, "muted small", "Expo Simulators requires a paid Expo account. Sessions bill the Expo account until they stop.")
+    kit.open(mut h, "form", [("class", "form"), ("data-on:submit__prevent", "@post('/settings/simulators/source/eas', {contentType: 'form'})")])
+    kit.input(mut h, "src-expo", kit.field("Expo Cloud", "label", "Name", "", "text", "", true))
+    kit.input(mut h, "src-expo", kit.Field { name: "value", label: "Expo access token", value: "", hint: "Optional; uses EXPO_TOKEN or eas login if left blank", kind: "secret" })
+    kit.input(mut h, "src-expo", kit.field("", "app_id", "Expo project", "Optional; leave blank to read from the thread's project", "text", "", false))
+    kit.input(mut h, "src-expo", kit.field("30", "max_session_minutes", "Longest session (minutes)", "1 to 115, default 30", "number", "", true))
+    kit.input(mut h, "src-expo", kit.field("10", "idle_minutes", "Idle timeout (minutes)", "1 to 60, smaller than session minutes, default 10", "number", "", true))
+    kit.input(mut h, "src-expo", kit.field("2", "max_concurrent", "Sessions at once", "1 to 20, default 2", "number", "", true))
+    kit.div(mut h, "form-foot")
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("src-expo"))], "")
+    kit.button(mut h, "simulators.save-expo", "Save Expo source", "", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+
+    // Add Simlock pool dialog
+    kit.dialog(mut h, "source-simlock-new", "Add Simlock pool")
+    kit.say(mut h, "muted small", "Leases simulators and enrolled physical phones from your Simlock gateway. Returning a simulator wipes it.")
+    kit.open(mut h, "form", [("class", "form"), ("data-on:submit__prevent", "@post('/settings/simulators/source/simlock', {contentType: 'form'})")])
+    kit.input(mut h, "src-simlock", kit.field("Simlock Pool", "label", "Name", "", "text", "", true))
+    kit.input(mut h, "src-simlock", kit.field("", "gateway_url", "Gateway URL", "For example https://gateway.example.ts.net:4700", "text", "", true))
+    kit.input(mut h, "src-simlock", kit.Field { name: "value", label: "Agent token", value: "", hint: "From simlock --gateway token create --role agent", kind: "secret" })
+    kit.input(mut h, "src-simlock", kit.field("2", "max_leases", "Leases at once", "1 to 20, default 2", "number", "", true))
+    kit.input(mut h, "src-simlock", kit.field("60", "max_lease_minutes", "Longest lease (minutes)", "5 to 240, default 60", "number", "", true))
+    kit.div(mut h, "form-foot")
+    kit.elem(mut h, "span", [("class", "wrong"), ("role", "alert"), ("id", kit.wrong_id("src-simlock"))], "")
+    kit.button(mut h, "simulators.save-simlock", "Save Simlock pool", "", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    kit.end(mut h)
+}
+
+/// Handles `POST /settings/simulators/...`.
+pub fn World.simulators_settings_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let ws = q.workspace.clone()
+    let key = workspace_key(ws)
+    match q.at(2) {
+        "use" => {
+            let on = q.asked("on") == "1"
+            w.set_pref(.Workspace(key.clone()), "devices.use", if on { "1" } else { "" })
+            if !on {
+                // Turning off devices also stops helpers and disables agent access.
+                let worker_ids: Vec<str> = []
+                for h in w.hosts.rows.values() {
+                    if h.role == .Workers { worker_ids.push(h.id.clone()) }
+                }
+                for hid in worker_ids { w.set_pref(.Host(hid.clone()), "devices.agent", "") }
+            }
+            w.sync_worker_devices(ws, .Some(on))
+            w.touch("simulators:$key")
+            .Done
+        }
+        "auto-float" => {
+            let on = q.asked("on") == "1"
+            w.set_pref(.Workspace(key.clone()), "devices.auto_float", if on { "1" } else { "0" })
+            w.touch("simulators:$key")
+            .Done
+        }
+        "probe" => {
+            w.sync_worker_devices(ws, .None)
+            .Done
+        }
+        "update-tools" => {
+            for h in w.worker_hosts() {
+                let _ = w.order(h.id, .Devices { what: .UpdateTools })
+            }
+            .Say("Checking and updating device helpers on connected workers.")
+        }
+        "install-android" => {
+            let host_id = if q.at(3).is_empty() { w.any_worker_host() ?? "" } else { q.at(3) }
+            if host_id.is_empty() || !w.online(host_id) { return .Say("That worker is offline.") }
+            if q.field("accept") != "1" { return .Say("You must accept the Android SDK License Agreement first.") }
+            let avd = short(q.field("avd").trim(), 40)
+            let _ = w.order(host_id, .Devices { what: .InstallAndroid { accept_license: true, avd_name: if avd.is_empty() { "noe_phone" } else { avd } } })
+            w.touch("simulators:$key")
+            .Go("/settings/simulators")
+        }
+        "agent-host" => {
+            let host_id = q.at(3)
+            if !w.hosts.has(host_id) { return .Missing }
+            let on = q.asked("on") == "1"
+            w.set_pref(.Host(host_id), "devices.agent", if on { "on" } else { "" })
+            w.touch("simulators:$key")
+            .Done
+        }
+        "agent-project" => {
+            let pid = q.at(3)
+            if !w.projects.has(pid) { return .Missing }
+            let mode = q.field("mode")
+            let val = if mode == "on" || mode == "off" { mode } else { "" }
+            w.set_pref(.Project(pid), "devices.agent", val)
+            w.touch("simulators:$key")
+            .Say("Saved project device access.")
+        }
+        "source" => w.save_source_form(q)
+        "remove-source" => {
+            let id = q.at(3)
+            w.remove_device_source(ws, id)
+            w.sync_worker_devices(ws, .None)
+            w.touch("simulators:$key")
+            .Done
+        }
+        "test-source" => {
+            let id = q.at(3)
+            let .Some(src) = w.device_source(ws, id) else { return .Missing }
+            let .Some(worker) = w.any_worker_host() else { return .Say("No worker server is connected to run the connection test.") }
+            w.phone_hub.source_tests.insert(id.clone(), SourceTestState { pending: true, ok: false, detail: "Testing connection…", at: now() })
+            let call_id = new_id("tst")
+            let _ = w.order(worker, .Devices { what: .TestSource { call_id, source: w.source_to_spec(src) } })
+            w.touch("simulators:$key")
+            .Done
+        }
+        _ => .Missing
+    }
+}
+
+priv fn World.save_source_form(mut w: World, q: Req) -> Reply needs { Change } {
+    let ws = q.workspace.clone()
+    let key = workspace_key(ws)
+    let kind = q.at(3)
+    let label = short(q.field("label").trim(), 60)
+    let form_id = match kind { "ssh" => "src-ssh", "eas" => "src-expo", "simlock" => "src-simlock", _ => return .Missing }
+    if label.is_empty() { return .Wrong { form: form_id, message: "Enter a name." } }
+    let id = new_id("dsrc")
+    let src = DeviceSource { id: id.clone(), kind: kind.clone(), label: label.clone() }
+    match kind {
+        "ssh" => {
+            let target = q.field("target").trim()
+            if target.is_empty() || target.contains(" ") || target.starts_with("-") {
+                return .Wrong { form: form_id, message: "Enter a valid SSH target (user@host or SSH alias)." }
+            }
+            let port_str = q.field("port").trim()
+            let port: u64 = 0
+            if !port_str.is_empty() {
+                port = std.num.parse_u64(port_str) ?? 0
+                if port == 0 || port > 65535 { return .Wrong { form: form_id, message: "Port must be between 1 and 65535." } }
+            }
+            src.target = target
+            src.identity_file = q.field("identity_file").trim()
+            src.port = port
+        }
+        "eas" => {
+            let max_sess = std.num.parse_u64(q.field("max_session_minutes").trim()) ?? 0
+            let idle = std.num.parse_u64(q.field("idle_minutes").trim()) ?? 0
+            let conc = std.num.parse_u64(q.field("max_concurrent").trim()) ?? 0
+            if max_sess < 1 || max_sess > 115 { return .Wrong { form: form_id, message: "Session minutes must be between 1 and 115." } }
+            if idle < 1 || idle > 60 { return .Wrong { form: form_id, message: "Idle minutes must be between 1 and 60." } }
+            if idle >= max_sess { return .Wrong { form: form_id, message: "Idle minutes must be smaller than session minutes." } }
+            if conc < 1 || conc > 20 { return .Wrong { form: form_id, message: "Sessions at once must be between 1 and 20." } }
+            src.app_id = q.field("app_id").trim()
+            src.max_session_minutes = max_sess
+            src.idle_minutes = idle
+            src.max_concurrent = conc
+            match w.store_source_token(q, id, label, ws) {
+                .Ok(sid) => { src.secret_id = sid }
+                .Err(reply) => return reply
+            }
+        }
+        "simlock" => {
+            let url = q.field("gateway_url").trim()
+            if !(url.starts_with("https://") || url.starts_with("http://")) || url.contains(" ") {
+                return .Wrong { form: form_id, message: "Enter a valid http:// or https:// gateway URL." }
+            }
+            let leases = std.num.parse_u64(q.field("max_leases").trim()) ?? 0
+            let mins = std.num.parse_u64(q.field("max_lease_minutes").trim()) ?? 0
+            if leases < 1 || leases > 20 { return .Wrong { form: form_id, message: "Leases at once must be between 1 and 20." } }
+            if mins < 5 || mins > 240 { return .Wrong { form: form_id, message: "Lease minutes must be between 5 and 240." } }
+            src.gateway_url = url
+            src.max_leases = leases
+            src.max_lease_minutes = mins
+            match w.store_source_token(q, id, label, ws) {
+                .Ok(sid) => { src.secret_id = sid }
+                .Err(reply) => return reply
+            }
+        }
+        _ => return .Missing
+    }
+    w.save_device_source(ws, src)
+    w.sync_worker_devices(ws, .None)
+    w.touch("simulators:$key")
+    .Go("/settings/simulators")
+}
+
+/// Seals and stores an optional source token in `World.secrets` (never plaintext in prefs).
+priv fn World.store_source_token(mut w: World, q: Req, src_id: str, label: str, ws: str) -> Result<str, Reply> needs { Change } {
+    let val = q.field("value").trim()
+    if val.is_empty() { return .Ok("") }
+    let problem = q.field("problem")
+    if !problem.is_empty() {
+        let form = if q.at(3) == "eas" { "src-expo" } else { "src-simlock" }
+        return .Err(.Wrong { form, message: problem })
+    }
+    let name = "DEVICE_SRC_${src_id}"
+    w.keep_secret(name.clone(), src_id, "Device source token for $label", val, q.field("sealed"), ws)
+    let found = ""
+    w.secrets.rows.for_each({ sid, s => if s.name == name && s.workspace == ws { found = sid.clone() } })
+    .Ok(found)
+}
