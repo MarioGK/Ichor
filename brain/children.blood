@@ -139,7 +139,7 @@ pub fn World.start_child(mut w: World, parent: str, author: Author, from: str, c
     let (mode, plan) = w.child_mode(p, c.mode, c.plan)?
     let title = if c.title.trim().is_empty() { short_title(c.task) } else { short(one_line(c.title.trim()), 80) }
     let id = w.create_thread(NewThread {
-        title, workspace: p.workspace.clone(), project, parent: parent.clone(), provider: .Some(provider), model, effort, mode, plan,
+        title, workspace: p.workspace.clone(), project: project.clone(), parent: parent.clone(), provider: .Some(provider), model, effort, mode, plan,
         folder: if !shares { "" } else if p.folder.is_empty() { p.id.clone() } else { p.folder.clone() }, host: if same { p.host.clone() } else { c.server.clone() },
     })
     let _ = w.threads.edit(id, { mut x =>
@@ -154,7 +154,8 @@ pub fn World.start_child(mut w: World, parent: str, author: Author, from: str, c
     if !c.role.is_empty() { w.set_pref(.Thread(id.clone()), "delegate.role", c.role) }
     if c.committed { w.set_pref(.Thread(id.clone()), "delegate.committed", "on") }
     if same && c.own_folder { w.fetch_files(id) }
-    w.say(id, author, from, c.task.trim(), [])
+    let assignment = if at_home { w.mcp_handoff(p, project, c.task.trim()) } else { c.task.trim() }
+    w.say(id, author, from, assignment, [])
     w.touch_family(id)
     .Ok(id)
 }

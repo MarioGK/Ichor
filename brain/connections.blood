@@ -93,7 +93,7 @@ pub struct ConnectionState {
     pub renewing: Set<str> = Set.new(),
     /// Conversations with servers, one for each thread.
     pub sessions: Map<str, McpPlace> = Map.new(),
-    pub context: Map<str, str> = Map.new(),
+    pub context: Map<str, McpContext> = Map.new(),
     pub registry: Map<str, McpRegistry> = Map.new(),
 }
 
@@ -101,11 +101,11 @@ pub struct ConnectionResult { pub called: wire.Called, pub turn: str, pub at: u6
 
 pub struct ConnectionJob { pub connection: str, pub work: ConnectionWork }
 pub enum ConnectionWork {
-    Test,
+    Test { revision: str },
     Registry { workspace: str, term: str },
     Call { call: str, turn: str, thread: str, tool: str, input: str, revision: str },
     App { call: str, thread: str, item: str, method: str, params: str, approved: bool },
-    Catalog { call: str, turn: str, thread: str, method: str, params: str },
+    Catalog { call: str, turn: str, thread: str, method: str, params: str, revision: str },
     Login { user: str },
     Finish { code: str, login: ConnectionLogin },
 }
@@ -150,7 +150,11 @@ pub fn World.call_connection(mut w: World, by: Caller, label: str, input: str) -
             if input.len() > 1_000_000 { return wire.Called { text: "The arguments are larger than 1 MB.", failed: true } }
             if c.kind == .Command {
                 return match w.local_call(c, by.thread, t.name, input) {
-                    .Ok(call) => wire.Called { text: "", run: .Some(call) }
+                    .Ok(call) => {
+                        let local = call.clone()
+                        local.resource = t.ui.resource.clone()
+                        wire.Called { text: "", run: .Some(local) }
+                    }
                     .Err(why) => wire.Called { text: why, failed: true }
                 }
             }
@@ -181,7 +185,7 @@ pub fn World.local_call(w: World, c: Connection, t: Thread, tool: str, input: st
     for p in c.env { env.push(wire.Pair { name: p.name.clone(), value: w.fill(p.value, t, c.id)? }) }
     let hide: Vec<str> = []
     for p in w.secrets_for(t) { hide.push(p.name.clone()) }
-    .Ok(wire.LocalCall { server: c.name.clone(), tool: tool.clone(), input: if input.trim().is_empty() { "{}" } else { input.clone() }, command: c.command.clone(), args: c.args.clone(), env, hide })
+    .Ok(wire.LocalCall { server: c.name.clone(), binding: "${c.id}/${c.revision}", tool: tool.clone(), input: if input.trim().is_empty() { "{}" } else { input.clone() }, command: c.command.clone(), args: c.args.clone(), env, hide })
 }
 
 // --- Secrets ---
@@ -582,6 +586,8 @@ pub fn World.keep_connection(mut w: World, old: Connection, d: ConnectionDraft, 
     c.client = d.client.clone()
     c.client_secret = d.client_secret.clone()
     c.error = ""
+    c.checked = 0
+    let _ = w.connecting.busy.remove(c.id)
     w.connections.put(c.clone())
     w.keep_connection_secrets(c, vault)
     w.end_conversations(c.id)
@@ -613,14 +619,15 @@ pub fn World.test_connection(mut w: World, id: str) needs { Change } {
     if !w.claim_connection(id) { return }
     w.touch_connection(id)
     if c.kind == .Address {
-        w.connecting.jobs.push(ConnectionJob { connection: id.clone(), work: .Test })
+        w.connecting.jobs.push(ConnectionJob { connection: id.clone(), work: .Test { revision: c.revision.clone() } })
         return
     }
+    let part = "connection-tools:$id:${c.revision}"
     match w.local_call(c, Thread { id: "", workspace: c.workspace.clone() }, "", "{}") {
-        .Ok(call) => w.look(w.fetching_host(), .Scratch { thread: "tools" }, .Tools { call }, "connection-tools:$id")
+        .Ok(call) => w.look(w.fetching_host(), .Scratch { thread: "tools" }, .Tools { call }, part)
         .Err(why) => w.connection_tested(id, .Err(why))
     }
-    if w.seen.get_cloned("connection-tools:$id") is .Some(a) { if !a.error.is_empty() && !w.looks_for("connection-tools:$id") { w.connection_answer("connection-tools:$id", a) } }
+    if w.seen.get_cloned(part) is .Some(a) { if !a.error.is_empty() && !w.looks_for(part) { w.connection_answer(part, a) } }
 }
 
 /// Whether an answer for this part is on its way.
@@ -644,8 +651,11 @@ pub fn World.fetching_host(w: World) -> str needs { std.sys.Clock } {
 
 /// What a worker found out about a server with a command.
 pub fn World.connection_answer(mut w: World, part: str, a: Answer) needs { Change } {
-    let id = part["connection-tools:".len()..part.len()].clone()
     let _ = w.seen.remove(part)
+    let bits = part.split(":")
+    let id = bits.get_cloned(1) ?? return
+    let .Some(c) = w.connections.find(id) else { return }
+    if c.revision != (bits.get_cloned(2) ?? "") { return }
     if !a.error.is_empty() {
         w.connection_tested(id, .Err(a.error.clone()))
         return
@@ -668,12 +678,13 @@ pub fn World.connection_tested(mut w: World, id: str, found: Result<Vec<wire.Too
         }
     }
     let _ = w.connections.edit(id, { mut c =>
+        let changed = c.checked == 0
         c.checked = now()
         c.error = why.clone()
         // A server that is down for a moment keeps its tools.
-        if why.is_empty() {
+        if why.is_empty() || changed {
             c.tools = tools.clone()
-            c.locked = false
+            if why.is_empty() { c.locked = false }
         }
     })
     w.touch_connection(id)
@@ -695,6 +706,9 @@ pub fn World.drop_connection(mut w: World, id: str) needs { Change } {
 /// Every second. Tools of servers change, so they are read again once a day.
 pub fn World.tick_connections(mut w: World) needs { Change } {
     let at = now()
+    for key in w.connecting.context.keys() {
+        if w.connecting.context.get_view(key) is .Some(ctx) && (ctx.at + 86_400_000 < at || !w.sessions.has(ctx.session)) { let _ = w.connecting.context.remove(key) }
+    }
     if w.connecting.results.len() > 0 {
         let old: Vec<str> = []
         w.connecting.results.for_each({ id, r => if r.at + 600_000 < at { old.push(id.clone()) } })

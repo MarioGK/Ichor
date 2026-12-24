@@ -88,11 +88,12 @@ pub struct ManageQueue {
 }
 
 /// A call that is answered later: when the thread is done, or when the time is over.
-pub struct ToolWait { pub turn: str, pub thread: str, pub until: u64, pub child: bool = false }
+pub struct ToolWait { pub turn: str, pub thread: str, pub until: u64, pub child: bool = false, pub tasks: Vec<str> = [], pub first: bool = false, pub after: u64 = 0 }
 
 pub fn World.delegate_tools(w: World, by: Caller) -> Vec<str> {
     if w.is_room(by.thread.id) || !by.thread.room.is_empty() { return [] }
     let list: Vec<str> = [ListModels.entry(), DelegateTask.entry(), TaskStatus.entry(), CancelTask.entry(), WaitForBackground.entry(), LaunchThreads.entry(), ManageQueue.entry()]
+    list.append_move([McpWait.entry(), McpCancel.entry()])
     if !w.pref(.Thread(by.thread.id.clone()), "result.schema").is_empty() { list.push(SubmitResult.entry()) }
     list.append_move(w.peer_tools(by))
     list
@@ -103,7 +104,8 @@ pub fn World.delegate_tool(mut w: World, by: Caller, name: str, args: str) -> Op
         "list_models" => match read_args<ListModels>(args) { .Ok(a) => w.list_models(by, a), .Err(e) => .Err(e.clone()) }
         "delegate_task" => match read_args<DelegateTask>(args) { .Ok(a) => w.delegate_task(by, a), .Err(e) => .Err(e.clone()) }
         "task_status" => match read_args<TaskStatus>(args) { .Ok(a) => w.task_status(by, a), .Err(e) => .Err(e.clone()) }
-        "cancel_task" => match read_args<CancelTask>(args) { .Ok(a) => w.cancel_task(by, a), .Err(e) => .Err(e.clone()) }
+        "cancel_task" | "task_cancel" => match read_args<CancelTask>(args) { .Ok(a) => w.cancel_task(by, a), .Err(e) => .Err(e.clone()) }
+        "task_wait" => match read_args<McpWait>(args) { .Ok(a) => w.mcp_wait(by, a), .Err(e) => .Err(e.clone()) }
         "submit_result" => match read_args<SubmitResult>(args) { .Ok(a) => w.submit_result(by, a), .Err(e) => .Err(e.clone()) }
         "wait_for_background" => match read_args<WaitForBackground>(args) { .Ok(a) => wait_for_background(a), .Err(e) => .Err(e.clone()) }
         "launch_threads" => match read_args<LaunchThreads>(args) { .Ok(a) => w.launch_threads(by, a), .Err(e) => .Err(e.clone()) }
@@ -164,6 +166,7 @@ pub fn World.wait_in_call(mut w: World, by: Caller, thread: str, seconds: u64, c
 
 /// `GET /agent/call?id=wait_...`
 pub fn World.wait_result(mut w: World, by: Caller, id: str) -> Option<wire.Called> needs { Change } {
+    if id.starts_with("workers_") { return .Some(w.mcp_wait_result(by, id)) }
     if !id.starts_with("wait_") { return .None }
     let .Some(x) = w.tool_waits.get_cloned(id) else { return .Some(wire.Called { text: "Noe restarted while this call waited. Ask again.", failed: true }) }
     if x.turn != by.turn { return .Some(wire.Called { text: "This call belongs to another turn.", failed: true }) }
@@ -176,6 +179,11 @@ pub fn World.wait_result(mut w: World, by: Caller, id: str) -> Option<wire.Calle
 }
 
 priv fn World.delegate_task(mut w: World, by: Caller, a: DelegateTask) -> Result<str, str> needs { Change } {
+    if !by.thread.bot.is_empty() {
+        let length: u64 = 0
+        for _ in a.task.chars() { length += 1 }
+        if length > 8000 { return .Err("Give the worker a task up to 8,000 characters.") }
+    }
     let project = if a.project.trim().is_empty() { "" } else { w.project_named(by.thread, a.project)? }
     match a.role { "" | "implementation" | "research" | "review" | "design" | "test" | "general" => (), _ => return .Err("Unknown role.") }
     match a.folder { "" | "shared" | "own" | "worktree" => (), _ => return .Err("Unknown folder choice.") }
@@ -202,7 +210,7 @@ priv fn World.own_child(w: World, by: Caller, id: str) -> Result<Child, str> {
     }
 }
 
-priv fn World.status_as_text(mut w: World, child: str) -> str needs { Change } {
+pub fn World.status_as_text(mut w: World, child: str) -> str needs { Change } {
     let .Some(c) = w.children.rows.get_cloned(child) else { return "This subagent is gone." }
     let .Some(t) = w.threads.rows.get_cloned(child) else { return "This subagent is gone." }
     let busy = w.busy_children(child)

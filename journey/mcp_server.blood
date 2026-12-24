@@ -61,7 +61,8 @@ pub layer McpDoors(memory: std.sync.Mutex<McpMemory>, base: str): http.Exchange 
                 let right = memory.with({ mut m =>
                     m.challenge = http.Form.get_cloned(form, "code_challenge") ?? ""
                     let client = http.Form.get_cloned(form, "client_id") ?? ""
-                    (client == "journey-client" || m.client == client) && http.Form.get_cloned(form, "resource") == .Some("$base/door/mcp")
+                    if client == "journey-client" { m.client = client.clone() }
+                    m.client == client && http.Form.get_cloned(form, "resource") == .Some("$base/door/mcp")
                 })
                 if !right { return .Reply(http.Response.status(400)) }
                 if http.Form.get_cloned(form, "client_id") == .Some("journey-client") {
@@ -69,7 +70,11 @@ pub layer McpDoors(memory: std.sync.Mutex<McpMemory>, base: str): http.Exchange 
                 }
                 .Reply(http.Response.empty(302).with_header("Location", "$back?code=good-code&state=$state&iss=$base"))
             }
-            10 => .Reply(memory.with({ mut m => token_reply(mut m, http.Form.parse(body)) }))
+            10 => {
+                let basic = req.header("authorization") ?? ""
+                if memory.with({ mut m => m.client == "journey-client" }) && basic != "Basic ${std.enc.base64_str("journey-client:journey-passphrase", .Standard)}" { return .Reply(http.Response.status(401)) }
+                .Reply(memory.with({ mut m => token_reply(mut m, http.Form.parse(body)) }))
+            }
             11 => .Reply(memory.with({ mut m => counter_reply(mut m, body) }))
             _ => .Reply(http.Response.status(meta.match_status))
         }

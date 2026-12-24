@@ -62,6 +62,14 @@ priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails 
     b.fill("connection-add.headers", "X-Api-Key: $MCP_KEY")?
     b.click_for("connection-add.save", .Text("Use https:// for this address"))?
     b.fill("connection-add.url", "$base/key/mcp")?
+    b.fill("connection-add.name", "t3-code")?
+    b.click_for("connection-add.save", .Text("The name t3-code is reserved"))?
+    b.fill("connection-add.name", "8test")?
+    b.click_for("connection-add.save", .Text("Start with a letter"))?
+    b.fill("connection-add.name", "n_123456789-123456789-123456789-123456789-1234567")?
+    b.click_for("connection-add.save", .Text("up to 48"))?
+    b.fill("connection-add.name", "numbers")?
+    b.click("connection-add.private_headers")?
     b.click_for("connection-add.save", .Page("/settings/tools/co_"))?
     let numbers = b.where()?
     b.see("2 tools", "#connection")?
@@ -136,6 +144,7 @@ priv fn server_steps(mut b: Browser, w: World, base: str) needs { Drive } fails 
     b.click_and_answer("connection.remove", true, .Text("MCP servers give the models more tools."))?
     b.gone("old", "#connectionlist .tool-name")?
     b.see("2 tools", "#connectionlist")?
+    b.proves("t3.mcp.edit-remove")
     b.look("connections")?
 
     b.step("Give a server only to some")?
@@ -206,12 +215,16 @@ priv fn mcp_login_steps(mut b: Browser, mut w: World, base: str, memory: std.syn
         let places = w.places_with(text)?
         if places.len() > 0 { fail Fault.Wrong("A token can be read in ${std.text.join(places, ", ")}") }
     }
+    b.proves("t3.mcp.oauth-sign-in")
 
     b.step("Sign out")?
     b.click_and_answer("connection.signout", false, .Any)?
     b.see("Sign out", "#connection")?
     b.click_and_answer("connection.signout", true, .Gone("Sign out"))?
     b.see("Sign in", "#connection")?
+    b.click_for("connection.test", .Sends("/test"))?
+    b.see("Somebody has to sign in", "#connection")?
+    b.proves("t3.mcp.oauth-sign-out")
     b.click_and_answer("connection.remove", true, .Text("MCP servers give the models more tools."))?
 }
 
@@ -343,6 +356,8 @@ priv fn connection_turns(mut b: Browser, w: World) needs { Drive } fails { Fault
     let thread = b.where()?
     b.see("The sum is 42.", "#turns")?
     b.see("Lisbon has sun, key of ${WEATHER_KEY.len()}, turn token hidden.", "#turns")?
+    b.proves("t3.mcp.add-command")
+    b.proves("t3.mcp.add-http")
     b.see("Boil Wombat water.", "#turns")?
     b.wait_for("the long result was cut", "document.querySelector('#turns').textContent.includes('Cut here.')")?
     b.wait_for("the turn is over", "!document.querySelector('[data-c=\"thread.stop\"]')")?

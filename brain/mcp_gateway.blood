@@ -63,7 +63,7 @@ pub fn World.mcp_catalog(mut w: World, by: Caller, args: str) -> wire.Called nee
         }
         let call = new_id("ca")
         w.connecting.open.insert(call.clone(), by.turn.clone())
-        w.connecting.jobs.push(ConnectionJob { connection: c.id.clone(), work: .Catalog { call: call.clone(), turn: by.turn.clone(), thread: by.thread.id.clone(), method: a.method.clone(), params: v.encode() } })
+        w.connecting.jobs.push(ConnectionJob { connection: c.id.clone(), work: .Catalog { call: call.clone(), turn: by.turn.clone(), thread: by.thread.id.clone(), method: a.method.clone(), params: v.encode(), revision: c.revision.clone() } })
         return wire.Called { text: "", wait: call }
     }
     wire.Called { text: "This thread has no such server.", failed: true }

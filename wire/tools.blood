@@ -5,6 +5,8 @@ namespace wire
 @derive(std.Json)
 pub struct LocalCall {
     pub server: str,
+    pub binding: str = "",
+    pub resource: str = "",
     pub tool: str = "",
     pub method: str = "",
     /// The arguments of the tool as JSON.
@@ -15,6 +17,9 @@ pub struct LocalCall {
     /// Variables of the turn that this server does not get.
     pub hide: Vec<str> = [],
 }
+
+@derive(std.Json)
+pub struct LocalApp { pub binding: str, pub tool: str, pub input: str, pub result: str, pub page: str }
 
 /// A tool as its server describes it. `schema` is the JSON schema of its arguments.
 @derive(std.Json, std.Eq)

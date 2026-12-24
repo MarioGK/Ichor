@@ -121,6 +121,10 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     let .Some(turn) = w.turns.rows.get_cloned(by.turn) else { return http.Response.status(401) }
     if !w.turn_rights(turn, by.thread).contains("threads.write") { return http.Response.status(403) }
     if what == "eager" { return w.mcp_startup(by) }
+    if what == "app" {
+        let app = try { req.json<wire.LocalApp>()? } catch { _ => return http.Response.status(400) }
+        return w.mcp_local_app(by, app)
+    }
     if what == "elicitation" {
         let call = try { req.json<wire.Call>()? } catch { _ => return http.Response.status(400) }
         for c in w.connections_for(by.thread) {
@@ -155,6 +159,7 @@ pub fn World.tool_call(mut w: World, token: str, req: http.Request, what: str) -
     if call.name != "t3_tool_search" && !w.tools_for(by).any({ entry => tool_name(entry) == call.name }) {
         return http.Response.json(200, wire.Called { text: "This tool is unavailable in this turn.", failed: true })
     }
+    if w.mcp_repeated(by, call.name) { return http.Response.json(200, wire.Called { text: w.mcp_interruption_text(by.thread.id), failed: true }) }
     if call.name == "mcp_catalog" { return http.Response.json(200, w.mcp_catalog(by, w.mask(call.args))) }
     if call.name == "request_secret" && !is_tidy(by.thread) {
         let asked: Result<str, str> = match read_args<RequestSecret>(call.args) { .Ok(a) => w.request_secret(by, a), .Err(e) => .Err(e.clone()) }

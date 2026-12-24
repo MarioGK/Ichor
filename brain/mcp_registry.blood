@@ -33,7 +33,7 @@ pub fn registry_results(id: str, term: str) -> McpRegistry needs { Outside } {
     out
 }
 
-pub fn World.draw_registry(w: World, mut h: http.HtmlBuf, workspace: str) {
+pub fn World.draw_mcp_registry(w: World, mut h: http.HtmlBuf, workspace: str) {
     let .Some(found) = w.connecting.registry.get_view(workspace) else { return }
     kit.card(mut h, "Skills registry", found.status)
     for row in found.rows {

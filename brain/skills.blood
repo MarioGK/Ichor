@@ -330,6 +330,12 @@ pub fn World.skills_act(mut w: World, q: Req) -> Reply needs { Change } {
     let id = q.at(2)
     match id {
         "registry" => return w.search_registry(q)
+        "slash" => {
+            let owner = Whose.Person(q.user.clone())
+            let off = w.pref(owner, "composer.skills") == "off"
+            w.set_pref(owner, "composer.skills", if off { "" } else { "off" })
+            return .Go("/settings/skills")
+        }
         "install" => {
             let f = SkillFetch { workspace: q.workspace.clone(), url: q.field("url"), branch: q.field("branch").trim(), folder: q.field("folder").trim() }
             if read_git_address(mut f) is .Err(why) { return .Wrong { form: "skill-install", message: why } }
@@ -438,6 +444,8 @@ pub fn World.skills_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     settings_frame(mut h, "Skills")
     kit.say(mut h, "muted", "A skill tells the models how to do something. Every conversation on every server gets the ones that apply to it.")
+    let off = w.pref(.Person(q.user.clone()), "composer.skills") == "off"
+    kit.button(mut h, "skills.slash", if off { "Show skills in the / menu" } else { "Hide skills from the / menu" }, "", .Ghost, .Post("/settings/skills/slash"))
     kit.open(mut h, "details", [("class", "replace")])
     kit.elem(mut h, "summary", [("data-c", "registry.open")], "Search the skills registry")
     kit.form_open(mut h, "registry", "/settings/skills/registry")
@@ -474,7 +482,7 @@ priv fn short_commit(c: str) -> str { if c.len() > 7 { c[0..7].clone() } else { 
 pub fn World.draw_skills(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "skilllist"), ("class", "stack")])
-    w.draw_registry(mut h, workspace)
+    w.draw_mcp_registry(mut h, workspace)
     let any = false
     for id in w.fetching.keys() {
         let .Some(f) = w.fetching.get_cloned(id) else { continue }

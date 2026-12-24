@@ -15,6 +15,7 @@ pub fn answer(setup: Setup, stopping: std.sync.Atomic<bool>, place: wire.Place, 
     if what is .Arrive { luggage, safe } { return std.json.encode(arrive(setup, place, luggage, safe)?) }
     if what is .Left { luggage } { return std.json.encode(left_behind(setup, place, luggage)?) }
     if what is .Tools { call } { return local_tools(setup, call)? }
+    if what is .AppRequest { call } { return local_app_request(call)? }
     if what is .Compose { kind, url, key, model, prompt } { return ask_service(kind, url, key, model, prompt)? }
     if what is .Agent(.Registry { fresh }) { return std.json.encode(registry_list(setup, fresh)?) }
     if what is .Skill { url, branch, folder } && !url.is_empty() { return fetch_skill(setup, url, branch, folder)? }

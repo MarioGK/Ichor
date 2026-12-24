@@ -16,8 +16,12 @@
   }).join('\n')
   const maxBytes = 25 * 1024 * 1024
   const bytes = item => {
-    if (typeof item?.text === 'string') return new TextEncoder().encode(item.text)
-    require(typeof item?.blob === 'string' && item.blob.length <= Math.ceil(maxBytes / 3) * 4)
+    if (typeof item?.text === 'string') {
+      require(item.text.length <= maxBytes, 'Files exceed 25 MB.')
+      return new TextEncoder().encode(item.text)
+    }
+    require(typeof item?.blob === 'string')
+    require(item.blob.length <= Math.ceil(maxBytes / 3) * 4, 'Files exceed 25 MB.')
     return Uint8Array.from(atob(item.blob), c => c.charCodeAt(0))
   }
 
@@ -46,12 +50,13 @@
       frame.allow = "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; fullscreen 'none'"
       const proof = '#' + crypto.getRandomValues(new Uint32Array(4)).join('-')
       frame.src = `/page/${id}${proof}`
-      let port, loaded = false, ready = false, question, pending = 0
+      let port, loaded = false, ready = false, question, pending = 0, serial = 0, hasContext = false
+      const checks = new Map()
       const full = () => box.matches(':popover-open')
       const current = () => require(!signal.aborted && this.isConnected && frame.isConnected, 'App closed.')
       const post = async (path, values) => {
         current()
-        const r = await fetch(base + path, {method: 'POST', body: new URLSearchParams(values), signal})
+        const r = await fetch(base + path, {method: 'POST', body: new URLSearchParams({...values, document: proof}), signal})
         require(r.ok, 'Request refused.')
         const result = await r.json()
         current()
@@ -89,20 +94,19 @@
       }
       const download = async list => {
         require(Array.isArray(list) && list.length && list.length <= 10)
-        const files = list.map(entry => {
+        const files = []
+        let total = 0
+        for (const entry of list) {
           const linked = entry.type === 'resource_link'
           require(linked || entry.type === 'resource')
           const r = linked ? entry : entry.resource
           require(typeof r?.uri === 'string')
           const name = String(r.name || r.uri.split('/').pop() || 'download').replace(/[\\/:*?"<>|\p{C}]/gu, '_').slice(0, 180)
           require(name && name !== '.' && name !== '..')
-          return {name, data: linked ? null : bytes(r), uri: r.uri}
-        })
-        let total = 0
-        for (const f of files) {
-          if (!f.data) f.data = bytes((await request({method: 'resources/read', uri: f.uri})).contents[0])
-          total += f.data.byteLength
+          const data = bytes(linked ? (await request({method: 'resources/read', uri: r.uri})).contents[0] : r)
+          total += data.byteLength
           require(total <= maxBytes, 'Files exceed 25 MB.')
+          files.push({name, data})
         }
         await ask('Save these files?', files.map(f => `${f.name} (${f.data.byteLength} bytes)`).join('\n'))
         for (const f of files) {
@@ -126,6 +130,8 @@
       this.stop = (reason = '') => {
         if (signal.aborted) return
         abort.abort()
+        checks.clear()
+        if (hasContext) fetch(base + 'close', {method: 'POST', body: new URLSearchParams({document: proof}), keepalive: true}).catch(() => {})
         port?.close()
         question?.close('no')
         if (full()) box.hidePopover()
@@ -172,6 +178,7 @@
           case 'ui/update-model-context': {
             const text = [textOf(p.content ?? []), JSON.stringify(p.structuredContent)].filter(Boolean).join('\n')
             require(text.length <= 16000)
+            hasContext = true
             return post('context', {text})
           }
           case 'ui/message': {
@@ -191,24 +198,35 @@
           default: throw Error('Unsupported app request.')
         }
       }
-      addEventListener('message', async e => {
+      // WindowProxy survives navigation. Only dispatch a request after the original document answers on its port.
+      addEventListener('message', e => {
         if (e.source !== frame.contentWindow || e.origin !== 'null' || !e.data) return
         if (!port && e.data.mcpDocument === proof && e.ports.length === 1) {
           port = e.ports[0]
+          port.onmessage = ({data}) => {
+            if (data === 'left') return this.stop('The app left its page and stopped.')
+            const run = checks.get(data)
+            if (run) { checks.delete(data); run() }
+          }
           return
         }
         const {jsonrpc, id, method, params} = e.data
-        if (!port || jsonrpc !== '2.0' || typeof method !== 'string' || pending >= 12) return
+        if (!port || jsonrpc !== '2.0' || typeof method !== 'string' || pending + checks.size >= 12) return
         const notice = method.startsWith('ui/notifications/')
         if (!notice && typeof id !== 'string' && typeof id !== 'number') return
-        pending++
-        try {
-          const result = await handle(method, params ?? {})
-          if (!notice) send({id, result})
-        } catch (error) {
-          if (!notice) send({id, error: {code: -32000, message: error.message}})
-        } finally { pending-- }
+        const check = ++serial
+        checks.set(check, async () => {
+          pending++
+          try {
+            const result = await handle(method, params ?? {})
+            if (!notice) send({id, result})
+          } catch (error) {
+            if (!notice) send({id, error: {code: -32000, message: error.message}})
+          } finally { pending-- }
+        })
+        port.postMessage(check)
       }, {signal})
+      addEventListener('pagehide', () => this.stop(), {signal})
       box.append(frame)
     }
     disconnectedCallback() { this.stop?.() }

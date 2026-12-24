@@ -329,13 +329,13 @@ priv fn take_connection_jobs(world: std.sync.Shared<std.sync.Mutex<World>>, conf
                     }
                 }
             }
-            .Test => {
-                let found = read_tools(world, config, j.connection)
-                world.with_mutex { mut w => w.connection_tested(j.connection, found) }
+            .Test { revision } => {
+                let found = read_tools(world, config, j.connection, revision)
+                world.with_mutex { mut w => if w.connections.find(j.connection) is .Some(c) && c.revision == revision { w.connection_tested(j.connection, found) } }
             }
             .App { call, thread, item, method, params, approved } => mcp_app_job(world, config, j.connection, thread, item, call, method, params, approved)
-            .Catalog { call, turn, thread, method, params } => {
-                let answer = ask_connection(world, config, j.connection, thread, method, params, TEST_MS)
+            .Catalog { call, turn, thread, method, params, revision } => {
+                let answer = ask_connection(world, config, j.connection, thread, method, params, TEST_MS, revision, turn)
                 world.with_mutex { mut w =>
                     let _ = w.connecting.open.remove(call)
                     let called = match answer {
@@ -349,7 +349,7 @@ priv fn take_connection_jobs(world: std.sync.Shared<std.sync.Mutex<World>>, conf
                 let until = now() + TOOL_MS
                 let said = wire.Called { text: "", failed: true }
                 loop {
-                    said = match ask_connection(world, config, j.connection, thread, "tools/call", wire.mcp_tool_params(tool, input), TOOL_MS) {
+                    said = match ask_connection(world, config, j.connection, thread, "tools/call", wire.mcp_tool_params(tool, input), TOOL_MS, revision, turn) {
                         .Ok(result) => {
                             publish_mcp_app(world, config, j.connection, revision, thread, turn, tool, input, result)
                             wire.mcp_called(result)
@@ -373,11 +373,11 @@ priv fn take_connection_jobs(world: std.sync.Shared<std.sync.Mutex<World>>, conf
     }
 }
 
-priv fn read_tools(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, id: str) -> Result<Vec<wire.ToolInfo>, str> needs { Change, Outside } {
+priv fn read_tools(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, id: str, revision: str) -> Result<Vec<wire.ToolInfo>, str> needs { Change, Outside } {
     let out: Vec<wire.ToolInfo> = []
     let next = ""
     for _ in 0..20 {
-        let page = ask_connection(world, config, id, "", "tools/list", if next.is_empty() { "{}" } else { "{\"cursor\":${std.json.encode(next)}}" }, TEST_MS)?
+        let page = ask_connection(world, config, id, "", "tools/list", if next.is_empty() { "{}" } else { "{\"cursor\":${std.json.encode(next)}}" }, TEST_MS, revision)?
         next = wire.mcp_tools(page, mut out)
         if next.is_empty() { break }
     }
@@ -386,18 +386,27 @@ priv fn read_tools(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config
 
 /// Asks a server with everything around it: the values of the vault, the token, the conversation of the thread, and a
 /// second try when one of them is too old.
-pub fn ask_connection(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, id: str, thread: str, method: str, params: str, limit_ms: u64) -> Result<str, str> needs { Change, Outside } {
+pub fn ask_connection(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, id: str, thread: str, method: str, params: str, limit_ms: u64, revision: str, turn: str = "") -> Result<str, str> needs { Change, Outside } {
     let key = "$id/$thread"
     let last = "The server did not answer."
     for round in 0..3 {
         let token = fresh_token(world, config, id, "")?
         let ready: Result<McpPlace, str> = .Err("This server was removed.")
         world.with_mutex { mut w =>
-            let c = w.connections.find(id)
+            let .Some(c) = w.connections.find(id) else { return }
+            if c.revision != revision { return }
+            if !thread.is_empty() {
+                let .Some(t) = w.threads.find(thread) else { return }
+                if !turn.is_empty() && turn != t.turn { return }
+                if !w.connections_for(t).any({ x => x.id == id }) { return }
+                if method == "tools/call" && !turn.is_empty() {
+                    let name = jtext(std.json.Value.parse(params) ?? .Null, "name")
+                    if !c.tools.any({ x => x.name == name && !x.off && x.ui.model }) { return }
+                }
+            }
             let current = w.connecting.tokens.get_view(id)
             if !token.is_empty() && !current.is_some() { ready = .Err("The sign-in changed.") }
             else if current is .Some(value) && value.access != token { ready = .Err("The sign-in changed.") }
-            else if c is .Some(server) && !thread.is_empty() && server.off && w.pref(.Thread(thread.clone()), "mcp.enable.$id") != "on" { ready = .Err("The server is off.") }
             else { ready = w.connection_place(id, thread) }
         }
         let p = ready?
@@ -406,13 +415,18 @@ pub fn ask_connection(world: std.sync.Shared<std.sync.Mutex<World>>, config: Con
         let known = p.version.clone()
         let done = mcp_ask(mut p, method, params, limit_ms)
         let icon = if thread.is_empty() && done.is_ok() && method == "tools/list" { mcp_icon(p.url, p.icon) } else { "" }
+        let live = false
         world.with_mutex { mut w =>
+            let .Some(c) = w.connections.find(id) else { return }
+            if c.revision != revision { return }
+            live = true
             w.note_way(id, p.sse)
             if !icon.is_empty() { let _ = w.connections.edit(id, { mut c => c.icon = icon.clone() }) }
             // Only a thread goes on with a conversation. A test always begins a new one.
             if done is .Err(.Gone) { let _ = w.connecting.sessions.remove(key) }
-            else if known.is_empty() && !p.version.is_empty() && !thread.is_empty() { w.connecting.sessions.insert(key.clone(), p.clone()) }
+            else if known.is_empty() && !p.version.is_empty() && !thread.is_empty() { w.connecting.sessions.insert(key.clone(), McpPlace { url: "", version: p.version.clone(), session: p.session.clone() }) }
         }
+        if !live { return .Err("The server changed while the request ran.") }
         match done {
             .Ok(result) => return .Ok(result.clone())
             .Err(.Broken(why)) => return .Err(why.clone())
