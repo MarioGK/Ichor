@@ -162,7 +162,7 @@
     return { kind: 'review', label: `${n.path.split('/').pop()}:${n.from}${n.to === n.from ? '' : '-' + n.to} ${words.length > 40 ? words.slice(0, 40) + '…' : words}`, value }
   }
   const idOf = text => text.match(/\(noe:review\/(ch_[a-z0-9]+)\)/)?.[1]
-  function add(n) {
+  function addNote(n) {
     // The value has a line break in it, so it is always a record with an id of its own.
     const text = noe.chipText(chipOf(n)), area = document.querySelector('#composer [name=text]')
     if (!area) return false
@@ -215,7 +215,7 @@
       e.preventDefault()
       e.stopPropagation()
       if (!area.value.trim()) return area.focus()
-      if (!add({ ...n, text: area.value.trim() })) return
+      if (!addNote({ ...n, text: area.value.trim() })) return
       done()
     }
     box.onkeydown = e => {

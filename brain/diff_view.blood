@@ -251,7 +251,8 @@ pub fn draw_diff(mut h: http.HtmlBuf, c: ShelfChange, a: Answer) {
     }
     kit.open(mut h, "div", [("id", "diff"), ("class", "stack")])
     draw_diff_head(mut h, d, r)
-    if !error.is_empty() { kit.empty(mut h, "This cannot be compared", error) }
+    if error == "This folder is not a repository." { kit.empty(mut h, "No repository", "The folder of this thread has no repository of Git, so there are no changes to show.") }
+    else if !error.is_empty() { kit.empty(mut h, "This cannot be compared", error) }
     else if d.plain { draw_plain(mut h, r) }
     else { draw_diff_files(mut h, d, r, look) }
     kit.end(mut h)
@@ -546,6 +547,17 @@ pub fn World.draw_changed(w: World, mut h: http.HtmlBuf, t: Turn) -> bool {
         kit.elem(mut h, "summary", [("data-c", "made.more"), ("class", "muted small")], "${rows.len() - CARD_FIRST} more")
         for i in CARD_FIRST..rows.len() { changed_row(mut h, t, rows[i].0, rows[i].1) }
         kit.close(mut h, "details")
+    }
+    // Of files beside the repositories only the names are known.
+    let s = Shelf { kind: "t", id: t.thread.clone() }
+    let beside: u64 = 0
+    for f in t.files {
+        if beside >= CARD_FIRST || rows.any({ r => f == if r.0.is_empty() { r.1.path.clone() } else { "${r.0}/${r.1.path}" } }) { continue }
+        beside += 1
+        kit.open(mut h, "a", [("class", "changed-row"), ("data-c", "made.file"), ("href", s.page("view", f)), ("title", f.clone())])
+        kit.icon(mut h, kit.file_sign(f))
+        kit.elem(mut h, "span", [("class", "name")], f)
+        kit.close(mut h, "a")
     }
     if more > 0 { kit.say(mut h, "muted small", "$more more files are only in the diff.") }
     kit.end(mut h)

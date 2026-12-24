@@ -853,10 +853,16 @@ pub fn undo_fork_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     undo_same("what stays chosen", b.read("[...document.querySelectorAll('#several input:checked')].map(e => e.value).join('|')")?, unsigned)?
     if b.where()? != project { fail Fault.Wrong("The page did not stay") }
     b.wait_for("two threads", "[...document.querySelectorAll('#side [data-c=\"side.thread\"]')].filter(e => e.innerText.includes('Plan the hedge')).length === 2")?
-    let threads = w.documents("threads")?
-    let branches: Set<str> = Set.new()
-    for d in threads { if d.contains("Plan the hedge") { let _ = branches.insert(d.split("\"model\":\"")[1].split("\"")[0].clone()) } }
-    if branches.len() != 2 { fail Fault.Wrong("The two threads have the same model") }
+    // The database gets them a moment later.
+    let end = ticks() + b.patience_ms
+    loop {
+        let models: Set<str> = Set.new()
+        for d in w.documents("threads")? { if d.contains("Plan the hedge") { for n in two { if d.contains("\"model\":\"${n[7..n.len()]}\"") { let _ = models.insert(n.clone()) } } } }
+        if models.len() == 2 { break }
+        if ticks() > end { fail Fault.Wrong("The two threads do not have the two models") }
+        nap(300)
+        continue
+    }
     b.click_for("composer.several", .Text("Each one starts a thread of its own"))?
     b.wait_for("nothing is chosen", "(e => { e.click(); return !e.checked })(document.querySelector('#several input:checked'))")?
     close_menus(mut b)?
@@ -979,6 +985,7 @@ pub fn undo_repo_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     undo_do(mut b, "for d in shop bank; do git init -q $$d; echo one > $$d/a.txt; done; rm note.txt; echo plain > loose.txt", "birch")?
     undo_do(mut b, "echo two >> shop/a.txt; echo two >> bank/a.txt; git init -q late; echo x > late/b.txt; echo more >> loose.txt", "cedar")?
     b.see("shop/a.txt", ".changed")?
+    b.see("loose.txt", ".changed")?
     b.pick("made.file", "bank/a.txt", .Page("repo=bank"))?
     b.see("two", "#diff .patch")?
     b.choose("changes.repo", "shop")?
