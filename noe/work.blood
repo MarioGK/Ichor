@@ -254,7 +254,7 @@ pub fn secret(c: SecretCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
             a.text("value", value)
             a.maybe("hint", about)
             a.maybe("bot", bot)
-            done(act(l, "/settings/secrets/save", a)?, json, "Set. Agents get it from their next turn on.")?
+            done(act(l, "/settings/secrets/save", a)?, json, if name.starts_with("NOE_STT_PROXY_") { "Set for the speech service only." } else { "Set. Agents get it from their next turn on." })?
         }
         .Grants { name, json } => {
             let s = find(l, "list_secrets", name, "secret")?
@@ -397,11 +397,19 @@ pub fn sandbox(c: SandboxCommand) -> u8 needs { std.sys.Host } fails { Trouble }
     let l = known_login()
     match c {
         .List { json } => show(run(l, "list_machines", "")?, json, ["id", "pool", "state", "cost"])?
-        .Wake { machine, json } => done(act(l, "/settings/elastic/wake/$machine", Args {})?, json, "It wakes up.")?
-        .Sleep { machine, json } => done(act(l, "/settings/elastic/sleep/$machine", Args {})?, json, "It is saved and then sleeps.")?
-        .Delete { machine, json } => done(act(l, "/settings/elastic/delete/$machine", Args {})?, json, "It is deleted.")?
+        .Wake { machine, json } => machine_change(l, machine, "wake", json)?
+        .Sleep { machine, json } => machine_change(l, machine, "sleep", json)?
+        .Delete { machine, json } => machine_change(l, machine, "delete", json)?
         .Budget { json } => show(run(l, "machine_budget", "")?, json, ["name", "day", "month", "spent"])?
     }
+}
+
+priv fn machine_change(l: Login, machine: str, action: str, json: bool) -> u8 needs { std.sys.Host } fails { Trouble } {
+    if machine.is_empty() || machine.contains("/") || machine.contains("?") || machine.contains("#") || machine.contains("%") { fail trouble("Give the id of one machine.") }
+    let answer = act(l, "/settings/elastic/$action/$machine", Args {})?
+    let why = text_of(std.json.Value.parse(answer) ?? .Null, "message")
+    if !why.is_empty() { fail trouble(why) }
+    say(if json { answer } else { "Requested $action for $machine." })?
 }
 
 /// One JSON object, for scripts and for `jq`.

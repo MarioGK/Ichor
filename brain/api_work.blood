@@ -241,6 +241,7 @@ priv fn World.api_list_secrets(w: World, q: Req) -> Told {
     for s in w.secrets.rows.values() {
         if s.workspace != q.workspace { continue }
         let owner = match w.bots.find(s.bot) { .Some(b) => b.name.clone(), .None => match w.connections.find(s.bot) { .Some(c) => "the MCP server ${c.name}", .None => "" } }
+        if speech_setting(s.name) { owner = "the speech service" }
         lines.push("${s.name}  ${if owner.is_empty() { "everybody" } else { "only $owner" }}  ${one_line(s.hint)}".trim())
         list.push(ApiSecret { id: s.id.clone(), name: s.name.clone(), about: s.hint.clone(), bot: s.bot.clone(), who: if owner.is_empty() { "everybody" } else { "only $owner" }, updated: audit_time(s.at), used_by: s.uses.clone() })
     }
@@ -251,6 +252,7 @@ priv fn World.api_limit_secret(mut w: World, q: Req, args: str) -> Result<Told, 
     let a = read_args<ApiLimitSecret>(args)?
     let .Some(s) = w.secrets.rows.get_cloned(a.secret.trim()) else { return .Err("There is no secret ${short(a.secret, 60)}.") }
     if s.workspace != q.workspace { return .Err("There is no secret ${short(a.secret, 60)}.") }
+    if speech_setting(s.name) || !s.service.is_empty() { return .Err("This value belongs to a service.") }
     let .Some(b) = w.api_bot(q, a.bot.trim()) else { return .Err("There is no bot ${short(a.bot, 60)}.") }
     if b.workspace != s.workspace { return .Err("There is no bot ${short(a.bot, 60)}.") }
     let _ = w.secrets.edit(s.id, { mut x => x.bot = b.id.clone() })

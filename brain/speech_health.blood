@@ -1,5 +1,7 @@
 namespace brain
 
+pub fn speech_setting(name: str) -> bool { name == "NOE_STT_PROXY_URL" || name == "NOE_STT_PROXY_TOKEN" }
+
 @derive(std.Json, kit.Args)
 @kit.Args(tool: "speech_health", about: "Check the configured speech proxy from a connected worker without sending audio or a token. Use result to read the status.")
 pub struct SpeechHealth { pub result: bool = false, pub seconds: u64 = 10 }
@@ -10,7 +12,8 @@ priv fn World.speech_status(w: World, q: Req) -> str needs { std.sys.Clock } {
     let .Some(a) = w.seen.get_cloned(speech_part(q)) else { return "" }
     if !a.error.is_empty() { return "unreachable" }
     if a.text.is_empty() && a.at + 125_000 < now() { return "timeout" }
-    if a.text.is_empty() { "checking" } else { a.text.clone() }
+    if a.text.is_empty() { return "checking" }
+    if among(["healthy", "unhealthy", "timeout", "offline", "unconfigured"], a.text) { a.text.clone() } else { "unreachable" }
 }
 
 pub fn World.speech_check(mut w: World, q: Req, seconds: u64) -> str needs { Change } {

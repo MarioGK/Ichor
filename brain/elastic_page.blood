@@ -199,7 +199,7 @@ priv fn World.draw_machine(w: World, mut h: http.HtmlBuf, m: Machine) {
     let turns = w.turns_on(m.host)
     if turns > 0 { kit.badge(mut h, .Busy, if turns == 1 { "1 turn" } else { "$turns turns" }) }
     kit.elem(mut h, "span", [("class", "muted small")], machine_money(m.micros))
-    if m.state == .Ready { kit.button(mut h, "machine.sleep", "Sleep", "pause", .Plain, .Post("/settings/elastic/sleep/${m.id}")) }
+    if m.state == .Ready || machine_can_cancel_wake(m) { kit.button(mut h, "machine.sleep", "Sleep", "pause", .Plain, .Post("/settings/elastic/sleep/${m.id}")) }
     if m.state == .Asleep { kit.button(mut h, "machine.wake", "Wake", "play", .Plain, .Post("/settings/elastic/wake/${m.id}")) }
     if m.state != .Leaving {
         if m.unsaved.is_empty() {
@@ -211,6 +211,11 @@ priv fn World.draw_machine(w: World, mut h: http.HtmlBuf, m: Machine) {
     kit.end(mut h)
     if !m.note.is_empty() { kit.say(mut h, "muted small wraps", m.note) }
     for line in m.unsaved { kit.say(mut h, "muted small wraps", "Not saved: $line") }
+}
+
+/// A wake can be cancelled before the worker connects when it holds no unsaved work.
+priv fn machine_can_cancel_wake(m: Machine) -> bool {
+    (m.state == .Waking || m.state == .Starting) && m.clean && !m.leave && m.unsaved.is_empty() && !m.instance.is_empty()
 }
 
 /// Machines work for all workspaces, as servers do, so the same people may change them.
@@ -282,14 +287,19 @@ pub fn World.elastic_act(mut w: World, q: Req) -> Reply needs { Change } {
         }
         "sleep" => {
             let .Some(m) = w.machines.rows.get_cloned(id) else { return .Missing }
-            if m.state != .Ready { return .Done }
             if w.turns_on(m.host) > 0 { return .Say("Something runs on this machine. Stop it first.") }
+            if machine_can_cancel_wake(m) && !w.online(m.host) && !w.waits_for(m.host) {
+                w.set_machine(id, .Falling)
+                return .Done
+            }
+            if m.state != .Ready { return .Say("This machine cannot sleep in its current state.") }
             w.save_now(id)
         }
         "wake" => {
             let .Some(m) = w.machines.rows.get_cloned(id) else { return .Missing }
             if e.stopped > 0 { return .Say("Everything is stopped. Start it again first.") }
-            if m.state == .Asleep { let _ = w.cloud.wanted.insert(id) }
+            if m.state != .Asleep || m.leave { return .Say("This machine is not asleep.") }
+            let _ = w.cloud.wanted.insert(id)
         }
         "delete" | "force" => {
             if !w.machines.has(id) { return .Missing }

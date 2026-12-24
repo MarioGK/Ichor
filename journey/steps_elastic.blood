@@ -92,14 +92,22 @@ priv fn cloud_day(mut b: Browser, w: World, key: str) needs { Drive } fails { Fa
 
     b.step("Wake the machine and delete it")?
     b.click_for("machine.wake", .Text("Start it again first."))?
+    let _ = w.noe_ends(1, ["sandbox", "wake", machine.clone()])?
     b.click_for("elastic.resume", .Text("Machines may run"))?
     b.click_for("machine.wake", .Text("· Waking up"))?
     b.click_and_answer("machine.delete", false, .Any)?
     b.see("· Waking up", "#elastic")?
-    b.click_and_answer("machine.delete", true, .Gone("· Waking up"))?
+    b.click_for("machine.sleep", .Text("· Asleep"))?
+    let _ = w.noe_ends(0, ["sandbox", "wake", machine.clone()])?
+    b.see("· Waking up", "#elastic")?
+    let _ = w.noe_ends(0, ["sandbox", "sleep", machine.clone()])?
+    b.see("· Asleep", "#elastic")?
+    let _ = w.noe_ends(0, ["sandbox", "delete", machine.clone()])?
+    b.gone("· Asleep", "#elastic")?
     b.gone("· Being deleted", "#elastic")?
     if own_instances(w, key)?.len() != 0 { fail Fault.Wrong("The machine is still at Agent 37") }
     if w.noe_ends(0, ["sandbox", "list", "--json"])?.contains(machine) { fail Fault.Wrong("A deleted machine is still listed") }
+    b.proves("old.cli.sandbox")
 
     b.step("Delete the rest")?
     b.click_and_answer("machines.delete", true, .Text("No machines yet"))?

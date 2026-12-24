@@ -67,10 +67,15 @@ priv fn cli_speech_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     if off.code != 1 || json_at(off.out, "status")? != "unconfigured" { fail Fault.Wrong("Unexpected speech proxy status: ${off.out}") }
     b.open("${w.origin}/settings/checks")?
     b.click_for("checks.speech", .Text("Speech proxy: unconfigured"))?
+    w.vault()?
+    let _ = w.noe_ends(0, ["secret", "set", "NOE_STT_PROXY_URL"], "https://speech.invalid/with/path")?
+    let _ = w.noe_ends(0, ["secret", "set", "NOE_STT_PROXY_TOKEN"], brain.random_hex(20))?
+    let _ = w.noe_says(["secret", "grants", "NOE_STT_PROXY_TOKEN"], "only the speech service")?
+    let bad = w.noe(["voice", "test-proxy", "--json"])?
+    if bad.code != 1 || json_at(bad.out, "status")? != "unconfigured" { fail Fault.Wrong("A non-origin speech address was accepted") }
     b.step("A worker checks the speech service without exposing the address or key")?
     let .Some(origin) = std.sys.Env.var_non_empty("NOE_JOURNEY_STT_PROXY_URL") else { fail Fault.Missing("No dedicated speech proxy address for the journey") }
     let .Some(key) = std.sys.Env.var_non_empty("NOE_JOURNEY_STT_PROXY_TOKEN") else { fail Fault.Missing("No dedicated speech proxy key for the journey") }
-    w.vault()?
     let _ = w.noe_ends(0, ["secret", "set", "NOE_STT_PROXY_URL"], origin)?
     let _ = w.noe_ends(0, ["secret", "set", "NOE_STT_PROXY_TOKEN"], key)?
     let live = w.noe(["voice", "test-proxy", "--json"])?
