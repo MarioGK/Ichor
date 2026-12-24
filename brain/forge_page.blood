@@ -8,7 +8,9 @@ pub fn World.forge_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.end(mut h)
     settings_frame(mut h, "Source control")
     kit.say(mut h, "muted", "Noe reads and writes pull requests with these sign-ins. They belong to this workspace, and no server gets them.")
-    h.safe(w.draw_forges(q.workspace))
+    h.safe(w.draw_forge_settings(q.workspace))
+    // Servers that nobody has asked yet.
+    if q.can("accounts.manage") { kit.open(mut h, "span", [("hidden", ""), ("data-init", "@post('/settings/source/look')")]); kit.close(mut h, "span") }
     w.pull_reading(mut h, q)
     w.guide_settings(mut h, q.workspace, q.asked("project"))
     kit.end(mut h)
@@ -22,8 +24,9 @@ pub fn World.forge_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     for k in FORGE_KINDS { kinds.push((forge_traits(k).key, forge_traits(k).name)) }
     select(mut h, "forge.kind", "kind", "Forge", kinds, "github")
     kit.close(mut h, "label")
-    kit.input(mut h, "forge", kit.Field { name: "address", label: "Address", value: "", hint: "Empty is the public one: github.com, codeberg.org or gitea.com. For an own server write https://git.example.com" })
-    kit.input(mut h, "forge", kit.Field { name: "value", label: "Token", value: "", kind: "secret", required: true, hint: "Make one in the settings of the forge. It needs to read and write repositories, issues and pull requests, and to read your account." })
+    forge_form_help(mut h)
+    kit.input(mut h, "forge", kit.Field { name: "address", label: "Address", value: "", hint: "Only for an own server, such as https://git.example.com or https://example.com/git. Empty is the public one." })
+    kit.input(mut h, "forge", kit.Field { name: "value", label: "Token", value: "", kind: "secret", required: true, hint: "It is checked at once, kept encrypted and never shown again." })
     kit.form_end(mut h, "forge", "Sign in")
     kit.end(mut h)
     pull_said(mut h)
@@ -96,6 +99,7 @@ priv fn World.forge_choices(w: World, mut h: http.HtmlBuf, workspace: str, host:
 
 pub fn World.forge_act(mut w: World, q: Req) -> Reply needs { Change } {
     let ws = q.workspace.clone()
+    if w.forge_hosts_act(q) is .Some(r) { return r }
     match q.at(2) {
         "token" => w.forge_sign_in(q)
         "switch" => {
@@ -139,6 +143,14 @@ priv fn World.forge_sign_in(mut w: World, q: Req) -> Reply needs { Change } {
     let web = match forge_address(if q.field("address").trim().is_empty() { home } else { q.field("address") }) {
         .Ok(x) => x.clone()
         .Err(why) => return .Wrong { form: "forge", message: why.clone() }
+    }
+    // An API token of Atlassian belongs to an email, and both together are the sign-in.
+    let mail = if kind == .Bitbucket { q.field("mail").trim() } else { "" }
+    if !mail.is_empty() {
+        if !mail.contains("@") || mail.contains(":") || mail.contains(" ") { return .Wrong { form: "forge", message: "Write the email of your Atlassian account." } }
+        let both = ForgeLogin { id: "", workspace: q.workspace.clone(), kind, host: forge_host(web), api: forge_api(kind, web), web: web.clone() }
+        let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), form: "forge", work: .SignIn { login: both, token: "$mail:${q.field("value")}", seal: true } })
+        return .Wrong { form: "forge", message: "Asking ${forge_host(web)}…" }
     }
     let login = ForgeLogin { id: "", workspace: q.workspace.clone(), kind, host: forge_host(web), api: forge_api(kind, web), web: web.clone(), sealed: q.field("sealed") }
     let _ = w.forge_want(ForgeJob { workspace: q.workspace.clone(), user: q.user.clone(), form: "forge", work: .SignIn { login, token: q.field("value"), seal: false } })

@@ -31,6 +31,7 @@ priv fn ts_row(p: ForgePlace, repo: str, v: std.json.Value) -> Pull {
         merged_by: jtext(v, "mergedBy"), merge_commit: jtext(v, "mergeCommitSha"), files: jnumber(v, "changedFiles"),
         labels: jeach(jpart(v, "labels"), { l => ForgeLabel { name: l.as_str() ?? jtext(l, "name"), color: jtext(l, "color") } }),
     }
+    x.ref = "refs/pull/${x.number}/head"
     if x.updated == 0 { x.updated = x.created }
     x.url = "${p.web}/@${x.repo}/pull/${x.number}"
     x.state = match jtext(v, "state") { "merged" => .Merged, "closed" => .Closed, _ => .Open }

@@ -225,14 +225,14 @@ priv fn World.pull_menu(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen)
     kit.button(mut h, "pull.fix", "Fix findings", "tool/orange", .Item, .Post("/pulls/work/${l.word()}/fix"))
     if x.rights.edit && x.state != .Merged {
         h.raw("<hr>")
-        if x.state == .Open { kit.button(mut h, "pull.draft", if x.draft { "Ready for review" } else { "Make it a draft" }, "pull/slate", .Item, .Post(l.act(if x.draft { "ready" } else { "draft" }))) }
-        kit.button(mut h, "pull.state", if x.state == .Open { "Close it" } else { "Open it again" }, if x.state == .Open { "pull-closed/slate" } else { "pull/green" }, .Item, .Post(l.act(if x.state == .Open { "close" } else { "reopen" })))
+        if x.state == .Open && t.drafts { kit.button(mut h, "pull.draft", if x.draft { "Ready for review" } else { "Make it a draft" }, "pull/slate", .Item, .Post(l.act(if x.draft { "ready" } else { "draft" }))) }
+        if x.state == .Open || t.reopen { kit.button(mut h, "pull.state", if x.state == .Open { "Close it" } else { "Open it again" }, if x.state == .Open { "pull-closed/slate" } else { "pull/green" }, .Item, .Post(l.act(if x.state == .Open { "close" } else { "reopen" }))) }
     }
     kit.end(mut h)
 }
 
 /// The command for a shell in a clone of the repository.
-pub fn checkout_command(x: Pull) -> str { "git fetch origin pull/${x.number}/head:pull-${x.number} && git switch pull-${x.number}" }
+pub fn checkout_command(x: Pull) -> str { "git fetch origin ${if x.ref.is_empty() { quoted_word("${x.git_ref()}:pull-${x.number}") } else { "${x.ref}:pull-${x.number}" }} && git switch pull-${x.number}" }
 
 /// The dialogs that do not change while the page is open.
 priv fn World.pull_dialogs(w: World, mut h: http.HtmlBuf, l: PullLook) needs { std.sys.Clock } {
@@ -446,6 +446,7 @@ priv fn side_reviewers(mut h: http.HtmlBuf, s: PullSeen) {
 }
 
 priv fn side_labels(mut h: http.HtmlBuf, s: PullSeen) {
+    if !forge_traits(s.kind).labels && s.pull.labels.is_empty() { return }
     kit.open(mut h, "section", [])
     side_head(mut h, "Labels", if s.pull.rights.label { "pull.labels" } else { "" }, "Change the labels", "pull-labels-pick")
     if s.pull.labels.is_empty() { kit.say(mut h, "muted small", "None.") }
@@ -528,6 +529,7 @@ priv fn side_lines(mut h: http.HtmlBuf, s: PullSeen) {
 
 /// The signs under a text, and a menu with all eight.
 priv fn pull_signs(mut h: http.HtmlBuf, l: PullLook, list: Vec<PullReaction>, note: str, s: PullSeen) {
+    if !forge_traits(s.kind).reactions { return }
     kit.div(mut h, "pr-signs")
     let may = !s.open && s.pull.rights.comment
     for r in list {

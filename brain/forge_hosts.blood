@@ -144,10 +144,22 @@ pub fn World.forge_rests(w: World, workspace: str, host: str) -> Option<(u64, st
 
 // --- The page ---
 
+/// Everything that changes on the page while it is open.
+pub fn World.draw_forge_settings(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
+    let h = http.HtmlBuf.new()
+    h.safe(w.draw_forges(workspace))
+    h.safe(w.draw_forge_hosts(workspace))
+    h.finish()
+}
+
 /// The part of Settings, Source control below the sign-ins: what is offered, and what the servers have.
 pub fn World.draw_forge_hosts(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
     let h = http.HtmlBuf.new()
     kit.open(mut h, "div", [("id", "forge-hosts"), ("class", "stack")])
+    for host in w.forge_hosts(workspace) {
+        let .Some(r) = w.forge_rests(workspace, host) else { continue }
+        kit.elem(mut h, "p", [("class", "forge-rests muted"), ("data-until", "${r.0}")], "${r.1} Noe asks $host again in ${rest_words(r.0 - now())}.")
+    }
     kit.card(mut h, "Offered for projects", "These are in the list when somebody adds or publishes a project. Pull requests of projects that are here already do not depend on it.")
     kit.div(mut h, "forge-offers")
     for k in FORGE_KINDS {
@@ -223,6 +235,21 @@ priv fn World.draw_forge_server(w: World, mut h: http.HtmlBuf, workspace: str, h
     kit.end(mut h)
 }
 
+/// What the chosen forge wants, in the form for a sign-in. `web/forges.js` shows the lines of one forge.
+pub fn forge_form_help(mut h: http.HtmlBuf) {
+    for k in FORGE_KINDS {
+        let t = forge_traits(k)
+        let page = if t.token_page.starts_with("https://") { t.token_page.clone() } else { "https://${t.home}${t.token_page}" }
+        kit.open(mut h, "p", [("class", "muted small"), ("data-forge", t.key.clone()), ("hidden", "")])
+        h.text("The token needs ${t.token_needs}. ")
+        kit.elem(mut h, "a", [("href", page), ("target", "_blank"), ("rel", "noreferrer"), ("data-c", "forge.make")], if k == .Azure || k == .Origin { "How to get one" } else { "Make a token at ${t.home}" })
+        kit.close(mut h, "p")
+    }
+    kit.open(mut h, "div", [("data-forge", "bitbucket"), ("hidden", "")])
+    kit.input(mut h, "forge", kit.Field { name: "mail", label: "Email of your Atlassian account", value: "", hint: "Only with an API token. Leave it empty for the access token of a repository, project or workspace." })
+    kit.end(mut h)
+}
+
 /// How a program gets onto a server.
 pub fn install_hint(name: str) -> str {
     match name {
@@ -264,4 +291,9 @@ pub fn World.forge_hosts_act(mut w: World, q: Req) -> Option<Reply> needs { Chan
         }
         _ => .None
     }
+}
+
+priv fn rest_words(ms: u64) -> str {
+    let s = (ms + 999) / 1000
+    if s < 90 { "$s seconds" } else { "${(s + 59) / 60} minutes" }
 }

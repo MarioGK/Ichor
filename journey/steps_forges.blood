@@ -1,7 +1,272 @@
-/// Other forges.
+/// The forges besides GitHub. Forgejo and Gitea run on this machine, with the real programs `fj` and `gt` signed in to
+/// them on the work server. GitLab, Bitbucket and TanStack Source are only read, in public repositories of others. What
+/// needs an account that is not here is reported as missing.
 namespace journey
 
-pub fn forges_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+pub fn forges_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
+    w.vault()?
+    let fj = ForgeServer.start(w.folder, "forgejo")?
+    let done = try with_forgejo(mut b, mut w, fj)
+    fj.stop()
+    done?
+}
+
+priv fn with_forgejo(mut b: Browser, mut w: World, fj: ForgeServer) needs { Drive, std.tasks.Tasks } fails { Fault } {
+    let gt = ForgeServer.start(w.folder, "gitea")?
+    let done = try forges_day(mut b, mut w, fj, gt)
+    gt.stop()
+    done?
+}
+
+priv fn forges_day(mut b: Browser, mut w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive, std.tasks.Tasks } fails { Fault } {
+    let one = (fj.folder.clone(), fj.port)
+    let two = (gt.folder.clone(), gt.port)
+    let wrong = ""
+    scope {
+        let a = fork { forge_ready(one.0, one.1) }
+        let c = fork { forge_ready(two.0, two.1) }
+        wrong = "${a.join_ok()}${c.join_ok()}"
+    }
+    if !wrong.is_empty() { fail Fault.Wrong(wrong) }
+    b.end_feature(.Ok(()))
+
+    b.feature("Which forges are offered")
+    let offers = try forge_offer_steps(mut b, w)
+    b.end_feature(move offers)
+
+    b.feature("Programs for forges on the servers")
+    let programs = try forge_program_steps(mut b, w, fj, gt)
+    b.end_feature(move programs)
+
+    b.feature("A forge that limits requests")
+    let limits = try forge_limit_steps(mut b, mut w, fj)
+    b.end_feature(move limits)
+
+    // Reading what everybody may read. Each one is a feature of its own, so that a forge that is down hides no other.
+    for f in [
+        ("GitLab", "gitlab.com", "https://gitlab.com/gitlab-org/cli.git"),
+        ("Bitbucket", "bitbucket.org", "https://bitbucket.org/atlassian/aui.git"),
+        ("TanStack Source", "source.tanstack.com", "https://source.tanstack.com/@TanStack/router.git"),
+    ] {
+        b.feature("Read a public repository at ${f.0}")
+        let read = try public_forge_steps(mut b, w, f.0, f.1, f.2)
+        b.end_feature(move read)
+    }
+
+    for f in FORGE_ACCOUNTS {
+        b.feature("An account at ${f.0}")
+        let account = try forge_account_steps(mut b, f.0, f.1)
+        b.end_feature(move account)
+    }
+}
+
+/// Forges where only an account can prove the rest, with the variable that names a file with a token for tests.
+priv const FORGE_ACCOUNTS: [(str, str); 6] = [
+    ("GitLab", "NOE_TEST_GITLAB_TOKEN_FILE"), ("Bitbucket", "NOE_TEST_BITBUCKET_TOKEN_FILE"), ("Azure DevOps", "NOE_TEST_AZURE_TOKEN_FILE"),
+    ("GitCafe", "NOE_TEST_GITCAFE_TOKEN_FILE"), ("TanStack Source", "NOE_TEST_TANSTACK_TOKEN_FILE"), ("Cursor Origin", "NOE_TEST_ORIGIN_TOKEN_FILE"),
+]
+
+priv fn forge_account_steps(mut b: Browser, name: str, variable: str) needs { Drive } fails { Fault } {
+    b.step("Sign in to $name, and write to a repository for tests")?
+    // Nobody has made an account for tests yet. A sign-in of the owner must never be used for writing.
+    fail Fault.Missing("There is no account for tests at $name. Its sign-in, publishing and changes of pull requests are built and have not been tried. $variable is the place for a token.")
+}
+
+priv fn offer_is(name: str, on: bool) -> str { "document.querySelector('[data-c=\"forges.offer\"][data-kind=\"$name\"]')?.getAttribute('aria-checked') === '$on'" }
+
+priv fn forge_offer_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("At first only GitHub is offered for projects")?
+    open_settings(mut b, "source-control", "/settings/source")?
+    b.wait_for("GitHub is on", offer_is("github", true))?
+    for name in ["gitlab", "forgejo", "gitea", "bitbucket", "azure", "gitcafe", "tanstack", "origin"] { b.wait_for("$name is off", offer_is(name, false))? }
+
+    b.step("Each forge has its own switch, and the choice stays")?
+    b.pick("forges.offer", "Forgejo", .Any)?
+    b.wait_for("Forgejo is on", offer_is("forgejo", true))?
+    b.pick("forges.offer", "GitHub", .Any)?
+    b.wait_for("GitHub is off", offer_is("github", false))?
+    b.open("${w.origin}/settings/source")?
+    b.wait_for("both choices stayed", "${offer_is("forgejo", true)} && ${offer_is("github", false)} && ${offer_is("gitlab", false)}")?
+    b.pick("forges.offer", "GitHub", .Any)?
+    b.wait_for("GitHub is on again", offer_is("github", true))?
+}
+
+/// Signs a program in on the work server, as a person does there in a shell. The token goes to its input.
+priv fn server_signs_in(w: World, program: str, args: Vec<str>, token: str) needs { Drive } fails { Fault } {
+    let tool = std.sys.Fs.resolve("out/journey/tools/$program") catch { _ => "" }
+    if tool.is_empty() || !(std.sys.Fs.exists(tool) ?? false) { fail Fault.Missing("$program is not in out/journey/tools. journey/run.sh puts it there on Linux.") }
+    let c = std.sys.command(tool)
+    c.args = args.clone()
+    c.env = .Some(bare_env("${w.folder}/workers"))
+    let child = std.sys.spawn_stdin(c) catch { e => fail Fault.Wrong("$program does not start: $e") }
+    let _ = try child.write_all(std.bytes.of_str("$token\n").view_of())
+    let out = child.close() catch { e => fail Fault.Wrong("$program did not end: $e") }
+    if !(out.status is .Code(0)) { fail Fault.Wrong("$program could not sign in: ${out.stderr}") }
+}
+
+priv fn forge_program_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
+    b.step("The page says what each server has")?
+    b.open("${w.origin}/settings/source")?
+    b.see("Programs on Work server", "#forge-hosts")?
+    b.see("Programs on Bot server", "#forge-hosts")?
+    b.wait_for("Git with its version", "[...document.querySelectorAll('.forge-program code')].some(e => /^git \\d+\\.\\d+/.test(e.textContent))")?
+    b.pick("forges.missing", "not installed", .Text("Install it from"))?
+    b.look("forge-hosts")?
+
+    b.step("Somebody signs in with fj and gt on the work server, and Noe looks again")?
+    server_signs_in(w, "fj", ["--host", fj.web.clone(), "auth", "add-token"], fj.token("ann")?)?
+    server_signs_in(w, "gt", ["auth", "login", "--host", gt.web.clone(), "--with-token", "--credential-store", "file", "--yes"], gt.token("ann")?)?
+    server_signs_in(w, "gt", ["auth", "login", "--host", fj.web.clone(), "--with-token", "--credential-store", "file", "--yes"], fj.token("bob")?)?
+    b.pick("forges.scan", "", .Text("127.0.0.1:${fj.port}"))?
+    b.see("ann at 127.0.0.1:${gt.port}", "#forge-hosts")?
+    b.see("bob at 127.0.0.1:${fj.port}", "#forge-hosts")?
+
+    b.step("Noe takes over a sign-in of each program")?
+    b.wait_for("three sign-ins", "document.querySelectorAll('[data-c=\"forges.take\"]').length === 3")?
+    b.pick("forges.take", "Signed in at 127.0.0.1:${fj.port}", .Text("Signed in to 127.0.0.1:${fj.port} as ann."))?
+    b.pick("forges.take", "ann at 127.0.0.1:${gt.port}", .Text("Signed in to 127.0.0.1:${gt.port} as ann."))?
+    b.pick("forges.take", "bob at 127.0.0.1:${fj.port}", .Text("Signed in to 127.0.0.1:${fj.port} as bob."))?
+    b.wait_for("all three are in the list of sign-ins", "document.querySelectorAll('#forge-list .forge-login').length === 3")?
+
+    b.step("No token can be read anywhere")?
+    for token in [fj.token("ann")?, gt.token("ann")?, fj.token("bob")?] {
+        b.wait_for("the page does not have the token", "!document.documentElement.outerHTML.includes(${std.json.encode(token)})")?
+        // The programs keep their own copy in the home folder of the work server.
+        let places = w.places_with(token)?.filter { p => !p.contains("forgejo-cli") && !p.contains("gitea-cli") }
+        if !places.is_empty() { fail Fault.Wrong("a token of a forge can be read in ${std.text.join(places, ", ")}") }
+    }
+    b.proves("t3.forges.settings-page")
+}
+
+/// A real Caddy in front of the real Forgejo, as many people have one. It puts the forge below a path, and it can refuse
+/// everybody for a while. Its log says who asked.
+priv struct ForgeGate { web: str, folder: str, program: Program }
+
+priv fn ForgeGate.start(w: World, to: ForgeServer) -> ForgeGate needs { Drive } fails { Fault } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let file = find_program("", ["caddy"], ["$home/.local/share/mise/installs/caddy/*/caddy", "/opt/homebrew/bin/caddy", "/usr/local/bin/caddy"]) ?? fail Fault.Missing("Caddy is not installed.")
+    let port = free_port()?
+    let folder = "${w.folder}/forge-gate"
+    make_folder("$folder/tmp")?
+    let text = """
+        {
+            admin off
+            auto_https off
+            persist_config off
+        }
+        http://127.0.0.1:$port {
+            log {
+                output file $folder/asked.log
+            }
+            route {
+                @named file {
+                    root $folder
+                    try_files named
+                }
+                @shut file {
+                    root $folder
+                    try_files shut
+                }
+                header @named Retry-After 12
+                respond @named "Too many requests" 429
+                respond @shut "Too many requests" 429
+                handle_path /git/* {
+                    reverse_proxy 127.0.0.1:${to.port}
+                }
+            }
+        }
+        """
+    std.sys.write_text("$folder/Caddyfile", text) catch { e => fail Fault.Wrong("the gate cannot be written: $e") }
+    let program = Program.start("The gate of the forge", file, ["run", "--config", "$folder/Caddyfile", "--adapter", "caddyfile"], bare_env(folder), folder, "$folder/caddy.log")?
+    let ready = try program.wait_for_port(port, 30_000)
+    if ready is .Err(f) {
+        Program.stop(move program)
+        fail f
+    }
+    ForgeGate { web: "http://127.0.0.1:$port/git", folder, program }
+}
+
+priv fn ForgeGate.stop(move g: ForgeGate) needs { std.sys.Process } {
+    let ForgeGate { program, .. } = move g
+    Program.stop(move program)
+}
+
+/// Refuses everybody from now on, or lets them in again. `named` also says for how long.
+priv fn ForgeGate.shut(g: ForgeGate, how: str, on: bool) needs { std.sys.Fs } fails { Fault } {
+    if on { std.sys.write_text("${g.folder}/$how", "") catch { e => fail Fault.Wrong("the gate does not close: $e") } }
+    else { std.sys.Fs.remove("${g.folder}/$how") catch { e => fail Fault.Wrong("the gate does not open: $e") } }
+}
+
+priv fn ForgeGate.asked(g: ForgeGate) -> u64 needs { std.sys.Fs } { (std.sys.Fs.read_text("${g.folder}/asked.log") ?? "").lines().len() }
+
+priv fn forge_limit_steps(mut b: Browser, mut w: World, fj: ForgeServer) needs { Drive } fails { Fault } {
+    let g = ForgeGate.start(w, fj)?
+    let done = try forge_gate_steps(mut b, mut w, fj, g)
+    g.stop()
+    done?
+}
+
+/// Milliseconds until Noe asks the forge again, as the page says it.
+priv const FORGE_RESTS: str = "Number(document.querySelector('.forge-rests')?.dataset.until || 0) - Date.now()"
+
+priv fn forge_gate_steps(mut b: Browser, mut w: World, fj: ForgeServer, g: ForgeGate) needs { Drive } fails { Fault } {
+    let host = g.web["http://".len()..g.web.len()].clone()
+    b.step("Sign in to a forge that lies below a path")?
+    b.open("${w.origin}/settings/source")?
+    b.click_for("forges.add", .Text("Sign in to a forge"))?
+    b.choose("forge.kind", "forgejo")?
+    b.fill("forge.address", g.web)?
+    b.fill("forge.value", fj.token("cid")?)?
+    let said = try b.click_for("forge.save", .Text("Signed in to $host as cid."))
+    if said is .Err(f) { fail Fault.Wrong("${f.text()} DIAG ${b.ask("(document.getElementById('forge-said')?.outerHTML || 'none') + ' | ' + sessionStorage.getItem('noe-forge-said') + ' | ' + document.querySelectorAll('#forge-said').length + ' | ' + document.querySelector('#form-forge .wrong')?.outerHTML")?}") }
+
+    b.step("Its pull requests are in the list")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Garden behind a gate")?
+    b.fill("project.url", "${g.web}/bob/garden.git")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.open("${w.origin}/pulls")?
+    b.see("Plant roses", "[data-pull^=\"$host/\"]")?
+
+    b.step("The forge refuses everybody and says for how long, so nobody asks before that")?
+    g.shut("named", true)?
+    b.click_for("pulls.refresh", .Any)?
+    b.open("${w.origin}/settings/source")?
+    b.see("$host was asked too often", ".forge-rests")?
+    b.wait_for("it waits as long as the forge said", "($FORGE_RESTS) > 0 && ($FORGE_RESTS) <= 12000")?
+    let before = g.asked()
+    b.open("${w.origin}/pulls")?
+    for _ in 0..3 { b.click_for("pulls.refresh", .Any)? }
+    b.open("${w.origin}/settings/source")?
+    if g.asked() != before { fail Fault.Wrong("Noe asked ${g.asked() - before} times although the forge wanted no question") }
+
+    b.step("Without a time Noe waits longer each time, and goes on when the forge answers")?
+    g.shut("shut", true)?
+    g.shut("named", false)?
+    b.wait_for("the first wait is over", "($FORGE_RESTS) < 0")?
+    b.open("${w.origin}/pulls")?
+    b.click_for("pulls.refresh", .Any)?
+    b.open("${w.origin}/settings/source")?
+    // The second refusal in a row, so twice the 30 seconds.
+    b.wait_for("about a minute", "($FORGE_RESTS) > 45000 && ($FORGE_RESTS) <= 60000")?
+    g.shut("shut", false)?
+    b.proves("t3.forges.rate-limit")
+}
+
+priv fn public_forge_steps(mut b: Browser, w: World, name: str, host: str, url: str) needs { Drive } fails { Fault } {
+    b.step("List the pull requests of a public repository at $name without a sign-in")?
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Public at $name")?
+    b.fill("project.url", url)?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    b.open("${w.origin}/pulls?state=all")?
+    let rows = "[...document.querySelectorAll('[data-pull^=\"$host/\"]')]"
+    b.wait_for("rows of $name with a title, a person and two branches", "$rows.length > 5 && $rows.every(r => r.querySelector('.pl-title a')?.textContent.trim() && r.textContent.includes('→'))")?
+
+    b.step("Read one with its changes")?
+    let link = decoded<str>(b.ask("$rows[0].querySelector('.pl-title a').href")?)?
+    b.open(link)?
+    b.wait_for("its page has the title", "document.querySelector('h1, h2')?.textContent.trim().length > 3")?
 }

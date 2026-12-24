@@ -93,7 +93,7 @@ pub fn World.pull_code(w: World, mut h: http.HtmlBuf, l: PullLook, s: PullSeen) 
     let class = "pr-files patch"
     if w.code_choice(l.user, "split") { class.push(" split") }
     if w.code_choice(l.user, "wrap") { class.push(" wrap-lines") }
-    kit.open(mut h, "div", [("class", class), ("id", "pull-files"), ("data-word", l.word()), ("data-may", if ticks && x.rights.comment { "1" } else { "" }), ("data-range", if forge_traits(s.kind).range { "1" } else { "" })])
+    kit.open(mut h, "div", [("class", class), ("id", "pull-files"), ("data-word", l.word()), ("data-may", if ticks && x.rights.comment && forge_traits(s.kind).lines { "1" } else { "" }), ("data-range", if forge_traits(s.kind).range { "1" } else { "" })])
     let topic = l.topic("code")
     let limit = std.num.max(CODE_FILES, match w.forging.open.get_view(topic) { .Some(o) => o.limit, .None => 0 })
     let time = now()

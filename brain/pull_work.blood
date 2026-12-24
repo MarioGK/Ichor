@@ -115,7 +115,7 @@ priv fn checkout_script(x: Pull, fresh: bool) -> str {
     let name = quoted_word(local)
     """
     set -e
-    git fetch --quiet origin "+refs/pull/${x.number}/head:refs/remotes/origin/pull/${x.number}"
+    git fetch --quiet origin ${quoted_word("+${x.git_ref()}:refs/remotes/origin/pull/${x.number}")}
     to=refs/remotes/origin/pull/${x.number}
     if [ -n "$$(git status --porcelain)" ]; then echo "KEPT files that are not committed"; exit 0; fi
     old=$$(git rev-parse --verify --quiet refs/heads/$name || true)
@@ -133,7 +133,7 @@ priv fn checkout_script(x: Pull, fresh: bool) -> str {
 }
 
 /// A word for a shell. Names of branches come from strangers.
-priv fn quoted_word(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+pub fn quoted_word(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
 
 /// The server has checked it out, or says why not.
 pub fn World.pull_checked_out(mut w: World, part: str, answer: Answer) needs { Change } {

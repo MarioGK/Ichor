@@ -108,6 +108,8 @@ priv fn plain_address(host: str, path: str) -> Option<(str, str)> {
             let t = if path.starts_with("@") { path[1..path.len()].clone() } else if path.starts_with("%40") { path[3..path.len()].clone() } else { path.clone() }
             .Some((host.clone(), if t.ends_with(".private") { t[0..t.len() - 8].clone() } else { t }))
         }
+        // The pages of Origin are at another place than its repositories.
+        "cursor.com" | "www.cursor.com" => if path.starts_with("codebase/") { .Some(("origin.cursor.com", path[9..path.len()].clone())) } else { .None }
         _ => .Some((host.clone(), path.clone()))
     }
 }

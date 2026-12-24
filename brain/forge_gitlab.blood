@@ -51,6 +51,7 @@ priv fn gl_row(p: ForgePlace, repo: str, v: std.json.Value) -> Pull {
         merge_commit: jtext(v, "merge_commit_sha"), maintainer_edits: jflag(v, "allow_collaboration"), node: "${jnumber(v, "id")}",
         labels: jeach(jpart(v, "labels"), { l => ForgeLabel { name: l.as_str() ?? jtext(l, "name"), color: jtext(l, "color").replace("#", ""), about: jtext(l, "description"), id: l.as_str() ?? jtext(l, "name") } }),
     }
+    x.ref = "refs/merge-requests/${x.number}/head"
     if x.merge_commit.is_empty() { x.merge_commit = jtext(v, "squash_commit_sha") }
     x.state = match jtext(v, "state") { "merged" => .Merged, "closed" => .Closed, _ => .Open }
     if x.state == .Open {

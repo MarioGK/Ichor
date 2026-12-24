@@ -266,7 +266,12 @@ pub struct Pull {
     pub rights: PullRights = PullRights {},
     /// What the forge calls it inside, for its other questions.
     pub node: str = "",
+    /// Where Git finds the newest commit in the repository, also when it comes from a fork. Empty is the branch itself.
+    pub ref: str = "",
 }
+
+/// The name for `git fetch origin`.
+pub fn Pull.git_ref(x: Pull) -> str { if x.ref.is_empty() { "refs/heads/${x.head}" } else { x.ref.clone() } }
 
 pub fn Pull.at(p: Pull) -> PullRef { PullRef { host: p.host.clone(), repo: p.repo.clone(), number: p.number } }
 
@@ -700,7 +705,9 @@ pub fn forge_reviewers(p: ForgePlace, x: Pull, term: str) -> Result<Vec<PullRevi
         .GitLab => gitlab_reviewers(p, x, term)
         .Bitbucket => bitbucket_reviewers(p, x, term)
                 .GitCafe => gitcafe_reviewers(p, x)
-        .Azure | .TanStack | .Origin => .Ok([])
+        // These two have no list of people, so whoever is written is offered.
+        .Azure | .TanStack => .Ok(if term.trim().is_empty() { [] } else { [PullReviewer { who: ForgePerson { login: term.trim() } }] })
+        .Origin => .Ok([])
     }
 }
 
@@ -1047,6 +1054,7 @@ pub fn pull_of_rest(p: ForgePlace, repo: str, v: std.json.Value) -> Pull {
         labels: jeach(jpart(v, "labels"), { l => label_of(l) }), node: jtext(v, "node_id"),
         maintainer_edits: jflag(v, "maintainer_can_modify") || jflag(v, "allow_maintainer_edit"),
     }
+    x.ref = "refs/pull/${x.number}/head"
     x.state = if x.merged > 0 { .Merged } else if jtext(v, "state") == "closed" { .Closed } else { .Open }
     // A list of GitHub leaves these out.
     if v.get_view("additions") is .Some(n) { x.counted = n.is_number() }

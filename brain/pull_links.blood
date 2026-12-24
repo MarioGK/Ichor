@@ -160,7 +160,7 @@ pub fn World.read_pull(w: World, workspace: str, project: str, text: str) -> Res
     let own: Option<(str, str)> = match w.projects.find(project) { .Some(p) => w.repo_at(workspace, p.url), .None => .None }
     if t.contains("://") {
         let clean = t[0..std.num.min(t.find("?") ?? t.len(), t.find("#") ?? t.len())].clone()
-        for word in ["/pull/", "/pulls/", "/merge_requests/"] {
+        for word in ["/pull/", "/pulls/", "/merge_requests/", "/pull-requests/", "/pullrequest/"] {
             let cut = clean.find(word) ?? continue
             let rest: str = clean[cut + word.len()..clean.len()].clone()
             let digits = rest.split("/")[0].clone()

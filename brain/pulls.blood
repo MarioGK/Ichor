@@ -667,7 +667,7 @@ pub fn World.pull_acts(mut w: World, q: Req) -> Option<Reply> needs { Change } {
 
 pub fn World.draw_pull_part(w: World, kind: str, id: str) -> Option<Drawn> needs { std.sys.Clock } {
     match kind {
-        "forges" => .Some(Drawn { topic: "forges:$id", html: w.draw_forges(id) })
+        "forges" => .Some(Drawn { topic: "forges:$id", html: w.draw_forge_settings(id) })
         "forge-said" => w.draw_forge_said(id)
         "pull" => w.draw_pull("pull:$id")
         "pulls" => {
@@ -696,7 +696,17 @@ pub fn World.hears_pulls(w: World, user: str, topic: str) -> Option<bool> {
 }
 
 /// The pull request in an address of an action: `/pulls/do/<word>/<action>`.
-pub fn World.pull_of_word(w: World, word: str) -> Option<PullRef> { read_pull_path(from_topic(word)) }
+pub fn World.pull_of_word(w: World, word: str) -> Option<PullRef> {
+    let path = from_topic(word)
+    let at = read_pull_path(path)?
+    // A forge below a path has more words in front of the repository.
+    for l in w.forge_logins.rows.values() {
+        if !l.host.contains("/") || !std.text.lower(path).starts_with("${l.host}/") { continue }
+        let rest: str = path[l.host.len() + 1..path.len()].clone()
+        return .Some(PullRef { host: l.host.clone(), repo: rest[0..rest.rfind("/") ?? return .None].clone(), number: at.number })
+    }
+    .Some(at)
+}
 
 /// `github.com/owner/name/12`. The host can have a folder, so the last three words are the repository and the number, and
 /// repositories in groups are found by the hosts that are known.

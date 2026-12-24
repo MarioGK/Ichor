@@ -78,6 +78,25 @@ forge() {
 parts=${*:+" $* "}
 fj=https://codeberg.org/forgejo/forgejo/releases/download/v17.0.4/forgejo-17.0.4-linux
 gt=https://github.com/go-gitea/gitea/releases/download/v28.5.0/gitea-28.5.0-linux
+# Their programs for the command line, which a person signs in with on a server.
+# forge_tool NAME VERSION ADDRESS SHA256: from an archive
+forge_tool() {
+    local dir="${XDG_CACHE_HOME:-$HOME/.cache}/noe/$1-$2" part
+    if [[ ! -x $dir/$1 ]]; then
+        mkdir -p "$dir"
+        part=$(mktemp "$dir/part.XXXXXX")
+        # A server that ends the connection in the middle is asked again too.
+        if curl -fsSL --retry 5 --retry-all-errors --max-time 240 -o "$part" "$3" && echo "$4  $part" | sha256sum -c - >/dev/null; then
+            if [[ $3 == *.xz ]]; then xz -dc "$part" > "$part.out" && chmod +x "$part.out" && mv "$part.out" "$dir/$1"; else tar xzf "$part" -C "$dir" "$1"; fi
+        fi
+        rm -f "$part"
+    fi
+    if [[ -x $dir/$1 ]]; then ln -sfn "$dir/$1" "$tools/$1"; else rm -f "$tools/$1"; fi
+}
+if [[ $(uname -sm) == 'Linux x86_64' && ( -z $parts || $parts == *' forges '* ) ]]; then
+    forge_tool fj 0.7.0 https://codeberg.org/forgejo-contrib/forgejo-cli/releases/download/v0.7.0/forgejo-cli-x86_64-linux.tar.gz 6803c12eed17bfadb40ba95da2a6ab58f9b4a7dc10eabfe3512fce7e2fe6216f &
+    forge_tool gt 2.3.0 https://gitea.com/gitea/cli/releases/download/v2.3.0/gitea-cli-2.3.0-linux-amd64.xz 75ec6a309b9594c4aad0b36dfd64ebd0e8563ac0cdb51bc000371a247bcb2ef0 &
+fi
 case "$(uname -sm)" in
     'Linux x86_64')
         forge forgejo 17.0.4 $fj-amd64 729c637657b305cc8ad60feadeef1f9774cfee07399a6c3299558033d1e7249e &
