@@ -323,6 +323,9 @@ priv fn branch_word(title: str) -> str {
 /// The pack first, then one attached file after the other.
 priv fn World.carry_next(mut w: World, m: Move, t: Thread) needs { Change } {
     let job = "move:${m.id}"
+    // The files wait by themselves for a server that is away, and the page has to say for which one.
+    let source = if m.safe > 0 { m.keeper.clone() } else { m.from.clone() }
+    if !w.move_reaches(m, if !w.reachable(m.to) || !w.hosts.has(source) { m.to } else { source }) { return }
     if w.cargo.contains(job) { return }
     if !m.packed {
         if m.luggage.pack.is_empty() || (m.safe > 0 && m.keeper == m.to) {
