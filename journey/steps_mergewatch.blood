@@ -80,8 +80,10 @@ priv fn mergewatch_all(mut b: Browser, w: World, fj: ForgeServer, g: MergeGround
     b.wait_for("the row in the list says so", "!!document.querySelector('#side-list [data-thread=\"${g.thread}\"] [title=\"Watching checks\"], #side-list [data-thread=\"${g.thread}\"] [aria-label=\"Watching checks\"]')")?
 
     b.step("A failed check wakes the model once")?
+    let observer = watch_outside(w, "pr.watch_wake")?
     merge_status(fj, sha, "build", "failure", "The oak does not build")?
     mergewatch_told(w, g, "Checks failed on ${sha[0..7]}", 1)?
+    outside_change(w, observer, "pr.watch_wake", g.thread, "outcome", "updated")?
     nap(9000)
     mergewatch_told(w, g, "Checks failed on ${sha[0..7]}", 1)?
 

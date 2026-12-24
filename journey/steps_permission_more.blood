@@ -77,6 +77,7 @@ pub fn permission_answers(mut b: Browser, w: World) needs { Drive } fails { Faul
 
 pub fn permission_rules_apply(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Full permission still asks when a rule of Claude Code wants it, and says so")?
+    let approvals = watch_outside(w, "thread.needs_input")?
     let model = "claude/${w.model(.Claude)?}"
     let project = permission_project(mut b, w, "Hedge")?
     let folder = "${w.folder}/repo-Hedge"
@@ -86,8 +87,11 @@ pub fn permission_rules_apply(mut b: Browser, w: World) needs { Drive } fails { 
     modelx_git(w, folder, ["commit", "-qm", "Ask before folders"])?
     begin_in(mut b, project, model, "Use the Bash tool to run exactly this command: mkdir hedge_folder\nAfter it ran, reply only with the word finished.")?
     asked_long(mut b, "the request and its reason", "document.querySelector('#asks')?.innerText.includes('because a rule in the settings of Claude Code on this server wants it')")?
+    let thread_id = b.read("location.pathname.split('/')[2]")?
+    outside_change(w, approvals, "thread.needs_input", thread_id, "kind", "approval")?
     b.click_for("approval.allow", .Sends("/allow"))?
     asked_long(mut b, "the model is done", model_says("/finished/i"))?
+    outside_change(w, approvals, "thread.input_resolved", thread_id, "resolution", "resolved")?
     b.proves("t3.permissions.full-access-override")
 
     b.step("What waits is counted at its project, and has its kind and place in the list")?

@@ -25,6 +25,19 @@ priv fn event_ask(w: World, token: str, method: str, params: str) -> str needs {
     got.text.clone()
 }
 
+/// Observe a transition in the part which actually makes it, including the work of a live forge.
+pub fn watch_outside(w: World, event: str) -> (str, str) needs { Drive } fails { Fault } {
+    let token = cli_token(w, "Event observer", "read")?
+    let at = event_ask(w, token, "events/poll", "{\"name\":\"$event\"}")?
+    (token, json_at(at, "result.cursor")?)
+}
+
+pub fn outside_change(w: World, reader: (str, str), event: str, thread: str, field: str, value: str) needs { Drive } fails { Fault } {
+    let events = event_ask(w, reader.0, "events/poll", "{\"name\":\"$event\",\"cursor\":\"${reader.1}\",\"arguments\":{\"threadIds\":[\"$thread\"]}}")?
+    must_be("The thread of $event", json_at(events, "result.events.0.data.threadId")?, thread)?
+    must_be("$event $field", json_at(events, "result.events.0.data.$field")?, value)?
+}
+
 /// Starts a thread and takes it back before a server has it, so that a turn ends without a model.
 priv fn short_turn(w: World, token: str, words: str) -> str needs { Drive } fails { Fault } {
     let made = w.command(by_token(token), "/api/start_thread", "{\"message\":\"$words\"}", "")?
@@ -113,16 +126,45 @@ priv fn event_steps_outside(mut b: Browser, mut w: World, base: str, memory: std
     let begun = w.command(by_token(token), "/api/do/m", "{\"goal\":\"Count the boats\"}", "")?
     let mission = json_at(begun.text, "url")?.replace("/m/", "")
     must_be("The mission", json_at(event_ask(w, token, "events/poll", "{\"name\":\"workflow.run_started\",\"cursor\":\"$from\"}")?, "result.events.0.data.workflowRunId")?, mission)?
+    if !mission.starts_with("mi_") { fail Fault.Wrong("No mission for the event check") }
+    b.step("Only the most recent thousand transitions remain available")?
+    let since = json_at(event_ask(w, token, "events/poll", "{\"name\":\"workflow.run_paused\"}")?, "result.cursor")?
+    // Both servers are paused. The lead stays queued through the entire sequence.
+    for _ in 0..500 {
+        for verb in ["pause", "resume"] {
+            let action = w.command(by_token(token), "/api/do/m/$mission/$verb", "{}", "")?
+            if action.status != 200 { fail Fault.Wrong("Could not $verb: ${action.status}") }
+        }
+    }
+    let kept = event_ask(w, token, "events/poll", "{\"name\":\"workflow.run_paused\",\"cursor\":\"$since\",\"maxEvents\":1000}")?
+    must_be("One thousand changes still fit", json_at(kept, "result.truncated")?, "false")?
+    must_be("The last pause", json_at(kept, "result.events.499.data.workflowRunId")?, mission)?
+    let gone = event_ask(w, token, "events/poll", "{\"name\":\"workflow.run_started\",\"cursor\":\"$from\"}")?
+    must_be("The previous change has expired", json_at(gone, "result.truncated")?, "true")?
+    must_be("No expired event", json_at(gone, "result.events.0.eventId")?, "")?
+    let _ = w.command(by_token(token), "/api/do/m/$mission/stop", "{}", "")?
+    let stopped = event_ask(w, token, "events/poll", "{\"name\":\"workflow.run_ended\",\"cursor\":\"$since\"}")?
+    must_be("The stopped mission", json_at(stopped, "result.events.0.data.outcome")?, "cancelled")?
 
     b.step("When the access of the app ends, its webhook hears it last")?
     memory.with({ mut m => m.got = [] })
     b.open("${w.origin}/settings/devices")?
     b.click_and_answer("devices.revoke", true, .Gone("Listener"), "Listener")?
-    let last = hook_heard(memory, "the end of the subscription", 1)?
-    if !last[0].id.starts_with("msg_terminated_") || !last[0].body.contains("-32024") { fail Fault.Wrong("The last message is ${last[0].body}") }
+    let count: u64 = 1
+    loop {
+        let last = hook_heard(memory, "the end of the subscription", count)?
+        let end = last[last.len() - 1].clone()
+        if end.id.starts_with("msg_terminated_") && end.body.contains("-32024") { break }
+        // Stopping the lead of the mission may have finished one more turn before the revocation.
+        if last.len() > 1 || !end.body.contains("thread.run_settled") { fail Fault.Wrong("Unexpected final webhook: ${end.id}") }
+        count = 2
+        continue
+    }
 
     b.step("The servers take work again")?
     open_settings(mut b, "servers", "/settings/servers")?
     b.pick("fleet.pause", "Resume", .Text("Pause"))?
     b.pick("fleet.pause", "Resume", .Gone("Resume"))?
+    b.proves("t3.outside.events")
+    b.proves("t3.outside.mcp-events")
 }

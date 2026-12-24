@@ -332,6 +332,7 @@ priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str
     b.proves("old.share.revoke")
 
     b.step("Turn on guest links and create a single-use guest link")?
+    let guest_events = watch_outside(w, "thread.guest_request")?
     b.open("${w.origin}/t/$th1")?
     b.click_for("thread.menu", .Text("Share with guest"))?
     b.click_for("thread.guest", .Text("Guest links are turned off"))?
@@ -399,6 +400,7 @@ priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str
     b.fill("guest.text", "Please check the attached guest note")?
     b.click_for("guest.propose", .Text("Waiting for approval"))?
     b.see("Please check the attached guest note", "#guest-proposals")?
+    outside_change(w, guest_events, "thread.guest_request", th1, "actor.type", "guest")?
 
     // Propose a second and third message (3 pending allowed), fourth is rejected.
     let _ = views_status(w, by_cookie(guest_cookie), .Post, "/guest/$th1/propose", "text=Please+check+the+build+logs", 200)?
@@ -412,6 +414,7 @@ priv fn shares_and_guests_steps(mut b: Browser, mut w: World, th1: str, th2: str
     b.see("Alex Guest (guest)", "#guest-requests")?
     b.see("guest_note.txt", "#guest-requests")?
     b.click_for("guest.dismiss", .Gone("Please check the attached guest note"))?
+    outside_change(w, guest_events, "thread.guest_request_resolved", th1, "resolution", "dismissed")?
     b.click_for("guest.approve", .Any)?
     b.see("Please check the build logs", "#turns")?
     b.see("Alex Guest (guest)", "#turns")?
