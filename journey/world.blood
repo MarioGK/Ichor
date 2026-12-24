@@ -186,8 +186,9 @@ priv fn seed(w: World, key: str) needs { http.Client, std.sys.Fs, std.sys.Stdio,
             hosts.put(brain.Host { id: "ho_bots", name: "Bot server", role: .Bots, token: brain.sha256(w.bots_token) })
             hosts.put(brain.Host { id: "ho_workers", name: "Work server", role: .Workers, token: brain.sha256(w.workers_token) })
             loop {
-                match try store.Db.send() {
-                    .Ok(left) => if left == 0 { break }
+                let sent = try store.Db.send()
+                match sent {
+                    .Ok(left) => { if left == 0 { break } }
                     .Err(e) => { if !store.is_behind(e.status, e.message) || ticks() > end { fail store.DbError { status: e.status, message: e.message.clone() } }; nap(500) }
                 }
                 continue
