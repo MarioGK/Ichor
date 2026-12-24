@@ -43,6 +43,15 @@ pub fn World.draw_limits_part(w: World, workspace: str) -> http.SafeHtml needs {
     }
     // What is missing, and why.
     let silent = sources.filter { s => s.limits.is_empty() }
+    // Installed programs with no account in this workspace have no quota source yet.
+    // Keep them out of the balances that dispatch uses.
+    for host in w.hosts.rows.values() {
+        if !w.online(host.id) { continue }
+        for o in w.offers_on(host, workspace) {
+            if o.signed_in || w.goes_through(host.id, workspace, o.provider) { continue }
+            silent.push(LimitSource { id: "host:${host.id}:${o.provider.name()}", name: host.name.clone(), host: host.id.clone(), provider: o.provider.clone(), closed: "Not signed in to this workspace" })
+        }
+    }
     let off: Vec<str> = []
     for x in w.hosts.rows.values() { if !w.online(x.id) && w.may_use_servers(workspace) { off.push(x.name.clone()) } }
     if !silent.is_empty() || !off.is_empty() {
@@ -51,7 +60,7 @@ pub fn World.draw_limits_part(w: World, workspace: str) -> http.SafeHtml needs {
             kit.div(mut h, "line")
             kit.icon(mut h, kit.sign_of(title_of(s.provider)))
             kit.elem(mut h, "span", [("class", "grow")], "${title_of(s.provider)}, ${s.name}: ${w.why_no_limits(s)}")
-            if s.closed == "Sign in again" { kit.button(mut h, "limits.sign-in", "Sign in", "key", .Ghost, .Go("/settings/accounts")) }
+            if s.closed == "Sign in again" || s.closed == "Not signed in to this workspace" { kit.button(mut h, "limits.sign-in", "Sign in", "key", .Ghost, .Go("/settings/accounts")) }
             kit.end(mut h)
         }
         if !off.is_empty() { kit.say(mut h, "muted", "${off.len()} ${if off.len() == 1 { "server does" } else { "servers do" }} not answer: ${std.text.join(off, ", ")}.") }

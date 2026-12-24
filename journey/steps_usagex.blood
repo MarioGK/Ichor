@@ -50,7 +50,7 @@ priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.open(w.origin)?
     let model = w.model(.Claude)?
     workspace_model(mut b, w, "claude/$model")?
-    let _ = b.start_thread(w, "-", "Reply only with the word Lantern. Use no tool.", "claude/${w.model(.Claude)?}")?
+    let thread = b.start_thread(w, "-", "Reply only with the word Lantern. Use no tool.", "claude/$model")?
     let usual = b.patience_ms
     b.patience_ms = 120_000
     let answered = try b.see("Lantern", "#turns .it .md")
@@ -63,6 +63,7 @@ priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     let again = try b.wait_for("the second turn is over", "document.querySelectorAll('.turn-cost').length === 2")
     b.patience_ms = usual
     again?
+    let turns = recorded_usage(mut b, w, thread, 2)?
     b.wait_for("the turn names the model that ran", "document.querySelector('.turn-cost')?.innerText.includes('claude-haiku') && document.querySelector('.turn-cost').title.startsWith('Chosen: haiku.')")?
     b.proves("t3.models.actual-model")
     b.proves("t3.usage.turn-cost")
@@ -124,7 +125,6 @@ priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.see("Standard", ".cost-bar")?
     b.look("usage-model")?
     b.click_for("usage.back", .Text("Providers"))?
-    b.proves("t3.usage.breakdown")
     b.proves("old.usage.by-model")
 
     b.step("Download every turn as CSV and as JSON lines")?
@@ -169,11 +169,10 @@ priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click_for("usage.cost", .Page("view=cost"))?
     b.see("harbor-9", ".cost-bar")?
     b.gone(ran, ".cost-bar")?
-    b.proves("t3.usage.map-model")
 
     b.step("What has no price is named with its number, and gets one")?
     b.see("2 turns have tokens without a price: harbor-9")?
-    b.see("Unavailable", "#usage .tile")?
+    usage_tile_check(mut b, "Saved by the cache", "Unavailable")?
     b.look("usage-no-price")?
     b.click_for("usage.set-price", .Page("view=prices"))?
     b.click_for("price.open", .Text("Save price"))?
@@ -186,8 +185,15 @@ priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.click_for("price.save", .Text("harbor-9 · Work server"))?
     b.click_for("usage.cost", .Page("view=cost"))?
     b.gone("without a price")?
-    b.wait_for("the cache saved something", "[...document.querySelectorAll('#usage .tile')].find(e => e.innerText.includes('Saved by the cache')).innerText.includes('$$')")?
-    b.proves("t3.usage.cache-savings")
+    let savings: u64 = 0
+    let charged: u64 = 0
+    for u in turns {
+        savings += u.cached * (10 - 1)
+        charged += (u.input - u.written) * 10 + u.written * 12 + u.cached + u.output * 50
+    }
+    if savings == 0 { fail Fault.Missing("The live turns had no cache reads") }
+    usage_tile_check(mut b, "Saved by the cache", brain.money(savings))?
+    usage_tile_check(mut b, "Cost", brain.money(charged))?
     b.click_for("usage.prices", .Page("view=prices"))?
     b.click_for("price.remove", .Gone("$$12.00 kept"))?
     b.click_for("usage.cost", .Page("view=cost"))?
@@ -204,7 +210,6 @@ priv fn usage_turn_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
         b.open(b.where()?)?
     }
     b.look("usage-prices")?
-    b.proves("t3.usage.prices")
 }
 
 /// Work outside of Ichor: Claude Code runs on the server like in a terminal, and Ichor counts it after a person allowed that.
@@ -285,7 +290,6 @@ priv fn usagex_outside_steps(mut b: Browser, mut w: World) needs { Drive } fails
     b.proves("t3.usage.retention")
     b.open("${w.origin}/settings/usage?view=tokens&days=1")?
     b.wait_for("more in percent than before", "/^\\+\\d+% against the 24 hours before$/m.test([...document.querySelectorAll('#usage .tile')][0].innerText)")?
-    b.proves("old.usage.trend")
 
     b.step("Without the permission it is gone")?
     b.click_for("usage.prices", .Page("view=prices"))?
@@ -335,5 +339,4 @@ priv fn premium_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.look("usage-premium")?
     b.click_for("usage.prices", .Page("view=prices"))?
     b.click_for("usage-rule.remove", .Gone("as claude-opus-5-5"))?
-    b.proves("t3.usage.premium")
 }

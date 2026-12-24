@@ -10,7 +10,6 @@ pub fn limits_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault 
     b.click_for("usage.limits", .Page("view=limits"))?
     b.see("Without data", "#limits")?
     b.look("limits-empty")?
-    b.proves("old.limits.no-data")
 
     b.step("Add an address with limits, first with a wrong key")?
     let port = free_port()?
@@ -99,7 +98,19 @@ priv fn limits_at(mut b: Browser, mut w: World, mut place: Program, port: u16, f
     let credits = try credit_steps(mut b, w)
     b.end_feature(move credits)
     b.feature("Limits of other providers")
-    plan_windows(mut b, w)?
+    b.end_feature(try plan_windows(mut b, w))
+    b.feature("Without data")
+    b.step("A workspace without shared sign-ins names the servers and offers account settings")?
+    let _ = b.new_workspace(w, "Private plans")?
+    b.open("${w.origin}/settings/usage?view=limits")?
+    for server in ["Bot server", "Work server"] {
+        let why = "Claude, $server: Not signed in to this workspace."
+        b.wait_for(why, "[...document.querySelectorAll('#limits .line')].some(row => row.querySelector('.grow')?.textContent === ${quoted(why)} && row.querySelector('[data-c=\"limits.sign-in\"]')?.getAttribute('href') === '/settings/accounts')")?
+    }
+    b.look("limits-sign-in")?
+    b.click_for("limits.sign-in", .Page("/settings/accounts"))?
+    b.see("Allow them here")?
+    b.proves("old.limits.no-data")
 }
 
 priv fn limits_calendar(mut b: Browser) needs { Drive } fails { Fault } {
@@ -337,7 +348,7 @@ priv fn spent_steps(mut b: Browser, w: World, port: u16, folder: str) needs { Dr
     let _ = b.start_thread(w, "-", "Reply only with the word Lagoon. Use no tool.", "claude/${w.model(.Claude)?}")?
     b.see("and this thread waits for you.", ".limit-note")?
     b.click_for("limit.cancel", .Gone("waits for you"))?
-    b.proves("t3.usage.resume-at-reset")
+    // Manual recovery and cancellation do not demonstrate an automatic provider reset.
 
     b.step("The same task continues on another provider and remembers the first answer")?
     let next = if (try w.model(.Codex)).is_ok() { wire.Provider.Codex } else { wire.Provider.Antigravity }

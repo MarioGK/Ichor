@@ -89,10 +89,16 @@ pub fn god_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.click_for("composer.send", .Sends("/say"))?
     b.wait_for("the original turn is working", "document.querySelector('#queue[data-running]') || document.querySelector('[data-c=\"thread.stop\"]')")?
     let running = god_thread(w, id)?
+    let deadline = ticks() + 10_000
+    while running.state != .Running || running.turn.is_empty() || running.turn == queued.turn {
+        if ticks() > deadline { fail Fault.Wrong("The second turn never reached Running: ${running.state}") }
+        nap(50)
+        running = god_thread(w, id)?
+    }
     b.choose("workspace-model.model", next)?
     b.wait_for("the next provider was saved", "$pick.value === '$next'")?
     let during = god_thread(w, id)?
-    if running.state != .Running || running.turn != during.turn || during.provider != .Claude || during.effort != "medium" { fail Fault.Wrong("The switch did not occur during the original turn") }
+    if during.state != .Running || running.turn != during.turn || during.provider != .Claude || during.effort != "medium" { fail Fault.Wrong("Expected ${running.turn} on Claude medium during the switch, saw ${during.turn} ${during.state} ${during.provider.name()} ${during.effort}") }
     b.see("Plum Lantern", "#turns .it .md")?
     queue_quiet(mut b)?
     b.fill("composer.text", "What was the orchard code I just gave you? Reply with it and the word Remembered on one line.")?
@@ -101,6 +107,16 @@ pub fn god_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     queue_quiet(mut b)?
     let end = god_thread(w, id)?
     if b.where()? != home || brain.model_key(end.provider, end.model) != next { fail Fault.Wrong("The answer used a different conversation or model") }
+    let original = false
+    let replacement = false
+    for row in w.documents("turns")? {
+        let t = std.json.decode<brain.Turn>(row) ?? continue
+        if t.thread != id || t.state != .Finished { continue }
+        let used = brain.model_key(t.provider, t.model)
+        if t.id == running.turn && used == key { original = true }
+        if t.queued > running.updated && used == next { replacement = true }
+    }
+    if !original || !replacement { fail Fault.Wrong("The two finished answers did not keep their own providers") }
     b.proves("ichor.god.handover")
 }
 

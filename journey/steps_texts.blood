@@ -31,7 +31,7 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.choose("texts.model-voice", "claude/$model")?
     b.choose("texts.branch", "prefix")?
     b.fill("texts.prefix", "harbor")?
-    b.fill("texts.rules.title", "Every title is exactly two words, and the first one is Walnut.")?
+    b.fill("texts.rules.title", "Every title is exactly two words, and the first one is Walnut. If the person has named a final topic, use that topic as the second word.")?
     b.click_for("texts.save", .Sends("/settings/texts/save"))?
     b.open("${w.origin}/settings/texts")?
     if b.value("texts.model-small")? != "claude/$model" || !b.value("texts.rules.title")?.contains("Walnut") { fail Fault.Wrong("The choices for texts were not kept") }
@@ -60,6 +60,7 @@ pub fn texts_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault }
     b.step("A model names a new thread by the rules")?
     let _ = b.start_thread(w, "Harbor", "Which is larger, a lake or a pond? Answer with one word and use no tool.", "claude/${w.model(.Claude)?}")?
     modelx_title(mut b, "Walnut")?
+    b.wait_for("a two-word workspace title", "/^Walnut\\s+\\S+$/i.test(document.querySelector('#head .title').innerText.trim())")?
     let first = b.where()?
     b.proves("t3.generate.title")
     b.end_feature(.Ok(()))
@@ -90,6 +91,7 @@ priv fn texts_branches(mut b: Browser, w: World, model: str) needs { Drive } fai
     b.step("A thread of the other project follows the rules of that project")?
     let _ = b.start_thread(w, "Meadow", "Which is taller, a tree or a flower? Answer with one word and use no tool.", "claude/${w.model(.Claude)?}")?
     modelx_title(mut b, "Copper")?
+    b.wait_for("a two-word project title", "/^Copper\\s+\\S+$/i.test(document.querySelector('#head .title').innerText.trim())")?
     b.proves("t3.generate.title-rules")
     modelx_over(mut b)?
     open_panel(mut b, "changes")?
@@ -101,6 +103,15 @@ priv fn texts_branches(mut b: Browser, w: World, model: str) needs { Drive } fai
 priv fn texts_retitle(mut b: Browser, first: str) needs { Drive } fails { Fault } {
     b.step("Look for a new title, also after a person wrote one")?
     b.open(first)?
+    b.gone("Juniper", "#head .title")?
+    b.fill("composer.text", "Our final topic is Juniper. Which kind of plant is Juniper? Answer only with the word Conifer. Use no tool.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    let usual = b.patience_ms
+    b.patience_ms = 90_000
+    let answer = try b.see("Conifer", "#turns .it .md")
+    b.patience_ms = usual
+    answer?
+    queue_quiet(mut b)?
     b.click_for("thread.menu", .Text("Rename"))?
     b.click_for("thread.rename", .Text("Rename thread"))?
     b.fill("rename.title", "My own words")?
@@ -111,6 +122,7 @@ priv fn texts_retitle(mut b: Browser, first: str) needs { Drive } fails { Fault 
     b.look("thread-menu-title")?
     b.click_for("thread.retitle", .Text("A model looks for a new title."))?
     modelx_title(mut b, "Walnut")?
+    b.wait_for("the new title uses the final topic from the later exchange", "/^Walnut Juniper$/i.test(document.querySelector('#head .title').innerText.trim())")?
     b.proves("t3.generate.title-again")
     b.proves("t3.threads.title.instructions")
     b.proves("t3.textgen.titles")
@@ -224,10 +236,10 @@ priv fn texts_services(mut b: Browser, w: World, first: str, model: str, named: 
     texts_commit(mut b)?
     let message = b.value("changes.message")?
     b.wait_for("a Conventional Commit", "/^[a-z]+(\\([^)]+\\))?!?: [a-z]/.test(document.querySelector('[data-c=\"changes.message\"]').value)")?
+    b.wait_for("the message describes the permit rule added to guide.md", "((s) => /permit/i.test(s) && /boat|vessel|12\\s*m|twelve met/i.test(s) && !/sunday/i.test(s))(document.querySelector('[data-c=\"changes.message\"]').value)")?
     b.look("commit-text")?
     b.click_for("changes.commit", .Sends("/commit"))?
     b.see(message.lines()[0], "#log")?
-    b.proves("t3.generate.commit")
 
     b.step("Without the service only the texts for Git fail, so each kind has its own model")?
     let thread = b.where()?
@@ -258,7 +270,8 @@ priv fn texts_services(mut b: Browser, w: World, first: str, model: str, named: 
     b.open(thread)?
     b.see("Sundays", "#diff")?
     texts_commit(mut b)?
-    b.wait_for("the message follows the rules", "/^Dock:/.test(document.querySelector('[data-c=\"changes.message\"]').value)")?
+    b.wait_for("the new one-line message follows the rules and describes the changed diff", "((s) => /^Dock: [^\\n]+$/.test(s) && s.split(/\\s+/).length <= 6 && /sunday/i.test(s) && !/permit/i.test(s) && s !== ${quoted(message)})(document.querySelector('[data-c=\"changes.message\"]').value.trim())")?
+    b.proves("t3.generate.commit")
     if named { b.proves("t3.textgen.style") }
 }
 

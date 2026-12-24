@@ -1,0 +1,59 @@
+/// The source for these checks is the per-model usage the worker returned, before display rules and rounding.
+namespace journey
+
+fn published_rates(w: World) -> brain.PublicPrices needs { Drive } fails { Fault } {
+    for row in w.documents("prefs")? {
+        let p = std.json.decode<brain.Prefs>(row) ?? continue
+        if p.id != "workspace-" { continue }
+        for entry in p.values {
+            if entry.name == "usage.prices" { return std.json.decode<brain.PublicPrices>(entry.value) ?? fail Fault.Wrong("Unreadable public price list") }
+        }
+    }
+    brain.PublicPrices {}
+}
+
+fn usage_rate(prices: brain.PublicPrices, model: str) -> wire.ListPrice fails { Fault } {
+    let name = brain.price_name(model)
+    for p in prices.list { if p.model == name { return p.clone() } }
+    for p in brain.LIST { if p.0 == name { return wire.ListPrice { model: name.clone(), input: p.1, cached: p.2, output: p.3 } } }
+    fail Fault.Wrong("No rate for $model")
+}
+
+priv fn expected_charge(u: wire.Used, p: wire.ListPrice) -> u64 {
+    if u.micros > 0 { return u.micros }
+    let reads = if p.cached == 0 { p.input } else { p.cached }
+    let amount = u.cached * reads / 1_000_000 + u.output * p.output / 1_000_000
+    if p.written > 0 { return amount + (u.input - u.written) * p.input / 1_000_000 + u.written * p.written / 1_000_000 }
+    amount + u.input * p.input / 1_000_000 + u.written * p.input / 4_000_000
+}
+
+fn recorded_usage(mut b: Browser, w: World, thread: str, count: u64) -> Vec<wire.Used> needs { Drive } fails { Fault } {
+    b.open("${w.origin}/t/$thread")?
+    let prices = published_rates(w)?
+    let rows: Vec<wire.Used> = []
+    for row in w.documents("turns")? {
+        let t = std.json.decode<brain.Turn>(row) ?? continue
+        if t.thread != thread { continue }
+        if t.ended == 0 || t.used.len() != 1 { fail Fault.Wrong("Expected one provider report for ${t.id}, got ${t.used.len()}") }
+        let u = t.used[0].clone()
+        if u.output == 0 || u.input + u.cached == 0 || u.model.is_empty() { fail Fault.Wrong("Missing provider usage for ${t.id}") }
+        let total = u.input + u.cached + u.output
+        let charge = expected_charge(u, usage_rate(prices, u.model)?)
+        let detail = if t.model == u.model { "" } else { "Chosen: ${t.model}. " }
+        detail.push("${u.input} input, ${u.cached} from the cache, ${u.output} output")
+        if u.thinking > 0 { detail.push(", of which ${u.thinking} thinking") }
+        if charge > 0 { detail.push(" · $$${brain.plain_dollars(charge)}") }
+        let cost = "#turn-${t.id} .turn-cost"
+        let actual = b.read("document.querySelector('$cost')?.title ?? ''")?
+        if actual != detail { fail Fault.Wrong("${t.id}: provider usage implies '$detail', details show '$actual'") }
+        b.see("${u.model} · ${kit.tokens(total)} tokens · ${brain.money(charge)}", cost)?
+        rows.push(u)
+    }
+    if rows.len() != count { fail Fault.Wrong("Expected $count finished turns in $thread, found ${rows.len()}") }
+    rows
+}
+
+fn usage_tile_check(mut b: Browser, title: str, expected: str) needs { Drive } fails { Fault } {
+    let actual = b.read("[...document.querySelectorAll('#usage .tile')].find(e=>e.firstElementChild.textContent === ${quoted(title)})?.querySelector('b')?.textContent ?? ''")?
+    if actual != expected { fail Fault.Wrong("$title: expected $expected, saw $actual") }
+}

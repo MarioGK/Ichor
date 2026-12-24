@@ -368,8 +368,9 @@ pub fn cost_words(t: CostSum) -> str {
 }
 
 priv fn kinds_of(t: CostSum) -> str {
-    let s = "${kit.tokens(t.input)} input, ${kit.tokens(t.cached)} from the cache, ${kit.tokens(t.output)} output"
-    if t.thinking > 0 { s.push(", of which ${kit.tokens(t.thinking)} thinking") }
+    let s = "${t.input} input, ${t.cached} from the cache, ${t.output} output"
+    if t.thinking > 0 { s.push(", of which ${t.thinking} thinking") }
+    if t.micros > 0 { s.push(" · $$${plain_dollars(t.micros)}") }
     s
 }
 
