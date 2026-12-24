@@ -55,8 +55,7 @@
     }
   })
 
-  // What the provider of the chosen model makes of each mode. One that it lacks becomes a stricter one.
-  const ORDER = ['ask', 'edits', 'auto', 'full']
+  // What the provider of the chosen model makes of each mode. One that it lacks becomes asking first.
   function modes(form) {
     const menu = form?.querySelector('[name=mode]')
     if (!menu) return
@@ -65,8 +64,7 @@
     const provider = form.elements.model?.value.split('/')[0].split('@')[0]
     const known = menu.dataset.modes.split(' ').find(e => e.startsWith(provider + ':'))?.split(':')[1].split(',')
     for (const option of menu.options) {
-      const place = ORDER.indexOf(option.value)
-      const real = !known || known.includes(option.value) ? option.value : ORDER.slice(0, place).reverse().find(e => known.includes(e))
+      const real = !known || known.includes(option.value) ? option.value : known.includes('ask') ? 'ask' : ''
       option.disabled = !real || option.hasAttribute('data-limited')
       const name = option.dataset.name
       const other = real && real !== option.value ? [...menu.options].find(e => e.value === real).dataset.name : ''

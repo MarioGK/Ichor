@@ -91,6 +91,7 @@ pub fn offers(env: Vec<str>, place: (str, str)) -> Vec<wire.Offer> needs { std.s
                 }
                 .Codex => {
                     offer.signed_in = outputs[i + 4].status is .Code { code: 0 }
+                    if offer.signed_in { offer.modes = codex_modes(paths[1]) }
                     offer.details = codex_models(if codex_list == "" { outputs[12].stdout } else { codex_list })
                 }
                 .Antigravity => {

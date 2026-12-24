@@ -381,11 +381,11 @@ fn Live.agy_answer(mut l: Live, a: Asked, reply: wire.Reply) {
     for i in 0..options.len() { if word(options.at(i) ?? .Null, "kind") == want { choice = word(options.at(i) ?? .Null, "optionId") } }
     if choice == "" || reply.cancel { l.agy_result(id, "{\"outcome\":{\"outcome\":\"cancelled\"}}") }
     else { l.agy_result(id, "{\"outcome\":{\"outcome\":\"selected\",\"optionId\":${quoted(choice)}}}") }
-    // A no has no place for words here either.
-    if !reply.yes && !reply.cancel && reply.text != "" { let _ = l.agy_prompt(declined(reply), "") }
+    // A no has no place for words here either. The prompt ends with it, and the words begin the next one of the same turn.
+    if !reply.yes && !reply.cancel && reply.text != "" { l.later.push(declined(reply)) }
 }
 
-// OpenCode: requests wait at its private server.
+// OpenCode: the rules for its private server. The rest is in `opencode_asks.blood`.
 
 fn open_rules(t: wire.Turn) -> str {
     if t.plan { return r#"{"*":"allow","edit":"deny","shell":"ask"} "#.trim().clone() }
@@ -394,10 +394,4 @@ fn open_rules(t: wire.Turn) -> str {
         .Ask | .Auto => r#"{"*":"allow","shell":"ask","edit":"ask","external_directory":"ask"} "#.trim().clone(),
         .Edits => r#"{"*":"allow","shell":"ask","edit":"allow","external_directory":"ask"} "#.trim().clone(),
     }
-}
-
-fn Live.open_answer(l: Live, job: Job, a: Asked, reply: wire.Reply) needs { std.sys.Process, std.sys.Fs } {
-    let base = "/api/session/${l.end.session}/permission/${a.request.id}/reply"
-    let words = if reply.yes || reply.cancel { "" } else { ",\"message\":${quoted(declined(reply))}" }
-    let _ = l.open_api(job, ["POST", base, "--data", "{\"decision\":\"${if reply.yes { "once" } else { "reject" }}\"$words}"])
 }

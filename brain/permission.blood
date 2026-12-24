@@ -74,15 +74,9 @@ pub fn World.modes_for(w: World, workspace: str, provider: wire.Provider, host: 
     out
 }
 
-/// The widest mode that is possible and not wider than the one that was chosen. Nothing when only wider ones are.
+/// The mode that was chosen when it is possible, else asking first. Nothing when only wider ones are possible.
 pub fn fit_mode(wanted: wire.Mode, possible: Vec<wire.Mode>) -> Option<wire.Mode> {
-    let best: Option<wire.Mode> = .None
-    for m in possible {
-        if m.rank() > wanted.rank() { continue }
-        let better = match best { .Some(b) => m.rank() > b.rank(), .None => true }
-        if better { best = .Some(m) }
-    }
-    best
+    if possible.contains(wanted) { .Some(wanted) } else if possible.contains(.Ask) { .Some(.Ask) } else { .None }
 }
 
 /// What a turn of this thread gets on a server. An error is for the person.

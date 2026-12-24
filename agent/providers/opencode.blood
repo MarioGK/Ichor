@@ -73,7 +73,10 @@ fn Live.open_run(mut l: Live, job: Job, notes: std.sync.Channel<Note>, name: str
         l.server = at.0.clone()
         l.server_env = move env
         if l.open_knows(job) {
-            l.play(job, notes, l.open_command(job), name)
+            if open_is_direct(job.turn) {
+                if l.open_direct_begin(job) { l.play(job, notes, l.open_direct_command(), name) }
+                else { l.end.error = "OpenCode could not open the conversation." }
+            } else { l.play(job, notes, l.open_command(job), name) }
             l.open_look_back(job)
         } else { l.forgot() }
     }

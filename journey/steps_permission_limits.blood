@@ -144,3 +144,95 @@ pub fn permission_safeguards(mut b: Browser, w: World) needs { Drive } fails { F
     asked_long(mut b, "the model is done", model_says("/finished/i"))?
     asked_long(mut b, "only the open file was made", "(t => t.includes('open.txt') && !t.includes('check.yml'))(document.querySelector('.made')?.innerText ?? '')")?
 }
+
+/// The providers whose sign-in this machine may not have. Each one is reported by itself when it is missing.
+pub fn permission_other_provider(mut b: Browser, w: World, provider: wire.Provider) needs { Drive } fails { Fault } {
+    let name = provider.name()
+    b.step("$name asks before a command, and hears a no with its reason")?
+    let model = "$name/${w.model(provider)?}"
+    b.open("${w.origin}/?model=$model")?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    b.choose("composer.mode", "ask")?
+    b.fill("composer.text", "Run exactly this command in the shell: mkdir other_folder\nWhen it is declined, do what the person says instead. At the end reply only with the word finished.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    asked_long(mut b, "the request", "document.querySelector('#asks .ask-detail')?.innerText.includes('other_folder')")?
+    b.fill("composer.text", "Use the name third_folder instead.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    approve_when(mut b, "third_folder")?
+    asked_long(mut b, "the model is done", model_says("/finished/i"))?
+}
+
+pub fn permission_antigravity(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    permission_other_provider(mut b, w, .Antigravity)?
+    b.step("Questions of Antigravity come back to the same turn")?
+    let model = "antigravity/${w.model(.Antigravity)?}"
+    b.open("${w.origin}/?model=$model")?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    if b.value("composer.mode")? != "full" { b.choose("composer.mode", "full")? }
+    b.fill("composer.text", "Use your tool ask_question one time with two questions: Which color? with the options Red and Blue, and Which fruits? with the options Apple, Pear and Plum, where several can be chosen. Then reply with one line that has the color and the fruits.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    asked_long(mut b, "the questions", "document.querySelector('form.questions .question:not([hidden])')")?
+    b.pick("question.pick", "Blue", .Any)?
+    b.pick("question.check", "Apple", .Any)?
+    b.pick("question.check", "Plum", .Any)?
+    b.click_for("question.send", .Sends("/answers"))?
+    asked_long(mut b, "the model has the answers", "[...document.querySelectorAll('.it')].some(e => ['Blue', 'Apple', 'Plum'].every(x => e.innerText.includes(x)))")?
+}
+
+/// Codex has more to ask than the others: its own questions, and access to apps. Its plans and limits are here too.
+pub fn permission_codex(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    permission_other_provider(mut b, w, .Codex)?
+    b.step("Questions of Codex, while it plans")?
+    let model = "codex/${w.model(.Codex)?}"
+    b.open("${w.origin}/?model=$model")?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    b.click("composer.plan")?
+    b.fill("composer.text", "Use request_user_input to ask me two questions: color with the options Red and Blue, and size with the options Small and Large. Then give a very short plan for a file with both answers in it.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    asked_long(mut b, "the questions", "document.querySelector('form.questions .question:not([hidden])')")?
+    b.pick("question.pick", "Blue", .Any)?
+    b.pick("question.pick", "Large", .Sends("/answers"))?
+    asked_long(mut b, "the plan with both answers", "(t => t.includes('Blue') && t.includes('Large'))(document.querySelector('.plan-card')?.innerText ?? '')")?
+    b.proves("t3.permissions.clarifying-questions")
+}
+
+/// OpenCode has no reviewer of its own, so Automatic asks first there.
+pub fn permission_opencode(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    permission_other_provider(mut b, w, .OpenCode)?
+    b.step("A mode that OpenCode lacks becomes a stricter one")?
+    let model = "opencode/${w.model(.OpenCode)?}"
+    b.open("${w.origin}/?model=$model")?
+    if b.value("composer.model")? != model { b.choose("composer.model", model)? }
+    b.choose("composer.mode", "auto")?
+    b.fill("composer.text", "First create the file elm.txt with the text hi. Then run exactly this command in the shell: mkdir elm_folder\nAt the end reply only with the word finished.")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    approve_when(mut b, "elm.txt")?
+    approve_when(mut b, "elm_folder")?
+    asked_long(mut b, "the model is done", model_says("/finished/i"))?
+    b.proves("t3.permissions.modes")
+}
+
+/// A value that the server reads from 1Password. It needs the program `op` with an account, and an item that this step may
+/// read: `NOE_JOURNEY_OP=op://vault/item/field`.
+pub fn permission_reference(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("The server reads a reference of 1Password once")?
+    let .Some(reference) = std.sys.Env.var_non_empty("NOE_JOURNEY_OP") else { fail Fault.Missing("1Password with a test item is not here. NOE_JOURNEY_OP names one, and op must be signed in") }
+    begin(mut b, w, "full", "Call the tool request_secret of the server noe with the label Door code and the reason To open the door. It answers with a path. Then use the Bash tool one time with this command, where P is the path: cat P | wc -c\nThen reply only with the word opened.")?
+    asked_long(mut b, "the card", "document.querySelector('[data-c=\"give.reference\"]')")?
+    b.click("give.reference")?
+    b.fill("give.from", reference)?
+    b.click_for("give.save", .Sends("/give"))?
+    asked_long(mut b, "the model is done", model_says("/opened/i"))?
+    b.wait_for("1Password gave a value", "!document.querySelector('#turns').textContent.includes('could not read the reference')")?
+    b.proves("t3.secret.request-reference")
+}
+
+/// What an organization allows, and access to an app. Both need Codex with an account that has them.
+pub fn permission_codex_account(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Codex only offers the modes that its organization allows")?
+    let model = "codex/${w.model(.Codex)?}"
+    if !(std.sys.Fs.exists("/etc/codex/requirements.toml") ?? false) { fail Fault.Missing("this machine has no /etc/codex/requirements.toml that rules a mode out") }
+    b.open("${w.origin}/?model=$model")?
+    b.wait_for("the menu names what happens instead", "[...document.querySelector('[name=mode]').options].some(e => e.textContent.endsWith('(here: Ask first)'))")?
+    b.proves("t3.permissions.provider-limits")
+}

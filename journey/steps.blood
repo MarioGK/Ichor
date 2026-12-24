@@ -31,6 +31,10 @@ pub fn all_parts() -> Vec<str> {
         "answers",
         "voice",
         "permission",
+        "permasks",
+        "permanswers",
+        "permprivate",
+        "permothers",
         "mcp",
         "providers",
         "acp",
@@ -387,6 +391,26 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "permission" => {
             b.feature("Permissions, questions and plans")
             let done = try permission_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "permasks" => {
+            b.feature("Requests for permission")
+            let done = try permission_asks_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "permanswers" => {
+            b.feature("Questions of running turns")
+            let done = try permission_answers_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "permprivate" => {
+            b.feature("Keys, passwords and decisions")
+            let done = try permission_private_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "permothers" => {
+            b.feature("Permission at the other providers")
+            let done = try permission_others_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "mcp" => {

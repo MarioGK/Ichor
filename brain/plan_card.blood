@@ -164,7 +164,7 @@ pub fn World.draw_plan_saved(w: World, part: str) -> Option<Drawn> {
     let failed = !a.error.is_empty()
     kit.open(mut h, "div", [("id", "$id-saved"), ("role", "status")])
     // A new element runs its `data-init`, also when the same plan is saved twice.
-    kit.elem(mut h, "div", [("id", "$id-at-${a.at}"), ("class", if failed { "wrong" } else { "muted small" }), ("data-init", "document.getElementById('$id-save').hidePopover()")], if failed { a.error.clone() } else { "Saved as $path" })
+    kit.elem(mut h, "div", [("id", "$id-at-${a.at}"), ("class", if failed { "wrong" } else { "muted small" }), ("data-init", "document.querySelectorAll(':popover-open').forEach(e => e.hidePopover())")], if failed { a.error.clone() } else { "Saved as $path" })
     kit.end(mut h)
     .Some(Drawn { topic: "thread:$thread", html: h.finish() })
 }

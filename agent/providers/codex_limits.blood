@@ -1,0 +1,52 @@
+/// Which modes the organization of an account allows at Codex: its `requirements.toml`, or the management of the device.
+/// Codex says it without a model.
+namespace agent
+
+/// A busy server needs a few seconds to start Codex. After this nobody waits any more.
+priv const LIMITS_NS: u64 = 8_000_000_000
+
+priv const LIMITS_ASK: str = r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"noe","title":"Noe","version":"1"},"capabilities":{"experimentalApi":true}}}
+{"method":"initialized","params":{}}
+{"id":2,"method":"configRequirements/read"}
+"#
+
+/// The modes that are left. Without rules, and without an answer, all of them are possible: Codex itself still refuses
+/// what is forbidden.
+fn codex_modes(path: str) -> Vec<wire.Mode> needs { std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command(path)
+    cmd.args = ["app-server"]
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { std.sys.IoError { .. } => return modes_of(.Codex) }
+    let said = read_limits(mut child)
+    child.abort()
+    let list = field(said, "result.requirements.allowedSandboxModes")
+    if !list.is_array() { return modes_of(.Codex) }
+    let names: Vec<str> = []
+    for i in 0..list.len() { names.push(rendered(list.at(i) ?? .Null)) }
+    let out: Vec<wire.Mode> = []
+    if names.contains("read-only") { out.push(.Ask) }
+    if names.contains("workspace-write") {
+        out.push(.Edits)
+        out.push(.Auto)
+    }
+    if names.contains("danger-full-access") { out.push(.Full) }
+    if out.is_empty() { modes_of(.Codex) } else { out }
+}
+
+priv fn read_limits(mut child: std.sys.IoChild) -> std.json.Value needs { std.sys.Clock } {
+    let ask = std.bytes.of_str(LIMITS_ASK)
+    // It is far shorter than what a pipe holds.
+    let _ = child.write_some(ask) ?? 0
+    let all = std.bytes.Bytes.new()
+    let end = std.sys.Clock.now() + LIMITS_NS
+    while std.sys.Clock.now() < end {
+        let n = child.read_stdout_within(mut all, 200_000_000) catch {
+            std.sys.IoError { kind, .. } => if kind is .TimedOut { continue } else { 0 },
+        }
+        for line in std.text.from_utf8_lossy(all.view_of()).lines() {
+            let v = std.json.Value.parse(line) ?? .Null
+            if count(v, "id") == 2 { return v }
+        }
+        if n == 0 { break }
+    }
+    .Null
+}

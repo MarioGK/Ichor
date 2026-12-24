@@ -127,12 +127,12 @@ old.composer.stash	proven	Put a prompt aside	Mod+S puts the text into a list of 
 old.composer.stop	proven	Stop from the composer	The send button becomes Stop while the bot works and nothing is written.
 old.composer.workspace-default	open	Go back to the default model	One click lets the bot follow the default of the workspace again.
 old.decisions.approve	proven	Approve or deny	Approval cards have Approve and Deny.
-old.decisions.bot-tool	open	Bot lists open decisions	Tool decisions.list.
-old.decisions.claim	open	Claim a request before answering	One person claims it for 10 minutes; others see by whom. Release gives it back.
-old.decisions.count	open	Number of open requests in the menu	A badge shows how many wait, also on each project.
+old.decisions.bot-tool	proven	Bot lists open decisions	Tool decisions.list.
+old.decisions.claim	proven	Claim a request before answering	One person claims it for 10 minutes; others see by whom. Release gives it back.
+old.decisions.count	proven	Number of open requests in the menu	A badge shows how many wait, also on each project.
 old.decisions.create	proven	Create a request yourself	HTTP /cmd/needs-you makes a request for the team.
 old.decisions.gate	proven	Risky steps wait for approval	Work items with words such as merge, push, deploy, delete, drop, secret, rotate or production wait until a person approves.
-old.decisions.inbox	open	One inbox with what needs you	The first page lists all open requests of all projects, with kind, urgency, project and answer in place.
+old.decisions.inbox	proven	One inbox with what needs you	The first page lists all open requests of all projects, with kind, urgency, project and answer in place.
 old.decisions.revision	proven	No answer to an old question	An answer names the version it saw; a changed or closed request refuses it.
 old.decisions.secret	proven	Give a requested secret safely	A request of kind Secret takes the value to the vault; the model never sees it.
 old.diff.file-list	proven	Changed files with counts	List of files with added and removed lines; a click shows one file.
@@ -1146,7 +1146,7 @@ t3.permissions.approval-card	proven	Approve or decline an action	The request sta
 t3.permissions.ceiling	proven	Helpers never exceed their parent	A delegate, a sent message or a new thread cannot have a wider mode than the thread that made it; the call is refused with a reason.
 t3.permissions.clarifying-questions	open	Questions of the provider's own tool	AskUserQuestion of Claude and request_user_input of Codex show as a panel: several questions, single or multiple choice, previews, own text, attachments. Codex can go on working while it asks.
 t3.permissions.default-mode	proven	Default permission mode	Setting for new threads, with an override per project.
-t3.permissions.full-access-override	open	Say why Full access still asked	When Claude's own rule or a provider check asks in Full access, the card says which one.
+t3.permissions.full-access-override	proven	Say why Full access still asked	When Claude's own rule or a provider check asks in Full access, the card says which one.
 t3.permissions.modes	open	Permission mode per thread	Supervised asks for commands and edits, Auto-accept edits asks for the rest, Auto lets the provider's reviewer decide, Full access asks nothing (default). Chosen in the composer or with mod+shift+a. A mode that the provider lacks falls back to a stricter one, and the menu says so.
 t3.permissions.plan-mode	open	Plan mode	A switch in the composer: the agent only plans; the plan shows as a card with Implement (here or in a new thread), copy and save as a file. Subagents of a plan thread plan too.
 t3.permissions.provider-limits	open	Offer only modes the provider allows	Codex offers only the modes that requirements.toml or device management permit; a thread with a forbidden mode runs in Supervised. Without an answer every mode is offered.
@@ -1362,11 +1362,11 @@ t3.providers.update-cli	open	Update a CLI from the page	Shows installed and newe
 t3.question.collapse	proven	Fold a question	The card folds to one line, so that the thread can be read first.
 t3.question.dismiss	proven	Dismiss a question	A question can be closed without an answer; the agent is told and goes on.
 t3.question.files	proven	Attach files to an answer	Files and pasted pictures go with an answer, up to 100 in one set, separate for each question and from the draft of the thread. The agent gets their paths.
-t3.question.free-text	open	Answer in your own words	The composer becomes the answer box, with 'Type your own answer, or leave this blank to use the selected option'. An earlier draft is set aside and comes back.
-t3.question.history	open	Answered questions stay in the thread	Question, all options, the choice and attached files stay as a card that opens.
+t3.question.free-text	proven	Answer in your own words	The composer becomes the answer box, with 'Type your own answer, or leave this blank to use the selected option'. An earlier draft is set aside and comes back.
+t3.question.history	proven	Answered questions stay in the thread	Question, all options, the choice and attached files stay as a card that opens.
 t3.question.multi-select	proven	Choose several options	A question can allow several choices with check boxes, sent with Submit.
 t3.question.options	proven	Answer a question with options	A card above the composer shows header, Markdown question and options with description. A click on a single choice answers and goes on after 200 ms. Keys 1 to 9, or Alt with them from the answer box, choose.
-t3.question.preview	open	Preview under an option	An option can carry a Markdown preview such as a mock-up or code.
+t3.question.preview	proven	Preview under an option	An option can carry a Markdown preview such as a mock-up or code.
 t3.question.same-turn	proven	The answer reaches the running turn	A question of the provider or tool blocks, and the answer returns to the running turn.
 t3.question.several	proven	Several questions in one request	Questions are answered one after the other with 1/3, Previous and Next, and sent together. Drafts per question stay.
 t3.queue.delivery	proven	See whether a steer was read	The message shows 'Steer · waiting to be read', then 'Steered the active turn', or that it may not have arrived.

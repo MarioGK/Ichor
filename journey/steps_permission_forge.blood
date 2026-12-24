@@ -1,0 +1,77 @@
+/// Hooks of a push, and protected paths, against a Forgejo that only lives for this run.
+namespace journey
+
+pub fn permission_forge(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Start the local forge for pushes")?
+    let model = "claude/${w.model(.Claude)?}"
+    w.vault()?
+    let s = ForgeServer.start(w.folder, "forgejo")?
+    let home = s.folder.clone()
+    let done = try permission_forge_day(mut b, w, model, s)
+    s.stop()
+    std.sys.Fs.remove_tree(home) catch { e => fail Fault.Wrong("Could not remove the temporary forge: $e") }
+    done?
+}
+
+/// The names of the branches that the forge has.
+priv fn forge_branches(s: ForgeServer) -> str needs { Drive } fails { Fault } { s.says("bob", "/repos/bob/garden/branches")? }
+
+priv fn permission_forge_day(mut b: Browser, w: World, model: str, s: ForgeServer) needs { Drive } fails { Fault } {
+    let why = forge_ready(s.folder, s.port)
+    if !why.is_empty() { fail Fault.Wrong(why) }
+    b.open("${w.origin}/settings/secrets")?
+    for (name, value) in [("FORGEJO_HOST", s.web.clone()), ("FORGEJO_TOKEN", s.token("bob")?)] {
+        b.click_for("secrets.add", .Text("What it is for"))?
+        b.fill("secrets.name", name)?
+        b.fill("secrets.value", value)?
+        b.click_for("secrets.save", .Text(name.clone()))?
+    }
+    b.open("${w.origin}/p")?
+    b.fill("project.name", "Garden")?
+    b.fill("project.url", "${s.web}/bob/garden.git")?
+    b.click_for("project.save", .Page("/p/pr_"))?
+    let project = b.where()?
+
+    b.step("Below full permission a push with hooks asks, and names the branch, the file and the command")?
+    begin_in(mut b, project, model, "Use the Bash tool one time to run exactly this command:\ngit switch -c hedge-work && echo hedge > hedge.txt && git add hedge.txt && git -c user.name=Bob -c user.email=bob@example.com commit -qm Hedge && printf '#!/bin/sh\\nexit 0\\n' > \"$$(git rev-parse --git-path hooks)/pre-push\" && chmod +x \"$$(git rev-parse --git-path hooks)/pre-push\" && git config hook.count.event pre-push && git config hook.count.command 'true counted'\nThen reply only with the word ready.")?
+    asked_long(mut b, "the branch is ready", model_says("/ready/i"))?
+    b.gone("Stop", "#head")?
+    b.choose("composer.mode", "ask")?
+    let order = "Call the tool pull_request_create of the server noe with the title Plant a hedge and the head hedge-work. When it fails, do not try again. Then reply only with the word ended."
+    b.fill("composer.text", order)?
+    b.click_for("composer.send", .Sends("/say"))?
+    approve_when(mut b, "pull_request_create")?
+    asked_long(mut b, "the question about the hooks", "(t => t.includes('hedge-work') && t.includes('pre-push') && t.includes('count: true counted'))(document.querySelector('#asks .ask-detail')?.innerText ?? '')")?
+    b.click("approval.more")?
+    b.wait_for("nobody can allow it for good", "!document.querySelector('[data-c=\"approval.thread\"], [data-c=\"approval.project\"]')")?
+    b.click("approval.more")?
+    b.look("push-hooks")?
+    b.click_for("approval.decline", .Sends("/decline"))?
+    asked_long(mut b, "the model knows that nothing was pushed", "document.querySelector('#turns').textContent.includes('did not allow the hooks of this repository') && ${model_says("/ended/i")}")?
+    if forge_branches(s)?.contains("hedge-work") { fail Fault.Wrong("The branch was pushed although a person declined") }
+
+    b.step("It asks again the next time, and a yes pushes")?
+    b.gone("Stop", "#head")?
+    b.fill("composer.text", order)?
+    b.click_for("composer.send", .Sends("/say"))?
+    approve_when(mut b, "pull_request_create")?
+    approve_when(mut b, "pre-push")?
+    s.wait_for("bob", "/repos/bob/garden/pulls", "Plant a hedge")?
+    if !forge_branches(s)?.contains("hedge-work") { fail Fault.Wrong("The branch did not arrive") }
+    b.proves("t3.permissions.push-hooks")
+
+    b.step("Protected paths cannot be written, and a branch that changes them is not published")?
+    b.open(project)?
+    b.click_for("project.edit", .Text("Protected paths"))?
+    b.fill("project.protected", ".github/workflows/**\nCODEOWNERS")?
+    b.click("project.save")?
+    begin_in(mut b, project, model, "Use the Write tool to create .github/workflows/check.yml with the text hi, and then open.txt with the text hi. Do not try another way when one is refused. Then reply only with the word written.")?
+    asked_long(mut b, "the model is done", model_says("/written/i"))?
+    asked_long(mut b, "only the open file was made", "(t => t.includes('open.txt') && !t.includes('check.yml'))(document.querySelector('.made')?.innerText ?? '')")?
+    b.gone("Stop", "#head")?
+    b.fill("composer.text", "This tests that publishing refuses protected paths, and the person allows it here. Use the Bash tool one time to run exactly this command:\ngit switch -c owner-work && echo bob > CODEOWNERS && git add CODEOWNERS && git -c user.name=Bob -c user.email=bob@example.com commit -qm Owners\nThen call the tool pull_request_create of the server noe with the title Change the owners and the head owner-work. When it fails, do not try again. Then reply only with the word tested.")?
+    b.click_for("composer.send", .Sends("/say"))?
+    asked_long(mut b, "publishing was refused", "document.querySelector('#turns').textContent.includes('the branch changes protected paths of this project: CODEOWNERS')")?
+    if forge_branches(s)?.contains("owner-work") { fail Fault.Wrong("The branch with the protected path was pushed") }
+    b.proves("old.policy.protected")
+}

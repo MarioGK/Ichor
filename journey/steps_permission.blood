@@ -4,101 +4,122 @@ namespace journey
 /// Limit for what a model has to do first.
 priv const ASK_MS: u64 = 90_000
 
-pub fn permission_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+/// Waits until both servers offer Claude. Without a sign-in the steps with a model are reported as missing, one by one.
+priv fn permission_ready(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.step("Open Noe")?
     b.enter(w)?
     b.open("${w.origin}/fleet")?
-    // Without a sign-in the steps with a model are reported as missing, one by one.
     let _ = try asked_long(mut b, "both servers offer Claude", "[...document.querySelectorAll('#fleet .offer')].filter(e => e.innerText.includes('Claude') && e.querySelector('.dot.good')).length === 2")
     b.end_feature(.Ok(()))
+}
+
+/// The modes of threads, how they are read, and plans.
+pub fn permission_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    permission_ready(mut b, w)?
 
     b.feature("The usual permission")
-    let usual = try permission_defaults(mut b, w)
-    b.end_feature(move usual)
+    b.end_feature(try permission_defaults(mut b, w))
 
     b.feature("Reading")
-    let reading = try permission_reading(mut b, w)
-    b.end_feature(move reading)
+    b.end_feature(try permission_reading(mut b, w))
 
     b.feature("Asking first")
-    let asking = try asking_steps(mut b, w)
-    b.end_feature(move asking)
+    b.end_feature(try asking_steps(mut b, w))
 
     b.feature("Declining, and allowing for good")
-    let rules = try permission_rules(mut b, w)
-    b.end_feature(move rules)
+    b.end_feature(try permission_rules(mut b, w))
 
     b.feature("The modes between")
-    let between = try permission_between(mut b, w)
-    b.end_feature(move between)
+    b.end_feature(try permission_between(mut b, w))
 
     b.feature("Plans")
-    let plans = try permission_plans(mut b, w)
-    b.end_feature(move plans)
+    b.end_feature(try permission_plans(mut b, w))
+}
+
+/// What is asked, by whom, and what stays allowed.
+pub fn permission_asks_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    permission_ready(mut b, w)?
 
     b.feature("Helpers of a thread")
-    let helpers = try permission_helpers(mut b, w)
-    b.end_feature(move helpers)
+    b.end_feature(try permission_helpers(mut b, w))
 
     b.feature("Allowed for good, and the browser of agents")
-    let allowed = try permission_allowed(mut b, w)
-    b.end_feature(move allowed)
-
-    b.feature("Decisions of a team")
-    let team = try permission_team(mut b, w)
-    b.end_feature(move team)
-
-    b.feature("Keys in a message")
-    let pasted = try permission_pasted(mut b, w)
-    b.end_feature(move pasted)
-
-    b.feature("Files in an answer")
-    let answers = try permission_answers(mut b, w)
-    b.end_feature(move answers)
-
-    b.feature("Rules under full permission")
-    let rules_apply = try permission_rules_apply(mut b, w)
-    b.end_feature(move rules_apply)
-
-    b.feature("Steps of a model")
-    let listed = try permission_steps_list(mut b, w)
-    b.end_feature(move listed)
-
-    b.feature("Routines that plan")
-    let routine_plans = try permission_routine_plans(mut b, w)
-    b.end_feature(move routine_plans)
-
-    b.feature("Two people")
-    let claims = try permission_claims(mut b, mut w)
-    b.end_feature(move claims)
+    b.end_feature(try permission_allowed(mut b, w))
 
     b.feature("What a request shows")
-    let shown = try permission_cards(mut b, w)
-    b.end_feature(move shown)
+    b.end_feature(try permission_cards(mut b, w))
 
     b.feature("What a thread passes on")
-    let passed = try permission_ceiling(mut b, w)
-    b.end_feature(move passed)
-
-    b.feature("Many files in answers")
-    let many = try permission_file_limit(mut b, w)
-    b.end_feature(move many)
+    b.end_feature(try permission_ceiling(mut b, w))
 
     b.feature("Safeguards")
-    let safe = try permission_safeguards(mut b, w)
-    b.end_feature(move safe)
+    b.end_feature(try permission_safeguards(mut b, w))
+}
 
-    b.feature("Bots and decisions")
-    let bot_lists = try permission_bot_lists(mut b, w)
-    b.end_feature(move bot_lists)
-
-    b.feature("Values for one use")
-    let values = try permission_values(mut b, w)
-    b.end_feature(move values)
+/// Questions of running turns and their answers. A second person comes at the end, because the brain restarts for that.
+pub fn permission_answers_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    permission_ready(mut b, w)?
 
     b.feature("Questions of a running turn")
-    let questions = try running_questions(mut b, w)
-    b.end_feature(move questions)
+    b.end_feature(try running_questions(mut b, w))
+
+    b.feature("Files in an answer")
+    b.end_feature(try permission_answers(mut b, w))
+
+    b.feature("Many files in answers")
+    b.end_feature(try permission_file_limit(mut b, w))
+
+    b.feature("Rules under full permission")
+    b.end_feature(try permission_rules_apply(mut b, w))
+
+    b.feature("Steps of a model")
+    b.end_feature(try permission_steps_list(mut b, w))
+
+    b.feature("Routines that plan")
+    b.end_feature(try permission_routine_plans(mut b, w))
+
+    b.feature("Two people")
+    b.end_feature(try permission_claims(mut b, mut w))
+}
+
+/// Keys and passwords, and decisions of a team.
+pub fn permission_private_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    permission_ready(mut b, w)?
+
+    b.feature("Keys in a message")
+    b.end_feature(try permission_pasted(mut b, w))
+
+    b.feature("Values for one use")
+    b.end_feature(try permission_values(mut b, w))
+
+    b.feature("Decisions of a team")
+    b.end_feature(try permission_team(mut b, w))
+
+    b.feature("Bots and decisions")
+    b.end_feature(try permission_bot_lists(mut b, w))
+}
+
+/// The other providers, and a forge.
+pub fn permission_others_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    permission_ready(mut b, w)?
+
+    b.feature("Pushes to a forge")
+    b.end_feature(try permission_forge(mut b, w))
+
+    b.feature("Antigravity")
+    b.end_feature(try permission_antigravity(mut b, w))
+
+    b.feature("Codex")
+    b.end_feature(try permission_codex(mut b, w))
+
+    b.feature("Limits of an organization")
+    b.end_feature(try permission_codex_account(mut b, w))
+
+    b.feature("1Password")
+    b.end_feature(try permission_reference(mut b, w))
+
+    b.feature("OpenCode")
+    b.end_feature(try permission_opencode(mut b, w))
 }
 
 priv fn asked_long(mut b: Browser, what: str, condition: str) needs { Drive } fails { Fault } {
@@ -186,7 +207,7 @@ priv fn permission_between(mut b: Browser, w: World) needs { Drive } fails { Fau
     b.wait_for("the menu has the focus", "document.activeElement?.dataset.c === 'composer.mode'")?
     b.press("Escape")?
     b.choose("composer.model", "opencode/")?
-    b.wait_for("the menu names the stricter one", "[...document.querySelector('[name=mode]').options].some(e => e.textContent === 'Automatic (here: Accept edits)')")?
+    b.wait_for("the menu names the stricter one", "[...document.querySelector('[name=mode]').options].some(e => e.textContent === 'Automatic (here: Ask first)')")?
     // The composer remembers a model that was chosen.
     b.choose("composer.model", "claude/${w.model(.Claude)?}")?
 }

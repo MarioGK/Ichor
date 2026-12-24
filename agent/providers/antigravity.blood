@@ -153,6 +153,12 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
         if !usage.is_null() { l.during = l.agy_used(usage) }
         l.close_usage()
         l.requests -= 1
+        if l.requests == 0 && !l.later.is_empty() {
+            let words = std.text.join(l.later, "\n\n")
+            l.later = []
+            let _ = l.agy_prompt(words, "")
+            return
+        }
         if l.requests == 0 {
             l.helpers_done()
             l.finish()

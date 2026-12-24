@@ -127,6 +127,24 @@ Three hands write there, and they never write at the same time:
 ## A message for a running turn
 
 The agent hands it to the program of the provider and answers when the model has it. Claude Code repeats the message, Codex and Antigravity answer the request, and OpenCode runs as a private server that takes it before the next step of the model. When the turn ends first, the agent says so. After a turn that ended by itself, the message starts the next one. After a turn that a person stopped, it goes along with the next message.
+## Permission, questions and plans
+
+A thread of a person has a mode: ask first, accept edits, automatic, or full permission, which is the usual one. Bots always have full permission. The mode is a choice of the thread (`permission.mode`), so another default never changes a thread that is there.
+
+```text
+provider ── asks in its own form ── agent: wire.Request ── Said.Request ── brain: an Ask with `request`
+provider ◄─ its own answer ──────── agent: wire.Reply  ◄── Do.Reply ────── a person
+```
+
+- The turn waits meanwhile, also while the brain restarts. When the turn ends first, the question closes by itself.
+- `agent/providers/requests.blood` has the forms of Claude Code, Codex and Antigravity. OpenCode refuses requests in `opencode run`, so a thread that asks or plans talks to its private server (`opencode_asks.blood`).
+- Claude Code gets its rules as "ask" rules with the turn. They are stronger than the tools that a server or a machine allows for good, so asking first asks everywhere.
+- "Always" keeps a rule: the program and its first word for a command (`wire.command_rule`), changes of files, or one tool. A line that a shell could read in another way has no rule and always asks.
+- A mode that a provider lacks, or that an organization forbids at Codex, becomes asking first.
+- What a thread starts, writes to or answers never gets more permission than it has itself (`World.child_mode`, `World.wider_than`). A new way to pass work on has to ask there. A model never answers a request.
+- The plan of a turn is an item of the kind `Plan`. A provider without a tool for plans just answers, and that answer becomes the plan (`World.find_plan`).
+- A value for one use goes from the page through the memory of the brain into a named pipe on the server of the thread (`agent/once.blood`). It is never on a disk, and the model only learns the path.
+
 ## Workspaces
 
 Every project, bot, thread, secret, routine, mission and playbook has a `workspace`. The first one is empty. Each request is

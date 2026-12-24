@@ -13,6 +13,8 @@ struct Live {
     /// Requests that wait for a person, and what they allowed since this turn began. See `requests.blood`.
     asked: Vec<Asked> = [],
     allowed: Vec<str> = [],
+    /// Words that Antigravity only takes when its running prompt has ended.
+    later: Vec<str> = [],
     /// Helpers that the model started: what they are for, by their id, and the call that started them.
     helpers: Map<str, (str, str)> = Map.new(),
     /// When a turn that seems over ends, unless the model goes on with a message that it just got.
@@ -182,12 +184,13 @@ fn tool_args(job: Job) -> str {
 }
 
 fn Live.line(mut l: Live, job: Job, line: str) needs { Report, std.sys.Clock, std.sys.Fs, std.sys.Process } {
-    let .Ok(v) = try std.json.Value.parse(line) else { return }
+    // The events of the server of OpenCode come as a stream of the web.
+    let .Ok(v) = try std.json.Value.parse(if line.starts_with("data: ") { line[6..line.len()].clone() } else { line.clone() }) else { return }
     match job.turn.provider {
         .Claude => if word(v, "type") == "control_request" { l.claude_control(job, v) } else if word(v, "type") == "control_cancel_request" { l.withdraw(word(v, "request_id")) } else { l.claude_event(v) },
         .Codex => if !l.codex_request(job, v) { l.codex_event(job, v) },
         .Antigravity => if !l.agy_request(job, v) { l.agy_event(job, v) },
-        .OpenCode => l.open_event(v),
+        .OpenCode => if open_is_direct(job.turn) { l.open_direct_event(job, v) } else { l.open_event(v) },
         .Other { .. } => if job.turn.provider.name() == "pi" { l.pi_event(job, v) } else { l.acp_event(job, v) }
     }
 }

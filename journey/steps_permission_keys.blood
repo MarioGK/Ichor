@@ -51,10 +51,10 @@ pub fn permission_pasted(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.fill("add-key.name", "MOON_KEY")?
     b.click("add-key.save")?
     b.wait_for("the message has its name", message_has("[MOON_KEY]"))?
-    b.fill("composer.text", "Use the Bash tool to run exactly this command: printenv TIDE_KEY MOON_KEY | wc -c\nThen reply only with the word finished. The names [TIDE_KEY] and [MOON_KEY] are environment variables.")?
+    b.fill("composer.text", "Use the Bash tool to run exactly this command: printenv TIDE_KEY MOON_KEY | wc -c\nThen reply only with the number that it printed. The names [TIDE_KEY] and [MOON_KEY] are environment variables.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     // 40 and 15 letters, and two ends of lines.
-    asked_long(mut b, "the turn has both values", "[...document.querySelectorAll('.it .step')].some(e => /\\b57\\b/.test(e.textContent))")?
+    asked_long(mut b, "the turn has both values", model_says("/\\b57\\b/"))?
     let places = w.places_with("another-value-9")?
     if places.len() > 0 { fail Fault.Wrong("The value can be read in ${std.text.join(places, ", ")}") }
     b.proves("t3.secret.pasted-key")
