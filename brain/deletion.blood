@@ -120,6 +120,7 @@ pub fn World.delete_thread(mut w: World, id: str, tree: bool) needs { Change } {
         w.touch("bot-agents:${t.bot}")
     }
     w.touch("asklist")
+    w.touch("archive:${workspace_key(t.workspace)}")
     w.touch("side")
 }
 

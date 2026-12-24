@@ -5,7 +5,7 @@ namespace journey
 pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.step("A model organizes other threads and its own")?
     living_begin(mut b, w)?
-    let prompt = "Call the tool organize_thread of the server noe five times, one after the other: action pin with thread th_card_b; action snooze with thread th_harbor_9 and until 4070941200000; action archive with thread th_orchard_2; action settle with thread th_harbor_6; then the tool message_thread of the server noe with thread th_orchard_2 and the text HELLOTHERE, which is refused; and at last organize_thread with action settle without a thread. Then reply only with the word ORDERLY."
+    let prompt = "Find the tools that you do not see with t3_tool_search of the server noe. Call the tool organize_thread of the server noe five times, one after the other: action pin with thread th_card_b; action snooze with thread th_harbor_9 and until 4070941200000; action archive with thread th_orchard_2; action settle with thread th_harbor_6; then the tool message_thread of the server noe with thread th_orchard_2 and the text HELLOTHERE, which is refused; and at last organize_thread with action settle without a thread. Then reply only with the word ORDERLY."
     let own = live_thread(mut b, w, prompt)?
     b.patience_ms = 150_000
     b.see("ORDERLY", "#turns .it .md")?
@@ -20,7 +20,7 @@ pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.see("failed", "turn.work")?
     if w.documents("items")?.any({ d => d.contains("HELLOTHERE") && d.contains("\"thread\":\"th_orchard_2\"") }) { fail Fault.Wrong("A model wrote into an archived thread") }
     b.open("${w.origin}/t/$own")?
-    b.fill("composer.text", "Call the tool organize_thread of the server noe five times: action unpin with thread th_card_b; action wake with thread th_harbor_9; action restore with thread th_orchard_2; action reopen with thread th_harbor_6; action unread with thread th_card_b, which is refused. Then call the tool update_thread of the server noe two times: with thread th_card_b and title \"Card of the model\"; and with regenerate_title true and without a thread. Then reply only with the word UNDONE.")?
+    b.fill("composer.text", "Find the tools that you do not see with t3_tool_search of the server noe. Call the tool organize_thread of the server noe five times: action unpin with thread th_card_b; action wake with thread th_harbor_9; action restore with thread th_orchard_2; action reopen with thread th_harbor_6; action unread with thread th_card_b, which is refused. Then call the tool update_thread of the server noe two times: with thread th_card_b and title \"Card of the model\"; and with regenerate_title true and without a thread. Then reply only with the word UNDONE.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.see("UNDONE", "#turns .it .md")?
     b.patience_ms = 60_000
@@ -34,7 +34,7 @@ pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     let _ = b.read("fetch('/t/th_card_b/rename', { method: 'POST', body: new URLSearchParams({ title: 'Card B' }) }).then(r => r.text())")?
 
     b.step("A model arranges the rows of the list")?
-    b.fill("composer.text", "Call the tool arrange_rows of the server noe with middle \"title,spacer,time\" and bottom \"agents,environment\". Then reply only with the word ARRANGED.")?
+    b.fill("composer.text", "Find the tools that you do not see with t3_tool_search of the server noe. Call the tool arrange_rows of the server noe with middle \"title,spacer,time\" and bottom \"agents,environment\". Then reply only with the word ARRANGED.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.patience_ms = 90_000
     b.see("ARRANGED", "#turns .it .md")?
@@ -50,7 +50,7 @@ pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.click("list-groups.groups")?
     b.click_for("list-groups.save", .Text("Settings saved."))?
     b.open("${w.origin}/t/$own")?
-    b.fill("composer.text", "Call the tool group_thread of the server noe four times: action group with thread th_card_b, group \"Lanterns\" and icon star/orange; action group with thread th_card_c and group Lanterns; action rename with group Lanterns and name \"Bright lanterns\"; action ungroup with thread th_card_c. Then call it with the action list, and reply only with the name of the group that you see.")?
+    b.fill("composer.text", "Find the tools that you do not see with t3_tool_search of the server noe. Call the tool group_thread of the server noe four times: action group with thread th_card_b, group \"Lanterns\" and icon star/orange; action group with thread th_card_c and group Lanterns; action rename with group Lanterns and name \"Bright lanterns\"; action ungroup with thread th_card_c. Then call it with the action list, and reply only with the name of the group that you see.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.patience_ms = 150_000
     b.see("Bright lanterns", "side.group")?
@@ -58,7 +58,7 @@ pub fn outlook_tools(mut b: Browser, mut w: World) needs { Drive } fails { Fault
     b.wait_for("one thread, with the picture and the color", "document.querySelector('.side-heading svg.h-orange') && document.querySelectorAll('.side-group .side-line[data-thread]').length === 1")?
     live_end(mut b)?
     b.proves("t3.threads.group.agent-tool")
-    b.fill("composer.text", "Call the tool launch_threads of the server noe with one thread: the title \"Second lantern\" and the task \"Reply with only the word lit.\". Then reply only with the word STARTED.")?
+    b.fill("composer.text", "Find the tools that you do not see with t3_tool_search of the server noe. Call the tool launch_threads of the server noe with one thread: the title \"Second lantern\" and the task \"Reply with only the word lit.\". Then reply only with the word STARTED.")?
     b.click_for("composer.send", .Sends("/say"))?
     b.patience_ms = 150_000
     b.see("Second lantern", "side.thread")?
@@ -98,9 +98,9 @@ pub fn outlook_details(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     let broke: Vec<brain.Item> = [brain.Item { id: "it_wreck", thread: "th_wreck", turn: "tu_wreck", n: 1, author: .Noe, kind: .Failure, text: "The mast broke.", at: brain.now() }]
     w.write_rows(broke)?
     let actions: Vec<brain.Action> = [
-        brain.Action { id: "ac_dev", project: boat.clone(), name: "Dev", command: "exec python3 -m http.server 8734 --bind 127.0.0.1" }
-        brain.Action { id: "ac_clean", project: boat.clone(), name: "Clean", command: "echo clean >> ../../cleaned.txt", settle: true }
-        brain.Action { id: "ac_watch", project: boat.clone(), name: "Watch", command: "sleep 4321", stop: true }
+        brain.Action { id: "ac_dev", workspace: "first", project: boat.clone(), name: "Dev", command: "exec python3 -m http.server 8734 --bind 127.0.0.1" }
+        brain.Action { id: "ac_clean", workspace: "first", project: boat.clone(), name: "Clean", command: "echo clean >> ../../cleaned.txt", settle: true }
+        brain.Action { id: "ac_watch", workspace: "first", project: boat.clone(), name: "Watch", command: "sleep 4321", stop: true }
     ]
     w.write_rows(actions)?
     let routines: Vec<brain.Routine> = [brain.Routine { id: "ro_sail", name: "Look at the sail", instructions: "Write one line.", thread: "th_sail", same_thread: true, paused: true, created: brain.now() }]
@@ -234,7 +234,7 @@ pub fn outlook_family(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.step("The family of a thread, and the list of what its model wants to do")?
     living_begin(mut b, w)?
     let model = w.model(.Claude)?
-    let own = live_thread(mut b, w, "Call the tool delegate_task of the server noe once, with the title \"Pick a green\", the model claude/$model and the task \"Reply with only the word moss.\". Then reply only with the word PLANNED.")?
+    let own = live_thread(mut b, w, "Find the tools that you do not see with t3_tool_search of the server noe. Call the tool delegate_task of the server noe once, with the title \"Pick a green\", the model claude/$model and the task \"Reply with only the word moss.\". Then reply only with the word PLANNED.")?
     b.patience_ms = 150_000
     b.see("PLANNED", "#turns .it .md")?
     b.open("${w.origin}/t/$own?panel=details")?
@@ -313,7 +313,7 @@ pub fn outlook_rules(mut b: Browser, mut w: World) needs { Drive } fails { Fault
         b.choose("rule.action", "wake")?
         b.click_for("rule.save", .Page("/settings/events"))?
     }
-    let asker = live_thread(mut b, w, "Call the tool ask_user of the server noe once, with the question `Which rope is loose?`. Then end your turn.")?
+    let asker = live_thread(mut b, w, "Find the tools that you do not see with t3_tool_search of the server noe. Call the tool ask_user of the server noe once, with the question `Which rope is loose?`. Then end your turn.")?
     b.patience_ms = 120_000
     b.see("Which rope is loose?", "#asks")?
     b.patience_ms = 15_000

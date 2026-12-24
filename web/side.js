@@ -143,8 +143,8 @@
   document.addEventListener('click', e => {
     const line = picked.size && e.target.closest?.('#context-menu [data-c]')
     if (line && line.getAttribute('aria-disabled') !== 'true' && /@post\(.\/threads\/(?!delete|custom|grouping|tags)/.test(line.getAttribute('data-on:click') ?? '')) setTimeout(() => select([]))
-  })
-  document.addEventListener('submit', e => { if (picked.size && e.target.closest?.('#ask-dialog')) setTimeout(() => select([])) })
+  }, true)
+  document.addEventListener('submit', e => { if (picked.size && e.target.closest?.('#ask-dialog')) setTimeout(() => select([])) }, true)
 
   // --- Buttons on a row, also over several rows ---
 
@@ -525,7 +525,12 @@
   }
 
   // A dialog of a menu opens with its `data-init`, and that runs again only when it is new on the element.
-  document.addEventListener('toggle', e => { if (e.target.id === 'ask-dialog' && e.newState === 'closed') e.target.removeAttribute('data-init') }, true)
+  document.addEventListener('toggle', e => {
+    if (e.target.id !== 'ask-dialog' || e.newState !== 'closed') return
+    e.target.removeAttribute('data-init')
+    // What somebody wrote stays in a field when the next dialog is drawn over it.
+    for (const form of $$('form', e.target)) form.reset()
+  }, true)
 
   // --- News of other threads ---
 
@@ -717,6 +722,14 @@
   // --- The items of a row, in Settings ---
 
   let token = null
+  // The item that the keys move. Its line is drawn again after each step, and then another button can be in its place.
+  let kept = null
+  addEventListener('focusin', e => { if (kept && !e.target.closest(`#${kept.box}`)) kept = null })
+  addEventListener('pointerdown', () => { kept = null }, true)
+  new MutationObserver(() => {
+    if (!kept || document.activeElement?.dataset?.item === kept.item) return
+    $(`#${kept.box} .row-token[data-item="${kept.item}"]`)?.focus()
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-item'] })
   // The lines from top to bottom, the hidden ones last.
   const savePlan = from => {
     const box = from.closest('[data-save]')
@@ -757,10 +770,9 @@
     else if (e.key === 'Delete' || e.key === 'Backspace') $('.row-tokens', shelves.at(-1)).append(t)
     else return
     e.preventDefault()
-    // Moving it took the focus away, and the next key can come before the answer.
+    kept = { box: t.closest('[data-save]').id, item }
     t.focus()
     savePlan(t)
-    setTimeout(() => $(`.row-token[data-item="${item}"]`)?.focus(), 200)
   })
 
   // --- Touch swipe actions on a thread row (2 configurable actions per side) ---

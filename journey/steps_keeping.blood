@@ -150,6 +150,7 @@ pub fn keeping_delete(mut b: Browser, mut w: World) needs { Drive } fails { Faul
         w.write_threads([t])?
     }
     w.start_brain()?
+    keeping_server(mut b, w)?
     for i in 1..=2 {
         b.open("${w.origin}/t/th_boat_$i?panel=files")?
         // Looking at its files makes the worktree.
@@ -202,6 +203,15 @@ pub fn keeping_tree(w: World, thread: str) -> str needs { Drive } fails { Fault 
         if std.sys.Fs.exists(path) ?? false { return path }
     }
     fail Fault.Wrong("There is no worktree of $thread")
+}
+
+/// The agent finds the brain again a moment after its start.
+priv fn keeping_server(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.open("${w.origin}/fleet")?
+    let was = b.patience_ms
+    b.patience_ms = 60_000
+    b.wait_for("the work server is connected", "[...document.querySelectorAll('#fleet .card')].some(e => e.innerText.includes('Work server') && e.querySelector('[title=Connected]'))")?
+    b.patience_ms = was
 }
 
 priv fn keeping_gone(mut b: Browser, path: str) needs { Drive } fails { Fault } {

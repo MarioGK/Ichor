@@ -143,6 +143,7 @@ pub fn World.take_step(mut w: World, id: str, step: Step) -> str needs { Change 
         for child in w.side_chats_of(id) { let _ = w.take_step(child, .Archive) }
     }
     if step is .Unarchive { for child in w.side_chats_of(id) { let _ = w.take_step(child, .Unarchive) } }
+    if step is .Archive || step is .Unarchive { w.touch("archive:${workspace_key(t.workspace)}") }
     if step is .Archive { w.unwatch_all(id) }
     if step is .Settle { w.after_settling(id) }
     w.touch("head:$id")
@@ -216,6 +217,10 @@ pub fn World.tick_snoozed(mut w: World) needs { Change } {
     let up: Vec<str> = []
     w.threads.rows.for_each({ id, t => if t.stand.asleep > 0 && t.stand.until > 0 && t.stand.until <= at { up.push(id.clone()) } })
     for id in up { w.wake_thread(id, true) }
+    // Work moves to its own section only after it lasts, and nothing else draws the list then.
+    let lasts = false
+    w.threads.rows.for_each({ _, t => if !t.turn.is_empty() { if w.turns.find(t.turn) is .Some(x) { if x.queued + SIDE_GRACE_MS <= at && at < x.queued + SIDE_GRACE_MS + 2_500 { lasts = true } } } })
+    if lasts { w.touch("side") }
 }
 
 /// Whether a quiet thread may settle by itself, whatever its age is.

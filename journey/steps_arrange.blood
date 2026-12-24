@@ -267,7 +267,6 @@ pub fn arrange_groups(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     b.click_for("group.save", .Gone("Name of a new group"))?
     group_is(mut b, "Spring launch", ["Orchard work 1", "Harbor work 7", "Loose talk 1"])?
     b.click_with("Control", "side.thread", "Orchard work 2", .Any)?
-    b.click_with("Control", "side.thread", "Loose talk 2", .Any)?
     b.right_click("side.thread", "Orchard work 2")?
     b.see("Add to group (2)", "#context-menu")?
     b.click_for("thread.group", .Text("New group…"))?

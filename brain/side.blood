@@ -10,7 +10,7 @@ priv const SIDE_MORE: u64 = 50
 priv const SIDE_SETTLED: u64 = 10
 priv const SIDE_OLDER: u64 = 25
 /// Work counts as "Working" after this time, so that a short answer does not make rows jump.
-priv const SIDE_GRACE_MS: u64 = 2000
+pub const SIDE_GRACE_MS: u64 = 2000
 
 // --- Who sees what ---
 
