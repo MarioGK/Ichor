@@ -105,12 +105,22 @@ priv fn World.draw_hooks(w: World, workspace: str) -> http.SafeHtml needs { std.
         kit.badge(mut h, .Idle, kind_word(k.kind))
         if k.paused { kit.badge(mut h, .Wait, "Paused") }
         kit.end(mut h)
-        kit.elem(mut h, "code", [("class", "wraps address")], "/hook/${k.id}")
+        kit.elem(mut h, "code", [("class", "wraps address")], "/hook/${k.endpoint()}")
+        kit.button(mut h, "events.address", "Copy address", "", .Ghost, .Here("navigator.clipboard.writeText(location.origin + '/hook/${k.endpoint()}')"))
+        if k.kind != .GitHub {
+            kit.button(mut h, "events.rotate", "Change address", "", .Ghost, .Sure { url: "/settings/events/hook/${k.id}/rotate", question: "Stop accepting requests at this address and make a new one?" })
+        }
         let said = if k.last == 0 { "Nothing has arrived yet" } else { "Last event ${ago(k.last, at)}" }
         if !k.repos.is_empty() { said.push(" · ${short(std.text.join(k.repos, ", "), 200)}") }
         kit.say(mut h, "muted small", said)
         let load = w.hook_loads.get_cloned(k.id) ?? HookLoad {}
         if load.refused > 0 { kit.say(mut h, "wrong", "Refused ${load.refused} since the last start, the last one ${ago(load.refused_at, at)}. ${load.why}") }
+        if !load.recent.is_empty() {
+            kit.open(mut h, "details", [("id", "refused-${k.id}"), ("data-preserve-attr", "open")])
+            kit.elem(mut h, "summary", [("data-c", "events.refused")], "Recent refusals")
+            for row in load.recent { kit.say(mut h, "small wraps", "${w.stamp(w.own_zone(workspace), row.0)} · ${row.1}") }
+            kit.close(mut h, "details")
+        }
         if !w.values.contains(k.id) { kit.say(mut h, "wrong", "The secret cannot be read with the current key. Make a new one.") }
         kit.div(mut h, "line")
         kit.button(mut h, "events.pause-hook", if k.paused { "Resume" } else { "Pause" }, "", .Plain, .Post("/settings/events/hook/${k.id}/pause"))
@@ -200,7 +210,7 @@ priv fn World.draw_events(w: World, workspace: str) -> http.SafeHtml needs { std
         if d.outcomes.is_empty() { kit.say(mut h, "muted small", "No rule takes it.") }
         for o in d.outcomes {
             kit.div(mut h, "line small")
-            let rule = match w.rules.find(o.rule) { .Some(r) => r.name.clone(), .None => "A deleted rule" }
+            let rule = match w.rules.find(o.rule) { .Some(r) => r.name.clone(), .None => match w.flows.find(o.rule) { .Some(f) => f.name.clone(), .None => "A deleted rule" } }
             kit.elem(mut h, "span", [("class", "muted")], "$rule: ${o.text}")
             if !o.link.is_empty() { kit.elem(mut h, "a", [("class", "link"), ("href", o.link.clone()), ("data-c", "events.started")], "Open") }
             kit.end(mut h)
@@ -394,6 +404,11 @@ priv fn World.hook_act(mut w: World, q: Req) -> Reply needs { Change } {
     if k.workspace != q.workspace { return .Missing }
     w.touch("events-hooks:${k.workspace}")
     match q.at(4) {
+        "rotate" if k.kind != .GitHub => {
+            let address = "hk_${random_hex(16)}"
+            let _ = w.hooks.edit(id, { mut x => x.address = address.clone() })
+            .Say("Address changed. Copy it to your sender.")
+        }
         "pause" => {
             let _ = w.hooks.edit(id, { mut x => x.paused = !x.paused })
             .Done
@@ -403,7 +418,7 @@ priv fn World.hook_act(mut w: World, q: Req) -> Reply needs { Change } {
             if !problem.is_empty() { return .Say(problem) }
             let _ = w.hooks.edit(id, { mut x => x.sealed = q.field("sealed") })
             w.hold(id, "WEBHOOK_SECRET", q.field("value"))
-            hook_answer(id, k.kind, q.field("value"), "hook-secret")
+            hook_answer(k.endpoint(), k.kind, q.field("value"), "hook-secret")
         }
         "delete" => {
             let gone: Vec<str> = []

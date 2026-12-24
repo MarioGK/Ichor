@@ -186,7 +186,10 @@ pub fn World.fire_rules(mut w: World) needs { Change } {
         let bunch = x.1.clone()
         bunch.deliveries = ids.clone()
         let done = w.fire_rule(r, bunch)
-        for d in ids { w.rule_said(d, r.id, done.text, done.link, done.good) }
+        for d in ids {
+            let text = if ids.len() > 1 { "${done.text} · Joined ${ids.len()} deliveries" } else { done.text.clone() }
+            w.rule_said(d, r.id, text, done.link, done.good)
+        }
     }
 }
 

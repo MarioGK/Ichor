@@ -12,8 +12,6 @@ priv const GH_HOOK_BYTES: u64 = 26_214_400
 priv const HOOK_RATE: u64 = 300
 /// Deliveries that are kept for each webhook.
 priv const HOOK_LOG: u64 = 200
-/// Without an id from the sender, the same body within this time is the same delivery.
-priv const HOOK_SAME_MS: u64 = 600_000
 
 /// How a sender proves who it is.
 @derive(Copy, std.Json, std.Eq, std.Show)
@@ -24,6 +22,7 @@ pub enum HookKind { GitHub, Signed, Token }
 @store.Doc(name: "hooks")
 pub struct Hook {
     pub id: str,
+    pub address: str = "",
     pub workspace: str = "",
     pub name: str = "",
     pub kind: HookKind = HookKind.GitHub,
@@ -94,14 +93,22 @@ pub struct Delivery {
 
 /// What one address has got in this minute, and what was refused. Only in memory: a stranger must not be able to fill
 /// the database.
-pub struct HookLoad { pub minute: u64 = 0, pub count: u64 = 0, pub refused: u64 = 0, pub refused_at: u64 = 0, pub why: str = "" }
+pub struct HookLoad { pub minute: u64 = 0, pub count: u64 = 0, pub refused: u64 = 0, pub refused_at: u64 = 0, pub why: str = "", pub recent: Vec<(u64, str)> = [] }
+
+pub fn Hook.endpoint(k: Hook) -> str { if k.address.is_empty() { k.id.clone() } else { k.address.clone() } }
+
+priv fn World.hook_at(w: World, address: str) -> Option<Hook> {
+    if address.is_empty() { return .None }
+    for k in w.hooks.rows.values() { if k.endpoint() == address { return .Some(k.clone()) } }
+    .None
+}
 
 // --- At the door ---
 
 /// Looks at a request before its body is read. Returns the status and the reason to refuse it with.
 pub fn World.hook_door(mut w: World, path: str, req: http.Request) -> Option<(u16, str)> needs { std.sys.Clock } {
-    let id = path[6..path.len()].clone()
-    let .Some(k) = w.hooks.rows.get_cloned(id) else { return .Some((404, "There is no webhook at this address.")) }
+    let .Some(k) = w.hook_at(path[6..path.len()].clone()) else { return .Some((404, "There is no webhook at this address.")) }
+    let id = k.id.clone()
     let minute = now() / 60_000
     let load = w.hook_loads.get_cloned(id) ?? HookLoad {}
     if load.minute != minute {
@@ -109,7 +116,7 @@ pub fn World.hook_door(mut w: World, path: str, req: http.Request) -> Option<(u1
         load.count = 0
     }
     load.count += 1
-    let over = load.count > HOOK_RATE
+    let over = load.count > (if k.kind == .GitHub { HOOK_RATE } else { 60 })
     w.hook_loads.insert(id.clone(), load)
     if over { return .Some(w.hook_refused(k, 429, "Too many requests in one minute.")) }
     if k.paused { return .Some(w.hook_refused(k, 403, "This webhook is paused.")) }
@@ -140,18 +147,20 @@ priv fn World.hook_refused(mut w: World, k: Hook, status: u16, why: str) -> (u16
     load.refused += 1
     load.refused_at = now()
     load.why = why.clone()
+    if load.recent.len() >= 20 { let _ = try load.recent.remove(0) }
+    load.recent.push((load.refused_at, "$status · $why"))
     w.hook_loads.insert(k.id.clone(), load)
     w.touch("events-hooks:${k.workspace}")
     (status, why.clone())
 }
 
 /// Answers a request to `/hook/<id>`. The door has let it in, so the body has a sensible size.
-pub fn hook_call(world: std.sync.Shared<std.sync.Mutex<World>>, id: str, req: http.Request) -> http.Response needs { Change } {
+pub fn hook_call(world: std.sync.Shared<std.sync.Mutex<World>>, address: str, req: http.Request) -> http.Response needs { Change } {
     let hook: Option<Hook> = .None
     let secret = ""
     world.with_mutex { mut w =>
-        hook = w.hooks.rows.get_cloned(id)
-        secret = w.values.get_cloned(id) ?? ""
+        hook = w.hook_at(address)
+        if hook is .Some(k) { secret = w.values.get_cloned(k.id) ?? "" }
     }
     let .Some(k) = hook else { return http.Response.status(404) }
     if secret.is_empty() || k.paused { return http.Response.status(403) }
@@ -189,7 +198,7 @@ pub fn hook_call(world: std.sync.Shared<std.sync.Mutex<World>>, id: str, req: ht
     }
     let fresh = false
     world.with_mutex { mut w =>
-        let current = match w.hooks.find(id) { .Some(x) => !x.paused && x.sealed == k.sealed, .None => false }
+        let current = match w.hooks.find(k.id) { .Some(x) => !x.paused && x.sealed == k.sealed && x.endpoint() == address, .None => false }
         if !current { refuse = "The webhook changed."; status = 403 }
         if refuse.is_empty() { fresh = w.take_event(k, short(key, 200), digest, event) } else { let _ = w.hook_refused(k, status, refuse) }
     }
@@ -455,7 +464,7 @@ pub fn World.take_event(mut w: World, k: Hook, key: str, digest: str, e: HookEve
     w.deliveries.rows.for_each({ id, d =>
         if d.hook == k.id {
             old.push((d.at, id.clone()))
-            let again = if k.kind == .GitHub { d.at + 2_592_000_000 > at && ((!key.is_empty() && d.key == key) || d.digest == digest) } else { (!key.is_empty() && d.key == key) || (d.digest == digest && key.is_empty() && d.at + HOOK_SAME_MS > at) }
+            let again = if k.kind == .GitHub { d.at + 2_592_000_000 > at && ((!key.is_empty() && d.key == key) || d.digest == digest) } else { !key.is_empty() && d.key == key && d.at + 604_800_000 > at }
             if again { same = id.clone() }
         }
     })
@@ -478,7 +487,11 @@ pub fn World.take_event(mut w: World, k: Hook, key: str, digest: str, e: HookEve
     // The start of a check only matters to those who wait for its end.
     if e.name.ends_with(".started") { return true }
     old.sort_by({ a, b => a.0.cmp(b.0) })
-    if old.len() >= HOOK_LOG { for i in 0..old.len() + 1 - HOOK_LOG { w.deliveries.drop(old[i].1) } }
+    if old.len() >= HOOK_LOG {
+        let pending: Set<str> = Set.new()
+        w.rules.rows.for_each({ _, rule => for b in rule.bunches { for id in b.deliveries { pending.insert(id.clone()) } } })
+        for i in 0..old.len() + 1 - HOOK_LOG { if !pending.contains(old[i].1) { w.deliveries.drop(old[i].1) } }
+    }
     let d = Delivery { id: delivery, hook: k.id.clone(), key: key.clone(), digest: digest.clone(), event: e.clone(), at }
     w.deliveries.put(d.clone())
     w.apply_rules(k, d)
