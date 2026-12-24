@@ -1,9 +1,9 @@
-/// OpenCode in threads that ask or plan. `opencode run` refuses every request for a permission by itself, so here the agent
-/// talks to the private server of the turn: it opens the conversation, listens to the events, sends the message, and hands
-/// requests and questions to the person. Threads with full permission still use `opencode run`.
+/// OpenCode in threads that plan. `opencode run` closes every question by itself, so here the agent talks to the private
+/// server of the turn: it opens the conversation, listens to the events, sends the message, and hands questions to the
+/// person. All other threads use `opencode run`.
 namespace agent
 
-fn open_is_direct(t: wire.Turn) -> bool { t.plan || t.mode != .Full }
+fn open_is_direct(t: wire.Turn) -> bool { t.plan }
 
 fn open_model(t: wire.Turn) -> str {
     let at = t.model.find("/") ?? 0
@@ -23,7 +23,7 @@ fn Live.open_direct_begin(mut l: Live, job: Job) -> bool needs { Report, std.sys
         let body = "{\"agent\":\"$way\"${if model == "" { "" } else { ",\"model\":$model" }}}"
         id = word(std.json.Value.parse(l.open_api(job, ["POST", "/api/session", "--data", body])) ?? .Null, "data.id")
     } else if id != "" {
-        // The mode and the model can be others than in the last turn.
+        // The agent and the model can be others than in the last turn.
         let _ = l.open_api(job, ["POST", "/api/session/$id/agent", "--data", "{\"agent\":\"$way\"}"])
         if model != "" { let _ = l.open_api(job, ["POST", "/api/session/$id/model", "--data", "{\"model\":$model}"]) }
     }
@@ -63,10 +63,6 @@ fn Live.open_direct_event(mut l: Live, job: Job, v: std.json.Value) needs { Repo
     }
     if ty == "form.created" {
         l.open_form(job, field(d, "form"))
-        return
-    }
-    if ty == "permission.replied" {
-        l.withdraw(word(d, "requestID"))
         return
     }
     if word(d, "sessionID") != l.end.session { return }
@@ -111,33 +107,11 @@ fn Live.open_direct_event(mut l: Live, job: Job, v: std.json.Value) needs { Repo
     }
 }
 
-fn Live.open_permission(mut l: Live, job: Job, d: std.json.Value) needs { Report, std.sys.Process, std.sys.Fs } {
+/// Nobody is asked for permission. The settings of the server can still want it for something.
+fn Live.open_permission(l: Live, job: Job, d: std.json.Value) needs { std.sys.Process, std.sys.Fs } {
     let action = word(d, "action")
-    let resources = field(d, "resources")
-    let list: Vec<str> = []
-    for i in 0..resources.len() { list.push(rendered(resources.at(i) ?? .Null)) }
-    let all = std.text.join(list, "\n")
-    let request = wire.Request { id: word(d, "id"), kind: .Tool, detail: "$action\n$all", reason: word(d, "message"), rule: "tool:$action" }
-    if word(d, "sessionID") != l.end.session { request.by = "A helper" }
-    match action {
-        "shell" | "bash" => {
-            let command = word(d, "metadata.command")
-            request.kind = .Command
-            request.detail = if command == "" { all } else { command }
-            request.rule = wire.command_rule(request.detail)
-        }
-        "edit" | "write" => {
-            request.kind = .Edit
-            request.detail = "$all\n\n${word(d, "metadata.diff")}".trim().clone()
-            request.rule = "edit"
-        }
-        "read" | "external_directory" => {
-            request.kind = .Read
-            request.detail = all
-        }
-        _ => (),
-    }
-    l.ask(job, request, d)
+    let yes = !job.turn.plan || (action != "edit" && action != "write")
+    let _ = l.open_api(job, ["POST", "/api/session/${word(d, "sessionID")}/permission/${word(d, "id")}/reply", "--data", if yes { "{\"decision\":\"once\"}" } else { "{\"decision\":\"reject\",\"message\":${quoted(ONLY_PLANS)}}" }])
 }
 
 fn Live.open_form(mut l: Live, job: Job, form: std.json.Value) needs { Report, std.sys.Process, std.sys.Fs } {
@@ -160,16 +134,11 @@ fn Live.open_form(mut l: Live, job: Job, form: std.json.Value) needs { Report, s
             own: options.is_empty() || (field(f, "custom").as_bool() ?? false), options, many: ty == "multiselect",
         })
     }
-    l.ask(job, request, form)
+    l.ask(request, form)
 }
 
 fn Live.open_answer(l: Live, job: Job, a: Asked, reply: wire.Reply) needs { std.sys.Process, std.sys.Fs } {
     let session = word(a.native, "sessionID")
-    if a.request.kind != .Question {
-        let words = if reply.yes || reply.cancel { "" } else { ",\"message\":${quoted(declined(reply))}" }
-        let _ = l.open_api(job, ["POST", "/api/session/$session/permission/${a.request.id}/reply", "--data", "{\"decision\":\"${if reply.yes { "once" } else { "reject" }}\"$words}"])
-        return
-    }
     let base = "/api/session/$session/form/${a.request.id}"
     if !reply.yes {
         let _ = l.open_api(job, ["DELETE", base])

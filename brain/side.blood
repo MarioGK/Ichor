@@ -138,8 +138,7 @@ pub fn World.status_of(w: World, t: Thread) -> Status needs { std.sys.Clock } {
     match t.state {
         .Asking => {
             let secret = w.open_asks(t.id).any({ a => !a.secret.is_empty() })
-            let approval = w.asks_here(t.id).any({ a => match a.request { .Some(r) => r.kind != .Question, .None => false } })
-            return Status { tone: .Ask, word: if approval { "Needs approval" } else if secret { "Needs a key" } else { "Needs you" }, since }
+            return Status { tone: .Ask, word: if secret { "Needs a key" } else { "Needs you" }, since }
         }
         .Failed => {
             // Once somebody has seen it, it is only a word.

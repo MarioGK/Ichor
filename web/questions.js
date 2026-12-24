@@ -1,4 +1,4 @@
-// Permission in the composer, and questions of a running turn. The brain draws all questions of a request at once. Here
+// Questions of a running turn, and plans. The brain draws all questions of a request at once. Here
 // they come one after the other, and what is chosen or written stays until it is sent.
 (() => {
   const forms = () => [...document.querySelectorAll('form.questions')]
@@ -55,30 +55,12 @@
     }
   })
 
-  // What the provider of the chosen model makes of each mode. One that it lacks becomes asking first.
-  function modes(form) {
-    const menu = form?.querySelector('[name=mode]')
-    if (!menu) return
-    // Bots always have full permission, so there is nothing to choose for them.
-    menu.closest('.mode-choice').hidden = !!form.elements.bot?.value
-    if (form.elements.bot?.value) { menu.setCustomValidity(''); return }
-    const provider = form.elements.model?.value.split('/')[0].split('@')[0] || menu.dataset.defaultProvider
-    const known = menu.dataset.modes.split(' ').find(e => e.startsWith(provider + ':'))?.split(':')[1].split(',')
-    for (const option of menu.options) {
-      const real = !known || known.includes(option.value) ? option.value : known.includes('ask') ? 'ask' : ''
-      option.disabled = real !== option.value || option.hasAttribute('data-limited')
-      const name = option.dataset.name
-      const other = real && real !== option.value ? [...menu.options].find(e => e.value === real).dataset.name : ''
-      option.textContent = !real ? `${name} (not possible here)` : other ? `${name} (here: ${other})` : name
-    }
-    // Disabled choices are omitted from form submissions. Never let that silently raise permission.
-    if (menu.selectedOptions[0]?.disabled) {
-      const ask = [...menu.options].find(o => o.value === 'ask' && !o.disabled)
-      if (ask) menu.value = ask.value
-    }
-    menu.setCustomValidity(menu.selectedOptions[0]?.disabled ? 'Choose a permission supported by this provider.' : '')
+  // Bots work by themselves, so a new thread with one has no plan first.
+  function plans(form) {
+    const plan = form?.querySelector('.plan-choice')
+    if (plan) plan.hidden = !!form.elements.bot?.value
   }
-  document.addEventListener('change', e => { if (e.target.form?.id === 'composer') modes(e.target.form) })
+  document.addEventListener('change', e => { if (e.target.form?.id === 'composer') plans(e.target.form) })
 
   // Files of an answer go to the server at once, each question with its own.
   const MOST = 100
@@ -145,7 +127,7 @@
   }
   const watch = new MutationObserver(ready)
   function begin(root, later) {
-    modes(root.querySelector('#composer'))
+    plans(root.querySelector('#composer'))
     ready()
     watch.observe(root, { childList: true, subtree: true })
     later?.push(() => watch.disconnect())

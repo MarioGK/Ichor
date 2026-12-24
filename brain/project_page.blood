@@ -137,7 +137,7 @@ priv fn World.project_cards(w: World, mut h: http.HtmlBuf, p: Project) needs { s
         kit.close(mut h, "dl")
         w.file_scripts(mut h, p, file)
     }
-    w.layout_card(mut h, p, false)
+    w.layout_card(mut h, p)
     kit.elem(mut h, "a", [("class", "small muted"), ("href", "/web/project-file.json"), ("target", "_blank"), ("rel", "noopener"), ("data-c", "file.schema")], "What the file can have, as a JSON schema")
     kit.end(mut h)
 }
@@ -187,7 +187,6 @@ pub fn World.project_more(mut w: World, q: Req) -> Option<Reply> needs { Change 
         "facts" => { w.renew_facts(p, false); .Done }
         "grouping" => { w.ops_group_choice(own, q); w.touch("side"); .Go(to) }
         "icon" => w.icon_act(q, p)
-        "layout" => w.layout_act(q, p)
         "publishing" => w.publishing_act(p, q)
         "attach" | "detach" => w.collection_act(p, q)
         "publish" => w.publish_act(q, p)
@@ -314,7 +313,7 @@ pub fn World.move_project_folder(mut w: World, p: Project, b: wire.Browsed) -> s
             w.set_pref(.Thread(thread.clone()), "suite.folder", p.folder)
         }
     }
-    for key in ["layout.create", "layout.remove", "publish.remote", "publish.${p.host}", "repositories"] { w.set_pref(.Project(id.clone()), key, "") }
+    for key in ["publish.remote", "publish.${p.host}", "repositories"] { w.set_pref(.Project(id.clone()), key, "") }
     let more = p.more.filter { path => path != b.path && !path.starts_with("${b.path}/") }
     let _ = w.projects.edit(id, { mut x => { x.folder = b.path.clone(); x.url = b.remote.clone(); x.base = if b.repo { b.branch.clone() } else { "" }; x.more = more.clone() } })
     let _ = w.project_facts.edit(id, { mut x => { x.facts = wire.ProjectFacts {}; x.error = ""; x.at = 0 } })

@@ -1,5 +1,5 @@
-/// More groups of the part `permission`: files in answers, a second person, rules under full permission, and routines
-/// that only plan.
+/// More groups of the part `permission`: files in answers, a second person, what waits for a person, and routines that only
+/// plan.
 namespace journey
 
 priv const RUTH: str = "ruth@example.com"
@@ -48,7 +48,7 @@ pub fn permission_answers(mut b: Browser, w: World) needs { Drive } fails { Faul
     let spare = "${w.folder}/spare-note.txt"
     std.sys.write_text(leaf, "The oldest tree is a walnut.\n") catch { e => fail Fault.Wrong("cannot write the note: $e") }
     std.sys.write_text(spare, "Nobody needs this.\n") catch { e => fail Fault.Wrong("cannot write the note: $e") }
-    begin(mut b, w, "full", "Call AskUserQuestion exactly once with one question: header Tree, question Which tree?, options Oak and Elm. Give each option a description, and a preview with this Markdown for Oak: **wide crown** and for Elm: **tall crown**. I may answer with an attached file. Then read that file with the Read tool, and reply only with the kind of tree that the file names.")?
+    begin(mut b, w, "Call AskUserQuestion exactly once with one question: header Tree, question Which tree?, options Oak and Elm. Give each option a description, and a preview with this Markdown for Oak: **wide crown** and for Elm: **tall crown**. I may answer with an attached file. Then read that file with the Read tool, and reply only with the kind of tree that the file names.")?
     b.fill("composer.text", "a draft for later")?
     asked_long(mut b, "the question with previews", "[...document.querySelectorAll('.choice-preview strong')].map(e => e.innerText).join() === 'wide crown,tall crown'")?
     b.proves("t3.question.preview")
@@ -75,35 +75,25 @@ pub fn permission_answers(mut b: Browser, w: World) needs { Drive } fails { Faul
     b.proves("t3.question.history")
 }
 
-pub fn permission_rules_apply(mut b: Browser, w: World) needs { Drive } fails { Fault } {
-    b.step("Full permission still asks when a rule of Claude Code wants it, and says so")?
-    let approvals = watch_outside(w, "thread.needs_input")?
+pub fn permission_waits(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("What waits is counted at its project, and can be answered in the list")?
+    let news = watch_outside(w, "thread.needs_input")?
     let model = "claude/${w.model(.Claude)?}"
     let project = permission_project(mut b, w, "Hedge")?
-    let folder = "${w.folder}/repo-Hedge"
-    make_folder("$folder/.claude")?
-    std.sys.write_text("$folder/.claude/settings.json", "{\"permissions\":{\"ask\":[\"Bash(mkdir:*)\"]}}\n") catch { e => fail Fault.Wrong("cannot write the rule: $e") }
-    modelx_git(w, folder, ["add", ".claude/settings.json"])?
-    modelx_git(w, folder, ["commit", "-qm", "Ask before folders"])?
-    begin_in(mut b, project, model, "Use the Bash tool to run exactly this command: mkdir hedge_folder\nAfter it ran, reply only with the word finished.")?
-    asked_long(mut b, "the request and its reason", "document.querySelector('#asks')?.innerText.includes('because a rule in the settings of Claude Code on this server wants it')")?
+    begin_in(mut b, project, model, "Call AskUserQuestion exactly once with one question: header Height, question Which height?, options Low and High. Then reply only with the chosen option.")?
+    asked_long(mut b, "the question", "document.querySelector('form.questions')")?
     let thread_id = b.read("location.pathname.split('/')[2]")?
-    outside_change(w, approvals, "thread.needs_input", thread_id, "kind", "approval")?
-    b.click_for("approval.allow", .Sends("/allow"))?
-    asked_long(mut b, "the model is done", model_says("/finished/i"))?
-    outside_change(w, approvals, "thread.input_resolved", thread_id, "resolution", "resolved")?
-    b.proves("t3.permissions.full-access-override")
-
-    b.step("What waits is counted at its project, and has its kind and place in the list")?
-    begin_in(mut b, project, model, "Use the Bash tool to run exactly this command: mkdir other_hedge\nAfter it ran, reply only with the word finished.")?
-    asked_long(mut b, "the request", "document.querySelector('#asks .ask-detail')")?
+    outside_change(w, news, "thread.needs_input", thread_id, "kind", "user_input")?
     b.wait_for("the numbers in the menu", "(e => e?.querySelector('.badge.ask')?.innerText === '1')([...document.querySelectorAll('.side-folder')].find(e => e.innerText.includes('Hedge')))")?
     b.see("Questions 1", "side.asks")?
     b.proves("old.decisions.count")
     b.click_for("side.asks", .Page("/asks"))?
-    b.wait_for("kind, urgency, project and answers", "(t => ['Permission', 'A model waits', 'Hedge', 'Approve', 'Decline'].every(x => t.includes(x)))(document.querySelector('#asklist section').innerText)")?
-    b.look("permission-in-the-list")?
-    b.click_for("approval.allow", .Text("Nothing needs you"))?
+    b.wait_for("kind, urgency, project and answers", "(t => ['Question', 'A model waits', 'Hedge', 'Low', 'High'].every(x => t.includes(x)))(document.querySelector('#asklist section').innerText)")?
+    b.look("question-in-the-list")?
+    b.pick("question.pick", "High", .Text("Nothing needs you"))?
+    outside_change(w, news, "thread.input_resolved", thread_id, "resolution", "resolved")?
+    b.open("${w.origin}/t/$thread_id")?
+    asked_long(mut b, "the model has the answer", model_says("/high/i"))?
     b.proves("old.decisions.inbox")
 }
 
@@ -129,7 +119,6 @@ pub fn permission_steps_list(mut b: Browser, w: World) needs { Drive } fails { F
     let model = "antigravity/${w.model(.Antigravity)?}"
     b.open("${w.origin}/?model=$model")?
     if b.value("composer.model")? != model { b.choose("composer.model", model)? }
-    if b.value("composer.mode")? != "full" { b.choose("composer.mode", "full")? }
     b.fill("composer.text", "First write exactly these three steps with your tool update_steps, with the first one in progress: Create plum.txt, Create pear.txt, Create fig.txt. Then do them one after the other with the text hi in each file, and call update_steps after each file. Then say done.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     asked_long(mut b, "how many are done, and the current one", "/^0\\/3\\s+Create plum.txt/.test(document.querySelector('.steps-list summary')?.innerText.trim() ?? '')")?

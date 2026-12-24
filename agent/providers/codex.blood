@@ -35,7 +35,7 @@ fn Live.codex_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys.
 /// Starts the conversation, goes on with it, or forks another one.
 fn Live.codex_open(mut l: Live, job: Job) {
     let t = job.turn
-    let args = "{${codex_sandbox(t)},\"cwd\":${quoted(job.folder)}"
+    let args = "{\"approvalPolicy\":\"never\",\"sandbox\":\"danger-full-access\",\"cwd\":${quoted(job.folder)}"
     if t.system != "" { args.push(",\"developerInstructions\":${quoted(t.system)}") }
     if t.model != "" { args.push(",\"model\":${quoted(t.model)}") }
     if !job.models.is_empty() || !t.launch.endpoint.is_empty() { args.push(",\"modelProvider\":\"noe\"") }

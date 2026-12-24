@@ -26,7 +26,7 @@ pub fn World.worktree_tool(mut w: World, by: Caller, a: WorktreeTool) -> Result<
     let task = wire.AgentTask.Worktree { thread: t.id.clone() }
     if a.action == "handoff" {
         let .Some(turn) = w.turns.find(by.turn) else { return .Err("The turn ended.") }
-        if !w.turn_rights(turn, t).contains("git.write") || !(w.turn_mode(t, turn.host) is .Ok(.Full)) || w.plans(t) { return .Err("Handoff requires full permission and Git access.") }
+        if !w.turn_rights(turn, t).contains("git.write") || w.plans(t) { return .Err("Handoff requires Git access, and a conversation that does more than plan.") }
         if (t.folder.is_empty() && w.pref(of, "start.mode") != "local") || !t.parent.is_empty() || !t.bot.is_empty() { return .Err("Only a top-level thread sharing a project checkout can move to its own worktree.") }
         if !w.pref(of, "worktree.call").is_empty() || w.move_holds(t.id) || w.busy_children(t.id) > 0 { return .Err("Finish the current move or subagents first.") }
         if a.branch.trim().is_empty() || a.instructions.len() > 8000 { return .Err("Name a new branch and give up to 8000 bytes of instructions.") }

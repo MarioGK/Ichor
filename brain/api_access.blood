@@ -44,7 +44,7 @@ pub struct ApiListWaiting {}
 @kit.Args(tool: "answer_waiting", about: "Approves or declines a program that shows this code.")
 pub struct ApiAnswerWaiting {
     @kit.Args(about: "The code that the program shows", required: true) pub code: str = "",
-    @kit.Args(about: "What it may do. Without it `person`, everything that you may.", choices: "read|supervised|edits|auto|full|person") pub level: str = "person",
+    @kit.Args(about: "What it may do. Without it `person`, everything that you may.", choices: "read|supervised|full|person") pub level: str = "person",
     @kit.Args(about: "True to decline it") pub decline: bool = false,
 }
 
@@ -162,7 +162,7 @@ priv fn World.api_list_waiting(w: World) -> Told needs { std.sys.Clock } {
 priv fn World.api_answer_waiting(mut w: World, q: Req, args: str) -> Result<Told, str> needs { Change } {
     let a = read_args<ApiAnswerWaiting>(args)?
     // An app must not make another one that may do more than itself.
-    if w.app_ceiling(q.session) != .Full { return .Err("This app may not approve programs.") }
+    if !w.app_is_full(q.session) { return .Err("This app may not approve programs.") }
     let id = w.ask_with_word(a.code)
     if id.is_empty() { return .Err("No program waits with the code ${short(a.code, 20)}.") }
     if a.decline {

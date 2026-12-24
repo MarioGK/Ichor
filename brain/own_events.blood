@@ -25,7 +25,7 @@ priv fn World.emit_event(mut w: World, q: Req, args: str) -> Result<Told, str> n
     let suffix = if name.starts_with("custom.") { name[7..name.len()].clone() } else { "" }
     if !wire.is_plain_name(suffix.replace(".", "-"), 60) { return .Err("An own event is called custom. and a word of small letters, digits and lines, for example custom.release.") }
     if a.text.len() > 100_000 { return .Err("The text is longer than 100 kB.") }
-    if w.app_ceiling(q.session) != .Full { return .Err("Only an app with full access can send events.") }
+    if !w.app_is_full(q.session) { return .Err("Only an app with full access can send events.") }
     let id = own_hook_id(q.workspace)
     // It has no secret, and paused means that its address takes nothing.
     if !w.hooks.has(id) { w.hooks.put(Hook { id: id.clone(), workspace: q.workspace.clone(), name: "Own events", kind: .Token, paused: true, created: now() }) }

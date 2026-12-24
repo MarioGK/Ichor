@@ -199,7 +199,7 @@ priv fn World.message_thread(mut w: World, by: Caller, a: MessageThread) -> Resu
         x.hush = .No
     })
     // A plan that waited begins with the words of the bot.
-    if t.turn.is_empty() { w.set_mode(t.id, "", "") }
+    if t.turn.is_empty() { w.let_plan(t.id, false) }
     w.say(t.id, .Bot, by.thread.bot, a.text.trim(), [])
     w.mark_way(t.id, "thread:${by.thread.id}")
     if t.turn.is_empty() { return .Ok("The thread continues with your message. Its answer arrives here as a message.") }

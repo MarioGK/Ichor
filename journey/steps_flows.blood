@@ -671,7 +671,6 @@ priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault 
         b.click("routines.paused")?
     }
     if b.value("routines.model")? != model { b.choose("routines.model",model)? }
-    b.choose("routines.mode", "ask")?
     b.click("routines.plan")?
     b.click("routines.paused")?
     b.fill("routines.base","harbor")?
@@ -679,12 +678,10 @@ priv fn schedule_project(mut b: Browser,w: World) needs { Drive } fails { Fault 
     let routine = b.where()?
     b.see("Moorings", "#routine")?
     b.click_for("routines.edit", .Page("/edit"))?
-    has_value(mut b,"routines.mode","ask")?
     has_value(mut b,"routines.base","harbor")?
     has_value(mut b,"routines.model",model)?
     b.wait_for("plan mode and paused are kept", "['plan','paused'].every(n=>document.querySelector('#form-routines').elements[n].checked)")?
     b.click("routines.plan")?
-    b.choose("routines.mode", "full")?
     b.choose("routines.checkout", "project")?
     b.click_for("routines.save", .Text("A project checkout already has a base."))?
     b.fill("routines.base", "")?

@@ -29,7 +29,7 @@
 
   // --- The title of the window ---
 
-  const WORDS = { working: 'Working', approval: 'Needs approval', input: 'Needs your input' }
+  const WORDS = { working: 'Working', input: 'Needs your input' }
   const state = () => document.getElementById('thread-state')?.dataset
   function title() {
     const s = state()
@@ -83,7 +83,7 @@
       const was = last
       last = s.state
       if (s.state === 'working' && !was) say('Working')
-      else if (s.state === 'approval' || s.state === 'input') say(WORDS[s.state])
+      else if (s.state === 'input') say(WORDS[s.state])
       else if (!s.state) { step = ''; say('Done') }
     }
     if (now.announce) {

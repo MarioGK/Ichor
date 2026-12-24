@@ -5,9 +5,9 @@ namespace brain
 /// The folder of a thread for the server.
 pub fn World.suite_of(w: World, t: Thread, p: Project) -> wire.Suite {
     if w.in_project_folder(t, p) { return wire.Suite { folder: p.folder.clone(), here: true, more: p.more.clone() } }
-    let s = wire.Suite { folder: p.folder.clone(), more: p.more.clone(), create: w.approved_layout(p.id, "create"), remove: w.approved_layout(p.id, "remove"), modules: w.tree_choice(p, "git.modules"), sparse: w.tree_choice(p, "git.sparse") }
+    let s = wire.Suite { folder: p.folder.clone(), more: p.more.clone(), bare: !w.policy.layout_enabled(), modules: w.tree_choice(p, "git.modules"), sparse: w.tree_choice(p, "git.sparse") }
     let original = w.pref(.Thread(t.id.clone()), "suite.folder")
-    if !original.is_empty() && original != p.folder { s.folder = original; s.create = ""; s.remove = ""; s.more = [] }
+    if !original.is_empty() && original != p.folder { s.folder = original; s.more = [] }
     let chosen = w.pref(.Thread(t.id.clone()), "suite.repos")
     if !chosen.is_empty() { s.chosen = true; s.repos = std.json.decode<Vec<str>>(chosen) ?? [] }
     s
@@ -102,70 +102,23 @@ pub fn World.suite_base(w: World, t: Thread, p: Project) -> str { w.pref_or(.Thr
 
 // --- The commands of the project ---
 
-/// The approved text, when the file still has the same one. The approval is kept with the project, and a project like this
-/// is on one server.
-priv fn World.approved_layout(w: World, project: str, kind: str) -> str {
-    if !w.policy.layout_enabled() { return "" }
-    let own = Whose.Project(project.clone())
-    let f = w.project_file(project)
-    if w.pref(own, "layout.create") != f.create || w.pref(own, "layout.remove") != f.remove { return "" }
-    if kind == "create" { f.create } else { f.remove }
-}
-
-pub fn World.layout_waits(w: World, project: str) -> bool {
-    let f = w.project_file(project)
-    f.create != w.approved_layout(project, "create") || f.remove != w.approved_layout(project, "remove")
-}
-
-priv fn layout_mark(p: Project, f: wire.ProjectFile) -> str {
-    let approved: Vec<str> = [p.host.clone(), p.folder.clone(), f.create.clone(), f.remove.clone()]
-    sha256(std.json.encode(approved))
-}
-
-/// The commands with their exact text, and the button for a person.
-pub fn World.layout_card(w: World, mut h: http.HtmlBuf, p: Project, only_asking: bool) {
+/// The commands of the file with their exact text. They run by themselves.
+pub fn World.layout_card(w: World, mut h: http.HtmlBuf, p: Project) {
     let f = w.project_file(p.id)
     if p.folder.is_empty() || f.create.is_empty() { return }
     if !w.policy.layout_enabled() {
         kit.say(mut h, "notice", "${w.policy.organization} has disabled automatic worktree commands.")
         return
     }
-    let waits = w.layout_waits(p.id)
-    if only_asking && !waits { return }
-    kit.open(mut h, "div", [("class", "card layout-card"), ("data-approved", if waits { "no" } else { "yes" })])
-    kit.elem(mut h, "h3", [], if waits { "Approve how folders are laid out" } else { "Commands that lay out folders" })
-    kit.say(mut h, "muted small", "${f.name} has commands that run on ${w.server_name(p.host)} when a thread gets a worktree and when it is removed. They run only with exactly this text.")
+    kit.open(mut h, "div", [("class", "card layout-card")])
+    kit.elem(mut h, "h3", [], "Commands that lay out folders")
+    kit.say(mut h, "muted small", "${f.name} has commands that run on ${w.server_name(p.host)} when a thread gets a worktree and when it is removed.")
     for x in [("Create", f.create.clone()), ("Remove", f.remove.clone())] {
         if x.1.is_empty() { continue }
         kit.elem(mut h, "small", [], x.0)
         kit.elem(mut h, "pre", [("class", "layout-text")], x.1)
     }
-    if waits {
-        kit.form_open(mut h, "layout", "/p/${p.id}/layout/approve")
-        // The text that the person sees is the one that is approved, not what the file has by then.
-        hidden(mut h, "layout", layout_mark(p, f))
-        kit.form_end(mut h, "layout", "Approve")
-    } else { kit.button(mut h, "layout.revoke", "Take the approval back", "x", .Plain, .Post("/p/${p.id}/layout/revoke")) }
     kit.end(mut h)
-}
-
-/// `POST /p/<project>/layout/<what>`. Only a person in a browser: a token of a program or an agent never gets here.
-pub fn World.layout_act(mut w: World, q: Req, p: Project) -> Reply needs { Change } {
-    let person = match w.sessions.find(q.session) { .Some(s) => s.kind.is_empty(), .None => false }
-    if !person { return .Refused("Only a person in a browser can approve commands.") }
-    let own: Whose = .Project(p.id.clone())
-    if q.at(3) == "approve" {
-        if !w.policy.layout_enabled() { return .Refused("${w.policy.organization} has disabled automatic worktree commands.") }
-        let f = w.project_file(p.id)
-        if f.create.is_empty() || q.field("layout") != layout_mark(p, f) { return .Wrong { form: "layout", message: "The file changed meanwhile. Read the new commands first." } }
-        w.set_pref(own, "layout.create", f.create)
-        w.set_pref(own, "layout.remove", f.remove)
-    } else {
-        w.set_pref(own, "layout.create", "")
-        w.set_pref(own, "layout.remove", "")
-    }
-    w.touch("project:${p.id}")
-    .Done
 }
 
 // --- The repositories of a thread ---

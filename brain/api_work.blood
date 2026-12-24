@@ -196,7 +196,7 @@ priv fn World.api_run_routine(mut w: World, q: Req, args: str) -> Result<Told, s
     let .Some(r) = w.api_routine(q, a.routine.trim()) else { return .Err("There is no routine ${a.routine}.") }
     let why = w.retired(r)
     if !why.is_empty() { return .Err(why) }
-    if w.app_ceiling(q.session) != .Full { return .Err("Only an app with full access can run routines.") }
+    if !w.app_is_full(q.session) { return .Err("Only an app with full access can run routines.") }
     let thread = w.start_routine(r.id, "hand", "")
     .Ok(Told { text: if thread.is_empty() { "The routine first makes its check." } else { "It runs in the thread $thread." }, data: "{\"routine\":${std.json.encode(r.id)},\"thread\":${std.json.encode(thread)}}" })
 }

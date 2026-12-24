@@ -68,7 +68,7 @@ priv fn World.zone_or_default(w: World, zone: str, workspace: str) -> str {
 
 pub fn World.create_routine(mut w: World, by: Caller, a: CreateRoutine) -> Result<str, str> needs { Change } {
     let zone = w.zone_or_default(a.zone, by.thread.workspace)
-    if !a.check.is_empty() && (w.mode_of(by.thread) != .Full || w.plans(by.thread)) { return .Err("Only a thread with full permission can schedule commands.") }
+    if !a.check.is_empty() && w.plans(by.thread) { return .Err("A conversation that only plans cannot schedule commands.") }
     let schedule = a.schedule.trim()
     let next = match w.check_routine(Wanted { name: a.name.clone(), instructions: a.instructions.clone(), schedule: schedule.clone(), zone: zone.clone(), check: a.check.clone() }) {
         .Ok(n) => n, .Err(e) => return .Err(e)
@@ -80,7 +80,7 @@ pub fn World.create_routine(mut w: World, by: Caller, a: CreateRoutine) -> Resul
         project: by.thread.project.clone(), instructions: a.instructions.trim(), schedule: schedule.clone(), zone: zone.clone(),
         same_thread: a.same_conversation, thread: if a.same_conversation { by.thread.id.clone() } else { "" },
         model: if a.model.trim().is_empty() && by.thread.bot.is_empty() { model_key(by.thread.provider, by.thread.model) } else { a.model.trim() }, next, created: now(),
-        options: ScheduleOptions { owner: by.thread.id.clone(), mode: mode_key(w.mode_of(by.thread)) }, plan: w.plans(by.thread),
+        options: ScheduleOptions { owner: by.thread.id.clone() }, plan: w.plans(by.thread),
         check: a.check.trim(), quiet: a.quiet, result: result_place(by, a.result),
     })
     w.touch_routine(id)
@@ -90,8 +90,8 @@ pub fn World.create_routine(mut w: World, by: Caller, a: CreateRoutine) -> Resul
 
 pub fn World.change_routine(mut w: World, by: Caller, a: ChangeRoutine) -> Result<str, str> needs { Change } {
     let .Some(r) = w.routines.rows.get_cloned(a.id) else { return .Err("There is no routine ${a.id}. Use list_routines.") }
-    if !w.owns_schedule(by, r) { return .Err("That routine belongs to somebody else or has wider permission.") }
-    if !a.check.is_empty() && (w.mode_of(by.thread) != .Full || w.plans(by.thread)) { return .Err("Only a thread with full permission can schedule commands.") }
+    if !w.owns_schedule(by, r) { return .Err("That routine belongs to somebody else, or this conversation only plans.") }
+    if !a.check.is_empty() && w.plans(by.thread) { return .Err("A conversation that only plans cannot schedule commands.") }
     if !a.name.trim().is_empty() { r.name = short(a.name.trim(), 80) }
     if !a.instructions.trim().is_empty() { r.instructions = a.instructions.trim() }
     r.schedule = condition(r.schedule, a.schedule)
@@ -134,7 +134,7 @@ pub fn World.list_routines(mut w: World, by: Caller, a: ListRoutines) -> Result<
 
 pub fn World.delete_routine(mut w: World, by: Caller, a: DeleteRoutine) -> Result<str, str> needs { Change } {
     let .Some(r) = w.routines.rows.get_cloned(a.id) else { return .Err("There is no routine ${a.id}. Use list_routines.") }
-    if !w.owns_schedule(by, r) { return .Err("That routine belongs to somebody else or has wider permission.") }
+    if !w.owns_schedule(by, r) { return .Err("That routine belongs to somebody else, or this conversation only plans.") }
     w.routines.drop(a.id)
     w.note_bot(r.bot)
     w.touch_routine(a.id)
@@ -147,10 +147,9 @@ pub fn World.owns_schedule(w: World, by: Caller, r: Routine) -> bool {
     let t = by.thread.clone()
     if r.workspace != t.workspace || r.bot != t.bot { return false }
     if !t.bot.is_empty() { return t.agent.is_empty() || r.agent == t.agent }
-    if w.mode_of(t) != .Full || w.plans(t) {
-        if !r.check.is_empty() || !r.result.is_empty() || (w.plans(t) && !r.plan) { return false }
-        if (mode_of_key(r.options.mode) ?? w.first_mode(r.workspace, r.project)).rank() > w.mode_of(t).rank() { return false }
-        if w.threads.find(r.thread) is .Some(target) { if w.wider_than(t, target).is_some() { return false } }
+    if w.plans(t) {
+        if !r.check.is_empty() || !r.result.is_empty() || !r.plan { return false }
+        if w.threads.find(r.thread) is .Some(target) { if w.works_beyond(t, target).is_some() { return false } }
     }
     r.project == t.project && (!t.project.is_empty() || r.options.owner == t.id || r.thread == t.id)
 }
@@ -302,7 +301,6 @@ priv fn World.run_routine(mut w: World, id: str, why: str, told: str) -> str nee
             n.model = m.1.clone()
         }
         n.effort = r.options.effort.clone()
-        n.mode = r.options.mode.clone()
         match w.schedule_thread(n, r.options.checkout, r.options.base) {
             .Ok(made) => made.clone()
             .Err(problem) => {

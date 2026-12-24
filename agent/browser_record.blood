@@ -68,7 +68,7 @@ pub fn BrowserState.discard_recording(mut s: BrowserState, thread: str) {
 
 pub fn browser_record(crew: Crew, seat: BrowserSeat, a: BrowserRecord) -> BrowserSaid needs { std.sys.Clock, std.sys.Fs } fails { Refused } {
     let b: view Browsers = crew.browsers
-    if !seat.local_documents { fail Refused { text: "Recording needs full permission and file access." } }
+    if !seat.local_documents { fail Refused { text: "Recording needs file access, and a conversation that does more than plan." } }
     if a.action == "stop" { return save_recording(crew, seat)? }
     if a.action != "start" { fail Refused { text: "Choose start or stop." } }
     let f = b.front(seat.thread)?

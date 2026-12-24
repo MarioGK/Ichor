@@ -124,14 +124,10 @@ pub struct Turn {
     pub skills: Vec<SkillRef> = [],
     /// Facts from the brain for a thread that looks into a problem of Noe. Empty for every other one. See `triage.blood`.
     pub triage: str = "",
-    /// What it may do without asking, whether it only plans, and what a person allowed for good. See `requests.blood`.
-    pub mode: Mode = Mode.Full,
+    /// It only plans and changes no files.
     pub plan: bool = false,
     /// It gets the tools of the browser.
     pub browses: bool = true,
-    /// Patterns of paths that it may not change.
-    pub protected: Vec<str> = [],
-    pub allowed: Vec<str> = [],
     pub hidden_skills: Vec<str> = [],
     pub hidden_servers: Vec<str> = [],
     pub own_servers: bool = false,
@@ -171,7 +167,7 @@ pub enum AgentTask {
     /// Whether this Noe answers at an address: `who` is what it says at `/_noe/who`.
     TryRoute { url: str, who: str },
     AppRequest { call: LocalCall },
-    ModelFile { name: str, args: str, protected: Vec<str> },
+    ModelFile { name: str, args: str },
     DiscoverMcp,
     /// Inspect just the agent's own process tree, without opening a workspace.
     Diagnostics { pid: u64 = 0, started: u64 = 0, signal: str = "" },
@@ -426,8 +422,6 @@ pub struct Offer {
     pub by_key: bool = false,
     /// The agent knows `Turn.fork`, `Question.Copy` and `Question.Think`. Older agents do not.
     pub forks: bool = false,
-    /// The modes that it can run in. Empty is an agent from before them, which only knows full permission.
-    pub modes: Vec<Mode> = [],
     /// What the program says about its models. Agents from before this field send only `models`.
     pub details: Vec<Model> = [],
     /// The name for people, when the program says one.

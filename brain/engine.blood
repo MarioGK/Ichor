@@ -21,8 +21,7 @@ pub struct NewThread {
     pub profile: str = "",
     pub model: str = "",
     pub effort: str = "",
-    /// Only for a thread of a person: its permission, and `on` when it begins with a plan. See `permission.blood`.
-    pub mode: str = "",
+    /// `on` when it begins with a plan. See `turn_asks.blood`.
     pub plan: str = "",
 }
 
@@ -71,7 +70,7 @@ pub fn World.create_thread(mut w: World, n: NewThread) -> str needs { Change } {
         bot: n.bot.clone(), agent: n.agent.clone(), project: n.project.clone(), parent: n.parent.clone(),
         task: n.task.clone(), checks: n.checks, folder: n.folder.clone(), provider: provider.clone(), model, effort, host, created: at, updated: at,
     })
-    w.set_mode(id, n.mode, n.plan)
+    w.let_plan(id, n.plan == "on")
     if !profile.is_empty() { w.set_pref(.Thread(id.clone()), "account.profile", profile) }
     w.start_in_project(id)
     w.touch("side")
@@ -237,7 +236,6 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
     let gate = w.profile_gate(t, host)
     let google = if gate && t.provider == .Antigravity { w.google_for(w.profile_pool(t)) } else { Option<PoolAccount>.None }
     let (account, sign_in): (str, str) = match google { .Some(a) => (a.name.clone(), a.sign_in.clone()), .None => ("", "") }
-    let mode = match w.turn_mode(t, host) { .Ok(m) => m, .Err(why) => { w.end_turn(turn.id, wire.End { result: .Failed, error: why }); return } }
     let options = w.thread_options(t)
     let speed = wire.option_of(options, wire.SPEED)
     let rights = w.turn_rights(turn, t)
@@ -255,8 +253,8 @@ priv fn World.send_turn(mut w: World, turn: Turn, t: Thread, host: str) needs { 
         endpoints: w.endpoints_for(t.workspace, t.provider, t.model),
         session: recall.session.clone(), fork: recall.fork.clone(), mark: recall.mark.clone(), token: token.clone(),
         secrets: if board { [] } else { w.secrets_for(t) }, images, files, commit, hide, site: w.origin.clone(), skills: if board { [] } else { w.skills_for(t) }, triage: w.triage_facts(t),
-        mode, plan: w.plans(t), browses: browser_allowed && w.agents_browse(t, host), protected: w.protected_paths(t.project), allowed: w.allowed_for(t),
-        local_documents: !board && rights.contains("files.read") && mode == .Full && !w.plans(t),
+        plan: w.plans(t), browses: browser_allowed && w.agents_browse(t, host),
+        local_documents: !board && rights.contains("files.read") && !w.plans(t),
         hidden_servers: w.mcp_disabled(t, "server", host), hidden_skills: w.mcp_disabled(t, "skill", host),
         own_servers: !board && w.may_use_servers(t.workspace) && !gate && !is_tidy(t),
         compact_after: w.compact_limit(t.workspace), compact_ahead: true,

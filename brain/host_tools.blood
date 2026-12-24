@@ -7,7 +7,7 @@ namespace brain
 priv struct FleetStatus {}
 
 @derive(std.Json, kit.Args)
-@kit.Args(tool: "set_server", about: "Changes how Noe uses a server. Leave out what should stay. Only for conversations with full permission.")
+@kit.Args(tool: "set_server", about: "Changes how Noe uses a server. Leave out what should stay.")
 priv struct SetServer {
     @kit.Args(about: "Its id or name, from fleet_status", required: true) pub server: str = "",
     @kit.Args(about: "A new name, up to 64 characters") pub name: str = "",
@@ -91,7 +91,6 @@ pub fn World.server_text(w: World, x: Host) -> str needs { std.sys.Clock } {
 }
 
 priv fn World.set_server(mut w: World, by: Caller, a: SetServer) -> Result<str, str> needs { Change } {
-    if w.mode_of(by.thread) != .Full { return .Err("Only a conversation with full permission may change servers.") }
     let .Some(x) = w.fleet_named(a.server) else { return .Err(NO_SERVER) }
     let name = short(one_line(a.name.trim()), 64)
     let of = Whose.Host(x.id.clone())

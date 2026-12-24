@@ -131,7 +131,7 @@ priv fn acts_choices(mut b: Browser, w: World, project: str) needs { Drive } fai
         b.press("Escape")?
         b.wait_for("and Escape closes it", "!document.querySelector('#${go.1}:popover-open')")?
     }
-    for go in [("Control+Shift+a", "composer.mode"), ("Control+Shift+x", "composer.workspace-mode"), ("Control+Shift+g", "composer.base-branch")] {
+    for go in [("Control+Shift+x", "composer.workspace-mode"), ("Control+Shift+g", "composer.base-branch")] {
         b.press(go.0)?
         b.wait_for("${go.0} goes to ${go.1}", "$focus === '${go.1}'")?
         // Its list is open. Escape closes it and leaves the choice.

@@ -242,8 +242,8 @@ pub fn World.link_place(w: World, link: str, thread: str, session: str, version:
     if !w.policy.links_enabled() { return .Err("${w.policy.organization} has disabled links to other Noes.") }
     let .Some(l) = w.links.find(link) else { return .Err("This link is gone.") }
     let .Some(word) = w.linking.words.get_cloned(link) else { return .Err("The token of this link cannot be read. Link it again.") }
-    // A thread cannot do over there what it may not do here.
-    let mode = match w.threads.rows.get_cloned(thread) { .Some(t) => if w.plans(t) { "plan" } else { mode_key(w.mode_of(t)) }, .None => "full" }
+    // A thread that only plans here only reads there.
+    let mode = match w.threads.rows.get_cloned(thread) { .Some(t) => if w.plans(t) { "plan" } else { "full" }, .None => "full" }
     .Ok(McpPlace { url: "${l.url}/link/mcp", headers: [("Authorization", "Bearer $word"), ("Noe-Mode", mode)], session: session.clone(), version: version.clone() })
 }
 

@@ -16,7 +16,7 @@ Made by Mario on 2026-12-23.
 | Old data | Start empty. Keep a backup of the old database |
 | Servers | Brain and bots on beta, in separate containers (first planned on alpha). Worker threads on delta and gamma |
 | Structure | A bot owns worker agents. A worker agent owns threads. The bot itself also runs in threads |
-| Permission | Bots always have full permission. A thread of a person can ask first, and full permission is the usual choice |
+| Permission | Everything always runs with full permission: threads, bots, subagents, workflows and routines. Nothing waits for an approval |
 | Bot files | One Git repository per bot, on beta. A mirror is not built yet |
 | Memory changes | Reviewed and approved inside Noe, not on GitHub |
 | Missions | The bot plans and starts at once. A task is done when it has evidence and a second agent agrees |

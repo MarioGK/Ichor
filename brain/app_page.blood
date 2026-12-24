@@ -65,7 +65,7 @@ priv fn World.connect_page(w: World, config: Config, a: AppAsk, session: str) ->
         kit.elem(mut h, "p", [], "Signed in as ${match w.users.find(user) { .Some(u) => if u.name.is_empty() { u.email.clone() } else { "${u.name}, ${u.email}" }, .None => "" }}")
         let list = app_levels()
         if !a.device.is_empty() { list.push(cli_level()) }
-        level_choice(mut h, "connect", list, if a.device.is_empty() { "auto" } else { "person" })
+        level_choice(mut h, "connect", list, if a.device.is_empty() { "supervised" } else { "person" })
         let q = Req { user, session: session.clone(), path: [], query: [], sent: [] }
         w.within_choice(mut h, "connect", q)
     }
@@ -213,7 +213,7 @@ pub fn World.apps_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     for a in known_apps(url) { names.push((a.id.clone(), a.name.clone())) }
     select(mut h, "apps.app", "app", "App", names, "claude-code")
     kit.close(mut h, "label")
-    level_choice(mut h, "apps", app_levels(), "auto")
+    level_choice(mut h, "apps", app_levels(), "supervised")
     w.within_choice(mut h, "apps", q)
     kit.form_end(mut h, "apps", "Show the steps")
     kit.end(mut h)

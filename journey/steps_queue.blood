@@ -688,7 +688,7 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     queue_tool(mut b, "task status", "The number is 7")?
     b.proves("t3.threads.delegate.questions")
 
-    b.step("A subagent works beside its thread in the panel, and says that it needs an approval")?
+    b.step("A subagent works beside its thread in the panel, and says that it needs somebody")?
     b.pick("team.open", "Chooser", .Page("agent=th_"))?
     b.see("The number is 7", "#beside .it .md")?
     b.look("queue-beside")?
@@ -699,16 +699,15 @@ priv fn queue_tools(mut b: Browser, w: World, model: str) needs { Drive } fails 
     b.see("ASKING", "#turns .it .md")?
     b.click_for("beside.back", .Gone("All subagents"))?
     queue_quiet(mut b)?
-    queue_send(mut b, "Call the tool delegate_task once, with the title \"Asker\", the model $model, the mode ask and this task: \"Run the shell command: touch asked.txt. Then reply only with the word TOUCHED.\" Then reply only with the word SENT and end your turn. When the result arrives, reply only with the word FINAL.")?
-    queue_later(mut b, "Needs approval", "#team")?
-    b.see("touch asked.txt", "#asks")?
+    queue_send(mut b, "Call the tool delegate_task once, with the title \"Asker\", the model $model and this task: \"Ask the person one question with your own tool for questions, AskUserQuestion or ask_question: Which basket 47? with the options Round and Square. Then reply only with the word TOUCHED.\" Then reply only with the word SENT and end your turn. When the result arrives, reply only with the word FINAL.")?
+    queue_later(mut b, "Needs input", "#team")?
+    b.see("Which basket 47?", "#asks")?
     b.see(chosen, "#team")?
-    queue_send(mut b, "Call task_status with the id of Asker. Leave the approval to me. Reply only APPROVAL47. When Asker finishes, reply only FINAL.")?
-    queue_later(mut b, "APPROVAL47", "#turns .it .md")?
-    queue_tool(mut b, "task status", "Only a person can answer this request:")?
-    b.see("touch asked.txt", "#asks")?
+    queue_send(mut b, "Call task_status with the id of Asker. Leave the question to me. Reply only QUESTION47. When Asker finishes, reply only FINAL.")?
+    queue_later(mut b, "QUESTION47", "#turns .it .md")?
+    queue_tool(mut b, "task status", "Which basket 47?")?
     b.proves("t3.tools.task-status")
-    b.click_for("approval.allow", .Sends("/allow"))?
+    b.pick("question.pick", "Round", .Sends("/answers"))?
     queue_says(mut b, "FINAL")?
     b.proves("t3.threads.delegate.panel")
     close_panel(mut b)?
@@ -914,7 +913,6 @@ pub fn far_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     queue_tool(mut b, "list models", model)?
     if provider == "Claude" { queue_tool(mut b, "list models", "effort: ")? }
     queue_tool(mut b, "list models", "$provider on Spare server")?
-    queue_tool(mut b, "list models", "Permission of what you start: ask (Ask first), edits (Accept edits), auto (Automatic), full (Full permission)")?
     b.proves("t3.threads.delegate.capabilities")
     tools_follow(mut b, "Far away")?
     queue_later(mut b, "sleep 10", "item.command")?

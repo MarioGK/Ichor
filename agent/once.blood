@@ -13,8 +13,7 @@ pub fn offer_once(given: Vec<wire.Pair>) -> wire.Called needs { std.sys.Process,
     let program = std.sys.Process.self_path() catch { _ => return wire.Called { text: "The server could not offer the values.", failed: true } }
     let text = "The person gave you what you asked for. Each path can be read once, inside of the command that needs it. Never print a value.\n"
     for p in given {
-        let name = p.name.clone()
-        let .Some(path) = make_pipe() else { return wire.Called { text: "The server could not make a place for $name.", failed: true } }
+        let .Some(path) = make_pipe() else { return wire.Called { text: "The server could not make a place for ${p.name}.", failed: true } }
         let c = std.sys.command("sh")
         c.args = ["-c", BESIDE, "sh", program.clone(), path.clone()]
         c.timeout_ns = 10_000_000_000
@@ -24,8 +23,8 @@ pub fn offer_once(given: Vec<wire.Pair>) -> wire.Called needs { std.sys.Process,
             let end = child.close()?
             wrote.is_ok() && end.status is .Code { code: 0 }
         } catch { std.sys.IoError { .. } => false }
-        if !ok { return wire.Called { text: "The server could not offer the value of $name.", failed: true } }
-        text.push("- $name: $path\n")
+        if !ok { return wire.Called { text: "The server could not offer the value of ${p.name}.", failed: true } }
+        text.push("- ${p.name}: $path\n")
     }
     wire.Called { text }
 }

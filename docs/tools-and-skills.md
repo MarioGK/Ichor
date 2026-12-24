@@ -96,7 +96,7 @@ with a link to look at it first. Until they agree it does nothing. A bot has at 
 
 ## Worker tools
 
-`run_command` runs Bash on a worker for a full-permission message from an owner. Its default wait is two minutes.
+`run_command` runs Bash on a worker for a message from an owner. Its default wait is two minutes.
 The command can keep running after that. `command_status` and `command_stop` use its id in the same thread. Noe
 keeps the output for three days after exit. Each call checks the person's current access.
 

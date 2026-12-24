@@ -369,11 +369,6 @@ pub fn World.thread_settings(w: World, q: Req) -> Page {
     kit.elem(mut h, "small", [], "Ctrl and Enter does the other one.")
     kit.close(mut h, "label")
     kit.input(mut h, "thread-settings", kit.field(s.quiet_days, "days", "Settle quiet threads after days", "0 leaves them open. An answer that you have not read keeps its thread open.", "number", "", true))
-    w.mode_field(mut h, "thread-settings.mode", .Workspace(q.workspace.clone()), "Full permission, the usual")
-    menu_field(mut h, "Risky tasks of missions")
-    select(mut h, "thread-settings.gate", "gate", "Risky tasks of missions", [("", "Begin by themselves"), ("on", "Wait for a yes")], w.pref(.Workspace(q.workspace.clone()), GATE_PREF))
-    kit.elem(mut h, "small", [], "Tasks with words such as merge, push, deploy, delete, secret or production.")
-    kit.close(mut h, "label")
     kit.open(mut h, "label", [("class", "field")])
     kit.elem(mut h, "span", [("class", "label")], "Open subagents and side chats in")
     select(mut h, "thread-settings.side-target", "side_target", "Open subagents and side chats in", [("panel", "Right panel"), ("main", "Main view")], w.side_open_target(q.user))
@@ -422,7 +417,5 @@ pub fn World.thread_settings_act(mut w: World, q: Req) -> Reply needs { Change }
     w.set_pref(.Workspace(q.workspace.clone()), "threads.workspace-mode", if q.field("workspace_mode") == "local" { "local" } else { "worktree" })
     w.set_pref(.Workspace(q.workspace.clone()), "threads.from-origin", if q.field("from_origin") == "off" { "off" } else { "on" })
     w.quiet_at = 0
-    w.keep_mode_field(.Workspace(q.workspace.clone()), q.field("mode"))
-    w.set_pref(.Workspace(q.workspace.clone()), GATE_PREF, if q.field("gate") == "on" { "on" } else { "" })
     .Say("Settings saved.")
 }

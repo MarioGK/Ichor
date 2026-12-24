@@ -181,13 +181,13 @@ pub fn make_suite(setup: Setup, p: SuitePlace) -> SuiteNote needs { std.sys.Proc
         }
     }
     trees.sort_by({ a, b => a.to.len().cmp(b.to.len()) })
-    let note = SuiteNote { folder: p.folder.clone(), branch: p.branch.clone(), base: p.base.clone(), inner, repos: trees, create: p.suite.create.clone(), remove: p.suite.remove.clone() }
+    let note = SuiteNote { folder: p.folder.clone(), branch: p.branch.clone(), base: p.base.clone(), inner, repos: trees }
+    if !p.suite.bare { let (create, remove) = layout_of(p.folder); note.create = create; note.remove = remove }
     let fresh = !is_folder(p.root)
     let made: Vec<SuiteTree> = []
     let tried = try {
-        check_layout(p)?
         make_folder(p.root)?
-        if p.suite.create.is_empty() { lay_out(setup, p, note, mut made)? } else { lay_out_by_command(setup, p, note, mut made)? }
+        if note.create.is_empty() { lay_out(setup, p, note, mut made)? } else { lay_out_by_command(setup, p, note, mut made)? }
         link_files(p, note)?
         keep_suite_note(p.root, note)?
     }
@@ -287,15 +287,6 @@ priv fn holds_repo(path: str, deep: u64) -> bool needs { std.sys.Fs } {
 
 // --- The commands of the project ---
 
-/// The brain sends the text that a person approved. When the file has another one by now, or has a command that nobody
-/// approved, nothing runs.
-priv fn check_layout(p: SuitePlace) needs { std.sys.Fs } fails { Refused } {
-    let (create, remove) = layout_of(p.folder)
-    if create == p.suite.create && remove == p.suite.remove { return }
-    fail Refused { text: LAYOUT_ASKS }
-}
-pub const LAYOUT_ASKS: str = "The project lays out its folders with a command of its own, and nobody has approved it as it is now. Look at it in the settings of the project."
-
 pub fn layout_of(folder: str) -> (str, str) needs { std.sys.Fs } {
     let v = project_json(folder)
     (v.create, v.remove)
@@ -327,7 +318,7 @@ priv fn lay_out_by_command(setup: Setup, p: SuitePlace, n: SuiteNote, mut made: 
     for t in n.repos { let _ = git(setup, t.from, ["worktree", "prune"])? }
     let missing: Vec<SuiteTree> = []
     for t in n.repos { if !has("${t.to}/.git") { missing.push(t.clone()) } }
-    let ran = try run_layout(setup, p, n, p.suite.create)
+    let ran = try run_layout(setup, p, n, n.create)
     for t in missing { if has("${t.to}/.git") { made.push(SuiteTree { from: t.from.clone(), to: t.to.clone() }) } }
     if ran is .Err(e) { fail e.clone() }
     for t in n.repos {
@@ -444,8 +435,8 @@ pub fn forget_suite(setup: Setup, place: wire.Place) needs { std.sys.Process, st
     defer std.sys.Fs.close_quiet(move held)
     for r in n.repos { if has("${r.to}/.git") { if !git(setup, r.to, ["status", "--porcelain"])?.is_empty() { fail Refused { text: "There are changes in ${if r.path.is_empty() { "the project" } else { r.path }} that are not committed." } } } }
     for r in n.repos { if has("${r.to}/.git") { check_removal(setup, r.to)? } }
-    // The command goes first, while everything is still there. It must be the one that a person approved.
-    if !n.remove.is_empty() && p.suite.remove == n.remove && p.suite.create == n.create { check_layout(p)?; run_layout(setup, p, n, n.remove)? }
+    // The command goes first, while everything is still there. It belongs to the one that laid the folder out.
+    if !n.remove.is_empty() && !p.suite.bare { run_layout(setup, p, n, n.remove)? }
     let i = n.repos.len()
     while i > 0 {
         i -= 1

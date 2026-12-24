@@ -28,7 +28,6 @@ pub struct PullMaking {
 }
 
 priv const MAKE_MS: u64 = 300_000
-priv const PERSON_MS: u64 = 3_600_000
 
 /// Begins. Returns why it cannot, or nothing.
 pub fn World.make_pull(mut w: World, move m: PullMaking) -> str needs { Change } {
@@ -42,7 +41,6 @@ pub fn World.make_pull(mut w: World, move m: PullMaking) -> str needs { Change }
     }
     if w.forging.making.get_view(t.id) is .Some(old) { if old.at + MAKE_MS > now() { return "A pull request of this thread is being opened already." } }
     m.at = now()
-    m.ask.protected = w.protected_paths(t.project)
     if m.private {
         if at.0 != "source.tanstack.com" { return "This forge does not support private pull requests. Nothing was pushed." }
         if !w.forge_want(ForgeJob { workspace: t.workspace.clone(), work: .Companion { host: at.0.clone(), repo: at.1.clone(), thread: t.id.clone() } }) { return "A private repository is being prepared already." }
@@ -91,23 +89,6 @@ priv fn World.making_over(mut w: World, thread: str, good: bool, text: str) need
     if m.call.is_empty() { w.prs_say(thread, good, text) } else { w.finish_pull_call(m.call, m.turn, good, text) }
 }
 
-/// The person decided about the hooks of a push, see `World.ask_about_hooks`.
-pub fn World.hooks_decided(mut w: World, thread: str, yes: bool, words: str) needs { Change } {
-    let .Some(m) = w.forging.making.get_cloned(thread) else { return }
-    let .Some(t) = w.threads.rows.get_cloned(thread) else { return }
-    if !yes {
-        w.making_over(thread, false, "The person did not allow the hooks of this repository to run, so nothing was pushed.${if words.is_empty() { "" } else { " They said: $words" }} Do not push in another way.")
-        return
-    }
-    m.ask.ask_hooks = false
-    m.at = now()
-    let ask = m.publish_question()
-    let place = match m.repo { .Some(r) => w.place_in(t, r.0), .None => w.place_of(t, t.branch) }
-    w.forging.making.insert(thread.clone(), move m)
-    w.making_step(thread, "Pushing the branch…")
-    w.look(t.host, place, ask, "pull-push:$thread")
-}
-
 /// The server or a model answered.
 pub fn World.pull_make_answer(mut w: World, part: str, answer: Answer) needs { Change } {
     let (kind, thread) = split_part(part)
@@ -123,15 +104,6 @@ pub fn World.pull_make_answer(mut w: World, part: str, answer: Answer) needs { C
             if made.wants_message {
                 w.making_step(thread, "Writing the message of the commit…")
                 w.ask_pull_text(t, .Commit, w.commit_prompt(t.workspace, t.project, made.changes, made.examples))
-                return
-            }
-            if !made.hooks.is_empty() {
-                // A person can take a while.
-                m.at = now() + PERSON_MS
-                let turn = m.turn.clone()
-                w.forging.making.insert(thread.clone(), move m)
-                w.making_step(thread, "Waiting for a permission…")
-                w.ask_about_hooks(thread, turn, made.branch, made.hooks)
                 return
             }
             m.made = made.clone()

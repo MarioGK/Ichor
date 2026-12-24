@@ -23,17 +23,15 @@ pub fn World.mcp_owner(w: World, by: Caller) -> Option<str> needs { std.sys.Cloc
     if turn.thread != by.thread.id || turn.tool_session.is_empty() || w.plans(by.thread) { return .None }
     let item = w.items.rows.get_cloned(turn.prompt)?
     if !w.personal_tool(turn, by.thread) || w.rank_in(item.from, by.thread.workspace) != .Some(Rank.Owner) { return .None }
-    let .Ok(mode) = w.turn_mode(by.thread, turn.host) else { return .None }
-    if mode != .Full || turn.plan { return .None }
+    if turn.plan { return .None }
     let rights = w.turn_rights(turn, by.thread)
     if !rights.contains("terminals.use") { return .None }
     .Some(item.from.clone())
 }
 
 pub fn World.mcp_command(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
-    let .Some(owner) = w.mcp_owner(by) else { return .Err("Only an owner's full-permission turn has command access.") }
+    let .Some(owner) = w.mcp_owner(by) else { return .Err("Only a turn that an owner began has command access, and none that plans.") }
     if name == "run_command" {
-        if !w.protected_paths(by.thread.project).is_empty() { return .Err("This project protects files. Use your provider's tools with its permission checks.") }
         let a = read_args<McpRun>(args)?
         if a.command.trim().is_empty() || a.command.len() > 32_000 || a.command.contains("\0") { return .Err("Give a command up to 32 kB.") }
         let target = by.thread.clone()

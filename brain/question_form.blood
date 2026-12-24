@@ -1,4 +1,4 @@
-/// Questions of a running turn: one or several, each with options, one or many choices, and own words. `web/permission.js`
+/// Questions of a running turn: one or several, each with options, one or many choices, and own words. `web/questions.js`
 /// shows them one after the other. Without it all of them are there at once.
 namespace brain
 

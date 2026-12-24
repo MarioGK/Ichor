@@ -10,11 +10,8 @@ struct Live {
     outgoing: std.bytes.Bytes = std.bytes.Bytes.new(),
     sent: u64 = 0,
     steers: Vec<Steered> = [],
-    /// Requests that wait for a person, and what they allowed since this turn began. See `requests.blood`.
+    /// Questions that wait for a person. See `requests.blood`.
     asked: Vec<Asked> = [],
-    allowed: Vec<str> = [],
-    /// Words that Antigravity only takes when its running prompt has ended.
-    later: Vec<str> = [],
     /// Helpers that the model started: what they are for, by their id, and the call that started them.
     helpers: Map<str, (str, str)> = Map.new(),
     /// When a turn that seems over ends, unless the model goes on with a message that it just got.

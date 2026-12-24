@@ -17,7 +17,7 @@ priv const APP_ASKS: u64 = 500
 priv const APP_RATE: u64 = 240
 pub const APP_BYTES: u64 = 16_384
 
-/// What a person can allow an app. The level is also the most that a thread which it starts may do by itself.
+/// What a person can allow an app. Models always have full permission, whoever starts their thread.
 pub struct AppLevel { pub id: str, pub name: str, pub about: str, pub rights: Vec<str> }
 
 pub fn app_levels() -> Vec<AppLevel> {
@@ -26,45 +26,46 @@ pub fn app_levels() -> Vec<AppLevel> {
     for r in ["files.write", "git.write", "settings.write", "browser.use"] { full.push(r.clone()) }
     [
         AppLevel { id: "read", name: "Read only", about: "Reads projects, threads and models. Cannot start, write or change anything.", rights: ["threads.read", "diagnostics.read"] }
-        AppLevel { id: "supervised", name: "Supervised", about: "Starts threads that ask before commands and changes of files.", rights: work.clone() }
-        AppLevel { id: "edits", name: "Auto-accept edits", about: "Threads change files by themselves and ask before anything else.", rights: work.clone() }
-        AppLevel { id: "auto", name: "Auto", about: "Threads decide by themselves and ask when something looks risky.", rights: work.clone() }
-        AppLevel { id: "full", name: "Full access", about: "Threads run commands and change files without asking. The app also manages projects, routines and missions.", rights: full }
+        AppLevel { id: "supervised", name: "Own threads", about: "Also starts threads and goes on with them. It cannot write to other threads.", rights: work }
+        AppLevel { id: "full", name: "Full access", about: "Also writes to every thread, talks to bots, and manages projects, routines and missions.", rights: full }
     ]
 }
 /// Only for the command line of the person, which stands for them.
 pub fn cli_level() -> AppLevel { AppLevel { id: "person", name: "Everything that I may do", about: "For your own computer. Secrets, servers and people too, as far as you may.", rights: usual_rights() } }
 
+/// Apps from before can have two more levels, which only said when a thread asks.
+priv fn level_now(id: str) -> str { if id == "edits" || id == "auto" { "supervised" } else { id.clone() } }
+
 pub fn app_level_named(id: str) -> Option<AppLevel> {
-    for l in app_levels() { if l.id == id { return .Some(l.clone()) } }
+    for l in app_levels() { if l.id == level_now(id) { return .Some(l.clone()) } }
     if id == "person" { .Some(cli_level()) } else { .None }
 }
 
 /// The level of a session. Empty for browsers and plain tokens.
 pub fn World.app_level(w: World, session: str) -> str { w.pref(.Device(session.clone()), "app.level") }
 
-/// The most that threads may do by themselves when this session starts them or writes to them. Only apps have a limit.
-pub fn World.app_ceiling(w: World, session: str) -> wire.Mode {
+/// Whether a session may do everything that its person may in the lists of tools. Only apps can have less.
+pub fn World.app_is_full(w: World, session: str) -> bool {
     match w.app_level(session) {
-        "full" | "person" => .Full
-        "edits" => .Edits
-        "auto" => .Auto
-        "" => match w.sessions.find(session) { .Some(s) => if s.kind == "agent" { .Ask } else { .Full }, .None => .Ask }
-        _ => .Ask
+        "full" | "person" => true
+        "" => match w.sessions.find(session) { .Some(s) => s.kind != "agent", .None => false }
+        _ => false
     }
 }
 
-/// Why an app may not work with this thread, or empty. Otherwise it could do more through a thread than it may itself.
+/// Why an app may not work with this thread, or empty. Below full access it only gets those that it started.
 pub fn World.app_stops_at(w: World, session: str, t: Thread) -> str {
-    let (most, its) = (w.app_ceiling(session), w.mode_of(t))
-    if its.rank() <= most.rank() { "" } else { "This thread has the permission \"${mode_name(its)}\", and this app only \"${mode_name(most)}\". A person can connect the app again with another level." }
+    if w.app_is_full(session) || w.pref(.Thread(t.id.clone()), APP_THREAD) == session { "" }
+    else { "This app may only work with threads that it started. A person can connect it again with full access." }
 }
+/// The session of the app that started a thread.
+pub const APP_THREAD: str = "app.from"
 
-/// An app below full access uses the operations and nothing else: pages could give a thread more permission.
+/// An app below full access uses the operations and nothing else: pages reach every thread.
 pub fn World.app_only_ops(w: World, session: str, path: Vec<str>) -> bool {
     let first = path.get_cloned(0) ?? ""
     let operation = first == "api" && path.len() == 2 && w.api_named(path[1]).is_some()
-    w.app_ceiling(session) != .Full && !operation && first != "mcp"
+    !w.app_is_full(session) && !operation && first != "mcp"
 }
 
 /// What was allowed: whose sign-in it is and what it may.

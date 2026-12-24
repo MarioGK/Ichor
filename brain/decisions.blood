@@ -45,7 +45,7 @@ pub fn World.draw_claim(w: World, mut h: http.HtmlBuf, a: Ask) needs { std.sys.C
 /// What a question is about: its project, and whether a model waits for it at this moment.
 pub fn World.draw_ask_place(w: World, mut h: http.HtmlBuf, a: Ask) {
     let t = w.threads.rows.get_cloned(a.thread) ?? Thread { id: "" }
-    let kind = match a.request { .Some(r) => if r.kind == .Question { "Question" } else { "Permission" }, .None => if !a.secret.is_empty() || !a.fields.is_empty() { "Secret" } else { "Question" } }
+    let kind = match a.request { .Some(_) => "Question", .None => if !a.secret.is_empty() || !a.fields.is_empty() { "Secret" } else { "Question" } }
     kit.elem(mut h, "span", [("class", "badge")], kind)
     if !a.turn.is_empty() { kit.elem(mut h, "span", [("class", "badge ask")], "A model waits") }
     if w.projects.find(t.project) is .Some(p) {

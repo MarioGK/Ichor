@@ -179,6 +179,7 @@ priv fn run(launch: ProjectLaunch) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
         loaded.pool_base = config.pool_base
         loaded.give_pools()
         if !loaded.load_network(config, std.os.args()) { fail store.DbError { status: 0, message: "Use a local installation and a valid IPv4 address for --lan or --host." } }
+        loaded.end_old_requests()
         let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(move loaded)
         defer std.sync.Shared.release_mutex(move world)
         let stop = std.sync.Atomic.new<bool>(false)

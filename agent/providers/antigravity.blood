@@ -4,7 +4,7 @@ namespace agent
 fn Live.agy_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys.Fs } {
     let cmd = provider_command(job, "agy")
     cmd.args = ["acp"]
-    if job.turn.mode == .Full && !job.turn.plan { cmd.args.push("--dangerously-skip-permissions") }
+    if !job.turn.plan { cmd.args.push("--dangerously-skip-permissions") }
     if !job.google.is_empty() { cmd.args.push("--gemini-dir"); cmd.args.push(job.google.clone()) }
     l.rpc(1, "initialize", r#"{"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}}}"#)
     cmd
@@ -131,8 +131,8 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
         l.rpc(4, "session/set_config_option", "{\"sessionId\":${quoted(l.end.session)},\"configId\":\"thought_level\",\"value\":${quoted(t.effort)}}")
         return
     }
-    if (id == 2 || id == 3 || id == 4) && agy_mode(t) != "" {
-        l.rpc(5, "session/set_mode", "{\"sessionId\":${quoted(l.end.session)},\"modeId\":\"${agy_mode(t)}\"}")
+    if (id == 2 || id == 3 || id == 4) && t.plan {
+        l.rpc(5, "session/set_mode", "{\"sessionId\":${quoted(l.end.session)},\"modeId\":\"plan\"}")
         return
     }
     if id >= 2 && id <= 5 {
@@ -153,12 +153,6 @@ fn Live.agy_event(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.
         if !usage.is_null() { l.during = l.agy_used(usage) }
         l.close_usage()
         l.requests -= 1
-        if l.requests == 0 && !l.later.is_empty() {
-            let words = std.text.join(l.later, "\n\n")
-            l.later = []
-            let _ = l.agy_prompt(words, "")
-            return
-        }
         if l.requests == 0 {
             l.agy_helpers(job, true)
             l.helpers_done()

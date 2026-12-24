@@ -47,10 +47,8 @@ pub fn World.tool_models(mut w: World, by: Caller, a: ListModels, server: str) -
         if h.role != .Workers || !w.online(h.id) || (!server.is_empty() && server != h.id) { continue }
         for o in w.offers_on(h, here) {
             if !o.signed_in { continue }
-            let modes: Vec<str> = []
-            for mode in o.modes { modes.push(mode_key(mode)) }
             let account = if w.goes_through(h.id, here, o.provider) { "workspace" } else { "server" }
-            s.push("${o.provider.title()} on ${h.name} ($account account): ${if modes.is_empty() { "full" } else { std.text.join(modes, ", ") }}${if o.forks { ", fork" } else { "" }}${if w.agents_browse(by.thread, h.id) { ", browser" } else { "" }}\n")
+            s.push("${o.provider.title()} on ${h.name} ($account account)${if o.forks { ", fork" } else { "" }}${if w.agents_browse(by.thread, h.id) { ", browser" } else { "" }}\n")
         }
         servers.push(h.id.clone())
     }

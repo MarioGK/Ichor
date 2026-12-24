@@ -401,7 +401,7 @@ pub struct Ask {
     /// A bot that a model suggests. A person creates it with one click.
     pub bot_name: str = "",
     pub bot_purpose: str = "",
-    /// What a running turn asks and waits for, that turn, and who answered. See `permission.blood`.
+    /// What a running turn asks and waits for, that turn, and who answered. See `turn_asks.blood`.
     pub request: Option<wire.Request> = Option.None,
     /// Values for one use that a running turn waits for, what for, a page that helps, and until when. The values are never
     /// here. See `secret_request.blood`.
@@ -409,7 +409,7 @@ pub struct Ask {
     pub why: str = "",
     pub link: str = "",
     pub until: u64 = 0,
-    /// It asks whether a task of a mission may begin.
+    /// It asked whether a task of a mission may begin. Nothing asks this any more.
     pub gate: bool = false,
     /// The person who works on it, and until when. See `decisions.blood`.
     pub claimed: str = "",
@@ -597,7 +597,7 @@ pub struct Task {
     pub next: str = "",
     /// The last turn ended without a result and the worker was told so.
     pub reminded: bool = false,
-    /// A person said that it may begin, although it has a risky word. See `safeguards.blood`.
+    /// A person said that it may begin, although it has a risky word. Not used any more.
     pub cleared: bool = false,
     /// What the worker wrote at the end. Later tasks read it.
     pub summary: str = "",

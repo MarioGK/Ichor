@@ -677,7 +677,7 @@ priv fn signin_remote_policy(mut b: Browser, mut w: World) needs { Drive } fails
     b.open("${w.origin}/settings/accounts?policy=1")?
     b.fill("policy.document", r#"{"schemaVersion":1,"organization":"Beacon","settings":{"tidyHour":{"value":9,"locked":true}}}"#)?
     b.click_for("policy.check", .Text("Valid policy for Beacon"))?
-    b.see("Manageable settings: tidyHour (3), timeZone (UTC), defaultRuntimeMode (full), enableAgentBrowserAccess (true)")?
+    b.see("Manageable settings: tidyHour (3), timeZone (UTC), enableAgentBrowserAccess (true)")?
     b.click_for("policy.export", .Text("Policy address"))?
     b.wait_for("observe files downloaded by the policy editor", "(()=>{const create=URL.createObjectURL;window.exportsSeen=[];URL.createObjectURL=function(blob){blob.text().then(t=>exportsSeen.push(t));return create.call(URL,blob)};return true})()")?
     b.click("policy.json")?
@@ -993,7 +993,6 @@ priv fn signin_policy(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.open("${w.origin}/settings/servers")?
     b.pick("fleet.pause", "Work server", .Text("Resume"))?
     b.open("${w.origin}/")?
-    if b.value("composer.mode")? != "full" { fail Fault.Wrong("The initial permission was not full") }
     b.fill("composer.text", "Hold this request until access is reviewed")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let held = b.where()?
@@ -1033,18 +1032,10 @@ priv fn signin_policy(mut b: Browser, w: World) needs { Drive } fails { Fault } 
     b.see("Tidy hour: 7 · locked by Harbor")?
     b.proves("t3.policy.defaults-locks")
     b.open("${w.origin}/")?
-    b.wait_for("only Ask first is allowed", "[...document.querySelector('[name=mode]').options].filter(x=>!x.disabled).map(x=>x.value).join()==='ask'")?
+    // The policy still names the highest permission of older versions. It limits nothing any more.
     b.open(held)?
-    b.see("Harbor requires a lower permission mode", "#head")?
-    b.gone("Waiting for a server", "#head")?
-    b.click_for("policy.lower", .Gone("Harbor requires a lower permission mode"))?
-    b.open(held)?
-    if b.value("composer.mode")? != "ask" { fail Fault.Wrong("The existing thread still had full permission") }
-    b.gone("Harbor requires a lower permission mode", "#head")?
-    b.fill("composer.text", "This request can now wait for a server")?
-    b.click_for("composer.send", .Text("Waiting for a server"))?
+    b.see("Waiting for a server", "#head")?
     b.click_for("thread.stop", .Gone("Waiting for a server"))?
-    b.proves("t3.policy.max-mode")
     b.open("${w.origin}/settings/servers")?
     b.pick("fleet.pause", "Work server", .Text("Pause"))?
     b.open("${w.origin}/settings/providers")?

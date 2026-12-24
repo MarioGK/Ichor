@@ -12,7 +12,6 @@ pub struct AccountPolicy {
     pub restricted: bool = false,
     pub updates: bool = true,
     pub mirror: str = "",
-    pub maximum: str = "full",
     pub clients: Vec<str> = ["remote", "local-browser"],
 }
 
@@ -31,6 +30,7 @@ pub fn account_policy(text: str, source: str) -> Result<AccountPolicy, str> {
     let p = AccountPolicy { text: text.clone(), source: source.clone(), organization: jtext(v, "organization").trim(), help: jtext(v, "supportUrl"), settings: jpart(v, "settings"), limits: jpart(v, "limits") }
     if v.get_view("supportUrl").is_some() && !policy_url(p.help) { return .Err("The support link must use HTTPS.") }
     if v.get_view("settings").is_some() {
+        // `defaultRuntimeMode` and `maxRuntimeMode` stand in older policies, and mean nothing: everything has full permission.
         let paths: Vec<str> = ["tidyHour", "timeZone", "defaultRuntimeMode", "enableAgentBrowserAccess"]
         if !policy_fields(p.settings, paths) { return .Err("Unknown setting. See the list of manageable settings.") }
         for name in paths {
@@ -38,7 +38,6 @@ pub fn account_policy(text: str, source: str) -> Result<AccountPolicy, str> {
             if !policy_fields(s, ["value", "locked"]) || (s.get_view("locked").is_some() && !jpart(s, "locked").is_bool()) { return .Err("Each setting needs a value. If present, locked must be true or false.") }
             if name == "tidyHour" && (jpart(s, "value").as_u64() ?? 24) > 23 { return .Err("Use a tidyHour from 0 to 23.") }
             if name == "timeZone" && jtext(s, "value").is_empty() { return .Err("Enter a time zone.") }
-            if name == "defaultRuntimeMode" && policy_mode(jtext(s, "value")).is_empty() { return .Err("Choose a permission mode for new threads.") }
             if name == "enableAgentBrowserAccess" && !jpart(s, "value").is_bool() { return .Err("Browser access must be true or false.") }
         }
     }
@@ -56,10 +55,6 @@ pub fn account_policy(text: str, source: str) -> Result<AccountPolicy, str> {
             p.clients.push(name)
         }
         if !p.clients.contains("remote") && !p.clients.contains("local-browser") { return .Err("Noe needs at least one browser client. Allow local-browser or remote.") }
-    }
-    if p.limits.get_view("maxRuntimeMode").is_some() {
-        p.maximum = policy_mode(jtext(p.limits, "maxRuntimeMode"))
-        if p.maximum.is_empty() { return .Err("Unknown maximum permission mode.") }
     }
     if p.limits.get_view("updates") is .Some(updates) {
         if !policy_fields(updates, ["mode", "feedUrl", "allowNightly"]) || !among(["auto", "off"], jtext(updates, "mode")) { return .Err("The updates mode must be auto or off.") }
@@ -130,12 +125,8 @@ pub fn policy_url(url: str) -> bool {
     url.starts_with("https://") && url.len() > 8 && url.byte(8) != '/' && !url.contains("@") && !url.contains("#") && !url.contains(" ") && !url.contains("\n") && !url.contains("\r")
 }
 
-pub fn policy_mode(key: str) -> str {
-    match key { "approval-required" => "ask", "auto-accept-edits" => "edits", "full-access" => "full", _ => if mode_of_key(key).is_some() { key.clone() } else { "" } }
-}
-
 pub fn AccountPolicy.fixed(p: AccountPolicy, provider: wire.Provider) -> bool {
-    p.limits.get_view("maxRuntimeMode").is_some() || jflag(p.pins(provider), "locked")
+    jflag(p.pins(provider), "locked")
 }
 
 pub fn AccountPolicy.launch(p: AccountPolicy, provider: wire.Provider, move launch: wire.ProviderLaunch) -> wire.ProviderLaunch {
@@ -186,7 +177,7 @@ pub fn World.policy_change(mut w: World, q: Req) -> Reply needs { Change } {
     if !w.policy.links_enabled() { w.linking.jobs.clear() }
     let blocked: Vec<str> = []
     for t in w.threads.rows.values() {
-        if !t.turn.is_empty() && (!w.policy.allows(t.provider) || w.above_policy(t)) { blocked.push(t.id.clone()) }
+        if !t.turn.is_empty() && !w.policy.allows(t.provider) { blocked.push(t.id.clone()) }
     }
     for id in blocked { w.stop(id) }
     w.send_programs()
@@ -220,7 +211,7 @@ pub fn World.policy_blocked_page(w: World, title: str, feature: str) -> Page {
 pub fn World.policy_form(w: World, mut h: http.HtmlBuf) {
     kit.button(mut h, "profile.back", "All accounts", "", .Ghost, .Go("/settings/accounts"))
     kit.card(mut h, "Organization policy", "Applies to all workspaces. Never include secrets.")
-    kit.say(mut h, "small muted", "Manageable settings: tidyHour (3), timeZone (UTC), defaultRuntimeMode (full), enableAgentBrowserAccess (true). Each takes a value and a locked flag.")
+    kit.say(mut h, "small muted", "Manageable settings: tidyHour (3), timeZone (UTC), enableAgentBrowserAccess (true). Each takes a value and a locked flag.")
     let text = w.policy.text.clone()
     if text.is_empty() { text = r#"{"schemaVersion":1,"organization":"Example","settings":{"tidyHour":{"value":3,"locked":true}},"limits":{"providers":{"allowedDrivers":["codex","claude","antigravity","opencode"]},"updates":{"mode":"auto","allowNightly":false}}}"# }
     else { kit.say(mut h, "small signin-var", "${w.policy.source} · SHA-256: ${sha256(text)}") }

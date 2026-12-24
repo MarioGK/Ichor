@@ -321,7 +321,7 @@ fn browser_act(crew: Crew, seat: BrowserSeat, a: BrowserAct) -> BrowserSaid need
         }
         "scroll" => { done = "${page_text(crew.browsers.within(thread, "scroll($element, ${std.json.encode(if a.to.is_empty() { "down" } else { a.to.clone() })})")?)}\n" }
         "upload" => {
-            if !seat.local_documents { fail Refused { text: "Uploading local files requires full permission and file access." } }
+            if !seat.local_documents { fail Refused { text: "Uploading local files needs file access, and a conversation that does more than plan." } }
             if a.files.is_empty() { fail Refused { text: "upload needs `files`." } }
             let paths: Vec<str> = []
             for file in a.files {

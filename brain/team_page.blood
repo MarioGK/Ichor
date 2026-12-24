@@ -23,7 +23,7 @@ priv fn long_words(ms: u64) -> str {
 
 pub fn World.team_word(w: World, t: Thread) -> str {
     let asks = w.open_asks(t.id)
-    if !asks.is_empty() { return if asks.any({ a => !(a.request is .None) }) { "Needs approval" } else { "Needs input" } }
+    if !asks.is_empty() { return "Needs input" }
     if t.turn.is_empty() && t.state == .Idle && w.busy_children(t.id) > 0 { return "Waits for subagents" }
     if t.state == .Idle { if w.newest_turn(t.id) is .Some(x) { if x.state == .Stopped { return "Stopped" } } }
     if t.state == .Idle { "Done" } else { word_of(t) }

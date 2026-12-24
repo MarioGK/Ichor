@@ -130,13 +130,13 @@ pub fn World.plan_act(mut w: World, q: Req, t: Thread) -> Reply needs { Change }
     match q.at(4) {
         "build" => {
             if !t.turn.is_empty() { return .Say("The model still works. Wait for its end.") }
-            w.set_mode(t.id, mode_key(w.mode_of(t)), "")
+            w.let_plan(t.id, false)
             w.speak(t.id, q.user, "Implement the plan \"${plan_title(i.text)}\".", [])
         }
         "new" => {
             let id = w.create_thread(NewThread {
                 title: plan_title(i.text), workspace: t.workspace.clone(), project: t.project.clone(), provider: .Some(t.provider.clone()), model: t.model.clone(),
-                effort: t.effort.clone(), mode: mode_key(w.mode_of(t)),
+                effort: t.effort.clone(),
             })
             w.speak(id, q.user, "Implement this plan.\n\n${i.text}", [])
             return .Go("/t/$id")

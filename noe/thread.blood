@@ -16,7 +16,6 @@ pub enum ThreadCommand {
         @cli.Command(help: "Setting of the model, such as effort=high. May repeat", value_name: "ID=VALUE") option: Vec<str>,
         @cli.Command(help: "Begin the worktree at this branch", value_name: "BASE") worktree: Option<str>,
         @cli.Command(help: "Name for the new branch") branch: Option<str>,
-        @cli.Command(help: "ask, edits, auto or full") mode: Option<str>,
         @cli.Command(help: "A file with a JSON schema, or the schema itself. The answer is then data that fits it") output_schema: Option<str>,
         @cli.Command(help: "Id or name of a bot to talk to") bot: Option<str>,
         @cli.Command(help: "Id or name of the workspace") workspace: Option<str>,
@@ -137,7 +136,7 @@ pub fn thread(c: ThreadCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
     let l = known_login()
     let a = Args {}
     match c {
-        .Start { project, message, title, generate_title, provider, model, option, worktree, branch, mode, output_schema, bot, workspace, wait, json } => {
+        .Start { project, message, title, generate_title, provider, model, option, worktree, branch, output_schema, bot, workspace, wait, json } => {
             a.text("message", message_of(message)?)
             if project != "-" { a.text("project", place(project)?) }
             a.maybe("title", title)
@@ -146,7 +145,6 @@ pub fn thread(c: ThreadCommand) -> u8 needs { std.sys.Host } fails { Trouble } {
             a.list("options", option)
             a.maybe("base", worktree)
             a.maybe("branch", branch)
-            a.maybe("mode", mode)
             if output_schema is .Some(s) { a.text("schema", if s.trim().starts_with("{") { s.clone() } else { std.sys.Fs.read_text(s) catch { _ => fail trouble("The file $s cannot be read.") } }) }
             a.maybe("bot", bot)
             a.maybe("workspace", workspace)

@@ -55,8 +55,7 @@ pub struct ChildWork {
     pub own_folder: bool = false,
     pub together: bool = false,
     pub shape: str = "",
-    /// Its permission, and whether it only plans. See `World.child_mode`.
-    pub mode: str = "",
+    /// It only plans. What plans itself only starts what plans.
     pub plan: bool = false,
 }
 
@@ -137,10 +136,10 @@ pub fn World.start_child(mut w: World, parent: str, author: Author, from: str, c
     if !c.server.is_empty() && c.server != p.host { let _ = w.tool_worker(p, provider, c.server)? }
     if c.committed && !same { return .Err("A worktree from your commit needs the same project and server.") }
     let shares = same && !c.own_folder
-    let (mode, plan) = w.child_mode(p, c.mode, c.plan)?
+    let plan = if c.plan || w.plans(p) { "on" } else { "" }
     let title = if c.title.trim().is_empty() { short_title(c.task) } else { short(one_line(c.title.trim()), 80) }
     let id = w.create_thread(NewThread {
-        title, workspace: p.workspace.clone(), project: project.clone(), parent: parent.clone(), provider: .Some(provider), profile: w.inherit_account(parent, c.model), model, effort, mode, plan,
+        title, workspace: p.workspace.clone(), project: project.clone(), parent: parent.clone(), provider: .Some(provider), profile: w.inherit_account(parent, c.model), model, effort, plan,
         folder: if !shares { "" } else if p.folder.is_empty() { p.id.clone() } else { p.folder.clone() }, host: if same { p.host.clone() } else { c.server.clone() },
     })
     let _ = w.threads.edit(id, { mut x =>

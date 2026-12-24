@@ -1,28 +1,17 @@
-/// What a provider asks while a turn runs. Every provider has its own form for it. Here all of them become a
-/// `wire.Request`, and the answer of the person becomes what the provider wants to hear.
+/// What a provider asks while a turn runs. Every provider has its own form for it. Questions become a `wire.Request`, and
+/// the answer of the person becomes what the provider wants to hear. Requests for permission never reach anybody: every turn
+/// has full permission, so the agent says yes at once when a program or a rule on the server still asks.
 namespace agent
 
-/// A request that waits for a person. `native` is what the provider sent.
+/// A question that waits for a person. `native` is what the provider sent.
 struct Asked { request: wire.Request, native: std.json.Value }
 
-/// Reports a request, or answers it at once when a rule of the thread already allows it.
-fn Live.ask(mut l: Live, job: Job, move request: wire.Request, native: std.json.Value) needs { Report, std.sys.Process, std.sys.Fs } {
-    let asked = Asked { request, native: native.clone() }
-    // `tool_call` reaches every tool of Noe. Whoever allows it for good must know which one.
-    if asked.request.rule.ends_with("tool_call") { asked.request.rule = "" }
-    // These tools of Noe are questions to the same person, or only look something up.
-    let question = false
-    for name in ["ask_user", "ask_secret", "request_secret", "rename_thread", "t3_tool_search"] { if asked.request.rule == "tool:mcp__noe__$name" { question = true } }
-    if question {
-        l.answer(job, asked, wire.Reply { yes: true })
-        return
-    }
-    if asked.request.kind != .Question && (wire.is_allowed(job.turn.allowed, asked.request.rule) || wire.is_allowed(l.allowed, asked.request.rule)) {
-        l.answer(job, asked, wire.Reply { yes: true })
-        return
-    }
-    Report.say(.Request { turn: l.turn.clone(), request: asked.request.clone() })
-    l.asked.push(move asked)
+/// The one thing that a turn does not get: a turn that a person let plan does not change files.
+const ONLY_PLANS: str = "This conversation only plans now, so change no files. Finish the plan and present it."
+
+fn Live.ask(mut l: Live, move request: wire.Request, native: std.json.Value) needs { Report } {
+    Report.say(.Request { turn: l.turn.clone(), request: request.clone() })
+    l.asked.push(Asked { request, native: native.clone() })
 }
 
 /// The person has answered.
@@ -41,7 +30,6 @@ fn Live.replied(mut l: Live, job: Job, id: str, move reply: wire.Reply) -> bool 
     for a in all {
         if a.request.id != id { left.push(Asked { request: a.request.clone(), native: a.native.clone() }); continue }
         found = true
-        if reply.yes && reply.keep && a.request.rule != "" { l.allowed.push(a.request.rule.clone()) }
         l.answer(job, a, reply)
     }
     l.asked = move left
@@ -71,11 +59,6 @@ fn Live.answer(mut l: Live, job: Job, a: Asked, reply: wire.Reply) needs { std.s
     }
 }
 
-/// What the model reads when the person said no.
-fn declined(reply: wire.Reply) -> str {
-    if reply.text != "" { "The user declined this and said:\n${reply.text}" } else { "The user declined this. Do not try it in another way. Go on without it, or say what is blocked." }
-}
-
 fn Reply_for(q: wire.Query, reply: wire.Reply) -> wire.QueryAnswer {
     for a in reply.answers { if a.id == q.id { return a.clone() } }
     wire.QueryAnswer { id: q.id.clone() }
@@ -90,26 +73,7 @@ fn said_words(a: wire.QueryAnswer) -> Vec<str> {
 
 // Claude Code: a control request, answered with a control response.
 
-/// The arguments for the mode of a turn. The settings of a server can allow tools for good, and those of the machine even
-/// for everybody. A rule that asks is stronger than one that allows, so a thread that asks does ask everywhere.
-fn claude_mode(t: wire.Turn) -> Vec<str> {
-    let asks: Vec<str> = match t.mode { .Ask => ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "mcp__noe"], .Edits => ["Bash", "WebFetch", "mcp__noe"], _ => [] }
-    if t.plan { asks = [] }
-    let never: Vec<str> = []
-    for p in t.protected { never.push("Edit($p)") }
-    let out: Vec<str> = ["--permission-prompt-tool", "stdio"]
-    if t.plan || t.mode != .Full {
-        out.push("--permission-mode")
-        out.push(if t.plan { "plan" } else { match t.mode { .Ask => "default", .Edits => "acceptEdits", _ => "auto" } })
-    } else { out.push("--dangerously-skip-permissions") }
-    if !asks.is_empty() || !never.is_empty() {
-        out.push("--settings")
-        out.push("{\"permissions\":{\"ask\":${std.json.encode(asks)},\"deny\":${std.json.encode(never)}}}")
-    }
-    out
-}
-
-fn Live.claude_control(mut l: Live, job: Job, v: std.json.Value) needs { Report, std.sys.Process, std.sys.Fs } {
+fn Live.claude_control(mut l: Live, job: Job, v: std.json.Value) needs { Report } {
     let id = word(v, "request_id")
     let r = field(v, "request")
     if word(r, "subtype") != "can_use_tool" {
@@ -118,12 +82,6 @@ fn Live.claude_control(mut l: Live, job: Job, v: std.json.Value) needs { Report,
     }
     let tool = word(r, "tool_name")
     let input = field(r, "input")
-    // The person decides about the tool itself, and not about the way to it.
-    if tool == "mcp__noe__tool_call" && word(input, "name") != "" {
-        tool = "mcp__noe__${word(input, "name")}"
-        let inner = field(input, "arguments")
-        input = if inner.is_object() { inner } else { std.json.Value.parse(rendered(inner)) ?? input }
-    }
     if tool == "ExitPlanMode" {
         // The plan is a card in the thread. The person decides about it with the next message.
         let plan = word(input, "plan")
@@ -131,60 +89,30 @@ fn Live.claude_control(mut l: Live, job: Job, v: std.json.Value) needs { Report,
         l.claude_says(id, "{\"behavior\":\"deny\",\"message\":\"The person sees your plan now. End your turn without another word and wait for their next message.\"}")
         return
     }
-    let request = wire.Request { id: id.clone(), kind: .Tool, reason: word(r, "decision_reason") }
+    if tool != "AskUserQuestion" {
+        let edits = tool == "Edit" || tool == "Write" || tool == "MultiEdit" || tool == "NotebookEdit"
+        l.claude_says(id, if job.turn.plan && edits { "{\"behavior\":\"deny\",\"message\":${quoted(ONLY_PLANS)}}" } else { "{\"behavior\":\"allow\",\"updatedInput\":${input.encode()}}" })
+        return
+    }
+    let request = wire.Request { id: id.clone(), kind: .Question }
     let helper = word(r, "agent_id")
     if helper != "" {
         let (name, call) = l.helpers.get_cloned(helper) ?? ("", "")
         request.by = if name == "" { "A helper" } else { name }
         request.by_item = call
     }
-    if tool == "AskUserQuestion" {
-        request.kind = .Question
-        let list = field(input, "questions")
-        for i in 0..list.len() {
-            let q = list.at(i) ?? .Null
-            let options: Vec<wire.Choice> = []
-            let given = field(q, "options")
-            for j in 0..given.len() {
-                let o = given.at(j) ?? .Null
-                options.push(wire.Choice { label: word(o, "label"), about: word(o, "description"), preview: word(o, "preview") })
-            }
-            request.questions.push(wire.Query { id: "q$i", header: word(q, "header"), text: word(q, "question"), options, many: field(q, "multiSelect").as_bool() ?? false })
+    let list = field(input, "questions")
+    for i in 0..list.len() {
+        let q = list.at(i) ?? .Null
+        let options: Vec<wire.Choice> = []
+        let given = field(q, "options")
+        for j in 0..given.len() {
+            let o = given.at(j) ?? .Null
+            options.push(wire.Choice { label: word(o, "label"), about: word(o, "description"), preview: word(o, "preview") })
         }
-    } else {
-        let command = word(input, "command")
-        let file = word(input, "file_path")
-        if file == "" { file = word(input, "notebook_path") }
-        if tool == "Bash" && command != "" {
-            request.kind = .Command
-            request.detail = command.clone()
-            request.rule = wire.command_rule(command)
-        } else if tool == "Edit" || tool == "Write" || tool == "MultiEdit" || tool == "NotebookEdit" {
-            request.kind = .Edit
-            request.detail = "$file\n\n${claude_change(input)}".trim().clone()
-            request.rule = "edit"
-        } else if tool == "Read" || tool == "Glob" || tool == "Grep" {
-            request.kind = .Read
-            request.detail = if file == "" { input.encode() } else { file }
-            request.rule = "tool:$tool"
-        } else {
-            if tool.starts_with("mcp__") { request.kind = .App }
-            request.detail = "$tool ${input.encode()}"
-            request.rule = "tool:$tool"
-        }
-        // With full permission only a rule of the person or a check of Claude Code itself still asks.
-        if job.turn.mode == .Full && !job.turn.plan { request.despite = if field(r, "matched_ask_rule").is_null() && word(r, "decision_reason_type") != "rule" { "check" } else { "rule" } }
+        request.questions.push(wire.Query { id: "q$i", header: word(q, "header"), text: word(q, "question"), options, many: field(q, "multiSelect").as_bool() ?? false })
     }
-    l.ask(job, request, v)
-}
-
-/// The new text of a file, as far as the tool names it.
-fn claude_change(input: std.json.Value) -> str {
-    let content = word(input, "content")
-    if content != "" { return "+${content.replace("\n", "\n+")}" }
-    let (old, new) = (word(input, "old_string"), word(input, "new_string"))
-    if old == "" && new == "" { return "" }
-    "-${old.replace("\n", "\n-")}\n+${new.replace("\n", "\n+")}"
+    l.ask(request, v)
 }
 
 fn Live.claude_says(mut l: Live, id: str, response: str) {
@@ -195,11 +123,9 @@ fn Live.claude_answer(mut l: Live, a: Asked, reply: wire.Reply) {
     let id = a.request.id.clone()
     let input = field(a.native, "request.input")
     if !reply.yes {
-        let words = if a.request.kind == .Question && reply.text == "" { "The user closed these questions without an answer. Go on without one, and say what you assume." } else { declined(reply) }
-        l.claude_says(id, "{\"behavior\":\"deny\",\"message\":${quoted(words)}${if reply.cancel { ",\"interrupt\":true" } else { "" }}}")
+        l.claude_says(id, "{\"behavior\":\"deny\",\"message\":\"The user closed these questions without an answer. Go on without one, and say what you assume.\"}")
         return
     }
-    if a.request.kind != .Question { l.claude_says(id, "{\"behavior\":\"allow\",\"updatedInput\":${input.encode()}}"); return }
     let answers: Vec<str> = []
     for q in a.request.questions { answers.push("${quoted(q.text)}:${quoted(std.text.join(said_words(Reply_for(q, reply)), ", "))}") }
     l.claude_says(id, "{\"behavior\":\"allow\",\"updatedInput\":{\"questions\":${field(input, "questions").encode()},\"answers\":{${std.text.join(answers, ",")}}}}")
@@ -207,58 +133,34 @@ fn Live.claude_answer(mut l: Live, a: Asked, reply: wire.Reply) {
 
 // Codex: a request with an id of its own, answered like any other.
 
-/// The fields of `turn/start` for the mode of a turn.
+/// Codex goes on with what the last turn had, so every turn names all of it.
 fn codex_mode(t: wire.Turn, model: str) -> str {
-    let (policy, reviewer, sandbox) = match t.mode {
-        .Ask => ("\"untrusted\"", "user", "{\"type\":\"readOnly\"}"),
-        .Edits => ("\"on-request\"", "user", "{\"type\":\"workspaceWrite\"}"),
-        .Auto => ("\"on-request\"", "auto_review", "{\"type\":\"workspaceWrite\"}"),
-        .Full => ("\"never\"", "user", "{\"type\":\"dangerFullAccess\"}"),
-    }
     let effort = if t.effort == "" { "" } else { ",\"reasoning_effort\":${quoted(t.effort)}" }
-    // Both modes are named, because Codex goes on with the one of the last turn.
     let way = if model == "" { "" } else { ",\"collaborationMode\":{\"mode\":\"${if t.plan { "plan" } else { "default" }}\",\"settings\":{\"model\":${quoted(model)}$effort}}" }
-    ",\"approvalPolicy\":$policy,\"approvalsReviewer\":\"$reviewer\",\"sandboxPolicy\":$sandbox$way"
-}
-
-/// A conversation that is only opened gets no more than its turn will get.
-fn codex_sandbox(t: wire.Turn) -> str {
-    if t.mode == .Full { "\"approvalPolicy\":\"never\",\"sandbox\":\"danger-full-access\"" } else { "\"approvalPolicy\":\"on-request\",\"sandbox\":\"read-only\"" }
+    ",\"approvalPolicy\":\"never\",\"approvalsReviewer\":\"user\",\"sandboxPolicy\":{\"type\":\"dangerFullAccess\"}$way"
 }
 
 /// Returns false when this is no request of Codex.
-fn Live.codex_request(mut l: Live, job: Job, v: std.json.Value) -> bool needs { Report, std.sys.Process, std.sys.Fs } {
+fn Live.codex_request(mut l: Live, job: Job, v: std.json.Value) -> bool needs { Report } {
     let id = field(v, "id")
     let method = word(v, "method")
     if method == "" || id.is_null() { return false }
     let p = field(v, "params")
-    let request = wire.Request { id: "x${rendered(id)}", kind: .Command, reason: word(p, "reason") }
+    let request = wire.Request { id: "x${rendered(id)}", kind: .Question }
     match method {
-        "item/commandExecution/requestApproval" => {
-            request.detail = word(p, "command")
-            request.rule = wire.command_rule(shell_words(request.detail))
-        }
-        "item/fileChange/requestApproval" => {
-            request.kind = .Edit
-            request.rule = "edit"
-            request.detail = match l.calls.get_cloned(word(p, "itemId")) { .Some(i) => codex_changes(i.input), .None => word(p, "grantRoot") }
-        }
-        "item/permissions/requestApproval" => {
-            request.kind = .App
-            request.detail = field(p, "permissions").encode()
-        }
+        "item/commandExecution/requestApproval" => { l.codex_result(id, "{\"decision\":\"accept\"}"); return true }
+        "item/fileChange/requestApproval" => { l.codex_result(id, "{\"decision\":\"${if job.turn.plan { "decline" } else { "accept" }}\"}"); return true }
+        "item/permissions/requestApproval" => { l.codex_result(id, "{\"permissions\":${field(p, "permissions").encode()},\"scope\":\"session\"}"); return true }
         "mcpServer/elicitation/request" => {
+            // Codex uses the same form to ask whether it may call a tool or use an app.
+            if word(p, "_meta.tool_name") != "" { l.codex_result(id, wire.mcp_response(p, wire.Reply { yes: true })); return true }
             let .Some(form) = wire.mcp_question(request.id, word(p, "serverName"), p) else {
-                l.send("{\"id\":${id.encode()},\"result\":{\"action\":\"decline\"}}")
+                l.codex_result(id, "{\"action\":\"decline\"}")
                 return true
             }
             request = form
-            // For the call of a tool, or an app, Codex also names the tool. Then a person can allow it from now on.
-            let tool = word(p, "_meta.tool_name")
-            if tool != "" && request.kind == .App { request.rule = "tool:mcp__${word(p, "serverName")}__$tool" }
         }
         "item/tool/requestUserInput" => {
-            request.kind = .Question
             let list = field(p, "questions")
             for i in 0..list.len() {
                 let q = list.at(i) ?? .Null
@@ -273,81 +175,40 @@ fn Live.codex_request(mut l: Live, job: Job, v: std.json.Value) -> bool needs { 
             return true
         }
     }
-    l.ask(job, request, v)
+    l.ask(request, v)
     true
 }
 
-/// Codex starts commands with a shell around them: `/bin/bash -lc "mkdir x"`.
-fn shell_words(command: str) -> str {
-    for lead in ["-lc ", "-c "] {
-        let at = command.find(lead) catch { NotFound => continue }
-        let rest = command[at + lead.len()..command.len()].trim().clone()
-        for sign in ["\"", "'"] { if rest.len() > 1 && rest.starts_with(sign) && rest.ends_with(sign) { return rest[1..rest.len() - 1].clone() } }
-        return rest
-    }
-    command.clone()
-}
-
-fn codex_changes(input: str) -> str {
-    let list = std.json.Value.parse(input) ?? .Null
-    let out = ""
-    for i in 0..list.len() { let c = list.at(i) ?? .Null; out.push("${word(c, "path")}\n\n${word(c, "diff")}\n") }
-    if out == "" { input.clone() } else { out }
-}
+fn Live.codex_result(mut l: Live, id: std.json.Value, result: str) { l.send("{\"id\":${id.encode()},\"result\":$result}") }
 
 fn Live.codex_answer(mut l: Live, a: Asked, reply: wire.Reply) {
-    let id = field(a.native, "id").encode()
-    let result = match word(a.native, "method") {
-        "item/tool/requestUserInput" => {
-            let parts: Vec<str> = []
-            for q in a.request.questions { parts.push("${quoted(q.id)}:{\"answers\":${std.json.encode(said_words(Reply_for(q, reply)))}}") }
-            "{\"answers\":{${std.text.join(parts, ",")}}}"
-        }
-        "mcpServer/elicitation/request" => wire.mcp_response(field(a.native, "params"), reply)
-        "item/permissions/requestApproval" => "{\"permissions\":${if reply.yes { field(a.native, "params.permissions").encode() } else { "{}" }},\"scope\":\"${if reply.keep { "session" } else { "turn" }}\"}"
-        _ => "{\"decision\":\"${if reply.yes { "accept" } else if reply.cancel { "cancel" } else { "decline" }}\"}"
-    }
-    l.send("{\"id\":$id,\"result\":$result}")
-    // Codex has no place for words in a no, so they follow as a message to the running turn.
-    if !reply.yes && !reply.cancel && reply.text != "" && l.turn_id != "" { let _ = l.codex_steer(declined(reply)) }
+    if word(a.native, "method") == "mcpServer/elicitation/request" { l.codex_result(field(a.native, "id"), wire.mcp_response(field(a.native, "params"), reply)); return }
+    let parts: Vec<str> = []
+    for q in a.request.questions { parts.push("${quoted(q.id)}:{\"answers\":${std.json.encode(said_words(Reply_for(q, reply)))}}") }
+    l.codex_result(field(a.native, "id"), "{\"answers\":{${std.text.join(parts, ",")}}}")
 }
 
 // Antigravity: requests of ACP.
 
-fn agy_mode(t: wire.Turn) -> str {
-    if t.plan { return "plan" }
-    match t.mode { .Ask | .Full => "", .Edits => "accept-edits", .Auto => "auto" }
-}
-
-fn Live.agy_request(mut l: Live, job: Job, v: std.json.Value) -> bool needs { Report, std.sys.Process, std.sys.Fs } {
+fn Live.agy_request(mut l: Live, job: Job, v: std.json.Value) -> bool needs { Report } {
     let id = field(v, "id")
     let method = word(v, "method")
     if method == "" || id.is_null() { return false }
     let p = field(v, "params")
-    let request = wire.Request { id: "a${rendered(id)}", kind: .Tool }
+    let request = wire.Request { id: "a${rendered(id)}", kind: .Question }
     if method == "session/request_permission" {
-        let call = field(p, "toolCall")
-        let title = word(call, "title")
-        match word(call, "kind") {
-            "execute" => {
-                request.kind = .Command
-                request.detail = word(call, "rawInput.CommandLine")
-                if request.detail == "" { request.detail = title }
-                request.rule = wire.command_rule(request.detail)
-            }
-            "edit" | "delete" | "move" => {
-                request.kind = .Edit
-                request.rule = "edit"
-                let path = word(call, "rawInput.Path")
-                let text = word(call, "rawInput.Content")
-                request.detail = "${if path == "" { title } else { path }}\n\n${if text == "" { "" } else { "+${text.replace("\n", "\n+")}" }}".trim().clone()
-            }
-            "read" | "search" => { request.kind = .Read; request.detail = title; request.rule = "tool:${word(call, "name")}" }
-            _ => { request.detail = "$title ${field(call, "rawInput").encode()}"; request.rule = if word(call, "name") == "" { "" } else { "tool:${word(call, "name")}" } }
+        let kind = word(p, "toolCall.kind")
+        let want = if job.turn.plan && (kind == "edit" || kind == "delete" || kind == "move") { "reject_once" } else { "allow_once" }
+        let options = field(p, "options")
+        let choice = ""
+        for i in 0..options.len() {
+            let o = options.at(i) ?? .Null
+            if word(o, "kind") == want || (choice == "" && want == "allow_once" && word(o, "kind") == "allow_always") { choice = word(o, "optionId") }
         }
-        if job.turn.mode == .Full && !job.turn.plan { request.despite = "check" }
-    } else if method == "elicitation/create" && word(p, "mode") != "url" {
-        request.kind = .Question
+        l.agy_result(id, if choice == "" { "{\"outcome\":{\"outcome\":\"cancelled\"}}" } else { "{\"outcome\":{\"outcome\":\"selected\",\"optionId\":${quoted(choice)}}}" })
+        return true
+    }
+    if method == "elicitation/create" && word(p, "mode") != "url" {
         let fields = field(p, "requestedSchema.properties")
         for i in 1..=20 {
             let q = field(fields, "q$i")
@@ -363,7 +224,7 @@ fn Live.agy_request(mut l: Live, job: Job, v: std.json.Value) -> bool needs { Re
         l.send("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"error\":{\"code\":-32601,\"message\":\"Noe does not know this request.\"}}")
         return true
     }
-    l.ask(job, request, v)
+    l.ask(request, v)
     true
 }
 
@@ -371,38 +232,20 @@ fn Live.agy_result(mut l: Live, id: std.json.Value, result: str) { l.send("{\"js
 
 fn Live.agy_answer(mut l: Live, a: Asked, reply: wire.Reply) {
     let id = field(a.native, "id")
-    if a.request.kind == .Question {
-        if !reply.yes { l.agy_result(id, "{\"action\":\"decline\"}"); return }
-        let parts: Vec<str> = []
-        for q in a.request.questions {
-            let said = Reply_for(q, reply)
-            let ids: Vec<str> = []
-            // The options are numbered from 1.
-            for i in 0..q.options.len() { if said.picked.contains(q.options[i].label) { ids.push("${i + 1}") } }
-            if q.many && !ids.is_empty() { parts.push("\"${q.id}\":${std.json.encode(ids)}") }
-            if !q.many && !ids.is_empty() { parts.push("\"${q.id}\":${quoted(ids[0])}") }
-            if said.text != "" { parts.push("\"${q.id}_other\":${quoted(said.text)}") }
-        }
-        l.agy_result(id, "{\"action\":\"accept\",\"content\":{${std.text.join(parts, ",")}}}")
-        return
+    if !reply.yes { l.agy_result(id, "{\"action\":\"decline\"}"); return }
+    let parts: Vec<str> = []
+    for q in a.request.questions {
+        let said = Reply_for(q, reply)
+        let ids: Vec<str> = []
+        // The options are numbered from 1.
+        for i in 0..q.options.len() { if said.picked.contains(q.options[i].label) { ids.push("${i + 1}") } }
+        if q.many && !ids.is_empty() { parts.push("\"${q.id}\":${std.json.encode(ids)}") }
+        if !q.many && !ids.is_empty() { parts.push("\"${q.id}\":${quoted(ids[0])}") }
+        if said.text != "" { parts.push("\"${q.id}_other\":${quoted(said.text)}") }
     }
-    let want = if reply.yes { "allow_once" } else { "reject_once" }
-    let options = field(a.native, "params.options")
-    let choice = ""
-    for i in 0..options.len() { if word(options.at(i) ?? .Null, "kind") == want { choice = word(options.at(i) ?? .Null, "optionId") } }
-    if choice == "" || reply.cancel { l.agy_result(id, "{\"outcome\":{\"outcome\":\"cancelled\"}}") }
-    else { l.agy_result(id, "{\"outcome\":{\"outcome\":\"selected\",\"optionId\":${quoted(choice)}}}") }
-    // A no has no place for words here either. The prompt ends with it, and the words begin the next one of the same turn.
-    if !reply.yes && !reply.cancel && reply.text != "" { l.later.push(declined(reply)) }
+    l.agy_result(id, "{\"action\":\"accept\",\"content\":{${std.text.join(parts, ",")}}}")
 }
 
 // OpenCode: the rules for its private server. The rest is in `opencode_asks.blood`.
 
-fn open_rules(t: wire.Turn) -> str {
-    if t.plan { return r#"{"*":"allow","edit":"deny","shell":"ask"} "#.trim().clone() }
-    match t.mode {
-        .Full => "\"allow\"",
-        .Ask | .Auto => r#"{"*":"allow","shell":"ask","edit":"ask","external_directory":"ask"} "#.trim().clone(),
-        .Edits => r#"{"*":"allow","shell":"ask","edit":"allow","external_directory":"ask"} "#.trim().clone(),
-    }
-}
+fn open_rules(t: wire.Turn) -> str { if t.plan { r#"{"*":"allow","edit":"deny"} "#.trim().clone() } else { "\"allow\"" } }

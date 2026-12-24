@@ -29,7 +29,6 @@ pub struct DelegateTask {
     @kit.Args(about: "Id or name of the server to work on. Left out, it is yours for the same project, and otherwise the one with the most room.") pub server: str = "",
     @kit.Args(about: "True to hear of it only when all subagents that you started with this are done. One message has all results.") pub together: bool = false,
     @kit.Args(about: "A JSON schema. The result is then data that fits it.") pub schema: str = "",
-    @kit.Args(about: "What it may do without asking a person. Left out, the same as you. It can never be more than yours.", choices: "ask|edits|auto|full") pub mode: str = "",
     @kit.Args(about: "True when it should only plan and change nothing") pub plan: bool = false,
     @kit.Args(about: "Wait up to this many seconds for the result, at most 45. 0 does not wait and is best for real work.") pub wait: u64 = 0,
 }
@@ -69,12 +68,11 @@ pub struct LaunchOrder {
     /// Id or name. `none` is no project, and empty the one of the thread that asks.
     pub project: str = "",
     pub base: str = "", pub pull_request: u64 = 0,
-    /// See `World.child_mode`.
-    pub mode: str = "", pub plan: bool = false,
+    pub plan: bool = false,
 }
 impl kit.ArgValue for LaunchOrder {
     fn json_type() -> str {
-        r#""type":"object","required":["task"],"properties":{"task":{"type":"string","description":"First message"},"title":{"type":"string"},"model":{"type":"string","description":"provider/model"},"effort":{"type":"string"},"mode":{"type":"string","enum":["ask","edits","auto","full"]},"plan":{"type":"boolean"},"checkout":{"type":"string","description":"shared for this folder, a thread id to share its checkout, or new for a fresh one. A batch defaults to shared."},"files":{"type":"array","items":{"type":"string"},"maxItems":8},"project":{"type":"string","description":"Project id or name, none for an empty folder, omitted for yours"},"base":{"type":"string","description":"Starting branch"},"pull_request":{"type":"integer","description":"Pull request to review"}}"#
+        r#""type":"object","required":["task"],"properties":{"task":{"type":"string","description":"First message"},"title":{"type":"string"},"model":{"type":"string","description":"provider/model"},"effort":{"type":"string"},"plan":{"type":"boolean"},"checkout":{"type":"string","description":"shared for this folder, a thread id to share its checkout, or new for a fresh one. A batch defaults to shared."},"files":{"type":"array","items":{"type":"string"},"maxItems":8},"project":{"type":"string","description":"Project id or name, none for an empty folder, omitted for yours"},"base":{"type":"string","description":"Starting branch"},"pull_request":{"type":"integer","description":"Pull request to review"}}"#
     }
 }
 
@@ -130,10 +128,7 @@ pub fn World.server_named(w: World, t: Thread, name: str) -> Result<str, str> {
 
 priv fn World.list_models(mut w: World, by: Caller, a: ListModels) -> Result<str, str> needs { Change } {
     let server = if a.server.trim().is_empty() { "" } else { w.server_named(by.thread, a.server)? }
-    let modes: Vec<str> = []
-    let most = w.mode_of(by.thread)
-    for m in [wire.Mode.Ask, .Edits, .Auto, .Full] { if m.rank() <= most.rank() { modes.push("${mode_key(m)} (${mode_name(m)})") } }
-    .Ok("${w.tool_models(by, a, server)}\nPermission of what you start: ${std.text.join(modes, ", ")}. Without a choice it is yours, ${mode_key(most)}.")
+    .Ok(w.tool_models(by, a, server))
 }
 
 /// The models of a workspace, for a model. With a server only those that it can run.
@@ -198,7 +193,7 @@ priv fn World.delegate_task(mut w: World, by: Caller, a: DelegateTask) -> Result
     }
     let id = w.start_child(by.thread.id, .Bot, by.thread.id, ChildWork {
         task, title: a.title.clone(), model: a.model.clone(), effort: a.effort.clone(), project, server: if a.server.trim().is_empty() { "" } else { w.server_named(by.thread, a.server)? }, own_folder: a.folder == "own" || a.folder == "worktree", together: a.together, shape: a.schema.trim().clone(),
-        mode: a.mode.clone(), plan: a.plan,
+        plan: a.plan,
         role: a.role.clone(), committed: a.folder == "worktree",
     })?
     if a.wait > 0 { w.wait_in_call(by, id, std.num.min(a.wait, WAIT_LONGEST), true) }
@@ -324,7 +319,7 @@ pub fn World.launch_thread(mut w: World, by: Thread, o: LaunchOrder) -> Result<s
     }
     if project.is_empty() && (!o.base.trim().is_empty() || o.pull_request > 0) { return .Err("A branch and a pull request need a project.") }
     if o.base.trim().starts_with("-") || o.base.contains(" ") { return .Err("This is no name of a branch: ${o.base}") }
-    let (mode, plan) = w.child_mode(by, o.mode, o.plan)?
+    let plan = if o.plan || w.plans(by) { "on" } else { "" }
     if !o.files.is_empty() {
         let .Some(turn) = w.turns.find(by.turn) else { return .Err("The turn ended.") }
         if !w.turn_rights(turn, by).contains("files.read") { return .Err("File access is required.") }
@@ -336,7 +331,7 @@ pub fn World.launch_thread(mut w: World, by: Thread, o: LaunchOrder) -> Result<s
         host = by.host.clone()
     }
     if !o.effort.is_empty() && w.fit_effort(by.workspace, model_key(provider, model), o.effort).is_empty() { return .Err("This model does not take that effort.") }
-    let id = w.create_thread(NewThread { title: short(one_line(o.title.trim()), 80), workspace: by.workspace.clone(), project, provider: .Some(provider), profile: w.inherit_account(by.id, o.model), model, effort: o.effort.trim().clone(), mode, plan, folder, host })
+    let id = w.create_thread(NewThread { title: short(one_line(o.title.trim()), 80), workspace: by.workspace.clone(), project, provider: .Some(provider), profile: w.inherit_account(by.id, o.model), model, effort: o.effort.trim().clone(), plan, folder, host })
     if !branch.is_empty() { let _ = w.threads.edit(id, { mut t => t.branch = branch.clone() }) }
     w.group_with(by.id, id)
     if !o.base.trim().is_empty() { w.set_pref(.Thread(id.clone()), "start.base", o.base.trim()) }
@@ -402,7 +397,7 @@ priv fn World.manage_queue(mut w: World, by: Caller, a: ManageQueue) -> Result<s
     }
     let .Some(at) = t.queue.find_index({ q => q.id == a.message.trim() }) else { return .Err("No waiting message has the id \"${a.message}\". It may have gone out already. The action list shows them.") }
     let mine = t.queue[at].clone()
-    if a.action != "read" && t.id != by.thread.id { if w.wider_than(by.thread, t) is .Some(why) { return .Err(why) } }
+    if a.action != "read" && t.id != by.thread.id { if w.works_beyond(by.thread, t) is .Some(why) { return .Err(why) } }
     if a.action != "read" && mine.held > now() { return .Err("Someone is editing this message.") }
     match a.action {
         "read" => .Ok("From ${w.waiting_from(mine)}:\n\n${mine.text}")

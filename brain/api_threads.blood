@@ -14,7 +14,6 @@ pub struct ApiStartThread {
     @kit.Args(about: "Name for the new branch") pub branch: str = "",
     @kit.Args(about: "A JSON schema. The answer is then data that fits it, and wait_thread returns it as `data`.") pub schema: str = "",
     @kit.Args(about: "Id or name of a bot to talk to") pub bot: str = "",
-    @kit.Args(about: "What the thread may do without asking. Without it the usual one of its place, and never more than you may.", choices: "ask|edits|auto|full") pub mode: str = "",
     @kit.Args(about: "Id or name of the workspace, when there is no project or bot") pub workspace: str = "",
 }
 
@@ -191,19 +190,8 @@ priv fn World.api_start_thread(mut w: World, q: Req, args: str, way: str) -> Res
         let .Some(b) = w.api_bot(q, a.bot.trim()) else { return .Err("There is no bot ${a.bot}.") }
         if b.archived { return .Err("The bot ${b.name} is not in use any more.") }
         n.bot = b.id.clone()
-        if w.app_ceiling(q.session) != .Full { return .Err("Bots work with full permission, and this app has less.") }
+        if !w.app_is_full(q.session) { return .Err("Only an app with full access can talk to bots.") }
     }
-    let most = w.app_ceiling(q.session)
-    let mode = w.first_mode(q.workspace, n.project)
-    let limit = mode_of_key(w.policy.maximum) ?? wire.Mode.Full
-    if limit.rank() < most.rank() { most = limit }
-    if mode.rank() > most.rank() { mode = most }
-    if !a.mode.trim().is_empty() {
-        let .Some(m) = mode_of_key(std.text.lower(a.mode.trim())) else { return .Err("The mode is ask, edits, auto or full.") }
-        if m.rank() > most.rank() { return .Err("This app may start threads with \"${mode_name(most)}\" at most.") }
-        mode = m
-    }
-    n.mode = mode_key(mode)
     if !a.model.trim().is_empty() {
         let m = w.model_named(q.workspace, a.model, n.project)?
         n.provider = .Some(m.0.clone())
@@ -216,6 +204,7 @@ priv fn World.api_start_thread(mut w: World, q: Req, args: str, way: str) -> Res
         if !problem.is_empty() { return .Err(problem) }
     }
     let id = w.create_thread(n)
+    if !w.app_is_full(q.session) { w.set_pref(.Thread(id.clone()), APP_THREAD, q.session) }
     if !a.base.trim().is_empty() {
         w.set_pref(.Thread(id.clone()), "start.base", a.base.trim())
         w.set_pref(.Thread(id.clone()), "suite.base", a.base.trim())
@@ -263,18 +252,14 @@ priv fn World.api_send_message(mut w: World, q: Req, args: str, way: str) -> Res
     })
 }
 
-/// Answers what a thread waits for. A request for permission can only be declined this way: the words say why.
+/// Answers what a thread waits for.
 priv fn World.api_answer(mut w: World, q: Req, a: Ask, text: str) -> str needs { Change } {
     let .Some(r) = a.request else {
         if !a.fields.is_empty() { return "This thread waits for values that must not get into the conversation. A person enters them on its page." }
         let _ = w.answer_ask(a.clone(), q.user, text)
         return ""
     }
-    if r.kind != .Question {
-        w.reply_to(a, wire.Reply { text: text.clone() })
-        w.close_request(a.clone(), q.user, "Declined: $text")
-        return ""
-    }
+    if r.kind != .Question { return "This thread waits for a yes or no to an MCP server. A person gives it on its page." }
     if r.questions.len() != 1 { return "This thread asks ${r.questions.len()} questions at once. Answer them on its page." }
     let x = r.questions[0].clone()
     let sent: Vec<(str, str)> = [("text-${x.id}", text.clone())]

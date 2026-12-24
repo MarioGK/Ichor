@@ -8,16 +8,14 @@ fn Live.claude_message(mut l: Live, content: str) {
 fn Live.claude_command(mut l: Live, job: Job) -> std.sys.Command needs { std.sys.Fs } {
     let t = job.turn
     let cmd = provider_command(job, "claude")
-    cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--include-partial-messages", "--replay-user-messages", "--forward-subagent-text", "--verbose"]
-    cmd.args.append_move(claude_mode(t))
+    cmd.args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--include-partial-messages", "--replay-user-messages", "--forward-subagent-text", "--verbose", "--permission-prompt-tool", "stdio"]
+    // Only a turn that plans keeps the rules of Claude Code for it.
+    if t.plan { cmd.args.push("--permission-mode"); cmd.args.push("plan") } else { cmd.args.push("--dangerously-skip-permissions") }
     if !t.hidden_skills.is_empty() {
         let overrides: Vec<str> = []
         for name in t.hidden_skills { overrides.push("${quoted(name)}:\"off\"") }
-        let rules = "\"skillOverrides\":{${std.text.join(overrides, ",")}}"
-        if cmd.args.contains("--settings") {
-            let settings = cmd.args.pop() ?? "{}"
-            cmd.args.push("{${rules},${settings[1..settings.len()]}")
-        } else { cmd.args.push("--settings"); cmd.args.push("{$rules}") }
+        cmd.args.push("--settings")
+        cmd.args.push("{\"skillOverrides\":{${std.text.join(overrides, ",")}}}")
     }
     let extra = claude_settings(t)
     if !extra.is_empty() {

@@ -216,7 +216,7 @@ pub fn World.prompt_link_page(w: World, q: Req) -> Page needs { std.sys.Clock } 
     kit.end(mut h)
     h.raw("<div class=\"scroll\"><div class=\"wrap home\">")
     kit.elem(mut h, "h2", [("class", "greet")], "Review before sending")
-    kit.say(mut h, "muted", "This draft came from a link. Nothing is sent until you press Send, and your permission mode and branch stay as usual.")
+    kit.say(mut h, "muted", "This draft came from a link. Nothing is sent until you press Send, and your branch stays as usual.")
 
     if stripped > 0 {
         kit.div(mut h, "card warn-card")

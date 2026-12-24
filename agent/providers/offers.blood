@@ -41,9 +41,6 @@ fn local_login(provider: wire.Provider) -> bool needs { std.sys.Env, std.sys.Fs 
 /// A token in the environment, for example for a gateway.
 fn has_claude_key() -> bool needs { std.sys.Env } { !(std.sys.Env.var("ANTHROPIC_AUTH_TOKEN") ?? "").is_empty() }
 
-/// The modes of each program. OpenCode has no reviewer of its own.
-fn modes_of(p: wire.Provider) -> Vec<wire.Mode> { if p == .OpenCode { [.Ask, .Edits, .Full] } else { [.Ask, .Edits, .Auto, .Full] } }
-
 /// OpenCode by itself, or the server that a person named.
 priv fn open_probe(program: str, args: Vec<str>, limit: u64, env: Vec<str>, place: (str, str)) -> std.sys.Command {
     let words: Vec<str> = if place.0.is_empty() { ["--standalone"] } else { ["--server", place.0.clone()] }
@@ -88,7 +85,7 @@ pub fn offers(env: Vec<str>, place: (str, str)) -> Vec<wire.Offer> needs { std.s
     let result: Vec<wire.Offer> = []
     for i in 0..providers.len() {
         if !paths[i].contains("/") { continue }
-        let offer = wire.Offer { provider: providers[i].clone(), forks: true, path: paths[i].clone(), at: wall_ms(), modes: modes_of(providers[i]) }
+        let offer = wire.Offer { provider: providers[i].clone(), forks: true, path: paths[i].clone(), at: wall_ms() }
         if outputs.len() == commands.len() {
             offer.version = outputs[i].stdout.trim()
             let status = outputs[i + 4].stdout.trim()
@@ -102,7 +99,6 @@ pub fn offers(env: Vec<str>, place: (str, str)) -> Vec<wire.Offer> needs { std.s
                 }
                 .Codex => {
                     offer.signed_in = outputs[i + 4].status is .Code { code: 0 }
-                    if offer.signed_in { offer.modes = codex_modes(paths[1]) }
                     offer.details = codex_models(if codex_list == "" { outputs[12].stdout } else { codex_list }, codex_daybreak())
                 }
                 .Antigravity => {

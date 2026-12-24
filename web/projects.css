@@ -59,7 +59,7 @@ dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; overflow-wrap: any
 .suite-row summary small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .suite-row > .stack { padding: 2px 12px 10px; }
 .layout-text { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--code-bg); color: var(--code-text); font: var(--code-size)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.layout-card[data-approved="no"] { border-color: color-mix(in srgb, var(--ask) 45%, var(--line)); }
+.layout-card.waits { border-color: color-mix(in srgb, var(--ask) 45%, var(--line)); }
 .clone-card progress { width: 100%; height: 6px; appearance: none; border: 0; border-radius: 99px; overflow: hidden; background: var(--active); }
 #project-facts [data-c="file.schema"] { display: flex; align-items: center; min-height: 28px; }
 #changes:has(#diff .no-repository) :is(.diffs-bar, #diff-place > form, #log) { display: none; }

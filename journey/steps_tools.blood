@@ -255,7 +255,7 @@ priv fn tool_launches(mut b: Browser, w: World, model: str) needs { Drive } fail
     b.step("Two independent threads share their caller's checkout and a retry returns the same threads")?
     b.open(w.origin)?
     tools_model(mut b, model)?
-    b.fill("composer.text", "Make a local file fruit.txt with one word MANDARIN. Then call Noe launch_threads once with request_id pair47, wake false, threads with titles First picker and Second picker, each model $model and mode full, shared checkout. The first task is 'Read fruit.txt, reply with its contents followed by FIRST'. The second is 'Read fruit.txt, reply with its contents followed by SECOND'. Repeat the identical launch_threads call with the same request_id. Call wait_for_thread with seconds 45 for each id and read each result. Then reply only PICKED.")?
+    b.fill("composer.text", "Make a local file fruit.txt with one word MANDARIN. Then call Noe launch_threads once with request_id pair47, wake false, threads with titles First picker and Second picker, each model $model, shared checkout. The first task is 'Read fruit.txt, reply with its contents followed by FIRST'. The second is 'Read fruit.txt, reply with its contents followed by SECOND'. Repeat the identical launch_threads call with the same request_id. Call wait_for_thread with seconds 45 for each id and read each result. Then reply only PICKED.")?
     b.click_for("composer.send", .Page("/t/th_"))?
     let id = b.read("location.pathname.split('/').pop()")?
     tool_response(mut b, "PICKED")?
@@ -263,7 +263,7 @@ priv fn tool_launches(mut b: Browser, w: World, model: str) needs { Drive } fail
     for title in ["First picker", "Second picker"] {
         tools_follow(mut b, title)?
         b.see("MANDARIN", "#turns .it .md")?
-        b.wait_for("the requested model and mode", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(model)} && document.querySelector('[data-c=\"composer.mode\"]').value === 'full'")?
+        b.wait_for("the requested model", "document.querySelector('[data-c=\"composer.model\"]').value === ${std.json.encode(model)}")?
         b.open("${w.origin}/t/$id")?
     }
     b.proves("t3.tools.create-threads")
@@ -407,12 +407,12 @@ priv fn tool_worker_steps(mut b: Browser, w: World, model: str) needs { Drive } 
     b.click_for("profile.save", .Text("Remove account"))?
     let _ = queue_start(mut b, w, model, "Use Noe list_models with refresh true and search $chosen. Then search for Pear harvest using list_models. Answer only READY47.")?
     tool_response(mut b, "READY47")?
-    for word in ["$model (favorite) (default)", "@Pears/$chosen (Pear harvest)", "Permission of what you start:", "account):", "Refresh requested."] { tool_heard(mut b, word)? }
+    for word in ["$model (favorite) (default)", "@Pears/$chosen (Pear harvest)", "account):", "Refresh requested."] { tool_heard(mut b, word)? }
     b.proves("t3.tools.capabilities")
     b.step("Read worker load and change just the worker's restart preference")?
     let source = queue_start(mut b, w, model, "Use list_models for server Work server with refresh true and search $chosen. Then find read_server and manage_server with t3_tool_search and invoke through tool_call. Read this server, use stop_retrying on it, then read again and reply only CHECKED47.")?
     tool_response(mut b, "CHECKED47")?
-    for word in [model.clone(), "Refresh requested.", "Permission of what you start:", "account):", "Work server (ho_workers)", "version ", "retry interrupted turns: true", "retry interrupted turns: false", "bytes free", "I/O "] { tool_heard(mut b, word)? }
+    for word in [model.clone(), "Refresh requested.", "account):", "Work server (ho_workers)", "version ", "retry interrupted turns: true", "retry interrupted turns: false", "bytes free", "I/O "] { tool_heard(mut b, word)? }
     b.open("${w.origin}/fleet")?
     b.wait_for("only the worker's setting changed", "[...document.querySelectorAll('[data-c=\"fleet.go-on\"]')].filter(e=>!e.checked).length===1 && [...document.querySelectorAll('#fleet .card')].some(c=>c.innerText.includes('Work server')&&c.querySelector('[data-c=\"fleet.go-on\"]:not(:checked)'))")?
     b.open(source)?

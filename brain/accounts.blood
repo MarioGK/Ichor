@@ -45,9 +45,9 @@ pub fn World.offers_on(w: World, h: Host, workspace: str) -> Vec<wire.Offer> {
             for i in 0..o.details.len() { known.insert(o.details[i].id.clone(), i) }
             let details: Vec<wire.Model> = []
             for id in ids { details.push(match known.lookup(id) { .Some(i) => o.details[i].clone(), .None => wire.Model { id: "" } }) }
-            out.push(wire.Offer { provider: o.provider.clone(), version: o.version.clone(), signed_in: true, models: ids, forks: o.forks, modes: o.modes.clone(), details })
+            out.push(wire.Offer { provider: o.provider.clone(), version: o.version.clone(), signed_in: true, models: ids, forks: o.forks, details })
         } else if own { out.push(o.clone()) }
-        else { out.push(wire.Offer { provider: o.provider.clone(), version: o.version.clone(), forks: o.forks, modes: o.modes.clone() }) }
+        else { out.push(wire.Offer { provider: o.provider.clone(), version: o.version.clone(), forks: o.forks }) }
     }
     w.with_endpoints(h, workspace, mut out)
     out
@@ -367,14 +367,6 @@ priv fn sign_in_note(mut h: http.HtmlBuf, p: wire.Provider, class: str, installe
 
 /// On top of a thread whose provider is not installed or signed in, or whose turn waits for it.
 pub fn World.sign_in_needed(w: World, mut h: http.HtmlBuf, t: Thread) needs { std.sys.Clock } {
-    if w.above_policy(t) {
-        kit.div(mut h, "line notice")
-        kit.say(mut h, "grow wraps", "${w.policy.organization} requires a lower permission mode. Change Permission before sending.")
-        let limit = mode_of_key(w.policy.maximum) ?? wire.Mode.Ask
-        kit.button(mut h, "policy.lower", "Use ${mode_name(limit)}", "", .Plain, .Post("/t/${t.id}/mode?lower=1"))
-        kit.end(mut h)
-        return
-    }
     if t.provider is .Other { .. } && !w.is_room(t.id) { kit.say(mut h, "notice wraps", t.provider.gone()); return }
     if !t.bot.is_empty() && t.state != .Queued && t.state != .Failed { return }
     let id = w.pref(.Thread(t.id.clone()), "account.profile")

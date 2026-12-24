@@ -1,6 +1,6 @@
-/* Permission, requests of running turns, and their questions. */
-.mode-choice { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+/* The switch for plans, and questions of running turns. */
 .plan-choice { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 8px; color: var(--muted); font-size: 13px; border-radius: 7px; cursor: pointer; }
+.plan-choice[hidden] { display: none; }
 .plan-choice:has(:checked) { color: var(--text); background: var(--active); }
 .ask-detail { margin: 0; max-height: 30dvh; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .question { border: 0; margin: 0; padding: 0; min-width: 0; gap: 8px; }

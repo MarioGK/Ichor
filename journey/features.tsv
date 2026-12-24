@@ -126,12 +126,12 @@ old.composer.slash	proven	Commands with /	/compact, /mission, /soul and /fleet, 
 old.composer.stash	proven	Put a prompt aside	Mod+S puts the text into a list of up to 20 (16,000 characters each) per project; restore, delete. Texts with keys are refused.
 old.composer.stop	proven	Stop from the composer	The send button becomes Stop while the bot works and nothing is written.
 old.composer.workspace-default	proven	Go back to the default model	One click lets the bot follow the default of the workspace again.
-old.decisions.approve	proven	Approve or deny	Approval cards have Approve and Deny.
+old.decisions.approve	dropped	Approve or deny	Approval cards have Approve and Deny.
 old.decisions.bot-tool	proven	Bot lists open decisions	Tool decisions.list.
 old.decisions.claim	proven	Claim a request before answering	One person claims it for 10 minutes; others see by whom. Release gives it back.
 old.decisions.count	proven	Number of open requests in the menu	A badge shows how many wait, also on each project.
 old.decisions.create	proven	Create a request yourself	HTTP /cmd/needs-you makes a request for the team.
-old.decisions.gate	proven	Risky steps wait for approval	Work items with words such as merge, push, deploy, delete, drop, secret, rotate or production wait until a person approves.
+old.decisions.gate	dropped	Risky steps wait for approval	Work items with words such as merge, push, deploy, delete, drop, secret, rotate or production wait until a person approves.
 old.decisions.inbox	proven	One inbox with what needs you	The first page lists all open requests of all projects, with kind, urgency, project and answer in place.
 old.decisions.revision	proven	No answer to an old question	An answer names the version it saw; a changed or closed request refuses it.
 old.decisions.secret	proven	Give a requested secret safely	A request of kind Secret takes the value to the vault; the model never sees it.
@@ -262,7 +262,7 @@ old.ops.vpn	proven	NetBird network for nodes	Lists peers of NetBird and makes ke
 old.policy.auto-merge	dead	Merge pull requests with evidence	Checks, QA and review give evidence for one commit; when all pass Noe merges, one at a time per branch.
 old.policy.freeze	dead	Freeze automatic merges	An owner stops all automatic merges at once; unfreezing needs the password.
 old.policy.pow	dead	Proof for the pull request in the title	The page of the bot shows the pull request, commit and checks passed.
-old.policy.protected	proven	Protected paths	Agents may not write files such as .github/workflows, CODEOWNERS, .noe and deploy; publishing them is refused.
+old.policy.protected	dropped	Protected paths	Agents may not write files such as .github/workflows, CODEOWNERS, .noe and deploy; publishing them is refused.
 old.policy.rules	dead	Rules for a repository in a file	.noe/policy.toml with required checks, merge method, protected paths and limits, read only from the main branch.
 old.prefs.density	proven	Spacing, times and badges	Comfortable or compact messages, show or hide times, show or hide states of projects.
 old.prefs.message-time	proven	Time of each message	Messages show when they were written, in the time zone of the browser.
@@ -486,9 +486,9 @@ t3.appearance.themes	proven	Built-in color themes	T3 Chat, Grove, Ocean, Ember, 
 t3.appearance.thread-details-items	open	Choose what thread details show	List of items to show, hide and reorder by dragging: environment, checkout, open in editor, scripts, branch and pull request, git actions, repositories, changes, servers, automations, lineage, side chats, tasks, usage limits, context window, machine load.
 t3.appearance.time-format	open	12-hour or 24-hour clock	System default, 12-hour or 24-hour for every time shown.
 t3.appearance.word-wrap	proven	Wrap long lines by default	Default on: code blocks, diffs and file previews wrap. Each block also has its own button.
-t3.approval.card	proven	Approve or decline an action	Commands, file changes, reads and app access show in full with Approve, Always allow this session and Decline. Long text must be scrollable to its end.
-t3.approval.feedback	proven	Decline with words	Typing a message while an approval waits declines it and sends the text as the reason. When the approval changed meanwhile, nothing is sent.
-t3.approval.subagent	proven	Approve for a subagent in the parent	Requests of subagents show in the parent conversation with their name and a link.
+t3.approval.card	dropped	Approve or decline an action	Commands, file changes, reads and app access show in full with Approve, Always allow this session and Decline. Long text must be scrollable to its end.
+t3.approval.feedback	dropped	Decline with words	Typing a message while an approval waits declines it and sends the text as the reason. When the approval changed meanwhile, nothing is sent.
+t3.approval.subagent	dropped	Approve for a subagent in the parent	Requests of subagents show in the parent conversation with their name and a link.
 t3.attach.audio	open	Audio in messages	Sound files show a small player with waveform and length inside the message.
 t3.attach.download	open	Download or save an attachment	Each sent file and picture can be downloaded from its preview or menu.
 t3.attach.draft-preview	open	Preview any file before sending	A click on a file chip in the draft opens the same preview as after sending.
@@ -865,7 +865,7 @@ t3.git.one-click	open	Commit, push and pull request together	One button offers t
 t3.git.progress	open	Progress with output of hooks	Shows branch, commit, push and pull request as steps, and the output of Git hooks while they run. A commit may take 10 minutes.
 t3.git.pull	proven	Pull the latest changes	'Sync' fast-forwards from upstream; a branch that diverged is refused with a hint.
 t3.git.push	proven	Push the branch	Pushes and sets the upstream; says when nothing is to push, HEAD is detached or the branch is behind.
-t3.git.push-hooks	open	Ask before running push hooks	In restricted modes the push hooks of a repository must be approved as they are; a change asks again, at most 3 times.
+t3.git.push-hooks	dropped	Ask before running push hooks	In restricted modes the push hooks of a repository must be approved as they are; a change asks again, at most 3 times.
 t3.history.recall	proven	Recall sent prompts with the arrow keys	ArrowUp in an empty composer shows earlier prompts of the thread, ArrowDown goes forward. Editing one makes it a normal draft. Older ones load on the way.
 t3.history.recall-mentions	open	Recalled prompts keep their mentions	Thread and machine chips come back with the text.
 t3.install.add-to-path	native	Put the command on the path	About, t3 command installs, removes or adds the command to PATH.
@@ -1061,7 +1061,7 @@ t3.model.favorites	proven	Favorite models	A star keeps a model in a Favorites gr
 t3.model.limits	proven	Usage limits at the composer	A notice shows used-up limits per account with reset time, offers another model with 'Use <model>' and hides account names until clicked.
 t3.model.not-ready	proven	Say why a provider cannot be used	The picker shows not installed, not signed in, limited or disabled with the reason and opens its setup.
 t3.model.options	proven	Other options of a model	Fast and ultrafast mode, thinking on or off, context window size and agent of the provider, each when the model has it. Kept per thread.
-t3.model.permissions	open	Permission mode in the composer	Supervised, Auto-accept edits, Auto or Full access (default) per thread, with Ctrl/Cmd+Shift+A. Unsupported modes are off with a reason.
+t3.model.permissions	dropped	Permission mode in the composer	Supervised, Auto-accept edits, Auto or Full access (default) per thread, with Ctrl/Cmd+Shift+A. Unsupported modes are off with a reason.
 t3.model.picker	proven	Model picker with search	Ctrl/Cmd+Shift+M opens a list by provider with search, descriptions and marks for new or unavailable models. Arrow keys work, Ctrl/Cmd+1 to 9 take a row on the desktop, and shift+arrows change the provider.
 t3.model.remembered	proven	Last model is remembered	A new thread starts with the last provider, model and options; a project default goes first.
 t3.model.switch-in-thread	proven	Change the model inside a thread	The next message uses the new model. Another provider is possible when the provider allows a handover, else the picker says 'Start a new thread to switch providers'.
@@ -1096,7 +1096,7 @@ t3.multi-repo.choose-repos	proven	Choose the repositories of a thread	Before sen
 t3.multi-repo.code-workspace	proven	Import a VS Code workspace file	Folders of a .code-workspace file are offered when adding.
 t3.multi-repo.discover	proven	Find repositories inside a folder	A plain project folder may hold several repositories; they are found one level down and one more inside plain folders, and the list follows the disk. Worktrees of others are left out.
 t3.multi-repo.ignore	proven	Leave repositories out	ignoreRepositories in t3.json names paths that do not belong to the project.
-t3.multi-repo.layout-approval	open	Approve layout commands first	The exact text of both commands must be approved by a person for each environment; a change needs a new approval, which can be taken back in Settings. Agents can never approve.
+t3.multi-repo.layout-approval	dropped	Approve layout commands first	The exact text of both commands must be approved by a person for each environment; a change needs a new approval, which can be taken back in Settings. Agents can never approve.
 t3.multi-repo.layout-create	proven	Own command that lays out the folder	worktreeLayout.create in t3.json fills the folder instead of T3 Code: 10 minutes, one at a time for each project, with T3_PROJECT_ROOT, T3_WORKTREE_ROOT, T3_WORKTREE_PROJECT_PATH, T3_WORKTREE_BRANCH, T3_WORKTREE_BASE and T3_WORKTREE_REPOSITORIES. A failure is rolled back.
 t3.multi-repo.layout-remove	proven	Own command that removes the folder	worktreeLayout.remove runs before cleanup with the same variables.
 t3.multi-repo.repo-sections	proven	Git state for each repository	Thread details list changed repositories with branch, counts, pull request and own Git actions; the diff has a repository picker or shows all.
@@ -1141,18 +1141,18 @@ t3.panel.resize	proven	Change the width of the panel	Drag the edge; one width fo
 t3.panel.tabs	proven	Right panel with free tabs	Browser, terminal, files, diff, pull request, linked items, device, subagents and side chat as tabs in any number; order by dragging, rename, close others, to the right or all.
 t3.panel.toggle	proven	Show and hide the panel	Button and mod+alt+b.
 t3.permissions.agent-browser-switch	proven	Switch off the browser for agents	Agent browser access per machine and project; off removes the preview tools.
-t3.permissions.app-access	open	External app access of Codex	Codex asks for access to an app or connector: once, for the session or for good, in the chat.
-t3.permissions.approval-card	proven	Approve or decline an action	The request stands in the composer with the command, file change, file read or permission, long text shortened with its end shown. Answers: once, for this session, always (when the provider offers it), decline, cancel. Typing a reply declines with that text (Claude).
-t3.permissions.ceiling	proven	Helpers never exceed their parent	A delegate, a sent message or a new thread cannot have a wider mode than the thread that made it; the call is refused with a reason.
+t3.permissions.app-access	dropped	External app access of Codex	Codex asks for access to an app or connector: once, for the session or for good, in the chat.
+t3.permissions.approval-card	dropped	Approve or decline an action	The request stands in the composer with the command, file change, file read or permission, long text shortened with its end shown. Answers: once, for this session, always (when the provider offers it), decline, cancel. Typing a reply declines with that text (Claude).
+t3.permissions.ceiling	dropped	Helpers never exceed their parent	A delegate, a sent message or a new thread cannot have a wider mode than the thread that made it; the call is refused with a reason.
 t3.permissions.clarifying-questions	open	Questions of the provider's own tool	AskUserQuestion of Claude and request_user_input of Codex show as a panel: several questions, single or multiple choice, previews, own text, attachments. Codex can go on working while it asks.
-t3.permissions.default-mode	proven	Default permission mode	Setting for new threads, with an override per project.
-t3.permissions.full-access-override	proven	Say why Full access still asked	When Claude's own rule or a provider check asks in Full access, the card says which one.
-t3.permissions.modes	open	Permission mode per thread	Supervised asks for commands and edits, Auto-accept edits asks for the rest, Auto lets the provider's reviewer decide, Full access asks nothing (default). Chosen in the composer or with mod+shift+a. A mode that the provider lacks falls back to a stricter one, and the menu says so.
+t3.permissions.default-mode	dropped	Default permission mode	Setting for new threads, with an override per project.
+t3.permissions.full-access-override	dropped	Say why Full access still asked	When Claude's own rule or a provider check asks in Full access, the card says which one.
+t3.permissions.modes	dropped	Permission mode per thread	Supervised asks for commands and edits, Auto-accept edits asks for the rest, Auto lets the provider's reviewer decide, Full access asks nothing (default). Chosen in the composer or with mod+shift+a. A mode that the provider lacks falls back to a stricter one, and the menu says so.
 t3.permissions.plan-mode	proven	Plan mode	A switch in the composer: the agent only plans; the plan shows as a card with Implement (here or in a new thread), copy and save as a file. Subagents of a plan thread plan too.
-t3.permissions.provider-limits	open	Offer only modes the provider allows	Codex offers only the modes that requirements.toml or device management permit; a thread with a forbidden mode runs in Supervised. Without an answer every mode is offered.
-t3.permissions.push-hooks	proven	Ask before running Git push hooks	Below Full access a push by the pull request tool that would run local hooks asks each time and names branch, files and commands. Declining cancels the push.
-t3.permissions.remember-tools	proven	Always allow a T3 tool in a project	Codex: Always allow in this project remembers one tool of T3 for that project and account. Settings, Tools lists these approvals with filters, Revoke and Reset all.
-t3.permissions.subagent-approvals	proven	Approve for subagents in the parent	Requests of a child show in the parent thread with the name of the child and can be answered there.
+t3.permissions.provider-limits	dropped	Offer only modes the provider allows	Codex offers only the modes that requirements.toml or device management permit; a thread with a forbidden mode runs in Supervised. Without an answer every mode is offered.
+t3.permissions.push-hooks	dropped	Ask before running Git push hooks	Below Full access a push by the pull request tool that would run local hooks asks each time and names branch, files and commands. Declining cancels the push.
+t3.permissions.remember-tools	dropped	Always allow a T3 tool in a project	Codex: Always allow in this project remembers one tool of T3 for that project and account. Settings, Tools lists these approvals with filters, Revoke and Reset all.
+t3.permissions.subagent-approvals	dropped	Approve for subagents in the parent	Requests of a child show in the parent thread with the name of the child and can be answered there.
 t3.plan.card	proven	Proposed plan as a card	A plan of a provider shows as a card with its title. Over 900 characters or 20 lines it shows 10 lines and 'Expand plan'.
 t3.plan.export	proven	Copy, download or save a plan	The card menu copies the plan, downloads it as <title>.md or saves it to a path in the workspace.
 t3.plan.mode	proven	Plan mode for a turn	A thread can run in plan mode, where the agent only plans. The mode exists for tools, workflows and scheduled runs; the composer always starts in the default mode.
@@ -1164,7 +1164,7 @@ t3.policy.feature-limits	proven	Switch capabilities off by policy	webhookTasks, 
 t3.policy.file	proven	Policy of an organization	A JSON file, macOS profile or Windows registry value with schemaVersion, organization, supportUrl, settings and limits. Read at start; wrong or two sources stop the start.
 t3.policy.limits	proven	Limits that nobody can get around	Highest permission mode, kinds of clients, remote access, webhooks, cookie import, preview tunnel, layout commands, linked machines, MCP gateway, telemetry.
 t3.policy.managed	proven	Policy of an administrator	A JSON file, device profile or registry value sets defaults and locks settings for everybody on a machine; locked controls show the organization and a link. The server refuses to start with an invalid policy.
-t3.policy.max-mode	proven	Largest permission mode	limits.maxRuntimeMode caps all threads; threads above it cannot run until lowered, and launch settings of providers are then fixed.
+t3.policy.max-mode	dropped	Largest permission mode	limits.maxRuntimeMode caps all threads; threads above it cannot run until lowered, and launch settings of providers are then fixed.
 t3.policy.providers	proven	Allowed providers and fixed settings	List of allowed providers; environment variables, program path and arguments fixed for all accounts of a provider.
 t3.policy.remote	proven	Signed policy from a web address	A pointer names an https address and public keys (Ed25519); the policy is loaded at each start, the last good copy is kept, and the start fails without one unless required is false.
 t3.policy.updates	proven	Control updates centrally	Off, own mirror, no nightly.
@@ -1275,7 +1275,7 @@ t3.previews.table	proven	CSV and TSV as table	Fast table with all rows, source o
 t3.project-settings.agent-access	proven	Browser and device access per project	Agents may use the browser or devices: default for all and override for each project; counts from the next session.
 t3.project-settings.auto-pull	proven	Keep default branch current	'Automatically pull' fast-forwards clean checkouts of the default branch from their upstream; skipped with local changes, untracked files, local commits, another branch or no upstream.
 t3.project-settings.default-model	open	Default model for each project	New threads of a project start with its own model and effort; a fallback model is used when the provider has no quota left.
-t3.project-settings.default-permissions	proven	Default permission mode for each project	New threads start with the permission mode of the project.
+t3.project-settings.default-permissions	dropped	Default permission mode for each project	New threads start with the permission mode of the project.
 t3.project-settings.default-workspace-mode	proven	Default workspace mode	New threads start in the current checkout or in a new worktree; default is the current checkout.
 t3.project-settings.fetch-interval	proven	Fetch remotes in the background	Remote refs are fetched every 30 seconds by default; the interval can be changed or switched off, and it slows down when nothing changes.
 t3.project-settings.icon-auto	proven	Icon found in the repository	The icon is taken from t3.json, else from usual places (favicon, app/icon, assets/logo, .idea/icon.svg, ...) or from link tags in source files; formats avif, gif, icns, ico, jpg, png, svg, webp.

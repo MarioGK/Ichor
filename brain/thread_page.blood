@@ -98,7 +98,7 @@ pub fn World.compose_prefilled(w: World, mut h: http.HtmlBuf, q: Req, thread: st
         if !prefill_model.is_empty() { pick = ModelPick { key: prefill_model.clone() } }
         if w.threads.find(thread) is .Some(t) { if w.selected_profile(t) is .Some(a) { pick.key = "${t.provider.name()}@${a.id}/${t.model}" } }
         w.draw_picker(mut h, q, workspace, pick, thread, match w.threads.find(thread) { .Some(t) => t.project.clone(), .None => project.clone() })
-        w.mode_menu(mut h, workspace, project, thread)
+        w.plan_switch(mut h, thread)
     }
     if thread.is_empty() { w.several_menu(mut h, workspace) }
     h.raw("<span id=\"composer-extra\"></span><span class=\"grow\"></span>")
@@ -522,9 +522,6 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         return .Go("/settings/accounts?logout=${current.id}")
     }
     if q.at(1).is_empty() || q.at(2) == "say" {
-        if q.at(2) == "say" && w.threads.find(q.at(1)) is .Some(t) && w.above_policy(t) {
-            return .Say("${w.policy.organization} requires a lower permission mode. Change Permission before sending.")
-        }
         let wrong = w.take_chips(q)
         if !wrong.is_empty() { return .Say(wrong) }
     }
@@ -547,7 +544,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         if !existing_wt.is_empty() && (q.field("project").is_empty() || !q.field("bot").is_empty()) { return .Missing }
         let n = NewThread {
             workspace: q.workspace.clone(), profile: profile.clone(), effort: q.field("effort"), bot: q.field("bot"),
-            project: q.field("project"), mode: q.field("mode"), plan: q.field("plan"),
+            project: q.field("project"), plan: q.field("plan"),
         }
         if split_model(base_model) is .Some(m) {
             n.provider = .Some(m.0.clone())
@@ -616,7 +613,6 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
             if w.folder_is_lost(t) { return .Say("The folder of this thread is gone. Choose below what should happen.") }
             if t.is_archived() { return .Say("This thread is archived and takes no messages. Unarchive it first.") }
             if text.trim().is_empty() && q.field("file").is_empty() && q.field("kept").is_empty() { return .Say("Write something first.") }
-            if w.say_to_request(id, q.user, q.field("request"), text) is .Some(done) { return done }
             if q.field("waiting").is_empty() {
                 if w.maybe_side_command(q, t, text) is .Some(reply) { return reply }
                 if w.maybe_goal_command(q, t, text) is .Some(reply) { return reply }
@@ -672,13 +668,7 @@ pub fn World.thread_act(mut w: World, q: Req) -> Reply needs { Change } {
         "promote" => w.promote_aside(id, q.user, q.at(3))
         "plan" => return w.plan_act(q, t)
         "mode" => {
-            if q.asked("lower") == "1" {
-                if w.above_policy(t) { w.set_mode(id, w.policy.maximum, if w.plans(t) { "on" } else { "" }) }
-                return .Go("/t/$id")
-            }
-            if mode_of_key(q.asked("mode")) is .Some(m) && m.rank() > (mode_of_key(w.policy.maximum) ?? wire.Mode.Full).rank() { return .Say("${w.policy.organization} does not allow that mode.") }
-            if mode_of_key(q.asked("mode")) is .None { return .Missing }
-            w.set_mode(id, q.asked("mode"), q.asked("plan"))
+            w.let_plan(id, q.asked("plan") == "on")
             w.touch("head:$id")
             return .Done
         }

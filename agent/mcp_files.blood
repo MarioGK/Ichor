@@ -21,7 +21,7 @@ priv fn mcp_paths(root: str, path: str, recursive: bool, mut paths: Vec<str>) ne
     }
 }
 
-pub fn mcp_file_work(root: str, name: str, args: str, protected: Vec<str>) -> str needs { std.sys.Fs } fails { Refused } {
+pub fn mcp_file_work(root: str, name: str, args: str) -> str needs { std.sys.Fs } fails { Refused } {
     let a = std.json.Value.parse(args) ?? fail Refused { text: "Give a JSON object." }
     let path = (a.get("path") ?? .Null).as_str() ?? ""
     if path.starts_with("/") || path.contains("\\") || path.contains("\0") { fail Refused { text: "Give a relative path." } }
@@ -58,7 +58,6 @@ pub fn mcp_file_work(root: str, name: str, args: str, protected: Vec<str>) -> st
         return wire.cut_text(std.text.join(lines.slice(start, std.num.min(start + count, lines.len())), "\n"), wire.RESULT_TEXT)
     }
     let relative = std.path.normalize(path)
-    if protected.any({ p => fits_path(p, relative) }) { fail Refused { text: "This project protects that file." } }
     if name == "delete_file" {
         let stat = std.sys.Fs.lstat(full) catch { e => fail refused(e) }
         if stat.kind != .File { fail Refused { text: "Choose one file." } }

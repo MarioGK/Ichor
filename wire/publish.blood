@@ -10,10 +10,6 @@ pub struct Publish {
     /// Commit what is not committed yet. Without a `message` nothing is done, and the answer says what it would be about.
     pub commit: bool = false,
     pub message: str = "",
-    /// Stop before the push when it would start hooks of the repository, and name them.
-    pub ask_hooks: bool = false,
-    /// Patterns of paths. A branch that changes one of them is refused.
-    pub protected: Vec<str> = [],
 }
 
 @derive(std.Json, std.Eq)
@@ -35,6 +31,4 @@ pub struct Published {
     pub examples: Vec<str> = [],
     /// The template for pull requests in the repository.
     pub template: str = "",
-    /// Nothing was pushed yet, because these programs would run. See `Publish.ask_hooks`.
-    pub hooks: Vec<str> = [],
 }

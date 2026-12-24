@@ -5,7 +5,7 @@ pub fn flow_retry_minutes(tries: u64) -> u64 { match tries { 1 => 5, 2 => 20, _ 
 @derive(std.Json)
 pub struct FlowOptions {
     pub checkout: str = "", pub effort: str = "",
-    pub brief: str = "", pub model: str = "", pub project: str = "", pub base: str = "", pub mode: str = "", pub plan: bool = false,
+    pub brief: str = "", pub model: str = "", pub project: str = "", pub base: str = "", pub plan: bool = false,
     pub title: str = "", pub choices: Vec<str> = [], pub reason: bool = false, pub kind: str = "", pub links: Vec<str> = [],
     pub timeout: u64 = 0, pub quiet: u64 = 0, pub channel: str = "", pub ms: u64 = 0,
     pub flow: str = "", pub run: str = "", pub why: str = "",
@@ -75,7 +75,7 @@ pub fn World.flow_apply(mut w: World, mut r: FlowRun, call: FlowStep, revision: 
                 w.say(s.thread, .Noe, "", "Your result did not match the schema. ${s.error}. Reply with the corrected JSON only.", [])
                 s.error = ""
             } else if s.error.is_empty() {
-                let n = NewThread { title: "${r.title}: ${s.name}", workspace: r.workspace.clone(), mode: o.mode.clone(), plan: if o.plan { "on" } else { "" } }
+                let n = NewThread { title: "${r.title}: ${s.name}", workspace: r.workspace.clone(), plan: if o.plan { "on" } else { "" } }
                 if !o.project.is_empty() {
                     for p in w.projects.rows.values() { if !p.archived && p.workspace == r.workspace && (p.id == o.project || p.name == o.project) { n.project = p.id.clone() } }
                     if n.project.is_empty() { s.error = "Choose an available project." }

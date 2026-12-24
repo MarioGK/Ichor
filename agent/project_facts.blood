@@ -244,7 +244,7 @@ pub fn without_login(url: str) -> str {
 pub fn project_work(setup: Setup, place: wire.Place, work: wire.ProjectWork) -> str needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Refused } {
     match work {
         .Status { revision, wait, github } => repository_status(setup, folder_of(setup, place)?, revision, wait, github)?
-        .PublishNow { thread, token, target, protected } => publish_now(setup, place, thread, token, target, protected)?
+        .PublishNow { thread, token, target } => publish_now(setup, place, thread, token, target)?
         .Repositories(plan) => prepare_repositories(setup, plan)?
         .Browse { path, create } => std.json.encode(browse(setup, path, create)?)
         .Facts { at, icon, have, known, org } => std.json.encode(project_facts(setup, at, icon, have, known, org))

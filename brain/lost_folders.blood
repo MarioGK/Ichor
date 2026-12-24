@@ -19,7 +19,7 @@ pub fn World.draw_lost_folder(w: World, t: Thread) -> http.SafeHtml {
     let p = w.projects.rows.get_cloned(t.project)
     let lost = p.is_some() && w.folder_is_lost(t)
     let attrs: Vec<(str, str)> = [("id", "lost-folder")]
-    if lost { attrs.push(("class", "card layout-card")); attrs.push(("data-approved", "no")) } else { attrs.push(("hidden", "")) }
+    if lost { attrs.push(("class", "card layout-card waits")) } else { attrs.push(("hidden", "")) }
     kit.open(mut h, "div", attrs)
     if lost { if p is .Some(x) {
         kit.elem(mut h, "b", [], "The folder of ${x.name} is gone")

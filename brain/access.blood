@@ -701,8 +701,6 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /p/*/facts", "threads.read")
         rule("POST /p/*/repos", "settings.write", "Added a related repository")
         rule("POST /p/*/repos/*", "settings.write", "Removed a related repository")
-        rule("POST /p/*/layout/approve", "terminals.use", "Approved the layout commands of a project")
-        rule("POST /p/*/layout/revoke", "terminals.use", "Took back the approval of layout commands")
         rule("POST /suite/*/look", "threads.read")
         rule("POST /suite/*/join/*", "git.write", "Added a repository to a thread")
         rule("POST /suite/*/part|commit|push|pull/*", "git.write", "Changed a repository of a thread")

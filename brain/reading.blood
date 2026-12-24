@@ -13,7 +13,7 @@ pub fn World.reading_page(w: World, q: Req) -> Page {
     kit.say(mut h, "muted", "These hold for this browser, right away.")
     kit.open(mut h, "form", [("class", "form"), ("id", "reading"), ("data-on:submit__prevent", "true")])
     reading_menu(mut h, "announce", "What a screen reader hears", [("", "Only the status"), ("messages", "Status and messages"), ("all", "Everything")], "Status is the start of a turn, when it needs you, and its end. Everything also names the current step.")
-    reading_switch(mut h, "title", "Status in the title of the window", "The title begins with Working, Needs approval or Needs your input, then the thread and its project. Others can see it on a shared screen.")
+    reading_switch(mut h, "title", "Status in the title of the window", "The title begins with Working or Needs your input, then the thread and its project. Others can see it on a shared screen.")
     reading_switch(mut h, "modifier", "Send with Ctrl or Command + Enter", "Enter adds a new line. Shift + Ctrl or Command + Enter uses the other send action.")
     reading_switch(mut h, "quietTab", "Hide notification badges", "Keep unread activity counts out of the tab title, icon and installed app badge on this device.")
     reading_switch(mut h, "nonotes", "No notes about other threads", "Otherwise a note says when a thread that you do not look at is done or needs you. A screen reader reads it too.")
@@ -55,10 +55,7 @@ priv fn World.pull_words(w: World, thread: str) -> str {
 /// What the script reads about the thread on the page. It is drawn with the head, so it changes with the state.
 pub fn World.draw_thread_state(w: World, mut h: http.HtmlBuf, t: Thread) {
     let state = if t.turn.is_empty() { "" } else { "working" }
-    for a in w.asks_here(t.id) {
-        let approval = match a.request { .Some(r) => r.kind != .Question, .None => false }
-        state = if approval { "approval" } else if state == "approval" { state } else { "input" }
-    }
+    if !w.asks_here(t.id).is_empty() { state = "input" }
     let project = match w.projects.find(t.project) { .Some(p) => p.name.clone(), .None => "" }
     kit.open(mut h, "span", [("id", "thread-state"), ("hidden", ""), ("data-state", state), ("data-title", t.title.clone()), ("data-project", project), ("data-pull", w.pull_words(t.id))])
     kit.close(mut h, "span")

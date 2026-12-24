@@ -17,7 +17,7 @@ Each remaining row is open. **Noe today** names the part you can use, or **none*
 | Share or export a bot | A package with secrets removed | Orca | none | Later |
 | Import from other bot apps | OpenClaw, Hermes, OpenBot | Orca | none | Later |
 | Remote group members | A bot on somebody else's server answers | Orca | none | Later |
-| Permission modes and remembered approvals | Ask before risky actions | both | both, for threads of people | Built. Bots keep full permission |
+| Permission modes and remembered approvals | Ask before risky actions | both | none | No. The owner wants full permission for everything |
 
 ## Missions, tasks and items
 

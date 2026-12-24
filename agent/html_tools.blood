@@ -11,7 +11,7 @@ pub struct HtmlPreview {
 }
 
 priv fn html_path(seat: BrowserSeat, path: str) -> str needs { std.sys.Fs } fails { Refused } {
-    if !seat.local_documents { fail Refused { text: "Local documents require full permission and file access." } }
+    if !seat.local_documents { fail Refused { text: "Local documents need file access, and a conversation that does more than plan." } }
     let full = inside(seat.folder, path)?
     let st = std.sys.Fs.stat(full) catch { e => fail refused(e) }
     if st.kind != .File || st.len > 2_048_000 { fail Refused { text: "Use a regular file up to 2 MB inside this folder." } }

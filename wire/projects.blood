@@ -29,10 +29,8 @@ pub struct Suite {
     /// are more than `SUITE_USUAL`.
     pub chosen: bool = false,
     pub repos: Vec<str> = [],
-    /// The commands of the file that lay out and remove the folder, as a person approved them. On the server the file must
-    /// still have the same text.
-    pub create: str = "",
-    pub remove: str = "",
+    /// The organization does not want the commands of the project that lay out and remove the folder.
+    pub bare: bool = false,
     /// Only one repository of it, for its state and what is done with it. `on` says that this is meant, because the path
     /// of the project itself is empty.
     pub one: bool = false,
@@ -86,7 +84,7 @@ pub struct ProjectAt {
 @derive(std.Json)
 pub enum ProjectWork {
     Status { revision: str, wait: bool, github: str },
-    PublishNow { thread: str, token: str, target: str, protected: Vec<str> },
+    PublishNow { thread: str, token: str, target: str },
     Repositories(RepositoryPlan),
     Publishing { project: str, target: str },
     ToolClone { id: str, url: str, other: str, to: str },

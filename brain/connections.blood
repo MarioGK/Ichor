@@ -738,7 +738,7 @@ pub fn World.tick_connections(mut w: World) needs { Change } {
 }
 
 pub fn World.connections_act(mut w: World, q: Req) -> Reply needs { Change } {
-    if w.allowances_act(q) is .Some(done) { return done }
+    if w.agent_browser_act(q) is .Some(done) { return done }
     let id = q.at(2)
     if id == "discover" { return w.mcp_discover(q) }
     if id == "hide" { return w.mcp_hide(q) }

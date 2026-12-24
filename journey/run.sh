@@ -50,7 +50,7 @@ kept="${XDG_CACHE_HOME:-$HOME/.cache}/noe"
 forge() {
     local dir="${XDG_CACHE_HOME:-$HOME/.cache}/noe/$1-$2" part
     if [[ -n $parts && $parts != *" pull"* && $parts != *" merge"* && $parts != *" issue"* && $parts != *" forges "* ]]; then
-        [[ $1 == forgejo && ( $parts == *" permothers "* || $parts == *" apps "* || $parts == *" tools "* || $parts == *" flows "* ) ]] || return 0
+        [[ $1 == forgejo && ( $parts == *" apps "* || $parts == *" tools "* || $parts == *" flows "* ) ]] || return 0
     fi
     if [[ ! -x $dir/$1 ]]; then
         mkdir -p "$dir"

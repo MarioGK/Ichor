@@ -54,7 +54,7 @@ priv fn World.connections_page(w: World, q: Req) -> Page needs { std.sys.Clock }
     select(mut h, "connections.list", "list", "Agents get", [("all", "The list of all tools"), ("short", "Three tools that find the others")], if w.wants_few(q.workspace) { "short" } else { "all" })
     h.raw("</form>")
     h.safe(w.draw_connections(q.workspace))
-    h.safe(w.draw_allowances(q.workspace, ""))
+    h.safe(w.draw_agent_browser(q.workspace))
     w.mcp_discovery_form(mut h, q.workspace)
     kit.end(mut h)
     kit.end(mut h)

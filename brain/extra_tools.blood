@@ -91,7 +91,6 @@ priv fn World.tool_server(w: World, by: Caller, name: str) -> Result<str, str> n
 }
 
 priv fn World.manage_server(mut w: World, by: Caller, a: ManageServer) -> Result<str, str> needs { Change } {
-    if w.mode_of(by.thread) != .Full { return .Err("Only a conversation with full permission may change servers.") }
     let h = w.tool_host(by, a.server)?
     match a.action {
         "pause" | "resume" => { let _ = w.hosts.edit(h.id, { mut x => x.paused = a.action == "pause" }) }
@@ -135,8 +134,7 @@ priv fn World.manage_project(mut w: World, by: Caller, a: ManageProject) -> Resu
     if a.action == "remove" && !a.force {
         for t in w.threads.rows.values() { if t.project == id { return .Err("This project has threads. Removing it requires force.") } }
     }
-    let fields: Vec<(str, str)> = [("name", if a.name.is_empty() { p.name.clone() } else { a.name.clone() }), ("url", if a.url.is_empty() { p.url.clone() } else { a.url.clone() }), ("base", if a.base.is_empty() { p.base.clone() } else { a.base.clone() }), ("setup", if a.setup.is_empty() { p.setup.clone() } else { a.setup.clone() }), ("mode", w.pref(.Project(id.clone()), "permission.mode"))]
-    fields.push(("protected", w.pref(.Project(id.clone()), PROTECTED_PREF)))
+    let fields: Vec<(str, str)> = [("name", if a.name.is_empty() { p.name.clone() } else { a.name.clone() }), ("url", if a.url.is_empty() { p.url.clone() } else { a.url.clone() }), ("base", if a.base.is_empty() { p.base.clone() } else { a.base.clone() }), ("setup", if a.setup.is_empty() { p.setup.clone() } else { a.setup.clone() })]
     let .Some(user) = w.person_of(w.tool_session) else { return .Err("A person must start this turn.") }
     let q = Req { user, session: w.tool_session.clone(), workspace: by.thread.workspace.clone(), path: if create { ["p"] } else if a.action == "remove" { ["p", id, "archive"] } else { ["p", id] }, sent: fields, query: [] }
     match w.act(q) { .Go(url) => .Ok("Saved: $url"), .Wrong { message, .. } | .Refused(message) | .Say(message) => .Err(message.clone()), _ => .Err("No project changed.") }

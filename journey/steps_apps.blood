@@ -68,12 +68,12 @@ pub fn outside_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         if evil.status != 400 { fail Fault.Wrong("The address $back was taken: ${evil.status}") }
     }
 
-    b.step("The first connection opens a page with five levels")?
+    b.step("The first connection opens a page with three levels")?
     let (reader, url) = app_begin(w, "Night owl")?
     b.open(url)?
     b.see("Connect Night owl?")?
     b.see("Approve only what you have just started yourself.")?
-    b.wait_for("five levels, and Auto is chosen", "[...document.querySelectorAll('.level b')].map(e => e.textContent).join() === 'Read only,Supervised,Auto-accept edits,Auto,Full access' && document.querySelector('[name=level]:checked').value === 'auto'")?
+    b.wait_for("three levels, and the middle one is chosen", "[...document.querySelectorAll('.level b')].map(e => e.textContent).join() === 'Read only,Own threads,Full access' && document.querySelector('[name=level]:checked').value === 'supervised'")?
     b.look("connect")?
     b.pick("connect.level", "read", .Any)?
     b.wait_for("the button works a moment later", "!document.querySelector('[data-c=\"connect.approve\"]').disabled")?
@@ -92,21 +92,24 @@ pub fn outside_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     let direct = w.direct(by_token(reads), .Post, "/p", "name=No&url=https://example.com/n.git&base=main")?
     if direct.status != 403 { fail Fault.Wrong("The app could use a page to change something: ${direct.status}") }
 
-    b.step("A supervised app starts only threads that ask, and cannot get more through a page")?
+    b.step("An app for its own threads goes on with those, and not with others, nor through a page")?
     let (careful, asks) = app_begin(w, "Careful")?
     b.open(asks)?
     b.pick("connect.level", "supervised", .Any)?
     b.wait_for("the button works a moment later", "!document.querySelector('[data-c=\"connect.approve\"]').disabled")?
     b.click_for("connect.approve", .Page("/_noe/livez"))?
     let some = app_finish(mut b, w, careful)?
-    let much = app_tool(w, some, "start_thread", "{\"message\":\"Hello\",\"mode\":\"full\"}")?
-    if json_at(much, "result.isError")? != "true" || !much.contains("Ask first") { fail Fault.Wrong("It could start a thread with full permission: $much") }
-    let free = json_at(w.command(by_cookie(w.cookie), "/api/start_thread", "{\"message\":\"Not for apps\",\"mode\":\"full\"}", "")?.text, "id")?
+    let model = "claude/${w.model(.Claude)?}"
+    let mine = json_at(app_tool(w, some, "start_thread", "{\"message\":\"Reply only with the word OK\",\"model\":\"$model\"}")?, "result.structuredContent.id")?
+    if !mine.starts_with("th_") { fail Fault.Wrong("It could not start a thread: $mine") }
+    let more = app_tool(w, some, "send_message", "{\"thread\":\"$mine\",\"message\":\"Reply only with the word MORE\"}")?
+    if json_at(more, "result.isError")? == "true" { fail Fault.Wrong("It could not go on with its own thread: $more") }
+    let free = json_at(w.command(by_cookie(w.cookie), "/api/start_thread", "{\"message\":\"Not for apps\",\"model\":\"$model\"}", "")?.text, "id")?
     let through = app_tool(w, some, "send_message", "{\"thread\":\"$free\",\"message\":\"Do this\"}")?
-    if json_at(through, "result.isError")? != "true" { fail Fault.Wrong("It wrote to a thread that may do more: $through") }
+    if json_at(through, "result.isError")? != "true" || !through.contains("threads that it started") { fail Fault.Wrong("It wrote to the thread of a person: $through") }
     for path in ["/t/$free/say", "/t/$free/mode", "/api/do/t/$free/say"] {
-        let got = w.direct(by_token(some), .Post, path, "text=Do this&mode=full")?
-        if got.status != 403 { fail Fault.Wrong("$path answered ${got.status} to a supervised app") }
+        let got = w.direct(by_token(some), .Post, path, "text=Do this")?
+        if got.status != 403 { fail Fault.Wrong("$path answered ${got.status} to an app for its own threads") }
     }
     let _ = w.command(by_cookie(w.cookie), "/api/stop_thread", "{\"thread\":\"$free\"}", "")?
 

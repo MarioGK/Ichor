@@ -19,17 +19,15 @@ pub fn mcp_file_tools() -> Vec<str> {
 pub fn World.mcp_files_allowed(w: World, by: Caller) -> bool {
     if is_tidy(by.thread) || w.plans(by.thread) { return false }
     let .Some(turn) = w.turns.find(by.turn) else { return false }
-    if turn.plan || turn.host != by.thread.host { return false }
-    let .Ok(mode) = w.turn_mode(by.thread, turn.host) else { return false }
-    mode == .Full
+    !turn.plan && turn.host == by.thread.host
 }
 
 pub fn World.mcp_files(mut w: World, by: Caller, name: str, args: str) -> Result<str, str> needs { Change } {
-    if !w.mcp_files_allowed(by) { return .Err("Use the file tools of your provider so that it can ask for permission.") }
+    if !w.mcp_files_allowed(by) { return .Err("This conversation only plans, so it changes no files.") }
     if args.len() > 1_000_000 { return .Err("Give at most 1 MB of arguments.") }
     let id = new_id("filecall")
     let part = "mcp-file:$id"
-    w.look(by.thread.host, w.place_of(by.thread, by.thread.branch), .Agent(.ModelFile { name: name.clone(), args: args.clone(), protected: w.protected_paths(by.thread.project) }), part)
+    w.look(by.thread.host, w.place_of(by.thread, by.thread.branch), .Agent(.ModelFile { name: name.clone(), args: args.clone() }), part)
     if w.seen.remove(part) is .Some(a) { return .Err(a.error.clone()) }
     w.connecting.open.insert(id.clone(), by.turn.clone())
     w.tool_wait = id

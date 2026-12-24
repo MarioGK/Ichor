@@ -50,7 +50,7 @@ pub enum ConnectDeviceCommand {
     @cli.Command(help: "Approve the program that shows this code")
     Approve {
         @cli.Command(positional: true, help: "The code") code: str,
-        @cli.Command(help: "read, supervised, edits, auto, full or person", default: "person") level: str,
+        @cli.Command(help: "read, supervised, full or person", default: "person") level: str,
         json: bool,
     },
     @cli.Command(help: "Decline the program that shows this code")

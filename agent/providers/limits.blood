@@ -57,7 +57,7 @@ fn plain_error(provider: wire.Provider, reason: str) -> str {
         return "This account of $name has no plan that covers this. Choose a plan here: ${plan_page(provider)}. Then send the message again, or choose another account in Settings, Accounts."
     }
     if m.contains("sandbox") && (m.contains("could not") || m.contains("failed") || m.contains("cannot") || m.contains("not permitted") || m.contains("unavailable") || m.contains("landlock") || m.contains("bwrap")) {
-        return "$name could not start its sandbox on this server. Give the thread full permission in the composer, which needs no sandbox, or use another server."
+        return "$name could not start its sandbox on this server. Noe starts it without one, so a setting of $name on this server asks for it. Take it out there, or use another server."
     }
     if m.contains("model_not_found") || m.contains("model not found") || m.contains("unknown model") || m.contains("does not exist or you do not have access") || m.contains("not_found_error") {
         return "$name does not have this model for this account. Choose another one in the composer."

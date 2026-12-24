@@ -106,8 +106,8 @@ priv fn World.ask_card(w: World, mut h: http.HtmlBuf, a: Ask, linked: bool) need
     kit.elem(mut h, "span", [("class", "grow folded-words")], short(one_line(a.question), 160))
     kit.button(mut h, "asks.fold", "Fold or open", "down", .Icon, .Here("el.closest('section').classList.toggle('folded')"))
     w.draw_claim(mut h, a)
-    let approval = match a.request { .Some(r) => r.kind != .Question, .None => !a.fields.is_empty() }
-    if !approval { kit.button(mut h, "asks.dismiss", "Dismiss", "x", .Icon, .Post("/asks/${a.id}/dismiss")) }
+    let has_no = match a.request { .Some(r) => r.kind != .Question, .None => !a.fields.is_empty() }
+    if !has_no { kit.button(mut h, "asks.dismiss", "Dismiss", "x", .Icon, .Post("/asks/${a.id}/dismiss")) }
     kit.end(mut h)
     // In a room several bots can ask.
     if w.threads.find(a.thread) is .Some(t) { if !t.room.is_empty() { kit.say(mut h, "muted small", "${w.name_from(t.bot)} asks") } }
@@ -169,7 +169,6 @@ pub fn World.draw_asks(w: World, thread: str) -> http.SafeHtml needs { std.sys.C
     let h = http.HtmlBuf.new()
     let asks = w.asks_here(thread)
     kit.open(mut h, "div", [("id", "asks"), ("class", "stack")])
-    w.request_seen(mut h, asks)
     for a in asks { w.ask_card(mut h, a, false) }
     // A person answers the questions of subagents here too, without looking for them.
     for x in w.team(thread) { for a in w.open_asks(x.id) { w.ask_card(mut h, a, true) } }

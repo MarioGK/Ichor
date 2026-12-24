@@ -90,7 +90,7 @@ pub fn World.api_link_do(mut w: World, q: Req, name: str, args: str) -> Option<R
         "make_link_code" => {
             let a = match read_args<ApiMakeLinkCode>(args) { .Ok(x) => x.clone(), .Err(e) => return .Some(.Err(e.clone())) }
             if !link_levels().any({ l => l.0 == a.level }) { return .Some(.Err("The level is read or full.")) }
-            if w.app_ceiling(q.session) != .Full { return .Some(.Err("This app may not let others in.")) }
+            if !w.app_is_full(q.session) { return .Some(.Err("This app may not let others in.")) }
             let code = w.make_link_code(q.user, q.workspace, a.level)
             .Ok(Told { text: "${w.origin} $code", data: "{\"address\":${std.json.encode(w.origin)},\"code\":\"$code\",\"level\":${std.json.encode(a.level)}}" })
         }

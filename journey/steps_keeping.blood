@@ -518,14 +518,14 @@ pub fn keeping_states(mut b: Browser, mut w: World) needs { Drive } fails { Faul
     let turns: Vec<brain.Turn> = [brain.Turn { id: "tu_state_1", thread: "th_state_1", queued: at, not_before: at + 7_200_000 }]
     w.write_rows(turns)?
     let asks: Vec<brain.Ask> = [brain.Ask { id: "as_state", thread: "th_state_4", question: "Which color has the boat?", at }
-        brain.Ask { id: "as_approval", thread: "th_state_6", question: "Run a command?", at, request: .Some(wire.Request { id: "re_1", kind: .Command, detail: "git push" }) }
+        brain.Ask { id: "as_running", thread: "th_state_6", question: "Which sail?", at, request: .Some(wire.Request { id: "re_1", kind: .Question, questions: [wire.Query { id: "q0", text: "Which sail?" }] }) }
     ]
     w.write_rows(asks)?
     let guests: Vec<brain.GuestProposal> = [brain.GuestProposal { id: "gp_state", workspace: "first", thread: "th_state_5", name: "Gus", text: "May I say something?", at }]
     w.write_rows(guests)?
     w.start_brain()?
     b.open("${w.origin}/p")?
-    let states: [(str, str, str); 9] = [("th_state_5", "Request", "ask"), ("th_state_6", "Needs approval", "ask"), ("th_state_7", "Woke from snooze", "good"), ("th_state_8", "Preparing", "wait"), ("th_state_1", "Limit reached, goes on", "wait"), ("th_state_2", "Failed", "bad"), ("th_state_3", "New answer", "good"), ("th_state_4", "Needs you", "ask"), ("th_card_a", "Idle", "idle")]
+    let states: [(str, str, str); 9] = [("th_state_5", "Request", "ask"), ("th_state_6", "Needs you", "ask"), ("th_state_7", "Woke from snooze", "good"), ("th_state_8", "Preparing", "wait"), ("th_state_1", "Limit reached, goes on", "wait"), ("th_state_2", "Failed", "bad"), ("th_state_3", "New answer", "good"), ("th_state_4", "Needs you", "ask"), ("th_card_a", "Idle", "idle")]
     for (thread, word, color) in states {
         b.wait_for("$thread says $word", "(d => d && d.title.startsWith('$word') && d.classList.contains('$color'))(document.querySelector('#side-$thread .dot'))")?
     }
