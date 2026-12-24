@@ -1,0 +1,319 @@
+/// Sharing into Noe (`share_target` in the web manifest, and GET `/share?title=&text=&url=` for iPhone Shortcuts).
+/// Accepts text, one address, and up to 8 images, videos or files (up to 50 MB each). Names what is too large or
+/// unsupported, lets the person pick a project/bot/model, and supports retry and cancel.
+namespace brain
+
+priv const SHARE_MAX_FILES: u64 = 8
+priv const SHARE_MAX_BYTES: u64 = 50 * 1024 * 1024
+priv const SHARE_TTL_MS: u64 = 1_800_000
+
+pub struct SharedFile {
+    pub name: str = "",
+    pub mime: str = "",
+    pub bytes: Vec<u8> = [],
+}
+
+pub struct SharedDraft {
+    pub id: str = "",
+    pub user: str = "",
+    pub workspace: str = "",
+    pub title: str = "",
+    pub text: str = "",
+    pub url: str = "",
+    pub files: Vec<SharedFile> = [],
+    pub skipped: Vec<str> = [],
+    pub created: u64 = 0,
+}
+
+/// Parses a `POST /share` (multipart/form-data or application/x-www-form-urlencoded), stores the draft in memory,
+/// and redirects (303) to `/share/<id>`.
+pub fn share_post(world: std.sync.Shared<std.sync.Mutex<World>>, req: http.Request, q: Req) -> http.Response needs { Change } {
+    let ct = req.header("content-type") ?? ""
+    let draft = SharedDraft { id: new_id("sh"), user: q.user.clone(), workspace: q.workspace.clone(), created: now() }
+    if ct.starts_with("multipart/form-data") {
+        parse_share_multipart(ct, req.body_bytes(), mut draft)
+    } else {
+        let form = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
+        draft.title = short((http.Form.get_cloned(form, "title") ?? "").trim(), 200)
+        draft.text = (http.Form.get_cloned(form, "text") ?? "").trim()
+        draft.url = clean_share_url(http.Form.get_cloned(form, "url") ?? "")
+    }
+    let id = draft.id.clone()
+    world.with_mutex { mut w =>
+        let cutoff = if now() > SHARE_TTL_MS { now() - SHARE_TTL_MS } else { 0 }
+        let old: Vec<str> = []
+        w.shares.for_each({ k, v => if v.created < cutoff { old.push(k.clone()) } })
+        for k in old { let _ = w.shares.remove(k) }
+        if w.shares.len() >= 50 { w.shares.clear() }
+        w.shares.insert(id.clone(), move draft)
+    }
+    http.Response.empty(303).with_header("Location", "/share/$id")
+}
+
+/// Serves one shared file back to its owner so the browser can upload it through the normal `/attach` + `/put` flow.
+pub fn share_file_response(world: std.sync.Shared<std.sync.Mutex<World>>, q: Req) -> http.Response {
+    let id = q.at(1)
+    let idx = (try std.num.parse_u64(q.at(3))).ok() ?? 999
+    let found: Option<SharedFile> = .None
+    world.with_mutex { mut w =>
+        if w.shares.get_view(id) is .Some(d) {
+            if d.user == q.user && idx < d.files.len() { found = .Some(d.files[idx].clone()) }
+        }
+    }
+    let .Some(f) = found else { return http.Response.status(404) }
+    http.Response.bytes(200, f.bytes)
+        .with_content_type(if f.mime.is_empty() { "application/octet-stream" } else { f.mime })
+        .with_header("Content-Disposition", "attachment; filename=\"${clean_share_name(f.name)}\"")
+        .with_header("X-Content-Type-Options", "nosniff")
+}
+
+priv fn clean_share_url(raw: str) -> str {
+    let u = raw.trim()
+    if u.starts_with("https://") || u.starts_with("http://") { short(u, 2000) } else { "" }
+}
+
+priv fn clean_share_name(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        out.push_byte(if b == '/' || b == '\\' || b == '"' || b < ' ' || b == 127 { '_' } else { b })
+    }
+    let s = (out.to_str() ?? "file").trim()
+    if s.is_empty() { "file" } else { short(s, 140) }
+}
+
+priv fn is_unsupported_share(name: str, mime: str) -> bool {
+    let low = std.text.lower(name)
+    low.ends_with(".exe") || low.ends_with(".dll") || low.ends_with(".bat") || low.ends_with(".msi") ||
+    mime == "application/x-msdownload" || mime == "application/x-dosexec"
+}
+
+/// Minimal RFC 7578 multipart/form-data parser for `share_target`.
+priv fn parse_share_multipart(ct: str, body: [u8], mut draft: SharedDraft) {
+    let boundary = ""
+    for part in ct.split(";") {
+        let p = part.trim()
+        if p.starts_with("boundary=") {
+            boundary = p[9..p.len()].trim()
+            if boundary.starts_with("\"") && boundary.ends_with("\"") && boundary.len() >= 2 {
+                boundary = boundary[1..boundary.len() - 1].clone()
+            }
+        }
+    }
+    if boundary.is_empty() { return }
+    let sep = std.bytes.of_str("--$boundary")
+    let pos: u64 = 0
+    while pos < body.len() {
+        let .Some(start) = find_bytes(body, sep.view_of(), pos) else { break }
+        let after = start + sep.len()
+        if after + 2 <= body.len() && body[after] == '-' && body[after + 1] == '-' { break }
+        if after + 2 <= body.len() && body[after] == '\r' && body[after + 1] == '\n' { after += 2 }
+        else if after < body.len() && body[after] == '\n' { after += 1 }
+        let .Some(next) = find_bytes(body, sep.view_of(), after) else { break }
+        let end = next
+        if end >= 2 && body[end - 2] == '\r' && body[end - 1] == '\n' { end -= 2 }
+        else if end >= 1 && body[end - 1] == '\n' { end -= 1 }
+        take_share_part(body[after..end], mut draft)
+        pos = next
+    }
+}
+
+priv fn find_bytes(hay: [u8], needle: [u8], from: u64) -> Option<u64> {
+    if needle.is_empty() || from + needle.len() > hay.len() { return .None }
+    let limit = hay.len() - needle.len()
+    let i = from
+    while i <= limit {
+        let ok = true
+        for j in 0..needle.len() {
+            if hay[i + j] != needle[j] { ok = false; break }
+        }
+        if ok { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+priv fn take_share_part(part: [u8], mut draft: SharedDraft) {
+    let crlf2 = std.bytes.of_str("\r\n\r\n")
+    let lf2 = std.bytes.of_str("\n\n")
+    let (h_end, b_start): (u64, u64) = match find_bytes(part, crlf2.view_of(), 0) {
+        .Some(i) => (i, i + 4)
+        .None => match find_bytes(part, lf2.view_of(), 0) { .Some(i) => (i, i + 2), .None => return }
+    }
+    let head = std.bytes.to_str(part[0..h_end]) ?? ""
+    let name = ""
+    let filename = ""
+    let mime = ""
+    for line in head.lines() {
+        let low = std.text.lower(line)
+        if low.starts_with("content-disposition:") {
+            name = header_param(line, "name")
+            filename = header_param(line, "filename")
+        } else if low.starts_with("content-type:") {
+            mime = line[13..line.len()].trim()
+        }
+    }
+    let payload = part[b_start..part.len()]
+    if !filename.is_empty() || name == "files" {
+        let clean = clean_share_name(if filename.is_empty() { "shared-file" } else { filename })
+        if payload.len() == 0 {
+            draft.skipped.push("$clean (empty file)")
+            return
+        }
+        if is_unsupported_share(clean, mime) {
+            draft.skipped.push("$clean (unsupported file type)")
+            return
+        }
+        if payload.len() > SHARE_MAX_BYTES {
+            draft.skipped.push("$clean (larger than 50 MB)")
+            return
+        }
+        if draft.files.len() >= SHARE_MAX_FILES {
+            draft.skipped.push("$clean (only up to 8 files can be shared at once)")
+            return
+        }
+        let bytes: Vec<u8> = []
+        for b in payload { bytes.push(b) }
+        draft.files.push(SharedFile { name: clean, mime: short(mime, 100), bytes })
+        return
+    }
+    let val = (std.bytes.to_str(payload) ?? "").trim()
+    match name {
+        "title" => draft.title = short(val, 200)
+        "text" => draft.text = val
+        "url" => draft.url = clean_share_url(val)
+        _ => ()
+    }
+}
+
+priv fn header_param(line: str, key: str) -> str {
+    let needle = "$key=\""
+    let .Some(i) = (try line.find(needle)).ok() else { return "" }
+    let rest = line[i + needle.len()..line.len()].clone()
+    let end = (try rest.find("\"")).ok() ?? rest.len()
+    rest[0..end].clone()
+}
+
+priv fn share_combined_text(title: str, text: str, url: str) -> str {
+    let lines: Vec<str> = []
+    if !title.is_empty() && !text.contains(title) { lines.push(title.clone()) }
+    if !text.is_empty() { lines.push(text.clone()) }
+    if !url.is_empty() && !text.contains(url) { lines.push(url.clone()) }
+    std.text.join(lines, "\n\n")
+}
+
+/// Renders `/share` (from GET query params) or `/share/<id>` (from POST share_target).
+pub fn World.share_page(w: World, q: Req) -> Page {
+    let id = q.at(1)
+    let draft = if !id.is_empty() {
+        match w.shares.get_cloned(id) {
+            .Some(d) if d.user == q.user => d
+            _ => SharedDraft {}
+        }
+    } else {
+        SharedDraft {
+            title: short(q.asked("title").trim(), 200),
+            text: q.asked("text").trim(),
+            url: clean_share_url(q.asked("url")),
+        }
+    }
+    let body = share_combined_text(draft.title, draft.text, draft.url)
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Share into Noe", "Threads")
+    kit.button(mut h, "share.cancel", "Cancel", "x", .Ghost, .Go("/"))
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    kit.open(mut h, "form", [
+        ("class", "card form share-form"), ("id", "share-form"),
+        ("data-share-id", draft.id.clone()),
+        ("data-on:submit__prevent", "@post('/share/send', {contentType: 'form'})"),
+    ])
+    kit.elem(mut h, "h2", [], "New draft from shared content")
+    if !draft.url.is_empty() {
+        kit.div(mut h, "line small muted")
+        kit.icon(mut h, "globe")
+        kit.elem(mut h, "span", [("class", "grow")], draft.url)
+        kit.end(mut h)
+    }
+    if !draft.skipped.is_empty() {
+        kit.open(mut h, "div", [("class", "share-skipped"), ("role", "alert")])
+        kit.elem(mut h, "b", [], "Some files were skipped")
+        kit.open(mut h, "ul", [])
+        for s in draft.skipped { kit.elem(mut h, "li", [], s) }
+        kit.close(mut h, "ul")
+        kit.end(mut h)
+    }
+    kit.open(mut h, "label", [("class", "field")])
+    kit.elem(mut h, "span", [("class", "label")], "Message")
+    kit.elem(mut h, "textarea", [
+        ("name", "text"), ("rows", "5"), ("data-c", "share.text"), ("placeholder", "Describe what should happen with this"),
+    ], body)
+    kit.close(mut h, "label")
+    if !draft.files.is_empty() {
+        kit.open(mut h, "div", [("class", "stack"), ("id", "share-files")])
+        kit.elem(mut h, "span", [("class", "label")], "Shared files (${draft.files.len()} of $SHARE_MAX_FILES)")
+        kit.div(mut h, "list")
+        for i in 0..draft.files.len() {
+            let f = draft.files[i].clone()
+            kit.open(mut h, "div", [
+                ("class", "line share-file-row"),
+                ("data-share-file", "/share/${draft.id}/file/$i"),
+                ("data-share-name", f.name.clone()),
+                ("data-share-mime", f.mime.clone()),
+            ])
+            kit.icon(mut h, kit.file_sign(f.name))
+            kit.elem(mut h, "span", [("class", "grow")], f.name)
+            kit.elem(mut h, "span", [("class", "muted small num")], "${f.bytes.len()} B")
+            kit.end(mut h)
+        }
+        kit.end(mut h)
+        kit.end(mut h)
+    }
+    kit.div(mut h, "line")
+    let projects: Vec<(str, str)> = [("", "No project")]
+    for p in w.projects.rows.values() { if !p.archived && p.workspace == q.workspace { projects.push((p.id.clone(), p.name.clone())) } }
+    select(mut h, "share.project", "project", "Project", projects, "")
+    let bots: Vec<(str, str)> = [("", "No bot")]
+    for b in w.bots.rows.values() { if !b.archived && b.workspace == q.workspace { bots.push((b.id.clone(), b.name.clone())) } }
+    select(mut h, "share.bot", "bot", "Bot", bots, "")
+    w.model_menu(mut h, ModelMenu { control: "share.model", workspace: q.workspace.clone(), chosen: "", missing: true })
+    kit.end(mut h)
+    hidden(mut h, "share_id", draft.id.clone())
+    kit.elem(mut h, "p", [("class", "wrong"), ("id", "share-error"), ("role", "alert")], "")
+    kit.div(mut h, "line form-foot")
+    kit.button(mut h, "share.draft", "Open as draft", "edit", .Plain, .Here("noePhone.shareToDraft()"))
+    kit.button(mut h, "share.retry", "Retry files", "reload", .Ghost, .Here("noePhone.shareRetry()"))
+    kit.button(mut h, "share.send", "Start thread", "send", .Main, .Submit)
+    kit.end(mut h)
+    kit.close(mut h, "form")
+    h.raw("</div></div>")
+    Page { title: "Share into Noe", main: h.finish() }
+}
+
+pub fn World.share_act(mut w: World, q: Req) -> Reply needs { Change } {
+    match q.at(1) {
+        "cancel" => {
+            let sid = q.field("share_id")
+            if w.shares.get_view(sid) is .Some(d) { if d.user == q.user { let _ = w.shares.remove(sid) } }
+            .Go("/")
+        }
+        "send" => {
+            let sid = q.field("share_id")
+            let text = q.field("text").trim()
+            if text.is_empty() && q.field("file").is_empty() { return .Say("Write something first.") }
+            if !w.fits(q, q.field("bot"), q.field("project")) { return .Missing }
+            let n = NewThread { workspace: q.workspace.clone(), bot: q.field("bot"), project: q.field("project") }
+            if split_model(q.field("model")) is .Some(m) {
+                n.provider = .Some(m.0.clone())
+                n.model = m.1.clone()
+            }
+            let files = match w.take_files(q, "") { .Ok(f) => f.clone(), .Err(e) => return .Say(e.clone()) }
+            if w.thread_for_files(mut n, files) is .Some(problem) { return .Say(problem) }
+            let id = w.create_thread(n)
+            w.speak(id, q.user, text, w.keep_files(files))
+            if w.shares.get_view(sid) is .Some(d) { if d.user == q.user { let _ = w.shares.remove(sid) } }
+            .Go("/t/$id")
+        }
+        _ => .Missing
+    }
+}

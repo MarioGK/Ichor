@@ -376,6 +376,16 @@ priv fn is_no_news(answer: str) -> bool {
     a == NO_NEWS || a == "${NO_NEWS}."
 }
 
+/// Whether this finished turn is a quiet routine run that reported nothing new.
+pub fn World.is_quiet_no_news(w: World, thread: str, turn: str, answer: str) -> bool {
+    if !is_no_news(answer) { return false }
+    let quiet = false
+    w.routines.rows.for_each({ _, r =>
+        if r.quiet && r.runs.any({ x => x.thread == thread && x.turn == turn }) { quiet = true }
+    })
+    quiet
+}
+
 /// `here`, `main` or `own` of a tool as the place of the result.
 priv fn result_place(by: Caller, word: str) -> str {
     match word { "here" => "thread:${by.thread.id}", "main" => "bot:${by.thread.bot}", _ => "" }

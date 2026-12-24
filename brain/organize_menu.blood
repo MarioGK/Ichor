@@ -47,6 +47,7 @@ pub fn World.thread_menu(w: World, q: Req) -> Option<http.SafeHtml> needs { std.
         }
         list.push(kit.Choice { control: "thread.tags", label: if t.stand.tags.is_empty() { "Tags…" } else { "Tags: ${std.text.join(t.stand.tags, ", ")}" }, sign: "tag", act: .Post("/threads/tags") })
         list.push(kit.Choice { control: "thread.copy", label: "Copy", sign: "files", act: .Menu("$here/copy") })
+        list.push(kit.Choice { control: "thread.share", label: "Share", sign: "out", act: .Here("noePhone.share({title:${kit.js(t.title)},url:location.origin+'/t/${t.id}'})") })
     }
     list.push(if away { kit.Choice { control: "thread.unarchive", label: "Unarchive", sign: "archive", act: .Post("/threads/unarchive"), apart: true } } else { kit.Choice { control: "thread.archive", label: "Archive", sign: "archive", act: sure(w.asks_first(q.user, "archive"), "/threads/archive", "Archive this thread? It leaves the lists and takes no messages."), off: w.no_step(t, .Archive), apart: true } })
     list.push(kit.Choice { control: "thread.delete", label: if w.asks_first(q.user, "delete") { "Delete…" } else { "Delete" }, sign: "trash", act: .Post("/threads/delete"), bad: true, off: w.no_delete(t) })

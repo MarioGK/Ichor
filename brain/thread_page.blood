@@ -250,6 +250,7 @@ priv fn World.draw_head(w: World, t: Thread) -> http.SafeHtml needs { std.sys.Cl
     kit.button(mut h, "thread.transcript", "Download transcript", "files", .Item, .Here("el.closest('[popover]')?.hidePopover(); location.assign('/t/${t.id}/transcript')"))
     kit.button(mut h, "thread.popout", "Open in its own window", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noe.commands.popout?.()"))
     kit.button(mut h, "thread.usage", "Usage", "gear", .Item, .Show("thread-usage"))
+    kit.button(mut h, "thread.share", "Share", "out", .Item, .Here("el.closest('[popover]')?.hidePopover(); noePhone.share({title:${kit.js(t.title)},url:location.origin+'/t/${t.id}'})"))
     kit.button(mut h, "thread.never", if t.stand.never { "May settle by itself again" } else { "Never settle by itself" }, "clock", .Item, .Post("/t/${t.id}/stand/never"))
     kit.button(mut h, "thread.settle", if t.settled { "Open again" } else { "Settle" }, "check", .Item, .Post("/t/${t.id}/settle"))
     kit.end(mut h)

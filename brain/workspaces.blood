@@ -261,7 +261,7 @@ pub fn World.may_hear(w: World, user: str, topic: str) -> bool {
     match kind {
         // These belong to one person.
         "screen" | "mine" => return id == sha256(user)
-        "devices" | "sessions" | "keys" | "keylist" => return id == person_key(user)
+        "devices" | "notice" | "sessions" | "keys" | "keylist" => return id == person_key(user)
         "sidelist" => if !(match w.side_session(split_part(rest).1) { .Some(s) => s.user == user, .None => false }) { return false }
         "fleet" | "providers" | "registry" | "updates" => return true
         "providerone" => return w.in_all(user)

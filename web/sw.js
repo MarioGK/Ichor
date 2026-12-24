@@ -1,5 +1,6 @@
-// The service worker of Noe. It shows notifications, and a page that says so when Noe cannot be reached. It keeps no
-// copy of anything, so it can never show an old page or an old style.
+// The service worker of Noe. It shows notifications (one per thread replaced on state change, with actions),
+// clears them when read on any device, updates the app badge, and shows an offline page when Noe cannot be reached.
+// It keeps no copy of anything, so it can never show an old page or an old style.
 const OFFLINE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="refresh" content="10"><title>Noe cannot be reached</title><style>
 :root { color-scheme: dark; } body { margin: 0; min-height: 100dvh; display: grid; place-content: center; gap: 12px; padding: 24px; background: #000; color: #fafafa; font: 15px/1.55 ui-sans-serif, system-ui, sans-serif; text-align: center; }
@@ -8,15 +9,14 @@ h1 { margin: 0; font-size: 20px; } p { margin: 0; color: #a1a1a1; } a { justify-
 
 addEventListener('install', () => skipWaiting())
 addEventListener('activate', event => event.waitUntil((async () => {
-  // The browser asks Noe while this worker still starts, so pages do not get slower.
   await registration.navigationPreload?.enable()
   await clients.claim()
 })()))
 
 addEventListener('fetch', event => {
   const { request } = event
-  // Only whole pages. Signing in is left alone, because it leads to another site.
-  if (request.mode !== 'navigate' || request.destination !== 'document' || new URL(request.url).pathname.startsWith('/auth/')) return
+  // Only whole GET pages. Signing in and POST share_target go straight to the server.
+  if (request.method !== 'GET' || request.mode !== 'navigate' || request.destination !== 'document' || new URL(request.url).pathname.startsWith('/auth/')) return
   event.respondWith((async () => {
     try { return await event.preloadResponse ?? await fetch(request) } catch {
       return new Response(OFFLINE, { status: 503, headers: {
@@ -28,29 +28,75 @@ addEventListener('fetch', event => {
 
 const post = (what, fields) => fetch('/notify/' + what, { method: 'POST', body: new URLSearchParams(fields), signal: AbortSignal.timeout(10_000) })
 
+function setBadge(count) {
+  const n = Number(count) || 0
+  if (n > 0) navigator.setAppBadge?.(n).catch(() => {})
+  else navigator.clearAppBadge?.().catch(() => {})
+}
+
 // A push has no content. What to show comes from Noe, with the session of the person who is signed in here.
 addEventListener('push', event => event.waitUntil((async () => {
-  let notice = { title: 'Noe', body: 'There is something new. Open Noe to see it.', url: '/activity' }
+  let notice = { title: 'Noe', body: 'There is something new. Open Noe to see it.', url: '/activity', tag: '/activity', actions: [] }
   try {
-    const { endpoint } = await registration.pushManager.getSubscription()
-    const answer = await post('take', { endpoint })
-    if (answer.ok) notice = await answer.json()
+    const sub = await registration.pushManager.getSubscription()
+    if (sub) {
+      const answer = await post('take', { endpoint: sub.endpoint })
+      if (answer.ok) notice = await answer.json()
+    }
   } catch {}
+  if (notice.badge != null) setBadge(notice.badge)
+  const tag = notice.tag || (notice.thread ? 'thread:' + notice.thread : notice.url)
+  const opts = {
+    body: notice.body,
+    tag,
+    renotify: true,
+    icon: '/web/app-192.png',
+    badge: '/web/badge-96.png',
+    data: { url: notice.url, thread: notice.thread || '', tag },
+  }
+  if (Array.isArray(notice.actions) && notice.actions.length) opts.actions = notice.actions.slice(0, 2)
   // Browsers end a subscription when a push shows nothing, so there is always something.
-  await registration.showNotification(notice.title, {
-    body: notice.body, tag: notice.url, renotify: true, icon: '/web/app-192.png', badge: '/web/badge-96.png', data: { url: notice.url },
-  })
+  await registration.showNotification(notice.title, opts)
 })()))
 
 addEventListener('notificationclick', event => {
+  const data = event.notification.data ?? {}
   event.notification.close()
-  const url = new URL(event.notification.data?.url ?? '/activity', location.origin)
+  if (event.action === 'seen') {
+    event.waitUntil((async () => {
+      try {
+        const ans = await post('seen', { url: data.url || '', thread: data.thread || '' })
+        if (ans.ok) {
+          const info = await ans.json()
+          if (info.badge != null) setBadge(info.badge)
+        }
+      } catch {}
+    })())
+    return
+  }
+  const url = new URL(data.url ?? '/activity', location.origin)
   event.waitUntil((async () => {
     for (const page of await clients.matchAll({ type: 'window', includeUncontrolled: true })) {
       if (new URL(page.url).pathname === url.pathname) return page.focus()
     }
     return clients.openWindow(url.href)
   })())
+})
+
+// Tabs notify the worker when threads are read (locally or on another device) so stale notifications close.
+addEventListener('message', event => {
+  const msg = event.data
+  if (!msg || typeof msg !== 'object') return
+  if (msg.type === 'clear' && Array.isArray(msg.tags)) {
+    event.waitUntil((async () => {
+      const wanted = new Set(msg.tags)
+      for (const n of await registration.getNotifications()) {
+        if (wanted.has(n.tag) || wanted.has(n.data?.url) || wanted.has(n.data?.tag)) n.close()
+      }
+    })())
+  } else if (msg.type === 'badge') {
+    setBadge(msg.count)
+  }
 })
 
 // The push service gave this browser a new address.

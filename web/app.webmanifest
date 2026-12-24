@@ -10,6 +10,28 @@
   "handle_links": "preferred",
   "background_color": "#000000",
   "theme_color": "#000000",
+  "handle_links": "preferred",
+  "launch_handler": { "client_mode": ["navigate-existing", "auto"] },
+  "protocol_handlers": [
+    { "protocol": "web+noe", "url": "/open?url=%s" }
+  ],
+  "share_target": {
+    "action": "/share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [{ "name": "files", "accept": ["image/*", "video/*", "*/*"] }]
+    }
+  },
+  "shortcuts": [
+    { "name": "New thread", "short_name": "New", "url": "/", "description": "Start a new conversation" },
+    { "name": "Questions", "short_name": "Inbox", "url": "/asks", "description": "Requests waiting for you" },
+    { "name": "Models", "short_name": "Models", "url": "/settings/models", "description": "Choose available models" },
+    { "name": "Servers", "short_name": "Fleet", "url": "/settings/servers", "description": "Manage connected servers" }
+  ],
   "icons": [
     { "src": "/web/app-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/web/app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

@@ -492,6 +492,13 @@ pub fn access_rules() -> Vec<AccessRule> {
         rule("POST /guest/*/attach", "threads.read")
         rule("POST /t/*/share", "threads.write", "Shared a frozen copy of a thread")
         rule("POST /t/*/guest/**", "threads.write", "Changed guest sharing of a thread")
+        // Phone, sharing and deep links.
+        rule("GET /open", "threads.read")
+        rule("GET /share", "threads.write")
+        rule("GET /share/**", "threads.write")
+        rule("POST /share", "threads.write")
+        rule("POST /share/**", "threads.write")
+        rule("POST /phone/**", OWN)
         // New lines go above this one.
     ]
 }

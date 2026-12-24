@@ -19,7 +19,7 @@ pub fn page_head(mut h: http.HtmlBuf, title: str, files: str) {
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("schedules.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("mcp.js", files))], "")
     h.raw(NOTIFY_HEAD)
-    for name in ["menu.js", "keys.js", "palette.js", "shortcuts.js", "moving.js", "heard.js", "side.js", "files.js", "rewind.js", "queue.js", "diffs.js", "undo.js", "notify.js", "browser.js", "access.js", "qr.js", "terminal.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
+    for name in ["menu.js", "keys.js", "palette.js", "shortcuts.js", "moving.js", "heard.js", "side.js", "files.js", "rewind.js", "queue.js", "diffs.js", "undo.js", "notify.js", "phone.js", "browser.js", "access.js", "qr.js", "terminal.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     for name in ["permission.js", "reading.js", "pasted.js", "signins.js", "guest.js", "views.js", "copy_links.js"] { kit.elem(mut h, "script", [("defer", ""), ("src", file_address(name, files))], "") }
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("ops.js", files))], "")
     kit.elem(mut h, "script", [("defer", ""), ("src", file_address("ops_frontend.js", files))], "")
@@ -75,8 +75,9 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
         ("data-diff", w.diff_words(q.user)), ("data-workspace", workspace_key(q.workspace)), ("data-files", w.web_files.clone()),
         ("data-proactive", if w.proactive_panels(q.user) { "on" } else { "off" }),
         ("data-side-target", w.side_open_target(q.user)),
+        ("data-notify-mode", w.notify_mode(q.session)), ("data-notify-in-app", if w.notify_in_app(q.session) { "on" } else { "" }),
         ("data-signals", "{side: false}"),
-        ("data-init", listen_code([side_topic(q.workspace, q.session), "keys:${person_key(q.user)}"], w.mark())),
+        ("data-init", listen_code([side_topic(q.workspace, q.session), "keys:${person_key(q.user)}", "notice:${person_key(q.user)}"], w.mark())),
     ]
     w.limits_of(mut body, q)
     body.push(("data-noe-version", w.version.clone()))
@@ -87,6 +88,7 @@ pub fn World.shell(w: World, p: Page, q: Req) -> http.SafeHtml needs { std.sys.C
     kit.open(mut h, "div", [("class", class), ("data-class", "{'side-open': $$side}"), ("data-on:noe-page__window", "$$side = false")])
     if !q.part {
         h.safe(w.draw_commands(q.user))
+        h.safe(w.draw_notice_state(q.user))
         w.palette(mut h, q.workspace)
         if !popout { h.safe(w.draw_side(q.workspace, q.session)) }
     }

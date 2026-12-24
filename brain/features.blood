@@ -76,6 +76,7 @@ pub fn World.page(w: World, q: Req) -> Option<Page> needs { std.sys.Clock } {
     if q.at(0) == "settings" && q.at(1) == "texts" { return .Some(w.texts_page(q)) }
     if w.list_page(q) is .Some(p) { return .Some(p) }
     if w.notify_page(q) is .Some(p) { return .Some(p) }
+    if w.phone_page(q) is .Some(p) { return .Some(p) }
     if w.events_page(q) is .Some(p) { return .Some(p) }
     if w.connection_pages(q) is .Some(p) { return .Some(p) }
     match q.at(0) {
@@ -135,6 +136,7 @@ priv fn World.do_act(mut w: World, q: Req) -> Reply needs { Change } {
     if q.at(0) == "settings" && q.at(1) == "texts" { return w.texts_act(q) }
     if w.list_act(q) is .Some(r) { return r }
     if w.notify_act(q) is .Some(r) { return r }
+    if w.phone_act(q) is .Some(r) { return r }
     if w.events_act(q) is .Some(r) { return r }
     if w.connection_acts(q) is .Some(r) { return r }
     match q.at(0) {
@@ -187,6 +189,7 @@ pub fn World.draw(w: World, part: str) -> Option<Drawn> needs { std.sys.Clock } 
     if kind == "flows" { return .Some(Drawn { topic: part.clone(), html: w.flow_list_html(id) }) }
     if kind == "flow-run" { return .Some(Drawn { topic: part.clone(), html: w.flow_run_html(w.flow_runs.rows.get_cloned(id)?) }) }
     if w.notify_draw(kind, id) is .Some(d) { return .Some(d) }
+    if w.phone_draw(kind, id) is .Some(d) { return .Some(d) }
     if w.access_draw(kind, id) is .Some(d) { return .Some(d) }
     if w.draw_guest_part(kind, id) is .Some(d) { return .Some(d) }
     if kind == "around" { return .Some(Drawn { topic: part.clone(), html: w.draw_around(id) }) }
@@ -232,7 +235,7 @@ pub fn World.parts_of(w: World, topic: str) -> Vec<str> {
     if topic.starts_with("mine:") { return ["signin:${split_part(split_part(topic).1).1}"] }
     if topic.starts_with("sidelist:") || topic.starts_with("archive:") { return [topic.clone()] }
     if topic == "providers" || topic == "registry" || topic == "updates" || topic.starts_with("providerone:") { return [topic.clone()] }
-    if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("noes:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }
+    if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") || topic.starts_with("notice:") || topic.starts_with("sessions:") || topic.starts_with("keys:") || topic.starts_with("keylist:") || topic.starts_with("noes:") || topic.starts_with("linked:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic == "fleet" || topic == "elastic" || topic.starts_with("around:") || topic.starts_with("activity:") || topic.starts_with("devices:") ||  topic.starts_with("keys:") || topic.starts_with("keylist:") || is_connection_topic(topic) { return [topic.clone()] }
     if topic.starts_with("bot:") || topic.starts_with("bot-") { return [topic.clone()] }
     if topic.starts_with("guest:") {

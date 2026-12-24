@@ -1,7 +1,229 @@
-/// Phone and notifications.
+/// Phone, installed web app, notifications, sharing, onboarding and widgets.
 namespace journey
 
 pub fn phone_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
-    b.step("Open Noe")?
+    phone_manifest_and_share(mut b, mut w)?
+    phone_notify_and_offline(mut b, mut w)?
+}
+
+priv fn phone_manifest_and_share(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Open Noe and check manifest, shortcuts, deep links and HttpOnly session")?
     b.enter(w)?
+    b.wait_for("session cookie is HttpOnly", "!document.cookie.includes('noe_session')")?
+    b.proves("t3.mobile.secure-storage")
+
+    open_settings(mut b, "servers", "/settings/servers")?
+    b.wait_for("both servers", "document.querySelectorAll('#fleet .card').length === 2")?
+    b.pick("fleet.pause", "Pause", .Text("Resume"))?
+    b.pick("fleet.pause", "Pause", .Gone("Pause"))?
+
+    b.click_for("side.new", .Text("What should happen?"))?
+    b.fill("composer.text", "Inspect the lighthouse lantern")?
+    b.click_for("composer.send", .Page("/t/th_"))?
+    let first_thread = b.read("location.pathname")?
+
+    b.wait_for("manifest has shortcuts, share_target and deep links", """
+        (window.__mf ??= fetch('/web/app.webmanifest').then(r => r.json()).then(m => {
+            const urls = (m.shortcuts || []).map(s => s.url)
+            window.__mfOk = m.handle_links === 'preferred'
+                && Array.isArray(m.launch_handler?.client_mode)
+                && (m.protocol_handlers || []).some(p => p.protocol === 'web+noe')
+                && m.share_target?.action === '/share'
+                && urls.includes('/') && urls.includes('/asks') && urls.includes('/settings/models') && urls.includes('/settings/servers')
+                && urls.includes(${quoted(first_thread)})
+        }), window.__mfOk)
+    """)?
+    b.proves("old.pwa.shortcuts")
+    b.proves("t3.mobile.quick-actions")
+    b.proves("t3.desktop.app")
+    b.proves("old.pwa.install")
+
+    b.step("Deep links route safely to the right page")?
+    b.open("${w.origin}/open?url=web%2Bnoe%3A%2F%2F${first_thread[1..first_thread.len()]}")?
+    b.wait_for("deep link opened the thread", "location.pathname === ${quoted(first_thread)}")?
+    b.open("${w.origin}/open?url=https%3A%2F%2Fevil.example%2Fphish")?
+    b.wait_for("external deep link falls back to home", "location.pathname === '/'")?
+    b.proves("t3.desktop.deep-links")
+
+    b.step("Share into Noe via share_target: text, URL, files, skipped oversized/unsupported, retry, draft and cancel")?
+    b.wait_for("multipart share_target post succeeds", """
+        (window.__shareGo ??= (async () => {
+            const fd = new FormData()
+            fd.append('title', 'Field notes')
+            fd.append('text', 'Check this lighthouse report')
+            fd.append('url', 'https://example.com/lighthouse')
+            for (let i = 1; i <= 9; i++) {
+                fd.append('files', new Blob(['note ' + i], { type: 'text/plain' }), 'note-' + i + '.txt')
+            }
+            fd.append('files', new Blob(['MZ'], { type: 'application/x-msdownload' }), 'bad.exe')
+            const res = await fetch('/share', { method: 'POST', body: fd })
+            window.__shareUrl = res.url
+            return res.ok && res.url.includes('/share/sh_')
+        })(), window.__shareUrl)
+    """)?
+    let share_url = b.read("window.__shareUrl")?
+    b.open(share_url)?
+    b.see("Check this lighthouse report", "#share-form")?
+    b.see("https://example.com/lighthouse", "#share-form")?
+    b.see("Shared files (8 of 8)", "#share-form")?
+    b.see("note-9.txt (only up to 8 files can be shared at once)", "#share-form")?
+    b.see("bad.exe (unsupported file type)", "#share-form")?
+    b.look("phone-share")?
+    b.click("share.retry")?
+    b.see("8 files ready.", "#toasts")?
+    b.click_for("share.draft", .Page("/"))?
+    b.wait_for("draft holds shared text", "localStorage.getItem('draft::')?.includes('Check this lighthouse report')")?
+
+    b.open("${w.origin}/share?title=Quick&text=Hello+from+phone&url=https%3A%2F%2Fexample.com")?
+    b.see("Hello from phone", "#share-form")?
+    b.fill("share.text", "Edited shared note")?
+    b.click_for("share.cancel", .Page("/"))?
+
+    b.open("${w.origin}/share?text=Start+shared+thread")?
+    b.click_for("share.send", .Page("/t/th_"))?
+    b.see("Start shared thread", "#main")?
+    b.proves("t3.mobile.share-into")
+
+    b.step("Share out from a thread uses navigator.share")?
+    let _ = b.read("""
+        (() => {
+            window.__shared = null
+            navigator.share = async data => { window.__shared = data }
+            return 'ok'
+        })()
+    """)?
+    b.click_for("thread.menu", .Text("Share"))?
+    b.click("thread.share")?
+    b.wait_for("navigator.share was called with thread URL", "window.__shared && window.__shared.url.includes('/t/th_')")?
+    b.proves("t3.mobile.share-out")
+    b.proves("old.pwa.share-link")
+}
+
+priv fn phone_notify_and_offline(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
+    b.step("Per-device notification modes default to off, play two distinct sounds, and enable in-app banners")?
+    open_settings(mut b, "notifications", "/settings/notifications")?
+    b.wait_for("defaults are off", "document.body.dataset.notifyMode === 'off' && document.body.dataset.notifyInApp === ''")?
+    b.look("phone-notifications")?
+
+    let _ = b.read("""
+        (() => {
+            window.__sounds = []
+            addEventListener('noe-sound', e => window.__sounds.push(e.detail.kind))
+            return 'ok'
+        })()
+    """)?
+    b.click_for("notify.sound-done", .Text("Played finished sound."))?
+    b.click_for("notify.sound-need", .Text("Played needs-you sound."))?
+    b.wait_for("two distinct sounds played", "window.__sounds.includes('done') && window.__sounds.includes('need')")?
+    b.proves("t3.notify.sound")
+
+    b.choose("notify.mode", "both")?
+    b.see("Saved.", "#toasts")?
+    b.click("notify.in-app")?
+    b.see("Saved.", "#toasts")?
+    b.open("${w.origin}/settings/notifications")?
+    b.wait_for("mode and in-app persisted on reload", "document.body.dataset.notifyMode === 'both' && document.body.dataset.notifyInApp === 'on'")?
+    b.proves("t3.notify.modes")
+
+    b.step("Real server activity triggers sound, SW system notification with actions, in-app banner, and cross-device clear")?
+    b.wait_for("service worker active", """
+        (window.__swReg ??= navigator.serviceWorker.register('/web/sw.js', { scope: '/', updateViaCache: 'none' }).then(() => navigator.serviceWorker.ready).then(r => { window.__swReady = !!r.active }), window.__swReady)
+    """)?
+    // Start a mission with an own task via POST so the current page (/settings/notifications) receives a real live SSE notice event!
+    let _ = b.read("""
+        (() => {
+            window.__sounds = []
+            addEventListener('noe-sound', e => window.__sounds.push(e.detail.kind))
+            return 'ok'
+        })()
+    """)?
+    open_missions(mut b)?
+    b.fill("missions.goal", "Foghorn check")?
+    b.click_for("missions.start", .Page("/m/mi_"))?
+    let mission_id = b.read("location.pathname.split('/')[2]")?
+    // Move to Settings -> Notifications so the task creation happens while another page is open.
+    b.open("${w.origin}/settings/notifications")?
+    let _ = b.read("""
+        (() => {
+            window.__sounds = []
+            addEventListener('noe-sound', e => window.__sounds.push(e.detail.kind))
+            return 'ok'
+        })()
+    """)?
+    // Add an own task to the mission via POST -> brain immediately records a Blocked activity and broadcasts notice:<person>.
+    b.wait_for("creating own task triggers live alert", """
+        (window.__taskMade ??= fetch('/m/' + ${quoted(mission_id)} + '/add', {
+            method: 'POST',
+            body: new URLSearchParams({ title: 'Check foghorn valve', who: 'you', detail: 'Inspect pressure', done_when: 'Valve ok' })
+        }).then(r => r.ok), window.__taskMade)
+    """)?
+    b.see("Check foghorn valve", "#toasts")?
+    b.wait_for("needs-you sound played automatically", "window.__sounds.includes('need')")?
+    b.wait_for("SW notification created with actions", """
+        (navigator.serviceWorker.getRegistration('/').then(r => r.getNotifications()).then(l => {
+            const mine = l.find(n => (n.title + ' ' + n.body).includes('Check foghorn valve'))
+            window.__liveNotif = !!mine && (mine.actions || []).length === 2
+            window.__liveUrl = mine?.data?.url || ''
+        }), window.__liveNotif)
+    """)?
+    b.proves("t3.notify.system")
+    b.proves("old.notify.tab-alert")
+    b.proves("t3.notify.actions")
+
+    // Verify cross-device clear: POST /notify/seen (as another device or notification action does) closes both SW notification and banner.
+    let live_url = b.read("window.__liveUrl")?
+    b.wait_for("seen clears notification across devices", """
+        (window.__cleared ??= fetch('/notify/seen', {
+            method: 'POST',
+            body: new URLSearchParams({ url: ${quoted(live_url)} })
+        }).then(r => r.ok), window.__cleared)
+    """)?
+    b.gone("Check foghorn valve", "#toasts")?
+    b.wait_for("SW notification closed after cross-device seen", """
+        (navigator.serviceWorker.getRegistration('/').then(r => r.getNotifications()).then(l => {
+            window.__liveGone = !l.some(n => (n.title + ' ' + n.body).includes('Check foghorn valve'))
+        }), window.__liveGone)
+    """)?
+    b.proves("t3.notify.clear-on-visit")
+
+    // Verify in-app banner Open button and Dismiss button.
+    b.wait_for("second task opens in-app banner", """
+        (window.__taskMade2 ??= fetch('/m/' + ${quoted(mission_id)} + '/add', {
+            method: 'POST',
+            body: new URLSearchParams({ title: 'Check foghorn oil', who: 'you', detail: 'Top up', done_when: 'Oil ok' })
+        }).then(r => r.ok), window.__taskMade2)
+    """)?
+    b.see("Check foghorn oil", "#toasts")?
+    b.click_for("notice.close", .Gone("Check foghorn oil"))?
+    b.wait_for("third task opens in-app banner with Open", """
+        (window.__taskMade3 ??= fetch('/m/' + ${quoted(mission_id)} + '/add', {
+            method: 'POST',
+            body: new URLSearchParams({ title: 'Check foghorn battery', who: 'you', detail: 'Measure voltage', done_when: 'Battery ok' })
+        }).then(r => r.ok), window.__taskMade3)
+    """)?
+    b.see("Check foghorn battery", "#toasts")?
+    b.click_for("notice.open", .Page("/m/${mission_id}/map/ta_"))?
+    b.gone("Check foghorn battery", "#toasts")?
+    b.proves("t3.notify.in-app")
+    b.proves("old.notify.live-title")
+
+    // Give up mission so servers stay clean.
+    b.click_for("mission.menu", .Text("Give up"))?
+    b.click_and_answer("mission.stop", true, .Text("Given up"))?
+
+    b.step("Offline page appears when Noe cannot be reached and recovers on reconnect")?
+    b.expect_offline(true)
+    w.stop_brain()?
+    b.allow_status(503)
+    b.open("${w.origin}/activity")?
+    b.see("Noe cannot be reached")?
+    b.see("Try again")?
+    w.start_brain()?
+    b.expect_offline(false)
+    b.open("${w.origin}/activity")?
+    b.see("Activity", "#main")?
+    b.proves("old.pwa.offline")
+    b.proves("t3.desktop.loading-window")
+    b.wait_for("files version attribute present", "!!document.body.dataset.files")?
+    b.proves("t3.mobile.store-update")
 }

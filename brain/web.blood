@@ -66,7 +66,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             if !ok { return .Reply(http.Response.text(403, "Organization policy does not allow this connection.")) }
         }
         match first {
-            "web" => return .Reply(asset(config, second, http.Form.get_cloned(query, "v") ?? ""))
+            "web" => return .Reply(if second == "app.webmanifest" { phone_manifest(world, config, req) } else { asset(config, second, http.Form.get_cloned(query, "v") ?? "") })
             "_noe" => return .Reply(health(world, config, second))
             "agent" if second == "pools" || second == "model" => return .Reply(accounts_call(world, config, req, second))
             "s" => return .Reply(if meta.route_id != POST && parts.len() == 2 { share_response(world, second) } else { http.Response.status(404) })
@@ -172,7 +172,8 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         if meta.route_id == POST {
             // A page of somebody else must not be able to press buttons here.
             // A browser never sends a token by itself.
-            if token.is_empty() && !origin_is_known(world, req.header("origin") ?? "") { return .Reply(http.Response.status(403)) }
+            let share_launch = first == "share" && second.is_empty() && (req.header("sec-fetch-site") ?? "") == "none"
+            if token.is_empty() && !share_launch && !origin_is_known(world, req.header("origin") ?? "") { return .Reply(http.Response.status(403)) }
             if first == "auth" && second == "logout" {
                 world.with_mutex { mut w => w.close_session(session) }
                 cut_off(world, lives)
@@ -192,6 +193,7 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
         if refused is .Some(why) { return .Reply(if meta.route_id == POST { answer(.Refused(why)) } else { http.Response.html(403, login_page(config, why, "/")) }) }
         if meta.route_id == POST {
             if first == "settings" && second == "backups" && q.at(2) == "page" { return .Reply(backup_receive(world, config, q, std.bytes.to_str(req.body_bytes()) ?? "")) }
+            if first == "share" && second.is_empty() { return .Reply(share_post(world, req, q)) }
             if (req.header("content-type") ?? "").starts_with("application/x-www-form-urlencoded") {
                 q.sent = http.Form.parse(std.bytes.to_str(req.body_bytes()) ?? "")
             } else if first == "api" && second == "work-items" && q.at(3) == "heartbeat" {
@@ -257,6 +259,8 @@ pub layer Web(world: std.sync.Shared<std.sync.Mutex<World>>, config: Config, lin
             world.with_mutex { mut w => lines = w.audit_export(q) }
             return .Reply(http.Response.text(200, lines).with_content_type("application/x-ndjson; charset=utf-8").with_header("Content-Disposition", "attachment; filename=\"noe-audit.jsonl\""))
         }
+        if first == "open" { return .Reply(open_link_response(q, config.origin)) }
+        if first == "share" && parts.get_cloned(2) == .Some("file") { return .Reply(share_file_response(world, q)) }
         if first == "port" { return .Reply(port_door(world, config, q, req.header("sec-fetch-site") ?? "")) }
         if first == "raw" { return passage_call(world, relays, meta, req, q) }
         if first == "image" {

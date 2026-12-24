@@ -57,6 +57,8 @@ priv fn choice_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.see("Saved.", "#toasts")?
     b.open("${w.origin}/settings/notifications")?
     for (control, value) in wanted { has_value(mut b, control, value)? }
+    b.proves("t3.notify.only-when-needed")
+    b.proves("old.notify.live-title")
 
     b.step("Choose something else for work without a bot")?
     b.pick("notify.bot", "Work without a bot", .Page("for=none"))?
@@ -130,6 +132,8 @@ priv fn app_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
         }))).then(l => { window.__icons = l.length > 0 && l.every(Boolean) }), window.__icons)
         """)?
     b.wait_for("no service worker", "(navigator.serviceWorker.getRegistrations().then(l => { window.__workers = l.length }), window.__workers === 0)")?
+    b.proves("t3.desktop.app")
+    b.proves("old.pwa.install")
 }
 
 /// Whether a notification with this text is shown by the service worker.
@@ -166,12 +170,15 @@ priv fn push_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.patience_ms = usual
     if shown is .Err(f) { fail f.clone() }
     b.see("Last notification just now", "#devices")?
+    b.proves("t3.notify.push")
+    b.proves("t3.notify.publish-switch")
 
     b.step("Turn it off, on again, and remove the browser from the list")?
     b.click_for("notify.off", .Text("Turn on notifications"))?
     b.see("Noe can tell you when something needs you", "#notify-device")?
     b.click_for("notify.on", .Text("Notifications are on."))?
     b.click_for("notify.remove", .Text("Turn on notifications"))?
+    b.proves("t3.notify.devices")
 }
 
 /// An answer and a question arrive while the person is on another page.
@@ -199,11 +206,14 @@ priv fn answer_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
     b.wait_for("the title counts the finished thread", "document.title.startsWith('(1) ')")?
     b.wait_for("the icon has a dot", "document.querySelector('link[rel=\"icon\"]').href.startsWith('data:image/svg+xml')")?
     b.look("activity-new")?
+    b.proves("t3.notify.badge")
+    b.proves("old.notify.badge")
 
     b.step("What somebody opened is no longer new")?
     b.pick("activity.open", "Reply only with the word", .Page("/t/th_"))?
     b.wait_for("the title counts nothing", "!/^\\(\\d/.test(document.title)")?
     b.wait_for("the icon is the usual one", "document.querySelector('link[rel=\"icon\"]').href.endsWith('/web/icon.svg')")?
+    b.proves("t3.notify.foreground")
     b.click_for("side.activity", .Page("/activity"))?
     b.see("1 new", "#activity")?
     b.click_for("activity.read", .Gone("1 new"))?

@@ -40,7 +40,7 @@ priv fn NotifyPrefs.own(p: NotifyPrefs, bot: str, kind: ActivityKind) -> Option<
 }
 
 /// The choice for a bot, or else the one for all bots, or else what Noe suggests.
-priv fn NotifyPrefs.when(p: NotifyPrefs, bot: str, kind: ActivityKind) -> NotifyWhen {
+pub fn NotifyPrefs.when(p: NotifyPrefs, bot: str, kind: ActivityKind) -> NotifyWhen {
     if p.own(bot, kind) is .Some(own) { return own }
     if p.own("", kind) is .Some(usual) { return usual }
     match kind { .Answer | .Review => .Away, _ => .On }
@@ -82,6 +82,7 @@ priv fn World.look_from(mut w: World, q: Req) needs { Change } {
         if new { w.note_visit(q.user, page) }
         w.watching.insert(tab, Watching { user: q.user.clone(), page: page.clone(), until: at + WATCH_MS })
         w.saw_page(q.user, page)
+        w.note_cleared_notice(q.user, page)
     }
     // Every sign-in is a new session. The browser keeps its notifications when the same person is back, and loses them
     // when it now belongs to somebody else.
@@ -137,9 +138,18 @@ pub fn World.tell_people(mut w: World, a: Activity) needs { Change } {
     }
 }
 
-/// What the service worker shows. The same address replaces the notification before.
+/// What the service worker shows. The same tag replaces the notification before, one per thread.
 @derive(std.Json)
-priv struct PushNotice { title: str, body: str, url: str }
+priv struct PushNotice {
+    title: str,
+    body: str,
+    url: str,
+    tag: str = "",
+    thread: str = "",
+    kind: str = "",
+    badge: u64 = 0,
+    actions: Vec<PushAction> = [],
+}
 
 /// Everything that waits for a browser, as one notification.
 priv fn World.take_notice(mut w: World, d: PushDevice) -> PushNotice needs { Change } {
@@ -157,15 +167,36 @@ priv fn World.take_notice(mut w: World, d: PushDevice) -> PushNotice needs { Cha
     // What somebody has seen in the meantime is only shown when there is nothing else, because a push must show something.
     let fresh = found.filter { a => !a.seen.contains(d.user) }
     if !fresh.is_empty() { found = move fresh }
-    if testing { return PushNotice { title: "Notifications work", body: "This is how Noe tells you that something needs you.", url: "/settings/notifications" } }
-    if found.is_empty() { return PushNotice { title: "Noe", body: "You have seen everything already.", url: "/activity" } }
-    if found.len() == 1 { return PushNotice { title: w.activity_line(found[0]), body: found[0].text.clone(), url: found[0].url.clone() } }
+    let badge = w.unseen_badge(d.user)
+    if testing {
+        return PushNotice {
+            title: "Notifications work", body: "This is how Noe tells you that something needs you.", url: "/settings/notifications",
+            tag: "/settings/notifications", badge, actions: [PushAction { action: "open", title: "Open settings" }],
+        }
+    }
+    if found.is_empty() { return PushNotice { title: "Noe", body: "You have seen everything already.", url: "/activity", tag: "/activity", badge } }
+    if found.len() == 1 {
+        let one = found[0].clone()
+        return PushNotice {
+            title: w.activity_line(one), body: one.text.clone(), url: one.url.clone(),
+            tag: notice_tag(one), thread: one.thread.clone(), kind: one.kind.word(), badge, actions: notice_actions(one),
+        }
+    }
     let url = found[0].url.clone()
-    if !found.all({ a => a.url == url }) { url = if found.all({ a => a.kind == .Question }) { "/asks" } else { "/activity" } }
+    let same_thread = !found[0].thread.is_empty() && found.all({ a => a.thread == found[0].thread })
+    let tag = if same_thread { notice_tag(found[0]) } else { url.clone() }
+    if !found.all({ a => a.url == url }) {
+        url = if found.all({ a => a.kind == .Question }) { "/asks" } else { "/activity" }
+        tag = url.clone()
+    }
     let lines: Vec<str> = []
     for i in 0..std.num.min(4u64, found.len()) { lines.push(w.activity_line(found[found.len() - 1 - i])) }
     if found.len() > 4 { lines.push("and ${found.len() - 4} more") }
-    PushNotice { title: "${found.len()} things in Noe", body: std.text.join(lines, "\n"), url }
+    PushNotice {
+        title: "${found.len()} things in Noe", body: std.text.join(lines, "\n"), url: url.clone(), tag,
+        thread: if same_thread { found[0].thread.clone() } else { "" }, badge,
+        actions: [PushAction { action: "open", title: "Open" }, PushAction { action: "seen", title: "Mark seen" }],
+    }
 }
 
 // --- Where it joins the pages ---
@@ -219,6 +250,7 @@ pub fn World.notify_act(mut w: World, q: Req) -> Option<Reply> needs { Change } 
         }
         "choices" => w.save_choices(q)
         "quiet" => w.save_quiet(q)
+        "mode" | "seen" | "status" => w.phone_notify_act(q)
         _ => .Missing
     })
 }
@@ -286,6 +318,7 @@ priv fn World.notify_settings(w: World, q: Req) -> Page needs { std.sys.Clock } 
     h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
     settings_tabs(mut h, "Notifications")
     w.this_device(mut h)
+    w.phone_notify_card(mut h, q)
     h.safe(w.draw_devices(q.user))
     let p = w.notify_prefs(q.user)
     kit.card(mut h, "What Noe tells you", "Nothing comes for the page in front of you, and things that happen together become one notification.")

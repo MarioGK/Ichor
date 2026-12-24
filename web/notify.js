@@ -1,5 +1,6 @@
-// Notifications of this browser, the installed app, and the count in the title and icon of the tab. Parts of a page can
-// change at any time and a page can change without loading, so nothing here keeps an element.
+// Notifications of this browser, the installed app, per-device sound and in-app banners, cross-device clearing,
+// and the count in the title, badge and icon of the tab. Parts of a page can change at any time and a page can change
+// without loading, so nothing here keeps an element.
 (() => {
   // Nobody is signed in on this page.
   if (document.querySelector('main.login')) return
@@ -10,6 +11,40 @@
   const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
   // The address of this browser at its push service, once it has one.
   let device = ''
+
+  // --- Synthesized notification sounds (two distinct tones: finished vs needs-you) ---
+
+  let audioCtx = null
+  function sound(kind, show) {
+    const type = kind === 'need' ? 'need' : 'done'
+    window.dispatchEvent(new CustomEvent('noe-sound', { detail: { kind: type } }))
+    if (show) {
+      const el = document.getElementById('notify-mode-said')
+      if (el) el.textContent = type === 'need' ? 'Played needs-you sound.' : 'Played finished sound.'
+    }
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext
+      if (!Ctx) return false
+      audioCtx ??= new Ctx()
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {})
+      const t = audioCtx.currentTime
+      const notes = type === 'need'
+        ? [[523.25, 0, 0.11, 'triangle'], [659.25, 0.13, 0.11, 'triangle'], [783.99, 0.26, 0.16, 'triangle']]
+        : [[440, 0, 0.10, 'sine'], [587.33, 0.10, 0.18, 'sine']]
+      for (const [freq, start, dur, wave] of notes) {
+        const osc = audioCtx.createOscillator(), gain = audioCtx.createGain()
+        osc.type = wave
+        osc.frequency.setValueAtTime(freq, t + start)
+        gain.gain.setValueAtTime(0.001, t + start)
+        gain.gain.exponentialRampToValueAtTime(0.12, t + start + 0.015)
+        gain.gain.exponentialRampToValueAtTime(0.001, t + start + dur)
+        osc.connect(gain).connect(audioCtx.destination)
+        osc.start(t + start)
+        osc.stop(t + start + dur + 0.02)
+      }
+      return true
+    } catch { return false }
+  }
 
   // --- What is in front of the person ---
 
@@ -26,15 +61,151 @@
     told = page
     toldAt = Date.now()
     post('look', { tab: sessionStorage.noeTab, page, device }).catch(() => {})
-    if (page && device) clear(page)
+    if (page) clearTags([page, ...(page.startsWith('/t/') ? ['thread:' + page.slice(3)] : [])])
   }
-  // The notification of a page that is open now has done its work.
-  async function clear(page) {
-    const r = await navigator.serviceWorker.getRegistration('/')
-    for (const n of await r?.getNotifications() ?? []) if (n.data?.url === page) n.close()
+
+  // Open notifications made directly by this tab (by tag), so we can replace/close them when the thread is read.
+  const openNotices = new Map()
+  async function clearTags(tags) {
+    if (!tags?.length) return
+    const set = new Set(tags)
+    for (const [tag, n] of [...openNotices]) {
+      if (set.has(tag) || set.has(n._url)) { try { n.close() } catch {}; openNotices.delete(tag) }
+    }
+    for (const el of document.querySelectorAll('#toasts .notice-banner')) {
+      if (set.has(el.dataset.noticeTag) || set.has(el.dataset.noticeUrl)) el.remove()
+    }
+    try {
+      const r = await navigator.serviceWorker?.getRegistration('/')
+      r?.active?.postMessage({ type: 'clear', tags })
+      for (const n of await r?.getNotifications() ?? []) {
+        if (set.has(n.tag) || set.has(n.data?.url) || set.has(n.data?.tag)) n.close()
+      }
+    } catch {}
   }
   // Not at once: the browser also says "hidden" while it leaves a page, and then the next one says what is true.
   document.addEventListener('visibilitychange', () => setTimeout(look, 300))
+  addEventListener('noe-page', () => {
+    const p = location.pathname
+    clearTags([p, ...(p.startsWith('/t/') ? ['thread:' + p.slice(3)] : [])])
+    look()
+  })
+
+  // --- Live alerts for this browser (tab notifications, sounds, in-app banners, cross-device clear) ---
+
+  const seenIds = new Set()
+  let seeded = false
+  let lastCleared = ''
+
+  function showInApp(ev) {
+    const box = document.getElementById('toasts')
+    if (!box) return
+    for (const old of box.querySelectorAll('.notice-banner')) {
+      if (old.dataset.noticeTag === ev.tag || old.dataset.noticeUrl === ev.url) old.remove()
+    }
+    const note = document.createElement('div')
+    note.className = 'toast notice-banner' + (ev.needs ? ' needs' : '')
+    note.dataset.noticeTag = ev.tag || ev.url
+    note.dataset.noticeUrl = ev.url
+    note.dataset.stay = ''
+    const body = document.createElement('div')
+    body.className = 'notice-body grow'
+    const title = document.createElement('div')
+    title.className = 'notice-title'
+    title.textContent = ev.title || 'Noe'
+    const text = document.createElement('div')
+    text.className = 'notice-text'
+    text.textContent = ev.text || ''
+    body.append(title, text)
+    const open = document.createElement('a')
+    open.className = 'btn plain'
+    open.href = ev.url || '/activity'
+    open.dataset.c = 'notice.open'
+    open.textContent = ev.thread ? 'Open thread' : 'Open'
+    open.onclick = () => note.remove()
+    const close = document.createElement('button')
+    close.type = 'button'
+    close.className = 'btn ghost icon'
+    close.dataset.c = 'notice.close'
+    close.title = 'Dismiss'
+    close.setAttribute('aria-label', 'Dismiss')
+    close.textContent = '×'
+    close.onclick = () => note.remove()
+    note.append(body, open, close)
+    box.append(note)
+  }
+
+  async function showSystemNotice(ev) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return
+    const tag = ev.tag || ev.url
+    const opts = {
+      body: ev.text || '',
+      tag,
+      renotify: true,
+      icon: '/web/app-192.png',
+      badge: '/web/badge-96.png',
+      data: { url: ev.url || '/activity', thread: ev.thread || '', tag },
+    }
+    try {
+      const r = await navigator.serviceWorker?.getRegistration('/')
+      if (r?.active) {
+        opts.actions = [
+          { action: 'open', title: ev.thread ? 'Open thread' : 'Open' },
+          { action: 'seen', title: 'Mark seen' },
+        ]
+        await r.showNotification(ev.title || 'Noe', opts)
+        return
+      }
+    } catch {}
+    try {
+      const n = new Notification(ev.title || 'Noe', opts)
+      n._url = ev.url
+      openNotices.set(tag, n)
+      n.onclick = () => {
+        window.focus()
+        n.close()
+        openNotices.delete(tag)
+        if (ev.url) window.noe?.visit ? window.noe.visit(ev.url) : location.assign(ev.url)
+      }
+      n.onclose = () => { if (openNotices.get(tag) === n) openNotices.delete(tag) }
+    } catch {}
+  }
+
+  function processNoticeState() {
+    const el = document.getElementById('notify-state')
+    if (!el) return
+    const clearedRaw = el.dataset.cleared || '[]'
+    if (clearedRaw !== lastCleared) {
+      lastCleared = clearedRaw
+      try { clearTags(JSON.parse(clearedRaw)) } catch {}
+    }
+    let events = []
+    try { events = JSON.parse(el.dataset.events || '[]') } catch {}
+    if (!seeded) {
+      seeded = true
+      for (const ev of events) seenIds.add(ev.id)
+      return
+    }
+    const mode = document.body?.dataset.notifyMode || 'off'
+    const inApp = document.body?.dataset.notifyInApp === 'on'
+    for (const ev of events) {
+      if (!ev.id || seenIds.has(ev.id)) continue
+      seenIds.add(ev.id)
+      const onPage = document.visibilityState === 'visible' && ev.url && location.pathname === ev.url
+      if (onPage) continue
+      if (mode === 'sound' || mode === 'both') sound(ev.needs ? 'need' : 'done')
+      if (mode === 'notifications' || mode === 'both') showSystemNotice(ev)
+      if (inApp && document.visibilityState === 'visible') showInApp(ev)
+    }
+  }
+
+  document.addEventListener('change', e => {
+    const form = e.target.closest?.('.notify-device-mode')
+    if (!form) return
+    if (form.elements.mode) document.body.dataset.notifyMode = form.elements.mode.value
+    const inApp = form.querySelector('input[name="in-app"]')
+    if (inApp) document.body.dataset.notifyInApp = inApp.checked ? 'on' : ''
+  })
 
   // --- Notifications of this browser ---
 
@@ -89,6 +260,11 @@
   addEventListener('appinstalled', () => root.removeAttribute('data-installable'))
 
   window.noeNotify = {
+    sound,
+    clearTags,
+    showInApp,
+    showSystemNotice,
+    register,
     async on() {
       say('')
       try {
@@ -135,19 +311,25 @@
     install() { install?.prompt() },
   }
 
-  // --- The tab ---
+  // --- The tab and app badge ---
 
-  let icon, shown = ''
+  let icon, shown = '', badged = -1
   function count() {
     const mark = document.getElementById('activity-mark')
+    const state = document.getElementById('notify-state')
     if (!mark) return
-    const failed = Number(mark.dataset.failed), all = failed + Number(mark.dataset.done)
+    const failed = Number(mark.dataset.failed) || 0, all = failed + (Number(mark.dataset.done) || 0)
     const plain = document.title.replace(/^\(\d+\) /, ''), title = all ? `(${all}) ${plain}` : plain
     if (document.title !== title) document.title = title
+    const badgeCount = state ? (Number(state.dataset.badge) || 0) : all
+    if (badgeCount !== badged) {
+      badged = badgeCount
+      if (badgeCount > 0) navigator.setAppBadge?.(badgeCount).catch(() => {})
+      else navigator.clearAppBadge?.().catch(() => {})
+    }
     const color = failed ? '#f7655f' : all ? '#3ecf8e' : ''
     if (color === shown) return
     shown = color
-    if (installed) (all ? navigator.setAppBadge?.(all) : navigator.clearAppBadge?.())?.catch(() => {})
     draw(color)
   }
   async function draw(color) {
@@ -160,7 +342,7 @@
     link.href = 'data:image/svg+xml,' + encodeURIComponent(icon.replace('</svg>', dot))
   }
   // A tab in the background has slow clocks, so changes are not left to them.
-  new MutationObserver(count).observe(root, { subtree: true, attributeFilter: ['data-done', 'data-failed'] })
+  new MutationObserver(() => { count(); processNoticeState() }).observe(root, { subtree: true, childList: true, attributeFilter: ['data-done', 'data-failed', 'data-events', 'data-cleared', 'data-badge'] })
   new MutationObserver(count).observe(document.head, { subtree: true, childList: true, characterData: true })
 
   async function start() {
@@ -170,7 +352,8 @@
         device = (await subscription())?.endpoint ?? ''
       } catch {}
     }
-    const tick = () => { look(); paint(); count() }
+    processNoticeState()
+    const tick = () => { look(); paint(); count(); processNoticeState() }
     tick()
     setInterval(tick, 1000)
   }

@@ -1,0 +1,21 @@
+/* Phone and installed app styles: safe areas, share_target, in-app notification banners, and touch ergonomics. */
+.share-skipped { border: 1px solid color-mix(in srgb, var(--ask) 45%, var(--bg)); background: color-mix(in srgb, var(--ask) 12%, var(--bg)); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 6px; }
+.share-skipped ul { margin: 0; padding-left: 18px; color: var(--soft); }
+.share-form select.quiet { width: auto; max-width: 100%; }
+
+/* In-app notification banner for another thread */
+.toast.notice-banner { display: flex; align-items: center; gap: 10px; animation: none; border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong)); box-shadow: 0 10px 28px var(--shade); }
+.toast.notice-banner.needs { border-color: color-mix(in srgb, var(--ask) 55%, var(--line-strong)); }
+.toast.notice-banner .notice-body { display: grid; gap: 2px; min-width: 0; }
+.toast.notice-banner .notice-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast.notice-banner .notice-text { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.notify-device-mode select.quiet { max-width: min(260px, 60%); border-color: var(--line-strong); }
+.notify-device-mode .line { flex-wrap: nowrap; }
+
+/* Safe areas and native touch feel on phones */
+@media (max-width: 860px) {
+  body { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); -webkit-tap-highlight-color: transparent; }
+  .bar { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+  #toasts { left: 12px; right: 12px; bottom: max(14px, env(safe-area-inset-bottom)); max-width: none; }
+}
