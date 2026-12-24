@@ -214,7 +214,6 @@ priv fn take_order(crew: Crew, order: wire.Order) needs { Report, Outbox, std.sy
         }
         .RefreshOffers => crew.orders.with { mut o => o.refresh_offers = true }
         .Update { version, mirror } => update_to(crew, version, mirror)
-        .Programs { list, mark } => crew.keep_programs(list, mark)
         .Devices { what } => {
             let _ = crew.devices.orders.try_send(what.clone())
         }

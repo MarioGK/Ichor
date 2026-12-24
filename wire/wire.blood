@@ -44,7 +44,6 @@ pub enum Do {
     /// What a person does in the browser of a thread. `site` is the address of Noe itself, which no browser may open.
     Browser { thread: str, place: Place, site: str = "", what: BrowserHand },
     /// All programs that somebody added. Only for agents that say `Hello.programs`.
-    Programs { list: Vec<Program>, mark: str },
     /// Phones, emulators and simulators on this worker. See `devices.blood`.
     Devices { what: DeviceDo },
     /// `choices` are those of this server, such as ("awake", "off").
