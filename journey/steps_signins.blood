@@ -253,7 +253,7 @@ priv fn signin_install(mut b: Browser, mut w: World) needs { Drive } fails { Fau
         mkdir -p '$bin'
         for role in workers bots; do
             cd '${w.folder}'/"$$role"
-            for dir in .gemini .codex .claude .local/share/opencode; do
+            for dir in .gemini .codex .claude .pi .local/share/opencode; do
                 if [[ -d $$dir ]]; then mv "$$dir" "$$dir.saved"; fi
             done
         done
@@ -277,9 +277,14 @@ priv fn signin_install(mut b: Browser, mut w: World) needs { Drive } fails { Fau
     provider_open(mut b, w, "Work server", "Codex")?
     b.see("Noe can install the official program on Work server")?
     b.open(w.origin)?
-    b.click_for("accounts.start", .Page("/settings/accounts"))?
-    b.see("Setup takes about a minute")?
-    b.open("${w.origin}/welcome")?
+    if b.controls()?.contains("accounts.start") {
+        b.click_for("accounts.start", .Page("/settings/accounts"))?
+        b.see("Setup takes about a minute")?
+        b.open("${w.origin}/welcome")?
+    } else {
+        tools_model(mut b, "codex/")?
+        b.pick("accounts.setup", "Codex", .Page("/welcome?agent=codex"))?
+    }
     b.see("Setup takes about a minute")?
     b.wait_for("all three providers in the welcome guide", "['codex','claude','antigravity'].every(id=>document.querySelector('[data-agent='+id+'] [data-c=\"welcome.setup\"]'))")?
     b.pick("welcome.setup", "Codex", .Sends("/setup/codex"))?
