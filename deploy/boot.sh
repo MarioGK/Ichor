@@ -10,7 +10,7 @@ cp /secrets/ssh_key /home/bun/.ssh/id_ed25519 && cp /secrets/known_hosts /home/b
 [ "$(stat -c %U /data)" = bun ] || chown -R bun:bun /data
 chown -R bun:bun /home/bun/.ssh /dev/shm/ichor
 export HOME=/data/home ICHOR_HOME=/data/ichor ICHOR_RELEASES=/data/releases ICHOR_HOST=0.0.0.0 ICHOR_PORT=8080
-for x in TS_KEY:terrascale TS_OAUTH:oauth AGENT37_KEY:agent37 GITHUB_TOKEN:github SPEECH:speech RENT_MODEL_URL:rent_model_url RENT_MODEL_KEY:rent_model_key; do
+for x in TS_KEY:terrascale TS_OAUTH:oauth AGENT37_KEY:agent37 GITHUB_TOKEN:github SPEECH:speech MODEL_URL:model_url MODEL_KEY:model_key; do
     [ -s "/dev/shm/ichor/${x#*:}" ] && export "${x%%:*}_FILE=/dev/shm/ichor/${x#*:}"
 done
 pid=''

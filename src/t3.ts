@@ -222,6 +222,12 @@ const KEYS = "-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Z
 
 const PARK = `export GIT_TERMINAL_PROMPT=0 GIT_AUTHOR_NAME=Ichor GIT_AUTHOR_EMAIL=ichor@localhost GIT_COMMITTER_NAME=Ichor GIT_COMMITTER_EMAIL=ichor@localhost
 no() { echo "@no \${w##*/}: $1"; }
+# With a pass of Ichor's relay, that one is the password, and the stored one of the machine is left alone.
+helper='!f() { [ "$1" != get ] || printf "username=ichor\\npassword=%s\\n" "$PARK_TOKEN"; }; f'
+upload() {
+  [ -n "$PARK_TOKEN" ] || { git push "$@"; return; }
+  git -c "credential.$ICHOR_ORIGIN.helper=" -c "credential.$ICHOR_ORIGIN.helper=$helper" push "$@"
+}
 park() {
   cd "$w" 2>/dev/null || return 0
   lost=$(git ls-files -o -i --exclude-standard -- ':(glob)**/.env*' ':(exclude,glob)**/node_modules/**' | while IFS= read -r f; do
@@ -252,7 +258,7 @@ park() {
   b=$(git symbolic-ref -q --short HEAD || git rev-parse --short HEAD)
   name=$(printf '%s\\n' "$BRANCHES" | awk -v b="$b" '$1 == b { print $2; exit }')
   [ -n "$name" ] || name=$(printf %s "$b" | tr -c 'A-Za-z0-9_-' -)
-  out=$(git push -q -f origin "$c:refs/ichor/parked/$name" 2>&1) || no "it could not be pushed: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"
+  out=$(upload -q -f origin "$c:refs/ichor/parked/$name" 2>&1) || no "it could not be pushed: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"
 }
 for d in "$HOME"/ichor/projects/*/; do
   d=\${d%/}
@@ -269,11 +275,11 @@ echo @done`
 const refName = (thread: string) => thread.replace(/[^A-Za-z0-9_-]/g, "-")
 
 /** Saves the uncommitted and unpushed work of every ichor worktree of a server to refs/ichor/parked/<thread>. */
-export async function park(s: Server): Promise<{ ok: boolean; why?: string }> {
+export async function park(s: Server, pass?: { origin: string; token: string }): Promise<{ ok: boolean; why?: string }> {
   const runs = [...all("task").map(t => t.run), ...all("quest").flatMap(q => [q.leader, q.judge]), ...all("project").flatMap(p => [p.god, ...Object.values(p.halls ?? {})]), ...all("routine").map(r => r.run)]
   const branches = runs.filter((r): r is Run => !!r?.branch && r.server === s.id).sort((a, b) => b.started - a.started)
     .map(r => `${r.branch} ${refName(r.thread)}`).join("\n")
-  const r = await run(s, PARK, { BRANCHES: branches.slice(0, 60_000), KEYS }, "", 300_000).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
+  const r = await run(s, PARK, { BRANCHES: branches.slice(0, 60_000), KEYS, ICHOR_ORIGIN: pass?.origin ?? "", PARK_TOKEN: pass?.token ?? "" }, "", 300_000).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
   const refused = r.out.split("\n").filter(l => l.startsWith("@no ")).map(l => l.slice(4))
   if (!/^@done$/m.test(r.out)) refused.push(`The server ${s.id} did not finish: ${short(r)}`)
   return refused.length ? { ok: false, why: refused.join("; ").slice(0, 600) } : { ok: true }

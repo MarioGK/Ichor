@@ -16,6 +16,7 @@ bun deploy/ichor.ts help        # Ichor on the command line
 
 - **On beta** one container follows `main` (`deploy/follow.ts`). A version that does not answer is taken back. `deploy/up.sh` makes the container again, `deploy/switch.sh back` brings the Blood version back.
 - **No code and no model runs in Ichor itself.** Git and agents work on the servers of the pool.
+- **Rented machines never hold a key.** They reach the model proxy and GitHub through `/relay/` (`src/relay.ts`) with a token of their own, which may push only to `ichor/` branches and parked refs. Ichor needs `MODEL_URL`, `MODEL_KEY`, `GITHUB_TOKEN` and `ICHOR_ORIGIN` for it. `bun deploy/relay-test.ts` tries it.
 - **Agents that change Ichor** use the skill `babysit-ichor`: they send the wish to Ichor's own God and stay until it is live.
 
 The version before, written in Blood, is on the branch `blood`.
