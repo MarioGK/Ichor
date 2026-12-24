@@ -212,3 +212,32 @@ noe.features.main.push((root, ending) => {
   ending.push(() => { delete noe.readLogs; delete noe.exportLogs })
   noe.readLogs()
 })
+
+document.addEventListener('submit', event => {
+  const signal = event.target.dataset.otlp
+  if (!signal) return
+  event.preventDefault()
+  noe.otlp(signal, 'save')
+})
+noe.otlp = async (signal, action) => {
+  const form = document.querySelector(`form[data-otlp="${signal}"]`)
+  const endpoint = form.elements.namedItem(signal).value.trim()
+  if (action === 'save' && endpoint && !confirm(`Send ${signal} from this agent to ${endpoint} every minute?`)) return
+  const status = form.querySelector('[role=status]')
+  const sequence = form.dataset.attempt = String(performance.now())
+  status.textContent = action === 'save' ? 'Saving…' : 'Testing…'
+  try {
+    for (let attempt = 0; attempt < 25 && form.isConnected; attempt++) {
+      const response = await fetch(`/settings/exports/${form.dataset.host}/${action}`, {
+        method: 'POST', body: new URLSearchParams({signal, endpoint})
+      })
+      if (!response.ok) throw Error()
+      const message = await response.json()
+      if (form.dataset.attempt !== sequence) return
+      if (message) { status.textContent = message; return }
+      action = 'result'
+      await new Promise(resolve => setTimeout(resolve, 500))
+    }
+    status.textContent = 'Timed out waiting for this agent.'
+  } catch { status.textContent = 'Could not reach this agent.' }
+}

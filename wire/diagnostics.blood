@@ -1,5 +1,15 @@
 namespace wire
 
+/// URLs are visible settings. Headers and credentials may only come from the
+/// agent environment and must never be stored in the database or an order.
+pub fn otlp_address(url: str) -> bool {
+    if url.len() > 1024 || (!url.starts_with("https://") && !url.starts_with("http://")) { return false }
+    for ch in url.chars() {
+        if ch <= 32 || ch >= 127 || ch == '@' || ch == '?' || ch == '#' || ch == '\\' || ch == '"' { return false }
+    }
+    !url.split("://")[1].split("/")[0].is_empty() && url.split("://").len() == 2
+}
+
 @derive(std.Json)
 pub struct ProcessSample {
     pub pid: u64, pub parent: u64, pub started: u64, pub age: u64,

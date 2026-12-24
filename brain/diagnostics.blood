@@ -19,6 +19,7 @@ pub fn World.diagnostics_page(w: World, q: Req) -> Page needs { std.sys.Clock } 
     if !w.hosts.has(host) || !w.online(host) {
         kit.empty(mut h, "No connection", "Choose a connected server or check its status in Servers.")
     } else {
+        if q.can(EVERYTHING) { kit.button(mut h, "diagnostics.otlp", "OpenTelemetry export", "", .Ghost, .Go("/settings/exports/$host")) }
         kit.open(mut h, "div", [("id", "ops-monitor"), ("data-host", host.clone()), ("data-manage", if q.can("servers.manage") { "yes" } else { "no" })])
         h.raw("<p role=\"status\">Reading counters…</p><div class=\"ops-actions\">")
         kit.button(mut h, "diagnostics.refresh", "Refresh", "", .Plain, .Here("noe.refreshMonitor()"))

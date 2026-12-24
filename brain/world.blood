@@ -115,6 +115,7 @@ pub struct World {
     pub backups: Backups = Backups {},
     pub notices: str = "",
     pub vault_ready: bool = false,
+    pub next_otlp: u64 = 0,
     pub traces: OpsTraces = OpsTraces {},
     /// The version of the files of the page. See `assets.blood`.
     pub web_files: str = "",

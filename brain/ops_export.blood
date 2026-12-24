@@ -1,0 +1,66 @@
+namespace brain
+
+priv const OTLP_SIGNALS: [str; 3] = ["traces", "metrics", "logs"]
+
+pub fn World.ops_export_page(w: World, q: Req) -> Option<Page> {
+    let host = q.at(2)
+    let .Some(server) = w.hosts.find(host) else { return .None }
+    let h = http.HtmlBuf.new()
+    bar(mut h, "Settings")
+    kit.end(mut h)
+    h.raw("<div class=\"scroll\"><div class=\"wrap work\">")
+    settings_tabs(mut h, "Diagnostics")
+    kit.card(mut h, "OpenTelemetry · ${server.name}", "Off until you save an address. Once a minute this agent can send memory usage, a trace of the measurement and its log over HTTP JSON. A test sends an empty request. Clear the address and save to stop.")
+    kit.say(mut h, "hint", "Use a receiver you control. OTEL environment addresses take precedence and must match your entry. Headers stay on the agent.")
+    for signal in OTLP_SIGNALS {
+        let address = w.pref(.Host(host.clone()), "ops.otlp.$signal")
+        kit.open(mut h, "form", [("data-otlp", signal.clone()), ("data-host", host.clone()), ("class", "ops-export form"), ("method", "post")])
+        kit.input(mut h, "otlp", kit.field(address, signal, "Endpoint for $signal", "http://localhost:4318/v1/$signal", "text", "", false))
+        kit.div(mut h, "ops-actions")
+        kit.button(mut h, "otlp.test", "Test", "", .Plain, .Here("noe.otlp('$signal','test')"))
+        kit.button(mut h, "otlp.save", "Save", "", .Main, .Submit)
+        kit.end(mut h)
+        let last = w.seen.get_cloned("otlp:$host:$signal") ?? Answer {}
+        kit.elem(mut h, "p", [("role", "status")], if !last.error.is_empty() { last.error } else if !last.text.is_empty() { last.text } else if address.is_empty() { "Off" } else { "Enabled" })
+        kit.close(mut h, "form")
+    }
+    h.raw("</div></div></div>")
+    .Some(Page { title: "OpenTelemetry export", main: h.finish() })
+}
+
+pub fn World.ops_export_act(mut w: World, q: Req) -> Reply needs { Change } {
+    let host = q.at(2)
+    let signal = q.field("signal")
+    if !w.hosts.has(host) || !OTLP_SIGNALS.any({ s => s == signal }) { return .Missing }
+    let part = "otlp:$host:$signal"
+    let endpoint = q.field("endpoint").trim()
+    let action = q.at(3)
+    if action == "result" {
+        let last = w.seen.get_cloned(part) ?? Answer {}
+        return .Data(std.json.encode(if last.error.is_empty() { last.text } else { last.error }))
+    }
+    if (action != "save" || !endpoint.is_empty()) && !wire.otlp_address(endpoint) { return .Data(std.json.encode("Enter an HTTP or HTTPS address without credentials or query parameters.")) }
+    if action == "save" {
+        w.set_pref(.Host(host.clone()), "ops.otlp.$signal", endpoint)
+        let _ = w.seen.remove(part)
+        return .Data(std.json.encode(if endpoint.is_empty() { "Export off." } else { "Saved. The next report is due within a minute." }))
+    }
+    if action != "test" { return .Missing }
+    if !w.reachable(host) { return .Data(std.json.encode("Server unavailable.")) }
+    let _ = w.seen.remove(part)
+    w.look(host, .Scratch { thread: "" }, .Otlp { signal, endpoint, probe: true }, part)
+    .Data(std.json.encode(""))
+}
+
+pub fn World.tick_otlp(mut w: World) needs { Change } {
+    if now() < w.next_otlp { return }
+    w.next_otlp = now() + 60_000
+    for host in w.hosts.rows.keys() {
+        if !w.reachable(host) { continue }
+        for signal in OTLP_SIGNALS {
+            let endpoint = w.pref(.Host(host.clone()), "ops.otlp.$signal")
+            if !wire.otlp_address(endpoint) { continue }
+            w.look(host, .Scratch { thread: "" }, .Otlp { signal: signal.clone(), endpoint }, "otlp:$host:$signal")
+        }
+    }
+}

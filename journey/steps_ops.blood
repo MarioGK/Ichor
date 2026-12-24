@@ -37,6 +37,9 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.feature("Installation checks")
     let checks = try ops_doctor_steps(mut b, w)
     b.end_feature(move checks)
+    b.feature("Local export destinations")
+    let exporting = try ops_otlp_steps(mut b, w)
+    b.end_feature(move exporting)
     b.feature("Confirmations")
     let choices = try ops_confirmations(mut b)
     b.end_feature(move choices)
@@ -50,6 +53,28 @@ pub fn ops_steps(mut b: Browser, mut w: World) needs { Drive } fails { Fault } {
     b.see("Show remaining")?
     b.click_for("usage.direction", .Text("What is left of the plans"))?
     ops_reload(mut b, mut w)?
+}
+
+priv fn ops_otlp_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("Test only a local address and clear the saved destination on this worker")?
+    b.open("${w.origin}/settings/diagnostics/ho_workers")?
+    b.click_for("diagnostics.otlp", .Page("/settings/exports/ho_workers"))?
+    b.look("agent-export")?
+    b.wait_for("empty destinations", "[...document.querySelectorAll('[data-otlp] input')].filter(e => e.value === '').length === 3")?
+    for name in ["traces", "metrics", "logs"] {
+        b.fill("otlp.$name", "${w.origin}/v1/$name")?
+        let _ = b.read("(document.querySelector('[data-otlp=$name]').scrollIntoView(), 'ok')")?
+    }
+    // Noe refuses anonymous POSTs. Its real response tests status reporting
+    // without contacting any outside collector or changing a setting on a host.
+    b.click_for("otlp.test", .Text("Rejected · HTTP 401"))?
+    b.click_and_answer("otlp.save", true, .Text("Saved. The next report"))?
+    b.open("${w.origin}/settings/exports/ho_bots")?
+    if !b.value("otlp.traces")?.is_empty() { fail Fault.Wrong("Export leaked to the other server") }
+    b.open("${w.origin}/settings/exports/ho_workers")?
+    if b.value("otlp.traces")? != "${w.origin}/v1/traces" { fail Fault.Wrong("Missing saved destination") }
+    b.fill("otlp.traces", "")?
+    b.click_for("otlp.save", .Text("Export off."))?
 }
 
 priv fn ops_doctor_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
