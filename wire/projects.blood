@@ -114,7 +114,7 @@ pub enum ProjectWork {
     /// Clones into a folder that is empty or not there. It goes on by itself. The answer is the whole path of the folder.
     Clone { id: str, url: str, to: str },
     /// The answer is `Cloning`.
-    CloneLook { id: str },
+    CloneLook { id: str, sub: str = "" },
     CloneStop { id: str, to: str },
     /// Files that Git ignores, up to 200, without folders that are ignored as a whole. The answers are `Vec<str>`,
     /// `Vec<CopiedFile>` and the number of files that were written.

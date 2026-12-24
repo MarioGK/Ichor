@@ -9,8 +9,9 @@ namespace agent
 priv const IGNORED_MOST: u64 = 200
 priv const COPIED_BYTES: u64 = 1_000_000
 
-/// `$1` the notes, `$2` the address, `$3` the hidden folder, `$4` the final one.
-priv const CLONE_SCRIPT: str = "echo $$$$ > \"$$1/pid\"; git clone --progress -- \"$$2\" \"$$3\" 2> \"$$1/log\"; code=$$?; if [ $$code = 0 ]; then mv -- \"$$3\" \"$$4\" 2>> \"$$1/log\" || code=1; fi; echo $$code > \"$$1/exit\""
+/// `$1` the notes, `$2` the address, `$3` the hidden folder. Only the worker that
+/// checks the result can install the checkout, so a cancelled child cannot overwrite a retry.
+priv const CLONE_SCRIPT: str = "echo $$$$ > \"$$1/pid\"; git clone --progress -- \"$$2\" \"$$3\" 2> \"$$1/log\"; echo $$? > \"$$1/exit\""
 
 priv fn clone_notes(setup: Setup, id: str) -> str fails { Refused } { check_id(id)?; "${setup.data}/clones/$id" }
 
@@ -24,19 +25,21 @@ pub fn start_clone(setup: Setup, id: str, url: str, to: str) -> str needs { std.
     if target.starts_with("~/") { target = "$user/${target[2..target.len()]}" }
     target = std.path.normalize(target)
     if !target.starts_with("/") || target == "/" { fail Refused { text: "Enter a whole path such as ~/projects/app." } }
-    if (std.sys.Fs.list(target) ?? []).len() > 0 { fail Refused { text: "The folder $target is not empty." } }
+    if (try std.sys.Fs.lstat(target)) is .Ok(s) {
+        if s.kind != .Dir { fail Refused { text: "The destination is not a folder." } }
+        if !(std.sys.Fs.list(target) catch { e => fail refused(e) }).is_empty() { fail Refused { text: "The folder $target is not empty." } }
+    }
     let above = std.path.parent(target) ?? "/"
     make_folder(above)?
     let real = project_path(setup, above)?
     let name = target[(target.rfind("/") ?? 0) + 1..target.len()].clone()
     let whole = if real == "/" { "/$name" } else { "$real/$name" }
-    // An empty folder is in the way of the last step.
-    if has(whole) { std.sys.Fs.remove(whole) catch { e => fail refused(e) } }
     make_folder(notes)?
-    for f in ["exit", "log"] { let _ = try std.sys.Fs.remove("$notes/$f") }
-    // With `set -m` the shell gives it a group of its own, also on macOS, which has no `setsid`.
+    write_file("$notes/to", whole)?
+    write_file("$notes/log", "")?
+    // Linux shells without a controlling terminal can ignore `set -m`.
     let cmd = std.sys.command("sh")
-    cmd.args = ["-c", "set -m; sh -c \"$$0\" clone \"$$@\" > /dev/null 2>&1 < /dev/null &", CLONE_SCRIPT, notes.clone(), url.clone(), clone_part(whole, id), whole.clone()]
+    cmd.args = ["-c", "if command -v setsid >/dev/null; then setsid sh -c \"$$0\" clone \"$$@\" > /dev/null 2>&1 < /dev/null & else set -m; sh -c \"$$0\" clone \"$$@\" > /dev/null 2>&1 < /dev/null & fi", CLONE_SCRIPT, notes.clone(), url.clone(), clone_part(whole, id)]
     let env = with_env(with_env(setup.env, "GIT_TERMINAL_PROMPT", "0"), "LC_ALL", "C")
     // Without this a new host makes SSH ask a question that nobody hears.
     cmd.env = .Some(with_env(env, "GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"))
@@ -48,7 +51,7 @@ pub fn start_clone(setup: Setup, id: str, url: str, to: str) -> str needs { std.
 priv fn clone_part(whole: str, id: str) -> str { "${std.path.parent(whole) ?? ""}/.noe-$id" }
 
 /// How far it is.
-pub fn look_at_clone(setup: Setup, id: str) -> wire.Cloning needs { std.sys.Fs, std.sys.Clock } fails { Refused } {
+pub fn look_at_clone(setup: Setup, id: str, sub: str = "") -> wire.Cloning needs { std.sys.Fs, std.sys.Clock } fails { Refused } {
     let notes = clone_notes(setup, id)?
     let c = wire.Cloning {}
     let text = std.text.from_utf8_lossy(std.sys.Fs.read("$notes/log") ?? []).replace("\r", "\n")
@@ -56,7 +59,15 @@ pub fn look_at_clone(setup: Setup, id: str) -> wire.Cloning needs { std.sys.Fs, 
     let exit = (std.sys.Fs.read_text("$notes/exit") ?? "").trim().clone()
     if !exit.is_empty() {
         c.over = true
-        if exit != "0" { c.wrong = clone_fault(text) }
+        if exit != "0" { c.wrong = clone_fault(text); return c }
+        let target = std.sys.Fs.read_text("$notes/to") ?? ""
+        if target.is_empty() { return c }
+        let part = clone_part(target, id)
+        // An unanswered look can be delivered again after the rename.
+        if !has(part) && has("$target/.git") { return c }
+        if !sub.is_empty() && !((try inside(part, sub)) is .Ok(path) && is_folder(path)) { c.wrong = "The selected folder is missing from the repository."; return c }
+        // rename replaces an empty directory atomically. A file or a populated folder survives.
+        std.sys.Fs.rename(part, target) catch { _ => c.wrong = "The checkout could not be moved into $target. Check the folder and try again." }
         return c
     }
     let moved = try { std.sys.Fs.stat("$notes/log")?.modified.ns } catch { _ => return wire.Cloning { over: true, wrong: "The clone was stopped." } }
@@ -104,7 +115,8 @@ pub fn stop_clone(setup: Setup, id: str, to: str) needs { std.sys.Process, std.s
         cmd.env = .Some(setup.env.clone())
         let _ = try std.sys.Process.run_status(cmd)
     }
-    if to.starts_with("/") { std.sys.Fs.remove_tree(clone_part(to, id)) catch { e => fail refused(e) } }
+    let target = std.sys.Fs.read_text("$notes/to") ?? to
+    if target.starts_with("/") { std.sys.Fs.remove_tree(clone_part(target, id)) catch { e => fail refused(e) } }
     std.sys.Fs.remove_tree(notes) catch { e => fail refused(e) }
 }
 
@@ -154,8 +166,9 @@ pub fn write_ignored(setup: Setup, folder: str, files: Vec<wire.CopiedFile>) -> 
     let root = project_path(setup, folder)?
     let n: u64 = 0
     for f in files {
-        make_folder(std.path.parent("$root/${f.path}") ?? root)?
         let to = inside(root, f.path)?
+        if to == root || to != "$root/${f.path}" { fail Refused { text: "The destination of the ignored file has changed." } }
+        make_folder(std.path.parent(to) ?? root)?
         if has(to) { continue }
         std.sys.Fs.write(to, std.enc.base64_decode_vec(f.data, .Standard) ?? []) catch { e => fail refused(e) }
         n += 1

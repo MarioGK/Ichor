@@ -246,7 +246,7 @@ pub fn World.tick_clones(mut w: World) needs { Change } {
     }
     for x in list {
         if w.looks.values().any({ l => l.part == "clone-look:${x.0.id}:${x.1.id}" || l.part == "clone-began:${x.0.id}:${x.1.id}" }) || !w.reachable(x.0.host) { continue }
-        w.look(x.0.host, .Packs, .Agent(.Projects(.CloneLook { id: x.1.id.clone() })), "clone-look:${x.0.id}:${x.1.id}")
+        w.look(x.0.host, .Packs, .Agent(.Projects(.CloneLook { id: x.1.id.clone(), sub: x.1.sub.clone() })), "clone-look:${x.0.id}:${x.1.id}")
     }
 }
 

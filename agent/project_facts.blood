@@ -297,7 +297,7 @@ pub fn project_work(setup: Setup, place: wire.Place, work: wire.ProjectWork) -> 
         .Send { folder, remote, url } => std.json.encode(send_project(setup, folder, remote, url)?)
         .Fetch { at, pull } => std.json.encode(fetch_project(setup, at, pull)?)
         .Clone { id, url, to } => start_clone(setup, id, url, to)?
-        .CloneLook { id } => std.json.encode(look_at_clone(setup, id)?)
+        .CloneLook { id, sub } => std.json.encode(look_at_clone(setup, id, sub)?)
         .CloneStop { id, to } => { stop_clone(setup, id, to)?; "" }
         .Ignored { folder } => std.json.encode(ignored_files(setup, folder)?)
         .ReadIgnored { folder, paths } => std.json.encode(read_ignored(setup, folder, paths)?)
