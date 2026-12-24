@@ -47,7 +47,7 @@ pub fn all_parts() -> Vec<str> {
         "browserx",
         "devices",
         "git",
-        "pulls", "pullread", "pullcode", "pullguide", "pullhub",
+        "pulls", "pullread", "pullcode", "pullguide", "pullhub", "pullroute",
         "merge", "mergewatch", "mergetools", "mergemore", "mergefork", "mergeci", "mergequiet",
         "forges",
         "issues", "issuework", "issuemore",
@@ -473,6 +473,11 @@ pub fn live(part: str, mut b: Browser, mut w: World) needs { Drive, http.HostLoo
         "mergemore" => {
             b.feature("Merging by itself, stacks and choices")
             let done = try mergemore_steps(mut b, mut w)
+            b.end_feature(move done)
+        }
+        "pullroute" => {
+            b.feature("Pull requests through a linked Noe")
+            let done = try pullroute_steps(mut b, mut w)
             b.end_feature(move done)
         }
         "merge" => {

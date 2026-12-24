@@ -43,6 +43,15 @@ binary and checks its checksum. Two other steps need explicitly designated test 
 
 When a resource is absent, the journey reports the corresponding step as missing.
 
+### Pull requests
+
+`journey/run.sh pulls pullread pullcode pullguide pullhub pullroute` runs the list, conversation, reviews, guides, GitHub and linked Noe
+steps. Forgejo and Gitea run on loopback with new users and repositories for each part. The GitHub and GitLab public
+steps only read. For GitHub writes, use `NOE_TEST_GITHUB_REPO` and `NOE_TEST_GITHUB_TOKEN` only for a disposable
+test repository. The journey makes a branch, comments on and reviews a pull request, closes it and deletes the branch.
+The closed pull request stays on GitHub. `NOE_TEST_GITHUB_APP_CLIENT` and `NOE_TEST_GITHUB_APP_SLUG` select a
+separate GitHub App with Device Flow enabled. The journey requests and cancels a code. Approval needs a person.
+
 ## Add a feature
 
 The journey has parts, listed in `steps.blood`. Each part has its own browser, brain, agents and database, and all of

@@ -210,7 +210,11 @@ priv fn pull_link_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     b.wait_for("the video can play", "document.querySelector('.pr-note video.pr-media')?.videoWidth === 32")?
     b.see("More", ".pr-text strong")?
     b.gone("nobody sees this")?
-    b.wait_for("a stranger does not get it from the forge", "fetch(${std.json.encode(address)}, { mode: 'no-cors' }).then(() => true, () => true)")?
+    let check = std.sys.command("curl")
+    check.args = ["-q", "-sS", "-o", "/dev/null", "-w", "%{http_code}", address.clone()]
+    let anonymous = std.sys.Process.run(check) catch { _ => fail Fault.Wrong("Could not check anonymous access to the private video") }
+    let status = anonymous.stdout.trim()
+    if status != "401" && status != "403" && status != "404" { fail Fault.Wrong("The forge did not deny anonymous access to the video: $status") }
     b.look("pull-private")?
     b.proves("t3.pr-detail.media")
 
@@ -222,6 +226,7 @@ priv fn pull_link_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
     for tab in ["summary", "timeline", "code", "guide"] { b.wait_for("the tab $tab", "document.querySelector('[data-c=\"pull.tab.$tab\"]')")? }
     for text in ["Open", "bob", "→ main", "opened", "changed"] { b.see(text, "#pull-head")? }
     for text in ["Reviewers", "Labels", "Lines", "Checks"] { b.see(text, ".pr-side")? }
+    b.proves("t3.pr-detail.open")
 }
 
 priv fn pull_work_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServer) needs { Drive } fails { Fault } {
@@ -300,7 +305,6 @@ priv fn pull_work_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeServ
         let found = std.sys.run_bytes(c, 100_000) catch { e => fail Fault.Wrong("grep cannot be started: $e") }
         if found.stdout.len() > 0 { fail Fault.Wrong("the sign-in is on a server: ${std.bytes.to_str(found.stdout) ?? ""}") }
     }
-    b.proves("t3.pr-detail.routing")
 }
 
 /// The folder of a thread on the server for work.

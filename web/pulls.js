@@ -185,7 +185,7 @@ document.addEventListener('keydown', e => {
   e.preventDefault()
 }, true)
 document.addEventListener('focusout', e => { if (e.target === pullWriting) setTimeout(pullOffer, 100) })
-noe.features.main.push((root, later) => {
+noe.onMain((root, later) => {
   const extra = root.querySelector('#pull-extra')
   if (!extra) return
   const seen = new MutationObserver(pullOffer)
@@ -197,7 +197,7 @@ noe.features.main.push((root, later) => {
 
 // A click on a line opens a field below it. Pulling over lines, or a click with Shift, takes several. With the keyboard:
 // the arrows move a mark, with Shift they take more lines, and Enter opens the field.
-noe.features.main.push((root, later) => {
+noe.onMain((root, later) => {
   let from = null, to = null, pulling = false
   const place = () => root.querySelector('#pull-files')
   const facts = line => { const [file, side, number] = line.id.split(':'); return { file, side, number: Number(number) } }
@@ -277,14 +277,15 @@ noe.features.main.push((root, later) => {
 })
 
 // Finds a text in the changes that are loaded, and loads the others for that. Enter goes to the next place.
-noe.features.main.push((root, later) => {
+noe.onMain((root, later) => {
   let hits = [], at = -1, asked = false, wait
   function find(field) {
     const word = field.value.trim().toLowerCase(), count = root.querySelector('#pull-hits')
     for (const l of root.querySelectorAll('.dl.pr-hit, .dl.pr-here')) l.classList.remove('pr-hit', 'pr-here')
     hits = word ? [...root.querySelectorAll('.pr-lines .news .dl, .pr-lines .chg:not(.same) .olds .dl')].filter(l => l.lastChild.textContent.toLowerCase().includes(word)) : []
     for (const l of hits) l.classList.add('pr-hit')
-    count.textContent = word ? (hits.length === 1 ? '1 place' : `${hits.length} places`) : ''
+    const label = word ? (hits.length === 1 ? '1 place' : `${hits.length} places`) : ''
+    if (count.textContent !== label) count.textContent = label
     if (at >= hits.length) at = -1
   }
   const input = e => {
@@ -364,7 +365,7 @@ if (document.body.dataset.workspace !== undefined) pullKnown()
 const pullKeeps = () => localStorage.getItem('noe-keep-pulls') === '1'
 async function pullKeep() {
   const box = await caches.open('noe-pulls'), here = location.pathname + location.search
-  const word = document.querySelector('[data-pull]')?.dataset.pull
+  const word = document.querySelector('.pr-scroll[data-pull]')?.dataset.pull
   if (word) await pullPost(`/pulls/see/${word}/more?limit=300&commit=`, {})
   const all = word ? ['', '?tab=time', '?tab=code', '?tab=guide'].map(tab => location.pathname + tab) : [here]
   for (const url of all) {
@@ -381,7 +382,7 @@ async function pullKeep() {
   for (const r of kept.slice(0, Math.max(0, kept.length - 200))) await box.delete(r)
   document.documentElement.dataset.pullsKept = here
 }
-noe.features.main.push((root, later) => {
+noe.onMain((root, later) => {
   const part = root.querySelector('#pull-list, #pull-tab')
   if (!part || !pullKeeps() || document.querySelector('.pr-offline')) return
   let wait
@@ -391,7 +392,7 @@ noe.features.main.push((root, later) => {
   soon()
   later.push(() => { clearTimeout(wait); seen.disconnect() })
 })
-noe.features.main.push(root => {
+noe.onMain(root => {
   const box = root.querySelector('#pulls-keep')
   if (!box) return
   box.checked = pullKeeps()

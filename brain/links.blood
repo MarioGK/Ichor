@@ -244,6 +244,8 @@ priv fn World.link_seen(mut w: World, link: str, thread: str, said: Result<str, 
 priv fn World.forget_link(mut w: World, l: Link, tell: bool) needs { Change } {
     if tell { if w.linking.words.get_cloned(l.id) is .Some(word) { w.link_job(.Leave { url: l.url.clone(), word }) } }
     let _ = w.linking.words.remove(l.id)
+    w.set_pref(.Workspace(l.workspace.clone()), "links.pulls.${l.id}", "")
+    for f in l.forges { w.forget_host(l.workspace, f.split("=")[0]) }
     for c in w.connections.rows.values() { if c.link == l.id { w.drop_connection(c.id) } }
     w.links.drop(l.id)
 }
@@ -259,17 +261,20 @@ pub fn World.link_place(w: World, link: str, thread: str, session: str, version:
 }
 
 /// What `about` said of the forges over there.
-priv fn World.link_learned(mut w: World, id: str, text: str) needs { store.Db } {
+priv fn World.link_learned(mut w: World, id: str, text: str) needs { Change } {
     let forges: Vec<str> = []
     let acts = false
     for line in text.lines() {
         if !line.starts_with("Pull requests: ") { continue }
         for x in line[15..line.len()].clone().split(" ") { if x == "act" { acts = true } else if x.contains("=") { forges.push(x.clone()) } }
     }
+    let .Some(old) = w.links.rows.get_cloned(id) else { return }
+    if old.forges != forges || old.acts != acts { for f in old.forges { w.forget_host(old.workspace, f.split("=")[0]) } }
     let _ = w.links.edit(id, { mut l =>
         l.forges = forges.clone()
         l.acts = acts
     })
+    w.touch_noes(old.workspace)
 }
 
 /// A linked Noe that asks this forge with its own sign-in.
@@ -277,11 +282,13 @@ pub fn World.link_for_forge(w: World, workspace: str, host: str) -> Option<Forge
     if !w.policy.links_enabled() { return .None }
     for l in w.links.rows.values() {
         if l.workspace != workspace || l.over { continue }
+        let allow = w.pref(.Workspace(workspace.clone()), "links.pulls.${l.id}")
+        if allow != "read" && allow != "act" { continue }
         for f in l.forges {
             if !f.starts_with("$host=") { continue }
             let kind = kind_named(f[host.len() + 1..f.len()].clone())?
             let web = forge_web(kind, host)
-            return .Some(ForgePlace { kind, host: host.clone(), api: forge_api(kind, web), web, token: w.linking.words.get_cloned(l.id)?, viewer: l.name.clone(), through: l.url.clone() })
+            return .Some(ForgePlace { kind, host: host.clone(), api: forge_api(kind, web), web, token: w.linking.words.get_cloned(l.id)?, viewer: l.name.clone(), through: l.url.clone(), read_only: !l.acts || allow != "act" })
         }
     }
     .None
@@ -289,6 +296,7 @@ pub fn World.link_for_forge(w: World, workspace: str, host: str) -> Option<Forge
 
 /// The same request, made by the linked Noe. It answers with a number at once, and the result is fetched.
 pub fn forge_through(p: ForgePlace, ask: ForgeAsk) -> Result<CurlAnswer, ForgeFault> needs { Outside } {
+    if p.read_only && ask.method != "GET" && !(ask.path == "/graphql" && ask.method == "POST" && !std.text.lower(ask.body).contains("mutation")) { return .Err(.Refused("This link may only read pull requests.")) }
     let e = ForgeErrandAsk { host: p.host.clone(), method: ask.method.clone(), path: ask.path.clone(), body: ask.body.clone(), accept: ask.accept.clone() }
     let until = now() + 40_000
     loop {
@@ -499,6 +507,12 @@ pub fn World.draw_noes(w: World, workspace: str) -> http.SafeHtml needs { std.sy
         if !l.over && w.policy.links_enabled() { kit.button(mut h, "links.renew", "Renew", "reload", .Plain, .Post("/settings/links/renew/${l.id}")) }
         kit.button(mut h, "links.forget", "Forget", "", .Ghost, .Sure { url: "/settings/links/forget/${l.id}", question: "End the link to ${l.name}?" })
         kit.end(mut h)
+        if !l.over && w.policy.links_enabled() {
+            kit.open(mut h, "form", [("class", "line"), ("data-on:change", "@post('/settings/links/via/${l.id}', {contentType: 'form'})")])
+            kit.elem(mut h, "span", [("class", "grow small muted")], if l.forges.is_empty() { "No sign-ins shared by ${l.name}" } else if l.acts { "${l.name} allows changes" } else { "${l.name} allows reading" })
+            select(mut h, "links.via", "pulls", "Pull requests through ${l.name}", [("off", "No pull requests"), ("read", "Read pull requests"), ("act", "Read and act")], w.pref_or(.Workspace(workspace.clone()), "links.pulls.${l.id}", "off"))
+            kit.close(mut h, "form")
+        }
     }
     if !any { kit.say(mut h, "muted", "No other Noe is linked. The servers of this Noe need no link, they are on Servers.") }
     kit.end(mut h)
@@ -581,6 +595,16 @@ pub fn World.links_act(mut w: World, q: Req) -> Reply needs { Change } {
             let mine = ""
             std.url.encode_component(mut mine, w.origin)
             .Leave("$to/settings/links?address=$mine&code=${w.make_link_code(q.user, q.workspace, level)}")
+        }
+        "via" => {
+            let .Some(l) = w.links.rows.get_cloned(q.at(3)) else { return .Missing }
+            if l.workspace != q.workspace || l.over { return .Missing }
+            let mode = q.field("pulls")
+            w.set_pref(.Workspace(q.workspace.clone()), "links.pulls.${l.id}", if mode == "act" || mode == "read" { mode } else { "" })
+            for f in l.forges { w.forget_host(q.workspace, f.split("=")[0]) }
+            w.link_job(.Ping { link: l.id.clone() })
+            w.touch_noes(q.workspace)
+            .Say("Saved.")
         }
         "renew" => {
             let .Some(l) = w.links.find(q.at(3)) else { return .Missing }

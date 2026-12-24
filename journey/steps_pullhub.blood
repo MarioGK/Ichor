@@ -18,6 +18,10 @@ pub fn pullhub_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Task
     let public = try hub_public_steps(mut b, w)
     b.end_feature(move public)
 
+    b.feature("GitHub App")
+    let device = try hub_device_steps(mut b, w)
+    b.end_feature(move device)
+
     b.feature("Signing in to GitHub")
     let signed = try hub_signed_steps(mut b, w)
     let fine = signed.is_ok()
@@ -27,6 +31,27 @@ pub fn pullhub_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Task
     b.feature("Writing at GitHub")
     let write = try hub_write_steps(mut b, w)
     b.end_feature(move write)
+}
+
+/// Only a separately registered test app may be used. The journey never attempts to approve itself.
+priv fn hub_device_steps(mut b: Browser, w: World) needs { Drive } fails { Fault } {
+    b.step("A GitHub App asks the person to approve a device code")?
+    b.open("${w.origin}/settings/source")?
+    b.click_for("github-app.open", .Text("Client ID"))?
+    b.wait_for("the app settings open on GitHub", "document.querySelector('[data-c=\"github-app.settings\"]').href === 'https://github.com/settings/apps'")?
+    b.fill("github-app.client", "not an ID")?
+    b.fill("github-app.slug", "noe-test")?
+    b.click_for("github-app.save", .Text("Enter the public client ID"))?
+    let client = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_APP_CLIENT") ?? fail Fault.Missing("No GitHub App client ID for tests (NOE_TEST_GITHUB_APP_CLIENT).")
+    let slug = std.sys.Env.var_non_empty("NOE_TEST_GITHUB_APP_SLUG") ?? fail Fault.Missing("No GitHub App name for tests (NOE_TEST_GITHUB_APP_SLUG).")
+    w.vault()?
+    b.fill("github-app.client", client)?
+    b.fill("github-app.slug", slug)?
+    b.click_for("github-app.save", .Text("Open GitHub"))?
+    b.wait_for("the approval link and code", "document.querySelector('[data-c=\"github-app.approve\"]').href === 'https://github.com/login/device' && document.querySelector('[data-c=\"github-app.copy\"]').dataset.copy.length > 5")?
+    b.click_for("github-app.copy", .Text("Copied:"))?
+    b.click_for("github-app.cancel", .Gone("Open GitHub"))?
+    fail Fault.Missing("A person with a dedicated test account must approve the app to verify installation, management and sign-out.")
 }
 
 /// GitHub and GitLab let everybody ask only so often from one address. That is no mistake of Noe.
@@ -49,13 +74,15 @@ priv fn hub_public_steps(mut b: Browser, w: World) needs { Drive } fails { Fault
     b.see("Pull request #15432 · cli/cli", ".bar")?
     b.see("Fix nested directory exclusions in gh pr diff", "#pull-head")?
     b.see("Sign in to GitHub to write something here.")?
+    b.wait_for("GitHub offers artifacts", "document.querySelector('[data-c=\"pull.tab.artifacts\"]')")?
     b.wait_for("no HTML of others", "!document.querySelector('.pr-text').textContent.includes('<!--')")?
     b.click_for("pull.tab.code", .Page("tab=code"))?
     b.see("pkg/cmd/pr/diff/diff.go", ".pr-files")?
     b.click_for("pull.tab.timeline", .Page("tab=time"))?
     b.see("Copilot", ".pr-story")?
-    b.click_for("pull.story-bots", .Gone("Copilot"))?
-    b.click_for("pull.story-bots", .Text("Copilot"))?
+    b.click_for("pull.story-bots", .Any)?
+    b.wait_for("bot comments are hidden, the person's request stays", "document.querySelector('[data-c=\"pull.story-bots\"]').ariaPressed === 'true' && !document.querySelector('.pr-story .pr-note.bot') && document.querySelector('.pr-story').textContent.includes('asked Copilot')")?
+    b.click_for("pull.story-bots", .Any)?
 
     b.step("Each forge has its own words")?
     b.click_for("pull.menu", .Text("Open this PR on GitHub"))?
@@ -128,13 +155,17 @@ priv fn hub_write_steps(mut b: Browser, w: World) needs { Drive } fails { Fault 
     let head = std.json.Value.parse(hub_call("GET", "/git/ref/heads/$main", "")?) ?? .Null
     let sha = match head.get_view("object") { .Some(o) => match o.get_view("sha") { .Some(x) => x.as_str() ?? "", .None => "" }, .None => "" }
     let _ = hub_call("POST", "/git/refs", "{\"ref\":\"refs/heads/$branch\",\"sha\":\"$sha\"}")?
+    let done = try hub_test_branch(mut b, w, repo, branch, main)
+    let _ = hub_call("DELETE", "/git/refs/heads/$branch", "")?
+    done?
+}
+
+priv fn hub_test_branch(mut b: Browser, w: World, repo: str, branch: str, main: str) needs { Drive } fails { Fault } {
     let _ = hub_call("PUT", "/contents/$branch.md", "{\"message\":\"A file for a test\",\"content\":\"QSBmaWxlCkZvciBhIHRlc3QK\",\"branch\":\"$branch\"}")?
     let made = hub_call("POST", "/pulls", "{\"title\":\"A test of Noe\",\"head\":\"$branch\",\"base\":\"$main\",\"body\":\"It closes itself.\",\"draft\":false}")?
     let number = hub_field(made, "number")
     let done = try hub_one(mut b, w, repo, number, branch)
-    // The repository stays as it was, whatever happened.
-    let _ = try hub_call("PATCH", "/pulls/$number", "{\"state\":\"closed\"}")
-    let _ = try hub_call("DELETE", "/git/refs/heads/$branch", "")
+    if done.is_err() { let _ = hub_call("PATCH", "/pulls/$number", "{\"state\":\"closed\"}")? }
     done?
 }
 

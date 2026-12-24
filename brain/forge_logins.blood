@@ -137,6 +137,7 @@ pub fn World.forge_logins_in(w: World, workspace: str) -> Vec<ForgeLogin> {
 /// What a forge at this host is, when anybody knows.
 pub fn World.forge_kind_at(w: World, workspace: str, host: str) -> Option<ForgeKind> {
     for l in w.forge_logins_in(workspace) { if l.host == host { return .Some(l.kind) } }
+    if w.link_for_forge(workspace, host) is .Some(p) { return .Some(p.kind) }
     for k in FORGE_KINDS { if forge_traits(k).home == host { return .Some(k) } }
     for k in [ForgeKind.Forgejo, ForgeKind.Gitea] { if w.vault_forge_web(workspace, k, host).is_some() { return .Some(k) } }
     // An own GitLab is mostly called so. Somebody who signs in says it for sure.
@@ -328,6 +329,8 @@ pub fn World.keep_forge_login(mut w: World, move l: ForgeLogin, who: ForgePerson
 pub fn World.drop_forge_login(mut w: World, id: str) needs { Change } {
     let .Some(l) = w.forge_logins.rows.get_cloned(id) else { return }
     w.forge_logins.drop(id)
+    w.forget_host(l.workspace, l.host)
+    if l.from == "app" { for key in ["client", "slug", "installed"] { w.set_pref(.Workspace(l.workspace.clone()), "github.$key.$id", "") } }
     let _ = w.values.remove(id)
     for p in w.prefs_from(.Workspace(l.workspace.clone()), FORGE_CHOICE) { if p.value == id { w.set_pref(.Workspace(l.workspace.clone()), p.name, "") } }
     w.touch("forges:${l.workspace}")

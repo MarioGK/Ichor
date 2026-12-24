@@ -17,6 +17,7 @@ priv const FORGE_JOB_MS: u64 = 180_000
 priv const FORGE_FILLS: u64 = 30
 
 pub struct ForgeState {
+    pub devices: Map<str, HubDevice> = Map.new(),
     pub jobs: Vec<ForgeJob> = [],
     /// Jobs that wait or run, by their key, and since when.
     pub busy: Map<str, u64> = Map.new(),
@@ -100,6 +101,7 @@ pub struct ForgeJob {
 }
 
 pub enum ForgeWork {
+    Device(HubDevice),
     Missed(DeliveryCheck),
     Workflow(FlowForge),
     /// `token` is readable, `login` has the sealed one unless `seal` says that it still has to be made.
@@ -166,6 +168,7 @@ pub enum PullAct {
 /// The same work is never done twice at the same time.
 priv fn job_key(j: ForgeJob) -> str {
     let what = match j.work {
+        .Device(d) => "github-device ${d.id}"
         .Workflow(f) => "workflow ${f.run} ${f.step}"
         .Missed(c) => "missed ${c.hook}"
         .SignIn { login, token, .. } => "sign ${login.host} ${j.user} ${sha256(token)}"
@@ -334,6 +337,7 @@ pub fn World.forge_after_turn(mut w: World, thread: str) needs { std.sys.Clock }
 
 /// Runs every second: forgets what nobody looks at.
 pub fn World.tick_forges(mut w: World) needs { std.sys.Clock } {
+    w.poll_hub_devices()
     let time = now()
     let gone: Vec<str> = []
     for t in w.forging.open.keys() { if w.forging.open.get_view(t) is .Some(o) { if o.at + FORGE_LOOK_MS * 5 < time { gone.push(t.clone()) } } }
@@ -349,6 +353,7 @@ pub fn World.tick_forges(mut w: World) needs { std.sys.Clock } {
 
 /// What a job brought back.
 pub enum ForgeNews {
+    Device(HubDevice),
     Deliveries(Vec<RecoveredEvent>),
     Signed { who: ForgePerson, sealed: str },
     Person(str),
@@ -412,6 +417,7 @@ priv fn at_of_work(work: ForgeWork) -> Option<PullRef> {
 
 priv fn World.place_for_job(w: World, j: ForgeJob) -> Result<ForgePlace, ForgeFault> needs { std.sys.Clock } {
     let (host, repo) = match j.work {
+        .Device(_) => return .Ok(hub_device_place())
         .Workflow(f) => (f.host.clone(), f.repo.clone())
         .Missed(c) => ("github.com", c.repo.clone())
         .SignIn { login, token, .. } => return .Ok(ForgePlace { kind: login.kind, host: login.host.clone(), web: login.web.clone(), api: login.api.clone(), token: token.clone() })
@@ -434,6 +440,7 @@ priv fn seen_pull(p: ForgePlace, at: PullRef, seen: Option<PullSeen>) -> Result<
 
 priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<PullSeen>) -> Result<ForgeNews, ForgeFault> needs { Outside } {
     match j.work {
+        .Device(d) => .Ok(.Device(hub_device_request(config, d)?))
         .Workflow(f) => .Ok(.Told(flow_forge_call(p, f)?))
         .Missed(c) => .Ok(.Deliveries(missed_deliveries(p, c)?))
         .SignIn { login, token, seal: raw } => {
@@ -447,6 +454,7 @@ priv fn do_forge_job(config: Config, p: ForgePlace, j: ForgeJob, seen: Option<Pu
         .Fill { row } => .Ok(.Row(forge_fill(p, row)?))
         .Read { at } => {
             let x = forge_pull(p, at.repo, at.number)?
+            if p.read_only { x.rights = PullRights {} }
             let time = forge_timeline(p, x)?
             let merging = forge_merging(p, x, time)?
             // Without a sign-in every question counts, and nobody can merge.
@@ -568,6 +576,7 @@ priv fn thread_named(time: PullTimeline, id: str) -> Result<PullThread, ForgeFau
 priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, ForgeFault>) needs { Change } {
     let _ = w.forging.busy.remove(job_key(j))
     if w.forging.again.remove(job_key(j)) { let _ = w.forge_want(j.clone()) }
+    if j.work is .Device(d) { w.hub_device_answer(d, news); return }
     if news is .Err(f) {
         w.forge_failed(j, f)
         return
@@ -577,6 +586,7 @@ priv fn World.forge_heard(mut w: World, j: ForgeJob, news: Result<ForgeNews, For
     w.forge_well(ws, host_of_job(j))
     let time = now()
     match j.work {
+        .Device(_) => {}
         .Workflow(f) => if got is .Told(text) { w.flow_forge_heard(f, text, "") }
         .Missed(c) => if got is .Deliveries(list) { w.recovered(c, list, "") }
         .SignIn { login, token, .. } => if got is .Signed { who, sealed } {
@@ -810,7 +820,7 @@ priv fn World.forge_failed(mut w: World, j: ForgeJob, f: ForgeFault) needs { Cha
 }
 
 /// After a sign-in everything from this host is asked again.
-priv fn World.forget_host(mut w: World, workspace: str, host: str) needs { std.sys.Clock } {
+pub fn World.forget_host(mut w: World, workspace: str, host: str) needs { std.sys.Clock } {
     for k in w.forging.lists.keys() { if k.starts_with("$workspace $host/") { let _ = w.forging.lists.remove(k) } }
     for k in w.forging.pulls.keys() { if k.starts_with("$workspace $host/") { let _ = w.forging.pulls.remove(k) } }
     w.touch_pull_lists(workspace)

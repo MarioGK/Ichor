@@ -130,6 +130,7 @@ pub struct ForgePlace {
     pub viewer: str = "",
     /// The address of a linked Noe that asks with its own sign-in. Then `token` is that of the link, see `links.blood`.
     pub through: str = "",
+    pub read_only: bool = false,
 }
 
 /// Why a forge did not do something. The text is for a person.

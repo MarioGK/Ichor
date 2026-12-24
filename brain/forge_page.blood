@@ -11,6 +11,8 @@ pub fn World.forge_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     h.safe(w.draw_forge_settings(q.workspace))
     // Servers that nobody has asked yet.
     if q.can("accounts.manage") { kit.open(mut h, "span", [("hidden", ""), ("data-init", "@post('/settings/source/look')")]); kit.close(mut h, "span") }
+    let device = "forge-device:${q.workspace}:${sha256(q.session)}"
+    if q.can("accounts.manage") { h.safe(w.draw_hub_device(device, q.workspace)) }
     w.pull_reading(mut h, q)
     w.guide_settings(mut h, q.workspace, q.asked("project"))
     kit.end(mut h)
@@ -30,7 +32,7 @@ pub fn World.forge_page(w: World, q: Req) -> Page needs { std.sys.Clock } {
     kit.form_end(mut h, "forge", "Sign in")
     kit.end(mut h)
     pull_said(mut h)
-    Page { title: "Source control", on: ["forges:${q.workspace}", "forge-said:${person_key(q.user)}"], main: h.finish() }
+    Page { title: "Source control", on: ["forges:${q.workspace}", "forge-said:${person_key(q.user)}", device], main: h.finish() }
 }
 
 pub fn World.draw_forges(w: World, workspace: str) -> http.SafeHtml needs { std.sys.Clock } {
@@ -59,6 +61,7 @@ pub fn World.draw_forges(w: World, workspace: str) -> http.SafeHtml needs { std.
             if !l.problem.is_empty() { kit.elem(mut h, "span", [("class", "wrong small")], l.problem) }
             kit.button(mut h, "forges.remove", "Sign out ${l.name}", "x", .Icon, .Sure { url: "/settings/source/remove/${l.id}", question: "Sign ${l.name} out of $host? Noe forgets the token." })
             kit.end(mut h)
+            if l.from == "app" { w.hub_installations(mut h, l) }
         }
         if own.is_empty() {
             let place = w.forge_place(workspace, host, "")
@@ -101,6 +104,7 @@ pub fn World.forge_act(mut w: World, q: Req) -> Reply needs { Change } {
     let ws = q.workspace.clone()
     if w.forge_hosts_act(q) is .Some(r) { return r }
     match q.at(2) {
+        "device" => w.hub_device_act(q)
         "token" => w.forge_sign_in(q)
         "switch" => {
             let host = from_topic(q.at(3))

@@ -712,6 +712,11 @@ pub fn World.heard_by(w: World, session: str, topics: Vec<str>) -> Vec<str> need
             if w.guest_topic_allowed(s, t) { out.push(t.clone()) }
             continue
         }
+        if t.starts_with("forge-device:") {
+            let (ws, key) = split_part(split_part(t).1)
+            if key == sha256(session) && s.only.is_empty() && w.rights_in(session, ws).contains("accounts.manage") { out.push(t.clone()) }
+            continue
+        }
         if t.starts_with("mine:") {
             let (device, workspace) = split_part(split_part(t).1)
             if device == sha256(session) && s.only.is_empty() && w.rights_in(session, workspace).contains("accounts.manage") { out.push(t.clone()) }

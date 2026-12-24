@@ -8,6 +8,66 @@ pub fn pullread_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tas
 pub fn pullcode_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } { with_forges(mut b, mut w, "code")? }
 pub fn pullguide_steps(mut b: Browser, mut w: World) needs { Drive, std.tasks.Tasks } fails { Fault } { with_forges(mut b, mut w, "guide")? }
 
+/// The second Noe owns the sign-in. The first one has no forge token of its own.
+pub fn pullroute_steps(mut b: Browser, mut w: World) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
+    b.step("Link another Noe with a private repository")?
+    b.enter(w)?
+    w.vault()?
+    let fj = ForgeServer.start(w.folder, "forgejo")?
+    let other = World.plan("${w.folder}/other")
+    let done = try pull_route(mut b, w, mut other, fj)
+    fj.stop()
+    if World.close(move other) is .Some(left) { std.sys.Stdio.eprintln(left) }
+    done?
+}
+
+priv fn pull_route(mut b: Browser, w: World, mut other: World, fj: ForgeServer) needs { Drive, http.HostLookup, std.sys.TlsRoots } fails { Fault } {
+    make_folder(other.folder)?
+    other.lay_ground()?
+    other.origin = "http://localhost:${free_port()?}"
+    other.start_brain()?
+    other.start_agents()?
+    b.enter(other)?
+    let wrong = forge_ready(fj.folder, fj.port)
+    if !wrong.is_empty() { fail Fault.Wrong(wrong) }
+    b.open("${other.origin}/settings/source")?
+    forge_sign_in(mut b, fj, "ann")?
+    b.open("${other.origin}/settings/links")?
+    b.fill("links.name", "Garden office")?
+    b.click_for("links.code", .Text("Paste this line on the other Noe"))?
+    let invite = b.words_of("document.querySelector('#link-code .token').innerText.trim()")?
+    b.open("${w.origin}/settings/links")?
+    b.fill("links.list", invite)?
+    b.click_for("links.add", .Text("Reachable"))?
+    b.wait_for("off on this side", "document.querySelector('[data-c=\"links.via\"]').value === 'off'")?
+    b.open("${other.origin}/settings/links")?
+    b.wait_for("off on the other side", "document.querySelector('[data-c=\"links.pulls\"]').value === 'off'")?
+    b.choose("links.pulls", "read")?
+    b.open("${w.origin}/settings/links")?
+    b.choose("links.via", "act")?
+    b.see("Garden office allows reading")?
+    b.step("The more restrictive end wins, including on a private repository")?
+    open_pull(mut b, w, fj, "cellar/1")?
+    b.see("Store the wine", "#pull-head")?
+    b.see("Private", "#pull-head")?
+    b.see("This sign-in may not write here.")?
+    b.open("${other.origin}/settings/links")?
+    b.choose("links.pulls", "act")?
+    b.open("${w.origin}/settings/links")?
+    b.click_for("links.renew", .Text("Garden office allows changes"))?
+    open_pull(mut b, w, fj, "garden/1")?
+    b.fill("pull-comment.text", "A question from the office")?
+    b.click_for("pull-comment.save", .Text("Comment sent."))?
+    fj.wait_for("ann", "/repos/bob/garden/issues/1/comments", "A question from the office")?
+    if !w.places_with(fj.token("ann")?)?.is_empty() { fail Fault.Wrong("The first Noe has the token of the second") }
+    b.open("${w.origin}/settings/links")?
+    b.choose("links.via", "read")?
+    b.see("Saved.")?
+    open_pull(mut b, w, fj, "garden/1")?
+    b.see("This sign-in may not write here.")?
+    b.proves("t3.pr-detail.routing")
+}
+
 /// Starts both forges, does one part, and ends them whatever happened.
 priv fn with_forges(mut b: Browser, mut w: World, part: str) needs { Drive, std.tasks.Tasks } fails { Fault } {
     b.step("Open Noe")?
@@ -261,21 +321,24 @@ priv fn pull_filter_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeSe
     pull_filter(mut b, "pulls.kind", "gitea", true)?
     b.wait_for("only Gitea", "document.querySelectorAll('.pl-row').length === 4 && [...document.querySelectorAll('.pl-row')].every(r => r.dataset.pull.startsWith('127.0.0.1:${gt.port}'))")?
     pull_filter(mut b, "pulls.labels", "bug|flowers", false)?
-    pull_titles(mut b, "one of two labels", ["Plant roses", "Sow the lawn"])?
+    pull_titles(mut b, "one of two labels", ["Sow the lawn", "Plant roses"])?
     pull_filter(mut b, "pulls.labels", "bug,flowers", false)?
     b.see("Nothing fits these filters.")?
     pull_filter(mut b, "pulls.labels", "bug|flowers", false)?
     pull_filter(mut b, "pulls.without", "flowers", false)?
     pull_titles(mut b, "without a label", ["Sow the lawn"])?
-    b.open("${w.origin}/pulls?group=none&host=$f")?
+    let garden = pull_project(mut b, w, "Garden")?
+    b.open("${w.origin}/pulls?group=none&host=$f&project=$garden")?
     pull_filter(mut b, "pulls.author", "me", false)?
     pull_titles(mut b, "of me", ["Sow the lawn"])?
     pull_filter(mut b, "pulls.author", "bob", false)?
-    pull_titles(mut b, "of Bob", ["Plant roses", "Lay the path", "WIP: Paint the fence"])?
+    pull_titles(mut b, "of Bob", ["Lay the path", "WIP: Paint the fence", "Plant roses"])?
+    pull_filter(mut b, "pulls.machine", "Work server", true)?
+    b.gone("Plant roses", ".pl-all")?
     b.proves("t3.pr-list.filters")
 
     b.step("Search by title, number, author, branch and words such as label:bug")?
-    let at = "${w.origin}/pulls?group=none&state=all&host=$f"
+    let at = "${w.origin}/pulls?group=none&state=all&host=$f&project=$garden"
     b.open(at)?
     b.wait_for("the search takes 200 letters", "document.querySelector('[data-c=\"pulls.search\"]').maxLength === 200")?
     let tries: Vec<(str, Vec<str>)> = [
@@ -290,11 +353,12 @@ priv fn pull_filter_steps(mut b: Browser, w: World, fj: ForgeServer, gt: ForgeSe
     b.fill("pulls.search", "fence")?
     b.press("Enter")?
     pull_titles(mut b, "with Enter, by the branch and the title", ["WIP: Paint the fence"])?
+    b.proves("t3.pr-list.search")
 
     b.step("Sort the list in seven ways")?
-    let open = "${w.origin}/pulls?group=none&host=$f"
+    let open = "${w.origin}/pulls?group=none&host=$f&project=$garden"
     b.open(open)?
-    pull_titles(mut b, "changed last first", ["Plant roses", "Sow the lawn", "Lay the path", "WIP: Paint the fence"])?
+    pull_titles(mut b, "changed last first", ["Lay the path", "WIP: Paint the fence", "Sow the lawn", "Plant roses"])?
     let orders: Vec<(str, Vec<str>)> = [
         ("newest", ["Lay the path", "WIP: Paint the fence", "Sow the lawn", "Plant roses"]), ("oldest", ["Plant roses", "Sow the lawn", "WIP: Paint the fence", "Lay the path"]),
         ("ready", ["Plant roses", "Sow the lawn", "Lay the path", "WIP: Paint the fence"]), ("blocked", ["Plant roses", "Sow the lawn", "Lay the path", "WIP: Paint the fence"]),
